@@ -73,6 +73,13 @@ import io.github.jasondorjeshort.dystopo.horizon.SightLine
  * of precedence when a press lands on several, and `GET /map/marks`): "Track start, <track name>", "Water, a spring",
  * "Waypoint, <name>"; the card names the first mark only, with that kind's help beside it ([markHelp]).
  *
+ * T399: on a waypoint the card is also the waypoint's: Rename and Delete under its name ([markActions]; the owner reached
+ * this card on a waypoint and found no Delete). The mark carries the waypoint's id ([MapMarks.Hit.id]). Rename opens the
+ * waypoint's sheet, the one a tap on the dot opens (its name field, and Turn back to here while that card is on), so a
+ * name is edited in one place; Delete deletes at once as the sheet's does, and says "Waypoint deleted". A trip waypoint,
+ * drawn while its trip is open in the editor, gets Delete alone (it removes the waypoint from that trip; trips have no
+ * waypoint rename). `GET /map/longpress` › `markId`, `markActions`, `markTrip`; `POST /map/longpress/rename|delete`.
+ *
  * T334: with a fresh fix, a line under the coordinates says whether the place is in view from it ([sight],
  * shared `horizon/SightLine`): "In view, 12.4 mi NNW", "Hidden by a ridge 3.1 mi away, 40 m below the line of sight",
  * "Cannot tell from here"; worked out off the main thread. `GET /map/longpress` › `sight` has the answer and its figures.
@@ -134,8 +141,19 @@ object LongPressMenu {
     @Volatile private var marksUnder: List<MapMarks.Hit> = emptyList()
     @Volatile private var markKey: String? = null
 
+    /**
+     * T399: the named mark's own id when the card can act on it (a waypoint's, [MapMarks.Mark.idProp]), else null; with it,
+     * [markActions] puts the waypoint's Rename and Delete on the card.
+     */
+    var markId by mutableStateOf<String?>(null)
+        private set
+
+    /** T399: the trip open in the editor when the mark is one of its waypoints (its Delete removes it from that trip). */
+    @Volatile private var markTrip: String? = null
+
     /** T251: the marker under a fingertip at [lat], [lon] (main thread). T383: the position first, then [MapMarks.at]. */
     private fun markAt(lat: Double, lon: Double): String? = runCatching {
+        clearMark() // T399: nothing of the last press's mark is left when this one finds none
         val app = DystopoApp.instance
         val metersPerDp = app.map.map?.projection?.getMetersPerPixelAtLatitude(lat) ?: return@runCatching null
         val hits = runCatching { MapMarks.at(lat, lon, (FINGER_DP * app.resources.displayMetrics.density).toFloat()) }.getOrDefault(emptyList())
@@ -143,6 +161,10 @@ object LongPressMenu {
         val puck = app.map.puckMark(lat, lon, metersPerDp * FINGER_DP)
         markHelp = if (puck != null) MapMarks.POSITION.help else hits.firstOrNull()?.mark?.help
         markKey = if (puck != null) MapMarks.POSITION.key else hits.firstOrNull()?.mark?.key
+        if (puck == null) { // T399
+            markId = hits.firstOrNull()?.id
+            markTrip = if (markKey == MapMarks.TRIP_WAYPOINT) io.github.jasondorjeshort.dystopo.app.trips.Trips.editingId else null
+        }
         puck ?: hits.firstOrNull()?.line
     }.getOrNull()
 
@@ -150,8 +172,41 @@ object LongPressMenu {
         marksUnder = emptyList()
         markHelp = null
         markKey = null
+        markId = null // T399
+        markTrip = null
     }
     // end T251
+
+    // T399: the waypoint's own actions on its card (the owner reached this card on a waypoint and found no Delete).
+    /** The actions of the mark the card is open on, drawn under its name: a waypoint's Rename and Delete, a trip waypoint's Delete. */
+    fun markActions(): List<String> = markActionsFor(markKey, markId, markTrip)
+
+    /**
+     * Rename: the card closes and the waypoint's sheet opens, the one a tap on the dot opens, with its name field (and,
+     * while the turn-back card is on, Turn back to here). Main thread.
+     */
+    fun renameMark() {
+        val id = markId?.takeIf { markKey == MapMarks.WAYPOINT } ?: return
+        point = null
+        lastAction = "rename"
+        Thread { Tracking.of(DystopoApp.instance).selectWaypoint(id) }.start()
+    }
+
+    /** Delete: the waypoint goes at once, as the sheet's Delete does (a trip waypoint from its trip); a line says so. Main thread. */
+    fun deleteMark() {
+        val id = markId ?: return
+        val key = markKey
+        val trip = markTrip
+        when {
+            key == MapMarks.WAYPOINT -> Thread { Tracking.of(DystopoApp.instance).deleteWaypoint(id) }.start()
+            key == MapMarks.TRIP_WAYPOINT && trip != null -> io.github.jasondorjeshort.dystopo.app.trips.Trips.background { io.github.jasondorjeshort.dystopo.app.trips.Trips.removeWaypoint(trip, id) }
+            else -> return
+        }
+        point = null
+        lastAction = "delete"
+        android.widget.Toast.makeText(DystopoApp.instance, WAYPOINT_DELETED, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    // end T399
 
     private fun startKnown(lat: Double, lon: Double) {
         val run = knownRuns.incrementAndGet()
@@ -308,7 +363,8 @@ object LongPressMenu {
         private set
     /**
      * What the last long-press or menu tap did: `menu`, `route` (passed to the route, or Route from here), `routeTo`
-     * (T114: Route to here), `waypoint`, `cancel`, `sky` (T317: Sky from here), `switch` (T321: the switch's "Horizon").
+     * (T114: Route to here), `waypoint`, `cancel`, `sky` (T317: Sky from here), `switch` (T321: the switch's "Horizon"),
+     * `rename` and `delete` (T399: a waypoint's own actions).
      */
     @Volatile var lastAction: String? = null
         private set
@@ -316,8 +372,11 @@ object LongPressMenu {
     /** T114: the card's actions in their order (`GET /map/longpress` `actions`). */
     val ACTIONS = listOf(ROUTE_TO, "Waypoint here", "Route from here", io.github.jasondorjeshort.dystopo.app.areas.AROUND_HERE, io.github.jasondorjeshort.dystopo.app.viewshed.ViewshedText.ACTION, io.github.jasondorjeshort.dystopo.app.horizon.HorizonText.SKY_FROM_HERE, "Cancel") // T182: the viewshed; T317: the sky
 
-    /** T213 (T197's follow-up): the actions the card draws now, T197's "I am at <name>, <height>" before Cancel when offered. */
-    fun actions(): List<String> = withKnown(ACTIONS, known?.let { KnownHeights.menuLabel(it, AppSettings.units) })
+    /**
+     * T213 (T197's follow-up): the actions the card draws now, T197's "I am at <name>, <height>" before Cancel when offered.
+     * T399: a waypoint's own actions ([markActions]) first, as the card draws them under its name.
+     */
+    fun actions(): List<String> = markActions() + withKnown(ACTIONS, known?.let { KnownHeights.menuLabel(it, AppSettings.units) })
 
     /** Takes the map's long-press from the route session (idempotent). */
     fun install() {
@@ -420,6 +479,9 @@ object LongPressMenu {
         "markKey" to markKey, // T383: `position` or the named mark's key ([MapMarks.MARKS])
         "markHelp" to markHelp, // T383
         "marksUnder" to marksUnder.map { it.json() }, // T383: every mark under the press, in precedence order
+        "markId" to markId, // T399: the waypoint's id when the card offers its Rename and Delete
+        "markActions" to markActions(), // T399: those actions, as drawn under the mark's name
+        "markTrip" to markTrip, // T399: the open trip a trip waypoint's Delete removes it from
         "sight" to (if (point != null) sightInfo else null), // T334: "Can I see it from here?"
     )
 }
@@ -431,10 +493,27 @@ internal fun withKnown(actions: List<String>, knownLabel: String?): List<String>
 /** T114: the card's first action. */
 internal const val ROUTE_TO = "Route to here"
 
+/** T399: a waypoint's own actions on the card (the waypoint sheet's words) and the line after Delete. */
+internal const val RENAME = "Rename"
+internal const val DELETE = "Delete"
+internal const val WAYPOINT_DELETED = "Waypoint deleted"
+
+/**
+ * T399: the actions of the mark named [markKey] with its own [markId] (pure): a waypoint's Rename and Delete; a trip
+ * waypoint's Delete while its trip [tripId] is open (a trip's waypoints have no rename); none for any other mark.
+ */
+internal fun markActionsFor(markKey: String?, markId: String?, tripId: String?): List<String> = when {
+    markId.isNullOrBlank() -> emptyList()
+    markKey == MapMarks.WAYPOINT -> listOf(RENAME, DELETE)
+    markKey == MapMarks.TRIP_WAYPOINT && tripId != null -> listOf(DELETE)
+    else -> emptyList()
+}
+
 private val Ink = Color(0xFF2B2420)
 private val Paper = Color(0xEEFFFCF5)
 private val Muted = Color(0xFF6B5A4A)
 private val Link = Color(0xFF2C7BB6)
+private val DeleteRed = Color(0xFFC62828) // T399: the waypoint sheet's Delete
 
 /**
  * The long-press card (bottom of the map, with the waypoint sheet). T106: its actions wrap (at font scale 2.0 "Cancel" was
@@ -452,6 +531,12 @@ internal fun LongPressCard() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicText(m, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
                 if (LongPressMenu.markHelp == "map.marks") HelpIcon("map.marks") else MarkHelpIcon(LongPressMenu.markHelp)
+            }
+            // T399: the waypoint's own actions under its name, so the card on a waypoint is also the waypoint's card.
+            val own = LongPressMenu.markActions()
+            if (own.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (RENAME in own) MenuAction(RENAME) { LongPressMenu.renameMark() }
+                if (DELETE in own) MenuAction(DELETE, DeleteRed) { LongPressMenu.deleteMark() }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -514,10 +599,10 @@ internal val LONG_PRESS_HELP: List<HelpText> = listOf(
 )
 
 @Composable
-private fun MenuAction(text: String, onClick: () -> Unit) {
+private fun MenuAction(text: String, color: Color = Link, onClick: () -> Unit) {
     BasicText(
         text,
-        style = TextStyle(color = Link, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+        style = TextStyle(color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold),
         modifier = Modifier.clickable(onClick = onClick).padding(vertical = 6.dp),
     )
 }
