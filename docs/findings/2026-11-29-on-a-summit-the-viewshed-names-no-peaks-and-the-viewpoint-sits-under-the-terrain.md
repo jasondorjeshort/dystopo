@@ -11,7 +11,7 @@ area: android / viewshed, Horizon view, online elevation (direct sources)
 The owner, on v0.1.46-alpha with no map pack, long-pressed near a high summit and saw (1) "What can I see from
 here" list no peaks ("No named peaks: the offline maps here have no peak names.") while the Horizon view at the same
 summit named five or six; (2) the Horizon view "At <summit>" draw the land rising to about 30 degrees ("highest 31°
-toward SE, 25 ft away; from the offline map"), a lower neighbour 150 m away about 10 degrees up, and the viewshed show
+toward SE", a few feet away, "from the offline map"), a lower neighbour 150 m away about 10 degrees up, and the viewshed show
 only scattered green; (3) the peak triangle sit tens of metres off the hillshade's high ground at z13.3 and the relief
 look smooth and stretched at z16.7, credited "Elevation: Copernicus, USGS". Why, and what is the fix?
 
@@ -48,7 +48,7 @@ names here, so no peaks." No view reads the online vector tiles (OpenFreeMap, wh
 **2. The observer stands on the DEM at the OSM node, below a nearby cell, and compares itself with tagged heights.**
 `Horizon.sweep` and `Viewshed.compute` take the ground as the bilinear DEM at the point (`dem/Horizon.kt:521-523`,
 `dem/Viewshed.kt:361-363`); the first ray sample is one fine cell out (`Horizon.kt:532`, z14: 6.5 m at Rainier,
-about 7.4 m = 24 ft farther south: the owner's "25 ft"); peaks are placed by their OSM `ele` unless the DEM differs by over 150 m
+a few metres elsewhere: the owner's "a few feet away"); peaks are placed by their OSM `ele` unless the DEM differs by over 150 m
 (`Viewshed.kt:557-560`). Nothing snaps the observer to the summit or uses its tagged height. Measured at Rainier:
 
 | summit (tag) | truth z17 at node / top within 30 m | pack z14 node | direct-mode node (z12 data) | direct z14 top within 30 m |
@@ -67,12 +67,12 @@ zenith (`Viewshed.kt:555` skips only d < 1 m), and from Columbia Crest the "Moun
 Liberty Cap node (pack, case A, phone and devtool agree: ground 4297.4, visible 0.233) its highest is 6.6° at 9.8 m and
 1 % of the ground within 300 m is seen; from the z13 top 11 m away (+3.2 m) 16 % within 300 m and 0.31 overall
 (screenshots: a few green cells at the node against the summit's east slopes green). The owner's numbers fit the same
-mechanism on a sharper summit with 30 m cells: 31° at one cell is a 6 m rise in 7.4 m, and a neighbour 150 m away whose
+mechanism on a sharper summit with coarser cells: 31° at one cell is a rise of about 0.6 of the cell, and a neighbour 150 m away whose
 tag is a little lower stands 10° up only if the observer's DEM ground is about 25 m under the summit's tag. Not measured
 at the owner's place (not named here); a hypothesis there, reproduced in kind at Rainier.
 
 **3. With no server the phone's relief is z12 data at every zoom; no raster shift.** `DirectSources.DEFAULT_MAX_ZOOM`
-= 12 (`online/DirectSources.kt:965`, 26 m cells at Rainier, about 30 m farther south); z13-15 tiles are bilinear from z12
+= 12 (`online/DirectSources.kt:965`, 26 m cells at Rainier); z13-15 tiles are bilinear from z12
 (`DirectSources.kt:349`, `synthesize`), for the map's hillshade and contours and for an area downloaded at "full"
 detail (case D's manifest: DEM z8-15, 222 of its 274 DEM tiles at z13-15, none with more detail than z12). Hence the
 smooth, faceted relief at z16.7 (screenshot) and summits shaved and moved: node to DEM top within 100 m, 75 peaks:
