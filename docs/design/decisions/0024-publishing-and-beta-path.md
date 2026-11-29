@@ -67,11 +67,11 @@ The steps are the `release` skill.
 The owner, 2026-11-29, by multiple choice on `docs/ideas/2026-11-28-releases-are-getting-very-slow.md`: "Four tooling
 tasks", whose second item makes the map from changed files to sweep parts "the release's gate after a fix". Until
 then a fix to a red closing sweep was followed by a whole new sweep (wave 49: three of them, about two and a quarter
-hours each), except where the coordinator ruled by hand (T394). From wave 51 (T402 builds the tool):
+hours each), except where the coordinator ruled by hand (T394). From wave 51 (T401 builds the tool):
 
 - After a red closing sweep and the fix that answers it, the sweep counts as green when a rerun on the new `main`
   (`sweep.ps1 -Only <parts> -RerunOf <the red sweep's folder>`) is green for the set `tools/sweep-parts.py` computes
-  from every file the fix changed [no-check: T402 adds the tool], plus every part that was red, plus `check` always.
+  from every file the fix changed [no-check: T401 adds the tool], plus every part that was red, plus `check` always.
 - The set fails closed: a changed file the map does not name puts every part in the set, and so does a change to the
   app's code the map cannot narrow to its parts.
 - Reruns chain at most twice; a third fix, or a fix whose set is every device part, means a whole sweep again.
