@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-11-29
 
+- T396: The viewshed names peaks where the Horizon view does, reads online elevation, and stands on a named point
 - T399: A long press on a waypoint offers Rename and Delete
 - T400: The release's check of the draft is one sweep run
 - T397: A chosen viewpoint on a summit stands on its top
