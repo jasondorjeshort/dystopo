@@ -134,7 +134,7 @@ class HorizonDataPeaksTest {
         assertEquals(listOf("Paradise tiles"), r.maps)
         assertEquals(listOf("area"), r.kinds)
         assertTrue(r.areaTiles > 0)
-        assertEquals("Names from the offline map Paradise tiles.", HorizonData.namesFrom(r.maps))
+        assertEquals("Names from the downloaded area Paradise tiles.", HorizonData.namesFrom(r.maps, r.kinds)) // T396
     }
 
     @Test

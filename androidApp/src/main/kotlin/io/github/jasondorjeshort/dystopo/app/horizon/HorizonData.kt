@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   so the terrain times are `Sun.onTerrain`'s on the same profile the turn-around clock reaches through
  *   `ShadeTiles.pointAnswer`; over the flat horizon while there is no profile. Kept until the horizon or the day changes.
  * - T317: both work on whatever horizon they are given: the fix's, or a chosen point's ([pointFor]: "Sky from here").
+ * - T396: the viewshed (`ViewshedSession`) reads its names through [readPeaksAt] too, and stands a press on a named feature
+ *   through [pointFor].
  */
 object HorizonData {
     private val app get() = DystopoApp.instance
@@ -221,13 +223,26 @@ object HorizonData {
     /**
      * The peaks line's last sentence, naming the maps that gave the names ([Peaks.maps]; ADR 0031: built in alpha): "Names
      * from the offline map wide.", "Names from the offline maps fine and wide.", "Names from 3 offline maps."; null for none.
+     * T396: [kinds] each one's kind ([PeakRead.kinds]): an `area` reads "downloaded area" ("Names from the downloaded area
+     * Paradise tiles.", "Names from the offline map wide and the downloaded area Paradise tiles."); a missing kind reads as a map.
      */
-    fun namesFrom(maps: List<String>): String? = when (maps.size) {
-        0 -> null
-        1 -> "Names from the offline map ${maps[0]}."
-        2 -> "Names from the offline maps ${maps[0]} and ${maps[1]}."
-        else -> "Names from ${maps.size} offline maps."
+    fun namesFrom(maps: List<String>, kinds: List<String> = emptyList()): String? {
+        val area = maps.indices.map { kinds.getOrNull(it) == AREA }
+        fun word(i: Int) = if (area[i]) "downloaded area" else "offline map"
+        return when (maps.size) {
+            0 -> null
+            1 -> "Names from the ${word(0)} ${maps[0]}."
+            2 -> if (area[0] == area[1]) "Names from the ${word(0)}s ${maps[0]} and ${maps[1]}." else "Names from the ${word(0)} ${maps[0]} and the ${word(1)} ${maps[1]}."
+            else -> when {
+                area.all { it } -> "Names from ${maps.size} downloaded areas."
+                area.none { it } -> "Names from ${maps.size} offline maps."
+                else -> "Names from ${maps.size} offline maps and downloaded areas."
+            }
+        }
     }
+
+    /** T396: [PeakRead.kinds]' word for an area kept as tiles (`Holdings.Kind.AREA`'s). */
+    private val AREA = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA.word
 
     /** [block] on the maps of the tile service, held for the read so a map opening or closing meanwhile closes nothing under it. */
     private fun <T> withMaps(block: ((Int, Int, Int) -> List<PeakMap>) -> T): T = app.leaseTiles().use { block(inLookupOrder(sourcesOf(app.tiles.packs))) }
@@ -300,9 +315,13 @@ object HorizonData {
         null
     }
 
-    /** The view's point for a press at [lat], [lon]: on the named feature (its own place and name) when within [radiusM], else the press. */
+    /**
+     * The view's point for a press at [lat], [lon]: on the named feature (its own place and name) when within [radiusM], else the
+     * press. T396 (T397's follow-up): the feature's tagged height as [io.github.jasondorjeshort.dystopo.horizon.HorizonPoint.tagM],
+     * so the summit rule ([io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.summitRule]) may stand the view on it.
+     */
     fun pointFor(lat: Double, lon: Double, radiusM: Double): io.github.jasondorjeshort.dystopo.horizon.HorizonPoint =
-        featureAt(lat, lon, radiusM)?.let { io.github.jasondorjeshort.dystopo.horizon.HorizonPoint(it.lat, it.lon, it.name) }
+        featureAt(lat, lon, radiusM)?.let { io.github.jasondorjeshort.dystopo.horizon.HorizonPoint(it.lat, it.lon, it.name, it.eleM) }
             ?: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint(lat, lon)
 
     // ---- T312: Flights ----

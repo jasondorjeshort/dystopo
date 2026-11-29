@@ -153,7 +153,7 @@ _m, _s = ui.feature_half("map"), ui.feature_half("sky")
 assert _m[0] == _s[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:])
 assert list(_m) == [x for x in ui.FEATURE_STEPS if x in _m] and list(_s) == [x for x in ui.FEATURE_STEPS if x in _s]
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles")  # T378
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed")  # T378, T396
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -757,3 +757,26 @@ for _t in ("Route to here", "10T", "46.80241° N", "In view, 1.2 mi NNE", "12:47
     assert not re.match(ui.CARD_COORDS, _t), _t
 print("test_android_ui (T388): ok")
 # end T388
+
+
+# T396: the viewshed step's sentences are the app's (ViewshedText, HorizonData.namesFrom, TerrainText), and its summary
+# reads a `POST /viewshed` answer.
+_app = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "androidApp", "src", "main", "kotlin", "io", "github",
+                    "jasondorjeshort", "dystopo", "app")
+with open(os.path.join(_app, "viewshed", "ViewshedText.kt"), encoding="utf-8") as _f:
+    _vt = _f.read()
+assert f'NO_PEAK_NAMES = "{ui.VIEWSHED_NO_NAMES}"' in _vt, ui.VIEWSHED_NO_NAMES
+assert re.search(ui.VIEWSHED_AREA_LINE, "Elevation from the downloaded area. Names from the downloaded area Summit tiles.")
+assert re.fullmatch(ui.PEAKS_TILES_LINE, "Names from the downloaded area Paradise tiles.")
+assert "viewshed" in ui.feature_half("sky") and "viewshed" not in ui.feature_half("map")
+_vs = ui._viewshed_of({"result": {"point": {"name": "Liberty Cap", "tagM": 4297.0, "summitRule": True},
+                                  "viewshed": {"observer": {"chosenBy": "tag"}, "visibleFraction": 0.3},
+                                  "terrain": {"text": "downloaded area", "maps": ["area:Summit tiles"], "online": False, "onlineBytes": 0},
+                                  "peakTiles": 9, "peakSources": [{"name": "Summit tiles", "kind": "area"}],
+                                  "listed": [{"name": "Columbia Crest"}], "timingsMs": {"demMs": 812.0}},
+                       "strings": {"read": "Elevation from the downloaded area.", "noPeaks": None}})
+assert _vs["point"]["name"] == "Liberty Cap" and _vs["names"] == ["Columbia Crest"] and _vs["terrain"]["maps"] == ["area:Summit tiles"], _vs
+assert _vs["observer"] == {"chosenBy": "tag"} and _vs["error"] is None and _vs["read"].startswith("Elevation from")
+assert ui._viewshed_of(None)["names"] == [] and ui._viewshed_of({"error": "x"})["error"] == "x"
+print("test_android_ui (T396): ok")
+# end T396

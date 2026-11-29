@@ -3358,8 +3358,8 @@ def part_horizonflights(args):
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles
-FEATURES_SKY = ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles")
+                 "horizonflights", "peaks-tiles", "viewshed")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed
+FEATURES_SKY = ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed")
 
 
 def feature_half(half):
@@ -3596,7 +3596,8 @@ def part_features(args):
                      ("panorama-list", lambda: panorama_list_step(dev)),  # T344
                      ("flights", lambda: flights_step(dev)),  # T311: flights
                      ("horizonflights", lambda: horizon_flights_step(dev)),  # T312
-                     ("peaks-tiles", lambda: peaks_tiles_step(dev, args))):  # T378
+                     ("peaks-tiles", lambda: peaks_tiles_step(dev, args)),  # T378
+                     ("viewshed", lambda: viewshed_step(dev, args))):  # T396
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -5838,7 +5839,7 @@ def kept_folder_step(dev):
 # The sky views read an area's cached vector tiles for peak names (HorizonData.sourcesOf), so with the Rainier pack off and
 # the area at Paradise kept as tiles, the Horizon view, the Panorama and the List name the peaks of the area's tiles, and
 # the names line says the area's name. Like search-tiles, the step drives the debug build beside the release one.
-PEAKS_TILES_LINE = r"Names from the offline map Paradise tiles\."  # HorizonData.namesFrom on the area's row name
+PEAKS_TILES_LINE = r"Names from the downloaded area Paradise tiles\."  # HorizonData.namesFrom on the area's row name (T396: its kind)
 
 
 def _peaks_of(answer):
@@ -5860,7 +5861,7 @@ def _open_sky_at(srv, lat, lon, wait_ms=120000):
 def peaks_tiles_step(dev, args):
     """T378: peak names inside an area kept as tiles. On the fixture (the Rainier pack off, the area at Paradise kept as
     tiles): `GET /horizon` at Paradise names peaks from the area (`maps` the area's name, `sources` kind `area`), the
-    Horizon view's names line reads "Names from the offline map Paradise tiles." (`peaks-tiles-horizon`), the Panorama's
+    Horizon view's names line reads "Names from the downloaded area Paradise tiles." (`peaks-tiles-horizon`), the Panorama's
     route names the area as its peaks' map (`peaks-tiles-panorama`) and the List names the same peaks
     (`peaks-tiles-list`); then the pack on beside the area: each peak named once, the pack's own count reported. The pack
     is on again after it (the fixture). The area is seeded with its elevation too (`dem=1`) and the reads run in airplane
@@ -6008,6 +6009,147 @@ def peaks_tiles_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T378
+
+
+# T396
+# --- features-sky: "What can I see from here" on a summit with no DEM pack (T396), on the wave's fixture (T377's) -------
+# The viewshed reads its names where the Horizon view does (the packs and the areas kept as tiles, HorizonData.readPeaksAt),
+# its elevation by the merged read with the online source (TerrainRead, as the Panorama), and a press on a named feature
+# stands there under T397's summit rule. With the Rainier pack off: (1) an area around the summit kept as tiles with its
+# elevation (`dem=1`, named as the finding's case B): the viewshed at Liberty Cap stands on it, lists peaks from the area
+# (Columbia Crest among them) and its sheet says "downloaded area" (frame `viewshed-summit`); (2) no area and the direct
+# sources: the viewshed answers from online elevation (its bytes and seconds reported) and says names need a downloaded map
+# (frame `viewshed-online`). Like peaks-tiles, the step drives the debug build beside the release one.
+VIEWSHED_AT = (46.86302, -121.77489)  # Liberty Cap's node on the Rainier pack (a public summit), where a press stands
+VIEWSHED_FEATURE = "Liberty Cap"
+VIEWSHED_PEAK = "Columbia Crest"  # in view from Liberty Cap, 1.9 km away
+SUMMIT_AREA = "Summit tiles"
+SUMMIT_RING = "46.845,-121.790;46.845,-121.745;46.872,-121.745;46.872,-121.790"  # around Liberty Cap and Columbia Crest
+VIEWSHED_KM = 30
+VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom)
+VIEWSHED_SEED_WAIT_S = 2.5  # TileService.heldAreas() is a 2 s memo (finding of 2026-11-27, T391's reading): a read sooner may miss the area
+VIEWSHED_NO_NAMES = "No named peaks: names need an offline map or a downloaded area here."  # ViewshedText.NO_PEAK_NAMES
+
+
+def _viewshed_of(answer):
+    """The summary of a `POST /viewshed` answer: where it stood, the observer, the read, the names and the strings."""
+    a = answer or {}
+    r = a.get("result") or {}
+    v = r.get("viewshed") or {}
+    t = r.get("terrain") or {}
+    st = a.get("strings") or {}
+    return {"error": a.get("error"), "lat": r.get("lat"), "lon": r.get("lon"), "point": r.get("point"), "observer": v.get("observer"),
+            "visibleFraction": v.get("visibleFraction"),
+            "noDataKm2": v.get("noDataKm2"), "seenWithin300mPct": r.get("seenWithin300mPct"), "nearRingBearings": r.get("nearRingBearings"),
+            "timingsMs": r.get("timingsMs"), "demPacks": r.get("demPacks"),
+            "terrain": {k: t.get(k) for k in ("text", "maps", "online", "complete", "cells", "tiles", "bytes", "onlineAsked", "onlineTiles", "onlineBytes")},
+            "peakTiles": r.get("peakTiles"), "peakMaps": r.get("peakMaps"), "peakSources": r.get("peakSources"),
+            "peaksInView": r.get("peaksInView"), "names": [x.get("name") for x in r.get("listed") or []],
+            "status": st.get("status"), "read": st.get("read"), "noPeaks": st.get("noPeaks")}
+
+
+def _viewshed_frame(dev, srv, lat, lon, name):
+    """The map over the viewshed's point, the point above the sheet; the frame [name]."""
+    srv.call("POST", f"/camera?lat={lat - 0.012}&lon={lon}&zoom=12.6&bearing=0&tilt=0")
+    time.sleep(4)
+    return dev.screencap(name)[0]
+
+
+def _use_direct(srv, timeout=30):
+    """The direct sources in use (no server): whether `GET /online` reads them within [timeout] s."""
+    srv.call("POST", "/firstrun/direct?on=1")
+    srv.call("POST", "/settings?server=")
+    t0 = time.time()
+    while True:
+        _, o = srv.call("GET", "/online")
+        if ((o or {}).get("direct") or {}).get("direct") is True:
+            return True
+        if time.time() - t0 > timeout:
+            return False
+        time.sleep(0.5)
+
+
+def viewshed_step(dev, args):
+    """T396: the viewshed on a summit with no DEM pack. On the fixture (the Rainier pack off): an area around the summit kept
+    as tiles with its elevation; `POST /viewshed` near Liberty Cap stands on the named feature (`point.name`, its tag, the
+    summit rule on), lists peaks from the area (`peakTiles` > 0, Columbia Crest in view, `peakSources` kind `area`), and the
+    sheet reads "Names from the downloaded area Summit tiles." (`viewshed-summit`; the fixture's Paradise area is deleted
+    first, so the summit's area alone gives the names). Then
+    no area and the direct sources: the viewshed at the same press answers from online elevation (`terrain.online`, its
+    `onlineBytes` and `demMs` reported: cold on a fresh emulator) and says names need a downloaded map (`viewshed-online`).
+    Watches for the open finding of 2026-11-27 (an area's elevation source missing from a terrain read, its cells served by
+    the online member from the same cache keys): `areaInRead` and the elevation sentence are reported, not asserted; the read
+    waits VIEWSHED_SEED_WAIT_S after the seed (the area list's memo)."""
+    lat, lon = VIEWSHED_AT
+
+    def body(fx):
+        srv = fx["srv"]
+        errors = []
+        out = {"pack": fx["pack"]}
+        if fx.get("area") and fx["area"].get("id"):  # the Paradise area: the summit's alone gives the names
+            srv.call("DELETE", f"/areas/{fx['area']['id']}")
+            fx["area"] = None
+        q = urllib.parse.urlencode({"pack": fx["pack"], "dem": 1, "ring": SUMMIT_RING, "name": SUMMIT_AREA})
+        code, area = srv.call("POST", f"/areas/fixture/tiles?{q}")
+        if code != 200 or not (area or {}).get("demCopied"):
+            return fail(f"POST /areas/fixture/tiles (the summit, dem=1): {code} {area}")
+        out["seeded"] = {k: area.get(k) for k in ("id", "zooms", "copied", "demCopied", "bytes")}
+        summit_id = area.get("id")
+        try:
+            time.sleep(VIEWSHED_SEED_WAIT_S)
+            t0 = time.time()
+            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={VIEWSHED_KM}", timeout=200)
+            a = _viewshed_of(v)
+            a["wallS"] = round(time.time() - t0, 1)
+            out["area"] = a
+            point = a.get("point") or {}
+            out["areaInRead"] = f"area:{SUMMIT_AREA}" in ((a.get("terrain") or {}).get("maps") or [])
+            if code != 200 or a.get("error"):
+                errors.append(f"POST /viewshed over the area: {code} {a.get('error')}")
+            if point.get("name") != VIEWSHED_FEATURE or point.get("summitRule") is not True:
+                errors.append(f"the press did not stand on {VIEWSHED_FEATURE} under the summit rule: {point}")
+            if not a.get("peakTiles") or VIEWSHED_PEAK not in (a.get("names") or []):
+                errors.append(f"no peaks from the area, or no {VIEWSHED_PEAK}: peakTiles {a.get('peakTiles')}, names {a.get('names')}")
+            if {s.get("kind") for s in a.get("peakSources") or []} != {"area"}:
+                errors.append(f"the names are not the area's: {a.get('peakSources')}")
+            n, nodes = dev.wait_for(VIEWSHED_AREA_LINE, 10)
+            out["areaLine"] = next((t for t in dev.texts(nodes) if "downloaded area" in t), None)
+            if not n:
+                errors.append(f"the sheet does not read {VIEWSHED_AREA_LINE!r} (texts: {dev.texts(nodes)[:30]})")
+            out["areaPng"] = _viewshed_frame(dev, srv, lat, lon, "viewshed-summit")
+            # No pack and no area: the area deleted, the direct sources (no server; the fixture puts its server back).
+            srv.call("POST", "/viewshed/close")
+            srv.call("DELETE", f"/areas/{summit_id}")
+            summit_id = None
+            out["direct"] = _use_direct(srv)
+            if not out["direct"]:
+                errors.append("the direct sources did not come into use")
+            t0 = time.time()
+            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={VIEWSHED_KM}", timeout=200)
+            o = _viewshed_of(v)
+            o["wallS"] = round(time.time() - t0, 1)
+            out["online"] = o
+            ter = o.get("terrain") or {}
+            if code != 200 or o.get("error"):
+                errors.append(f"POST /viewshed online: {code} {o.get('error')}")
+            if ter.get("online") is not True or ter.get("maps"):
+                errors.append(f"the viewshed did not answer from online elevation alone: {ter}")
+            if o.get("noPeaks") != VIEWSHED_NO_NAMES:
+                errors.append(f"the no-names line is {o.get('noPeaks')!r}, not {VIEWSHED_NO_NAMES!r}")
+            n, nodes = dev.wait_for(re.escape(VIEWSHED_NO_NAMES), 10)
+            if not n:
+                errors.append(f"the sheet does not read {VIEWSHED_NO_NAMES!r} (texts: {dev.texts(nodes)[:30]})")
+            out["onlinePng"] = _viewshed_frame(dev, srv, lat, lon, "viewshed-online")
+            out["cost"] = {"onlineBytes": ter.get("onlineBytes"), "onlineTiles": ter.get("onlineTiles"),
+                           "demMs": (o.get("timingsMs") or {}).get("demMs"), "wallS": o.get("wallS")}
+        finally:
+            srv.call("POST", "/viewshed/close")
+            if summit_id:
+                srv.call("DELETE", f"/areas/{summit_id}")
+        return {"ok": not errors, **out, "png": out.get("areaPng"), **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T396
 
 
 if __name__ == "__main__":

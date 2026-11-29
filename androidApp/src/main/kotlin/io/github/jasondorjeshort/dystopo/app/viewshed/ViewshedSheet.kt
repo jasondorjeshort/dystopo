@@ -43,7 +43,9 @@ private const val LIST_MAX_DP = 150
  * default, Elevation, Bearing) and the peaks in view, one row each (name; elevation, distance, true bearing with its
  * compass letters, "on the skyline"); a tap shows the peak on the map ([ViewshedSession.select]). Hidden when no
  * viewshed is open. The list scrolls within [LIST_MAX_DP] (three or four rows) so the map above keeps most of the screen:
- * at 260 dp the sheet covered half a phone's height and the overlay with it.
+ * at 260 dp the sheet covered half a phone's height and the overlay with it. T396: the status names the feature a press
+ * stood on ("At Liberty Cap: ..."), a line under the legend says what was read (the elevation's sources, the names'), and
+ * with no peak listed the line says why ([ViewshedText.noPeaks]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,16 +66,17 @@ fun ViewshedSheet() {
         val status = when {
             ViewshedSession.error != null -> ViewshedSession.error!!
             ViewshedSession.running -> ViewshedText.looking(ViewshedSession.rangeKm, units)
-            done != null -> ViewshedText.done(done.rangeKm, units, done.result.ms, done.inView.size)
+            done != null -> ViewshedText.done(done.rangeKm, units, done.result.ms, done.inView.size, done.point.name) // T396: "At <feature>: "
             else -> ""
         }
         BasicText(status, style = TextStyle(color = Ink, fontSize = 13.sp))
         if (done != null) {
             val legend = if (done.result.noDataKm2 > 0.5) ViewshedText.LEGEND + " " + ViewshedText.DATA_STOPPED else ViewshedText.LEGEND
             BasicText(legend, style = TextStyle(color = Muted, fontSize = 11.sp))
+            done.readLine?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 11.sp)) } // T396: what the sweep read
             val listed = ViewshedSession.listed()
             if (listed.isEmpty()) {
-                BasicText(if (done.peakTiles == 0) ViewshedText.NO_PEAKS_LAYER else ViewshedText.NO_PEAKS, style = TextStyle(color = Ink, fontSize = 13.sp))
+                BasicText(ViewshedText.noPeaks(done.peakTiles, done.peakMaps.size), style = TextStyle(color = Ink, fontSize = 13.sp))
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.Center) {
                     BasicText(ViewshedText.SORT, Modifier.padding(vertical = 6.dp), style = TextStyle(color = Muted, fontSize = 13.sp))
