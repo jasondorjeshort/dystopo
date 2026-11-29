@@ -118,7 +118,10 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    (docs-only, test-only, a tool fix): it runs the script with `-Checks` and reports the summary
    (`verifier.md`, its Haiku-class variant); Sonnet-class wherever a screenshot needs an eye. A task whose
    Owns line holds `tools/sweep.ps1` or a new part's script is verified with `-SweepThrough <part>`, never
-   with the part alone (T296: the order comes from `sweep.ps1 -ListParts`). It rebases onto `main` if `main` moved, runs `check`, repeats the report's
+   with the part alone (T296: the order comes from `sweep.ps1 -ListParts`). Every other verifier with an emulator runs
+   `-Mapped -SweepParts <the task's Verifier's parts>` (T401): the parts the branch's files reach, by
+   `tools/sweep-parts.py`, beside the brief's; a launch-path change adds `startup`, judged only when the PC is alone, so
+   hold launches for it or accept "startup not judged: PC busy" (ADR 0070). It rebases onto `main` if `main` moved, runs `check`, repeats the report's
    key runs, views the PNGs and returns
    MERGE, MERGE WITH NOTES or FIX with specifics. Its mechanical half is `tools/verify-task.ps1` (T246,
    `docs/reference/verifying-a-task.md`): the brief gives it the machine facts, the agent reads the summary.
@@ -190,7 +193,12 @@ and the caches are regenerable; the only files on the machine that are not are t
    map or formats changed.
 2. Launch the post-wave sweep (`sweep` skill). Its findings become the next wave's sweep task.
 3. When the sweep is green, publish an alpha (`release` skill); the owner need not be asked again
-   (ADR 0024).
+   (ADR 0024). **The gate after a fix** (ADR 0024's amendment of 2026-11-29): when a red closing sweep is answered by a
+   fix, the sweep counts as green once a counted rerun on the new `main` is green for
+   `python -I tools/sweep-parts.py --range <main before the fix>..<main after it> --red <the red parts> --rerun-of <the red sweep's folder>`
+   (its `gate.parts`: the fix's answer, every red part and `check`; `gate.command` is the rerun); `wholeSweep` true (the
+   set is every device part), a third fix, or a file the map cannot narrow means a whole sweep again. The log entry
+   names both folders and any set ruled by hand.
 4. Rewrite the handoff (`handoff` skill) and commit it. Read each task's cost with
    `python -I tools/agent-cost.py <Tnn>` (`docs/reference/agent-cost.md`; agent descriptions must name
    the task id) and put its line in the wave record, and the fresh tokens of all the wave's agents in

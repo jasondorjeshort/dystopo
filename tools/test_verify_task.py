@@ -493,6 +493,16 @@ class T296Checks(Base):
         p, s, text = self.run_checks([{"name": "n", "run": ["python", "x"], "minTests": 1}])
         self.assertIn("no test count", steps(s)["chk-n"]["error"])
 
+    def test_the_boards_commands_shorthand(self):
+        # T401: {"commands": [[...], ...]} as the board writes a Checks block: each a check cmd-<n> that must exit 0.
+        p, s, text = self.run_checks({"commands": [["python", "-I", "tools/test_a.py"], ["python", "-I", "tools/test_b.py"]]}, codes={"chk-cmd-2": 1})
+        st = steps(s)
+        self.assertEqual((st["chk-cmd-1"]["status"], st["chk-cmd-2"]["status"], s["failedStep"]), ("ok", "failed", "chk-cmd-2"))
+        self.assertTrue(any("tools/test_b.py" in c["command"] for c in s["commands"] if c["id"] == "chk-cmd-2"))
+        p, s, text = self.run_checks({"commands": [["python", "-I", "tools/test_a.py"]]})
+        self.assertTrue(s["ok"], text)
+        self.assertEqual(steps(s)["chk-cmd-1"]["exitCode"], 0)
+
     def test_a_bad_checks_file_exits_2(self):
         root = self.tmp()
         fixture(root)
@@ -505,6 +515,148 @@ class T296Checks(Base):
             p, s, text = run(root, "-Checks", self.checks_file(checks), parts=False, emu=False)
             self.assertEqual(p.returncode, 2, (checks, p.stdout))
             self.assertIn(needle, p.stdout)
+
+
+APP = "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app"
+with open(os.path.join(here, "sweep-parts.json"), encoding="utf-8") as _f:
+    MAP_PARTS = json.load(_f)["parts"]
+# sweep.ps1 -ListParts's shape (T292) from the map's own copy of it (tools/test_sweep_parts.py checks the two agree).
+MAPPED_LIST = json.dumps({"schema": 1, "parts": [dict(order=i + 1, **p) for i, p in enumerate(MAP_PARTS)]})
+T394_FILES = ["docs/reference/android-emulator.md", "tools/android-check.py", "tools/test_android_check.py"]
+T392_FILES = [f"{APP}/StartupTrace.kt", f"{APP}/launch/AppLaunch.kt", "tools/launch-budget.json", "docs/reference/android-app.md"]
+
+
+class T401Mapped(Base):
+    """T401: -Mapped computes the parts from tools/sweep-parts.py (run for real on answers.json's changedFiles), -SweepParts adds
+    the brief's, the sweep runs them by -Only; startup is judged alone or reads "not judged: PC busy"."""
+
+    def mapped(self, files, extra=(), startup=None, **kw):
+        root = self.tmp()
+        answers = {"listParts": MAPPED_LIST, "changedFiles": files}
+        answers.update(kw.pop("answers", {}))
+        fixture(root, answers=answers, sweep=kw.pop("sweep", sweep_summary(parts=("device-boot", "device-tour"))), **kw)
+        if startup is not None:
+            write(os.path.join(root, "wt", "out", "verify-sweep", "startup.json"), json.dumps(startup))
+        p, s, text = run(root, "-Mapped", *extra, parts=False)
+        self.assertIsNotNone(s, f"no summary: exit {p.returncode}: {p.stdout[-1500:]} {p.stderr[-800:]}")
+        return p, s, text
+
+    def sweep_cmd(self, s):
+        cmds = [c["command"] for c in s["commands"] if c["id"] == "sweep"]
+        return cmds[0] if cmds else None
+
+    @staticmethod
+    def startup_report(updater_ms):
+        with open(os.path.join(here, "launch-budget.json"), encoding="utf-8") as f:
+            b = json.load(f)
+        return {"medians": {k: v["ceilingMs"] - 100 for k, v in b["frames"].items()},
+                "stageMedians": [{"name": k, "medianMs": updater_ms if k == "updater" else max(0, v["ceilingMs"] - 10)} for k, v in b["stages"].items()],
+                "undeclared": []}
+
+    def test_the_tour_tool_runs_device_tour_alone(self):
+        p, s, text = self.mapped(T394_FILES)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        st = steps(s)
+        self.assertEqual([x["name"] for x in s["steps"]], ["fetch", "worktree", "base", "privacy", "data", "check", "map", "slot", "boot", "tour",
+                                                          "sweep", "startup", "stop", "guard"])
+        self.assertEqual((st["map"]["computed"], st["map"]["run"], st["map"]["emulators"]), (["device-tour"], ["device-tour"], 1))
+        self.assertIn("-Out out\\verify-sweep -NoDaemon -Only device-tour -NoBothUnits -Avd", self.sweep_cmd(s))
+        self.assertEqual((st["startup"]["status"], st["startup"]["note"]), ("skipped", "startup not in the set"))
+        for n in ("boot", "tour", "stop"):
+            self.assertIn("-Mapped/-SweepParts", st[n]["note"])
+        self.assertTrue(any(c["id"] == "sweep-parts" and "tools/android-check.py" in c["command"] for c in s["commands"]))
+
+    def test_the_briefs_parts_beside_the_map(self):
+        p, s, text = self.mapped(T394_FILES, extra=("-SweepParts", "a11y,two-maps"))
+        st = steps(s)
+        self.assertEqual(st["map"]["run"], ["device-tour", "a11y", "two-maps"])
+        self.assertIn("-Only device-tour,a11y,two-maps -NoBothUnits", self.sweep_cmd(s))
+
+    def test_every_device_part_runs_the_briefs_parts(self):
+        p, s, text = self.mapped(["tools/sweep.ps1"], extra=("-SweepParts", "a11y"))
+        st = steps(s)
+        self.assertTrue(st["map"]["everyDevice"])
+        self.assertEqual(st["map"]["run"], ["a11y"])
+        self.assertIn("closing sweep's gate covers the rest", st["map"]["note"])
+        self.assertIn("-Only a11y -NoBothUnits", self.sweep_cmd(s))
+
+    def test_an_unmapped_file_fails_closed(self):
+        p, s, text = self.mapped(["brand/new.cfg"], extra=("-SweepParts", "features"), answers={"busy": "emulator-5572"})
+        st = steps(s)
+        self.assertTrue(st["map"]["every"])
+        self.assertEqual(st["map"]["unmapped"], ["brand/new.cfg"])
+        self.assertEqual(st["map"]["run"], ["features"])  # startup left out: the PC is busy
+        self.assertIn("startup not judged: PC busy (emulator-5572)", st["startup"]["note"])
+
+    def test_launch_path_alone_judges_startup(self):
+        p, s, text = self.mapped(T392_FILES, startup=self.startup_report(12))
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        st = steps(s)
+        self.assertIn("startup", st["map"]["run"])
+        self.assertIn("update", st["map"]["run"])
+        self.assertTrue(st["map"]["launchPath"])
+        self.assertEqual((st["startup"]["status"], st["startup"]["judged"], st["startup"]["red"]), ("ok", True, False))
+        self.assertIn("judged alone", st["startup"]["note"])
+
+    def test_a_stage_over_its_ceiling_fails_startup(self):
+        p, s, text = self.mapped(T392_FILES, startup=self.startup_report(45))
+        self.assertEqual(p.returncode, 1)
+        st = steps(s)
+        self.assertEqual((s["failedStep"], st["startup"]["status"]), ("startup", "failed"))
+        self.assertIn("stage updater: median 45 ms over its ceiling of 31 ms", st["startup"]["error"])
+        self.assertEqual([r["name"] for r in st["startup"]["over"]], ["updater"])
+
+    def test_pc_busy_before_or_after(self):
+        p, s, text = self.mapped(T392_FILES, startup=self.startup_report(45), answers={"busy": "emulator-5572\na Gradle build (PID 4242)"})
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        st = steps(s)
+        self.assertNotIn("startup", st["map"]["run"])
+        self.assertEqual(st["startup"]["status"], "skipped")
+        self.assertEqual(st["startup"]["note"], "startup not judged: PC busy (emulator-5572, a Gradle build (PID 4242))")
+        self.assertNotIn(",startup,", "," + self.sweep_cmd(s).split("-Only ")[1].split(" ")[0] + ",")
+        p, s, text = self.mapped(T392_FILES, startup=self.startup_report(45), answers={"busyAfter": "emulator-5574"})
+        st = steps(s)
+        self.assertEqual(st["startup"]["status"], "skipped")
+        self.assertIn("startup not judged: PC busy at the end of the run (emulator-5574)", st["startup"]["note"])
+
+    def test_docs_only_runs_no_sweep_and_no_emulator(self):
+        p, s, text = self.mapped(["docs/TASKS.md", "tools/test_android_check.py"])
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        st = steps(s)
+        self.assertEqual(st["map"]["run"], [])
+        self.assertEqual(st["sweep"]["status"], "skipped")
+        for n in ("slot", "stop", "guard"):
+            self.assertEqual((n, st[n]["status"]), (n, "skipped"))
+        self.assertIsNone(self.sweep_cmd(s))
+
+    def test_bad_parts_and_combinations(self):
+        p, s, text = self.mapped(T394_FILES, extra=("-SweepParts", "nope-part"))
+        self.assertEqual(s["failedStep"], "map")
+        self.assertIn("-SweepParts names no part", steps(s)["map"]["error"])
+        root = self.tmp()
+        fixture(root)
+        p, s, text = run(root, "-Mapped", "-SweepThrough", "a11y", parts=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("choose one way", p.stdout)
+        p, s, text = run(root, "-SweepParts", "a11y")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("-Parts", p.stdout)
+
+    def test_dry_run_on_t395s_merge(self):
+        # The Done when: -DryRun on T395's merge prints its set (from the real history, where the commit is here).
+        if subprocess.run(["git", "-C", os.path.dirname(here), "cat-file", "-e", "21c97112^{commit}"], capture_output=True).returncode != 0:
+            self.skipTest("T395's merge 21c97112 is not in this clone's history")
+        out = self.tmp("verify-task-dry-")
+        p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Task", "T395", "-Commit", "21c97112",
+                            "-WorktreeRoot", out, "-Avd", AVD, "-EmuPort", "5570", "-Port", "8694", "-Mapped", "-SweepParts", "features-sky", "-DryRun"],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        self.assertIn("sweep-parts.py --brief --repo", p.stdout)
+        self.assertIn("--commit 21c97112", p.stdout)
+        self.assertIn("the parts: 6 files: the map answers ", p.stdout)
+        self.assertIn("sweep of the mapped parts: -Only ", p.stdout)
+        self.assertIn("two-maps", p.stdout.split("sweep of the mapped parts: -Only ")[1].split(";")[0])
+        self.assertFalse(os.path.exists(os.path.join(out, "T395-verify")))
 
 
 if __name__ == "__main__":

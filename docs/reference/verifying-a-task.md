@@ -1,6 +1,6 @@
 ---
-verified: 2026-11-26
-source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC) and T296 (a Checks file run on T289's merge commit); idea 2026-11-08, cheaper verification
+verified: 2026-11-29
+source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC), T296 (a Checks file run on T289's merge commit) and T401 (tools/sweep-parts.py on past merges, -Mapped -DryRun on T395's merge); idea 2026-11-08, cheaper verification
 ---
 
 # Verifying a task with tools/verify-task.ps1
@@ -41,6 +41,9 @@ powershell -ExecutionPolicy Bypass -File tools\verify-task.ps1 -Task T247 -Workt
   through a part); `-SweepArgs "<args>"` adds `tools\sweep.ps1` arguments (one string, split on spaces: `-BasePort`,
   `-DataDir`, `-Prev`), `-SweepCeilingMinutes` (300) is the whole sweep's ceiling.
 - `-Checks <file>` (T296): a Checks file, each check a step `chk-<name>` (below, A Checks file).
+- `-Mapped` and `-SweepParts <parts>` (T401): the sweep parts the branch's files reach, by `tools/sweep-parts.py`,
+  beside the brief's named parts, run by `tools\sweep.ps1 -Only` on the brief's emulator (below, The parts a change
+  reaches); either alone works, and neither goes with `-SweepThrough` or `-Parts`.
 - `-Commit <sha>` (T296): verify that commit instead of `origin/task/<Task>` (a merged task's merge commit, to try a
   Checks file); `base` then only notes how far `main` has moved on, and `privacy` scans no commit messages.
 - `-DryRun` prints every command and runs nothing (exit 1 when a step cannot run as given); `-Skip a,b` and `-Only a,b` choose steps; `-Continue` runs on past
@@ -60,11 +63,13 @@ the foreground with a ceiling over 40 minutes.
 | `privacy` | `git log origin/main..origin/task/<Task> --format=%B` (and `-ReportFile`) through `PrivacyCheck.java scan` | any hit |
 | `data` | `local.properties` and the Rainier packs copied from the main checkout (never linked) | a source missing |
 | `check` | `gradlew check --no-daemon`; counts from every `TEST-*.xml` under `*/build/test-results`, per module | exit not 0 |
+| `map` | (T401, `-Mapped` or `-SweepParts`) the set to run: the map's answer and the brief's parts, startup's decision | a `-SweepParts` name not in `-ListParts`, the tool's error |
 | `slot` | the console port's shape and owner; the emulators adb lists against the cap as a note (two slots wanted for a sweep through `bothunits`), with no wait (T375: the boot waits); `skipped`, "no emulator wanted", with `stop` and `guard`, when neither `boot` nor a sweep with a device part runs | a port another AVD holds |
 | `boot` | `android-emu.ps1 -Build -WaitForSlot <SlotWaitMinutes>` with the brief's AVD and ports, from the worktree: at the cap it waits for a slot, the oldest waiter first | exit not 0 (its last lines named; the cap's refusal after the wait among them) |
 | `tour` | `android-check.py --views-file tools/android-tour.txt --server <Server>` into `tour\` | the tour's `ok` false (failed views listed) |
 | `ui-<part>` | each `-Parts` entry | the part's `ok` false |
 | `sweep` | `tools\sweep.ps1` through `-SweepThrough`'s part into the worktree's `outerify-sweep` (its `summary.json`, `steps.tsv`, sheet) | exit not 0 or the summary's `ok` false (failed parts named), a part not in `-ListParts`, a `sweep.ps1` without `-ListParts` |
+| `startup` | (T401) the sweep's `startup.json` against the branch's `tools/launch-budget.json`, when startup ran alone; `skipped` with "startup not in the set" or "startup not judged: PC busy (...)" | a median over its ceiling or an undeclared StrictMode kind (runs after a red sweep too) |
 | `chk-<name>` | each check of `-Checks`, in the file's order | its exit code, test count or value not as expected |
 | `stop` | `android-emu.ps1 -Stop -Delete`, then `adb devices` must not list the serial | either |
 | `guard` | the guard log's lowest free RAM and peak private bytes since the boot; `stop.log` lines naming this emulator | a `stop.log` line |
@@ -93,6 +98,42 @@ merged): a JSON list of names, or of objects with `name` and `device`, or an obj
 without `device` flags a range needs an emulator when it holds `device-boot`. A `sweep.ps1` without the switch is
 refused before it runs: it took `-ListParts` for nothing and began a sweep.
 
+**The parts a change reaches** (T401; idea 2026-11-14 in its smaller shape: T360 was verified one part short of
+`two-maps`, the part that reads its column, and T392's launch change broke `update`, the last part). `tools/sweep-parts.py`
+reads the map `tools/sweep-parts.json` and answers, for a set of changed files, the default sweep parts that read them:
+```
+python -I tools/sweep-parts.py --branch task/T401          # origin/main...<branch>; --range A...B, --commit <sha>, --diff <file|->, or files named
+python -I tools/sweep-parts.py --commit <fix> --red update --rerun-of out\sweep-<date>   # the gate after a fix
+python -I tools/sweep-parts.py --judge-startup out\verify-sweep\startup.json             # exit 1 on a stage over its ceiling
+python -I tools/sweep-parts.py --check-map                 # the map against sweep.ps1 -ListParts
+python -I tools/sweep-parts.py --unnamed                   # tracked files no rule names
+```
+- **The grain:** a package of the app (`app/viewshed/`, `app/online/`) and of `shared` is one rule, since a package is
+  one feature and the parts exercise features; files are named one by one where a package's files reach different
+  parts: the app's root package (the map screen, the loopback server, each debug route file by the tools that call it)
+  and the launch path. The tools are named file by file (a tool is one part's, or a known few). A rule's parts are names
+  or groups: `@device`, `@debug`, `@release`, `@jvm`, `@all` from the parts' flags, and the map's own (`@launch`: the
+  parts that read what a deferred launch stage starts; `@serve`, `@standalone`, `@devtool`), each with its reason.
+- **Matching:** the most specific pattern wins (no wildcard beats any glob, then more literal characters, then the
+  earlier rule). **Fail closed:** a file no rule names answers every part, and so does a rule marked `every` (the
+  build files, `geo/`, `tools/sweep.ps1` and `sweep-summary.py`, whose hunks are not read). Docs, `.claude/`, CI and
+  unit tests answer no part: `check` reads them, and `check` is never in an answer, since every verifier runs it and the
+  gate always adds it. Opt-in parts (`matrix`, the phone parts) are reported under `optIn`, never run by default; a
+  device part implies `device-boot`, which the sweep runs first whenever one is selected.
+- **The answer:** `parts` in sweep order, `every`, `everyDevice`, `unmapped`, `launchPath` (a file marked `launch`, or an
+  unmapped one), `startup`, `optIn`, and `byFile` (each file's rule). `--check-map` (and `tools/test_sweep_parts.py`)
+  fails when the map's copy of the parts differs from `-ListParts` (name, order, device, build, default) or a part is
+  named by no rule; a new part therefore needs its rules in the same change.
+- **The verifier's sweep:** `-Mapped` computes the set from the branch's own tool and map (`origin/main...` the branch,
+  or `-Commit`'s own files) and adds `-SweepParts`. When the answer is every device part, only the brief's parts run and
+  the note says the closing sweep's gate covers the rest. When the launch path changed, `startup` joins the set; it runs
+  only when the PC is alone (ADR 0070: no emulator but the run's own and bothunits' second, no Gradle build's client
+  process, `GradleWrapperMain`), and is judged after the sweep only if the PC is still alone, else the note reads
+  "startup not judged: PC busy (...)". An empty set (a docs-only change) runs no sweep and wants no emulator.
+- **The gate after a fix** (ADR 0024's amendment of 2026-11-29): `--red <the red parts>` gives `gate.parts` (the fix's
+  answer, the red parts and `check`), `gate.command` (`sweep.ps1 -Only ... -RerunOf <folder>`) and `wholeSweep`, true
+  when the fix's set is every device part.
+
 **A Checks file** (T296) holds the Done-when items a script can judge, so the agent keeps only what needs an eye:
 ```
 {"checks": [
@@ -102,7 +143,8 @@ refused before it runs: it took `-ListParts` for nothing and began a sweep.
   {"name": "sheet-none-failed", "file": "{main}/out/sweep-20261115-2123/summary.json", "path": "routeSheet.failed", "equals": 0}
 ]}
 ```
-(a bare list works too). Keys: `name` (lower-case, digits, dashes; the step is `chk-<name>`), `about` (a note copied
+(a bare list works too, and T401's shorthand `{"commands": [["python", "-I", "tools/test_x.py"], ...]}`, each command
+a check `cmd-<n>` that must exit 0). Keys: `name` (lower-case, digits, dashes; the step is `chk-<name>`), `about` (a note copied
 into the step), `run` (a command as a list, run in the verify worktree; `timeout` seconds, 600), `exit` (expected
 exit code, default 0 whenever `run` is given), `tests` or `minTests` (the last `Ran N tests` in the output, unittest's
 line; `testsPattern` a regex with one group for another runner), `path` and `equals` (a dotted path into JSON, numbers
@@ -144,7 +186,8 @@ was on `main`, which the summary names; the whole run took about 20 minutes on t
 `privacy` the scanner's hit counts and `localFile`; `slot` `others`, `cap`, `need`, `waitForSlotMinutes`; `boot` `buildSeconds`;
 `tour` `viewsOk`, `viewsTotal`, `tourOk`, `glyphsOk`, `backgroundOk`, `directOk`, `cardsOk`, `failedViews`, `sheet`;
 `ui-<part>` `partOk`; `sweep` `through`, `run`, `skippedParts`, `emulators`, `sweepOk`, `failed`, `ran`, `summary`;
-`chk-<name>` `exitCode`, `tests`, `path`, `value`, `expected`; `guard` `lowestFreeGB`, `peakPrivateGB`, `stops`, `log`. Every program's output is in
+`chk-<name>` `exitCode`, `tests`, `path`, `value`, `expected`; `map` `brief`, `computed`, `run`, `emulators`, `every`,
+`everyDevice`, `unmapped`, `launchPath`, `startup`, `busy`; `startup` `judged`, `red`, `stages`, `over`, `closest`; `guard` `lowestFreeGB`, `peakPrivateGB`, `stops`, `log`. Every program's output is in
 `<Out>\logs\<step>.out.log` and `.err.log`.
 
 The guard writes a line per new GB of private bytes, so the lowest free RAM is the lowest at those moments, not a
@@ -162,5 +205,11 @@ fixture (the later parts and the sweep's check skipped, `-NoBothUnits` unless `b
 for a range with no device part, a list of plain names, a part not listed, a red sweep, the dry run's part list, the
 real checkout's dry run), a Checks file's three kinds passing and failing by name, a bad Checks file, a task with no
 emulator reading `skipped`, and `-Commit`; T375's: the boot's `-WaitForSlot` and its grown ceiling, the sweep's flag and
-ceiling, and other emulators at the cap as the slot step's note. It is a unittest module:
-`python -I -m unittest discover -s tools -p test_verify_task.py`.
+ceiling, and other emulators at the cap as the slot step's note; T401's: `-Mapped` on the tour tool's files runs
+`-Only device-tour`, the brief's parts beside the map, every device part running the brief's alone, an unmapped file,
+a launch-path change judged alone (green, and red on a stage over its ceiling), busy before and after the sweep, a
+docs-only change with no sweep and no emulator, bad `-SweepParts` and combinations, and `-DryRun` on T395's merge. In
+fixture mode two read-only Python calls still run: `sweep-parts.py` on `answers.json`'s `changedFiles`, and its startup
+judge on the fixture's `startup.json`; `busy` and `busyAfter` stand for the PC's other emulators and builds. It is a
+unittest module: `python -I -m unittest discover -s tools -p test_verify_task.py`. The map's own test:
+`python -I tools/test_sweep_parts.py`.

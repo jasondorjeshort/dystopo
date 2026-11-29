@@ -26,6 +26,14 @@
 #             and ports: the part meets the state the earlier parts leave. boot, tour and stop are then skipped (the
 #             sweep boots, tours and stops its own emulator); T375: -WaitForSlot -SlotWaitMinutes goes to the sweep, whose
 #             boots wait, and the step's ceiling grows by a wait per emulator plus one for a reboot.
+#   map       (T401, -Mapped and/or -SweepParts <parts>) the sweep parts to run: tools/sweep-parts.py's answer for the
+#             branch's files (origin/main...<branch>, or -Commit's own; the branch's own map when it has one) with the
+#             brief's -SweepParts beside it; when the answer is every device part only the brief's parts run and the note
+#             says the closing sweep's gate covers the rest; when the launch path changed, startup joins the set, and it
+#             runs only when the PC is alone (no other emulator, no other Gradle build; ADR 0070), else the note reads
+#             "startup not judged: PC busy". sweep then runs tools\sweep.ps1 -Only <the set> on the brief's AVD and ports.
+#   startup   (T401, when the set held startup) the sweep's startup.json judged against the branch's launch budget
+#             (sweep-parts.py --judge-startup: android-startup.py's own check), and the PC read alone again at the end
 #   chk-<n>   (T296, -Checks <file>) each check of a Checks file: a command's exit code, a test count, a JSON path's value
 #   stop      android-emu.ps1 -Stop -Delete of the same emulator (runs whenever boot ran, also after a failure;
 #             -KeepEmulator leaves it running for the agent's own scenario and prints the stop command)
@@ -45,6 +53,7 @@
 #   ... -SweepThrough a11y            # T296: the sweep through a new part, in sweep order (-SweepArgs "-BasePort 9100")
 #   ... -Checks <file>                # T296: the Done-when's machine-readable items (docs/reference/verifying-a-task.md)
 #   ... -Commit 944294c1              # T296: a past commit instead of origin/task/<Task> (base then only notes main's lead)
+#   ... -Mapped -SweepParts features-sky,a11y   # T401: the parts the branch's files reach, and the brief's, by sweep.ps1 -Only
 #
 # Every Gradle run is --no-daemon (and GRADLE_OPTS gains -Dorg.gradle.daemon=false for the builds of the scripts it runs,
 # and T375 -Dorg.gradle.jvmargs=-Xmx5g -Dkotlin.compiler.execution.strategy=in-process: the Kotlin daemon ran out of
@@ -52,7 +61,9 @@
 # every program's wait has a ceiling, at which its process tree is killed by its PID (taskkill /PID /T, never by name),
 # as tools\sweep.ps1 does. The procedure around it: docs/reference/verifying-a-task.md.
 # -Fixture <dir> runs no program: exit codes come from <dir>\codes.json, git and adb answers from <dir>\answers.json, the
-# worktree is <dir>\wt and the lock folder <dir>\lock (tools/test_verify_task.py builds one).
+# worktree is <dir>\wt and the lock folder <dir>\lock (tools/test_verify_task.py builds one). T401: two read-only Python
+# calls still run for real there, sweep-parts.py on answers.json's changedFiles and its startup judge on the fixture's
+# startup.json; answers.json's busy and busyAfter stand for the PC's other emulators and builds before and after the sweep.
 param(
     [Parameter(Mandatory = $true)] [string]$Task,
     # Where <Task>-verify is made; default the main checkout's sibling <name>-wt (docs/reference/machines.md).
@@ -91,6 +102,10 @@ param(
     [string]$Checks = '',
     # T296: this commit instead of origin/task/<Task> (a merged task's merge commit); base only notes main's later commits.
     [string]$Commit = '',
+    # T401: run the sweep parts tools/sweep-parts.py computes from the branch's files (-Mapped), beside the brief's named
+    # parts (-SweepParts; either alone works), through tools\sweep.ps1 -Only on the brief's emulator.
+    [switch]$Mapped,
+    [string[]]$SweepParts = @(),
     [string]$Fixture = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -100,7 +115,13 @@ $started = Get-Date
 function Put([string]$s) { [Console]::Out.WriteLine($s); [Console]::Out.Flush() }
 function Say([string]$s) { Put "[verify] $s" }
 function Csv([string[]]$a) { @($a | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
-$Parts = Csv $Parts; $Skip = Csv $Skip; $Only = Csv $Only; $UiArgs = @($UiArgs | Where-Object { $_ -ne $null })
+$Parts = Csv $Parts; $Skip = Csv $Skip; $Only = Csv $Only; $UiArgs = @($UiArgs | Where-Object { $_ -ne $null }); $SweepParts = Csv $SweepParts
+$mappedRun = [bool]($Mapped -or $SweepParts.Count) # T401
+foreach ($p in $SweepParts) { if ($p -notmatch '^[a-z0-9-]+$') { Write-Output "verify-task: -SweepParts names parts of tools\sweep.ps1 (got '$p')"; exit 2 } }
+if ($mappedRun) {
+    if ($SweepThrough) { Write-Output 'verify-task: -Mapped or -SweepParts with -SweepThrough: choose one way to run the sweep'; exit 2 }
+    if ($Parts.Count) { Write-Output 'verify-task: -Mapped or -SweepParts with -Parts: the sweep runs its parts on its own emulator'; exit 2 }
+}
 $SweepArgs = @($SweepArgs | ForEach-Object { "$_" -split '\s+' } | Where-Object { $_ })
 
 if ($Task -notmatch '^T\d+[a-z]?$') { Write-Output "verify-task: -Task is a task id such as T246 (got '$Task')"; exit 2 }
@@ -116,6 +137,11 @@ if ($Checks) {
     if (-not (Test-Path -LiteralPath $Checks)) { Write-Output "verify-task: no Checks file $Checks"; exit 2 }
     try { $cj = Get-Content -Raw -LiteralPath $Checks | ConvertFrom-Json } catch { Write-Output "verify-task: $Checks is not JSON: $($_.Exception.Message)"; exit 2 }
     # A list, or an object with a checks list (a one-element list arrives as its element: ConvertFrom-Json unrolls it).
+    # T401: or the board's shorthand {"commands": [[...], ...]}, each command a check cmd-<n> that must exit 0.
+    if ($cj -isnot [array] -and $cj -and $cj.PSObject.Properties['commands'] -and -not $cj.PSObject.Properties['checks']) {
+        $n = 0
+        $cj = [pscustomobject]@{ checks = @(foreach ($cmd in @($cj.commands)) { $n++; [pscustomobject]@{ name = "cmd-$n"; run = @($cmd); exit = 0 } }) }
+    }
     $items = @(if ($cj -isnot [array] -and $cj -and $cj.PSObject.Properties['checks']) { @($cj.checks) } else { @($cj | Where-Object { $null -ne $_ }) })
     if (-not $items.Count) { Write-Output "verify-task: $Checks holds no checks (a list, or an object with a checks list)"; exit 2 }
     $seen = @{}
@@ -135,12 +161,15 @@ if ($Checks) {
         $script:checkList += $c
     }
 }
-$stepNames = @('fetch', 'worktree', 'base', 'privacy', 'data', 'check', 'slot', 'boot', 'tour') + @($Parts | ForEach-Object { "ui-$_" }) +
-    @($(if ($SweepThrough) { 'sweep' })) + @($script:checkList | ForEach-Object { "chk-$($_.name)" }) + @('stop', 'guard')
+$stepNames = @('fetch', 'worktree', 'base', 'privacy', 'data', 'check') + @($(if ($mappedRun) { 'map' })) + @('slot', 'boot', 'tour') + @($Parts | ForEach-Object { "ui-$_" }) +
+    @($(if ($SweepThrough -or $mappedRun) { 'sweep' })) + @($(if ($mappedRun) { 'startup' })) + @($script:checkList | ForEach-Object { "chk-$($_.name)" }) + @('stop', 'guard')
 foreach ($s in $Skip + $Only) { if ($stepNames -notcontains $s) { Write-Output "verify-task: unknown step '$s' (steps: $($stepNames -join ', '))"; exit 2 } }
-# T296: under -SweepThrough the sweep boots, tours and stops its own emulator on the brief's AVD and ports.
+# T296: under -SweepThrough the sweep boots, tours and stops its own emulator on the brief's AVD and ports; T401: and under
+# -Mapped or -SweepParts.
 $autoSkipped = @{}
-if ($SweepThrough) { foreach ($n in @('boot', 'tour', 'stop')) { if ($Skip -notcontains $n) { $Skip += $n; $autoSkipped[$n] = '-SweepThrough: the sweep boots, tours and stops its own emulator' } } }
+$sweepWhy = if ($SweepThrough) { '-SweepThrough' } else { '-Mapped/-SweepParts' }
+if ($SweepThrough -or $mappedRun) { foreach ($n in @('boot', 'tour', 'stop')) { if ($Skip -notcontains $n) { $Skip += $n; $autoSkipped[$n] = "${sweepWhy}: the sweep boots, tours and stops its own emulator" } } }
+# T401: a mapped sweep asks for the emulator's arguments only when its set holds a device part (the sweep step says so).
 $deviceSteps = @('boot', 'tour', 'stop') + @($Parts | ForEach-Object { "ui-$_" }) + @($(if ($SweepThrough) { 'sweep' }))
 function Selected([string]$name) { (-not $Only.Count -or $Only -contains $name) -and $Skip -notcontains $name }
 # T375: stop runs only after a boot (or by -Only stop), so a run with -Skip boot,tour (verifier.md's no-emulator line) needs
@@ -463,9 +492,9 @@ function Read-Program([string]$exe, [string[]]$argv, [string]$cwd, [int]$timeout
 # T296: the sweep's parts in their run order, from the branch's own tools\sweep.ps1 -ListParts (T292), never written here.
 # Accepted shapes: a list of names, a list of objects with name (or part) and optionally device, or an object with such a
 # list under parts. Cached; on failure .error says why.
-$script:sweepParts = $null
+$script:listedParts = $null
 function Get-SweepParts {
-    if ($script:sweepParts) { return $script:sweepParts }
+    if ($script:listedParts) { return $script:listedParts }
     $r = @{ parts = @(); error = ''; command = '' }
     if ($Fixture) { $raw = "$($answers.listParts)"; $code = 0 }
     else {
@@ -473,26 +502,26 @@ function Get-SweepParts {
         # A sweep.ps1 without the switch takes -ListParts for nothing and starts a sweep (T296's dry run on a main before
         # T292: it made an out\sweep-<date> folder and stopped only at a port another sweep held).
         if ((Get-Content -Raw (Join-Path $root 'tools\sweep.ps1')) -notmatch '\$ListParts\b') {
-            $r.error = "$(Join-Path $root 'tools\sweep.ps1') has no -ListParts switch (T292's): the sweep's order cannot be read"; $script:sweepParts = $r; return $r
+            $r.error = "$(Join-Path $root 'tools\sweep.ps1') has no -ListParts switch (T292's): the sweep's order cannot be read"; $script:listedParts = $r; return $r
         }
         $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'tools\sweep.ps1'), '-ListParts')
         $r.command = "$root> powershell.exe " + (($argv | ForEach-Object { Quote $_ }) -join ' ')
         $script:commands.Add([ordered]@{ step = $script:current; id = 'list-parts'; command = $r.command })
         $o = Read-Program 'powershell.exe' $argv $root 120
         $raw = $o.out; $code = $o.code
-        if ($code -ne 0) { $r.error = "sweep.ps1 -ListParts exit ${code} (has T292's -ListParts reached this branch?): $((("$($o.out) $($o.err)") -replace '\s+', ' ').Trim())"; $script:sweepParts = $r; return $r }
+        if ($code -ne 0) { $r.error = "sweep.ps1 -ListParts exit ${code} (has T292's -ListParts reached this branch?): $((("$($o.out) $($o.err)") -replace '\s+', ' ').Trim())"; $script:listedParts = $r; return $r }
     }
     $at = $raw.IndexOfAny([char[]]'[{')
     $j = $null
     try { if ($at -ge 0) { $j = $raw.Substring($at) | ConvertFrom-Json } } catch { }
     $items = if ($null -eq $j) { $null } elseif ($j -isnot [array] -and $j -isnot [string] -and $j.PSObject.Properties['parts']) { @($j.parts) }
         elseif ($j -is [array] -or $j -is [string]) { @($j) } else { $null }
-    if ($null -eq $items) { $r.error = "sweep.ps1 -ListParts printed no list of parts: $(("$raw" -replace '\s+', ' ').Trim())"; $script:sweepParts = $r; return $r }
+    if ($null -eq $items) { $r.error = "sweep.ps1 -ListParts printed no list of parts: $(("$raw" -replace '\s+', ' ').Trim())"; $script:listedParts = $r; return $r }
     $r.parts = @(foreach ($i in $items) {
         if ($i -is [string]) { [pscustomobject]@{ name = $i; device = $null } }
         else { [pscustomobject]@{ name = $(if ($i.name) { "$($i.name)" } else { "$($i.part)" }); device = $i.device } }
     })
-    $script:sweepParts = $r
+    $script:listedParts = $r
     $r
 }
 # What -SweepThrough runs: every part up to and including the named one, the sweep's check left out (this script's check
@@ -512,11 +541,91 @@ function Get-SweepPlan {
     @{ error = ''; run = @($run | ForEach-Object { $_.name }); skip = $skip; emulators = $(if (-not $device) { 0 } elseif ($SweepThrough -eq 'bothunits') { 2 } else { 1 }) }
 }
 
+# T401: what else runs on the PC, for a timed run (ADR 0070: no other Gradle build or emulator): the emulators adb lists
+# besides this run's own (its console port and bothunits' second, -EmuPort+2), and every Gradle build's client process
+# (GradleWrapperMain: one per running gradlew; an idle daemon is not a build). Read only; nothing is stopped. With -Fixture,
+# answers.json's busy (before the sweep) or busyAfter, one line each.
+function Get-Busy([string]$when) {
+    if ($Fixture) { $v = if ($when -eq 'after') { $answers.busyAfter } else { $answers.busy }; return @("$v" -split "`r?`n" | Where-Object { $_.Trim() }) }
+    if ($DryRun) { Put "  read the PC ($when): $adb devices and the Gradle builds (Win32_Process, GradleWrapperMain)"; return @() }
+    $mine = @($serial, "emulator-$($EmuPort + 2)")
+    $out = @()
+    $listing = Query "adbDevices-$when" $adb @('devices')
+    $out += @(($listing -split "`r?`n") | ForEach-Object { if ($_ -match '^(emulator-\d+)\s+\S+') { $Matches[1] } } | Where-Object { $mine -notcontains $_ })
+    try {
+        $out += @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -ErrorAction Stop | Where-Object { "$($_.CommandLine)" -match 'GradleWrapperMain' } |
+            ForEach-Object { "a Gradle build (PID $($_.ProcessId))" })
+    } catch { $out += "the process list unread ($($_.Exception.Message))" }
+    $out
+}
+
+# T401: the map step's set (below), read by the slot, the sweep and the startup steps.
+$script:mappedPlan = $null
+$script:startupDecision = ''
+if ($mappedRun) {
+    Run-Step 'map' {
+        $l = Get-SweepParts
+        if ($l.error) { Fail $l.error }
+        $names = @($l.parts | ForEach-Object { $_.name })
+        $bad = @($SweepParts | Where-Object { $names -notcontains $_ })
+        if ($bad.Count) { Fail "-SweepParts names no part of sweep.ps1 -ListParts: $($bad -join ', ') (parts: $($names -join ', '))" }
+        $computed = @(); $ans = $null
+        if ($Mapped) {
+            # The branch's own tool and map when it has them (a branch that changes the map is read by its own), else this
+            # checkout's; git reads the main checkout, which shares the worktree's objects.
+            $toolRoot = if (-not $Fixture -and (Test-Path (Join-Path $wt 'tools\sweep-parts.py'))) { $wt } else { $here }
+            $argv = @('-I', (Join-Path $toolRoot 'tools\sweep-parts.py'), '--brief')
+            if ($Fixture) { $argv += @($answers.changedFiles | ForEach-Object { "$_" -split "`r?`n" } | Where-Object { $_.Trim() }) }
+            elseif ($Commit) { $argv += @('--repo', $main, '--commit', $Commit) }
+            else { $argv += @('--repo', $main, '--range', "origin/main...$remoteRef") }
+            $line = "$main> python " + (($argv | ForEach-Object { Quote $_ }) -join ' ')
+            $script:commands.Add([ordered]@{ step = 'map'; id = 'sweep-parts'; command = $line })
+            Put "  $line"
+            $o = Read-Program 'python' $argv $main 300
+            try { $ans = $o.out | ConvertFrom-Json } catch { }
+            if ($o.code -ne 0 -or -not $ans -or $ans.error) { Fail "sweep-parts.py exit $($o.code): $(if ($ans -and $ans.error) { $ans.error } else { (("$($o.out) $($o.err)") -replace '\s+', ' ').Trim() })" }
+            $computed = @($ans.parts)
+        }
+        $launch = [bool]($ans -and $ans.launchPath)
+        $every = [bool]($ans -and $ans.everyDevice)
+        $want = @(if ($every) { $SweepParts } else { @($computed) + @($SweepParts) }) # @(): one name stays a list, never a string to += onto
+        if ($launch) { $want += 'startup' }
+        $want = @($want | Where-Object { $_ -ne 'check' }) # the check step is the sweep's check
+        $notes = @()
+        if ($Mapped) {
+            $notes += "$($ans.files) files: the map answers $(if ($ans.every) { 'every part' } elseif ($computed.Count) { $computed -join ', ' } else { 'no part' })"
+            if (@($ans.unmapped).Count) { $notes += "no rule names $(@($ans.unmapped).Count) of them ($(@($ans.unmapped | Select-Object -First 3) -join ', '))" }
+            if ($every) { $notes += "every device part: the brief's parts run$(if ($SweepParts.Count) { " ($($SweepParts -join ', '))" } else { ' (none named)' }) and the closing sweep's gate covers the rest" }
+        }
+        if ($SweepParts.Count) { $notes += "the brief's: $($SweepParts -join ', ')" }
+        $busy = @()
+        if ($want -contains 'startup') {
+            $busy = @(Get-Busy 'before')
+            if ($busy.Count) {
+                $want = @($want | Where-Object { $_ -ne 'startup' })
+                $script:startupDecision = "startup not judged: PC busy ($($busy -join ', '))"
+            } else { $script:startupDecision = 'run' }
+            $notes += $(if ($script:startupDecision -eq 'run') { "startup runs alone on the PC$(if ($launch) { ' (the launch path changed)' })" } else { $script:startupDecision })
+        }
+        $run = @($names | Where-Object { $want -contains $_ })
+        $flagged = @($l.parts | Where-Object { $null -ne $_.device }).Count -gt 0
+        $device = if ($flagged) { @($l.parts | Where-Object { $run -contains $_.name -and $_.device -eq $true }).Count -gt 0 } else { $run.Count -gt 0 }
+        $script:mappedPlan = @{ error = ''; run = $run; emulators = $(if (-not $device) { 0 } elseif ($run -contains 'bothunits') { 2 } else { 1 }) }
+        $notes += "runs: $(if ($run.Count) { $run -join ', ' } else { 'no sweep part' })"
+        $f = [ordered]@{ mapped = [bool]$Mapped; brief = @($SweepParts); computed = $computed; run = $run; emulators = $script:mappedPlan.emulators
+            launchPath = $launch; everyDevice = $every; startup = $script:startupDecision; busy = $busy; note = ($notes -join '; ') }
+        if ($ans) { $f.every = [bool]$ans.every; $f.files = $ans.files; $f.unmapped = @($ans.unmapped); $f.optIn = @($ans.optIn); $f.launchFiles = @($ans.launchFiles) }
+        if ($DryRun) { Put "  the parts: $($f.note)" }
+        $f
+    }
+}
+
 # T296: the slot is wanted only for an emulator: the boot, or a sweep whose range holds a device part. A run without one
 # reads slot as skipped, never as failed (T268's and T291's verifiers met "FAILED at step slot" on tasks with no device).
 $script:slotNeed = 0
 if (Selected 'boot') { $script:slotNeed = 1 }
 if ($SweepThrough -and (Selected 'sweep')) { $script:current = 'sweep'; $plan = Get-SweepPlan; if (-not $plan.error) { $script:slotNeed = [math]::Max($script:slotNeed, $plan.emulators) } }
+if ($mappedRun -and (Selected 'sweep') -and $script:mappedPlan) { $script:slotNeed = [math]::Max($script:slotNeed, $script:mappedPlan.emulators) } # T401
 if (-not $script:slotNeed) {
     foreach ($n in @('slot', 'stop', 'guard')) {
         if ((Selected $n) -and $Only -notcontains $n -and $script:steps[$n].status -eq 'not run') { $script:steps[$n].status = 'skipped'; $script:steps[$n].note = 'no emulator wanted' }
@@ -608,22 +717,32 @@ foreach ($part in $Parts) {
 # T296: the sweep through one part, in the sweep's own order (Get-SweepPlan), into the worktree's out\verify-sweep (the
 # sweep takes -Out relative to its checkout only).
 $script:sweepRan = $false
-if ($SweepThrough) {
+# T401: a mapped sweep with nothing to run reads skipped, with the map's word.
+if ($mappedRun -and $script:mappedPlan -and -not $script:mappedPlan.run.Count -and (Selected 'sweep')) {
+    $script:steps['sweep'].status = 'skipped'; $script:steps['sweep'].note = 'no sweep part to run (the map step says why)'
+}
+if ($SweepThrough -or ($mappedRun -and $script:steps['sweep'].status -ne 'skipped')) {
     Run-Step 'sweep' {
-        $plan = Get-SweepPlan
+        $plan = if ($mappedRun) { $script:mappedPlan } else { Get-SweepPlan }
+        if (-not $plan) { Fail 'the map step did not run, so the parts are not known' }
         if ($plan.error) { Fail $plan.error }
+        if ($mappedRun -and $plan.emulators -and -not $Fixture -and (-not $EmuPort -or -not $Port -or -not $Avd)) { Fail "the set holds a device part ($($plan.run -join ', ')): give -Avd, -EmuPort and -Port from the brief" }
+        if ($mappedRun -and ($Port -eq 8765 -or $EmuPort -eq 5554)) { Fail '8765 and console 5554 are the coordinator''s' }
         $rel = 'out\verify-sweep'
         $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $wt 'tools\sweep.ps1'), '-Out', $rel, '-NoDaemon')
-        if ($plan.skip.Count) { $argv += @('-Skip', ($plan.skip -join ',')) }
-        if ($SweepThrough -ne 'bothunits') { $argv += '-NoBothUnits' }
+        if ($mappedRun) { $argv += @('-Only', ($plan.run -join ',')) }
+        elseif ($plan.skip.Count) { $argv += @('-Skip', ($plan.skip -join ',')) }
+        if ($(if ($mappedRun) { $plan.run -notcontains 'bothunits' } else { $SweepThrough -ne 'bothunits' })) { $argv += '-NoBothUnits' }
         if ($Avd) { $argv += @('-Avd', $Avd) }
         if ($EmuPort) { $argv += @('-EmuPort', "$EmuPort") }
         if ($Port) { $argv += @('-Port', "$Port") }
         if ($AvdHome) { $argv += @('-AvdHome', $AvdHome) }
         if ($plan.emulators) { $argv += @('-WaitForSlot', "$SlotWaitMinutes") } # T375
         $argv += $SweepArgs
-        $f = [ordered]@{ through = $SweepThrough; run = $plan.run; skippedParts = $plan.skip; emulators = $plan.emulators }
-        if ($DryRun) { Put "  sweep through ${SweepThrough}: runs $($plan.run -join ', '); skips $(if ($plan.skip.Count) { $plan.skip -join ', ' } else { 'nothing' }); $($plan.emulators) emulator(s)" }
+        $what = if ($mappedRun) { "the mapped parts" } else { "through $SweepThrough" }
+        $f = [ordered]@{ through = $(if ($mappedRun) { $null } else { $SweepThrough }); run = $plan.run; skippedParts = $plan.skip; emulators = $plan.emulators }
+        if ($DryRun -and $mappedRun) { Put "  sweep of the mapped parts: -Only $($plan.run -join ','); $($plan.emulators) emulator(s)" }
+        elseif ($DryRun) { Put "  sweep through ${SweepThrough}: runs $($plan.run -join ', '); skips $(if ($plan.skip.Count) { $plan.skip -join ', ' } else { 'nothing' }); $($plan.emulators) emulator(s)" }
         if ($plan.emulators) { $script:sweepRan = -not $DryRun; $script:bootStarted = (Get-Date).ToUniversalTime() }
         # T375: a wait for a slot per emulator the range boots, and one more for a reboot that loses its slot meanwhile.
         $c = Invoke-Program 'sweep' 'powershell.exe' $argv $wt (60 * ($SweepCeilingMinutes + $(if ($plan.emulators) { $SlotWaitMinutes * ($plan.emulators + 1) } else { 0 })))
@@ -638,12 +757,48 @@ if ($SweepThrough) {
             if ($null -ne $j.retried) { $f.retried = $j.retried } # T292's reruns, when its summary carries them
             if ($j.sheet) { $f.sheet = $j.sheet; $sheetPath = Join-Path $wt $j.sheet; if (Test-Path -LiteralPath $sheetPath) { $script:screens.Add($sheetPath) } }
         }
-        $f.note = if ($j) { "$($f.ran.Count) parts ran through $SweepThrough; failed: $(if ($f.failed.Count) { $f.failed -join ', ' } else { 'none' })" } else { "no summary.json in $rel" }
+        $f.note = if ($j) { "$($f.ran.Count) parts ran $(if ($mappedRun) { "($($plan.run -join ', '))" } else { "through $SweepThrough" }); failed: $(if ($f.failed.Count) { $f.failed -join ', ' } else { 'none' })" } else { "no summary.json in $rel" }
         if ($c -ne 0 -or -not $j -or -not $j.ok) {
             foreach ($k in @($f.Keys)) { $script:steps['sweep'][$k] = $f[$k] }
-            Fail "sweep.ps1 through $SweepThrough exit ${c}: $($f.note) (steps.tsv in $rel)"
+            Fail "sweep.ps1 $what exit ${c}: $($f.note) (steps.tsv in $rel)"
         }
         $f
+    }
+}
+
+# T401: startup's stages judged against the branch's launch budget, by android-startup.py's own check (sweep-parts.py
+# --judge-startup), when the set held startup and the PC was alone; the PC is read again at the end, since a run beside
+# another emulator or build reads slow and fails its ceilings on a false reading (ADR 0070). Runs after a red sweep too,
+# so the stage that went over is named.
+if ($mappedRun -and (Selected 'startup')) {
+    if (-not $script:startupDecision) {
+        $script:steps['startup'].status = 'skipped'; $script:steps['startup'].note = 'startup not in the set'
+    } elseif ($script:startupDecision -ne 'run') {
+        $script:steps['startup'].status = 'skipped'; $script:steps['startup'].note = $script:startupDecision
+    } elseif ($script:sweepRan -or $DryRun -or $Fixture) {
+        Run-Step 'startup' {
+            $report = Join-Path $wt 'out\verify-sweep\startup.json'
+            $budgetRoot = if (Test-Path (Join-Path $wt 'tools\launch-budget.json')) { $wt } else { $here }
+            $toolRoot = if (-not $Fixture -and (Test-Path (Join-Path $wt 'tools\sweep-parts.py'))) { $wt } else { $here }
+            $argv = @('-I', (Join-Path $toolRoot 'tools\sweep-parts.py'), '--judge-startup', $report, '--budget', (Join-Path $budgetRoot 'tools\launch-budget.json'))
+            $line = "$wt> python " + (($argv | ForEach-Object { Quote $_ }) -join ' ')
+            $script:commands.Add([ordered]@{ step = 'startup'; id = 'judge-startup'; command = $line })
+            if ($DryRun) { Put "  $line"; $null = Get-Busy 'after'; return @{} }
+            $after = @(Get-Busy 'after')
+            if ($after.Count) {
+                $script:steps['startup'].busy = $after
+                return @{ judged = $false; note = "startup not judged: PC busy at the end of the run ($($after -join ', '))" }
+            }
+            $o = Read-Program 'python' $argv $(if (Test-Path $wt) { $wt } else { $main }) 120
+            $j = $null
+            try { $j = $o.out | ConvertFrom-Json } catch { }
+            if (-not $j -or $j.error) { Fail "startup not judged: $(if ($j -and $j.error) { $j.error } else { (("$($o.out) $($o.err)") -replace '\s+', ' ').Trim() })" }
+            $f = [ordered]@{ judged = $true; red = [bool]$j.red; stages = $j.stages; over = @($j.over); missing = @($j.missing); closest = $j.closest; report = $report }
+            if ($j.red) { foreach ($k in @($f.Keys)) { $script:steps['startup'][$k] = $f[$k] }; Fail "startup over its budget: $(@($j.reasons) -join '; ')" }
+            $f.note = "judged alone: $($j.stages) stages within their ceilings$(if ($j.closest) { "; closest $($j.closest.name) $($j.closest.medianMs) of $($j.closest.ceilingMs) ms ($($j.closest.pct)%)" })"
+            $f
+        } -Cleanup
+        if ($script:steps['startup'].judged -eq $false) { $script:steps['startup'].status = 'skipped' }
     }
 }
 
