@@ -126,4 +126,36 @@ class MapMarksTest {
         assertEquals(listOf("waypoint", "track.head", "track.start", "track.start", "track.gap"), got.map { it.mark.key })
         assertEquals(3f, got[0].px)
     }
+
+    /** T399: a waypoint's mark carries its id, so its card offers Rename and Delete; other marks carry none. */
+    @Test
+    fun aWaypointsMarkCarriesItsIdAndItsCardItsActions() {
+        assertEquals(setOf(MapMarks.WAYPOINT, MapMarks.TRIP_WAYPOINT), MapMarks.ALL.filter { it.idProp != null }.map { it.key }.toSet())
+        assertEquals("id", MapMarks.MARKS.single { it.key == MapMarks.WAYPOINT }.idProp)
+        // TrackOverlay and TripOverlay put the waypoint's id in the feature's "id"; a track's ends carry the track's id there,
+        // which is not the card's to act on.
+        assertNull(MapMarks.MARKS.single { it.key == "track.start" }.idProp)
+
+        assertEquals(listOf(RENAME, DELETE), markActionsFor(MapMarks.WAYPOINT, "w1", null))
+        assertEquals(listOf(DELETE), markActionsFor(MapMarks.TRIP_WAYPOINT, "w2", "trip1"))
+        assertEquals(emptyList(), markActionsFor(MapMarks.TRIP_WAYPOINT, "w2", null), "no trip open: nothing to delete it from")
+        assertEquals(emptyList(), markActionsFor(MapMarks.WAYPOINT, null, null), "no id: the card only names it")
+        assertEquals(emptyList(), markActionsFor(MapMarks.WAYPOINT, "", null))
+        assertEquals(emptyList(), markActionsFor("track.start", "t1", null))
+        assertEquals(emptyList(), markActionsFor(MapMarks.POSITION.key, null, null))
+        assertEquals(emptyList(), markActionsFor(null, null, null))
+    }
+
+    /** T399: two waypoints of one name under one press stay two hits (their ids differ); one waypoint's dot and label, one. */
+    @Test
+    fun twoWaypointsOfOneNameStayTwoHits() {
+        val w = MapMarks.MARKS.single { it.key == MapMarks.WAYPOINT }
+        val got = MapMarks.ordered(listOf(
+            MapMarks.Hit(w, "Waypoint, Lookout", TrackOverlay.LABELS, 5f, "a"),
+            MapMarks.Hit(w, "Waypoint, Lookout", TrackOverlay.POINTS, 2f, "a"),
+            MapMarks.Hit(w, "Waypoint, Lookout", TrackOverlay.POINTS, 4f, "b"),
+        ))
+        assertEquals(listOf("a" to 2f, "b" to 4f), got.map { it.id to it.px })
+        assertEquals("a", got[0].json()["id"])
+    }
 }

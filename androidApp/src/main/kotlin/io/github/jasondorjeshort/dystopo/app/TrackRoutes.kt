@@ -116,7 +116,8 @@ import io.github.jasondorjeshort.dystopo.store.TrackSummary
  *   `POST /map/longpress?lat=&lon=` is a long-press on the map: it opens the long-press card (T114: "Route to
  *   here", "Waypoint here", "Route from here", Cancel), or while a route waits for its end (or, after Choose on map,
  *   its start) passes straight to the route; `POST /map/longpress/to|waypoint|route|cancel` taps the card's entries
- *   (`to` is Route to here, `route` Route from here); `GET /map/longpress` its state (`lastAction`, `actions`).
+ *   (`to` is Route to here, `route` Route from here; T399: `rename|delete` a waypoint's own actions, 409 when the card is
+ *   not open on a waypoint); `GET /map/longpress` its state (`lastAction`, `actions`, T399: `markId`, `markActions`).
  *   T334: `sight`, the card's "Can I see it from here?" line (`state` `noFix|working|done`, `kind`
  *   `inView|hidden|cannotTell|here`, `text`, `by` `horizon|ray`, `why`, the figures, `place`, `fix`, `keptHorizon`, `ms`);
  *   `POST /map/longpress` waits for it up to `wait` ms (default 10000, `wait=0` answers at once).
@@ -204,11 +205,14 @@ object TrackRoutes {
                 // end T334
                 return Response.json(app.map.onMain { LongPressMenu.json() })
             }
-            "POST" to "/map/longpress/to", "POST" to "/map/longpress/waypoint", "POST" to "/map/longpress/route", "POST" to "/map/longpress/cancel" -> {
+            "POST" to "/map/longpress/to", "POST" to "/map/longpress/waypoint", "POST" to "/map/longpress/route", "POST" to "/map/longpress/cancel",
+            "POST" to "/map/longpress/rename", "POST" to "/map/longpress/delete" -> {
                 val action = r.path.substringAfterLast('/')
                 val ok = app.map.onMain {
-                    val open = LongPressMenu.point != null
+                    val open = LongPressMenu.point != null && when (action) { "rename" -> "Rename"; "delete" -> "Delete"; else -> null }.let { it == null || it in LongPressMenu.markActions() } // T399
                     when (action) {
+                        "rename" -> LongPressMenu.renameMark() // T399
+                        "delete" -> LongPressMenu.deleteMark()
                         "to" -> LongPressMenu.routeTo() // T114
                         "waypoint" -> LongPressMenu.waypoint()
                         "route" -> LongPressMenu.route()
@@ -216,7 +220,7 @@ object TrackRoutes {
                     }
                     open
                 }
-                if (!ok) return Response.json(mapOf("error" to "the long-press card is not open"), 409)
+                if (!ok) return Response.json(mapOf("error" to if (action == "rename" || action == "delete") "the long-press card is not open on a waypoint" else "the long-press card is not open"), 409)
                 return Response.json(app.map.onMain { LongPressMenu.json() })
             }
             "POST" to "/tracks/record" -> {

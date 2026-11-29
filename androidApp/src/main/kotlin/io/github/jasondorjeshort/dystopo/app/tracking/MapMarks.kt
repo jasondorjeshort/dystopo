@@ -44,7 +44,8 @@ import io.github.jasondorjeshort.dystopo.app.viewshed.ViewshedOverlay
  *   (the marks it draws, comma-separated; or what the [ELSEWHERE] rule says it is; null when nothing names it), `marks`
  *   (their keys), `elsewhere` (the rule's reason, else null)), `unnamed` (the ids whose `name` is null), `order` (the marks'
  *   keys in their precedence), `table` (each mark: `key`, `name`, `layers`, `match`, `colour`, `help`). With `lat` and
- *   `lon`, `hits` lists the marks a press there lands on, in precedence order (`key`, `line`, `layer`, `px` from the press);
+ *   `lon`, `hits` lists the marks a press there lands on, in precedence order (`key`, `line`, `layer`, `px` from the press,
+ *   T399: `id`, a waypoint's own id, else null);
  *   `puck` is the position's line when the press is on it. 503 while the map has no style.
  */
 object MapMarks {
@@ -52,7 +53,8 @@ object MapMarks {
      * One kind of mark: its [key], the [name] that starts its line, the [layers] it is drawn in (its overlay's constants),
      * the feature property and values ([matchProp], [matchValues]) that pick it out of a shared layer (null: every feature),
      * its [colour] as drawn, the help key beside its line ([help], null for none), and its card [line] from the feature's
-     * properties and the [Facts] at hand.
+     * properties and the [Facts] at hand. T399: [idProp] names the feature property that holds the thing's own id (a
+     * waypoint's), so the card can act on it; null for marks the card only names.
      */
     class Mark(
         val key: String,
@@ -62,6 +64,7 @@ object MapMarks {
         val help: String?,
         val matchProp: String? = null,
         val matchValues: Set<String> = emptySet(),
+        val idProp: String? = null,
         val line: (props: (String) -> String?, facts: Facts) -> String = { _, _ -> name },
     ) {
         fun matches(props: (String) -> String?): Boolean = matchProp == null || props(matchProp) in matchValues
@@ -85,6 +88,10 @@ object MapMarks {
     private fun trackMark(key: String, name: String, kinds: Set<String>, layers: List<String>, colour: String) =
         Mark(key, name, layers, colour, "map.marks.track", "kind", kinds) { p, f -> named(name, p("id")?.let(f.trackName)) }
 
+    /** T399: the keys of the marks whose card acts on them (a waypoint's Rename and Delete, [LongPressMenu.markActions]). */
+    const val WAYPOINT = "waypoint"
+    const val TRIP_WAYPOINT = "trip.waypoint"
+
     /** The marks after the position, in their order of precedence (see the KDoc above). */
     val MARKS: List<Mark> = listOf(
         Mark("search", "Search result", listOf(SearchMarker.DOT, SearchMarker.HALO, SearchMarker.LABEL), "#d0352b", "map.marks.search") { p, _ -> named("Search result", p("name")) },
@@ -92,10 +99,10 @@ object MapMarks {
         Mark("wayDown", "Lower ground", listOf(WayDownWatch.END), "#1f4fa8", "map.marks.wayDown") { _, _ -> "Lower ground, where the way down ends" },
         Mark("viewshed.observer", "Viewpoint", listOf(ViewshedOverlay.OBSERVER), "#12a150", "map.marks.viewshed", "kind", setOf("observer")) { _, _ -> "Viewpoint, the view is worked out from here" },
         Mark("viewshed.peak", "Peak in view", listOf(ViewshedOverlay.PEAK_DOT, ViewshedOverlay.PEAK_NAME), "#ffd400", "map.marks.viewshed") { p, _ -> named("Peak in view", p("name")) },
-        Mark("waypoint", "Waypoint", listOf(TrackOverlay.POINTS, TrackOverlay.LIVE_POINTS, TrackOverlay.LABELS), "#ffd400", "map.marks.track", "kind", setOf("waypoint")) { p, _ ->
+        Mark(WAYPOINT, "Waypoint", listOf(TrackOverlay.POINTS, TrackOverlay.LIVE_POINTS, TrackOverlay.LABELS), "#ffd400", "map.marks.track", "kind", setOf("waypoint"), idProp = "id") { p, _ ->
             named("Waypoint", p("name")?.takeIf { it.isNotBlank() } ?: "no name yet")
         },
-        Mark("trip.waypoint", "Trip waypoint", listOf(TripOverlay.POINTS, TripOverlay.LABELS), "#ffd400", "map.marks.trip", "kind", setOf("wpt")) { p, _ ->
+        Mark(TRIP_WAYPOINT, "Trip waypoint", listOf(TripOverlay.POINTS, TripOverlay.LABELS), "#ffd400", "map.marks.trip", "kind", setOf("wpt"), idProp = "id") { p, _ ->
             named("Trip waypoint", p("name")?.takeIf { it.isNotBlank() } ?: "no name yet")
         },
         trackMark("track.head", "Track head", setOf("current"), listOf(TrackOverlay.LIVE_POINTS), "#d01c8b"),
@@ -157,9 +164,12 @@ object MapMarks {
 
     fun elsewhereOf(id: String): Elsewhere? = ELSEWHERE.firstOrNull { id == it.prefix || (it.prefix.endsWith("-") && id.startsWith(it.prefix)) }
 
-    /** A mark found under a press: its [mark], its card [line], the [layer] it was found in and its distance in [px]. */
-    class Hit(val mark: Mark, val line: String, val layer: String, val px: Float) {
-        fun json(): Map<String, Any?> = linkedMapOf("key" to mark.key, "line" to line, "layer" to layer, "px" to Math.round(px * 10) / 10.0)
+    /**
+     * A mark found under a press: its [mark], its card [line], the [layer] it was found in and its distance in [px]; T399: the
+     * thing's own [id] when its mark carries one ([Mark.idProp]).
+     */
+    class Hit(val mark: Mark, val line: String, val layer: String, val px: Float, val id: String? = null) {
+        fun json(): Map<String, Any?> = linkedMapOf("key" to mark.key, "line" to line, "layer" to layer, "px" to Math.round(px * 10) / 10.0, "id" to id)
     }
 
     /**
@@ -167,7 +177,7 @@ object MapMarks {
      * its mark's layers (a dot and its label) is kept once, at its nearest. The card names the first.
      */
     fun ordered(hits: List<Hit>): List<Hit> =
-        hits.sortedWith(compareBy<Hit> { h -> MARKS.indexOfFirst { it.key == h.mark.key } }.thenBy { it.px }).distinctBy { it.mark.key to it.line }
+        hits.sortedWith(compareBy<Hit> { h -> MARKS.indexOfFirst { it.key == h.mark.key } }.thenBy { it.px }).distinctBy { Triple(it.mark.key, it.line, it.id) }
 
     /** The facts the app has at hand: a track's name from the track store (one row; main thread is fine). */
     private fun facts(): Facts = Facts(trackName = { id -> runCatching { Tracking.readyOrNull?.store?.summary(id)?.name }.getOrNull() })
@@ -195,7 +205,7 @@ object MapMarks {
                     val px = if (g == null) 0f else map.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(g.latitude(), g.longitude())).let {
                         kotlin.math.hypot((it.x - p.x).toDouble(), (it.y - p.y).toDouble()).toFloat()
                     }
-                    hits += Hit(m, m.line(props, facts), layer, px)
+                    hits += Hit(m, m.line(props, facts), layer, px, m.idProp?.let(props)) // T399: the waypoint's id
                 }
             }
         }
@@ -226,7 +236,7 @@ object MapMarks {
                 "unnamed" to layers.filter { it["name"] == null }.map { it["id"] },
                 "order" to ALL.map { it.key },
                 "table" to ALL.map { m ->
-                    linkedMapOf("key" to m.key, "name" to m.name, "layers" to m.layers, "match" to m.matchProp?.let { mapOf(it to m.matchValues.sorted()) }, "colour" to m.colour, "help" to m.help)
+                    linkedMapOf("key" to m.key, "name" to m.name, "layers" to m.layers, "match" to m.matchProp?.let { mapOf(it to m.matchValues.sorted()) }, "colour" to m.colour, "help" to m.help, "idProp" to m.idProp)
                 },
             )
             if (lat != null && lon != null) {
@@ -264,7 +274,8 @@ internal fun MarkHelpIcon(key: String?) {
 internal val MAP_MARK_KINDS_HELP: List<HelpText> = listOf(
     HelpText("map.marks.track", "Track marks", "The map: long-press a track's dot or waypoint") {
         "A recorded track starts at a green dot and ends at a red one; while it records, its newest point is magenta. " +
-            "Dashes bridge a gap where no position was recorded, drawn straight. Yellow dots with a dark ring are waypoints."
+            "Dashes bridge a gap where no position was recorded, drawn straight. Yellow dots with a dark ring are waypoints; " +
+            "a long-press on one offers Rename and Delete." // T399
     },
     HelpText("map.marks.trip", "Trip marks", "The map: long-press a trip's point") {
         "A trip shows its points in order: green for the start, red for the end, numbered white dots for the points " +
