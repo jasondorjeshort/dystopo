@@ -147,7 +147,10 @@ does not run exempt), the phone is offline, the public map source's 3,000 tiles 
 for downloads is full; the rest go through the online fetcher inside `DirectSources.download` (the source's download
 permits, at most 4 requests at once, the app's User-Agent) on 4 threads, stopped at its 50 MB. Everything obtained is
 kept as an area kept as tiles (state `done`, pinned): the disc of the range from the coarsest band to z12 with the
-elevation capped at z0 (`OnlinePeaks.areaFor`, so it claims no elevation tile), its manifest the vector tiles it holds,
+elevation capped at z0 (`OnlinePeaks.areaFor`, so it claims no elevation tile), its manifest the vector tiles it holds
+under a cache route of their own (`<source>/peaks/z/x/y.pbf`, `OnlinePeaks.ROUTE`: a map tile already cached is copied, one
+fetched for the names leaves the map's keys, so the map's lookup and its "viewed earlier" never count them; its pins hold
+that route alone, `Areas.isPinned`, never the map's tiles in its disc),
 named "Peak names, 30 km around Liberty Cap" (the point's name, the feature in the kept z12 tile, or its coordinates). It
 is listed in Offline maps and removed as any area is (`Areas.peakNames`: a row of its own kind, which is no map: the
 holdings, the lookup and tile serving, the chip's "on this phone", search and the no-map message leave it out), and the next press there reads it through `sourcesOf` (kind

@@ -53,6 +53,13 @@ object OnlinePeaks {
     /** The finest zoom the peak read asks for ([io.github.jasondorjeshort.dystopo.dem.Viewshed.readPeaks]' near band). */
     const val MAX_ZOOM = 12
 
+    /**
+     * T403's fix round (a peak names row is no map): the cache route the kept tiles sit under (`<source>/peaks/z/x/y.pbf`), apart
+     * from the map's `osm` tiles, so the map's lookup, its cache member and the chip's "viewed earlier" never see them; the
+     * record's manifest names this route, so its pins, coverage and Remove find them.
+     */
+    const val ROUTE = "peaks"
+
     /** [HorizonData.PeakRead.kinds]' word for the names a kept online read gave. */
     const val KIND = "online"
 
@@ -148,6 +155,9 @@ object OnlinePeaks {
 
     private val app: DystopoApp get() = DystopoApp.instance
 
+    /** The cache key prefix the kept tiles are written under: the fetcher's first source's, for [ROUTE]. */
+    private fun keyPrefix(fetcher: OnlineFetcher): String = fetcher.sourceList.first().prefix(ROUTE)
+
     /** The view's reach as the viewshed's sheet says it ("30 km", "19 mi"), for the record's name. */
     private fun rangeText(rangeM: Double): String =
         io.github.jasondorjeshort.dystopo.app.viewshed.ViewshedText.range(Math.round(rangeM / 1000).toInt(), AppSettings.units)
@@ -160,7 +170,7 @@ object OnlinePeaks {
         val z = MAX_ZOOM
         val x = Math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(lon, z)).toInt()
         val y = Math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(lat, z)).toInt()
-        val bytes = fetcher.cachedOnly(AreaManifest.ROUTE_OSM, "$z/$x/$y.pbf")?.let(OnlineFetcher::gunzipIfNeeded) ?: return@runCatching null
+        val bytes = OnlineService.get(app).cache.get("${keyPrefix(fetcher)}/$z/$x/$y.pbf") ?: return@runCatching null
         io.github.jasondorjeshort.dystopo.dem.Viewshed.readPeaks(
             { tz, tx, ty -> if (tz == z && tx == x && ty == y) bytes else null }, lat, lon, HorizonData.FEATURE_PRESS_M, z,
             io.github.jasondorjeshort.dystopo.dem.Viewshed.KNOWN_HEIGHT_CLASSES,
@@ -184,12 +194,14 @@ object OnlinePeaks {
         if (wanted.isEmpty()) return done(Result(0, 0, 0, 0, 0, 0, 0, SystemClock.elapsedRealtime() - t0, null, limitMb, null, null, 0, ua, direct))
         if (fetcher == null) return done(Result(wanted.size, 0, 0, 0, 0, 0, 0, SystemClock.elapsedRealtime() - t0, Refusal.NO_SOURCE, limitMb, null, null, 0, ua, direct))
 
-        // 1. What the online cache holds already (no request).
+        // 1. What the phone holds already (no request): a kept read's tile, else the map's cached one (copied, left in place).
+        val cache = service.cache
+        val keyOf = { t: Tile -> "${keyPrefix(fetcher)}/${t.path}" }
         val kept = ArrayList<Tile>()
         var keptBytes = 0L
         val toFetch = ArrayList<Tile>()
         for (t in wanted) {
-            val b = runCatching { fetcher.cachedOnly(AreaManifest.ROUTE_OSM, t.path) }.getOrNull()
+            val b = runCatching { cache.get(keyOf(t)) ?: fetcher.cachedOnly(AreaManifest.ROUTE_OSM, t.path)?.let(OnlineFetcher::gunzipIfNeeded)?.also { cache.put(keyOf(t), it) } }.getOrNull()
             if (b != null) { kept += t; keptBytes += b.size } else toFetch += t
         }
         val fromCache = kept.size
@@ -229,6 +241,9 @@ object OnlinePeaks {
                     try {
                         when (val f = DirectSources.download { fetcher.get(AreaManifest.ROUTE_OSM, t.path, OnlineFetcher::gunzipIfNeeded) }) {
                             is Fetch.Hit -> {
+                                cache.put(keyOf(t), f.bytes)
+                                // Fetched for the names, not viewed: out of the map's own keys (a tile the map had stays).
+                                if (!f.cached) fetcher.sourceList.forEach { s -> cache.remove("${s.prefix(AreaManifest.ROUTE_OSM)}/${t.path}") }
                                 fetched += t
                                 if (!f.cached) {
                                     val n = f.bytes.size.toLong()
@@ -265,11 +280,11 @@ object OnlinePeaks {
 
         // 4. Kept as an area kept as tiles: pinned, listed, removable; the next press reads it.
         val name = old?.name ?: nameFor(label ?: featureNear(fetcher, lat, lon), rangeText(rangeM), lat, lon)
-        val sets = setsOf(kept, old?.let { r -> Areas.manifest(r.id)?.tiles(AreaManifest.ROUTE_OSM)?.tiles }.orEmpty())
+        val sets = setsOf(kept, old?.let { r -> Areas.manifest(r.id)?.tiles(ROUTE)?.tiles }.orEmpty())
         val total = sets.values.sumOf { it.size }
         val allBytes = (old?.bytes ?: 0L) + keptBytes
         val item = TilesItem(
-            AreaManifest.ROUTE_OSM, "pbf", "/osm/{z}/{x}/{y}.pbf", sets,
+            ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf", sets,
             sets.entries.sumOf { (z, s) -> s.size * AreaManifest.estimate(AreaManifest.ROUTE_OSM, z) }, fetchedBytes = allBytes,
         )
         val named = area.withName(name)

@@ -284,8 +284,12 @@ object Areas : VersionPins {
      */
     fun isPinned(key: String): Boolean {
         awaitLoaded() // before the app is up (unit tests) nothing is pinned; T267: the records read, not only begun
-        return current.isPinned(key)
+        // T403: a peak names row pins only its own route's tiles (`<source>/peaks/...`), never the map's tiles in its disc.
+        return current.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peakPins.isPinned(key))
     }
+
+    /** T403: the covers of the peak names rows ([peakNames]), which pin their own route only ([isPinned]). */
+    @Volatile private var peakPins: AreaPins = AreaPins.NONE
 
     /** T236: the covers of the tile areas on the one list, built again only when [list] changes ([isRecorded]). */
     @Volatile private var recordedPins: Pair<List<Record>, AreaPins>? = null
@@ -809,12 +813,14 @@ object Areas : VersionPins {
 
     private fun changed(save: Boolean = true) {
         val all = records.values.toList()
-        val pinned = all.filter { it.pinned && it.pack == null }
+        val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
+        val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
+        peakPins = AreaPins(peakCovers)
         // T140: an opaque record pins its box at the zooms the heap allows ([opaquePinArea]): a newer kind may be far larger.
         val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) } } +
             transient.values.map { it.first }
-        val same = covers == pinCovers
-        pinCovers = covers
+        val same = covers + peakCovers == pinCovers // T403: the peak names rows' covers count too (the pinned bytes)
+        pinCovers = covers + peakCovers
         // T95: with the versions; T170: and a medium area's elevation cap (DEM tiles past it are not pinned).
         val versions = pinned.map { it.versions } + transient.values.map { it.second }
         val demTops = pinned.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } }

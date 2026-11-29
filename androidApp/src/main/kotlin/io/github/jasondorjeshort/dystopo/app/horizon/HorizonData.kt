@@ -230,9 +230,12 @@ object HorizonData {
         val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all().filter { io.github.jasondorjeshort.dystopo.app.areas.Areas.keptWhole(it) } }
             .onFailure { android.util.Log.w("Dystopo", "horizon peaks: areas not read", it) }.getOrDefault(emptyList())
             .mapNotNull { r ->
-                val item = runCatching { io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorItem(r) }.getOrNull() ?: return@mapNotNull null
+                val peaks = OnlinePeaks.isPeakRecord(r) // T403: its tiles sit under their own route, apart from the map's
+                val item = runCatching {
+                    if (peaks) io.github.jasondorjeshort.dystopo.app.areas.Areas.manifest(r.id)?.tiles(OnlinePeaks.ROUTE) else io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorItem(r)
+                }.getOrNull() ?: return@mapNotNull null
                 if (item.tiles.isEmpty()) return@mapNotNull null
-                val pre = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.prefixes(r)
+                val pre = if (peaks) io.github.jasondorjeshort.dystopo.app.areas.Areas.keyPrefixes(OnlinePeaks.ROUTE, r.source) else io.github.jasondorjeshort.dystopo.app.search.AreaTiles.prefixes(r)
                 PeakSource(areaHolding(r.name, r.heldArea, item.tiles), online = OnlinePeaks.isPeakRecord(r)) { z, x, y -> io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorTile(r, z, x, y, pre, item.ext) }
             }
         return maps + areas
