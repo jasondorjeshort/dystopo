@@ -26,3 +26,20 @@ against a fixed scene.
 - The fixture's size and whether a recording of real traffic may be committed (the feed's terms; a synthetic window
   with the same shape if not).
 - Which steps of `tools/android-ui.py` and which a11y screens take it.
+
+Plan: one pass; the fixture exists and stays synthetic. The registry settles the first gap: `sources.json`,
+`adsblol-live`, `allowedUses` says a recording is kept on the developer's machine, "never committed or published". The
+synthetic set `shared/src/commonTest/resources/aircraft/rainier-replay.json` (T311) is already what the `flights` and
+`horizonflights` steps post to `POST /aircraft/replay`; the frames move because the replay is "played from now"
+(`ReplaySource(replay, startMs)` reads the frame at the wall clock's elapsed time, and the marks are moved up to now
+between polls). (1) `shared/.../aircraft/AircraftSource.kt`: `ReplaySource` takes an optional held second; with it
+every poll returns the frame at that second, and the poller (`androidApp/.../app/aircraft/AircraftPoller.kt`) pins
+the clock its marks and ages read to the same instant, so nothing moves and the fixture's 38 s old position stays
+hollow. `POST /aircraft/replay?holdS=<s>` sets it; `GET /aircraft` reports it. A shared test: two polls a minute
+apart give the same aircraft at the same places and ages. (2) `tools/android-ui.py`: one constant beside
+`REPLAY_UNDULATION_M`; every step that posts the replay passes it (`flights`, `horizonflights`, the Panorama's flights
+step, found by a search for `aircraft/replay`; the same in `tools/android-a11y.py` where a screen shows flights), and
+each stops the replay on its way out, the error path included. (3) Verify: the flight steps run twice on one emulator
+into two folders; `python -I tools/sweep-diff.py` over the two reads those frames unchanged; the frames viewed. Docs:
+the KDoc of `AircraftRoutes.kt`, the debug routes' reference page. Out of scope: a fixture cut from real traffic, the
+live feed, the fake sky for the GPS frames (related).
