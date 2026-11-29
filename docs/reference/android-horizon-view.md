@@ -88,8 +88,9 @@ through the same fetcher, so the same Mobile data and session limit rules); then
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
 zoom is the deepest map's whose box holds the point (capped at z14), else the online source's. The terrain line names what
 answered: "Terrain: highest 31° toward NE, 3.2 km away; from the 2 offline maps and the online source." ("offline map",
-"2 offline maps", "online source", or a map and the online source; before T340 it read one map, the primary first, and
-said "from the online."). A horizon kept from before a map opened or closed is swept again, and so is one lacking cells
+"2 offline maps", "online source", or a map and the online source; T396: a downloaded area's cells read "downloaded
+area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`); before T340 it
+read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, and so is one lacking cells
 (or none at all) once the network comes back (`TerrainRead.Epoch`). `GET /horizon` `horizon.terrain`: `text`, `maps`,
 `online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`. From a summit the highest angle is negative: at
 Mount Rainier's summit it reads -1° from the maps and from the online source alike, which is the ground falling away
@@ -111,7 +112,8 @@ asks for it (ADR 0071: no tile is read at a start, after a download or in the ba
 (`dystopo-horizon-peaks`; the Panorama's `dystopo-panorama`; a long press's on a thread of its own), never the main
 thread. The Panorama and a long press's named feature read through the same rule. The Peaks line ends with the maps that
 gave the names ("Names from the offline map rainier-wide.", "... maps A and B.", "Names from 3 offline maps."; an area by
-its name as its Offline maps row shows it, "Names from the offline map Paradise tiles."; `peaks.maps` in `GET /horizon`,
+its name as its Offline maps row shows it and, T396, by its kind: "Names from the downloaded area Paradise tiles.", "Names
+from the offline map rainier and the downloaded area Paradise tiles."; `peaks.maps` in `GET /horizon`,
 T378: `peaks.sources` each map's `name` and `kind` (`map`, `area`, `overview`) and `peaks.areaTilesRead`, the tiles areas
 answered) and tested on the same terrain and profile
 (`Viewshed.peaks(terrain, horizon, peaks)`, the overload on a `HorizonProfile`: no viewshed sweep), once per horizon on
@@ -156,7 +158,10 @@ touch target above the four-segment switch reaches 3 dp into it) and `android-a1
 The owner, 2026-11-20: the skyline is computed from the DEM for any point, but a view of another place must never be read
 as your own sky. "Sky from here" on the long-press card (after "What can I see from here"; `tracking/LongPressMenu.kt`)
 opens the view for the pressed point: on a named feature (a peak, a saddle or a pass of the pack's `mountain_peak` layer,
-z13 then z12 as T197 reads them) within a fingertip or 100 m, at the feature and named (`HorizonData.pointFor`). The terrain's
+z13 then z12 as T197 reads them) within a fingertip or 100 m, at the feature and named (`HorizonData.pointFor`; T396: with the
+feature's tagged height, `point.tagM`, so T397's summit rule may stand the view on the tag when it lies within 50 m of the
+DEM; `horizon.observer` says how the ground was chosen). The viewshed's press stands on a named feature the same way
+(`android-app.md`, What can I see from here). The terrain's
 horizon, the peaks and the sun are the point's (`Gnss.horizonAt(lat, lon)`; T321: up to `Gnss.HORIZON_KEEP`, 3, horizons
 are kept, the least recently used dropped first but never the one at the fix, so "Back to here" and a hop between points
 sweep nothing again); the Satellites and Flights layers do not draw there (the GNSS the phone hears, the poll centred on its fix),
