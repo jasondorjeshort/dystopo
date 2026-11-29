@@ -43,6 +43,11 @@ object DirectPrefs {
 
     fun maxZoom(c: Context): Int = prefs(c).getInt("maxZoom", DirectSources.DEFAULT_MAX_ZOOM)
 
+    /** T404, debug builds only (`POST /firstrun/direct?firstZoom=`): the view's first level ([DirectSources.firstZoom]). */
+    fun firstZoom(c: Context): Int = if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG_ENDPOINTS) DirectSources.DEFAULT_FIRST_ZOOM else prefs(c).getInt("firstZoom", DirectSources.DEFAULT_FIRST_ZOOM)
+
+    fun setFirstZoom(c: Context, z: Int) = prefs(c).edit().putInt("firstZoom", z).apply()
+
     /**
      * T123, debug builds only ([io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG_ENDPOINTS]; null in a release
      * build whatever was stored): the scheme and host OpenFreeMap tiles are fetched from instead

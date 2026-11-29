@@ -341,7 +341,8 @@ class RegionDownload(private val service: OnlineService, private val app: Dystop
             PackManager.get(app).importFiles(local.outputs().map { file ->
                 PackManager.ImportSource(file.name, file.length()) { file.inputStream() }
             }, packName)
-            local.cleanUp()
+            // T404: the elevation is sharpened behind to the download's depth, then replaces the coarse archive (one style load).
+            if (local.sharpens) Thread({ local.sharpenInstalled(PackManager.get(app)) { build = it } }, "online-region-sharpen").apply { isDaemon = true }.start() else local.cleanUp()
             note = "built on this phone from public sources"
             recordArea(DirectSources.SERVER, packName)
             state = "done"
