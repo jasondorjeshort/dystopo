@@ -104,7 +104,8 @@ Each a task of its own; the first two can go in one wave (different files), the 
    `POST /viewshed` at Liberty Cap lists peaks (`peakTiles` > 0, Columbia Crest in view); with direct sources, no pack
    and no area, the Horizon view at Liberty Cap names peaks from the online tiles and is "At Liberty Cap". Question
    for the owner first: should the viewshed also read the online DEM (T340's open question), or keep "download first"
-   with no pack and no area? (a) read online, capped like the Horizon view (recommended); (b) keep offline only.
+   with no pack and no area? (a) read online, capped like the Horizon view (recommended); (b) keep offline only. Answered (the owner,
+   2026-11-29): "Read online".
 2. **The viewpoint stands on the summit.** Owns: `shared/.../dem/Horizon.kt`, `shared/.../dem/Viewshed.kt`, a test
    in `shared/src/commonTest/.../dem/`, `androidApp/.../gnss/Gnss.kt` (`sweep`), `androidApp/.../horizon/HorizonData.kt`
    (`pointFor` carries the feature's tag), `androidApp/.../viewshed/ViewshedSession.kt` (the long press on a named
@@ -119,7 +120,7 @@ Each a task of its own; the first two can go in one wave (different files), the 
    `androidApp/.../areas/AreaDownload.kt` (the plan's DEM rows), `docs/reference/android-online.md`, `docs/PLANNING.md`
    (design). At least: an area download in direct mode renders its z13-14 DEM rows from the sources rather than storing
    z12 upsampled (or stops at z12 and says so); the view's own cap is the owner's choice of cost: (a) z13 for views,
-   z14 for downloads (recommended); (b) z14 for both; (c) keep z12. Done when: a full-detail area downloaded in direct
+   z14 for downloads (recommended); (b) z14 for both; (c) keep z12. Answered (the owner, 2026-11-29): "z14 for both". Done when: a full-detail area downloaded in direct
    mode at Rainier gives the Horizon view ground at Gibraltar Rock within 1 m of 3861.5 (3847.7 now), with the bytes
    and the render time per view and per area in the report.
 4. Small, any wave: the elevation credit names the tiles' provenance (3DEP at Rainier, no Copernicus) instead of the
