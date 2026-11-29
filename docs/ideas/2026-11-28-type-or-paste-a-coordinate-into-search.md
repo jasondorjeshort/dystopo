@@ -26,3 +26,22 @@ a test can round-trip every format.
 - How lenient the reader is: a comma as the decimal mark, missing hemisphere letters, a UTM text with spaces or
   labels (the privacy scanner's follow-ups of T388 list the same shapes).
 - Whether pasting a position anywhere else (a share into the app, a `geo:` link) uses the same reader.
+
+Plan: one implementer (Opus-class), built and shown (ADR 0031). (1) `shared/.../geo/`, pure and beside
+`CoordinateFormat.kt`: a reader from text to a latitude and longitude, or null, for all four formats whatever the
+setting: decimal degrees, degrees and minutes, degrees minutes seconds, and UTM (zone with a band letter or a
+hemisphere, easting, northing; the inverse of `CoordinateText.utm`, which the pass adds). Lenient where the meaning
+is plain: hemisphere letters before or after or a sign, degree and minute marks or spaces or `d m s`, a comma as the
+decimal mark only where another separator divides the two numbers, either order when the letters say which, latitude
+first without them, the labels and spacings the app's own formatter and T388's privacy scanner follow-ups list.
+Strict where a place name could be meant: two bare whole numbers, a year, a gate or a road number are not a position;
+out-of-range values are not one. Tests: every format written by `CoordinateText.format` reads back within its last
+digit over public points (Rainier, Mont Blanc, a southern and an eastern one, the antimeridian, a zone edge), and a
+list of texts that must stay names. (2) The app: when the search box's text reads as a position, the first result is
+"Position" with the text as the Coordinate format setting writes it; a tap moves the map there and puts up the
+long-press card (Route to here, Waypoint here). It works with no offline map and no index, and the box's "Search
+needs an offline map" line does not show for it (`androidApp/.../app/search/PlaceSearch.kt`, `SearchUi`).
+(3) Agent-testable: `GET /search?q=` gains `position` (`lat`, `lon`, `text`, `readAs`), `POST /search/select` takes
+it as result 0; lines in `tools/search-tour.txt`; a `features` frame of the result and the card at Rainier. The
+report carries the strings and the frames. Out of scope: a `geo:` link or text shared into the app (the same reader,
+a later pass through `DeepLink.kt`), other reference systems, the web viewer's search box.
