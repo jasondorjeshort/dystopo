@@ -26,7 +26,8 @@ import java.util.concurrent.TimeUnit
  *   `chosenBy` `bilinear|localTop|tag`, `bilinearM`, `topM`, `topDistanceM`, `topBearingDeg`, `tagM`), `seenWithin300mPct`,
  *   `nearRingBearings`; `terrain` (the merged read, the online source included: `text`, `maps`, `online`, `complete`,
  *   `cells` by source, `tiles`, `bytes`, `onlineAsked`, `onlineTiles`, `onlineBytes`); `peakMaps` and `peakSources` (`name`,
- *   `kind` `map|area|overview`: the sources whose tiles gave the names, `HorizonData.readPeaksAt`'s); `timingsMs` adds
+ *   `kind` `map|area|overview|online`: the sources whose tiles gave the names, `HorizonData.readPeaksAt`'s); T403: `peakOnline`
+ *   (the online read of the names, `OnlinePeaks.Result.json`: tiles, bytes, `maxInFlight`, `userAgent`, `refusal`; null when none ran); `timingsMs` adds
  *   `featureMs` (the feature's lookup); `strings` adds `read` (the line of what was read) and `noPeaks` (the line with no
  *   peak listed).
  * - `POST /viewshed?lat=&lon=[&km=10|30|100][&radius=<m>][&wait=1|0]` or `?from=position`: what the long-press action (or

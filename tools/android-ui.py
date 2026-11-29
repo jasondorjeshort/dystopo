@@ -6019,7 +6019,7 @@ def peaks_tiles_step(dev, args):
 # stands there under T397's summit rule. With the Rainier pack off: (1) an area around the summit kept as tiles with its
 # elevation (`dem=1`, named as the finding's case B): the viewshed at Liberty Cap stands on it, lists peaks from the area
 # (Columbia Crest among them) and its sheet says "downloaded area" (frame `viewshed-summit`); (2) no area and the direct
-# sources: the viewshed answers from online elevation (its bytes and seconds reported) and says names need a downloaded map
+# sources: the viewshed answers from online elevation (its bytes and seconds reported) and (T403) reads the names online
 # (frame `viewshed-online`). Like peaks-tiles, the step drives the debug build beside the release one.
 VIEWSHED_AT = (46.86302, -121.77489)  # Liberty Cap's node on the Rainier pack (a public summit), where a press stands
 VIEWSHED_FEATURE = "Liberty Cap"
@@ -6077,7 +6077,7 @@ def viewshed_step(dev, args):
     sheet reads "Names from the downloaded area Summit tiles." (`viewshed-summit`; the fixture's Paradise area is deleted
     first, so the summit's area alone gives the names). Then
     no area and the direct sources: the viewshed at the same press answers from online elevation (`terrain.online`, its
-    `onlineBytes` and `demMs` reported: cold on a fresh emulator) and says names need a downloaded map (`viewshed-online`).
+    `onlineBytes` and `demMs` reported: cold on a fresh emulator) and (T403) reads the names online (`viewshed-online`).
     Watches for the open finding of 2026-11-27 (an area's elevation source missing from a terrain read, its cells served by
     the online member from the same cache keys): `areaInRead` and the elevation sentence are reported, not asserted; the read
     waits VIEWSHED_SEED_WAIT_S after the seed (the area list's memo)."""

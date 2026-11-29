@@ -148,6 +148,25 @@ object OnlinePeaks {
 
     private val app: DystopoApp get() = DystopoApp.instance
 
+    /** The view's reach as the viewshed's sheet says it ("30 km", "19 mi"), for the record's name. */
+    private fun rangeText(rangeM: Double): String =
+        io.github.jasondorjeshort.dystopo.app.viewshed.ViewshedText.range(Math.round(rangeM / 1000).toInt(), AppSettings.units)
+
+    /**
+     * The named feature (a peak, a saddle: T197's classes) within [HorizonData.FEATURE_PRESS_M] of the point in the z12 tile the
+     * read just kept there, for the record's name when the press had none (no offline source knew the feature before the read).
+     */
+    private fun featureNear(fetcher: OnlineFetcher, lat: Double, lon: Double): String? = runCatching {
+        val z = MAX_ZOOM
+        val x = Math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(lon, z)).toInt()
+        val y = Math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(lat, z)).toInt()
+        val bytes = fetcher.cachedOnly(AreaManifest.ROUTE_OSM, "$z/$x/$y.pbf")?.let(OnlineFetcher::gunzipIfNeeded) ?: return@runCatching null
+        io.github.jasondorjeshort.dystopo.dem.Viewshed.readPeaks(
+            { tz, tx, ty -> if (tz == z && tx == x && ty == y) bytes else null }, lat, lon, HorizonData.FEATURE_PRESS_M, z,
+            io.github.jasondorjeshort.dystopo.dem.Viewshed.KNOWN_HEIGHT_CLASSES,
+        ).minByOrNull { io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(lat, lon, it.lat, it.lon) }?.name
+    }.getOrNull()
+
     /**
      * Reads [wanted] (the tiles no offline source answered for a view at [lat], [lon] to [rangeM]) as described in the class
      * comment and keeps what it obtained; [label] names the record (the point's name). Any thread but the UI one.
@@ -245,7 +264,7 @@ object OnlinePeaks {
         }
 
         // 4. Kept as an area kept as tiles: pinned, listed, removable; the next press reads it.
-        val name = old?.name ?: nameFor(label, HorizonText.range(AppSettings.units, rangeM), lat, lon)
+        val name = old?.name ?: nameFor(label ?: featureNear(fetcher, lat, lon), rangeText(rangeM), lat, lon)
         val sets = setsOf(kept, old?.let { r -> Areas.manifest(r.id)?.tiles(AreaManifest.ROUTE_OSM)?.tiles }.orEmpty())
         val total = sets.values.sumOf { it.size }
         val allBytes = (old?.bytes ?: 0L) + keptBytes

@@ -136,6 +136,33 @@ under the heading and its name in the link colour; a second tap, the line's × o
 peaks read from 47 tiles in 0.6 s, 20 on the skyline, 6 named under T308's rule (Little Tahoma, Unicorn Peak, Plummer
 Peak, Chutla Peak, Osborne Mountain, Mount Rainier); T309's figures are in its merge commit.
 
+**Peak names from the online map** (T403; `horizon/OnlinePeaks.kt`; the owner, 2026-11-29: "Get them from openfreemap or
+osm, but cache for offline download", ADR 0060's line "Peak names for a view"). The Horizon view and the viewshed
+(`HorizonData.readPeaksAt(..., online = true)`; not the Panorama yet) hand the tiles no open map and no area answered
+(`PeakRead.unanswered`, `Viewshed.readPeaks`' bands: about 110 tiles at 30 km, 240 at 100 km) to `OnlinePeaks.read`, an
+offline download the press starts: the tiles the online cache holds are taken first with no request
+(`OnlineFetcher.cachedOnly`); before any request it is refused with a sentence when no online source is in use, mobile
+data is off for it, the session's online data limit is reached (the read counts in that limit: unlike an area download it
+does not run exempt), the phone is offline, the public map source's 3,000 tiles a download would be passed, or the space
+for downloads is full; the rest go through the online fetcher inside `DirectSources.download` (the source's download
+permits, at most 4 requests at once, the app's User-Agent) on 4 threads, stopped at its 50 MB. Everything obtained is
+kept as an area kept as tiles (state `done`, pinned): the disc of the range from the coarsest band to z12 with the
+elevation capped at z0 (`OnlinePeaks.areaFor`, so it claims no elevation tile), its manifest the vector tiles it holds,
+named "Peak names, 30 km around Liberty Cap" (the point's name, the feature in the kept z12 tile, or its coordinates). It
+is listed in Offline maps and removed as any area is, and the next press there reads it through `sourcesOf` (kind
+`online`) with no request, also offline; a second read at the same place and range adds to the same record. The line then
+ends "Names from the online map, kept on this phone." (after the others: "... the offline map wide and the online map,
+kept on this phone."); refused, it reads "No peak names: " and the reason ("the online data limit for this session (300
+MB) is reached. Raise it in Settings › Sources, or download an area here.", "the phone is offline. Connect once and the
+names are kept on this phone for offline use, or download an area here.", "mobile data is turned off for the online map
+in Settings › Sources.", "the online map did not answer. Try again in a minute."; the viewshed's "No named peaks: " and
+the same); with no source and no refusal "No peak names here: no offline map, downloaded area or online map has any."
+`GET /horizon` `peaks.online` and `POST /viewshed` `result.peakOnline` (`OnlinePeaks.Result.json`): `wanted`,
+`fromCache`, `fetched`, `missing`, `failed`, `bytes`, `maxInFlight`, `parallel`, `ms`, `refusal`
+(`noSource|mobileDataOff|limit|offline|cap|budget|noAnswer`), `reason`, `area`, `name`, `keptTiles`, `userAgent`,
+`direct`, `stoppedAtCap`, `lastError`; null when no read ran. One read at a time; only a press starts one. The sweep's
+`features-sky` step `peaks-online` (frames `viewshed-online-names`, `horizon-online-names`, `viewshed-online-limit`).
+
 **Sun** (`HorizonData.sunFor`, `shared/.../horizon/SunPath.kt`): the day's path at the point (the date whose solar noon
 it is, `Sun.dayAt`, or a `date=` from the debug route), sampled every 5 minutes down to 1 degree below the horizon and
 drawn at the sun's centre, solid in view and dashed behind the terrain, with a dot and the hour (the phone's zone) on

@@ -368,7 +368,8 @@ object Areas : VersionPins {
             io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
                 r.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA,
                 io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.maxZoom, a.bounds),
-                io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds),
+                // T403: an elevation cap below its first zoom (a kept peak names read, `OnlinePeaks.areaFor`) holds no elevation.
+                io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds).takeIf { a.demTop >= a.minZoom },
                 io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
                 cells = { _, z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) },
             )
