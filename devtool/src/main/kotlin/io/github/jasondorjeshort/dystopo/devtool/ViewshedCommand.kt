@@ -6,22 +6,31 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.file
+import com.github.ajalt.clikt.parameters.types.int
 import io.github.jasondorjeshort.dystopo.dem.ElevationGrid
+import io.github.jasondorjeshort.dystopo.dem.Horizon
+import io.github.jasondorjeshort.dystopo.dem.Peak
 import io.github.jasondorjeshort.dystopo.dem.PeakView
+import io.github.jasondorjeshort.dystopo.dem.SummitRule
 import io.github.jasondorjeshort.dystopo.dem.Terrain
 import io.github.jasondorjeshort.dystopo.dem.Viewshed
 import io.github.jasondorjeshort.dystopo.dem.ViewshedResult
 import io.github.jasondorjeshort.dystopo.geo.MercatorWindow
+import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.png.TerrariumPngDecoder
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
+import io.github.jasondorjeshort.dystopo.readout.KnownHeights
 import io.github.jasondorjeshort.dystopo.render.Hillshade
 import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
+import io.github.jasondorjeshort.dystopo.tiles.ShadeTiles
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import java.awt.BasicStroke
@@ -40,6 +49,12 @@ import kotlin.math.roundToLong
  * as the phone's overlay over the hillshade (visible ground green at 35 percent, hidden ground clear, where the data
  * stopped hatched grey), and the named peaks of the outdoors pack in range with distance, true bearing and whether
  * they are in view, as JSON.
+ *
+ * T397: `--summit-rule on` stands the observer on the summit (`SummitRule`: its ground raised to a local top or the
+ * feature's tag, its position unchanged), as the phone's chosen viewpoints do; off (the default) is the baseline.
+ * `--from-peak` stands on a named feature of the pack (its z13 node, as the phone's press finds it, with its name and
+ * tag), `--tiles-max-zoom 12` reads `--source best` as the phone's direct mode does (tiles to that zoom, deeper zooms
+ * bilinear from it), `--horizon` adds the Horizon view's own sweep at the point (z14) with its peaks.
  */
 class ViewshedCommand : CliktCommand(name = "viewshed") {
     override fun help(context: Context) =
@@ -54,15 +69,33 @@ class ViewshedCommand : CliktCommand(name = "viewshed") {
     private val dem by option("--dem", help = "DEM pack (Terrarium PMTiles) to read instead of --source: the data stops at its edge, as on the phone").file(mustExist = true, canBeDir = false)
     private val pack by option("--pack", help = "Outdoors vector pack for the peaks (default out/<area>-outdoors.pmtiles when it exists)").file(mustExist = true, canBeDir = false)
     private val out by option("--out", help = "Output PNG (default out/<area>-viewshed-<range>km.png; the near band beside it as -near.png)").file()
+    private val summitRule by option("--summit-rule", help = "T397: stand on the summit (the ground raised to a local top within one fine cell, at least 20 m, or the feature's tag within 50 m of the DEM; the position unchanged): on, or off (the default, the baseline)").choice("on", "off").default("off")
+    private val summitTag by option("--summit-tag", help = "T397: the observer's tagged height, metres (default: --from-peak's tag)").double()
+    private val fromPeak by option("--from-peak", help = "T397: stand on this named feature of the pack (its z13 node, nearest --from or the area's centre within 15 km), its name and tag passed to the summit rule")
+    private val tilesMaxZoom by option("--tiles-max-zoom", help = "T397: read --source best as z/x/y tiles to this zoom, deeper zooms bilinear from it (12: the phone's direct mode)").int()
+    private val horizonView by option("--horizon", help = "T397: also the Horizon view's sweep at the point (z14 over the same source, the same rule) and its peaks").flag()
 
     override fun run() {
         val box = area?.let { Areas.resolve(it, null).second }
-        val (lat, lon) = from?.let(::parseLatLon)
+        val (lat0, lon0) = from?.let(::parseLatLon)
             ?: box?.let { (it.south + it.north) / 2 to (it.west + it.east) / 2 }
             ?: throw UsageError("--from or --area is required")
         val rangeM = rangeKm * 1000
         if (rangeM <= 0 || rangeM > Viewshed.MAX_RANGE_M) throw UsageError("--range-km must be in (0, ${Viewshed.MAX_RANGE_M / 1000}]")
         val timings = Timings()
+        val packFile = pack ?: area?.let { File("out/$it-outdoors.pmtiles").takeIf { f -> f.isFile } }
+        val packReader = packFile?.let { PmtilesReader.open(FileRangeSource(it), Gzip.decompressors) }
+        val packTile: ((Int, Int, Int) -> ByteArray?)? = packReader?.let { r -> { tz, tx, ty -> synchronized(r) { r.tile(tz, tx, ty) } } }
+        // T397: a named feature stood on as the phone's press finds it (KnownHeights' z13 read), its name and tag kept.
+        val feature: Peak? = fromPeak?.let { want ->
+            val tiles = packTile ?: throw UsageError("--from-peak needs --pack or the area's outdoors pack")
+            Viewshed.readPeaks(tiles, lat0, lon0, 15_000.0, zoom = KnownHeights.READ_ZOOMS.first(), classes = Viewshed.KNOWN_HEIGHT_CLASSES)
+                .filter { it.name.equals(want, ignoreCase = true) }.minByOrNull { TrackStats.distanceM(lat0, lon0, it.lat, it.lon) }
+                ?: throw UsageError("no feature named $want within 15 km")
+        }
+        val lat = feature?.lat ?: lat0
+        val lon = feature?.lon ?: lon0
+        val rule = if (summitRule == "on") SummitRule(summitTag ?: feature?.eleM, feature?.name) else null
         val plan = Viewshed.plan(lat, lon, rangeM)
 
         val provenance = LinkedHashSet<String>()
@@ -75,6 +108,27 @@ class ViewshedCommand : CliktCommand(name = "viewshed") {
                 synchronized(reader) { reader.tile(z, x, y) }
             }
             ({ w -> pyramid.window(w.zoom, w.x0, w.y0, w.width, w.height) })
+        } else if (tilesMaxZoom != null) {
+            // T397: the phone's direct mode: the live server's tiles to that zoom (cached under the cache's live-dem-tiles/),
+            // deeper zooms bilinear from it, as DirectSources.synthesize does.
+            if (source != "best") throw UsageError("--tiles-max-zoom reads --source best only")
+            val dir = Caches.dir("live-dem-tiles/best")
+            val pyramid = DemPyramid(6, tilesMaxZoom!!, TerrariumPngDecoder(ZlibInflate.decompressor, imageIoDecoder), cacheTiles = 512) { z, x, y ->
+                val f = File(dir, "$z/$x/$y.png")
+                val p = File(dir, "$z/$x/$y.prov")
+                if (f.isFile && p.isFile) {
+                    synchronized(provenance) { provenance += p.readText().split(",").filter { it.isNotBlank() } }
+                    f.readBytes()
+                } else {
+                    val d = LiveTiles.generateBest(TileId(z, x, y))
+                    f.parentFile.mkdirs()
+                    f.writeBytes(d.png)
+                    p.writeText(d.provenance.joinToString(","))
+                    synchronized(provenance) { provenance += d.provenance }
+                    d.png
+                }
+            }
+            ({ w -> pyramid.window(w.zoom, w.x0, w.y0, w.width, w.height) })
         } else {
             val src = ElevationSource.byId(source)
             ({ w ->
@@ -85,16 +139,31 @@ class ViewshedCommand : CliktCommand(name = "viewshed") {
             })
         }
         val terrain = timings.time("fetch") { Viewshed.terrain(plan, read) }
-        val result = timings.time("sweep") { Viewshed.compute(terrain, plan, eye) }
+        val result = timings.time("sweep") { Viewshed.compute(terrain, plan, eye, summit = rule) }
 
-        val packFile = pack ?: area?.let { File("out/$it-outdoors.pmtiles").takeIf { f -> f.isFile } }
         val peakZoom = Viewshed.peakZoom(lat, rangeM)
-        val peaks: List<PeakView> = if (packFile != null) {
-            val reader = PmtilesReader.open(FileRangeSource(packFile), Gzip.decompressors)
-            val z = minOf(peakZoom, reader.header.maxZoom)
-            val found = timings.time("peaks.read") { Viewshed.readPeaks({ tz, tx, ty -> synchronized(reader) { reader.tile(tz, tx, ty) } }, lat, lon, rangeM, z) }
-            timings.time("peaks.test") { Viewshed.peaks(terrain, result, found) }
-        } else emptyList()
+        val found: List<Peak>? = if (packReader != null && packTile != null) {
+            val z = minOf(peakZoom, packReader.header.maxZoom)
+            timings.time("peaks.read") { Viewshed.readPeaks(packTile, lat, lon, rangeM, z) }
+        } else null
+        val peaks: List<PeakView> = found?.let { timings.time("peaks.test") { Viewshed.peaks(terrain, result, it) } } ?: emptyList()
+
+        // T397: the Horizon view's own sweep at the point (its z14 fine layer, as Gnss.horizonAt reads), the same rule.
+        val horizonReport: Map<String, Any?>? = if (horizonView) {
+            val z = if (demFile != null) minOf(ShadeTiles.POINT_ZOOM, PmtilesReader.open(FileRangeSource(demFile), Gzip.decompressors).header.maxZoom) else ShadeTiles.POINT_ZOOM
+            val ht = timings.time("horizon.fetch") { Horizon.terrainAround(lat, lon, z, read = read) }
+            val hp = timings.time("horizon.sweep") { Horizon.sweep(ht, lat, lon, observerHeightM = eye, summit = rule) }
+            val cell = WebMercator.metersPerPixel(lat, z)
+            val views = found?.let { Viewshed.peaks(ht, hp, it) } ?: emptyList()
+            val top = hp.highest
+            linkedMapOf(
+                "pointZoom" to z, "cellM" to round1(cell), "observer" to hp.observer.json(),
+                "nearRingBearings" to hp.bearingsRisingWithin(2 * cell),
+                "highestDeg" to round1(hp.angleDeg[top]), "highestBearingDeg" to top, "highestDistanceM" to round1(hp.distanceM[top]),
+                "peaksInView" to views.filter { it.visible }.map { linkedMapOf("name" to it.peak.name, "distanceM" to round1(it.distanceM), "angleDeg" to round1(it.angleDeg), "bearingDeg" to round1(it.bearingDeg)) },
+                "ownFeatureListed" to (feature != null && views.any { it.peak.name == feature.name && it.distanceM <= SummitRule.SELF_NAME_M }),
+            )
+        } else null
 
         val name = area ?: "point"
         val outFile = out ?: File("out/$name-viewshed-${rangeKm.roundToInt()}km.png")
@@ -111,7 +180,14 @@ class ViewshedCommand : CliktCommand(name = "viewshed") {
             "command" to "viewshed", "area" to area, "from" to listOf(lat, lon), "rangeKm" to rangeKm,
             "source" to if (demFile != null) "dem:${demFile.name}" else source,
             "convention" to "visible ground #%06x at opacity %.2f, hidden ground clear, no data hatched #%06x".format(Viewshed.OVERLAY_RGB, Viewshed.OVERLAY_OPACITY, Viewshed.NO_DATA_RGB),
+            "summitRule" to summitRule,
+            "feature" to feature?.let { linkedMapOf("name" to it.name, "kind" to it.kind, "lat" to it.lat, "lon" to it.lon, "eleM" to it.eleM) },
+            "tilesMaxZoom" to tilesMaxZoom,
+            "observer" to result.observer.json(),
+            "nearRingBearings" to result.nearRingBearings,
+            "seenWithin300mPct" to round1(result.seenWithinPct(300.0)),
             "viewshed" to result.json(),
+            "horizon" to horizonReport,
             "terrainLayers" to terrain.layers.map { l ->
                 linkedMapOf("zoom" to l.window.zoom, "width" to l.window.width, "height" to l.window.height,
                     "cellM" to round1(l.window.cellSizeMeters), "untilPx" to l.untilPx.takeIf { it.isFinite() }?.let(::round1),

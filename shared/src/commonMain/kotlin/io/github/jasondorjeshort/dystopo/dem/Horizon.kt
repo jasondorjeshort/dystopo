@@ -387,8 +387,18 @@ class HorizonProfile(
     /** Samples taken over all bearings. */
     val samples: Long,
     val bearingsWithoutData: Int,
+    /** T397: how [groundM] was chosen (the bilinear value unless [summit] lifted it). */
+    val observer: ObserverGround = ObserverGround.bilinear(groundM),
+    /** T397: the summit rule the sweep stood under (null: off, the default); [Viewshed.peaks] leaves its own feature out. */
+    val summit: SummitRule? = null,
 ) {
     val size: Int get() = angleDeg.size
+
+    /**
+     * T397: the bearings whose highest ground lies within [withinM] of the observer and above level: a viewpoint standing
+     * under ground a step away (the finding of 2026-11-29: 51 at Gibraltar Rock over z12 data). Callers pass two fine cells.
+     */
+    fun bearingsRisingWithin(withinM: Double): Int = angleDeg.indices.count { distanceM[it] > 0 && distanceM[it] <= withinM && angleDeg[it] > 0 }
 
     fun bearingDeg(i: Int): Double = i * stepDeg
 
@@ -405,6 +415,61 @@ class HorizonProfile(
 
     /** Index of the highest bin. */
     val highest: Int get() = angleDeg.indices.maxBy { angleDeg[it] }
+}
+
+/**
+ * T397: a viewpoint the user chose stands on the summit, not below a cell metres away (finding of 2026-11-29: the
+ * bilinear DEM at an OSM node lies metres under the summit, 14.6 m at Gibraltar Rock over z12 data, so the land a
+ * step away rose 30 degrees and the summit's own node stood near the zenith). Opt-in: [Horizon.sweep] and
+ * [Viewshed.compute] take one, null (off) by default; the sun line and turn-back clock, the sight line, the Panorama's
+ * fix and the phone's own position never pass one. The observer's position never moves, only its ground rises
+ * ([Horizon.observerGround]): to the highest of the bilinear value, the DEM's highest cell within one fine cell (at
+ * least [MIN_RADIUS_M]) when that cell is a local top, and [tagM] (a named summit's tagged height) when it lies within
+ * [TAG_WITHIN_M] of the DEM there. [name] is the observer's own feature: [Viewshed.peaks] never lists it (the same name
+ * within [SELF_NAME_M]), nor anything within two fine cells.
+ */
+data class SummitRule(val tagM: Double? = null, val name: String? = null) {
+    companion object {
+        /** The search radius's floor, metres (one fine cell when wider): the summit tops of the finding lay 4 to 21 m from the nodes. */
+        const val MIN_RADIUS_M = 20.0
+
+        /** A tag farther than this from the DEM (metres) is taken for wrong or for another point, and not stood on. */
+        const val TAG_WITHIN_M = 50.0
+
+        /** A peak of the observer's own name within this (metres) is its own feature (`Viewshed.readPeaks` merges a name within 200 m). */
+        const val SELF_NAME_M = 200.0
+    }
+}
+
+/**
+ * T397: the observer's ground ([groundM]) and how it was chosen ([chosenBy]: [BILINEAR], [LOCAL_TOP] or [TAG]), with the
+ * bilinear value at the point ([bilinearM]), the local top found ([topM] at [topDistanceM] toward [topBearingDeg]; null for none) and the tag
+ * passed ([tagM]).
+ */
+class ObserverGround(
+    val groundM: Double,
+    val chosenBy: String,
+    val bilinearM: Double,
+    val topM: Double? = null,
+    val topDistanceM: Double? = null,
+    val topBearingDeg: Double? = null,
+    val tagM: Double? = null,
+) {
+    fun json(): Map<String, Any?> = linkedMapOf(
+        "groundM" to round1(groundM), "chosenBy" to chosenBy, "bilinearM" to round1(bilinearM),
+        "topM" to topM?.let(::round1), "topDistanceM" to topDistanceM?.let(::round1),
+        "topBearingDeg" to topBearingDeg?.let(::round1), "tagM" to tagM,
+    )
+
+    companion object {
+        const val BILINEAR = "bilinear"
+        const val LOCAL_TOP = "localTop"
+        const val TAG = "tag"
+
+        fun bilinear(groundM: Double): ObserverGround = ObserverGround(groundM, BILINEAR, groundM)
+
+        private fun round1(v: Double) = kotlin.math.round(v * 10) / 10
+    }
 }
 
 /**
@@ -506,20 +571,82 @@ object Horizon {
         Terrain.read(windowsAround(lat, lon, zoom, rangeM, tileSize, coarseZooms), read)
 
     /**
+     * T397: the observer's ground at ([lat], [lon]) over [terrain] under [summit] ([SummitRule]; null: the bilinear value,
+     * as before). Throws when the terrain has no data at the point itself.
+     *
+     * The local top is read from the finest layer: its highest cell whose centre lies within the radius (one fine cell,
+     * at least [SummitRule.MIN_RADIUS_M]), taken only when no neighbour of it is higher (on a slope the highest cell in
+     * the disc sits on its uphill edge, with higher ground beyond it, so the ground stays the bilinear value). The tag
+     * is taken when it lies within [SummitRule.TAG_WITHIN_M] of the higher of the bilinear value and the top. The ground
+     * only rises: the highest of the three.
+     */
+    fun observerGround(terrain: Terrain, lat: Double, lon: Double, summit: SummitRule?): ObserverGround {
+        val gx = terrain.gx(lon)
+        val gy = terrain.gy(lat)
+        val ground = terrain.sample(gx, gy)
+        require(ground != Terrain.OUTSIDE && !ground.isNaN()) { "no elevation at $lat, $lon" }
+        if (summit == null) return ObserverGround.bilinear(ground)
+        val layer = terrain.layers[0]
+        val w = layer.grid.width
+        val h = layer.grid.height
+        val v = layer.grid.values
+        val mpp = WebMercator.metersPerPixel(lat, terrain.zoom, terrain.tileSize)
+        val radiusPx = max(SummitRule.MIN_RADIUS_M, mpp) / mpp
+        // The point in the layer's cell coordinates (cell (i, j) centred at (i, j)).
+        val px = gx - layer.window.x0 - 0.5
+        val py = gy - layer.window.y0 - 0.5
+        var top = Float.NEGATIVE_INFINITY
+        var ti = -1
+        var tj = -1
+        for (j in maxOf(0, floor(py - radiusPx).toInt())..minOf(h - 1, ceil(py + radiusPx).toInt())) {
+            for (i in maxOf(0, floor(px - radiusPx).toInt())..minOf(w - 1, ceil(px + radiusPx).toInt())) {
+                val e = v[j * w + i]
+                if (e.isNaN() || e <= top) continue
+                val dx = i - px
+                val dy = j - py
+                if (dx * dx + dy * dy > radiusPx * radiusPx) continue
+                top = e
+                ti = i
+                tj = j
+            }
+        }
+        var isTop = ti >= 0
+        if (isTop) {
+            loop@ for (j in tj - 1..tj + 1) for (i in ti - 1..ti + 1) {
+                if (i == ti && j == tj) continue
+                if (i < 0 || j < 0 || i >= w || j >= h) { isTop = false; break@loop } // the edge of the data: cannot tell
+                val e = v[j * w + i]
+                if (!e.isNaN() && e > top) { isTop = false; break@loop }
+            }
+        }
+        val topM = if (isTop) top.toDouble() else null
+        val topDistanceM = if (isTop) kotlin.math.hypot(ti - px, tj - py) * mpp else null
+        val topBearingDeg = if (isTop) ((kotlin.math.atan2(ti - px, -(tj - py)) * 180 / PI) + 360) % 360 else null
+        val dem = max(ground, topM ?: ground)
+        val tag = summit.tagM?.takeIf { kotlin.math.abs(it - dem) <= SummitRule.TAG_WITHIN_M }
+        return when {
+            tag != null && tag > dem -> ObserverGround(tag, ObserverGround.TAG, ground, topM, topDistanceM, topBearingDeg, summit.tagM)
+            topM != null && topM > ground -> ObserverGround(topM, ObserverGround.LOCAL_TOP, ground, topM, topDistanceM, topBearingDeg, summit.tagM)
+            else -> ObserverGround(ground, ObserverGround.BILINEAR, ground, topM, topDistanceM, topBearingDeg, summit.tagM)
+        }
+    }
+
+    /**
      * The horizon from ([lat], [lon]) at [observerHeightM] above the ground: one ray per bearing every [stepDeg]
      * (360 / [stepDeg] bins, so the step should divide 360), each out to [rangeM] over [terrain] ([RayMarch]).
+     * T397: [summit] (opt-in, null by default) raises the ground a chosen viewpoint stands on ([observerGround]).
      * Throws when the terrain has no data at the point itself.
      */
     fun sweep(
         terrain: Terrain, lat: Double, lon: Double, stepDeg: Double = DEFAULT_STEP_DEG, rangeM: Double = DEFAULT_RANGE_M,
-        observerHeightM: Double = 0.0, k: Double = REFRACTION_K,
+        observerHeightM: Double = 0.0, k: Double = REFRACTION_K, summit: SummitRule? = null,
     ): HorizonProfile {
         require(stepDeg > 0 && stepDeg <= 90) { "stepDeg must be in (0, 90]" }
         val n = (360 / stepDeg).roundToInt()
         val gx = terrain.gx(lon)
         val gy = terrain.gy(lat)
-        val ground = terrain.sample(gx, gy)
-        require(ground != Terrain.OUTSIDE && !ground.isNaN()) { "no elevation at $lat, $lon" }
+        val observer = observerGround(terrain, lat, lon, summit)
+        val ground = observer.groundM
         val eye = ground + observerHeightM
         val mpp = WebMercator.metersPerPixel(lat, terrain.zoom, terrain.tileSize)
         val march = RayMarch(terrain, rangeM, STEP_GROWTH, k)
@@ -539,7 +666,7 @@ object Horizon {
             dist[i] = march.distanceM
             reached[i] = march.coverageM(gx, gy, sin(b), cos(b), 1 / mpp)
         }
-        return HorizonProfile(lat, lon, ground, observerHeightM, 360.0 / n, rangeM, angle, dist, reached, march.steps, empty)
+        return HorizonProfile(lat, lon, ground, observerHeightM, 360.0 / n, rangeM, angle, dist, reached, march.steps, empty, observer, summit)
     }
 
     /** Tangent of an elevation angle in degrees. */

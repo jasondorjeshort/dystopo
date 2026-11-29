@@ -19,6 +19,7 @@ import io.github.jasondorjeshort.dystopo.gnss.Constellation
 import io.github.jasondorjeshort.dystopo.gnss.GnssCases
 import io.github.jasondorjeshort.dystopo.gnss.GnssHealth
 import io.github.jasondorjeshort.dystopo.gnss.Satellite
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.app.terrain.TerrainRead
 import io.github.jasondorjeshort.dystopo.tiles.ShadeTiles
@@ -45,6 +46,9 @@ import java.util.concurrent.atomic.AtomicLong
  *   kept until the position moves [HORIZON_MOVE_M]; [HorizonState.reason] says why there is none. T321: up to
  *   [HORIZON_KEEP] are kept (the fix's beside the Horizon view's chosen points), so going back to the fix sweeps nothing.
  *   T340: one made before a map opened or closed, or lacking cells (or none) before the network came back, is swept again.
+ *   T397: the Horizon view at a chosen point sweeps under the summit rule (`SummitRule`: the ground raised to a local top
+ *   or the feature's tag, the position unchanged); the phone's own position never does, and a kept horizon answers only
+ *   a call under the same rule.
  */
 object Gnss {
     /** The horizon is worked out again once the phone is this far from where it was, metres. */
@@ -334,6 +338,8 @@ object Gnss {
         val epoch: TerrainRead.Epoch? = null,
         /** T340: what the read took its cells from. */
         val read: TerrainRead.Answered? = null,
+        /** T397: the summit rule it was swept under (a chosen point's; null at the phone's position). */
+        val summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null,
     ) {
         /** T340: read again now: a map opened or closed since, or the network came back and this one lacks cells (a "none" included). */
         fun stale(now: TerrainRead.Epoch = TerrainRead.epoch()): Boolean = epoch?.stale(now, profile != null && read?.complete != false) == true
@@ -357,7 +363,7 @@ object Gnss {
         get() {
             val p = position()
             return synchronized(horizons) {
-                p?.let { f -> horizons.firstOrNull { TrackStats.distanceM(it.lat, it.lon, f.latitude, f.longitude) < HORIZON_MOVE_M } } ?: horizons.firstOrNull()
+                p?.let { f -> horizons.firstOrNull { it.summit == null && TrackStats.distanceM(it.lat, it.lon, f.latitude, f.longitude) < HORIZON_MOVE_M } } ?: horizons.firstOrNull()
             }
         }
 
@@ -370,11 +376,17 @@ object Gnss {
         return horizonAt(p.latitude, p.longitude)
     }
 
-    fun horizonAt(lat: Double, lon: Double): HorizonState? {
+    /**
+     * The horizon at [lat], [lon] (starting its sweep when none is kept near), or null while it is worked out. T397:
+     * [summit] is a chosen point's rule ([io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.summitRule]; null, the
+     * default, for the phone's position and every caller that is not the Horizon view at a chosen point); a kept horizon
+     * answers only a call under the same rule.
+     */
+    fun horizonAt(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null): HorizonState? {
         val now = TerrainRead.epoch()
         synchronized(horizons) {
             horizons.removeAll { it.stale(now) } // T340: no "none" or partial answer kept past a map opening or closing or the network returning
-            val i = horizons.indexOfFirst { TrackStats.distanceM(it.lat, it.lon, lat, lon) < HORIZON_MOVE_M }
+            val i = horizons.indexOfFirst { it.summit == summit && TrackStats.distanceM(it.lat, it.lon, lat, lon) < HORIZON_MOVE_M }
             if (i >= 0) {
                 val h = horizons.removeAt(i)
                 horizons.add(0, h)
@@ -385,7 +397,7 @@ object Gnss {
             horizonPending = true
             horizonThread.execute {
                 try {
-                    keep(sweep(lat, lon))
+                    keep(sweep(lat, lon, summit))
                 } finally {
                     horizonPending = false
                 }
@@ -399,7 +411,7 @@ object Gnss {
         synchronized(horizons) {
             horizons.add(0, h)
             while (horizons.size > HORIZON_KEEP) {
-                val near = { s: HorizonState -> p != null && TrackStats.distanceM(s.lat, s.lon, p.latitude, p.longitude) < HORIZON_MOVE_M }
+                val near = { s: HorizonState -> p != null && s.summit == null && TrackStats.distanceM(s.lat, s.lon, p.latitude, p.longitude) < HORIZON_MOVE_M }
                 val drop = horizons.indexOfLast { !near(it) }.takeIf { it > 0 } ?: (horizons.size - 1)
                 horizons.removeAt(drop)
             }
@@ -422,11 +434,11 @@ object Gnss {
      * pyramid (`ShadeService.pyramidAt`: the map `PackPrecedence` chose, else the online DEM), so a ring leaving that map
      * found no data, and a place outside every map read online here while the Panorama read the maps alone.
      */
-    private fun sweep(lat: Double, lon: Double): HorizonState {
+    private fun sweep(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?): HorizonState {
         val t0 = SystemClock.elapsedRealtime()
         horizonSweeps.incrementAndGet()
         val epoch = TerrainRead.epoch()
-        fun none(why: String, read: TerrainRead.Answered? = null) = HorizonState(lat, lon, null, why, null, null, SystemClock.elapsedRealtime() - t0, epoch = epoch, read = read)
+        fun none(why: String, read: TerrainRead.Answered? = null) = HorizonState(lat, lon, null, why, null, null, SystemClock.elapsedRealtime() - t0, epoch = epoch, read = read, summit = summit)
         return try {
             TerrainRead.open().use { r ->
                 if (r.sources.isEmpty()) return none(GnssText.NO_TERRAIN)
@@ -434,11 +446,11 @@ object Gnss {
                 val terrain = Horizon.terrainAround(lat, lon, zoom) { w -> r.read(w) }
                 val a = r.answered()
                 val profile = try {
-                    Horizon.sweep(terrain, lat, lon, observerHeightM = Horizon.EYE_HEIGHT_M)
+                    Horizon.sweep(terrain, lat, lon, observerHeightM = Horizon.EYE_HEIGHT_M, summit = summit)
                 } catch (e: IllegalArgumentException) {
                     return none(GnssText.NO_TERRAIN_HERE, a)
                 }
-                HorizonState(lat, lon, profile, null, a.text, zoom, SystemClock.elapsedRealtime() - t0, terrain, epoch, a)
+                HorizonState(lat, lon, profile, null, a.text, zoom, SystemClock.elapsedRealtime() - t0, terrain, epoch, a, summit)
             }
         } catch (e: Exception) {
             none("${GnssText.NO_TERRAIN_ERROR} (${e.javaClass.simpleName})")
@@ -474,7 +486,9 @@ object Gnss {
         val top = p.highest
         linkedMapOf(
             "source" to h.source, "zoom" to h.zoom, "ms" to h.ms, "stepDeg" to p.stepDeg, "eyeHeightM" to p.observerHeightM,
-            "groundM" to Math.round(p.groundM), "highestDeg" to r1(p.angleDeg[top]), "highestBearingDeg" to r1(p.bearingDeg(top)),
+            "groundM" to Math.round(p.groundM), "observer" to p.observer.json() + ("summitRule" to (h.summit != null)), // T397
+            "nearRingBearings" to h.terrain?.let { t -> p.bearingsRisingWithin(2 * WebMercator.metersPerPixel(p.lat, t.zoom, t.tileSize)) },
+            "highestDeg" to r1(p.angleDeg[top]), "highestBearingDeg" to r1(p.bearingDeg(top)),
             "highestDistanceM" to Math.round(p.distanceM[top]), "bearingsWithoutData" to p.bearingsWithoutData,
             "angleDeg" to p.angleDeg.map(::r1),
             "terrain" to h.read?.json(), // T340: the cells by source, the maps and whether the online source gave any

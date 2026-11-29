@@ -9,9 +9,10 @@ import kotlin.math.roundToLong
 /**
  * T317: a point the Horizon view is drawn for in place of the phone's fix ("Sky from here" on the long-press card, or
  * `POST /horizon/ui?lat=&lon=`): [name] the named feature the press was on (a peak, a saddle, a pass), else null. Held in
- * memory only: the app reopens at the fix.
+ * memory only: the app reopens at the fix. T397: [tagM] the feature's tagged height (metres), when the press found one
+ * (T396's `pointFor` passes it): the summit rule may stand the view on it ([HorizonPlace.summitRule]).
  */
-data class HorizonPoint(val lat: Double, val lon: Double, val name: String? = null)
+data class HorizonPoint(val lat: Double, val lon: Double, val name: String? = null, val tagM: Double? = null)
 
 /** T321: what a view opened by the switch stands on ([HorizonPlace.switchFrom]); [key] as `GET /horizon` reports it. */
 enum class SwitchFrom(val key: String) { LONG_PRESS("longPress"), SEARCH("search"), FIX("fix") }
@@ -67,6 +68,13 @@ object HorizonPlace {
     /** The point the view describes: [point] while chosen, else the fix ([fixLat], [fixLon]; null without one). */
     fun source(point: HorizonPoint?, fixLat: Double?, fixLon: Double?): Pair<Double, Double>? =
         point?.let { it.lat to it.lon } ?: if (fixLat != null && fixLon != null) fixLat to fixLon else null
+
+    /**
+     * T397: the summit rule a view stands under ([io.github.jasondorjeshort.dystopo.dem.SummitRule]): on at a chosen
+     * [point] (its name and tag passed), off (null) at the fix, the phone's own position.
+     */
+    fun summitRule(point: HorizonPoint?): io.github.jasondorjeshort.dystopo.dem.SummitRule? =
+        point?.let { io.github.jasondorjeshort.dystopo.dem.SummitRule(it.tagM, it.name) }
 
     /** The layers that draw: at a chosen point ([moved]) Satellites and Flights off, the rest as set. */
     fun layers(effective: HorizonLayers, moved: Boolean): HorizonLayers = if (moved) effective.copy(satellites = false, flights = false) else effective

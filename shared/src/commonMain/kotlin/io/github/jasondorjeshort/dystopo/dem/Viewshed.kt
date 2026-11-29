@@ -142,9 +142,36 @@ class ViewshedResult(
         return Viewshed.NONE
     }
 
+    /** T397: how the observer's ground was chosen (the summit rule, opt-in). */
+    val observer: ObserverGround get() = horizon.observer
+
+    /**
+     * T397: the share (percent) of the ground within [radiusM] of the observer that is seen: the finest level's own cells
+     * whose centres lie within it, visible against visible and hidden (cells without data left out); NaN with none.
+     */
+    fun seenWithinPct(radiusM: Double): Double {
+        var seen = 0
+        var known = 0
+        for (l in levels) {
+            val w = l.window
+            val r = radiusM / l.cellM + 1
+            for (j in maxOf(0, floor(l.cy - r).toInt())..minOf(w.height - 1, ceil(l.cy + r).toInt())) for (i in maxOf(0, floor(l.cx - r).toInt())..minOf(w.width - 1, ceil(l.cx + r).toInt())) {
+                if (l.distanceM(i, j) > radiusM || !l.owns(i, j)) continue
+                when (l.cells[j * w.width + i]) {
+                    Viewshed.VISIBLE -> { seen++; known++ }
+                    Viewshed.HIDDEN -> known++
+                }
+            }
+        }
+        return if (known == 0) Double.NaN else 100.0 * seen / known
+    }
+
+    /** T397: [HorizonProfile.bearingsRisingWithin] two cells of the finest level (the rays' first steps). */
+    val nearRingBearings: Int get() = horizon.bearingsRisingWithin(2 * levels[0].cellM)
+
     /** The report both devtool and the phone print. */
     fun json(): Map<String, Any?> = linkedMapOf(
-        "lat" to r6(lat), "lon" to r6(lon), "groundM" to r1(groundM), "eyeM" to eyeM, "rangeM" to rangeM.roundToLong(),
+        "lat" to r6(lat), "lon" to r6(lon), "groundM" to r1(groundM), "observer" to observer.json(), "eyeM" to eyeM, "rangeM" to rangeM.roundToLong(),
         "visibleKm2" to r1(visibleKm2), "hiddenKm2" to r1(hiddenKm2), "noDataKm2" to r1(noDataKm2),
         "visibleFraction" to r4(visibleKm2 / maxOf(1e-9, visibleKm2 + hiddenKm2)),
         "rays" to rays, "samples" to samples, "sweepMs" to r1(ms),
@@ -352,14 +379,18 @@ object Viewshed {
      * The viewshed of [plan] over [terrain] (read from [ViewshedPlan.terrainWindows]) at [eyeM] above the ground.
      * Throws when the terrain has no elevation at the observer.
      */
-    fun compute(terrain: Terrain, plan: ViewshedPlan, eyeM: Double = EYE_HEIGHT_M, k: Double = Horizon.REFRACTION_K, rays: Int = plan.rays): ViewshedResult {
+    fun compute(
+        terrain: Terrain, plan: ViewshedPlan, eyeM: Double = EYE_HEIGHT_M, k: Double = Horizon.REFRACTION_K, rays: Int = plan.rays,
+        summit: SummitRule? = null,
+    ): ViewshedResult {
         val started = TimeSource.Monotonic.markNow()
         val lat = plan.lat
         val lon = plan.lon
         val gx = terrain.gx(lon)
         val gy = terrain.gy(lat)
-        val ground = terrain.sample(gx, gy)
-        require(ground != Terrain.OUTSIDE && !ground.isNaN()) { "no elevation at $lat, $lon" }
+        // T397: a chosen viewpoint's ground under the summit rule (opt-in; null: the bilinear value).
+        val observer = Horizon.observerGround(terrain, lat, lon, summit)
+        val ground = observer.groundM
         val eye = ground + eyeM
         val refMpp = WebMercator.metersPerPixel(lat, terrain.zoom, terrain.tileSize)
         val pxPerM = 1 / refMpp
@@ -434,7 +465,7 @@ object Viewshed {
             reached[r] = reach
         }
         val empty = reached.count { it == 0.0 }
-        val horizon = HorizonProfile(lat, lon, ground, eyeM, 360.0 / n, range, angle, dist, reached, samples, empty)
+        val horizon = HorizonProfile(lat, lon, ground, eyeM, 360.0 / n, range, angle, dist, reached, samples, empty, observer, summit)
         var outer: ViewshedLevel? = null
         val levels = lv.indices.reversed().map { i ->
             val l = lv[i]
@@ -527,7 +558,8 @@ object Viewshed {
      * angle, whether its top is in view (its own [RayMarch] in steps of half a percent of the distance, stopping
      * [PEAK_MARGIN] of the way, at least two terrain cells, short of it) and whether it stands on the sweep's horizon.
      * The elevation is the tag's unless the DEM there differs by more than 150 m (a wrong tag), then the DEM's.
-     * Sorted by distance.
+     * T397: a sweep under a [SummitRule] leaves out the observer's own feature (the rule's name within
+     * [SummitRule.SELF_NAME_M], or any peak within two cells of the terrain's finest layer). Sorted by distance.
      */
     fun peaks(terrain: Terrain, result: ViewshedResult, peaks: List<Peak>, k: Double = Horizon.REFRACTION_K): List<PeakView> =
         peaks(terrain, result.lat, result.lon, result.groundM, result.eyeM, result.rangeM, result.horizon, peaks, k)
@@ -550,9 +582,12 @@ object Viewshed {
         val eye = groundM + eyeM
         val march = RayMarch(terrain, rangeM, PEAK_STEP_GROWTH, k)
         val out = ArrayList<PeakView>()
+        // T397: under the summit rule the observer's own feature is never a peak in view (its name, or two fine cells).
+        val summit = horizon.summit
         for (p in peaks) {
             val d = TrackStats.distanceM(lat, lon, p.lat, p.lon)
             if (d < 1 || d > rangeM) continue
+            if (summit != null && (d <= 2 * refMpp || (summit.name != null && p.name == summit.name && d <= SummitRule.SELF_NAME_M))) continue
             val bearing = TrackStats.bearingDeg(lat, lon, p.lat, p.lon)
             val dem = terrain.sample(terrain.gx(p.lon), terrain.gy(p.lat), d / refMpp).takeIf { it != Terrain.OUTSIDE && !it.isNaN() }
             val tag = p.eleM
