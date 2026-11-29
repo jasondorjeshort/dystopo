@@ -35,4 +35,4 @@ the kept folder writes through a temporary document (ADR 0072's first prediction
 of whether a drive's app uploads a file rewritten in the background, how soon, and at what cost in data and battery;
 (3) that measurement now, on your phone over USB, ahead of the temporary-document write.
 
-Answer:
+Answer: "Rest it" (the owner, 2026-11-29, by multiple choice: option 1).

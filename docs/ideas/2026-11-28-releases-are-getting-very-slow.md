@@ -55,4 +55,4 @@ closing sweeps found first, the launch stages against their ceilings and the par
 parts to rerun by hand as it did for T394. (3) Change the gate instead, as an amendment to ADR 0024: a release goes
 out on a red sweep and green reruns of its red parts, with no second whole sweep. (4) Not now: features first.
 
-Answer:
+Answer: "Four tooling tasks" (the owner, 2026-11-29, by multiple choice: option 1, the targets as written).

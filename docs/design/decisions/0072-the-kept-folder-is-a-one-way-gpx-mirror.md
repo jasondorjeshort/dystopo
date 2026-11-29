@@ -86,6 +86,7 @@ Out of scope, each with what revives it:
 
 Predictions.
 - Prediction, check when the next wave closes: the write through a temporary document is built and no report of
-  a cut-off file exists.
+  a cut-off file exists. (The owner, 2026-11-29: wave 50, a one-task hotfix, does not count; checked at wave 51's
+  close.)
 - Prediction, check by 2027-02-27: no report, from the owner's use or a sweep, of a file removed that the user
   did not delete.

@@ -44,4 +44,4 @@ with a line saying what is sent and to whom (a new permission and a new data flo
 the repeat while a recording runs, to one chosen number, under the recording's notification with a count and a stop:
 a proposal first, for the interval, the battery and message cost, and what the other phone shows.
 
-Answer:
+Answer: "Screen + 'Send as a message'" (the owner, 2026-11-29, by multiple choice: option 1; the timed repeat rests).

@@ -33,4 +33,4 @@ the flow and plan a first pass now: a folder the user picks, only each photo's t
 the photos of one recording placed on its track with a clock offset the user can set, shown as marks and as rows in
 the trip report; (3) drop it.
 
-Answer:
+Answer: "Rest it" (the owner, 2026-11-29, by multiple choice: option 1).

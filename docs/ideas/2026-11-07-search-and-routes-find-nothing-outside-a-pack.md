@@ -64,4 +64,4 @@ areas of 2026-11-24 are probably past that limit, which is why the proposal foll
 bounded pass: a graph built by partitions from an area's tiles (ADR 0049's step C carried to areas), one build for
 every size; (3) wait: routes stay with offline maps, and an area's row keeps reading "no routes".
 
-Answer:
+Answer: "Bounded pass now" (the owner, 2026-11-29, by multiple choice: option 1).
