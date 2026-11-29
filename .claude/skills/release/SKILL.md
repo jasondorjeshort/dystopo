@@ -53,12 +53,17 @@ for the CHANGELOG push of step 1 and sets it again on that commit before tagging
      the draft-check line). Delete the marker and hint lines.
    - Scan again: the same command with `--check <notes.md>` in place of `--out` must exit 0 (the notes equal the
      script's outside the blocks, no marker left, `PrivacyCheck` clean; 4 names the first line that differs).
-5. **Install from the draft before publishing** (T81): one agent downloads the APKs from the draft
-   itself (`gh release download <tag> -p "*x86_64.apk" -p "*arm64-v8a.apk"`, never a local build) and
-   on a fresh emulator runs `python -I tools/android-ui.py upgrade --serial <serial> --prev-apk <the
-   last published release's APK> --apk <the draft's APK>` (the update a user gets: track, trip, pack
-   and setting survive), `features --apk <the draft's APK>` and `strings --apk <the draft's universal
-   APK>`; when a phone is connected over USB (`adb devices` lists a serial that is not `emulator-*`)
+5. **Install from the draft before publishing** (T81; one sweep run since T400): one agent runs, from a
+   checkout at the tag, `powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -FromDraft <tag> -Avd
+   <a new AVD name>` (plus its ports, `-DataDir` and `-WaitForSlot` as its brief gives them). The sweep
+   downloads the draft's APKs and `SHA256SUMS.txt` with `gh` and refuses the run unless each hash matches,
+   installs them as published (never re-signed; `apk\apks.json` has the hash, the certificate read from the
+   file, `47:31:38:10...`, and the version), and runs `device-boot`, `upgrade` (from the release published
+   before the tag: track, trip, pack and setting survive), `features`, `features-sky` and `apk-strings` on
+   a fresh AVD with the sweep's own setup (the debug build beside the release with its location grant, the
+   Rainier packs, the sprite, the Sync step's server); an AVD that exists already is refused, and so is
+   `update` (it needs a build of the tree). The agent reports `summary.json`'s parts and the wall time and
+   views the sheet. When a phone is connected over USB (`adb devices` lists a serial that is not `emulator-*`)
    the same agent also runs `python -I tools/android-firstrun.py --serial <phone serial> --apk <the
    draft's arm64 APK> --server <LAN server> --until test` and `android-ui.py features --serial <phone
    serial> --apk <the draft's arm64 APK>` on it (the steps that inject fixes through `adb emu geo fix`
