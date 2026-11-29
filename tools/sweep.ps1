@@ -1214,8 +1214,9 @@ function Get-PrevRelease {
     if ($PrevRelease) { return $PrevRelease }
     $tag = $script:draftTag
     if (-not $tag) { return (Tool-Text 'gh' @('release', 'list', '--exclude-drafts', '--limit', '1', '--json', 'tagName', '--jq', '.[0].tagName')) } # T191: bounded
-    $rows = @(try { Tool-Text 'gh' @('release', 'list', '--exclude-drafts', '--limit', '50', '--json', 'tagName,publishedAt') | ConvertFrom-Json } catch { @() })
-    $rows = @($rows | Sort-Object { [datetime]$_.publishedAt } -Descending)
+    # PowerShell 5.1's ConvertFrom-Json gives a JSON array as one object down the pipe: ForEach-Object unrolls it.
+    $parsed = try { ConvertFrom-Json (Tool-Text 'gh' @('release', 'list', '--exclude-drafts', '--limit', '50', '--json', 'tagName,publishedAt')) } catch { @() }
+    $rows = @($parsed | ForEach-Object { $_ } | Where-Object { $_.tagName -and $_.publishedAt } | Sort-Object { [datetime]$_.publishedAt } -Descending)
     $at = [array]::IndexOf(@($rows | ForEach-Object { $_.tagName }), $tag)
     $pick = if ($at -ge 0) { $rows | Select-Object -Skip ($at + 1) -First 1 } else { $rows | Select-Object -First 1 }
     if ($pick) { $pick.tagName } else { '' }
