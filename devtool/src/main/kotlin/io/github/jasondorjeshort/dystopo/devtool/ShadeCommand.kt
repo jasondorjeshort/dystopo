@@ -615,6 +615,8 @@ class ShadeCommand : AreaCommand("shade") {
         val setAz = d.sunsetMs?.let { Sun.position(h.lat, h.lon, it).azimuthDeg }
         return linkedMapOf(
             "lat" to h.lat, "lon" to h.lon, "groundM" to round1(h.groundM), "eyeM" to h.observerHeightM, "zoom" to a.zoom,
+            // T397: the sun line never stands under the summit rule (always "bilinear"); the near ring as the viewshed reports it.
+            "observer" to h.observer.json(), "nearRingBearings" to h.bearingsRisingWithin(2 * WebMercator.metersPerPixel(h.lat, a.zoom)),
             "date" to "%04d-%02d-%02d".format(flat.year, flat.month, flat.day),
             "flat" to linkedMapOf("sunrise" to iso(flat.sunriseMs), "noon" to iso(flat.noonMs), "sunset" to iso(flat.sunsetMs),
                 "sunriseClock" to clock(flat.sunriseMs), "sunsetClock" to clock(flat.sunsetMs)),
