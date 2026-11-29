@@ -18,7 +18,7 @@ Parts:
                search (type, pick a hit), routing (long-press start and end, the card, T219: its Export GPX through the
                system's save dialog, Save (Keep before T217) as a trip, the Routes list under the route's place names; T91: the long-press card's Route from here; T114: Route to here from the GPS fix, the card's
                "From: Your location"; T243: tapped at its node's centre, no other element's node inside the card), a waypoint with no recording (long-press, Waypoint here,
-               the sheet), tracks (Record and the picker's On foot, fixes through `adb emu geo fix`, Pause then Finish (T253; Stop on an older build), the Tracks sheet, T219: a row's Export GPX through the save dialog, the file listed with `adb shell ls`; T272: the second recording ended through its notification, Pause then Resume and Finish read from `dumpsys notification`, and a row's Share GPX opening the system's share sheet), the sync sheet
+               the sheet; T399: long-pressed again, renamed and deleted from its card), tracks (Record and the picker's On foot, fixes through `adb emu geo fix`, Pause then Finish (T253; Stop on an older build), the Tracks sheet, T219: a row's Export GPX through the save dialog, the file listed with `adb shell ls`; T272: the second recording ended through its notification, Pause then Resume and Finish read from `dumpsys notification`, and a row's Share GPX opening the system's share sheet), the sync sheet
                (sync with --server when given), the Share screen (a 16-character code), the Settings sheet; T288: the
                `drive` step (drive_step): Settings > Navigation and tracking at Plan drives for and its help pop-up, then a
                drive planned under each value with its card, on --drive-osm/--drive-dem (the montblanc pair, where the
@@ -3437,9 +3437,55 @@ def part_features(args):
         sheet, nodes = dev.wait_for("^Rename$", 10)
         png = dev.screencap("waypoint")[0]
         name = next((t for t in dev.texts(nodes) if re.match(r"^Waypoint \d+$", t)), None)
-        if sheet:
-            dev.tap_text("^Close$")
-        return {"ok": bool(sheet), "name": name, "png": png, **({} if sheet else {"error": "no waypoint sheet after Waypoint here"})}
+        if not sheet:
+            return fail("no waypoint sheet after Waypoint here", name=name, png=png)
+        dev.tap_text("^Close$")
+        time.sleep(1)
+        # T399: a long-press on that waypoint opens the card named after it, with its Rename and Delete under the name
+        # (the owner found no Delete there); Rename opens the sheet to rename it, Delete removes it. Release build: taps only.
+        out = {"name": name, "png": png}
+
+        def card(title):
+            long_press(dev, w // 2, h * 11 // 20)
+            return dev.wait_for("^" + re.escape(title) + "$", 10)
+
+        title, nodes = card(f"Waypoint, {name}")
+        out["longpressPng"] = dev.screencap("waypoint-longpress")[0]
+        texts = dev.texts(nodes)
+        out["card"] = texts[:12]
+        if not title or not dev.find("^Rename$", nodes) or not dev.find("^Delete$", nodes):
+            close_overlays(dev, 1)
+            return fail(f"the long-press card on {name} does not read 'Waypoint, {name}' with Rename and Delete", **out)
+        dev.tap(dev.find("^Rename$", nodes))
+        field, nodes = dev.wait_for("^" + re.escape(name) + "$", 10)
+        if not field or not dev.find("^Close$", nodes):
+            return fail("no waypoint sheet after the card's Rename", **out)
+        dev.tap(field)
+        dev.shell("input", "keyevent", "KEYCODE_MOVE_END")
+        for _ in range(len(name) + 2):
+            dev.shell("input", "keyevent", "KEYCODE_DEL")
+        new = "Lookout"
+        type_text(dev, new)
+        hide_keyboard(dev)
+        dev.tap_text("^Rename$", timeout=5)
+        time.sleep(1)
+        dev.tap_text("^Close$", timeout=5)
+        time.sleep(1)
+        renamed, nodes = card(f"Waypoint, {new}")
+        out["renamed"] = bool(renamed)
+        if not renamed:
+            close_overlays(dev, 1)
+            return fail(f"the card does not read 'Waypoint, {new}' after Rename", texts=dev.texts(nodes)[:12], **out)
+        dev.tap(dev.find("^Delete$", nodes))
+        time.sleep(1.5)
+        # Deleted: the same press finds no waypoint (the card opens for the point, named after nothing there).
+        again, nodes = card("Waypoint here")
+        gone = again is not None and not dev.find(r"^Waypoint, ", nodes)
+        out["deleted"] = gone
+        out["afterDelete"] = dev.texts(nodes)[:6]
+        if again:
+            dev.tap_text("^Cancel$", timeout=5)
+        return {"ok": gone, **out, **({} if gone else {"error": f"the waypoint is still under the press after Delete: {dev.texts(nodes)[:6]}"})}
 
     def track():
         pts = record_track(dev, walk(*PARADISE, 46.7950, -121.7330, 12))
