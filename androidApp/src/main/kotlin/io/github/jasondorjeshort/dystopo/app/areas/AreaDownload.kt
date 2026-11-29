@@ -181,6 +181,8 @@ object AreaDownload {
         val largestTile = AtomicLong()
         /** T369: the run reached [AreaLimit.DIRECT_MAX_BYTES] and stopped there. */
         @Volatile var capStopped = false
+        /** T398: elevation tiles found cached as a map view's copy of z12 and rendered again to the download's depth. */
+        val sharpened = AtomicInteger()
 
         fun capJson(): Map<String, Any?> = linkedMapOf(
             "direct" to direct, "vectorBytes" to vectorBytes.get(), "maxBytes" to AreaLimit.DIRECT_MAX_BYTES, "maxTiles" to AreaLimit.DIRECT_MAX_TILES,
@@ -195,7 +197,7 @@ object AreaDownload {
                 "id" to id, "name" to name, "state" to state, "error" to error, "source" to source, "manifestFrom" to manifestFrom, "serverNote" to serverNote,
                 "planned" to p, "done" to done.get(), "percent" to if (p == 0) null else Math.round(done.get() * 1000.0 / p) / 10.0,
                 "fetched" to fetched.get(), "alreadyCached" to cached.get(), "inPacks" to inPacks.get(), "missing" to missing.get(),
-                "failed" to failed.get(), "invalid" to invalid.get(), "bytes" to bytes.get(), "contours" to contours, "contourTiles" to contourTiles.get(), // T170: contours
+                "failed" to failed.get(), "invalid" to invalid.get(), "sharpened" to sharpened.get(), "bytes" to bytes.get(), "contours" to contours, "contourTiles" to contourTiles.get(), // T170: contours
                 "rows" to linkedMapOf(
                     "planned" to rowsPlanned.get(), "started" to rowsStarted.get(), "done" to rowsDone.get(), "wholePrefix" to wholePrefix,
                     "current" to rowNow?.json(), "lastWhole" to lastWhole?.json(), "order" to "zoom, route, y, x0",
@@ -877,7 +879,13 @@ object AreaDownload {
         }
         val path = "$z/$x/$y.${item.ext}"
         val transform: (ByteArray) -> ByteArray = if (item.route == AreaManifest.ROUTE_OSM) OnlineFetcher::gunzipIfNeeded else { b -> b }
-        val ok = when (val f = DirectSources.download { fetcher.get(item.route, path, transform, fresh = true) }) { // T95: the current version, so a download again refreshes; T355: a download
+        var got = DirectSources.download { fetcher.get(item.route, path, transform, fresh = true) } // T95: the current version, so a download again refreshes; T355: a download
+        // T398: a map view keeps its elevation past z12 as a copy of z12 (marked); the area's rows are rendered to z14 instead.
+        if (j.direct && OnlineService.get(app).direct.dropCoarseCopy(fetcher, item.route, path, got)) {
+            j.sharpened.incrementAndGet()
+            got = DirectSources.download { fetcher.get(item.route, path, transform, fresh = true) }
+        }
+        val ok = when (val f = got) {
             is Fetch.Hit -> {
                 if (!valid(item.route, f.bytes)) {
                     Areas.cacheKeys(item.route, path, held = false).forEach { OnlineService.get(app).cache.remove(it) } // T242: one key, also while indexing
