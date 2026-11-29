@@ -1,7 +1,7 @@
 # 0024. Publishing: an alpha after every green sweep on GitHub Releases; beta on Google Play
 
 Date: 2026-10-10 (publishing), 2026-10-11 (universal APK only, beta path)
-Status: accepted (owner's policy)
+Status: accepted (owner's policy; amended 2026-11-29: the gate after a fix)
 
 Record: the "Publishing (owner's policy, 2026-10-10)" paragraph that was in `CLAUDE.md` (now the
 `release` skill, `.claude/skills/release/SKILL.md`); `docs/TASKS.md` › Owner actions (releases, beta
@@ -61,3 +61,20 @@ The steps are the `release` skill.
 - A superseded draft is deleted together with its tag; the release is recorded in the planning log
   and the README status line.
 - Supersede when the owner changes the channel or the cadence (for example at beta).
+
+## Amendment 2026-11-29: a green sweep after a fix is the red sweep plus a computed rerun
+
+The owner, 2026-11-29, by multiple choice on `docs/ideas/2026-11-28-releases-are-getting-very-slow.md`: "Four tooling
+tasks", whose second item makes the map from changed files to sweep parts "the release's gate after a fix". Until
+then a fix to a red closing sweep was followed by a whole new sweep (wave 49: three of them, about two and a quarter
+hours each), except where the coordinator ruled by hand (T394). From wave 51 (T402 builds the tool):
+
+- After a red closing sweep and the fix that answers it, the sweep counts as green when a rerun on the new `main`
+  (`sweep.ps1 -Only <parts> -RerunOf <the red sweep's folder>`) is green for the set `tools/sweep-parts.py` computes
+  from every file the fix changed [no-check: T402 adds the tool], plus every part that was red, plus `check` always.
+- The set fails closed: a changed file the map does not name puts every part in the set, and so does a change to the
+  app's code the map cannot narrow to its parts.
+- Reruns chain at most twice; a third fix, or a fix whose set is every device part, means a whole sweep again.
+- The release's record is the red sweep's folder and the rerun's (or reruns'), each named in the log entry; the
+  before-and-after sheet comes from the rerun's summary with `-Prev` when the app changed, else from the first sweep's.
+- The coordinator still rules on a set by hand when the tool is wrong, and says so in the log entry.

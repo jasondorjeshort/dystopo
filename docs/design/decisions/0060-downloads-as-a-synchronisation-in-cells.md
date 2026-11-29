@@ -98,6 +98,12 @@ public instance to 3,000 tiles or 50 MB per area.
   download at most 3,000 tiles or 50 MB, at most 4 parallel requests, the app's own User-Agent; no background refresh
   from the public instance), larger areas and refresh go through a server, and the owner asks OpenFreeMap for leave;
   their answer may lift the cap.
+- **Peak names for a view, 2026-11-29** (the owner, by multiple choice after a survey of OpenFreeMap's terms and the
+  peak apps: "Get them from openfreemap or osm, but cache for offline download"): with no pack and no area, the
+  Horizon view's and the viewshed's peak names for their range are read from the public vector tiles as an offline
+  download the press starts (the terms' cap per download, 4 parallel requests, the app's User-Agent, counted in the
+  daily limit) and kept like one, so a repeat press reads nothing and works offline. A read that kept nothing would
+  be collection, not a download, and is not built. Overpass's public instance is not used per press. Built by T403.
 - **Deferred, with triggers.** P2 (a block-hash list as a `derived` entry): a measured repair case or peer serving of
   packs by block. C3 (a cell as one file): T249's numbers show the file count limits phones. P3 (packs as cells, one
   store on disk): a bug fixed twice, once per store, in two consecutive waves, or pack updates the larger share of
