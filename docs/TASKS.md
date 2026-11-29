@@ -88,6 +88,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** T398 (its view and download zooms and its cache keys; T398 merges first), T403 (reads peak names through the download machinery, not this fetcher), T396 (the viewshed's online elevation reads these tiles: coarse at first, sharp once fetched).
 **Done when:** on the emulator with direct sources: `android-firstrun.py --direct` frames at least as good as wave 50's (Rainier's settled frame with contours, Mont Blanc's first contours in under 10 s), then within a stated time the same views' elevation tiles at z13–14 match the `best` source (RMS under 1 m), with the time to sharpen, the bytes and the frames before and after in the report (Paradise z13, Glacier over lidar, Chamonix); a view left at once stops its sharpening (requests counted); the data limit reached stops it with nothing half-drawn; the device tour green; `./gradlew check` green. Verifier's parts: `first-run`, `device-tour`, `two-maps`, `features-sky`.
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE WITH NOTES on 8c0ec15e (merged as 5f49a55e): `check` 6,969 tests; mapped sweep green in 9 parts; first level z10 by measurement; the first-run download card gone at 7.0 s (wave 50 10.8 s). Follow-ups: Rainier's settled frame later (the sharpening swaps); a killed sharpening does not resume; the lidar index's 504s; `maxZoom=` wiping pinned tiles.
 
 ## Owner actions pending (as of 2026-10-27)
 
