@@ -21,3 +21,18 @@ Lever: five tasks of wave 49 add screens, each checked by `--check-first` alone.
 ## Open
 
 - Whether "left out of the sheet" should fail the check (exit 1) or only warn.
+
+Plan: one pass, Python only (`tools/sweep-diff.py`, `check_first` and `main_check_first`; `tools/test_sweep_diff.py`).
+The check predicts the diff's own red (T288: a `-First` name that matches no frame of the sheet fails the sweep), so
+the exit follows it: a name whose every frame the sheet leaves out is `missing` with the reason and exits 1; a name
+with some frames left out is a warning line on stderr and exits 0. Per name the JSON gains `onSheet` (true, false, or
+null for a frame only the static scan knows) and `leftOut` (each frame with `why`), and the object gains
+`sheetMissing`. Two sources, no device: (a) the rules that drop a frame by its path, applied to every writer's frame
+(the `SKIP` patterns, an `out/` folder, `route-sheet/`); (b) with `--sweep`, that folder's `changes.json` `leftOut`
+(`outside`, `named`, `unknown`) and each frame's `.place.json` read as the diff reads it (`read_place`). A frame new
+on the branch has no sidecar, so its `onSheet` is null and the line says to run its step once and pass that folder as
+`--sweep`. Verify: tests over a temporary sweep folder (two frames reading `outside`: exit 1 and the reason; one of
+two: a warning and exit 0; a `route-sheet/` frame: left out by path), and the wave-48 case (`download-card-over`,
+log entry of 2026-11-26) from its sweep folder if it is still on disk, else as a fixture. Docs: the script's header,
+the sweep reference page's line on `--check-first`, one sentence in the `wave` skill's Plan and launch, step 1. Out
+of scope: what the sheet leaves out (T295's rules stay), the ledger of what each part leaves behind (related).
