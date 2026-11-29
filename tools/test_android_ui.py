@@ -153,7 +153,7 @@ _m, _s = ui.feature_half("map"), ui.feature_half("sky")
 assert _m[0] == _s[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:])
 assert list(_m) == [x for x in ui.FEATURE_STEPS if x in _m] and list(_s) == [x for x in ui.FEATURE_STEPS if x in _s]
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed")  # T378, T396
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T378, T396, T403
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -765,7 +765,10 @@ _app = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "androidAp
                     "jasondorjeshort", "dystopo", "app")
 with open(os.path.join(_app, "viewshed", "ViewshedText.kt"), encoding="utf-8") as _f:
     _vt = _f.read()
-assert f'NO_PEAK_NAMES = "{ui.VIEWSHED_NO_NAMES}"' in _vt, ui.VIEWSHED_NO_NAMES
+with open(os.path.join(_app, "horizon", "HorizonText.kt"), encoding="utf-8") as _f:
+    _ht = _f.read()
+_names_online = re.search(r'NAMES_ONLINE = "([^"]+)"', _ht).group(1)  # T403: the online half reads the names online now
+assert re.fullmatch(ui.VIEWSHED_ONLINE_NAMES, _names_online), _names_online
 assert re.search(ui.VIEWSHED_AREA_LINE, "Elevation from the downloaded area. Names from the downloaded area Summit tiles.")
 assert re.fullmatch(ui.PEAKS_TILES_LINE, "Names from the downloaded area Paradise tiles.")
 assert "viewshed" in ui.feature_half("sky") and "viewshed" not in ui.feature_half("map")
@@ -780,3 +783,14 @@ assert _vs["observer"] == {"chosenBy": "tag"} and _vs["error"] is None and _vs["
 assert ui._viewshed_of(None)["names"] == [] and ui._viewshed_of({"error": "x"})["error"] == "x"
 print("test_android_ui (T396): ok")
 # end T396
+
+
+# T403: the peaks-online step's sentences are the app's (OnlinePeaks.nameFor, ViewshedText.noPeaks with Refusal.LIMIT).
+assert "peaks-online" in ui.feature_half("sky") and "peaks-online" not in ui.feature_half("map")
+assert re.search(ui.PEAKS_ONLINE_LIMIT, "No named peaks: the online data limit for this session (1 MB) is reached. Raise it in Settings › Sources, or download an area here.")
+with open(os.path.join(_app, "horizon", "OnlinePeaks.kt"), encoding="utf-8") as _f:
+    _op = _f.read()
+assert '"Peak names, $range around "' in _op and ui.PEAKS_ONLINE_PREFIX == "Peak names, "
+assert 'the online data limit for this session' in _op and ui._online_of({"result": {"peakOnline": {"bytes": 0}}}) == {"bytes": 0}
+print("test_android_ui (T403): ok")
+# end T403
