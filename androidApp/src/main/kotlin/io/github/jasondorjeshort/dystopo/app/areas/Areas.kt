@@ -300,7 +300,7 @@ object Areas : VersionPins {
         val all = list
         val memo = recordedPins
         val pins = if (memo != null && memo.first === all) memo.second else {
-            val tiles = all.filter { it.pack == null }
+            val tiles = all.filter { it.pack == null && !peakNames(it) } // T403: a peak names row is no map
             AreaPins(
                 tiles.map { r -> AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) },
                 demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
@@ -331,7 +331,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) }.map { r ->
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
             HeldHere.Holding(
@@ -362,7 +362,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) }.map { r ->
+        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386
             io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
@@ -632,6 +632,13 @@ object Areas : VersionPins {
 
     /** T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]). */
     fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null)
+
+    /**
+     * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps
+     * (Remove, Download again) and read by the sky views' names (`HorizonData.sourcesOf`), but no map: the holdings, the lookup,
+     * the chip's "on this phone", search and the no-map message leave it out.
+     */
+    fun peakNames(r: Record): Boolean = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)
 
     /** T386: where a raise's manifest of the added tiles lives (beside the area's whole manifest). */
     fun raiseManifestFile(id: String) = File(dir, "$id.raise.json")

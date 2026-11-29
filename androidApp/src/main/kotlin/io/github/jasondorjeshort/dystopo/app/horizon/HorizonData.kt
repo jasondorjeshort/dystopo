@@ -226,7 +226,8 @@ object HorizonData {
             val pk = if (h.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.OVERVIEW) packs.world else packs.regions.firstOrNull { it.name == h.name }?.osm
             if (pk == null || h.vector == null) null else PeakSource(h) { z, x, y -> pk.tile(z, x, y) }
         }
-        val areas = runCatching { io.github.jasondorjeshort.dystopo.app.search.AreaTiles.areas() }
+        // T403: the areas kept as tiles and the kept peak names rows (which search and the maps' holdings leave out).
+        val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all().filter { io.github.jasondorjeshort.dystopo.app.areas.Areas.keptWhole(it) } }
             .onFailure { android.util.Log.w("Dystopo", "horizon peaks: areas not read", it) }.getOrDefault(emptyList())
             .mapNotNull { r ->
                 val item = runCatching { io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorItem(r) }.getOrNull() ?: return@mapNotNull null

@@ -770,6 +770,7 @@ with open(os.path.join(_app, "horizon", "HorizonText.kt"), encoding="utf-8") as 
 _names_online = re.search(r'NAMES_ONLINE = "([^"]+)"', _ht).group(1)  # T403: the online half reads the names online now
 assert re.fullmatch(ui.VIEWSHED_ONLINE_NAMES, _names_online), _names_online
 assert re.search(ui.VIEWSHED_AREA_LINE, "Elevation from the downloaded area. Names from the downloaded area Summit tiles.")
+assert re.search(ui.VIEWSHED_AREA_LINE, "Elevation from the downloaded area. Names from the downloaded area Summit tiles and the online map, kept on this phone.")  # T403
 assert re.fullmatch(ui.PEAKS_TILES_LINE, "Names from the downloaded area Paradise tiles.")
 assert "viewshed" in ui.feature_half("sky") and "viewshed" not in ui.feature_half("map")
 _vs = ui._viewshed_of({"result": {"point": {"name": "Liberty Cap", "tagM": 4297.0, "summitRule": True},

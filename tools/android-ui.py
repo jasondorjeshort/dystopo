@@ -6027,7 +6027,7 @@ VIEWSHED_PEAK = "Columbia Crest"  # in view from Liberty Cap, 1.9 km away
 SUMMIT_AREA = "Summit tiles"
 SUMMIT_RING = "46.845,-121.790;46.845,-121.745;46.872,-121.745;46.872,-121.790"  # around Liberty Cap and Columbia Crest
 VIEWSHED_KM = 30
-VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom)
+VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles( and the online map, kept on this phone)?\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom); T403: the online map fills the range the area does not cover
 VIEWSHED_SEED_WAIT_S = 2.5  # TileService.heldAreas() is a 2 s memo (finding of 2026-11-27, T391's reading): a read sooner may miss the area
 VIEWSHED_ONLINE_NAMES = r"Names from the online map, kept on this phone\."  # T403: HorizonText.NAMES_ONLINE (was ViewshedText.NO_PEAK_NAMES)
 
@@ -6109,10 +6109,11 @@ def viewshed_step(dev, args):
                 errors.append(f"POST /viewshed over the area: {code} {a.get('error')}")
             if point.get("name") != VIEWSHED_FEATURE or point.get("summitRule") is not True:
                 errors.append(f"the press did not stand on {VIEWSHED_FEATURE} under the summit rule: {point}")
-            if not a.get("peakTiles") or VIEWSHED_PEAK not in (a.get("names") or []):
-                errors.append(f"no peaks from the area, or no {VIEWSHED_PEAK}: peakTiles {a.get('peakTiles')}, names {a.get('names')}")
-            if {s.get("kind") for s in a.get("peakSources") or []} != {"area"}:
-                errors.append(f"the names are not the area's: {a.get('peakSources')}")
+            if not a.get("peakTiles") or (a.get("names") or [None])[0] != VIEWSHED_PEAK:
+                errors.append(f"no peaks from the area, or {VIEWSHED_PEAK} not first: peakTiles {a.get('peakTiles')}, names {a.get('names')}")
+            # T403: the area answers its tiles and the online map only the rest of the range (kind `online`), so both may be named.
+            if "area" not in {s.get("kind") for s in a.get("peakSources") or []} or {s.get("kind") for s in a.get("peakSources") or []} - {"area", "online"}:
+                errors.append(f"the names are not the area's (and the online map's): {a.get('peakSources')}")
             n, nodes = dev.wait_for(VIEWSHED_AREA_LINE, 10)
             out["areaLine"] = next((t for t in dev.texts(nodes) if "downloaded area" in t), None)
             if not n:
