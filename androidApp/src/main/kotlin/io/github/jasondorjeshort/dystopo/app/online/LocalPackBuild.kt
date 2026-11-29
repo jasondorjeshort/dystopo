@@ -47,7 +47,7 @@ class LocalPackBuild(
     private val cancelled: () -> Boolean,
 ) {
     private val dir = File(cacheDir, "local-build/$name").apply { FileTrees.deleteTree(this); mkdirs() } // T328: FileTrees
-    private val demZooms = maxOf(zooms.first, DEM_MIN_ZOOM)..minOf(zooms.last, direct.maxZoom)
+    private val demZooms = maxOf(zooms.first, DEM_MIN_ZOOM)..minOf(zooms.last, maxOf(direct.maxZoom, direct.downloadMaxZoom)) // T398: a download renders to z14
     private val osmZooms = zooms.first..minOf(zooms.last, OnlineTiles.OSM_MAX_ZOOM)
     private val demTiles = demZooms.flatMap { tiles(it) }
     private val osmTiles = osmZooms.flatMap { tiles(it) }
@@ -141,7 +141,9 @@ class LocalPackBuild(
         val futures = tiles.map { t ->
             pool.submit(Callable {
                 if (cancelled() || (route == "osm" && capReached)) null else { // T369: nothing past the cap's 50 MB
-                    val f = DirectSources.download { fetcher.get(route, "${t.first}/${t.second}/${t.third}$ext", if (route == "osm") OnlineFetcher::gunzipIfNeeded else { b -> b }) } // T355: a download
+                    val f0 = DirectSources.download { fetcher.get(route, "${t.first}/${t.second}/${t.third}$ext", if (route == "osm") OnlineFetcher::gunzipIfNeeded else { b -> b }) } // T355: a download
+                    // T398: a map view's coarse copy of an elevation tile is rendered again to the download's depth.
+                    val f = if (direct.dropCoarseCopy(fetcher, route, "${t.first}/${t.second}/${t.third}$ext", f0)) DirectSources.download { fetcher.get(route, "${t.first}/${t.second}/${t.third}$ext") } else f0
                     done.incrementAndGet()
                     when (f) {
                         is Fetch.Hit -> f.bytes.also {

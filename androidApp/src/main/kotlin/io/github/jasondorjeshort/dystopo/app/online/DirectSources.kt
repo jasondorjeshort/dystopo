@@ -82,6 +82,17 @@ class SourceCapReached(message: String) : RuntimeException(message)
  * ([OfmLimiter.call]). Every source request names the app and its version ([userAgent]). Nothing asks the public source
  * on a timer: the online probe's `live/info` answers from the phone's network state ([info]), and the TileJSON is
  * fetched again only by a tile request once the disk copy is a day old (`NoTimedPublicFetchTest`).
+ *
+ * T398 (the owner, 2026-11-29: "z14 for both", then "Coarse first, sharpen after"): a download renders the DEM from the
+ * sources to z14 ([downloadMaxZoom], [DEFAULT_DOWNLOAD_MAX_ZOOM]: a download's thread, [download]); a map view still renders
+ * to z12 ([maxZoom]) and synthesizes deeper tiles from it at once, as before (T404 fetches z13-14 behind a view). A tile
+ * synthesized from a coarser zoom carries its source zoom in a private PNG chunk ([markSynthesized], [synthesizedFrom]), so
+ * a download finds a view's copy in the cache and renders the tile again ([coarserThanDownload]). The elevation tiles carry
+ * a content version, `z12d14` ([demVersion]), answered at `version` as a server's `GET /version` is, so the [OnlineFetcher]
+ * keys them `sources/dem@z12d14/...` and the T74/T95 rules migrate what an older build left (ADR 0033): the unversioned
+ * tiles and the contours and shading made from them are dropped when the version is first learnt, except an area's, which
+ * are served at their own version until its Update; such an area reads older than its source ([unversionedDemOlder]). The
+ * credits' `live/sources` reads each tile's provenance kept beside the cache ([provenanceOf]), not only this session's memory.
  */
 class DirectSources(private val context: android.content.Context, private val cacheRoot: File, internal val cache: TileCache) : HttpGet {
     val http = PhoneSourceHttp(this)
@@ -182,7 +193,7 @@ class DirectSources(private val context: android.content.Context, private val ca
         // Deeper tiles are synthesized from their [maxZoom] ancestor and the neighbours its edge reaches into; the
         // reload waits for those in view (the rest only feed the tile's outer edge and are done by the time it is asked again).
         val sources = if (z > maxZoom) synthesisSources(TileId(z, x, y), maxZoom).filter { it == TileId(maxZoom, x shr (z - maxZoom), y shr (z - maxZoom)) || inView(it) } else listOf(TileId(z, x, y))
-        for (t in sources) awaited += "$KEY/dem/${t.z}/${t.x}/${t.y}.png"
+        for (t in sources) awaited += demKey(t.z, t.x, t.y)
     }
 
     /**
@@ -290,6 +301,7 @@ class DirectSources(private val context: android.content.Context, private val ca
     override fun get(url: String): HttpReply {
         require(url.startsWith("$SERVER/")) { "not a direct-source URL: $url" }
         val path = url.removePrefix("$SERVER/")
+        if (path == "version") return version() // T398: answered here; not a source's answer, so not [lastOkAt]
         return try {
             when {
                 path.startsWith("dem/") -> dem(path.removePrefix("dem/"))
@@ -330,7 +342,7 @@ class DirectSources(private val context: android.content.Context, private val ca
     }
 
     /**
-     * Deepest DEM zoom rendered from the sources (setting `directMaxZoom`, default [DEFAULT_MAX_ZOOM]); deeper
+     * Deepest DEM zoom rendered from the sources (debug setting `directMaxZoom`, default [DEFAULT_MAX_ZOOM]); deeper
      * tiles are synthesized from it ([synthesize]), as a pack's deeper tiles are from its last level.
      */
     @Volatile var maxZoom: Int = DEFAULT_MAX_ZOOM
@@ -339,6 +351,56 @@ class DirectSources(private val context: android.content.Context, private val ca
             dropPyramid()
         }
 
+    /**
+     * T398: the deepest DEM zoom a download renders from the sources ([download]: an area, a box, a trip's corridor, the
+     * phone's pack build); deeper tiles are synthesized from it. At least [maxZoom].
+     */
+    @Volatile var downloadMaxZoom: Int = DEFAULT_DOWNLOAD_MAX_ZOOM
+        set(value) {
+            field = value.coerceIn(DEM_MIN_ZOOM, OnlineTiles.DEM_MAX_ZOOM)
+            dropPyramid()
+        }
+
+    /**
+     * T398: whether a download's answer [got] for tile [path] (`z/x/y.png`) of [route] is a map view's copy of a coarser zoom
+     * ([coarserThanDownload]); then it is removed from the cache under every source's key and the caller fetches it again,
+     * which renders it to [downloadMaxZoom].
+     */
+    fun dropCoarseCopy(fetcher: OnlineFetcher, route: String, path: String, got: Fetch): Boolean {
+        if (route != "dem" || got !is Fetch.Hit || !got.cached) return false
+        val z = path.substringBefore('/').toIntOrNull() ?: return false
+        if (!coarserThanDownload(z, got.bytes, maxOf(maxZoom, downloadMaxZoom))) return false
+        for (s in fetcher.sourceList) cache.remove("${s.prefix(route)}/$path")
+        coarseCopiesReplaced.incrementAndGet()
+        return true
+    }
+
+    /** T398: the view's coarse copies [dropCoarseCopy] replaced for downloads. */
+    val coarseCopiesReplaced = AtomicLong()
+
+    /** T398: the deepest zoom rendered from the sources on this thread: [downloadMaxZoom] in a download, else [maxZoom]. */
+    private fun renderTop(): Int = if (isDownload) maxOf(maxZoom, downloadMaxZoom) else maxZoom
+
+    /**
+     * T398: the content version of the DEM tiles rendered here ([demVersionFor] of [maxZoom] and [downloadMaxZoom]): what a
+     * view's and a download's tiles past a zoom hold changes with them, so a tile kept from other depths (an older build's,
+     * which copied z12 into an area's z13-15 rows) is not read as this one's. Answered at `version` ([version]); the fetcher
+     * keys the tiles with it.
+     */
+    val demVersion: String get() = demVersionFor(maxZoom, downloadMaxZoom)
+
+    /** T398: the cache key of DEM tile z/x/y at [demVersion], where the [OnlineFetcher] keeps it (`sources/dem@z12d14/z/x/y.png`). */
+    fun demKey(z: Int, x: Int, y: Int): String = "$KEY/dem@$demVersion/$z/$x/$y.png"
+
+    /**
+     * T398: `version`, as a server's `GET /version`: `{"dem": "z12d14"}`. No network is a [ConnectFailed], as [info] says it,
+     * so a check while offline does not mark the phone's readers reachable; nothing is fetched.
+     */
+    private fun version(): HttpReply {
+        if (!hasNetwork()) throw ConnectFailed("no network")
+        return HttpReply(200, MiniJson.encode(mapOf("dem" to demVersion)).encodeToByteArray())
+    }
+
     val demSynthesized = AtomicLong()
     private val renderedByZoom = java.util.TreeMap<Int, Int>()
     private val inFlight = HashMap<String, Lazy<ByteArray>>()
@@ -346,7 +408,8 @@ class DirectSources(private val context: android.content.Context, private val ca
     private fun dem(path: String): HttpReply {
         val t = parseTile(path, ".png") ?: return HttpReply(404, ByteArray(0))
         if (t.z < DEM_MIN_ZOOM || t.z > OnlineTiles.DEM_MAX_ZOOM) return HttpReply(404, ByteArray(0))
-        val png = if (t.z > maxZoom) synthesize(t) else rendered(t)
+        val top = renderTop() // T398: a download renders deeper than a view
+        val png = if (t.z > top) synthesize(t, top) else rendered(t)
         maybeTrim()
         return HttpReply(200, png)
     }
@@ -360,8 +423,9 @@ class DirectSources(private val context: android.content.Context, private val ca
      * ([StaleRender]). A request without it (the map's own tile) that joined such a render renders the tile itself.
      */
     private fun rendered(t: TileId, wanted: (() -> Boolean)? = null): ByteArray {
-        val key = "$KEY/dem/${t.z}/${t.x}/${t.y}.png"
-        cache.get(key)?.let { return it }
+        val key = demKey(t.z, t.x, t.y)
+        // T398: a download takes a cached tile unless it is a view's copy from a coarser zoom (then it renders it).
+        cache.get(key)?.let { if (!isDownload || !coarserThanDownload(t.z, it, renderTop())) return it }
         // T155: a render that just failed on the network fails again at once (the stall recovery forgets it first).
         if (failedRenders.isBlocked(key, System.currentTimeMillis())) throw IOException("DEM ${t.z}/${t.x}/${t.y} failed less than ${failedRenders.ttlMs / 1000} s ago; fetched again by the stall recovery")
         while (true) {
@@ -396,11 +460,12 @@ class DirectSources(private val context: android.content.Context, private val ca
     fun retryDem(path: String): Boolean {
         val t = parseTile(path, ".png") ?: return false
         if (t.z < DEM_MIN_ZOOM || t.z > OnlineTiles.DEM_MAX_ZOOM) return false
-        val key = "$KEY/dem/${t.z}/${t.x}/${t.y}.png"
-        val sources = if (t.z > maxZoom) synthesisSources(t, maxZoom) else listOf(t)
-        for (s in sources) failedRenders.forget("$KEY/dem/${s.z}/${s.x}/${s.y}.png")
+        val key = demKey(t.z, t.x, t.y)
+        val top = renderTop()
+        val sources = if (t.z > top) synthesisSources(t, top) else listOf(t)
+        for (s in sources) failedRenders.forget(demKey(s.z, s.x, s.y))
         return try {
-            val png = if (t.z > maxZoom) synthesize(t) else rendered(t)
+            val png = if (t.z > top) synthesize(t, top) else rendered(t)
             if (!cache.contains(key)) cache.put(key, png) // a synthesized tile is kept by the fetcher, not by [synthesize]
             lastOkAt = System.currentTimeMillis()
             true
@@ -465,44 +530,49 @@ class DirectSources(private val context: android.content.Context, private val ca
         runCatching { cache.put("$PROVENANCE_PREFIX/$key.txt", ids.joinToString(",").encodeToByteArray()) }
     }
 
-    @Volatile private var pyramid: io.github.jasondorjeshort.dystopo.tiles.DemPyramid? = null
+    /** The synthesis pyramids by their deepest zoom (T398: a view's [maxZoom], a download's [downloadMaxZoom]). */
+    private val pyramids = java.util.concurrent.ConcurrentHashMap<Int, io.github.jasondorjeshort.dystopo.tiles.DemPyramid>()
     private val failure = ThreadLocal<Exception?>()
 
     private fun dropPyramid() {
-        pyramid = null
+        pyramids.clear()
     }
 
-    private fun pyramid(): io.github.jasondorjeshort.dystopo.tiles.DemPyramid {
-        pyramid?.let { return it }
+    private fun pyramid(top: Int): io.github.jasondorjeshort.dystopo.tiles.DemPyramid {
+        pyramids[top]?.let { return it }
         synchronized(this) {
-            pyramid?.let { return it }
-            return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, maxZoom, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 32) { z, x, y ->
+            pyramids[top]?.let { return it }
+            return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, top, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 32) { z, x, y ->
                 try {
                     rendered(TileId(z, x, y))
                 } catch (e: Exception) {
                     failure.set(e)
                     null
                 }
-            }.also { pyramid = it }
+            }.also { pyramids[top] = it }
         }
     }
 
-    /** Tile [t] deeper than [maxZoom]: its [maxZoom] ancestor rendered (once) and sampled bilinearly, as packs overzoom. */
-    private fun synthesize(t: TileId): ByteArray {
+    /**
+     * Tile [t] deeper than [top] ([renderTop]): its [top] ancestor rendered (once) and sampled bilinearly, as packs overzoom.
+     * T398: marked with [top] ([markSynthesized]), so a download that finds a view's copy renders it again.
+     */
+    private fun synthesize(t: TileId, top: Int): ByteArray {
         // T88: the ancestor and the neighbours the edge samples reach into are rendered together, those in view first
         // and then those out of view (only this tile's outer edge needs them). The pyramid asked for them one after
         // another as the window reached them, so a view-edge tile of a cold view waited for its ancestor's render,
         // then for each neighbour's in turn, and answered 503 at 8 s.
-        val sources = synthesisSources(t, maxZoom)
+        val sources = synthesisSources(t, top)
         if (sources.size > 1) {
-            val parent = TileId(maxZoom, t.x shr (t.z - maxZoom), t.y shr (t.z - maxZoom))
+            val parent = TileId(top, t.x shr (t.z - top), t.y shr (t.z - top))
+            val dl = isDownload // T398: the pool's threads render as the download that asked
             for (group in sources.partition { it == parent || inView(it) }.toList()) {
-                val jobs = group.map { s -> java.util.concurrent.CompletableFuture.supplyAsync({ runCatching { rendered(s) } }, contourRenderPool) }
+                val jobs = group.map { s -> java.util.concurrent.CompletableFuture.supplyAsync({ runCatching { if (dl) download { rendered(s) } else rendered(s) } }, contourRenderPool) }
                 for (j in jobs) runCatching { j.get() } // failures surface again below, through the pyramid
             }
         }
         failure.set(null)
-        val p = pyramid()
+        val p = pyramid(top)
         val grid = p.window(t.z, t.x * 256, t.y * 256, 256, 256)
         failure.get()?.let { e ->
             failure.set(null)
@@ -512,10 +582,10 @@ class DirectSources(private val context: android.content.Context, private val ca
         // Every ancestor missing (another thread's render failed while this one waited for it): not a sea-level tile.
         if (grid.values.all { it.isNaN() }) throw IOException("elevation for ${t.z}/${t.x}/${t.y} is not available yet")
         demSynthesized.incrementAndGet()
-        val k = maxZoom
+        val k = top
         val dz = t.z - k
         provenanceOf(k, t.x shr dz, t.y shr dz)?.let { recordProvenance(t, it) }
-        return FastPng.encode(TileWindows.encodeTerrarium(grid), grid.width, grid.height)
+        return markSynthesized(FastPng.encode(TileWindows.encodeTerrarium(grid), grid.width, grid.height), k)
     }
 
     /** One DEM tile from `best`, the way the live server renders it: Terrarium PNG and the registry ids that contributed. */
@@ -539,7 +609,18 @@ class DirectSources(private val context: android.content.Context, private val ca
     fun provenanceOf(z: Int, x: Int, y: Int): List<String>? {
         val key = "$z/$x/$y"
         synchronized(provenance) { provenance[key] }?.let { return it }
-        return cache.get("$PROVENANCE_PREFIX/$key.txt")?.decodeToString()?.split(',')?.filter { it in SourceRegistry.builtIn }
+        val ids = cache.get("$PROVENANCE_PREFIX/$key.txt")?.decodeToString()?.split(',')?.filter { it in SourceRegistry.builtIn } ?: return null
+        synchronized(provenance) { provenance[key] = ids } // T398: read from disk once a session
+        return ids
+    }
+
+    /**
+     * T398: the registry ids of DEM tile z/x/y, or of its nearest ancestor with a record (a tile answered from a wider zoom,
+     * or one kept from before its own record was written), down to [DEM_MIN_ZOOM]; null when none has one.
+     */
+    fun provenanceOrAncestor(z: Int, x: Int, y: Int): List<String>? {
+        for (k in z downTo DEM_MIN_ZOOM) provenanceOf(k, x shr (z - k), y shr (z - k))?.let { return it }
+        return null
     }
 
     // ---- T85: the DEM tiles a contour tile samples ----
@@ -579,7 +660,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             val (tz, tx, ty) = tile
             val t = TileId(tz, tx, ty)
             if (packHas(t)) continue // T88: the pyramid reads it from the pack
-            val key = "$KEY/dem/$tz/$tx/$ty.png"
+            val key = demKey(tz, tx, ty)
             cache.get(key)?.let { out[t] = it; contourDemCached.incrementAndGet(); continue }
             val job = synchronized(inFlight) { inFlight[key] }
             val isCore = tile in core
@@ -643,7 +724,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             if (tile in core) return@filter false
             val (tz, tx, ty) = tile
             if (packHas(TileId(tz, tx, ty))) return@filter false
-            val key = "$KEY/dem/$tz/$tx/$ty.png"
+            val key = demKey(tz, tx, ty)
             !cache.contains(key) && synchronized(inFlight) { key !in inFlight } && !wanted(TileId(tz, tx, ty), plan.z, false)
         }
     }
@@ -817,7 +898,9 @@ class DirectSources(private val context: android.content.Context, private val ca
             val y0 = floor(WebMercator.latToY(b[3], dz)).toInt().coerceIn(0, n - 1)
             val y1 = floor(WebMercator.latToY(b[1], dz)).toInt().coerceIn(0, n - 1)
             if ((x1 - x0 + 1).toLong() * (y1 - y0 + 1) <= 400) {
-                for (y in y0..y1) for (x in x0..x1) synchronized(provenance) { provenance["$dz/$x/$y"] }?.let { ids += it }
+                // T398: the record kept beside the cache too (it read this session's memory only, so after a restart, over an
+                // area or past the rendered zoom the credit fell back to the default list, "Copernicus, USGS" in the US).
+                for (y in y0..y1) for (x in x0..x1) provenanceOrAncestor(dz, x, y)?.let { ids += it }
             }
         }
         if (osmFetched.get() > 0) ids += OSM_IDS
@@ -835,7 +918,7 @@ class DirectSources(private val context: android.content.Context, private val ca
 
     /** T127: drops the synthesis pyramid's decoded tiles (made again from the online cache); the bytes dropped. */
     fun trimMemory(): Long {
-        val pyr = pyramid?.let { it.cachedTiles.toLong() * it.tileSize * it.tileSize * 4 } ?: 0L
+        val pyr = pyramids.values.sumOf { it.cachedTiles.toLong() * it.tileSize * it.tileSize * 4 }
         dropPyramid()
         memoryTrims++
         return pyr
@@ -921,7 +1004,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             "onMobileDataAllowed" to onMobileData, "onCellular" to onCellular(), "blockedOnMobileData" to blockedOnMobile(), "notice" to notice(),
             "requests" to http.requests.get(), "inFlight" to http.inFlight.get(), "maxInFlight" to MAX_RANGE_REQUESTS,
             "offlineFailures" to http.offline.get(), "requestWaitMs" to http.waitMs.get(), "rangeStalls" to http.stalls.get(), "requestNetMs" to http.netMs.get(),
-            "maxZoom" to maxZoom, "demSynthesized" to demSynthesized.get(), "renderedByZoom" to synchronized(renderedByZoom) { renderedByZoom.mapKeys { "z${it.key}" } }, "demRendered" to n, "demMsAvg" to if (n == 0L) null else demMs.get() / n, "demMsMax" to demMaxMs.get(),
+            "maxZoom" to maxZoom, "downloadMaxZoom" to downloadMaxZoom, "demVersion" to demVersion, "coarseCopiesReplaced" to coarseCopiesReplaced.get(), "demSynthesized" to demSynthesized.get(), "renderedByZoom" to synchronized(renderedByZoom) { renderedByZoom.mapKeys { "z${it.key}" } }, "demRendered" to n, "demMsAvg" to if (n == 0L) null else demMs.get() / n, "demMsMax" to demMaxMs.get(),
             "osmFetched" to osmFetched.get(), "osmBytes" to osmBytes.get(),
             "osmStalls" to http.osmStalls.get(), "osmGuardMs" to OSM_GUARD_MS, "osmBase" to osmBase, // T123
             // T355: the public vector source's requests, downloads and views apart, the Retry-After hold, the User-Agent sent.
@@ -958,11 +1041,65 @@ class DirectSources(private val context: android.content.Context, private val ca
         const val DEM_MIN_ZOOM = 8
 
         /**
-         * Deepest DEM zoom rendered from the sources by default (26 m cells: 3DEP read one overview down, no 1 m
-         * lidar); deeper tiles are synthesized from it. 15 renders every zoom as the server does, at about four
-         * times the bytes per view (numbers in docs/PLANNING.md, T80).
+         * Deepest DEM zoom a map view renders from the sources by default (26 m cells: 3DEP read one overview down, no 1 m
+         * lidar); deeper tiles are synthesized from it at once. T398 tried 14 for views too: a cold z12 or z13 view then
+         * rendered four times the tiles and drew its contours 25 to 60 s late (docs/PLANNING.md, The phone reads the
+         * sources), so the owner chose "Coarse first, sharpen after" (T404 fetches z13-14 behind a view).
          */
         const val DEFAULT_MAX_ZOOM = 12
+
+        /**
+         * T398: deepest DEM zoom a download renders from the sources ([downloadMaxZoom]; the owner, 2026-11-29, "z14 for
+         * both"): an area's z13 and z14 rows are real (3DEP's 1 m lidar where it covers), its z15 rows bilinear from z14.
+         */
+        const val DEFAULT_DOWNLOAD_MAX_ZOOM = 14
+
+        /** T398: the DEM content version of a view's and a download's depths (`z12d14`): [demVersion]. Pure, tested. */
+        fun demVersionFor(viewMaxZoom: Int, downloadMaxZoom: Int): String = "z${viewMaxZoom}d$downloadMaxZoom"
+
+        /** T398: the private PNG chunk naming the zoom a synthesized tile was copied from (ancillary, safe to copy). */
+        private const val SYNTH_CHUNK = "dsYn"
+
+        /** T398: [png] (as [FastPng] writes it) with a [SYNTH_CHUNK] chunk after IHDR holding [fromZoom]. Pure, tested. */
+        fun markSynthesized(png: ByteArray, fromZoom: Int): ByteArray {
+            val at = 8 + 25 // the signature, then IHDR's length, type, 13 bytes and CRC
+            val type = SYNTH_CHUNK.encodeToByteArray()
+            val data = byteArrayOf(fromZoom.toByte())
+            val crc = java.util.zip.CRC32().apply { update(type); update(data) }.value.toInt()
+            val chunk = byteArrayOf(0, 0, 0, 1) + type + data + byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte())
+            return png.copyOfRange(0, at) + chunk + png.copyOfRange(at, png.size)
+        }
+
+        /** T398: the zoom [png] was synthesized from ([markSynthesized]), or null for a tile rendered from the sources. Pure, tested. */
+        fun synthesizedFrom(png: ByteArray): Int? {
+            var pos = 8
+            while (pos + 8 <= png.size) {
+                val len = ((png[pos].toInt() and 0xFF) shl 24) or ((png[pos + 1].toInt() and 0xFF) shl 16) or
+                    ((png[pos + 2].toInt() and 0xFF) shl 8) or (png[pos + 3].toInt() and 0xFF)
+                val type = png.decodeToString(pos + 4, pos + 8)
+                if (type == SYNTH_CHUNK && len == 1 && pos + 9 <= png.size) return png[pos + 8].toInt() and 0xFF
+                if (type == "IDAT" || type == "IEND" || len < 0) return null
+                pos += 12 + len
+            }
+            return null
+        }
+
+        /**
+         * T398: a cached DEM tile [png] of zoom [z] that a download reaching [downloadTop] must render again: one a view
+         * synthesized from a coarser zoom than the download renders there (a z13 copied from z12 under a z14 download; a z15
+         * copied from z14 is the download's own). Pure, tested.
+         */
+        fun coarserThanDownload(z: Int, png: ByteArray, downloadTop: Int): Boolean =
+            synthesizedFrom(png)?.let { it < minOf(z, downloadTop) } ?: false
+
+        /**
+         * T398 (ADR 0033): the content names an area fetched from source [sourceKey] at [recorded] versions is older in than
+         * [current], beyond `AreaPins.older`: an area the phone's own readers filled before their DEM had a version (`dem`
+         * recorded "", a build before T398) holds z12 data bilinear-copied past z12, so it reads older once the readers name
+         * one (its row says so and offers Update; its tiles are served at their own version until then). Pure, tested.
+         */
+        fun unversionedDemOlder(sourceKey: String, recorded: Map<String, String>, current: Map<String, String>): List<String> =
+            if (sourceKey == KEY && recorded["dem"]?.isEmpty() == true && !current["dem"].isNullOrEmpty()) listOf("dem") else emptyList()
 
         /** T85: DEM tiles of a lower zoom read the sources' overview level for twice their cell size ([renderDem]). */
         const val COARSER_OVERVIEW_BELOW = 12
@@ -1194,7 +1331,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             if (windowIncomplete.get() == true) online.noteIncomplete() // made, served, not kept
             return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, d.maxZoom, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 16) { tz, tx, ty ->
                 // T88: a DEM pack's tile where the pack has it (a contour tile across the pack's edge joins its contours).
-                window[TileId(tz, tx, ty)] ?: online.packDem(tz, tx, ty) ?: if (tz < plan.readZoom) d.cache.get("$KEY/dem/$tz/$tx/$ty.png") else null
+                window[TileId(tz, tx, ty)] ?: online.packDem(tz, tx, ty) ?: if (tz < plan.readZoom) d.cache.get(d.demKey(tz, tx, ty)) else null
             }
         }
 
