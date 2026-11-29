@@ -135,6 +135,18 @@
 # sheet marks a part that passed on its retry. -RerunOf <earlier sweep folder> on a -Only rerun into a second folder counts
 # its parts as reruns of that folder's (meta.json rerunOf; with -SummaryOnly it is written into an existing folder's meta).
 # -DiffArgs '<words>' passes extra arguments to the sweep-diff.py call (with -Prev; double quotes keep a value whole).
+# T400, the release's check of a draft as one sweep run: -FromDraft <tag> downloads the draft's APKs and SHA256SUMS.txt
+# (gh release download; -DraftDir <folder> reads files downloaded earlier instead) into apk\ and refuses the run, before any
+# part, unless each APK's SHA-256 is the line SHA256SUMS.txt gives it; -Apk <universal APK> takes a local file as it is.
+# Either replaces the release build (Build-Release builds nothing, Release-Apk picks among those files): installed as they
+# are, never re-signed; apks.json records each file's bytes and SHA-256, the signing certificate read from the file
+# (apksigner verify --print-certs), the version read from it (aapt2) and from ('draft <tag>' or the path); meta.json apkFrom.
+# With no -Only the parts are the release skill's step 5: device-boot, upgrade, features, features-sky, apk-strings, on a
+# fresh AVD (an AVD of -Avd's name that exists already is refused: a kept emulator remembers the save dialog's folder and
+# the app's state), with the sweep's own setup (the debug build of this checkout beside the release with its location grant,
+# the Rainier packs and the sprite, the Sync step's server). -PrevRelease defaults to the release published before the
+# draft's tag (never the draft's own release once it is published). A part that needs a build of the tree is refused before
+# anything runs (update: its offered build is a second release of the tree, versionCode +1).
 # -ListParts prints one JSON object and exits, running nothing:
 #   {"schema":1,"parts":[{"order":1,"name":"check","device":false,"build":null,"default":true,"ceilingS":2400}, ...]}
 # one entry per part in the order the script runs them (not $allParts: startup and a11y after bothunits, apk-strings last);
@@ -152,6 +164,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -NoDaemon -EmuMemory 3072   # T170: no Gradle daemon left running, 3 GB emulators
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -PartTimeouts update=2000      # T191: one part's ceiling in seconds
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -Only server,notices -InjectHang server -PartTimeouts server=30   # T191: test the ceiling
+#   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -FromDraft v0.1.46-alpha -Avd dystopo35-draft   # T400: the release's draft check
 #
 # Time limits (T191, finding 2026-10-31: one stuck child once held the sweep 9.5 h). Every part has a ceiling,
 # -PartTimeout (900 s) unless the table $ceilings below (device-tour 1200 s a run, device-boot 1500, update 1500, check
@@ -202,6 +215,10 @@ param(
     [string]$DataDir = '',
     # T81: the published release the upgrade part starts from ('' = the latest on GitHub, through gh).
     [string]$PrevRelease = '',
+    # T400: the release's draft (a tag) or a local universal APK in place of the sweep's own release build (header).
+    [string]$FromDraft = '',
+    [string]$DraftDir = '',
+    [string]$Apk = '',
     # T81: the device matrix (slow: one boot per entry). Entries are api:device[:locale].
     [switch]$Matrix,
     [string[]]$MatrixDevices = @('26:pixel_6', '35:pixel_tablet:de-DE'),
@@ -377,6 +394,29 @@ if ($ListParts) {
     exit 0
 }
 
+# T400: the draft's APKs (or a local one) in place of the release build. Refused here, before any folder or build: both
+# sources at once, -DraftDir without -FromDraft, a missing -Apk, and a part that needs a build of the tree.
+$draftMode = [bool]($FromDraft -or $Apk)
+if ($FromDraft -and $Apk) { throw '-FromDraft and -Apk together: name one source of the release APK' }
+if ($DraftDir -and -not $FromDraft) { throw '-DraftDir is the folder of a -FromDraft download; pass -FromDraft <tag> with it' }
+if ($Apk) {
+    if (-not (Test-Path -LiteralPath $Apk -PathType Leaf)) { throw "-Apk is not a file: '$Apk'" }
+    $Apk = (Resolve-Path -LiteralPath $Apk).Path
+}
+if ($DraftDir) {
+    if (-not (Test-Path -LiteralPath $DraftDir -PathType Container)) { throw "-DraftDir is not a folder: '$DraftDir'" }
+    $DraftDir = (Resolve-Path -LiteralPath $DraftDir).Path
+}
+$draftDefaultParts = @('device-boot', 'upgrade', 'features', 'features-sky', 'apk-strings') # the release skill's step 5
+$treeBuildParts = [ordered]@{ 'update' = 'it builds a second release of this tree (versionCode +1) as the update it offers, which no draft stands for; run it in the closing sweep' }
+if ($draftMode) {
+    if (-not $Only.Count) { $Only = $draftDefaultParts }
+    foreach ($p in $Only) {
+        if ($treeBuildParts.Contains($p)) { throw "refused: -Only $p with $(if ($FromDraft) { "-FromDraft $FromDraft" } else { '-Apk' }): $($treeBuildParts[$p])" }
+    }
+}
+# end T400
+
 # --- environment -------------------------------------------------------------------------------------------
 foreach ($jdk in @('C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot', 'C:\Program Files\Java\jdk-21')) { # the two PCs (machines.md)
     if (-not $env:JAVA_HOME -and (Test-Path $jdk)) { $env:JAVA_HOME = $jdk }
@@ -400,6 +440,17 @@ if (-not $AvdHome) {
     # T191: the folder, not the drive: on the second PC E: is a small drive the AVDs must not fill (machines.md).
     if ($env:DYSTOPO_AVD_HOME) { $AvdHome = $env:DYSTOPO_AVD_HOME } elseif (Test-Path 'E:\dystopo-avd') { $AvdHome = 'E:\dystopo-avd' }
 }
+# T400: a draft is checked on a fresh AVD only. One that exists already (a kept emulator, or another run's of the same name)
+# remembers what earlier runs left: the system save dialog's last folder (v0.1.46-alpha's check lost `route` and `gpx` to an
+# earlier kept-folder run's), the app's data and its granted permissions. Where android-emu.ps1 keeps AVDs: -AvdHome, else
+# ANDROID_AVD_HOME, else <sdk>\avd.
+if ($draftMode -and -not $NoDevice -and @($Only | Where-Object { $deviceParts -contains $_ -and $Skip -notcontains $_ }).Count) {
+    $avdRoot = if ($AvdHome) { $AvdHome } elseif ($env:ANDROID_AVD_HOME) { $env:ANDROID_AVD_HOME } else {
+        Join-Path $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:USERPROFILE 'Android\sdk' }) 'avd' }
+    $held = @("$Avd.ini", "$Avd.avd" | Where-Object { Test-Path -LiteralPath (Join-Path $avdRoot $_) })
+    if ($held.Count) { throw "refused: the AVD $Avd exists already under $avdRoot ($($held -join ', ')); a draft is checked on a fresh AVD (its save dialog, data and permissions start clean): pass -Avd <a new name>" }
+}
+# end T400
 if (-not $Out) { $Out = Join-Path 'out' "sweep-$Date" }
 # T154 (T147's follow-up): -Out is a folder under the checkout, given relative to it; an absolute path used to throw
 # inside GetFullPath (Join-Path glued it onto the repo path), and a folder outside the checkout is refused the same way.
@@ -1061,9 +1112,113 @@ function Build-Release {
 function Release-Apk([string]$s) {
     Build-Release
     $abi = Tool-Text $adbExe @('-s', $s, 'shell', 'getprop', 'ro.product.cpu.abi') # T191: a bounded wait
+    if ($draftMode) { # T400: the draft's own file names (dystopo-<tag>-universal.apk; per-ABI files as -<abi>.apk)
+        $byAbi = @(Get-ChildItem -LiteralPath $apkCopies -Filter "*-$abi.apk" -ErrorAction SilentlyContinue) | Select-Object -First 1
+        if ($abi -and $byAbi) { return $byAbi.FullName }
+        return $script:universalApk
+    }
     $apk = Join-Path $apkCopies "androidApp-$abi-release.apk"
     if ($abi -and (Test-Path $apk)) { return $apk }
     Join-Path $apkCopies 'androidApp-universal-release.apk'
+}
+$script:universalApk = Join-Path $apkCopies 'androidApp-universal-release.apk' # T400: the draft's own name in draft mode
+
+# T400: the newest build-tools' program (apksigner.bat, aapt2.exe), as tools\sign-release.ps1 finds apksigner; '' when none.
+function Find-BuildTool([string]$file) {
+    $sdkDir = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:USERPROFILE 'Android\sdk' }
+    $hit = Get-ChildItem -Directory (Join-Path $sdkDir 'build-tools') -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]$_.Name } | ForEach-Object { Join-Path $_.FullName $file } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Last 1
+    if ($hit) { $hit } else { '' }
+}
+# T400: what the APK says of itself, read and never changed: the first signer's certificate SHA-256 (apksigner verify
+# --print-certs, which also checks the signature) and the version (aapt2 dump badging). A field that cannot be read is
+# left out and its reason kept in certError / versionError; nothing here stops the run (the install would refuse a bad file).
+function Read-ApkFacts([string]$file) {
+    $f = [ordered]@{}
+    $signer = Find-BuildTool 'apksigner.bat'
+    if (-not $signer) { $f.certError = 'no apksigner under the SDK build-tools' } else {
+        $t = Tool-Text $signer @('verify', '--print-certs', $file) 120
+        if ($t -match 'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]{64})') { $f.certSha256 = (($Matches[1].ToUpper() -split '(..)' | Where-Object { $_ }) -join ':') }
+        else { $f.certError = 'apksigner verify --print-certs did not verify it (tool\ logs of this sweep)' }
+    }
+    $aapt = Find-BuildTool 'aapt2.exe'
+    if (-not $aapt) { $f.versionError = 'no aapt2 under the SDK build-tools' } else {
+        $t = Tool-Text $aapt @('dump', 'badging', $file) 120
+        if ($t -match "versionCode='(\d+)'\s+versionName='([^']*)'") { $f.versionCode = [int]$Matches[1]; $f.versionName = $Matches[2] }
+        else { $f.versionError = 'aapt2 dump badging read no version' }
+    }
+    $f
+}
+# T400: the draft's APKs (or -Apk's file) become the sweep's apk\ copies before any part runs, and Build-Release builds
+# nothing after it. -FromDraft: gh release download <tag> -p *.apk -p SHA256SUMS.txt into apk\ (-DraftDir: copied from that
+# folder), then each APK's SHA-256 against its SHA256SUMS.txt line: a missing line or a different hash refuses the run
+# (apks.json is written first, with expected and verified per file). -Apk: the file copied as it is, no checksum to hold it
+# to. A universal APK must be among them. Nothing is re-signed. Sets $script:universalApk and $script:draftTag.
+$script:draftTag = ''
+function Get-DraftApks {
+    New-Item -ItemType Directory -Force $apkCopies | Out-Null
+    $sums = $null
+    if ($FromDraft) {
+        $script:draftTag = $FromDraft
+        if ($DraftDir) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $DraftDir -File | Where-Object { $_.Name -like '*.apk' -or $_.Name -eq 'SHA256SUMS.txt' })) { Copy-Item -LiteralPath $f.FullName -Destination $apkCopies -Force }
+        } else {
+            $c = Run 'gh' @('release', 'download', $FromDraft, '-p', '*.apk', '-p', 'SHA256SUMS.txt', '-D', $apkCopies, '--clobber') (Join-Path $Out 'draft-download.log') (Join-Path $Out 'draft-download.err.log')
+            if ("$c" -ne '0') { throw "refused: gh release download $FromDraft failed (exit $c; draft-download.err.log)" }
+        }
+        $sums = Join-Path $apkCopies 'SHA256SUMS.txt'
+        if (-not (Test-Path -LiteralPath $sums)) { throw "refused: the draft $FromDraft has no SHA256SUMS.txt, so its APKs cannot be checked" }
+        $from = "draft $FromDraft"
+    } else {
+        Copy-Item -LiteralPath $Apk -Destination $apkCopies -Force
+        $from = $Apk
+    }
+    $files = @(Get-ChildItem -LiteralPath $apkCopies -Filter '*.apk' | Sort-Object Name)
+    if (-not $files.Count) { throw "refused: $from has no APK" }
+    $want = @{}
+    if ($sums) { foreach ($line in Get-Content -LiteralPath $sums) { if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') { $want[$Matches[2].Trim()] = $Matches[1].ToLower() } } }
+    $bad = @()
+    $list = foreach ($f in $files) {
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLower()
+        $e = [ordered]@{ file = $f.Name; bytes = $f.Length; sha256 = $hash }
+        if ($sums) {
+            $e.expected = $want[$f.Name]
+            $e.verified = ($hash -eq $e.expected)
+            if (-not $e.expected) { $bad += "SHA256SUMS.txt of $FromDraft has no line for $($f.Name)" }
+            elseif (-not $e.verified) { $bad += "$($f.Name) has SHA-256 $hash, SHA256SUMS.txt says $($e.expected)" }
+        }
+        $e.signedBy = 'as published (not re-signed)'
+        foreach ($kv in (Read-ApkFacts $f.FullName).GetEnumerator()) { $e[$kv.Key] = $kv.Value }
+        $e
+    }
+    $universal = @($files | Where-Object { $_.Name -match 'universal' }) | Select-Object -First 1
+    if (-not $universal -and $Apk) { $universal = $files[0] } # -Apk: the file given is the universal APK
+    $first = @($list) | Select-Object -First 1
+    # -Apk of a published build (versionName 0.1.46-alpha, never a sweep's -sweep build): its tag, for Get-PrevRelease.
+    if ($Apk -and "$($first.versionName)" -match '^\d+\.\d+\.\d+-alpha$') { $script:draftTag = "v$($first.versionName)" }
+    $head = [ordered]@{ from = $from; version = $first.versionName; versionCode = $first.versionCode; apks = @($list) }
+    if ($FromDraft) { $head.tag = $FromDraft }
+    $head.checkoutCommit = "$(& git rev-parse --short HEAD 2>$null)".Trim() # the debug build's tree, beside the draft
+    $head | ConvertTo-Json -Depth 4 | Set-Content -Encoding ascii (Join-Path $apkCopies 'apks.json')
+    if ($bad.Count) { throw "refused: $($bad -join '; ') (apk\apks.json); nothing was installed" }
+    if (-not $universal) { throw "refused: $from has no universal APK (files: $(($files | ForEach-Object { $_.Name }) -join ', '))" }
+    $script:universalApk = $universal.FullName
+    $script:releaseBuilt = $true # Build-Release builds nothing from here on
+    Write-Host "[sweep] release APK from ${from}: $(@($list | ForEach-Object { "$($_.file) sha256 $($_.sha256)$(if ($sums) { ' (matches SHA256SUMS.txt)' }) cert $(if ($_.certSha256) { $_.certSha256.Substring(0, 11) } else { $_.certError })" }) -join '; ')"
+    $head
+}
+# T400: the release the upgrade part starts from when -PrevRelease is not given: the newest published release, except that
+# with a draft's tag (-FromDraft, or the tag -Apk's versionName names) it is the release published before that tag, so a
+# draft checked after it was published never upgrades from itself.
+function Get-PrevRelease {
+    if ($PrevRelease) { return $PrevRelease }
+    $tag = $script:draftTag
+    if (-not $tag) { return (Tool-Text 'gh' @('release', 'list', '--exclude-drafts', '--limit', '1', '--json', 'tagName', '--jq', '.[0].tagName')) } # T191: bounded
+    $rows = @(try { Tool-Text 'gh' @('release', 'list', '--exclude-drafts', '--limit', '50', '--json', 'tagName,publishedAt') | ConvertFrom-Json } catch { @() })
+    $rows = @($rows | Sort-Object { [datetime]$_.publishedAt } -Descending)
+    $at = [array]::IndexOf(@($rows | ForEach-Object { $_.tagName }), $tag)
+    $pick = if ($at -ge 0) { $rows | Select-Object -Skip ($at + 1) -First 1 } else { $rows | Select-Object -First 1 }
+    if ($pick) { $pick.tagName } else { '' }
 }
 
 # T81: a standalone server config on all interfaces (the emulator reaches it at the host's LAN address).
@@ -1098,6 +1253,8 @@ $meta = [ordered]@{ host = 'windows'; startedAt = (Get-Date).ToString('s'); noDe
     commit = "$(& git rev-parse --short HEAD 2>$null)".Trim(); partTimeoutS = $PartTimeout; partTimeoutsS = $ceilings
     emuLimitGB = $EmuLimitGB; emuRebootGB = $EmuRebootGB } # T233
 if ($RerunOf) { $meta['rerunOf'] = $RerunOf } # T292
+# T400: the draft's APKs fetched and checked before anything runs (a refusal ends the run here, exit 1, no part run).
+if ($draftMode) { $drafted = Get-DraftApks; $meta['apkFrom'] = $drafted.from; $meta['apkVersion'] = $drafted.version; $meta['parts'] = @($Only) }
 $meta | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Out 'meta.json')
 
 $emulatorStarted = $false
@@ -1453,9 +1610,9 @@ try {
         $null = Part 'upgrade' {
             Build-Release
             $prevDir = Join-Path $ui 'previous'
-            $tag = $PrevRelease
-            if (-not $tag) { $tag = Tool-Text 'gh' @('release', 'list', '--exclude-drafts', '--limit', '1', '--json', 'tagName', '--jq', '.[0].tagName') } # T191: bounded
+            $tag = Get-PrevRelease # T400: the release before a draft's tag
             if (-not $tag) { throw 'no previous release (gh release list); pass -PrevRelease' }
+            if ($script:draftTag) { $script:partNote = "from $tag to $($script:draftTag)$(if (-not $PrevRelease) { ' (the release before the draft)' })" }
             $abi = Tool-Text $adbExe @('-s', $serial, 'shell', 'getprop', 'ro.product.cpu.abi')
             # Alpha releases since v0.1.4 ship only the universal APK (owner's policy 2026-10-11); older ones have per-ABI files too.
             $prev = Get-PreviousApk $tag $prevDir @("*-$abi.apk", '*-universal.apk') (Join-Path $ui 'previous') # T91: pinned and checked
@@ -1767,7 +1924,7 @@ try {
     # T81: the release APK's strings through PrivacyCheck (no device; builds the APK when no device part did).
     $null = Part 'apk-strings' {
         Build-Release
-        Run $py @('-I', 'tools/android-ui.py', 'strings', '--apk', (Join-Path $apkCopies 'androidApp-universal-release.apk'), # T105: the sweep's copy
+        Run $py @('-I', 'tools/android-ui.py', 'strings', '--apk', $script:universalApk, # T105: the sweep's copy; T400: the draft's under its own name
             '--out', (Join-Path $Out 'ui\strings')) (Join-Path $Out 'apk-strings.json') (Join-Path $Out 'apk-strings.err.log')
     }
 } catch {
