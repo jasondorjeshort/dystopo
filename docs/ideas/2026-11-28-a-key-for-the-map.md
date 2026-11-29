@@ -27,3 +27,18 @@ Lever: answers "what is this dashed line" for the whole view at once; reuses a t
   long-press card ("What else is on this map?").
 - Whether the base map's own symbols (trails by kind, contour intervals, land cover) belong in it, or only the
   marks the app draws.
+
+Plan: one implementer (Opus-class), built and shown (ADR 0031), after the coordinator's read-only survey (ADR 0039,
+the `brief` skill's `benchmark.md`): where established topo apps open a map key from, and whether it lists what is
+in view or everything. This pass is the app's own marks; the base map's symbols are the follow-up the report names
+(they come from the style, not from the table). (1) A pop-up sheet, "Map key" (the owner: "possibly another popup"),
+that lists each mark of `androidApp/.../app/tracking/MapMarks.kt` whose layer is in the live style and has a feature
+in the view, in the table's order: a swatch drawn from the mark's own colour and shape (a dot, a marker, a dashed
+line), its name as the long-press card writes it, and the mark's help "?" where it has one. It is read from the same
+table, so it cannot name what the map does not show. An empty view says so in one line. (2) Where it opens: the
+long-press card gains a line "What else is on this map?", and one more entry where the survey puts it (the status
+chip's card if the survey splits). (3) Agent-testable: `GET /map/marks` gains `key` (the rows as the sheet shows
+them, each with `inView`), `POST /map/key?open=1|0` opens and closes it; a `MapMarksTest` case that every mark not
+ruled elsewhere has a swatch; an a11y screen `map-key` with a track, a waypoint and a route drawn at Rainier; the
+sweep's frame named for `-First`. The report carries the strings and the frames. Out of scope: flashing a kind's
+marks on a row's tap, the base map's symbols, the web viewer.
