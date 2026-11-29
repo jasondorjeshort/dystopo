@@ -1211,7 +1211,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             "onMobileDataAllowed" to onMobileData, "onCellular" to onCellular(), "blockedOnMobileData" to blockedOnMobile(), "notice" to notice(),
             "requests" to http.requests.get(), "inFlight" to http.inFlight.get(), "maxInFlight" to MAX_RANGE_REQUESTS,
             "offlineFailures" to http.offline.get(), "requestWaitMs" to http.waitMs.get(), "rangeStalls" to http.stalls.get(), "requestNetMs" to http.netMs.get(),
-            "maxZoom" to maxZoom, "downloadMaxZoom" to downloadMaxZoom, "sharpen" to sharpenJson(), // T404 "demVersion" to demVersion, "coarseCopiesReplaced" to coarseCopiesReplaced.get(), "demSynthesized" to demSynthesized.get(), "renderedByZoom" to synchronized(renderedByZoom) { renderedByZoom.mapKeys { "z${it.key}" } }, "demRendered" to n, "demMsAvg" to if (n == 0L) null else demMs.get() / n, "demMsMax" to demMaxMs.get(),
+            "maxZoom" to maxZoom, "downloadMaxZoom" to downloadMaxZoom, "sharpen" to sharpenJson(), "demVersion" to demVersion, "coarseCopiesReplaced" to coarseCopiesReplaced.get(), "demSynthesized" to demSynthesized.get(), "renderedByZoom" to synchronized(renderedByZoom) { renderedByZoom.mapKeys { "z${it.key}" } }, "demRendered" to n, "demMsAvg" to if (n == 0L) null else demMs.get() / n, "demMsMax" to demMaxMs.get(), // T404: sharpen
             "osmFetched" to osmFetched.get(), "osmBytes" to osmBytes.get(),
             "osmStalls" to http.osmStalls.get(), "osmGuardMs" to OSM_GUARD_MS, "osmBase" to osmBase, // T123
             // T355: the public vector source's requests, downloads and views apart, the Retry-After hold, the User-Agent sent.
