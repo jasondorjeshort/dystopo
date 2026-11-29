@@ -6169,10 +6169,31 @@ PEAKS_ONLINE_FAR_KM = 100
 
 
 def _peak_records(srv):
-    """The areas that keep online peak reads (`GET /areas`, by OnlinePeaks.nameFor's start): id, name, tiles, bytes, state."""
-    _, a = srv.call("GET", "/areas", timeout=60)
-    return [{k: r.get(k) for k in ("id", "name", "tiles", "bytes", "state", "pinned", "zooms")}
-            for r in (a or {}).get("areas") or [] if str(r.get("name") or "").startswith(PEAKS_ONLINE_PREFIX) and r.get("id")]
+    """The Offline maps rows that keep online peak reads (`GET /areas/rows`, the sheet's list, by OnlinePeaks.nameFor's start):
+    the row's id, name, bytes, state (its word as drawn), detail and actions."""
+    _, a = srv.call("GET", "/areas/rows", timeout=60)
+    return [{k: r.get(k) for k in ("id", "recordId", "name", "bytes", "state", "detail", "actions")}
+            for r in (a or {}).get("rows") or [] if str(r.get("name") or "").startswith(PEAKS_ONLINE_PREFIX) and r.get("id")]
+
+
+def _remove_row(srv, row):
+    """Removes an Offline maps row as its Remove does (`POST /areas/rows/action`); the answer's code."""
+    code, _ = srv.call("POST", f"/areas/rows/action?id={urllib.parse.quote(row['id'])}&action=Remove", timeout=120)
+    return code
+
+
+def _press(srv, km, lat, lon, timeout=300):
+    """`POST /viewshed` at the point and range, asked once more when the connection drops without an answer (seen once, the
+    moment airplane mode went on): a press reads what it kept, so asking again changes nothing. (code, answer, retried)."""
+    for attempt in (0, 1):
+        try:
+            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={km}", timeout=timeout)
+            return code, v, attempt
+        except (ConnectionError, OSError, __import__("http.client").client.HTTPException) as e:
+            if attempt:
+                raise
+            print(f"[ui] POST /viewshed: {type(e).__name__}: {e}; asked again", file=sys.stderr)
+            time.sleep(3)
 
 
 def _online_of(v):
@@ -6186,8 +6207,8 @@ def peaks_online_step(dev, args):
     within the terms (`peakOnline`: `fetched` > 0, `maxInFlight` at most 4, `userAgent` the app's), the sheet's "Names from the
     online map, kept on this phone." (`viewshed-online-names`); (2) the same press again: no bytes read; (3) the Horizon view at
     Liberty Cap names Columbia Crest from the kept tiles (`horizon-online-names`); (4) airplane mode on, the press again: the
-    names still show; (5) 100 km: its read's tiles and bytes; (6) the kept areas listed by `GET /areas` and removed by `DELETE
-    /areas/<id>`; (7) the session's limit at 1 MB (spent): the press reads nothing and the sheet says why
+    names still show; (5) 100 km: its read's tiles and bytes; (6) the kept areas listed as Offline maps rows (`GET /areas/rows`)
+    and removed by their Remove (`POST /areas/rows/action`); (7) the session's limit at 1 MB (spent): the press reads nothing and the sheet says why
     (`viewshed-online-limit`); the limit put back."""
     lat, lon = VIEWSHED_AT
 
@@ -6202,13 +6223,13 @@ def peaks_online_step(dev, args):
         if not out["direct"]:
             return fail("the direct sources did not come into use")
         for r in _peak_records(srv):  # an earlier step's (T396's online half) or run's kept reads
-            srv.call("DELETE", f"/areas/{r['id']}")
+            _remove_row(srv, r)
         _, d0 = srv.call("GET", "/firstrun/direct")
         mb_was = (d0 or {}).get("sessionMb") or 300
         try:
             # (1) The first press.
             t0 = time.time()
-            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={VIEWSHED_KM}", timeout=300)
+            code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
             a = _viewshed_of(v)
             a["wallS"] = round(time.time() - t0, 1)
             a["online"] = _online_of(v)
@@ -6232,7 +6253,7 @@ def peaks_online_step(dev, args):
                 errors.append(f"the sheet does not read {PEAKS_ONLINE_LINE!r} (texts: {dev.texts(nodes)[:30]})")
             out["firstPng"] = _viewshed_frame(dev, srv, lat, lon, "viewshed-online-names")
             # (2) The same press again: the kept tiles answer, nothing is read.
-            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={VIEWSHED_KM}", timeout=300)
+            code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
             again = _viewshed_of(v)
             again["online"] = _online_of(v)
             out["second"] = {k: again.get(k) for k in ("names", "peakSources", "read", "online")}
@@ -6278,7 +6299,7 @@ def peaks_online_step(dev, args):
                     if ((o or {}).get("chip") or {}).get("network") is False or time.time() - t_net > 20:
                         break
                     time.sleep(0.5)
-                code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={VIEWSHED_KM}", timeout=300)
+                code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
                 off = _viewshed_of(v)
                 off["online"] = _online_of(v)
                 out["offline"] = {k: off.get(k) for k in ("error", "names", "peakSources", "read", "noPeaks", "online")}
@@ -6290,7 +6311,7 @@ def peaks_online_step(dev, args):
             time.sleep(3)
             # (5) 100 km: its own read (the far band at a coarser zoom), its cost reported.
             t0 = time.time()
-            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={PEAKS_ONLINE_FAR_KM}", timeout=600)
+            code, v, _ = _press(srv, PEAKS_ONLINE_FAR_KM, lat, lon, timeout=600)
             far = _viewshed_of(v)
             far["online"] = _online_of(v)
             far["wallS"] = round(time.time() - t0, 1)
@@ -6304,12 +6325,12 @@ def peaks_online_step(dev, args):
             # (6) Listed and removed as a download is.
             kept = _peak_records(srv)
             out["kept"] = kept
-            if not kept or any(r.get("state") != "done" or r.get("pinned") is not True for r in kept):
-                errors.append(f"the kept reads are not listed as finished, pinned areas: {kept}")
+            if not kept or any("Remove" not in (r.get("actions") or []) for r in kept):
+                errors.append(f"the kept reads are not listed in Offline maps with Remove: {kept}")
             for r in kept:
-                code, _ = srv.call("DELETE", f"/areas/{r['id']}")
-                if code not in (200, 202):
-                    errors.append(f"DELETE /areas/{r['id']}: {code}")
+                code = _remove_row(srv, r)
+                if code != 200:
+                    errors.append(f"Remove on {r['id']}: {code}")
             deadline = time.time() + 60
             while _peak_records(srv) and time.time() < deadline:
                 time.sleep(1)
@@ -6318,7 +6339,7 @@ def peaks_online_step(dev, args):
                 errors.append(f"the kept reads were not removed: {out['keptAfterRemove']}")
             # (7) The session's limit reached: nothing is read, the sheet says why.
             srv.call("POST", "/firstrun/direct?sessionMb=1")
-            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={VIEWSHED_KM}", timeout=300)
+            code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
             lim = _viewshed_of(v)
             lim["online"] = _online_of(v)
             out["limit"] = {k: lim.get(k) for k in ("error", "names", "noPeaks", "online")}
@@ -6339,7 +6360,7 @@ def peaks_online_step(dev, args):
             srv.call("POST", "/viewshed/close")
             srv.call("POST", "/horizon/ui?open=0")
             for r in _peak_records(srv):
-                srv.call("DELETE", f"/areas/{r['id']}")
+                _remove_row(srv, r)
         out["cost"] = {"30km": {k: (out.get("first") or {}).get("online", {}).get(k) if (out.get("first") or {}).get("online") else None
                                 for k in ("wanted", "fetched", "bytes", "maxInFlight", "ms", "userAgent")},
                        f"{PEAKS_ONLINE_FAR_KM}km": {k: ((out.get("far") or {}).get("online") or {}).get(k) for k in ("wanted", "fromCache", "fetched", "bytes", "maxInFlight", "ms")}}
