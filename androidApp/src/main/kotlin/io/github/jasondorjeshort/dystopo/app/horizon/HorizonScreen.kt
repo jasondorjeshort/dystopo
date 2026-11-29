@@ -260,7 +260,7 @@ fun HorizonScreen() {
     // T317: the point the view describes (the chosen one, else the fix), and the place line saying which.
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
     val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)
-    val h = pos?.let { Gnss.horizonAt(it.first, it.second) }
+    val h = pos?.let { Gnss.horizonAt(it.first, it.second, HorizonPlace.summitRule(point)) } // T397: a chosen point stands on its top
     val horizon = h?.profile
     val fn = horizon?.let { p -> { az: Double -> p.angleAt(az) } }
     val sats = if (layers.satellites) Gnss.satellites else emptyList()

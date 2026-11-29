@@ -47,7 +47,10 @@ import java.time.LocalDate
  *   T321: `horizonSweeps` (the sweeps since launch) and `horizonsKept` (`Gnss.HORIZON_KEEP` at most: the fix's beside the points').
  *   T317: `point` (`lat`, `lon`, `name`: the chosen point, null at the fix), `placeLine` (`text`, `moved`, `kind`
  *   `here|named|offset|unknown`, `distanceM`, `bearingDeg` from the fix); `horizon`, `peaks` and `sun` are the point's, and
- *   `drawn` adds `point`, `placeLine`, `placeKind`, `moved`, `backShown`, `disabledButtons`.
+ *   `drawn` adds `point`, `placeLine`, `placeKind`, `moved`, `backShown`, `disabledButtons`. T397: at a chosen point the
+ *   horizon is swept under the summit rule (`SummitRule`, `HorizonPlace.summitRule`): `horizon.observer` (`groundM`,
+ *   `chosenBy` `bilinear|localTop|tag`, `bilinearM`, `topM`, `topDistanceM`, `tagM`, `summitRule`) and
+ *   `horizon.nearRingBearings` (bearings whose highest ground lies within two fine cells and above level); `point` adds `tagM`.
  * - `POST /horizon/ui?open=1|0`: opens or closes the Horizon view, as the settings row and the switch's "Map" do (open at the fix);
  *   answers `GET /horizon`. T317: `lat=&lon=` opens it for that point as the long-press card's "Sky from here" does (on a
  *   named feature within `radius=` metres, default 100, at the feature and named); `back=1` returns to the fix as
@@ -183,7 +186,7 @@ object HorizonRoutes {
         val place = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units)
         val h = when {
             point == null -> if (wait > 0) Gnss.awaitHorizon(wait) else Gnss.horizonAtPhone()
-            else -> awaitAt(point.lat, point.lon, wait)
+            else -> awaitAt(point, wait)
         }
         val moved = point != null
         val layers = AppSettings.horizonLayers
@@ -197,7 +200,7 @@ object HorizonRoutes {
             "open" to HorizonUi.open, "layers" to layers.json(), "flightTracking" to tracking, "skyRange" to AppSettings.skyRange.key,
             "gnss" to linkedMapOf("held" to Gnss.held, "holders" to Gnss.holders(), "engine" to Gnss.engine),
             "position" to (pos != null), "drawn" to HorizonUi.drawn,
-            "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) },
+            "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name, "tagM" to p.tagM) },
             "placeLine" to linkedMapOf(
                 "text" to place.text, "moved" to place.moved, "kind" to place.kind,
                 "distanceM" to place.distanceM?.let { Math.round(it) }, "bearingDeg" to place.bearingDeg?.let { Math.round(it * 10) / 10.0 },
@@ -213,11 +216,12 @@ object HorizonRoutes {
         return Response.json(out)
     }
 
-    /** T317: the horizon at a chosen point, waiting up to [ms] for its sweep (none: as it stands now). */
-    private fun awaitAt(lat: Double, lon: Double, ms: Long): Gnss.HorizonState? {
+    /** T317: the horizon at a chosen point, waiting up to [ms] for its sweep (none: as it stands now); T397: under its summit rule, as the screen asks. */
+    private fun awaitAt(point: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint, ms: Long): Gnss.HorizonState? {
         val until = SystemClock.elapsedRealtime() + ms
+        val summit = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.summitRule(point)
         while (true) {
-            Gnss.horizonAt(lat, lon)?.let { return it }
+            Gnss.horizonAt(point.lat, point.lon, summit)?.let { return it }
             if (SystemClock.elapsedRealtime() > until) return null
             Thread.sleep(100)
         }
