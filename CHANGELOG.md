@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-11-29
 
+- T397: A chosen viewpoint on a summit stands on its top
 - T401: A map from changed files to sweep parts: the verifier's sweep and the gate after a fix
 
 ## v0.1.46-alpha (2026-11-28)
