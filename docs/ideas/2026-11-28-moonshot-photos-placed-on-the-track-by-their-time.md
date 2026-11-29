@@ -25,3 +25,12 @@ phone's write none; the trip report gains its pictures.
   by the user, never the whole library.
 - Clock differences between a camera and the phone (the GPS clock work of wave 49 shows how wrong a clock can
   be); photos taken while no recording ran.
+
+Question: should this moonshot rest, and may the app read a folder of photos the user picks when it is built?
+Options: (1) rest it (recommended: your words on accepting it were "there's a lot to do first"; reading the user's
+photos is a new data flow, yours to allow, and the idea it serves, peak names for old photos, rests too); (2) allow
+the flow and plan a first pass now: a folder the user picks, only each photo's time read, nothing copied or uploaded,
+the photos of one recording placed on its track with a clock offset the user can set, shown as marks and as rows in
+the trip report; (3) drop it.
+
+Answer:
