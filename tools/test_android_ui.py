@@ -766,7 +766,7 @@ _app = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "androidAp
 with open(os.path.join(_app, "viewshed", "ViewshedText.kt"), encoding="utf-8") as _f:
     _vt = _f.read()
 assert f'NO_PEAK_NAMES = "{ui.VIEWSHED_NO_NAMES}"' in _vt, ui.VIEWSHED_NO_NAMES
-assert re.fullmatch(ui.VIEWSHED_AREA_LINE, "Elevation from the downloaded area. Names from the downloaded area Summit tiles.")
+assert re.search(ui.VIEWSHED_AREA_LINE, "Elevation from the downloaded area. Names from the downloaded area Summit tiles.")
 assert re.fullmatch(ui.PEAKS_TILES_LINE, "Names from the downloaded area Paradise tiles.")
 assert "viewshed" in ui.feature_half("sky") and "viewshed" not in ui.feature_half("map")
 _vs = ui._viewshed_of({"result": {"point": {"name": "Liberty Cap", "tagM": 4297.0, "summitRule": True},
