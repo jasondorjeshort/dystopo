@@ -25,3 +25,23 @@ Lever: a layout fault fails the build instead of a sweep, and T381's own fixed-p
 - The size of the search (sizes times scales times card sets) against `check`'s time; sampling against exhaustive.
 - What the composables contribute that the pure rule does not see (measured text, wraps), which is where both faults
   entered.
+
+Plan: one implementer (Opus-class), tests and one debug field; the rule itself changes only if the search finds a
+fault, and then the report says so before the fix. Two slices exist in
+`shared/src/commonTest/kotlin/io/github/jasondorjeshort/dystopo/ui/OverlayLayoutTest.kt`: `grid` (seven phones, both
+ways up, three scales, 32 card sets: no overlap) and `theRuleWithTheBarsRowComesToRestAtEveryScaleSideAndCard` (the
+bar's row alone exchanged to rest, T381). (1) A new `OverlayLayoutSearchTest.kt` beside it with one generator of
+scenes: the phone list plus the sweep matrix's devices (`tools/sweep.ps1`, `-MatrixDevices`: a tablet) and a wide
+unfolded size, upright and on its side, font scales 1.0 to 2.0 in quarter steps, every set of cards and panels
+`OverlayInput` can hold together; in each scene every value the app feeds back from the last placement
+(`androidApp/.../app/MapLayout.kt`: the cards' `drawn` rectangles, the bar's row width, the latch) is exchanged until
+two rounds agree. Per scene: at rest within four rounds, `overlaps()` empty, every shown element inside the window
+less its insets, every shown control at least 48 dp both ways or `compact` or `hidden` with a reason. A failure
+prints the scene as an `OverlayInput(...)` literal to paste as a unit test. (2) The budget: the test prints its scene
+count and seconds; exhaustive in `check` if under 20 s on the PC, else a fixed-seed sample in `check` and the whole
+search behind a Gradle property the sweep's `check` part sets; the report says which. (3) For what the pure rule does
+not see: `GET /layout` (`LayoutRoutes.kt`) gains `input`, the measured sizes as the rule read them, and the layout
+screens of `tools/android-a11y.py` save it beside each frame; one run's inputs at 1.0 and 2.0 are committed under
+`commonTest` resources as the search's first measured scenes. Done when: `check` green, the scenes and seconds in the
+report, and T371's and T381's faults each shown to fail the search with their fix reverted locally (stated, not
+committed). Out of scope: the composables' drawing, the Horizon view's and the Panorama's own layouts.
