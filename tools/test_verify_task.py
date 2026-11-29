@@ -493,6 +493,16 @@ class T296Checks(Base):
         p, s, text = self.run_checks([{"name": "n", "run": ["python", "x"], "minTests": 1}])
         self.assertIn("no test count", steps(s)["chk-n"]["error"])
 
+    def test_the_boards_commands_shorthand(self):
+        # T401: {"commands": [[...], ...]} as the board writes a Checks block: each a check cmd-<n> that must exit 0.
+        p, s, text = self.run_checks({"commands": [["python", "-I", "tools/test_a.py"], ["python", "-I", "tools/test_b.py"]]}, codes={"chk-cmd-2": 1})
+        st = steps(s)
+        self.assertEqual((st["chk-cmd-1"]["status"], st["chk-cmd-2"]["status"], s["failedStep"]), ("ok", "failed", "chk-cmd-2"))
+        self.assertTrue(any("tools/test_b.py" in c["command"] for c in s["commands"] if c["id"] == "chk-cmd-2"))
+        p, s, text = self.run_checks({"commands": [["python", "-I", "tools/test_a.py"]]})
+        self.assertTrue(s["ok"], text)
+        self.assertEqual(steps(s)["chk-cmd-1"]["exitCode"], 0)
+
     def test_a_bad_checks_file_exits_2(self):
         root = self.tmp()
         fixture(root)

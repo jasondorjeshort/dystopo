@@ -137,6 +137,11 @@ if ($Checks) {
     if (-not (Test-Path -LiteralPath $Checks)) { Write-Output "verify-task: no Checks file $Checks"; exit 2 }
     try { $cj = Get-Content -Raw -LiteralPath $Checks | ConvertFrom-Json } catch { Write-Output "verify-task: $Checks is not JSON: $($_.Exception.Message)"; exit 2 }
     # A list, or an object with a checks list (a one-element list arrives as its element: ConvertFrom-Json unrolls it).
+    # T401: or the board's shorthand {"commands": [[...], ...]}, each command a check cmd-<n> that must exit 0.
+    if ($cj -isnot [array] -and $cj -and $cj.PSObject.Properties['commands'] -and -not $cj.PSObject.Properties['checks']) {
+        $n = 0
+        $cj = [pscustomobject]@{ checks = @(foreach ($cmd in @($cj.commands)) { $n++; [pscustomobject]@{ name = "cmd-$n"; run = @($cmd); exit = 0 } }) }
+    }
     $items = @(if ($cj -isnot [array] -and $cj -and $cj.PSObject.Properties['checks']) { @($cj.checks) } else { @($cj | Where-Object { $null -ne $_ }) })
     if (-not $items.Count) { Write-Output "verify-task: $Checks holds no checks (a list, or an object with a checks list)"; exit 2 }
     $seen = @{}

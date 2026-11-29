@@ -143,7 +143,8 @@ python -I tools/sweep-parts.py --unnamed                   # tracked files no ru
   {"name": "sheet-none-failed", "file": "{main}/out/sweep-20261115-2123/summary.json", "path": "routeSheet.failed", "equals": 0}
 ]}
 ```
-(a bare list works too). Keys: `name` (lower-case, digits, dashes; the step is `chk-<name>`), `about` (a note copied
+(a bare list works too, and T401's shorthand `{"commands": [["python", "-I", "tools/test_x.py"], ...]}`, each command
+a check `cmd-<n>` that must exit 0). Keys: `name` (lower-case, digits, dashes; the step is `chk-<name>`), `about` (a note copied
 into the step), `run` (a command as a list, run in the verify worktree; `timeout` seconds, 600), `exit` (expected
 exit code, default 0 whenever `run` is given), `tests` or `minTests` (the last `Ran N tests` in the output, unittest's
 line; `testsPattern` a regex with one group for another runner), `path` and `equals` (a dotted path into JSON, numbers
