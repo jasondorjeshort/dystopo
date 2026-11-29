@@ -443,7 +443,7 @@ data class SummitRule(val tagM: Double? = null, val name: String? = null) {
 
 /**
  * T397: the observer's ground ([groundM]) and how it was chosen ([chosenBy]: [BILINEAR], [LOCAL_TOP] or [TAG]), with the
- * bilinear value at the point ([bilinearM]), the local top found ([topM] at [topDistanceM]; null for none) and the tag
+ * bilinear value at the point ([bilinearM]), the local top found ([topM] at [topDistanceM] toward [topBearingDeg]; null for none) and the tag
  * passed ([tagM]).
  */
 class ObserverGround(
@@ -452,11 +452,13 @@ class ObserverGround(
     val bilinearM: Double,
     val topM: Double? = null,
     val topDistanceM: Double? = null,
+    val topBearingDeg: Double? = null,
     val tagM: Double? = null,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "groundM" to round1(groundM), "chosenBy" to chosenBy, "bilinearM" to round1(bilinearM),
-        "topM" to topM?.let(::round1), "topDistanceM" to topDistanceM?.let(::round1), "tagM" to tagM,
+        "topM" to topM?.let(::round1), "topDistanceM" to topDistanceM?.let(::round1),
+        "topBearingDeg" to topBearingDeg?.let(::round1), "tagM" to tagM,
     )
 
     companion object {
@@ -619,12 +621,13 @@ object Horizon {
         }
         val topM = if (isTop) top.toDouble() else null
         val topDistanceM = if (isTop) kotlin.math.hypot(ti - px, tj - py) * mpp else null
+        val topBearingDeg = if (isTop) ((kotlin.math.atan2(ti - px, -(tj - py)) * 180 / PI) + 360) % 360 else null
         val dem = max(ground, topM ?: ground)
         val tag = summit.tagM?.takeIf { kotlin.math.abs(it - dem) <= SummitRule.TAG_WITHIN_M }
         return when {
-            tag != null && tag > dem -> ObserverGround(tag, ObserverGround.TAG, ground, topM, topDistanceM, summit.tagM)
-            topM != null && topM > ground -> ObserverGround(topM, ObserverGround.LOCAL_TOP, ground, topM, topDistanceM, summit.tagM)
-            else -> ObserverGround(ground, ObserverGround.BILINEAR, ground, topM, topDistanceM, summit.tagM)
+            tag != null && tag > dem -> ObserverGround(tag, ObserverGround.TAG, ground, topM, topDistanceM, topBearingDeg, summit.tagM)
+            topM != null && topM > ground -> ObserverGround(topM, ObserverGround.LOCAL_TOP, ground, topM, topDistanceM, topBearingDeg, summit.tagM)
+            else -> ObserverGround(ground, ObserverGround.BILINEAR, ground, topM, topDistanceM, topBearingDeg, summit.tagM)
         }
     }
 
