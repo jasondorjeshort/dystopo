@@ -15,20 +15,26 @@ mechanism, the crossing scenario, or "none">.
    (`<Out>\verify-summary.txt`, the JSON beside it for figures):
    `powershell -ExecutionPolicy Bypass -File <main>\tools\verify-task.ps1 -Task Tnn -WorktreeRoot <worktrees>
    -Avd <avd> -AvdHome <avd home> -EmuPort <n> -Port <p> -Out <scratchpad>\Tnn-verify -ReportFile <report.txt>
-   -JavaHome <jdk> -Cache <main>\cache [-Parts <parts>] [-KeepEmulator] [-Checks <checks.json>] [-SweepThrough <part>]`
+   -JavaHome <jdk> -Cache <main>\cache [-Mapped -SweepParts <the task's Verifier's parts>] [-Parts <parts>] [-KeepEmulator]
+   [-Checks <checks.json>] [-SweepThrough <part>]`
    (no emulator: `-Skip boot,tour`; slot, stop and guard then read skipped, "no emulator wanted"). Its boot, and a
    sweep's, waits up to `-SlotWaitMinutes` (60) for a free emulator slot (`android-emu.ps1 -WaitForSlot`; pass
    `-WaitForSlot 60` to any boot of your own too), so a run that may wait longer than ten minutes runs as a background
    command, polled for its exit.
    - **Checks:** the task's **Checks:** block, written to `<checks.json>` as `verifying-a-task.md` gives the shape:
      each check is a step `chk-<name>`; a failed one is a finding like a red `check`.
+   - **The parts the change reaches** (T401): `-Mapped` runs the sweep parts `tools/sweep-parts.py` computes from the
+     branch's files, with the task's "Verifier's parts" as `-SweepParts` beside them, by `sweep.ps1 -Only` on your
+     emulator (`verifying-a-task.md`, The parts a change reaches). The `map` step's note says what ran and why: every
+     device part means only the brief's parts ran (the closing sweep's gate covers the rest); a launch-path change adds
+     `startup`, judged only with the PC alone, else "startup not judged: PC busy", which you report as it reads.
    - **A sweep part:** when the Owns line holds `tools/sweep.ps1` or a new part's script, verify with
      `-SweepThrough <the new or changed part>` (the sweep from its first part through it, in sweep order, on one
      emulator), never the part alone: `startup` and `a11y` were green alone and red at their first full sweep.
    - **A change to when something starts** (a launch stage deferred or moved, a start made lazy): the part that
-     times it is not enough. The brief names the sweep parts that use what now starts later, and the verifier runs
-     them (T392 deferred the updater's start, was verified through `startup` alone, and the next closing sweep was
-     red in `update`: T393).
+     times it is not enough. The parts that use what now starts later run too: the map's `@launch` group gives them
+     under `-Mapped`, and the brief names any more (T392 deferred the updater's start, was verified through `startup`
+     alone, and the next closing sweep was red in `update`: T393).
    It makes the detached worktree `<worktrees>\Tnn-verify`, scans the commit messages and the report, runs `check
    --no-daemon` with the test counts, boots the emulator from the branch, runs the device tour and the parts, stops
    the emulator and reads the guard's figures. It stops at the first failed step and names it.

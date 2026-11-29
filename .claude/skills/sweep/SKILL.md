@@ -130,3 +130,11 @@ update log, `ui\update\updater-log.txt`. T259: before a release pass `-Prev <the
 2. Findings become the next wave's sweep task (T11a, T19, T23 were these); record each with the
    `finding` skill.
 3. Green: publish (`release` skill).
+
+T401, red and then a fix: the sweep counts as green after a counted rerun on the new `main` of the set
+`python -I tools/sweep-parts.py --range <main before the fix>..<main after it> --red <the red parts> --rerun-of <the red sweep's folder>`
+gives (`gate.parts`: the parts the fix's files reach, every red part and `check`; `gate.command` is the `-Only ...
+-RerunOf` line to run); `gate.wholeSweep` true, a third fix, or a file the map cannot narrow (it then answers every part)
+means a whole sweep again (ADR 0024's amendment of 2026-11-29; the map and its rules: `docs/reference/verifying-a-task.md`,
+The parts a change reaches). A new part gets its rules in `tools/sweep-parts.json` in the same change, or
+`tools/test_sweep_parts.py` fails. <!-- end T401 -->
