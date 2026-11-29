@@ -43,16 +43,25 @@ Came up again: 2026-11-24, the owner (v0.1.43-alpha, Horizon and Panorama screen
 
 Priority: first in wave 49, by the owner's choice of 2026-11-24 (multiple choice); the pass takes the Horizon view's peaks from the same tile read, and the routing graph from tiles is measured and planned in it.
 
-New: 2026-11-26, T377 (claude-opus-5-5): built search inside an area kept as tiles (an index from the area's cached vector tiles, search's own coverage, the rewritten sentences, the debug fixture `POST /areas/fixture/tiles`); left: the peaks from an area's tiles (T378) and the routing graph from tiles, still wanted (the owner, 2026-11-24), its projected size in T377's merge commit.
+2026-11-29 (triage, taking in the two `New:` lines of 2026-11-26 and 2026-11-27 and the plan they answered): both
+built in wave 49. T377 (claude-opus-5-5): search inside an area kept as tiles (an index from the area's cached vector
+tiles, search's own coverage, the rewritten sentences, the debug fixture `POST /areas/fixture/tiles`). T378
+(claude-opus-5-5): the peaks from an area's tiles (the Horizon view, the Panorama and the List read such an area
+through T377's read, no index, in ADR 0066's lookup order; the names line names the area). Left: the routing graph
+from tiles, still wanted (the owner, 2026-11-24). T377 measured it on the greenwich area (its merge commit,
+47f65111): about 432,000 routable vertices in the 90 z14 tiles of a 93 square km box, a build peak of 172 MB fitted
+and 258 MB with the margin (`RoutingGraphBuilder.estimatePeakBytes`), which fits the emulator's heap; a whole city is
+past the one-pass builder's limit of about 1.2 million vertices (T149), so it needs ADR 0049's graph built by
+partitions (its step C, which waits on the owner's z10 answer) or a graph a server ships, and direct mode has no
+server.
 
-New: 2026-11-27, T378 (claude-opus-5-5): built the peaks from an area's tiles (the Horizon view, the Panorama and the List read an area kept as tiles through T377's read, no index, in ADR 0066's lookup order; the names line names the area); left: the routing graph from tiles, still wanted.
+Question: which way do routes inside an area kept as tiles go, now that one pass cannot build a city's graph on the
+phone?
+Options: (1) a bounded pass now, and the larger build as a proposal after it (recommended: the builder the app has
+makes the graph from an area's tiles wherever its estimate fits the heap, which covers a backcountry area and part of
+a town, and a larger area's row and the route card then say it is too large for routes on this phone; the two large
+areas of 2026-11-24 are probably past that limit, which is why the proposal follows); (2) the proposal first and no
+bounded pass: a graph built by partitions from an area's tiles (ADR 0049's step C carried to areas), one build for
+every size; (3) wait: routes stay with offline maps, and an area's row keeps reading "no routes".
 
-Plan: one pass, search first. Measure, on the emulator, a city-sized tile area saved by "Download this region" as
-tiles: the tile count at the index's zooms, the time and heap to build `search/PlaceSearch.kt`'s index by decoding
-those tiles from the online cache (the same decode `ensure` runs over a pack's archive), and the index's size; then
-build it: `PlaceSearch` indexes a recorded tile area (`Areas.isRecorded`) from the cache, off the main thread,
-cached on disk beside the area and rebuilt when the area's version changes, so `MapCoverage` reports such a view as
-searchable. The routing graph from tiles is not this pass: the report gives the graph's projected size from the
-same tile count against T149's limits and ADR 0049's server-built graph, for the coordinator to choose the next
-pass. Done when: `check` green with an index-from-tiles test over fixture tiles; on the emulator a search inside a
-tile-only Rainier-area region finds Paradise; the measurements in the report.
+Answer:
