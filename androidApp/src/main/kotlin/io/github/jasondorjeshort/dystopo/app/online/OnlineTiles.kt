@@ -293,6 +293,7 @@ class OnlineTiles(
         return when (f) {
             is Fetch.Hit -> {
                 if (direct) DirectTrace.mark("d200 $z/$x/$y") // T88
+                if (direct) service.direct.noteServed(z, x, y, f.bytes) // T404: a view's copy, kept by the fetcher, is sharpened behind
                 service.recordDem(z, x, y, if (f.cached) OnlineService.CACHED else OnlineService.ONLINE)
                 service.served("dem", f)
                 TileResult(200, "image/png", f.bytes)
@@ -419,7 +420,8 @@ class OnlineTiles(
         if (packCoversDem(z, x, y)) return packDem(z, x, y) // T41; T356: a deeper held cell first
         if (z !in demMinZoom..DEM_MAX_ZOOM) return null
         return when (val f = fetcher.get("dem", "$z/$x/$y.png")) {
-            is Fetch.Hit -> f.bytes
+            // T404: a shade or contour tile made over a view's copy is served, not kept (made again once it is sharp).
+            is Fetch.Hit -> f.bytes.also { if (fetcher.server == DirectSources.SERVER && service.direct.noteServed(z, x, y, it)) incomplete.set(true) }
             Fetch.Missing -> null
             is Fetch.Unavailable -> {
                 incomplete.set(true)

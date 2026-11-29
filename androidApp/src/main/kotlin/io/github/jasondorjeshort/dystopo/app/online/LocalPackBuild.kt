@@ -36,6 +36,13 @@ import kotlin.math.floor
  * T369: the vector tiles it fetches from the public source (not those found in the cache) are counted; at the source's 50 MB a
  * download ([AreaLimit.DIRECT_MAX_BYTES]) it fetches no more and the build fails with the cap's sentence ([CapReached]): the
  * tiles fetched stay in the online cache, no archive of part of the box is written. The 3,000 tiles are [RegionDownload.start]'s.
+ *
+ * T404 (the owner, 2026-11-29: "a map in seconds, then sharpening"): [run] renders the elevation only to the view's first
+ * level ([DirectSources.viewFirstZoom]), so the pack is written and installed in seconds; then [sharpenInstalled], on a
+ * thread of its own, renders the box's elevation to the download's depth ([DirectSources.downloadMaxZoom], z14), writes the
+ * DEM archive again with every level and puts it in place of the coarse one, and the maps are opened again once (one style
+ * load). A sharpening cancelled, killed or short of a tile keeps the coarse archive (nothing half-made is installed); it is
+ * exempt from the session's data limit like an area download ([DirectSources.exempt], T152).
  */
 class LocalPackBuild(
     private val direct: DirectSources,
@@ -47,7 +54,12 @@ class LocalPackBuild(
     private val cancelled: () -> Boolean,
 ) {
     private val dir = File(cacheDir, "local-build/$name").apply { FileTrees.deleteTree(this); mkdirs() } // T328: FileTrees
-    private val demZooms = maxOf(zooms.first, DEM_MIN_ZOOM)..minOf(zooms.last, maxOf(direct.maxZoom, direct.downloadMaxZoom)) // T398: a download renders to z14
+    /** T398: a download's elevation zooms (to z14). */
+    private val fullDemZooms = maxOf(zooms.first, DEM_MIN_ZOOM)..minOf(zooms.last, maxOf(direct.maxZoom, direct.downloadMaxZoom))
+    /** T404: the zooms [run] writes first: to the view's first level, the rest by [sharpenInstalled]. */
+    private val demZooms = fullDemZooms.first..maxOf(fullDemZooms.first, minOf(fullDemZooms.last, direct.viewFirstZoom))
+    /** T404: whether the pack [run] writes is coarser than a download's and [sharpenInstalled] has work to do. */
+    val sharpens: Boolean get() = demZooms.last < fullDemZooms.last
     private val osmZooms = zooms.first..minOf(zooms.last, OnlineTiles.OSM_MAX_ZOOM)
     private val demTiles = demZooms.flatMap { tiles(it) }
     private val osmTiles = osmZooms.flatMap { tiles(it) }
@@ -167,6 +179,83 @@ class LocalPackBuild(
         }
     }
 
+    // ---- T404: the elevation sharpened behind the installed pack ----
+
+    private val sharpTiles by lazy { fullDemZooms.flatMap { tiles(it) } }
+    @Volatile private var sharpenRecord: Map<String, Any?>? = null
+
+    /**
+     * T404: after [run]'s archives are installed as pack [name] in [packs]: renders the elevation to the download's depth,
+     * writes the DEM archive with every level and puts it in place of the installed one, then opens the maps again
+     * (`PackManager.onUpdated`: one style load). [progress] gets [json] as it goes. Cleans up the build folder however it
+     * ends. Returns the record (`sharpen` in [json]).
+     */
+    fun sharpenInstalled(packs: io.github.jasondorjeshort.dystopo.app.packs.PackManager, progress: (Map<String, Any?>) -> Unit): Map<String, Any?> {
+        val t0 = System.currentTimeMillis()
+        val bytes0 = direct.http.bytes.get()
+        fun record(state: String, extra: Map<String, Any?> = emptyMap()) {
+            sharpenRecord = linkedMapOf<String, Any?>(
+                "state" to state, "zooms" to listOf(fullDemZooms.first, fullDemZooms.last), "tiles" to sharpTiles.size, "done" to done.get(),
+                "failedTiles" to failed.get(), "elapsedMs" to System.currentTimeMillis() - t0, "sourceBytes" to direct.http.bytes.get() - bytes0,
+            ) + extra
+        }
+        val pool = Executors.newFixedThreadPool(DirectSources.MAX_TILES_IN_FLIGHT) { r -> Thread(r, "local-sharpen").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
+        try {
+            phase = "sharpen"
+            done.set(0)
+            failed.set(0)
+            record("running")
+            val writer = PmtilesWriter(TileType.PNG)
+            val provenance = LinkedHashSet<String>()
+            val written = java.util.TreeSet<Int>()
+            var n = 0
+            direct.exempt {
+                fetchAll(pool, sharpTiles, "dem", ".png", { record("running"); progress(json()) }) { (z, x, y), bytes ->
+                    writer.addTile(z, x, y, bytes)
+                    direct.provenanceOf(z, x, y)?.let { provenance += it }
+                    written += z
+                    n++
+                }
+            }
+            val target = packs.catalog().firstOrNull { it.name == name }?.dem
+            val why = when {
+                cancelled() -> "cancelled"
+                failed.get() > 0 || n < sharpTiles.size -> "${sharpTiles.size - n} elevation tiles could not be fetched; the map keeps its coarser elevation"
+                target == null -> "the map was removed"
+                else -> null
+            }
+            if (why != null) {
+                phase = "sharpenStopped"
+                record("stopped", mapOf("reason" to why))
+                return json().also(progress)
+            }
+            val ids = SourceRegistry.builtIn.ordered(provenance.toList().ifEmpty { listOf("copernicus") })
+            val part = File(target!!.parentFile, target.name + ".sharpen.part")
+            writeArchive(part) { sink ->
+                writer.finish(
+                    sink, demMetadata(ids, written.first(), written.last()), box.minLon, box.minLat, box.maxLon, box.maxLat,
+                    centerZoom = (written.first() + written.last() + 1) / 2, minZoom = written.first(), maxZoom = written.last(),
+                )
+            }
+            // In place: the open archive keeps reading the file it opened until the maps are opened again.
+            if (!part.renameTo(target)) {
+                part.delete()
+                throw IOException("rename ${part.name} -> ${target.name} failed")
+            }
+            packs.onUpdated(name)
+            phase = "sharpened"
+            record("installed", mapOf("archiveBytes" to target.length()))
+            return json().also(progress)
+        } catch (e: Exception) {
+            phase = "sharpenStopped"
+            record("failed", mapOf("reason" to (e.message ?: e.javaClass.simpleName)))
+            return json().also(progress)
+        } finally {
+            pool.shutdownNow()
+            cleanUp()
+        }
+    }
+
     private fun writeArchive(file: File, write: (ByteSink) -> Unit) {
         val part = File(file.parentFile, file.name + ".part")
         BufferedOutputStream(part.outputStream(), 1 shl 16).use { os -> write(ByteSink { os.write(it) }) }
@@ -189,18 +278,23 @@ class LocalPackBuild(
     }
 
     fun json(): Map<String, Any?> {
-        val total = if (phase == "dem") demTiles.size else osmTiles.size
+        val total = when (phase) {
+            "dem" -> demTiles.size
+            "sharpen" -> sharpTiles.size
+            else -> osmTiles.size
+        }
         val share = if (total == 0) 1.0 else done.get().toDouble() / total
         // DEM rendering is most of the time: it is the first 80 percent.
         val percent = when (phase) {
             "dem" -> share * 80
             "osm" -> 80 + share * 20
+            "sharpen" -> share * 100
             else -> 100.0
         }
         return linkedMapOf(
-            "id" to "local", "status" to if (phase == "written") "done" else "running", "phase" to phase, "percent" to percent,
+            "id" to "local", "status" to if (phase == "written" || phase == "sharpened" || phase == "sharpenStopped") "done" else "running", "phase" to phase, "percent" to percent,
             "local" to true, "elapsedMs" to System.currentTimeMillis() - started,
-            "dem" to mapOf("zooms" to listOf(demZooms.first, demZooms.last), "tiles" to demTiles.size, "written" to demWritten),
+            "dem" to mapOf("zooms" to listOf(demZooms.first, demZooms.last), "tiles" to demTiles.size, "written" to demWritten, "sharpen" to sharpenRecord), // T404: sharpen
             "osm" to mapOf("zooms" to listOf(osmZooms.first, osmZooms.last), "tiles" to osmTiles.size, "written" to osmWritten),
             "failedTiles" to failed.get(), "sourceBytes" to direct.http.bytes.get() - bytesAtStart,
             "cap" to linkedMapOf("vectorBytes" to vectorBytes.get(), "maxBytes" to AreaLimit.DIRECT_MAX_BYTES, "stopped" to capReached), // T369

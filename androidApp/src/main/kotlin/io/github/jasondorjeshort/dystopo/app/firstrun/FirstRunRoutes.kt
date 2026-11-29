@@ -31,7 +31,7 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
  *   done; `read <file> <KB> <ms>`; `d?`, `d200`, `d503` the map's DEM tiles; `c?`, `c200`, `c200p`, `c503` contour
  *   tiles; `refresh` a style reload; release builds write them to logcat, tag `DystopoDirect`, T106: without tile
  *   columns, rows and file names, `DirectTrace.redact`). `POST /firstrun/direct?on=0|1&sessionMb=`:
- *   turn it off (no server: offline only) or on, set the per-session download budget, `maxZoom` the deepest DEM zoom rendered (8..15; deeper is synthesized). `POST /firstrun/direct/trim`: trim
+ *   turn it off (no server: offline only) or on, set the per-session download budget, `maxZoom` the deepest DEM zoom rendered (8..15; deeper is synthesized), T404 `firstZoom` the zoom a view draws from at once (8..15, kept; debug builds) and `sharpen=0|1` its sharpening behind. `POST /firstrun/direct/trim`: trim
  *   `cache/sources/` to its cap now.
  *   T123: `GET /firstrun/direct` has `osmStalls` (OpenFreeMap requests that got no connection or no byte within the
  *   stall guard), `osmGuardMs` (the guard's limit) and `osmBase`; the timeline's `oERR` line names the exception.
@@ -73,6 +73,9 @@ object FirstRunRoutes {
                         online.direct.maxZoom = maxZoom
                         online.cache.clear("${io.github.jasondorjeshort.dystopo.app.online.DirectSources.KEY}/") // tiles made at the old depth
                     }
+                    // T404: the view's first level and its sharpening behind (debug builds, for the measurements; `firstZoom` kept, `sharpen` this process only).
+                    r.query["firstZoom"]?.let { v -> (v.toIntOrNull()?.takeIf { it in 8..15 } ?: throw IllegalArgumentException("firstZoom must be 8..15")).let { z -> DirectPrefs.setFirstZoom(app, z); online.direct.firstZoom = z } }
+                    r.query["sharpen"]?.let { v -> online.direct.sharpenOn = v == "1" || v == "true" }
                     if (on != null) {
                         online.configure(io.github.jasondorjeshort.dystopo.app.AppSettings.server)
                         app.reload()

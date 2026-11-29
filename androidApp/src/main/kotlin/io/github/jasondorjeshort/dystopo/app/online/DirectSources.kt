@@ -93,6 +93,16 @@ class SourceCapReached(message: String) : RuntimeException(message)
  * tiles and the contours and shading made from them are dropped when the version is first learnt, except an area's, which
  * are served at their own version until its Update; such an area reads older than its source ([unversionedDemOlder]). The
  * credits' `live/sources` reads each tile's provenance kept beside the cache ([provenanceOf]), not only this session's memory.
+ *
+ * T404 (the owner, 2026-11-29: "Coarse first, sharpen after", then "reduce the 'fast first' zoom even more to make it VERY
+ * fast"): a map view renders only its first level at once ([firstZoom], [DEFAULT_FIRST_ZOOM]) and answers deeper tiles with
+ * copies of it ([viewTile]); each copy short of [sharpZoom] is sharpened behind, one stage at a time ([viewStages]: the first
+ * level, z12, then the tile's own zoom up to z14), and the batch swaps the elevation source in place at the camera's rest with
+ * no blank frame (T368's [BehindRefresh], [SeamlessDemRefresh]). The copy's mark is what drives it: a tile served from the
+ * cache that is a copy short of z14 is queued again ([noteServed]), and a contour or shade tile traced over one is served but
+ * not kept. Only tiles in view are sharpened, a job whose tile has left the view gives up, and the session's data limit stops
+ * the sharpening with the copies drawn as they are. The content version stays `z12d14`: rendered tiles at each zoom hold what
+ * they held, and a copy is never taken for a rendered tile (a download renders it again, as before).
  */
 class DirectSources(private val context: android.content.Context, private val cacheRoot: File, internal val cache: TileCache) : HttpGet {
     val http = PhoneSourceHttp(this)
@@ -192,7 +202,8 @@ class DirectSources(private val context: android.content.Context, private val ca
     fun awaitedTile(z: Int, x: Int, y: Int) {
         // Deeper tiles are synthesized from their [maxZoom] ancestor and the neighbours its edge reaches into; the
         // reload waits for those in view (the rest only feed the tile's outer edge and are done by the time it is asked again).
-        val sources = if (z > maxZoom) synthesisSources(TileId(z, x, y), maxZoom).filter { it == TileId(maxZoom, x shr (z - maxZoom), y shr (z - maxZoom)) || inView(it) } else listOf(TileId(z, x, y))
+        val top = viewFirstZoom // T404: a view's deeper tiles wait on its first level only
+        val sources = if (z > top) synthesisSources(TileId(z, x, y), top).filter { it == TileId(top, x shr (z - top), y shr (z - top)) || inView(it) } else listOf(TileId(z, x, y))
         for (t in sources) awaited += demKey(t.z, t.x, t.y)
     }
 
@@ -408,11 +419,198 @@ class DirectSources(private val context: android.content.Context, private val ca
     private fun dem(path: String): HttpReply {
         val t = parseTile(path, ".png") ?: return HttpReply(404, ByteArray(0))
         if (t.z < DEM_MIN_ZOOM || t.z > OnlineTiles.DEM_MAX_ZOOM) return HttpReply(404, ByteArray(0))
-        val top = renderTop() // T398: a download renders deeper than a view
-        val png = if (t.z > top) synthesize(t, top) else rendered(t)
+        val png = demFor(t)
         maybeTrim()
         return HttpReply(200, png)
     }
+
+    /** DEM tile [t] as this thread asks for it: a download's to [downloadMaxZoom] (T398), a view's coarse first ([viewTile], T404). */
+    private fun demFor(t: TileId): ByteArray {
+        if (!isDownload) return viewTile(t)
+        val top = renderTop() // T398: a download renders deeper than a view
+        return if (t.z > top) synthesize(t, top) else rendered(t)
+    }
+
+    // ---- T404: a view draws coarse first and sharpens behind ----
+
+    /**
+     * T404 (the owner, 2026-11-29: "Coarse first, sharpen after", then "reduce the 'fast first' zoom even more to make it
+     * VERY fast"): the deepest zoom a map view renders from the sources before it answers (debug: `POST /firstrun/direct?
+     * firstZoom=`); deeper tiles are copies of it at once, then sharpened behind through [maxZoom] to [sharpZoom]
+     * ([viewStages]). At most [maxZoom].
+     */
+    @Volatile var firstZoom: Int = DEFAULT_FIRST_ZOOM
+        set(value) {
+            field = value.coerceIn(DEM_MIN_ZOOM, OnlineTiles.DEM_MAX_ZOOM)
+            dropPyramid()
+        }
+
+    /** T404: whether a view's copies are sharpened behind (debug: `POST /firstrun/direct?sharpen=0`, for the measurements). */
+    @Volatile var sharpenOn: Boolean = true
+
+    /** T404: the zoom a view's first level is drawn at: [firstZoom], at most [maxZoom]. */
+    val viewFirstZoom: Int get() = minOf(firstZoom, maxZoom)
+
+    /** T404: the deepest zoom a view sharpens to: a download's ([downloadMaxZoom]), so a view's sharp tiles are a download's. */
+    val sharpZoom: Int get() = maxOf(maxZoom, downloadMaxZoom)
+
+    /**
+     * T404: a view's DEM tile [t]: rendered at once at or above [viewFirstZoom]; deeper, synthesized from the deepest stage
+     * ([viewStages]) whose tiles are all on the phone now ([readyStage]: the first level, rendered at once if need be), and
+     * sharpened behind to the next stage when that is short of [sharpZoom] ([queueSharpen]). [keep]: the copy is put in the
+     * cache here (the map's own requests are kept by the fetcher).
+     */
+    private fun viewTile(t: TileId, keep: Boolean = false): ByteArray {
+        if (t.z <= viewFirstZoom) return rendered(t)
+        val k = readyStage(t)
+        val png = if (k >= t.z) rendered(t) else synthesize(t, k)
+        if (keep && k < t.z) cache.put(demKey(t.z, t.x, t.y), png)
+        if (k < minOf(t.z, sharpZoom)) queueSharpen(t, k)
+        return png
+    }
+
+    /** T404: the deepest of [t]'s stages whose synthesis sources are all rendered tiles on the phone; the first level otherwise. */
+    private fun readyStage(t: TileId): Int {
+        val stages = viewStages(t.z, viewFirstZoom, maxZoom, sharpZoom)
+        for (k in stages.asReversed()) {
+            if (k == stages.first()) return k
+            if ((if (k >= t.z) listOf(t) else synthesisSources(t, k)).all(::isRendered)) return k
+        }
+        return stages.first()
+    }
+
+    /** T404: cache keys known to hold a tile rendered from the sources (not a copy), so [readyStage] reads no file for them. */
+    private val renderedKeys = object : LinkedHashMap<String, Boolean>(1024, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 8192
+    }
+
+    private fun noteRendered(key: String) = synchronized(renderedKeys) { renderedKeys[key] = true }
+
+    /** T404: true when the cache holds tile [t] rendered from the sources (not a view's copy of a coarser zoom). */
+    private fun isRendered(t: TileId): Boolean {
+        val key = demKey(t.z, t.x, t.y)
+        if (synchronized(renderedKeys) { renderedKeys[key] } == true) return true
+        val png = cache.get(key) ?: return false
+        if (synthesizedFrom(png) != null) return false
+        noteRendered(key)
+        return true
+    }
+
+    /**
+     * T404: a view's DEM tile [png] the map, a contour or a shade tile was answered with (from the cache too): true when it is
+     * a copy short of [sharpZoom] there; it is then sharpened behind ([queueSharpen]), and a tile made from it is not kept.
+     */
+    fun noteServed(z: Int, x: Int, y: Int, png: ByteArray): Boolean {
+        val from = synthesizedFrom(png) ?: return false
+        if (from >= minOf(z, sharpZoom)) return false
+        queueSharpen(TileId(z, x, y), from)
+        return true
+    }
+
+    /** T404: view tiles whose next stage is being fetched behind, by cache key. */
+    private val sharpening = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** T404: the sharpening's counters (`GET /firstrun/direct` `sharpen`). */
+    val sharpenQueued = AtomicLong()
+    val sharpenLanded = AtomicLong()
+    val sharpenLeftView = AtomicLong()
+    val sharpenCapStopped = AtomicLong()
+    val sharpenFailed = AtomicLong()
+    private val sharpenByStage = java.util.TreeMap<Int, Int>()
+    @Volatile var sharpenLastLandedAt = 0L
+        private set
+
+    private val sharpenPool = java.util.concurrent.ThreadPoolExecutor(
+        SHARPEN_PARALLEL, SHARPEN_PARALLEL, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue(),
+    ) { r -> Thread(r, "direct-sharpen").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }.apply { allowCoreThreadTimeOut(true) }
+
+    /** T404: the session's data limit is reached (a view's fetches stop; an area download is exempt, [exempt]). */
+    private fun capReached(): Boolean = !exempting && http.sessionBytes >= sessionCapBytes
+
+    /**
+     * T404: fetches the next stage of view tile [t] (now a copy of zoom [from]) behind: the tiles of that stage it is
+     * synthesized from (the tile itself at its own zoom), rendered from the sources and kept like any view's tiles. Once they
+     * are in, [t]'s copy leaves the cache and the batch joins [BehindRefresh.dem], whose refresh at the camera's rest swaps the
+     * elevation source in place with no blank frame ([SeamlessDemRefresh]); the map asks again and gets the sharper tile,
+     * which queues the stage after. Only a tile in view is queued, a job whose tile left the view gives up (`leftView`), and
+     * the session's data limit stops it (`capStopped`): the copies drawn stay as they are.
+     */
+    private fun queueSharpen(t: TileId, from: Int) {
+        if (!sharpenOn || isDownload) return
+        val next = nextStage(t.z, from, viewFirstZoom, maxZoom, sharpZoom) ?: return
+        if (!inView(t)) return
+        val key = demKey(t.z, t.x, t.y)
+        if (sharpening.putIfAbsent(key, next) != null) return
+        if (capReached()) { // nothing is queued past the limit (the jobs that meet it count in capStopped)
+            sharpening.remove(key)
+            return
+        }
+        sharpenQueued.incrementAndGet()
+        BehindRefresh.dem.started()
+        try {
+            sharpenPool.execute { sharpenOne(t, key, next) }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            sharpening.remove(key)
+            BehindRefresh.dem.failed()
+        }
+    }
+
+    private fun sharpenOne(t: TileId, key: String, next: Int) {
+        var landed = false
+        try {
+            awaitFirstDrawn()
+            if (!inView(t)) {
+                sharpenLeftView.incrementAndGet()
+                return
+            }
+            if (capReached()) {
+                sharpenCapStopped.incrementAndGet()
+                return
+            }
+            val wanted = { inView(t) }
+            val sources = if (next >= t.z) listOf(t) else synthesisSources(t, next)
+            for (s in sources.sortedBy { if (inView(it)) 0 else 1 }) rendered(s, wanted)
+            // The copy below [next] gives way: the map's next ask synthesizes from [next] (or finds the tile itself, rendered).
+            cache.get(key)?.let { png -> synthesizedFrom(png)?.let { if (it < next) cache.remove(key) } }
+            synchronized(sharpenByStage) { sharpenByStage[next] = (sharpenByStage[next] ?: 0) + 1 }
+            sharpenLanded.incrementAndGet()
+            sharpenLastLandedAt = System.currentTimeMillis()
+            DirectTrace.mark("sharp ${t.z}/${t.x}/${t.y} z$next")
+            landed = true
+        } catch (e: StaleRender) {
+            sharpenLeftView.incrementAndGet()
+        } catch (e: SourceCapReached) {
+            sharpenCapStopped.incrementAndGet()
+        } catch (e: Exception) {
+            sharpenFailed.incrementAndGet()
+        } finally {
+            sharpening.remove(key)
+            if (landed) BehindRefresh.dem.landed(System.currentTimeMillis(), 0) else BehindRefresh.dem.failed()
+            BehindRefresh.poke()
+        }
+    }
+
+    /**
+     * T404: a sharpening render waits until the map has drawn the view's first level (fully loaded), at most
+     * [SHARPEN_WAIT_MS]: started with it, the sharper renders took the link and the render slots from the first level's.
+     */
+    private fun awaitFirstDrawn() {
+        val until = System.currentTimeMillis() + SHARPEN_WAIT_MS
+        while (System.currentTimeMillis() < until) {
+            val loaded = runCatching { io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.map.fullyLoaded }.getOrDefault(true)
+            if (loaded) return
+            Thread.sleep(100)
+        }
+    }
+
+    /** T404: the sharpening's record for `GET /firstrun/direct`. */
+    fun sharpenJson(): Map<String, Any?> = linkedMapOf(
+        "on" to sharpenOn, "firstZoom" to viewFirstZoom, "midZoom" to maxZoom, "sharpZoom" to sharpZoom,
+        "queued" to sharpenQueued.get(), "inFlight" to sharpening.size, "landed" to sharpenLanded.get(), "leftView" to sharpenLeftView.get(),
+        "capStopped" to sharpenCapStopped.get(), "failed" to sharpenFailed.get(),
+        "landedByStage" to synchronized(sharpenByStage) { sharpenByStage.mapKeys { "z${it.key}" } }, "lastLandedAt" to sharpenLastLandedAt,
+    )
+    // end T404
 
     /** Tile [t] (at most [maxZoom]): from the online cache, where the fetcher keeps what this returned, else rendered once. */
     /** T85: a render a contour tile asked for, given up when it got its turn because the view had moved on ([contourWindow]). */
@@ -424,12 +622,13 @@ class DirectSources(private val context: android.content.Context, private val ca
      */
     private fun rendered(t: TileId, wanted: (() -> Boolean)? = null): ByteArray {
         val key = demKey(t.z, t.x, t.y)
-        // T398: a download takes a cached tile unless it is a view's copy from a coarser zoom (then it renders it).
-        cache.get(key)?.let { if (!isDownload || !coarserThanDownload(t.z, it, renderTop())) return it }
+        // T398: a download takes a cached tile unless it is a view's copy from a coarser zoom (then it renders it). T404: a
+        // view's too: this is the tile at its own zoom, never a copy.
+        cache.get(key)?.let { if (synthesizedFrom(it) == null) return it.also { noteRendered(key) } }
         // T155: a render that just failed on the network fails again at once (the stall recovery forgets it first).
         if (failedRenders.isBlocked(key, System.currentTimeMillis())) throw IOException("DEM ${t.z}/${t.x}/${t.y} failed less than ${failedRenders.ttlMs / 1000} s ago; fetched again by the stall recovery")
         while (true) {
-            val job = synchronized(inFlight) { inFlight.getOrPut(key) { lazy { renderAndRecord(t, wanted).also { cache.put(key, it) } } } }
+            val job = synchronized(inFlight) { inFlight.getOrPut(key) { lazy { renderAndRecord(t, wanted).also { cache.put(key, it); noteRendered(key) } } } }
             try {
                 return job.value.also { if (key in awaited) awaitedMade.incrementAndGet() }
             } catch (e: StaleRender) {
@@ -461,11 +660,11 @@ class DirectSources(private val context: android.content.Context, private val ca
         val t = parseTile(path, ".png") ?: return false
         if (t.z < DEM_MIN_ZOOM || t.z > OnlineTiles.DEM_MAX_ZOOM) return false
         val key = demKey(t.z, t.x, t.y)
-        val top = renderTop()
+        val top = if (isDownload) renderTop() else viewFirstZoom // T404: a view's tile comes from its first level at once
         val sources = if (t.z > top) synthesisSources(t, top) else listOf(t)
         for (s in sources) failedRenders.forget(demKey(s.z, s.x, s.y))
         return try {
-            val png = if (t.z > top) synthesize(t, top) else rendered(t)
+            val png = demFor(t)
             if (!cache.contains(key)) cache.put(key, png) // a synthesized tile is kept by the fetcher, not by [synthesize]
             lastOkAt = System.currentTimeMillis()
             true
@@ -632,6 +831,8 @@ class DirectSources(private val context: android.content.Context, private val ca
     val contourDemRendered = AtomicLong()
     val contourStale = AtomicLong()
     val contourPartial = AtomicLong()
+    /** T404: contour tiles traced over a view's copies (served, not kept). */
+    val contourProvisional = AtomicLong()
     private val contourRenderPool = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "direct-contour-dem").apply { isDaemon = true } }
 
     /**
@@ -667,7 +868,8 @@ class DirectSources(private val context: android.content.Context, private val ca
             val want = { wanted(t, plan.z, isCore) }
             jobs[t] = when {
                 job != null -> java.util.concurrent.CompletableFuture.supplyAsync({ job.value }, contourRenderPool).also { contourDemWaited.incrementAndGet() }
-                want() -> java.util.concurrent.CompletableFuture.supplyAsync({ rendered(t, want) }, contourRenderPool).also { contourDemRendered.incrementAndGet() }
+                // T404: past the view's first level, a copy of it at once (kept), sharpened behind.
+                want() -> java.util.concurrent.CompletableFuture.supplyAsync({ if (tz > viewFirstZoom) viewTile(t, keep = true) else rendered(t, want) }, contourRenderPool).also { contourDemRendered.incrementAndGet() }
                 isCore && !lenient -> { contourStale.incrementAndGet(); throw OnlineTiles.NotReady("contour tile ${plan.z}/${plan.x}/${plan.y} is not at the view's zoom; it takes only tiles already made") }
                 isCore -> { contourStale.incrementAndGet(); continue }
                 else -> { contourHaloSkipped.incrementAndGet(); skippedHalo.get()?.add(Triple(tz, tx, ty)); continue }
@@ -679,6 +881,11 @@ class DirectSources(private val context: android.content.Context, private val ca
             awaitWindow(jobs, out, deadline, lenient) { await -> if (countsForRefresh(askedAt)) { await(); onWaitedTooLong() } }
         } finally {
             contourDemWaitMs.addAndGet((System.nanoTime() - waitStart) / 1_000_000)
+        }
+        // T404: a contour tile traced over a view's copies is served, not kept: it is traced again once they are sharp.
+        if (out.count { (t, png) -> noteServed(t.z, t.x, t.y, png) } > 0) {
+            windowIncomplete.set(true)
+            contourProvisional.incrementAndGet()
         }
         return out
     }
@@ -1004,7 +1211,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             "onMobileDataAllowed" to onMobileData, "onCellular" to onCellular(), "blockedOnMobileData" to blockedOnMobile(), "notice" to notice(),
             "requests" to http.requests.get(), "inFlight" to http.inFlight.get(), "maxInFlight" to MAX_RANGE_REQUESTS,
             "offlineFailures" to http.offline.get(), "requestWaitMs" to http.waitMs.get(), "rangeStalls" to http.stalls.get(), "requestNetMs" to http.netMs.get(),
-            "maxZoom" to maxZoom, "downloadMaxZoom" to downloadMaxZoom, "demVersion" to demVersion, "coarseCopiesReplaced" to coarseCopiesReplaced.get(), "demSynthesized" to demSynthesized.get(), "renderedByZoom" to synchronized(renderedByZoom) { renderedByZoom.mapKeys { "z${it.key}" } }, "demRendered" to n, "demMsAvg" to if (n == 0L) null else demMs.get() / n, "demMsMax" to demMaxMs.get(),
+            "maxZoom" to maxZoom, "downloadMaxZoom" to downloadMaxZoom, "sharpen" to sharpenJson(), // T404 "demVersion" to demVersion, "coarseCopiesReplaced" to coarseCopiesReplaced.get(), "demSynthesized" to demSynthesized.get(), "renderedByZoom" to synchronized(renderedByZoom) { renderedByZoom.mapKeys { "z${it.key}" } }, "demRendered" to n, "demMsAvg" to if (n == 0L) null else demMs.get() / n, "demMsMax" to demMaxMs.get(),
             "osmFetched" to osmFetched.get(), "osmBytes" to osmBytes.get(),
             "osmStalls" to http.osmStalls.get(), "osmGuardMs" to OSM_GUARD_MS, "osmBase" to osmBase, // T123
             // T355: the public vector source's requests, downloads and views apart, the Retry-After hold, the User-Agent sent.
@@ -1017,7 +1224,7 @@ class DirectSources(private val context: android.content.Context, private val ca
                 "contourDemWaitMs" to contourDemWaitMs.get(), "sources" to io.github.jasondorjeshort.dystopo.sources.elevation.SourceTiming.json(),
             ),
             "timeline" to DirectTrace.json(),
-            "contourDem" to linkedMapOf("cached" to contourDemCached.get(), "waited" to contourDemWaited.get(), "rendered" to contourDemRendered.get(), "haloSkipped" to contourHaloSkipped.get(), "notAtViewZoom" to contourStale.get(), "partialTiles" to contourPartial.get()), // T85
+            "contourDem" to linkedMapOf("cached" to contourDemCached.get(), "waited" to contourDemWaited.get(), "rendered" to contourDemRendered.get(), "haloSkipped" to contourHaloSkipped.get(), "notAtViewZoom" to contourStale.get(), "partialTiles" to contourPartial.get(), "provisional" to contourProvisional.get()), // T85; T404
             "failures" to failures.get(), "lastError" to lastError,
             "tiffPool" to SourceIo.tiffPool?.let { mapOf("opened" to it.opened, "reused" to it.reused) },
             "decodedBlocks" to SourceIo.decodedBlocks?.let { mapOf("bytes" to it.sizeBytes, "hits" to it.hits, "misses" to it.misses) },
@@ -1053,6 +1260,29 @@ class DirectSources(private val context: android.content.Context, private val ca
          * both"): an area's z13 and z14 rows are real (3DEP's 1 m lidar where it covers), its z15 rows bilinear from z14.
          */
         const val DEFAULT_DOWNLOAD_MAX_ZOOM = 14
+
+        /**
+         * T404: the zoom a view's elevation is drawn from at once ([firstZoom]); deeper tiles are copies of it, sharpened
+         * behind through [DEFAULT_MAX_ZOOM] to [DEFAULT_DOWNLOAD_MAX_ZOOM]. Chosen by measurement (docs/PLANNING.md, The phone
+         * reads the sources: z9 to z11 compared for the time to first shading and contours and how the relief reads).
+         */
+        const val DEFAULT_FIRST_ZOOM = 10
+
+        /** T404: sharpening jobs at once (each renders a stage's tiles of one view tile; the render slots bound the renders). */
+        const val SHARPEN_PARALLEL = 4
+
+        /** T404: how long a sharpening job waits for the map to draw the view's first level before it renders anyway. */
+        const val SHARPEN_WAIT_MS = 15_000L
+
+        /**
+         * T404: the zooms a view's DEM tile of zoom [z] is drawn from in turn: its first level ([first]), then [mid], then
+         * its own zoom up to [sharp], each at most [z]; ascending, without repeats. Pure, tested.
+         */
+        fun viewStages(z: Int, first: Int, mid: Int, sharp: Int): List<Int> =
+            listOf(minOf(z, first), minOf(z, maxOf(first, mid)), minOf(z, maxOf(first, mid, sharp))).distinct()
+
+        /** T404: the stage after [from] for a view's tile of zoom [z] ([viewStages]), or null when [from] is its last. Pure, tested. */
+        fun nextStage(z: Int, from: Int, first: Int, mid: Int, sharp: Int): Int? = viewStages(z, first, mid, sharp).firstOrNull { it > from }
 
         /** T398: the DEM content version of a view's and a download's depths (`z12d14`): [demVersion]. Pure, tested. */
         fun demVersionFor(viewMaxZoom: Int, downloadMaxZoom: Int): String = "z${viewMaxZoom}d$downloadMaxZoom"
