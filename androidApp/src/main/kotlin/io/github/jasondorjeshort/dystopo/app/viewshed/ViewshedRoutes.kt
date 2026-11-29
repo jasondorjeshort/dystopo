@@ -21,9 +21,19 @@ import java.util.concurrent.TimeUnit
  *   came from, distance, true bearing, `compass`, `angleDeg`, `clearanceDeg`, `skyline`); `overlay` (images per level
  *   with their visible and no-data cells, `installedOnStyle`, `renderMs`, `marked`); `strings` (title, legend, the
  *   data-stopped line, the status line and each row as drawn).
- * - `POST /viewshed?lat=&lon=[&km=10|30|100][&wait=1|0]` or `?from=position`: what the long-press action (or the
- *   position's) does: opens the sheet and starts the sweep (km defaults to the `viewRange` setting); waits for it (up to
- *   two minutes) unless `wait=0`, then answers like `GET /viewshed`. 409 `noFix` from the position without a fix.
+ *   T396: `result.point` (`name` and `tagM` of the named feature a press stood on, null for none; `pressLat`, `pressLon`;
+ *   `radiusM` how far it looked, null from the position; `summitRule`), `result.viewshed.observer` (T397: `groundM`,
+ *   `chosenBy` `bilinear|localTop|tag`, `bilinearM`, `topM`, `topDistanceM`, `topBearingDeg`, `tagM`), `seenWithin300mPct`,
+ *   `nearRingBearings`; `terrain` (the merged read, the online source included: `text`, `maps`, `online`, `complete`,
+ *   `cells` by source, `tiles`, `bytes`, `onlineAsked`, `onlineTiles`, `onlineBytes`); `peakMaps` and `peakSources` (`name`,
+ *   `kind` `map|area|overview`: the sources whose tiles gave the names, `HorizonData.readPeaksAt`'s); `timingsMs` adds
+ *   `featureMs` (the feature's lookup); `strings` adds `read` (the line of what was read) and `noPeaks` (the line with no
+ *   peak listed).
+ * - `POST /viewshed?lat=&lon=[&km=10|30|100][&radius=<m>][&wait=1|0]` or `?from=position`: what the long-press action (or
+ *   the position's) does: opens the sheet and starts the sweep (km defaults to the `viewRange` setting); T396: on a named
+ *   feature within `radius` (default 100 m, the press's own reach without the map's zoom; 0: none) it stands there, named,
+ *   under the summit rule; waits for it (up to two minutes) unless `wait=0`, then answers like `GET /viewshed`. 409 `noFix`
+ *   from the position without a fix.
  * - `POST /viewshed/close`: closes the sheet and clears the overlay.
  * - `POST /viewshed/sort?by=distance|elevation|bearing`: the sheet's sort.
  * - `POST /viewshed/select?i=<row>` or `?name=`: a tap on a row: the peak marked and the camera moved onto it.
@@ -65,7 +75,8 @@ object ViewshedRoutes {
             val lat = r.query["lat"]?.toDoubleOrNull()
             val lon = r.query["lon"]?.toDoubleOrNull()
             if (lat == null || lon == null || lat !in -85.0..85.0 || lon !in -180.0..180.0) return Response.json(mapOf("error" to "lat and lon (or from=position) are required"), 400)
-            if (km != null) ViewshedSession.start(lat, lon, "route", km) else ViewshedSession.start(lat, lon, "route")
+            val radius = r.query["radius"]?.let { it.toDoubleOrNull()?.takeIf { v -> v >= 0 } ?: return Response.json(mapOf("error" to "radius must be metres"), 400) }
+            ViewshedSession.start(lat, lon, "route", km ?: io.github.jasondorjeshort.dystopo.app.AppSettings.viewRangeKm, radius)
         }
         if (r.query["wait"] != "0") {
             settle()

@@ -77,6 +77,7 @@ object PanoramaData {
         @Volatile var found: List<Peak>? = null
         @Volatile var peakTiles = 0
         @Volatile var peakMaps: List<String> = emptyList() // T352: the maps that gave the names
+        @Volatile var peakKinds: List<String> = emptyList() // T396: their kinds (an area reads "downloaded area")
         @Volatile var peaks: HorizonData.Peaks? = null
         @Volatile var peaksStep: Double? = null
         @Volatile var state: Gnss.HorizonState? = null
@@ -143,10 +144,11 @@ object PanoramaData {
                 val read = HorizonData.readPeaksAt(p.lat, p.lon, p.rangeM, Viewshed.peakZoom(p.lat, p.rangeM))
                 p.peakTiles = read.tiles
                 p.peakMaps = read.maps
+                p.peakKinds = read.kinds
                 p.found = read.found
             }
             if (p.peaksStep == null || finestStep < p.peaksStep!!) {
-                p.peaks = HorizonData.peaksOn(p.state!!, terrain, p.finest!!.outer, p.found.orEmpty(), p.peakTiles, maps = p.peakMaps)
+                p.peaks = HorizonData.peaksOn(p.state!!, terrain, p.finest!!.outer, p.found.orEmpty(), p.peakTiles, maps = p.peakMaps, kinds = p.peakKinds)
                 p.peaksStep = finestStep
             }
         } catch (e: Exception) {

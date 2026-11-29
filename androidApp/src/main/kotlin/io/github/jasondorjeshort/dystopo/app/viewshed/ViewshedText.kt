@@ -20,8 +20,14 @@ object ViewshedText {
     const val RANGE_ROW = "View range"
     const val SORT = "Sort:"
     const val NO_PEAKS = "No named peaks in view."
-    const val NO_PEAKS_LAYER = "No named peaks: the offline maps here have no peak names."
-    const val NO_DEM = "No elevation data here: download an offline map around this point first."
+    /** T396: a map or an area answered for the names and none of its tiles held a named peak. */
+    const val NO_PEAKS_LAYER = "No named peaks: the maps here have no peak names."
+    /** T396: no offline map and no downloaded area answered for the names (the online map's names are not read yet). */
+    const val NO_PEAK_NAMES = "No named peaks: names need an offline map or a downloaded area here."
+    /** No source of elevation at all: no offline map, no downloaded area, no online source in use. */
+    const val NO_DEM = "No elevation data here: download an offline map or an area around this point first."
+    /** T396: the online source was asked and nothing (nor a map or an area) answered at the point: offline, or a limit. */
+    const val NO_DEM_ONLINE = "No elevation data here: no offline map or downloaded area holds this point, and the online source did not answer."
     const val NO_FIX = "Waiting for your position."
     const val ON_SKYLINE = "on the skyline"
     const val LEGEND = "Green: ground you can see from here at eye height. Clear: hidden ground."
@@ -34,11 +40,29 @@ object ViewshedText {
     /** The sheet's status line while the sweep runs. */
     fun looking(km: Int, units: ContourUnits): String = "Looking ${range(km, units)} around…"
 
-    /** The sheet's status line once done: the range and the time it took. */
-    fun done(km: Int, units: ContourUnits, ms: Double, peaks: Int): String {
+    /**
+     * The sheet's status line once done: the range and the time it took. T396: [at] the named feature the press stood on
+     * ("At Liberty Cap: 30 km around, 12 peaks in view (4.1 s)"), as the Horizon view's place line names it.
+     */
+    fun done(km: Int, units: ContourUnits, ms: Double, peaks: Int, at: String? = null): String {
         val secs = String.format(Locale.US, "%.1f s", ms / 1000)
         val p = when (peaks) { 0 -> "no peaks in view"; 1 -> "1 peak in view"; else -> "$peaks peaks in view" }
-        return "${range(km, units)} around, $p ($secs)"
+        return (at?.let { "At $it: " } ?: "") + "${range(km, units)} around, $p ($secs)"
+    }
+
+    /**
+     * T396: what the sweep read, below the legend: the elevation's sources in the terrain line's words
+     * ([io.github.jasondorjeshort.dystopo.app.terrain.TerrainText.from]: "Elevation from the downloaded area.") and the names'
+     * sentence ([io.github.jasondorjeshort.dystopo.app.horizon.HorizonData.namesFrom]); null when neither.
+     */
+    fun readFrom(elevation: String?, names: String?): String? =
+        listOfNotNull(elevation?.let { "Elevation from the $it." }, names).joinToString(" ").ifEmpty { null }
+
+    /** T396: the line when no peak is listed: why, from what the names read found ([peakTiles] the places a source answered, [nameMaps] those with names). */
+    fun noPeaks(peakTiles: Int, nameMaps: Int): String = when {
+        peakTiles == 0 -> NO_PEAK_NAMES
+        nameMaps == 0 -> NO_PEAKS_LAYER
+        else -> NO_PEAKS
     }
 
     /** A true bearing with its compass letters: "NW 315°". */

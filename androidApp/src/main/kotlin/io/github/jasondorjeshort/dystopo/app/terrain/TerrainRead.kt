@@ -126,7 +126,8 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
      * online source, [complete] no cell left without data. [text] is the terrain line's "from the ..." part.
      */
     class Answered(val maps: List<String>, val online: Boolean, val complete: Boolean, val counts: Map<String, Any?>) {
-        val text: String? get() = TerrainText.from(maps.size, online)
+        /** T396: a downloaded area (`area:<name>`, [TerrainText.AREA_PREFIX]) reads "downloaded area", not "offline map". */
+        val text: String? get() = maps.count { it.startsWith(TerrainText.AREA_PREFIX) }.let { a -> TerrainText.from(maps.size - a, online, a) }
         fun json(): Map<String, Any?> = linkedMapOf<String, Any?>("text" to text, "maps" to maps, "online" to online, "complete" to complete) + counts
     }
 
@@ -189,19 +190,23 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
 
 /** T340: the words of the merged read (ADR 0031: built in alpha, the owner adjusts them). */
 object TerrainText {
-    /** The terrain line's source after "from the": "offline map", "2 offline maps", "online source", "offline map and the online source". */
-    fun from(maps: Int, online: Boolean): String? {
-        val m = when (maps) {
-            0 -> null
-            1 -> "offline map"
-            else -> "$maps offline maps"
-        }
-        return when {
-            m != null && online -> "$m and the online source"
-            m != null -> m
-            online -> "online source"
-            else -> null
-        }
+    /** T396: the merged read's name for a downloaded area's cells (`TerrainRead`'s area members: `area:<name>`). */
+    const val AREA_PREFIX = "area:"
+
+    /**
+     * The terrain line's source after "from the": "offline map", "2 offline maps", "online source", "offline map and the online
+     * source". T396: [areas] the downloaded areas among the sources (not counted in [maps]): "downloaded area", "2 downloaded
+     * areas", "offline map and the downloaded area", "offline map, the downloaded area and the online source".
+     */
+    fun from(maps: Int, online: Boolean, areas: Int = 0): String? {
+        val parts = listOfNotNull(
+            when (maps) { 0 -> null; 1 -> "offline map"; else -> "$maps offline maps" },
+            when (areas) { 0 -> null; 1 -> "downloaded area"; else -> "$areas downloaded areas" },
+            "online source".takeIf { online },
+        )
+        if (parts.isEmpty()) return null
+        val named = parts.mapIndexed { i, p -> if (i == 0) p else "the $p" }
+        return if (named.size == 1) named[0] else named.dropLast(1).joinToString(", ") + " and " + named.last()
     }
 }
 
