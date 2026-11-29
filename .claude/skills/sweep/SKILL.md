@@ -138,3 +138,12 @@ gives (`gate.parts`: the parts the fix's files reach, every red part and `check`
 means a whole sweep again (ADR 0024's amendment of 2026-11-29; the map and its rules: `docs/reference/verifying-a-task.md`,
 The parts a change reaches). A new part gets its rules in `tools/sweep-parts.json` in the same change, or
 `tools/test_sweep_parts.py` fails. <!-- end T401 -->
+
+T400, the draft's check (the `release` skill's step 5): `-FromDraft <tag>` (or `-Apk <universal APK>`) puts the draft's
+APKs in place of the sweep's release build: downloaded with `gh release download` (or read from `-DraftDir`), each held to
+its `SHA256SUMS.txt` line before any part runs (a mismatch or a missing line refuses the run, exit 1, with `apk\apks.json`
+saying which), installed as published, never re-signed (`apks.json`: `from`, bytes, SHA-256, `expected`, `verified`, the
+certificate and the version read from the file; `meta.json` `apkFrom`). With no `-Only` it runs `device-boot`, `upgrade`,
+`features`, `features-sky` and `apk-strings`, on a fresh AVD only (an AVD of `-Avd`'s name that exists is refused);
+`-PrevRelease` defaults to the release published before the tag; `update` is refused (it builds the tree). Test:
+`python -I tools/test_sweep_from_draft.py`. <!-- end T400 -->
