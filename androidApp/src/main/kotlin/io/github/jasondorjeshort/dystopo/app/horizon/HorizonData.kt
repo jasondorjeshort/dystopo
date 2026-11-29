@@ -39,6 +39,8 @@ import java.util.concurrent.atomic.AtomicLong
  * - T317: both work on whatever horizon they are given: the fix's, or a chosen point's ([pointFor]: "Sky from here").
  * - T396: the viewshed (`ViewshedSession`) reads its names through [readPeaksAt] too, and stands a press on a named feature
  *   through [pointFor].
+ * - T403: where no offline map and no area answers, both views read the names from the online map as an offline download the
+ *   press starts and keep its tiles as an area ([OnlinePeaks]; [readPeaksAt]'s `online`); the Panorama does not (yet).
  */
 object HorizonData {
     private val app get() = DystopoApp.instance
@@ -46,9 +48,9 @@ object HorizonData {
     /**
      * The peaks for one horizon: [reason] when there are none to show. T352: [maps] the offline maps whose tiles gave the
      * peak names (in the order they first did; the peaks line names them). T378: [kinds] each one's kind (`map`, `area`),
-     * [areaTiles] the tiles areas kept as tiles answered.
+     * [areaTiles] the tiles areas kept as tiles answered. T403: [online] the online read's ([OnlinePeaks.Result]; null when none ran).
      */
-    class Peaks(val horizon: Gnss.HorizonState, val all: List<PeakView>, val candidates: List<PeakView>, val ranked: List<HorizonLabels.Scored>, val tiles: Int, val reason: String?, val ms: Long, val maps: List<String> = emptyList(), val kinds: List<String> = emptyList(), val areaTiles: Int = 0) {
+    class Peaks(val horizon: Gnss.HorizonState, val all: List<PeakView>, val candidates: List<PeakView>, val ranked: List<HorizonLabels.Scored>, val tiles: Int, val reason: String?, val ms: Long, val maps: List<String> = emptyList(), val kinds: List<String> = emptyList(), val areaTiles: Int = 0, val online: OnlinePeaks.Result? = null) {
         /** A candidate's score entry (null when not a candidate). */
         fun scoreOf(p: PeakView): HorizonLabels.Scored? = ranked.firstOrNull { it.label.ref === p }
     }
@@ -86,13 +88,17 @@ object HorizonData {
     private fun read(h: Gnss.HorizonState): Peaks {
         val t0 = SystemClock.elapsedRealtime()
         peakRuns.incrementAndGet()
-        fun none(why: String, tiles: Int = 0) = Peaks(h, emptyList(), emptyList(), emptyList(), tiles, why, SystemClock.elapsedRealtime() - t0)
+        fun none(why: String, tiles: Int = 0, online: OnlinePeaks.Result? = null) = Peaks(h, emptyList(), emptyList(), emptyList(), tiles, why, SystemClock.elapsedRealtime() - t0, online = online)
         val profile = h.profile ?: return none(HorizonText.PEAKS_NO_TERRAIN)
         val terrain = h.terrain ?: return none(HorizonText.PEAKS_NO_TERRAIN)
         return try {
-            val read = readPeaksAt(h.lat, h.lon, profile.rangeM, null)
-            if (read.tiles == 0) return none(HorizonText.PEAKS_NO_MAP)
-            peaksOn(h, terrain, profile, read.found, read.tiles, t0, read.maps, read.kinds, read.areaTiles)
+            // T403: the view shows because the user opened it or chose a point (the screen and the debug route ask, never the
+            // background), so the names no offline source holds are read online and kept.
+            val read = readPeaksAt(h.lat, h.lon, profile.rangeM, null, online = true)
+            if (read.tiles == 0) return none(HorizonText.noPeakNames(read.online?.reason), online = read.online)
+            peaksOn(h, terrain, profile, read.found, read.tiles, t0, read.maps, read.kinds, read.areaTiles).let { p ->
+                if (read.online == null) p else Peaks(p.horizon, p.all, p.candidates, p.ranked, p.tiles, p.reason, p.ms, p.maps, p.kinds, p.areaTiles, read.online)
+            }
         } catch (e: Exception) {
             android.util.Log.w("Dystopo", "horizon peaks failed", e)
             none("${HorizonText.PEAKS_NO_MAP} (${e.javaClass.simpleName})")
@@ -105,20 +111,27 @@ object HorizonData {
      * One vector source the peak read may ask for one tile: its [name] (a map's, or an area's as its Offline maps row shows it,
      * T378), [kind] (an offline map, a downloaded area kept as tiles, the world overview), its depth [maxZoom] there and its tile read.
      */
-    class PeakMap(val name: String, val maxZoom: Int, val kind: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP, val tile: (Int, Int, Int) -> ByteArray?)
+    class PeakMap(val name: String, val maxZoom: Int, val kind: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP, val online: Boolean = false, val tile: (Int, Int, Int) -> ByteArray?) {
+        /** [PeakRead.kinds]' word: the kind's, or T403's [OnlinePeaks.KIND] for a kept online read. */
+        val word: String get() = if (online) OnlinePeaks.KIND else kind.word
+    }
 
     /**
      * What a peak read found: [found] the peaks, [tiles] the tile places some map answered (0: no offline map with peak
      * names here), [maps] the maps whose tiles held peaks, in the order they first did; T378: [kinds] each of [maps]' kind
-     * (`map`, `area`, `overview`), [areaTiles] the tiles an area kept as tiles answered.
+     * (`map`, `area`, `overview`; T403: `online` for a kept online read), [areaTiles] the tiles an area kept as tiles answered.
+     * T403: [unanswered] the tiles no source answered (what an online read fetches), [online] that read's outcome (null: none ran).
      */
-    data class PeakRead(val found: List<io.github.jasondorjeshort.dystopo.dem.Peak>, val tiles: Int, val maps: List<String>, val kinds: List<String> = emptyList(), val areaTiles: Int = 0)
+    data class PeakRead(
+        val found: List<io.github.jasondorjeshort.dystopo.dem.Peak>, val tiles: Int, val maps: List<String>, val kinds: List<String> = emptyList(), val areaTiles: Int = 0,
+        val unanswered: List<OnlinePeaks.Tile> = emptyList(), val online: OnlinePeaks.Result? = null,
+    )
 
     /**
      * T378: one holding the peak read may ask ([holding], as ADR 0066's lookup sees it: `PackSet.holdings` for the open maps and
      * the world overview, [areaHolding] for an area kept as tiles) and its vector tile read.
      */
-    class PeakSource(val holding: io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, val tile: (Int, Int, Int) -> ByteArray?)
+    class PeakSource(val holding: io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, val online: Boolean = false, val tile: (Int, Int, Int) -> ByteArray?)
 
     /**
      * T378 (T354's follow-up: the read had a depth order of its own with no tie for the map chosen last): the sources that may
@@ -130,11 +143,11 @@ object HorizonData {
      */
     fun inLookupOrder(sources: List<PeakSource>): (Int, Int, Int) -> List<PeakMap> {
         val holdings = sources.map { it.holding }
-        val read = java.util.IdentityHashMap<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, (Int, Int, Int) -> ByteArray?>().apply { sources.forEach { put(it.holding, it.tile) } }
+        val read = java.util.IdentityHashMap<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, PeakSource>().apply { sources.forEach { put(it.holding, it) } }
         val made = java.util.IdentityHashMap<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, PeakMap>()
         return { z, x, y ->
             io.github.jasondorjeshort.dystopo.packs.Holdings.tile(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y, holdings, null).candidates.map { m ->
-                made.getOrPut(m.holding) { PeakMap(m.holding.name, m.depth, m.holding.kind, read.getValue(m.holding)) }
+                made.getOrPut(m.holding) { read.getValue(m.holding).let { s -> PeakMap(m.holding.name, m.depth, m.holding.kind, s.online, s.tile) } }
             }
         }
     }
@@ -163,7 +176,10 @@ object HorizonData {
             private set
         var areaTiles = 0
             private set
-        val maps = LinkedHashMap<String, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind>()
+        /** The sources that gave peaks, in the order they first did, with [PeakMap.word]. */
+        val maps = LinkedHashMap<String, String>()
+        /** T403: the tiles no source answered, in the order they were asked (what an online read fetches). */
+        val unanswered = ArrayList<OnlinePeaks.Tile>()
 
         override fun invoke(z: Int, x: Int, y: Int): ByteArray? {
             var answered = false
@@ -173,11 +189,11 @@ object HorizonData {
                 if (m.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA) areaTiles++
                 if (hasPeaks(b, classes)) {
                     tiles++
-                    maps.putIfAbsent(m.name, m.kind)
+                    maps.putIfAbsent(m.name, m.word)
                     return b
                 }
             }
-            if (answered) tiles++
+            if (answered) tiles++ else unanswered += OnlinePeaks.Tile(z, x, y)
             return null
         }
     }
@@ -194,7 +210,7 @@ object HorizonData {
     fun readPeaks(candidates: (Int, Int, Int) -> List<PeakMap>, lat: Double, lon: Double, rangeM: Double, zoom: Int?, classes: Set<String> = Viewshed.PEAK_CLASSES): PeakRead {
         val read = PeakTiles(candidates, classes)
         val found = if (zoom == null) Viewshed.readPeaks(read, lat, lon, rangeM, classes = classes) else Viewshed.readPeaks(read, lat, lon, rangeM, zoom, classes)
-        return PeakRead(found, read.tiles, read.maps.keys.toList(), read.maps.values.map { it.word }, read.areaTiles)
+        return PeakRead(found, read.tiles, read.maps.keys.toList(), read.maps.values.toList(), read.areaTiles, read.unanswered.toList())
     }
 
     /**
@@ -202,7 +218,8 @@ object HorizonData {
      * ([io.github.jasondorjeshort.dystopo.app.search.AreaTiles.areas], search's rule: finished, no pack, readable, or holding
      * its old detail while a raise runs), as [PeakSource]s: each open map's vector archive and the world overview
      * (`PackSet.holdings`), each area's cached vector tiles (T377's read, `AreaTiles.vectorTile`; its manifest read once here).
-     * No index: the tiles are read where a sky view asks (ADR 0071: never at a start or in the background).
+     * No index: the tiles are read where a sky view asks (ADR 0071: never at a start or in the background). T403: an area that
+     * keeps an online read's tiles ([OnlinePeaks.isPeakRecord]) is one of them, marked so its names read "the online map".
      */
     private fun sourcesOf(packs: io.github.jasondorjeshort.dystopo.app.PackSet): List<PeakSource> {
         val maps = packs.holdings().mapNotNull { h ->
@@ -215,7 +232,7 @@ object HorizonData {
                 val item = runCatching { io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorItem(r) }.getOrNull() ?: return@mapNotNull null
                 if (item.tiles.isEmpty()) return@mapNotNull null
                 val pre = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.prefixes(r)
-                PeakSource(areaHolding(r.name, r.heldArea, item.tiles)) { z, x, y -> io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorTile(r, z, x, y, pre, item.ext) }
+                PeakSource(areaHolding(r.name, r.heldArea, item.tiles), online = OnlinePeaks.isPeakRecord(r)) { z, x, y -> io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorTile(r, z, x, y, pre, item.ext) }
             }
         return maps + areas
     }
@@ -225,8 +242,16 @@ object HorizonData {
      * from the offline map wide.", "Names from the offline maps fine and wide.", "Names from 3 offline maps."; null for none.
      * T396: [kinds] each one's kind ([PeakRead.kinds]): an `area` reads "downloaded area" ("Names from the downloaded area
      * Paradise tiles.", "Names from the offline map wide and the downloaded area Paradise tiles."); a missing kind reads as a map.
+     * T403: the kept online reads ([OnlinePeaks.KIND]) are not named one by one: "Names from the online map, kept on this phone.",
+     * after the others: "Names from the offline map wide and the online map, kept on this phone."
      */
     fun namesFrom(maps: List<String>, kinds: List<String> = emptyList()): String? {
+        val online = maps.indices.filter { kinds.getOrNull(it) == OnlinePeaks.KIND }
+        if (online.isNotEmpty()) {
+            val rest = maps.indices.filter { it !in online }
+            val others = namesFrom(rest.map { maps[it] }, rest.map { kinds.getOrNull(it) ?: "" }) ?: return HorizonText.NAMES_ONLINE
+            return others.removeSuffix(".") + " and " + HorizonText.NAMES_ONLINE.removePrefix("Names from ")
+        }
         val area = maps.indices.map { kinds.getOrNull(it) == AREA }
         fun word(i: Int) = if (area[i]) "downloaded area" else "offline map"
         return when (maps.size) {
@@ -251,9 +276,19 @@ object HorizonData {
      * T326: the named peaks of the open maps within [rangeM] of [lat], [lon] (at [zoom], else the round plot's default),
      * and the tiles read: the Panorama reads them once per place and range (its `viewRange`, to 100 km; [Viewshed.peakZoom]).
      * T352: through [PeakTiles] (stepping past a tile with no peaks) under the tile service's lease. T378: the areas kept as
-     * tiles too, every source in the lookup's order. Any thread but the UI one (the sky views' own workers call it).
+     * tiles too, every source in the lookup's order. Any thread but the UI one (the sky views' own workers call it). T403:
+     * [online] (a press: the Horizon view, the viewshed) reads what no offline source answered from the online map and keeps it
+     * ([OnlinePeaks.read]; [label] names the kept area: the point's name).
      */
-    fun readPeaksAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?): PeakRead = withMaps { readPeaks(it, lat, lon, rangeM, zoom) }
+    fun readPeaksAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?, online: Boolean = false, label: String? = null): PeakRead {
+        val first = withMaps { readPeaks(it, lat, lon, rangeM, zoom) }
+        // T403: the tiles no offline source answered, read from the online map as a download the press starts and kept
+        // ([OnlinePeaks]); then the names again from every source, the kept tiles among them.
+        if (!online || first.unanswered.isEmpty()) return first
+        val r = OnlinePeaks.read(lat, lon, rangeM, first.unanswered, label)
+        if (r.keptTiles == 0) return first.copy(online = r)
+        return withMaps { readPeaks(it, lat, lon, rangeM, zoom) }.copy(online = r)
+    }
 
     /**
      * T326: [found] tested on [terrain] and [profile] (the Panorama's farthest skyline, as devtool `panorama` tests them),
@@ -397,6 +432,7 @@ object HorizonData {
             "skyline" to it.all.count { v -> v.skyline }, "candidates" to it.candidates.size, "outOfSight" to it.candidates.count { v -> !PeakRim.inSight(v) },
             "hiddenM" to PeakRim.HIDDEN_M, "named" to named?.size, "maps" to it.maps,
             "sources" to it.maps.mapIndexed { i, m -> linkedMapOf("name" to m, "kind" to it.kinds.getOrNull(i)) }, "areaTilesRead" to it.areaTiles, // T378
+            "online" to it.online?.json(), // T403
             "peaks" to it.candidates.map { v ->
                 val s = it.scoreOf(v)
                 linkedMapOf(

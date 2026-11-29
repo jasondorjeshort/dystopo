@@ -22,8 +22,10 @@ object ViewshedText {
     const val NO_PEAKS = "No named peaks in view."
     /** T396: a map or an area answered for the names and none of its tiles held a named peak. */
     const val NO_PEAKS_LAYER = "No named peaks: the maps here have no peak names."
-    /** T396: no offline map and no downloaded area answered for the names (the online map's names are not read yet). */
-    const val NO_PEAK_NAMES = "No named peaks: names need an offline map or a downloaded area here."
+    /** T396: no offline map, no downloaded area and (T403) no online read answered for the names, and no refusal said why. */
+    const val NO_PEAK_NAMES = "No named peaks: no offline map, downloaded area or online map has names here."
+    /** T403: the start of the line when the online read of the names was refused ([noPeaks]'s `online`). */
+    const val NO_PEAK_NAMES_BECAUSE = "No named peaks"
     /** No source of elevation at all: no offline map, no downloaded area, no online source in use. */
     const val NO_DEM = "No elevation data here: download an offline map or an area around this point first."
     /** T396: the online source was asked and nothing (nor a map or an area) answered at the point: offline, or a limit. */
@@ -58,9 +60,12 @@ object ViewshedText {
     fun readFrom(elevation: String?, names: String?): String? =
         listOfNotNull(elevation?.let { "Elevation from the $it." }, names).joinToString(" ").ifEmpty { null }
 
-    /** T396: the line when no peak is listed: why, from what the names read found ([peakTiles] the places a source answered, [nameMaps] those with names). */
-    fun noPeaks(peakTiles: Int, nameMaps: Int): String = when {
-        peakTiles == 0 -> NO_PEAK_NAMES
+    /**
+     * T396: the line when no peak is listed: why, from what the names read found ([peakTiles] the places a source answered, [nameMaps]
+     * those with names). T403: [online] why the online read of the names was refused ([io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.Result.reason]).
+     */
+    fun noPeaks(peakTiles: Int, nameMaps: Int, online: String? = null): String = when {
+        peakTiles == 0 -> online?.let { "$NO_PEAK_NAMES_BECAUSE: $it" } ?: NO_PEAK_NAMES
         nameMaps == 0 -> NO_PEAKS_LAYER
         else -> NO_PEAKS
     }
