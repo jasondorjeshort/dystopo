@@ -35,3 +35,24 @@ lift.
 
 - What "slow" should become: a target for the hours from the last merge to a release, and for one closing sweep.
 - Which defects must be caught before the closing sweep (by a task's verifier) and which the sweep may find.
+
+2026-11-29 (triage), the next release measured the same way: v0.1.46-alpha (wave 50, one hotfix task) took one
+closing sweep of 10,047 s and a counted rerun of 1,010 s, and its draft check about 80 minutes, again without the
+setup `features` needs on a fresh emulator (the debug build and its location grant, the Rainier pack, a clean save
+folder), as v0.1.45-alpha's had been.
+
+Question: which release-speed work goes into the next wave, and against what target?
+Options: (1) a set of four tooling tasks with a target of one closing sweep under 90 minutes and under six hours from
+the last merge to the publication for a wave of fifteen tasks (recommended: three of the four costs above are whole
+sweeps run again after a fix, and none of the four touches the app): (a) the draft's check as one sweep run
+(`2026-11-28-the-install-from-the-draft-as-a-sweep-run.md`, planned at this triage); (b) the resting idea
+`2026-11-14-the-sweep-reruns-only-parts-whose-inputs-changed.md` woken in its smaller shape, the map from changed
+files to sweep parts, used as the release's gate after a fix and by a verifier's sweep (its two `Use:` lines), so a
+fix reruns the parts that read it and not the whole; (c) the sweep's six long device parts split over the two
+emulators ADR 0070 allows (5,600 s one after another today; no idea file yet); (d) a task's verifier judges what the
+closing sweeps found first, the launch stages against their ceilings and the part that runs after a new part.
+(2) Only the two cheapest: (a), and (b) as a rule in the `wave` skill with no code, the coordinator choosing the
+parts to rerun by hand as it did for T394. (3) Change the gate instead, as an amendment to ADR 0024: a release goes
+out on a red sweep and green reruns of its red parts, with no second whole sweep. (4) Not now: features first.
+
+Answer:
