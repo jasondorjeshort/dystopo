@@ -18,7 +18,7 @@ class NetworkAheadTest {
 
     @Test
     fun directReadingAtItsDefaultAddsNothingOverAMediumMap() {
-        // DirectSources.DEFAULT_MAX_ZOOM 12 stores less than a z13 map: no DEM fetch inside it (proposal 0066, B2).
+        // A source storing z12 (direct reading's default before T398) holds less than a z13 map: no DEM fetch inside it (proposal 0066, B2).
         assertFalse(NetworkAhead.fetches(14, 13, 12, true, true))
         // Over a map to z11 it adds its z12, and what it renders past it.
         assertTrue(NetworkAhead.fetches(12, 11, 12, true, true))

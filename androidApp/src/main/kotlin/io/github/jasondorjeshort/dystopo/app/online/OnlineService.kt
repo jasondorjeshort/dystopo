@@ -172,7 +172,8 @@ class OnlineService private constructor(private val app: DystopoApp) {
         val peerGet = { d: HttpGet? -> io.github.jasondorjeshort.dystopo.app.share.PeerHttpGet(d) }
         fetcher = when {
             want.isEmpty() -> null
-            target == DirectSources.SERVER -> OnlineFetcher(want, cache, http = if (peers.isEmpty()) direct else peerGet(direct), maxInFlight = DirectSources.FETCHER_IN_FLIGHT)
+            // T398: the phone's readers name a DEM content version too (DirectSources.demVersion), kept across restarts.
+            target == DirectSources.SERVER -> OnlineFetcher(want, cache, http = if (peers.isEmpty()) direct else peerGet(direct), maxInFlight = DirectSources.FETCHER_IN_FLIGHT, versionFile = versionsFile())
             // T74: a list of sources (the server, then T78's peer phones), content versions kept across restarts.
             target.isNotEmpty() -> OnlineFetcher(want, cache, http = if (peers.isEmpty()) UrlConnectionGet() else peerGet(UrlConnectionGet()), versionFile = versionsFile())
             else -> OnlineFetcher(want, cache, http = peerGet(null)) // T78: no server and no direct reading: the peers alone

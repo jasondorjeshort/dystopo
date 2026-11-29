@@ -413,7 +413,9 @@ object Areas : VersionPins {
         val key = OnlineFetcher.keyFor(r.source)
         val s = f.sourceList.firstOrNull { it.key == key } ?: return otherSourceNames(r.versions[key])
         val recorded = r.versions[key] ?: return null
-        return AreaPins.older(recorded, HashMap(s.versions))
+        val current = HashMap(s.versions)
+        // T398: an area the phone's readers filled before their DEM had a version holds z12 data copied deeper.
+        return (AreaPins.older(recorded, current) + io.github.jasondorjeshort.dystopo.app.online.DirectSources.unversionedDemOlder(key, recorded, current)).distinct().sorted()
     }
 
     /** T106: [r] was fetched from a source the phone no longer uses (its server changed, or no server became one). */
