@@ -89,6 +89,8 @@ object SearchUi {
             states.isEmpty() -> SEARCH_NO_MAP
             // T377: the area in view is being indexed (its first index; a rebuild keeps the old one searchable)
             here != null && here.index == null && here.busy -> areaIndexingLine(here.pack, here.done, here.total)
+            // T405: the area in view has an index of fewer zooms (the heap could not take them all): it finds fewer places
+            here != null && here.index != null && here.fewerZooms -> areaFewerZoomsLine(here.pack)
             building.isNotEmpty() -> "Indexing places" + building.sumOf { it.total }.let { t -> if (t > 0) " ${building.sumOf { it.done } * 100 / t}%" else "..." } +
                 if (building.size > 1) " (${building.size} maps)" else ""
             states.all { it.status == "error" } -> "Search index failed: ${states.first().error}"
@@ -144,6 +146,13 @@ const val SEARCH_TILES_ONLY = "Search needs an offline map or a downloaded area 
  */
 internal fun areaIndexingLine(name: String, done: Int, total: Int): String =
     "Indexing places in $name" + if (total > 0) " ${done * 100 / total}%" else "..."
+
+/**
+ * T405 (ADR 0031: listed for the owner): the box's line when the area in view is too large for the phone's memory to index
+ * at every zoom and was indexed at the shallower ones ([PlaceSearch.State.fewerZooms]): towns, peaks and other larger places
+ * are found, smaller ones not. Pure, tested.
+ */
+internal fun areaFewerZoomsLine(name: String): String = "Larger places only in $name: too big to index them all"
 
 /** The box's line where nothing on the phone covers the view ([MapCoverage.NO_MAP]). */
 const val SEARCH_NO_MAP = "No map data here to search"

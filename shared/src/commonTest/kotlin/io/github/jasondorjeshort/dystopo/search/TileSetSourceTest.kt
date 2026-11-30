@@ -123,6 +123,23 @@ class TileSetSourceTest {
     }
 
     @Test
+    fun anAreaTooLargeForTheHeapScansFewerZoomsUnderTheSameFingerprint() {
+        // T405: the index of the shallower zooms stands for the same tiles (not rebuilt until they change) and finds the
+        // places those zooms hold (the village at z10), not the z14-only ones.
+        val src = source(areaTiles())
+        val fewer = src.scanningOnly(listOf(12, 10))
+        assertEquals(src.fingerprint, fewer.fingerprint)
+        assertEquals(listOf(10, 12), fewer.scanZooms)
+        assertEquals(listOf(10, 12, 14), src.scanZooms)
+        val b = SearchIndexBuilder(fewer, "x")
+        val idx = b.build()
+        assertEquals(listOf(10, 12), idx.source.zooms)
+        assertEquals(listOf(10, 12), b.stats!!.zooms)
+        assertEquals(setOf("Paradise"), idx.entries.map { it.name }.toSet())
+        assertEquals(src.fingerprint, idx.source.fingerprint)
+    }
+
+    @Test
     fun anAreaAtLessDetailScansToZ13() {
         assertEquals(listOf(9, 11, 13), SearchIndexBuilder.zoomsFor(8, 13))
         assertEquals(listOf(10, 12, 14), SearchIndexBuilder.zoomsFor(8, 15))

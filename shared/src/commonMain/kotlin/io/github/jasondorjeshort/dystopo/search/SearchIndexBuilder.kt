@@ -70,7 +70,7 @@ class SearchIndexBuilder(
         private set
 
     fun build(builtAtMs: Long = 0L): SearchIndex {
-        val zooms = zoomsFor(source.minZoom, source.maxZoom)
+        val zooms = source.scanZooms // T405: a set may scan fewer zooms than zoomsFor gives
         require(zooms.isNotEmpty()) { "no zoom to scan (zooms ${source.minZoom} to ${source.maxZoom})" }
         val ids = zooms.flatMap { z -> source.tileIds(z) }
         val occurrences = ArrayList<Occurrence>()

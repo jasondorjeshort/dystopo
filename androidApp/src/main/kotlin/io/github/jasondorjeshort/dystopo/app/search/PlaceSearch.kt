@@ -104,6 +104,11 @@ object PlaceSearch {
         @Volatile var checkedAt = 0L
         @Volatile var checking = false
         @Volatile var checks = 0
+        /**
+         * T405: [index] was built from other tiles than the area holds now (its fingerprint differs) and is kept searchable
+         * until a rebuild is admitted: on a cold start too, so a refused rebuild no longer leaves the area with no index.
+         */
+        @Volatile var stale = false
 
         /** The key [ensure] keeps states by: `pack:<name>` or `area:<id>`. */
         val key: String get() = area?.let { "area:${it.id}" } ?: "pack:$pack"
@@ -116,6 +121,13 @@ object PlaceSearch {
         }
 
         val busy: Boolean get() = status in listOf("queued", "loading", "waiting", "building")
+
+        /** T405: an area's index scans fewer zooms than its tiles hold (the heap could not take them all): fewer places found. */
+        val fewerZooms: Boolean get() {
+            val sc = scan ?: return false
+            val z = index?.source?.zooms ?: return false
+            return area != null && z.isNotEmpty() && z.size < sc.zooms.size
+        }
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "pack" to pack, "kind" to if (area != null) "area" else "pack", "status" to status, "file" to file.path, "bytes" to file.takeIf { it.isFile }?.length(),
@@ -139,6 +151,11 @@ object PlaceSearch {
             m["plannedByZoom"] = sc?.planned?.mapKeys { it.key.toString() }
             m["scanMs"] = sc?.ms
             m["fingerprint"] = sc?.source?.fingerprint
+            // T405: what the index weighs (the tiles' stored bytes), whether it is an older one kept searchable, its zooms.
+            m["tilesBytes"] = sc?.bytesAt()
+            m["stale"] = stale
+            m["indexedZooms"] = index?.source?.zooms
+            m["fewerZooms"] = fewerZooms
             m["checks"] = checks
             m["checkedAgoMs"] = if (checkedAt > 0) SystemClock.elapsedRealtime() - checkedAt else null
         }
@@ -221,9 +238,11 @@ object PlaceSearch {
         val now = SystemClock.elapsedRealtime()
         val areas = records.map { r ->
             val cur = old["area:${r.id}"]
-            val retry = cur?.status == "refused" && now - cur.refusedAt >= REFUSED_RETRY_MS
+            // T405: a refused one that keeps an index (an older one) is not made again: it is rechecked below, less often.
+            val retry = cur?.status == "refused" && cur.index == null && now - cur.refusedAt >= REFUSED_RETRY_MS
             if (cur?.area != null && cur.area.matches(r) && !retry && (!rebuild || cur.busy)) {
-                if (cur.status == "ready" && !cur.checking && now - cur.checkedAt >= RECHECK_MS) {
+                val every = if (cur.status == "refused" || cur.stale) REFUSED_RECHECK_MS else RECHECK_MS // T405: a large area's scan is long
+                if ((cur.status == "ready" || (cur.status == "refused" && cur.index != null)) && !cur.checking && now - cur.checkedAt >= every) {
                     cur.checking = true
                     worker.execute { recheck(cur) }
                 }
@@ -243,8 +262,16 @@ object PlaceSearch {
         return next
     }
 
-    /** T377: the area records kept as tiles, or none when the records cannot be read (before the app is up). */
-    private fun areaRecords(): List<io.github.jasondorjeshort.dystopo.app.areas.Areas.Record> = runCatching { AreaTiles.areas() }.getOrDefault(emptyList())
+    /**
+     * T377: the area records kept as tiles, or none when the records cannot be read (before the app is up). T405: smallest
+     * first ([smallestFirst]), so a small area inside a large one is indexed first and is the one [areaAt] names.
+     */
+    private fun areaRecords(): List<io.github.jasondorjeshort.dystopo.app.areas.Areas.Record> =
+        runCatching { smallestFirst(AreaTiles.areas()) { it.area.bounds } }.getOrDefault(emptyList())
+
+    /** T405: [items] by the size of their box ([bounds]), smallest first (stable). Pure. */
+    fun <T> smallestFirst(items: List<T>, bounds: (T) -> io.github.jasondorjeshort.dystopo.packs.PackBounds): List<T> =
+        items.sortedBy { r -> runCatching { bounds(r).let { b -> (b.maxLon - b.minLon) * (b.maxLat - b.minLat) } }.getOrDefault(Double.MAX_VALUE) }
 
     /** T377: a fresh state for area [r]: its index file beside its manifest. */
     private fun areaState(app: DystopoApp, r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): State =
@@ -260,8 +287,20 @@ object PlaceSearch {
         return AreaRef(r).also { refs[k] = it }
     }
 
+    /**
+     * T405, debug (`POST /search/guard?maxBytes=N|off`): the heap guard's limit for the index builds, fixed for tests (no wait),
+     * as the route graph's `guardMaxBytes`; null reads the heap.
+     */
+    @Volatile var guardMaxBytes: Long? = null
+
     /** T377: a use checks a ready area's tiles again after this long (a tile that arrived makes its index stale). */
     const val RECHECK_MS = 60_000L
+
+    /**
+     * T405: an area whose rebuild the heap guard refused (or whose index is an older one) is checked again after this long of
+     * use, not every minute: the scan of a large area's tiles takes minutes on a phone, and the guard waits 10 s each time.
+     */
+    const val REFUSED_RECHECK_MS = 10 * 60_000L
 
     /** T377: the cells an area's cover is read at for [searchCoverage]. */
     const val COVER_ZOOM = 13
@@ -337,17 +376,33 @@ object PlaceSearch {
     const val SEARCH_BYTES_PER_ARCHIVE_BYTE = 1.0
 
     /**
-     * T377: the same for an area's index from [tiles] vector tiles in the cache, which has no archive to weigh: each tile
-     * counted as [AREA_BYTES_PER_TILE] of archive. Pure.
+     * T377: the same for an area's index from vector tiles in the cache, which has no archive to weigh. T405: weighed by the
+     * stored bytes of the tiles it reads ([tileBytes], [AreaTiles.Scan.bytesAt]; the cache keeps them unpacked) as [estimateBytes]
+     * weighs an archive's. Before T405 each tile counted as 192 KB (T377's Greenwich tiles, about 190 KB each), which made every
+     * area of more than about 1,100 tiles too large for a 512 MB heap whatever its tiles held, when a rural tile is about 5 KB.
+     * T405's measure (live heap after collection, JVM, the builder over tiles from the online source, each set repeated 20
+     * times): Greenwich (urban, 207 KB a tile unpacked) kept 54 KB of occurrences a tile at the end of the scan and an index of
+     * 49 KB a tile, 0.26 and 0.24 of the tiles' bytes; tiles around Paradise on Rainier (4.5 KB a tile) 1.4 KB and 0.3 KB, 0.31
+     * and 0.07. With the merge's groups on top the build's peak stays under 0.8 of the bytes, which the weight 1.0 and the
+     * margin cover about twice (T377's emulator build of Greenwich, 23.1 MB of tiles, grew the heap 49 MB, garbage included:
+     * this estimates 53 MB). Pure.
      */
-    fun estimateAreaBytes(tiles: Int): Long = estimateBytes(tiles.toLong() * AREA_BYTES_PER_TILE)
+    fun estimateAreaBytes(tileBytes: Long): Long = estimateBytes(tileBytes)
 
     /**
-     * T377: an online vector tile's weight in [estimateAreaBytes]: the cache keeps them unpacked, and T377's measure on an API 35
-     * emulator (the Greenwich area of `areas.json` at medium detail: 122 tiles at z10, z12 and z14, 23.1 MB, about 190 KB a
-     * tile) grew the heap by 49 MB in a 5.1 s build, which this weight with the margin covers (52 MB); a rural tile is smaller.
+     * T405: the zooms an area's index can scan when all of [zooms] do not fit: the shallower ones, dropping the deepest one at
+     * a time (a deeper zoom holds about four times the tiles), each set whose estimate ([estimateAreaBytes] of [bytesAt]) is
+     * within [limit], from the most zooms to the fewest. Pure.
      */
-    const val AREA_BYTES_PER_TILE = 192L shl 10
+    fun fewerZoomsThatFit(zooms: List<Int>, bytesAt: (List<Int>) -> Long, limit: Long): List<List<Int>> {
+        val out = ArrayList<List<Int>>()
+        var z = zooms.sorted().dropLast(1)
+        while (z.isNotEmpty()) {
+            if (estimateAreaBytes(bytesAt(z)) <= limit) out += z
+            z = z.dropLast(1)
+        }
+        return out
+    }
 
     /** Drops a deleted pack's state (its index file is deleted by the pack manager). */
     @Synchronized
@@ -393,15 +448,27 @@ object PlaceSearch {
      * [s]'s file and made ready; a refused one is state `refused`. T377: shared by a pack's and an area's index; an area's
      * old index stays searchable until the new one is ready.
      */
-    private fun build(s: State, estimate: Long, builder: () -> SearchIndexBuilder) {
+    private fun build(
+        s: State, estimate: Long, fewer: (Long) -> List<Pair<Long, () -> SearchIndexBuilder>> = { emptyList() }, builder: () -> SearchIndexBuilder,
+    ) {
         s.status = if (s.index != null) "building" else "waiting"
         val guard = io.github.jasondorjeshort.dystopo.app.online.HeapGuard
         guard.buildTurn {
-            val admission = guard.admitBuild("search ${s.pack}", estimate)
+            var admission = guard.admitBuild("search ${s.pack}", estimate, testLimit = guardMaxBytes)
+            var make = builder
+            // T405: an area too large for the heap scans fewer zooms rather than nothing (asked at once: the wait is spent).
+            if (admission.refused) for ((weight, b) in fewer(admission.limitBytes)) {
+                val a = guard.admitBuild("search ${s.pack} (fewer zooms)", weight, testLimit = guardMaxBytes, waitMs = 0)
+                if (a.admitted) {
+                    admission = a
+                    make = b
+                    break
+                }
+            }
             s.guard = admission
             if (admission.refused) {
                 s.refusedAt = SystemClock.elapsedRealtime()
-                s.status = "refused"
+                s.status = "refused" // T405: an index it has (an older one) stays searchable
                 return@buildTurn
             }
             s.status = "building"
@@ -409,7 +476,7 @@ object PlaceSearch {
             s.heapStartBytes = w.startBytes
             try {
                 val t0 = SystemClock.elapsedRealtime()
-                val idx = builder().build(System.currentTimeMillis())
+                val idx = make().build(System.currentTimeMillis())
                 val bytes = idx.encode()
                 s.file.parentFile?.mkdirs()
                 val tmp = File(s.file.path + ".tmp")
@@ -417,8 +484,9 @@ object PlaceSearch {
                 if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
                 s.buildMs = SystemClock.elapsedRealtime() - t0
                 s.index = idx
+                s.stale = false
                 s.status = "ready"
-                Log.i(TAG, "built ${s.file.name}: ${idx.entries.size} entries, ${bytes.size} bytes in ${s.buildMs} ms")
+                Log.i(TAG, "built ${s.file.name}: ${idx.entries.size} entries, ${bytes.size} bytes in ${s.buildMs} ms, zooms ${idx.source.zooms}")
             } finally {
                 w.close()
                 s.peakHeapBytes = w.peakBytes
@@ -436,27 +504,47 @@ object PlaceSearch {
             val scan = AreaTiles.source(a.record) ?: throw IllegalStateException("${a.record.name} has no map tiles in its manifest")
             s.scan = scan
             s.checkedAt = SystemClock.elapsedRealtime()
-            val fingerprint = scan.source.fingerprint
-            if (!rebuild && s.file.isFile) {
+            if (s.file.isFile && (!rebuild || s.index == null)) {
                 val t0 = SystemClock.elapsedRealtime()
                 val loaded = runCatching { SearchIndex.decode(s.file.readBytes()) }
                 s.loadMs = SystemClock.elapsedRealtime() - t0
                 val idx = loaded.getOrNull()
-                if (idx != null && idx.source.fingerprint == fingerprint) {
+                if (idx != null && !rebuild && scan.current(idx.source.fingerprint)) {
                     s.index = idx
                     s.status = "ready"
                     return
                 }
-                s.rebuildReason = loaded.exceptionOrNull()?.message ?: "stale (the area's tiles changed)"
+                // T405: an older index that still reads stays searchable while the new one is built, and when it is refused.
+                if (idx != null) {
+                    s.index = idx
+                    s.stale = true
+                }
+                s.rebuildReason = if (rebuild) "requested" else loaded.exceptionOrNull()?.message ?: "stale (the area's tiles changed)"
             } else {
                 s.rebuildReason = if (rebuild) "requested" else "missing"
             }
-            build(s, estimateAreaBytes(scan.source.tileCount)) { SearchIndexBuilder(scan.source, s.file.name) { d, n -> s.done = d; s.total = n } }
+            buildArea(s, scan)
         } catch (e: Exception) {
             s.error = "${e.javaClass.simpleName}: ${e.message}"
             s.status = "error"
             Log.w(TAG, "search index for the area ${s.pack} failed", e)
         }
+    }
+
+    /**
+     * T405: builds [s]'s area index from [scan]: every scanned zoom when the heap guard admits it, else the most zooms that fit
+     * ([fewerZoomsThatFit]; the index then finds fewer places, [State.fewerZooms]), else refused, keeping an index it has.
+     */
+    private fun buildArea(s: State, scan: AreaTiles.Scan) {
+        val progress = { d: Int, n: Int -> s.done = d; s.total = n }
+        build(
+            s, estimateAreaBytes(scan.bytesAt()),
+            fewer = { limit ->
+                fewerZoomsThatFit(scan.zooms, scan::bytesAt, limit).map { zs ->
+                    estimateAreaBytes(scan.bytesAt(zs)) to { SearchIndexBuilder(scan.source.scanningOnly(zs), s.file.name, progress) }
+                }
+            },
+        ) { SearchIndexBuilder(scan.source, s.file.name, progress) }
     }
 
     /** T377: a ready area's tiles counted again; a changed fingerprint rebuilds its index (the old one searchable meanwhile). */
@@ -466,11 +554,14 @@ object PlaceSearch {
             val scan = AreaTiles.source(a.record) ?: return
             s.checks++
             s.checkedAt = SystemClock.elapsedRealtime()
-            val stale = s.index?.source?.fingerprint != scan.source.fingerprint
+            val stale = !scan.current(s.index?.source?.fingerprint)
             s.scan = scan
             if (stale) {
+                s.stale = s.index != null
                 s.rebuildReason = "stale (the area's tiles changed)"
-                build(s, estimateAreaBytes(scan.source.tileCount)) { SearchIndexBuilder(scan.source, s.file.name) { d, n -> s.done = d; s.total = n } }
+                buildArea(s, scan)
+            } else if (s.status == "refused") {
+                s.status = "ready" // T405: the index it kept stands for these tiles again
             }
         } catch (e: Exception) {
             Log.w(TAG, "checking the area ${s.pack}'s index failed", e)

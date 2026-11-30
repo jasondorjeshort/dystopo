@@ -1506,6 +1506,20 @@ class TileCache(
         return fileExists(key) // T267: either tree while the old one is served
     }
 
+    /**
+     * T405: the stored size of [key] in bytes, or null when it is not cached: from the index, else (while indexing, or a key a
+     * snapshot lacks, as [contains]) from the file. Search's estimate of an area's index weighs the tiles by it.
+     */
+    fun sizeOf(key: String): Long? {
+        if (!validKey(key)) return null
+        synchronized(lock) {
+            val s = index.find(key)
+            if (s != TileIndex.NONE) return index.size(s).toLong()
+            if ((ready && !fromSnapshot) || removed?.contains(key) == true) return null
+        }
+        return fileOf(key).takeIf { it.isFile }?.length() ?: moveRoot?.let { File(it, key) }?.takeIf { it.isFile }?.length()
+    }
+
     /** T242: deletes the entry [key] (one tile, while indexing too); returns whether there was one. */
     fun remove(key: String): Boolean {
         checkKey(key)
