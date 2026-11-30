@@ -52,7 +52,7 @@ class Waiter:
         self.fh = open(self.log, "w", encoding="utf-8")
         test.files.append(self.fh)
         cmd = PS + ["-File", SCRIPT, "-Avd", f"dystopo35-{owner}", "-EmuPort", str(port), "-Port", str(port + 3000), "-Owner", owner,
-                    "-SlotDecisionOnly", "-TestLockDir", test.locks, "-WaitForSlot", str(minutes), *extra]
+                    "-SlotDecisionOnly", "-TestLockDir", test.locks, "-TestMax", "2", "-WaitForSlot", str(minutes), *extra]
         if hold:
             cmd += ["-TestHoldSeconds", str(hold)]
         self.p = subprocess.Popen(cmd, stdout=self.fh, stderr=subprocess.STDOUT)
@@ -238,7 +238,7 @@ class DeadTickets(Base):
 
 class TheOverrideCannotBoot(Base):
     def test_test_switches_are_refused_outside_the_test_mode(self):
-        for extra in (["-TestLockDir", self.locks], ["-TestAdbSerials", "emulator-5600"], ["-TestHoldSeconds", "5"]):
+        for extra in (["-TestLockDir", self.locks], ["-TestAdbSerials", "emulator-5600"], ["-TestHoldSeconds", "5"], ["-TestMax", "2"]):
             p = subprocess.run(PS + ["-File", SCRIPT, "-Avd", "dystopo35-x", "-EmuPort", "5590", "-Port", "8590", "-Build", "-WaitForSlot", "1", *extra],
                                capture_output=True, text=True, timeout=120)
             out = " ".join((p.stdout + p.stderr).split())
