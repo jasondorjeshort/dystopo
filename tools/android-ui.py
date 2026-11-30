@@ -3357,9 +3357,9 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed; T403: peaks-online
-FEATURES_SKY = ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")
 
 
 def feature_half(half):
@@ -3592,6 +3592,7 @@ def part_features(args):
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
+                     ("horizon-down", lambda: horizon_down_step(dev)),  # T408
                      ("panorama", lambda: panorama_step(dev)),  # T326
                      ("panorama-list", lambda: panorama_list_step(dev)),  # T344
                      ("flights", lambda: flights_step(dev)),  # T311: flights
@@ -6369,6 +6370,69 @@ def peaks_online_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T403
+
+
+# T408
+# --- features-sky: the Horizon view turned over, looking down from the air (T408), by taps on the release build ---------
+HORIZON_LOOK_DOWN = "^Looking down$"  # HorizonText.LOOKING_DOWN (T408): the view's toggle
+HORIZON_LOOK_UP = "^Looking up$"  # HorizonText.LOOKING_UP
+HORIZON_LOOK_LINE = r"^(From .+ above the ground: the land to .+|No altitude from the GPS yet: .+|Under .+ above the ground: .+|Working out the land below\.\.\.)$"  # HorizonText.lookLine
+HORIZON_DOWN_FIX = (46.8529, -122.2855, 10000)  # 40 km west of Mount Rainier's summit (a public place), 10,000 m up (the geo fix's altitude)
+
+
+def horizon_down_step(dev):
+    """T408: the Horizon view looking down. The emulator's fix moved to 40 km west of Mount Rainier's summit at 10,000 m
+    (`emu geo fix` with an altitude); the map's "Horizon" segment opens the view at the fix, and "Looking down" turns it over
+    (the session's override; the activity is left as it is): the plot's spoken label starts with the place and "Looking
+    down", the line under the toggles says where the eye stands ("From ..., ... above the ground: the land to ... and the peak
+    names to ..."), and the frame `horizon-down` shows the flipped plot (the centre the nadir, the rings "-30°" and "-60°",
+    the land inside the skyline, the named peaks below). Then "Looking up" puts the view back, the fix goes back to Paradise
+    and the view's "Map" segment takes it away. The peaks line and the look line are reported; the flip and the line fail
+    the step when missing (the sweep from 10 km reads up to 200 km of terrain, so the line may still say it is working)."""
+    t0 = time.time()
+    lat, lon, alt = HORIZON_DOWN_FIX
+    dev.adb("emu", "geo", "fix", str(lon), str(lat), str(alt), check_ok=False)
+    time.sleep(2)
+    n, nodes, backs = back_until(dev, HORIZON_SEGMENT)
+    if not n:
+        return {"ok": False, "backs": backs, "error": f"no Horizon segment on the map after {backs} Back (texts: {dev.texts(nodes)[:25]})"}
+    dev.tap(n)
+    n, nodes = dev.wait_for(HORIZON_LOOK_DOWN, 15)
+    if not n:
+        return {"ok": False, "error": f"no Looking down toggle on the Horizon view (texts: {dev.texts(nodes)[:25]})"}
+    dev.tap(n)
+    line, nodes = None, []
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        nodes = dev.nodes()
+        line = next((t for t in dev.texts(nodes) if re.search(HORIZON_LOOK_LINE, t)), None)
+        names = [t for t in dev.texts(nodes) if re.search(r"in view or just out of sight within", t)]
+        if line and line.startswith("From ") and names:
+            break
+        time.sleep(3)
+    time.sleep(2)
+    nodes = dev.nodes()
+    texts = dev.texts(nodes)
+    label = next((t for t in texts if t.startswith("Horizon plot;")), None)
+    flipped = bool(label and "; Looking down" in label)
+    peaks = next((t for t in texts if re.search(r"just out of sight within|^No named peak|^No peak names|^Finding the peaks", t)), None)
+    png = dev.screencap("horizon-down")[0]
+    up = dev.find(HORIZON_LOOK_UP, nodes)
+    if up:
+        dev.tap(up)
+        time.sleep(1.5)
+    back_up = not bool(re.search("; Looking down", next((t for t in dev.texts() if t.startswith("Horizon plot;")), "")))
+    dev.adb("emu", "geo", "fix", str(PARADISE[1]), str(PARADISE[0]), "1629", check_ok=False)
+    m = dev.find(MAP_SEGMENT)
+    if m:
+        dev.tap(m)
+        time.sleep(1.5)
+    closed = dev.find(HORIZON_LOOK_DOWN) is None
+    ok = flipped and bool(line) and back_up and closed
+    return {"ok": ok, "flipped": flipped, "lookLine": line, "peaksLine": peaks, "backUp": back_up, "closed": closed, "png": png,
+            "seconds": round(time.time() - t0, 1),
+            **({} if ok else {"error": "not flipped" if not flipped else "no look line" if not line else "Looking up did not turn it back" if not back_up else "the view did not close"})}
+# end T408
 
 
 if __name__ == "__main__":
