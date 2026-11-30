@@ -97,6 +97,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Owns:** the search index and area-tile code the cause lies in (named in the report); a unit test for it; the phone's logs read over adb, nothing changed there.
 **Done when:** the root cause named; a unit test that fails before the fix; on the emulator, a public stand-in (a small full-detail area at Rainier inside a large medium-detail area) builds its index and finds results with the heap peak stated, against v0.1.46's; `check` green; the search steps of `features` green.
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE WITH NOTES on cf770231: `check` green, `search` and `search-tiles` ok, a refused rebuild left the index searchable, the fewer-zoom build seen; follow-ups in the log entry.
 
 ### T406. An area being updated says "Updating", not "Update available"
 **Goal:** the owner, 2026-11-30: "when an update is available and we're updating, the map descriptor continues to say 'update available'. It should change here to 'updating'." While an area's Update (Download again) runs, its row in Offline maps, and every other place that shows the area's state (the map's outline label, the status chip's card), reads "Updating" (with its progress where the row shows one), or "Update queued" while it waits behind another download (the owner: "(or 'update queued?')"), and returns to "Saved" when done or "Update available" if stopped.

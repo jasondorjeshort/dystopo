@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-11-30
 
+- T405: Hotfix: search's index runs out of memory since v0.1.47-alpha
 - T410: The emulator wait test reads its own cap
 
 ## v0.1.47-alpha (2026-11-30)
