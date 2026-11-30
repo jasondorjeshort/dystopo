@@ -111,6 +111,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Owns:** the area download code (`AreaDownload`, `RegionDownload`, the job queue, the Detail sheet's change path, `Areas.kt` where the record's versions are compared), tests under `androidApp/src/test/` for them. Not `OfflineMapList.kt`'s labels (T406's), not the search index (T405's).
 **Done when:** unit tests for the three; on the emulator with direct sources, a public stand-in area marked older than its source only for elevation, larger than 3,000 map tiles: Update fetches elevation alone (tiles and MB stated) and ends "Saved"; a refused job (an over-limit vector download) leaves the queue running, a second area's update completing behind it; lowering a downloaded area's detail frees its deeper tiles with no network (bytes before and after); `check` green; new strings in the report.
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE WITH NOTES on c1445e54 (rebased onto main after T406): the elevation-only Update, the queue past a refusal, the cancel and the offline lower seen on the emulator; follow-ups in the log entry.
 
 ### T410. The emulator wait test reads its own cap
 **Goal:** `tools/test_android_emu_wait.py` expected the machine's cap of two; since the owner's four (2026-11-30, ADR 0070 amended) `check`'s `:toolsTest` fails 6 cases. The test runs against a scratch policy with its own `emulators.max`.
