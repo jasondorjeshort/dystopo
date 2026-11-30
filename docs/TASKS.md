@@ -110,6 +110,12 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Done when:** unit tests for the three; on the emulator with direct sources, a public stand-in area marked older than its source only for elevation, larger than 3,000 map tiles: Update fetches elevation alone (tiles and MB stated) and ends "Saved"; a refused job (an over-limit vector download) leaves the queue running, a second area's update completing behind it; lowering a downloaded area's detail frees its deeper tiles with no network (bytes before and after); `check` green; new strings in the report.
 **Checks:** none (the emulator's).
 
+### T410. The emulator wait test reads its own cap
+**Goal:** `tools/test_android_emu_wait.py` expected the machine's cap of two; since the owner's four (2026-11-30, ADR 0070 amended) `check`'s `:toolsTest` fails 6 cases. The test runs against a scratch policy with its own `emulators.max`.
+**Owns:** `tools/test_android_emu_wait.py` (and a policy override seam in `tools/android-emu.ps1` only if none exists).
+**Done when:** the test green with the machine's cap at four; `check` green.
+**Checks:** `python -I tools/test_android_emu_wait.py`; `./gradlew check`.
+
 ## Wave 52 (planned 2026-11-30; looking down from a plane, for the owner's flight of 2026-12-02)
 
 **Planned on the owner's word of 2026-11-30**, by multiple choice: "Flip + lag fix", released as v0.1.49-alpha by Tuesday
