@@ -264,8 +264,8 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
 - **Sweep**: `android-ui.py features` (half `sky`) step `horizon-down`, by taps on the release build: the emulator's fix
   moved 40 km west of Mount Rainier's summit at 10,000 m (`emu geo fix` with an altitude), the view opened by the switch,
   "Looking down" (frame `horizon-down`), "Looking up", the fix back at Paradise, "Map".
-- **Follow-up**: under Flying the view's position is to be T409's `MapController.positionNow()` (the fix moved up to now),
-  one call in `Gnss.position`, wired once T409 merges.
+- **The position under Flying** is T409's `MapController.positionNow()` (the fix moved along its course and speed for its
+  age, at most 10 s, from 20 m/s), read by `Gnss.position` through the map's fix; off Flying the raw fix.
 
 ## Flights (T312)
 

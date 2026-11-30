@@ -303,9 +303,16 @@ object Gnss {
         injected = null
     }
 
-    /** The map's last fix, never its terrain estimate (T203), which drifts while the GPS is poor and is not a fix. */
-    private fun mapFix(): Location? = app.map.lastLocation?.takeIf { it.provider != io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource.SOURCE }
+    /**
+     * The map's last fix, never its terrain estimate (T203), which drifts while the GPS is poor and is not a fix. T408: under
+     * Flying the fix moved up to now (T409's `MapController.positionNow()`: along its course and speed for its age), so the
+     * Horizon view looking down stands where the aircraft is, not a few seconds behind it.
+     */
+    private fun mapFix(): Location? = (if (flying()) app.map.positionNow() else app.map.lastLocation)?.takeIf { it.provider != io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource.SOURCE }
         ?: if (app.map.injectedLocation) injectedFix() else null
+
+    /** T408: whether the readout's activity is Flying (the map's fix is then moved up to now, [mapFix]). */
+    private fun flying(): Boolean = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
 
     /** While fixes are injected (debug), the last one ([io.github.jasondorjeshort.dystopo.app.LastFix]) once the estimate holds the puck. */
     private fun injectedFix(): Location? = io.github.jasondorjeshort.dystopo.app.LastFix.get()?.let { f ->
@@ -324,8 +331,6 @@ object Gnss {
      * the map's fix). Never the terrain estimate; never written to a report. T333: a status-only hold (a recording's)
      * does not count, so recording changes no fix the sky views stand on.
      */
-    // TODO(T408 follow-up, after T409 merges): under Flying this answers `app.map.positionNow()` (T409's
-    // `fun positionNow(): Location?`: the fix moved up to now; the raw fix off Flying), in place of `mapFix()` when not injected.
     fun position(): Location? = if (app.map.injectedLocation || !fixHeld) mapFix() else lastFix ?: mapFix()
 
     /** The fix the summary describes (accuracy, age, height, speed, course): as [position]. */

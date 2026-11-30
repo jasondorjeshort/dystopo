@@ -70,7 +70,9 @@ import java.time.LocalDate
  *   "Looking down" / "Looking up" toggle (`auto`: follow the activity again, down while Flying); `altM=<metres above sea
  *   level>|none` stands a chosen point in the air (`POST /horizon/ui?lat=&lon=&altM=`, or on `GET`/`POST /horizon` for the
  *   point the view stands on; 400 at the fix, whose altitude is the GPS's). The answer adds `look` (`down`, `override`,
- *   `flying`, `activity`, `activitySource`, `altM`), `horizon` adds `altM`, `aloft`, `rangeM`, `heightM` and
+ *   `flying`, `activity`, `activitySource`, `altM`; with T409, `aheadOfRawFixM` and `aheadBearingDeg`, how far and which way
+ *   the view's position (under Flying the fix moved up to now) stands from the map's raw fix, and `sweptFromViewM`, how far
+ *   the horizon shown was swept from it), `horizon` adds `altM`, `aloft`, `rangeM`, `heightM` and
  *   `terrainLayers` (each layer's `zoom` and `cells`), `peaks.rangeM`; each candidate's `angleDeg` is negative below the
  *   level; `drawn` adds `down`, `lookOverride`, `flying`, `altM`, `aloft`, `heightM` and `ringLabels`.
  *   `memory` (`GET /horizon?memory=1`): the process's Java heap in use and the native heap, MB, with `horizonsKept`.
@@ -217,6 +219,11 @@ object HorizonRoutes {
                 "activity" to io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity().code,
                 "activitySource" to io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activitySource,
                 "altM" to HorizonUi.altitudeFor(point, fix, down)?.let { Math.round(it) },
+                // T408 with T409: how far the view's position stands from the map's raw fix (metres; under Flying the fix moved
+                // up to now, as `GET /readout` `ahead`), and the bearing from the one to the other. No position.
+                "aheadOfRawFixM" to fix?.let { f -> app.map.lastLocation?.let { r -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(r.latitude, r.longitude, f.latitude, f.longitude) * 10) / 10.0 } },
+                "aheadBearingDeg" to fix?.let { f -> app.map.lastLocation?.takeIf { r -> r.latitude != f.latitude || r.longitude != f.longitude }?.let { r -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.bearingDeg(r.latitude, r.longitude, f.latitude, f.longitude)) } },
+                "sweptFromViewM" to h?.let { s -> fix?.takeIf { point == null }?.let { f -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(s.lat, s.lon, f.latitude, f.longitude)) } },
             ),
             "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name, "tagM" to p.tagM, "altM" to p.altM) },
             "placeLine" to linkedMapOf(

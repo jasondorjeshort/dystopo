@@ -190,8 +190,11 @@ object MapOrientation {
         focal()
     }
 
-    /** Each fix the puck shows (main thread, `MapController.onFix`). */
-    fun onFix(loc: Location) {
+    /**
+     * Each fix the puck shows (main thread, `MapController.onFix`). T409: [at] is where the puck stands (the fix moved up
+     * to now under Flying), which the following camera centres on; the heading and the readout keep the raw fix.
+     */
+    fun onFix(loc: Location, at: Location = loc) {
         Heading.onFix(loc)
         if (!following) {
             if (orientation == Orientation.FACING) turn()
@@ -200,7 +203,7 @@ object MapOrientation {
         // A pinch or a rotation in progress, or someone else moving the camera (a route fit, a search result): do
         // not fight it; the next fix catches up, or the move ends away from the fix and following stops at rest.
         if (busy() || tapMoving()) return
-        move(LatLng(loc.latitude, loc.longitude), targetBearing(), null, FOLLOW_MS)
+        move(LatLng(at.latitude, at.longitude), targetBearing(), null, FOLLOW_MS)
         followMoves++
     }
 

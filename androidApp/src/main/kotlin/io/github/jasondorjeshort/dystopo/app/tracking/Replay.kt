@@ -26,6 +26,11 @@ import io.github.jasondorjeshort.dystopo.store.TrackExport
  * as the barometer would; the phone's own barometer is ignored meanwhile. [pressures] counts the points that carry one.
  * T203: the column goes to the terrain source ([TerrainSource.onReplayPressure]) as well, which also ignores the phone's
  * barometer meanwhile; `POST /location/terrain` is this replay with the terrain source reset first.
+ *
+ * T409: each fix reaches the puck with its height, speed and course, and [lagMs] old (`lagMs=`: stamped that long before
+ * it is sent, on the elapsed clock and the wall clock, as a real fix arrives late; 0 by default), the recorder's copy
+ * carrying the same stamp ([io.github.jasondorjeshort.dystopo.store.LocationFix.elapsedMs]), so the fix moved up to now
+ * under Flying runs on the emulator, recording or not.
  */
 class Replay(private val tracking: Tracking) {
     @Volatile private var thread: Thread? = null
@@ -53,6 +58,9 @@ class Replay(private val tracking: Tracking) {
         private set
     @Volatile var kmh: Double? = null
         private set
+
+    /** T409: how old each fix is when sent (ms), read at [startTracks]; `POST /location/replay?lagMs=`. */
+    @Volatile var lagMs = 0L
 
     val running: Boolean get() = !idle
 
@@ -98,6 +106,7 @@ class Replay(private val tracking: Tracking) {
         cancelled = false
         startedAt = SystemClock.elapsedRealtime()
         val start = startedAt
+        val lag = lagMs.coerceAtLeast(0)
         val t = Thread({
             // T146: only the current run (generation) writes the counters. A cancel that landed while the puck's
             // injectLocation waited on the main thread was swallowed by its runCatching, and the old run went on
@@ -113,10 +122,17 @@ class Replay(private val tracking: Tracking) {
                         io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.onReplayPressure(f.fix.time, it) // T161
                         TerrainSource.onReplayPressure(f.fix.time, it) // T203: the terrain source reads the same column
                     }
-                    tracking.injected.publish(f.fix)
+                    val fix = f.fix.copy(elapsedMs = SystemClock.elapsedRealtime() - lag) // T409: its age when sent
+                    tracking.injected.publish(fix)
                     // Move the puck too (best effort; the map may not be attached); T159: only while the map is on screen.
+                    // T409: with the fix's height, speed and course, and its lag.
                     val moved = if (!io.github.jasondorjeshort.dystopo.app.Foreground.started) Result.success(Unit)
-                    else runCatching { DystopoApp.instance.map.injectLocation(f.fix.lat, f.fix.lon, (f.fix.accuracyM ?: accuracyM).toFloat(), null) }
+                    else runCatching {
+                        DystopoApp.instance.map.injectLocation(
+                            fix.lat, fix.lon, (fix.accuracyM ?: accuracyM).toFloat(), fix.courseDeg?.toFloat(),
+                            fix.ele, fix.speedMps?.toFloat(), lag,
+                        )
+                    }
                     if (moved.exceptionOrNull() is InterruptedException || !current()) throw InterruptedException()
                     sent++
                 }
@@ -172,6 +188,7 @@ class Replay(private val tracking: Tracking) {
         "script" to script.json(),
         "stalling" to (!idle && script.stall?.beforeFix == sent),
         "pressures" to pressures, // T161: points with a pressure column
+        "lagMs" to lagMs, // T409
     )
 
     companion object {

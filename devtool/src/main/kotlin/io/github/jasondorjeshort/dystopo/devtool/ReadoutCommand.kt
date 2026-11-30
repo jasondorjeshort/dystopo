@@ -115,6 +115,7 @@ class ReadoutCommand : CliktCommand(name = "readout") {
     // T204: a pressure step injected into the column, the climb window.
     private val pressureStep by option("--pressure-step", help = "Add <hPa> to every pressure sample from <s> seconds after the first fix on: <hPa>@<s> (a source switch); without --pressure the column is synthesised from the DEM's heights (else the GPX's), smoothed over a minute")
     private val climbWindow by option("--climb-window", help = "The climb window in seconds: ${ReadoutOptions.CLIMB_WINDOWS_S.joinToString(", ")} (default ${ReadoutOptions.DEFAULT_CLIMB_WINDOW_S})").int()
+    private val fixAge by option("--fix-age", help = "T409: every fix this old when it arrives (3s, 3000ms, 3): the report adds `ahead`, the fix moved up to now under --activity air (FixAhead)")
     private val calibrateKind by option("--calibrate-kind", help = "peak (3 m, the default with a name), saddle, pass or sign (5 m, the default without)").choice("peak", "volcano", "hill", "saddle", "pass", "sign")
 
     override fun run() {
@@ -175,6 +176,10 @@ class ReadoutCommand : CliktCommand(name = "readout") {
         var maxSpeed = 0.0
         var p = 0
         var last: Readout? = null
+        val ageMs = fixAge?.let(::parseFixAge) // T409
+        var lastAhead: Map<String, Any?>? = null
+        var maxAheadM = 0.0
+        var aheadMoved = 0
         val cal = calibrate?.let { Calibration.parse(it, calibrateName, calibrateKind, points.first().time!!) } // T197
         for ((i, pt) in points.withIndex()) {
             val t = pt.time!!
@@ -200,6 +205,17 @@ class ReadoutCommand : CliktCommand(name = "readout") {
             step?.afterFix(r, dem?.elevation(pt.lat, pt.lon)?.takeIf { it.isFinite() }) // T204
             val ele = r.elevation.value
             if (ele != null && pt.ele != null) { sq += (ele - pt.ele!!) * (ele - pt.ele!!); nEle++ }
+            // T409: the fix moved up to now, from its own speed and course (else the readout's), when it arrives ageMs late.
+            val ahead = ageMs?.let { age ->
+                val sp = pt.speedMps ?: r.speed.value?.takeIf { r.speed.state == ValueState.SHOWN }
+                val co = pt.courseDeg ?: r.course.value?.takeIf { r.course.state == ValueState.SHOWN }
+                val a = io.github.jasondorjeshort.dystopo.readout.FixAhead.of(pt.lat, pt.lon, sp, co, age, act == Activity.AIR)
+                if (a.moved) { aheadMoved++; maxAheadM = maxOf(maxAheadM, a.distanceM) }
+                linkedMapOf(
+                    "moved" to a.moved, "reason" to a.reason.code, "fixAgeMs" to a.ageMs, "usedMs" to a.usedMs, "extrapolatedM" to r3(a.distanceM),
+                    "speedMps" to sp?.let(::r3), "courseDeg" to co?.let(::r3), "lat" to a.lat, "lon" to a.lon,
+                ).also { lastAhead = it }
+            }
             if (i % every == 0 || i == points.size - 1) {
                 series += linkedMapOf(
                     "i" to i, "time" to GpxFormat.formatTime(t), "lat" to pt.lat, "lon" to pt.lon, "gpxEle" to pt.ele,
@@ -208,7 +224,7 @@ class ReadoutCommand : CliktCommand(name = "readout") {
                 } + linkedMapOf(
                     "gapS" to r.gapS, "heights" to r.heights.json(), "barometer" to r.barometer.json(),
                     "fixSpeedMps" to r.fixSpeedMps?.let(::r3), "routeSpeedMps" to r.routeSpeedMps?.let(::r3),
-                )
+                ) + (if (ahead != null) linkedMapOf("ahead" to ahead) else emptyMap())
             }
         }
         val report = linkedMapOf<String, Any?>(
@@ -229,10 +245,28 @@ class ReadoutCommand : CliktCommand(name = "readout") {
             "calibrate" to cal?.json(points.last().time!!), // T197
             "pressureStep" to step?.json(act, last), // T204
             "climbWindowS" to options.climbWindowS, // T204 (T177's note)
+            "ahead" to ageMs?.let { // T409: at the last fix, and over the run
+                linkedMapOf(
+                    "fixAgeMs" to it, "speedFloorMps" to io.github.jasondorjeshort.dystopo.readout.FixAhead.SPEED_FLOOR_MPS,
+                    "maxAgeMs" to io.github.jasondorjeshort.dystopo.readout.FixAhead.MAX_AGE_MS,
+                    "fixesMoved" to aheadMoved, "maxExtrapolatedM" to r3(maxAheadM), "last" to lastAhead,
+                )
+            },
             "series" to series,
             "elapsedMs" to (System.nanoTime() - t0) / 1_000_000,
         )
         echo(reportJson.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(MiniJson.encode(report))))
+    }
+
+    /** T409: `--fix-age` as ms: 3s, 3000ms, or a bare number of seconds. */
+    private fun parseFixAge(raw: String): Long {
+        val t = raw.trim().lowercase()
+        val ms = when {
+            t.endsWith("ms") -> t.dropLast(2).toDoubleOrNull()
+            t.endsWith("s") -> t.dropLast(1).toDoubleOrNull()?.times(1000)
+            else -> t.toDoubleOrNull()?.times(1000)
+        }
+        return ms?.takeIf { it >= 0 && it.isFinite() }?.toLong() ?: throw UsageError("--fix-age must be a duration: 3s, 3000ms or 3")
     }
 
     /** T178: bare earth where the DEM is 3DEP (the United States), a surface model elsewhere. */
