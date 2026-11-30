@@ -92,6 +92,12 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Checks:** none (the emulator's).
 **Status: merged.** Verifier MERGE WITH NOTES on 8c0ec15e (merged as 5f49a55e): `check` 6,969 tests; mapped sweep green in 9 parts; first level z10 by measurement; the first-run download card gone at 7.0 s (wave 50 10.8 s). Follow-ups: Rainier's settled frame later (the sharpening swaps); a killed sharpening does not resume; the lidar index's 504s; `maxZoom=` wiping pinned tiles.
 
+### T405. Hotfix: search's index runs out of memory since v0.1.47-alpha
+**Goal:** the owner, 2026-11-30: "This patch broke all searching. We can't get an index done without running out of memory." Online, inside overlapping downloaded areas (a small full-resolution one inside a large medium-resolution one); v0.1.46-alpha built the index. Find which wave 51 change grows the index's memory and fix it; the owner chose a hotfix release, v0.1.48-alpha.
+**Owns:** the search index and area-tile code the cause lies in (named in the report); a unit test for it; the phone's logs read over adb, nothing changed there.
+**Done when:** the root cause named; a unit test that fails before the fix; on the emulator, a public stand-in (a small full-detail area at Rainier inside a large medium-detail area) builds its index and finds results with the heap peak stated, against v0.1.46's; `check` green; the search steps of `features` green.
+**Checks:** none (the emulator's).
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
