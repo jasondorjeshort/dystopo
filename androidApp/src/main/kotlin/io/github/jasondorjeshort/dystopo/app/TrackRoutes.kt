@@ -137,6 +137,8 @@ import io.github.jasondorjeshort.dystopo.store.TrackSummary
  *   200 m over the default 5 m (a point's own accuracy otherwise); `stall=60@100` holds the replay for 60 s of real time
  *   before fix 100 (`stall=60`: before the middle fix), the later fixes stamped 60 s later, so the GPS goes silent;
  *   `GET /location/replay` gains `script` and `stalling`. A bad `accuracy=` or `stall=` is a 400 before anything starts.
+ *   T409: `lagMs=3000` sends each fix 3 s old (its elapsed and wall stamps), with its height, speed and course, to the
+ *   puck and the recorder (`GET /location/replay` › `lagMs`).
  *
  * - T203, the terrain estimate ([io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource]): `GET /location/terrain` is its
  *   state (`state` `idle|waiting|estimating|gave-up|no-fix`, `noFixReason`, `watching` and `off`, `seed` with its time,
@@ -178,7 +180,9 @@ object TrackRoutes {
                 if (lat != null && lon != null) {
                     // T159: provider=network (or passive) stands in for the recording's network fallback.
                     val source = when (p.s("provider")?.lowercase()) { "network" -> "network"; "passive" -> "passive"; else -> "debug" }
-                    t.injected.publish(LocationFix(lat, lon, p.d("ele") ?: p.d("alt"), System.currentTimeMillis(), p.d("accuracy") ?: 10.0, source))
+                    val lag = (p.d("lagMs")?.toLong() ?: 0L).coerceAtLeast(0) // T409: the fix's age, its speed and course
+                    t.injected.publish(LocationFix(lat, lon, p.d("ele") ?: p.d("alt") ?: p.d("altM"), System.currentTimeMillis() - lag, p.d("accuracy") ?: 10.0, source,
+                        speedMps = p.d("speed"), courseDeg = p.d("bearing"), elapsedMs = android.os.SystemClock.elapsedRealtime() - lag))
                 }
                 return null
             }
@@ -354,6 +358,7 @@ object TrackRoutes {
     /** `POST /location/replay` (and T203's `POST /location/terrain` after its reset). */
     private fun replay(t: Tracking, r: Request, p: Params): Response {
         val rate = p.d("rate") ?: 1.0
+        t.replay.lagMs = p.d("lagMs")?.toLong() ?: 0L // T409: each fix this old when sent (Replay)
         // T57: record= while a track is recording would leave that one behind (empty when it had just
         // started) beside the replay's own: refuse, and say how to get either. T65: the rules are
         // ReplayChecks.refusal, unit-tested.
