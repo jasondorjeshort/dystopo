@@ -4,6 +4,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.47-alpha (2026-11-30)
+
 ### 2026-11-29
 
 - T403: Peak names from the online map, kept as an offline download
