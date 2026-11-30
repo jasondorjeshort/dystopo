@@ -115,6 +115,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Owns:** `tools/test_android_emu_wait.py` (and a policy override seam in `tools/android-emu.ps1` only if none exists).
 **Done when:** the test green with the machine's cap at four; `check` green.
 **Checks:** `python -I tools/test_android_emu_wait.py`; `./gradlew check`.
+**Status: merged.** Verifier MERGE on 1f7d0da6: the test 8 OK, `check` green (259 tool tests).
 
 ## Wave 52 (planned 2026-11-30; looking down from a plane, for the owner's flight of 2026-12-02)
 

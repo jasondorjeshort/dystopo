@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-11-30
+
+- T410: The emulator wait test reads its own cap
+
 ## v0.1.47-alpha (2026-11-30)
 
 ### 2026-11-29
