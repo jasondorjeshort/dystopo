@@ -61,3 +61,8 @@ alongside, the RAM read after each merge).
   against wave 48's 0.45 (nineteen merges in 40.1 h), a rise of 40%; the span holds four and a half hours at the
   usage hold and a power cut, and it leaves out the four fix tasks and three closing sweeps that followed. The time
   from launch to merge was not collected per task, so the first half is not judged.
+
+Amendment, 2026-11-30: the owner, during the v0.1.48-alpha hotfix with three tasks and their verifiers needing
+emulators: "Lets bump to four emulators on this PC." `emulators.max` is 4 on the 128 GB PC; the RAM admission
+(`freeFloorGB`, `bootCostGB`) and the guard (`privateLimitGB`) are unchanged and still refuse a boot the RAM cannot
+hold. Four Gradle-using agents at once stands; timed runs are still taken alone.
