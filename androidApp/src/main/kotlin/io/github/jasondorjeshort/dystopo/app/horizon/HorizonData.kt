@@ -61,7 +61,10 @@ object HorizonData {
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-horizon-peaks").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
     val peakRuns = AtomicLong()
 
-    /** The peaks on [h] (starting their reading when not yet read), or null while they are read. */
+    /**
+     * The peaks on [h] (starting their reading when not yet read), or null while they are read. T408: aloft, the last peaks
+     * read from the air stand in while the next are read (as the horizon does, `Gnss.horizonAt`).
+     */
     fun peaksFor(h: Gnss.HorizonState): Peaks? {
         peaks?.takeIf { it.horizon === h }?.let { return it }
         if (peaksPending !== h) {
@@ -72,8 +75,12 @@ object HorizonData {
                 if (peaksPending === h) peaksPending = null
             }
         }
-        return null
+        return if (h.aloft) peaks?.takeIf { it.horizon.aloft && it.horizon.summit == h.summit } else null
     }
+
+    /** T408: how far the peak names reach on [h]: [LookDown.NAMES_M] aloft, else the plot's range (30 km). */
+    fun namesRangeM(h: Gnss.HorizonState?): Double =
+        if (h?.aloft == true) io.github.jasondorjeshort.dystopo.horizon.LookDown.NAMES_M else io.github.jasondorjeshort.dystopo.dem.Horizon.DEFAULT_RANGE_M
 
     /** Waits up to [ms] for [h]'s peaks (the debug route). */
     fun awaitPeaks(h: Gnss.HorizonState, ms: Long): Peaks? {
@@ -94,7 +101,8 @@ object HorizonData {
         return try {
             // T403: the view shows because the user opened it or chose a point (the screen and the debug route ask, never the
             // background), so the names no offline source holds are read online and kept.
-            val read = readPeaksAt(h.lat, h.lon, profile.rangeM, null, online = true)
+            // T408: aloft the names reach 120 km from the open maps and the downloaded areas only (no online read at that range, ADR 0060).
+            val read = if (h.aloft) readPeaksAt(h.lat, h.lon, namesRangeM(h), null, online = false) else readPeaksAt(h.lat, h.lon, profile.rangeM, null, online = true)
             if (read.tiles == 0) return none(HorizonText.noPeakNames(read.online?.reason), online = read.online)
             peaksOn(h, terrain, profile, read.found, read.tiles, t0, read.maps, read.kinds, read.areaTiles).let { p ->
                 if (read.online == null) p else Peaks(p.horizon, p.all, p.candidates, p.ranked, p.tiles, p.reason, p.ms, p.maps, p.kinds, p.areaTiles, read.online)

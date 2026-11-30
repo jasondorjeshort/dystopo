@@ -23,6 +23,7 @@ import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.app.terrain.TerrainRead
 import io.github.jasondorjeshort.dystopo.tiles.ShadeTiles
+import io.github.jasondorjeshort.dystopo.horizon.LookDown
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
@@ -49,6 +50,11 @@ import java.util.concurrent.atomic.AtomicLong
  *   T397: the Horizon view at a chosen point sweeps under the summit rule (`SummitRule`: the ground raised to a local top
  *   or the feature's tag, the position unchanged); the phone's own position never does, and a kept horizon answers only
  *   a call under the same rule.
+ * - T408: **aloft** (the Horizon view looking down from the air): a call with an altitude (`altM`, metres above sea level:
+ *   the fix's under Flying or looking down, a chosen point's in debug) stands the observer at that altitude; once it is
+ *   [LookDown.AIR_MIN_M] or more above the ground the sweep reaches [LookDown.RANGE_M] over [Horizon.windowsAloft]'s
+ *   coarse windows. A kept horizon answers only a call at the same height ([LookDown.sameHeight]) within a distance that
+ *   grows with the height ([LookDown.moveThresholdM]); while the next is swept, the last one aloft stands in for it.
  */
 object Gnss {
     /** The horizon is worked out again once the phone is this far from where it was, metres. */
@@ -318,6 +324,7 @@ object Gnss {
      * the map's fix). Never the terrain estimate; never written to a report. T333: a status-only hold (a recording's)
      * does not count, so recording changes no fix the sky views stand on.
      */
+    // TODO(T408 follow-up, after T409 merges): under Flying this answers `app.map.positionNow()` (the fix moved up to now).
     fun position(): Location? = if (app.map.injectedLocation || !fixHeld) mapFix() else lastFix ?: mapFix()
 
     /** The fix the summary describes (accuracy, age, height, speed, course): as [position]. */
@@ -340,7 +347,19 @@ object Gnss {
         val read: TerrainRead.Answered? = null,
         /** T397: the summit rule it was swept under (a chosen point's; null at the phone's position). */
         val summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null,
+        /** T408: the altitude it was asked for (metres above sea level; null: on foot, eye height). */
+        val altM: Double? = null,
+        /** T408: swept from the air ([LookDown.aloft]: the long range over coarse windows). */
+        val aloft: Boolean = false,
     ) {
+        /** T408: the observer's height above the ground it was swept at (eye height on foot), or null without a profile. */
+        val heightM: Double? get() = profile?.observerHeightM
+
+        /** T408: whether this answers a call at [lat], [lon] under [summit] at altitude [altM] ([LookDown]'s cache rules). */
+        fun answers(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double?): Boolean =
+            this.summit == summit && LookDown.sameHeight(this.altM, altM, heightM) &&
+                TrackStats.distanceM(this.lat, this.lon, lat, lon) < LookDown.moveThresholdM(heightM.takeIf { aloft })
+
         /** T340: read again now: a map opened or closed since, or the network came back and this one lacks cells (a "none" included). */
         fun stale(now: TerrainRead.Epoch = TerrainRead.epoch()): Boolean = epoch?.stale(now, profile != null && read?.complete != false) == true
     }
@@ -363,7 +382,7 @@ object Gnss {
         get() {
             val p = position()
             return synchronized(horizons) {
-                p?.let { f -> horizons.firstOrNull { it.summit == null && TrackStats.distanceM(it.lat, it.lon, f.latitude, f.longitude) < HORIZON_MOVE_M } } ?: horizons.firstOrNull()
+                p?.let { f -> horizons.firstOrNull { it.summit == null && it.altM == null && TrackStats.distanceM(it.lat, it.lon, f.latitude, f.longitude) < HORIZON_MOVE_M } } ?: horizons.firstOrNull()
             }
         }
 
@@ -382,11 +401,11 @@ object Gnss {
      * default, for the phone's position and every caller that is not the Horizon view at a chosen point); a kept horizon
      * answers only a call under the same rule.
      */
-    fun horizonAt(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null): HorizonState? {
+    fun horizonAt(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null, altM: Double? = null): HorizonState? {
         val now = TerrainRead.epoch()
         synchronized(horizons) {
             horizons.removeAll { it.stale(now) } // T340: no "none" or partial answer kept past a map opening or closing or the network returning
-            val i = horizons.indexOfFirst { it.summit == summit && TrackStats.distanceM(it.lat, it.lon, lat, lon) < HORIZON_MOVE_M }
+            val i = horizons.indexOfFirst { it.answers(lat, lon, summit, altM) } // T408: by height too
             if (i >= 0) {
                 val h = horizons.removeAt(i)
                 horizons.add(0, h)
@@ -397,12 +416,15 @@ object Gnss {
             horizonPending = true
             horizonThread.execute {
                 try {
-                    keep(sweep(lat, lon, summit))
+                    keep(sweep(lat, lon, summit, altM))
                 } finally {
                     horizonPending = false
                 }
             }
         }
+        // T408: aloft, the last horizon from the air stands in while the next is swept (at 250 m/s the view would blank for
+        // the sweep's time every few kilometres otherwise).
+        if (altM != null) synchronized(horizons) { return horizons.firstOrNull { it.aloft && it.summit == summit && it.profile != null } }
         return null
     }
 
@@ -411,7 +433,7 @@ object Gnss {
         synchronized(horizons) {
             horizons.add(0, h)
             while (horizons.size > HORIZON_KEEP) {
-                val near = { s: HorizonState -> p != null && s.summit == null && TrackStats.distanceM(s.lat, s.lon, p.latitude, p.longitude) < HORIZON_MOVE_M }
+                val near = { s: HorizonState -> p != null && s.summit == null && s.altM == null && TrackStats.distanceM(s.lat, s.lon, p.latitude, p.longitude) < HORIZON_MOVE_M }
                 val drop = horizons.indexOfLast { !near(it) }.takeIf { it > 0 } ?: (horizons.size - 1)
                 horizons.removeAt(drop)
             }
@@ -434,27 +456,51 @@ object Gnss {
      * pyramid (`ShadeService.pyramidAt`: the map `PackPrecedence` chose, else the online DEM), so a ring leaving that map
      * found no data, and a place outside every map read online here while the Panorama read the maps alone.
      */
-    private fun sweep(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?): HorizonState {
+    private fun sweep(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double? = null): HorizonState {
         val t0 = SystemClock.elapsedRealtime()
         horizonSweeps.incrementAndGet()
         val epoch = TerrainRead.epoch()
-        fun none(why: String, read: TerrainRead.Answered? = null) = HorizonState(lat, lon, null, why, null, null, SystemClock.elapsedRealtime() - t0, epoch = epoch, read = read, summit = summit)
+        fun none(why: String, read: TerrainRead.Answered? = null) = HorizonState(lat, lon, null, why, null, null, SystemClock.elapsedRealtime() - t0, epoch = epoch, read = read, summit = summit, altM = altM)
         return try {
             TerrainRead.open().use { r ->
                 if (r.sources.isEmpty()) return none(GnssText.NO_TERRAIN)
                 val zoom = r.pointZoom(lat, lon, ShadeTiles.POINT_ZOOM) ?: return none(GnssText.NO_TERRAIN_HERE)
-                val terrain = Horizon.terrainAround(lat, lon, zoom) { w -> r.read(w) }
+                // T408: with an altitude, the fine window first (the ground under it), then aloft the windows out to 200 km.
+                val grids = HashMap<io.github.jasondorjeshort.dystopo.geo.MercatorWindow, io.github.jasondorjeshort.dystopo.dem.ElevationGrid>()
+                val read = { w: io.github.jasondorjeshort.dystopo.geo.MercatorWindow -> grids.getOrPut(w) { r.read(w) } }
+                val standing = Horizon.windowsAround(lat, lon, zoom)
+                var aloft = false
+                var heightM = Horizon.EYE_HEIGHT_M
+                if (altM != null) {
+                    val ground = io.github.jasondorjeshort.dystopo.dem.Terrain.read(listOf(standing[0].first to Double.POSITIVE_INFINITY), read).elevationAt(lat, lon)
+                    if (!ground.isNaN()) {
+                        heightM = LookDown.heightAboveGround(altM, ground)
+                        aloft = LookDown.aloft(heightM)
+                    }
+                }
+                val terrain = io.github.jasondorjeshort.dystopo.dem.Terrain.read(if (aloft) Horizon.windowsAloft(lat, lon, zoom, LookDown.RANGE_M) else standing, read)
+                grids.clear()
                 val a = r.answered()
                 val profile = try {
-                    Horizon.sweep(terrain, lat, lon, observerHeightM = Horizon.EYE_HEIGHT_M, summit = summit)
+                    // Aloft no summit rule: the observer is in the air, its eye at the altitude over the bilinear ground.
+                    if (aloft) Horizon.sweep(terrain, lat, lon, rangeM = LookDown.RANGE_M, observerHeightM = heightM)
+                    else Horizon.sweep(terrain, lat, lon, observerHeightM = heightM, summit = summit)
                 } catch (e: IllegalArgumentException) {
                     return none(GnssText.NO_TERRAIN_HERE, a)
                 }
-                HorizonState(lat, lon, profile, null, a.text, zoom, SystemClock.elapsedRealtime() - t0, terrain, epoch, a, summit)
+                HorizonState(lat, lon, profile, null, a.text, zoom, SystemClock.elapsedRealtime() - t0, terrain, epoch, a, summit, altM, aloft)
             }
         } catch (e: Exception) {
             none("${GnssText.NO_TERRAIN_ERROR} (${e.javaClass.simpleName})")
         }
+    }
+
+    /** T408: a fix's altitude above sea level (metres; the receiver's mean-sea-level figure on API 34, else its altitude), or null. */
+    fun altitudeM(l: Location?): Double? = when {
+        l == null -> null
+        Build.VERSION.SDK_INT >= 34 && l.hasMslAltitude() -> l.mslAltitudeMeters
+        l.hasAltitude() -> l.altitude
+        else -> null
     }
 
     // ---- reset assistance data ----
@@ -487,6 +533,8 @@ object Gnss {
         linkedMapOf(
             "source" to h.source, "zoom" to h.zoom, "ms" to h.ms, "stepDeg" to p.stepDeg, "eyeHeightM" to p.observerHeightM,
             "groundM" to Math.round(p.groundM), "observer" to p.observer.json() + ("summitRule" to (h.summit != null)), // T397
+            "altM" to h.altM?.let { Math.round(it) }, "aloft" to h.aloft, "rangeM" to Math.round(p.rangeM), "heightM" to Math.round(p.observerHeightM), // T408
+            "terrainLayers" to h.terrain?.layers?.map { l -> linkedMapOf("zoom" to l.window.zoom, "cells" to l.window.width.toLong() * l.window.height) },
             "nearRingBearings" to h.terrain?.let { t -> p.bearingsRisingWithin(2 * WebMercator.metersPerPixel(p.lat, t.zoom, t.tileSize)) },
             "highestDeg" to r1(p.angleDeg[top]), "highestBearingDeg" to r1(p.bearingDeg(top)),
             "highestDistanceM" to Math.round(p.distanceM[top]), "bearingsWithoutData" to p.bearingsWithoutData,

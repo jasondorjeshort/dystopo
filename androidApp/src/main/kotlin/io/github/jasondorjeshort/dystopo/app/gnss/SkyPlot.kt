@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.jasondorjeshort.dystopo.dem.HorizonProfile
 import io.github.jasondorjeshort.dystopo.gnss.Constellation
 import io.github.jasondorjeshort.dystopo.gnss.Satellite
+import io.github.jasondorjeshort.dystopo.horizon.LookDown
 import io.github.jasondorjeshort.dystopo.maplibre.NightColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -130,18 +131,21 @@ fun plotSats(sats: List<Satellite>): List<PlotSat> = sats.groupBy { it.id }.valu
  * and north always marked; the terrain's skyline ([horizon]) as a band from the rim inwards; each satellite a [markOf]
  * shape filled by [Cn0Ramp], a thick outline when used in the fix, its number beside it, a ring when heard on a second
  * band; the sun where it stands when above the horizon ([sunAltDeg], [sunAzDeg]).
+ * T408: [down] turns the plot over (the Horizon view looking down from the air, `LookDown`): the centre the nadir, the
+ * rings angles below the level ("−30°", "−60°"), the land the shaded area inside the skyline and the sky the ring between
+ * it and the rim; whatever stands above the level sits on the rim.
  */
 @Composable
 fun SkyPlot(
     sats: List<PlotSat>, horizon: HorizonProfile?, rotationDeg: Double, sunAzDeg: Double?, sunAltDeg: Double?,
-    pal: GnssPalette, description: String, modifier: Modifier = Modifier,
+    pal: GnssPalette, description: String, down: Boolean = false, modifier: Modifier = Modifier,
     /** T308: the Horizon view's layers (the sun's path, the peaks), drawn over the skyline and under the sun and satellites. */
     extra: (DrawScope.(PlotGeometry) -> Unit)? = null,
     /** T308: drawn last, over the satellites (the peaks' names, so a satellite never hides one). */
     over: (DrawScope.(PlotGeometry) -> Unit)? = null,
 ) {
     Canvas(modifier.semantics { contentDescription = description }) {
-        val g = PlotGeometry.of(this.size.width, this.size.height, density, rotationDeg)
+        val g = PlotGeometry.of(this.size.width, this.size.height, density, rotationDeg, down)
         val c = g.c
         val labelPx = g.labelPx
         val radius = g.radius
@@ -150,10 +154,14 @@ fun SkyPlot(
         // The terrain's skyline: the band between the rim and the horizon's elevation at each bearing.
         if (horizon != null) {
             val band = Path().apply {
-                fillType = PathFillType.EvenOdd
-                addOval(androidx.compose.ui.geometry.Rect(c, radius))
+                // Up: the ring between the rim and the skyline. T408, down: the land inside the skyline (all of the disc
+                // where the skyline stands above the level).
+                if (!down) {
+                    fillType = PathFillType.EvenOdd
+                    addOval(androidx.compose.ui.geometry.Rect(c, radius))
+                }
                 for (k in 0..360) {
-                    val p = at(horizon.angleAt(k.toDouble()).coerceAtLeast(0.0), k.toDouble())
+                    val p = at(horizon.angleAt(k.toDouble()).let { if (down) it else it.coerceAtLeast(0.0) }, k.toDouble())
                     if (k == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
                 }
                 close()
@@ -161,11 +169,12 @@ fun SkyPlot(
             drawPath(band, pal.band, style = Fill)
         }
         // Rings at 0 (the rim), 30 and 60 degrees, and the cross through the centre.
-        for (el in listOf(0.0, 30.0, 60.0)) drawCircle(pal.line, radius * ((90 - el) / 90).toFloat(), c, style = Stroke(if (el == 0.0) 1.6.dp.toPx() else 1.dp.toPx()))
+        for (el in listOf(0.0) + LookDown.RINGS) drawCircle(pal.line, radius * ((90 - el) / 90).toFloat(), c, style = Stroke(if (el == 0.0) 1.6.dp.toPx() else 1.dp.toPx()))
         for (az in listOf(0.0, 90.0)) drawLine(pal.line, at(0.0, az), at(0.0, az + 180), 1.dp.toPx())
         val text = android.graphics.Paint().apply { isAntiAlias = true; textSize = 12.dp.toPx(); color = pal.muted.toArgb() }
-        for ((el, label) in listOf(0.0 to "0°", 30.0 to "30°", 60.0 to "60°")) {
-            val p = at(el, rotationDeg + 45)
+        for (deg in listOf(0.0) + LookDown.RINGS) {
+            val label = LookDown.ringLabel(deg, down) // T408: "−30°" looking down
+            val p = at(if (down) -deg else deg, rotationDeg + 45)
             drawContext.canvas.nativeCanvas.drawText(label, p.x + 3.dp.toPx(), p.y - 3.dp.toPx(), text)
         }
         // N, E, S, W outside the rim; north bold with a mark on the rim.
@@ -207,18 +216,19 @@ internal fun DrawScope.satelliteMark(ps: PlotSat, p: Offset, pal: GnssPalette, s
  * [rotationDeg]; [at] places an elevation and a true azimuth (the rim 0 degrees, the centre 90). The Horizon view's
  * layers and taps use the same numbers as [SkyPlot].
  */
-class PlotGeometry(val c: Offset, val radius: Float, val labelPx: Float, val rotationDeg: Double) {
+class PlotGeometry(val c: Offset, val radius: Float, val labelPx: Float, val rotationDeg: Double, val down: Boolean = false) {
+    /** T408: [down] turns it over ([LookDown.plotFraction]): the centre the nadir, an angle below the level toward it. */
     fun at(elDeg: Double, azDeg: Double): Offset {
-        val r = radius * ((90 - elDeg.coerceIn(0.0, 90.0)) / 90).toFloat()
+        val r = radius * LookDown.plotFraction(elDeg, down).toFloat()
         val a = (azDeg - rotationDeg) * PI / 180
         return Offset(c.x + r * sin(a).toFloat(), c.y - r * cos(a).toFloat())
     }
 
     companion object {
         /** The geometry of a plot [width] by [height] px at [density] px per dp. */
-        fun of(width: Float, height: Float, density: Float, rotationDeg: Double): PlotGeometry {
+        fun of(width: Float, height: Float, density: Float, rotationDeg: Double, down: Boolean = false): PlotGeometry {
             val labelPx = 15 * density
-            return PlotGeometry(Offset(width / 2, height / 2), minOf(width, height) / 2 - labelPx * 1.6f, labelPx, rotationDeg)
+            return PlotGeometry(Offset(width / 2, height / 2), minOf(width, height) / 2 - labelPx * 1.6f, labelPx, rotationDeg, down)
         }
     }
 }

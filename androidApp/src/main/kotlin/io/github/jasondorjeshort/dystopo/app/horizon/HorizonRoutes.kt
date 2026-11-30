@@ -66,13 +66,22 @@ import java.time.LocalDate
  *   (`map`, `horizon` or `panorama`) and `viewPx` (the showing sky view's own switch; `view` stays the Horizon view's).
  *   `open` stays true for either sky view (`HorizonUi.open`, the one open state); the Panorama's own routes are
  *   `app/panorama/PanoramaRoutes.kt`'s.
+ * - T408, looking down from the air: `down=1|0|auto` (on `GET` and `POST /horizon` and `POST /horizon/ui`) is the view's
+ *   "Looking down" / "Looking up" toggle (`auto`: follow the activity again, down while Flying); `altM=<metres above sea
+ *   level>|none` stands a chosen point in the air (`POST /horizon/ui?lat=&lon=&altM=`, or on `GET`/`POST /horizon` for the
+ *   point the view stands on; 400 at the fix, whose altitude is the GPS's). The answer adds `look` (`down`, `override`,
+ *   `flying`, `activity`, `activitySource`, `altM`), `horizon` adds `altM`, `aloft`, `rangeM`, `heightM` and
+ *   `terrainLayers` (each layer's `zoom` and `cells`), `peaks.rangeM`; each candidate's `angleDeg` is negative below the
+ *   level; `drawn` adds `down`, `lookOverride`, `flying`, `altM`, `aloft`, `heightM` and `ringLabels`.
+ *   `memory` (`GET /horizon?memory=1`): the process's Java heap in use and the native heap, MB, with `horizonsKept`.
  */
 object HorizonRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
         if (r.path != "/horizon" && !r.path.startsWith("/horizon/")) return null
         return when (r.method to r.path) {
-            "GET" to "/horizon" -> answer(app, r)
+            "GET" to "/horizon" -> look(app, r) ?: answer(app, r)
             "POST" to "/horizon" -> {
+                look(app, r)?.let { return it }
                 val q = r.query
                 val set = LinkedHashMap<HorizonLayer, Boolean>()
                 q["layers"]?.let { spec ->
@@ -138,8 +147,11 @@ object HorizonRoutes {
                 when {
                     (lat == null) != (lon == null) -> return Response.json(mapOf("error" to "lat and lon go together"), 400)
                     lat != null && lon != null -> {
-                        val p = HorizonData.pointFor(lat, lon, radius) // T317: as "Sky from here" looks it up
+                        // T408: altM= stands the point in the air.
+                        val altM = q["altM"]?.let { it.toDoubleOrNull()?.takeIf { v -> v in -500.0..20_000.0 } ?: return Response.json(mapOf("error" to "altM must be metres above sea level, -500 to 20000"), 400) }
+                        val p = HorizonData.pointFor(lat, lon, radius).copy(altM = altM) // T317: as "Sky from here" looks it up
                         app.map.onMain { HorizonUi.openAt(p) }
+                        look(app, r, altM = false)?.let { return it }
                     }
                     q["back"] == "1" -> app.map.onMain { HorizonUi.back() }
                     q["open"] == "1" || q["open"] == "true" -> app.map.onMain { HorizonUi.open() }
@@ -185,10 +197,9 @@ object HorizonRoutes {
         val fix = Gnss.position()
         val src = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.source(point, fix?.latitude, fix?.longitude)
         val place = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units)
-        val h = when {
-            point == null -> if (wait > 0) Gnss.awaitHorizon(wait) else Gnss.horizonAtPhone()
-            else -> awaitAt(point, wait)
-        }
+        // T408: the horizon the screen stands on (at its altitude when looking down or flying).
+        val down = app.map.onMain { HorizonUi.lookingDown() }
+        val h = awaitView(point, fix, down, wait)
         val moved = point != null
         val layers = AppSettings.horizonLayers
         val tracking = AppSettings.AIRCRAFT.value
@@ -201,7 +212,13 @@ object HorizonRoutes {
             "open" to HorizonUi.open, "layers" to layers.json(), "flightTracking" to tracking, "skyRange" to AppSettings.skyRange.key,
             "gnss" to linkedMapOf("held" to Gnss.held, "holders" to Gnss.holders(), "engine" to Gnss.engine),
             "position" to (pos != null), "drawn" to HorizonUi.drawn,
-            "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name, "tagM" to p.tagM) },
+            "look" to linkedMapOf( // T408
+                "down" to down, "override" to app.map.onMain { HorizonUi.lookOverride }, "flying" to HorizonUi.flying(),
+                "activity" to io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity().code,
+                "activitySource" to io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activitySource,
+                "altM" to HorizonUi.altitudeFor(point, fix, down)?.let { Math.round(it) },
+            ),
+            "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name, "tagM" to p.tagM, "altM" to p.altM) },
             "placeLine" to linkedMapOf(
                 "text" to place.text, "moved" to place.moved, "kind" to place.kind,
                 "distanceM" to place.distanceM?.let { Math.round(it) }, "bearingDeg" to place.bearingDeg?.let { Math.round(it * 10) / 10.0 },
@@ -214,18 +231,58 @@ object HorizonRoutes {
             "sun" to sun?.let { HorizonData.sunJson(it) + mapOf("nowAltitudeDeg" to sunNow?.apparentAltitudeDeg?.let { a -> Math.round(a * 10) / 10.0 }, "nowAzimuthDeg" to sunNow?.azimuthDeg?.let { a -> Math.round(a * 10) / 10.0 }) },
         )
         if (q["compare"] == "1" && sun != null && src != null) out["turnaround"] = compare(app, h, src.first, src.second, sun)
+        if (q["memory"] == "1") out["memory"] = memory() // T408
+        (out["peaks"] as? MutableMap<String, Any?>)?.put("rangeM", Math.round(HorizonData.namesRangeM(h))) // T408
         return Response.json(out)
     }
 
-    /** T317: the horizon at a chosen point, waiting up to [ms] for its sweep (none: as it stands now); T397: under its summit rule, as the screen asks. */
-    private fun awaitAt(point: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint, ms: Long): Gnss.HorizonState? {
+    /**
+     * T408: the view's toggle and a chosen point's altitude from `down=` and `altM=` ([altM] false: the point was just
+     * placed with its own); null when both are absent or applied, else the 400 answer.
+     */
+    private fun look(app: DystopoApp, r: Request, altM: Boolean = true): Response? {
+        val q = r.query
+        q["down"]?.let { d ->
+            val v: Boolean? = when (d) {
+                "1", "true", "down" -> true
+                "0", "false", "up" -> false
+                "auto" -> null
+                else -> return Response.json(mapOf("error" to "down must be 1, 0 or auto"), 400)
+            }
+            app.map.onMain { HorizonUi.lookOverride = v }
+        }
+        if (altM) q["altM"]?.let { a ->
+            val v = if (a == "none") null else a.toDoubleOrNull()?.takeIf { it in -500.0..20_000.0 } ?: return Response.json(mapOf("error" to "altM must be metres above sea level, -500 to 20000, or none"), 400)
+            if (app.map.onMain { HorizonUi.point } == null) return Response.json(mapOf("error" to "altM needs a chosen point (POST /horizon/ui?lat=&lon=); at the fix the altitude is the GPS's"), 400)
+            app.map.onMain { HorizonUi.setAltitude(v) }
+        }
+        return null
+    }
+
+    /** T408: the horizon the view stands on ([HorizonUi.horizonFor]), waiting up to [ms] for the one swept there (none: as it stands now). */
+    private fun awaitView(point: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?, fix: android.location.Location?, down: Boolean, ms: Long): Gnss.HorizonState? {
         val until = SystemClock.elapsedRealtime() + ms
+        val pos = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.source(point, fix?.latitude, fix?.longitude)
         val summit = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.summitRule(point)
+        val altM = HorizonUi.altitudeFor(point, fix, down)
         while (true) {
-            Gnss.horizonAt(point.lat, point.lon, summit)?.let { return it }
-            if (SystemClock.elapsedRealtime() > until) return null
+            val h = HorizonUi.horizonFor(point, fix, down)
+            // Aloft the last horizon from the air stands in at once; wait for the one swept at this point and height.
+            if (h != null && (ms <= 0 || pos == null || h.answers(pos.first, pos.second, summit, altM))) return h
+            if (SystemClock.elapsedRealtime() > until) return h
             Thread.sleep(100)
         }
+    }
+
+    /** T408: the process's memory now, MB: the Java heap in use and the native heap allocated. */
+    private fun memory(): Map<String, Any?> {
+        val rt = Runtime.getRuntime()
+        return linkedMapOf(
+            "javaHeapMb" to Math.round((rt.totalMemory() - rt.freeMemory()) / 1e5) / 10.0,
+            "nativeHeapMb" to Math.round(android.os.Debug.getNativeHeapAllocatedSize() / 1e5) / 10.0,
+            "pssMb" to runCatching { val mi = android.os.Debug.MemoryInfo(); android.os.Debug.getMemoryInfo(mi); Math.round(mi.totalPss / 102.4) / 10.0 }.getOrNull(),
+            "horizonsKept" to Gnss.horizonsKept,
+        )
     }
 
     /** The turn-around clock's terrain day for the same point and day, beside the view's (`compare=1`). */
