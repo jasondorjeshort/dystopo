@@ -165,7 +165,9 @@ param(
     [switch]$SlotDecisionOnly,
     [string]$TestLockDir = '',
     [string[]]$TestAdbSerials = @(),
-    [int]$TestHoldSeconds = 0
+    [int]$TestHoldSeconds = 0,
+    # T410: with it, the cap of this decision (in place of emulators.max), so a test does not depend on the machine's policy.
+    [int]$TestMax = 0
 )
 $ErrorActionPreference = 'Stop'
 # T65: progress lines go to the output stream, not the host (Write-Host is the information stream in
@@ -180,8 +182,8 @@ if ($AvdHome) { $env:ANDROID_AVD_HOME = [IO.Path]::GetFullPath($AvdHome) }
 elseif (-not $env:ANDROID_AVD_HOME) { $env:ANDROID_AVD_HOME = Join-Path $sdk 'avd' }
 if ($Delete -and -not $Stop) { throw '-Delete goes with -Stop' }
 $TestAdbSerials = @($TestAdbSerials | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-if (($TestLockDir -or $TestAdbSerials.Count -or $TestHoldSeconds) -and -not $SlotDecisionOnly) {
-    throw '-TestLockDir, -TestAdbSerials and -TestHoldSeconds go only with -SlotDecisionOnly (a mode that stops after the slot decision and never boots)'
+if (($TestLockDir -or $TestAdbSerials.Count -or $TestHoldSeconds -or $TestMax) -and -not $SlotDecisionOnly) {
+    throw '-TestLockDir, -TestAdbSerials, -TestHoldSeconds and -TestMax go only with -SlotDecisionOnly (a mode that stops after the slot decision and never boots)'
 }
 if ($SlotDecisionOnly -and ($Stop -or $Forward -or $NoEmulator -or $SnapshotLoad -or $SnapshotSave -or -not $EmuPort)) {
     throw '-SlotDecisionOnly takes -Avd and -EmuPort, and not -Stop, -Forward, -NoEmulator or a snapshot'
@@ -340,6 +342,7 @@ function Get-EmuPolicy {
     if ($PrivateLimitGB -gt 0) { $limit = $PrivateLimitGB }
     if ($FreeFloorGB -gt 0) { $floor = $FreeFloorGB }
     if ($BootCostGB -gt 0) { $cost = $BootCostGB }
+    if ($SlotDecisionOnly -and $TestMax -gt 0) { $max = $TestMax } # T410
     if ($SlotDecisionOnly -and $TestLockDir) { $dir = $TestLockDir } # T375: honoured only in the mode that cannot boot
     if ($dir -eq '~' -or $dir -match '^~[\\/]') { $dir = Join-Path $env:USERPROFILE $dir.Substring(1).TrimStart('\', '/') }
     [pscustomobject]@{ Max = $max; Dir = [IO.Path]::GetFullPath($dir); LimitGB = $limit; FloorGB = $floor; CostGB = $cost }
