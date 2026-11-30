@@ -284,8 +284,12 @@ object Areas : VersionPins {
      */
     fun isPinned(key: String): Boolean {
         awaitLoaded() // before the app is up (unit tests) nothing is pinned; T267: the records read, not only begun
-        return current.isPinned(key)
+        // T403: a peak names row pins only its own route's tiles (`<source>/peaks/...`), never the map's tiles in its disc.
+        return current.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peakPins.isPinned(key))
     }
+
+    /** T403: the covers of the peak names rows ([peakNames]), which pin their own route only ([isPinned]). */
+    @Volatile private var peakPins: AreaPins = AreaPins.NONE
 
     /** T236: the covers of the tile areas on the one list, built again only when [list] changes ([isRecorded]). */
     @Volatile private var recordedPins: Pair<List<Record>, AreaPins>? = null
@@ -300,7 +304,7 @@ object Areas : VersionPins {
         val all = list
         val memo = recordedPins
         val pins = if (memo != null && memo.first === all) memo.second else {
-            val tiles = all.filter { it.pack == null }
+            val tiles = all.filter { it.pack == null && !peakNames(it) } // T403: a peak names row is no map
             AreaPins(
                 tiles.map { r -> AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) },
                 demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
@@ -331,7 +335,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) }.map { r ->
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
             HeldHere.Holding(
@@ -362,13 +366,14 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) }.map { r ->
+        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386
             io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
                 r.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA,
                 io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.maxZoom, a.bounds),
-                io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds),
+                // T403: an elevation cap below its first zoom (a kept peak names read, `OnlinePeaks.areaFor`) holds no elevation.
+                io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds).takeIf { a.demTop >= a.minZoom },
                 io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
                 cells = { _, z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) },
             )
@@ -632,6 +637,13 @@ object Areas : VersionPins {
     /** T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]). */
     fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null)
 
+    /**
+     * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps
+     * (Remove, Download again) and read by the sky views' names (`HorizonData.sourcesOf`), but no map: the holdings, the lookup,
+     * the chip's "on this phone", search and the no-map message leave it out.
+     */
+    fun peakNames(r: Record): Boolean = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)
+
     /** T386: where a raise's manifest of the added tiles lives (beside the area's whole manifest). */
     fun raiseManifestFile(id: String) = File(dir, "$id.raise.json")
 
@@ -801,12 +813,14 @@ object Areas : VersionPins {
 
     private fun changed(save: Boolean = true) {
         val all = records.values.toList()
-        val pinned = all.filter { it.pinned && it.pack == null }
+        val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
+        val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
+        peakPins = AreaPins(peakCovers)
         // T140: an opaque record pins its box at the zooms the heap allows ([opaquePinArea]): a newer kind may be far larger.
         val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) } } +
             transient.values.map { it.first }
-        val same = covers == pinCovers
-        pinCovers = covers
+        val same = covers + peakCovers == pinCovers // T403: the peak names rows' covers count too (the pinned bytes)
+        pinCovers = covers + peakCovers
         // T95: with the versions; T170: and a medium area's elevation cap (DEM tiles past it are not pinned).
         val versions = pinned.map { it.versions } + transient.values.map { it.second }
         val demTops = pinned.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } }

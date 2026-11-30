@@ -24,7 +24,8 @@ import java.time.LocalDate
  *   `candidates` (in sight or out of sight by no more than `hiddenM`), `outOfSight`, `hiddenM`, `named` (null before the
  *   plot drew), and each candidate, closest first: `name`, `eleM`, `distanceM`, `bearingDeg`, `compass`, `angleDeg`,
  *   `clearanceDeg`, `inSight`, `skyline`, `dominant`, `promM`, `score` and `rank` (`HorizonLabels`), `named`; T352 `maps`; T378 `sources`
- *   (each map's `name` and `kind`: `map`, `area` (kept as tiles), `overview`) and `areaTilesRead`), `sun` (`date`, `onTerrain`, the terrain
+ *   (each map's `name` and `kind`: `map`, `area` (kept as tiles), `overview`; T403: `online`) and `areaTilesRead`; T403: `online`, the online
+ *   read of the names, `OnlinePeaks.Result.json`, null when none ran), `sun` (`date`, `onTerrain`, the terrain
  *   and flat `…SunriseMs`/`…SunsetMs` with their clock times and UTC, `noonMs`, `sunMinutes`, `alwaysUp`, `sunlit`,
  *   `gaps`, `pathSamples`, `pathClear`, `highestDeg`, `hourMarks`; `nowAltitudeDeg`, `nowAzimuthDeg`). No position.
  *   T312: `layers` has `flights` (the stored toggle, `horizonFlights`) and `flightTracking` (T311's setting: the layer and

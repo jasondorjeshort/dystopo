@@ -76,7 +76,7 @@ fun ViewshedSheet() {
             done.readLine?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 11.sp)) } // T396: what the sweep read
             val listed = ViewshedSession.listed()
             if (listed.isEmpty()) {
-                BasicText(ViewshedText.noPeaks(done.peakTiles, done.peakMaps.size), style = TextStyle(color = Ink, fontSize = 13.sp))
+                BasicText(ViewshedText.noPeaks(done.peakTiles, done.peakMaps.size, done.peakOnline?.reason), style = TextStyle(color = Ink, fontSize = 13.sp))
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.Center) {
                     BasicText(ViewshedText.SORT, Modifier.padding(vertical = 6.dp), style = TextStyle(color = Muted, fontSize = 13.sp))

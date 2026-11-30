@@ -16,7 +16,15 @@ object HorizonText {
     // Peaks.
     const val PEAKS = "Peaks"
     const val PEAKS_WORKING = "Finding the peaks in view..."
-    const val PEAKS_NO_MAP = "No offline map with peak names here, so no peaks."
+    /** T403: no offline map, downloaded area or online read gave names (and no refusal said why). */
+    const val PEAKS_NO_MAP = "No peak names here: no offline map, downloaded area or online map has any."
+    /** T403: the start of the line when an online read was refused ([noPeakNames]). */
+    const val PEAKS_NO_NAMES = "No peak names"
+    /** T403: the names came from a kept online read ([HorizonData.namesFrom]). */
+    const val NAMES_ONLINE = "Names from the online map, kept on this phone."
+
+    /** T403: the line with no names: why an online read was refused ([OnlinePeaks.Result.reason]), else [PEAKS_NO_MAP]. */
+    fun noPeakNames(reason: String?): String = reason?.let { "$PEAKS_NO_NAMES: $it" } ?: PEAKS_NO_MAP
     const val PEAKS_NO_TERRAIN = "No terrain horizon here, so no peaks on it."
     /** The reason code for no peak in view or just out of sight; shown as [peaksNone] in the user's units. */
     const val PEAKS_NONE = "none in view"

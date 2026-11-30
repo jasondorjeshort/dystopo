@@ -1957,7 +1957,7 @@ def horizon_step(dev):
     under = under_switch(end_nodes, sw, beneath=map_nodes) if sw else []
     end_texts = dev.texts(end_nodes)
     sats = next((t for t in texts + after_texts + end_texts if re.search(r"^\d+ used of \d+ in view|^No satellites heard", t)), None)  # the summary's, not the plot's description
-    peaks = next((t for t in texts + after_texts + end_texts if re.search(r"just out of sight within|^No named peak|^No offline map with peak|^Finding the peaks", t)), None)
+    peaks = next((t for t in texts + after_texts + end_texts if re.search(r"just out of sight within|^No named peak|^No peak names|^Finding the peaks", t)), None)
     back = dev.find(MAP_SEGMENT, end_nodes)
     if back:
         dev.tap(back)
@@ -2236,7 +2236,7 @@ def panorama_step(dev):
     out["switchMapPx"], out["switchViewPx"] = on_map, switch_rects(nodes)
     facing0 = panorama_facing(plot["desc"])
     out["opening"] = {"facing": facing0[0], "fovDeg": facing0[1], "label": plot["desc"]}
-    out["peaksLine"] = next((t for t in texts if re.search(r"just out of sight within|^No named peak|^No offline map with peak", t)), None)
+    out["peaksLine"] = next((t for t in texts if re.search(r"just out of sight within|^No named peak|^No peak names", t)), None)
     if facing0[1] != 60:
         errors.append(f"the opening's field of view is {facing0[1]}, not 60")
     # A one-finger swipe across the middle of the plot, right to left: the view turns (to the right).
@@ -3358,8 +3358,8 @@ def part_horizonflights(args):
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed
-FEATURES_SKY = ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed")
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed; T403: peaks-online
+FEATURES_SKY = ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")
 
 
 def feature_half(half):
@@ -3597,7 +3597,8 @@ def part_features(args):
                      ("flights", lambda: flights_step(dev)),  # T311: flights
                      ("horizonflights", lambda: horizon_flights_step(dev)),  # T312
                      ("peaks-tiles", lambda: peaks_tiles_step(dev, args)),  # T378
-                     ("viewshed", lambda: viewshed_step(dev, args))):  # T396
+                     ("viewshed", lambda: viewshed_step(dev, args)),  # T396
+                     ("peaks-online", lambda: peaks_online_step(dev, args))):  # T403
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -6018,7 +6019,7 @@ def peaks_tiles_step(dev, args):
 # stands there under T397's summit rule. With the Rainier pack off: (1) an area around the summit kept as tiles with its
 # elevation (`dem=1`, named as the finding's case B): the viewshed at Liberty Cap stands on it, lists peaks from the area
 # (Columbia Crest among them) and its sheet says "downloaded area" (frame `viewshed-summit`); (2) no area and the direct
-# sources: the viewshed answers from online elevation (its bytes and seconds reported) and says names need a downloaded map
+# sources: the viewshed answers from online elevation (its bytes and seconds reported) and (T403) reads the names online
 # (frame `viewshed-online`). Like peaks-tiles, the step drives the debug build beside the release one.
 VIEWSHED_AT = (46.86302, -121.77489)  # Liberty Cap's node on the Rainier pack (a public summit), where a press stands
 VIEWSHED_FEATURE = "Liberty Cap"
@@ -6026,9 +6027,9 @@ VIEWSHED_PEAK = "Columbia Crest"  # in view from Liberty Cap, 1.9 km away
 SUMMIT_AREA = "Summit tiles"
 SUMMIT_RING = "46.845,-121.790;46.845,-121.745;46.872,-121.745;46.872,-121.790"  # around Liberty Cap and Columbia Crest
 VIEWSHED_KM = 30
-VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom)
+VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles( and the online map, kept on this phone)?\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom); T403: the online map fills the range the area does not cover
 VIEWSHED_SEED_WAIT_S = 2.5  # TileService.heldAreas() is a 2 s memo (finding of 2026-11-27, T391's reading): a read sooner may miss the area
-VIEWSHED_NO_NAMES = "No named peaks: names need an offline map or a downloaded area here."  # ViewshedText.NO_PEAK_NAMES
+VIEWSHED_ONLINE_NAMES = r"Names from the online map, kept on this phone\."  # T403: HorizonText.NAMES_ONLINE (was ViewshedText.NO_PEAK_NAMES)
 
 
 def _viewshed_of(answer):
@@ -6076,7 +6077,7 @@ def viewshed_step(dev, args):
     sheet reads "Names from the downloaded area Summit tiles." (`viewshed-summit`; the fixture's Paradise area is deleted
     first, so the summit's area alone gives the names). Then
     no area and the direct sources: the viewshed at the same press answers from online elevation (`terrain.online`, its
-    `onlineBytes` and `demMs` reported: cold on a fresh emulator) and says names need a downloaded map (`viewshed-online`).
+    `onlineBytes` and `demMs` reported: cold on a fresh emulator) and (T403) reads the names online (`viewshed-online`).
     Watches for the open finding of 2026-11-27 (an area's elevation source missing from a terrain read, its cells served by
     the online member from the same cache keys): `areaInRead` and the elevation sentence are reported, not asserted; the read
     waits VIEWSHED_SEED_WAIT_S after the seed (the area list's memo)."""
@@ -6108,10 +6109,11 @@ def viewshed_step(dev, args):
                 errors.append(f"POST /viewshed over the area: {code} {a.get('error')}")
             if point.get("name") != VIEWSHED_FEATURE or point.get("summitRule") is not True:
                 errors.append(f"the press did not stand on {VIEWSHED_FEATURE} under the summit rule: {point}")
-            if not a.get("peakTiles") or VIEWSHED_PEAK not in (a.get("names") or []):
-                errors.append(f"no peaks from the area, or no {VIEWSHED_PEAK}: peakTiles {a.get('peakTiles')}, names {a.get('names')}")
-            if {s.get("kind") for s in a.get("peakSources") or []} != {"area"}:
-                errors.append(f"the names are not the area's: {a.get('peakSources')}")
+            if not a.get("peakTiles") or (a.get("names") or [None])[0] != VIEWSHED_PEAK:
+                errors.append(f"no peaks from the area, or {VIEWSHED_PEAK} not first: peakTiles {a.get('peakTiles')}, names {a.get('names')}")
+            # T403: the area answers its tiles and the online map only the rest of the range (kind `online`), so both may be named.
+            if "area" not in {s.get("kind") for s in a.get("peakSources") or []} or {s.get("kind") for s in a.get("peakSources") or []} - {"area", "online"}:
+                errors.append(f"the names are not the area's (and the online map's): {a.get('peakSources')}")
             n, nodes = dev.wait_for(VIEWSHED_AREA_LINE, 10)
             out["areaLine"] = next((t for t in dev.texts(nodes) if "downloaded area" in t), None)
             if not n:
@@ -6134,11 +6136,10 @@ def viewshed_step(dev, args):
                 errors.append(f"POST /viewshed online: {code} {o.get('error')}")
             if ter.get("online") is not True or ter.get("maps"):
                 errors.append(f"the viewshed did not answer from online elevation alone: {ter}")
-            if o.get("noPeaks") != VIEWSHED_NO_NAMES:
-                errors.append(f"the no-names line is {o.get('noPeaks')!r}, not {VIEWSHED_NO_NAMES!r}")
-            n, nodes = dev.wait_for(re.escape(VIEWSHED_NO_NAMES), 10)
+            n, nodes = dev.wait_for(VIEWSHED_ONLINE_NAMES, 10)  # T403: the names read online and kept (peaks-online checks the read)
+            out["onlineNames"] = {"line": next((t for t in dev.texts(nodes) if "online map" in t), None), "names": o.get("names"), "noPeaks": o.get("noPeaks")}
             if not n:
-                errors.append(f"the sheet does not read {VIEWSHED_NO_NAMES!r} (texts: {dev.texts(nodes)[:30]})")
+                errors.append(f"the sheet does not read {VIEWSHED_ONLINE_NAMES!r} (texts: {dev.texts(nodes)[:30]})")
             out["onlinePng"] = _viewshed_frame(dev, srv, lat, lon, "viewshed-online")
             out["cost"] = {"onlineBytes": ter.get("onlineBytes"), "onlineTiles": ter.get("onlineTiles"),
                            "demMs": (o.get("timingsMs") or {}).get("demMs"), "wallS": o.get("wallS")}
@@ -6150,6 +6151,224 @@ def viewshed_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T396
+
+
+# T403
+# --- features-sky: peak names from the online map, kept as an offline download (T403), on the wave's fixture (T377's) ------
+# With no pack and no area, the viewshed and the Horizon view read the names no offline source holds from the online map's
+# vector tiles (`mountain_peak`) as a download the press starts (HorizonData.readPeaksAt, OnlinePeaks): at most 4 requests at
+# once, the app's User-Agent, counted in the session's data limit, and the tiles kept as an area ("Peak names, 30 km around
+# Liberty Cap") that is listed and removed as a download is. Under the direct sources (no server): the first press at Liberty
+# Cap reads them (frame `viewshed-online-names`), a second reads 0 bytes, the Horizon view there names the same peaks from the
+# kept tiles (`horizon-online-names`), airplane mode on the names still show, 100 km reads its own, the kept areas are listed
+# and removed, and with the session's limit reached the press reads nothing and the sheet says why (`viewshed-online-limit`).
+PEAKS_ONLINE_PREFIX = "Peak names, "  # OnlinePeaks.nameFor
+PEAKS_ONLINE_LINE = r"Names from the online map, kept on this phone\."  # HorizonText.NAMES_ONLINE
+PEAKS_ONLINE_LIMIT = r"^No named peaks: the online data limit for this session \(1 MB\) is reached\."  # ViewshedText.noPeaks + Refusal.LIMIT
+PEAKS_ONLINE_UA = "dystopo-android/"  # DirectSources.userAgent
+PEAKS_ONLINE_FAR_KM = 100
+
+
+def _peak_records(srv):
+    """The Offline maps rows that keep online peak reads (`GET /areas/rows`, the sheet's list, by OnlinePeaks.nameFor's start):
+    the row's id, name, bytes, state (its word as drawn), detail and actions."""
+    _, a = srv.call("GET", "/areas/rows", timeout=60)
+    return [{k: r.get(k) for k in ("id", "recordId", "name", "bytes", "state", "detail", "actions")}
+            for r in (a or {}).get("rows") or [] if str(r.get("name") or "").startswith(PEAKS_ONLINE_PREFIX) and r.get("id")]
+
+
+def _remove_row(srv, row):
+    """Removes an Offline maps row as its Remove does (`POST /areas/rows/action`); the answer's code."""
+    code, _ = srv.call("POST", f"/areas/rows/action?id={urllib.parse.quote(row['id'])}&action=Remove", timeout=120)
+    return code
+
+
+def _press(srv, km, lat, lon, timeout=300):
+    """`POST /viewshed` at the point and range, asked once more when the connection drops without an answer (seen once, the
+    moment airplane mode went on): a press reads what it kept, so asking again changes nothing. (code, answer, retried)."""
+    for attempt in (0, 1):
+        try:
+            code, v = srv.call("POST", f"/viewshed?lat={lat}&lon={lon}&km={km}", timeout=timeout)
+            return code, v, attempt
+        except (ConnectionError, OSError, __import__("http.client").client.HTTPException) as e:
+            if attempt:
+                raise
+            print(f"[ui] POST /viewshed: {type(e).__name__}: {e}; asked again", file=sys.stderr)
+            time.sleep(3)
+
+
+def _online_of(v):
+    """The viewshed answer's online read of the names (`result.peakOnline`), or None when none ran."""
+    return ((v or {}).get("result") or {}).get("peakOnline")
+
+
+def peaks_online_step(dev, args):
+    """T403: peak names from the online map, kept. On the fixture with its Paradise area deleted (no pack, no area) and the
+    direct sources: (1) `POST /viewshed` at Liberty Cap, 30 km: Columbia Crest listed, the names' source kind `online`, the read
+    within the terms (`peakOnline`: `fetched` > 0, `maxInFlight` at most 4, `userAgent` the app's), the sheet's "Names from the
+    online map, kept on this phone." (`viewshed-online-names`); (2) the same press again: no bytes read; (3) the Horizon view at
+    Liberty Cap names Columbia Crest from the kept tiles (`horizon-online-names`); (4) airplane mode on, the press again: the
+    names still show; (5) 100 km: its read's tiles and bytes; (6) the kept areas listed as Offline maps rows (`GET /areas/rows`)
+    and removed by their Remove (`POST /areas/rows/action`); (7) the session's limit at 1 MB (spent): the press reads nothing and the sheet says why
+    (`viewshed-online-limit`); the limit put back."""
+    lat, lon = VIEWSHED_AT
+
+    def body(fx):
+        srv = fx["srv"]
+        errors = []
+        out = {"pack": fx["pack"]}
+        if fx.get("area") and fx["area"].get("id"):  # no area: the names come online or not at all
+            srv.call("DELETE", f"/areas/{fx['area']['id']}")
+            fx["area"] = None
+        out["direct"] = _use_direct(srv)
+        if not out["direct"]:
+            return fail("the direct sources did not come into use")
+        for r in _peak_records(srv):  # an earlier step's (T396's online half) or run's kept reads
+            _remove_row(srv, r)
+        _, d0 = srv.call("GET", "/firstrun/direct")
+        mb_was = (d0 or {}).get("sessionMb") or 300
+        try:
+            # (1) The first press.
+            t0 = time.time()
+            code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
+            a = _viewshed_of(v)
+            a["wallS"] = round(time.time() - t0, 1)
+            a["online"] = _online_of(v)
+            out["first"] = a
+            on = a["online"] or {}
+            if code != 200 or a.get("error"):
+                errors.append(f"POST /viewshed (first press): {code} {a.get('error')}")
+            if VIEWSHED_PEAK not in (a.get("names") or []):
+                errors.append(f"the first press lists no {VIEWSHED_PEAK}: {a.get('names')} ({a.get('noPeaks')})")
+            if {s.get("kind") for s in a.get("peakSources") or []} != {"online"}:
+                errors.append(f"the names are not the online map's: {a.get('peakSources')}")
+            if not on.get("fetched") or not on.get("bytes"):
+                errors.append(f"the first press fetched nothing: {on}")
+            if (on.get("maxInFlight") or 0) > 4:
+                errors.append(f"more than 4 requests at once: {on.get('maxInFlight')}")
+            if not str(on.get("userAgent") or "").startswith(PEAKS_ONLINE_UA):
+                errors.append(f"the requests' User-Agent is not the app's: {on.get('userAgent')!r}")
+            n, nodes = dev.wait_for(PEAKS_ONLINE_LINE, 10)
+            out["firstLine"] = next((t for t in dev.texts(nodes) if "online map" in t), None)
+            if not n:
+                errors.append(f"the sheet does not read {PEAKS_ONLINE_LINE!r} (texts: {dev.texts(nodes)[:30]})")
+            out["firstPng"] = _viewshed_frame(dev, srv, lat, lon, "viewshed-online-names")
+            # (2) The same press again: the kept tiles answer, nothing is read.
+            code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
+            again = _viewshed_of(v)
+            again["online"] = _online_of(v)
+            out["second"] = {k: again.get(k) for k in ("names", "peakSources", "read", "online")}
+            if (again["online"] or {}).get("bytes"):
+                errors.append(f"the second press read bytes: {again['online']}")
+            if VIEWSHED_PEAK not in (again.get("names") or []):
+                errors.append(f"the second press lists no {VIEWSHED_PEAK}: {again.get('names')}")
+            srv.call("POST", "/viewshed/close")
+            # (3) The Horizon view at the same point: the kept tiles name the same peaks.
+            _, before = srv.call("GET", "/horizon")
+            peaks_was = ((before or {}).get("layers") or {}).get("peaks")
+            if peaks_was is not True:
+                srv.call("POST", "/horizon?peaks=1")
+            h = _open_sky_at(srv, lat, lon)
+            hp = _peaks_of(h)
+            hp["online"] = ((h or {}).get("peaks") or {}).get("online")
+            out["horizon"] = hp
+            if VIEWSHED_PEAK not in (hp.get("names") or []) or "online" not in {s.get("kind") for s in hp.get("sources") or []}:
+                errors.append(f"the Horizon view names no {VIEWSHED_PEAK} from the online map: {hp}")
+            if (hp["online"] or {}).get("bytes"):
+                errors.append(f"the Horizon view read bytes after the viewshed kept its tiles: {hp['online']}")
+            n, nodes = dev.wait_for(PEAKS_ONLINE_LINE, 3)
+            for _ in range(8):
+                if n:
+                    break
+                _, hs = srv.call("GET", "/horizon")
+                dd = (hs or {}).get("drawn") or {}
+                srv.call("POST", f"/horizon?scroll={min((dd.get('scrollPx') or 0) + 600, dd.get('scrollMaxPx') or 0)}")
+                n, nodes = dev.wait_for(PEAKS_ONLINE_LINE, 3)
+            out["horizonLine"] = next((t for t in dev.texts(nodes) if "online map" in t), None)
+            out["horizonPng"] = dev.screencap("horizon-online-names")[0]
+            if not n:
+                errors.append(f"the Horizon view does not read {PEAKS_ONLINE_LINE!r} (texts: {dev.texts(nodes)[:30]})")
+            srv.call("POST", "/horizon/ui?open=0")
+            if peaks_was is False:
+                srv.call("POST", "/horizon?peaks=0")
+            # (4) No network: the kept tiles still name the peaks.
+            try:
+                airplane(dev, True)
+                t_net = time.time()
+                while True:
+                    _, o = srv.call("GET", "/online")
+                    if ((o or {}).get("chip") or {}).get("network") is False or time.time() - t_net > 20:
+                        break
+                    time.sleep(0.5)
+                code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
+                off = _viewshed_of(v)
+                off["online"] = _online_of(v)
+                out["offline"] = {k: off.get(k) for k in ("error", "names", "peakSources", "read", "noPeaks", "online")}
+                if VIEWSHED_PEAK not in (off.get("names") or []):
+                    errors.append(f"with no network the press lists no {VIEWSHED_PEAK}: {out['offline']}")
+            finally:
+                airplane(dev, False)
+                srv.call("POST", "/viewshed/close")
+            time.sleep(3)
+            # (5) 100 km: its own read (the far band at a coarser zoom), its cost reported.
+            t0 = time.time()
+            code, v, _ = _press(srv, PEAKS_ONLINE_FAR_KM, lat, lon, timeout=600)
+            far = _viewshed_of(v)
+            far["online"] = _online_of(v)
+            far["wallS"] = round(time.time() - t0, 1)
+            out["far"] = {k: far.get(k) for k in ("error", "peaksInView", "peakSources", "read", "timingsMs", "wallS", "online")}
+            fo = far["online"] or {}
+            if code != 200 or far.get("error"):
+                errors.append(f"POST /viewshed at {PEAKS_ONLINE_FAR_KM} km: {code} {far.get('error')}")
+            elif (fo.get("maxInFlight") or 0) > 4 or (fo.get("fetched") and not str(fo.get("userAgent") or "").startswith(PEAKS_ONLINE_UA)):
+                errors.append(f"the {PEAKS_ONLINE_FAR_KM} km read broke the terms: {fo}")
+            srv.call("POST", "/viewshed/close")
+            # (6) Listed and removed as a download is.
+            kept = _peak_records(srv)
+            out["kept"] = kept
+            if not kept or any("Remove" not in (r.get("actions") or []) for r in kept):
+                errors.append(f"the kept reads are not listed in Offline maps with Remove: {kept}")
+            for r in kept:
+                code = _remove_row(srv, r)
+                if code != 200:
+                    errors.append(f"Remove on {r['id']}: {code}")
+            deadline = time.time() + 60
+            while _peak_records(srv) and time.time() < deadline:
+                time.sleep(1)
+            out["keptAfterRemove"] = _peak_records(srv)
+            if out["keptAfterRemove"]:
+                errors.append(f"the kept reads were not removed: {out['keptAfterRemove']}")
+            # (7) The session's limit reached: nothing is read, the sheet says why.
+            srv.call("POST", "/firstrun/direct?sessionMb=1")
+            code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
+            lim = _viewshed_of(v)
+            lim["online"] = _online_of(v)
+            out["limit"] = {k: lim.get(k) for k in ("error", "names", "noPeaks", "online")}
+            lo = lim["online"] or {}
+            if lo.get("refusal") != "limit" or lo.get("bytes") or lo.get("fetched"):
+                errors.append(f"with the limit reached the press was not refused before reading: {out['limit']}")
+            if not re.search(PEAKS_ONLINE_LIMIT, lim.get("noPeaks") or ""):
+                errors.append(f"the no-names line is {lim.get('noPeaks')!r}, not {PEAKS_ONLINE_LIMIT!r}")
+            n, nodes = dev.wait_for(PEAKS_ONLINE_LIMIT, 10)
+            if not n:
+                errors.append(f"the sheet does not read {PEAKS_ONLINE_LIMIT!r} (texts: {dev.texts(nodes)[:30]})")
+            out["limitPng"] = _viewshed_frame(dev, srv, lat, lon, "viewshed-online-limit")
+            if _peak_records(srv):
+                errors.append(f"a refused read kept an area: {_peak_records(srv)}")
+        finally:
+            airplane(dev, False)
+            srv.call("POST", f"/firstrun/direct?sessionMb={mb_was}")
+            srv.call("POST", "/viewshed/close")
+            srv.call("POST", "/horizon/ui?open=0")
+            for r in _peak_records(srv):
+                _remove_row(srv, r)
+        out["cost"] = {"30km": {k: (out.get("first") or {}).get("online", {}).get(k) if (out.get("first") or {}).get("online") else None
+                                for k in ("wanted", "fetched", "bytes", "maxInFlight", "ms", "userAgent")},
+                       f"{PEAKS_ONLINE_FAR_KM}km": {k: ((out.get("far") or {}).get("online") or {}).get(k) for k in ("wanted", "fromCache", "fetched", "bytes", "maxInFlight", "ms")}}
+        return {"ok": not errors, **out, "png": out.get("firstPng"), **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T403
 
 
 if __name__ == "__main__":

@@ -54,6 +54,7 @@ object ViewshedSession {
         val peaks: List<PeakView>, val peakZoom: Int, val peakTiles: Int, val timingsMs: Map<String, Double>, val demPacks: List<String>,
         val point: HorizonPoint = HorizonPoint(lat, lon), val pressLat: Double = lat, val pressLon: Double = lon, val pressRadiusM: Double? = null,
         val summit: Boolean = false, val terrain: TerrainRead.Answered? = null, val peakMaps: List<String> = emptyList(), val peakKinds: List<String> = emptyList(),
+        val peakOnline: io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.Result? = null, // T403: the online read of the names
     ) {
         val inView: List<PeakView> get() = peaks.filter { it.visible }
 
@@ -238,13 +239,13 @@ object ViewshedSession {
         val result = Viewshed.compute(terrain, plan, summit = summit)
         lap("sweepMs")
         val peakZoom = Viewshed.peakZoom(point.lat, rangeM)
-        val read = HorizonData.readPeaksAt(point.lat, point.lon, rangeM, peakZoom) // T396: the Horizon view's sources and order
+        val read = HorizonData.readPeaksAt(point.lat, point.lon, rangeM, peakZoom, online = true, label = point.name) // T396: the Horizon view's sources and order; T403: online, kept
         lap("peakReadMs")
         val peaks = Viewshed.peaks(terrain, result, read.found)
         lap("peakTestMs")
         return Done(
             point.lat, point.lon, km, source, result, peaks, peakZoom, read.tiles, t, answered.maps,
-            point, lat, lon, radiusM?.takeIf { !fix && it > 0 }, summit != null, answered, read.maps, read.kinds,
+            point, lat, lon, radiusM?.takeIf { !fix && it > 0 }, summit != null, answered, read.maps, read.kinds, read.online,
         )
     }
 
@@ -269,6 +270,7 @@ object ViewshedSession {
                     "terrain" to r.terrain?.json(), // T396: the merged read (`text`, `maps`, `online`, `complete`, `cells`, `tiles`, `bytes`, `onlineTiles`, `onlineBytes`)
                     "peakZoom" to r.peakZoom, "peakTiles" to r.peakTiles, "peakMaps" to r.peakMaps,
                     "peakSources" to r.peakMaps.mapIndexed { i, m -> linkedMapOf("name" to m, "kind" to r.peakKinds.getOrNull(i)) },
+                    "peakOnline" to r.peakOnline?.json(), // T403
                     "peaksConsidered" to r.peaks.size, "peaksInView" to r.inView.size,
                     "listed" to listed().map { it.json() },
                 )
@@ -278,7 +280,7 @@ object ViewshedSession {
                 "title" to ViewshedText.TITLE, "legend" to ViewshedText.LEGEND, "dataStopped" to ViewshedText.DATA_STOPPED,
                 "status" to d?.let { ViewshedText.done(it.rangeKm, AppSettings.units, it.result.ms, it.inView.size, it.point.name) },
                 "read" to d?.readLine, // T396
-                "noPeaks" to d?.takeIf { it.inView.isEmpty() }?.let { ViewshedText.noPeaks(it.peakTiles, it.peakMaps.size) }, // T396
+                "noPeaks" to d?.takeIf { it.inView.isEmpty() }?.let { ViewshedText.noPeaks(it.peakTiles, it.peakMaps.size, it.peakOnline?.reason) }, // T396; T403
                 "rows" to listed().map { "${it.peak.name}: ${ViewshedText.peakLine(it, AppSettings.units)}" },
             ),
         )
