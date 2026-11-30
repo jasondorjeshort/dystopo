@@ -6388,7 +6388,8 @@ def horizon_down_step(dev):
     names to ..."), and the frame `horizon-down` shows the flipped plot (the centre the nadir, the rings "-30°" and "-60°",
     the land inside the skyline, the named peaks below). Then "Looking up" puts the view back, the fix goes back to Paradise
     and the view's "Map" segment takes it away. The peaks line and the look line are reported; the flip and the line fail
-    the step when missing (the sweep from 10 km reads up to 200 km of terrain, so the line may still say it is working)."""
+    the step when missing (the sweep from 10 km reads up to 200 km of terrain, so the line may still say it is working);
+    `peaksLine` is the plot's first names from its spoken label."""
     t0 = time.time()
     lat, lon, alt = HORIZON_DOWN_FIX
     dev.adb("emu", "geo", "fix", str(lon), str(lat), str(alt), check_ok=False)
@@ -6406,8 +6407,8 @@ def horizon_down_step(dev):
     while time.time() < deadline:
         nodes = dev.nodes()
         line = next((t for t in dev.texts(nodes) if re.search(HORIZON_LOOK_LINE, t)), None)
-        names = [t for t in dev.texts(nodes) if re.search(r"in view or just out of sight within", t)]
-        if line and line.startswith("From ") and names:
+        named = any(t.startswith("Horizon plot;") and "; Peaks: " in t for t in dev.texts(nodes))  # the plot names peaks
+        if line and line.startswith("From ") and named:
             break
         time.sleep(3)
     time.sleep(2)
@@ -6415,7 +6416,8 @@ def horizon_down_step(dev):
     texts = dev.texts(nodes)
     label = next((t for t in texts if t.startswith("Horizon plot;")), None)
     flipped = bool(label and "; Looking down" in label)
-    peaks = next((t for t in texts if re.search(r"just out of sight within|^No named peak|^No peak names|^Finding the peaks", t)), None)
+    peaks = re.search(r"; Peaks: ([^;]+)", label or "")
+    peaks = peaks.group(1) if peaks else None  # the plot's first five names, as its spoken label reads them
     png = dev.screencap("horizon-down")[0]
     up = dev.find(HORIZON_LOOK_UP, nodes)
     if up:

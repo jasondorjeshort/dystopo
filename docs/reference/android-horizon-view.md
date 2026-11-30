@@ -242,8 +242,8 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
   The height is the altitude less the ground there (the fine window's bilinear value, at least eye height). From 300 m above
   the ground (`LookDown.AIR_MIN_M`) the sweep is **aloft**: 1 degree bearings out to 200 km (`LookDown.RANGE_M`), over three
   windows (`Horizon.windowsAloft`): the fine one as on foot (128 cells), a middle one at least three zooms coarser to 60 km,
-  and a coarse one to 200 km, each at the finest zoom whose half side stays within 640 cells (z13 pack at Rainier: z10 and
-  z8). Below 300 m the observer stands at eye height over the usual 30 km. The names reach 120 km (`LookDown.NAMES_M`)
+  and a coarse one to 200 km, each at the finest zoom whose half side stays within 640 cells (40 km west of Mount Rainier's
+  summit: z14, z10 and z8, 68 thousand, 1.33 million and 0.93 million cells). Below 300 m the observer stands at eye height over the usual 30 km. The names reach 120 km (`LookDown.NAMES_M`)
   from the open maps and the downloaded areas only: no online peak read at that range (ADR 0060's limits), so a flight over
   ground no map holds shows the land (from the online elevation when a connection exists) without names. With no terrain
   at all the view says so as before (the terrain line's reason).
@@ -251,6 +251,11 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
   distance that grows with the height (`LookDown.moveThresholdM`: 100 m on foot, 30 % of the height aloft, 3 km at 10 km
   up, about 12 s at 250 m/s). While the next is swept, the last horizon (and its peaks) from the air stands in, so the
   view does not blank every few kilometres. Up to `Gnss.HORIZON_KEEP` (3) are kept as before.
+- **Measured** (T408, API 35 emulator, the Rainier pack and the online elevation, `POST /horizon/ui?lat=46.8529&lon=-122.2855&altM=10000&down=1`):
+  Mount Rainier at 8.11 degrees below the level (computed 8.11: 5,608 m below the eye over 40.1 km, plus curvature less
+  refraction), Columbia Crest named as the dominant peak; the sweep 1.8 s with its tiles cached (231 s the first time on a
+  just-booted emulator fetching 200 km of online elevation, 3 to 7 s for a new place 40 km on); 156 peaks tested, 9 named,
+  in 0.3 to 0.5 s; with three horizons aloft kept the Java heap 114 MB and the process's PSS 253 MB.
 - **The look line** under the toggles: "From 10,000 m, 9,610 m above the ground: the land to 200 km and the peak names to
   120 km; the centre is straight down." (`HorizonText.lookLine`; also "No altitude from the GPS yet: looking down from eye
   height.", "Looking down from eye height: the centre is straight down." at a chosen point on the ground, "Under 300 m above
