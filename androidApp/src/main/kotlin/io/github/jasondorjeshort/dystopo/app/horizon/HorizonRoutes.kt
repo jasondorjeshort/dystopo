@@ -151,13 +151,13 @@ object HorizonRoutes {
                         val altM = q["altM"]?.let { it.toDoubleOrNull()?.takeIf { v -> v in -500.0..20_000.0 } ?: return Response.json(mapOf("error" to "altM must be metres above sea level, -500 to 20000"), 400) }
                         val p = HorizonData.pointFor(lat, lon, radius).copy(altM = altM) // T317: as "Sky from here" looks it up
                         app.map.onMain { HorizonUi.openAt(p) }
-                        look(app, r, altM = false)?.let { return it }
                     }
                     q["back"] == "1" -> app.map.onMain { HorizonUi.back() }
                     q["open"] == "1" || q["open"] == "true" -> app.map.onMain { HorizonUi.open() }
                     q["open"] == "0" || q["open"] == "false" -> app.map.onMain { HorizonUi.close() }
                     else -> return Response.json(mapOf("error" to "open=1, open=0, lat=&lon= or back=1"), 400)
                 }
+                look(app, r, altM = false)?.let { return it } // T408: down= (altM= went with the point)
                 Thread.sleep(600)
                 answer(app, r)
             }

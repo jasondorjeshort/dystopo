@@ -1,6 +1,16 @@
 package io.github.jasondorjeshort.dystopo.app.horizon
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -685,12 +695,13 @@ internal val HORIZON_HELP: List<HelpText> = run {
         HelpText("horizon.view", HorizonText.TITLE, placed, show = show) { units ->
             "The sky around you as a circle: its edge the horizon, its centre overhead, the shaded band the land's skyline " +
                 "within ${HorizonText.range(units)}. Show turns the layers on and off: the satellites, the peaks in view and the sun's path. " +
-                "${HorizonText.SKY_FROM_HERE} on the map's long-press card, or Horizon with a place selected on the map, shows another place's. " + // T317, T321
-                // T408
-                "While the activity is Flying it looks down instead: the centre straight below, the rings angles below the level, " +
-                "the land and the named peaks below you from the GPS's altitude (the land to ${HorizonText.range(units, LookDown.RANGE_M)}, the names to " +
-                "${HorizonText.range(units, LookDown.NAMES_M)}, from offline maps and downloaded areas). ${HorizonText.LOOKING_UP} and ${HorizonText.LOOKING_DOWN} " +
-                "change it until the app restarts."
+                "${HorizonText.SKY_FROM_HERE} on the map's long-press card, or Horizon with a place selected on the map, shows another place's." // T317, T321
+        },
+        // T408
+        HelpText("horizon.look", HorizonText.LOOKING_DOWN, "$placed › ${HorizonText.LOOKING_DOWN}", show = show) { units ->
+            "While Flying the plot looks down: the centre straight below, the rings angles below the level, the land to " +
+                "${HorizonText.range(units, LookDown.RANGE_M)} and the named peaks to ${HorizonText.range(units, LookDown.NAMES_M)} from the GPS's altitude " +
+                "(names from offline maps and downloaded areas). The two buttons change it until the app restarts."
         },
         HelpText("horizon.peaks", HorizonText.PEAKS, "$placed › ${HorizonText.PEAKS}", show = show) { units ->
             "Named peaks within ${HorizonText.range(units)} in view, or just out of sight (hidden by under " +
@@ -714,4 +725,33 @@ internal val HORIZON_HELP: List<HelpText> = run {
         },
         // end T312
     )
+}
+
+/**
+ * T408: "Looking up | Looking down": which way the Horizon view looks, the selected one filled (as the layer toggles). The
+ * view follows the activity (down while Flying); a tap here overrides it until the app restarts ([HorizonUi.lookOverride]).
+ * Each segment at least 48 dp tall; tags `horizonLookUp` and `horizonLookDown`.
+ */
+@Composable
+fun LookToggle(down: Boolean, pal: GnssPalette) {
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((wantDown, label, tag) in listOf(Triple(false, HorizonText.LOOKING_UP, "horizonLookUp"), Triple(true, HorizonText.LOOKING_DOWN, "horizonLookDown"))) {
+            val on = wantDown == down
+            Box(
+                Modifier.heightIn(min = 48.dp).testTag(tag).semantics { this.selected = on }
+                    .clickable(role = Role.Tab) { HorizonUi.lookOverride = wantDown },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    label,
+                    style = TextStyle(color = if (on) pal.paper else pal.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
+                    modifier = Modifier.background(if (on) pal.ink else pal.card, RoundedCornerShape(16.dp))
+                        .border(1.dp, if (on) pal.ink else pal.line, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { HelpIcon("horizon.look") }
+    }
 }

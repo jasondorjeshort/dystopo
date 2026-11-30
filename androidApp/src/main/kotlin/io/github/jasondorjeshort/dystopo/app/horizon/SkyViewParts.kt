@@ -196,31 +196,3 @@ fun pickedFlight(): AircraftNow? = HorizonUi.selectedFlight?.let { hex -> Aircra
 fun FlightCardHost(a: AircraftNow, modifier: Modifier) {
     FlightCard(a, { HorizonUi.selectedFlight = null }, modifier.testTag("horizonFlightCard"))
 }
-
-/**
- * T408: "Looking up | Looking down": which way the Horizon view looks, the selected one filled (as the layer toggles). The
- * view follows the activity (down while Flying); a tap here overrides it until the app restarts ([HorizonUi.lookOverride]).
- * Each segment at least 48 dp tall; tags `horizonLookUp` and `horizonLookDown`.
- */
-@Composable
-fun LookToggle(down: Boolean, pal: GnssPalette) {
-    @OptIn(ExperimentalLayoutApi::class)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((wantDown, label, tag) in listOf(Triple(false, HorizonText.LOOKING_UP, "horizonLookUp"), Triple(true, HorizonText.LOOKING_DOWN, "horizonLookDown"))) {
-            val on = wantDown == down
-            Box(
-                Modifier.heightIn(min = 48.dp).testTag(tag).semantics { this.selected = on }
-                    .clickable(role = Role.Tab) { HorizonUi.lookOverride = wantDown },
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    label,
-                    style = TextStyle(color = if (on) pal.paper else pal.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
-                    modifier = Modifier.background(if (on) pal.ink else pal.card, RoundedCornerShape(16.dp))
-                        .border(1.dp, if (on) pal.ink else pal.line, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
-        }
-    }
-}

@@ -324,7 +324,8 @@ object Gnss {
      * the map's fix). Never the terrain estimate; never written to a report. T333: a status-only hold (a recording's)
      * does not count, so recording changes no fix the sky views stand on.
      */
-    // TODO(T408 follow-up, after T409 merges): under Flying this answers `app.map.positionNow()` (the fix moved up to now).
+    // TODO(T408 follow-up, after T409 merges): under Flying this answers `app.map.positionNow()` (T409's
+    // `fun positionNow(): Location?`: the fix moved up to now; the raw fix off Flying), in place of `mapFix()` when not injected.
     fun position(): Location? = if (app.map.injectedLocation || !fixHeld) mapFix() else lastFix ?: mapFix()
 
     /** The fix the summary describes (accuracy, age, height, speed, course): as [position]. */
