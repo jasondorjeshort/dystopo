@@ -98,6 +98,12 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Done when:** the root cause named; a unit test that fails before the fix; on the emulator, a public stand-in (a small full-detail area at Rainier inside a large medium-detail area) builds its index and finds results with the heap peak stated, against v0.1.46's; `check` green; the search steps of `features` green.
 **Checks:** none (the emulator's).
 
+### T406. An area being updated says "Updating", not "Update available"
+**Goal:** the owner, 2026-11-30: "when an update is available and we're updating, the map descriptor continues to say 'update available'. It should change here to 'updating'." While an area's Update (Download again) runs, its row in Offline maps, and every other place that shows the area's state (the map's outline label, the status chip's card), reads "Updating" (with its progress where the row shows one), or "Update queued" while it waits behind another download (the owner: "(or 'update queued?')"), and returns to "Saved" when done or "Update available" if stopped.
+**Owns:** `androidApp/.../app/areas/OfflineMapList.kt` and the state labels it feeds; its test under `androidApp/src/test/`. Not the search index files (T405's).
+**Done when:** a unit test for the row's state during an update; on the emulator, an area marked older than its source, Update tapped: a screenshot during the run reads "Updating", one after reads "Saved"; `check` green; the new string in the report.
+**Checks:** none (the emulator's).
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
