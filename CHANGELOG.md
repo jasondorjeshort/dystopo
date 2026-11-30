@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-11-29
 
+- T403: Peak names from the online map, kept as an offline download
 - T404: Map views draw coarse first and sharpen to z14 behind
 - T398: Direct mode's elevation reaches z14, and the elevation credit names its sources
 - T396: The viewshed names peaks where the Horizon view does, reads online elevation, and stands on a named point
