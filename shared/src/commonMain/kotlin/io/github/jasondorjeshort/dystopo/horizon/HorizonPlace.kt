@@ -10,9 +10,10 @@ import kotlin.math.roundToLong
  * T317: a point the Horizon view is drawn for in place of the phone's fix ("Sky from here" on the long-press card, or
  * `POST /horizon/ui?lat=&lon=`): [name] the named feature the press was on (a peak, a saddle, a pass), else null. Held in
  * memory only: the app reopens at the fix. T397: [tagM] the feature's tagged height (metres), when the press found one
- * (T396's `pointFor` passes it): the summit rule may stand the view on it ([HorizonPlace.summitRule]).
+ * (T396's `pointFor` passes it): the summit rule may stand the view on it ([HorizonPlace.summitRule]). T408: [altM] an
+ * altitude (metres above sea level, EGM2008) the view stands at in the air (debug: `altM=`), null on the ground.
  */
-data class HorizonPoint(val lat: Double, val lon: Double, val name: String? = null, val tagM: Double? = null)
+data class HorizonPoint(val lat: Double, val lon: Double, val name: String? = null, val tagM: Double? = null, val altM: Double? = null)
 
 /** T321: what a view opened by the switch stands on ([HorizonPlace.switchFrom]); [key] as `GET /horizon` reports it. */
 enum class SwitchFrom(val key: String) { LONG_PRESS("longPress"), SEARCH("search"), FIX("fix") }
@@ -76,11 +77,22 @@ object HorizonPlace {
     fun summitRule(point: HorizonPoint?): io.github.jasondorjeshort.dystopo.dem.SummitRule? =
         point?.let { io.github.jasondorjeshort.dystopo.dem.SummitRule(it.tagM, it.name) }
 
-    /** The layers that draw: at a chosen point ([moved]) Satellites and Flights off, the rest as set. */
-    fun layers(effective: HorizonLayers, moved: Boolean): HorizonLayers = if (moved) effective.copy(satellites = false, flights = false) else effective
+    /**
+     * The layers that draw: at a chosen point ([moved]) Satellites and Flights off, the rest as set. T408: looking down
+     * ([down]) the peaks alone (the satellites, the sun and the aircraft stand above the level, off the flipped plot).
+     */
+    fun layers(effective: HorizonLayers, moved: Boolean, down: Boolean = false): HorizonLayers = when {
+        down -> effective.copy(satellites = false, sun = false, flights = false)
+        moved -> effective.copy(satellites = false, flights = false)
+        else -> effective
+    }
 
-    /** The layers whose buttons are disabled at a chosen point ([moved]). */
-    fun disabled(moved: Boolean): Set<HorizonLayer> = if (moved) setOf(HorizonLayer.SATELLITES, HorizonLayer.FLIGHTS) else emptySet()
+    /** The layers whose buttons are disabled at a chosen point ([moved]); T408: all but Peaks looking down ([down]). */
+    fun disabled(moved: Boolean, down: Boolean = false): Set<HorizonLayer> = when {
+        down -> setOf(HorizonLayer.SATELLITES, HorizonLayer.SUN, HorizonLayer.FLIGHTS)
+        moved -> setOf(HorizonLayer.SATELLITES, HorizonLayer.FLIGHTS)
+        else -> emptySet()
+    }
 
     /** The line for [point] (null: the fix) seen from the fix ([fixLat], [fixLon]; null without one) in [units]. */
     fun line(point: HorizonPoint?, fixLat: Double?, fixLon: Double?, units: ContourUnits): PlaceLine {

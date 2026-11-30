@@ -318,9 +318,10 @@ data class RimBox(val left: Double, val top: Double, val right: Double, val bott
  * T309: the sky plot's geometry in px (the app's `PlotGeometry` draws with the same numbers): centre [cx], [cy], the rim's
  * [radius], turned by [rotationDeg], [dp] px per dp. [at] places an elevation (the rim 0, the centre 90; below 0 on the
  * rim) and a true azimuth. The ring labels ([ringLabel]) and the sun's hour labels ([hourLabel]) are where the plot
- * draws them, so names keep off them.
+ * draws them, so names keep off them. T408: [down] the plot turned over (`LookDown.plotFraction`): the centre the nadir,
+ * an angle below the level (negative) toward it, one above on the rim.
  */
-class RimGeometry(val cx: Double, val cy: Double, val radius: Double, val rotationDeg: Double, override val dp: Double) : LabelProjection {
+class RimGeometry(val cx: Double, val cy: Double, val radius: Double, val rotationDeg: Double, override val dp: Double, val down: Boolean = false) : LabelProjection {
     /** T322: the rim as a [LabelProjection]: every mark is on the view ([at], clamped to the rim). */
     override fun mark(elDeg: Double, azDeg: Double): RimPt = at(elDeg, azDeg)
 
@@ -336,7 +337,7 @@ class RimGeometry(val cx: Double, val cy: Double, val radius: Double, val rotati
     override fun separation(a: HorizonLabel, b: HorizonLabel): Double = HorizonLabels.apart(a.bearingDeg, b.bearingDeg)
 
     fun at(elDeg: Double, azDeg: Double): RimPt {
-        val r = radius * (90 - elDeg.coerceIn(0.0, 90.0)) / 90
+        val r = radius * LookDown.plotFraction(elDeg, down) // T408: looking down the centre is the nadir
         val a = (azDeg - rotationDeg) * PI / 180
         return RimPt(cx + r * sin(a), cy - r * cos(a))
     }
@@ -392,7 +393,7 @@ class RimGeometry(val cx: Double, val cy: Double, val radius: Double, val rotati
         const val COMPASS_DP = 15.0
 
         /** The plot [width] by [height] px at [dp] px per dp: the rim the square's half less room for N E S W (15 dp × 1.6). */
-        fun of(width: Double, height: Double, dp: Double, rotationDeg: Double): RimGeometry =
-            RimGeometry(width / 2, height / 2, min(width, height) / 2 - 15 * dp * 1.6, rotationDeg, dp)
+        fun of(width: Double, height: Double, dp: Double, rotationDeg: Double, down: Boolean = false): RimGeometry =
+            RimGeometry(width / 2, height / 2, min(width, height) / 2 - 15 * dp * 1.6, rotationDeg, dp, down)
     }
 }
