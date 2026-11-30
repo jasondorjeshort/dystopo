@@ -598,15 +598,16 @@ class MapController {
         // T409: under Flying the puck stands at the fix moved up to now ([positionNow]), the fix itself faint behind it.
         val ahead = if (terrain) null else aheadOf(loc).takeIf { it.moved }
         puckAhead = ahead
+        val at = ahead?.let { movedTo(loc, it) } ?: loc
         if (puck.installed && (shown == null || ahead != null || puckWasAhead || movesPuck(shown, loc) || puck.mode != look)) {
-            puck.show(ahead?.let { movedTo(loc, it) } ?: loc, look, behind = if (ahead != null) loc else null)
+            puck.show(at, look, behind = if (ahead != null) loc else null)
             puckWasAhead = ahead != null
             puckUpdates++
         } else {
             puckUpdatesSkipped++
         }
         scheduleStale()
-        runCatching { MapOrientation.onFix(loc) } // T100: the camera follows the puck; facing turns to the heading
+        runCatching { MapOrientation.onFix(loc, at) } // T100; T409: the camera centres on the moved puck: the camera follows the puck; facing turns to the heading
     }
 
     // ---- T251: one position on the map ----
