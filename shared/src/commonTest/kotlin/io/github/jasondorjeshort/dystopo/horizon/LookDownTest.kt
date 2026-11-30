@@ -110,6 +110,10 @@ class LookDownTest {
         assertEquals(-8.14, v.angleDeg, 0.1, "5,608 m below the eye over 40 km, plus curvature less refraction")
         assertTrue(v.visible, "nothing between stands above the line of sight")
         assertTrue(PeakRim.isCandidate(v))
+        // From the air nothing stands on the skyline: the highest in sight is the dominant name.
+        assertFalse(v.skyline)
+        assertTrue(PeakRim.labels(listOf(v), aloft = true).single().dominant)
+        assertFalse(PeakRim.labels(listOf(v)).single().dominant, "on foot, as before")
         // Placed on the flipped plot at its depression, toward north.
         val rim = RimGeometry(0.0, 0.0, 100.0, 0.0, 1.0, down = true)
         val p = rim.mark(v.angleDeg, v.bearingDeg)

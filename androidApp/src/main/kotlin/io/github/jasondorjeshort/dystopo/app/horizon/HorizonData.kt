@@ -310,7 +310,7 @@ object HorizonData {
     fun peaksOn(h: Gnss.HorizonState, terrain: io.github.jasondorjeshort.dystopo.dem.Terrain, profile: io.github.jasondorjeshort.dystopo.dem.HorizonProfile, found: List<io.github.jasondorjeshort.dystopo.dem.Peak>, tiles: Int, t0: Long = SystemClock.elapsedRealtime(), maps: List<String> = emptyList(), kinds: List<String> = emptyList(), areaTiles: Int = 0): Peaks {
         if (tiles == 0) return Peaks(h, emptyList(), emptyList(), emptyList(), 0, HorizonText.PEAKS_NO_MAP, SystemClock.elapsedRealtime() - t0)
         val all = Viewshed.peaks(terrain, profile, found)
-        val labels = PeakRim.labels(all)
+        val labels = PeakRim.labels(all, aloft = h.aloft) // T408: from the air the highest in sight is the dominant name
         val candidates = labels.map { it.ref as PeakView }
         return Peaks(h, all, candidates, HorizonLabels.rank(labels), tiles, if (candidates.isEmpty()) HorizonText.PEAKS_NONE else null, SystemClock.elapsedRealtime() - t0, maps, kinds, areaTiles)
     }

@@ -40,13 +40,22 @@ object PeakRim {
     fun summit(peaks: List<PeakView>): PeakView? = peaks.filter { it.skyline }.minWithOrNull(compareByDescending<PeakView> { it.eleM }.thenBy { it.distanceM })
 
     /**
+     * T408: from the air nothing stands on the skyline (it is the far ground below the level), so the dominant label is the
+     * highest candidate in sight (Mount Rainier from 10 km up 40 km west of it), nearer first on a tie; null for none.
+     */
+    fun highest(candidates: List<PeakView>): PeakView? =
+        candidates.filter(::inSight).minWithOrNull(compareByDescending<PeakView> { it.eleM }.thenBy { it.distanceM })
+
+    /**
+     * T408: [aloft] (a horizon swept from the air) makes the [highest] candidate the dominant label when no peak stands on
+     * the skyline.
      * The candidates as [HorizonLabel]s (closest first), [PeakView] as each one's `ref`: the clearance 0 or more while in
      * sight (a visible peak's tolerance may leave it a hair negative), the prominence the elevation over the median of the
      * other candidates within [HorizonLabels.PROMINENCE_NEAR_M] (no prominence in the map's peaks), the summit dominant.
      */
-    fun labels(peaks: List<PeakView>): List<HorizonLabel> {
+    fun labels(peaks: List<PeakView>, aloft: Boolean = false): List<HorizonLabel> {
         val c = candidates(peaks)
-        val top = summit(peaks)
+        val top = summit(peaks) ?: if (aloft) highest(c) else null
         return c.map { p ->
             val near = c.filter { it !== p && TrackStats.distanceM(it.peak.lat, it.peak.lon, p.peak.lat, p.peak.lon) <= HorizonLabels.PROMINENCE_NEAR_M }.map { it.eleM }
             HorizonLabel(
