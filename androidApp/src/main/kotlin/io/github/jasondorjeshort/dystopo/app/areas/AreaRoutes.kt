@@ -175,6 +175,11 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   changes nothing. `POST /areas/rows/action?action=Start` starts a raise that waits; `action=Detail` opens the sheet.
  *   `POST /areas/ui?sheet=<id>` opens the row and its sheet (`sheet=0` closes it), `choose=less|medium|full` shows a choice's
  *   confirm. `GET /areas` adds `lowerings`; each record carries `raise` while one waits or runs.
+ * - T407, a large area's Update: a start queued behind another download (T406) and refused at its turn says why on its row
+ *   (the record's `error`) while the next queued one runs. `GET /areas/download` adds the job's `elevationOnly` (an Update of an
+ *   area older in its elevation alone: its DEM tiles alone, no vector tile, so the public source's cap counts none). The fixture takes `older=dem` (or `older=dem,osm`): the record holds the elevation as an area from before T398's
+ *   content version did (`dem` ""), and with `osm` an older vector version too, so `olderThanSource` names them; its manifest then
+ *   carries the area's whole elevation item (not copied: an Update fetches it).
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -480,14 +485,21 @@ object AreaRoutes {
             io.github.jasondorjeshort.dystopo.areas.TilesItem(want.route, want.ext, want.url, demHeld.toSortedMap(), demBytes)
         }
         bytes += demBytes
+        // T407: `older=dem[,osm]`: recorded as an area from before T398's content version (and an older vector version), its
+        // manifest with the whole elevation item an Update fetches.
+        val older = q["older"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        require(older.all { it == "dem" || it == "osm" }) { "older must name dem and/or osm" }
+        val wholeDem = if (demItem == null && "dem" in older) AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
+            .firstOrNull { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM } else null
+        val versions = fetcher.currentVersions().mapValues { (_, names) -> names.mapValues { (n, v) -> if (n == "dem" && "dem" in older) "" else if (n == "osm" && "osm" in older && v.isNotEmpty()) "0" else v } }
         Areas.saveManifest(io.github.jasondorjeshort.dystopo.areas.AreaManifest(
-            area.id, name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY, listOfNotNull(demItem, tiles),
+            area.id, name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY, listOfNotNull(demItem ?: wholeDem, tiles),
             source = "phone (debug fixture from the pack $packName)", generatedAt = java.time.Instant.now().toString(),
         ))
         val old = Areas.get(area.id)
         Areas.put(Areas.Record(
             id = area.id, name = name, area = area, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
-            source = fetcher.server, bytes = bytes, estimateBytes = bytes, tiles = copied.values.sum() + demCopied.values.sum(), versions = fetcher.currentVersions(),
+            source = fetcher.server, bytes = bytes, estimateBytes = bytes, tiles = copied.values.sum() + demCopied.values.sum(), versions = versions, // T407: `older`
             downloadMs = System.currentTimeMillis() - t0,
         ))
         return linkedMapOf(
@@ -495,6 +507,7 @@ object AreaRoutes {
             "copied" to copied.mapKeys { it.key.toString() }, "skippedOpenMap" to skipped.mapKeys { it.key.toString() },
             "outsidePack" to outside.mapKeys { it.key.toString() }, "demCopied" to demCopied.mapKeys { it.key.toString() }, "demBytes" to demBytes,
             "bytes" to bytes, "ms" to System.currentTimeMillis() - t0, "keyPrefix" to prefix, "network" to false, "area" to Areas.get(area.id)?.json(),
+            "older" to Areas.get(area.id)?.let { Areas.older(it) }, "vectorTilesOfShape" to AreaDownload.localManifest(area, fetcher.server).vectorTileCount, // T407
         )
     }
 

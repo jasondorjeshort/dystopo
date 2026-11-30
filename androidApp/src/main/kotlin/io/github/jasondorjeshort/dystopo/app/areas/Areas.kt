@@ -586,6 +586,7 @@ object Areas : VersionPins {
             val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
             manifestFile(r.id).delete()
             raiseManifestFile(r.id).delete() // T386
+            AreaDownload.updateManifestFile(r.id).delete() // T407
             synchronized(manifestMemo) { manifestMemo.remove(r.id) }
             var tilesDeleted = 0
             var pack: Map<String, Any?>? = null
@@ -634,8 +635,11 @@ object Areas : VersionPins {
     /** T386: the detail chosen on the open sheet ([io.github.jasondorjeshort.dystopo.areas.AreaDetail.key]; null: none yet), whose confirm shows. */
     var detailChoice by mutableStateOf<String?>(null)
 
-    /** T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]). */
-    fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null)
+    /**
+     * T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]).
+     * T407: or one whose elevation update runs or waits to go on (its vector tiles current, its older elevation kept until then).
+     */
+    fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null || AreaDownload.updatingElevation(r.id))
 
     /**
      * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps
@@ -689,6 +693,7 @@ object Areas : VersionPins {
         if (id != old.id) {
             manifestFile(old.id).delete()
             raiseManifestFile(old.id).delete()
+            AreaDownload.updateManifestFile(old.id).delete() // T407: an elevation update's rows were the old zooms'
             synchronized(manifestMemo) { manifestMemo.remove(old.id) }
         }
         return n

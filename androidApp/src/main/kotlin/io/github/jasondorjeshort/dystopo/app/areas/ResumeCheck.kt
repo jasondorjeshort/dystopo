@@ -40,6 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   foreground trigger skip the backoff's wait (the user is there), never the stop or the cancel. T386: a raise of detail the
  *   user left for later ([Areas.Record.Raise.deferred]: Later, or a raise stopped) is never started here, at a launch or after;
  *   only its Start on the row does. A raise started and cut short resumes as any unfinished download does.
+ * - **No record holds the others** (T407): one refused at its start (the cap, the budget, no source) is passed over in the same
+ *   check and the next ready one starts.
  *
  * T156 (ADR 0046): the out-of-process half is the WorkManager chain ([DownloadWorker]). A check that finds an unfinished
  * record which may resume and starts nothing keeps the chain enqueued ([DownloadWorker.ensure], KEEP: nothing while it is
@@ -111,29 +113,36 @@ object ResumeCheck {
         val now = System.currentTimeMillis()
         val records = Areas.all() // the records read from the small areas file; nothing from the tile cache
         val live = AreaDownload.job?.takeIf { it.running }?.id
-        val d = decide(records, live, now, AppSettings.pinnedCacheMb, triggers.any { it in SKIP_WAIT }, direct = AreaDownload.direct()) // T369
+        val triedNow = HashSet<String>()
+        var d = decide(records, live, now, AppSettings.pinnedCacheMb, triggers.any { it in SKIP_WAIT }, direct = AreaDownload.direct()) // T369
         val checkMs = (System.nanoTime() - t0) / 1e6
         var started: String? = null
-        var note: String? = null
+        val notes = ArrayList<String>()
         // T156: in the background a cached app has no network outside a job (Android 15), so a download starts here only
         // while the app is on screen or the network is usable; else the chain's step, a job with the network, starts it.
         val here = mayStartHere(Foreground.started, DownloadWorker.networkUsable())
-        if (d.start != null && !here) note = LEFT_TO_CHAIN
-        d.start?.takeIf { here }?.let { id ->
+        if (d.start != null && !here) notes += LEFT_TO_CHAIN
+        // T407: a record refused at its start never holds the others: the next ready one is tried in the same check.
+        while (here && started == null) {
+            val id = d.start ?: break
+            triedNow += id
             val r = records.first { it.id == id }
             try {
                 AreaDownload.resume(r, triggers.joinToString(", "))
                 started = id
             } catch (e: AreaDownload.CapRefused) {
-                note = "over the public map source's cap: ${e.message}" // T369: the record says so and is not resumed (STOP_CAP)
+                notes += "over the public map source's cap: ${e.message}" // T369: the record says so and is not resumed (STOP_CAP)
             } catch (e: AreaDownload.BudgetRefused) {
                 // Not against the user: the budget's refusal does not loop; Retry, or a change of the budget, lets it go again.
                 Areas.update(id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = AppSettings.pinnedCacheMb)) }
-                note = "refused: ${e.message}"
+                notes += "refused: ${e.message}"
             } catch (e: IllegalStateException) {
-                note = e.message // another download started meanwhile (its end asks again), or no online source
+                notes += e.message ?: e.javaClass.simpleName // another download started meanwhile (its end asks again), or no online source
+                if (AreaDownload.job?.running == true) break
             }
+            d = decide(Areas.all(), null, now, AppSettings.pinnedCacheMb, triggers.any { it in SKIP_WAIT }, direct = AreaDownload.direct(), refusedNow = triedNow)
         }
+        val note = notes.joinToString("; ").ifEmpty { null }
         d.nextAt?.let { schedule(it, now) }
         // T156: an unfinished record that may resume keeps the chain enqueued (a start hands over by itself).
         val chain = if (started == null) chainDelay(d, now)?.let { delay -> runCatching { DownloadWorker.ensure(delay) }.exceptionOrNull()?.let { "not enqueued: ${it.message}" } ?: "kept, ${delay / 1000} s" } else null
@@ -293,12 +302,13 @@ internal fun unfinished(r: Areas.Record): Boolean = r.pack == null && r.opaque =
 
 /**
  * T151: the cheap check's decision over [records] (in memory): each unfinished one with its reason (`running`, `ending`,
- * `cancelled`, `deferred` (T386: a raise of detail left for later), `stopped`, `refused`, `backoff`, `ready`), the oldest `ready` one to start when no job runs ([live] null), the
+ * `cancelled`, `deferred` (T386: a raise of detail left for later), `stopped`, `refused`, `refused now` (T407: [refusedNow], tried in
+ * this check and refused, so the next goes), `backoff`, `ready`), the oldest `ready` one to start when no job runs ([live] null), the
  * earliest backoff's end, and the running job when something waits for it. [userPresent] (app start, foreground) skips the
  * backoff's wait; a budget refusal waits for another [budgetMb]. T369: one over the public vector source's cap waits
  * (`cap`) while [direct] (no server set); with a server set it is ready again. Pure, tested.
  */
-internal fun decide(records: List<Areas.Record>, live: String?, now: Long, budgetMb: Long, userPresent: Boolean, direct: Boolean = true): ResumeDecision {
+internal fun decide(records: List<Areas.Record>, live: String?, now: Long, budgetMb: Long, userPresent: Boolean, direct: Boolean = true, refusedNow: Set<String> = emptySet()): ResumeDecision {
     val out = ArrayList<Map<String, Any?>>()
     val ready = ArrayList<Areas.Record>()
     var nextAt: Long? = null
@@ -308,6 +318,7 @@ internal fun decide(records: List<Areas.Record>, live: String?, now: Long, budge
         val why = when {
             r.id == live -> "running"
             r.cancelled -> "cancelled"
+            r.id in refusedNow -> "refused now" // T407: tried in this check and refused: the next one goes
             r.raise?.deferred == true -> "deferred" // T386: a raise the user left for later starts only by its Start
             a?.stopped == AutoResume.STOP_FAILURES -> "stopped"
             a?.stopped == AutoResume.STOP_REFUSED && a.budgetMb == budgetMb -> "refused"
