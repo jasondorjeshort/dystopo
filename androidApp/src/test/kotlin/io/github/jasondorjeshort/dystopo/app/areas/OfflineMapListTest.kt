@@ -34,7 +34,7 @@ class OfflineMapListTest {
     }
 
     enum class PackState { ABSENT, USABLE, INCOMPLETE, VECTOR_ONLY, TERRAIN_ONLY }
-    enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_RUNNING, UPDATE_FAILED, GRAPH_RUNNING, GRAPH_FAILED, DONE }
+    enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_QUEUED, UPDATE_RUNNING, UPDATE_FAILED, GRAPH_RUNNING, GRAPH_FAILED, DONE }
     enum class RegionKind { NONE, BUILDING, DOWNLOADING, PAUSED, FAILED, IDLE, DONE }
     enum class Removal { NONE, COUNTING, PART }
     enum class AreaJobKind { NONE, NEW, AGAIN, FINISHED }
@@ -45,6 +45,8 @@ class OfflineMapListTest {
         val catalog: CatalogStatus? = null, val removal: Removal = Removal.NONE, val removing: Boolean = false,
         val state: String = "done", val error: Boolean = false, val pinned: Boolean = true, val twoRecords: Boolean = false,
         val older: Boolean? = null, val queued: Boolean = false, val areaJob: AreaJobKind = AreaJobKind.NONE,
+        /** T406: the record waits behind another area's download ([AreaDownload.queued]). */
+        val areaQueued: Boolean = false,
     )
 
     private val p = "rainier"
@@ -66,6 +68,7 @@ class OfflineMapListTest {
             JobKind.RUNNING -> listOf(job("running", "downloading"))
             JobKind.PAUSED -> listOf(job("paused", "paused"))
             JobKind.FAILED -> listOf(job("failed", "stopped"))
+            JobKind.UPDATE_QUEUED -> listOf(job("queued", "waiting", update = true)) // T406
             JobKind.UPDATE_RUNNING -> listOf(job("running", "downloading", update = true))
             JobKind.UPDATE_FAILED -> listOf(job("failed", "stopped", update = true))
             JobKind.GRAPH_RUNNING -> listOf(job("running", "downloading", graph = true))
@@ -103,6 +106,7 @@ class OfflineMapListTest {
             packs = packs, records = records, removals = removals, jobs = jobs, regionJob = region, areaJob = areaJob,
             queued = if (c.queued) setOf("t1") else emptySet(), catalog = c.catalog?.let { mapOf(p to it) }.orEmpty(),
             older = c.older?.let { mapOf("a0001" to it) }.orEmpty(), active = null, removing = rowIds,
+            areaQueued = if (c.areaQueued) setOf("a0001") else emptySet(),
         )
     }
 
@@ -125,6 +129,7 @@ class OfflineMapListTest {
             "Downloading 30%" to { region?.state == "downloading" },
             "Paused at 40%" to { job?.state == "paused" },
             "Paused at 30%" to { region?.state == "paused" },
+            "Update queued" to { job?.state == "queued" && job.update }, // T406
             "Waiting" to { job?.state == "queued" },
             "Download stopped" to { job?.state == "failed" || region?.state == "failed" },
             "Not on this phone" to { pack == null },
@@ -143,6 +148,8 @@ class OfflineMapListTest {
             "Needs a newer app" to { r!!.opaque != null },
             "Downloading 40%" to { i.areaJob?.running == true && i.areaJob.isNew },
             "Updating 40%" to { i.areaJob?.running == true },
+            "Update queued" to { "a0001" in i.areaQueued && r!!.state == "done" }, // T406
+            "Waiting" to { "a0001" in i.areaQueued },
             "Waiting" to { r!!.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) },
             "Download stopped" to { r!!.state in setOf("failed", "cancelled", "refused") || r.error != null },
             "Part saved" to { r!!.state == "partial" },
@@ -198,7 +205,13 @@ class OfflineMapListTest {
             val busy = row.state.startsWith("Removing")
             if (busy) { if (row.actions.isNotEmpty() || plan != null) no("a row being removed offers ${row.actions}"); continue }
             if (plan == null) no("${row.id} offers no Remove")
-            if (row.id.startsWith(L.AREA)) { if (plan != L.RemovePlan(tripRemove = row.recordId)) no("an area row's Remove is $plan"); continue }
+            if (row.id.startsWith(L.AREA)) {
+                // T406: a download again running or queued is only stopped; the area stays
+                val rec = i.records.first { it.id == row.recordId }
+                val stops = rec.opaque == null && (if (i.areaJob?.running == true) !i.areaJob.isNew else "a0001" in i.areaQueued)
+                if (plan != (if (stops) L.RemovePlan(cancelArea = row.recordId) else L.RemovePlan(tripRemove = row.recordId))) no("an area row's Remove is $plan")
+                continue
+            }
             val job = i.jobs.firstOrNull { jobShown(it) }
             val pack = i.packs.firstOrNull()
             if (pack != null && job != null && (job.update || job.graphOnly)) {
@@ -224,8 +237,8 @@ class OfflineMapListTest {
                         }
             } else {
                 for (st in recordStates) for (err in listOf(false, true)) for (pin in listOf(false, true)) for (old in listOf(null, false, true))
-                    for (q in listOf(false, true)) for (aj in AreaJobKind.entries) for (rm in Removal.entries) for (removing in listOf(false, true)) {
-                        check(Case(s, state = st, error = err, pinned = pin, older = old, queued = q, areaJob = aj, removal = rm, removing = removing)); n++
+                    for (q in listOf(false, true)) for (aj in AreaJobKind.entries) for (rm in Removal.entries) for (removing in listOf(false, true)) for (aq in listOf(false, true)) {
+                        check(Case(s, state = st, error = err, pinned = pin, older = old, queued = q, areaJob = aj, removal = rm, removing = removing, areaQueued = aq)); n++
                     }
             }
         }
@@ -350,6 +363,50 @@ class OfflineMapListTest {
         // T361: the owner's name, and the line that is true since depth comes first (T354).
         assertEquals("Start here", L.START_HERE)
         assertEquals("The app opens on this map. Where another map is just as detailed, this one is shown.", L.STARTS_HERE)
+    }
+
+    /**
+     * T406 (the owner, 2026-11-30): an area older than its source reads Update available; while its Update runs it reads
+     * Updating with its percent, while it waits behind another area's download Update queued, and after it Saved; stopped, it
+     * reads Update available again (the record kept whole, [AreaDownload]'s run end). Its Remove meanwhile only stops it.
+     */
+    @Test
+    fun anAreasUpdateReadsUpdatingOrUpdateQueuedThenSaved() {
+        val area = rec("a0001", null, 1, name = "Paradise", area = disc)
+        val other = rec("a0002", null, 2, name = "Muir", area = corridor)
+        val older = mapOf("a0001" to false)
+        fun row(i: L.Inputs) = L.rows(i).first { it.recordId == "a0001" }
+        val before = row(L.Inputs(records = listOf(area, other), older = older))
+        assertEquals("Update available", before.state)
+        assertTrue(L.UPDATE in before.actions)
+        // queued behind Muir's download: the record is still whole and done
+        val queuedIn = L.Inputs(records = listOf(area, other), older = older, areaJob = L.AreaJob("a0002", true, 10.0, isNew = true), areaQueued = setOf("a0001"))
+        val queued = row(queuedIn)
+        assertEquals("Update queued", queued.state)
+        assertEquals(L.Tone.BUSY, queued.tone)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), queued.actions, "no second Update while it waits")
+        assertTrue(L.REMOVE_STOPS_ONLY in queued.detail)
+        assertTrue(OLDER_NOTE !in queued.detail, "the older note's \"Update downloads ...\" is not offered while it waits")
+        assertTrue(OLDER_NOTE in before.detail)
+        assertEquals(L.RemovePlan(cancelArea = "a0001"), L.removePlan(queued, queuedIn))
+        assertEquals("Downloading 10%", L.rows(queuedIn).first { it.recordId == "a0002" }.state)
+        // running: the record reads downloading while its job runs
+        val runningIn = L.Inputs(records = listOf(area.copy(state = "downloading"), other), older = older, areaJob = L.AreaJob("a0001", true, 42.4, isNew = false))
+        val running = row(runningIn)
+        assertEquals("Updating 42%", running.state)
+        assertEquals(L.RemovePlan(cancelArea = "a0001"), L.removePlan(running, runningIn))
+        // done: the source's versions recorded, so no longer older
+        assertEquals("Saved", row(L.Inputs(records = listOf(area, other), areaJob = L.AreaJob("a0001", false, 100.0, isNew = false))).state)
+        // stopped: the run's end keeps the record done at its old versions
+        val stopped = row(L.Inputs(records = listOf(area, other), older = older, areaJob = L.AreaJob("a0001", false, 42.0, isNew = false)))
+        assertEquals("Update available", stopped.state)
+        assertEquals(L.RemovePlan(tripRemove = "a0001"), L.removePlan(stopped, L.Inputs()))
+        // a Retry queued waits as a download does
+        assertEquals("Waiting", row(queuedIn.copy(records = listOf(area.copy(state = "partial"), other))).state)
+        // a pack's update that waits for another pack's download
+        assertEquals("Update queued", L.jobWord(L.Job(p, "queued", "waiting", update = true)).first)
+        assertEquals("Waiting", L.jobWord(L.Job(p, "queued", "waiting")).first)
+        assertEquals("Update queued", L.UPDATE_QUEUED)
     }
 
     @Test

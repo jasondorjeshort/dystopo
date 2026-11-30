@@ -96,7 +96,7 @@ object CatalogOverlay {
             fs += Feature.fromGeometry(Point.fromLngLat(b.centerLon, b.centerLat)).apply {
                 addStringProperty("name", r.pack.name)
                 addStringProperty("status", r.status.label)
-                addStringProperty("label", r.pack.name + "\n" + statusText(r.status))
+                addStringProperty("label", r.pack.name + "\n" + statusText(r))
             }
         }
         visible = rows != null
@@ -107,12 +107,18 @@ object CatalogOverlay {
         main.post { apply() }
     }
 
-    fun statusText(s: CatalogStatus) = when (s) {
+    /**
+     * T406: [r]'s status as its label and the catalog card say it: an installed pack's update reads "updating", or "update
+     * queued" while its job waits behind another download, rather than "downloading".
+     */
+    fun statusText(r: PackCatalogClient.Row): String = statusText(r.status, r.job?.get("update") == true, r.job?.get("state") == "queued")
+
+    fun statusText(s: CatalogStatus, update: Boolean = false, queued: Boolean = false) = when (s) {
         CatalogStatus.AVAILABLE -> "available"
         CatalogStatus.CHECKING -> "checking"
         CatalogStatus.INSTALLED -> "installed"
         CatalogStatus.UPDATE -> "update available"
-        CatalogStatus.DOWNLOADING -> "downloading"
+        CatalogStatus.DOWNLOADING -> if (!update) "downloading" else if (queued) "update queued" else "updating" // T406
     }
 
     private fun install() {

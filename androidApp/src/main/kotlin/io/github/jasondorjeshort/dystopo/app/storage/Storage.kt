@@ -151,6 +151,11 @@ object Storage {
     }
 
     /** `GET /storage` and the screen: every store with its bytes, budget and what it holds. */
+    /** T406: the areas whose update runs or waits now: the "Older than the source" line leaves them out. */
+    private fun updating(): Set<String> = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.let { d ->
+        d.queued.toSet() + listOfNotNull(d.job?.takeIf { it.running }?.id)
+    }
+
     fun json(app: DystopoApp, walk: Boolean = false): Map<String, Any?> {
         val online = OnlineService.get(app).cache
         val pinned = online.pinnedBytes // T91
@@ -201,7 +206,7 @@ object Storage {
                 "setting" to "pinnedCacheMb", "clearable" to false, "areas" to areas.count { it.pinned && it.pack == null },
                 "holds" to if (onlineReady) onlineBreakdown(online, pinned = true) else null, // T95
                 "indexing" to !onlineReady, // T242
-                "olderThanSource" to areas.filter { it.pinned && !io.github.jasondorjeshort.dystopo.app.areas.Areas.older(it).isNullOrEmpty() }.map { it.name }, // T95
+                "olderThanSource" to areas.filter { it.pinned && it.id !in updating() && !io.github.jasondorjeshort.dystopo.app.areas.Areas.older(it).isNullOrEmpty() }.map { it.name }, // T95; T406: not while its update runs or waits
             ),
             DERIVED to linkedMapOf<String, Any?>(
                 // T112: from packs (the contour cache) and from downloaded DEM tiles (in the online cache).

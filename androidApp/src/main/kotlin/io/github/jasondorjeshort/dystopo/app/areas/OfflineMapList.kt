@@ -23,8 +23,13 @@ import kotlin.math.floor
  *   ([Areas.Record.opaque]), whatever it names.
  *
  * **One state word per row**, by the first of the proposal's table that holds ([PACK_WORDS] and [AREA_WORDS] in that order):
- * Removing, Needs a newer app, Downloading / Updating / Building / Fetching the trail network, Paused, Waiting, Download
- * stopped, Not on this phone, Part saved, Incomplete, Update available, Saved, May be cleared.
+ * Removing, Needs a newer app, Downloading / Updating / Building / Fetching the trail network, Paused, Waiting / Update queued,
+ * Download stopped, Not on this phone, Part saved, Incomplete, Update available, Saved, May be cleared.
+ *
+ * **An update** (T406, the owner's words of 2026-11-30): while a map on the phone downloads again (Update, Download again) its
+ * row reads [UPDATING] with its percent, [UPDATE_QUEUED] while it waits behind another download (a pack's job queued, an area
+ * in [AreaDownload.queued]), then [SAVED] (or [MAY_BE_CLEARED]) when done, or [UPDATE_AVAILABLE] again when it is stopped:
+ * the row's Remove then only stops it ([REMOVE_STOPS_ONLY]), and a second Remove removes the map.
  *
  * **Remove** ([removePlan]): an area row's record goes as today ([TripCorridors.userRemove]); a pack row's every record naming
  * P, then P and its download; an update or a trail-network fetch is only stopped, and P stays until a second Remove.
@@ -122,6 +127,8 @@ object OfflineMapList {
         val lowerings: List<Areas.Lowering> = emptyList(),
         /** T386: per record whose raise of detail waits or runs, the estimated bytes of its added tiles ([Areas.raiseManifest]). */
         val raiseBytes: Map<String, Long> = emptyMap(),
+        /** T406: the records whose download waits behind the area download running now ([AreaDownload.queued]). */
+        val areaQueued: Set<String> = emptySet(),
     )
 
     /** How a row's state word reads: [BUSY] rows go first; [BAD] and [GOOD] colour the word. */
@@ -165,6 +172,8 @@ object OfflineMapList {
     const val FETCHING_TRAILS = "Fetching the trail network"
     const val PAUSED = "Paused"
     const val WAITING = "Waiting"
+    /** T406: an update (a map on the phone downloaded again) that waits behind another download. */
+    const val UPDATE_QUEUED = "Update queued"
     const val STOPPED = "Download stopped"
     const val NOT_ON_PHONE = "Not on this phone"
     const val PART_SAVED = "Part saved"
@@ -174,8 +183,8 @@ object OfflineMapList {
     const val MAY_BE_CLEARED = "May be cleared"
 
     /** The words a pack row can take, in the table's order; [AREA_WORDS] an area row's. */
-    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, BUILDING, FETCHING_TRAILS, PAUSED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, SAVED)
-    val AREA_WORDS = listOf(REMOVING, NEEDS_NEWER, DOWNLOADING, UPDATING, WAITING, STOPPED, PART_SAVED, UPDATE_AVAILABLE, SAVED, MAY_BE_CLEARED)
+    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, BUILDING, FETCHING_TRAILS, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, SAVED)
+    val AREA_WORDS = listOf(REMOVING, NEEDS_NEWER, DOWNLOADING, UPDATING, UPDATE_QUEUED, WAITING, STOPPED, PART_SAVED, UPDATE_AVAILABLE, SAVED, MAY_BE_CLEARED)
 
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
     // way); a raise that waits or stopped reads Saved or May be cleared, since the area holds its old detail whole.
@@ -300,6 +309,7 @@ object OfflineMapList {
 
     private fun areaRow(r: Areas.Record, i: Inputs): Row {
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
+        val queued = job == null && r.id in i.areaQueued // T406
         val olderFrom = i.older[r.id]
         val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
@@ -310,6 +320,7 @@ object OfflineMapList {
             raise != null && (r.state == "pending" || r.state == "downloading") -> WAITING to Tone.BUSY // T386
             raise != null -> if (r.pinned) SAVED to Tone.GOOD else MAY_BE_CLEARED to Tone.PLAIN // T386: its old detail is whole
             job != null -> percentWord(if (job.isNew) DOWNLOADING else UPDATING, job.percent) to Tone.BUSY
+            queued -> (if (r.state == "done") UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits
             r.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) -> WAITING to Tone.BUSY
             r.state in FAILED_RECORD || r.error != null -> STOPPED to Tone.BAD
             r.state == "partial" -> PART_SAVED to Tone.BUSY
@@ -339,12 +350,13 @@ object OfflineMapList {
             detail += "${sizeText(r.bytes)} downloaded (about ${sizeText(r.estimateBytes)} planned)" +
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing) " · $INDEXING_LINE" else "") // T242
             r.source?.let { detail += "From $it" }
-            olderFrom?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE }
+            olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
             r.error?.let { detail += it }
             resumeLine(r, i.now)?.let { detail += it }
+            if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
             val failed = state == STOPPED || state == PART_SAVED
             actions += SHOW_ON_MAP
-            if (job == null && lowering == null) {
+            if (job == null && lowering == null && !queued) {
                 actions += if (r.pinned) ALLOW_CLEARING else KEEP
                 // T386: a raise that waits or stopped is started again by Start (Retry, Update and Download again are the whole area's)
                 if (raise != null) { if (state != WAITING) actions += START } // a raise just started reads Waiting until its job shows
@@ -357,6 +369,13 @@ object OfflineMapList {
         }
         return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r))
     }
+
+    /**
+     * T406: an area row's Remove only stops its download, as a pack's update: a download again of an area on the phone (Update,
+     * Download again, Retry) running or queued. A stopped update of a whole area reads Update available (or Saved) again.
+     */
+    private fun stopsOnly(r: Areas.Record, job: AreaJob?, queued: Boolean): Boolean =
+        r.opaque == null && r.raise == null && (queued || (job != null && !job.isNew))
 
     /** T366: a record's level by its area's zooms (the elevation to its own cap, else to the map's). T386: the zooms it holds whole. */
     fun recordLevel(r: Areas.Record): DetailOutline.Level = r.heldArea.let { a -> DetailOutline.levelOf(a.maxZoom, a.demMaxZoom ?: a.maxZoom) }
@@ -399,7 +418,7 @@ object OfflineMapList {
     /** A download's word: T222's paused, waiting and stopped readings, else by its kind with the percent. */
     fun jobWord(j: Job): Pair<String, Tone> = when {
         j.word == DownloadStatus.WORD_PAUSED || j.state == "paused" -> percentWord(PAUSED, j.percent, at = true) to Tone.BUSY
-        j.state == "queued" -> WAITING to Tone.BUSY
+        j.state == "queued" -> (if (j.update) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406
         j.state == "failed" || j.word == DownloadStatus.WORD_STOPPED -> STOPPED to Tone.BAD
         j.graphOnly -> FETCHING_TRAILS to Tone.BUSY
         else -> percentWord(if (j.update) UPDATING else DOWNLOADING, j.percent) to Tone.BUSY
@@ -426,12 +445,14 @@ object OfflineMapList {
     data class RemovePlan(
         val records: List<String> = emptyList(), val tripRemove: String? = null, val deletePack: String? = null, val cancelJob: String? = null,
         val cancelRegion: Boolean = false, val dismissRegion: String? = null,
+        /** T406: an area's update stopped (its running download cancelled, or its place in the queue dropped); the area stays. */
+        val cancelArea: String? = null,
     )
 
     /** [row]'s Remove under [i]; null when the row offers none (a removal under way). */
     fun removePlan(row: Row, i: Inputs): RemovePlan? {
         if (REMOVE !in row.actions) return null
-        val p = row.pack ?: return RemovePlan(tripRemove = row.recordId)
+        val p = row.pack ?: return if (REMOVE_STOPS_ONLY in row.detail && row.recordId != null) RemovePlan(cancelArea = row.recordId) else RemovePlan(tripRemove = row.recordId) // T406
         val pack = i.packs.firstOrNull { it.name == p }
         val job = i.jobs.firstOrNull { it.name == p && it.shown }
         if (pack != null && job != null && (job.update || job.graphOnly)) return RemovePlan(cancelJob = p)
