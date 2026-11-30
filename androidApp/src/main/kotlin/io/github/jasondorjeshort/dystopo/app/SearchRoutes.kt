@@ -32,6 +32,10 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  *   tiles again after a minute; a change rebuilds the index); `index.orphansSwept`, index files deleted because their area
  *   was gone. An area's index is built on use only, its file beside the area's manifest (`files/areas/<id>-search.idx`).
  * - `POST /search/build`: rebuild every pack index (progress in `/search/status` and `/packs`); T377: and every area's.
+ *   T405: an area's index is weighed by the stored bytes of its tiles (`tilesBytes`); one too large for the heap is built at
+ *   fewer zooms (`indexedZooms`, `fewerZooms` true; the box says so), and an index made from other tiles (`stale` true) stays
+ *   searchable until a rebuild is admitted. `POST /search/guard?maxBytes=N|off` fixes the guard's limit for the index builds
+ *   (no wait; `off` reads the heap again), so a refusal and the fewer-zoom build can be tried on an emulator.
  * - `POST /search/ui?q=`: type [q] into the search box (opens the result list), as a user would. T149: `?focus=1|0`
  *   gives the text field the focus or takes it away, as a tap in the box or Back does (`ui.focused`).
  * - `POST /search/select?q=[&i=0]`: choose result i for q, as a tap does: camera move and marker.
@@ -67,6 +71,11 @@ object SearchRoutes {
                 ))
             }
             "GET" to "/search/status" -> Response.json(status(app))
+            "POST" to "/search/guard" -> { // T405
+                val v = r.query["maxBytes"] ?: return bad("maxBytes=N or off")
+                PlaceSearch.guardMaxBytes = if (v == "off") null else v.toLongOrNull()?.takeIf { it >= 0 } ?: return bad("maxBytes must be a number of bytes or off")
+                Response.json(mapOf("maxBytes" to PlaceSearch.guardMaxBytes))
+            }
             "POST" to "/search/build" -> Response.json(PlaceSearch.ensure(app, rebuild = true).takeIf { it.isNotEmpty() }?.let { l -> mapOf("packs" to l.map { it.json() }) } ?: mapOf("error" to "no pack on the map has a vector archive, and no area is kept as tiles"))
             "POST" to "/search/ui" -> {
                 val focus = r.query["focus"]

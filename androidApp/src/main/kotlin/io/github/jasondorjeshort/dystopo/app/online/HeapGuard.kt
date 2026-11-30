@@ -325,16 +325,18 @@ object HeapGuard {
     /**
      * [admitWeight] against this process's heap: the limit is [Heap.spareBytes] now (the heap's max less what is used
      * and the reserve), or [testLimit] when set (`POST /route/guard?maxBytes=`; then nothing waits, the limit does not
-     * move); the trim is [trim] with a collection. [force] admits without asking (`POST /route/build?force=1`).
+     * move); the trim is [trim] with a collection. [force] admits without asking (`POST /route/build?force=1`). T405: [waitMs]
+     * (default [BUILD_WAIT_MS]) is how long a build too large for the heap waits; search's fewer-zoom tries after a refusal
+     * pass 0.
      */
-    fun admitBuild(name: String, weight: Long, force: Boolean = false, testLimit: Long? = null): Admission {
+    fun admitBuild(name: String, weight: Long, force: Boolean = false, testLimit: Long? = null, waitMs: Long = BUILD_WAIT_MS): Admission {
         val a = if (force) {
             Admission(name, weight, testLimit ?: Heap.now().spareBytes, true, "forced", false, 0, System.currentTimeMillis(), testLimit != null)
         } else {
             admitWeight(
                 name, weight, limit = { testLimit ?: Heap.now().spareBytes }, trim = { trim("before a build ($name)") },
                 sleep = { Thread.sleep(it) }, now = { System.nanoTime() / 1_000_000 },
-                waitMs = if (testLimit != null) 0 else BUILD_WAIT_MS, testLimit = testLimit != null,
+                waitMs = if (testLimit != null) 0 else waitMs, testLimit = testLimit != null,
             )
         }
         (if (a.admitted) buildsAdmitted else buildsRefused).incrementAndGet()

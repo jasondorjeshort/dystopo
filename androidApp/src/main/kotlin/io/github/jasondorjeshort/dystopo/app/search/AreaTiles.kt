@@ -57,21 +57,65 @@ object AreaTiles {
         return null
     }
 
+    /** T405: the stored size of the vector tile [z]/[x]/[y] under the first of [prefixes] that holds it, or null when none does. */
+    fun sizeOf(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Long? {
+        val cache = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).cache
+        for (p in prefixes) cache.sizeOf("$p/$z/$x/$y.$ext")?.let { return it }
+        return null
+    }
+
     /** Whether the cache holds [r]'s vector tile [z]/[x]/[y] under one of [prefixes]. */
     fun present(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Boolean {
         val cache = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).cache
         return prefixes.any { cache.contains("$it/$z/$x/$y.$ext") }
     }
 
-    /** [r]'s versions as one string (per source, per name, sorted): part of its index's key. */
-    fun versionsKey(r: Areas.Record): String =
-        r.versions.toSortedMap().entries.joinToString(";") { (s, v) -> s + "=" + v.toSortedMap().entries.joinToString(",") { (k, x) -> "$k@$x" } }
+    /**
+     * [r]'s versions of what its index reads (per source, sorted): part of its index's key. T405: the vector tiles' content
+     * version alone ([VECTOR_NAMES]), so an elevation-only change (T398's `z12d14`, an Update that fetched new elevation, a DEM
+     * migration) does not make the place index stale; it was every name before ([legacyVersionsKey]).
+     */
+    fun versionsKey(r: Areas.Record): String = versionsKeyOf(r.versions, VECTOR_NAMES)
 
-    /** What [source] found: the tile source and, per scanned zoom, the tiles the area's shape asks for and those missing. */
-    class Scan(val source: TileListSource, val planned: Map<Int, Int>, val missing: Map<Int, Int>, val zooms: List<Int>, val ms: Long) {
+    /** Pure: [versions] (source to name to version) as one string, keeping the names in [names] (null: all). */
+    fun versionsKeyOf(versions: Map<String, Map<String, String>>, names: Set<String>?): String =
+        versions.toSortedMap().entries.joinToString(";") { (s, v) ->
+            s + "=" + v.filterKeys { names == null || it in names }.toSortedMap().entries.joinToString(",") { (k, x) -> "$k@$x" }
+        }
+
+    /** T405: the content names a place index reads: the vector tiles' (`OnlineFetcher.VERSION_OF` of the `osm` route). */
+    val VECTOR_NAMES: Set<String> = setOfNotNull(OnlineFetcher.VERSION_OF[AreaManifest.ROUTE_OSM])
+
+    /**
+     * T405: an index fingerprint ([io.github.jasondorjeshort.dystopo.search.TileListSource.fingerprintOf]) with the elevation's
+     * version taken out of its key: an index built before T405 named every content version (`sources=dem@,osm@`), so the
+     * DEM's (T398's `z12d14`, an Update) made it stale though the place index reads no elevation. Pure.
+     */
+    fun withoutElevation(fingerprint: String): String = DEM_IN_KEY.replace(fingerprint, "")
+
+    private val DEM_IN_KEY = Regex("(?<=[=,])dem@[^,;:]*,?")
+
+    /** T405: whether an index's [indexFingerprint] stands for the tiles [scanFingerprint] counts (elevation versions aside). Pure. */
+    fun sameTiles(indexFingerprint: String?, scanFingerprint: String): Boolean =
+        indexFingerprint != null && withoutElevation(indexFingerprint) == withoutElevation(scanFingerprint)
+
+    /**
+     * What [source] found: the tile source and, per scanned zoom, the tiles the area's shape asks for and those missing. T405:
+     * [bytes] the stored bytes of the tiles present per zoom (what the index's heap grows with).
+     */
+    class Scan(
+        val source: TileListSource, val planned: Map<Int, Int>, val missing: Map<Int, Int>, val zooms: List<Int>, val ms: Long,
+        val bytes: Map<Int, Long> = emptyMap(),
+    ) {
         val tilesMissing: Int get() = missing.values.sum()
         val tilesPlanned: Int get() = planned.values.sum()
         val deepestZoom: Int? get() = zooms.lastOrNull()
+
+        /** T405: the stored bytes of the tiles present at [at] (all scanned zooms by default). */
+        fun bytesAt(at: List<Int> = zooms): Long = at.sumOf { bytes[it] ?: 0L }
+
+        /** T405: whether [fingerprint] (an index's) stands for this scan's tiles ([sameTiles]: an older build's key too). */
+        fun current(fingerprint: String?): Boolean = sameTiles(fingerprint, source.fingerprint)
     }
 
     /**
@@ -88,14 +132,22 @@ object AreaTiles {
         val present = LinkedHashMap<Int, List<Long>>()
         val planned = LinkedHashMap<Int, Int>()
         val missing = LinkedHashMap<Int, Int>()
+        val bytes = LinkedHashMap<Int, Long>()
         for (z in zooms) {
             val set = item.tiles[z] ?: continue
             val ids = ArrayList<Long>()
             var miss = 0
-            set.forEachRow { y, x0, x1 -> for (x in x0..x1) if (present(z, x, y, pre, item.ext)) ids += TileIds.fromZxy(z, x, y) else miss++ }
+            var sum = 0L
+            set.forEachRow { y, x0, x1 ->
+                for (x in x0..x1) {
+                    val size = sizeOf(z, x, y, pre, item.ext) // T405: present, and its weight for the estimate
+                    if (size != null) { ids += TileIds.fromZxy(z, x, y); sum += size } else miss++
+                }
+            }
             present[z] = ids
             planned[z] = set.size
             missing[z] = miss
+            bytes[z] = sum
         }
         val b = r.area.bounds
         val src = TileListSource(
@@ -104,7 +156,7 @@ object AreaTiles {
             Foreground.block() // ADR 0071: off the screen the build waits
             vectorTile(r, z, x, y, pre, item.ext)
         }
-        return Scan(src, planned, missing, zooms, System.currentTimeMillis() - t0)
+        return Scan(src, planned, missing, zooms, System.currentTimeMillis() - t0, bytes)
     }
 
     /** The vector tiles' extension a download writes (`AreaManifest.tileItems`' `osm` item). */

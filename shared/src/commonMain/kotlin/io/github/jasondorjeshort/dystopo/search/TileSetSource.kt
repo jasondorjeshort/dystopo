@@ -27,6 +27,12 @@ interface TileSetSource {
 
     /** The MVT bytes of tile [z]/[x]/[y], unpacked, or null when it is not there. */
     fun tile(z: Int, x: Int, y: Int): ByteArray?
+
+    /**
+     * The zooms the builder scans: by default the deepest (capped at 14) and two and four lower
+     * ([SearchIndexBuilder.zoomsFor]). T405: a set too large for the heap scans fewer ([TileListSource.scanningOnly]).
+     */
+    val scanZooms: List<Int> get() = SearchIndexBuilder.zoomsFor(minZoom, maxZoom)
 }
 
 /** T377: a pack's vector archive as a [TileSetSource] (what the builder read before the seam). */
@@ -73,11 +79,21 @@ class TileListSource(
     override val maxZoom: Int,
     override val midLat: Double,
     private val present: Map<Int, List<Long>>,
+    private val scanOnly: List<Int>? = null,
     private val read: (Int, Int, Int) -> ByteArray?,
 ) : TileSetSource {
     override val fingerprint: String = fingerprintOf(key, present)
 
     override fun tileIds(z: Int): List<Long> = present[z]?.sorted().orEmpty()
+
+    /** T405: the zooms scanned ([scanningOnly]: fewer than the default when the heap is short). */
+    override val scanZooms: List<Int> get() = scanOnly ?: SearchIndexBuilder.zoomsFor(minZoom, maxZoom)
+
+    /**
+     * T405: this set scanning only [zooms] (some of [scanZooms], the shallower ones when the heap cannot hold the deepest),
+     * with the same [fingerprint]: an index built so stands for the same tiles, and is not rebuilt until they change.
+     */
+    fun scanningOnly(zooms: List<Int>): TileListSource = TileListSource(key, minZoom, maxZoom, midLat, present, zooms.sorted(), read)
 
     override fun tile(z: Int, x: Int, y: Int): ByteArray? = read(z, x, y)
 
