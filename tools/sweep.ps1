@@ -147,6 +147,18 @@
 # the Rainier packs and the sprite, the Sync step's server). -PrevRelease defaults to the release published before the
 # draft's tag (never the draft's own release once it is published). A part that needs a build of the tree is refused before
 # anything runs (update: its offered build is a second release of the tree, versionCode +1).
+# T402, the laned sweep (tools/sweep-lanes.ps1, which runs this script once to build and once per lane): -BuildOnly builds,
+# one after another, the debug APK with devtool's, the server's and tilebuild's installs (one Gradle run), the release
+# (Build-Release) and the update part's second release (versionCode +1), into -Out's apk\: the release copies and
+# apks.json as Build-Release writes them, androidApp-debug.apk, next\androidApp-universal-release.apk (re-signed as the
+# update part's), and prebuilt.json (the commit and each build's seconds); then it exits, running no part. -Prebuilt <that
+# apk folder> reads them in place of every build: device-boot, a reboot and bothunits install its debug APK (android-emu.ps1
+# -Apk, no -Build), Build-Release builds nothing, the update part takes its next build, and the devtool install is not
+# built again; no part runs Gradle then (the server part's own :server:installDist excepted, up to date after the build).
+# -NoSummary ends without the summary, the sheet and the diff (exit 1 when a part failed): the runner merges the lanes and
+# writes one. -SoloGate <file> moves bothunits and startup after two-maps and waits up to -SoloGateMinutes for the file
+# before them (solo-gate.json records the wait): bothunits boots a second emulator, which the cap of two allows only once
+# the other lane's is gone, and startup's budget was set with nothing beside it.
 # -ListParts prints one JSON object and exits, running nothing:
 #   {"schema":1,"parts":[{"order":1,"name":"check","device":false,"build":null,"default":true,"ceilingS":2400}, ...]}
 # one entry per part in the order the script runs them (not $allParts: startup and a11y after bothunits, apk-strings last);
@@ -273,6 +285,15 @@ param(
     [string]$RerunOf = '',
     # T292: print the parts in the order they run as JSON and exit (the shape is in the header).
     [switch]$ListParts,
+    # T402, the laned sweep (tools/sweep-lanes.ps1 runs these; the header's T402 paragraph says how they fit together):
+    # -BuildOnly builds every APK and install the lanes need into -Out's apk\ and exits; -Prebuilt <that apk folder> runs
+    # the parts on those builds and builds nothing; -NoSummary leaves the summary to the runner; -SoloGate <file> runs
+    # bothunits and startup after two-maps, once that file exists (the runner writes it when the other lanes have ended).
+    [switch]$BuildOnly,
+    [string]$Prebuilt = '',
+    [switch]$NoSummary,
+    [string]$SoloGate = '',
+    [double]$SoloGateMinutes = 300,
     # Playwright browser channel for demo-check.py and the sheet ('' = bundled chromium).
     [string]$Channel = 'chrome',
     # T105: the server the debug build's device parts use, set in the app before its first start (android-emu.ps1 -Server)
@@ -416,6 +437,15 @@ if ($draftMode) {
     }
 }
 # end T400
+# T402: the laned sweep's inputs (the param block and the header say what they do).
+if ($BuildOnly -and ($draftMode -or $Prebuilt -or $SummaryOnly)) { throw '-BuildOnly builds the tree: not with -FromDraft, -Apk, -Prebuilt or -SummaryOnly' }
+if ($Prebuilt) {
+    if ($draftMode) { throw '-Prebuilt and -FromDraft/-Apk together: name one source of the release APK' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Prebuilt 'prebuilt.json'))) { throw "-Prebuilt is not a -BuildOnly apk folder (no prebuilt.json): '$Prebuilt'" }
+    $Prebuilt = (Resolve-Path -LiteralPath $Prebuilt).Path
+}
+if ($SoloGate) { $SoloGate = [IO.Path]::GetFullPath($SoloGate) }
+# end T402
 
 # --- environment -------------------------------------------------------------------------------------------
 foreach ($jdk in @('C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot', 'C:\Program Files\Java\jdk-21')) { # the two PCs (machines.md)
@@ -1122,6 +1152,17 @@ function Release-Apk([string]$s) {
     Join-Path $apkCopies 'androidApp-universal-release.apk'
 }
 $script:universalApk = Join-Path $apkCopies 'androidApp-universal-release.apk' # T400: the draft's own name in draft mode
+# T402: -Prebuilt: the runner's builds, read where they are (never copied, never re-signed again).
+$prebuiltDebugApk = ''
+$prebuiltNextApk = ''
+if ($Prebuilt) {
+    $apkCopies = $Prebuilt
+    $script:universalApk = Join-Path $apkCopies 'androidApp-universal-release.apk'
+    $prebuiltDebugApk = Join-Path $Prebuilt 'androidApp-debug.apk'
+    $prebuiltNextApk = Join-Path $Prebuilt 'next\androidApp-universal-release.apk'
+    $script:releaseBuilt = $true
+}
+# end T402
 
 # T400: the newest build-tools' program (apksigner.bat, aapt2.exe), as tools\sign-release.ps1 finds apksigner; '' when none.
 function Find-BuildTool([string]$file) {
@@ -1256,6 +1297,7 @@ $meta = [ordered]@{ host = 'windows'; startedAt = (Get-Date).ToString('s'); noDe
 if ($RerunOf) { $meta['rerunOf'] = $RerunOf } # T292
 # T400: the draft's APKs fetched and checked before anything runs (a refusal ends the run here, exit 1, no part run).
 if ($draftMode) { $drafted = Get-DraftApks; $meta['apkFrom'] = $drafted.from; $meta['apkVersion'] = $drafted.version; $meta['parts'] = @($Only) }
+if ($Prebuilt) { $meta['prebuilt'] = $Prebuilt } # T402
 $meta | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Out 'meta.json')
 
 $emulatorStarted = $false
@@ -1277,6 +1319,41 @@ try {
     }
     $missing = @($packs | Where-Object { -not (Test-Path (Join-Path $localOut $_)) })
     if ($missing.Count) { Write-Host "[sweep] missing in out\: $($missing -join ', ') (demo and device parts will fail)" }
+    # T402: -BuildOnly, the laned sweep's one build (the header's T402 paragraph): three Gradle runs one after another, then exit
+    # (after the data copy above, so the lanes started after it never copy the packs at the same time).
+    if ($BuildOnly) {
+        $pb = [ordered]@{ commit = $meta.commit; seconds = [ordered]@{} }
+        try {
+            $t = Get-Date
+            $c = Run $gradle @(':androidApp:assembleDebug', ':devtool:installDist', ':server:installDist', ':tilebuild:installDist') (Join-Path $Out 'build-debug.log') (Join-Path $Out 'build-debug.err.log') -TimeoutS $releaseBuildS
+            if ("$c" -ne '0') { throw "the debug build and installs failed (exit $c; build-debug.err.log)" }
+            New-Item -ItemType Directory -Force $apkCopies | Out-Null
+            Copy-Item -LiteralPath (Join-Path $repo 'androidApp\build\outputs\apk\debug\androidApp-debug.apk') -Destination (Join-Path $apkCopies 'androidApp-debug.apk') -Force
+            $pb.seconds.debug = [math]::Round(((Get-Date) - $t).TotalSeconds, 1)
+            $t = Get-Date
+            Build-Release
+            $pb.seconds.release = [math]::Round(((Get-Date) - $t).TotalSeconds, 1)
+            # The update part's offered build, as that part builds it: the same commit, versionCode +1, re-signed from a worktree.
+            $t = Get-Date
+            $count = [int]"$(& git rev-list --count HEAD 2>$null)".Trim()
+            $desc = "$(& git describe --tags --always 2>$null)".Trim() -replace '^v', ''
+            $c = Run $gradle @(':androidApp:assembleRelease', "-PdystopoVersion=$desc-sweep-next", "-PdystopoVersionCode=$($count + 1)") (Join-Path $Out 'build-next.log') (Join-Path $Out 'build-next.err.log') -TimeoutS $releaseBuildS
+            if ("$c" -ne '0') { throw "the next release build failed (exit $c; build-next.err.log)" }
+            $nextDir = Join-Path $apkCopies 'next'
+            New-Item -ItemType Directory -Force $nextDir | Out-Null
+            $next = Join-Path $nextDir 'androidApp-universal-release.apk'
+            Copy-Item -LiteralPath (Join-Path $repo 'androidApp\build\outputs\apk\release\androidApp-universal-release.apk') -Destination $next -Force
+            $pb.nextSignedBy = if ($script:keyHere) { 'gradle' } else { Sign-Release $next (Join-Path $nextDir 'next.sign') }
+            $pb.seconds.next = [math]::Round(((Get-Date) - $t).TotalSeconds, 1)
+            $pb | ConvertTo-Json -Depth 4 | Set-Content -Encoding ascii (Join-Path $apkCopies 'prebuilt.json')
+            Write-Host "[sweep] built: debug $($pb.seconds.debug) s, release $($pb.seconds.release) s, next $($pb.seconds.next) s into $apkCopies"
+            exit 0
+        } catch {
+            Write-Host "[sweep] -BuildOnly failed: $($_.Exception.Message)"
+            exit 1
+        }
+    }
+    # end T402
 
     # --- JVM parts ----------------------------------------------------------------------------------------
     $null = Part 'check' {
@@ -1300,6 +1377,7 @@ try {
     $debugDeviceParts += 'two-maps' # T339 (end T339)
     $needDevtool = @('tour', 'demo-serve', 'live', 'sync-sim', 'route-sheet') + $(if ($DeviceServer -eq 'live' -and -not $NoDevice) { $debugDeviceParts } else { @() }) |
         Where-Object { Want $_ }
+    if ($needDevtool -and $Prebuilt -and (Test-Path $devtool)) { $needDevtool = $null } # T402: the runner's build installed it
     if ($needDevtool) {
         $code = Run $gradle @(':devtool:installDist') (Join-Path $Out 'devtool-install.log') (Join-Path $Out 'devtool-install.err.log')
         if ($code -ne 0) { Write-Host "[sweep] :devtool:installDist failed (exit $code); devtool parts will fail" }
@@ -1360,6 +1438,7 @@ try {
     if ($AvdHome) { $emuArgs += @('-AvdHome', $AvdHome) }
     $emuArgs += $emuMemoryArgs
     $emuArgs += @('-WaitForSlot', "$WaitForSlot") # T375: device-boot and every reboot wait for a slot at the cap
+    if ($Prebuilt) { $emuArgs += @('-Apk', $prebuiltDebugApk) } # T402: the runner's debug build, for the boot and every reboot
     $dem = Join-Path $localOut 'rainier-dem.pmtiles'
     $osm = Join-Path $localOut 'rainier-outdoors.pmtiles'
     # T79: the device parts need a running emulator. When device-boot is not selected (-Only first-run, -Skip
@@ -1399,7 +1478,7 @@ try {
         else { $script:emulatorStarted = $true }
         # android-emu.ps1 prints nothing when its output is piped (T65 follow-up); its exit code and the
         # logcat line the Python tools read are what count, so the logs are kept only for a post-mortem.
-        $c = Run 'powershell.exe' ($emuArgs + @('-Build', '-Dem', $dem, '-Osm', $osm, '-Server', $deviceServerArg)) (Join-Path $dev 'emu.log') (Join-Path $dev 'emu.err.log')
+        $c = Run 'powershell.exe' ($emuArgs + @(if (-not $Prebuilt) { '-Build' }) + @('-Dem', $dem, '-Osm', $osm, '-Server', $deviceServerArg)) (Join-Path $dev 'emu.log') (Join-Path $dev 'emu.err.log') # T402: -Prebuilt builds nothing
         # A refusal at the emulator cap (T190) is its own word on the steps.tsv line, not "exit 1".
         if ($c -ne 0 -and $c -ne 'timeout' -and (Select-String -Path (Join-Path $dev 'emu.err.log'), (Join-Path $dev 'emu.log') -Pattern 'emulator cap reached' -Quiet -ErrorAction SilentlyContinue)) {
             $script:partNote = (@($script:partNote, 'emulator cap reached: see device\emu.err.log for the holders') | Where-Object { $_ }) -join '; '
@@ -1439,6 +1518,8 @@ try {
         $null = Part 'probe' {
             Run $py @('-I', 'tools/android-probe.py', '--port', "$Port", '--serial', $serial) (Join-Path $dev 'probe.json') (Join-Path $dev 'probe.err.log')
         }
+        # T402: bothunits and startup as one block: here in a one-lane sweep, after two-maps behind -SoloGate in a laned one.
+        $soloParts = {
         # T139 (T129's follow-up): the both-units check on the debug build the parts above left running, and a second
         # emulator booted for it on the matrix pattern; without that second emulator the part is a skip with its reason.
         $null = Part 'bothunits' {
@@ -1451,6 +1532,7 @@ try {
             $bArgs += @('-WaitForSlot', "$WaitForSlot") # T375
             # The same debug build as the first emulator's (built by device-boot); built here only when it is missing.
             $debugApk = Join-Path $repo 'androidApp\build\outputs\apk\debug\androidApp-debug.apk'
+            if ($Prebuilt) { $debugApk = $prebuiltDebugApk; $bArgs += @('-Apk', $prebuiltDebugApk) } # T402
             $boot = $bArgs + @('-Dem', $dem, '-Osm', $osm, '-Server', $deviceServerArg) + $(if (Test-Path $debugApk) { @() } else { @('-Build') })
             $why = Wait-ConsolePorts $bEmu $bAvd # T191: as before device-boot; a held pair is a skip like a failed boot
             if ($why) { $script:partNote = "skipped: $why"; 'skip'; return }
@@ -1495,6 +1577,8 @@ try {
                 '--dem', $dem, '--osm', $osm, '--clear-online-cache', '--clear-divergences', '--quiet', '240', '--budget', 'tools/launch-budget.json') (Join-Path $Out 'startup.json') (Join-Path $Out 'startup.err.log')
         }
         # end T268
+        }
+        if (-not $SoloGate) { . $soloParts }
         # T270: the accessibility part, on the debug build after the reboot check like any part: the packs are copied when the
         # phone's differ and the one synthetic track it needs is imported by the script, so it leans on no earlier part. It
         # puts the font scale back and the packs it moves aside for the first-run card.
@@ -1512,6 +1596,21 @@ try {
                 '--out', (Join-Path $Out 'two-maps\table.json')) (Join-Path $Out 'two-maps.json') (Join-Path $Out 'two-maps.err.log')
         }
         # end T339
+        # T402: the solo window. Waited for outside any part (no ceiling runs), only when one of the two parts will run.
+        if ($SoloGate) {
+            if ((Want 'bothunits') -or (Want 'startup')) {
+                $tg = Get-Date
+                Write-Host "[sweep] bothunits and startup wait for the solo window ($SoloGate)"
+                while (-not (Test-Path -LiteralPath $SoloGate) -and ((Get-Date) - $tg).TotalMinutes -lt $SoloGateMinutes) { Start-Sleep -Seconds 5 }
+                $opened = Test-Path -LiteralPath $SoloGate
+                $waited = [math]::Round(((Get-Date) - $tg).TotalSeconds, 1)
+                [ordered]@{ gate = $SoloGate; opened = $opened; waitedS = $waited; at = (Get-Date).ToString('s') } |
+                    ConvertTo-Json | Set-Content -Encoding ascii (Join-Path $Out 'solo-gate.json')
+                Write-Host "[sweep] the solo window $(if ($opened) { 'opened' } else { "did not open within $SoloGateMinutes min; going on" }) after $waited s"
+            }
+            . $soloParts
+        }
+        # end T402
         Stop-Server 'device-server' # T105: the debug parts are done; the release build has no server unless a part types one
         $script:emuPhase = 'release' # T233: a reboot from here boots only; every release part installs its own APK
         $null = Part 'release' {
@@ -1642,10 +1741,12 @@ try {
             Copy-Item (Join-Path $apkCopies 'androidApp-universal-release.apk') (Join-Path $udir 'current.apk') -Force # T105: the sweep's copy
             $count = [int]"$(& git rev-list --count HEAD 2>$null)".Trim()
             $desc = "$(& git describe --tags --always 2>$null)".Trim() -replace '^v', ''
+            if ($Prebuilt) { Copy-Item -LiteralPath $prebuiltNextApk -Destination (Join-Path $udir 'next.apk') -Force } else { # T402: the runner built and signed it
             $c = Run $gradle @(':androidApp:assembleRelease', "-PdystopoVersion=$desc-sweep-next", "-PdystopoVersionCode=$($count + 1)") (Join-Path $udir 'assemble-next.log') (Join-Path $udir 'assemble-next.err.log')
             if ($c -ne 0) { throw 'assembleRelease of the next build failed (see update\assemble-next.err.log)' }
             Copy-Item (Join-Path $apkDir 'androidApp-universal-release.apk') (Join-Path $udir 'next.apk') -Force
             if (-not $script:keyHere) { $null = Sign-Release (Join-Path $udir 'next.apk') (Join-Path $udir 'next.sign') } # T293: as Build-Release's copies
+            }
             $tag = $PrevRelease
             if (-not $tag) { $tag = Tool-Text 'gh' @('release', 'list', '--exclude-drafts', '--limit', '1', '--json', 'tagName', '--jq', '.[0].tagName') } # T191: bounded
             if (-not $tag) { throw 'no previous release (gh release list); pass -PrevRelease' }
@@ -1867,7 +1968,7 @@ try {
         0
     }
     $null = Phone-Step 'phone-install' @((Join-Path $phoneDir 'push-pack.err.log'), (Join-Path $phoneDir 'push-pack.log')) {
-        $apk = Join-Path $repo 'androidApp\build\outputs\apk\debug\androidApp-debug.apk'
+        $apk = if ($Prebuilt) { $prebuiltDebugApk } else { Join-Path $repo 'androidApp\build\outputs\apk\debug\androidApp-debug.apk' } # T402
         if (-not $booted -or -not (Test-Path $apk)) {
             # No device part built it in this sweep: build it here (a debug-only invocation never splits the APK).
             $c = Run $gradle @(':androidApp:assembleDebug') (Join-Path $phoneDir 'build.log') (Join-Path $phoneDir 'build.err.log')
@@ -1948,5 +2049,8 @@ try {
 if ($script:stepsBehind -and -not (Write-Steps $script:stepLines.ToArray() -Rewrite)) {
     Write-Host "[sweep] steps.tsv is still held by another process; the summary will miss steps:"
     $script:stepLines | ForEach-Object { Write-Host "[sweep]   $_" }
+}
+if ($NoSummary) { # T402: the runner writes the one summary of every lane
+    exit $(if (@($script:stepLines | Where-Object { ($_ -split "`t")[1] -notin @('0', 'skip') }).Count) { 1 } else { 0 })
 }
 exit (Write-Summary)

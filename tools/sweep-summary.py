@@ -42,6 +42,15 @@ more thumbnail columns (6, then 7, 8, 10, 12; the big world and device tour shee
 enough, is rendered at a device scale factor below 1 (fewer pixels for the same layout); `sheetSize` in the summary has the PNG's width and height (read from the file),
 the page height before fitting, the columns and the scale, and `cut` true if the PNG still reached the limit.
 Prints the summary JSON; exit 1 when any part failed, 0 otherwise.
+
+T402, the laned sweep (tools/sweep-lanes.ps1): `--merge-lanes <sweep> --lane <name>=<folder> ...` folds the lanes' folders
+into the one sweep folder before the summary: steps.tsv gets a fifth column, the lane, and its lines in sweep.ps1's run
+order (a part's skip line is dropped when another lane ran it, and kept once when none did); every other file is moved to
+its own path in the sweep folder, a different file already there under `<name>.<lane><ext>`; device/emu-private.tsv gains
+a lane column, emu-reboots.log a lane word, retries.json is one list. meta.json's `lanes` (the runner's: per lane its
+parts, emulator, wall seconds and the guard's peak) becomes summary.json's `lanes`, with `wallSeconds`. Each part gets
+`lane`; a part that ran in two lanes (device-boot: each device lane boots its own emulator) is decided by its first lane's
+line, with the others under `alsoIn` (and failed when any of them failed). Without a lane column nothing changes.
 """
 import argparse
 import glob
@@ -523,17 +532,107 @@ PARTS = {
 }
 
 
-def read_steps(d):
+def read_steps(d, lanes=False):
+    """steps.tsv's lines as [part, code, seconds, note], or with lanes=True [part, code, seconds, note, lane] (T402: the
+    laned sweep's fifth column; '' in a one-lane sweep)."""
     steps = []
+    n = 5 if lanes else 4
     try:
         with open(os.path.join(d, "steps.tsv"), encoding="utf-8-sig") as f:
             for line in f:
                 cols = line.rstrip("\r\n").split("\t")
                 if len(cols) >= 3 and cols[0]:
-                    steps.append(cols + [""] * (4 - len(cols)))
+                    steps.append((cols + [""] * (5 - len(cols)))[:n])
     except OSError:
         pass
     return steps
+
+
+def run_order():
+    """T402: sweep.ps1's $runOrder (the order its Part calls run in), read from the script as the test reads it."""
+    try:
+        with open(os.path.join(REPO, "tools", "sweep.ps1"), encoding="utf-8") as f:
+            m = re.search(r"\$runOrder = @\(([^)]*)\)", f.read())
+        return re.findall(r"'([\w-]+)'", m.group(1)) if m else []
+    except OSError:
+        return []
+
+
+MERGED_TEXT = {"device/emu-private.tsv", "device/emu-reboots.log", "retries.json"}
+LANE_KEEP = {"steps.tsv", "meta.json", "summary.json", "sheet.html", "sheet.png"}
+
+
+def merge_lanes(out, lanes, order=None):
+    """T402: the lanes' folders ([(lane, folder)], in lane order) folded into the sweep folder `out` (the module's
+    docstring says how). Returns {"lines": n, "moved": n, "renamed": [paths], "merged": [paths]}."""
+    order = order if order is not None else run_order()
+    rank = {p: i for i, p in enumerate(order)}
+    lines = [(lane, cols) for lane, ld in lanes for cols in read_steps(ld)]
+    ran = {cols[0] for _, cols in lines if cols[1] != "skip"}
+    kept, skip_seen = [], set()
+    for lane, cols in lines:
+        name, code = cols[0], cols[1]
+        if code == "skip":
+            if name in ran or name in skip_seen:
+                continue
+            skip_seen.add(name)
+        kept.append((rank.get(name, len(rank)), cols[:4] + [lane]))
+    kept.sort(key=lambda x: x[0])  # stable: a part's lines keep their lane order and their order within a lane
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "steps.tsv"), "w", encoding="utf-8", newline="") as f:
+        f.writelines("\t".join(c.replace("\t", " ") for c in cols) + "\r\n" for _, cols in kept)
+    moved, renamed, merged = 0, [], []
+    retries = []
+    texts = {}
+    for lane, ld in lanes:
+        for root, _, files in os.walk(ld):
+            for fn in files:
+                src = os.path.join(root, fn)
+                rel = os.path.relpath(src, ld).replace(os.sep, "/")
+                if rel in LANE_KEEP:
+                    continue
+                if rel == "retries.json":
+                    for r in load(src) or []:
+                        if isinstance(r, dict):
+                            retries.append({**r, "lane": lane})
+                    continue
+                if rel in MERGED_TEXT:
+                    with open(src, encoding="utf-8-sig", errors="replace") as f:
+                        texts.setdefault(rel, []).append((lane, f.read().splitlines()))
+                    continue
+                dst = os.path.join(out, *rel.split("/"))
+                if os.path.exists(dst):
+                    if os.path.getsize(dst) == os.path.getsize(src) and open(dst, "rb").read() == open(src, "rb").read():
+                        continue
+                    base, ext = os.path.splitext(dst)
+                    dst = f"{base}.{lane}{ext}"
+                    renamed.append(os.path.relpath(dst, out).replace(os.sep, "/"))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                os.replace(src, dst)
+                moved += 1
+    for rel, per in texts.items():
+        dst = os.path.join(out, *rel.split("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        out_lines = []
+        if rel.endswith(".tsv"):
+            for lane, ls in per:
+                for i, ln in enumerate(ls):
+                    if i == 0:
+                        if not out_lines:
+                            out_lines.append(ln + "\tlane")
+                        continue
+                    if ln.strip():
+                        out_lines.append(ln + "\t" + lane)
+        else:
+            out_lines = [f"{lane} {ln}" for lane, ls in per for ln in ls if ln.strip()]
+        with open(dst, "w", encoding="utf-8", newline="") as f:
+            f.writelines(ln + "\r\n" for ln in out_lines)
+        merged.append(rel)
+    if retries:
+        with open(os.path.join(out, "retries.json"), "w", encoding="utf-8") as f:
+            json.dump(retries, f, indent=2)
+        merged.append("retries.json")
+    return {"lines": len(kept), "moved": moved, "renamed": renamed, "merged": merged}
 
 
 def shot_labels(d, part):
@@ -645,8 +744,18 @@ def write_sheet(d, summary, channel, render):
         skipped = "".join(f"; {html.escape(s)} skipped: {html.escape(str(why))}" for s, why in (v.get("skippedSteps") or {}).items())
         return f"<td>{'ok' if v['ok'] else 'FAIL'}{runs}{skipped}</td>"
 
-    rows = "".join(f"<tr><td>{html.escape(k)}</td>{state(k, v)}<td>{v['seconds']}</td></tr>"
+    def lane(v):  # T402: the lane a part ran in (and the others it also ran in), in a laned sweep
+        if not summary.get("lanes"):
+            return ""
+        also = "".join(f"+{a.get('lane')}" for a in v.get("alsoIn") or [])
+        return f"<td>{html.escape(str(v.get('lane', '')) + also)}</td>"
+
+    rows = "".join(f"<tr><td>{html.escape(k)}</td>{state(k, v)}<td>{v['seconds']}</td>{lane(v)}</tr>"
                    for k, v in summary["parts"].items())
+    if summary.get("lanes"):
+        head += ("<p>Laned: " + html.escape(f"{summary.get('wallSeconds')} s wall; ") + html.escape("; ".join(
+            f"{x.get('name')} {x.get('wallSeconds')} s" + (f", emulator peak {x.get('emuPeakGB')} GB" if x.get("emuPeakGB") is not None else "")
+            for x in summary["lanes"] if isinstance(x, dict))) + "</p>")
     doc = ("<!doctype html><meta charset='utf-8'><title>Sweep sheet</title><style>"
            "body{font:13px system-ui,sans-serif;margin:16px;background:#fff;color:#222;width:1568px}"
            "h1{font-size:20px}h2{font-size:15px;margin:18px 0 6px}table{border-collapse:collapse}td{padding:1px 10px 1px 0}"
@@ -921,10 +1030,13 @@ def retry_check(d, part, code, since, seconds, note):
 def ran_parts(d):
     """part -> the number of lines it has in a sweep folder's steps.tsv that are not skips."""
     n = {}
-    for name, code, _, _ in read_steps(d):
+    for name, code, _, _, lane in read_steps(d, lanes=True):
         if code != "skip" and name != "diff":
-            n[name] = n.get(name, 0) + 1
-    return n
+            n[(name, lane)] = n.get((name, lane), 0) + 1
+    out = {}
+    for (name, _), c in n.items():  # T402: a part booted in two lanes (device-boot) ran once in each, not twice
+        out[name] = max(out.get(name, 0), c)
+    return out
 
 
 def reruns(d, depth=0):
@@ -955,8 +1067,15 @@ def main():
     ap.add_argument("--since", type=float, default=0.0, help=argparse.SUPPRESS)
     ap.add_argument("--seconds", type=float, default=None, help=argparse.SUPPRESS)
     ap.add_argument("--note-file", default="", help=argparse.SUPPRESS)
+    # T402: tools/sweep-lanes.ps1's merge (no summary is written): the lanes' folders into this one. Prints its counts.
+    ap.add_argument("--merge-lanes", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--lane", action="append", default=[], metavar="NAME=DIR", help=argparse.SUPPRESS)
     a = ap.parse_args()
     d = os.path.abspath(a.dir)
+    if a.merge_lanes:
+        lanes = [tuple(x.split("=", 1)) for x in a.lane if "=" in x]
+        print(json.dumps(merge_lanes(d, [(n, os.path.abspath(p)) for n, p in lanes])))
+        return 0
     if a.retry_check:
         note = ""
         if a.note_file:
@@ -967,16 +1086,20 @@ def main():
                 pass
         print(json.dumps(retry_check(d, a.retry_check, a.code, a.since, a.seconds, note)))
         return 0
-    steps = read_steps(d)
+    steps = read_steps(d, lanes=True)
     summary = {"sweep": os.path.basename(os.path.normpath(d)).removeprefix("sweep-"), "ok": True, "failed": [],
                "skipped": [], "parts": {}}
     meta = load(os.path.join(d, "meta.json"))
     if isinstance(meta, dict):
         summary.update({k: meta[k] for k in ("host", "commit", "noDevice", "startedAt") if k in meta})
+        if isinstance(meta.get("lanes"), list):  # T402: the laned sweep's lanes and its wall time
+            summary["lanes"] = meta["lanes"]
+            if meta.get("wallSeconds") is not None:
+                summary["wallSeconds"] = meta["wallSeconds"]
     total = 0.0
     # T292: a part retried by the sweep has two lines; the last one decides, the earlier ones are kept under `earlier`.
     runs = {}
-    for name, code, secs, note in steps:
+    for name, code, secs, note, lane in steps:
         if code == "skip":
             summary["skipped"].append(name + (f" ({note})" if note else ""))
             continue
@@ -985,16 +1108,29 @@ def main():
         except ValueError:
             seconds = None
         total += seconds or 0
-        runs.setdefault(name, []).append((code, seconds, note))
-    for name, lines in runs.items():
+        runs.setdefault(name, []).append((code, seconds, note, lane))
+    for name, all_lines in runs.items():
+        # T402: a part that ran in more than one lane is decided by its first lane's lines; the others go under alsoIn.
+        first_lane = all_lines[0][3]
+        lines = [(c, s, n) for c, s, n, ln in all_lines if ln == first_lane]
+        others = {}
+        for c, s, n, ln in all_lines:
+            if ln != first_lane:
+                others[ln] = (c, s, n)  # the lane's last line decides there
         code, seconds, note = lines[-1]
-        ok = code == "0"
+        ok = code == "0" and all(c == "0" for c, _, _ in others.values())
         entry = {"ok": ok, "seconds": seconds}
-        if not ok:
+        if code != "0":
             entry["exit"] = code
+        if not ok:
             summary["failed"].append(name)
         if note:
             entry["note"] = note
+        if first_lane:
+            entry["lane"] = first_lane
+        if others:
+            entry["alsoIn"] = [{"lane": ln, "ok": c == "0", "seconds": s, **({"exit": c} if c != "0" else {}), **({"note": n} if n else {})}
+                               for ln, (c, s, n) in others.items()]
         if len(lines) > 1:
             entry["runs"] = len(lines)
             entry["earlier"] = [{"exit": c, "seconds": s, "note": n} for c, s, n in lines[:-1]]

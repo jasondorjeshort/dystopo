@@ -3,7 +3,8 @@ screenshots (both phones after each carry); T154: the diagnostics part; T268: th
 T289: `changes` keeps the diff's three --first lists on a rerun, the route-sheet part and `routeSheet`'s counts;
 T292: the retry's classification on fixture logs of each device class, each outcome code and failures never retried,
 `--retry-check`, `retried`, `reruns` (with -RerunOf), the sheet's mark, other changes.json lists kept, and sweep.ps1's
--ListParts order against its Part calls.
+-ListParts order against its Part calls; T402: the laned sweep's merge (--merge-lanes) and its summary (lane, alsoIn,
+lanes, wallSeconds, the sheet's lane column).
 
     python -I tools/test_sweep_summary.py
     python -I -m unittest discover -s tools -p test_sweep_summary.py
@@ -362,6 +363,72 @@ try:
     t = summary.phone_table(summary.phone(ph))
     assert "could not re-read: adb shell pm list timed out" in t and "CHANGED" not in t and "unchanged" not in t, t
     assert summary.phone_table({}) == ""
+    # T402: the laned sweep's merge (--merge-lanes) and the summary of the merged folder.
+    ln = os.path.join(d, "sweep-laned")
+    lanes_dir = os.path.join(ln, "lanes")
+    def lane_file(lane, rel, text):
+        p = os.path.join(lanes_dir, lane, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+    lane_file("debug", "steps.tsv", "check\tskip\t0\tnot selected\ndevice-boot\t0\t200.0\t\ndevice-tour\t0\t1200.0\t\n"
+              "a11y\t0\t1300.0\t\ntwo-maps\t0\t700.0\t\nbothunits\t0\t120.0\t\nstartup\t0\t130.0\t\nrelease\tskip\t0\tnot selected\n"
+              "matrix\tskip\t0\tneeds -Matrix\napk-strings\tskip\t0\tnot selected\n")
+    lane_file("release", "steps.tsv", "check\tskip\t0\tnot selected\ndevice-boot\t1\t210.0\tboot failed\nrelease\t0\t200.0\t\n"
+              "features\temulator-gone\t300.0\tgone\nfeatures\t0\t900.0\tthe retry\nupdate\t0\t480.0\t\nmatrix\tskip\t0\tneeds -Matrix\n")
+    lane_file("jvm", "steps.tsv", "check\t0\t600.0\t\ntour\t0\t10.0\t\ndevice-boot\tskip\t0\tno device\napk-strings\t0\t10.0\t\n")
+    lane_file("debug", "device/emu.log", "debug boot\n")
+    lane_file("release", "device/emu.log", "release boot\n")
+    lane_file("debug", "device/same.txt", "same\n")
+    lane_file("release", "device/same.txt", "same\n")
+    lane_file("debug", "device/emu-private.tsv", "part\tstartGB\tpeakGB\tendGB\trebooted\tlost\ndevice-tour\t4.5\t7.9\t7.8\tFalse\t\n")
+    lane_file("release", "device/emu-private.tsv", "part\tstartGB\tpeakGB\tendGB\trebooted\tlost\nfeatures\t4.4\t8.2\t8.0\tTrue\t\n")
+    lane_file("release", "device/emu-reboots.log", "2026-11-29T10:00:00 rebooted emulator-5650 before features\n")
+    lane_file("release", "ui/features/01-map.png", "png")
+    lane_file("release", "retries.json", json.dumps([{"part": "features", "reason": "emulator-gone", "line": "gone", "file": "steps.tsv"}]))
+    lane_file("debug", "meta.json", json.dumps({"commit": "abc1234"}))
+    lane_file("jvm", "summary.json", "{}")
+    got = summary.merge_lanes(ln, [(n, os.path.join(lanes_dir, n)) for n in ("debug", "release", "jvm")],
+                              order=["check", "tour", "device-boot", "device-tour", "bothunits", "startup", "a11y", "two-maps",
+                                     "release", "features", "update", "matrix", "apk-strings"])
+    steps = summary.read_steps(ln, lanes=True)
+    assert [(s[0], s[4]) for s in steps] == [
+        ("check", "jvm"), ("tour", "jvm"), ("device-boot", "debug"), ("device-boot", "release"), ("device-tour", "debug"),
+        ("bothunits", "debug"), ("startup", "debug"), ("a11y", "debug"), ("two-maps", "debug"), ("release", "release"),
+        ("features", "release"), ("features", "release"), ("update", "release"), ("matrix", "debug"), ("apk-strings", "jvm")], steps
+    assert steps[11][3] == "the retry" and steps[13][1] == "skip", steps  # a retry keeps its order; a part no lane ran: one skip line
+    with open(os.path.join(ln, "device", "emu.log"), encoding="utf-8") as f:
+        assert f.read() == "debug boot\n"
+    with open(os.path.join(ln, "device", "emu.release.log"), encoding="utf-8") as f:
+        assert f.read() == "release boot\n"
+    assert got["renamed"] == ["device/emu.release.log"], got  # the same file in two lanes is kept once
+    assert os.path.isfile(os.path.join(ln, "ui", "features", "01-map.png")) and not os.path.exists(os.path.join(ln, "summary.json"))
+    with open(os.path.join(ln, "device", "emu-private.tsv"), encoding="utf-8") as f:
+        tsv = f.read().splitlines()
+    assert tsv == ["part\tstartGB\tpeakGB\tendGB\trebooted\tlost\tlane", "device-tour\t4.5\t7.9\t7.8\tFalse\t\tdebug",
+                   "features\t4.4\t8.2\t8.0\tTrue\t\trelease"], tsv
+    with open(os.path.join(ln, "device", "emu-reboots.log"), encoding="utf-8") as f:
+        assert f.read().startswith("release 2026-11-29T10:00:00 rebooted")
+    assert [r["lane"] for r in summary.load(os.path.join(ln, "retries.json"))] == ["release"]
+    # The device-boot of two lanes is not a rerun; the retried features is.
+    assert summary.reruns(ln) == {"features": 1}, summary.reruns(ln)
+    with open(os.path.join(ln, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump({"commit": "abc1234", "laned": True, "wallSeconds": 4000.0, "lanes": [
+            {"name": "build", "wallSeconds": 400.0}, {"name": "debug", "wallSeconds": 3600.0, "emuPeakGB": 7.9},
+            {"name": "release", "wallSeconds": 3500.0, "emuPeakGB": 8.2}, {"name": "jvm", "wallSeconds": 700.0}]}, f)
+    subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-summary.py"), ln, "--no-sheet"], check=False, capture_output=True)
+    s = summary.load(os.path.join(ln, "summary.json"))
+    assert s["wallSeconds"] == 4000.0 and [x["name"] for x in s["lanes"]] == ["build", "debug", "release", "jvm"], s
+    assert s["parts"]["check"]["lane"] == "jvm" and s["parts"]["features"]["lane"] == "release" and s["parts"]["features"]["passedOnRetry"], s
+    boot = s["parts"]["device-boot"]
+    assert boot["lane"] == "debug" and boot["ok"] is False and boot["alsoIn"] == [{"lane": "release", "ok": False, "seconds": 210.0, "exit": "1", "note": "boot failed"}], boot
+    assert "exit" not in boot and s["failed"] == ["device-boot"] and "runs" not in boot, s
+    assert "matrix (needs -Matrix)" in s["skipped"] and not any(x.startswith("check") for x in s["skipped"]), s["skipped"]
+    with open(os.path.join(ln, "sheet.html"), encoding="utf-8") as f:
+        sheet = f.read()
+    assert "Laned: 4000.0 s wall" in sheet and "<td>debug+release</td>" in sheet, sheet[:2000]
+    # A one-lane sweep's summary has no lane fields.
+    assert "lane" not in json.dumps(summary.load(os.path.join(third, "summary.json"))), "lane in a one-lane summary"
 finally:
     shutil.rmtree(d, ignore_errors=True)
 
