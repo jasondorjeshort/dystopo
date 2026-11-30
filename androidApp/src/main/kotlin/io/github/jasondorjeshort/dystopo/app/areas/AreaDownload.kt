@@ -95,6 +95,16 @@ import java.util.concurrent.atomic.AtomicLong
  * manifest ([Areas.raiseManifest]) as the job's ([Job.raise]), so the cap counts only those ([raiseCapRefusalLine]), its own
  * bytes are not counted against the budget twice, and the run's end ([raiseEnded]) counts the area's bytes again. A raise left
  * for later is not resumed by itself ([ResumeCheck]).
+ *
+ * T407 (a large area's Update, the owner's three choices): (1) a queued start ([startOrQueue], T406) refused at its turn (the
+ * cap, the budget) says why on its row and the next one runs ([startQueued]), and the resume check tries the next ready record
+ * when one is refused ([ResumeCheck]). (2) An Update needed only for the
+ * elevation ([elevationOnlyUpdate]: the area is older in `dem` alone, as T398's content version made every area from before it)
+ * fetches the area's DEM tiles alone ([demOnlyManifest], kept as `<id>.update.json` for its cursor): no vector tile, so the
+ * public vector source's cap counts none; exempt from the session data limit as every download is ([run]); resumed from its
+ * cursor and run by the chain in the background as any download; the area stays whole meanwhile ([Areas.keptWhole]), and its end
+ * ([elevationEnded]) records the new versions and drops the old elevation ([refreshed]). (3) A lower of detail ([changeDetail])
+ * frees the deeper tiles with no source or network; a raise downloads the added tiles alone, under the cap and the budget.
  */
 object AreaDownload {
     private val app: DystopoApp get() = DystopoApp.instance
@@ -107,6 +117,8 @@ object AreaDownload {
         val cursor0: DownloadCursor? = null,
         /** T386: a raise of detail: [planned0] is the added tiles alone ([Areas.raiseManifest]), the record's bytes are counted again after. */
         val raise: Boolean = false,
+        /** T407: an Update needed only for the elevation: [planned0] is the area's DEM tiles alone ([updateManifest]), no vector tile. */
+        val demOnly: Boolean = false,
     ) {
         @Volatile var state = "starting" // starting, manifest, tiles, retry, contours, done, partial, failed, refused, cancelled
         /** T95: what the area held before and after (versions per source), and the tiles deleted after a refresh. */
@@ -213,6 +225,7 @@ object AreaDownload {
                 ),
                 "cap" to capJson(), // T369
                 "raise" to raise, // T386
+                "elevationOnly" to demOnly, // T407
             )
         }
     }
@@ -297,7 +310,11 @@ object AreaDownload {
             val id = synchronized(queue) { queue.firstOrNull()?.also { queue.remove(it) } } ?: return
             val r = Areas.get(id)?.takeIf { it.opaque == null } ?: continue
             runCatching { start(r.area, r.name, r.tripId) }.onSuccess { Log.i(Areas.TAG, "area ${r.name}: queued start") }
-                .onFailure { Log.w(Areas.TAG, "area ${r.name}: the queued start failed: ${it.message}") }
+                .onFailure { e ->
+                    Log.w(Areas.TAG, "area ${r.name}: the queued start failed: ${e.message}")
+                    // T407: a refusal at its turn says why on its row (the cap's is in the record already, [start]); the next one runs
+                    if (e !is CapRefused) Areas.update(id) { it.copy(error = e.message ?: e.javaClass.simpleName) }
+                }
         }
     }
     // end T406
@@ -430,11 +447,23 @@ object AreaDownload {
         // T386: a record whose raise of detail waits or runs downloads the added tiles alone (its raise manifest), its own
         // bytes not counted against the budget twice.
         val raise = old?.raise != null && old.opaque == null
+        // T407: an Update needed only for the elevation (the vector tiles current) fetches the area's DEM tiles alone, which the
+        // public map source's tile cap does not count; it goes on from its cursor over the same DEM manifest.
+        val demOnly = !raise && manifest == null && old != null && old.pack == null &&
+            elevationOnlyUpdate(old.state, runCatching { Areas.older(old) }.getOrNull(), updateManifestFile(area.id).isFile)
         val cursor = old?.takeIf { manifest == null && (unfinished(it) || it.state == "cancelled") }?.cursor
-        val saved = cursor?.let { if (raise) Areas.raiseManifest(area.id) else Areas.manifest(area.id) }?.takeIf { it.id == area.id }
-        val planned = manifest?.takeIf { it.id == area.id } ?: saved ?: if (raise) Areas.raiseManifest(area.id)?.takeIf { it.id == area.id } ?: raiseManifestOf(old!!, fetcher.server) else null
+        val saved = cursor?.let { if (raise) Areas.raiseManifest(area.id) else if (demOnly) updateManifest(area.id) else Areas.manifest(area.id) }?.takeIf { it.id == area.id }
+        val planned = manifest?.takeIf { it.id == area.id } ?: saved ?: when {
+            raise -> Areas.raiseManifest(area.id)?.takeIf { it.id == area.id } ?: raiseManifestOf(old!!, fetcher.server)
+            demOnly -> updateManifest(area.id)?.takeIf { it.id == area.id }
+                ?: Areas.manifest(area.id)?.takeIf { it.id == area.id }?.let(::demOnlyManifest)?.takeIf { it.tileCount > 0 } // a saved manifest with no elevation item: the shape's
+                ?: demOnlyManifest(localManifest(area, fetcher.server))
+            else -> null
+        }
         val from = cursor?.takeIf { saved != null && planned === saved }
-        val own = if (raise) 0L else pinnedOwn(old)
+        // T407: an elevation update fetches the new version's tiles beside the old ones (dropped once it is done): nothing of its own
+        // is counted off the budget.
+        val own = if (raise || demOnly) 0L else pinnedOwn(old)
         planned?.let { m -> budgetRefusal(area, service.cache.pinnedBytes, m.bytes, own, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) } }
         // T369: no server set, the public vector source's cap, on every start (the user's, a Retry, an Update, the resume
         // check's): over it nothing starts; a record already here keeps its tiles, says why and is not resumed by itself.
@@ -445,10 +474,11 @@ object AreaDownload {
             throw CapRefused(why)
         }
         // end T369
+        if (demOnly && planned != null) saveUpdateManifest(planned) // T407: the cursor's manifest for a resume
         val label = name ?: area.name ?: defaultName(area, java.time.LocalDate.now())
         // T170 (T151's follow-up): a download started with contours keeps them on its resume, Retry and Download again.
         val withContours = contours || old?.contours == true
-        val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null, trigger = trigger, cursor0 = from, raise = raise).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct } // T369: the manifest checked
+        val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null, trigger = trigger, cursor0 = from, raise = raise, demOnly = demOnly).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct } // T369: the manifest checked
         job = j
         // T106 (a T95 follow-up): an unpinned area stays unpinned until the budget lets its download go on ([run]); an
         // Update the budget refused used to leave it pinned, with its tiles counted against that budget.
@@ -502,7 +532,7 @@ object AreaDownload {
             j.manifestFrom = if (j.planned0 != null) "plan" else if (fromServer != null) "server" else "phone"
             j.manifestMs = System.currentTimeMillis() - t0
             j.manifest = m
-            if (j.raise) Areas.saveRaiseManifest(m) else Areas.saveManifest(m) // T386: the area's whole manifest stays as the change wrote it
+            if (j.raise) Areas.saveRaiseManifest(m) else if (j.demOnly) saveUpdateManifest(m) else Areas.saveManifest(m) // T386: the area's whole manifest stays as the change wrote it; T407: and an elevation update's
             // T91: pinned tiles have their own budget (pinnedCacheMb, Settings › Storage); refuse a download that would pass it.
             OnlineService.get(app).cache.awaitReady("AreaDownload's pinned budget check") // T242: the pinned bytes are partial until then
             budgetRefusal(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, if (j.raise) 0L else pinnedOwn(Areas.get(j.id)), AppSettings.pinnedCacheMb)?.let { throw Refused(it) }
@@ -553,7 +583,8 @@ object AreaDownload {
                 j.failed.get() > 0 || j.stalled != null || j.capStopped -> "partial" // T151: a walk stopped by a stall did not reach the end; T369: nor one stopped by the cap
                 else -> "done"
             }
-            if (j.state == "done" && !j.raise) refreshed(j, fetcher, m, changesAtStart) // T386: a raise's manifest is not the area's
+            // T386: a raise's manifest is not the area's; T407: nor an elevation update's, whose area keeps its whole manifest
+            if (j.state == "done" && !j.raise) refreshed(j, fetcher, if (j.demOnly) Areas.manifest(j.id)?.takeIf { it.id == j.id } ?: localManifest(j.area, fetcher.server) else m, changesAtStart)
         } catch (e: Refused) {
             j.error = e.message
             j.state = "refused"
@@ -568,7 +599,7 @@ object AreaDownload {
             if (j.state == "refused" && j.isNew) {
                 // T95: a new area the budget refused leaves nothing behind (an area already on the phone keeps its tiles).
                 runCatching { Areas.remove(j.id) }
-            } else if (j.raise) raiseEnded(j) else Areas.update(j.id) { r ->
+            } else if (j.raise) raiseEnded(j) else if (j.demOnly) elevationEnded(j) else Areas.update(j.id) { r ->
                 val ms = j.finishedAt - j.startedAt
                 // T406: an update of a whole area that the user stopped leaves it whole at its old versions: Saved, Update available.
                 val stoppedUpdate = j.state == "cancelled" && j.stateBefore == "done"
@@ -683,6 +714,60 @@ object AreaDownload {
         if (done) Areas.raiseManifestFile(j.id).delete()
     }
 
+    // T407
+    /**
+     * T407: the end of an elevation update's run ([Job.demOnly]), written over the record as a whole run's is, except its figures
+     * and a cancel: done, the area's bytes are counted again from the cache when its index is whole (else kept: the new elevation
+     * replaced the old), its planned bytes and tiles stay the whole area's, and the update's manifest goes; cut short, the earlier
+     * bytes plus what this run fetched, the cursor over the update's manifest (a resume takes the elevation alone again); cancelled,
+     * the area is as it was (done at its older elevation, Update offered again) and the update's manifest goes; refused, the record
+     * as it was. While the update's manifest is there the area stays whole for the map and search ([Areas.keptWhole]): its vector
+     * tiles are current and its older elevation is kept until the newer is whole.
+     */
+    private fun elevationEnded(j: Job) {
+        val done = j.state == "done"
+        val dropped = done || j.state == "cancelled"
+        val counted = if (done && OnlineService.get(app).cache.ready) Areas.get(j.id)?.let { Areas.countBytes(it) } else null
+        val ms = j.finishedAt - j.startedAt
+        Areas.update(j.id) { r ->
+            r.copy(
+                state = when (j.state) { "refused" -> j.stateBefore ?: "done"; "cancelled" -> "done"; else -> j.state },
+                cancelled = false,
+                error = j.error ?: when {
+                    j.state == "cancelled" -> null
+                    j.pausedBy != null && j.state == "partial" -> RESUME_PAUSED
+                    j.stalled != null && j.state == "partial" -> RESUME_STALLED
+                    j.failed.get() > 0 -> failedTilesLine(j.failed.get())
+                    else -> null
+                },
+                bytes = when (j.state) { "refused" -> r.bytes; "done" -> counted ?: j.bytes0; else -> j.bytes0 + j.bytes.get() },
+                downloadMs = if (j.state == "refused") r.downloadMs else (r.downloadMs ?: 0L) + ms,
+                cursor = when {
+                    dropped -> null
+                    j.state == "refused" || j.manifest == null -> r.cursor
+                    else -> cursorNow(j, keepEarlier = !j.againDone)
+                },
+                autoResume = if (dropped) null else afterRun(r.autoResume, j.state, progressed = j.fetched.get() > 0, stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb),
+            )
+        }
+        if (dropped) updateManifestFile(j.id).delete()
+    }
+
+    /** T407: where an elevation update's manifest (the area's DEM tiles alone) lives while it runs or waits to go on, beside the area's. */
+    fun updateManifestFile(id: String): java.io.File = java.io.File(Areas.manifestFile(id).parentFile, "$id.update.json")
+
+    private fun saveUpdateManifest(m: AreaManifest) {
+        runCatching { updateManifestFile(m.id).writeText(MiniJson.encode(m.json())) }.onFailure { Log.w(Areas.TAG, "saving the update manifest ${m.id} failed", it) }
+    }
+
+    /** T407: the elevation update's manifest of [id], or null. */
+    fun updateManifest(id: String): AreaManifest? =
+        runCatching { updateManifestFile(id).takeIf { it.isFile }?.let { AreaManifest.parse(it.readText()) } }.getOrNull()
+
+    /** T407: an elevation update of [id] is under way or waits to go on (its manifest is on the phone). */
+    fun updatingElevation(id: String): Boolean = runCatching { updateManifestFile(id).isFile }.getOrDefault(false)
+    // end T407
+
     /** T386: the elevation's lowest zoom of [server]'s tiles (the public sources' z8, a server's z6), as [zooms] takes it. */
     fun demLo(server: String?): Int = if (server == DirectSources.SERVER) DirectSources.DEM_MIN_ZOOM else OnlineTiles.DEM_MIN_ZOOM
 
@@ -736,18 +821,20 @@ object AreaDownload {
         val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
         detailRefusal(r)?.let { throw IllegalStateException(it) }
         val service = OnlineService.get(app)
-        val fetcher = service.fetcher ?: throw IllegalStateException(NO_SOURCE)
-        val direct = fetcher.server == DirectSources.SERVER
-        val old = Areas.manifest(r.id) ?: localManifest(r.area, fetcher.server)
+        // T407: a lower needs no source (it frees what is on the phone); with none, a raise is refused by its own line
+        val fetcher = service.fetcher
+        val server = fetcher?.server ?: r.source
+        val direct = server == DirectSources.SERVER
+        val old = Areas.manifest(r.id) ?: localManifest(r.area, server)
         val heldLabel = detailLabel(r.heldArea)
         return AreaDetail.entries.reversed().map { d -> // Less, Medium, Full
-            val c = changeOf(r, d, fetcher.server)
+            val c = changeOf(r, d, server)
             val dropped = Areas.droppedBytes(r, DetailChange.droppedItems(old, c))
             val own = dropped["own"] as Long
             val added = if (c.raise) DetailChange.raiseManifest(c) else null
             val addedBytes = added?.bytes ?: 0L
             val cap = if (direct && added != null) raiseCapRefusalLine(added.vectorTileCount.toLong()) else null
-            val refusal = cap ?: added?.let { budgetRefusal(c.target, service.cache.pinnedBytes, it.bytes, 0L, AppSettings.pinnedCacheMb) }
+            val refusal = cap ?: (if (added != null && fetcher == null) NO_SOURCE else null) ?: added?.let { budgetRefusal(c.target, service.cache.pinnedBytes, it.bytes, 0L, AppSettings.pinnedCacheMb) }
             val now = c.target.id == r.heldArea.id
             // the area's figure is the row's: the record's bytes, counted from the cache (a part-fetched raise's tiles in it)
             val bytes = if (now) r.bytes else (r.bytes - own).coerceAtLeast(0L) + addedBytes
@@ -770,10 +857,11 @@ object AreaDownload {
         val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
         detailRefusal(r)?.let { throw IllegalStateException(it) }
         val service = OnlineService.get(app)
-        val fetcher = service.fetcher ?: throw IllegalStateException(NO_SOURCE)
-        val change = changeOf(r, to, fetcher.server)
+        // T407: a lower frees what is on the phone and fetches nothing, so it needs no source (nor the network); a raise does
+        val change = changeOf(r, to, service.fetcher?.server ?: r.source)
         if (change.none) return linkedMapOf("id" to r.id, "unchanged" to true, "change" to change.json())
         if (!change.raise) return Areas.applyDetail(r, change, raise = null, chunkDelayMs).second + ("change" to change.json())
+        val fetcher = service.fetcher ?: throw IllegalStateException(NO_SOURCE)
         val m = DetailChange.raiseManifest(change, source = if (fetcher.server == DirectSources.SERVER) "phone (public sources)" else "phone", generatedAt = java.time.Instant.now().toString())
         if (fetcher.server == DirectSources.SERVER) raiseCapRefusalLine(m.vectorTileCount.toLong())?.let { throw CapRefused(it) }
         budgetRefusal(change.target, service.cache.pinnedBytes, m.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
@@ -1302,6 +1390,24 @@ internal fun detailConfirmLine(change: DetailChange.Change, label: String, heldL
     }
 }
 // end T386
+
+// T407
+/**
+ * T407: whether an Update of a record in [state] fetches its elevation alone: the one content it is older in ([older], as
+ * [Areas.older] names them) is the elevation (`dem`), and the record holds the rest whole (done) or an elevation update of it is
+ * under way ([updating]: its manifest is on the phone, the record partial, failed or cancelled). Not for a record from another
+ * source (older in every name) nor one whose vector tiles are older too. Pure, tested.
+ */
+internal fun elevationOnlyUpdate(state: String, older: List<String>?, updating: Boolean): Boolean =
+    older == listOf(ELEVATION) && (state == "done" || updating)
+
+/** T407: the content name of the elevation in a source's versions (`GET /version`'s `dem`). */
+internal const val ELEVATION = "dem"
+
+/** T407: [m] with its elevation tiles alone (no vector tiles, nothing made on the phone): an elevation update's manifest. Pure, tested. */
+internal fun demOnlyManifest(m: AreaManifest): AreaManifest =
+    m.copy(items = m.items.filter { it is TilesItem && it.route == AreaManifest.ROUTE_DEM })
+// end T407
 
 /** T221: why a download came up short, "1 tile could not be fetched." or "3 tiles could not be fetched.". Pure, tested. */
 internal fun failedTilesLine(n: Int): String = if (n == 1) "1 tile could not be fetched." else "$n tiles could not be fetched."
