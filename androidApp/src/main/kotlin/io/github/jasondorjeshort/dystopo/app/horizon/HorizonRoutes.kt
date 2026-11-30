@@ -196,6 +196,7 @@ object HorizonRoutes {
         } ?: app.map.onMain { HorizonUi.date }
         // T317: the view's point (the chosen one, else the fix) and the place line, as the screen works them out.
         val point = app.map.onMain { HorizonUi.point }
+        val raw = app.map.lastLocation // T408: read with the view's position, so the two compare at one moment
         val fix = Gnss.position()
         val src = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.source(point, fix?.latitude, fix?.longitude)
         val place = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units)
@@ -221,8 +222,8 @@ object HorizonRoutes {
                 "altM" to HorizonUi.altitudeFor(point, fix, down)?.let { Math.round(it) },
                 // T408 with T409: how far the view's position stands from the map's raw fix (metres; under Flying the fix moved
                 // up to now, as `GET /readout` `ahead`), and the bearing from the one to the other. No position.
-                "aheadOfRawFixM" to fix?.let { f -> app.map.lastLocation?.let { r -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(r.latitude, r.longitude, f.latitude, f.longitude) * 10) / 10.0 } },
-                "aheadBearingDeg" to fix?.let { f -> app.map.lastLocation?.takeIf { r -> r.latitude != f.latitude || r.longitude != f.longitude }?.let { r -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.bearingDeg(r.latitude, r.longitude, f.latitude, f.longitude)) } },
+                "aheadOfRawFixM" to fix?.let { f -> raw?.let { r -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(r.latitude, r.longitude, f.latitude, f.longitude) * 10) / 10.0 } },
+                "aheadBearingDeg" to fix?.let { f -> raw?.takeIf { r -> r.latitude != f.latitude || r.longitude != f.longitude }?.let { r -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.bearingDeg(r.latitude, r.longitude, f.latitude, f.longitude)) } },
                 "sweptFromViewM" to h?.let { s -> fix?.takeIf { point == null }?.let { f -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(s.lat, s.lon, f.latitude, f.longitude)) } },
             ),
             "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name, "tagM" to p.tagM, "altM" to p.altM) },
