@@ -1,5 +1,5 @@
 ---
-verified: 2026-11-27
+verified: 2026-11-29
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
@@ -17,6 +17,8 @@ powershell -ExecutionPolicy Bypass -File tools\android-emu.ps1 -Build -Avd dysto
 python -I tools/android-check.py --port 8694 --serial emulator-5570 --views-file tools/android-tour.txt --out out/t28a/tour.png
 powershell -ExecutionPolicy Bypass -File tools\android-emu.ps1 -Avd dystopo35-T28a -AvdHome E:\dystopo-avd -EmuPort 5570 -Port 8694 -Stop -Delete   # kill it, drop the forward, delete the AVD
 ```
+
+**The laned sweep's two emulators (T402).** `tools/sweep-lanes.ps1` holds both of the cap's slots: the `debug` lane on console 5640 (`-DebugEmuPort`; host ports `-DebugPort` 8990 to 8993 and servers `-DebugBasePort` 8980 to 8987, `sweep.ps1`'s defaults) with AVD `<Avd>-debug`, and the `release` lane on console 5650 (`-ReleaseEmuPort`; `-ReleasePort` 9420 to 9423, `-ReleaseBasePort` 9400 to 9407) with AVD `<Avd>-release` (`<Avd>` is `dystopo35-sweep-<yyyyMMdd>` unless given, under `-AvdHome`, `E:\dystopo-avd` here); the `jvm` lane's servers take `-JvmBasePort` 9440 to 9447. `bothunits`' second emulator (`<Avd>-debug-b`, console 5642, forward 8992) boots only in the solo window, after the release lane has stopped and deleted its emulator, so the sweep never asks for a third slot; each AVD is deleted when its lane ends. Nothing else may hold an emulator while it runs: another agent's emulator takes a slot a lane waits for (`-WaitForSlot`).
 
 ## The emulator cap (T190)
 

@@ -147,3 +147,22 @@ certificate and the version read from the file; `meta.json` `apkFrom`). With no 
 `features`, `features-sky` and `apk-strings`, on a fresh AVD only (an AVD of `-Avd`'s name that exists is refused);
 `-PrevRelease` defaults to the release published before the tag; `update` is refused (it builds the tree). Test:
 `python -I tools/test_sweep_from_draft.py`. <!-- end T400 -->
+
+T402, the closing sweep in lanes: `powershell -ExecutionPolicy Bypass -File tools\sweep-lanes.ps1 -Prev <the last
+release's sweep folder>` (with `-First`, `-DiffArgs`, `-NoDaemon`, `-DataDir`, `-PrevRelease`, `-Skip` as for
+`sweep.ps1`; `-ListLanes` prints the plan as JSON). It builds once (`sweep.ps1 -BuildOnly`: the debug APK and the
+devtool, server and tilebuild installs, the release copies and the `update` part's second release, into
+`<sweep>\apk`), then runs three `sweep.ps1 -Prebuilt` lanes at once into `<sweep>\lanes\<lane>`: `debug` (the debug-build
+device parts on console 5640, AVD `<Avd>-debug`), `release` (the release-build device parts on console 5650, AVD
+`<Avd>-release`) and `jvm` (`check` and the parts without a device, beside no build). `bothunits` and `startup` wait in
+the debug lane for the solo window, which opens when the other two lanes have ended: `bothunits`' second emulator is
+the cap's other slot, and `startup` keeps its one-lane budget by running with nothing beside it. The lanes' folders are
+then merged into one sweep folder (`steps.tsv` with a lane column, every file at its one-lane path; a file two lanes
+wrote differently keeps the second as `<name>.<lane><ext>`), and `-SummaryOnly` writes the one `summary.json`, sheet and
+diff: the same shape plus `lane` per part, `alsoIn` on `device-boot` (each device lane boots), `lanes` (per lane its
+wall seconds, exit, the guard's peak and reboots, the solo wait; the `build` entry its three builds' seconds) and
+`wallSeconds`. Inside a lane the retry, the guard, the ceilings and `-RerunOf` are `sweep.ps1`'s; a counted rerun is
+`sweep.ps1 -Only <parts> -RerunOf <the laned folder>` as before. With `-FromDraft` or `-Apk` the runner runs one
+`sweep.ps1` (the draft's check is one lane). Tests: `python -I tools/test_sweep_lanes.py` (the plan, the refusals) and
+`python -I tools/test_sweep_summary.py` (the merge and its summary). Measured times: `release-realism.md`, The laned
+sweep. <!-- end T402 -->
