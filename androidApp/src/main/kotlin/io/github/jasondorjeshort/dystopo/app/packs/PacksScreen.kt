@@ -451,7 +451,7 @@ private fun CatalogRow(r: PackCatalogClient.Row, onShow: () -> Unit, onDownload:
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText(p.name, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
             if (halted != null) BasicText(halted.uppercase(Locale.US), style = TextStyle(color = if (halted == DownloadStatus.WORD_STOPPED) Bad else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold))
-            else BasicText(CatalogOverlay.statusText(r.status).uppercase(Locale.US), style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+            else BasicText(CatalogOverlay.statusText(r).uppercase(Locale.US), style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold))
         }
         BasicText(DownloadStatus.sizeText(p.bytes), style = TextStyle(color = Ink, fontSize = 14.sp))
         if (PacksUi.detail == key) {

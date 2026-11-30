@@ -233,7 +233,7 @@ object AreaDownload {
     private val recent = java.util.concurrent.ConcurrentLinkedDeque<Map<String, Any?>>()
 
     /** T140 (T136's follow-up): `recent` without the job shown above it, which ends up first in it once it finishes. */
-    fun json(): Map<String, Any?>? = job?.let { j -> j.json() + ("recent" to recentWithout(recent.toList(), j.id, j.finishedAt)) }
+    fun json(): Map<String, Any?>? = job?.let { j -> j.json() + ("recent" to recentWithout(recent.toList(), j.id, j.finishedAt)) + ("queued" to queued) } // T406: queued
 
     /** T140, T152: the tiles the tile cache's index holds comfortably in this process's heap ([AreaLimit.maxTiles]); never a refusal. */
     fun heapTiles(): Long = AreaLimit.maxTiles(Runtime.getRuntime().maxMemory())
@@ -262,6 +262,45 @@ object AreaDownload {
         j.stalled = reason
         return true
     }
+
+    // T406: the user's start of an area already on the phone (Update, Download again, Retry) while another area downloads.
+    /** T406: the records whose start waits for the area download running now, oldest first (in memory: a process that ends drops them). */
+    private val queue = LinkedHashSet<String>()
+
+    /** T406: the ids [startOrQueue] queued, in the order they start. */
+    val queued: List<String> get() = synchronized(queue) { queue.toList() }
+
+    /**
+     * T406: [r]'s download started now ([start]), or, while another area's download runs, queued behind it (one area download
+     * at a time stays the rule): the run's end starts the oldest one queued ([startQueued]). The answer of a queued one has
+     * `queued` (its id) and `behind` (the running job's id). A box is a region pack's download and never waits here.
+     */
+    @Synchronized
+    fun startOrQueue(r: Areas.Record): Map<String, Any?> {
+        val running = job?.takeIf { it.running }
+        if (running != null && running.id != r.id && r.area.shape !is AreaShape.Box) {
+            synchronized(queue) { queue += r.id }
+            Log.i(Areas.TAG, "area ${r.name}: queued behind ${running.name}")
+            return linkedMapOf("kind" to r.area.kind, "queued" to r.id, "behind" to running.id, "position" to queued.indexOf(r.id) + 1)
+        }
+        synchronized(queue) { queue -= r.id }
+        return start(r.area, r.name, r.tripId)
+    }
+
+    /** T406: drops [id] from the queue (its row's Remove, or the record removed); true when it was there. */
+    fun unqueue(id: String): Boolean = synchronized(queue) { queue.remove(id) }
+
+    /** T406: at a run's end, the oldest queued record that is still here started; one that cannot start is dropped and logged. */
+    @Synchronized
+    private fun startQueued() {
+        while (job?.running != true) {
+            val id = synchronized(queue) { queue.firstOrNull()?.also { queue.remove(it) } } ?: return
+            val r = Areas.get(id)?.takeIf { it.opaque == null } ?: continue
+            runCatching { start(r.area, r.name, r.tripId) }.onSuccess { Log.i(Areas.TAG, "area ${r.name}: queued start") }
+                .onFailure { Log.w(Areas.TAG, "area ${r.name}: the queued start failed: ${it.message}") }
+        }
+    }
+    // end T406
 
     /** T151: the resume check's start of [r]'s download, from its cursor when it has one ([start] does the rest). */
     fun resume(r: Areas.Record, trigger: String): Map<String, Any?> = start(r.area, r.name, r.tripId, trigger = trigger)
@@ -531,7 +570,9 @@ object AreaDownload {
                 runCatching { Areas.remove(j.id) }
             } else if (j.raise) raiseEnded(j) else Areas.update(j.id) { r ->
                 val ms = j.finishedAt - j.startedAt
-                r.copy(
+                // T406: an update of a whole area that the user stopped leaves it whole at its old versions: Saved, Update available.
+                val stoppedUpdate = j.state == "cancelled" && j.stateBefore == "done"
+                if (stoppedUpdate) r.copy(state = "done", error = null, cursor = null, autoResume = null) else r.copy(
                     state = when (j.state) { "done" -> "done"; "refused" -> j.stateBefore ?: "partial"; else -> j.state },
                     error = j.error ?: when {
                         j.capStopped && !lessDetailHelps(j.area) -> capStoppedLine(lessHelps = false) // T386 (T369's follow-up): the remedy that fits
@@ -557,6 +598,7 @@ object AreaDownload {
                         .let { a -> if (j.capStopped) (a ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, nextAt = 0L) else a }, // T369: not resumed by itself
                 )
             }
+            startQueued() // T406: a start the user queued behind this run goes first
             ResumeCheck.request(ResumeCheck.TRIGGER_DOWNLOAD_OVER) // T151: the next unfinished area, or this one after its backoff
             recent.addFirst(linkedMapOf("id" to j.id, "name" to j.name, "state" to j.state, "done" to j.done.get(), "planned" to j.planned.get(), "bytes" to j.bytes.get(), "finishedAt" to j.finishedAt, "ms" to j.finishedAt - j.startedAt))
             while (recent.size > 5) recent.pollLast()

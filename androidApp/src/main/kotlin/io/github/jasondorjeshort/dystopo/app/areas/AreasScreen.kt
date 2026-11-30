@@ -474,6 +474,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         off = manager.offNames(), // T342
         lowerings = Areas.lowerings, // T386
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
+        areaQueued = AreaDownload.queued.toSet(), // T406
     )
 }
 
@@ -499,10 +500,11 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
         // T361: the list stays open and the camera stays; the app opens on this map next time (the open view's pack candidate).
         OfflineMapList.START_HERE -> manager.activate(p ?: throw IllegalStateException("${row.id} is not a pack"), moveCamera = false)
             .also { io.github.jasondorjeshort.dystopo.app.PackView.activated(p) }
-        OfflineMapList.UPDATE -> if (p != null) manager.catalogClient.update(p).json() else record().let { r -> AreaDownload.start(r.area, r.name, r.tripId) }
-        OfflineMapList.DOWNLOAD_AGAIN -> record().let { r -> AreaDownload.start(r.area, r.name, r.tripId) }
+        // T406: an area's Update, Download again and Retry wait behind another area's download instead of failing
+        OfflineMapList.UPDATE -> if (p != null) manager.catalogClient.update(p).json() else AreaDownload.startOrQueue(record())
+        OfflineMapList.DOWNLOAD_AGAIN -> AreaDownload.startOrQueue(record())
         OfflineMapList.RETRY, OfflineMapList.RESUME_NOW -> when {
-            p == null -> record().let { r -> AreaDownload.start(r.area, r.name, r.tripId) }
+            p == null -> AreaDownload.startOrQueue(record())
             hasJob(p) -> manager.downloads.retry(p).json()
             else -> region.retry()
         }
@@ -522,6 +524,7 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
         OfflineMapList.REMOVE -> {
             val plan = OfflineMapList.removePlan(row, inputs) ?: throw IllegalStateException("${row.id} offers no Remove")
             val out = linkedMapOf<String, Any?>("plan" to plan.toString())
+            plan.cancelArea?.let { id -> out["areaStopped"] = AreaDownload.unqueue(id) || AreaDownload.cancel(id) } // T406: the area stays
             plan.tripRemove?.let { out["area"] = TripCorridors.userRemove(it) }
             plan.cancelJob?.let { out["jobCancelled"] = manager.downloads.cancel(it) }
             if (plan.cancelRegion) out["region"] = region.cancel()
