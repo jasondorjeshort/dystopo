@@ -230,6 +230,28 @@ does not leave it out (`leftOut` empty for it).
 
 - The look-down view: aircraft below, lakes and glaciers below, course-up, a world elevation overview for offline flights.
 
+## v0.1.50 hotfix and the routing proposal (planned 2026-12-01; the owner's reports on v0.1.48)
+
+The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing (across the country) still doesn't work. Even with limited roads from a low res map it feels like it should."; a screenshot of a large Less-detail area still refused at Update, reading "Waiting" over the cap sentence; "Download this area" offered inside a Full area, and a download offer for a search point at the far end of the country. T413 and T414 ship as v0.1.50-alpha after their verifiers; T412's proposal goes to an ADR and the routing wave after it.
+
+### T412. Proposal 0073: routes inside tile areas in two layers (full detail at the ends, a major-roads graph from the coarse zooms)
+**Goal:** the owner chose "Both layers" (2026-12-01, multiple choice): the bounded pass of 2026-11-29 for full detail near a route's ends, plus a major-roads graph from the z7 tiles for a long route's middle; the roads come "with each area" as their own row in Offline maps, and areas already on a phone get them by one tap (the owner, 2026-12-01, both by multiple choice). A proposal with measurements and a critic, then an ADR, before any build.
+**Owns:** `docs/design/proposals/0073-routes-in-tile-areas-two-layers.md` [no-check: on its branch until merged], its critic review and README line; the spike stays unmerged.
+**Done when:** the critic's objections answered, the owner's choices recorded, the ADR written.
+**Status:** proposal revised after the critic (0 blocking, 6 serious, 8 minor, all answered) on `task/T412` at 9b2a070c; the one-tap answer to go in, then the ADR.
+
+### T413. A large area whose earlier run stopped updates its elevation only
+**Goal:** the owner's large Less-detail area (v0.1.48) read "Waiting" over a stale cap sentence and was refused again: T407's elevation-only path applied to a `done` record only, so a record an earlier whole-area run left partial, failed or cancelled retried the whole area into the 3,000-tile cap.
+**Owns:** `androidApp/.../app/areas/` and its tests; the docs lines they touch.
+**Done when:** such a record reads "Update available", "Update queued", "Updating n%", "Saved", fetching elevation only, on an emulator from each state; a real cap refusal still says why; `check` green.
+**Status:** built on `task/T413` at 67387e43; verification next.
+
+### T414. No "Download this area" inside an area held at full detail; a far search point's offer named and clearable
+**Goal:** since T343 the button asked for routing at z10 and deeper, which a drawn area never holds, so it offered a download inside a Full area; a chosen search result offered "Download around here" from the far end of the country with nothing on screen showing the point.
+**Owns:** `androidApp/.../app/online/`, the search marker's offer in `androidApp/.../app/search/`, their tests, the docs lines they touch.
+**Done when:** inside a Full area the button reads "Already on this phone"; a Less area still offers the raise; a search point far from the view shows its name, distance, Show and Clear instead of the offer; `check` green.
+**Status:** built on `task/T414` at 62a00b4d; verification next.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
