@@ -55,6 +55,8 @@ past the one-pass builder's limit of about 1.2 million vertices (T149), so it ne
 partitions (its step C, which waits on the owner's z10 answer) or a graph a server ships, and direct mode has no
 server.
 
+Came up again: 2026-12-01, the owner (v0.1.48-alpha, after search was confirmed fixed on the phone): "Long routing (across the country) still doesn't work. Even with limited roads from a low res map it feels like it should." New: the owner chose, by multiple choice, "Both layers": the bounded pass above for full detail near a route's ends, plus a major-roads graph built from an area's coarse zooms (small enough for a phone at continental scale) for a long route's middle; a short proposal and critic settle how the two layers join before the build; after wave 52's release, task numbers from T412.
+
 Question: which way do routes inside an area kept as tiles go, now that one pass cannot build a city's graph on the
 phone?
 Options: (1) a bounded pass now, and the larger build as a proposal after it (recommended: the builder the app has
