@@ -83,7 +83,7 @@ object MapMarks {
     val TRIP_WATER = TripOverlay.SOURCE + WATER_SUFFIX
 
     /** The position puck's layers, named by [LongPressMenu]'s `puckMark` before this table is asked. */
-    val POSITION = Mark("position", "Your position", listOf(LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT), "#1a66d9", "map.marks")
+    val POSITION = Mark("position", "Your position", listOf(LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT, LocationPuck.FIX_DOT), "#1a66d9", "map.marks")
 
     private fun trackMark(key: String, name: String, kinds: Set<String>, layers: List<String>, colour: String) =
         Mark(key, name, layers, colour, "map.marks.track", "kind", kinds) { p, f -> named(name, p("id")?.let(f.trackName)) }

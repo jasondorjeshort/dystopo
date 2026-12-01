@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 class MapMarksTest {
     /** Every point layer of the overlays (the position, flights and the pack screen's label among them), by constant. */
     private val POINT_LAYERS = listOf(
-        LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT,
+        LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT, LocationPuck.FIX_DOT,
         SearchMarker.HALO, SearchMarker.DOT, SearchMarker.LABEL,
         NavMapLayer.TARGET, NavMapLayer.REJOIN,
         WayDownWatch.END,
