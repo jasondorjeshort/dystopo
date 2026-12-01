@@ -258,6 +258,11 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Done when:** a moving fix at driving and at flight speed with the Horizon view open shows no blank frame after the first sweep (a screenshot a second for 30 s), the sweeps counted in a debug route, `check` green.
 **Status: merged.** Verifier MERGE on d953212f: `check` green, 0 blank frames in the Horizon view and the Panorama driving and Flying on the emulator; follow-ups in the log entry.
 
+### T416. Update on a partly downloaded Full area from the direct sources still does nothing
+**Goal:** the owner, on v0.1.50, 2026-12-01: "Pressing update still does nothing however." A small Full-detail area from the direct sources (no server), about half its planned size held ("Counting the map tiles" on its detail line), "Older than the source. Update downloads the newer data."; tapping Update changes nothing and no refusal line appears. Find the silent path T413 did not cover (the vector share is far under T413's 99%, so the elevation-only rule does not apply; the direct sources' tile and byte limits; the count still running), then make the tap either start what it can or say why on the row.
+**Owns:** `androidApp/.../app/areas/` and its tests; the docs lines they touch.
+**Done when:** a fixture area in that state (Rainier, direct sources, partly held, stale) on an emulator: Update leads to "Update queued" or "Updating", or a written reason on the row, never nothing; T413's states still behave; `check` green.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
