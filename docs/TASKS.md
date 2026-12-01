@@ -244,7 +244,7 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Goal:** the owner's large Less-detail area (v0.1.48) read "Waiting" over a stale cap sentence and was refused again: T407's elevation-only path applied to a `done` record only, so a record an earlier whole-area run left partial, failed or cancelled retried the whole area into the 3,000-tile cap.
 **Owns:** `androidApp/.../app/areas/` and its tests; the docs lines they touch.
 **Done when:** such a record reads "Update available", "Update queued", "Updating n%", "Saved", fetching elevation only, on an emulator from each state; a real cap refusal still says why; `check` green.
-**Status:** built on `task/T413` at 67387e43; verification next.
+**Status: merged.** Verifier MERGE WITH NOTES on f650eee4 (three rounds): `check` green, elevation-only updates from stopped and refused states seen on the emulator, the net budget rule; follow-ups in the log entry.
 
 ### T414. No "Download this area" inside an area held at full detail; a far search point's offer named and clearable
 **Goal:** since T343 the button asked for routing at z10 and deeper, which a drawn area never holds, so it offered a download inside a Full area; a chosen search result offered "Download around here" from the far end of the country with nothing on screen showing the point.
