@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-01
+
+- T414: No "Download this area" inside an area held at full detail; a far search point's offer named and clearable
+
 ## v0.1.49-alpha (2026-12-01)
 
 ### 2026-12-01
