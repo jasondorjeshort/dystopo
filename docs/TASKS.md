@@ -143,7 +143,7 @@ both T409's; the moved position goes through a new `positionNow()` so waypoints,
 raw fix; there is no flying detector, so the flip reads the activity (Flying, picked or remembered); T408 is cut to
 peaks only (aircraft below, lakes and glaciers and course-up go to Later) with fixed caps. Allowance: the 7-day meter
 read 52 at planning (this session's usage file; resets 2026-12-04), two tasks at 1.5, 2 for the wave and 0.5 for the
-release: 5.5, adding up to 57.5, under the hold of 97.
+release: 5.5, adding up to 57.5, under the hold of 97. At the close (2026-12-01, v0.1.49-alpha published) the meter read 55 (three tasks with T411, one sweep with two counted reruns, a critic and a release; about 4.5M fresh tokens over the wave's agents: T408 3.1M and T409 2.8M with the critic and the sweep counted in both, T411 0.3M), inside the figure, so the per-task figure stands.
 
 ### T408. The Horizon view turned over: looking down from the air
 
