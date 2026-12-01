@@ -174,7 +174,38 @@ object HorizonUi {
     /** T408: the horizon the view stands on: at [point] (else the fix) under its summit rule, at its altitude ([altitudeFor]); null while swept. */
     fun horizonFor(point: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?, fix: android.location.Location?, down: Boolean): Gnss.HorizonState? {
         val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude) ?: return null
-        return Gnss.horizonAt(pos.first, pos.second, HorizonPlace.summitRule(point), altitudeFor(point, fix, down))
+        // T415: at the fix the view follows it (the last horizon stands in while the next is swept, the sweeps paced).
+        return Gnss.horizonAt(pos.first, pos.second, HorizonPlace.summitRule(point), altitudeFor(point, fix, down), follow = point == null)
+    }
+
+    /** T415: the horizon the view draws now with its peaks (the swap waits for the new one's names). */
+    @Volatile private var shown: Gnss.HorizonState? = null
+
+    /** T415: frames where the last skyline and its names stayed up while the new one's names were read. */
+    val namesHeld = java.util.concurrent.atomic.AtomicLong()
+
+    /**
+     * T415: the horizon to draw and its peaks ([wantPeaks]: the Peaks layer on). A new horizon followed from the fix is
+     * drawn once its peaks are read, so the skyline, the names and the list change in one frame; meanwhile the last one
+     * and its names stay up. A chosen point's, the first one, or one without a profile is drawn as it comes.
+     */
+    fun settle(fresh: Gnss.HorizonState?, wantPeaks: Boolean): Pair<Gnss.HorizonState?, HorizonData.Peaks?> {
+        if (fresh == null) {
+            shown = null
+            return null to null
+        }
+        val freshPeaks = if (wantPeaks) HorizonData.peaksFor(fresh) else null
+        val s = shown
+        if (!wantPeaks || freshPeaks != null || s == null || s === fresh || fresh.profile == null || !fresh.follow || !s.follow || s.aloft != fresh.aloft) {
+            shown = fresh
+            return fresh to freshPeaks
+        }
+        val kept = HorizonData.peaksKept(s) ?: run {
+            shown = fresh
+            return fresh to null
+        }
+        namesHeld.incrementAndGet()
+        return s to kept
     }
 
     /** T408: sets the chosen point's altitude (debug `altM=`; null: on the ground), the view staying where it stands. Main thread. */
@@ -304,7 +335,8 @@ fun HorizonScreen() {
     // T317: the point the view describes (the chosen one, else the fix), and the place line saying which.
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
     val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)
-    val h = HorizonUi.horizonFor(point, fix, down) // T397: a chosen point stands on its top; T408: at the altitude while flying
+    // T397: a chosen point stands on its top; T408: at the altitude while flying; T415: the skyline and its names swap together.
+    val (h, settledPeaks) = HorizonUi.settle(HorizonUi.horizonFor(point, fix, down), layers.peaks)
     val altM = HorizonUi.altitudeFor(point, fix, down)
     val horizon = h?.profile
     val fn = horizon?.let { p -> { az: Double -> p.angleAt(az) } }
@@ -316,7 +348,7 @@ fun HorizonScreen() {
     val now = System.currentTimeMillis()
     val sunNow = pos?.let { io.github.jasondorjeshort.dystopo.nav.Sun.position(it.first, it.second, now) }
     val sunDay = if (layers.sun && pos != null) HorizonData.sunFor(h?.takeIf { it.profile != null }, pos.first, pos.second, HorizonUi.date, now) else null
-    val peaks = if (layers.peaks && h != null) HorizonData.peaksFor(h) else null
+    val peaks = settledPeaks
     val flights = if (layers.flights) HorizonData.flightsFor(h, fix, skyRange, now) else null
     val pickedFlight = pickedFlight()
     val selected = HorizonUi.selected

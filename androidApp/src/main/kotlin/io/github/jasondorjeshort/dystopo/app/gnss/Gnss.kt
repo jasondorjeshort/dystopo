@@ -24,6 +24,7 @@ import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.app.terrain.TerrainRead
 import io.github.jasondorjeshort.dystopo.tiles.ShadeTiles
 import io.github.jasondorjeshort.dystopo.horizon.LookDown
+import io.github.jasondorjeshort.dystopo.horizon.SweepPacing
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
@@ -55,6 +56,12 @@ import java.util.concurrent.atomic.AtomicLong
  *   [LookDown.AIR_MIN_M] or more above the ground the sweep reaches [LookDown.RANGE_M] over [Horizon.windowsAloft]'s
  *   coarse windows. A kept horizon answers only a call at the same height ([LookDown.sameHeight]) within a distance that
  *   grows with the height ([LookDown.moveThresholdM]); while the next is swept, the last one aloft stands in for it.
+ * - T415: **a view following the fix** (`follow`: the Horizon view at the fix, on foot, driving or looking down) is never
+ *   cleared: while the next horizon is swept the last one followed stands in ([standIn]), so nothing blanks between two
+ *   sweeps. The sweeps are paced ([SweepPacing]): one at a time, the latest position winning (an ask made while one waits
+ *   replaces it); the next no sooner than 1.5 times the last sweep's time after the last start, never under 1 s (5 s while
+ *   Flying); on the ground a kept horizon answers within a distance that grows with its nearest ridge (100 m to 1 km).
+ *   `GET /horizon` and `GET /gnss` report it as `pacing` ([pacingJson]).
  */
 object Gnss {
     /** The horizon is worked out again once the phone is this far from where it was, metres. */
@@ -361,10 +368,30 @@ object Gnss {
         /** T408: the observer's height above the ground it was swept at (eye height on foot), or null without a profile. */
         val heightM: Double? get() = profile?.observerHeightM
 
+        /** T415: when it was made (`elapsedRealtime`, ms). */
+        val atMs: Long = SystemClock.elapsedRealtime()
+
+        /** T415: when it was last returned to a caller (`elapsedRealtime`, ms): a stand-in's age counts from here. */
+        @Volatile var usedMs: Long = atMs
+
+        /** T415: swept for a view following the fix (it may stand in while the next is swept, [standIn]). */
+        @Volatile var follow: Boolean = false
+
+        /** T415: the nearest significant ridge, metres ([SweepPacing.nearestRidgeM]), or null. */
+        val nearestRidgeM: Double? by lazy { profile?.let { SweepPacing.nearestRidgeM(it.distanceM) } }
+
+        /**
+         * T415: how far a call may be from this and still be answered by it, metres: aloft [LookDown.moveThresholdM] by the
+         * height; on the ground 100 m, or for a view following the fix ([follow]) a distance that grows with the nearest ridge
+         * ([SweepPacing.moveThresholdM]).
+         */
+        fun moveThresholdM(follow: Boolean): Double =
+            if (aloft) LookDown.moveThresholdM(heightM) else if (follow) SweepPacing.moveThresholdM(nearestRidgeM) else LookDown.moveThresholdM(null)
+
         /** T408: whether this answers a call at [lat], [lon] under [summit] at altitude [altM] ([LookDown]'s cache rules). */
-        fun answers(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double?): Boolean =
+        fun answers(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double?, follow: Boolean = false): Boolean =
             this.summit == summit && LookDown.sameHeight(this.altM, altM, heightM) &&
-                TrackStats.distanceM(this.lat, this.lon, lat, lon) < LookDown.moveThresholdM(heightM.takeIf { aloft })
+                TrackStats.distanceM(this.lat, this.lon, lat, lon) < moveThresholdM(follow)
 
         /** T340: read again now: a map opened or closed since, or the network came back and this one lacks cells (a "none" included). */
         fun stale(now: TerrainRead.Epoch = TerrainRead.epoch()): Boolean = epoch?.stale(now, profile != null && read?.complete != false) == true
@@ -376,7 +403,6 @@ object Gnss {
      * least recently used goes, never the one near the phone's position.
      */
     private val horizons = ArrayList<HorizonState>()
-    @Volatile private var horizonPending = false
     private val horizonThread = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-gnss-horizon").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
     val horizonSweeps = AtomicLong()
 
@@ -398,7 +424,7 @@ object Gnss {
     /** The horizon at the phone's position (starting its sweep when none is near), or null while it is worked out. */
     fun horizonAtPhone(): HorizonState? {
         val p = position() ?: return null
-        return horizonAt(p.latitude, p.longitude)
+        return horizonAt(p.latitude, p.longitude, follow = true)
     }
 
     /**
@@ -407,32 +433,141 @@ object Gnss {
      * default, for the phone's position and every caller that is not the Horizon view at a chosen point); a kept horizon
      * answers only a call under the same rule.
      */
-    fun horizonAt(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null, altM: Double? = null): HorizonState? {
+    fun horizonAt(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null, altM: Double? = null, follow: Boolean = false): HorizonState? {
         val now = TerrainRead.epoch()
         synchronized(horizons) {
             horizons.removeAll { it.stale(now) } // T340: no "none" or partial answer kept past a map opening or closing or the network returning
-            val i = horizons.indexOfFirst { it.answers(lat, lon, summit, altM) } // T408: by height too
+            val i = horizons.indexOfFirst { it.answers(lat, lon, summit, altM, follow) } // T408: by height too; T415: farther from a far ridge
             if (i >= 0) {
                 val h = horizons.removeAt(i)
                 horizons.add(0, h)
+                h.usedMs = SystemClock.elapsedRealtime()
+                if (follow) thresholdM = h.moveThresholdM(true)
                 return h
             }
         }
-        if (!horizonPending) {
-            horizonPending = true
-            horizonThread.execute {
-                try {
-                    keep(sweep(lat, lon, summit, altM))
-                } finally {
-                    horizonPending = false
-                }
-            }
-        }
+        ask(Ask(lat, lon, summit, altM, follow))
+        // T415: a view following the fix keeps the last horizon it followed until the next is swept (never cleared).
+        if (follow) standIn(lat, lon, summit, altM)?.let { standIns.incrementAndGet(); return it }
         // T408: aloft, the last horizon from the air stands in while the next is swept (at 250 m/s the view would blank for
         // the sweep's time every few kilometres otherwise).
         if (altM != null) synchronized(horizons) { return horizons.firstOrNull { it.aloft && it.summit == summit && it.profile != null } }
         return null
     }
+
+    /**
+     * T415: the newest horizon followed with a profile, under the same rule and on the same side of on foot and at an
+     * altitude, used (answered or stood in) within [SweepPacing.STAND_IN_MAX_AGE_MS] and within [SweepPacing.standInMaxM]
+     * (5 km; 50 km aloft or while Flying); or null. Its age counts from its last return, so one slow sweep (minutes cold)
+     * never lets it go while the view is open.
+     */
+    private fun standIn(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double?): HorizonState? {
+        val t = SystemClock.elapsedRealtime()
+        return synchronized(horizons) {
+            (horizons + listOfNotNull(lastFollowed)).filter {
+                it.follow && it.profile != null && it.summit == summit && (it.altM == null) == (altM == null) && t - it.usedMs < SweepPacing.STAND_IN_MAX_AGE_MS &&
+                    TrackStats.distanceM(it.lat, it.lon, lat, lon) < SweepPacing.standInMaxM(it.aloft || flying())
+            }.maxByOrNull { it.atMs }?.also { it.usedMs = t }
+        }
+    }
+
+    // ---- T415: the pacing ----
+
+    /** A sweep asked for: the latest wins. */
+    private class Ask(val lat: Double, val lon: Double, val summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, val altM: Double?, val follow: Boolean) {
+        fun same(o: Ask): Boolean = summit == o.summit && follow == o.follow && altM == o.altM && TrackStats.distanceM(lat, lon, o.lat, o.lon) < 1.0
+    }
+
+    /**
+     * T415: the last horizon swept for a view following the fix, kept beside [horizons] so it stands in even when T340's
+     * staleness (a map opened or closed, the network back) dropped it from them: it is drawn until the next is swept, never
+     * answered as current. One reference: no growth per sweep.
+     */
+    @Volatile private var lastFollowed: HorizonState? = null
+
+    private val askLock = Any()
+    private var asked: Ask? = null
+    private var draining = false
+    @Volatile private var lastStartMs: Long? = null
+
+    /** T415: the last sweep's time, ms (null before any). */
+    @Volatile var lastSweepMs: Long? = null
+        private set
+
+    /** T415: asks replaced by a newer one at another place before their sweep started. */
+    val sweepsReplaced = AtomicLong()
+
+    /** T415: sweeps held back by the interval (each waited, then swept the latest ask). */
+    val sweepsHeld = AtomicLong()
+
+    /** T415: asks that found a kept horizon answering them once their turn came (no sweep). */
+    val sweepsSkipped = AtomicLong()
+
+    /** T415: calls answered by the last horizon followed while the next was swept. */
+    val standIns = AtomicLong()
+
+    /** T415: the distance the horizon followed last answers within, metres. */
+    @Volatile var thresholdM: Double = HORIZON_MOVE_M
+        private set
+
+    /** T415: the interval the next sweep following the fix waits for (from the last start), ms. */
+    fun intervalMs(): Long = SweepPacing.intervalMs(lastSweepMs, flying())
+
+    private fun ask(a: Ask) {
+        synchronized(askLock) {
+            asked?.let { if (!it.same(a)) sweepsReplaced.incrementAndGet() }
+            asked = a
+            if (draining) return
+            draining = true
+        }
+        horizonThread.execute(::drain)
+    }
+
+    /** One sweep at a time on [horizonThread]: a follow ask waits out the interval, then the latest ask is swept. */
+    private fun drain() {
+        try {
+            while (true) {
+                val first = synchronized(askLock) {
+                    asked ?: run {
+                        draining = false
+                        null
+                    }
+                } ?: return
+                if (first.follow) {
+                    val wait = SweepPacing.waitMs(SystemClock.elapsedRealtime(), lastStartMs, intervalMs())
+                    if (wait > 0) {
+                        sweepsHeld.incrementAndGet()
+                        Thread.sleep(wait)
+                    }
+                }
+                val a = synchronized(askLock) { asked.also { asked = null } } ?: continue
+                val answered = synchronized(horizons) { horizons.any { it.answers(a.lat, a.lon, a.summit, a.altM, a.follow) } }
+                if (answered) {
+                    sweepsSkipped.incrementAndGet()
+                    continue
+                }
+                lastStartMs = SystemClock.elapsedRealtime()
+                val h = sweep(a.lat, a.lon, a.summit, a.altM)
+                h.follow = a.follow
+                lastSweepMs = h.ms
+                if (a.follow) {
+                    thresholdM = h.moveThresholdM(true)
+                    if (h.profile != null) lastFollowed = h
+                }
+                keep(h)
+            }
+        } catch (t: Throwable) {
+            synchronized(askLock) { draining = false }
+            throw t
+        }
+    }
+
+    /** T415: `pacing` in `GET /horizon` and `GET /gnss`: the sweeps, their last time, the interval and the threshold. */
+    fun pacingJson(): Map<String, Any?> = linkedMapOf(
+        "sweeps" to horizonSweeps.get(), "lastSweepMs" to lastSweepMs, "intervalMs" to intervalMs(), "thresholdM" to Math.round(thresholdM),
+        "replaced" to sweepsReplaced.get(), "held" to sweepsHeld.get(), "skipped" to sweepsSkipped.get(), "standIns" to standIns.get(),
+        "flying" to flying(), "kept" to horizonsKept,
+    )
 
     private fun keep(h: HorizonState) {
         val p = position()
@@ -572,6 +707,7 @@ object Gnss {
             "horizon" to horizonJson(h),
             "horizonReason" to if (h == null) (if (position() == null) GnssText.NO_POSITION else GnssText.HORIZON_WORKING) else h.reason,
             "horizonSweeps" to horizonSweeps.get(), "horizonsKept" to horizonsKept, // T321
+            "pacing" to pacingJson(), // T415
             "orientation" to io.github.jasondorjeshort.dystopo.app.AppSettings.skyPlot.key,
             "headingDeg" to GnssUi.headingDeg()?.let(::r1),
             "drawn" to GnssUi.drawn,
