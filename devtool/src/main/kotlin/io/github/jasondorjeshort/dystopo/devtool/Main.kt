@@ -64,6 +64,6 @@ fun main(args: Array<String>) = useUtf8Output().let { Devtool() }
     // end T258
     // T311: the Flights layer's route table and the layer on the replay (or one live poll).
     .subcommands(AircraftRoutesCommand(), AircraftCommand())
-    .subcommands(CoarseGraphSpikeCommand()) // T412 measurement spike
+    .subcommands(CoarseGraphSpikeCommand(), AbJoinSpikeCommand()) // T412 measurement spike
     // end T311
     .main(args)

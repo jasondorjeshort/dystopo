@@ -59,6 +59,7 @@ class CoarseGraphSpikeCommand : CliktCommand(name = "spike-coarse-graph") {
     private val snapKm by option("--snap-km").double().default(25.0)
     private val tag by option("--tag").default("west")
     private val snapUnitsOpt by option("--snap-units", help = "0 = today's 1 m; else tile units").default("0,1,2,4")
+    private val healOpt by option("--heal-m", help = "dead-end heal distances in metres (0 = none)").default("0")
     private val maxTiles by option("--max-tiles").int().default(600)
 
     override fun run() {
@@ -98,7 +99,7 @@ class CoarseGraphSpikeCommand : CliktCommand(name = "spike-coarse-graph") {
             val reader = PmtilesReader.open(FileRangeSource(pm), Gzip.decompressors)
 
             val survey = survey(reader, z)
-            for (su in snapUnitsOpt.split(',').map { it.trim().toDouble() }) {
+            for (su in snapUnitsOpt.split(',').map { it.trim().toDouble() }) for (hm in healOpt.split(',').map { it.trim().toDouble() }) {
             // Build, with a heap sampler.
             val rt = Runtime.getRuntime()
             repeat(3) { System.gc(); Thread.sleep(50) }
@@ -107,7 +108,7 @@ class CoarseGraphSpikeCommand : CliktCommand(name = "spike-coarse-graph") {
             val runningA = java.util.concurrent.atomic.AtomicBoolean(true)
             val sampler = Thread { while (runningA.get()) { val u = rt.totalMemory() - rt.freeMemory(); peakA.accumulateAndGet(u) { a, b -> maxOf(a, b) }; Thread.sleep(2) } }.apply { isDaemon = true; start() }
             val t0 = System.nanoTime()
-            val builder = RoutingGraphBuilder(snapUnits = su).withClock { System.nanoTime() / 1_000_000 }
+            val builder = RoutingGraphBuilder(snapUnits = su, healM = hm).withClock { System.nanoTime() / 1_000_000 }
             val graph = builder.build(reader, pm.name)
             val buildMs = (System.nanoTime() - t0) / 1_000_000
             runningA.set(false); sampler.join(); val peak = peakA.get()
@@ -116,7 +117,7 @@ class CoarseGraphSpikeCommand : CliktCommand(name = "spike-coarse-graph") {
             val tiledBytes = GraphTileFile.encode(graph).size
 
             val row = linkedMapOf<String, Any?>(
-                "zoom" to z, "snapUnits" to su, "survey" to survey, "tiles" to count, "fetched" to fetched, "cached" to cached, "fetchBytes" to fetchBytes, "fetchMs" to fetchMs,
+                "zoom" to z, "snapUnits" to su, "healM" to hm, "healed" to builder.healed, "survey" to survey, "tiles" to count, "fetched" to fetched, "cached" to cached, "fetchBytes" to fetchBytes, "fetchMs" to fetchMs,
                 "archiveBytes" to pm.length(), "nodes" to graph.nodeCount, "edges" to graph.edgeCount,
                 "inputVertices" to st.inputVertices, "vertices" to st.vertices, "crossings" to st.crossings, "features" to st.features,
                 "graphBytes" to encoded, "graphTileFileBytes" to tiledBytes, "buildMs" to buildMs,
@@ -134,6 +135,7 @@ class CoarseGraphSpikeCommand : CliktCommand(name = "spike-coarse-graph") {
             row["components"] = classSets.mapValues { (_, set) -> components(graph, set).summary() }
             val comp = components(graph, classSets.getValue("+primary"))
             row["deadEnds"] = deadEnds(graph, comp, z, w, s, e, n)
+            row["deadEndsToAnyLine"] = deadEndsAny(graph, w, s, e, n)
             // Routes.
             val router = TileRouter(WholeGraph(graph))
             val routes = ArrayList<Map<String, Any?>>()
@@ -159,7 +161,7 @@ class CoarseGraphSpikeCommand : CliktCommand(name = "spike-coarse-graph") {
                 }
             }
             row["routes"] = routes
-            val png = File(outDir, "$tag-z$z-s$su.png")
+            val png = File(outDir, "$tag-z$z-s$su-h${hm.toInt()}.png")
             draw(graph, comp, drawn, z, w, s, e, n, png)
             row["png"] = png.path
             perZoom += row
@@ -254,6 +256,40 @@ class CoarseGraphSpikeCommand : CliktCommand(name = "spike-coarse-graph") {
         }
         return linkedMapOf("atBoxEdge" to atBox, "atTileBorder" to atTileBorder, "interior" to interior,
             "otherComponentWithin_50_200_1000_5000m" to nearMiss.toList(), "ofThoseAtTileBorder" to nearMissTileBorder.toList())
+    }
+
+    /** Degree-1 nodes away from the box edge, by distance to the nearest point of any edge not touching them. */
+    private fun deadEndsAny(g: RoutingGraph, w: Double, s: Double, e: Double, n: Double): Map<String, Any?> {
+        val deg = IntArray(g.nodeCount)
+        for (k in 0 until g.edgeCount) if (g.edgeFrom[k] != g.edgeTo[k]) { deg[g.edgeFrom[k]]++; deg[g.edgeTo[k]]++ }
+        val cellDeg = 0.02
+        fun key(i: Long, j: Long) = (i shl 32) xor (j and 0xffffffffL)
+        val grid = HashMap<Long, MutableList<DoubleArray>>() // lat, lon, edge
+        for (k in 0 until g.edgeCount) for (p in 0 until g.pointCount(k) - 1) {
+            val la = g.pointLatE6(k, p) / 1e6; val lo = g.pointLonE6(k, p) / 1e6
+            val lb = g.pointLatE6(k, p + 1) / 1e6; val lob = g.pointLonE6(k, p + 1) / 1e6
+            val steps = maxOf(1, (TrackStats.distanceM(la, lo, lb, lob) / 100).toInt())
+            for (i in 0..steps) {
+                val f = i.toDouble() / steps; val lat = la + (lb - la) * f; val lon = lo + (lob - lo) * f
+                grid.getOrPut(key(floor(lat / cellDeg).toLong(), floor(lon / cellDeg).toLong())) { ArrayList() } += doubleArrayOf(lat, lon, k.toDouble())
+            }
+        }
+        val radii = doubleArrayOf(100.0, 250.0, 500.0, 1000.0, 2000.0)
+        val counts = IntArray(radii.size); var interior = 0
+        for (v in 0 until g.nodeCount) {
+            if (deg[v] != 1) continue
+            val lat = g.nodeLat[v] / 1e6; val lon = g.nodeLon[v] / 1e6
+            if (lat - s < 0.03 || n - lat < 0.03 || lon - w < 0.04 || e - lon < 0.04) continue
+            interior++
+            var best = Double.MAX_VALUE
+            val ci = floor(lat / cellDeg).toLong(); val cj = floor(lon / cellDeg).toLong()
+            for (di in -1..1) for (dj in -1..1) for (q in grid[key(ci + di, cj + dj)].orEmpty()) {
+                val k = q[2].toInt(); if (g.edgeFrom[k] == v || g.edgeTo[k] == v) continue
+                val d = TrackStats.distanceM(lat, lon, q[0], q[1]); if (d < best) best = d
+            }
+            for (i in radii.indices) if (best <= radii[i]) counts[i]++
+        }
+        return linkedMapOf("interior" to interior, "anyLineWithin_100_250_500_1000_2000m" to counts.toList())
     }
 
     private fun draw(g: RoutingGraph, c: Comp, routes: List<List<Pair<Double, Double>>>, z: Int, w: Double, s: Double, e: Double, n: Double, file: File) {

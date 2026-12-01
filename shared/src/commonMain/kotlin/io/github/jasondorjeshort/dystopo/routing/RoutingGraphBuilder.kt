@@ -122,7 +122,16 @@ class RoutingGraphBuilder(
     private val progress: (Int, Int) -> Unit = { _, _ -> },
     /** T412 spike: when over 0, the snap and crossing tolerance in tile units of the read zoom instead of [SNAP_M]. */
     private val snapUnits: Double = 0.0,
+    /**
+     * T412 spike: when over 0, a dangling end of a primary-or-larger line is joined to the nearest point ahead of it
+     * (within 60 degrees of its heading) on another primary-or-larger line within this many metres (interchanges whose
+     * ramps the coarse zooms drop).
+     */
+    private val healM: Double = 0.0,
 ) {
+    /** T412 spike: dangling ends joined by [healM]. */
+    var healed = 0
+        private set
     var stats: GraphBuildStats? = null
         private set
 
@@ -307,7 +316,8 @@ class RoutingGraphBuilder(
         }
         val vertexCountBeforeCrossings = verts.x.size
         // 3. Crossings.
-        val crossed = timed("crossings") { addCrossings(lines, acc.attrs, verts, tol) }
+        val crossed0 = timed("crossings") { addCrossings(lines, acc.attrs, verts, tol) }
+        val crossed = if (healM > 0) heal(crossed0, acc.attrs, verts, healM / acc.metersPerUnit) else crossed0
         // 4. Split at junctions.
         val occ = IntArray(verts.x.size)
         val isEnd = BooleanArray(verts.x.size)
@@ -514,6 +524,75 @@ class RoutingGraphBuilder(
      * sharing one. Segments are bucketed in a grid; a pair is handled in the cell holding its
      * intersection point only, so each crossing is found once.
      */
+    /** T412 spike: see [healM]; [maxU] in units. Appends one connector line (and its attrs) per joined end. */
+    private fun heal(lines: List<IntArray>, attrs: ArrayList<WayAttrs>, verts: Vertices, maxU: Double): List<IntArray> {
+        val use = IntArray(verts.x.size)
+        for (l in lines) if (l.size >= 2) for (v in l) use[v]++
+        val cell = maxU
+        fun key(cx: Long, cy: Long) = (cx shl 32) xor (cy and 0xFFFFFFFFL)
+        val grid = HashMap<Long, MutableList<Long>>()
+        fun major(li: Int) = attrs[li].cls.code >= WayClass.PRIMARY.code
+        for ((li, l) in lines.withIndex()) {
+            if (!major(li) || l.size < 2) continue
+            for (k in 0 until l.size - 1) {
+                val ax = verts.x[l[k]]; val ay = verts.y[l[k]]; val bx = verts.x[l[k + 1]]; val by = verts.y[l[k + 1]]
+                val cx0 = floor(min(ax, bx) / cell).toLong(); val cx1 = floor(max(ax, bx) / cell).toLong()
+                val cy0 = floor(min(ay, by) / cell).toLong(); val cy1 = floor(max(ay, by) / cell).toLong()
+                for (cy in cy0..cy1) for (cx in cx0..cx1) grid.getOrPut(key(cx, cy)) { ArrayList(2) } += (li.toLong() shl 32) or k.toLong()
+            }
+        }
+        val inserts = HashMap<Long, MutableList<Pair<Double, Int>>>()
+        val extra = ArrayList<IntArray>()
+        for ((li, l) in lines.withIndex()) {
+            if (!major(li) || l.size < 2) continue
+            for (end in intArrayOf(0, l.size - 1)) {
+                val v = l[end]
+                if (use[v] != 1) continue
+                val prev = l[if (end == 0) 1 else l.size - 2]
+                var dx = verts.x[v] - verts.x[prev]; var dy = verts.y[v] - verts.y[prev]
+                val dl = sqrt(dx * dx + dy * dy); if (dl == 0.0) continue
+                dx /= dl; dy /= dl
+                val px = verts.x[v]; val py = verts.y[v]
+                var best = maxU; var bestSeg = -1L; var bestT = 0.0
+                val cx = floor(px / cell).toLong(); val cy = floor(py / cell).toLong()
+                for (oy in -1L..1L) for (ox in -1L..1L) for (sg in grid[key(cx + ox, cy + oy)].orEmpty()) {
+                    val lj = (sg shr 32).toInt(); val k = (sg and 0xFFFFFFFFL).toInt()
+                    if (lj == li) continue
+                    val a = lines[lj][k]; val b = lines[lj][k + 1]
+                    if (a == v || b == v) continue
+                    val ax = verts.x[a]; val ay = verts.y[a]; val rx = verts.x[b] - ax; val ry = verts.y[b] - ay
+                    val len2 = rx * rx + ry * ry; if (len2 == 0.0) continue
+                    val t = (((px - ax) * rx + (py - ay) * ry) / len2).coerceIn(0.0, 1.0)
+                    val qx = ax + t * rx - px; val qy = ay + t * ry - py
+                    val d = sqrt(qx * qx + qy * qy)
+                    if (d >= best || d == 0.0) continue
+                    if ((qx * dx + qy * dy) / d < 0.5) continue // not ahead of the end
+                    best = d; bestSeg = sg; bestT = t
+                }
+                if (bestSeg < 0) continue
+                val lj = (bestSeg shr 32).toInt(); val k = (bestSeg and 0xFFFFFFFFL).toInt()
+                val a = lines[lj][k]; val b = lines[lj][k + 1]
+                val w = verts.id(verts.x[a] + bestT * (verts.x[b] - verts.x[a]), verts.y[a] + bestT * (verts.y[b] - verts.y[a]))
+                if (w == v) continue
+                if (w != a && w != b) inserts.getOrPut(bestSeg) { ArrayList(1) } += bestT to w
+                extra += intArrayOf(v, w)
+                attrs += attrs[li]
+                use[v]++
+                healed++
+            }
+        }
+        val out = lines.mapIndexed { li, l ->
+            val out = IntList(l.size + 2)
+            for (k in l.indices) {
+                if (out.size == 0 || out[out.size - 1] != l[k]) out.add(l[k])
+                if (k == l.size - 1) break
+                inserts[(li.toLong() shl 32) or k.toLong()]?.sortedBy { it.first }?.forEach { (_, v) -> if (out[out.size - 1] != v) out.add(v) }
+            }
+            out.toArray()
+        }
+        return out + extra
+    }
+
     private fun addCrossings(lines: List<IntArray>, attrs: List<WayAttrs>, verts: Vertices, tol: Double): List<IntArray> {
         // T412 spike: at coarse zooms 60 m is a fraction of a tile unit and a long segment spans millions of cells; never under 16 units.
         val cell = max(max(CROSSING_CELL_M / (SNAP_M / tol), tol * 4), 16.0)
