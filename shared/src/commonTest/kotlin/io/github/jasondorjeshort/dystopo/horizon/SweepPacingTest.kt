@@ -37,6 +37,25 @@ class SweepPacingTest {
     }
 
     @Test
+    fun aColdSlowSweepNeverHoldsTheNextPastTheStandInsAge() {
+        // The verifier's case: a cold first sweep of 172 s gave a 258 s interval, past the stand-in's 120 s.
+        assertEquals(SweepPacing.MAX_INTERVAL_MS, SweepPacing.intervalMs(172_000L, false))
+        assertEquals(SweepPacing.MAX_INTERVAL_MS, SweepPacing.intervalMs(172_000L, true))
+        assertTrue(SweepPacing.MAX_INTERVAL_MS < SweepPacing.STAND_IN_MAX_AGE_MS)
+        assertTrue(SweepPacing.FLYING_INTERVAL_MS <= SweepPacing.MAX_INTERVAL_MS)
+    }
+
+    @Test
+    fun theStandInReachesFartherInTheAirOrWhileFlying() {
+        assertEquals(5_000.0, SweepPacing.standInMaxM(false))
+        assertEquals(50_000.0, SweepPacing.standInMaxM(true))
+        // At 250 m/s the longest interval and a sweep of 20 s move the fix past the ground's 5 km, within the 50 km.
+        val moved = 250.0 * (SweepPacing.MAX_INTERVAL_MS / 1000.0 + 20)
+        assertTrue(moved > SweepPacing.standInMaxM(false))
+        assertTrue(moved < SweepPacing.standInMaxM(true))
+    }
+
+    @Test
     fun aSweepWaitsOutTheIntervalFromTheLastStart() {
         assertEquals(0L, SweepPacing.waitMs(10_000L, null, 1_000L))
         assertEquals(400L, SweepPacing.waitMs(10_600L, 10_000L, 1_000L))

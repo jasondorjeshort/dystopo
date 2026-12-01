@@ -371,6 +371,9 @@ object Gnss {
         /** T415: when it was made (`elapsedRealtime`, ms). */
         val atMs: Long = SystemClock.elapsedRealtime()
 
+        /** T415: when it was last returned to a caller (`elapsedRealtime`, ms): a stand-in's age counts from here. */
+        @Volatile var usedMs: Long = atMs
+
         /** T415: swept for a view following the fix (it may stand in while the next is swept, [standIn]). */
         @Volatile var follow: Boolean = false
 
@@ -438,6 +441,7 @@ object Gnss {
             if (i >= 0) {
                 val h = horizons.removeAt(i)
                 horizons.add(0, h)
+                h.usedMs = SystemClock.elapsedRealtime()
                 if (follow) thresholdM = h.moveThresholdM(true)
                 return h
             }
@@ -451,26 +455,19 @@ object Gnss {
         return null
     }
 
-    /** T415: a stand-in is at most this old (ms), so a view opened again after a long while starts afresh. */
-    const val STAND_IN_MAX_AGE_MS = 120_000L
-
-    /** T415: a stand-in on the ground is at most this far away, metres. */
-    const val STAND_IN_MAX_M = 5_000.0
-
-    /** T415: a stand-in aloft is at most this far away, metres. */
-    const val STAND_IN_ALOFT_M = 50_000.0
-
     /**
      * T415: the newest horizon followed with a profile, under the same rule and on the same side of on foot and at an
-     * altitude, swept within [STAND_IN_MAX_AGE_MS] and [STAND_IN_MAX_M] (aloft [STAND_IN_ALOFT_M]); or null.
+     * altitude, used (answered or stood in) within [SweepPacing.STAND_IN_MAX_AGE_MS] and within [SweepPacing.standInMaxM]
+     * (5 km; 50 km aloft or while Flying); or null. Its age counts from its last return, so one slow sweep (minutes cold)
+     * never lets it go while the view is open.
      */
     private fun standIn(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double?): HorizonState? {
         val t = SystemClock.elapsedRealtime()
         return synchronized(horizons) {
             (horizons + listOfNotNull(lastFollowed)).filter {
-                it.follow && it.profile != null && it.summit == summit && (it.altM == null) == (altM == null) && t - it.atMs < STAND_IN_MAX_AGE_MS &&
-                    TrackStats.distanceM(it.lat, it.lon, lat, lon) < (if (it.aloft) STAND_IN_ALOFT_M else STAND_IN_MAX_M)
-            }.maxByOrNull { it.atMs }
+                it.follow && it.profile != null && it.summit == summit && (it.altM == null) == (altM == null) && t - it.usedMs < SweepPacing.STAND_IN_MAX_AGE_MS &&
+                    TrackStats.distanceM(it.lat, it.lon, lat, lon) < SweepPacing.standInMaxM(it.aloft || flying())
+            }.maxByOrNull { it.atMs }?.also { it.usedMs = t }
         }
     }
 

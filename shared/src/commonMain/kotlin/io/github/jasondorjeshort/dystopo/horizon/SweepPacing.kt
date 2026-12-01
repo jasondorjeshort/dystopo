@@ -15,7 +15,10 @@ import kotlin.math.tan
  *   about r times tan([SHIFT_DEG]), never under [FLOOR_M] (the old fixed step, `Gnss.HORIZON_MOVE_M`) nor over [CAP_M].
  * - **The time** ([intervalMs], [waitMs]): one sweep at a time, the next starting no sooner than [INTERVAL_FACTOR] times
  *   the last sweep's measured time after the last start, never under [MIN_INTERVAL_MS]; while Flying never under
- *   [FLYING_INTERVAL_MS], so a fix at 250 m/s sweeps on time (every few seconds), not on every fix past the distance.
+ *   [FLYING_INTERVAL_MS], so a fix at 250 m/s sweeps on time (every few seconds), not on every fix past the distance;
+ *   never over [MAX_INTERVAL_MS] (a cold first sweep of minutes would otherwise hold the next past [STAND_IN_MAX_AGE_MS]).
+ * - **The stand-in** ([standInMaxM]): the last skyline drawn stands in while the next is swept within [STAND_IN_MAX_M]
+ *   on the ground and [STAND_IN_ALOFT_M] in the air or while Flying, used within the last [STAND_IN_MAX_AGE_MS].
  */
 object SweepPacing {
     /** The shortest move that sweeps again, metres (the old fixed step). */
@@ -36,6 +39,21 @@ object SweepPacing {
     /** While Flying the least time between two sweeps' starts, ms (the sweep aloft reads 200 km of coarse terrain). */
     const val FLYING_INTERVAL_MS = 5_000L
 
+    /** The longest time between two sweeps' starts, ms: well under [STAND_IN_MAX_AGE_MS], so a slow sweep never ends following. */
+    const val MAX_INTERVAL_MS = 15_000L
+
+    /** A stand-in not used for this long (ms) is let go, so a view opened again after a long while starts afresh. */
+    const val STAND_IN_MAX_AGE_MS = 120_000L
+
+    /** How far from the fix a stand-in on the ground may be, metres. */
+    const val STAND_IN_MAX_M = 5_000.0
+
+    /** How far from the fix a stand-in may be in the air or while Flying, metres (250 m/s for 200 s). */
+    const val STAND_IN_ALOFT_M = 50_000.0
+
+    /** How far from the fix the last skyline may stand in: [STAND_IN_ALOFT_M] when [aloft] (in the air or Flying), else [STAND_IN_MAX_M]. */
+    fun standInMaxM(aloft: Boolean): Double = if (aloft) STAND_IN_ALOFT_M else STAND_IN_MAX_M
+
     /** The share of the bearings nearer than the nearest "significant" ridge (one rock on one bearing is not the skyline). */
     const val NEAR_SHARE = 0.1
 
@@ -55,7 +73,7 @@ object SweepPacing {
 
     /** The least time between two sweeps' starts after a sweep that took [lastSweepMs] (null: none yet), ms. */
     fun intervalMs(lastSweepMs: Long?, flying: Boolean): Long =
-        max(if (flying) FLYING_INTERVAL_MS else MIN_INTERVAL_MS, ceil((lastSweepMs ?: 0L) * INTERVAL_FACTOR).toLong())
+        max(if (flying) FLYING_INTERVAL_MS else MIN_INTERVAL_MS, ceil((lastSweepMs ?: 0L) * INTERVAL_FACTOR).toLong()).coerceAtMost(MAX_INTERVAL_MS)
 
     /** How long a sweep asked for at [nowMs] waits after the last start at [lastStartMs] (null: none yet), ms; 0 to start now. */
     fun waitMs(nowMs: Long, lastStartMs: Long?, intervalMs: Long): Long =

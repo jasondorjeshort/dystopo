@@ -160,8 +160,11 @@ object PanoramaData {
     /** T415: the distance the place drawn answers within, metres. */
     fun thresholdM(p: Place?): Double = SweepPacing.moveThresholdM(p?.finest?.outer?.let { SweepPacing.nearestRidgeM(it.distanceM) })
 
+    /** T415: whether the activity is Flying (the interval's floor and the stand-in's reach). */
+    private fun flying(): Boolean = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
+
     /** T415: the least time between two fix places, ms. */
-    fun intervalMs(): Long = SweepPacing.intervalMs(lastFixMs, io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR)
+    fun intervalMs(): Long = SweepPacing.intervalMs(lastFixMs, flying())
 
     /** T415: complete: read and swept at every step queued, its peaks tested (or no terrain, with its reason). */
     private fun complete(p: Place): Boolean = p.pending.isEmpty() && (p.reason != null || (p.finest != null && p.peaks != null))
@@ -174,8 +177,8 @@ object PanoramaData {
         val t = SystemClock.elapsedRealtime()
         var shown = shownFix?.takeIf { it.rangeM == rangeM && places.contains(it) }
         if (shown == null) shownFix = null
-        // A stand-in no older than the Horizon view's (Gnss.STAND_IN_MAX_AGE_MS) and near: a view opened again far off starts afresh.
-        if (shown != null && (t - shown.usedMs > Gnss.STAND_IN_MAX_AGE_MS || TrackStats.distanceM(shown.lat, shown.lon, lat, lon) > Gnss.STAND_IN_MAX_M)) {
+        // A stand-in used lately and near (5 km; 50 km while Flying, as the Horizon view's): a view opened again far off starts afresh.
+        if (shown != null && (t - shown.usedMs > SweepPacing.STAND_IN_MAX_AGE_MS || TrackStats.distanceM(shown.lat, shown.lon, lat, lon) > SweepPacing.standInMaxM(flying()))) {
             shown = null
             shownFix = null
         }
