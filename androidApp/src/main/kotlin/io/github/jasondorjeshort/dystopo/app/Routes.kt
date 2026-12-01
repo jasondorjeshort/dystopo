@@ -34,6 +34,8 @@ import java.io.File
  *   `maxThreads`, `threads`, `largest` and `active`).
  * - `POST /location` (lat, lon[, accuracy, bearing]): injects a location fix; the puck shows it and the
  *   device's own location engine stays detached until `POST /location?device=1`. `GET /location`.
+ *   T409: `altM` (or `alt`, `ele`), `speed` (m/s) and `lagMs` (the fix stamped that long ago, so it arrives late as a
+ *   real one does; 0 by default) as well; under Flying the puck stands at the fix moved up to now (`GET /readout` › `ahead`).
  * - `GET /settings`, `POST /settings?textScale=1.5&units=m&warmup=0`, `POST /settings/ui`, T103 `GET /settings/layout` and `POST /settings/open?group=`: user settings and the sheet's groups ([SettingsRoutes]).
  * - `GET /features` (alias `/labels`), `GET /features/text`: what the map drew ([FeatureRoutes]).
  * - T341 `GET /why[?z=&lat=&lon=]`: why a view is sparse: the maps, the overview and the online source at the point, the
@@ -223,7 +225,10 @@ class Routes(private val app: DystopoApp) {
                 if (p.d("device") == 1.0) return Response.json(app.map.useDeviceLocation())
                 val lat = p.d("lat") ?: return Response.json(mapOf("error" to "lat and lon required"), 400)
                 val lon = p.d("lon") ?: return Response.json(mapOf("error" to "lat and lon required"), 400)
-                Response.json(app.map.injectLocation(lat, lon, (p.d("accuracy") ?: 10.0).toFloat(), p.d("bearing")?.toFloat()))
+                Response.json(app.map.injectLocation(
+                    lat, lon, (p.d("accuracy") ?: 10.0).toFloat(), p.d("bearing")?.toFloat(),
+                    altM = p.d("altM") ?: p.d("alt") ?: p.d("ele"), speed = p.d("speed")?.toFloat(), lagMs = p.d("lagMs")?.toLong() ?: 0, // T409
+                ))
             }
             "POST" to "/reload" -> {
                 app.reload()

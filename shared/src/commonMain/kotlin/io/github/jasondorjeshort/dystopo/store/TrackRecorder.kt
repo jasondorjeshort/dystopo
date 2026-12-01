@@ -19,6 +19,8 @@ import io.github.jasondorjeshort.dystopo.model.Waypoint
  * north) and [verticalAccuracyM], each null when the source gave none (T159 fills them from the platform). An
  * accuracy of 0 or less (network fixes report 0) is read as unknown. [source] "network" or "passive" marks a
  * fallback fix ([TrackPoint.NETWORK]).
+ * T409: [elapsedMs] is when the fix was taken on the phone's monotonic clock (Android's `elapsedRealtimeNanos` in ms,
+ * or a replay's lag behind its sending), null when unknown; the map's puck reads the fix's age from it.
  */
 data class LocationFix(
     val lat: Double,
@@ -30,6 +32,7 @@ data class LocationFix(
     val speedMps: Double? = null,
     val courseDeg: Double? = null,
     val verticalAccuracyM: Double? = null,
+    val elapsedMs: Long? = null,
 )
 
 /**

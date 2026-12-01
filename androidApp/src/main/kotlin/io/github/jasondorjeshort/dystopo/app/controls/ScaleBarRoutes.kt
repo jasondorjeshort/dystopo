@@ -150,6 +150,13 @@ import io.github.jasondorjeshort.dystopo.app.Response
  *   `fixesOff`, `fixesImplausible`, `fixesElapsedMissing`, `fixesBackwards`, `faults`, `readoutClockBacks`), `fault` (`kind`
  *   `disagree` or `unreliable`, `sinceS`, `lastChipVsPhoneMs`, `lasted`) or null, `ended` (the same with `endedS`),
  *   `offThresholdMs`, `run`, `lastedS` and `recent`.
+ * T409, the fix moved up to now: `GET /readout` › `ahead` ([MapController.aheadJson]): `flying` (the readout's activity is
+ *   Flying), `moved` and `reason` (`moved`, `notFlying`, `noSpeed`, `belowSpeedFloor`, `noCourse`, `noAge`), `fixAgeMs` (the
+ *   raw fix's age now), `usedMs` (capped at `maxAgeMs`), `capped`, `extrapolatedM`, `speedMps`, `courseDeg`, `fix` and
+ *   `now` (lat, lon), `speedFloorMps`, and `puck` (`ahead`, and the `fixAgeMs` and `extrapolatedM` of its last draw: the
+ *   fix's age on arrival). `GET /readout` › `fixAges` ([io.github.jasondorjeshort.dystopo.app.FixAges]): per provider,
+ *   `age` and `wallAge` (`n`, `medianMs`, `p90Ms`, `maxMs`: the fixes' age on arrival on the elapsed clock and against
+ *   the wall clock), `lastAgeMs`, `lastSeenS`.
  * The options are settings (`POST /settings?readout.speed=pace=1`, `readoutBarometer=never` (T250: `auto`, `always`, `never`), T177 `readoutBar=0`,
  * `climbWindow=300`, T178 `pressureFallWarning=more`, T257 `readout.course=deg=0|1;mag=0|1`, `readout.pressure=shown=0|1`,
  * the extended readout `readout.accuracy=shown=1&readout.fixAge=shown=1`; `SettingsRoutes`).
@@ -159,7 +166,10 @@ object ScaleBarRoutes {
         "GET" to "/scalebar" -> Response.json(state(app))
         "POST" to "/scalebar" -> set(app, r)
         // T161: the live readout's strip on the bar's line (readout/LiveReadout)
-        "GET" to "/readout" -> Response.json(io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.json() + ("ground" to ground())) // T358: the ground height's read
+        "GET" to "/readout" -> Response.json(
+            io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.json() + ("ground" to ground()) + // T358: the ground height's read
+                ("ahead" to app.map.aheadJson()) + ("fixAges" to io.github.jasondorjeshort.dystopo.app.FixAges.json()), // T409
+        )
         "GET" to "/readout/ground" -> groundAt(r) // T358
         "POST" to "/readout/reset" -> Response.json(io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.reset() + io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.json())
         "POST" to "/readout/stations" -> Response.json(io.github.jasondorjeshort.dystopo.app.readout.PressureSource.configure(r.query["url"])) // T173

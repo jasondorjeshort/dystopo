@@ -51,6 +51,9 @@ Parts:
                (`flights-card-font2`) and in landscape (`flights-card-landscape`), T316: at a 180 s refresh a minute after
                its poll, every flight filled and moved up past 30 s (`flights-slow`), then the live feed with airplane mode
                on (`flights-offline`); every setting, the font scale, the rotation and the network put back.
+               T409: last, the `fix-ahead` step (fix_ahead_step): the activity set to Flying, the synthetic flight past
+               Rainier replayed with every fix 3 s late (`lagMs=3000`), GET /readout's `ahead` read (the puck about 690 m
+               ahead of its fix) and the frame `fix-ahead` (the puck and the faint fix behind it apart); all put back.
   horizonflights (T312, debug build: --serial, --port) the Horizon view's Flights layer on T311's replay fixture
                from the emulator's fix at Paradise: the plot (frame `horizon-flights-plot`), the list
                (`horizon-flights-list`), a flight's card in the view (`horizon-flights-card`), the list at font scale 2.0
@@ -3102,6 +3105,9 @@ def part_flights(args):
     try:
         for name, fn in (("setup", setup), ("map", mapview), ("card", card()), ("track", track), ("estimated", estimated), ("all", all_lines), ("font2", font2), ("landscape", landscape), ("slow", slow), ("offline", offline)):
             run.step(name, fn)
+        # T409
+        run.step("fix-ahead", lambda: fix_ahead_step(srv, dev))
+        # end T409
     finally:
         srv.call("POST", "/aircraft?select=none")
         srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
@@ -3113,6 +3119,56 @@ def part_flights(args):
 
 
 # end T311
+
+
+# --- T409: the fix moved up to now under Flying -------------------------------------------------------------------------
+# T409
+
+FLIGHT_FIXTURE = os.path.join(REPO, "shared", "src", "commonTest", "resources", "gpx", "flight-past-rainier.gpx")
+
+
+def fix_ahead_step(srv, dev):
+    """T409 (debug build): the readout's activity set to Flying, the synthetic flight past Rainier (10 km up, 230 m/s east)
+    replayed with each fix 3 s old when sent (`lagMs=3000`); GET /readout's `ahead` read: the puck drawn ahead of its fix by
+    about 690 m (the age on arrival times the speed), the raw fix's age about 3 s; the camera put on the two marks at z14,
+    north up, and the frame `fix-ahead` (the puck, the faint fix behind it and the line between). The replay cancelled,
+    the device's fixes, the activity and the camera's follow put back in a `finally`."""
+    code, st = srv.call("GET", "/settings")
+    before = (st or {}).get("trackActivity") or "foot"
+    try:
+        srv.call("POST", "/settings?trackActivity=air")
+        with open(FLIGHT_FIXTURE, "rb") as f:
+            code, r = srv.call("POST", "/location/replay?rate=1&lagMs=3000", body=f.read())
+        if code != 200:
+            return fail(f"replay: {code} {str(r)[:300]}")
+        time.sleep(6)
+        code, rd = srv.call("GET", "/readout")
+        a = (rd or {}).get("ahead") or {}
+        fix, now, puck = a.get("fix") or {}, a.get("now") or {}, a.get("puck") or {}
+        if fix and now:
+            srv.call("POST", f"/camera?lat={(fix['lat'] + now['lat']) / 2:.6f}&lon={(fix['lon'] + now['lon']) / 2:.6f}&zoom=14&bearing=0")
+        time.sleep(1.2)
+        png = dev.screencap("fix-ahead")[0]
+        code, rd2 = srv.call("GET", "/readout")
+        a2 = (rd2 or {}).get("ahead") or {}
+        p2 = a2.get("puck") or {}
+        checks = {
+            "flying": a.get("flying") is True, "moved": a.get("moved") is True,
+            "puckAhead": p2.get("ahead") is True,
+            "puckNear690": 600 <= (p2.get("extrapolatedM") or 0) <= 800,
+            "arrivalAgeNear3s": 2900 <= (p2.get("fixAgeMs") or 0) <= 3500,
+            "fixAgeNow": 2900 <= (a2.get("fixAgeMs") or 0) <= 4600,
+        }
+        ok = all(checks.values())
+        return {"ok": ok, "png": png, "checks": checks, "ahead": a2, "fixAges": (rd2 or {}).get("fixAges"),
+                **({} if ok else {"error": f"checks {checks}"})}
+    finally:
+        srv.call("DELETE", "/location/replay")
+        srv.call("POST", "/location?device=1")
+        srv.call("POST", f"/settings?trackActivity={before}")
+
+
+# end T409
 
 
 # --- T312: the Horizon view's Flights layer ----------------------------------------------------------------------------

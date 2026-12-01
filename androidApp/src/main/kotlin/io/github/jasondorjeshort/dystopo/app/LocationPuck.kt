@@ -27,6 +27,10 @@ import kotlin.math.cos
  * draws in the estimate's look ([Mode.FLAGGED]: hollow dot, dashed ring at its accuracy), and a puck whose fix is older
  * than the activity's gap rule turns grey in place ([Mode.STALE], the no-position look) rather than staying blue. The
  * long-press card's first line names whichever look is under the finger ([PuckText]).
+ *
+ * T409: under Flying the puck stands at the fix moved up to now (`MapController.positionNow`) and the fix itself is drawn
+ * faint behind it ([show]'s `behind`): a small pale blue dot with a thin white edge at 45 % opacity, joined to the puck by
+ * a thin pale line, below the halo, so the two read as one mark and its trail, not as two positions. Empty otherwise.
  */
 class LocationPuck {
     enum class Mode(val code: String) {
@@ -49,6 +53,13 @@ class LocationPuck {
     private var style: org.maplibre.android.maps.Style? = null
     private var ringLayer: LineLayer? = null
     private var whiteRing: CircleLayer? = null
+    private var fixSource: GeoJsonSource? = null
+    private var fixLine: LineLayer? = null
+    private var fixDot: CircleLayer? = null
+
+    /** T409: where the puck stands now (the moved position under Flying), or null before the first [show]. */
+    var shownAt: Location? = null
+        private set
 
     /** T251: times the puck's layers were moved back on top of layers added after them (the track's head covered the grey puck). */
     var raised = 0L
@@ -60,6 +71,28 @@ class LocationPuck {
 
     /** Adds the source and layers to a freshly loaded style, showing [last] if there is one. */
     fun install(style: org.maplibre.android.maps.Style, last: Location?) {
+        // T409: the fix behind a moved puck, faint, first so the halo and the puck draw over it.
+        val fs = GeoJsonSource(FIX_SOURCE)
+        style.addSource(fs)
+        val fl = LineLayer(FIX_LINE, FIX_SOURCE).withProperties(
+            PropertyFactory.lineColor("#1a66d9"),
+            PropertyFactory.lineWidth(1.5f),
+            PropertyFactory.lineOpacity(0.45f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+        ).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("LineString")))
+        style.addLayer(fl)
+        val fd = CircleLayer(FIX_DOT, FIX_SOURCE).withProperties(
+            PropertyFactory.circleRadius(5f),
+            PropertyFactory.circleColor("#1a66d9"),
+            PropertyFactory.circleOpacity(0.45f),
+            PropertyFactory.circleStrokeColor("#ffffff"),
+            PropertyFactory.circleStrokeWidth(1f),
+            PropertyFactory.circleStrokeOpacity(0.45f),
+        ).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point")))
+        style.addLayer(fd)
+        fixSource = fs
+        fixLine = fl
+        fixDot = fd
         val src = GeoJsonSource(SOURCE)
         style.addSource(src)
         val acc = CircleLayer(ACCURACY, SOURCE).withProperties(
@@ -102,7 +135,8 @@ class LocationPuck {
         whiteRing = wr
         val m = mode
         mode = Mode.GPS
-        last?.let { show(it, m) }
+        val behind = lastBehind
+        (shownAt ?: last)?.let { show(it, m, behind) }
     }
 
     fun uninstall() {
@@ -113,13 +147,34 @@ class LocationPuck {
         accuracy = null
         ringSource = null
         dot = null
+        fixSource = null
+        fixLine = null
+        fixDot = null
     }
+
+    /** T409: the fix drawn behind the puck at the last [show], or null. */
+    private var lastBehind: Location? = null
 
     val installed: Boolean get() = source != null
 
-    fun show(loc: Location, look: Mode = Mode.GPS) {
+    /**
+     * Shows the puck at [loc] in [look]. T409: [behind] is the fix itself when [loc] is that fix moved up to now (Flying),
+     * drawn faint with a line to the puck; null clears it.
+     */
+    fun show(loc: Location, look: Mode = Mode.GPS, behind: Location? = null) {
         if (look != mode) raise() // T251: on a change of look, back on top (the track's head mark drew over the grey puck)
+        shownAt = loc
+        lastBehind = behind
         source?.setGeoJson(Point.fromLngLat(loc.longitude, loc.latitude))
+        fixSource?.setGeoJson(
+            if (behind == null) org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList<org.maplibre.geojson.Feature>())
+            else org.maplibre.geojson.FeatureCollection.fromFeatures(listOf(
+                org.maplibre.geojson.Feature.fromGeometry(LineString.fromLngLats(listOf(
+                    Point.fromLngLat(behind.longitude, behind.latitude), Point.fromLngLat(loc.longitude, loc.latitude),
+                ))),
+                org.maplibre.geojson.Feature.fromGeometry(Point.fromLngLat(behind.longitude, behind.latitude)),
+            )),
+        )
         setMode(look)
         // T203: the estimate's ring at its spread; nothing for the other looks.
         ringSource?.setGeoJson(
@@ -144,8 +199,8 @@ class LocationPuck {
      */
     private fun raise() {
         val st = style ?: return
-        val layers = listOfNotNull(accuracy, ringLayer, whiteRing, dot)
-        if (layers.size != 4) return
+        val layers = listOfNotNull(fixLine, fixDot, accuracy, ringLayer, whiteRing, dot)
+        if (layers.size != 6) return
         runCatching {
             if (st.layers.lastOrNull()?.id == DOT) return
             for (l in layers) st.removeLayer(l)
@@ -182,7 +237,11 @@ class LocationPuck {
         /** T203: the estimate's dashed ring and its source. */
         const val ESTIMATE_SOURCE = "dystopo-location-estimate"
         const val ESTIMATE_RING = "dystopo-location-estimate-ring"
-        val LAYERS = listOf(ACCURACY, ESTIMATE_RING, RING, DOT)
+        /** T409: the faint fix behind a moved puck (Flying): its source, the line to the puck and its dot. */
+        const val FIX_SOURCE = "dystopo-location-fix"
+        const val FIX_LINE = "dystopo-location-fix-line"
+        const val FIX_DOT = "dystopo-location-fix-dot"
+        val LAYERS = listOf(FIX_LINE, FIX_DOT, ACCURACY, ESTIMATE_RING, RING, DOT)
 
         /** T203: a ring of [radiusM] ground metres around a point, as a closed line of 64 segments. */
         fun ring(lat: Double, lon: Double, radiusM: Double): LineString {
