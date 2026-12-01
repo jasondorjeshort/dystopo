@@ -180,6 +180,14 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   area older in its elevation alone: its DEM tiles alone, no vector tile, so the public source's cap counts none). The fixture takes `older=dem` (or `older=dem,osm`): the record holds the elevation as an area from before T398's
  *   content version did (`dem` ""), and with `osm` an older vector version too, so `olderThanSource` names them; its manifest then
  *   carries the area's whole elevation item (not copied: an Update fetches it).
+ * - T413, an area left by an earlier run of the whole area: the fixture takes `state=done|partial|failed|cancelled|downloading`
+ *   (done by default; a cursor at the saved manifest's last row for the others), `refused=cap` (the record's `error` the cap's
+ *   sentence of the shape's whole manifest and its resumes stopped, as v0.1.47 left a large area whose Update the cap refused; 400
+ *   for a shape within the cap) and `planned=whole` (its planned bytes the shape's estimate); answers `elevationOnly` (an Update
+ *   fetches its elevation alone). `fill=1` keeps the shape's vector tiles the pack lacks as empty tiles (counted in `outsidePack`), so
+ *   a large area holds its whole shape as a downloaded one does. With `older=dem` and `dem=1` the elevation tiles are copied and the
+ *   manifest keeps the shape's estimated elevation item, so an Update's budget check counts the net change against real bytes. `GET /areas/rows`' row of such an area, older in `dem` alone with its vector tiles held, reads
+ *   "Update available" (or "Update queued" while it waits) without the earlier run's reason, and its Update or Retry runs elevation only.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -411,6 +419,9 @@ object AreaRoutes {
     }
 
     /** T377: the fixture's default ring, around Paradise on Mount Rainier (a public place), inside the Rainier pack. */
+    /** T413: the record states the fixture writes (`state=`). */
+    private val FIXTURE_STATES = listOf("done", "partial", "failed", "cancelled", "downloading")
+
     internal const val FIXTURE_RING = "46.781,-121.752;46.781,-121.718;46.797,-121.718;46.797,-121.752"
 
     /**
@@ -429,6 +440,9 @@ object AreaRoutes {
         val name = q["name"]?.trim()?.ifEmpty { null } ?: "Paradise tiles"
         val area = AreaOfInterest(io.github.jasondorjeshort.dystopo.areas.AreaShape.Polygon(listOf(ring)), AreaDetail.MIN_ZOOM, AreaDetail.MIN_ZOOM + 1).at(detail).withName(name)
         val skipOpen = q["skipOpen"] == "1"
+        // T413: `fill=1`: the shape's vector tiles the pack lacks are kept as empty tiles, so the area holds its whole shape (a large one)
+        val fill = q["fill"] == "1"
+        val emptyTile = ByteArray(0) // a vector tile with no layer (the cache keeps tiles unzipped, as the pack reader gives them)
         val item = AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
             .first { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM }
         val prefix = Areas.keyPrefixes(item.route, fetcher.server, held = false).first()
@@ -442,11 +456,9 @@ object AreaRoutes {
             val reader = io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader.open(src, mapOf(io.github.jasondorjeshort.dystopo.pmtiles.Compression.GZIP to io.github.jasondorjeshort.dystopo.app.gunzip))
             for ((z, set) in item.tiles) set.forEachRow { y, x0, x1 ->
                 for (x in x0..x1) {
-                    val tile = reader.tile(z, x, y)
-                    if (tile == null) {
-                        outside[z] = (outside[z] ?: 0) + 1
-                        continue
-                    }
+                    val tile = reader.tile(z, x, y) ?: if (fill) emptyTile else null
+                    if (tile == null || tile === emptyTile) outside[z] = (outside[z] ?: 0) + 1
+                    if (tile == null) continue
                     held.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileSet(z) }.add(x, y)
                     // As AreaDownload.fetchTile: a tile an open map answers is not fetched (with the pack off, none is).
                     if (skipOpen && packs?.osmFor(z, x, y) != null) {
@@ -489,18 +501,28 @@ object AreaRoutes {
         // manifest with the whole elevation item an Update fetches.
         val older = q["older"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         require(older.all { it == "dem" || it == "osm" }) { "older must name dem and/or osm" }
-        val wholeDem = if (demItem == null && "dem" in older) AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
+        // T413: with `dem=1` too, an older elevation keeps the shape's estimated item, as a downloaded area's manifest does
+        val wholeDem = if ("dem" in older) AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
             .firstOrNull { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM } else null
         val versions = fetcher.currentVersions().mapValues { (_, names) -> names.mapValues { (n, v) -> if (n == "dem" && "dem" in older) "" else if (n == "osm" && "osm" in older && v.isNotEmpty()) "0" else v } }
         Areas.saveManifest(io.github.jasondorjeshort.dystopo.areas.AreaManifest(
-            area.id, name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY, listOfNotNull(demItem ?: wholeDem, tiles),
+            area.id, name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY, listOfNotNull(wholeDem ?: demItem, tiles),
             source = "phone (debug fixture from the pack $packName)", generatedAt = java.time.Instant.now().toString(),
         ))
         val old = Areas.get(area.id)
+        // T413: the record as an earlier run of the whole area left it: `state=`, `refused=cap` (the cap's sentence of the shape's
+        // whole manifest, not resumed by itself, as v0.1.47's refused Update wrote it), `planned=whole` (the shape's estimate), and a
+        // cursor at the saved manifest's last row for a state a resume reads it in.
+        val state = q["state"] ?: "done"
+        require(state in FIXTURE_STATES) { "state must be ${FIXTURE_STATES.joinToString(", ")}" }
+        val whole = if (q["refused"] == "cap" || q["planned"] == "whole") AreaDownload.localManifest(area, fetcher.server) else null
+        val capLine = if (q["refused"] == "cap") capRefusalLine(whole!!.vectorTileCount.toLong(), lessDetailHelps(area)) ?: throw IllegalArgumentException("refused=cap: the shape's ${whole.vectorTileCount} vector tiles are within the cap; draw a larger ring") else null
+        val cursor = if (state == "done") null else Areas.manifest(area.id)?.walk()?.let { w -> w.lastOrNull()?.let { DownloadCursor(it, w.count(), savedAt = System.currentTimeMillis()) } }
         Areas.put(Areas.Record(
-            id = area.id, name = name, area = area, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
-            source = fetcher.server, bytes = bytes, estimateBytes = bytes, tiles = copied.values.sum() + demCopied.values.sum(), versions = versions, // T407: `older`
+            id = area.id, name = name, area = area, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = state,
+            source = fetcher.server, bytes = bytes, estimateBytes = whole?.bytes ?: bytes, tiles = copied.values.sum() + demCopied.values.sum(), versions = versions, // T407: `older`
             downloadMs = System.currentTimeMillis() - t0,
+            error = capLine, cursor = cursor, autoResume = capLine?.let { AutoResume(stopped = AutoResume.STOP_CAP) }, // T413
         ))
         return linkedMapOf(
             "id" to area.id, "name" to name, "pack" to packName, "detail" to detail.key, "zooms" to held.keys.sorted(), "skipOpen" to skipOpen,
@@ -508,6 +530,7 @@ object AreaRoutes {
             "outsidePack" to outside.mapKeys { it.key.toString() }, "demCopied" to demCopied.mapKeys { it.key.toString() }, "demBytes" to demBytes,
             "bytes" to bytes, "ms" to System.currentTimeMillis() - t0, "keyPrefix" to prefix, "network" to false, "area" to Areas.get(area.id)?.json(),
             "older" to Areas.get(area.id)?.let { Areas.older(it) }, "vectorTilesOfShape" to AreaDownload.localManifest(area, fetcher.server).vectorTileCount, // T407
+            "elevationOnly" to Areas.get(area.id)?.let { AreaDownload.elevationOnly(it, wait = true) }, // T413: what an Update of it fetches
         )
     }
 

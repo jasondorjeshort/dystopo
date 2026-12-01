@@ -460,21 +460,26 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         )
     }
     val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
+    val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to Areas.coverage(it) }
+    val older = records.associate { it.id to Areas.older(it) }
+    // T413: an area behind only in its elevation, with no elevation update under way (counted from the coverage just read)
+    val behind = records.filter { r -> !AreaDownload.updatingElevation(r.id) && AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) }.map { it.id }.toSet()
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
-        coverage = records.filter { it.pack == null && it.opaque == null }.associate { it.id to (Areas.coverage(it)["share"] as? Number)?.toDouble() },
+        coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() },
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
         regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
         areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew) },
         queued = TripCorridors.queued,
         catalog = runCatching { manager.catalogClient.rows() }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
-        older = records.mapNotNull { r -> if (Areas.older(r).isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
+        older = records.mapNotNull { r -> if (older[r.id].isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
         active = manager.activeName(), units = AppSettings.units, now = now,
         indexing = !service.cache.ready, // T242
         off = manager.offNames(), // T342
         lowerings = Areas.lowerings, // T386
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
         areaQueued = AreaDownload.queued.toSet(), // T406
+        elevationBehind = behind, // T413
     )
 }
 

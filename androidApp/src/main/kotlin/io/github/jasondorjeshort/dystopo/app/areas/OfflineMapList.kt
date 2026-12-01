@@ -31,6 +31,9 @@ import kotlin.math.floor
  * in [AreaDownload.queued]), then [SAVED] (or [MAY_BE_CLEARED]) when done, or [UPDATE_AVAILABLE] again when it is stopped:
  * the row's Remove then only stops it ([REMOVE_STOPS_ONLY]), and a second Remove removes the map.
  *
+ * T413: an area behind only in its elevation ([Inputs.elevationBehind]) reads [UPDATE_AVAILABLE] (or [UPDATE_QUEUED] while its start
+ * waits) whatever stop an earlier run of the whole area left, without that run's reason; a waiting row repeats no earlier refusal.
+ *
  * **Remove** ([removePlan]): an area row's record goes as today ([TripCorridors.userRemove]); a pack row's every record naming
  * P, then P and its download; an update or a trail-network fetch is only stopped, and P stays until a second Remove.
  *
@@ -129,6 +132,12 @@ object OfflineMapList {
         val raiseBytes: Map<String, Long> = emptyMap(),
         /** T406: the records whose download waits behind the area download running now ([AreaDownload.queued]). */
         val areaQueued: Set<String> = emptySet(),
+        /**
+         * T413: the records whose Update fetches the elevation alone ([AreaDownload.elevationOnly]) with no elevation update under way:
+         * older in `dem` alone, their vector tiles held. One that an earlier run of the whole area left stopped (v0.1.47's cap refusal,
+         * a Retry of it) reads Update available, not that run's stop.
+         */
+        val elevationBehind: Set<String> = emptySet(),
     )
 
     /** How a row's state word reads: [BUSY] rows go first; [BAD] and [GOOD] colour the word. */
@@ -313,6 +322,8 @@ object OfflineMapList {
         val olderFrom = i.older[r.id]
         val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
+        // T413: only its elevation is behind (its vector tiles held), so an earlier whole-area run's stop and its reason are past
+        val behind = r.id in i.elevationBehind && raise == null && r.opaque == null && olderFrom != null
         val (state, tone) = when {
             r.opaque != null -> NEEDS_NEWER to Tone.BAD
             lowering != null -> LOWERING to Tone.BUSY // T386
@@ -320,7 +331,8 @@ object OfflineMapList {
             raise != null && (r.state == "pending" || r.state == "downloading") -> WAITING to Tone.BUSY // T386
             raise != null -> if (r.pinned) SAVED to Tone.GOOD else MAY_BE_CLEARED to Tone.PLAIN // T386: its old detail is whole
             job != null -> percentWord(if (job.isNew) DOWNLOADING else UPDATING, job.percent) to Tone.BUSY
-            queued -> (if (r.state == "done") UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits
+            queued -> (if (r.state == "done" || behind) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits; T413
+            behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
             r.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) -> WAITING to Tone.BUSY
             r.state in FAILED_RECORD || r.error != null -> STOPPED to Tone.BAD
             r.state == "partial" -> PART_SAVED to Tone.BUSY
@@ -351,7 +363,9 @@ object OfflineMapList {
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing) " · $INDEXING_LINE" else "") // T242
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
-            r.error?.let { detail += it }
+            // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
+            // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
+            r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += it }
             resumeLine(r, i.now)?.let { detail += it }
             if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
             val failed = state == STOPPED || state == PART_SAVED
@@ -369,6 +383,19 @@ object OfflineMapList {
         }
         return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r))
     }
+
+    /**
+     * T413: [r]'s error is the stop of an earlier run of the whole area, which no longer applies once only its elevation is behind:
+     * a cap refusal (the resumes stopped for the cap) or a run's own line (interrupted, stalled, paused, kept failing, stopped at the
+     * cap's 50 MB, tiles that could not be fetched). A refusal of the Update itself (the budget, no source) is not one. Pure, tested.
+     */
+    fun pastRunStop(r: Areas.Record): Boolean {
+        val e = r.error ?: return false
+        return r.autoResume?.stopped == AutoResume.STOP_CAP || e in RUN_STOP_LINES || FAILED_TILES.matches(e)
+    }
+
+    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
+    private val FAILED_TILES = Regex("""^\d+ tiles? could not be fetched\.$""")
 
     /**
      * T406: an area row's Remove only stops its download, as a pack's update: a download again of an area on the phone (Update,
