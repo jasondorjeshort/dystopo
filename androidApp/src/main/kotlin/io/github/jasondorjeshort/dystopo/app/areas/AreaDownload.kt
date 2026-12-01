@@ -105,6 +105,12 @@ import java.util.concurrent.atomic.AtomicLong
  * cursor and run by the chain in the background as any download; the area stays whole meanwhile ([Areas.keptWhole]), and its end
  * ([elevationEnded]) records the new versions and drops the old elevation ([refreshed]). (3) A lower of detail ([changeDetail])
  * frees the deeper tiles with no source or network; a raise downloads the added tiles alone, under the cap and the budget.
+ *
+ * T413 (the owner on v0.1.48: the large area still could not be updated): (2) held only for a record left done. One that a run of
+ * the whole area left stopped (v0.1.47's cap refusal, then a Retry or a queued start, partial, failed, cancelled) went the whole
+ * area's way, over its whole manifest or its cursor, and the cap refused it again at every turn. [elevationOnly] now takes such a
+ * record the elevation's way too once its vector tiles are held ([vectorHeld], counted in the cache's index), and the list reads it
+ * Update available ([OfflineMapList.Inputs.elevationBehind]).
  */
 object AreaDownload {
     private val app: DystopoApp get() = DystopoApp.instance
@@ -449,8 +455,8 @@ object AreaDownload {
         val raise = old?.raise != null && old.opaque == null
         // T407: an Update needed only for the elevation (the vector tiles current) fetches the area's DEM tiles alone, which the
         // public map source's tile cap does not count; it goes on from its cursor over the same DEM manifest.
-        val demOnly = !raise && manifest == null && old != null && old.pack == null &&
-            elevationOnlyUpdate(old.state, runCatching { Areas.older(old) }.getOrNull(), updateManifestFile(area.id).isFile)
+        // T413: whatever state an earlier run left it in (stopped by the cap, partial, failed), once its vector tiles are held.
+        val demOnly = !raise && manifest == null && old != null && elevationOnly(old, wait = true)
         val cursor = old?.takeIf { manifest == null && (unfinished(it) || it.state == "cancelled") }?.cursor
         val saved = cursor?.let { if (raise) Areas.raiseManifest(area.id) else if (demOnly) updateManifest(area.id) else Areas.manifest(area.id) }?.takeIf { it.id == area.id }
         val planned = manifest?.takeIf { it.id == area.id } ?: saved ?: when {
@@ -767,6 +773,24 @@ object AreaDownload {
     /** T407: an elevation update of [id] is under way or waits to go on (its manifest is on the phone). */
     fun updatingElevation(id: String): Boolean = runCatching { updateManifestFile(id).isFile }.getOrDefault(false)
     // end T407
+
+    // T413
+    /**
+     * T413: whether an Update (or a Retry) of [r] fetches its elevation alone ([elevationOnlyUpdate]): it is older in `dem` alone and
+     * holds the rest, being done, or with an elevation update under way, or, whatever state an earlier run of the whole area left it
+     * in (stopped by the public map source's cap, partial, failed, cancelled), with its vector tiles held ([vectorHeld], counted in the
+     * cache's index from [coverage], [Areas.coverage] when not given). [wait]: off the main thread, wait for the index first (a start;
+     * the list's poll does not). False for a pack, an unreadable record or one whose raise of detail waits.
+     */
+    fun elevationOnly(r: Areas.Record, coverage: Map<String, Any?>? = null, wait: Boolean = false, older: List<String>? = runCatching { Areas.older(r) }.getOrNull()): Boolean {
+        if (r.pack != null || r.opaque != null || r.raise != null || older != listOf(ELEVATION)) return false
+        val updating = updatingElevation(r.id)
+        if (r.state == "done" || updating) return elevationOnlyUpdate(r.state, older, updating)
+        if (coverage == null && wait && !onMainThread()) runCatching { OnlineService.get(app).cache.awaitReady("AreaDownload.elevationOnly") }
+        val cov = coverage ?: runCatching { Areas.coverage(r) }.getOrNull()
+        return elevationOnlyUpdate(r.state, older, updating, vectorHeld = cov?.let(::vectorHeld) == true)
+    }
+    // end T413
 
     /** T386: the elevation's lowest zoom of [server]'s tiles (the public sources' z8, a server's z6), as [zooms] takes it. */
     fun demLo(server: String?): Int = if (server == DirectSources.SERVER) DirectSources.DEM_MIN_ZOOM else OnlineTiles.DEM_MIN_ZOOM
@@ -1395,11 +1419,28 @@ internal fun detailConfirmLine(change: DetailChange.Change, label: String, heldL
 /**
  * T407: whether an Update of a record in [state] fetches its elevation alone: the one content it is older in ([older], as
  * [Areas.older] names them) is the elevation (`dem`), and the record holds the rest whole (done) or an elevation update of it is
- * under way ([updating]: its manifest is on the phone, the record partial, failed or cancelled). Not for a record from another
- * source (older in every name) nor one whose vector tiles are older too. Pure, tested.
+ * under way ([updating]: its manifest is on the phone, the record partial, failed or cancelled). T413: or its vector tiles are
+ * held ([vectorHeld]) whatever state an earlier run of the whole area left it in (v0.1.47's cap refusal of an Update, a Retry of
+ * it, a run cut short). Not for a record from another source (older in every name) nor one whose vector tiles are older too.
+ * Pure, tested.
  */
-internal fun elevationOnlyUpdate(state: String, older: List<String>?, updating: Boolean): Boolean =
-    older == listOf(ELEVATION) && (state == "done" || updating)
+internal fun elevationOnlyUpdate(state: String, older: List<String>?, updating: Boolean, vectorHeld: Boolean = false): Boolean =
+    older == listOf(ELEVATION) && (state == "done" || updating || vectorHeld)
+
+/**
+ * T413: whether [coverage] ([Areas.coverage]) holds an area's vector tiles: at least [VECTOR_HELD_SHARE] of its manifest's vector
+ * tiles on the phone (a tile the source has none of, at sea or past its data, is never cached, so all of them cannot be asked).
+ * Null while it is not known (the cache's index being built, no manifest, no vector item). Pure, tested.
+ */
+internal fun vectorHeld(coverage: Map<String, Any?>): Boolean? {
+    val osm = (coverage["routes"] as? Map<*, *>)?.get(AreaManifest.ROUTE_OSM) as? Map<*, *> ?: return null
+    val tiles = (osm["tiles"] as? Number)?.toLong()?.takeIf { it > 0 } ?: return null
+    val have = (osm["have"] as? Number)?.toLong() ?: return null
+    return have >= Math.ceil(tiles * VECTOR_HELD_SHARE).toLong()
+}
+
+/** T413: the share of an area's vector tiles on the phone from which they count as held ([vectorHeld]). */
+internal const val VECTOR_HELD_SHARE = 0.99
 
 /** T407: the content name of the elevation in a source's versions (`GET /version`'s `dem`). */
 internal const val ELEVATION = "dem"
