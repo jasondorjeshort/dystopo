@@ -363,9 +363,9 @@ object OfflineMapList {
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing) " · $INDEXING_LINE" else "") // T242
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
-            // T406, T413: a start that waits says why only if it is refused at its turn; an earlier run's stop is past for an area behind
-            // only in its elevation (a cap refusal of it whatever its state; any reason of a whole-area run it left unfinished)
-            r.error?.takeIf { !queued && !(behind && (r.autoResume?.stopped == AutoResume.STOP_CAP || r.state != "done")) }?.let { detail += it }
+            // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
+            // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
+            r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += it }
             resumeLine(r, i.now)?.let { detail += it }
             if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
             val failed = state == STOPPED || state == PART_SAVED
@@ -383,6 +383,19 @@ object OfflineMapList {
         }
         return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r))
     }
+
+    /**
+     * T413: [r]'s error is the stop of an earlier run of the whole area, which no longer applies once only its elevation is behind:
+     * a cap refusal (the resumes stopped for the cap) or a run's own line (interrupted, stalled, paused, kept failing, stopped at the
+     * cap's 50 MB, tiles that could not be fetched). A refusal of the Update itself (the budget, no source) is not one. Pure, tested.
+     */
+    fun pastRunStop(r: Areas.Record): Boolean {
+        val e = r.error ?: return false
+        return r.autoResume?.stopped == AutoResume.STOP_CAP || e in RUN_STOP_LINES || FAILED_TILES.matches(e)
+    }
+
+    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
+    private val FAILED_TILES = Regex("""^\d+ tiles? could not be fetched\.$""")
 
     /**
      * T406: an area row's Remove only stops its download, as a pack's update: a download again of an area on the phone (Update,

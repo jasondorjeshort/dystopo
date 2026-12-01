@@ -185,7 +185,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   sentence of the shape's whole manifest and its resumes stopped, as v0.1.47 left a large area whose Update the cap refused; 400
  *   for a shape within the cap) and `planned=whole` (its planned bytes the shape's estimate); answers `elevationOnly` (an Update
  *   fetches its elevation alone). `fill=1` keeps the shape's vector tiles the pack lacks as empty tiles (counted in `outsidePack`), so
- *   a large area holds its whole shape as a downloaded one does. `GET /areas/rows`' row of such an area, older in `dem` alone with its vector tiles held, reads
+ *   a large area holds its whole shape as a downloaded one does. With `older=dem` and `dem=1` the elevation tiles are copied and the
+ *   manifest keeps the shape's estimated elevation item, so an Update's budget check counts the net change against real bytes. `GET /areas/rows`' row of such an area, older in `dem` alone with its vector tiles held, reads
  *   "Update available" (or "Update queued" while it waits) without the earlier run's reason, and its Update or Retry runs elevation only.
  */
 object AreaRoutes {
@@ -500,11 +501,12 @@ object AreaRoutes {
         // manifest with the whole elevation item an Update fetches.
         val older = q["older"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         require(older.all { it == "dem" || it == "osm" }) { "older must name dem and/or osm" }
-        val wholeDem = if (demItem == null && "dem" in older) AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
+        // T413: with `dem=1` too, an older elevation keeps the shape's estimated item, as a downloaded area's manifest does
+        val wholeDem = if ("dem" in older) AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
             .firstOrNull { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM } else null
         val versions = fetcher.currentVersions().mapValues { (_, names) -> names.mapValues { (n, v) -> if (n == "dem" && "dem" in older) "" else if (n == "osm" && "osm" in older && v.isNotEmpty()) "0" else v } }
         Areas.saveManifest(io.github.jasondorjeshort.dystopo.areas.AreaManifest(
-            area.id, name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY, listOfNotNull(demItem ?: wholeDem, tiles),
+            area.id, name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY, listOfNotNull(wholeDem ?: demItem, tiles),
             source = "phone (debug fixture from the pack $packName)", generatedAt = java.time.Instant.now().toString(),
         ))
         val old = Areas.get(area.id)

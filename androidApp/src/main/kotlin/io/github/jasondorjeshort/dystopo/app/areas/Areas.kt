@@ -741,6 +741,17 @@ object Areas : VersionPins {
     }.onFailure { Log.w(TAG, "counting ${r.name} failed", it) }.getOrNull()
 
     /**
+     * T413 (the owner's "count the net change"): the bytes of [r]'s elevation tiles in the cache (its manifest's `dem` item, at every
+     * version it is kept at), what an elevation update replaces; 0 for a manifest with none, null when they cannot be counted now.
+     * Waits for the cache's index (off the main thread).
+     */
+    fun elevationBytes(r: Record): Long? = runCatching {
+        val dem = (manifest(r.id) ?: return null).items.filterIsInstance<TilesItem>().filter { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM }
+        if (dem.isEmpty()) return 0L
+        OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(dem, r)) { false })
+    }.onFailure { Log.w(TAG, "counting ${r.name}'s elevation failed", it) }.getOrNull()
+
+    /**
      * T386: what freeing [dropped] of [r] takes, before anything changes: `own` the bytes of those tiles in the cache, `freed` the
      * ones no other area or pin holds (what goes). From the cache when its index is whole (and [count]), else the estimate
      * ([io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf]) for both, `counted` false.

@@ -109,18 +109,31 @@ class ElevationBehindTest {
         // The owner on v0.1.49 (a small Full-detail area, done, older in dem, in the budget): Update did nothing. Its elevation
         // alone (z8-15) passed the pinned budget, start threw BudgetRefused, and the row's tap only logged it.
         val queue = src.substring(src.indexOf("fun startOrQueue(r: Areas.Record)"), src.indexOf("fun unqueue("))
-        assertTrue("catch (e: IllegalStateException)" in queue && "if (e !is CapRefused) Areas.update(r.id) { it.copy(error = e.message" in queue, "a refusal at the tap is written on the row")
+        assertTrue("catch (e: IllegalStateException)" in queue, "a refusal at the tap is written on the row")
+        assertTrue("if (e is BudgetRefused) Areas.update(r.id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED" in queue, "a budget refusal replaces a stale cap stop")
+        assertTrue("else if (e !is CapRefused) Areas.update(r.id) { it.copy(error = e.message" in queue)
         val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
-        assertTrue("if (demOnly) elevationBudgetLine(" in start)
-        assertTrue("if (j.demOnly) elevationBudgetLine(" in src, "the run's own check says the same")
+        assertTrue("if (demOnly) elevationBudgetLine(area, service.cache.pinnedBytes, m.bytes, replacedElevation(old!!)" in start, "start counts the net change")
+        assertTrue("if (j.demOnly) elevationBudgetLine(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, Areas.get(j.id)?.let(::replacedElevation)" in src, "and so does the run's own check")
+    }
+
+    @Test
+    fun anElevationUpdateCountsTheNetChangeAgainstTheBudget() {
+        // The owner's choice, 2026-12-01: what the area grows by (the new elevation less the elevation it replaces)
         val full = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15, "x")
         val gb = 1L shl 30
+        val mb = 1L shl 20
+        assertEquals(600 * mb, elevationNetBytes(1900 * mb, 1300 * mb))
+        assertEquals(0L, elevationNetBytes(1 * gb, 2 * gb), "never below 0")
+        // gross 1.9 GB over a 2 GB budget with 1 GB in use is refused; net 600 MB fits
+        assertNull(elevationBudgetLine(full, gb, 1900 * mb, 1300 * mb, 2048), "the net change fits: it starts")
+        assertTrue(budgetError(gb, 1900 * mb, 0L, 2048) != null, "the gross figure would have been refused")
+        assertNull(elevationBudgetLine(full, 3 * gb, gb, 2 * gb, 2048), "an area that does not grow is never refused")
         assertEquals(
-            "Updating this area's elevation downloads about 1.9 GB; 1.2 GB of your 2 GB offline budget is in use. Choose less detail, or raise the budget in Settings › Storage.",
-            elevationBudgetLine(full, 1_288_490_189, 2_040_109_466, 2048),
+            "Updating this area's elevation adds about 600 MB; 1.6 GB of your 2 GB offline budget is in use. Choose less detail, or raise the budget in Settings › Storage.",
+            elevationBudgetLine(full, 1_717_986_918, 1900 * mb, 1300 * mb, 2048),
         )
-        assertNull(elevationBudgetLine(full, gb / 4, gb, 2048), "it fits")
-        assertTrue(elevationBudgetLine(area, gb, 2 * gb, 2048)!!.endsWith(" offline budget is in use. Raise the budget in Settings › Storage."), "a Less-detail area: less detail would not cut its elevation")
+        assertTrue(elevationBudgetLine(area, 2 * gb, 2 * gb, gb, 2048)!!.endsWith(" offline budget is in use. Raise the budget in Settings › Storage."), "a Less-detail area: less detail would not cut its elevation")
         // the row then reads Update available with the reason beside it (aRealRefusalStillSaysWhy's last case)
     }
 
@@ -140,5 +153,20 @@ class ElevationBehindTest {
         val refused = row(L.Inputs(records = listOf(left("done").copy(error = budget, autoResume = null), other), older = older, elevationBehind = setOf("a0001")))
         assertEquals(L.UPDATE_AVAILABLE, refused.state)
         assertTrue(budget in refused.detail)
+        // the verifier's note: a partial or failed area behind in its elevation shows a refusal of its Update too
+        for (state in listOf("partial", "failed")) {
+            val r = left(state).copy(error = budget, autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 2048))
+            val row = row(L.Inputs(records = listOf(r, other), older = older, elevationBehind = setOf("a0001")))
+            assertEquals(L.UPDATE_AVAILABLE, row.state)
+            assertTrue(budget in row.detail, state)
+            assertFalse(L.pastRunStop(r))
+        }
+        // while an earlier whole-area run's own stop stays hidden
+        for (line in listOf(RESUME_INTERRUPTED, RESUME_STALLED, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, failedTilesLine(3), failedTilesLine(1))) {
+            val r = left("partial").copy(error = line, autoResume = AutoResume())
+            assertTrue(L.pastRunStop(r), line)
+            assertTrue(line !in row(L.Inputs(records = listOf(r, other), older = older, elevationBehind = setOf("a0001"))).detail, line)
+        }
+        assertTrue(L.pastRunStop(left("partial")), "the cap's refusal")
     }
 }

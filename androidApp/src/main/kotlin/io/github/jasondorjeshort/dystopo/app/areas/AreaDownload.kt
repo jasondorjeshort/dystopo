@@ -308,7 +308,9 @@ object AreaDownload {
         } catch (e: IllegalStateException) {
             // T413: the user's tap never ends unseen: a refusal (the budget, no source) says why on the row, as a queued one's does
             // ([startQueued]); the cap's is in the record already. The next start that runs clears it.
-            if (e !is CapRefused) Areas.update(r.id) { it.copy(error = e.message ?: e.javaClass.simpleName) }
+            // A budget refusal stops the resumes as the resume check's does (and replaces a stale cap stop, so the row shows it).
+            if (e is BudgetRefused) Areas.update(r.id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = AppSettings.pinnedCacheMb)) }
+            else if (e !is CapRefused) Areas.update(r.id) { it.copy(error = e.message ?: e.javaClass.simpleName) }
             throw e
         }
     }
@@ -479,7 +481,7 @@ object AreaDownload {
         val own = if (raise || demOnly) 0L else pinnedOwn(old)
         planned?.let { m ->
             // T413: an elevation update says what it is the budget refuses (its own download), not the area's whole size
-            (if (demOnly) elevationBudgetLine(area, service.cache.pinnedBytes, m.bytes, AppSettings.pinnedCacheMb) else budgetRefusal(area, service.cache.pinnedBytes, m.bytes, own, AppSettings.pinnedCacheMb))?.let { throw BudgetRefused(it) }
+            (if (demOnly) elevationBudgetLine(area, service.cache.pinnedBytes, m.bytes, replacedElevation(old!!), AppSettings.pinnedCacheMb) else budgetRefusal(area, service.cache.pinnedBytes, m.bytes, own, AppSettings.pinnedCacheMb))?.let { throw BudgetRefused(it) }
         }
         // T369: no server set, the public vector source's cap, on every start (the user's, a Retry, an Update, the resume
         // check's): over it nothing starts; a record already here keeps its tiles, says why and is not resumed by itself.
@@ -551,7 +553,7 @@ object AreaDownload {
             if (j.raise) Areas.saveRaiseManifest(m) else if (j.demOnly) saveUpdateManifest(m) else Areas.saveManifest(m) // T386: the area's whole manifest stays as the change wrote it; T407: and an elevation update's
             // T91: pinned tiles have their own budget (pinnedCacheMb, Settings › Storage); refuse a download that would pass it.
             OnlineService.get(app).cache.awaitReady("AreaDownload's pinned budget check") // T242: the pinned bytes are partial until then
-            (if (j.demOnly) elevationBudgetLine(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, AppSettings.pinnedCacheMb) // T413: as start's
+            (if (j.demOnly) elevationBudgetLine(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, Areas.get(j.id)?.let(::replacedElevation) ?: 0L, AppSettings.pinnedCacheMb) // T413: as start's
                 else budgetRefusal(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, if (j.raise) 0L else pinnedOwn(Areas.get(j.id)), AppSettings.pinnedCacheMb))?.let { throw Refused(it) }
             // T106: it fits, so it is pinned now, before any tile is fetched (nothing fetched for it is evicted on the way).
             Areas.update(j.id) { if (it.pinned) it else it.copy(pinned = true) }
@@ -793,6 +795,16 @@ object AreaDownload {
      * cache's index from [coverage], [Areas.coverage] when not given). [wait]: off the main thread, wait for the index first (a start;
      * the list's poll does not). False for a pack, an unreadable record or one whose raise of detail waits.
      */
+    /**
+     * T413 (the owner's "count the net change", 2026-12-01): the bytes of [r]'s elevation on the phone that an elevation update
+     * replaces ([Areas.elevationBytes], the cache's index waited for off the main thread); 0 when they cannot be counted (the gross
+     * figure is checked then).
+     */
+    private fun replacedElevation(r: Areas.Record): Long {
+        if (!onMainThread()) runCatching { OnlineService.get(app).cache.awaitReady("AreaDownload.replacedElevation") }
+        return if (OnlineService.get(app).cache.ready) Areas.elevationBytes(r) ?: 0L else 0L
+    }
+
     fun elevationOnly(r: Areas.Record, coverage: Map<String, Any?>? = null, wait: Boolean = false, older: List<String>? = runCatching { Areas.older(r) }.getOrNull()): Boolean {
         if (r.pack != null || r.opaque != null || r.raise != null || older != listOf(ELEVATION)) return false
         val updating = updatingElevation(r.id)
@@ -1451,17 +1463,23 @@ internal fun vectorHeld(coverage: Map<String, Any?>): Boolean? {
 }
 
 /**
- * T413 (ADR 0031: the implementer's words, listed for the owner): an elevation update over the pinned budget, "Updating this area's
- * elevation downloads about 1.9 GB; 1.2 GB of your 2 GB offline budget is in use. Choose less detail, or raise the budget in
- * Settings › Storage." (without "Choose less detail" where the elevation stops at z13 already). [budgetError]'s test, nothing of the
- * area's own counted off (its older elevation goes only once the newer is whole). Null when it fits. Pure, tested.
+ * T413, the owner's "count the net change" (2026-12-01): an elevation update is checked against the pinned budget by what the area
+ * grows by, the new elevation's estimate ([estimateBytes]) less the elevation it replaces ([replacedBytes], on the phone now); while
+ * it runs the phone may hold both copies past the budget for a while (accepted). Over it (ADR 0031: the implementer's words, listed
+ * for the owner): "Updating this area's elevation adds about 600 MB; 1.6 GB of your 2 GB offline budget is in use. Choose less
+ * detail, or raise the budget in Settings › Storage." (without "Choose less detail" where the elevation stops at z13 already).
+ * Null when it fits, and when the area does not grow. Pure, tested.
  */
-internal fun elevationBudgetLine(area: AreaOfInterest, pinnedBytes: Long, estimateBytes: Long, budgetMb: Long): String? {
-    if (budgetError(pinnedBytes, estimateBytes, 0L, budgetMb) == null) return null
+internal fun elevationBudgetLine(area: AreaOfInterest, pinnedBytes: Long, estimateBytes: Long, replacedBytes: Long, budgetMb: Long): String? {
+    val net = elevationNetBytes(estimateBytes, replacedBytes)
+    if (net == 0L || budgetError(pinnedBytes, net, 0L, budgetMb) == null) return null
     val deeper = (area.demMaxZoom ?: area.maxZoom) > AreaDownload.LESS_DETAIL_MAX_ZOOM
-    return "Updating this area's elevation downloads about ${aboutSize(estimateBytes)}; ${aboutSize(pinnedBytes)} of your ${budgetSize(budgetMb)} offline budget is in use. " +
+    return "Updating this area's elevation adds about ${aboutSize(net)}; ${aboutSize(pinnedBytes)} of your ${budgetSize(budgetMb)} offline budget is in use. " +
         if (deeper) "Choose less detail, or raise the budget in Settings › Storage." else "Raise the budget in Settings › Storage."
 }
+
+/** T413: what an elevation update grows the area by: the new elevation's estimate less what it replaces, never below 0. Pure, tested. */
+internal fun elevationNetBytes(estimateBytes: Long, replacedBytes: Long): Long = (estimateBytes - replacedBytes).coerceAtLeast(0L)
 
 /** T413: the share of an area's vector tiles on the phone from which they count as held ([vectorHeld]). */
 internal const val VECTOR_HELD_SHARE = 0.99
