@@ -219,6 +219,7 @@ the docs that quote the old point.
 frame from the new point with the flipped plot and named peaks (viewed), and `sweep-diff.py` against the previous sweep
 does not leave it out (`leftOut` empty for it).
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE on 7bdafdfe: `check` green, `/map/marks` unnamed [] with the fix dot drawn, the a11y long-press screen ok, the release build's horizon-down frame inside rainier; follow-up in the log entry.
 
 ### Owner action for wave 52
 

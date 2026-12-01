@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-01
+
+- T411: The closing sweep's two reds from wave 52: the fix's faint dot named, the look-down frame inside a public area
+
 ### 2026-11-30
 
 - T408: The Horizon view turned over: looking down from the air
