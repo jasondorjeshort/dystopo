@@ -51,6 +51,9 @@ Parts:
                (`flights-card-font2`) and in landscape (`flights-card-landscape`), T316: at a 180 s refresh a minute after
                its poll, every flight filled and moved up past 30 s (`flights-slow`), then the live feed with airplane mode
                on (`flights-offline`); every setting, the font scale, the rotation and the network put back.
+               T409: last, the `fix-ahead` step (fix_ahead_step): the activity set to Flying, the synthetic flight past
+               Rainier replayed with every fix 3 s late (`lagMs=3000`), GET /readout's `ahead` read (the puck about 690 m
+               ahead of its fix) and the frame `fix-ahead` (the puck and the faint fix behind it apart); all put back.
   horizonflights (T312, debug build: --serial, --port) the Horizon view's Flights layer on T311's replay fixture
                from the emulator's fix at Paradise: the plot (frame `horizon-flights-plot`), the list
                (`horizon-flights-list`), a flight's card in the view (`horizon-flights-card`), the list at font scale 2.0
@@ -3102,6 +3105,9 @@ def part_flights(args):
     try:
         for name, fn in (("setup", setup), ("map", mapview), ("card", card()), ("track", track), ("estimated", estimated), ("all", all_lines), ("font2", font2), ("landscape", landscape), ("slow", slow), ("offline", offline)):
             run.step(name, fn)
+        # T409
+        run.step("fix-ahead", lambda: fix_ahead_step(srv, dev))
+        # end T409
     finally:
         srv.call("POST", "/aircraft?select=none")
         srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
@@ -3113,6 +3119,56 @@ def part_flights(args):
 
 
 # end T311
+
+
+# --- T409: the fix moved up to now under Flying -------------------------------------------------------------------------
+# T409
+
+FLIGHT_FIXTURE = os.path.join(REPO, "shared", "src", "commonTest", "resources", "gpx", "flight-past-rainier.gpx")
+
+
+def fix_ahead_step(srv, dev):
+    """T409 (debug build): the readout's activity set to Flying, the synthetic flight past Rainier (10 km up, 230 m/s east)
+    replayed with each fix 3 s old when sent (`lagMs=3000`); GET /readout's `ahead` read: the puck drawn ahead of its fix by
+    about 690 m (the age on arrival times the speed), the raw fix's age about 3 s; the camera put on the two marks at z14,
+    north up, and the frame `fix-ahead` (the puck, the faint fix behind it and the line between). The replay cancelled,
+    the device's fixes, the activity and the camera's follow put back in a `finally`."""
+    code, st = srv.call("GET", "/settings")
+    before = (st or {}).get("trackActivity") or "foot"
+    try:
+        srv.call("POST", "/settings?trackActivity=air")
+        with open(FLIGHT_FIXTURE, "rb") as f:
+            code, r = srv.call("POST", "/location/replay?rate=1&lagMs=3000", body=f.read())
+        if code != 200:
+            return fail(f"replay: {code} {str(r)[:300]}")
+        time.sleep(6)
+        code, rd = srv.call("GET", "/readout")
+        a = (rd or {}).get("ahead") or {}
+        fix, now, puck = a.get("fix") or {}, a.get("now") or {}, a.get("puck") or {}
+        if fix and now:
+            srv.call("POST", f"/camera?lat={(fix['lat'] + now['lat']) / 2:.6f}&lon={(fix['lon'] + now['lon']) / 2:.6f}&zoom=14&bearing=0")
+        time.sleep(1.2)
+        png = dev.screencap("fix-ahead")[0]
+        code, rd2 = srv.call("GET", "/readout")
+        a2 = (rd2 or {}).get("ahead") or {}
+        p2 = a2.get("puck") or {}
+        checks = {
+            "flying": a.get("flying") is True, "moved": a.get("moved") is True,
+            "puckAhead": p2.get("ahead") is True,
+            "puckNear690": 600 <= (p2.get("extrapolatedM") or 0) <= 800,
+            "arrivalAgeNear3s": 2900 <= (p2.get("fixAgeMs") or 0) <= 3500,
+            "fixAgeNow": 2900 <= (a2.get("fixAgeMs") or 0) <= 4600,
+        }
+        ok = all(checks.values())
+        return {"ok": ok, "png": png, "checks": checks, "ahead": a2, "fixAges": (rd2 or {}).get("fixAges"),
+                **({} if ok else {"error": f"checks {checks}"})}
+    finally:
+        srv.call("DELETE", "/location/replay")
+        srv.call("POST", "/location?device=1")
+        srv.call("POST", f"/settings?trackActivity={before}")
+
+
+# end T409
 
 
 # --- T312: the Horizon view's Flights layer ----------------------------------------------------------------------------
@@ -3357,9 +3413,9 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed; T403: peaks-online
-FEATURES_SKY = ("horizon", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")
 
 
 def feature_half(half):
@@ -3592,6 +3648,7 @@ def part_features(args):
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
+                     ("horizon-down", lambda: horizon_down_step(dev)),  # T408
                      ("panorama", lambda: panorama_step(dev)),  # T326
                      ("panorama-list", lambda: panorama_list_step(dev)),  # T344
                      ("flights", lambda: flights_step(dev)),  # T311: flights
@@ -6369,6 +6426,71 @@ def peaks_online_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T403
+
+
+# T408
+# --- features-sky: the Horizon view turned over, looking down from the air (T408), by taps on the release build ---------
+HORIZON_LOOK_DOWN = "^Looking down$"  # HorizonText.LOOKING_DOWN (T408): the view's toggle
+HORIZON_LOOK_UP = "^Looking up$"  # HorizonText.LOOKING_UP
+HORIZON_LOOK_LINE = r"^(From .+ above the ground: the land to .+|No altitude from the GPS yet: .+|Under .+ above the ground: .+|Working out the land below\.\.\.)$"  # HorizonText.lookLine
+HORIZON_DOWN_FIX = (46.8500, -121.8400, 10000)  # T411: 5.4 km west of Mount Rainier's summit (a public place), inside areas.json's rainier box, 10,000 m up (the geo fix's altitude)
+
+
+def horizon_down_step(dev):
+    """T408: the Horizon view looking down. The emulator's fix moved to 5.4 km west of Mount Rainier's summit at 10,000 m (T411: inside the rainier area, so the frame is kept in the diff)
+    (`emu geo fix` with an altitude); the map's "Horizon" segment opens the view at the fix, and "Looking down" turns it over
+    (the session's override; the activity is left as it is): the plot's spoken label starts with the place and "Looking
+    down", the line under the toggles says where the eye stands ("From ..., ... above the ground: the land to ... and the peak
+    names to ..."), and the frame `horizon-down` shows the flipped plot (the centre the nadir, the rings "-30°" and "-60°",
+    the land inside the skyline, the named peaks below). Then "Looking up" puts the view back, the fix goes back to Paradise
+    and the view's "Map" segment takes it away. The peaks line and the look line are reported; the flip and the line fail
+    the step when missing (the sweep from 10 km reads up to 200 km of terrain, so the line may still say it is working);
+    `peaksLine` is the plot's first names from its spoken label."""
+    t0 = time.time()
+    lat, lon, alt = HORIZON_DOWN_FIX
+    dev.adb("emu", "geo", "fix", str(lon), str(lat), str(alt), check_ok=False)
+    time.sleep(2)
+    n, nodes, backs = back_until(dev, HORIZON_SEGMENT)
+    if not n:
+        return {"ok": False, "backs": backs, "error": f"no Horizon segment on the map after {backs} Back (texts: {dev.texts(nodes)[:25]})"}
+    dev.tap(n)
+    n, nodes = dev.wait_for(HORIZON_LOOK_DOWN, 15)
+    if not n:
+        return {"ok": False, "error": f"no Looking down toggle on the Horizon view (texts: {dev.texts(nodes)[:25]})"}
+    dev.tap(n)
+    line, nodes = None, []
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        nodes = dev.nodes()
+        line = next((t for t in dev.texts(nodes) if re.search(HORIZON_LOOK_LINE, t)), None)
+        named = any(t.startswith("Horizon plot;") and "; Peaks: " in t for t in dev.texts(nodes))  # the plot names peaks
+        if line and line.startswith("From ") and named:
+            break
+        time.sleep(3)
+    time.sleep(2)
+    nodes = dev.nodes()
+    texts = dev.texts(nodes)
+    label = next((t for t in texts if t.startswith("Horizon plot;")), None)
+    flipped = bool(label and "; Looking down" in label)
+    peaks = re.search(r"; Peaks: ([^;]+)", label or "")
+    peaks = peaks.group(1) if peaks else None  # the plot's first five names, as its spoken label reads them
+    png = dev.screencap("horizon-down")[0]
+    up = dev.find(HORIZON_LOOK_UP, nodes)
+    if up:
+        dev.tap(up)
+        time.sleep(1.5)
+    back_up = not bool(re.search("; Looking down", next((t for t in dev.texts() if t.startswith("Horizon plot;")), "")))
+    dev.adb("emu", "geo", "fix", str(PARADISE[1]), str(PARADISE[0]), "1629", check_ok=False)
+    m = dev.find(MAP_SEGMENT)
+    if m:
+        dev.tap(m)
+        time.sleep(1.5)
+    closed = dev.find(HORIZON_LOOK_DOWN) is None
+    ok = flipped and bool(line) and back_up and closed
+    return {"ok": ok, "flipped": flipped, "lookLine": line, "peaksLine": peaks, "backUp": back_up, "closed": closed, "png": png,
+            "seconds": round(time.time() - t0, 1),
+            **({} if ok else {"error": "not flipped" if not flipped else "no look line" if not line else "Looking up did not turn it back" if not back_up else "the view did not close"})}
+# end T408
 
 
 if __name__ == "__main__":

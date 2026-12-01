@@ -80,6 +80,7 @@ object DiagnosticDump {
             DumpFormat.S_SAMPLES to clean(samples),
             DumpFormat.S_STARTS to clean(starts),
             DumpFormat.S_DIAGNOSTICS to clean(diagnostics),
+            "fixes" to clean(runCatching { io.github.jasondorjeshort.dystopo.app.FixAges.dumpLines() }.getOrElse { listOf("fixes unavailable: ${it.javaClass.simpleName}") }), // T409: fix ages by provider
             DumpFormat.S_GNSS to clean(runCatching { io.github.jasondorjeshort.dystopo.app.gnss.GnssCheck.dumpLines() }.getOrElse { listOf("gnss unavailable: ${it.javaClass.simpleName}") }), // T307
             DumpFormat.S_LOGCAT to clean(log),
         )

@@ -126,6 +126,7 @@ class GpsLocationSource(
                 speedMps = if (loc.hasSpeed()) loc.speed.toDouble() else null,
                 courseDeg = if (loc.hasBearing()) loc.bearing.toDouble() else null,
                 verticalAccuracyM = if (Build.VERSION.SDK_INT >= 26 && loc.hasVerticalAccuracy()) loc.verticalAccuracyMeters.toDouble() else null,
+                elapsedMs = (loc.elapsedRealtimeNanos / 1_000_000).takeIf { it > 0 }, // T409: the fix's own age reaches the puck
             )
         }
     }
@@ -170,7 +171,10 @@ class TrackTimes {
  * AbstractMethodError on Android 8 to 10 when GPS starts, stops or is switched off (found by T81's device matrix).
  */
 fun locationListener(onFix: (android.location.Location) -> Unit): LocationListener = object : LocationListener {
-    override fun onLocationChanged(location: android.location.Location) = onFix(location)
+    override fun onLocationChanged(location: android.location.Location) {
+        io.github.jasondorjeshort.dystopo.app.FixAges.record(location) // T409: the fix ages by provider
+        onFix(location)
+    }
     @Deprecated("Deprecated in API 29; still called below it")
     override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
     override fun onProviderEnabled(provider: String) {}

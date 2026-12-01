@@ -595,14 +595,19 @@ class MapController {
         // T41: the half-second redraw on a still map was this: GPS and network each report the same fix every
         // second, and every update of the puck's source makes MapLibre draw a frame. Skip fixes that would not
         // move the puck or change its halo.
-        if (puck.installed && (shown == null || movesPuck(shown, loc) || puck.mode != look)) {
-            puck.show(loc, look)
+        // T409: under Flying the puck stands at the fix moved up to now ([positionNow]), the fix itself faint behind it.
+        val ahead = if (terrain) null else aheadOf(loc).takeIf { it.moved }
+        puckAhead = ahead
+        val at = ahead?.let { movedTo(loc, it) } ?: loc
+        if (puck.installed && (shown == null || ahead != null || puckWasAhead || movesPuck(shown, loc) || puck.mode != look)) {
+            puck.show(at, look, behind = if (ahead != null) loc else null)
+            puckWasAhead = ahead != null
             puckUpdates++
         } else {
             puckUpdatesSkipped++
         }
         scheduleStale()
-        runCatching { MapOrientation.onFix(loc) } // T100: the camera follows the puck; facing turns to the heading
+        runCatching { MapOrientation.onFix(loc, at) } // T100; T409: the camera centres on the moved puck: the camera follows the puck; facing turns to the heading
     }
 
     // ---- T251: one position on the map ----
@@ -632,6 +637,71 @@ class MapController {
     private fun fixElapsedMs(loc: Location): Long =
         if (loc.elapsedRealtimeNanos > 0) loc.elapsedRealtimeNanos / 1_000_000 else SystemClock.elapsedRealtime()
 
+    // ---- T409: the fix moved up to now under Flying ----
+
+    /** T409: the puck's last draw when it stood ahead of its fix (its age on arrival, the distance), else null. */
+    @Volatile private var puckAhead: io.github.jasondorjeshort.dystopo.readout.FixAhead.Ahead? = null
+    /** T409: the last draw stood ahead of the fix (so the next one redraws even if the fix did not move). Main thread. */
+    private var puckWasAhead = false
+
+    /** T409: the readout's activity is Flying (the recording's, else the one picked or remembered; there is no detector). */
+    fun flying(): Boolean = runCatching {
+        io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
+    }.getOrDefault(false)
+
+    /** T409: [loc] carried along its course for its age now ([io.github.jasondorjeshort.dystopo.readout.FixAhead]). */
+    private fun aheadOf(loc: Location, flying: Boolean = flying()): io.github.jasondorjeshort.dystopo.readout.FixAhead.Ahead =
+        io.github.jasondorjeshort.dystopo.readout.FixAhead.of(
+            loc.latitude, loc.longitude, if (loc.hasSpeed()) loc.speed.toDouble() else null, if (loc.hasBearing()) loc.bearing.toDouble() else null,
+            SystemClock.elapsedRealtime() - fixElapsedMs(loc), flying,
+        )
+
+    /** T409: a copy of [loc] at [ahead]'s position, its time and elapsed stamp advanced by the age used (speed, course, accuracy and height kept). */
+    private fun movedTo(loc: Location, ahead: io.github.jasondorjeshort.dystopo.readout.FixAhead.Ahead): Location = Location(loc).apply {
+        latitude = ahead.lat
+        longitude = ahead.lon
+        time = loc.time + ahead.usedMs
+        elapsedRealtimeNanos = loc.elapsedRealtimeNanos + ahead.usedMs * 1_000_000
+    }
+
+    /**
+     * T409, for T408 and any reader that wants where the phone is *now* rather than where its last fix was. Off Flying it
+     * is [lastLocation] itself (the raw fix, the same object). Under Flying ([flying]: the readout's activity is
+     * `Activity.AIR`) it is a copy of the fix moved along the fix's own course by its own speed for its age at this call
+     * (`FixAhead`: the age capped at 10 s; moved only at 20 m/s or more and with a course; else the raw fix again), its
+     * time and elapsed stamp advanced by the age used. [lastLocation] is never changed (waypoints, navigation, the
+     * recorder and the other readers keep the raw fix). A terrain estimate is never moved. Null before the first fix.
+     * Any thread; one geodesic step.
+     */
+    fun positionNow(): Location? {
+        val loc = lastLocation ?: return null
+        if (loc.provider == io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource.SOURCE) return loc
+        val a = aheadOf(loc)
+        return if (a.moved) movedTo(loc, a) else loc
+    }
+
+    /** T409: `GET /readout` > `ahead`: the fix moved up to now, at this call and at the puck's last draw. Any thread. */
+    fun aheadJson(): Map<String, Any?> {
+        val loc = lastLocation
+        val flying = flying()
+        val a = loc?.let { aheadOf(it, flying) }
+        val p = puckAhead
+        fun r1(d: Double) = Math.round(d * 10) / 10.0
+        return linkedMapOf(
+            "flying" to flying,
+            "speedFloorMps" to io.github.jasondorjeshort.dystopo.readout.FixAhead.SPEED_FLOOR_MPS,
+            "maxAgeMs" to io.github.jasondorjeshort.dystopo.readout.FixAhead.MAX_AGE_MS,
+            "moved" to a?.moved, "reason" to a?.reason?.code,
+            "fixAgeMs" to a?.ageMs, "usedMs" to a?.usedMs, "capped" to a?.capped,
+            "extrapolatedM" to a?.let { r1(it.distanceM) },
+            "speedMps" to loc?.takeIf { it.hasSpeed() }?.speed, "courseDeg" to loc?.takeIf { it.hasBearing() }?.bearing,
+            "fix" to loc?.let { linkedMapOf("lat" to it.latitude, "lon" to it.longitude, "provider" to it.provider) },
+            "now" to a?.takeIf { it.moved }?.let { linkedMapOf("lat" to it.lat, "lon" to it.lon) },
+            // The puck as last drawn: ahead of its fix by this much, for the age the fix had when it arrived.
+            "puck" to linkedMapOf("ahead" to (p != null), "fixAgeMs" to p?.ageMs, "extrapolatedM" to p?.let { r1(it.distanceM) }),
+        )
+    }
+
     /**
      * T251 (the tracking thread): whether the recorder drives the puck now ([drives]), and the fix it just kept, if any, with
      * its point's [flags] (`TrackPoint`): a flagged one (over the activity's accuracy bound, or a network fix) draws in the
@@ -650,7 +720,9 @@ class MapController {
             kept.speedMps?.let { speed = it.toFloat() }
             kept.courseDeg?.let { bearing = it.toFloat() }
             time = kept.time
-            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            // T409: the fix's own elapsed stamp (the device's, or a replay's lag), else its age from its time when that is
+            // plausible (a fix seconds old), else now: so a recorded flight is moved up to now as a live one is.
+            elapsedRealtimeNanos = recordedElapsedMs(kept) * 1_000_000
         }
         main.post {
             if (!Foreground.started) {
@@ -660,6 +732,14 @@ class MapController {
             pendingRecorded = null
             onFix(loc, Origin.RECORDER, flagged)
         }
+    }
+
+    /** T409: when a recorder fix was taken, on the elapsed clock (see [onRecorder]). */
+    private fun recordedElapsedMs(kept: io.github.jasondorjeshort.dystopo.store.LocationFix): Long {
+        val now = SystemClock.elapsedRealtime()
+        kept.elapsedMs?.takeIf { it in 1..now }?.let { return it }
+        val age = System.currentTimeMillis() - kept.time
+        return if (age in 0..RECORDED_AGE_PLAUSIBLE_MS) now - age else now
     }
 
     /** T251: the puck's grey look after this long without a fix: the activity's gap rule (the recording's, else the remembered one). */
@@ -682,7 +762,9 @@ class MapController {
         val last = lastLocation ?: return
         if (!puck.installed || puck.mode.grey || !Foreground.started) return // the next start schedules it again
         if (puckAgeMs() < staleAfterMs()) return scheduleStale()
-        puck.show(last, LocationPuck.Mode.STALE)
+        puck.show(last, LocationPuck.Mode.STALE) // T409: at the fix itself, nothing behind it
+        puckAhead = null
+        puckWasAhead = false
         staleShown++
     }
 
@@ -694,7 +776,8 @@ class MapController {
         val last = lastLocation ?: return null
         if (!puck.installed) return null
         val d = FloatArray(1)
-        Location.distanceBetween(lat, lon, last.latitude, last.longitude, d)
+        val at = puck.shownAt ?: last // T409: the puck may stand ahead of the fix
+        Location.distanceBetween(lat, lon, at.latitude, at.longitude, d)
         if (d[0] > radiusM) return null
         val acc = if (last.hasAccuracy()) last.accuracy.toDouble() else null
         return PuckText.line(puck.mode, acc, puckAgeMs(), puckNetwork, AppSettings.units)
@@ -709,6 +792,7 @@ class MapController {
             "ageS" to if (l == null) null else puckAgeMs() / 1000.0, "staleAfterS" to staleAfterMs() / 1000.0,
             "recorderShown" to recorderShown, "mapFixesHeld" to mapFixesHeld, "staleShown" to staleShown,
             "pendingRecorded" to (pendingRecorded != null), "raised" to puck.raised,
+            "aheadM" to puckAhead?.distanceM?.let { Math.round(it * 10) / 10.0 }, // T409: the puck stands this far ahead of its fix (Flying)
         )
     }
 
@@ -825,15 +909,23 @@ class MapController {
      * are ignored from then on (an emulator reports its own default position, which would move the
      * puck away) until [useDeviceLocation].
      */
-    fun injectLocation(lat: Double, lon: Double, accuracy: Float, bearing: Float?): Map<String, Any?> {
+    fun injectLocation(
+        lat: Double, lon: Double, accuracy: Float, bearing: Float?,
+        altM: Double? = null, speed: Float? = null, lagMs: Long = 0,
+    ): Map<String, Any?> {
+        // T409: the height, speed and course a fix carries, and its age: [lagMs] before now, as a real fix arrives late.
+        val lag = lagMs.coerceAtLeast(0)
         val loc = Location("dystopo-debug").apply {
             latitude = lat
             longitude = lon
             this.accuracy = accuracy
             bearing?.let { this.bearing = it }
-            time = System.currentTimeMillis()
-            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            altM?.let { altitude = it }
+            speed?.let { this.speed = it }
+            time = System.currentTimeMillis() - lag
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos() - lag * 1_000_000
         }
+        FixAges.record(loc) // T409
         injectedLocation = true
         onMain {
             stopDeviceLocation()
@@ -1042,6 +1134,8 @@ class MapController {
         /** How long everything must stay settled before the map counts as idle. */
         const val QUIET_MS = 500L
 
+        /** T409: a recorded fix without an elapsed stamp whose time is at most this old is taken as that old (else as now). */
+        const val RECORDED_AGE_PLAUSIBLE_MS = 60_000L
         /** A fix closer than this to the shown one (and with an accuracy this close) does not redraw the puck (T41). */
         const val PUCK_MOVE_M = 0.5f
 

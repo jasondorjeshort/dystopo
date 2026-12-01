@@ -1,6 +1,16 @@
 package io.github.jasondorjeshort.dystopo.app.horizon
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +77,7 @@ import io.github.jasondorjeshort.dystopo.horizon.HorizonLayer
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLabels
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
 import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
+import io.github.jasondorjeshort.dystopo.horizon.LookDown
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.RimBox
 import io.github.jasondorjeshort.dystopo.horizon.RimGeometry
@@ -140,9 +151,40 @@ object HorizonUi {
     var point by mutableStateOf<io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?>(null)
         private set
 
+    /**
+     * T408: the session's choice of "Looking up" (false) or "Looking down" (true) made on the view, or null to follow the
+     * activity (down while Flying). In memory only: the app restarts following the activity again. Not a setting (ADR 0044:
+     * one practice, the view follows the activity, overridden in place).
+     */
+    var lookOverride by mutableStateOf<Boolean?>(null)
+
+    /** T408: whether the view looks down now ([LookDown.down]: the activity, picked or remembered, and [lookOverride]). */
+    fun lookingDown(): Boolean = LookDown.down(io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity(), lookOverride)
+
+    /** T408: whether the activity is Flying (the fix's altitude then stands the view in the air, whichever way it looks). */
+    fun flying(): Boolean = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
+
+    /**
+     * T408: the altitude (metres above sea level) the view stands at: a chosen point's own (debug `altM=`; null on the
+     * ground), else at the fix the fix's altitude while Flying or looking down ([down]), else null (eye height).
+     */
+    fun altitudeFor(point: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?, fix: android.location.Location?, down: Boolean): Double? =
+        if (point != null) point.altM else if (down || flying()) Gnss.altitudeM(fix) else null
+
+    /** T408: the horizon the view stands on: at [point] (else the fix) under its summit rule, at its altitude ([altitudeFor]); null while swept. */
+    fun horizonFor(point: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?, fix: android.location.Location?, down: Boolean): Gnss.HorizonState? {
+        val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude) ?: return null
+        return Gnss.horizonAt(pos.first, pos.second, HorizonPlace.summitRule(point), altitudeFor(point, fix, down))
+    }
+
+    /** T408: sets the chosen point's altitude (debug `altM=`; null: on the ground), the view staying where it stands. Main thread. */
+    fun setAltitude(altM: Double?) {
+        point?.let { point = it.copy(altM = altM) }
+    }
+
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before a debug route's thread reads it (T226). */
     fun prepare() {
-        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point
+        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride
     }
 
     fun open() {
@@ -244,7 +286,9 @@ fun HorizonScreen() {
     // T317: at a chosen point the Satellites and Flights layers do not draw (the phone's own sky), their settings untouched.
     val point = HorizonUi.point
     val moved = point != null
-    val layers = HorizonPlace.layers(AppSettings.horizonLayers.effective(tracking), moved)
+    // T408: turned over (looking down) while Flying or by the session's toggle: the peaks alone draw.
+    val down = HorizonUi.lookingDown()
+    val layers = HorizonPlace.layers(AppSettings.horizonLayers.effective(tracking), moved, down)
     val skyRange = AppSettings.skyRange
     val night = AppSettings.mapOptions.night
     val pal = remember(night) { GnssPalette(night) }
@@ -260,7 +304,8 @@ fun HorizonScreen() {
     // T317: the point the view describes (the chosen one, else the fix), and the place line saying which.
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
     val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)
-    val h = pos?.let { Gnss.horizonAt(it.first, it.second, HorizonPlace.summitRule(point)) } // T397: a chosen point stands on its top
+    val h = HorizonUi.horizonFor(point, fix, down) // T397: a chosen point stands on its top; T408: at the altitude while flying
+    val altM = HorizonUi.altitudeFor(point, fix, down)
     val horizon = h?.profile
     val fn = horizon?.let { p -> { az: Double -> p.angleAt(az) } }
     val sats = if (layers.satellites) Gnss.satellites else emptyList()
@@ -298,6 +343,7 @@ fun HorizonScreen() {
             val description = HorizonText.plotLabel(
                 listOfNotNull(
                     "${HorizonText.PLACE_LABEL}: ${place.text}", // T317: where the plot stands, first
+                    if (down) HorizonText.LOOKING_DOWN else null, // T408
                     horizon?.let { p -> GnssText.horizonLine(p.angleDeg[p.highest], p.bearingDeg(p.highest), p.distanceM[p.highest], h.source, units) },
                     peaks?.ranked?.takeIf { it.isNotEmpty() }?.let { l -> "${HorizonText.PEAKS}: " + l.take(5).joinToString(", ") { it.label.name } },
                     sunNow?.takeIf { layers.sun }?.let { s -> HorizonText.sunNow(s.apparentAltitudeDeg, s.azimuthDeg, fn?.let { f -> s.apparentAltitudeDeg < f(s.azimuthDeg) } ?: false) },
@@ -309,7 +355,8 @@ fun HorizonScreen() {
                 Box(Modifier.size(side)) {
                     SkyPlot(
                         plotted, horizon, rotation, sunNow?.azimuthDeg?.takeIf { layers.sun }, sunNow?.apparentAltitudeDeg?.takeIf { layers.sun }, pal, description,
-                        Modifier.fillMaxSize().pointerInput(Unit) {
+                        down = down, // T408: turned over, the centre the nadir
+                        modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                             detectTapGestures { tap ->
                                 // The nearest name drawn (its box, or within 24 dp of it) picks its peak; a tap elsewhere lets it go.
                                 val hit = HorizonUi.names.minByOrNull { n -> hypot((n.box.center.x - tap.x).toDouble(), (n.box.center.y - tap.y).toDouble()) }
@@ -358,13 +405,16 @@ fun HorizonScreen() {
                             .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal)
+                        // T408: "Looking up | Looking down" first: the view follows the activity, this overrides it for the session.
+                        LookToggle(down, pal)
+                        LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved, down), moved && !down, pal)
+                        if (down) BasicText(HorizonText.lookLine(h, altM, point != null, units), Modifier.testTag("horizonLookLine"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
                         OrientationRow(orientation, pal)
                         if (orientation == SkyPlotOrientation.PHONE && heading == null) BasicText(GnssText.NORTH_UP_NO_COMPASS, style = TextStyle(color = pal.muted, fontSize = 13.sp))
                         TerrainLine(h, pos, units, pal)
                         // T312: Flights before Peaks: a short live list, where the Peaks list runs to dozens of rows.
                         flights?.let { FlightsSection(it, fix != null, HorizonUi.selectedFlight, pal, units, help = "horizon.flights") }
-                        if (layers.peaks) PeaksSection(h, peaks, selected, pal, units, help = "horizon.peaks")
+                        if (layers.peaks) PeaksSection(h, peaks, selected, pal, units, help = "horizon.peaks", rangeM = HorizonData.namesRangeM(h), down = down)
                         if (layers.sun) SunSection(pos != null, sunDay, sunNow, fn, pal, night, tick, help = "horizon.sun")
                         if (layers.satellites) SatellitesSection(sats, plotted, summary, fn, pal, units, tick) { clock.bump() }
                         if (layers.on.isEmpty()) BasicText(HorizonText.NO_LAYERS, style = TextStyle(color = pal.muted, fontSize = 14.sp))
@@ -412,7 +462,11 @@ fun HorizonScreen() {
                     // T317: the point and the place line as drawn.
                     "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) }, "placeLine" to place.text,
                     "placeKind" to place.kind, "moved" to place.moved, "backShown" to moved,
-                    "disabledButtons" to HorizonPlace.disabled(moved).map { it.key },
+                    "disabledButtons" to HorizonPlace.disabled(moved, down).map { it.key },
+                    // T408: which way the view looks and why, and the altitude it stands at.
+                    "down" to down, "lookOverride" to HorizonUi.lookOverride, "flying" to HorizonUi.flying(),
+                    "altM" to altM?.let { Math.round(it) }, "aloft" to (h?.aloft == true), "heightM" to h?.heightM?.let { Math.round(it) },
+                    "ringLabels" to (listOf(0.0) + LookDown.RINGS).map { LookDown.ringLabel(it, down) },
                 )
             }
         }
@@ -442,12 +496,15 @@ private fun DrawScope.drawNames(
     flights: HorizonData.Flights?, pickedFlight: String?, pal: GnssPalette,
 ) {
     val text = android.graphics.Paint().apply { isAntiAlias = true; textSize = 12.dp.toPx(); color = pal.ink.toArgb(); textAlign = android.graphics.Paint.Align.CENTER }
-    val rim = RimGeometry(g.c.x.toDouble(), g.c.y.toDouble(), g.radius.toDouble(), g.rotationDeg, density.toDouble())
+    val rim = RimGeometry(g.c.x.toDouble(), g.c.y.toDouble(), g.radius.toDouble(), g.rotationDeg, density.toDouble(), g.down) // T408: turned over
     // What the names keep off: the ring labels (SkyPlot's, 12 dp) and, with the Sun layer, its hour labels (10 dp) and arc.
     val ringPaint = android.graphics.Paint().apply { textSize = 12.dp.toPx() }
     val rfm = ringPaint.fontMetrics
     val blocked = ArrayList<RimBox>()
-    for ((el, label) in listOf(0.0 to "0°", 30.0 to "30°", 60.0 to "60°")) blocked += rim.ringLabel(el, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble())
+    for (el in listOf(0.0) + LookDown.RINGS) {
+        val label = LookDown.ringLabel(el, g.down) // T408: "−30°" looking down, at -30
+        blocked += rim.ringLabel(if (g.down) -el else el, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble())
+    }
     val lines = ArrayList<List<RimPt>>()
     sunDay?.let { day ->
         val hourPaint = android.graphics.Paint().apply { textSize = 10.dp.toPx() }
@@ -494,7 +551,7 @@ private fun DrawScope.drawNames(
     }
     for (n in names) {
         val p = n.peak
-        val at = g.at(p.angleDeg.coerceAtLeast(0.0), p.bearingDeg)
+        val at = g.at(p.angleDeg, p.bearingDeg) // the plot clamps to its rim (T408: below the level looking down)
         val tri = Path().apply { moveTo(at.x, at.y - s); lineTo(at.x + s, at.y + s * 0.7f); lineTo(at.x - s, at.y + s * 0.7f); close() }
         val colour = if (HorizonUi.keyOf(p) == selected) pal.link else pal.ink
         if (PeakRim.inSight(p)) drawPath(tri, colour)
@@ -640,6 +697,12 @@ internal val HORIZON_HELP: List<HelpText> = run {
                 "within ${HorizonText.range(units)}. Show turns the layers on and off: the satellites, the peaks in view and the sun's path. " +
                 "${HorizonText.SKY_FROM_HERE} on the map's long-press card, or Horizon with a place selected on the map, shows another place's." // T317, T321
         },
+        // T408
+        HelpText("horizon.look", HorizonText.LOOKING_DOWN, "$placed › ${HorizonText.LOOKING_DOWN}", show = show) { units ->
+            "While Flying the plot looks down: the centre straight below, the rings angles below the level, the land to " +
+                "${HorizonText.range(units, LookDown.RANGE_M)} and the named peaks to ${HorizonText.range(units, LookDown.NAMES_M)} from the GPS's altitude " +
+                "(names from offline maps and downloaded areas). The two buttons change it until the app restarts."
+        },
         HelpText("horizon.peaks", HorizonText.PEAKS, "$placed › ${HorizonText.PEAKS}", show = show) { units ->
             "Named peaks within ${HorizonText.range(units)} in view, or just out of sight (hidden by under " +
                 "${UnitFormat.elevation(PeakRim.HIDDEN_M, units)}: a hollow triangle). The plot names the highest on the skyline, then the closest " +
@@ -662,4 +725,33 @@ internal val HORIZON_HELP: List<HelpText> = run {
         },
         // end T312
     )
+}
+
+/**
+ * T408: "Looking up | Looking down": which way the Horizon view looks, the selected one filled (as the layer toggles). The
+ * view follows the activity (down while Flying); a tap here overrides it until the app restarts ([HorizonUi.lookOverride]).
+ * Each segment at least 48 dp tall; tags `horizonLookUp` and `horizonLookDown`.
+ */
+@Composable
+fun LookToggle(down: Boolean, pal: GnssPalette) {
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((wantDown, label, tag) in listOf(Triple(false, HorizonText.LOOKING_UP, "horizonLookUp"), Triple(true, HorizonText.LOOKING_DOWN, "horizonLookDown"))) {
+            val on = wantDown == down
+            Box(
+                Modifier.heightIn(min = 48.dp).testTag(tag).semantics { this.selected = on }
+                    .clickable(role = Role.Tab) { HorizonUi.lookOverride = wantDown },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    label,
+                    style = TextStyle(color = if (on) pal.paper else pal.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
+                    modifier = Modifier.background(if (on) pal.ink else pal.card, RoundedCornerShape(16.dp))
+                        .border(1.dp, if (on) pal.ink else pal.line, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { HelpIcon("horizon.look") }
+    }
 }

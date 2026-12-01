@@ -162,4 +162,33 @@ object HorizonText {
     const val PLOT_LABEL = "Horizon plot"
     fun plotLabel(parts: List<String>) = (listOf(PLOT_LABEL) + parts).joinToString("; ")
 
+    // ---- T408: looking down from the air ----
+
+    /** The toggle's two segments (the view follows the activity: down while Flying). */
+    const val LOOKING_UP = "Looking up"
+    const val LOOKING_DOWN = "Looking down"
+
+    /** A peak's angle below the level in its row looking down: "8° below". */
+    fun below(angleDeg: Double): String = "${Math.round(-angleDeg)}° below"
+
+    const val LOOK_NO_ALTITUDE = "No altitude from the GPS yet: looking down from eye height."
+    const val LOOK_FROM_GROUND = "Looking down from eye height: the centre is straight down."
+    const val LOOK_WORKING = "Working out the land below..."
+
+    /**
+     * The line under the toggles looking down: where the eye stands. [h] the horizon the view stands on, [altM] the altitude
+     * asked (null: none, eye height), [atPoint] the view at a chosen point (no GPS altitude asked there).
+     * "From 10,000 m, 9,610 m above the ground: the land to 200 km and the peak names to 120 km; the centre is straight down."
+     */
+    fun lookLine(h: io.github.jasondorjeshort.dystopo.app.gnss.Gnss.HorizonState?, altM: Double?, atPoint: Boolean, units: ContourUnits): String {
+        val l = io.github.jasondorjeshort.dystopo.horizon.LookDown
+        return when {
+            altM == null -> if (atPoint) LOOK_FROM_GROUND else LOOK_NO_ALTITUDE
+            h == null -> LOOK_WORKING
+            h.aloft -> "From ${UnitFormat.elevation(altM, units)}, ${UnitFormat.elevation(h.heightM ?: 0.0, units)} above the ground: " +
+                "the land to ${UnitFormat.distance(l.RANGE_M, units)} and the peak names to ${UnitFormat.distance(l.NAMES_M, units)}; the centre is straight down."
+            else -> "Under ${UnitFormat.elevation(l.AIR_MIN_M, units)} above the ground: looking down from eye height."
+        }
+    }
+
 }

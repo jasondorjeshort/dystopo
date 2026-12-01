@@ -143,7 +143,7 @@ both T409's; the moved position goes through a new `positionNow()` so waypoints,
 raw fix; there is no flying detector, so the flip reads the activity (Flying, picked or remembered); T408 is cut to
 peaks only (aircraft below, lakes and glaciers and course-up go to Later) with fixed caps. Allowance: the 7-day meter
 read 52 at planning (this session's usage file; resets 2026-12-04), two tasks at 1.5, 2 for the wave and 0.5 for the
-release: 5.5, adding up to 57.5, under the hold of 97.
+release: 5.5, adding up to 57.5, under the hold of 97. At the close (2026-12-01, v0.1.49-alpha published) the meter read 55 (three tasks with T411, one sweep with two counted reruns, a critic and a release; about 4.5M fresh tokens over the wave's agents: T408 3.1M and T409 2.8M with the critic and the sweep counted in both, T411 0.3M), inside the figure, so the per-task figure stands.
 
 ### T408. The Horizon view turned over: looking down from the air
 
@@ -175,6 +175,7 @@ kept horizons measured on the emulator; frames viewed upright at font 1.0 and on
 `horizon-down` in `features-sky` saves the frame `horizon-down`, and `sweep-diff.py --check-first horizon-down` on the
 branch finds it; strings in the report (ADR 0031).
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE WITH NOTES on 0f2e2aae, then MERGE on the wiring delta 662a8439: `check` green (7023 tests), tour 10/10, Mount Rainier at -8.11° from 10 km, the crossing scenario looking down under Flying and up On foot; follow-ups in the log entry.
 
 ### T409. The phone's own fix moved up to now when flying
 
@@ -200,6 +201,25 @@ section of `android-debug-routes.md`, `devtool-commands.md`'s readout line.
 `fix-ahead` in the `flights` debug part (or `features`, named in the report) saves the frame `fix-ahead`; a recorded
 replay's fix age is not 0; strings in the report.
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE WITH NOTES on 95e39a05: `check` green, FixAheadTest 6/0, tour 10/10, the readout under Flying and a recorded replay's fix age seen on the emulator; follow-ups in the log entry.
+
+### T411. The closing sweep's two reds from wave 52: the fix's faint dot named, the look-down frame inside a public area
+
+**Goal:** the closing sweep of 2026-12-01 (`dystopo-wt/sweep-w52/out/sweep-20261201-w52`, on cc509bf0) read two reds this
+wave caused. (1) `a11y`: the long-press check (T383) failed on `dystopo-location-fix-dot`, T409's faint fix mark, which no
+mark in `MapMarks` names; it joins the position mark's layers (`MapMarks.POSITION`), so a press on it reads "Your
+position". (2) `diff`: the frame `horizon-down` was left out as outside the public areas (its fix 40 km west of the summit
+lies outside `rainier`'s box in `areas.json`), so `-First horizon-down` matched nothing; `HORIZON_DOWN_FIX` moves inside
+that box, still 10,000 m up, and the step's expectations and the docs that quote the point follow. The device tour's
+offline check (`noRoadsRendered` in tour 1, roads 4 in tour 2) is a flake read by a counted rerun, not this task.
+**Owns:** `app/tracking/MapMarks.kt` and `MapMarksTest`, `tools/android-ui.py` (`HORIZON_DOWN_FIX` and `horizon_down_step`),
+the docs that quote the old point.
+**Done when:** `check` green; on the emulator `GET /map/marks` lists no `unnamed` with the fix dot drawn (Flying, a
+3 s lag) and `tools/android-a11y.py`'s long-press screen passes; the `horizon-down` step on the release build saves its
+frame from the new point with the flipped plot and named peaks (viewed), and `sweep-diff.py` against the previous sweep
+does not leave it out (`leftOut` empty for it).
+**Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE on 7bdafdfe: `check` green, `/map/marks` unnamed [] with the fix dot drawn, the a11y long-press screen ok, the release build's horizon-down frame inside rainier; follow-up in the log entry.
 
 ### Owner action for wave 52
 

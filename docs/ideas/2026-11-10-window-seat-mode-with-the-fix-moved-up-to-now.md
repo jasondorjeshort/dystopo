@@ -37,6 +37,8 @@ should stand at the fix moved along the course by the fix's age, not at the fix.
 - The cone is one side of the aircraft: the user says which, or the mode shows both.
 - Names below need the base map at a coarse zoom under the aircraft, which T264's world overview supplies.
 
+New: 2026-12-01, coordinator (claude-opus-5-5): there is no flying detector in the code (wave 52's critic found none, though this file names one), so T408 flips only on an activity the user picked or the app remembered; a sustained speed over about 70 m/s at altitude could offer a one-tap "Looks like you're flying" rather than switching on its own; offered and accepted by the owner 2026-12-01.
+
 Plan: two passes, the lag first; this file stays for the second. Pass one: `shared` gains a pure extrapolation
 (the fix, its speed and course, its age from `elapsedRealtimeNanos`; capped at 10 s and used only above a speed
 floor) with a test; under the flying activity the puck stands at the moved position with the fix itself faint
