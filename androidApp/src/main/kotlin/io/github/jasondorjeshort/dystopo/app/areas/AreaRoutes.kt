@@ -61,7 +61,9 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   its download; an update or a trail-network fetch is only stopped) and answers its `result` with the rows after it.
  *   T406: an area's Update, Download again or Retry while another area downloads is queued behind it (`result.queued`, `behind`,
  *   `position`; the row reads "Update queued", or "Waiting" for a Retry; `GET /areas/download` `queued`), and an area's Remove while
- *   its download again runs or waits only stops it (`result.areaStopped`).
+ *   its download again runs or waits only stops it (`result.areaStopped`). T416: while the online cache's index is built, any of the
+ *   three is queued for the count at once (`behind` `count`; the row adds "Starts by itself once the map tiles are counted.") and
+ *   the count's end starts it, decided with the tiles counted.
  *   T342: each row's `off` is its "Use on this phone" switch (true: the map is off, false: on, null: a row without one);
  *   `POST /areas/rows/off?id=pack:<name>&off=1|0` sets it as the switch does, without a restart (`name=<pack>` for `id`), and
  *   answers its `result` (`off`, `records` changed, `listed`, `offNames`, `active`, `inUse`) with the rows after it.

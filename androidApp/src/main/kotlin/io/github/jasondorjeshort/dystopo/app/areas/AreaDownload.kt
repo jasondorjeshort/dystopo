@@ -242,6 +242,18 @@ object AreaDownload {
     /** T369: a start the public vector source's cap refuses ([capRefusalLine]); a 409 at the routes, as a budget refusal. */
     class CapRefused(message: String) : IllegalStateException(message)
 
+    /**
+     * T416: a start of an area on the phone that cannot be decided before the tile cache's index is whole: whether its Update
+     * fetches the elevation alone ([elevationOnly], its vector tiles held) and what that adds to the budget ([replacedElevation])
+     * are counted in the index. Deciding without it sent a finished area to a whole-area run, which the public map source's cap
+     * refused (v0.1.50). [startOrQueue] queues the start for the count; the resume check tries again later. Nothing is recorded.
+     */
+    class CountRunning : IllegalStateException(COUNT_RUNNING)
+
+    /** T416: the `behind` of a start queued until the map tiles are counted ([startOrQueue]). */
+    const val QUEUED_BEHIND_COUNT = "count"
+    const val COUNT_RUNNING = "the map tiles are still being counted"
+
     /** T369: true when the phone reads the public sources itself (no server set): the cap applies. */
     fun direct(): Boolean = OnlineService.get(app).fetcher?.server == DirectSources.SERVER
 
@@ -293,9 +305,22 @@ object AreaDownload {
      * T406: [r]'s download started now ([start]), or, while another area's download runs, queued behind it (one area download
      * at a time stays the rule): the run's end starts the oldest one queued ([startQueued]). The answer of a queued one has
      * `queued` (its id) and `behind` (the running job's id). A box is a region pack's download and never waits here.
+     *
+     * T416: while the tile cache's index is being built ("Counting the map tiles"), the start is queued for the count too
+     * (`behind` `count`), never waited for on the caller's thread: [start] waits for the index to tell an elevation update's
+     * net size ([replacedElevation]) or whether the vector tiles are held ([elevationOnly]), minutes on a phone-sized cache,
+     * and the user's tap read as nothing all that time (v0.1.50). The count's end starts it ([startQueued]); the row reads
+     * Update queued (Waiting for a Retry) with [OfflineMapList.QUEUED_FOR_COUNT]. Not under this object's lock, so a tap never
+     * waits behind a resume check's start that waits for the index itself.
      */
-    @Synchronized
     fun startOrQueue(r: Areas.Record): Map<String, Any?> {
+        val cache = runCatching { OnlineService.get(app).cache }.getOrNull()
+        if (cache != null && !cache.ready && r.area.shape !is AreaShape.Box) return queueForCount(r)
+        return startOrQueueNow(r)
+    }
+
+    @Synchronized
+    private fun startOrQueueNow(r: Areas.Record): Map<String, Any?> {
         val running = job?.takeIf { it.running }
         if (running != null && running.id != r.id && r.area.shape !is AreaShape.Box) {
             synchronized(queue) { queue += r.id }
@@ -305,30 +330,53 @@ object AreaDownload {
         synchronized(queue) { queue -= r.id }
         return try {
             start(r.area, r.name, r.tripId)
+        } catch (e: CountRunning) {
+            queueForCount(r) // T416: the index stalled while start waited for it: the count's end starts it
         } catch (e: IllegalStateException) {
-            // T413: the user's tap never ends unseen: a refusal (the budget, no source) says why on the row, as a queued one's does
-            // ([startQueued]); the cap's is in the record already. The next start that runs clears it.
-            // A budget refusal stops the resumes as the resume check's does (and replaces a stale cap stop, so the row shows it).
-            if (e is BudgetRefused) Areas.update(r.id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = AppSettings.pinnedCacheMb)) }
-            else if (e !is CapRefused) Areas.update(r.id) { it.copy(error = e.message ?: e.javaClass.simpleName) }
+            refusedStart(r.id, e)
             throw e
         }
+    }
+
+    /** T416: [r] queued until the tile cache's index is whole; its end (or a run's) starts it ([startQueued]). */
+    private fun queueForCount(r: Areas.Record): Map<String, Any?> {
+        synchronized(queue) { queue += r.id }
+        Log.i(Areas.TAG, "area ${r.name}: queued until the map tiles are counted")
+        runCatching { OnlineService.get(app).cache.whenReady("area-start-after-count") { startQueued() } }
+        return linkedMapOf("kind" to r.area.kind, "queued" to r.id, "behind" to QUEUED_BEHIND_COUNT, "position" to queued.indexOf(r.id) + 1)
+    }
+
+    /**
+     * T413: the user's tap never ends unseen: a refusal (the budget, no source) says why on the row, as a queued one's does
+     * ([startQueued]); the cap's is in the record already. The next start that runs clears it. A budget refusal stops the
+     * resumes as the resume check's does (and replaces a stale cap stop, so the row shows it). T416: shared by a queued start.
+     */
+    private fun refusedStart(id: String, e: Throwable) {
+        if (e is BudgetRefused) Areas.update(id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = AppSettings.pinnedCacheMb)) }
+        else if (e !is CapRefused) Areas.update(id) { it.copy(error = e.message ?: e.javaClass.simpleName) }
     }
 
     /** T406: drops [id] from the queue (its row's Remove, or the record removed); true when it was there. */
     fun unqueue(id: String): Boolean = synchronized(queue) { queue.remove(id) }
 
-    /** T406: at a run's end, the oldest queued record that is still here started; one that cannot start is dropped and logged. */
+    /**
+     * T406: at a run's end, the oldest queued record that is still here started; one that cannot start is dropped and logged.
+     * T416: also at the end of the tile cache's count (a start queued for it, [startOrQueue]); while the count runs nothing
+     * starts here (its end calls again), so no start waits for the index under this lock.
+     */
     @Synchronized
     private fun startQueued() {
+        if (runCatching { OnlineService.get(app).cache.ready }.getOrDefault(true) == false) return
         while (job?.running != true) {
             val id = synchronized(queue) { queue.firstOrNull()?.also { queue.remove(it) } } ?: return
             val r = Areas.get(id)?.takeIf { it.opaque == null } ?: continue
             runCatching { start(r.area, r.name, r.tripId) }.onSuccess { Log.i(Areas.TAG, "area ${r.name}: queued start") }
                 .onFailure { e ->
+                    if (e is CountRunning) { queueForCount(r); return } // T416: back in line for the count's end
                     Log.w(Areas.TAG, "area ${r.name}: the queued start failed: ${e.message}")
-                    // T407: a refusal at its turn says why on its row (the cap's is in the record already, [start]); the next one runs
-                    if (e !is CapRefused) Areas.update(id) { it.copy(error = e.message ?: e.javaClass.simpleName) }
+                    // T407: a refusal at its turn says why on its row (the cap's is in the record already, [start]); the next one runs.
+                    // T416: a budget refusal stops the resumes as a tap's does.
+                    refusedStart(id, e)
                 }
         }
     }
@@ -462,6 +510,12 @@ object AreaDownload {
         // T386: a record whose raise of detail waits or runs downloads the added tiles alone (its raise manifest), its own
         // bytes not counted against the budget twice.
         val raise = old?.raise != null && old.opaque == null
+        // T416: an Update that may fetch the elevation alone is decided, and its budget checked, with the cache's index whole:
+        // without it a finished area read as missing its vector tiles and went to a whole-area run (the cap refused it).
+        if (!raise && manifest == null && old != null && needsCount(old, service.cache.ready)) {
+            if (!onMainThread()) runCatching { service.cache.awaitReady("AreaDownload.start") }
+            if (!service.cache.ready) throw CountRunning()
+        }
         // T407: an Update needed only for the elevation (the vector tiles current) fetches the area's DEM tiles alone, which the
         // public map source's tile cap does not count; it goes on from its cursor over the same DEM manifest.
         // T413: whatever state an earlier run left it in (stopped by the cap, partial, failed), once its vector tiles are held.
@@ -804,6 +858,13 @@ object AreaDownload {
         if (!onMainThread()) runCatching { OnlineService.get(app).cache.awaitReady("AreaDownload.replacedElevation") }
         return if (OnlineService.get(app).cache.ready) Areas.elevationBytes(r) ?: 0L else 0L
     }
+
+    /**
+     * T416: whether [r]'s start must wait for the tile cache's index ([ready] false): an Update that may fetch its elevation
+     * alone (older in `dem` alone), whose choice ([elevationOnly]) or budget ([replacedElevation]) the index counts.
+     */
+    fun needsCount(r: Areas.Record, ready: Boolean): Boolean =
+        !ready && r.pack == null && r.opaque == null && r.raise == null && startNeedsCount(ready, runCatching { Areas.older(r) }.getOrNull())
 
     fun elevationOnly(r: Areas.Record, coverage: Map<String, Any?>? = null, wait: Boolean = false, older: List<String>? = runCatching { Areas.older(r) }.getOrNull()): Boolean {
         if (r.pack != null || r.opaque != null || r.raise != null || older != listOf(ELEVATION)) return false
@@ -1437,6 +1498,22 @@ internal fun detailConfirmLine(change: DetailChange.Change, label: String, heldL
     }
 }
 // end T386
+
+/**
+ * T416: whether a start of an area older in [older] waits for the tile cache's index ([ready] false): an Update that may fetch
+ * the elevation alone (older in `dem` alone; [elevationOnlyUpdate]) is chosen and budgeted from the index's counts. Pure, tested.
+ */
+internal fun startNeedsCount(ready: Boolean, older: List<String>?): Boolean = !ready && older == listOf(ELEVATION)
+
+/**
+ * T416: whether [r]'s row reads Update available while the tile cache's index is built ([indexing]), before its vector tiles can
+ * be counted ([AreaDownload.elevationOnly]): older in `dem` alone ([older]) and stopped by an earlier run of the whole area
+ * ([OfflineMapList.pastRunStop]: the cap's refusal, a run cut short). Its stale stop ("needs about 5,900 map tiles") is not shown
+ * meanwhile; its Update waits for the count and is decided then, the cap's sentence written again only if the vector tiles are
+ * really missing. Pure, tested.
+ */
+internal fun behindWhileCounting(r: Areas.Record, older: List<String>?, indexing: Boolean): Boolean =
+    indexing && older == listOf(ELEVATION) && r.pack == null && r.opaque == null && r.raise == null && OfflineMapList.pastRunStop(r)
 
 // T407
 /**
