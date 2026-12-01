@@ -120,6 +120,8 @@ class RoutingGraphBuilder(
     private val elevation: ElevationSampler? = null,
     private val demFingerprint: String = "",
     private val progress: (Int, Int) -> Unit = { _, _ -> },
+    /** T412 spike: when over 0, the snap and crossing tolerance in tile units of the read zoom instead of [SNAP_M]. */
+    private val snapUnits: Double = 0.0,
 ) {
     var stats: GraphBuildStats? = null
         private set
@@ -285,7 +287,7 @@ class RoutingGraphBuilder(
      * null without an archive (every component counts as open).
      */
     private fun assemble(acc: Accumulator, source: GraphSource, tiles: Int, errors: Int, features: Int, present: Set<Long>?): RoutingGraph {
-        val tol = SNAP_M / acc.metersPerUnit
+        val tol = if (snapUnits > 0) snapUnits else SNAP_M / acc.metersPerUnit
         val verts = Vertices(tol)
         // 2. Snap.
         val lines = timed("snap") {
@@ -513,7 +515,8 @@ class RoutingGraphBuilder(
      * intersection point only, so each crossing is found once.
      */
     private fun addCrossings(lines: List<IntArray>, attrs: List<WayAttrs>, verts: Vertices, tol: Double): List<IntArray> {
-        val cell = max(CROSSING_CELL_M / (SNAP_M / tol), tol * 4)
+        // T412 spike: at coarse zooms 60 m is a fraction of a tile unit and a long segment spans millions of cells; never under 16 units.
+        val cell = max(max(CROSSING_CELL_M / (SNAP_M / tol), tol * 4), 16.0)
         val segLine = IntList()
         val segK = IntList()
         val grid = HashMap<Long, IntList>()
