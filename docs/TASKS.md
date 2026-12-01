@@ -175,6 +175,7 @@ kept horizons measured on the emulator; frames viewed upright at font 1.0 and on
 `horizon-down` in `features-sky` saves the frame `horizon-down`, and `sweep-diff.py --check-first horizon-down` on the
 branch finds it; strings in the report (ADR 0031).
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE WITH NOTES on 0f2e2aae, then MERGE on the wiring delta 662a8439: `check` green (7023 tests), tour 10/10, Mount Rainier at -8.11° from 10 km, the crossing scenario looking down under Flying and up On foot; follow-ups in the log entry.
 
 ### T409. The phone's own fix moved up to now when flying
 
@@ -200,6 +201,7 @@ section of `android-debug-routes.md`, `devtool-commands.md`'s readout line.
 `fix-ahead` in the `flights` debug part (or `features`, named in the report) saves the frame `fix-ahead`; a recorded
 replay's fix age is not 0; strings in the report.
 **Checks:** none (the emulator's).
+**Status: merged.** Verifier MERGE WITH NOTES on 95e39a05: `check` green, FixAheadTest 6/0, tour 10/10, the readout under Flying and a recorded replay's fix age seen on the emulator; follow-ups in the log entry.
 
 ### Owner action for wave 52
 

@@ -4,6 +4,11 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-11-30
+
+- T408: The Horizon view turned over: looking down from the air
+- T409: The phone's own fix moved up to now when flying
+
 ## v0.1.48-alpha (2026-11-30)
 
 ### 2026-11-30
