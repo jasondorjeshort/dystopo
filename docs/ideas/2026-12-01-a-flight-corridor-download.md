@@ -16,3 +16,5 @@ straight line. We'd need research to find the corridor width or recover typical 
 comes first: how far real routes stray from the great circle between two airports (airways, departure and arrival
 procedures, winds), what corridor width covers most flights, and whether typical routes can be recovered from public
 flight data (the flights layer's sources, docs/findings/2026-11-20-aircraft-layer-sources-and-display.md).
+
+New: 2026-12-01, the owner: "At some point we'd like to be able to import an itinerary. This may not be a priority though. But then fits with the low res download corridor." An imported itinerary (flights with their airports and times) would name the corridor's ends and dates without typing them, and the corridor is low resolution, not the medium detail written above.
