@@ -76,6 +76,8 @@ fun PeaksSection(
     h: Gnss.HorizonState?, peaks: HorizonData.Peaks?, selected: String?, pal: GnssPalette, units: ContourUnits, help: String,
     rangeM: Double = io.github.jasondorjeshort.dystopo.dem.Horizon.DEFAULT_RANGE_M,
     onRow: ((key: String, p: io.github.jasondorjeshort.dystopo.dem.PeakView) -> Unit)? = null, // T344
+    /** T408: the view looks down: each row says how far below the level the peak stands ("8° below"). */
+    down: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SectionHead(HorizonText.PEAKS, pal) { HelpIcon(help) }
@@ -93,6 +95,7 @@ fun PeaksSection(
                 )
                 BasicText(
                     "${UnitFormat.elevation(p.eleM, units)} · ${UnitFormat.distance(p.distanceM, units)} · ${GnssText.compassPoint(p.bearingDeg)} ${Math.round(p.bearingDeg) % 360}°" +
+                        (if (down) " · ${HorizonText.below(p.angleDeg)}" else "") +
                         if (PeakRim.inSight(p)) "" else " · ${HorizonText.JUST_OUT_OF_SIGHT}",
                     style = TextStyle(color = pal.muted, fontSize = 13.sp),
                 )

@@ -187,6 +187,9 @@ class HelpRegistryTest {
             // T312: Sky range and the Horizon view's Flights.
             "settings.skyRange", "horizon.flights",
             // end T312
+            // T408: the Horizon view looking down.
+            "horizon.look",
+            // end T408
             // T314: Flight tracking: Route lines.
             "settings.aircraftRouteLines",
             // end T314

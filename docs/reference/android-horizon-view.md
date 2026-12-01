@@ -8,7 +8,7 @@ source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T3
 The map view's counterpart (the owner, 2026-11-19): the sky around the phone on one square plot, with layers turned on
 and off by toggle buttons. Code: `app/horizon/` (the screen, the peaks and the sun, the routes), `app/gnss/` (the
 satellites layer, and the plot itself in `SkyPlot.kt`), `shared/.../horizon/` (the layers, the sun's path, the rim's
-peaks). Debug routes: `android-debug-routes.md` (Horizon view, GPS view). The "Map | Horizon" switch is T309's, in one
+peaks). T408: while Flying it looks down (below, Looking down). Debug routes: `android-debug-routes.md` (Horizon view, GPS view). The "Map | Horizon" switch is T309's, in one
 place in every view since T315 (below).
 
 ## The switch (T309, T315)
@@ -220,6 +220,52 @@ them; their synced settings are not touched (`shared/.../horizon/HorizonPlace.kt
   switch's "Horizon": frame `horizon-from-switch`, the card closed after) and `horizon_from_peak` (the switch with nothing
   selected at "Your location", frame `horizon-switch-here`; Mount Rainier's row picked, `horizon-peak-picked`; its "View from here": frame
   `horizon-from-peak`). `android-a11y.py` screen `horizon-elsewhere`: the view at the summit with a peak picked.
+
+## Looking down (T408)
+
+Pass two of the window-seat idea, as the owner described it (2026-11-20): "an inversion of the current horizon mode: looking
+down instead of up ... the same view, just flipped." Code: `shared/.../horizon/LookDown.kt` (pure: the flip, the plot's
+radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `PlotGeometry`/`SkyPlot` and `RimGeometry`.
+
+- **The flip.** The view looks down by itself while the activity is Flying (`LiveReadout.activity()`: the recording's, else
+  the one picked or remembered; there is no flying detector). "Looking up | Looking down", the first row of the scrolling
+  area (tags `horizonLookUp`, `horizonLookDown`, at least 48 dp tall, the selected one filled), overrides it until the app
+  restarts (`HorizonUi.lookOverride`, in memory; not a setting, ADR 0044: one practice, the view follows the activity).
+- **The plot turned over.** The rim is the level, the centre the nadir, the rings 30 and 60 degrees below the level,
+  labelled "−30°" and "−60°" (`LookDown.plotFraction`, `plotAngle`, `ringLabel`); north and east stand as on the map below.
+  The land is the shaded area inside the skyline (the whole disc where the skyline stands above the level) and the sky the
+  ring between it and the rim; anything above the level sits on the rim. Only the Peaks layer draws (`HorizonPlace.layers`
+  with `down`): Satellites, Sun and Flights are muted and disabled, with the look line in place of the chosen point's
+  sentence. Each peak row adds its angle below the level ("8° below"). The plot's spoken label adds "Looking down".
+- **The observer aloft.** At the fix the view stands at the fix's altitude (the receiver's mean-sea-level figure on API 34,
+  else its altitude, `Gnss.altitudeM`) while Flying or looking down; at a chosen point at the point's `altM` (debug only).
+  The height is the altitude less the ground there (the fine window's bilinear value, at least eye height). From 300 m above
+  the ground (`LookDown.AIR_MIN_M`) the sweep is **aloft**: 1 degree bearings out to 200 km (`LookDown.RANGE_M`), over three
+  windows (`Horizon.windowsAloft`): the fine one as on foot (128 cells), a middle one at least three zooms coarser to 60 km,
+  and a coarse one to 200 km, each at the finest zoom whose half side stays within 640 cells (40 km west of Mount Rainier's
+  summit: z14, z10 and z8, 68 thousand, 1.33 million and 0.93 million cells). Below 300 m the observer stands at eye height over the usual 30 km. The names reach 120 km (`LookDown.NAMES_M`)
+  from the open maps and the downloaded areas only: no online peak read at that range (ADR 0060's limits), so a flight over
+  ground no map holds shows the land (from the online elevation when a connection exists) without names. With no terrain
+  at all the view says so as before (the terrain line's reason).
+- **The cache.** A kept horizon answers a call at the same height (within 5 % of the height, at least 30 m) within a
+  distance that grows with the height (`LookDown.moveThresholdM`: 100 m on foot, 30 % of the height aloft, 3 km at 10 km
+  up, about 12 s at 250 m/s). While the next is swept, the last horizon (and its peaks) from the air stands in, so the
+  view does not blank every few kilometres. Up to `Gnss.HORIZON_KEEP` (3) are kept as before.
+- **Measured** (T408, API 35 emulator, the Rainier pack and the online elevation, `POST /horizon/ui?lat=46.8529&lon=-122.2855&altM=10000&down=1`):
+  Mount Rainier at 8.11 degrees below the level (computed 8.11: 5,608 m below the eye over 40.1 km, plus curvature less
+  refraction), Columbia Crest named as the dominant peak; the sweep 1.8 s with its tiles cached (231 s the first time on a
+  just-booted emulator fetching 200 km of online elevation, 3 to 7 s for a new place 40 km on); 156 peaks tested, 9 named,
+  in 0.3 to 0.5 s; with three horizons aloft kept the Java heap 114 MB and the process's PSS 253 MB.
+- **The look line** under the toggles: "From 10,000 m, 9,610 m above the ground: the land to 200 km and the peak names to
+  120 km; the centre is straight down." (`HorizonText.lookLine`; also "No altitude from the GPS yet: looking down from eye
+  height.", "Looking down from eye height: the centre is straight down." at a chosen point on the ground, "Under 300 m above
+  the ground: looking down from eye height.", "Working out the land below...").
+- **Debug**: `GET|POST /horizon?down=1|0|auto&altM=<m>|none`, `POST /horizon/ui?lat=&lon=&altM=` (`android-debug-routes.md`).
+- **Sweep**: `android-ui.py features` (half `sky`) step `horizon-down`, by taps on the release build: the emulator's fix
+  moved 40 km west of Mount Rainier's summit at 10,000 m (`emu geo fix` with an altitude), the view opened by the switch,
+  "Looking down" (frame `horizon-down`), "Looking up", the fix back at Paradise, "Map".
+- **The position under Flying** is T409's `MapController.positionNow()` (the fix moved along its course and speed for its
+  age, at most 10 s, from 20 m/s), read by `Gnss.position` through the map's fix; off Flying the raw fix.
 
 ## Flights (T312)
 

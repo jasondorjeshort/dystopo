@@ -566,6 +566,48 @@ object Horizon {
         return out
     }
 
+    /** T408: aloft, the middle layer reaches this far, metres (peaks within it are tested over cells some 100 m wide). */
+    const val ALOFT_MID_M = 60_000.0
+
+    /** T408: aloft, a window above the fine one is at most this many cells from its centre to its edge (about 1,300 a side). */
+    const val ALOFT_HALF_CELLS = 640
+
+    /**
+     * T408: the windows a sweep from the air needs (the Horizon view looking down): [windowsAround]'s fine window at [zoom],
+     * then a middle one at least [COARSE_ZOOMS] coarser out to [ALOFT_MID_M], then a coarse one out to [rangeM] (200 km);
+     * each above the fine one at the finest zoom whose half side stays within [ALOFT_HALF_CELLS] cells, so a read stays
+     * under some 1,300 by 1,300 cells a window whatever the range (z8 for 200 km at 47 degrees north). A layer that would
+     * be no coarser than the one before it is left out.
+     */
+    fun windowsAloft(lat: Double, lon: Double, zoom: Int, rangeM: Double, tileSize: Int = 256): List<Pair<MercatorWindow, Double>> {
+        val gx = WebMercator.lonToX(lon, zoom) * tileSize
+        val gy = WebMercator.latToY(lat, zoom) * tileSize
+        fun square(z: Int, radiusPx: Int): MercatorWindow {
+            val scale = 1.0 / (1L shl (zoom - z))
+            val cx = floor(gx * scale).toInt()
+            val cy = floor(gy * scale).toInt()
+            return MercatorWindow(z, cx - radiusPx, cy - radiusPx, 2 * radiusPx + 1, 2 * radiusPx + 1, tileSize)
+        }
+        fun zoomFor(reachM: Double, finest: Int): Int {
+            var z = finest
+            while (z > 0 && reachM / WebMercator.metersPerPixel(lat, z, tileSize) > ALOFT_HALF_CELLS) z--
+            return z
+        }
+        val refMpp = WebMercator.metersPerPixel(lat, zoom, tileSize)
+        val midZ = zoomFor(minOf(ALOFT_MID_M, rangeM), zoom - COARSE_ZOOMS).coerceAtLeast(0)
+        val farZ = zoomFor(rangeM, midZ)
+        val mid = midZ < zoom && rangeM > NEAR_CELLS * refMpp
+        val far = mid && farZ < midZ && rangeM > ALOFT_MID_M
+        val out = ArrayList<Pair<MercatorWindow, Double>>()
+        out += square(zoom, NEAR_CELLS + 2) to (if (mid) NEAR_CELLS.toDouble() else Double.POSITIVE_INFINITY)
+        if (mid) {
+            val reach = if (far) ALOFT_MID_M else rangeM
+            out += square(midZ, ceil(reach / WebMercator.metersPerPixel(lat, midZ, tileSize)).toInt() + 2) to (if (far) reach / refMpp else Double.POSITIVE_INFINITY)
+        }
+        if (far) out += square(farZ, ceil(rangeM / WebMercator.metersPerPixel(lat, farZ, tileSize)).toInt() + 2) to Double.POSITIVE_INFINITY
+        return out
+    }
+
     /** The terrain of [windowsAround], each window read by [read]. */
     fun terrainAround(lat: Double, lon: Double, zoom: Int, rangeM: Double = DEFAULT_RANGE_M, tileSize: Int = 256, coarseZooms: Int = COARSE_ZOOMS, read: (MercatorWindow) -> ElevationGrid): Terrain =
         Terrain.read(windowsAround(lat, lon, zoom, rangeM, tileSize, coarseZooms), read)
