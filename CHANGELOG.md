@@ -4,6 +4,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.48-alpha (2026-11-30)
+
 ### 2026-11-30
 
 - T407: A large area's Update: elevation only, no blocked queue, detail lowered in place
