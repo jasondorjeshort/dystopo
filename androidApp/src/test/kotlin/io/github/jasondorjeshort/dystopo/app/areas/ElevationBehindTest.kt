@@ -105,6 +105,26 @@ class ElevationBehindTest {
     }
 
     @Test
+    fun anUpdateTappedNeverEndsUnseen() {
+        // The owner on v0.1.49 (a small Full-detail area, done, older in dem, in the budget): Update did nothing. Its elevation
+        // alone (z8-15) passed the pinned budget, start threw BudgetRefused, and the row's tap only logged it.
+        val queue = src.substring(src.indexOf("fun startOrQueue(r: Areas.Record)"), src.indexOf("fun unqueue("))
+        assertTrue("catch (e: IllegalStateException)" in queue && "if (e !is CapRefused) Areas.update(r.id) { it.copy(error = e.message" in queue, "a refusal at the tap is written on the row")
+        val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
+        assertTrue("if (demOnly) elevationBudgetLine(" in start)
+        assertTrue("if (j.demOnly) elevationBudgetLine(" in src, "the run's own check says the same")
+        val full = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15, "x")
+        val gb = 1L shl 30
+        assertEquals(
+            "Updating this area's elevation downloads about 1.9 GB; 1.2 GB of your 2 GB offline budget is in use. Choose less detail, or raise the budget in Settings › Storage.",
+            elevationBudgetLine(full, 1_288_490_189, 2_040_109_466, 2048),
+        )
+        assertNull(elevationBudgetLine(full, gb / 4, gb, 2048), "it fits")
+        assertTrue(elevationBudgetLine(area, gb, 2 * gb, 2048)!!.endsWith(" offline budget is in use. Raise the budget in Settings › Storage."), "a Less-detail area: less detail would not cut its elevation")
+        // the row then reads Update available with the reason beside it (aRealRefusalStillSaysWhy's last case)
+    }
+
+    @Test
     fun aRealRefusalStillSaysWhy() {
         val older = mapOf("a0001" to false)
         // vector tiles not held: the whole area's download, which the cap refuses; its row keeps the sentence and Retry
