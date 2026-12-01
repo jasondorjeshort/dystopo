@@ -22,6 +22,8 @@ Lever: five tasks of wave 49 add screens, each checked by `--check-first` alone.
 
 - Whether "left out of the sheet" should fail the check (exit 1) or only warn.
 
+Came up again: 2026-12-01, wave 52's closing sweep (claude-sonnet-5-5), `-First horizon-down` matched no frame because the step's fix stood 40 km west of the summit, outside `rainier`, and `--check-first` had said the name was fine (fixed by T411 moving the point).
+
 Plan: one pass, Python only (`tools/sweep-diff.py`, `check_first` and `main_check_first`; `tools/test_sweep_diff.py`).
 The check predicts the diff's own red (T288: a `-First` name that matches no frame of the sheet fails the sweep), so
 the exit follows it: a name whose every frame the sheet leaves out is `missing` with the reason and exits 1; a name
