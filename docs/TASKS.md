@@ -252,6 +252,12 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Done when:** inside a Full area the button reads "Already on this phone"; a Less area still offers the raise; a search point far from the view shows its name, distance, Show and Clear instead of the offer; `check` green.
 **Status:** built on `task/T414` at 62a00b4d; verification next.
 
+### T415. The Horizon view never blanks while you move; its sweeps paced
+**Goal:** the owner, 2026-12-01: "When driving, we still clear and redraw the horizon every few seconds. This would be far worse while flying. I thought a fix was planned for this? Can we fit it in today?" The smoothing the owner chose on 2026-11-22 (the idea of 2026-11-21, the research finding of 2026-11-22, tiers 1 and 2): the last skyline and names stay until the next sweep is complete; one sweep at a time, the latest position winning, an interval of about 1.5x the sweep time and at least 1 s, a move threshold growing with the nearest ridge's distance, time-based while Flying.
+**Owns:** `androidApp/.../app/gnss/Gnss.kt` (the horizon part), `androidApp/.../app/horizon/`, their tests, the docs lines they touch.
+**Done when:** a moving fix at driving and at flight speed with the Horizon view open shows no blank frame after the first sweep (a screenshot a second for 30 s), the sweeps counted in a debug route, `check` green.
+**Status:** building on `task/T415`, for v0.1.50-alpha.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
