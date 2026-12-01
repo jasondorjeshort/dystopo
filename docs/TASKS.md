@@ -203,6 +203,23 @@ replay's fix age is not 0; strings in the report.
 **Checks:** none (the emulator's).
 **Status: merged.** Verifier MERGE WITH NOTES on 95e39a05: `check` green, FixAheadTest 6/0, tour 10/10, the readout under Flying and a recorded replay's fix age seen on the emulator; follow-ups in the log entry.
 
+### T411. The closing sweep's two reds from wave 52: the fix's faint dot named, the look-down frame inside a public area
+
+**Goal:** the closing sweep of 2026-12-01 (`dystopo-wt/sweep-w52/out/sweep-20261201-w52`, on cc509bf0) read two reds this
+wave caused. (1) `a11y`: the long-press check (T383) failed on `dystopo-location-fix-dot`, T409's faint fix mark, which no
+mark in `MapMarks` names; it joins the position mark's layers (`MapMarks.POSITION`), so a press on it reads "Your
+position". (2) `diff`: the frame `horizon-down` was left out as outside the public areas (its fix 40 km west of the summit
+lies outside `rainier`'s box in `areas.json`), so `-First horizon-down` matched nothing; `HORIZON_DOWN_FIX` moves inside
+that box, still 10,000 m up, and the step's expectations and the docs that quote the point follow. The device tour's
+offline check (`noRoadsRendered` in tour 1, roads 4 in tour 2) is a flake read by a counted rerun, not this task.
+**Owns:** `app/tracking/MapMarks.kt` and `MapMarksTest`, `tools/android-ui.py` (`HORIZON_DOWN_FIX` and `horizon_down_step`),
+the docs that quote the old point.
+**Done when:** `check` green; on the emulator `GET /map/marks` lists no `unnamed` with the fix dot drawn (Flying, a
+3 s lag) and `tools/android-a11y.py`'s long-press screen passes; the `horizon-down` step on the release build saves its
+frame from the new point with the flipped plot and named peaks (viewed), and `sweep-diff.py` against the previous sweep
+does not leave it out (`leftOut` empty for it).
+**Checks:** none (the emulator's).
+
 ### Owner action for wave 52
 
 - Before Wednesday's flight, download areas along the route (medium detail is enough): in the air with no Wi-Fi the
