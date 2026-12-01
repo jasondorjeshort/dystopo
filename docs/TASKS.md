@@ -256,7 +256,7 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Goal:** the owner, 2026-12-01: "When driving, we still clear and redraw the horizon every few seconds. This would be far worse while flying. I thought a fix was planned for this? Can we fit it in today?" The smoothing the owner chose on 2026-11-22 (the idea of 2026-11-21, the research finding of 2026-11-22, tiers 1 and 2): the last skyline and names stay until the next sweep is complete; one sweep at a time, the latest position winning, an interval of about 1.5x the sweep time and at least 1 s, a move threshold growing with the nearest ridge's distance, time-based while Flying.
 **Owns:** `androidApp/.../app/gnss/Gnss.kt` (the horizon part), `androidApp/.../app/horizon/`, their tests, the docs lines they touch.
 **Done when:** a moving fix at driving and at flight speed with the Horizon view open shows no blank frame after the first sweep (a screenshot a second for 30 s), the sweeps counted in a debug route, `check` green.
-**Status:** building on `task/T415`, for v0.1.50-alpha.
+**Status: merged.** Verifier MERGE on d953212f: `check` green, 0 blank frames in the Horizon view and the Panorama driving and Flying on the emulator; follow-ups in the log entry.
 
 ## Owner actions pending (as of 2026-10-27)
 
