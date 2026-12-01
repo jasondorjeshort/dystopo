@@ -6433,11 +6433,11 @@ def peaks_online_step(dev, args):
 HORIZON_LOOK_DOWN = "^Looking down$"  # HorizonText.LOOKING_DOWN (T408): the view's toggle
 HORIZON_LOOK_UP = "^Looking up$"  # HorizonText.LOOKING_UP
 HORIZON_LOOK_LINE = r"^(From .+ above the ground: the land to .+|No altitude from the GPS yet: .+|Under .+ above the ground: .+|Working out the land below\.\.\.)$"  # HorizonText.lookLine
-HORIZON_DOWN_FIX = (46.8529, -122.2855, 10000)  # 40 km west of Mount Rainier's summit (a public place), 10,000 m up (the geo fix's altitude)
+HORIZON_DOWN_FIX = (46.8500, -121.8400, 10000)  # T411: 5.4 km west of Mount Rainier's summit (a public place), inside areas.json's rainier box, 10,000 m up (the geo fix's altitude)
 
 
 def horizon_down_step(dev):
-    """T408: the Horizon view looking down. The emulator's fix moved to 40 km west of Mount Rainier's summit at 10,000 m
+    """T408: the Horizon view looking down. The emulator's fix moved to 5.4 km west of Mount Rainier's summit at 10,000 m (T411: inside the rainier area, so the frame is kept in the diff)
     (`emu geo fix` with an altitude); the map's "Horizon" segment opens the view at the fix, and "Looking down" turns it over
     (the session's override; the activity is left as it is): the plot's spoken label starts with the place and "Looking
     down", the line under the toggles says where the eye stands ("From ..., ... above the ground: the land to ... and the peak
