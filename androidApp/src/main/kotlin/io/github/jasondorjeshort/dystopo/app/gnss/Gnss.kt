@@ -467,7 +467,7 @@ object Gnss {
     private fun standIn(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double?): HorizonState? {
         val t = SystemClock.elapsedRealtime()
         return synchronized(horizons) {
-            horizons.filter {
+            (horizons + listOfNotNull(lastFollowed)).filter {
                 it.follow && it.profile != null && it.summit == summit && (it.altM == null) == (altM == null) && t - it.atMs < STAND_IN_MAX_AGE_MS &&
                     TrackStats.distanceM(it.lat, it.lon, lat, lon) < (if (it.aloft) STAND_IN_ALOFT_M else STAND_IN_MAX_M)
             }.maxByOrNull { it.atMs }
@@ -480,6 +480,13 @@ object Gnss {
     private class Ask(val lat: Double, val lon: Double, val summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, val altM: Double?, val follow: Boolean) {
         fun same(o: Ask): Boolean = summit == o.summit && follow == o.follow && altM == o.altM && TrackStats.distanceM(lat, lon, o.lat, o.lon) < 1.0
     }
+
+    /**
+     * T415: the last horizon swept for a view following the fix, kept beside [horizons] so it stands in even when T340's
+     * staleness (a map opened or closed, the network back) dropped it from them: it is drawn until the next is swept, never
+     * answered as current. One reference: no growth per sweep.
+     */
+    @Volatile private var lastFollowed: HorizonState? = null
 
     private val askLock = Any()
     private var asked: Ask? = null
@@ -546,7 +553,10 @@ object Gnss {
                 val h = sweep(a.lat, a.lon, a.summit, a.altM)
                 h.follow = a.follow
                 lastSweepMs = h.ms
-                if (a.follow) thresholdM = h.moveThresholdM(true)
+                if (a.follow) {
+                    thresholdM = h.moveThresholdM(true)
+                    if (h.profile != null) lastFollowed = h
+                }
                 keep(h)
             }
         } catch (t: Throwable) {
