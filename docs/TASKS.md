@@ -236,9 +236,9 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 
 ### T412. Proposal 0073: routes inside tile areas in two layers (full detail at the ends, a major-roads graph from the coarse zooms)
 **Goal:** the owner chose "Both layers" (2026-12-01, multiple choice): the bounded pass of 2026-11-29 for full detail near a route's ends, plus a major-roads graph from the z7 tiles for a long route's middle; the roads come "with each area" as their own row in Offline maps, and areas already on a phone get them by one tap (the owner, 2026-12-01, both by multiple choice). A proposal with measurements and a critic, then an ADR, before any build.
-**Owns:** `docs/design/proposals/0073-routes-in-tile-areas-two-layers.md` [no-check: on its branch until merged], its critic review and README line; the spike stays unmerged.
+**Owns:** `docs/design/proposals/0073-routes-in-tile-areas-two-layers.md`, its critic review and README line; the spike stays unmerged.
 **Done when:** the critic's objections answered, the owner's choices recorded, the ADR written.
-**Status:** proposal revised after the critic (0 blocking, 6 serious, 8 minor, all answered) on `task/T412` at 9b2a070c; the one-tap answer to go in, then the ADR.
+**Status: merged as ADR 0073 (accepted, 2026-12-01).** Proposal and critic review merged from `task/T412-docs`; the spike kept on `task/T412` (d692937b); the build is five tasks in the order the ADR gives.
 
 ### T413. A large area whose earlier run stopped updates its elevation only
 **Goal:** the owner's large Less-detail area (v0.1.48) read "Waiting" over a stale cap sentence and was refused again: T407's elevation-only path applied to a `done` record only, so a record an earlier whole-area run left partial, failed or cancelled retried the whole area into the 3,000-tile cap.

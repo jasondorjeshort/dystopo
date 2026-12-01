@@ -1,8 +1,7 @@
 # 0073. Routes in areas kept as tiles: a full-detail layer at the ends, a major-roads layer between
 
 Date: 2026-12-01
-Status: revised on the critic's 14 objections (`0073-critic-review.md`), ready for the ADR; the owner's two answers
-of 2026-12-01 are in 4a
+Status: promoted to ADR 0073
 
 ## Question
 
