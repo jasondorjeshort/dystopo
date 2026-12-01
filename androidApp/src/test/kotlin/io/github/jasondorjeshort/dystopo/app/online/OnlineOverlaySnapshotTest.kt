@@ -259,6 +259,32 @@ class OnlineOverlaySnapshotTest {
     }
 
     @Test
+    fun theButtonIsNotOfferedInsideADrawnAreaHeldAtFullDetail() {
+        // T414 (the owner, 2026-12-01): a small full-detail drawn area inside a large less-detail one, both kept as tiles (no
+        // routing), the view wholly inside the small one at z13. Before, the button asked routing too and offered the download.
+        fun area(name: String, b: io.github.jasondorjeshort.dystopo.packs.PackBounds, z: Int) =
+            io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding(name, io.github.jasondorjeshort.dystopo.packs.HeldHere.Kind.AREA, b, z, z, routing = false)
+        val full = area("paradise-full", io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.82, 46.80, -121.70, 46.90), 15)
+        val less = area("cascades-less", io.github.jasondorjeshort.dystopo.packs.PackBounds(-123.0, 46.0, -120.0, 48.0), 13)
+        val want = OnlineUi.buttonWant(io.github.jasondorjeshort.dystopo.app.areas.regionDetail(13.0))
+        assertFalse(want.routing)
+        val inside = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, want, listOf(full, less))
+        val u = ui(OnlineService.CACHED, inside)
+        assertTrue(u.offerDownload)
+        assertFalse(u.downloadEnabled, "nothing new at full detail")
+        assertEquals("Already on this phone", u.downloadText)
+        assertEquals(listOf("paradise-full"), u.alreadyIn)
+        // What T343's want (routing on the pack path) said there: the download offered, the owner's report.
+        val before = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.app.areas.regionWant(box, "full"), listOf(full, less))
+        assertTrue(ui(OnlineService.CACHED, before).downloadEnabled)
+        // Inside the less-detail area only: a finer download is still offered, and the card says what is held.
+        val lessOnly = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, want, listOf(less))
+        assertTrue(ui(OnlineService.CACHED, lessOnly).downloadEnabled)
+        assertEquals("Download this area", ui(OnlineService.CACHED, lessOnly).downloadText)
+        assertEquals("On this phone at less detail, map only", io.github.jasondorjeshort.dystopo.app.areas.heldLine(lessOnly))
+    }
+
+    @Test
     fun aRegionWantsRoutingOnlyOnThePackPath() {
         assertTrue(io.github.jasondorjeshort.dystopo.app.areas.regionWant(box, "full").routing)
         assertFalse(io.github.jasondorjeshort.dystopo.app.areas.regionWant(box, "medium").routing)

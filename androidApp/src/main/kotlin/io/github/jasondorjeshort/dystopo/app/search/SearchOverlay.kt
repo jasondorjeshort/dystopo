@@ -50,6 +50,8 @@ private val Muted = Color(0xFF6B5A4A)
 private val Paper = Color(0xF2FFFCF5)
 private val Line = Color(0xFFE2D8C6)
 private val Accent = Color(0xFF7A4E2D)
+/** T414: the offer's and the far row's links (the search box's old blue, 0xFF2C7BB6). */
+private val Link = Color(0xFF2C7BB6)
 
 /** Search box state (main thread; the debug routes change it through `onMain`). */
 object SearchUi {
@@ -64,6 +66,15 @@ object SearchUi {
     /** T255: what the offline maps hold at the camera's centre, read while the box is [wanted] (null otherwise). */
     var coverage by mutableStateOf<MapCoverage?>(null)
 
+    /**
+     * T414: the camera's visible box, read with each [refresh] (main thread), so the chosen result's offer knows whether its
+     * point is in view ([pointNear]); null before a first read.
+     */
+    var viewBox by mutableStateOf<io.github.jasondorjeshort.dystopo.packs.PackBounds?>(null)
+
+    /** T414: the chosen result is in or near the view (its download offer), else far from it (where it is, Show and Clear). */
+    val selectedNear: Boolean get() = selected?.hit?.entry?.let { pointNear(viewBox, it.lat, it.lon) } ?: false
+
     /** T149: the indexes are wanted: the box is open (focused, or its result list open) or holds text. */
     val wanted: Boolean get() = focused || open || query.isNotBlank()
 
@@ -73,6 +84,8 @@ object SearchUi {
      * launch or after a download until the search box is used.
      */
     fun refresh() {
+        viewBox = runCatching { DystopoApp.instance.map.map?.projection?.visibleRegion?.latLngBounds }.getOrNull()
+            ?.let { io.github.jasondorjeshort.dystopo.packs.PackBounds(it.longitudeWest, it.latitudeSouth, it.longitudeEast, it.latitudeNorth) } // T414
         val q = query.trim()
         val want = wanted
         val states = if (want) PlaceSearch.ensure() else PlaceSearch.peek()
@@ -120,6 +133,19 @@ object SearchUi {
         return linkedMapOf("selected" to hit.json(), "camera" to camera)
     }
 
+    /**
+     * T414: moves the camera back to the chosen result (the far row's [SHOW]) at the zoom [select] used, never zooming out of a
+     * closer view. Any thread; null when nothing is chosen.
+     */
+    fun showSelected(): Map<String, Any?>? {
+        val app = DystopoApp.instance
+        val e = app.map.onMain { selected }?.hit?.entry ?: return null
+        val zoom = maxOf(e.kind.zoom, app.map.map?.let { m -> app.map.onMain { m.cameraPosition.zoom } } ?: 0.0).coerceAtMost(16.0)
+        val camera = app.map.setCamera(e.lat, e.lon, zoom, null, null)
+        app.map.onMain { refresh() }
+        return camera
+    }
+
     /** Clears the text, the results and the marker. Main thread. */
     fun clear() {
         query = ""
@@ -129,6 +155,42 @@ object SearchUi {
         DystopoApp.instance.map.map?.style?.let { SearchMarker.clear(it) }
     }
 }
+
+/**
+ * T414: whether a chosen search result at [lat], [lon] is in or near the view [box]: inside the box grown by half its width and
+ * height on each side (a point just off the screen's edge still counts). A box across the 180th meridian (west east of east) is
+ * read across it. With no box yet, near. Pure, tested.
+ */
+internal fun pointNear(box: io.github.jasondorjeshort.dystopo.packs.PackBounds?, lat: Double, lon: Double): Boolean {
+    if (box == null) return true
+    val h = (box.maxLat - box.minLat).coerceAtLeast(0.0)
+    if (lat < box.minLat - h / 2 || lat > box.maxLat + h / 2) return false
+    val w = (box.maxLon - box.minLon) + if (box.maxLon < box.minLon) 360.0 else 0.0
+    if (w * 2 >= 360.0) return true
+    val east = ((lon - box.minLon) % 360.0 + 360.0) % 360.0 // degrees east of the box's west edge
+    return east <= w + w / 2 || east >= 360.0 - w / 2
+}
+
+/**
+ * T414 (ADR 0031: listed for the owner): the offer under a chosen result near the view, naming it: "Download around Paradise".
+ * It opens the area picker's circle around the result, as "Download around here" did. Pure, tested.
+ */
+internal fun aroundLine(name: String): String = "Download around $name"
+
+/**
+ * T414 (ADR 0031): the row under the search box while the chosen result is far from the view, so its marker is off the screen:
+ * the result's name over "7912 km away" (from the view's centre), with [SHOW] and [CLEAR] beside them. Pure, tested.
+ */
+internal fun awayLine(distanceM: Double, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): String =
+    "${UnitFormat.distance(distanceM, units)} away"
+
+/** T414: the chosen result's distance from the centre of [box], or null without a box. Pure. */
+internal fun distanceFromView(box: io.github.jasondorjeshort.dystopo.packs.PackBounds?, lat: Double, lon: Double): Double? =
+    box?.let { b -> io.github.jasondorjeshort.dystopo.geo.Geodesic.distanceM((b.minLat + b.maxLat) / 2, (b.minLon + b.maxLon) / 2, lat, lon) }
+
+/** T414: the far row's actions: move the map back to the result, and clear it (as the search box's × does). */
+internal const val SHOW = "Show"
+internal const val CLEAR = "Clear"
 
 /** T149: the box's line when the heap guard refused every index build (asked again after a while). */
 internal const val SEARCH_NO_MEMORY = "Not enough memory to index places now; try again in a minute"
@@ -245,13 +307,35 @@ fun SearchOverlay() {
                     )
                 }
             }
-            // T142 (ADR 0041 §5): a chosen result offers its surroundings offline, named after it.
+            // T142 (ADR 0041 §5): a chosen result offers its surroundings offline, named after it. T414: only while it is in or
+            // near the view, its name on the offer; far from it, a row says where it is, with Show and Clear.
             ui.selected?.takeIf { !ui.open }?.hit?.entry?.let { e ->
-                BasicText(
-                    io.github.jasondorjeshort.dystopo.app.areas.AROUND_HERE,
-                    Modifier.background(Paper, RoundedCornerShape(8.dp)).clickable { io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.startAround(e.lat, e.lon, e.name) }.padding(8.dp, 5.dp),
-                    style = TextStyle(color = Color(0xFF2C7BB6), fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                )
+                if (ui.selectedNear) BasicText(
+                    aroundLine(e.name),
+                    Modifier.background(Paper, RoundedCornerShape(8.dp)).clickable { io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.startAround(e.lat, e.lon, e.name) }
+                        .padding(8.dp, 5.dp),
+                    style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                ) else {
+                    val far = distanceFromView(ui.viewBox, e.lat, e.lon)
+                    Row(
+                        Modifier.background(Paper, RoundedCornerShape(8.dp)).border(1.dp, Line, RoundedCornerShape(8.dp)).padding(start = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f, fill = false).padding(vertical = 4.dp)) {
+                            BasicText(e.name, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            far?.let { BasicText(awayLine(it, AppSettings.units), style = TextStyle(color = Muted, fontSize = 12.sp), maxLines = 1) }
+                        }
+                        BasicText(
+                            SHOW, Modifier.clickable { focus.clearFocus(); thread(name = "dystopo-search-show") { ui.showSelected() } }.padding(10.dp, 5.dp),
+                            style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        )
+                        BasicText(
+                            CLEAR, Modifier.clickable { ui.clear(); focus.clearFocus() }.padding(end = 10.dp, top = 5.dp, bottom = 5.dp),
+                            style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
             }
             ui.status?.let { BasicText(it, Modifier.background(Paper, RoundedCornerShape(8.dp)).padding(8.dp, 4.dp), style = TextStyle(color = Accent, fontSize = 12.sp)) }
             // T255: over a view with map tiles only, the way to an offline map, and what search and routes need.
