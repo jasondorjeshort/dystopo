@@ -30,7 +30,9 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   online source gave cells), `ms`, `demPacks`, T340's merged read: `text`, `maps`, `online`, `complete`, `cells`,
  *   `missing`; `sweeps` done with `stepDeg`, `samples`, `ms`, `atMs`; `pending`; `peaks`), T340: `waiting` (the plot's
  *   line while it has no skyline) and `peaksLine` (the Peaks section's first line),
- *   `kept` (the places kept, at most two), `sceneMs` (`last`, `max`, `builds`, `offMain`), `firstSkylineMs` (from the
+ *   `kept` (the places kept, at most two), T415: `pacing` (`fixPlaces` made for the moving fix, `held` (frames a new place
+ *   waited out the interval), `standIns` (frames the place drawn stood in while the next was read and swept: the view never
+ *   clears), `lastPlaceMs`, `intervalMs`, `thresholdM`, `sweepsRun`, `kept`), `sceneMs` (`last`, `max`, `builds`, `offMain`), `firstSkylineMs` (from the
  *   opening to the first skyline drawn), `gnss` (`held`). `wait=<ms>` waits until the plot has drawn the step the zoom
  *   asks for and the peaks are tested (T340: or the place has no terrain and says why), or that long. T327: `layers` (what the Sun, Satellites and Flights drew through the
  *   lens: `sun` (`pathSamples`, `pathOnView`, `hourMarks`, `hoursOnView`, `nowAltDeg`, `nowAzDeg`, `nowDrawn`, `nowPx`),
@@ -372,6 +374,7 @@ object PanoramaRoutes {
             "work" to place?.json(),
             "kept" to PanoramaData.kept.map { linkedMapOf("lat" to it.lat, "lon" to it.lon, "rangeKm" to it.rangeM / 1000, "fix" to it.isFix, "steps" to it.skylines.keys.sorted()) },
             "sweepsRun" to PanoramaData.sweepsRun.get(), "terrainReads" to PanoramaData.terrainReads.get(),
+            "pacing" to PanoramaData.pacingJson(), // T415
             "sceneMs" to linkedMapOf("last" to r2(PanoramaUi.sceneMsLast), "max" to r2(PanoramaUi.sceneMsMax), "builds" to PanoramaUi.sceneBuilds, "offMain" to PanoramaUi.sceneOffMain),
             "firstSkylineMs" to PanoramaUi.firstSkylineMs,
             "gnss" to linkedMapOf("held" to Gnss.held),

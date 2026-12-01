@@ -46,6 +46,12 @@ import java.time.LocalDate
  *   control area. Answers `GET /horizon` (with `wait`). T321: `viewFrom=<peak name>` is a picked peak's "View from here"
  *   on a candidate of the view as it stands (404 when none is named so): the view stands on the peak, named.
  *   T321: `horizonSweeps` (the sweeps since launch) and `horizonsKept` (`Gnss.HORIZON_KEEP` at most: the fix's beside the points').
+ *   T415: `pacing` (`Gnss.pacingJson`, also in `GET /gnss`): `sweeps`, `lastSweepMs`, `intervalMs` (the least time between
+ *   two sweeps' starts: 1.5 times the last sweep, at least 1 s, 5 s while Flying), `thresholdM` (the move the horizon
+ *   followed answers within: 100 m to 1 km by its nearest ridge; aloft by the height), `replaced` (asks overtaken by a newer
+ *   position before their sweep), `held` (sweeps that waited out the interval), `skipped`, `standIns` (calls the last horizon
+ *   answered while the next was swept: the view never clears), `flying`, `kept`, and `namesHeld` (frames the last skyline
+ *   and its names stayed up while the new one's names were read).
  *   T317: `point` (`lat`, `lon`, `name`: the chosen point, null at the fix), `placeLine` (`text`, `moved`, `kind`
  *   `here|named|offset|unknown`, `distanceM`, `bearingDeg` from the fix); `horizon`, `peaks` and `sun` are the point's, and
  *   `drawn` adds `point`, `placeLine`, `placeKind`, `moved`, `backShown`, `disabledButtons`. T397: at a chosen point the
@@ -235,6 +241,7 @@ object HorizonRoutes {
             "horizonReason" to if (h == null) (if (src == null) io.github.jasondorjeshort.dystopo.app.gnss.GnssText.NO_POSITION else io.github.jasondorjeshort.dystopo.app.gnss.GnssText.HORIZON_WORKING) else h.reason,
             "peaks" to HorizonData.peaksJson(peaks, HorizonUi.drawn?.let { HorizonUi.names.map { n -> HorizonUi.keyOf(n.peak) }.toSet() }), "peakRuns" to HorizonData.peakRuns.get(),
             "horizonSweeps" to Gnss.horizonSweeps.get(), "horizonsKept" to Gnss.horizonsKept, // T321: back to the fix sweeps nothing
+            "pacing" to Gnss.pacingJson() + ("namesHeld" to HorizonUi.namesHeld.get()), // T415
             "flights" to if (io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.layers(layers.effective(tracking), moved).flights) HorizonData.flightsJson(HorizonData.flightsFor(h, pos, AppSettings.skyRange, now), HorizonUi.drawn?.let { HorizonUi.flightMarks.filter { m -> m.box != null }.map { m -> m.hex } }) else null,
             "sun" to sun?.let { HorizonData.sunJson(it) + mapOf("nowAltitudeDeg" to sunNow?.apparentAltitudeDeg?.let { a -> Math.round(a * 10) / 10.0 }, "nowAzimuthDeg" to sunNow?.azimuthDeg?.let { a -> Math.round(a * 10) / 10.0 }) },
         )
@@ -276,7 +283,7 @@ object HorizonRoutes {
         while (true) {
             val h = HorizonUi.horizonFor(point, fix, down)
             // Aloft the last horizon from the air stands in at once; wait for the one swept at this point and height.
-            if (h != null && (ms <= 0 || pos == null || h.answers(pos.first, pos.second, summit, altM))) return h
+            if (h != null && (ms <= 0 || pos == null || h.answers(pos.first, pos.second, summit, altM, follow = point == null))) return h
             if (SystemClock.elapsedRealtime() > until) return h
             Thread.sleep(100)
         }

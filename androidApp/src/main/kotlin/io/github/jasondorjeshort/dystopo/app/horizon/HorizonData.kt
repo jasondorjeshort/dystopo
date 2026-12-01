@@ -57,6 +57,9 @@ object HorizonData {
 
     @Volatile var peaks: Peaks? = null
         private set
+
+    /** T415: the peaks read before [peaks], kept so the skyline they belong to may stay up while the next ones are read. */
+    @Volatile private var before: Peaks? = null
     @Volatile private var peaksPending: Gnss.HorizonState? = null
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-horizon-peaks").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
     val peakRuns = AtomicLong()
@@ -66,17 +69,21 @@ object HorizonData {
      * read from the air stand in while the next are read (as the horizon does, `Gnss.horizonAt`).
      */
     fun peaksFor(h: Gnss.HorizonState): Peaks? {
-        peaks?.takeIf { it.horizon === h }?.let { return it }
+        peaksKept(h)?.let { return it }
         if (peaksPending !== h) {
             peaksPending = h
             worker.execute {
                 val r = read(h)
+                before = peaks
                 peaks = r
                 if (peaksPending === h) peaksPending = null
             }
         }
         return if (h.aloft) peaks?.takeIf { it.horizon.aloft && it.horizon.summit == h.summit } else null
     }
+
+    /** T415: [h]'s peaks when they are read and kept, never starting a read. */
+    fun peaksKept(h: Gnss.HorizonState): Peaks? = peaks?.takeIf { it.horizon === h } ?: before?.takeIf { it.horizon === h }
 
     /** T408: how far the peak names reach on [h]: [LookDown.NAMES_M] aloft, else the plot's range (30 km). */
     fun namesRangeM(h: Gnss.HorizonState?): Double =

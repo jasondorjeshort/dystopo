@@ -79,7 +79,14 @@ held (`GET /horizon` `gnss.held` false, `engine` off) and the view follows the m
 skyline, the peaks and the sun move after `POST /location`. With every layer off the plot shows the skyline alone.
 
 **The terrain's horizon** is T307's: `Horizon.sweep` at the position (1 degree bearings, eye height 1.7 m, 30 km), on a
-thread of its own, kept with the terrain it read until the position moves 100 m. At Paradise it took 0.6 s on a settled
+thread of its own, kept with the terrain it read until the position moves 100 m. T415: while the view follows a moving
+fix it never clears: the last skyline, its names, the sun and the satellites stay drawn until the next sweep and its peak
+names are ready, then swap in one frame (only the first sweep after opening shows "Working out..."). The sweeps are
+paced (`shared/.../horizon/SweepPacing.kt`): one at a time, the latest position winning; the next no sooner than 1.5
+times the last sweep's time after the last start, at least 1 s (5 s while Flying); and the move that sweeps again grows
+with the nearest ridge (the bearing a ridge at r turns over a move d is about d/r: 1 degree, 100 m to 1 km; aloft 30% of
+the height, T408). The Panorama and the List follow the same way (`PanoramaData.requestFix`). `GET /horizon` and
+`GET /panorama` report it as `pacing`. At Paradise it took 0.6 s on a settled
 emulator and 123 s on one just booted (T307 saw 129 s once). T340: the terrain comes from **the merged read** the
 Panorama and the viewshed share (`app/terrain/TerrainRead.kt` over the pure rule `shared/.../dem/MergedTerrain.kt`), cell
 by cell: the open maps whose box holds the cell, the deepest first (then the smaller box; the map chosen last plays no
