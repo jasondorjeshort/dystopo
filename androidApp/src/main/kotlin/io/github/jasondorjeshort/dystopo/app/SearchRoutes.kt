@@ -40,6 +40,9 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  *   gives the text field the focus or takes it away, as a tap in the box or Back does (`ui.focused`).
  * - `POST /search/select?q=[&i=0]`: choose result i for q, as a tap does: camera move and marker.
  * - `POST /search/clear`: clear the box, the results and the marker.
+ * - T414: `ui.offer` in `GET /search/status`: what shows under the box for the chosen result: `around` ("Download around
+ *   <name>", the result in or near the view), `far` (its name, "<distance> away", Show and Clear) or null; `ui.offerText`
+ *   its words. `POST /search/show`: the far row's Show (the camera back to the result).
  */
 object SearchRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -96,6 +99,7 @@ object SearchRoutes {
                 app.map.onMain { SearchUi.query = q; SearchUi.refresh() }
                 Response.json(SearchUi.select(hit))
             }
+            "POST" to "/search/show" -> Response.json(linkedMapOf("camera" to SearchUi.showSelected())) // T414
             "POST" to "/search/clear" -> {
                 app.map.onMain { SearchUi.clear() }
                 Response.json(status(app))
@@ -114,7 +118,15 @@ object SearchRoutes {
                 "hits" to SearchUi.hits.map { it.hit.entry.name }, "selected" to SearchUi.selected?.json(),
                 "markerInstalled" to SearchMarker.installed(app.map.map?.style),
                 "labelInstalled" to SearchMarker.labelInstalled(app.map.map?.style), // T41
-            )
+            ).also { m -> // T414: the chosen result's offer, as the box shows it
+                val e = SearchUi.selected?.takeIf { !SearchUi.open }?.hit?.entry
+                m["offer"] = e?.let { if (SearchUi.selectedNear) "around" else "far" }
+                m["offerText"] = e?.let {
+                    if (SearchUi.selectedNear) io.github.jasondorjeshort.dystopo.app.search.aroundLine(it.name)
+                    else listOfNotNull(it.name, io.github.jasondorjeshort.dystopo.app.search.distanceFromView(SearchUi.viewBox, it.lat, it.lon)
+                        ?.let { d -> io.github.jasondorjeshort.dystopo.app.search.awayLine(d, io.github.jasondorjeshort.dystopo.app.AppSettings.units) }).joinToString(" · ")
+                }
+            }
         }
         return linkedMapOf("index" to PlaceSearch.json(app), "ui" to ui)
     }

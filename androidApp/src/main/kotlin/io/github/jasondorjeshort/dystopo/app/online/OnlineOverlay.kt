@@ -241,7 +241,8 @@ class OnlineUi(
      * "Download this area" is offered: online (T236: with a network), a view, nothing running; T220: not while the first-run card is
      * up (its first choice is the same thing). T343: over an offline map too, where a download would add to it (a finer detail, or
      * routing and search); where it would add nothing the button stays, disabled, as "Already on this phone: <map>"
-     * ([downloadText]). Without [held] (not worked out) it is hidden over a map, as before T343.
+     * ([downloadText]). Without [held] (not worked out) it is hidden over a map, as before T343. T414: by the detail alone
+     * ([buttonWant]): a view wholly held at the card's detail or finer, by a map or a drawn area, is not offered again.
      */
     val offerDownload: Boolean get() = !running && state == "online" && network && view != null && !firstRunCard && (held != null || view.source != OnlineTiles.PACK)
 
@@ -320,7 +321,17 @@ class OnlineUi(
          * it once a second, so its cells stop at [CHIP_CELLS]. Not on the UI thread.
          */
         fun heldFor(box: io.github.jasondorjeshort.dystopo.packs.PackBounds, zoom: Double): HeldHere.Held =
-            HeldHere.held(box, io.github.jasondorjeshort.dystopo.app.areas.regionWant(box, io.github.jasondorjeshort.dystopo.app.areas.regionDetail(zoom)), Areas.holdings(), CHIP_CELLS)
+            HeldHere.held(box, buttonWant(io.github.jasondorjeshort.dystopo.app.areas.regionDetail(zoom)), Areas.holdings(), CHIP_CELLS)
+
+        /**
+         * T414: what the map's button asks of the phone over the view: the detail the card opens at, and never routing. Before,
+         * it asked routing too wherever the card would take the pack path (T343's [io.github.jasondorjeshort.dystopo.app.areas.regionWant]),
+         * so a view wholly inside a drawn area at full detail (kept as tiles, no routing) was never "nothing new" from a z10 view
+         * on and the button offered "Download this area" over it (the owner's report of 2026-12-01): the button is about the
+         * map's detail. The card, opened over a coarser holding or a view only partly held, still offers the pack path and
+         * says what the phone holds there. Pure, tested.
+         */
+        fun buttonWant(detail: String): HeldHere.Want = HeldHere.Want(detail, routing = false)
 
         /** T343: the chip's cap on [HeldHere]'s cells (a 64 by 64 grid). */
         const val CHIP_CELLS = 4096
