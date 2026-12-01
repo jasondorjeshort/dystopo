@@ -4,9 +4,11 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.50-alpha (2026-12-01)
+
 ### 2026-12-01
 
-- T415: The Horizon view never blanks while you move; its sweeps paced
+- T415: The Horizon view and the Panorama never blank while you move; their sweeps paced
 - T413: A large area whose earlier run stopped updates its elevation only
 - T414: No "Download this area" inside an area held at full detail; a far search point's offer named and clearable
 
