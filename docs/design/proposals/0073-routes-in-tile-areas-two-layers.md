@@ -1,8 +1,8 @@
 # 0073. Routes in areas kept as tiles: a full-detail layer at the ends, a major-roads layer between
 
 Date: 2026-12-01
-Status: draft, revised on the critic's 14 objections (`0073-critic-review.md`); the owner's answer on the new data
-flow (2026-12-01) is in 4a
+Status: revised on the critic's 14 objections (`0073-critic-review.md`), ready for the ADR; the owner's two answers
+of 2026-12-01 are in 4a
 
 ## Question
 
@@ -207,11 +207,10 @@ and `AreaDetail.of` do not change (objection 3). **Its country**: every country 
 app's country table (`CountryList`), one row each, fetched once and shared by all areas in it (an area across the
 Canadian border brings both). A country whose z7 is over 3,000 tiles or 50 MB is fetched as several downloads, all
 started by the area's own download (the terms' "each started by the user"). Counted in the daily limit (ADR 0060);
-the card names the limit if it stops one. **Areas already on phones**: proposed, the next start on screen shows one
-line in Offline maps, "Long routes: get the major roads of United States (28 MB)", with a Get button, and the route
-card offers the same tap when a long route needs it; not fetched without a tap, because the terms want downloads
-started by the user and this one has no user action behind it. **For the owner** (the one point left): this tap, or
-fetch them automatically at the next start as if with the area. B reads z7 only (1c's rejection).
+the card names the limit if it stops one. **Areas already on phones (decided)**: the owner, 2026-12-01, by multiple
+choice of three (one tap / automatic / only on new downloads): **"One tap"**: at the next start Offline maps shows
+"Roads for long routes: Get (about 28 MB)", and the route card offers the same when a route leaves the areas; nothing
+is fetched without the tap (the terms want downloads started by the user). B reads z7 only (1c's rejection).
 
 **4b. Online coarse tiles per route, not kept.** Rejected: collection, not a download.
 **4c. Say why only.** Kept as the sentence offline with no roads row: "Long routes need the major roads between here
