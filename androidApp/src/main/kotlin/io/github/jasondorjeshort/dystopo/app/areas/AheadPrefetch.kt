@@ -33,6 +33,10 @@ import kotlin.math.floor
  *
  * Polled every [POLL_MS] on its own thread, in the background only while navigating (T150, [polls]); nothing is fetched
  * while the fetcher is offline, or with no server and no direct sources. `GET /areas/prefetch` is [json]; `POST /areas/prefetch?on=0|1` turns it off and on.
+ *
+ * T421 (ADR 0075, "Every holding listed"): while navigating, Offline maps lists the stretch as "Held for this trip" under
+ * "Downloaded by the app" ([held]), its size the bytes only these pins hold ([Areas.tripBytes]), counted in the offline budget
+ * ([Areas.budgetBytes]); no Remove, and the row goes when navigation ends (the pins with it, at the next poll).
  */
 object AheadPrefetch {
     const val SEGMENT_M = 1000.0
@@ -232,11 +236,23 @@ object AheadPrefetch {
         return fetcher.sourceList.any { src -> p.versions(src.key, "dem").any { it != (src.versions["dem"] ?: "") } }
     }
 
+    /**
+     * T421: the trip's row's inputs while a navigation runs ([NavSession.navigator]), else null: the route's name, the bytes only the
+     * stretch's pins hold ([Areas.tripBytes]; null while the cache's index is built) and the box of the segments held now (west,
+     * south, east, north; null before the first). Any thread but the UI one.
+     */
+    fun held(): OfflineMapList.Trip? {
+        if (NavSession.navigator == null) return null
+        val box = segments.values.map { it.area.bounds }.reduceOrNull { a, b -> a.union(b) }
+        return OfflineMapList.Trip(Areas.tripBytes(), routeName, box?.toList(), segments.size)
+    }
+
     fun json(): Map<String, Any?> = linkedMapOf(
         "enabled" to enabled, "navigating" to (navigator != null), "route" to routeName, "progressM" to progressM.toInt(),
         "lengthM" to cum.lastOrNull()?.toInt(), "segmentM" to SEGMENT_M, "aheadM" to AHEAD_M, "bufferM" to BUFFER_M, "zooms" to listOf(MIN_ZOOM, 15),
         "polls" to runs, "lastSkip" to lastSkip, "pausedWaits" to pausedWaits, // T150
         "segments" to segments.values.map { it.json() },
         "arrived" to segments.values.count { it.arrivedAt > 0 }, "cachedAtArrival" to segments.values.count { it.cachedAtArrival == true },
+        "heldBytes" to if (navigator != null) Areas.tripBytes() else null, // T421: the trip's row's size
     )
 }

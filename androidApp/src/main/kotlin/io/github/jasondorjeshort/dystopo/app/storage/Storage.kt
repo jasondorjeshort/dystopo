@@ -159,6 +159,7 @@ object Storage {
     fun json(app: DystopoApp, walk: Boolean = false): Map<String, Any?> {
         val online = OnlineService.get(app).cache
         val pinned = online.pinnedBytes // T91
+        val world = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir) // T421: in the offline budget
         val derived = ContourCache.get(app)
         // T242: while a cache's index is built its rows carry `indexing` (the screen says so where the figure goes), the
         // figures are what is indexed so far, and nothing here waits for the walk (the breakdowns read the whole index).
@@ -202,7 +203,7 @@ object Storage {
                 "location" to online.moveJson()?.get("location"), "moveState" to online.moveJson()?.get("moveState"), // T267
             ) + budgetFields(CacheKind.ONLINE, onlineFetchedBytes),
             PINNED to linkedMapOf(
-                "label" to STORE_IN_BUDGET, "bytes" to pinned, "entries" to online.pinnedSize, "budgetMb" to AppSettings.pinnedCacheMb,
+                "label" to STORE_IN_BUDGET, "bytes" to pinned + world, "entries" to online.pinnedSize, "worldOverviewBytes" to world, // T421: the overview counts (ADR 0075) "budgetMb" to AppSettings.pinnedCacheMb,
                 "setting" to "pinnedCacheMb", "clearable" to false, "areas" to areas.count { it.pinned && it.pack == null },
                 "holds" to if (onlineReady) onlineBreakdown(online, pinned = true) else null, // T95
                 "indexing" to !onlineReady, // T242

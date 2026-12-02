@@ -94,6 +94,12 @@ object WorldOverview {
     fun file(filesDir: File) = File(filesDir, PackSet.WORLD_FILE)
 
     /**
+     * T421 (ADR 0075): the size of the copy on storage, 0 when there is none: Offline maps' "World overview (built in)" row and
+     * its share of the offline budget ([io.github.jasondorjeshort.dystopo.app.areas.Areas.budgetBytes]). A file's length, no read.
+     */
+    fun storedBytes(filesDir: File): Long = file(filesDir).let { if (it.isFile) it.length() else 0L }
+
+    /**
      * T266: the `world` stage's body, on the launch runner's worker: the APK's update time (a binder call, off the main thread
      * now), the copy, then a reload once the first tile service is published. Returns what the copy did (the stage's value).
      */

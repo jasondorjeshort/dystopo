@@ -143,7 +143,7 @@ private fun CountrySheet() {
     var pinned by remember { mutableStateOf(0L) } // T142: the country rows' budget test (read here: the UI thread takes no lock)
     LaunchedEffect(Unit) {
         while (true) {
-            pinned = withContext(Dispatchers.IO) { runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).cache.pinnedBytes }.getOrDefault(0L) }
+            pinned = withContext(Dispatchers.IO) { runCatching { Areas.budgetBytes() }.getOrDefault(0L) } // T421: the budget in use
             io.github.jasondorjeshort.dystopo.app.Foreground.delay(1500) // T150: paused in the background
         }
     }
@@ -485,6 +485,8 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
         areaQueued = AreaDownload.queued.toSet(), // T406
         elevationBehind = behind, // T413
+        trip = AheadPrefetch.held(), // T421
+        worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
     )
 }
 

@@ -239,7 +239,7 @@ object ViewshedSession {
         val result = Viewshed.compute(terrain, plan, summit = summit)
         lap("sweepMs")
         val peakZoom = Viewshed.peakZoom(point.lat, rangeM)
-        val read = HorizonData.readPeaksAt(point.lat, point.lon, rangeM, peakZoom, online = true, label = point.name) // T396: the Horizon view's sources and order; T403: online, kept
+        val read = HorizonData.readPeaksAt(point.lat, point.lon, rangeM, peakZoom, online = true, label = point.name, view = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.View.VIEWSHED) // T421: its row's title; T396: the Horizon view's sources and order; T403: online, kept
         lap("peakReadMs")
         val peaks = Viewshed.peaks(terrain, result, read.found)
         lap("peakTestMs")

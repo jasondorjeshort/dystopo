@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.app.packs.DownloadStatus
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
@@ -42,6 +43,17 @@ import kotlin.math.floor
  * (Later) or stopped keeps the row's Saved with its line ([raiseLine]) and [START].
  *
  * The inputs are one class with defaults, so a third store (proposal 0055's dwell box) is one more field, not a new signature.
+ *
+ * **Two sections** (T421, ADR 0075: "Every holding listed", "Its own section"; the owner, 2026-12-02: "Section below, open"): every
+ * row has a [Section]. [Section.YOURS], under [YOUR_AREAS], holds the maps and areas the user asked for, as above. [Section.APP],
+ * under [BY_THE_APP] with its total ([appHeading]), always shown and never folded, holds what the app keeps by itself, in this order:
+ * - the sky views' kept reads (records of [io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord]'s kind,
+ *   [peakRow]): titled by the view that kept it, its line naming what it holds, Show on map and Remove;
+ * - while navigating, [TRIP_HELD] ([Inputs.trip], [tripRow]): the stretch ahead, no Remove, gone when navigation ends;
+ * - [WORLD_OVERVIEW] ([Inputs.worldBytes], [worldRow]): the copy of the built-in overview, no Remove.
+ * Another kind the app holds by itself (ADR 0073's roads for long routes) is one more input and one more row builder, placed in
+ * [appRows]. Every app row counts in the offline budget ([IN_BUDGET]); [budgetRowsBytes] is the sum the budget figure
+ * ([Areas.budgetBytes]) is checked against.
  */
 object OfflineMapList {
     /** A pack on the phone ([io.github.jasondorjeshort.dystopo.app.packs.PackManager.list]). [bounds] west, south, east, north. */
@@ -138,7 +150,20 @@ object OfflineMapList {
          * a Retry of it) reads Update available, not that run's stop.
          */
         val elevationBehind: Set<String> = emptySet(),
+        /** T421: the stretch held for the trip while navigating ([AheadPrefetch.held]); null while not navigating. */
+        val trip: Trip? = null,
+        /** T421: the world overview's copy on storage ([io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes]); null: none. */
+        val worldBytes: Long? = null,
     )
+
+    /**
+     * T421: the trip's stretch: [bytes] only its pins hold (null while the cache's index is built), the route's [name], the box of
+     * the segments held ([bounds], west, south, east, north) and how many [segments].
+     */
+    data class Trip(val bytes: Long?, val name: String?, val bounds: List<Double>?, val segments: Int = 0)
+
+    /** T421: the list's two sections, in their order on the screen. */
+    enum class Section(val key: String) { YOURS("yours"), APP("app") }
 
     /** How a row's state word reads: [BUSY] rows go first; [BAD] and [GOOD] colour the word. */
     enum class Tone { BUSY, BAD, GOOD, PLAIN }
@@ -157,6 +182,8 @@ object OfflineMapList {
          * record's; [DetailOutline.Level.OFF] while [off]); null for a row with nothing to say it by.
          */
         val level: DetailOutline.Level? = null,
+        /** T421: the section it is listed under. */
+        val section: Section = Section.YOURS,
     ) {
         /** The key a tap toggles in [Areas.detailOpen]: the record id for an area row (as T221's `POST /areas/ui?detail=`), else [id]. */
         val detailKey: String get() = if (id.startsWith(AREA)) recordId ?: id else id
@@ -166,11 +193,29 @@ object OfflineMapList {
             "pack" to pack, "recordId" to recordId, "bounds" to bounds, "detailOpen" to open, "off" to off,
             // T366: the level's key and its outline in the palette shown ([night]: the map's night style)
             "level" to level?.key, "outline" to level?.let { DetailOutline.look(it, night).json() + ("night" to night) },
+            "section" to section.key, // T421
         )
     }
 
     const val PACK = "pack:"
     const val AREA = "area:"
+    /** T421: the rows of the app's own holdings that are no record ([TRIP_ID], [WORLD_ID]). */
+    const val APP = "app:"
+    const val TRIP_ID = "app:trip"
+    const val WORLD_ID = "app:world"
+
+    // T421 (ADR 0075; ADR 0031: the owner adjusts the words): the sections and the app's rows.
+    const val YOUR_AREAS = "Your areas"
+    const val BY_THE_APP = "Downloaded by the app"
+    const val TRIP_HELD = "Held for this trip"
+    const val WORLD_OVERVIEW = "World overview (built in)"
+    /** The trip's row's word while navigation runs. */
+    const val IN_USE = "In use"
+    const val TRIP_LINE = "The map and terrain along the next 3 km of your route, kept while you navigate and let go when navigation ends."
+    const val WORLD_LINE = "Coastlines, borders, and country and city names for the whole world, zooms 0 to 5, shown where no other map is."
+    const val WORLD_KEPT = "Comes with the app and is restored by it, so it cannot be removed."
+    /** The trip's row while the online cache's index is built: its size is not known yet. */
+    const val TRIP_COUNTING = "Its size is known once the map tiles are counted."
 
     // The state words (ADR 0031: the owner adjusts them after the build). A percent follows the first three where known.
     const val REMOVING = "Removing"
@@ -278,8 +323,37 @@ object OfflineMapList {
         for (r in i.records) if (r.pack == null || r.opaque != null) out += areaRow(r, i)
         for (x in removals) if (x.record.pack == null || x.record.opaque != null) out += removingAreaRow(x, i)
         for ((k, row) in out.withIndex()) if (row.id in i.removing && !row.state.startsWith(REMOVING)) out[k] = row.copy(state = REMOVING, tone = Tone.BUSY, actions = emptyList())
-        return out.sortedWith(compareByDescending<Row> { it.tone == Tone.BUSY && !it.state.startsWith(REMOVING) }.thenByDescending { it.sortAt }.thenBy { it.id })
+        val order = compareByDescending<Row> { it.tone == Tone.BUSY && !it.state.startsWith(REMOVING) }.thenByDescending { it.sortAt }.thenBy { it.id }
+        // T421: the user's rows, then the app's: its kept reads in the same order, then the trip's and the overview's
+        val (app, yours) = out.partition { it.section == Section.APP }
+        return yours.sortedWith(order) + app.sortedWith(order) + appRows(i)
     }
+
+    /** T421: the app's rows that are no record, in their order (a new kind of holding is one more line here). */
+    private fun appRows(i: Inputs): List<Row> = listOfNotNull(i.trip?.let { tripRow(it) }, i.worldBytes?.let { worldRow(it) })
+
+    /** T421: the trip's row: no Remove (navigation lets it go); Show on map once a segment is held. */
+    fun tripRow(t: Trip): Row {
+        val detail = arrayListOf(TRIP_LINE, IN_BUDGET)
+        t.name?.takeIf { it.isNotBlank() }?.let { detail += "Route: $it" }
+        if (t.bytes == null) detail += TRIP_COUNTING
+        t.bounds?.let { detail += boundsLine(it) }
+        return Row(TRIP_ID, TRIP_HELD, t.bytes ?: 0L, IN_USE, Tone.GOOD, detail, listOfNotNull(SHOW_ON_MAP.takeIf { t.bounds != null }), t.bounds, null, null, 0L, section = Section.APP)
+    }
+
+    /** T421: the world overview's row: its copy's size; no actions (the app restores it, and it covers the whole world). */
+    fun worldRow(bytes: Long): Row =
+        Row(WORLD_ID, WORLD_OVERVIEW, bytes, SAVED, Tone.GOOD, listOf(WORLD_LINE, IN_BUDGET, WORLD_KEPT), emptyList(), null, null, null, 0L, section = Section.APP)
+
+    /** T421: the heading of the app's section with its total: "Downloaded by the app · 96 MB". */
+    fun appHeading(rows: List<Row>): String = "$BY_THE_APP · ${sizeText(rows.filter { it.section == Section.APP }.sumOf { it.bytes })}"
+
+    /**
+     * T421 (ADR 0075's prediction: "the budget's figure equals the sum of the rows within 1 MB"): the bytes of the rows that count in
+     * the offline budget: the app's rows and the areas kept ([IN_BUDGET]). A map (outside the budget) and an area that may be cleared
+     * are left out, as [Areas.budgetBytes] leaves them. Pure.
+     */
+    fun budgetRowsBytes(rows: List<Row>): Long = rows.filter { it.section == Section.APP || IN_BUDGET in it.detail }.sumOf { it.bytes }
 
     private fun packRow(p: String, i: Inputs, removals: List<Areas.Removal>): Row {
         val pack = i.packs.firstOrNull { it.name == p }
@@ -341,6 +415,7 @@ object OfflineMapList {
     }
 
     private fun areaRow(r: Areas.Record, i: Inputs): Row {
+        if (peakRecord(r)) return peakRow(r, i.units) // T421
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
         val queued = job == null && r.id in i.areaQueued // T406
         val olderFrom = i.older[r.id]
@@ -476,8 +551,26 @@ object OfflineMapList {
     }
     // end T386
 
-    private fun removingAreaRow(x: Areas.Removal, i: Inputs): Row =
-        Row(AREA + x.record.id, x.record.name, x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, level = recordLevel(x.record))
+    private fun removingAreaRow(x: Areas.Removal, i: Inputs): Row = if (peakRecord(x.record)) // T421: in its section, by its title
+        Row(AREA + x.record.id, OnlinePeaks.titleOf(x.record.name), x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, section = Section.APP)
+        else Row(AREA + x.record.id, x.record.name, x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, level = recordLevel(x.record))
+
+    /** T421: [r] keeps a sky view's online read (T403): listed in the app's section. */
+    private fun peakRecord(r: Areas.Record): Boolean = OnlinePeaks.isPeakRecord(r)
+
+    /**
+     * T421 (ADR 0075): a sky view's kept read: titled by the view ([OnlinePeaks.titleOf]), its lines what it holds (names, never
+     * "elevation to z0"), that it counts in the budget, its disc, its size, its source and why it is kept; Saved; Show on map and
+     * Remove (Remove as before T421: its record and its tiles). No level swatch: it is no map.
+     */
+    private fun peakRow(r: Areas.Record, units: ContourUnits): Row {
+        val detail = arrayListOf(OnlinePeaks.holdsLine(r.area.minZoom), IN_BUDGET)
+        shapeLine(r, units)?.let { detail += it }
+        detail += "${sizeText(r.bytes)} downloaded"
+        r.source?.let { detail += "From $it" }
+        detail += OnlinePeaks.KEPT_LINE
+        return Row(AREA + r.id, OnlinePeaks.titleOf(r.name), r.bytes, SAVED, Tone.GOOD, detail, listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, section = Section.APP)
+    }
 
     /** "Removing", or "Removing 30%" once the tiles are counted (T221). */
     fun removingWord(x: Areas.Removal): String = x.total?.takeIf { it > 0 }?.let { percentWord(REMOVING, x.done * 100.0 / it) } ?: REMOVING

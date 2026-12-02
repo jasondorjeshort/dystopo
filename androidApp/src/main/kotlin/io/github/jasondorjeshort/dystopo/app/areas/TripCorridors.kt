@@ -258,8 +258,7 @@ object TripCorridors {
         // end T369
         val stale = Areas.all().filter { it.tripId == p.id && it.id != want.id && it.pack == null }
         refusals[p.id]?.let { f ->
-            val cache = OnlineService.get(app).cache
-            if (f.areaId == want.id && f.budgetMb == AppSettings.pinnedCacheMb && cache.pinnedBytes >= f.pinnedBytes) return "refused (unchanged)"
+            if (f.areaId == want.id && f.budgetMb == AppSettings.pinnedCacheMb && Areas.budgetBytes() >= f.pinnedBytes) return "refused (unchanged)"
         }
         // T136: the trip's old corridor still downloading is cancelled now (it used to finish first: the wait came before this).
         swap.cancelStale(stale.map { it.id }).forEach { cancelled += it; Log.i(TAG, "cancelled the old corridor $it of ${p.id}") }
@@ -274,7 +273,7 @@ object TripCorridors {
             return "no plan: $why"
         }
         plan.refusal?.let { why ->
-            refusals[p.id] = Refusal(want.id, AppSettings.pinnedCacheMb, OnlineService.get(app).cache.pinnedBytes)
+            refusals[p.id] = Refusal(want.id, AppSettings.pinnedCacheMb, Areas.budgetBytes())
             for (s in stale) runCatching { Areas.remove(s.id) }
             setNote(p.id, why)
             return "refused: $why"
@@ -315,7 +314,7 @@ object TripCorridors {
     private fun offer(p: RoutePlan, want: AreaOfInterest): String {
         if (offers[p.id]?.first == want.id) return "offered (unchanged)"
         refusals[p.id]?.let { f -> // as [make]'s: tried again when the budget or the pinned bytes drop, or the corridor changes
-            if (f.areaId == want.id && f.budgetMb == AppSettings.pinnedCacheMb && OnlineService.get(app).cache.pinnedBytes >= f.pinnedBytes) return "refused (unchanged)"
+            if (f.areaId == want.id && f.budgetMb == AppSettings.pinnedCacheMb && Areas.budgetBytes() >= f.pinnedBytes) return "refused (unchanged)"
         }
         val plan = try {
             AreaDownload.plan(want)
@@ -325,7 +324,7 @@ object TripCorridors {
             return "no plan: $why"
         }
         plan.refusal?.let { why ->
-            refusals[p.id] = Refusal(want.id, AppSettings.pinnedCacheMb, OnlineService.get(app).cache.pinnedBytes)
+            refusals[p.id] = Refusal(want.id, AppSettings.pinnedCacheMb, Areas.budgetBytes())
             setOffer(p.id, null)
             setNote(p.id, why)
             return "refused: $why"

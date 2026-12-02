@@ -45,6 +45,11 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Only a press starts a read (the viewshed's, the Horizon view's while it shows); nothing here runs in the background or on a
  * timer. One read at a time ([read] is synchronized), so the views asking at once share the tiles the first one kept.
+ *
+ * T421 (ADR 0075, "Every holding listed"): the kept read's row sits under "Downloaded by the app" in Offline maps, named by the view
+ * whose press kept it ([View], [nameFor]: "Seen from the Horizon view, 30 km around Liberty Cap"; a record named before T421, "Peak
+ * names, ...", is shown by [titleOf]), its line saying what it holds ([holdsLine]), never "elevation to z0". The Panorama and the
+ * Horizon view looking down read no online names (they read what the phone holds), so they keep no read and have no title here.
  */
 object OnlinePeaks {
     /** The public vector source's parallel requests for one download (its terms; [DirectSources.OFM_DOWNLOAD_PARALLEL]). */
@@ -139,11 +144,39 @@ object OnlinePeaks {
     fun isPeakRecord(r: Areas.Record): Boolean = r.pack == null && r.opaque == null && isPeakArea(r.area)
 
     /**
-     * Pure: the record's name as its Offline maps row shows it: "Peak names, 30 km around Liberty Cap", or around the point's
-     * coordinates when it has no name ([range] the view's reach in the user's units).
+     * T421 (ADR 0031: the owner adjusts the words): the sky view whose press keeps a read, by the start of its row's name. The
+     * viewshed ("What can I see from here") is the kind ADR 0075 does not name; it reads online as the Horizon view does.
      */
-    fun nameFor(label: String?, range: String, lat: Double, lon: Double): String =
-        "Peak names, $range around " + (label?.takeIf { it.isNotBlank() } ?: String.format(Locale.US, "%.4f, %.4f", lat, lon))
+    enum class View(val title: String) {
+        HORIZON("Seen from the Horizon view"),
+        VIEWSHED("What can I see from here"),
+    }
+
+    /** The start of a kept read's name before T421 (T403's), which [titleOf] shows in the new words. */
+    const val OLD_PREFIX = "Peak names, "
+
+    /** T421: how a read named before T421 is shown: which view kept it was not recorded. */
+    const val OLD_TITLE = "Seen from the sky views"
+
+    /**
+     * Pure: the record's name as its Offline maps row shows it: "Seen from the Horizon view, 30 km around Liberty Cap" ([view]'s
+     * words, T421; "Peak names, ..." before), or around the point's coordinates when it has no name ([range] the view's reach in the
+     * user's units).
+     */
+    fun nameFor(view: View, label: String?, range: String, lat: Double, lon: Double): String =
+        "${view.title}, $range around " + (label?.takeIf { it.isNotBlank() } ?: String.format(Locale.US, "%.4f, %.4f", lat, lon))
+
+    /** Pure, T421: a kept read's row title: a name from before T421 ("Peak names, 30 km around ...") in the new words, else as kept. */
+    fun titleOf(name: String): String = if (name.startsWith(OLD_PREFIX)) "$OLD_TITLE, " + name.removePrefix(OLD_PREFIX) else name
+
+    /**
+     * Pure, T421 (ADR 0075: "naming what they hold"): the row's line for a read kept from zoom [minZoom] to [MAX_ZOOM]: the names
+     * of peaks with their heights and of towns, and no terrain (its elevation cap of z0 claims no elevation tiles).
+     */
+    fun holdsLine(minZoom: Int): String = "Peak names and heights, and town names, zooms $minZoom to $MAX_ZOOM; no terrain"
+
+    /** T421: the row's line saying why the app keeps it. */
+    const val KEPT_LINE = "Kept so the view names the peaks offline. Remove frees the space; the view reads the names again when online."
 
     /** Pure: [tiles] as rows per zoom (a manifest's [TilesItem] sets), added to [into] (a kept record's earlier tiles). */
     fun setsOf(tiles: Collection<Tile>, into: Map<Int, TileSet> = emptyMap()): Map<Int, TileSet> {
@@ -182,7 +215,7 @@ object OnlinePeaks {
      * comment and keeps what it obtained; [label] names the record (the point's name). Any thread but the UI one.
      */
     @Synchronized
-    fun read(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?): Result {
+    fun read(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?, view: View = View.HORIZON): Result {
         val t0 = SystemClock.elapsedRealtime()
         val service = OnlineService.get(app)
         val fetcher = service.fetcher
@@ -212,7 +245,7 @@ object OnlinePeaks {
         if (toFetch.isNotEmpty()) {
             val estimate = toFetch.sumOf { AreaManifest.estimate(AreaManifest.ROUTE_OSM, it.z) }
             val overBudget = runCatching {
-                io.github.jasondorjeshort.dystopo.app.areas.budgetError(service.cache.pinnedBytes, estimate, 0L, AppSettings.pinnedCacheMb) != null
+                io.github.jasondorjeshort.dystopo.app.areas.budgetError(Areas.budgetBytes(), estimate, 0L, AppSettings.pinnedCacheMb) != null // T421: the budget in use
             }.getOrDefault(false)
             val network = ds?.hasNetwork() ?: io.github.jasondorjeshort.dystopo.app.online.OnlineUi.hasNetwork(app, orElse = true)
             refusalOf(true, direct, ds?.blockedOnMobile() == true, ds?.http?.sessionBytes ?: 0L, ds?.sessionCapBytes ?: Long.MAX_VALUE, network, wanted.size, overBudget)?.let { why ->
@@ -279,7 +312,7 @@ object OnlinePeaks {
         }
 
         // 4. Kept as an area kept as tiles: pinned, listed, removable; the next press reads it.
-        val name = old?.name ?: nameFor(label ?: featureNear(fetcher, lat, lon), rangeText(rangeM), lat, lon)
+        val name = old?.name ?: nameFor(view, label ?: featureNear(fetcher, lat, lon), rangeText(rangeM), lat, lon) // T421: by the view
         val sets = setsOf(kept, old?.let { r -> Areas.manifest(r.id)?.tiles(ROUTE)?.tiles }.orEmpty())
         val total = sets.values.sumOf { it.size }
         val allBytes = (old?.bytes ?: 0L) + keptBytes

@@ -584,4 +584,60 @@ class OfflineMapListTest {
         for (s in listOf(cap, capStoppedLine(false), DETAIL_INTRO, LESS_SEARCH_NOTE, TRIP_DETAIL_LINE)) assertTrue("OpenFreeMap" !in s && "OpenStreetMap" !in s, s)
     }
     // end T386
+
+    // T421 (ADR 0075): "Your areas", then "Downloaded by the app"
+    private val peaks = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.areaFor(46.8530, -121.7596, 30_000.0, 10)
+
+    private fun peakRecord(name: String = "Seen from the Horizon view, 30 km around Liberty Cap") =
+        Areas.Record(id = peaks.id, name = name, area = peaks.withName(name), createdAt = 9, pinned = true, state = "done", source = "sources", bytes = 6_000_000, estimateBytes = 6_000_000)
+
+    @Test
+    fun theAppsHoldingsAreListedBelowTheUsersAreasWithTheirTotal() {
+        val drawn = rec("drawn", null, 3, "Paradise", disc).copy(pinned = true, bytes = 40_000_000)
+        val trip = L.Trip(34L shl 20, "Muir", listOf(-121.8, 46.78, -121.7, 46.86), 3)
+        val rows = L.rows(L.Inputs(packs = listOf(usable), records = listOf(drawn, peakRecord()), trip = trip, worldBytes = 28L shl 20))
+        assertEquals(listOf("pack:$p", "area:drawn", "area:${peaks.id}", L.TRIP_ID, L.WORLD_ID), rows.map { it.id }, "the user's first, then the app's in their order")
+        assertEquals(listOf(L.Section.YOURS, L.Section.YOURS, L.Section.APP, L.Section.APP, L.Section.APP), rows.map { it.section })
+        val peak = rows[2]
+        assertEquals("Seen from the Horizon view, 30 km around Liberty Cap", peak.name)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), peak.actions)
+        assertTrue(peak.detail.none { "z0" in it || "elevation to" in it }, "no line reads elevation to z0: ${peak.detail}")
+        assertTrue(L.IN_BUDGET in peak.detail)
+        assertNull(peak.level, "a kept read is no map: no level swatch")
+        assertEquals(L.RemovePlan(tripRemove = peaks.id), L.removePlan(peak, L.Inputs(records = listOf(peakRecord()))), "Remove as before")
+        val t = rows[3]
+        assertEquals(L.TRIP_HELD, t.name)
+        assertEquals(34L shl 20, t.bytes)
+        assertTrue(L.REMOVE !in t.actions && L.SHOW_ON_MAP in t.actions, "no Remove: navigation lets it go")
+        val w = rows[4]
+        assertEquals(L.WORLD_OVERVIEW, w.name)
+        assertEquals(emptyList(), w.actions, "no Remove: the app restores it")
+        assertEquals("Downloaded by the app · 68 MB", L.appHeading(rows))
+        // The budget's rows: the kept area and the three app rows; the pack is outside the budget.
+        assertEquals(40_000_000L + 6_000_000L + (34L shl 20) + (28L shl 20), L.budgetRowsBytes(rows))
+        assertEquals("app", rows[4].json()["section"])
+    }
+
+    @Test
+    fun theTripsRowIsThereOnlyWhileNavigatingAndAnOldReadIsRetitled() {
+        val none = L.rows(L.Inputs(records = listOf(peakRecord("Peak names, 30 km around Liberty Cap")), worldBytes = 1L shl 20))
+        assertTrue(none.none { it.id == L.TRIP_ID })
+        assertEquals("Seen from the sky views, 30 km around Liberty Cap", none.first().name)
+        val counting = L.tripRow(L.Trip(null, null, null))
+        assertEquals(0L, counting.bytes)
+        assertTrue(L.TRIP_COUNTING in counting.detail && counting.actions.isEmpty())
+        // No overview copy (never copied): no row; the heading still shows with what there is.
+        val empty = L.rows(L.Inputs())
+        assertEquals(emptyList(), empty)
+        assertEquals("Downloaded by the app · 0 kB", L.appHeading(empty))
+    }
+
+    @Test
+    fun aKeptReadBeingRemovedStaysInTheAppsSection() {
+        val r = peakRecord()
+        val rows = L.rows(L.Inputs(removals = listOf(Areas.Removal(r, 10, 1, 4))))
+        assertEquals(L.Section.APP, rows.single().section)
+        assertTrue(rows.single().state.startsWith(L.REMOVING))
+    }
+    // end T421
 }

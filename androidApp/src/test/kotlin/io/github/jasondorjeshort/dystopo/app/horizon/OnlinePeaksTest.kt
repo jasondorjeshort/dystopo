@@ -103,8 +103,20 @@ class OnlinePeaksTest {
 
     @Test
     fun theKeptAreaIsNamedForThePoint() {
-        assertEquals("Peak names, 30 km around Liberty Cap", OnlinePeaks.nameFor("Liberty Cap", "30 km", lat, lon))
-        assertEquals("Peak names, 19 mi around 46.8630, -121.7749", OnlinePeaks.nameFor(null, "19 mi", lat, lon))
+        // T421 (ADR 0075): named by the view whose press kept it
+        assertEquals("Seen from the Horizon view, 30 km around Liberty Cap", OnlinePeaks.nameFor(OnlinePeaks.View.HORIZON, "Liberty Cap", "30 km", lat, lon))
+        assertEquals("What can I see from here, 30 km around Liberty Cap", OnlinePeaks.nameFor(OnlinePeaks.View.VIEWSHED, "Liberty Cap", "30 km", lat, lon))
+        assertEquals("Seen from the Horizon view, 19 mi around 46.8630, -121.7749", OnlinePeaks.nameFor(OnlinePeaks.View.HORIZON, null, "19 mi", lat, lon))
+    }
+
+    @Test
+    fun aReadNamedBeforeT421IsShownInTheNewWordsAndItsLineNamesWhatItHolds() {
+        assertEquals("Seen from the sky views, 30 km around Liberty Cap", OnlinePeaks.titleOf("Peak names, 30 km around Liberty Cap"))
+        assertEquals("Seen from the Horizon view, 30 km around Liberty Cap", OnlinePeaks.titleOf("Seen from the Horizon view, 30 km around Liberty Cap"))
+        assertEquals("My peaks", OnlinePeaks.titleOf("My peaks"), "a renamed read keeps its name")
+        val line = OnlinePeaks.holdsLine(10)
+        assertEquals("Peak names and heights, and town names, zooms 10 to 12; no terrain", line)
+        assertFalse("z0" in line || "elevation to" in line)
     }
 
     @Test

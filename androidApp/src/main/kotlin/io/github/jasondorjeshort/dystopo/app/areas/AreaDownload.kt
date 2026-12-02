@@ -477,7 +477,7 @@ object AreaDownload {
         val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException(NO_SOURCE)
         val cache = OnlineService.get(app).cache
         val pinnedPartial = !cache.ready && (onMainThread() || runCatching { cache.awaitReady("AreaDownload.plan") }.isFailure)
-        val pinned = cache.pinnedBytes
+        val pinned = Areas.budgetBytes() // T421: the budget in use
         val own = pinnedOwn(Areas.get(area.id))
         val speed = downloadSpeed(recent.toList(), Areas.all())
         val less = if (withLessDetail && userShape(area) && area.maxZoom > LESS_DETAIL_MAX_ZOOM && area.minZoom <= LESS_DETAIL_MAX_ZOOM) {
@@ -554,7 +554,7 @@ object AreaDownload {
         val own = if (raise || demOnly) 0L else pinnedOwn(old)
         planned?.let { m ->
             // T413: an elevation update says what it is the budget refuses (its own download), not the area's whole size
-            (if (demOnly) elevationBudgetLine(area, service.cache.pinnedBytes, m.bytes, replacedElevation(old!!), AppSettings.pinnedCacheMb) else budgetRefusal(area, service.cache.pinnedBytes, m.bytes, own, AppSettings.pinnedCacheMb))?.let { throw BudgetRefused(it) }
+            (if (demOnly) elevationBudgetLine(area, Areas.budgetBytes(), m.bytes, replacedElevation(old!!), AppSettings.pinnedCacheMb) else budgetRefusal(area, Areas.budgetBytes(), m.bytes, own, AppSettings.pinnedCacheMb))?.let { throw BudgetRefused(it) }
         }
         // T369: no server set, the public vector source's cap, on every start (the user's, a Retry, an Update, the resume
         // check's): over it nothing starts; a record already here keeps its tiles, says why and is not resumed by itself.
@@ -628,8 +628,8 @@ object AreaDownload {
             if (j.part != null) savePartManifest(m) else if (j.raise) Areas.saveRaiseManifest(m) else if (j.demOnly) saveUpdateManifest(m) else Areas.saveManifest(m) // T417: a part's; T386: the area's whole manifest stays as the change wrote it; T407: and an elevation update's
             // T91: pinned tiles have their own budget (pinnedCacheMb, Settings › Storage); refuse a download that would pass it.
             OnlineService.get(app).cache.awaitReady("AreaDownload's pinned budget check") // T242: the pinned bytes are partial until then
-            (if (j.demOnly) elevationBudgetLine(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, Areas.get(j.id)?.let(::replacedElevation) ?: 0L, AppSettings.pinnedCacheMb) // T413: as start's
-                else budgetRefusal(j.area, OnlineService.get(app).cache.pinnedBytes, j.wholeBytes ?: m.bytes, if (j.raise) 0L else pinnedOwn(Areas.get(j.id)), AppSettings.pinnedCacheMb))?.let { throw Refused(it) } // T417: a part counts the whole area
+            (if (j.demOnly) elevationBudgetLine(j.area, Areas.budgetBytes(), m.bytes, Areas.get(j.id)?.let(::replacedElevation) ?: 0L, AppSettings.pinnedCacheMb) // T413: as start's
+                else budgetRefusal(j.area, Areas.budgetBytes(), j.wholeBytes ?: m.bytes, if (j.raise) 0L else pinnedOwn(Areas.get(j.id)), AppSettings.pinnedCacheMb))?.let { throw Refused(it) } // T417: a part counts the whole area
             // T106: it fits, so it is pinned now, before any tile is fetched (nothing fetched for it is evicted on the way).
             Areas.update(j.id) { if (it.pinned) it else it.copy(pinned = true) }
             // T152: the manifest's rows in the walk's order (zoom, route, row), never a list of every tile.
@@ -878,7 +878,7 @@ object AreaDownload {
         val saved = cursor?.let { partManifest(area.id) }?.takeIf { it.id == area.id }
         val planned = saved ?: cut.manifest(whole, k)
         val from = cursor?.takeIf { saved != null }
-        budgetRefusal(area, OnlineService.get(app).cache.pinnedBytes, whole.bytes, pinnedOwn(old), AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
+        budgetRefusal(area, Areas.budgetBytes(), whole.bytes, pinnedOwn(old), AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
         capRefusalLine(planned.vectorTileCount.toLong(), lessDetailHelps(area))?.let { why -> throw CapRefused(why) } // never: each part is cut within it
         if (Areas.manifest(area.id)?.id != area.id) Areas.saveManifest(whole)
         savePartManifest(planned)
@@ -912,7 +912,7 @@ object AreaDownload {
         val whole = localManifest(area, fetcher.server)
         val cut = AreaParts.of(whole)
         check(cut.count > 1) { "this area is within the public map source's cap: download it whole" }
-        budgetRefusal(area, OnlineService.get(app).cache.pinnedBytes, whole.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
+        budgetRefusal(area, Areas.budgetBytes(), whole.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
         Areas.saveManifest(whole)
         Areas.put(
             Areas.Record(
@@ -1112,7 +1112,7 @@ object AreaDownload {
             val added = if (c.raise) DetailChange.raiseManifest(c) else null
             val addedBytes = added?.bytes ?: 0L
             val cap = if (direct && added != null) raiseCapRefusalLine(added.vectorTileCount.toLong()) else null
-            val refusal = cap ?: (if (added != null && fetcher == null) NO_SOURCE else null) ?: added?.let { budgetRefusal(c.target, service.cache.pinnedBytes, it.bytes, 0L, AppSettings.pinnedCacheMb) }
+            val refusal = cap ?: (if (added != null && fetcher == null) NO_SOURCE else null) ?: added?.let { budgetRefusal(c.target, Areas.budgetBytes(), it.bytes, 0L, AppSettings.pinnedCacheMb) }
             val now = c.target.id == r.heldArea.id
             // the area's figure is the row's: the record's bytes, counted from the cache (a part-fetched raise's tiles in it)
             val bytes = if (now) r.bytes else (r.bytes - own).coerceAtLeast(0L) + addedBytes
@@ -1142,7 +1142,7 @@ object AreaDownload {
         val fetcher = service.fetcher ?: throw IllegalStateException(NO_SOURCE)
         val m = DetailChange.raiseManifest(change, source = if (fetcher.server == DirectSources.SERVER) "phone (public sources)" else "phone", generatedAt = java.time.Instant.now().toString())
         if (fetcher.server == DirectSources.SERVER) raiseCapRefusalLine(m.vectorTileCount.toLong())?.let { throw CapRefused(it) }
-        budgetRefusal(change.target, service.cache.pinnedBytes, m.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
+        budgetRefusal(change.target, Areas.budgetBytes(), m.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
         if (start) check(job?.running != true) { "an area download is already running (${job?.name}); DELETE /areas/download first" }
         val (n, out) = Areas.applyDetail(r, change, Areas.Record.Raise.of(change.held, deferred = !start), chunkDelayMs)
         Areas.saveRaiseManifest(m)

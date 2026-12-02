@@ -727,7 +727,7 @@ object Areas : VersionPins {
 
     /**
      * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps
-     * (Remove, Download again) and read by the sky views' names (`HorizonData.sourcesOf`), but no map: the holdings, the lookup,
+     * (T421: under "Downloaded by the app", Show on map and Remove) and read by the sky views' names (`HorizonData.sourcesOf`), but no map: the holdings, the lookup,
      * the chip's "on this phone", search and the no-map message leave it out.
      */
     fun peakNames(r: Record): Boolean = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)
@@ -927,6 +927,9 @@ object Areas : VersionPins {
         val demTops = pinned.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } }
         pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops) // T386: before [current], which [pinnedByOthers] keys on
         current = AreaPins(covers, versions, demTops)
+        // T421: the trip's stretch apart from the records, for its row's size ([tripBytes])
+        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops)
+        transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all
         if (save) runCatching {
@@ -957,6 +960,44 @@ object Areas : VersionPins {
     }
 
     val transientCount: Int @Synchronized get() = transient.size
+
+    // T421 (ADR 0075, "Every holding listed")
+    /** T421: the records' pins alone, and navigation's transient pins alone ([changed]), for [tripBytes]. */
+    @Volatile private var recordPins: AreaPins = AreaPins.NONE
+    @Volatile private var transientPins: AreaPins = AreaPins.NONE
+    @Volatile private var tripMemo: Triple<AreaPins, Long, Long>? = null
+
+    /**
+     * T421: the bytes in the online cache that only navigation's transient pins hold ([AheadPrefetch]'s stretch ahead, less what a
+     * pinned record or a kept peak read holds too), so "Held for this trip" and the rows above it add up to [budgetBytes]. Null while
+     * the cache's index is built (never waits for it); counted again only when the pins or the pinned bytes change. Any thread but
+     * the UI one.
+     */
+    fun tripBytes(): Long? {
+        val pins = transientPins
+        if (pins === AreaPins.NONE) return 0L
+        val cache = OnlineService.get(app).cache
+        if (!cache.ready) return null
+        val pinnedNow = cache.pinnedBytes
+        tripMemo?.takeIf { it.first === pins && it.second == pinnedNow }?.let { return it.third }
+        val records = recordPins
+        val peaks = peakPins
+        val n = cache.bytesWhere(pinned = true) { k ->
+            pins.isPinned(k) && !records.isPinned(k) && !(k.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peaks.isPinned(k))
+        }
+        tripMemo = Triple(pins, pinnedNow, n)
+        return n
+    }
+
+    /**
+     * T421 (ADR 0075: "counted against the offline budget as an area is"): the offline budget in use, the figure every budget test
+     * and Settings › Storage read: the tiles the pins hold in the online cache (the areas kept, the sky views' kept reads, the trip's
+     * stretch) and the world overview's copy on storage ([io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes]).
+     * Before T421 the budget was the pinned tiles alone. Never waits.
+     */
+    fun budgetBytes(): Long =
+        OnlineService.get(app).cache.pinnedBytes + io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir)
+    // end T421
 
     /**
      * The cache keys tile [path] of [route] may sit under: every source of the current fetcher with its content
