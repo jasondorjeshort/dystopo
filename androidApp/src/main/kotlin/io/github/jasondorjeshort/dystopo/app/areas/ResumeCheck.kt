@@ -363,6 +363,7 @@ internal fun afterRun(prev: AutoResume?, state: String, progressed: Boolean, sta
  */
 internal fun resumeLine(r: Areas.Record, now: Long): String? {
     if (r.pack != null || r.opaque != null || r.cancelled || r.state != "partial" || r.autoResume?.stopped != null) return null
+    if (r.parts?.started == false) return null // T417: the next part waits for its tap
     val wait = (r.autoResume?.nextAt ?: 0L) - now
     return if (wait > 60_000) "Continues by itself in about ${(wait + 59_999) / 60_000} min" else "Continues by itself"
 }

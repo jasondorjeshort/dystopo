@@ -539,7 +539,7 @@ object AreaDownload {
         if (!raise && !demOnly && manifest == null && old != null && old.tripId == null && fetcher.server == DirectSources.SERVER) {
             startPart(old, area, name, fetcher, trigger)?.let { return it }
         }
-        val cursor = old?.takeIf { manifest == null && (unfinished(it) || it.state == "cancelled") }?.cursor
+        val cursor = old?.takeIf { manifest == null && it.parts == null && (unfinished(it) || it.state == "cancelled") }?.cursor // T417: a part's cursor is over its own rows
         val saved = cursor?.let { if (raise) Areas.raiseManifest(area.id) else if (demOnly) updateManifest(area.id) else Areas.manifest(area.id) }?.takeIf { it.id == area.id }
         val planned = manifest?.takeIf { it.id == area.id } ?: saved ?: when {
             raise -> Areas.raiseManifest(area.id)?.takeIf { it.id == area.id } ?: raiseManifestOf(old!!, fetcher.server)
