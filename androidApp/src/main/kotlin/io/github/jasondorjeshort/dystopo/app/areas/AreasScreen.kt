@@ -256,7 +256,8 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
             }
         }
         if (renaming == null) Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(row.name, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // T421: an app row's long title ("Seen from the Horizon view, 30 km around <place>") wraps, so the place shows
+            BasicText(row.name, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = if (row.section == OfflineMapList.Section.APP) 3 else 1, overflow = TextOverflow.Ellipsis)
             BasicText(row.state, style = TextStyle(color = toneColor(row.tone), fontSize = 13.sp, fontWeight = FontWeight.Bold))
             BasicText(if (open) " ▾" else " ▸", style = TextStyle(color = Muted, fontSize = 13.sp)) // T221: the row opens
         }
