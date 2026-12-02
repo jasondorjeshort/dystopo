@@ -1,7 +1,7 @@
 # 0073. Routes in areas kept as tiles: full detail at the ends, a major-roads layer between
 
 Date: 2026-12-01
-Status: accepted
+Status: accepted; its data section's sentence that `AreaDetail` does not change is superseded by 0075
 
 Record: proposal `../proposals/0073-routes-in-tile-areas-two-layers.md` and `../proposals/0073-critic-review.md`.
 The measurement spike stays on branch `task/T412` (not merged).
