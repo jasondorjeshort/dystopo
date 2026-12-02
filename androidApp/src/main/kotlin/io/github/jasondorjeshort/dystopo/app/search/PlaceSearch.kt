@@ -631,10 +631,18 @@ object PlaceSearch {
 
     /**
      * T377: search's own coverage at [lat], [lon]: [coverage], except that an area kept as tiles covering the place makes it
-     * searchable ([MapCoverage.forSearch]); routes keep [coverage] (no trail network is built from an area's tiles).
+     * searchable ([MapCoverage.forSearch]); T432: routes read the same through [routeCoverage].
      */
     fun searchCoverage(app: DystopoApp, lat: Double, lon: Double, zoom: Double, source: String? = null): MapCoverage =
         MapCoverage.forSearch(coverage(app, lat, lon, zoom, source), areaAt(app, lat, lon) != null)
+
+    /**
+     * T432 (ADR 0073, layer A): the route's coverage at [lat], [lon]: [coverage], except that an area kept as tiles covering the
+     * place routes there (its graph, or an end disc: [io.github.jasondorjeshort.dystopo.app.routing.AreaRouting]), so it is
+     * [MapCoverage.VECTOR] for routes too ([MapCoverage.forRoute]).
+     */
+    fun routeCoverage(app: DystopoApp, lat: Double, lon: Double, zoom: Double, source: String? = null): MapCoverage =
+        MapCoverage.forRoute(coverage(app, lat, lon, zoom, source), areaAt(app, lat, lon) != null)
 
     /** T377: the state of the area kept as tiles that covers [lat], [lon] (a known state, else an idle one), or null. */
     fun areaAt(app: DystopoApp, lat: Double, lon: Double): State? = peekAreas(app).firstOrNull { it.area?.covers(lat, lon) == true }
@@ -658,7 +666,7 @@ object PlaceSearch {
 /**
  * T255 (the idea of 2026-11-07, search and routes finding nothing outside a pack): whether search and routes can answer at a
  * place. T377: search has a coverage of its own ([forSearch], [PlaceSearch.searchCoverage]): an area kept as tiles is
- * searchable, never routable. Both read an offline map's vector archive (the search index and the trail network are built from it); a map the
+ * searchable; T432: and routable ([forRoute], [PlaceSearch.routeCoverage]). Both read an offline map's vector archive (the search index and the trail network are built from it); a map the
  * phone draws from tiles alone (viewed earlier, a map-only download, cut from a wider zoom, a terrain-only map) has neither,
  * so a search or a route there says so instead of "No places match" or a route not found. [code] is the reason code of
  * `GET /search` and of a failed route's reply.
@@ -711,6 +719,12 @@ enum class MapCoverage(val code: String) {
          * search reads its index, so it is [VECTOR] for search; the route keeps [c] ([ofRoute] of the route's two ends).
          */
         fun forSearch(c: MapCoverage, areaCovers: Boolean): MapCoverage = if (areaCovers) VECTOR else c
+
+        /**
+         * T432, pure, tested: the route's coverage at one end from [c] ([coverage]): where an area kept as tiles covers it
+         * ([areaCovers]) routes read its graph or an end disc (ADR 0073, layer A), so it is [VECTOR] for routes as for search.
+         */
+        fun forRoute(c: MapCoverage, areaCovers: Boolean): MapCoverage = if (areaCovers) VECTOR else c
 
         /** Pure, tested: the search box's sentence for [c] with [hits] results (null: the results speak for themselves). */
         fun searchSentence(c: MapCoverage, hits: Int): String? = when (c) {

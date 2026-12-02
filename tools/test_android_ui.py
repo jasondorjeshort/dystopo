@@ -806,3 +806,10 @@ with open(os.path.join(_app, "horizon", "HorizonText.kt"), encoding="utf-8") as 
 assert '"Names from the map viewed earlier."' in _ht and re.search(ui.PEAKS_VIEWED_LINE, "Names from the map viewed earlier.")
 print("test_android_ui (T425): ok")
 # end T425
+# T432: routes in an area kept as tiles: the features map half runs area-routes after search-tiles; the status reader.
+assert "area-routes" in ui.feature_half("map") and ui.FEATURE_STEPS.index("area-routes") == ui.FEATURE_STEPS.index("search-tiles") + 1
+_st = {"areaRouting": {"areas": [{"area": "a1", "status": "ready"}], "last": {"ends": [{"layer": "disc", "radiusM": 5000.0}, {"layer": "area", "radiusM": None}]}}}
+assert ui.area_route_ends(_st) == ([("disc", 5000.0), ("area", None)], [{"area": "a1", "status": "ready"}])
+assert ui.area_route_ends(None) == ([], []) and ui.area_route_ends({"areaRouting": {}}) == ([], [])
+assert len(ui.AREA_ROUTES_PAIRS) == 3 and ui.DISC_TOO_DENSE.startswith("This end is in a part of the map too dense")
+print("test_android_ui (T432): ok")

@@ -32,6 +32,15 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   `waitedMs`, `testLimit`, and `size`, what `RoutingGraphBuilder.measure` read), `heapStartBytes` and `peakHeapBytes`
  *   (the heap when the build started and its peak through it), `message` when refused; `guardNow` (the limit now:
  *   `testMaxBytes`, `spareBytes`, `limitBytes`). Status `waiting` while the build waits for the guard, `refused` after.
+ *   T432 (ADR 0073, layer A): `areaRouting`, also with no pack (then the top level is `status` `no-pack`): `areas` (each area
+ *   kept as tiles a route has used: `status` `loading|measuring|waiting|building|ready|refused|error`, `tiles`, `nodes`,
+ *   `buildMs`, `loadMs`, `scanMs`, `heapStartBytes`, `peakHeapBytes`, `guard` with `size`, `routes` `area` or `discs`),
+ *   `discs` (the end discs kept, at most four: `tiles`, `nodes`, `bytes`, `buildMs`, `peakHeapBytes`, `radiiM`, each `plans`'
+ *   sizes tried), `last` (the last route's `ends`: per end `layer` `pack|area|disc|none`, `area`, `radiusM`, `buildMs`,
+ *   `peakHeapBytes`) and `discRule`. `POST /route/guard?maxBytes=` caps the area graphs and the discs too, so a cap under an
+ *   area's estimate forces its routes onto discs; `POST /route/areas/reset` drops every area graph and disc held in memory
+ *   (the next route loads or builds them again); `?files=1` deletes the area graphs' files as well, so the next route
+ *   measures and builds under the guard's limit (`deletedFiles`).
  * - T281: `POST /route?...&overlayMinKm=<km>` sets the distance from which drives go through the drive overlay (40 by
  *   default; kept until set again), so a drive in a public pack exercises the level-1 cells (`driveOverlay` in
  *   `/route/status`: `built`, `buildMs`).
@@ -211,12 +220,16 @@ object RouteRoutes {
             }
 "GET" to "/route/water", "POST" to "/route/water" -> water(app, r) // T187
             "GET" to "/route/exposure", "POST" to "/route/exposure" -> exposure(app, r) // T195
-            "GET" to "/route/status" -> Response.json(RoutePlanner.json(app) ?: mapOf("error" to "active pack has no vector archive"))
+            "GET" to "/route/status" -> Response.json(RoutePlanner.json(app) ?: mapOf("error" to "active pack has no vector archive")) // T432: never null now
             "POST" to "/route/build" -> {
                 // T149: answers once the build is admitted, refused or failed (at most 30 s); force=1 skips the heap guard.
                 val s = RoutePlanner.ensure(app, rebuild = true, force = r.query["force"] == "1") ?: return Response.json(mapOf("error" to "active pack has no vector archive"))
                 RoutePlanner.awaitDecision(s, 30_000)
                 if (s.status == "refused") refused(app) else Response.json(s.json())
+            }
+            "POST" to "/route/areas/reset" -> { // T432: the area graphs and discs are made again by the next route
+                val deleted = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.forgetAll(if (r.query["files"] == "1") app else null)
+                Response.json(io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.json() + ("deletedFiles" to deleted))
             }
             "POST" to "/route/guard" -> { // T149: the heap guard's limit for tests
                 if (r.query["clear"] == "1") RoutePlanner.guardMaxBytes = null

@@ -65,4 +65,21 @@ class MapCoverageTest {
         assertEquals(ROUTE_NO_MAP, routeSentence(MapCoverage.NO_MAP))
         assertEquals(listOf("vector", "tiles-only", "no-map"), MapCoverage.entries.map { it.code })
     }
+
+    @Test
+    fun anEndInAnAreaKeptAsTilesRoutes() {
+        // T432 (ADR 0073, layer A): the area's graph or an end disc covers it.
+        assertEquals(MapCoverage.VECTOR, MapCoverage.forRoute(MapCoverage.TILES_ONLY, areaCovers = true))
+        assertEquals(MapCoverage.TILES_ONLY, MapCoverage.forRoute(MapCoverage.TILES_ONLY, areaCovers = false))
+        assertEquals(MapCoverage.NO_MAP, MapCoverage.forRoute(MapCoverage.NO_MAP, areaCovers = false))
+        assertEquals(MapCoverage.VECTOR, MapCoverage.ofRoute(MapCoverage.forRoute(MapCoverage.TILES_ONLY, true), MapCoverage.VECTOR))
+        assertEquals(
+            "This end is in a part of the map too dense to route on this phone now; move the end or try again",
+            io.github.jasondorjeshort.dystopo.app.routing.DISC_TOO_DENSE,
+        )
+        // An area of 396 z14 tiles (the rainier-park box) is one graph on a 512 MB heap; a 12,144-tile Alpine box is not.
+        val heap = 512L shl 20
+        assertEquals(false, io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.likelyTooLarge(396, heap))
+        assertEquals(true, io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.likelyTooLarge(12_144, heap))
+    }
 }

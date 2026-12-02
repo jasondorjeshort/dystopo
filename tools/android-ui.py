@@ -3584,8 +3584,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors")
 
 
@@ -3872,6 +3872,7 @@ def part_features(args):
     for name, fn in (("install-map", setup), ("search", search), ("route-to", route_to), ("route", route), ("routes-list", trips), ("route-name", route_name),  # T423
                      ("waypoint", waypoint), ("track", track), ("two-tracks", two_tracks), ("track-pick", track_pick), ("gpx", gpx), ("share-gpx", share_gpx), ("sync", sync), ("sync-sheet", sync_sheet), ("share", share),
                      ("settings", settings), ("search-tiles", lambda: search_tiles_step(dev, args)),  # T377
+                     ("area-routes", lambda: area_routes_step(dev, args)),  # T432
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
@@ -5642,8 +5643,8 @@ def main():
 # fixture is seeded through its debug routes, the frames are its screens, and the release build is brought back after.
 TILE_AREA_NAME = "Paradise tiles"  # AreaRoutes.seedTileArea's default name
 SEARCH_TILES_AT = (46.7865, -121.7353)  # Paradise (the place point), inside the fixture's ring
-SEARCH_TILES_LINE = r"^Map and place search, no routes$"  # OfflineMapList.HOLDS_TILES
-DRAW_TILES_LINE = r"^A drawn area is kept as map tiles: place search works in it, routes do not\.$"  # AreaPicker.DRAW_TILES_LINE
+SEARCH_TILES_LINE = r"^With routing and place search$"  # OfflineMapList.HOLDS_TILES (T432; "Map and place search, no routes" before)
+DRAW_TILES_LINE = r"^A drawn area is kept as map tiles: place search and routes work in it\.$"  # AreaPicker.DRAW_TILES_LINE (T432)
 # T391: the server the fixture pins on the debug build for its run: one that never answers (the host's port 9, where nothing
 # listens), so the steps read what the phone holds with the online source unreachable, whatever server an earlier part left
 # set (the closing sweep of wave 49 found the sweep's device server, stopped after the debug parts, still set there) and
@@ -5708,7 +5709,7 @@ def _area_status(srv, area_id, timeout=180):
         time.sleep(1)
 
 
-def tile_area_fixture(dev, args, body, skip_open_case=None):
+def tile_area_fixture(dev, args, body, skip_open_case=None, seed_query=""):
     """T377: the wave's fixture for "an area kept as tiles", for T378 and T386 too. On the debug build beside the release
     one: brought to the front at Paradise, `body(fx)` runs with the Rainier pack OFF (`POST /areas/rows/off`, T342) and a
     drawn area around Paradise recorded as a finished tile area from the pack's own vector tiles (`POST
@@ -5716,7 +5717,8 @@ def tile_area_fixture(dev, args, body, skip_open_case=None):
     among it) and `dev`. With `skip_open_case(fx)` given, it runs first with the pack ON and the area seeded as a download
     beside an open map would be (`skipOpen=1`: the tiles the pack answers are left out), before the pack goes off and the
     area is seeded whole. Always after: the area deleted, the pack on again, the debug build stopped if it was not running,
-    the release build back at Paradise. Returns body's result."""
+    the release build back at Paradise. Returns body's result. T432: [seed_query] (`&ring=...&detail=full&dem=1`) is added to
+    the seeding's query."""
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
         return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step seeds its fixture through debug routes")
@@ -5755,7 +5757,7 @@ def tile_area_fixture(dev, args, body, skip_open_case=None):
         code, off = srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
         if code != 200:
             return fail(f"POST /areas/rows/off: {code} {off}")
-        code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(pack)}")
+        code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(pack)}{seed_query}", timeout=300)
         if code != 200:
             return fail(f"POST /areas/fixture/tiles: {code} {seeded}")
         fx["area"] = seeded
@@ -5791,9 +5793,10 @@ def tile_area_fixture(dev, args, body, skip_open_case=None):
 def search_tiles_step(dev, args):
     """T377: search inside an area kept as tiles. With the pack on and the area seeded as a download beside it (skipOpen),
     `GET /search/status` names the area's tiles missing; then, the pack off and the area seeded whole: `GET /search` at
-    Paradise answers `found` from the area, the status shows it ready with no tile missing, a route there still answers
-    `tiles-only`; frames of the search box (`search-tiles-box`), the Offline maps row (`search-tiles-row`) and Draw an area
-    (`search-tiles-draw`). The pack is on again after it."""
+    Paradise answers `found` from the area, the status shows it ready with no tile missing, a route there no longer answers
+    `tiles-only` (T432: it routes on the area's own network; `area-routes` checks the routes); frames of the search box
+    (`search-tiles-box`), the Offline maps row (`search-tiles-row`) and Draw an area (`search-tiles-draw`). The pack is on
+    again after it."""
     lat, lon = SEARCH_TILES_AT
 
     def missing_case(fx):
@@ -5833,11 +5836,9 @@ def search_tiles_step(dev, args):
         code, route = srv.call("POST", f"/route?from={lat},{lon}&to=46.8024,-121.7289&mode=hike")
         out["route"] = {"code": code, "reason": ((route or {}).get("details") or {}).get("reason") or (route or {}).get("reason"),
                         "message": (route or {}).get("message")}
-        if "tiles-only" not in json.dumps(route or {}):
-            errors.append(f"a route inside the area does not answer tiles-only: {out['route']}")
-        # T391: the route card's line there, with the fixture's server unreachable (RouteSession.ROUTE_TILES_ONLY), reported.
-        n, nodes = dev.wait_for(r"^Routes need an offline map here; this area has map tiles only$", 10)
-        out["routeCard"] = next((t for t in dev.texts(nodes) if t.startswith("Routes need")), None)
+        # T432: an area kept as tiles routes now (its own network); the route never answers tiles-only there.
+        if (route or {}).get("error") == "empty_graph" and "tiles-only" in json.dumps(route or {}):
+            errors.append(f"a route inside the area still answers tiles-only: {out['route']}")
         out["routePng"] = dev.screencap("search-tiles-route")[0]
         srv.call("POST", "/route/clear")
         # The frames: the search box with its results, the area's row in Offline maps, and Draw an area.
@@ -5854,7 +5855,7 @@ def search_tiles_step(dev, args):
         out["row"] = [t for t in dev.texts(nodes) if TILE_AREA_NAME in t or "search" in t.lower()][:8]
         out["rowPng"] = dev.screencap("search-tiles-row")[0]
         if not n:
-            errors.append("the area's row does not read 'Map and place search, no routes'")
+            errors.append("the area's row does not read 'With routing and place search'")
         srv.call("POST", "/areas/ui?open=0")
         srv.call("POST", "/areas/draw")
         n, nodes = dev.wait_for(DRAW_TILES_LINE, 15)
@@ -5866,6 +5867,113 @@ def search_tiles_step(dev, args):
 
     return tile_area_fixture(dev, args, body, skip_open_case=missing_case)
 # end T377
+
+
+# --- T432: routes inside an area kept as tiles (ADR 0073, layer A) ---------------------------------------------------------
+
+# The fixture's area for routes: a box from Longmire to east of Paradise, copied from the Rainier pack's own tiles at full
+# detail with its elevation (no network), the pack off. Paradise to Longmire by car and on foot; a road pair at the area's
+# edge (the Nisqually road leaving its south-west corner to the Stevens Canyon road at its east edge; `devtool route area
+# --bbox -121.83,46.745,-121.70,46.80 --edge-roads` found the two nodes).
+AREA_ROUTES_RING = "46.738,-121.83;46.738,-121.68;46.80,-121.68;46.80,-121.83"
+AREA_ROUTES_NAME = "Rainier tiles"
+AREA_ROUTES_PAIRS = (
+    ("drive", (46.7864, -121.7366), (46.7500, -121.8120)),  # Paradise to Longmire
+    ("hike", (46.7864, -121.7366), (46.7500, -121.8120)),
+    ("drive", (46.7399, -121.8263), (46.7703, -121.6846)),  # the edge pair
+)
+DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this phone now; move the end or try again"  # AreaRouting.DISC_TOO_DENSE
+
+
+def area_route_ends(status):
+    """T432, pure (test_android_ui.py): `GET /route/status`'s last route per end as (layer, radiusM), and the area states."""
+    ar = (status or {}).get("areaRouting") or {}
+    ends = [(e.get("layer"), e.get("radiusM")) for e in ((ar.get("last") or {}).get("ends") or [])]
+    return ends, ar.get("areas") or []
+
+
+def area_routes_step(dev, args):
+    """T432 (ADR 0073, layer A): routes in an area kept as tiles with no pack (the Rainier pack off, the area seeded from its
+    tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
+    own graph (`GET /route/status` `areaRouting.last.ends` layer `area`; the area's `buildMs`, `peakHeapBytes`, `tiles`,
+    `nodes`); then, with `POST /route/guard?maxBytes=` one byte under the area graph's estimate, the drive routes on end
+    discs (layer `disc` with their `radiusM`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
+    (`area-routes-drive`, `-hike`, `-edge`, `-disc`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
+    def body(fx):
+        srv, area = fx["srv"], fx["area"]
+        out = {"pack": fx["pack"], "seeded": {k: area.get(k) for k in ("id", "copied", "outsidePack", "bytes", "ms", "network")}}
+        errors = []
+        srv.call("POST", "/route/guard?clear=1")
+        srv.call("POST", "/route/areas/reset?files=1")  # a build measured now, not a file kept from an earlier run
+        routes = []
+        for (mode, a, b), shot in zip(AREA_ROUTES_PAIRS, ("drive", "hike", "edge")):
+            t0 = time.time()
+            code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}", timeout=300)
+            ms = round((time.time() - t0) * 1000)
+            _, st = srv.call("GET", "/route/status")
+            ends, areas = area_route_ends(st)
+            rt = (r or {}).get("route") or {}
+            row = {"mode": mode, "from": a, "to": b, "code": code, "ms": ms, "planMs": (r or {}).get("planMs"),
+                   "distanceM": rt.get("distanceM"), "timeS": rt.get("timeS"), "ends": ends,
+                   "error": (r or {}).get("error"), "message": (r or {}).get("message")}
+            time.sleep(1.5)
+            row["png"] = dev.screencap(f"area-routes-{shot}")[0]
+            routes.append(row)
+            if code != 200 or [e[0] for e in ends] != ["area", "area"]:
+                errors.append(f"{shot}: {row}")
+            out["area"] = next(({k: x.get(k) for k in ("status", "tiles", "nodes", "edges", "buildMs", "loadMs", "scanMs", "peakHeapBytes", "heapStartBytes", "guard", "routes")}
+                                for x in areas if x.get("area") == area.get("id")), None)
+        out["routes"] = routes
+        srv.call("POST", "/route/clear")
+        # The forced disc: a cap one byte under the area graph's estimate refuses it; the discs are smaller and fit.
+        est = (((out.get("area") or {}).get("guard") or {}).get("size") or {}).get("estimateBytes")
+        mode, a, b = AREA_ROUTES_PAIRS[0]
+        if not est:
+            errors.append(f"no estimate for the area graph: {out.get('area')}")
+        else:
+            srv.call("POST", f"/route/guard?maxBytes={est - 1}")
+            srv.call("POST", "/route/areas/reset?files=1")
+            code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}", timeout=300)
+            _, st = srv.call("GET", "/route/status")
+            ends, areas = area_route_ends(st)
+            ar = (st or {}).get("areaRouting") or {}
+            rt = (r or {}).get("route") or {}
+            discs = ar.get("discs") or []
+            out["disc"] = {"capBytes": est - 1, "code": code, "distanceM": rt.get("distanceM"), "timeS": rt.get("timeS"), "ends": ends,
+                           "areaStatus": next((x.get("status") for x in areas if x.get("area") == area.get("id")), None),
+                           "discs": [{k: d.get(k) for k in ("tiles", "nodes", "bytes", "buildMs", "peakHeapBytes", "radiiM")} for d in discs],
+                           "steps": [[(t.get("radiusM"), t.get("tiles"), t.get("estimateBytes"), t.get("fits"), t.get("major")) for t in p.get("steps") or []]
+                                     for d in discs for p in d.get("plans") or []],
+                           "error": (r or {}).get("error"), "message": (r or {}).get("message")}
+            time.sleep(1.5)
+            out["disc"]["png"] = dev.screencap("area-routes-disc")[0]
+            if code != 200 or not ends or any(e[0] != "disc" or not e[1] for e in ends):
+                errors.append(f"the forced disc route: {out['disc']}")
+        srv.call("POST", "/route/clear")
+        srv.call("POST", "/route/guard?maxBytes=1048576")
+        srv.call("POST", "/route/areas/reset?files=1")
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}", timeout=300)
+        n, nodes = dev.wait_for("^" + re.escape(DISC_TOO_DENSE) + "$", 15)
+        out["dense"] = {"code": code, "error": (r or {}).get("error"), "message": (r or {}).get("message"), "reason": (r or {}).get("reason"),
+                        "card": next((t for t in dev.texts(nodes) if t.startswith("This end")), None), "png": dev.screencap("area-routes-dense")[0]}
+        if (r or {}).get("message") != DISC_TOO_DENSE or not n:
+            errors.append(f"the refusal at a 1 MB cap: {out['dense']}")
+        srv.call("POST", "/route/clear")
+        srv.call("POST", "/route/guard?clear=1")
+        srv.call("POST", "/route/areas/reset")
+        srv.call("POST", f"/areas/ui?open=1&detail=area:{area.get('id')}")
+        n, nodes = dev.wait_for(SEARCH_TILES_LINE, 15)
+        out["row"] = [t for t in dev.texts(nodes) if AREA_ROUTES_NAME in t or "routing" in t.lower() or "search" in t.lower()][:8]
+        out["rowPng"] = dev.screencap("area-routes-row")[0]
+        if not n:
+            errors.append("the area's row does not read 'With routing and place search'")
+        srv.call("POST", "/areas/ui?open=0")
+        return {"ok": not errors, **out, "png": routes[0].get("png") if routes else None, **({"error": "; ".join(errors)} if errors else {})}
+
+    q = "&ring=" + urllib.parse.quote(AREA_ROUTES_RING, safe="") + "&detail=full&dem=1&name=" + urllib.parse.quote(AREA_ROUTES_NAME)
+    return tile_area_fixture(dev, args, body, seed_query=q)
+# end T432
+
 
 
 # T380

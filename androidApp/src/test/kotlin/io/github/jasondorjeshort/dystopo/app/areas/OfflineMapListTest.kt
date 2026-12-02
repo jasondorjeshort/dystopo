@@ -329,6 +329,17 @@ class OfflineMapListTest {
     }
 
     @Test
+    fun anAreaKeptAsTilesSaysItRoutesOrThatItsRoutesPlanNearTheirEnds() {
+        // T432 (ADR 0073, layer A): an area kept as tiles routes on its own network, or on end discs where that is too large.
+        val drawn = Areas.Record(id = "a0003", name = "Drawn", area = polygon, createdAt = 1, state = "done")
+        val routes = L.rows(L.Inputs(records = listOf(drawn))).single()
+        assertTrue(L.HOLDS_TILES in routes.detail, "${routes.detail}")
+        assertEquals("With routing and place search", L.HOLDS_TILES)
+        val near = L.rows(L.Inputs(records = listOf(drawn), routesNearEnds = setOf("a0003"))).single()
+        assertTrue(L.HOLDS_TILES_NEAR_ENDS in near.detail && L.HOLDS_TILES !in near.detail, "${near.detail}")
+    }
+
+    @Test
     fun aRegionJobBeforeItsDownloadIsThePacksRow() {
         val building = L.Inputs(regionJob = L.RegionJob(p, "building", percent = 10.0))
         assertEquals("Building", L.rows(building).single().state)

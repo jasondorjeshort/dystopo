@@ -156,6 +156,8 @@ object OfflineMapList {
         val worldBytes: Long? = null,
         /** T421b: the bytes each kept peak read's pins hold, by record id ([Areas.peakBytes]); a read missing here shows its record's. */
         val peakBytes: Map<String, Long> = emptyMap(),
+        /** T432: the areas kept as tiles whose routes plan on end discs ([io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly]). */
+        val routesNearEnds: Set<String> = emptySet(),
     )
 
     /**
@@ -294,8 +296,16 @@ object OfflineMapList {
     const val HOLDS_ALL = "With routing and place search"
     const val HOLDS_VECTOR = "With routing and place search, no terrain"
     const val HOLDS_TERRAIN = "Terrain only"
-    /** T377 (ADR 0031): an area kept as tiles: its places are searchable, routes need an offline map (the owner, 2026-11-24). */
-    const val HOLDS_TILES = "Map and place search, no routes"
+    /**
+     * T377 (ADR 0031): an area kept as tiles: its places are searchable. T432 (ADR 0073, layer A): and routes plan on its own
+     * route network, built from its tiles ("Map and place search, no routes" before).
+     */
+    const val HOLDS_TILES = "With routing and place search"
+    /**
+     * T432 (ADR 0031): an area kept as tiles too large for one route network on this phone: routes plan near each end (ADR 0073's
+     * end discs), so a route between ends far apart in it may not be found.
+     */
+    const val HOLDS_TILES_NEAR_ENDS = "With place search; routes plan near their ends (too large to route across on this phone)"
     const val NEVER_CLEARED = "Never cleared; outside the budget"
     const val IN_BUDGET = "Counts in the budget"
     const val CLEARED_FIRST = "Counts in the budget; cleared first when space runs short"
@@ -459,7 +469,7 @@ object OfflineMapList {
             actions += SHOW_ON_MAP
             actions += REMOVE
         } else {
-            detail += HOLDS_TILES
+            detail += if (r.id in i.routesNearEnds) HOLDS_TILES_NEAR_ENDS else HOLDS_TILES // T432
             detail += if (r.pinned) IN_BUDGET else CLEARED_FIRST
             shapeLine(r, i.units)?.let { detail += it }
             detail += areaDetailLines(r.heldArea) // T386: the zooms it holds whole

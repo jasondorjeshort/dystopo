@@ -32,6 +32,7 @@ class PointReadersTest {
         "routing/RouteExposure.kt" to listOf(asks("BEHIND")),
         "routing/RouteBestStart.kt" to listOf(Regex("""shade\.pyramidAt\(""")),
         "routing/RoutePlanner.kt" to listOf(Regex("""Trips\.demSampler\(\)""")),
+        "routing/AreaRouting.kt" to listOf(Regex("""Trips\.demSampler\(\)""")), // T432: an area's graph, as a pack's
         "nav/NavShade.kt" to listOf(Regex("""shade\.pyramidAt\(""")),
         "tracking/LongPressMenu.kt" to listOf(Regex("""shade\.pyramidAt\("""), Regex("""LiveReadout\.demAt\(""")),
         "controls/ScaleBarRoutes.kt" to listOf(Regex("""live\.demAt\("""), Regex("""pointRead\.at\(""")),
@@ -69,7 +70,7 @@ class PointReadersTest {
         val named = (behind + held).keys + setOf("trips/Trips.kt", "terrain/TerrainRead.kt")
         val delegates = mapOf(
             "Trips.elevationAt(" to setOf("aircraft/AircraftPoller.kt", "tracking/Tracking.kt"),
-            "Trips.demSampler(" to setOf("routing/RoutePlanner.kt"),
+            "Trips.demSampler(" to setOf("routing/RoutePlanner.kt", "routing/AreaRouting.kt"),
             "pyramidAt(" to setOf("options/ShadeService.kt", "readout/PressureCard.kt", "routing/RouteExposure.kt", "routing/RouteBestStart.kt", "nav/NavShade.kt", "tracking/LongPressMenu.kt", "terrain/TerrainRead.kt", "controls/ScaleBarRoutes.kt"),
             "PointRead." to named,
         )
@@ -82,7 +83,7 @@ class PointReadersTest {
     @Test
     fun noReaderOpensAMapOfItsOwn() {
         val own = Regex("""DemPyramid\([^\n]*\.header\.|packs\.dem\b|demPacks""")
-        for (path in (behind + held).keys - setOf("routing/RoutePlanner.kt")) { // RoutePlanner's routing graph reads its own sources (ADR 0066: out of scope)
+        for (path in (behind + held).keys - setOf("routing/RoutePlanner.kt", "routing/AreaRouting.kt")) { // RoutePlanner's and AreaRouting's routing graph reads its own sources (ADR 0066: out of scope)
             val hits = code(path).lines().filter { own.containsMatchIn(it) }
             assertEquals(emptyList(), hits, "$path reads a map's elevation itself")
         }

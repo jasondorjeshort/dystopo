@@ -144,39 +144,68 @@ class RoutingGraphBuilder(
         val openMapTiles = PackPrecedence.vectorProfile(metadata) == VectorProfile.OPENMAPTILES
         val ids = timed("directory") { tileIdsAt(reader, z) }
         val acc = Accumulator(z, (h.minLat + h.maxLat) / 2)
-        var errors = 0
-        var features = 0
-        timed("readTiles") {
-            ids.forEachIndexed { i, id ->
-                val t = TileIds.toZxy(id)
-                try {
-                    val bytes = reader.tile(t.z, t.x, t.y)
-                    if (bytes != null) {
-                        val tile = MvtDecoder.decode(LayerFilter.filter(bytes, LAYERS))
-                        for (layer in tile.layers) {
-                            if (layer.name != LAYER) continue
-                            val scale = UNITS.toDouble() / layer.extent
-                            for (f in layer.features) {
-                                val g = f.geometry as? Geometry.Lines ?: continue
-                                val attrs = WayAttrs.of(f.properties, openMapTiles) ?: continue
-                                features++
-                                for (line in g.lines) {
-                                    val xs = DoubleArray(line.size) { t.x * UNITS + line[it].x * scale }
-                                    val ys = DoubleArray(line.size) { t.y * UNITS + line[it].y * scale }
-                                    acc.addClipped(xs, ys, attrs, t.x * UNITS.toDouble(), t.y * UNITS.toDouble(), (t.x + 1) * UNITS.toDouble(), (t.y + 1) * UNITS.toDouble())
-                                }
-                            }
-                        }
-                    }
-                } catch (e: IllegalArgumentException) {
-                    errors++ // one bad tile must not sink the graph
-                }
-                progress(i + 1, ids.size)
-            }
-        }
+        val (errors, features) = timed("readTiles") { readTiles(ids, openMapTiles, acc) { tz, tx, ty -> reader.tile(tz, tx, ty) } }
         val present = HashSet<Long>(ids.size * 2)
         for (id in ids) { val t = TileIds.toZxy(id); present += tileKey(t.x, t.y) }
         return assemble(acc, GraphSource(fileName, fingerprint(h), demFingerprint, z, builtAtMs, drive = driveCapable(metadata)), ids.size, errors, features, present)
+    }
+
+    /**
+     * T432 (ADR 0073, layer A): builds the graph of a set of vector tiles held elsewhere (an area kept as tiles, OpenMapTiles
+     * schema): the tiles [ids] (ids at zoom [z], [TileIds]) read through [read], clipped and joined as a pack's are. The whole
+     * set at its deepest zoom is an area's A ([build] of a [io.github.jasondorjeshort.dystopo.search.TileSetSource]); a few
+     * tiles around a route's end are an end disc ([EndDiscs]). [fingerprint] names the tiles (the graph is rebuilt when it
+     * changes); [midLat] is the set's middle latitude (the snap's metres per unit). Drive capable: the schema has `oneway`.
+     */
+    fun build(
+        z: Int, ids: Collection<Long>, midLat: Double, fileName: String, fingerprint: String, builtAtMs: Long = 0L,
+        openMapTiles: Boolean = true, read: (Int, Int, Int) -> ByteArray?,
+    ): RoutingGraph {
+        val sorted = ids.sorted()
+        val acc = Accumulator(z, midLat)
+        val (errors, features) = timed("readTiles") { readTiles(sorted, openMapTiles, acc, read) }
+        val present = HashSet<Long>(sorted.size * 2)
+        for (id in sorted) { val t = TileIds.toZxy(id); present += tileKey(t.x, t.y) }
+        return assemble(acc, GraphSource(fileName, fingerprint, demFingerprint, z, builtAtMs, drive = true), sorted.size, errors, features, present)
+    }
+
+    /** T432: [build] of every tile of [source] at its deepest zoom (capped at [MAX_ZOOM]): an area's layer A. */
+    fun build(source: io.github.jasondorjeshort.dystopo.search.TileSetSource, fileName: String, builtAtMs: Long = 0L): RoutingGraph {
+        val z = min(source.maxZoom, MAX_ZOOM)
+        return build(z, source.tileIds(z), source.midLat, fileName, source.fingerprint, builtAtMs) { tz, tx, ty -> source.tile(tz, tx, ty) }
+    }
+
+    /** Decodes tiles [ids] into [acc] (each line clipped to its tile's square), calling [progress]; returns (errors, features). */
+    private fun readTiles(ids: List<Long>, openMapTiles: Boolean, acc: Accumulator, read: (Int, Int, Int) -> ByteArray?): Pair<Int, Int> {
+        var errors = 0
+        var features = 0
+        ids.forEachIndexed { i, id ->
+            val t = TileIds.toZxy(id)
+            try {
+                val bytes = read(t.z, t.x, t.y)
+                if (bytes != null) {
+                    val tile = MvtDecoder.decode(LayerFilter.filter(bytes, LAYERS))
+                    for (layer in tile.layers) {
+                        if (layer.name != LAYER) continue
+                        val scale = UNITS.toDouble() / layer.extent
+                        for (f in layer.features) {
+                            val g = f.geometry as? Geometry.Lines ?: continue
+                            val attrs = WayAttrs.of(f.properties, openMapTiles) ?: continue
+                            features++
+                            for (line in g.lines) {
+                                val xs = DoubleArray(line.size) { t.x * UNITS + line[it].x * scale }
+                                val ys = DoubleArray(line.size) { t.y * UNITS + line[it].y * scale }
+                                acc.addClipped(xs, ys, attrs, t.x * UNITS.toDouble(), t.y * UNITS.toDouble(), (t.x + 1) * UNITS.toDouble(), (t.y + 1) * UNITS.toDouble())
+                            }
+                        }
+                    }
+                }
+            } catch (e: IllegalArgumentException) {
+                errors++ // one bad tile must not sink the graph
+            }
+            progress(i + 1, ids.size)
+        }
+        return errors to features
     }
 
     /** Builds a graph from lon/lat lines (tests; any non-pack source), snapping in the zoom-14 frame. */
@@ -724,11 +753,25 @@ class RoutingGraphBuilder(
             return GraphBuildSize(z, tiles, archiveBytes, picked, sampled, vertices)
         }
 
-        /** The vertices of tile [id]'s routable lines, as [build] reads them (0 for a tile that does not decode). */
-        private fun routableVertices(reader: PmtilesReader, id: Long, openMapTiles: Boolean): Long {
-            val t = TileIds.toZxy(id)
+        /**
+         * T432: [measure] for tiles held elsewhere (an area kept as tiles): [ids] at zoom [z], up to [sample] of them read through
+         * [read], spread evenly over the list, and their routable vertices scaled to all. No archive: `archiveBytes` is 0.
+         */
+        fun measureTiles(z: Int, ids: List<Long>, sample: Int = ESTIMATE_SAMPLE_TILES, openMapTiles: Boolean = true, read: (Int, Int, Int) -> ByteArray?): GraphBuildSize {
+            val tiles = ids.size
+            val n = min(tiles, sample.coerceAtLeast(1))
+            var sampled = 0L
+            for (k in 0 until n) {
+                val t = TileIds.toZxy(ids[(k.toLong() * tiles / n).toInt()])
+                sampled += routableVertices(runCatching { read(t.z, t.x, t.y) }.getOrNull(), openMapTiles)
+            }
+            return GraphBuildSize(z, tiles, 0L, n, sampled, if (n == 0) 0L else sampled * tiles / n)
+        }
+
+        /** T432: the routable vertices of one tile's bytes ([bytes] null or undecodable: 0), as [build] reads them. */
+        fun routableVertices(bytes: ByteArray?, openMapTiles: Boolean): Long {
+            if (bytes == null) return 0
             return try {
-                val bytes = reader.tile(t.z, t.x, t.y) ?: return 0
                 var n = 0L
                 for (layer in MvtDecoder.decode(LayerFilter.filter(bytes, LAYERS)).layers) {
                     if (layer.name != LAYER) continue
@@ -742,6 +785,12 @@ class RoutingGraphBuilder(
             } catch (e: IllegalArgumentException) {
                 0
             }
+        }
+
+        /** The vertices of tile [id]'s routable lines, as [build] reads them (0 for a tile that does not decode). */
+        private fun routableVertices(reader: PmtilesReader, id: Long, openMapTiles: Boolean): Long {
+            val t = TileIds.toZxy(id)
+            return routableVertices(try { reader.tile(t.z, t.x, t.y) } catch (e: IllegalArgumentException) { null }, openMapTiles)
         }
 
         /** Tile ids present at zoom [z] (run-length entries expanded), in id order. */
