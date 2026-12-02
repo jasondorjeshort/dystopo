@@ -791,7 +791,9 @@ assert "peaks-online" in ui.feature_half("sky") and "peaks-online" not in ui.fea
 assert re.search(ui.PEAKS_ONLINE_LIMIT, "No named peaks: the online data limit for this session (1 MB) is reached. Raise it in Settings › Sources, or download an area here.")
 with open(os.path.join(_app, "horizon", "OnlinePeaks.kt"), encoding="utf-8") as _f:
     _op = _f.read()
-assert '"Peak names, $range around "' in _op and ui.PEAKS_ONLINE_PREFIX == "Peak names, "
+assert '"${view.title}, $range around "' in _op and all(f'"{p[:-2]}"' in _op for p in ui.PEAKS_ONLINE_PREFIX)  # T421: the views' titles
+assert re.search(ui.OFFLINE_BY_APP, "Downloaded by the app · 96 MB") and re.search(ui.OFFLINE_BY_APP, "Downloaded by the app · 5.7 MB")
+assert re.search(ui.OFFLINE_WORLD, "World overview (built in)") and re.search(ui.OFFLINE_YOURS, "Your areas")
 assert 'the online data limit for this session' in _op and ui._online_of({"result": {"peakOnline": {"bytes": 0}}}) == {"bytes": 0}
 print("test_android_ui (T403): ok")
 # end T403

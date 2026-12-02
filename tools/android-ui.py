@@ -6219,7 +6219,11 @@ def viewshed_step(dev, args):
 # Cap reads them (frame `viewshed-online-names`), a second reads 0 bytes, the Horizon view there names the same peaks from the
 # kept tiles (`horizon-online-names`), airplane mode on the names still show, 100 km reads its own, the kept areas are listed
 # and removed, and with the session's limit reached the press reads nothing and the sheet says why (`viewshed-online-limit`).
-PEAKS_ONLINE_PREFIX = "Peak names, "  # OnlinePeaks.nameFor
+PEAKS_ONLINE_PREFIX = ("Seen from the Horizon view, ", "What can I see from here, ", "Seen from the sky views, ")  # OnlinePeaks.View titles, OLD_TITLE (T421)
+# T421 (ADR 0075): Offline maps in two sections, the kept reads under the app's; the frame `offline-maps-sections`.
+OFFLINE_YOURS = "^Your areas$"  # OfflineMapList.YOUR_AREAS
+OFFLINE_BY_APP = r"^Downloaded by the app · [\d.]+ (kB|MB|GB)$"  # OfflineMapList.appHeading
+OFFLINE_WORLD = r"^World overview \(built in\)$"  # OfflineMapList.WORLD_OVERVIEW
 PEAKS_ONLINE_LINE = r"Names from the online map, kept on this phone\."  # HorizonText.NAMES_ONLINE
 PEAKS_ONLINE_LIMIT = r"^No named peaks: the online data limit for this session \(1 MB\) is reached\."  # ViewshedText.noPeaks + Refusal.LIMIT
 PEAKS_ONLINE_UA = "dystopo-android/"  # DirectSources.userAgent
@@ -6227,11 +6231,52 @@ PEAKS_ONLINE_FAR_KM = 100
 
 
 def _peak_records(srv):
-    """The Offline maps rows that keep online peak reads (`GET /areas/rows`, the sheet's list, by OnlinePeaks.nameFor's start):
-    the row's id, name, bytes, state (its word as drawn), detail and actions."""
+    """The Offline maps rows that keep online peak reads (`GET /areas/rows`, the sheet's list, by OnlinePeaks.nameFor's start;
+    T421: listed under the app's section): the row's id, name, bytes, state (its word as drawn), section, detail and actions."""
     _, a = srv.call("GET", "/areas/rows", timeout=60)
-    return [{k: r.get(k) for k in ("id", "recordId", "name", "bytes", "state", "detail", "actions")}
+    return [{k: r.get(k) for k in ("id", "recordId", "name", "bytes", "state", "section", "detail", "actions")}
             for r in (a or {}).get("rows") or [] if str(r.get("name") or "").startswith(PEAKS_ONLINE_PREFIX) and r.get("id")]
+
+
+def offline_sections(dev, srv, frame="offline-maps-sections"):
+    """T421 (ADR 0075): Offline maps opened (`POST /areas/ui?open=1`): the headings "Your areas" and "Downloaded by the app · <total>"
+    and the row "World overview (built in)" on the screen (scrolled to while not), the frame `frame`, the rows' sections and the
+    budget (`GET /areas/rows` `budget`: the budget in use against the rows that count in it, within 1 MB), no row reading
+    "elevation to z0"; the list closed again. Returns (errors, report)."""
+    errors, out = [], {}
+    srv.call("POST", "/areas/ui?open=1")
+    n, nodes = dev.wait_for(OFFLINE_YOURS, 15)
+    app_heading = dev.find(OFFLINE_BY_APP, nodes)
+    for _ in range(6):
+        if app_heading and dev.find(OFFLINE_WORLD, nodes):
+            break
+        w, h, _d = screen(dev)
+        dev.shell("input", "swipe", str(w // 2), str(h * 5 // 6), str(w // 2), str(h * 5 // 12), "400")
+        time.sleep(1)
+        nodes = dev.nodes()
+        app_heading = app_heading or dev.find(OFFLINE_BY_APP, nodes)
+    out["png"] = dev.screencap(frame)[0]
+    out["yoursHeading"] = bool(n)
+    out["appHeading"] = app_heading["text"] if app_heading else None
+    out["worldRow"] = bool(dev.find(OFFLINE_WORLD, nodes))
+    if not n:
+        errors.append(f"Offline maps shows no {OFFLINE_YOURS!r}")
+    if not app_heading:
+        errors.append(f"Offline maps shows no {OFFLINE_BY_APP!r} (texts: {dev.texts(nodes)[:30]})")
+    _, a = srv.call("GET", "/areas/rows", timeout=60)
+    rows = (a or {}).get("rows") or []
+    out["sections"] = (a or {}).get("sections")
+    out["budget"] = b = (a or {}).get("budget") or {}
+    out["rows"] = [{k: r.get(k) for k in ("id", "name", "bytes", "section")} for r in rows]
+    z0 = [r.get("id") for r in rows if any("elevation to z0" in str(d) for d in r.get("detail") or [])]
+    if z0:
+        errors.append(f"rows reading 'elevation to z0': {z0}")
+    if b.get("diffBytes") is None or abs(b["diffBytes"]) > 1048576:
+        errors.append(f"the budget in use is not the rows' sum within 1 MB: {b}")
+    if not any(r.get("id") == "app:world" and r.get("section") == "app" for r in rows):
+        errors.append("no World overview row in the app's section")
+    srv.call("POST", "/areas/ui?open=0")
+    return errors, out
 
 
 def _remove_row(srv, row):
@@ -6380,11 +6425,13 @@ def peaks_online_step(dev, args):
             elif (fo.get("maxInFlight") or 0) > 4 or (fo.get("fetched") and not str(fo.get("userAgent") or "").startswith(PEAKS_ONLINE_UA)):
                 errors.append(f"the {PEAKS_ONLINE_FAR_KM} km read broke the terms: {fo}")
             srv.call("POST", "/viewshed/close")
-            # (6) Listed and removed as a download is.
+            # (6) Listed and removed as a download is. T421: under "Downloaded by the app", the list's frame with both sections.
             kept = _peak_records(srv)
             out["kept"] = kept
-            if not kept or any("Remove" not in (r.get("actions") or []) for r in kept):
-                errors.append(f"the kept reads are not listed in Offline maps with Remove: {kept}")
+            if not kept or any("Remove" not in (r.get("actions") or []) or r.get("section") != "app" for r in kept):
+                errors.append(f"the kept reads are not listed in Offline maps' app section with Remove: {kept}")
+            sec_errors, out["sections"] = offline_sections(dev, srv)
+            errors += sec_errors
             for r in kept:
                 code = _remove_row(srv, r)
                 if code != 200:
