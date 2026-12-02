@@ -617,7 +617,7 @@ internal fun BoxScope.NameBar(
  */
 @Composable
 internal fun KeyboardLifts(on: Boolean) {
-    val window = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window ?: return
+    val window = androidx.activity.compose.LocalActivity.current?.window ?: return
     DisposableEffect(on, window) {
         if (!on) return@DisposableEffect onDispose {}
         val before = window.attributes.softInputMode
@@ -692,10 +692,9 @@ object TrackBar {
  */
 internal val TRACK_BAR_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(
     io.github.jasondorjeshort.dystopo.app.help.HelpText("tracks.bar", "Recording tracks", "The map, top right: Tracks, then the bar", show = { TrackBar.open = true }) {
-        "Record starts a track; it goes on with the screen off. Tap its name on the panel to rename it; it keeps recording. " +
-            "Pause holds it; then Resume goes on, or Finish ends it and keeps it in Tracks and routes; " +
-            "Discard deletes it, after asking. Hide, Back or a swipe on the panel puts the bar away; the " +
-            "recording goes on, its distance in red on the chip. Waypoint marks where you are."
+        "Record starts a track; it goes on with the screen off. Tap its name to rename it. Pause holds it; Resume goes on, " +
+            "Finish keeps it in Tracks and routes, Discard deletes it after asking. Hide, Back or a swipe puts the bar away; " +
+            "the recording goes on, its distance in red on the chip. Waypoint marks where you are."
     },
 )
 
