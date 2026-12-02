@@ -8,6 +8,8 @@ related: [2026-10-13-spoken-directions-and-detail-levels.md, 2026-10-29-terrain-
 
 Came up again: 2026-12-02, the owner: "I'm really concerned with escalating battery use when actually offline. This has always been a direct conflict in the 'move smoothly between online and offline' goal of the app. ... a 'low/med/high power mode' option may be the best start. When plugged in we want to do the work to build the data we use efficiently later when hiking - regardless of actual connection."
 
+Decided 2026-12-02, the owner by multiple choice: "Measure first": one task measures what uses power offline (sky-view rebuilds, GPS rate, map redraws, the cache walk) on the emulator and from a diagnostic report, before any power-mode setting.
+
 Battery use seems fine today. The doctrine is to keep it as low as possible, especially for long
 offline days and week-long hikes or road trips. Method: measure and iterate in a test mode. Plus a
 low-battery mode, switched on automatically when offline or under a battery threshold, or by hand.
