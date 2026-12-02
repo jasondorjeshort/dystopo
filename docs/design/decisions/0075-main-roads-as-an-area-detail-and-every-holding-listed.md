@@ -38,6 +38,10 @@ budget as an area is:
 - ADR 0073's "Roads for long routes" rows, as decided there.
 A holding added later gets its row in the same change (the rule; no list of kinds in the code's docs).
 
+**Its own section** (the owner, 2026-12-02: "We might want a separate section for automatic downloads", then
+"Section below, open"). The areas the user drew come first under "Your areas" ("Main roads only" areas among them);
+below them the heading "Downloaded by the app" with its total size, its rows always shown, never folded.
+
 ## Consequences
 
 - A user can see and remove what the app fetched by itself, and the budget figure matches the rows.
