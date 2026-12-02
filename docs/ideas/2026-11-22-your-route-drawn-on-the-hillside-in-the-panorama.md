@@ -6,6 +6,8 @@ related: [2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-2
 
 # Moonshot: your route drawn on the hillside, through the Panorama's lens
 
+Came up again: 2026-12-02, the owner: "Showing tracks and routes on the pano and horizon is a major goal but may not fit this wave." (saved tracks as well as the planned route, in the Horizon view too).
+
 Status: **untriaged** (an idea of the coordinator's own from wave 46's work, offered when the owner asked "Any ideas out of this wave? Moonshots welcome." and recorded on the owner's word, 2026-11-22: "Record them all; we'll triage and think through them later."). The anchors are files wave 46 wrote or read; nothing else here was checked against the code or measured.
 
 The planned route or a recorded track projected through the lens (`shared/src/commonMain/kotlin/io/github/jasondorjeshort/dystopo/horizon/LensView.kt`) onto the land the Panorama draws, so that holding the phone up in Follow mode shows where the trail climbs that face, where it crosses the ridge and which stretch is behind it (dashed, as the sun's path is behind terrain). Each route point has a bearing, a distance and an elevation angle from the fix, which is all a layer needs (`androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/panorama/PanoramaLayers.kt`); `shared/src/commonMain/kotlin/io/github/jasondorjeshort/dystopo/horizon/SightLine.kt`'s test says which points are hidden.
