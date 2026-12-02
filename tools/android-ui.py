@@ -2212,7 +2212,8 @@ def panorama_step(dev):
     you" with "Back to here"), "Back to here" returns to the fix, "Map" closes it. T327: before "Map", a tap on Mount
     Rainier's row in the Peaks list turns the view to it (`panorama-target`: facing the bearing its second line gives, T336, within 3 degrees), swipes turn it off the
     view and the edge arrow stands with its line ("Mount Rainier, 40° left"; `panorama-arrow`), and a tap on the arrow turns
-    the view back to it (the arrow gone)."""
+    the view back to it (the arrow gone). T426: after the first frame, held sideways with auto-rotate off the view is wide
+    (`panorama-sideways`, panorama_sideways)."""
     t0 = time.time()
     out = {"frames": {}}
     errors = []
@@ -2229,6 +2230,8 @@ def panorama_step(dev):
     nodes = panorama_follow_off(dev, nodes, out, errors, "followAtStart")  # T331: the setting outlives a failed run
     texts = dev.texts(nodes)
     out["frames"]["panorama"] = dev.screencap("panorama")[0]
+    panorama_sideways(dev, out, errors)  # T426
+    nodes = dev.wait_for(PANORAMA_PLOT, 15)[1]
     plot = panorama_plot(nodes)
     # T351: at the fix the lens shows no place line; the plot's spoken label still starts with it.
     out["atFix"] = (plot or {}).get("desc", "").startswith(f"Panorama from: {PLACE_HERE}") and dev.find(BACK_TO_HERE, nodes) is None
@@ -2310,6 +2313,63 @@ def panorama_step(dev):
 # T351
 LAYERS_BUTTON = "^Layers$"  # the lens's control that opens the layers' panel (PanoramaStrings.LAYERS)
 LAYER_TOGGLES = ("Satellites", "Peaks", "Sun")  # the panel's toggles ("✓ Peaks" when on; Flights only with Flight tracking on)
+
+
+def png_size(raw):
+    """(width, height) from a PNG's IHDR, or None."""
+    if not raw or len(raw) < 24 or raw[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
+
+
+def emu_gravity_y(dev):
+    """The emulator's simulated acceleration along the phone's long axis (9.81 upright), or None without a console."""
+    m = re.search(r"acceleration = ([-\d.e]+):([-\d.e]+):", dev.adb("emu", "sensor", "get", "acceleration", check_ok=False))
+    return float(m.group(2)) if m else None
+
+
+def emu_turn_upright(dev):
+    """Quarter turns (`emu rotate`) until the emulator stands upright; the turns made, or None without a console."""
+    for turns in range(5):
+        g = emu_gravity_y(dev)
+        if g is None:
+            return None
+        if g > 5:
+            return turns
+        dev.adb("emu", "rotate", check_ok=False)
+        time.sleep(1)
+    return None
+
+
+def panorama_sideways(dev, out, errors):
+    """T426: the Panorama always wide held sideways, whatever the rotation lock. With auto-rotate off, the emulator turned
+    on its side (`emu rotate`): the frame `panorama-sideways` is wider than tall (the view laid out wide, its labels
+    upright); turned upright again (the console's quarter turns going round) the frame is taller than wide. The lock is put back as it was. On a device with no emulator console the check is skipped (`sideways.skipped`)."""
+    before = dev.shell("settings", "get", "system", "accelerometer_rotation", check_ok=False).strip()
+    res = {"lockBefore": before}
+    try:
+        dev.shell("settings", "put", "system", "accelerometer_rotation", "0")
+        if emu_turn_upright(dev) is None:
+            res["skipped"] = "no emulator console"
+            return res
+        dev.adb("emu", "rotate", check_ok=False)
+        time.sleep(4)
+        path, raw = dev.screencap("panorama-sideways")
+        out["frames"]["panorama-sideways"] = path
+        res["sidewaysPx"] = png_size(raw)
+        res["turnsBack"] = emu_turn_upright(dev)
+        time.sleep(3)
+        res["uprightPx"] = png_size(dev.capture(png=True))
+        w, h = res["sidewaysPx"] or (0, 0)
+        if not w > h:
+            errors.append(f"the Panorama held sideways with auto-rotate off is not wide ({res['sidewaysPx']})")
+        w, h = res["uprightPx"] or (0, 0)
+        if not h > w:
+            errors.append(f"the Panorama held upright again is not upright ({res['uprightPx']})")
+        return res
+    finally:
+        dev.shell("settings", "put", "system", "accelerometer_rotation", before if before in ("0", "1") else "1", check_ok=False)
+        out["sideways"] = res
 
 
 def panorama_layers(dev, out, errors):

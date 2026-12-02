@@ -184,6 +184,7 @@ fun PanoramaScreen() {
         back = { if (PanoramaUi.layersOpen) { PanoramaUi.layersOpen = false; true } else PanoramaUi.apply(PanoramaTargets.Back) },
     )
     FollowEffects(follow, clock.started)
+    PanoramaOrientation.Hold() // T426: wide when held sideways while the Panorama is up, whatever the rotation lock
     @Suppress("UNUSED_VARIABLE") val tick = clock.tick // read so the view redraws on the clock's tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
     val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)

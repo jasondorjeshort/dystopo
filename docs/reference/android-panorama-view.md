@@ -23,7 +23,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
 - **One open state** (choice i): `HorizonUi.open` is true for either sky view and `HorizonUi.view` says which; the
   Panorama's own state (the aim) is `PanoramaUi`'s. "Sky from here", "View from here" and "Back to here" are the Horizon
   view's and act on the same point; Back lets go of a pick, then a chosen point, then closes (`SkyViewEffects`).
-- **The aim at opening** (choice c; an opening is the segment from the map or from the Horizon view, or from the List
+- **The aim at opening** (choice c; T426: read again after the display turns, The screen › Wide when held sideways; an opening is the segment from the map or from the Horizon view, or from the List
   when the List was not opened from the Panorama (T344: `SkyList.keepsAim`); a "View from here" hop and "Back to here"
   keep the aim, and so does a return from the List opened from the Panorama): 60 degrees across the plot's width, the tilt that puts the level line two thirds
   down, and the bearing by `HorizonPlace.openingBearing`: toward a picked peak, else at the fix the compass heading (the
@@ -40,6 +40,20 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   strip under the status bar carries the sky). There is no pane. `GET /panorama` `overlays.plotIsWindow` and
   `drawn.plotDp` = `drawn.windowDp` say so. (Before T351: the plot at most 45 percent of the window's height upright,
   the pane under it or at its right.)
+- **Wide when held sideways** (T426; the owner, 2026-12-02: the Panorama usable on its side with auto-rotate off;
+  `app/panorama/PanoramaOrientation.kt`): while the Panorama is on screen the activity asks for the sensor's orientation
+  (`SCREEN_ORIENTATION_SENSOR`), the rotation lock not consulted, so held sideways either way the view is wide with its
+  labels upright, and held upright it stays upright as before. Leaving it (Map, Horizon, List, Back, closing) puts back
+  the request the activity had (none), so the map and the other views keep the system's rotation. Sensor landscape (wide
+  even held upright) was tried first and left: held upright it drew the view on its side to the user, and the heading
+  sensor then took in the phone's side edge (about 45 degrees off). The activity handles the change itself
+  (`configChanges`), so nothing is lost; Follow's attitude and the heading sensor take the display's rotation. A turn of
+  the display while the view is open after an opening on the compass (`heading`, `heading-late`, or `north` at the fix
+  for want of a reading) and before any steering takes the compass again once it settles (at least 1 s, then until two
+  readings 300 ms apart agree within 0.3 degrees, at most 6 s more; `aim.opening` `heading-rotated`): the reading at the
+  opening came while the display was still upright. On the emulator held sideways at Paradise: opened at 59.6 degrees,
+  then 15.4 about 5 s after the turn (the compass at rest reads 14.6). No setting (ADR 0044: one practice asked for).
+  `GET /panorama` `orientation` (`holding`, `requested`, `previous`, `displayRotationDeg`).
 - **The overlays** (T351; `shared/.../horizon/PanoramaOverlays.kt`, the pure rule, and `PanoramaOverlaysTest`; hosted by
   `app/panorama/PanoramaLens.kt`'s `LensOverlays`): each overlay is a box placed by one rule, and the scene's names keep
   off every box (the edge arrow's included: T331's follow-up). The tape along the top; at the upper right "Layers" and
