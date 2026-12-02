@@ -1148,6 +1148,18 @@ def record_track(dev, points, interval=1.0, finish_via="panel", out=None, rename
     return pts
 
 
+def name_bar_field(dev, nodes):
+    """T423: the name bar's field: the EditText on the row of its Save (the search box is an EditText too, earlier in the
+    tree), or the last EditText on screen."""
+    save = dev.find("^Save$", nodes)
+    edits = [x for x in nodes if x["cls"] == "android.widget.EditText" and x["bounds"]]
+    if save:
+        row = [x for x in edits if x["bounds"][1] < save["bounds"][3] and x["bounds"][3] > save["bounds"][1]]
+        if row:
+            return row[0]
+    return edits[-1] if edits else None
+
+
 def rename_recording(dev, new):
     """T423: the recording panel's name tapped, [new] typed over it (its text selected) and saved, as a user renames a
     recording while it records: the frames `track-naming` (the field with the keyboard up) and `track-renamed` (the panel
@@ -1161,14 +1173,14 @@ def rename_recording(dev, new):
     old = name["text"] or name["desc"]
     dev.tap(name)
     cancel, nodes = dev.wait_for("^Cancel$", 8)
-    field = next((x for x in nodes if x["cls"] == "android.widget.EditText" and x["bounds"]), None)
+    field = name_bar_field(dev, nodes)
     if not cancel or not field:
         return {"ok": False, "old": old, "error": f"no name field after tapping the name (texts: {dev.texts(nodes)[:20]})"}
     type_text(dev, new.replace(" ", "%s"))
     keyboard = "mInputShown=true" in dev.shell("dumpsys", "input_method", check_ok=False)
     nodes = dev.nodes()
     save = dev.find("^Save$", nodes)
-    field = next((x for x in nodes if x["cls"] == "android.widget.EditText" and x["bounds"]), None)
+    field = name_bar_field(dev, nodes)
     png = dev.screencap("track-naming")[0]
     out = {"old": old, "field": field and field["text"], "fieldBounds": field and field["bounds"],
            "saveBounds": save and save["bounds"], "keyboardUp": keyboard, "namingPng": png}
@@ -1239,9 +1251,8 @@ def tap_save_route(dev, name=None, out=None):
         nodes = dev.nodes()
         if dev.find("^Done$", nodes):
             return out  # a build before T423: kept at once, its editor open
-        label = dev.find("^(Route name|Name)$", nodes)  # "Name" on the first T423 draft
-        edits = [x for x in nodes if x["cls"] == "android.widget.EditText" and x["bounds"]]
-        field = next((x for x in edits if label and x["bounds"][1] >= label["bounds"][1]), None)
+        label = dev.find("^Route name$", nodes)
+        field = name_bar_field(dev, nodes) if label else None
         if field and field["text"] and field["text"] != "Naming\u2026":
             break
         time.sleep(1)
@@ -1252,7 +1263,7 @@ def tap_save_route(dev, name=None, out=None):
         type_text(dev, name.replace(" ", "%s"))
         out["typed"] = name
         nodes = dev.nodes()
-        typed = next((x["text"] for x in nodes if x["cls"] == "android.widget.EditText" and x["bounds"]), None)
+        typed = (name_bar_field(dev, nodes) or {}).get("text")
         out["fieldAfterTyping"] = typed
     out["namingPng"] = dev.screencap("route-naming" + ("-typed" if name else ""))[0]
     out["keyboardUp"] = "mInputShown=true" in dev.shell("dumpsys", "input_method", check_ok=False)

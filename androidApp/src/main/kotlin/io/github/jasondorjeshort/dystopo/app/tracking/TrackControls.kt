@@ -597,11 +597,11 @@ internal fun BoxScope.NameBar(
                 }
                 BasicText(
                     NAME_SAVE, style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight().background(Link, RoundedCornerShape(20.dp)).clickable(onClick = onSave)
+                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight().background(HeaderLink, RoundedCornerShape(20.dp)).clickable(onClick = onSave) // HeaderLink: 4.5 to 1
                         .padding(horizontal = 18.dp, vertical = 9.dp),
                 )
                 BasicText(
-                    NAME_CANCEL, style = TextStyle(color = Link, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    NAME_CANCEL, style = TextStyle(color = HeaderLink, fontSize = 14.sp, fontWeight = FontWeight.Bold),
                     modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight().clickable(onClick = onCancel).padding(horizontal = 4.dp, vertical = 9.dp),
                 )
             }

@@ -1317,7 +1317,7 @@ class PathSrv:
         return {}
 
 
-cf = a11y.SCREENS[-1]
+cf = next(s for s in a11y.SCREENS if s[0] == "coordinate-format")  # T423: no longer the last screen
 assert cf[0] == "coordinate-format" and cf[2] is None and cf[3] == "screen", cf
 _ps = PathSrv()
 cf[1](type("C", (), {"srv": _ps})())
