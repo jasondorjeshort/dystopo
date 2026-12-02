@@ -287,6 +287,11 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Owns:** `docs/design/proposals/` (the proposal and its critic review), a measurement spike on its own branch.
 **Done when:** the proposal, the critic's review and the revision; the ADR by the coordinator.
 
+### T421. Offline maps: "Your areas", then "Downloaded by the app" listing everything the phone holds by itself (ADR 0075)
+**Goal:** ADR 0075's "Every holding listed" and "Its own section" (the owner, 2026-12-02: "Frankly any of these that are hidden automatic downloads"; "Section below, open"). Offline maps shows the user's areas under "Your areas", then the heading "Downloaded by the app" with its total size, always open: the sky views' kept reads retitled ("Seen from the Horizon view, 30 km around <place>", likewise the Panorama's and look-down's) with a detail line naming what they hold, never "elevation to z0", Remove as today; "Held for this trip" while navigating (no Remove; gone when navigation ends); "World overview (built in)" with the size of its copy (no Remove). Every row's size counts in the offline budget as an area's does. The roads rows and "Main roads only" are ADR 0073's routing wave, not this task.
+**Owns:** `androidApp/.../app/areas/OfflineMapList.kt` and the rows' composables, `androidApp/.../app/horizon/OnlinePeaks.kt` (titles), `AheadPrefetch.kt` and `Areas.kt` (the trip's row and the budget's sum), `WorldOverview`'s size read, their strings, tests, debug route fields (`GET /areas`), the a11y and `features` steps that open Offline maps, the docs lines they touch.
+**Done when:** on an emulator with the Rainier packs and a sky-view read kept: the two sections and their rows upright and sideways at font 1.0 and 2.0 (screenshots viewed), "Held for this trip" while navigating and gone after, no row reading "elevation to z0", the budget's figure equal to the rows' sum within 1 MB (from `GET /areas`), a11y new 0; `check` green.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
