@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-02
 
+- T431: Flights: one show switch for every view and a toggle on the map; Settings rows live; a sweep step for settings shown twice (ADR 0078)
 - T429: One position for every view: newest fix wins, a network fix used and named (ADR 0077, decision 2)
 - T428: Idle Gradle and Kotlin daemons exit after ten minutes
 - T427: The `peaks-tiles` step accepts the map viewed earlier beside the area (T425's test follow-up)
