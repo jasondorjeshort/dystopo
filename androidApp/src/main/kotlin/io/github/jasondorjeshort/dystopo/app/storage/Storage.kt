@@ -203,7 +203,7 @@ object Storage {
                 "location" to online.moveJson()?.get("location"), "moveState" to online.moveJson()?.get("moveState"), // T267
             ) + budgetFields(CacheKind.ONLINE, onlineFetchedBytes),
             PINNED to linkedMapOf(
-                "label" to STORE_IN_BUDGET, "bytes" to pinned + world, "entries" to online.pinnedSize, "worldOverviewBytes" to world, // T421: the overview counts (ADR 0075) "budgetMb" to AppSettings.pinnedCacheMb,
+                "label" to STORE_IN_BUDGET, "bytes" to pinned + world, "entries" to online.pinnedSize, "worldOverviewBytes" to world, "budgetMb" to AppSettings.pinnedCacheMb, // T421: the overview counts (ADR 0075)
                 "setting" to "pinnedCacheMb", "clearable" to false, "areas" to areas.count { it.pinned && it.pack == null },
                 "holds" to if (onlineReady) onlineBreakdown(online, pinned = true) else null, // T95
                 "indexing" to !onlineReady, // T242
