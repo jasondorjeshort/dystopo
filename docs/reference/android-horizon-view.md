@@ -73,7 +73,7 @@ sky view hosts around its own plot (`app/horizon/SkyViewParts.kt`, `SkyViewSecti
 degrees, N E S W with north marked, and the land's skyline as a band; it turns with the compass in "Follow the phone"
 (`Heading.setGnssWanted`, held while the view is open and started).
 
-Each toggle is a synced switch (`horizonSatellites`, `horizonPeaks`, `horizonSun`, `app.` in the sync log; on by
+Each toggle is a synced switch (`horizonSatellites`, `horizonPeaks`, `horizonSun`, T419's `horizonTowns`, `app.` in the sync log; on by
 default; no settings row: the buttons set them through `SettingsRoutes.apply`). With Satellites off the GNSS is not
 held (`GET /horizon` `gnss.held` false, `engine` off) and the view follows the map's own fix (`Gnss.position`): the
 skyline, the peaks and the sun move after `POST /location`. With every layer off the plot shows the skyline alone.
@@ -190,6 +190,40 @@ segment closing it; frames `horizon`, `horizon-scrolled` and, T315, `horizon-end
 had, same text within the same bounds, is the map's under the view and not counted, such as the credit line, whose 48 dp
 touch target above the four-segment switch reaches 3 dp into it) and `android-a11y.py`
 (screen `horizon`, `gps` before T308).
+
+## Towns and cities (T419)
+
+The owner, 2026-12-01: "the option for towns and cities to show on the horizon and pano views". A layer of its own in
+every sky view (the Horizon view looking up and down, the Panorama, the List), its toggle "Towns and cities" beside the
+others (`HorizonLayer.TOWNS`, the synced `horizonTowns`, on by default; ADR 0068: one show key for the sky views).
+
+- **Read** (`HorizonData.readTownsAt`, `TownRim.read`): the `place` layer's named `city`, `town` and `village` points
+  (no hamlet, suburb or locality) within the names' reach (the plot's 30 km, the Panorama's view range, 120 km aloft),
+  in the peak read's zoom bands and from the same sources in the same lookup order (`PeakTiles` on the `place` layer: a
+  source whose tile has none is stepped past), in the same worker job as the peaks, so the names of both swap with the
+  skyline in one frame (T415's `settle`, which asks for the read while either layer is on). The towns start no online
+  read: where the peaks' online read kept whole tiles, the towns are read from them too.
+- **Sight** (`TownRim.views`, `candidates`): each tested as a peak with no tag (the DEM's ground under the point,
+  `Viewshed.peaks`); a town in sight or just out of sight as a peak is (hidden by under `PeakRim.HIDDEN_M`, 60 m: a town
+  spreads over its valley floor where its point is one DEM spot; at Rainier, valley villages 20 to 30 km off came out
+  hidden by 47 to 78 m) is listed and may be named, the just hidden one with a hollow square and "just out of sight" on
+  its row; one hidden by more (behind a ridge) is not shown.
+- **Rank** (`TownRim.score`): class (city 3, town 2, village 0.8), a capital's bonus (1 national, 0.5 a state's), the
+  source's `rank` where its tiles carry one (the online map's; our packs do not), nearness (2 / (1 + d / 10 km)).
+  Population is in neither schema, so the class stands in for it.
+- **Placement** (`HorizonLabels.placeLayers`' `towns`, `placeAround`): after the peaks and before the flights, kept off
+  every peak name's box, triangle and leader (and the compass), none forced, at most `TownRim.MAX_NAMED` (6) a view; a
+  town whose square lies under a peak's name is not named. So a peak's name wins every collision with a town's.
+- **Style** (`drawTownNames`): a small filled square in the ink, edged in the sky's colour (the Panorama's card colour),
+  and the name in italics on the names' plate; the peaks keep their triangles and upright names.
+- **List**: a "Towns and cities" section before Peaks (a short list, as Flights; the count line "3 towns and cities in view or just out of sight
+  within 30 km, closest first.", or "No town or city in view or just out of sight within 30 km."; each row the name in italics, bold while named, then "Town ·
+  12 km · SW 224°", "City, capital" for a capital, " · 8° below" while looking down, " · just out of sight"). Help `horizon.towns`.
+- **Routes**: `GET /horizon` `towns` (`HorizonData.townsJson`: `tested`, `candidates`, `maxNamed`, `named`, each
+  candidate with `name`, `kind`, `capital`, `rank`, `distanceM`, `bearingDeg`, `angleDeg`, `clearanceDeg`, `score`,
+  `order`, `named`; `hidden`), `drawn.townsDrawn`, `drawn.townsListed`; `POST /horizon?towns=1|0` or
+  `layers=...,towns`. `GET /panorama` `layers.towns` (`listed`, `names`, `onView`), `drawn.townsDrawn`,
+  `drawn.townsListed`; `GET /skylist` `drawn.towns`.
 
 ## Another place (T317)
 

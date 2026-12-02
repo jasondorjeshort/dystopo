@@ -41,8 +41,10 @@ class LensLayers(
     val flights: HorizonData.Flights?,
     val pickedFlight: String?,
     val night: Boolean,
+    /** T419: the towns and cities ranked ([io.github.jasondorjeshort.dystopo.horizon.TownRim.rank]); empty while the layer is off. */
+    val towns: List<HorizonLabels.Scored> = emptyList(),
 ) {
-    val empty: Boolean get() = sunDay == null && sunNow == null && !satellitesOn && flights == null
+    val empty: Boolean get() = sunDay == null && sunNow == null && !satellitesOn && flights == null && towns.isEmpty()
 }
 
 /** A satellite or the sun as last drawn on the lens (the plot's taps read them; px in the plot). */
@@ -155,7 +157,7 @@ internal fun DrawScope.drawSatellitesOnLens(lens: LensView, sats: List<PlotSat>,
  * and its leader line, the closest not forced, a picked flight first; so no peak name moves for a flight's. During a
  * gesture ([held] given) each keeps its offset from its dot, as the peaks' do.
  */
-internal fun placeFlightNames(scene: PanoramaScene, list: List<SkyFlight>, picked: String?, text: io.github.jasondorjeshort.dystopo.horizon.PanoramaText, held: List<HeldFlightName>?): List<HeldFlightName> {
+internal fun placeFlightNames(scene: PanoramaScene, list: List<SkyFlight>, picked: String?, text: io.github.jasondorjeshort.dystopo.horizon.PanoramaText, held: List<HeldFlightName>?, towns: List<HeldFlightName> = emptyList()): List<HeldFlightName> {
     val lens = scene.lens
     if (held != null) return held.mapNotNull { h ->
         val f = list.firstOrNull { it.hex == h.hex } ?: return@mapNotNull null
@@ -168,13 +170,39 @@ internal fun placeFlightNames(scene: PanoramaScene, list: List<SkyFlight>, picke
     }
     val ranked = HorizonLabels.rank(HorizonFlights.labels(list))
     val first = ranked.firstOrNull { (it.label.ref as SkyFlight).hex == picked }?.label
-    val taken = scene.blocked + scene.names.flatMap { listOf(it.placed.box, it.placed.mark) }
-    val lines = scene.names.mapNotNull { it.placed.leader }
+    val taken = scene.blocked + scene.names.flatMap { listOf(it.placed.box, it.placed.mark) } + towns.flatMap { listOf(it.placed.box, it.placed.mark) } // T419: off the towns' too
+    val lines = scene.names.mapNotNull { it.placed.leader } + towns.mapNotNull { it.placed.leader }
     return HorizonLabels.place(lens, ranked, text.width, text.ascent, text.descent, taken, lines, first, forceClosest = false, keepIn = scene.keepIn).map { p ->
         val at = lens.mark(p.label.angleDeg, p.label.bearingDeg)!!
         HeldFlightName((p.label.ref as SkyFlight).hex, p, at.x, at.y)
     }
 }
+
+/**
+ * T419: the towns' names on the lens, a pass after the scene's peak names (`HorizonLabels.placeAround`: kept off the scene's
+ * blocked boxes, every peak name's box, mark and leader, inside its keep-in box, none forced, at most
+ * [io.github.jasondorjeshort.dystopo.horizon.TownRim.MAX_NAMED]), so a peak's name wins every collision. During a gesture
+ * ([held] given) each keeps its offset from its square, as the peaks' and the flights' do. [HeldFlightName.hex] holds the town's key.
+ */
+internal fun placeTownNames(scene: PanoramaScene, ranked: List<HorizonLabels.Scored>, text: io.github.jasondorjeshort.dystopo.horizon.PanoramaText, held: List<HeldFlightName>?): List<HeldFlightName> {
+    val lens = scene.lens
+    if (held != null) return held.mapNotNull { h ->
+        val s = ranked.firstOrNull { townKey(it) == h.hex } ?: return@mapNotNull null
+        val at = lens.mark(s.label.angleDeg, s.label.bearingDeg) ?: return@mapNotNull null
+        val dx = at.x - h.markX
+        val dy = at.y - h.markY
+        val p = h.placed
+        fun RimBox.moved() = RimBox(left + dx, top + dy, right + dx, bottom + dy)
+        HeldFlightName(h.hex, HorizonLabels.Placed(p.scored, p.x + dx, p.y + dy, p.box.moved(), p.gapDeg, p.leader?.map { RimPt(it.x + dx, it.y + dy) }, p.mark.moved()), at.x, at.y)
+    }
+    val placed = HorizonLabels.placeAround(lens, scene.names.map { it.placed }, ranked, text.width, text.ascent, text.descent, scene.blocked, keepIn = scene.keepIn)
+    return placed.map { p ->
+        val at = lens.mark(p.label.angleDeg, p.label.bearingDeg)!!
+        HeldFlightName(townKey(p.scored), p, at.x, at.y)
+    }
+}
+
+private fun townKey(s: HorizonLabels.Scored): String = HorizonData.townKey(s.label.ref as io.github.jasondorjeshort.dystopo.horizon.TownView)
 
 /** T327: the Flights layer on the lens: tails, dots, rings and the names [named] (`HorizonScreen`'s drawing through the lens). */
 internal fun DrawScope.drawFlightsOnLens(lens: LensView, f: HorizonData.Flights, named: List<HeldFlightName>, picked: String?, text: android.graphics.Paint, pal: GnssPalette): Pair<List<FlightMark>, Map<String, Any?>> {

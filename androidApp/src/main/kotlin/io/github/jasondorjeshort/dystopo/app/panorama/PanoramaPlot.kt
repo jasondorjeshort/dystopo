@@ -63,6 +63,7 @@ import io.github.jasondorjeshort.dystopo.app.gnss.GnssPalette
 import io.github.jasondorjeshort.dystopo.app.gnss.GnssUi
 import io.github.jasondorjeshort.dystopo.app.horizon.HorizonText
 import io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi
+import io.github.jasondorjeshort.dystopo.app.horizon.drawTownNames
 import io.github.jasondorjeshort.dystopo.dem.PeakView
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLabel
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLabels
@@ -443,8 +444,18 @@ private fun DrawScope.drawLensLayers(scene: PanoramaScene, ll: LensLayers?, pal:
     if (ll != null) {
         if (ll.sunDay != null || ll.sunNow != null) drawn["sun"] = drawSunOnLens(scene.lens, ll.sunDay, ll.sunNow, pal, ll.night, marks, paints)
         if (ll.satellitesOn) drawn["satellites"] = drawSatellitesOnLens(scene.lens, ll.sats, pal, marks, paints)
+        // T419: the towns' squares and names, placed around the peaks' names (a peak's name wins), held during a gesture.
+        val towns = if (ll.towns.isEmpty()) emptyList() else placeTownNames(scene, ll.towns, nameText, if (PanoramaUi.gesturing) PanoramaUi.townNames else null)
+        PanoramaUi.townNames = towns
+        if (ll.towns.isNotEmpty()) {
+            drawTownNames(towns.map { it.placed }, namePaint, pal, plate = pal.card, edge = pal.line) { el, az -> scene.lens.at(el, az) }
+            drawn["towns"] = linkedMapOf(
+                "listed" to ll.towns.size, "names" to towns.map { it.placed.label.name },
+                "onView" to ll.towns.count { s -> scene.lens.mark(s.label.angleDeg, s.label.bearingDeg) != null },
+            )
+        }
         ll.flights?.let { f ->
-            val names = placeFlightNames(scene, f.list, ll.pickedFlight, nameText, if (PanoramaUi.gesturing) PanoramaUi.flightNames else null)
+            val names = placeFlightNames(scene, f.list, ll.pickedFlight, nameText, if (PanoramaUi.gesturing) PanoramaUi.flightNames else null, towns)
             PanoramaUi.flightNames = names
             val (fm, info) = drawFlightsOnLens(scene.lens, f, names, ll.pickedFlight, namePaint, pal)
             flights = fm
@@ -452,6 +463,7 @@ private fun DrawScope.drawLensLayers(scene: PanoramaScene, ll: LensLayers?, pal:
         }
     }
     if (ll?.flights == null) PanoramaUi.flightNames = emptyList()
+    if (ll == null || ll.towns.isEmpty()) PanoramaUi.townNames = emptyList()
     namePaint.color = pal.ink.toArgb()
     PanoramaUi.lensMarks = marks
     PanoramaUi.flightMarks = flights

@@ -15,6 +15,9 @@ import io.github.jasondorjeshort.dystopo.dem.Viewshed
 import io.github.jasondorjeshort.dystopo.horizon.HorizonSun
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLabels
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
+import io.github.jasondorjeshort.dystopo.horizon.Town
+import io.github.jasondorjeshort.dystopo.horizon.TownRim
+import io.github.jasondorjeshort.dystopo.horizon.TownView
 import io.github.jasondorjeshort.dystopo.horizon.SunPath
 import io.github.jasondorjeshort.dystopo.horizon.SunSample
 import io.github.jasondorjeshort.dystopo.nav.Sun
@@ -50,9 +53,17 @@ object HorizonData {
      * peak names (in the order they first did; the peaks line names them). T378: [kinds] each one's kind (`map`, `area`),
      * [areaTiles] the tiles areas kept as tiles answered. T403: [online] the online read's ([OnlinePeaks.Result]; null when none ran).
      */
-    class Peaks(val horizon: Gnss.HorizonState, val all: List<PeakView>, val candidates: List<PeakView>, val ranked: List<HorizonLabels.Scored>, val tiles: Int, val reason: String?, val ms: Long, val maps: List<String> = emptyList(), val kinds: List<String> = emptyList(), val areaTiles: Int = 0, val online: OnlinePeaks.Result? = null) {
+    class Peaks(
+        val horizon: Gnss.HorizonState, val all: List<PeakView>, val candidates: List<PeakView>, val ranked: List<HorizonLabels.Scored>, val tiles: Int, val reason: String?, val ms: Long,
+        val maps: List<String> = emptyList(), val kinds: List<String> = emptyList(), val areaTiles: Int = 0, val online: OnlinePeaks.Result? = null,
+        /** T419: the towns read and tested ([TownRim.views]), those in sight closest first ([TownRim.candidates]) and ranked ([TownRim.rank]). */
+        val townsTested: List<TownView> = emptyList(), val towns: List<TownView> = emptyList(), val townsRanked: List<HorizonLabels.Scored> = emptyList(),
+    ) {
         /** A candidate's score entry (null when not a candidate). */
         fun scoreOf(p: PeakView): HorizonLabels.Scored? = ranked.firstOrNull { it.label.ref === p }
+
+        /** T419: these peaks with the kept online read's outcome [r]. */
+        fun withOnline(r: OnlinePeaks.Result?): Peaks = Peaks(horizon, all, candidates, ranked, tiles, reason, ms, maps, kinds, areaTiles, r, townsTested, towns, townsRanked)
     }
 
     @Volatile var peaks: Peaks? = null
@@ -111,8 +122,11 @@ object HorizonData {
             // T408: aloft the names reach 120 km from the open maps and the downloaded areas only (no online read at that range, ADR 0060).
             val read = if (h.aloft) readPeaksAt(h.lat, h.lon, namesRangeM(h), null, online = false) else readPeaksAt(h.lat, h.lon, profile.rangeM, null, online = true)
             if (read.tiles == 0) return none(HorizonText.noPeakNames(read.online?.reason), online = read.online)
-            peaksOn(h, terrain, profile, read.found, read.tiles, t0, read.maps, read.kinds, read.areaTiles).let { p ->
-                if (read.online == null) p else Peaks(p.horizon, p.all, p.candidates, p.ranked, p.tiles, p.reason, p.ms, p.maps, p.kinds, p.areaTiles, read.online)
+            // T419: the towns and cities from the same sources, after the peaks (an online read the peaks started kept whole
+            // tiles, so their `place` layer is read from them too; the towns start no read of their own).
+            val towns = readTownsAt(h.lat, h.lon, if (h.aloft) namesRangeM(h) else profile.rangeM, null)
+            peaksOn(h, terrain, profile, read.found, read.tiles, t0, read.maps, read.kinds, read.areaTiles, towns).let { p ->
+                if (read.online == null) p else p.withOnline(read.online)
             }
         } catch (e: Exception) {
             android.util.Log.w("Dystopo", "horizon peaks failed", e)
@@ -186,7 +200,7 @@ object HorizonData {
      * is stepped past (a fine map with its peaks thinned or left out must not hide a coarser map's). Counts into [tiles] each
      * place some source answered, into [maps] the source that gave the peaks and into [areaTiles] the tiles an area answered.
      */
-    class PeakTiles(private val candidates: (Int, Int, Int) -> List<PeakMap>, private val classes: Set<String>) : (Int, Int, Int) -> ByteArray? {
+    class PeakTiles(private val candidates: (Int, Int, Int) -> List<PeakMap>, private val classes: Set<String>, private val layer: String = PEAK_LAYER) : (Int, Int, Int) -> ByteArray? {
         var tiles = 0
             private set
         var areaTiles = 0
@@ -202,7 +216,7 @@ object HorizonData {
                 val b = m.tile(z, x, y) ?: continue
                 answered = true
                 if (m.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA) areaTiles++
-                if (hasPeaks(b, classes)) {
+                if (hasPeaks(b, classes, layer)) {
                     tiles++
                     maps.putIfAbsent(m.name, m.word)
                     return b
@@ -213,10 +227,16 @@ object HorizonData {
         }
     }
 
-    /** Whether vector tile [bytes] holds a named feature of [classes] in its `mountain_peak` layer ([Viewshed.readPeaks]'s test). */
-    fun hasPeaks(bytes: ByteArray, classes: Set<String>): Boolean {
+    /** The peaks' vector layer. */
+    const val PEAK_LAYER = "mountain_peak"
+
+    /**
+     * Whether vector tile [bytes] holds a named feature of [classes] in its `mountain_peak` layer ([Viewshed.readPeaks]'s test);
+     * T419: or in [layerName] (`place` for the towns, [TownRim.LAYER]).
+     */
+    fun hasPeaks(bytes: ByteArray, classes: Set<String>, layerName: String = PEAK_LAYER): Boolean {
         val layer = runCatching {
-            io.github.jasondorjeshort.dystopo.mvt.MvtDecoder.decode(io.github.jasondorjeshort.dystopo.search.LayerFilter.filter(bytes, setOf("mountain_peak"))).layer("mountain_peak")
+            io.github.jasondorjeshort.dystopo.mvt.MvtDecoder.decode(io.github.jasondorjeshort.dystopo.search.LayerFilter.filter(bytes, setOf(layerName))).layer(layerName)
         }.getOrNull() ?: return false
         return layer.features.any { f -> f.properties["class"]?.asText() in classes && !f.properties["name"]?.asText().isNullOrBlank() }
     }
@@ -310,16 +330,38 @@ object HorizonData {
     }
 
     /**
+     * T419: the named towns and cities ([TownRim.CLASSES]) of the `place` layer within [rangeM] of [lat], [lon] (at [zoom],
+     * else the peak read's default), from the same sources in the same order as the peaks ([PeakTiles] on the `place` layer:
+     * a source whose tile has none is stepped past). Never online: the towns follow the peaks' read and its kept tiles.
+     * Any thread but the UI one.
+     */
+    fun readTownsAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?): List<Town> = try {
+        withMaps { maps ->
+            val tiles = PeakTiles(maps, TownRim.CLASSES, TownRim.LAYER)
+            if (zoom == null) TownRim.read(tiles, lat, lon, rangeM) else TownRim.read(tiles, lat, lon, rangeM, zoom)
+        }
+    } catch (e: Exception) {
+        android.util.Log.w("Dystopo", "horizon towns failed", e)
+        emptyList()
+    }
+
+    /**
      * T326: [found] tested on [terrain] and [profile] (the Panorama's farthest skyline, as devtool `panorama` tests them),
      * as the Peaks section and the names read them: the candidates closest first and ranked. [h] is the horizon they belong to.
      * T352: [maps] the maps that gave them.
      */
-    fun peaksOn(h: Gnss.HorizonState, terrain: io.github.jasondorjeshort.dystopo.dem.Terrain, profile: io.github.jasondorjeshort.dystopo.dem.HorizonProfile, found: List<io.github.jasondorjeshort.dystopo.dem.Peak>, tiles: Int, t0: Long = SystemClock.elapsedRealtime(), maps: List<String> = emptyList(), kinds: List<String> = emptyList(), areaTiles: Int = 0): Peaks {
+    fun peaksOn(h: Gnss.HorizonState, terrain: io.github.jasondorjeshort.dystopo.dem.Terrain, profile: io.github.jasondorjeshort.dystopo.dem.HorizonProfile, found: List<io.github.jasondorjeshort.dystopo.dem.Peak>, tiles: Int, t0: Long = SystemClock.elapsedRealtime(), maps: List<String> = emptyList(), kinds: List<String> = emptyList(), areaTiles: Int = 0, towns: List<Town> = emptyList()): Peaks {
         if (tiles == 0) return Peaks(h, emptyList(), emptyList(), emptyList(), 0, HorizonText.PEAKS_NO_MAP, SystemClock.elapsedRealtime() - t0)
         val all = Viewshed.peaks(terrain, profile, found)
         val labels = PeakRim.labels(all, aloft = h.aloft) // T408: from the air the highest in sight is the dominant name
         val candidates = labels.map { it.ref as PeakView }
-        return Peaks(h, all, candidates, HorizonLabels.rank(labels), tiles, if (candidates.isEmpty()) HorizonText.PEAKS_NONE else null, SystemClock.elapsedRealtime() - t0, maps, kinds, areaTiles)
+        // T419: the towns tested on the same terrain and profile, those in sight ranked for their names.
+        val townViews = TownRim.views(terrain, profile, towns)
+        val townCandidates = TownRim.candidates(townViews)
+        return Peaks(
+            h, all, candidates, HorizonLabels.rank(labels), tiles, if (candidates.isEmpty()) HorizonText.PEAKS_NONE else null, SystemClock.elapsedRealtime() - t0, maps, kinds, areaTiles,
+            townsTested = townViews, towns = townCandidates, townsRanked = TownRim.rank(townCandidates),
+        )
     }
 
     /** The sun's day at a point: [marks] the hour dots in the phone's zone. */
@@ -460,6 +502,34 @@ object HorizonData {
                     "skyline" to v.skyline, "dominant" to (s?.label?.dominant == true), "promM" to s?.label?.promM?.let { m -> Math.round(m) },
                     "score" to s?.let { x -> r2(x.score) }, "rank" to rank[v], "named" to named?.let { n -> HorizonUi.keyOf(v) in n },
                 )
+            },
+        )
+    }
+
+    /** T419: a town's key in [townsJson]' `named` and the views' `townsDrawn`: its name and bearing to a tenth of a degree. */
+    fun townKey(t: TownView): String = "${t.town.name}@${Math.round(t.view.bearingDeg * 10)}"
+
+    /**
+     * T419: the towns and cities of [p] (`GET /horizon`, `GET /panorama` `towns`): `tested` (read within the range and tested
+     * for sight), `candidates` (in sight or just out of sight, as peaks), `maxNamed` ([TownRim.MAX_NAMED]), `named` (how many the view last named; null before
+     * it drew) and each candidate closest first: `name`, `kind`, `capital`, `rank`, `distanceM`, `bearingDeg`, `angleDeg`,
+     * `clearanceDeg`, `inSight`, `score`, `order` (its place in the ranking) and `named`; `hidden`, those tested and not in sight (`name`,
+     * `kind`, `distanceM`, `clearanceDeg`: by how much).
+     */
+    fun townsJson(p: Peaks?, named: Set<String>?): Map<String, Any?>? = p?.let {
+        val score = it.townsRanked.withIndex().associate { (i, s) -> (s.label.ref as TownView) to (i + 1 to s.score) }
+        linkedMapOf(
+            "tested" to it.townsTested.size, "candidates" to it.towns.size, "maxNamed" to TownRim.MAX_NAMED, "named" to named?.size,
+            "towns" to it.towns.map { t ->
+                linkedMapOf(
+                    "name" to t.town.name, "kind" to t.town.kind, "capital" to t.town.capital, "rank" to t.town.rank,
+                    "distanceM" to Math.round(t.view.distanceM), "bearingDeg" to r1(t.view.bearingDeg), "angleDeg" to r2(t.view.angleDeg),
+                    "clearanceDeg" to r2(t.view.clearanceDeg), "inSight" to t.inSight, "score" to score[t]?.second?.let(::r2), "order" to score[t]?.first,
+                    "named" to named?.let { n -> townKey(t) in n },
+                )
+            },
+            "hidden" to it.townsTested.filter { t -> !t.candidate }.map { t ->
+                linkedMapOf("name" to t.town.name, "kind" to t.town.kind, "distanceM" to Math.round(t.view.distanceM), "clearanceDeg" to r2(t.view.clearanceDeg))
             },
         )
     }

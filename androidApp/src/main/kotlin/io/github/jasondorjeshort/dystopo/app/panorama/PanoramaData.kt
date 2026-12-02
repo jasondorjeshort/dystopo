@@ -82,6 +82,7 @@ object PanoramaData {
         val sweeps = java.util.concurrent.CopyOnWriteArrayList<Sweep>()
         internal val pending = java.util.concurrent.ConcurrentHashMap.newKeySet<Double>()
         @Volatile var found: List<Peak>? = null
+        @Volatile var foundTowns: List<io.github.jasondorjeshort.dystopo.horizon.Town> = emptyList() // T419: read with the peaks
         @Volatile var peakTiles = 0
         @Volatile var peakMaps: List<String> = emptyList() // T352: the maps that gave the names
         @Volatile var peakKinds: List<String> = emptyList() // T396: their kinds (an area reads "downloaded area")
@@ -238,10 +239,11 @@ object PanoramaData {
                 p.peakTiles = read.tiles
                 p.peakMaps = read.maps
                 p.peakKinds = read.kinds
+                p.foundTowns = HorizonData.readTownsAt(p.lat, p.lon, p.rangeM, Viewshed.peakZoom(p.lat, p.rangeM)) // T419
                 p.found = read.found
             }
             if (p.peaksStep == null || finestStep < p.peaksStep!!) {
-                p.peaks = HorizonData.peaksOn(p.state!!, terrain, p.finest!!.outer, p.found.orEmpty(), p.peakTiles, maps = p.peakMaps, kinds = p.peakKinds)
+                p.peaks = HorizonData.peaksOn(p.state!!, terrain, p.finest!!.outer, p.found.orEmpty(), p.peakTiles, maps = p.peakMaps, kinds = p.peakKinds, towns = p.foundTowns)
                 p.peaksStep = finestStep
             }
         } catch (e: Exception) {

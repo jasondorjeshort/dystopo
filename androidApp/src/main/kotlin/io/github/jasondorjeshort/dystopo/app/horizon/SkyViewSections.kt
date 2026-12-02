@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -97,6 +98,47 @@ fun PeaksSection(
                     "${UnitFormat.elevation(p.eleM, units)} · ${UnitFormat.distance(p.distanceM, units)} · ${GnssText.compassPoint(p.bearingDeg)} ${Math.round(p.bearingDeg) % 360}°" +
                         (if (down) " · ${HorizonText.below(p.angleDeg)}" else "") +
                         if (PeakRim.inSight(p)) "" else " · ${HorizonText.JUST_OUT_OF_SIGHT}",
+                    style = TextStyle(color = pal.muted, fontSize = 13.sp),
+                )
+            }
+        }
+    }
+}
+
+/** T419: the Towns and cities section's first line (one function, so the routes read what the section says). */
+fun townsLine(h: Gnss.HorizonState?, peaks: HorizonData.Peaks?, units: ContourUnits, rangeM: Double): String = when {
+    h == null || peaks == null -> HorizonText.TOWNS_WORKING
+    h.profile == null -> HorizonText.PEAKS_NO_TERRAIN
+    peaks.reason != null && peaks.reason != HorizonText.PEAKS_NONE -> peaks.reason
+    peaks.towns.isEmpty() -> HorizonText.townsNone(units, rangeM)
+    else -> HorizonText.townsCount(peaks.towns.size, units, rangeM)
+}
+
+/**
+ * T419: the towns and cities in view, closest first: how many, then each (name; kind, distance, bearing, and how far below
+ * the level when the view looks down), bold while the view names it ([named]: `HorizonData.townKey`s). A row is a line to
+ * read, not a pick (a town has no card yet). [h] the horizon they were found on, [peaks] the read that carried them.
+ */
+@Composable
+fun TownsSection(
+    h: Gnss.HorizonState?, peaks: HorizonData.Peaks?, pal: GnssPalette, units: ContourUnits, help: String,
+    rangeM: Double = io.github.jasondorjeshort.dystopo.dem.Horizon.DEFAULT_RANGE_M,
+    named: Set<String> = HorizonUi.townNames.map { HorizonData.townKey(it) }.toSet(),
+    down: Boolean = false,
+) {
+    Column(Modifier.fillMaxWidth().testTag("townsSection"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionHead(HorizonText.TOWNS, pal) { HelpIcon(help) }
+        BasicText(townsLine(h, peaks, units, rangeM), style = TextStyle(color = pal.ink, fontSize = 14.sp))
+        for (t in peaks?.towns.orEmpty()) {
+            Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 4.dp)) {
+                BasicText(
+                    t.town.name,
+                    style = TextStyle(color = pal.ink, fontSize = 15.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontWeight = if (HorizonData.townKey(t) in named) FontWeight.Bold else FontWeight.Normal),
+                )
+                BasicText(
+                    "${HorizonText.townKind(t.town.kind, t.town.capital)} · ${UnitFormat.distance(t.view.distanceM, units)} · ${GnssText.compassPoint(t.view.bearingDeg)} ${Math.round(t.view.bearingDeg) % 360}°" +
+                        (if (down) " · ${HorizonText.below(t.view.angleDeg)}" else "") +
+                        if (t.inSight) "" else " · ${HorizonText.JUST_OUT_OF_SIGHT}",
                     style = TextStyle(color = pal.muted, fontSize = 13.sp),
                 )
             }

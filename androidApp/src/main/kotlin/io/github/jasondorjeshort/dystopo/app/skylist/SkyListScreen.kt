@@ -188,6 +188,7 @@ fun SkyListScreen() {
             val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null) }
             val h = work?.state
             val peaks = if (layers.peaks) work?.peaks else null
+            val towns = if (layers.towns) work?.peaks else null // T419
             val selected = HorizonUi.selected
             val picked = peaks?.candidates?.firstOrNull { HorizonUi.keyOf(it) == selected }
             val nowMs = PanoramaUi.sunAtMs ?: System.currentTimeMillis()
@@ -221,6 +222,10 @@ fun SkyListScreen() {
                         LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal)
                         TerrainLine(hr, pos, units, pal)
                         flights?.let { FlightsSection(it, fix != null, HorizonUi.selectedFlight, pal, units, help = "panorama.flights") }
+                        // T419: the towns and cities in view; bold those the Panorama last named.
+                        if (layers.towns) io.github.jasondorjeshort.dystopo.app.horizon.TownsSection(
+                            hr, towns, pal, units, help = "horizon.towns", rangeM = rangeM, named = PanoramaUi.townNames.map { it.hex }.toSet(),
+                        )
                         if (layers.peaks) PeaksSection(
                             hr, peaks, selected, pal, units, help = "panorama.peaks", rangeM = rangeM,
                             onRow = { key, p -> SkyList.show(PanoramaTargets.PeakPicked(key, p.peak.name), TargetKind.PEAK, key) },
@@ -256,6 +261,7 @@ fun SkyListScreen() {
                     "moved" to place.moved, "backShown" to moved, "rangeKm" to rangeM / 1000, "steps" to steps,
                     "terrain" to (h?.profile != null), "peaksLine" to (if (layers.peaks) peaksLine(hr, peaks, units, rangeM) else null),
                     "peaks" to peaks?.candidates?.map { it.peak.name }, "selected" to picked?.peak?.name,
+                    "towns" to towns?.towns?.map { it.town.name }, // T419
                     "flightsListed" to flights?.list?.size, "flightCard" to (flight != null), "selectedFlight" to flight?.hex,
                     "sunNow" to sunNow?.let { HorizonText.sunUp(it.apparentAltitudeDeg) }, "satellitesListed" to (if (layers.satellites) sats.size else null),
                     "target" to target?.let { "${it.kind.key}:${it.id}" },

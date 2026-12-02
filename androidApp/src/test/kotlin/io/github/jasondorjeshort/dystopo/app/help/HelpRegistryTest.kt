@@ -245,6 +245,8 @@ class HelpRegistryTest {
             // T380: the kept folder's row on Tracks and routes.
             "tracks.keptFolder",
             // end T380
+            // T419: the sky views' Towns and cities section.
+            "horizon.towns",
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])

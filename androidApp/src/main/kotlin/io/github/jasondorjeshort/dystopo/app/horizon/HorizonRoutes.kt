@@ -52,6 +52,11 @@ import java.time.LocalDate
  *   position before their sweep), `held` (sweeps that waited out the interval), `skipped`, `standIns` (calls the last horizon
  *   answered while the next was swept: the view never clears), `flying`, `kept`, and `namesHeld` (frames the last skyline
  *   and its names stayed up while the new one's names were read).
+ *   T419: `layers.towns` (the synced `horizonTowns`, "Towns and cities"; `POST /horizon?towns=1|0` or `layers=...,towns`);
+ *   `towns` (null while the read runs; `HorizonData.townsJson`): `tested`, `candidates` (in sight), `maxNamed`, `named`
+ *   (null before the plot drew) and each candidate closest first with `name`, `kind`, `capital`, `rank`, `distanceM`,
+ *   `bearingDeg`, `angleDeg`, `clearanceDeg`, `score`, `order`, `named`; `hidden` (the names tested and not in sight);
+ *   `drawn` adds `townsDrawn` (the names on the plot) and `townsListed`.
  *   T317: `point` (`lat`, `lon`, `name`: the chosen point, null at the fix), `placeLine` (`text`, `moved`, `kind`
  *   `here|named|offset|unknown`, `distanceM`, `bearingDeg` from the fix); `horizon`, `peaks` and `sun` are the point's, and
  *   `drawn` adds `point`, `placeLine`, `placeKind`, `moved`, `backShown`, `disabledButtons`. T397: at a chosen point the
@@ -93,7 +98,7 @@ object HorizonRoutes {
                 val q = r.query
                 val set = LinkedHashMap<HorizonLayer, Boolean>()
                 q["layers"]?.let { spec ->
-                    val l = HorizonLayers.parse(spec) ?: return Response.json(mapOf("error" to "layers must be satellites, peaks, sun and flights, comma-separated, or all or none"), 400)
+                    val l = HorizonLayers.parse(spec) ?: return Response.json(mapOf("error" to "layers must be satellites, peaks, towns, sun and flights, comma-separated, or all or none"), 400)
                     for (layer in HorizonLayer.entries) set[layer] = l[layer]
                 }
                 for (layer in HorizonLayer.entries) q[layer.key]?.let { v ->
@@ -240,6 +245,8 @@ object HorizonRoutes {
             "horizon" to Gnss.horizonJson(h)?.filterKeys { it != "angleDeg" },
             "horizonReason" to if (h == null) (if (src == null) io.github.jasondorjeshort.dystopo.app.gnss.GnssText.NO_POSITION else io.github.jasondorjeshort.dystopo.app.gnss.GnssText.HORIZON_WORKING) else h.reason,
             "peaks" to HorizonData.peaksJson(peaks, HorizonUi.drawn?.let { HorizonUi.names.map { n -> HorizonUi.keyOf(n.peak) }.toSet() }), "peakRuns" to HorizonData.peakRuns.get(),
+            // T419: the towns and cities of the same read (null while it runs), `named` the plot's last.
+            "towns" to HorizonData.townsJson(peaks, HorizonUi.drawn?.let { HorizonUi.townNames.map { t -> HorizonData.townKey(t) }.toSet() }),
             "horizonSweeps" to Gnss.horizonSweeps.get(), "horizonsKept" to Gnss.horizonsKept, // T321: back to the fix sweeps nothing
             "pacing" to Gnss.pacingJson() + ("namesHeld" to HorizonUi.namesHeld.get()), // T415
             "flights" to if (io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.layers(layers.effective(tracking), moved).flights) HorizonData.flightsJson(HorizonData.flightsFor(h, pos, AppSettings.skyRange, now), HorizonUi.drawn?.let { HorizonUi.flightMarks.filter { m -> m.box != null }.map { m -> m.hex } }) else null,

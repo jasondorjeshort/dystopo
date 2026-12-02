@@ -41,22 +41,22 @@ class HorizonViewTest {
     @Test
     fun theLayersAreAllOnByDefaultAndEachTurnsAlone() {
         val d = HorizonLayers.DEFAULT
-        assertEquals(listOf(HorizonLayer.SATELLITES, HorizonLayer.PEAKS, HorizonLayer.SUN, HorizonLayer.FLIGHTS), d.on)
+        assertEquals(listOf(HorizonLayer.SATELLITES, HorizonLayer.PEAKS, HorizonLayer.TOWNS, HorizonLayer.SUN, HorizonLayer.FLIGHTS), d.on) // T419: Towns and cities
         val noSats = d.with(HorizonLayer.SATELLITES, false)
         assertFalse(noSats.satellites)
         assertTrue(noSats.peaks && noSats.sun)
-        assertEquals(mapOf("satellites" to false, "peaks" to true, "sun" to true, "flights" to true), noSats.json())
+        assertEquals(mapOf("satellites" to false, "peaks" to true, "towns" to true, "sun" to true, "flights" to true), noSats.json())
         assertEquals(d, noSats.with(HorizonLayer.SATELLITES, true))
-        assertEquals(HorizonLayers(false, false, true, false), HorizonLayers.parse("sun"))
-        assertEquals(HorizonLayers(true, false, true, false), HorizonLayers.parse(" Satellites,sun "))
-        assertEquals(HorizonLayers(false, false, false, true), HorizonLayers.parse("flights"))
+        assertEquals(HorizonLayers(false, false, true, false, false), HorizonLayers.parse("sun"))
+        assertEquals(HorizonLayers(true, false, true, false, false), HorizonLayers.parse(" Satellites,sun "))
+        assertEquals(HorizonLayers(false, false, false, true, false), HorizonLayers.parse("flights"))
         assertEquals(d, HorizonLayers.parse("all"))
         assertEquals(emptyList(), HorizonLayers.parse("none")!!.on)
         assertNull(HorizonLayers.parse("satellites,moon"))
         assertEquals(HorizonLayer.PEAKS, HorizonLayer.of("PEAKS"))
-        assertEquals(listOf("Satellites", "Peaks", "Sun", "Flights"), HorizonLayer.entries.map { it.label })
+        assertEquals(listOf("Satellites", "Peaks", "Towns and cities", "Sun", "Flights"), HorizonLayer.entries.map { it.label })
         // T312: the Flights button and layer only while Flight tracking is on; the stored choice is kept while it is off.
-        assertEquals(listOf(HorizonLayer.SATELLITES, HorizonLayer.PEAKS, HorizonLayer.SUN), HorizonLayers.buttons(false))
+        assertEquals(listOf(HorizonLayer.SATELLITES, HorizonLayer.PEAKS, HorizonLayer.TOWNS, HorizonLayer.SUN), HorizonLayers.buttons(false))
         assertEquals(HorizonLayer.entries, HorizonLayers.buttons(true))
         assertFalse(d.effective(false).flights)
         assertEquals(d, d.effective(true))

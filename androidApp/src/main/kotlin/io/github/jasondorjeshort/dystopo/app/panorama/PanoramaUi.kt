@@ -90,6 +90,9 @@ object PanoramaUi {
     @Volatile var flightMarks: List<io.github.jasondorjeshort.dystopo.app.horizon.FlightMark> = emptyList()
     @Volatile var flightNames: List<HeldFlightName> = emptyList()
 
+    /** T419: the towns' names as last placed on the lens (a gesture holds them, as the flights'). */
+    @Volatile var townNames: List<HeldFlightName> = emptyList()
+
     /** T327: the turns animated and done (`GET /panorama` `turns`). */
     @Volatile var turnsDone = 0
     @Volatile var lastTurn: Map<String, Any?>? = null
@@ -149,6 +152,7 @@ object PanoramaUi {
         arrow = null
         arrowPx = null
         layersDrawn = emptyMap()
+        townNames = emptyList()
         lastTurn = null
         PanoramaFollow.correct(PanoramaCorrection.Closed) // T331: a correction is never kept from one opening to the next
         correctionPx = null
