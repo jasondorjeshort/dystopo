@@ -644,7 +644,7 @@ private fun ProfilePanel(p: Tracking.ProfileView) {
     androidx.activity.compose.BackHandler { closeProfile() }
     // T277: a swipe down on the panel closes it, as Close does (down only: the panel sits at the bottom).
     Panel(Modifier.fillMaxWidth().hideOnSwipe(downOnly = true) { closeProfile() }) {
-        // T277: the header fills the width: the name takes what is left (one line, cut with an ellipsis), Fit next, Close
+        // T277: the header fills the width: the name takes what is left (one line, cut with an ellipsis), Zoom to track next, Close
         // at the right edge as a 48 dp target, so it stays whole at a narrow width and a large font scale.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BasicText(
@@ -652,7 +652,8 @@ private fun ProfilePanel(p: Tracking.ProfileView) {
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             io.github.jasondorjeshort.dystopo.app.help.HelpIcon("tracks.profile")
-            HeaderAction("Fit") { tracker().overlay.fit(p.trackId) } // T265: the whole track in view, the short way round
+            // T265: the whole track in view, the short way round; T422: named for what it does (was "Fit").
+            HeaderAction(io.github.jasondorjeshort.dystopo.app.tracks.ZOOM_TO_TRACK) { tracker().overlay.fit(p.trackId) }
             HeaderAction(PROFILE_CLOSE, PROFILE_CLOSE_ACTION) { closeProfile() }
         }
         val s = p.stats
@@ -727,10 +728,10 @@ private fun GapStatsLine(stats: String, gapText: String?, size: Int) {
 internal const val PROFILE_CLOSE = "Close"
 internal const val PROFILE_CLOSE_ACTION = "Close the profile; the track stays on the map"
 
-/** T277: the profile panel's help: Fit, Close, the swipe and Back (ADR 0031: the owner's to adjust). */
+/** T277: the profile panel's help: Zoom to track (T422), Close, the swipe and Back (ADR 0031: the owner's to adjust). */
 internal val TRACK_PROFILE_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(
     io.github.jasondorjeshort.dystopo.app.help.HelpText("tracks.profile", "A track's profile", "The map, bottom: a track's profile", needs = "a track's profile open") {
-        "The track's climb along its length. Fit shows the whole track on the map. Close at the right, a swipe down on " +
+        "The track's climb along its length. Zoom to track shows the whole track on the map again. Close at the right, a swipe down on " +
             "the panel or Back puts the profile away; the track stays on the map until you hide it in Tracks and routes."
     },
 )

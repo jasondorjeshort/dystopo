@@ -109,31 +109,60 @@ object FitPadding {
 object CameraFit {
     /**
      * Fits [points] (lat, lon) above a card whose top is [cardTopDp] from the window's bottom, over [ms]; [onPaddingDropped]
-     * runs when the padding is dropped. The fit's report (`bounds` west, south, east, north with east past 180 the short
-     * way across the seam, `shortWay`, `paddingPx`, `chromeBottomPx`, `mapHeightPx`, `clearOfChrome`), or null with no
-     * map or no point.
+     * runs when the padding is dropped. T422: a line shorter than [MIN_SPAN_M] (one point, a few steps) is framed as a box
+     * that long ([minSpanBox]), a street-level view rather than the map's deepest zoom or the zoom it had; [onLanded] runs
+     * when the camera lands with what it shows ([landed]). The fit's report (`bounds` west, south, east, north with east
+     * past 180 the short way across the seam, `shortWay`, `framed` the box framed, `widened` when it is [MIN_SPAN_M]'s,
+     * `paddingPx`, `chromeBottomPx`, `cardTopPx`, `mapHeightPx`, `clearOfChrome`), or null with no map or no point.
      */
-    fun fit(points: List<Pair<Double, Double>>, cardTopDp: Float, ms: Int, onPaddingDropped: () -> Unit = {}): Map<String, Any?>? {
+    fun fit(
+        points: List<Pair<Double, Double>>, cardTopDp: Float, ms: Int, onPaddingDropped: () -> Unit = {},
+        onLanded: (Map<String, Any?>) -> Unit = {},
+    ): Map<String, Any?>? {
         val app = DystopoApp.instance
         val m = app.map.map ?: return null
         val box = io.github.jasondorjeshort.dystopo.gpx.TrackDrawing.shortWayBox(points) ?: return null
         val (w, s, e, n) = box.toList()
+        val framed = minSpanBox(w, s, e, n, MIN_SPAN_M)
+        val (fw, fs, fe, fn) = framed
         val d = app.resources.displayMetrics.density
         val chrome = MapInsets.topChromeBottomPx(d)
         val cardPx = (cardTopDp * d).toInt()
         val mapH = app.map.mapView?.height ?: 0
         val pad = FitPadding.of(chrome, cardPx, mapH, d)
-        val update = if (n - s < 1e-6 && e - w < 1e-6) org.maplibre.android.camera.CameraUpdateFactory.newLatLng(org.maplibre.android.geometry.LatLng(s, normalize(w)))
-        else org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.from(n, e, s, w), pad[0], pad[1], pad[2], pad[3])
+        val update = org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.from(fn, fe, fs, fw), pad[0], pad[1], pad[2], pad[3])
         m.animateCamera(update, ms, object : org.maplibre.android.maps.MapLibreMap.CancelableCallback {
-            override fun onCancel() { if (dropPadding(m)) onPaddingDropped() }
-            override fun onFinish() { if (dropPadding(m)) onPaddingDropped() }
+            override fun onCancel() = done(false)
+            override fun onFinish() = done(true)
+            private fun done(finished: Boolean) {
+                if (dropPadding(m)) onPaddingDropped()
+                onLanded(landed(m, w, s, e, n, chrome, cardPx) + ("finished" to finished))
+            }
         })
         return linkedMapOf(
-            "bounds" to listOf(w, s, e, n), "shortWay" to (e > 180.0), "paddingPx" to pad.toList(),
-            "chromeBottomPx" to chrome, "mapHeightPx" to mapH, "clearOfChrome" to (pad[1] >= chrome),
+            "bounds" to listOf(w, s, e, n), "shortWay" to (e > 180.0), "framed" to framed, "widened" to (framed != listOf(w, s, e, n)),
+            "paddingPx" to pad.toList(), "chromeBottomPx" to chrome, "cardTopPx" to cardPx, "mapHeightPx" to mapH, "clearOfChrome" to (pad[1] >= chrome),
         )
     }
+
+    /**
+     * T422: where the camera landed after a fit: its `zoom`, the line's box on the screen (`boxPx` left, top, right, bottom),
+     * and `inView`: the box lies inside the map, below the chrome at the top and above the card ([chromePx] and [cardPx],
+     * within 2 px). Main thread.
+     */
+    private fun landed(m: org.maplibre.android.maps.MapLibreMap, w: Double, s: Double, e: Double, n: Double, chromePx: Int, cardPx: Int): Map<String, Any?> {
+        val v = DystopoApp.instance.map.mapView
+        val a = m.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(n, w))
+        val b = m.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(s, e))
+        val box = listOf(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)).map { Math.round(it).toInt() }
+        val width = v?.width ?: 0
+        val height = v?.height ?: 0
+        val inView = v != null && box[0] >= -2 && box[2] <= width + 2 && box[1] >= chromePx - 2 && box[3] <= height - cardPx + 2
+        return linkedMapOf("zoom" to Math.round(m.cameraPosition.zoom * 100) / 100.0, "boxPx" to box, "frameBottomPx" to height - cardPx, "inView" to inView)
+    }
+
+    /** T422: the shortest line a fit frames, in metres: one point or a few steps show the street around them. */
+    const val MIN_SPAN_M = 400.0
 
     /** The same view without a fit's padding (MapLibre keeps it on the camera otherwise); true when there was one. */
     fun dropPadding(m: org.maplibre.android.maps.MapLibreMap): Boolean {
@@ -145,5 +174,22 @@ object CameraFit {
         return true
     }
 
-    private fun normalize(lon: Double): Double = ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+}
+
+/**
+ * T422: the box west, south, east, north (east past 180 the short way round) widened about its centre to at least [minM]
+ * metres north to south and east to west, so a fit of one point or a very short line shows a street-level view. Latitudes
+ * stay within the map's (85.05). Pure, tested.
+ */
+internal fun minSpanBox(w: Double, s: Double, e: Double, n: Double, minM: Double): List<Double> {
+    val mPerDegLat = 111_320.0
+    val midLat = (s + n) / 2
+    val minLat = minM / mPerDegLat
+    val minLon = minM / (mPerDegLat * maxOf(Math.cos(Math.toRadians(midLat)), 0.01))
+    var (s2, n2) = s to n
+    if (n - s < minLat) { s2 = midLat - minLat / 2; n2 = midLat + minLat / 2 }
+    var (w2, e2) = w to e
+    if (e - w < minLon) { val mid = (w + e) / 2; w2 = mid - minLon / 2; e2 = mid + minLon / 2 }
+    if (w2 < -180.0) { w2 += 360.0; e2 += 360.0 } // west of the seam: the same box with its east edge past 180
+    return listOf(w2, maxOf(s2, -85.05), e2, minOf(n2, 85.05))
 }

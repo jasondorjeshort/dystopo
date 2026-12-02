@@ -101,8 +101,14 @@ import io.github.jasondorjeshort.dystopo.store.TrackSummary
  *   track a reader of one track draws ([Tracking.shownId]); each track has `shown`. `overlay` gains `tracks` and `routes`
  *   (the ids drawn), `live` (the recording drawn on top) and `storedSends` (how often the stored tracks went to the map).
  * - `GET /tracks/{id}/profile?n=200`: elevation profile samples (T24's sampling);
- *   `POST /tracks/{id}/profile` opens the profile panel on the map; `POST /tracks/close` closes the
- *   profile panel and the waypoint sheet.
+ *   `POST /tracks/{id}/profile` opens the profile panel on the map (it does not move the map: a pick from Tracks and
+ *   routes, `POST /tracks/ui?menu=<id>&action=open`, does, T422); `POST /tracks/close` closes the
+ *   profile panel and the waypoint sheet. T422: `POST /tracks/zoom` is the profile's "Zoom to track" (409 with no
+ *   profile open). `GET /tracks` `overlay.lastFit` is the last fit of a track: `via` (`pick` or `zoom`), `trackId`,
+ *   `cardTopDp`, `count`, `atMs`, `bounds`, `framed` (the box fitted; `widened` when a line under `CameraFit.MIN_SPAN_M`
+ *   was framed at that span), `paddingPx`, `cardTopPx`, `clearOfChrome`, and once the camera stops `landed` (`zoom`,
+ *   `boxPx` the track's box on the screen, `frameBottomPx`, `inView`: the box inside the map between the chrome and the
+ *   card, `finished`), or `skipped` (`notDrawn`, `noCard`) when a pick's card never showed.
  * - `POST /tracks/{id}/waypoint?name=[&lat=&lon=&ele=]`: a waypoint at the given or the last known position
  *   (`/tracks/-/waypoint` for a free-standing one).
  * - `GET /tracks/waypoints/{wid}`; `POST /tracks/waypoints/{wid}?name=` renames;
@@ -277,6 +283,13 @@ object TrackRoutes {
                     t.setGapSeconds(v)
                 }
                 return Response.json(settingsJson(t))
+            }
+            "POST" to "/tracks/zoom" -> {
+                // T422: the track card's "Zoom to track" on the open profile (409 with none open or the track not drawn).
+                val pid = t.profileId ?: return Response.json(mapOf("error" to "no track card open (POST /tracks/{id}/profile)"), 409)
+                val ok = app.map.onMain { t.overlay.fit(pid) }
+                if (!ok) return Response.json(mapOf("error" to "track $pid is not drawn"), 409)
+                return Response.json(mapOf("zoomed" to pid, "lastFit" to t.overlay.lastFit))
             }
             "POST" to "/tracks/close" -> {
                 t.selectWaypoint(null)
