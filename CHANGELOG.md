@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-02
 
+- T429: One position for every view: newest fix wins, a network fix used and named (ADR 0077, decision 2)
 - T428: Idle Gradle and Kotlin daemons exit after ten minutes
 - T427: The `peaks-tiles` step accepts the map viewed earlier beside the area (T425's test follow-up)
 - T423: Name a track while recording it; name a route as you save it
