@@ -143,7 +143,7 @@ private fun CountrySheet() {
     var pinned by remember { mutableStateOf(0L) } // T142: the country rows' budget test (read here: the UI thread takes no lock)
     LaunchedEffect(Unit) {
         while (true) {
-            pinned = withContext(Dispatchers.IO) { runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).cache.pinnedBytes }.getOrDefault(0L) }
+            pinned = withContext(Dispatchers.IO) { runCatching { Areas.budgetBytes() }.getOrDefault(0L) } // T421: the budget in use
             io.github.jasondorjeshort.dystopo.app.Foreground.delay(1500) // T150: paused in the background
         }
     }
@@ -256,7 +256,8 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
             }
         }
         if (renaming == null) Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(row.name, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // T421: an app row's long title ("Seen from the Horizon view, 30 km around <place>") wraps, so the place shows
+            BasicText(row.name, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = if (row.section == OfflineMapList.Section.APP) 3 else 1, overflow = TextOverflow.Ellipsis)
             BasicText(row.state, style = TextStyle(color = toneColor(row.tone), fontSize = 13.sp, fontWeight = FontWeight.Bold))
             BasicText(if (open) " ▾" else " ▸", style = TextStyle(color = Muted, fontSize = 13.sp)) // T221: the row opens
         }
@@ -485,6 +486,8 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
         areaQueued = AreaDownload.queued.toSet(), // T406
         elevationBehind = behind, // T413
+        trip = AheadPrefetch.held(), // T421
+        worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
     )
 }
 

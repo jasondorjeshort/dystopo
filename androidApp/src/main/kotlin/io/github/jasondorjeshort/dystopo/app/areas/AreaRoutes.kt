@@ -69,6 +69,12 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   answers its `result` (`off`, `records` changed, `listed`, `offNames`, `active`, `inUse`) with the rows after it.
  *   T366: each row's `level` (`full`, `medium`, `less`, `low`, `off`; [DetailOutline]) and `outline` (`colour`, `width`, `dash`,
  *   `dots`, `fill`, `night`: how its outline and swatch are drawn in the map's palette now).
+ *   T421 (ADR 0075): each row's `section` (`yours`, `app`: "Your areas", then "Downloaded by the app"); the app's rows are the sky
+ *   views' kept reads (`area:<id>`), `app:trip` ("Held for this trip", while navigating) and `app:world` ("World overview (built
+ *   in)"). At the top `sections` (`yours`, `app`: `heading` as drawn, `count`, `bytes`) and `budget` (`inUseBytes` the offline
+ *   budget in use, the pinned tiles and the world overview's copy; `rowsBytes` the rows that count in it; `diffBytes`; `budgetMb`;
+ *   `pinnedTilesBytes`, `worldOverviewBytes`, `tripBytes`; `rowsCounted` their ids; `indexing`). `GET /areas` carries the same
+ *   `budget`; `GET /areas/prefetch` `heldBytes` the trip's row's size.
  * - T221, a removal you can see: `DELETE /areas/{id}` answers when the tiles are gone (`ms`, `tilesDeleted`); until then the area
  *   stays in `GET /areas` and `GET /areas/{id}` with `state` `removing` and `removing` (`done`, `total`, `line` as the row reads
  *   it, `ms`). `chunkDelayMs=N` (0 to 10000) waits after each chunk of 256 tiles, so a screenshot can catch the row.
@@ -220,7 +226,7 @@ object AreaRoutes {
     private fun route(app: DystopoApp, r: Request): Response {
         picker(app, r)?.let { return it } // T142
         when (r.method to r.path) {
-            "GET" to "/areas" -> return Response.json(Areas.json())
+            "GET" to "/areas" -> return Response.json(Areas.json() + ("budget" to budgetJson(OfflineMapList.rows(offlineMapInputs())))) // T421
             "GET" to "/areas/download" -> return Response.json(AreaDownload.json() ?: mapOf("state" to "idle"))
             "DELETE" to "/areas/download", "POST" to "/areas/download/cancel" -> return Response.json(mapOf("cancelled" to AreaDownload.cancel(), "download" to AreaDownload.json()))
             "POST" to "/areas/download" -> return Response.json(download(r), 202)
@@ -244,7 +250,7 @@ object AreaRoutes {
                 app.map.onMain {
                     Areas.screenOpen = open
                     // T221: as a tap on the row; T234: a row id of `GET /areas/rows` too (`pack:<name>`, `area:<id>`).
-                    r.query["detail"]?.let { d -> Areas.get(d.removePrefix(OfflineMapList.AREA))?.let { Areas.toggleDetail(it.id) } ?: d.takeIf { it.startsWith(OfflineMapList.PACK) }?.let { Areas.toggleDetail(it) } }
+                    r.query["detail"]?.let { d -> Areas.get(d.removePrefix(OfflineMapList.AREA))?.let { Areas.toggleDetail(it.id) } ?: d.takeIf { it.startsWith(OfflineMapList.PACK) || it.startsWith(OfflineMapList.APP) }?.let { Areas.toggleDetail(it) } } // T421: `app:trip`, `app:world`
                     // T386: `sheet=<id>` opens that area's row and its Detail sheet (`sheet=0` closes it), `choose=` picks a choice
                     r.query["sheet"]?.let { s ->
                         val id = Areas.get(s.removePrefix(OfflineMapList.AREA))?.id
@@ -385,7 +391,7 @@ object AreaRoutes {
         val codes = list.map { it.code }
         val wait = (q["wait"]?.toLongOrNull() ?: 0L).coerceIn(0, 600_000)
         if (wait > 0) { CountrySizes.requestExtra(codes); CountrySizes.await(codes, wait) }
-        val pinned = OnlineService.get(DystopoApp.instance).cache.pinnedBytes
+        val pinned = Areas.budgetBytes() // T421: the budget in use
         val budget = AppSettings.pinnedCacheMb
         val sizes = CountrySizes.entries
         val records = Areas.all()
@@ -418,7 +424,33 @@ object AreaRoutes {
         val t0 = System.nanoTime()
         val rows = OfflineMapList.rows(offlineMapInputs())
         val open = Areas.detailOpen
-        return linkedMapOf("rows" to rows.map { it.json(it.detailKey in open) }, "count" to rows.size, "ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0)
+        return linkedMapOf(
+            "rows" to rows.map { it.json(it.detailKey in open) }, "count" to rows.size,
+            "sections" to OfflineMapList.Section.values().associate { sec -> // T421: each section's heading, rows and total
+                val mine = rows.filter { it.section == sec }
+                sec.key to linkedMapOf("heading" to if (sec == OfflineMapList.Section.APP) OfflineMapList.appHeading(rows) else OfflineMapList.YOUR_AREAS, "count" to mine.size, "bytes" to mine.sumOf { it.bytes })
+            },
+            "budget" to budgetJson(rows), // T421
+            "ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0,
+        )
+    }
+
+    /**
+     * T421 (ADR 0075's prediction): the offline budget in use ([Areas.budgetBytes]: the pinned tiles and the world overview's copy)
+     * against the sum of the rows that count in it ([OfflineMapList.budgetRowsBytes]); `diffBytes` the budget less the rows. Before
+     * T421 the budget was `pinnedTilesBytes` alone.
+     */
+    private fun budgetJson(rows: List<OfflineMapList.Row>): Map<String, Any?> {
+        val inUse = Areas.budgetBytes()
+        val sum = OfflineMapList.budgetRowsBytes(rows)
+        return linkedMapOf(
+            "inUseBytes" to inUse, "rowsBytes" to sum, "diffBytes" to inUse - sum, "budgetMb" to AppSettings.pinnedCacheMb,
+            "pinnedTilesBytes" to OnlineService.get(DystopoApp.instance).cache.pinnedBytes,
+            "worldOverviewBytes" to io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(DystopoApp.instance.filesDir),
+            "tripBytes" to rows.firstOrNull { it.id == OfflineMapList.TRIP_ID }?.bytes,
+            "rowsCounted" to rows.filter { it.section == OfflineMapList.Section.APP || OfflineMapList.IN_BUDGET in it.detail }.map { it.id },
+            "indexing" to !OnlineService.get(DystopoApp.instance).cache.ready,
+        )
     }
 
     /**

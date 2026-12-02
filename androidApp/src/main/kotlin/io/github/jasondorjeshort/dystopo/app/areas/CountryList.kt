@@ -203,7 +203,7 @@ object CountrySizes {
             return tooLarge
         }
         val ids = known ?: AreaDetail.entries.associateWith { real.getValue(it)!!.id }.also { store.putIds(c.code, it); coversDirty = true }
-        val pinned = runCatching { OnlineService.get(DystopoApp.instance).cache.pinnedBytes }.getOrDefault(0L)
+        val pinned = runCatching { Areas.budgetBytes() }.getOrDefault(0L) // T421
         // T157: every zoom's cover filled once for the three details (the shape is the same; only the zooms differ).
         // T170: and kept for the next open; a zoom stored before is not filled again. The zooms come from the probe at
         // the same detail (they depend on the detail and the server, not the shape).

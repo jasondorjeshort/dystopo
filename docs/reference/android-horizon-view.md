@@ -158,8 +158,10 @@ elevation capped at z0 (`OnlinePeaks.areaFor`, so it claims no elevation tile), 
 under a cache route of their own (`<source>/peaks/z/x/y.pbf`, `OnlinePeaks.ROUTE`: a map tile already cached is copied, one
 fetched for the names leaves the map's keys, so the map's lookup and its "viewed earlier" never count them; its pins hold
 that route alone, `Areas.isPinned`, never the map's tiles in its disc),
-named "Peak names, 30 km around Liberty Cap" (the point's name, the feature in the kept z12 tile, or its coordinates). It
-is listed in Offline maps and removed as any area is (`Areas.peakNames`: a row of its own kind, which is no map: the
+named by the view that kept it, "Seen from the Horizon view, 30 km around Liberty Cap" or "What can I see from here, 30 km around
+Liberty Cap" (T421, ADR 0075; "Peak names, ..." before, shown as "Seen from the sky views, ..."; the point's name, the
+feature in the kept z12 tile, or its coordinates). It is listed in Offline maps under "Downloaded by the app" (T421: its line
+names what it holds, Show on map and Remove) and removed as any area is (`Areas.peakNames`: a row of its own kind, which is no map: the
 holdings, the lookup and tile serving, the chip's "on this phone", search and the no-map message leave it out), and the next press there reads it through `sourcesOf` (kind
 `online`) with no request, also offline; a second read at the same place and range adds to the same record. The line then
 ends "Names from the online map, kept on this phone." (after the others: "... the offline map wide and the online map,

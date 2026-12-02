@@ -319,12 +319,12 @@ object HorizonData {
      * [online] (a press: the Horizon view, the viewshed) reads what no offline source answered from the online map and keeps it
      * ([OnlinePeaks.read]; [label] names the kept area: the point's name).
      */
-    fun readPeaksAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?, online: Boolean = false, label: String? = null): PeakRead {
+    fun readPeaksAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?, online: Boolean = false, label: String? = null, view: OnlinePeaks.View = OnlinePeaks.View.HORIZON): PeakRead {
         val first = withMaps { readPeaks(it, lat, lon, rangeM, zoom) }
         // T403: the tiles no offline source answered, read from the online map as a download the press starts and kept
         // ([OnlinePeaks]); then the names again from every source, the kept tiles among them.
         if (!online || first.unanswered.isEmpty()) return first
-        val r = OnlinePeaks.read(lat, lon, rangeM, first.unanswered, label)
+        val r = OnlinePeaks.read(lat, lon, rangeM, first.unanswered, label, view) // T421: [view] names the kept row
         if (r.keptTiles == 0) return first.copy(online = r)
         return withMaps { readPeaks(it, lat, lon, rangeM, zoom) }.copy(online = r)
     }

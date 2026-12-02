@@ -39,6 +39,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -207,8 +209,10 @@ private const val ITEMS_BEFORE_ROWS = 2
 
 /**
  * T235 (ADR 0056 B1b, proposal 0056's "The one list, specified"): the title "Offline maps" with its help and Close; the intro
- * line; "Choose a country" and "Draw an area"; one row per offline map ([OfflineMapList], drawn by [MapRow]: a tap opens its
- * details and actions) or the empty line; the trip width row; the fold "More ways to add a map" with the server's catalog under
+ * line; "Choose a country" and "Draw an area"; T421: the heading "Your areas", then one row per offline map ([OfflineMapList],
+ * drawn by [MapRow]: a tap opens its details and actions) or the empty line; the trip width row; T421 (ADR 0075): the heading
+ * "Downloaded by the app · <total>" and the app's own rows (the sky views' kept reads, the trip's stretch, the world overview),
+ * always shown; the fold "More ways to add a map" with the server's catalog under
  * "From server" (its outlines and fit as T53 made them), the link box and Import. The rows are T234's poll, every 1.5 s (0.7 s
  * while one is busy), with the outlines of every row on the map. T226's tap guard on both heights.
  */
@@ -235,7 +239,10 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     val rows = remember(base, records, removals, removing) {
         base?.let { OfflineMapList.rows(it.copy(records = records, removals = removals, removing = removing)) }.orEmpty()
     }
-    val empty = base != null && rows.isEmpty()
+    // T421 (ADR 0075): "Your areas", then "Downloaded by the app" (always shown, never folded)
+    val yours = rows.filter { it.section == OfflineMapList.Section.YOURS }
+    val byApp = rows.filter { it.section == OfflineMapList.Section.APP }
+    val empty = base != null && yours.isEmpty()
     val foldShown = catalogOpen || (PacksUi.foldOpen ?: empty)
     val low = catalogOpen || PacksUi.lowered
 
@@ -252,7 +259,7 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     LaunchedEffect(listState.firstVisibleItemIndex) { PacksUi.firstVisibleItem = listState.firstVisibleItemIndex }
     // T235: the catalog opens with "From server" at the top of the lower list (T222's note: at font scale 2.0 its header sat
     // clipped below the window until the list scrolled). Rows that load above it later keep it there (the list keeps its key).
-    val serverIndex = ITEMS_BEFORE_ROWS + (if (empty) 1 else rows.size) + 2
+    val serverIndex = ITEMS_BEFORE_ROWS + 1 + (if (empty) 1 else yours.size) + 1 + (if (byApp.isEmpty()) 0 else 1 + byApp.size) + 1 // T421: the headings
     LaunchedEffect(catalogOpen, PacksUi.fitRequest, base == null, catalogRows.isEmpty()) {
         if (catalogOpen) listState.scrollToItem(serverIndex)
     }
@@ -330,18 +337,26 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
                     PickerButton(DRAW_AREA) { AreaPicker.startDraw(null) }
                 }
             }
+            item(key = "yours-heading") { SectionHeading(OfflineMapList.YOUR_AREAS) } // T421
             if (empty) item(key = "empty") { BasicText(PacksUi.EMPTY, style = TextStyle(color = Ink, fontSize = 14.sp)) }
             val helpRow = rows.firstOrNull { it.off != null }?.id // T342: the switch's help icon on the first row that has one
             // T366 (T361's follow-up): Start here's help icon on the first open row that shows Start here or the chosen map's line
             val startHelpRow = rows.firstOrNull { r ->
                 r.detailKey in Areas.detailOpen && (OfflineMapList.START_HERE in r.actions || OfflineMapList.STARTS_HERE in r.detail)
             }?.id
-            items(rows, key = { it.id }) { row ->
+            items(yours, key = { it.id }) { row ->
                 MapRow(row, row.detailKey in Areas.detailOpen, help = row.id == helpRow, startHelp = row.id == startHelpRow) { action ->
                     rowAction(row, action, base, { id, on -> removing = if (on) removing + id else removing - id }) { refresh++ }
                 }
             }
             item(key = "width") { CorridorWidthRow() } // T130
+            // T421: what the app keeps by itself, with its total, below the user's own
+            if (byApp.isNotEmpty()) item(key = "app-heading") { SectionHeading(OfflineMapList.appHeading(rows), top = 8) }
+            items(byApp, key = { it.id }) { row ->
+                MapRow(row, row.detailKey in Areas.detailOpen) { action ->
+                    rowAction(row, action, base, { id, on -> removing = if (on) removing + id else removing - id }) { refresh++ }
+                }
+            }
             // T235: the fold, open by itself while the list is empty.
             item(key = "fold") {
                 Row(
@@ -423,6 +438,16 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     }
     }
     }
+}
+
+/** T421: a section's heading in the list ("Your areas", "Downloaded by the app · 96 MB"), marked as a heading for TalkBack. */
+@Composable
+private fun SectionHeading(text: String, top: Int = 0) {
+    BasicText(
+        text,
+        Modifier.fillMaxWidth().padding(top = top.dp).semantics { heading() },
+        style = TextStyle(color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+    )
 }
 
 private val StatusColors = mapOf(
