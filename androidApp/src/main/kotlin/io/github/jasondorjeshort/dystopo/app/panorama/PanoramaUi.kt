@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaAim
+import io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaScene
 
 /**
@@ -32,7 +33,10 @@ object PanoramaUi {
     @Volatile var steered = false
         private set
 
-    /** What the opening's bearing came from: `peak`, `heading`, `north`, or `heading-late` (the compass's first reading within 1.5 s). */
+    /**
+     * What the opening's bearing came from: `peak`, `heading`, `north`, or `heading-late` (the compass's first reading within
+     * 1.5 s); T426: `heading-rotated` (the compass read again after the display turned).
+     */
     @Volatile var openingSource: String? = null
 
     /** From the opening to the first skyline drawn, ms (null until drawn). */
@@ -241,6 +245,26 @@ object PanoramaUi {
         aim = a.copy(bearingDeg = PanoramaAim.wrapDeg(deg))
         openingSource = "heading-late"
     }
+
+    /**
+     * T426: the display turned (the Panorama's orientation request, the phone held sideways) after an opening on the compass
+     * and nobody steered: the view turns to the compass's reading once it has settled in the new orientation (the reading
+     * at the opening came while the display was still upright, so it took in the phone's side edge).
+     */
+    internal fun rotatedHeading(deg: Double) {
+        val a = aim ?: return
+        if (steered || a.follow) return
+        val compassOpening = openingSource == "heading" || openingSource == "heading-late" || openingSource == "heading-rotated" ||
+            // north at the fix: the compass had not read within the opening's wait (its first reading may also have come
+            // after the wait); not at a chosen point or with a pick, whose bearing is theirs.
+            (openingSource == "north" && HorizonUi.point == null && HorizonUi.selected == null)
+        if (!compassOpening) return
+        aim = a.copy(bearingDeg = PanoramaAim.wrapDeg(deg))
+        openingSource = "heading-rotated"
+    }
+
+    /** T426: the compass is let settle this long after the display turned before [rotatedHeading] (its smoothing at 0.25), at least. */
+    const val ROTATED_SETTLE_MS = 1000L
 
     /** One turn of the accessibility actions and the debug route: half the field of view. */
     fun turnStepDeg(a: PanoramaAim): Double = a.fovDeg / 2

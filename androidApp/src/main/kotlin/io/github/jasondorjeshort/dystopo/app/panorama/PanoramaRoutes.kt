@@ -20,7 +20,7 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  * is `HorizonRoutes`'; the place, a pick and "Back to here" are the Horizon view's routes too (`POST /horizon/ui?lat=&lon=`,
  * `back=1`; `POST /horizon?viewFrom=`), which act on the one open state (`HorizonUi`).
  * - `GET /panorama`: `open` (the Panorama showing), `showing` (`map`, `horizon` or `panorama`), `aim` (`bearingDeg`,
- *   `tiltDeg`, `fovDeg`, `opening`: where the opening's bearing came from, `peak`, `heading`, `heading-late` or `north`),
+ *   `tiltDeg`, `fovDeg`, `opening`: where the opening's bearing came from, `peak`, `heading`, `heading-late`, `north`, T426 `heading-rotated`),
  *   `plot` (`rectPx` in the Compose root, `widthPx`, `heightPx`, `dp`, `widthDp`, `heightDp`, `levelY` (px from the plot's
  *   top, null off the view), `zoomButtonsPx` (in the Compose root, as `rectPx`)), `drawn` (the
  *   layout, the place line, the layers, the steps wanted), `place` (`point`, `placeLine`), `range` (`viewRangeKm`),
@@ -67,6 +67,9 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   between the upper and the lower overlays; `plotIsWindow`: the plot's size in dp equals the window's), `layersOpen` and
  *   `layersPx` (the layers' panel); `drawn.plotDp` equals `drawn.windowDp`. `listPx` and `headingScrolls` are gone with
  *   the pane. `POST` adds `layers=1|0` (the Layers button: the panel open or closed).
+ * - T426 (always wide): `GET` adds `orientation` (`holding`: the Panorama holds the activity's orientation to the sensor's,
+ *   `requested`: the activity's requested orientation now, `previous`: the request put back on leaving,
+ *   `displayRotationDeg`); `PanoramaOrientation`.
  */
 object PanoramaRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -408,6 +411,7 @@ object PanoramaRoutes {
                 "rectPx" to PanoramaUi.followPx,
             ),
             "keepScreenOn" to PanoramaUi.keepScreenOn,
+            "orientation" to PanoramaOrientation.json(), // T426
             "compass" to io.github.jasondorjeshort.dystopo.app.controls.Heading.compassJson().let { c -> linkedMapOf("running" to c["running"], "gnssWanted" to c["gnssWanted"]) },
             "frames" to linkedMapOf(
                 "drawMsLast" to r2(PanoramaUi.drawMsLast), "drawMsMax" to r2(PanoramaUi.drawMsMax), "draws" to PanoramaUi.draws,
