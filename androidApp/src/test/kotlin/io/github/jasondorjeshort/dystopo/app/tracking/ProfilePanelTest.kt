@@ -28,10 +28,11 @@ class ProfilePanelTest {
     fun closeIsLastInTheHeaderAsA48DpTargetAndTheNameTakesTheRest() {
         assertEquals("Close", PROFILE_CLOSE)
         assertTrue("Row(Modifier.fillMaxWidth()" in panel, panel)
-        assertTrue("modifier = Modifier.weight(1f), maxLines = 1" in panel, "the name takes the free width on one line")
-        val fit = panel.indexOf("HeaderAction(\"Fit\")")
+        // T422: the name takes the free width on one line, or a line of its own above the actions at a large font scale.
+        assertTrue("maxLines = if (own) 2 else 1" in panel && "if (!own) name(Modifier.weight(1f))" in panel, "the name takes the free width")
+        val zoom = panel.indexOf("HeaderAction(io.github.jasondorjeshort.dystopo.app.tracks.ZOOM_TO_TRACK)")
         val close = panel.indexOf("HeaderAction(PROFILE_CLOSE")
-        assertTrue(fit in 0 until close, "Fit, then Close at the right edge")
+        assertTrue(zoom in 0 until close, "Zoom to track, then Close at the right edge")
         assertEquals("}", panel.substring(close).substringAfter("closeProfile() }").trim().take(1), "nothing after Close in the row")
         val action = code.substringAfter("private fun HeaderAction(").substringBefore("\n}\n")
         assertTrue("sizeIn(minWidth = 48.dp, minHeight = 48.dp)" in action, action)

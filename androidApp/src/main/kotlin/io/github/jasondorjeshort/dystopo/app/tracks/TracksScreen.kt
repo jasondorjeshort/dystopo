@@ -325,9 +325,9 @@ internal const val ZOOM_TO_ROUTE = "Zoom to route"
 /** T262: the list's help, by the key of the icon after its title. */
 internal val TRACKS_LIST_HELP: List<HelpText> = listOf(
     HelpText("tracks.list", TITLE, "The map, top right: Tracks, then Tracks; or Routes", show = { TracksUi.show(TracksUi.Filter.ALL) }) {
-        "Every track and route, newest first or by name or length. The eye shows or hides one on this phone's map; a hidden " +
-            "one stays here, marked Hidden. A tap opens its card and moves the map to it; the dots hold Rename, Export GPX, Share GPX, Statistics and " +
-            "Delete. Select, or a long press, ticks several to show, hide, export, share or delete together."
+        "Every track and route, newest first or by name or length. The eye shows or hides one on the map; a hidden one " +
+            "stays here, marked Hidden. A tap opens its card and moves the map to it; the dots hold Rename, Export GPX, Share GPX, Statistics and " +
+            "Delete. Select, or a long press, ticks several to act on together."
     },
     // T380: the kept folder's row.
     HelpText("tracks.keptFolder", KEEP_FOLDER, "Tracks and routes, under the sort", show = { TracksUi.show(TracksUi.Filter.ALL) }) { KEPT_HELP },
