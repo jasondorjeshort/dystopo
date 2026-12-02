@@ -641,5 +641,18 @@ class OfflineMapListTest {
         assertEquals(L.Section.APP, rows.single().section)
         assertTrue(rows.single().state.startsWith(L.REMOVING))
     }
+
+    @Test
+    fun aKeptReadsRowIsSizedByWhatItsPinsHold() {
+        // T421b: the verifier's case: a record of 378,472 bytes whose pinned tiles hold 1.47 MB; the row and the budget's sum say 1.47 MB
+        val r = peakRecord().copy(bytes = 378_472)
+        val held = 1_470_584L
+        val rows = L.rows(L.Inputs(records = listOf(r), worldBytes = 1_750_461, peakBytes = mapOf(r.id to held)))
+        assertEquals(held, rows.first().bytes)
+        assertTrue("1.4 MB on this phone" in rows.first().detail, rows.first().detail.toString())
+        assertEquals(held + 1_750_461, L.budgetRowsBytes(rows))
+        // not yet counted (the index is built): the record's own figure
+        assertEquals(378_472L, L.rows(L.Inputs(records = listOf(r))).first().bytes)
+    }
     // end T421
 }

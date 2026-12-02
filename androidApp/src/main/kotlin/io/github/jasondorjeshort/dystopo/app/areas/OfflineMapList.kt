@@ -154,6 +154,8 @@ object OfflineMapList {
         val trip: Trip? = null,
         /** T421: the world overview's copy on storage ([io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes]); null: none. */
         val worldBytes: Long? = null,
+        /** T421b: the bytes each kept peak read's pins hold, by record id ([Areas.peakBytes]); a read missing here shows its record's. */
+        val peakBytes: Map<String, Long> = emptyMap(),
     )
 
     /**
@@ -419,7 +421,7 @@ object OfflineMapList {
     }
 
     private fun areaRow(r: Areas.Record, i: Inputs): Row {
-        if (peakRecord(r)) return peakRow(r, i.units) // T421
+        if (peakRecord(r)) return peakRow(r, i.units, i.peakBytes[r.id]) // T421; T421b: sized by its pins
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
         val queued = job == null && r.id in i.areaQueued // T406
         val olderFrom = i.older[r.id]
@@ -567,13 +569,14 @@ object OfflineMapList {
      * "elevation to z0"), that it counts in the budget, its disc, its size, its source and why it is kept; Saved; Show on map and
      * Remove (Remove as before T421: its record and its tiles). No level swatch: it is no map.
      */
-    private fun peakRow(r: Areas.Record, units: ContourUnits): Row {
+    private fun peakRow(r: Areas.Record, units: ContourUnits, held: Long? = null): Row {
+        val bytes = held ?: r.bytes // T421b: what its pins hold, so the rows add up to the budget
         val detail = arrayListOf(OnlinePeaks.holdsLine(r.area.minZoom), IN_BUDGET)
         shapeLine(r, units)?.let { detail += it }
-        detail += "${sizeText(r.bytes)} downloaded"
+        detail += "${sizeText(bytes)} on this phone"
         r.source?.let { detail += "From $it" }
         detail += OnlinePeaks.KEPT_LINE
-        return Row(AREA + r.id, OnlinePeaks.titleOf(r.name), r.bytes, SAVED, Tone.GOOD, detail, listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, section = Section.APP)
+        return Row(AREA + r.id, OnlinePeaks.titleOf(r.name), bytes, SAVED, Tone.GOOD, detail, listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, section = Section.APP)
     }
 
     /** "Removing", or "Removing 30%" once the tiles are counted (T221). */
