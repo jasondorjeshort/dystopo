@@ -103,7 +103,10 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   projection) and the feed's credit in the plot's lower left. The order, bottom up: the ground, the sun, the satellites,
   the flights, the peaks' marks and names, the tape. The flights' names are the second pass of `placeLayers` against the
   peaks' names as placed (kept off their boxes, marks and leaders; the closest not forced), so no peak name moves for a
-  flight's; during a drag, a pinch or a turn they keep their offsets as the peaks' do. The holds are the Horizon view's:
+  flight's; during a drag, a pinch or a turn they keep their offsets as the peaks' do. T419: the towns and cities
+  (`android-horizon-view.md` › Towns and cities) are a pass between, `HorizonLabels.placeAround` against the scene's
+  peak names (`placeTownNames`; at most six, none forced, held during a gesture), their squares and italic names on the
+  card's plate; the flights then keep off the towns' names too. The holds are the Horizon view's:
   the GNSS while Satellites draws, the flights' poller (owner `horizon`) while Flights draws, neither at a chosen point,
   both let go when the view closes (`SkyViewEffects`).
 - **One target** (`PanoramaTarget.kt`, the pure rule `PanoramaTargets.next`): a tap on a row (a peak, the sun's "Now ..."

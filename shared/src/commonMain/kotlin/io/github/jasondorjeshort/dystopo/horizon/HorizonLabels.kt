@@ -15,6 +15,9 @@ enum class LabelKind(val key: String, val weight: Double) {
 
     /** T312: an aircraft of the Flights layer, placed in a second pass after the peaks ([HorizonLabels.placeLayers]). */
     AIRCRAFT("aircraft", 1.0),
+
+    /** T419: a town or city of the `place` layer ([TownRim]), placed in a pass after the peaks ([HorizonLabels.placeLayers]). */
+    TOWN("town", 1.0),
 }
 
 /**
@@ -264,8 +267,8 @@ object HorizonLabels {
         else -> 0.0
     }
 
-    /** T312: the two passes' names: [peaks] as [place] put them alone, then [aircraft] around them. */
-    class Layers(val peaks: List<Placed>, val aircraft: List<Placed>)
+    /** T312: the passes' names: [peaks] as [place] put them alone, then (T419) [towns] around them, then [aircraft] around both. */
+    class Layers(val peaks: List<Placed>, val aircraft: List<Placed>, val towns: List<Placed> = emptyList())
 
     /**
      * T312: the peaks and the aircraft placed in two passes. The first is [place] on [peaks] alone, unchanged (it forces the
@@ -274,17 +277,43 @@ object HorizonLabels {
      * closest aircraft not forced, so no aircraft name covers a peak's; [firstAircraft] (a picked one) goes first.
      * [aircraftBlocked] is kept off by the second pass only (round 2: the compass letters and the north mark,
      * [RimGeometry.compassBoxes]; the ring labels are in [blocked], which both passes keep off).
+     *
+     * T419: [towns] ([TownRim.rank]) are placed between the two, around the peaks (their boxes, marks and leaders blocked,
+     * the compass kept off too, none forced), at most [townCap] of them; the aircraft then keep off the towns' names too.
+     * A peak's name thus wins every collision with a town's, and a town's with an aircraft's.
      */
     fun placeLayers(
         g: LabelProjection, peaks: List<Scored>, aircraft: List<Scored>, width: (String) -> Double, ascent: Double, descent: Double,
         blocked: List<RimBox> = emptyList(), lines: List<List<RimPt>> = emptyList(), firstPeak: HorizonLabel? = null, firstAircraft: HorizonLabel? = null,
-        aircraftBlocked: List<RimBox> = emptyList(),
+        aircraftBlocked: List<RimBox> = emptyList(), towns: List<Scored> = emptyList(), townCap: Int = TownRim.MAX_NAMED,
     ): Layers {
         val p = place(g, peaks, width, ascent, descent, blocked, lines, firstPeak)
-        if (aircraft.isEmpty()) return Layers(p, emptyList())
-        val taken = blocked + aircraftBlocked + p.flatMap { listOf(it.box, it.mark) }
-        val a = place(g, aircraft, width, ascent, descent, taken, lines + p.mapNotNull { it.leader }, firstAircraft, forceClosest = false)
-        return Layers(p, a)
+        val t = placeAround(g, p, towns, width, ascent, descent, blocked + aircraftBlocked, lines, townCap)
+        if (aircraft.isEmpty()) return Layers(p, emptyList(), t)
+        val before = p + t
+        val taken = blocked + aircraftBlocked + before.flatMap { listOf(it.box, it.mark) }
+        val a = place(g, aircraft, width, ascent, descent, taken, lines + before.mapNotNull { it.leader }, firstAircraft, forceClosest = false)
+        return Layers(p, a, t)
+    }
+
+    /**
+     * T419: [ranked] placed around [placed] (their boxes, marks and leader lines kept off, with [blocked] and [lines]), none
+     * forced, at most [cap] (the highest ranked that found room). The Panorama's pass after its scene's peak names, and the
+     * round plot's through [placeLayers]. [keepIn] as [place]'s.
+     */
+    fun placeAround(
+        g: LabelProjection, placed: List<Placed>, ranked: List<Scored>, width: (String) -> Double, ascent: Double, descent: Double,
+        blocked: List<RimBox> = emptyList(), lines: List<List<RimPt>> = emptyList(), cap: Int = TownRim.MAX_NAMED, keepIn: RimBox? = null,
+    ): List<Placed> {
+        if (ranked.isEmpty() || cap <= 0) return emptyList()
+        val taken = blocked + placed.flatMap { listOf(it.box, it.mark) }
+        // A mark under a name placed before is not named (a peak's name wins over a town's marker too).
+        val free = ranked.filter { s ->
+            val at = g.mark(s.label.angleDeg, s.label.bearingDeg) ?: return@filter false
+            val m = RimBox(at.x - 6 * g.dp, at.y - 6 * g.dp, at.x + 6 * g.dp, at.y + 5 * g.dp)
+            placed.none { it.box.overlaps(m) }
+        }
+        return place(g, free, width, ascent, descent, taken, lines + placed.mapNotNull { it.leader }, forceClosest = false, keepIn = keepIn).take(cap)
     }
 }
 

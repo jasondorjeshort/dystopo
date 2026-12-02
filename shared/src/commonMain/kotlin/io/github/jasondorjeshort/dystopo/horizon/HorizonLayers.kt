@@ -4,6 +4,9 @@ package io.github.jasondorjeshort.dystopo.horizon
 enum class HorizonLayer(val key: String, val label: String) {
     SATELLITES("satellites", "Satellites"),
     PEAKS("peaks", "Peaks"),
+
+    /** T419: the towns and cities in view ([TownRim]), named after the peaks; on by default. */
+    TOWNS("towns", "Towns and cities"),
     SUN("sun", "Sun"),
 
     /** T312: T311's aircraft at their bearing and elevation angle; its button shows only while Flight tracking is on. */
@@ -16,15 +19,16 @@ enum class HorizonLayer(val key: String, val label: String) {
 
 /**
  * T308: which of the Horizon view's layers are on. All on by default (the task's word); the app keeps each in a synced
- * setting of its own (`horizonSatellites`, `horizonPeaks`, `horizonSun`, T312's `horizonFlights`), the way the map keeps
- * its layer choices. T312: [flights] draws only while Flight tracking (T311's setting, off by default) is on ([effective]).
+ * setting of its own (`horizonSatellites`, `horizonPeaks`, `horizonSun`, T312's `horizonFlights`, T419's `horizonTowns`),
+ * the way the map keeps its layer choices. T312: [flights] draws only while Flight tracking (T311's setting, off by default) is on ([effective]).
  */
-data class HorizonLayers(val satellites: Boolean = true, val peaks: Boolean = true, val sun: Boolean = true, val flights: Boolean = true) {
+data class HorizonLayers(val satellites: Boolean = true, val peaks: Boolean = true, val sun: Boolean = true, val flights: Boolean = true, val towns: Boolean = true) {
     operator fun get(layer: HorizonLayer): Boolean = when (layer) {
         HorizonLayer.SATELLITES -> satellites
         HorizonLayer.PEAKS -> peaks
         HorizonLayer.SUN -> sun
         HorizonLayer.FLIGHTS -> flights
+        HorizonLayer.TOWNS -> towns
     }
 
     /** These layers with [layer] turned [on]. */
@@ -33,6 +37,7 @@ data class HorizonLayers(val satellites: Boolean = true, val peaks: Boolean = tr
         HorizonLayer.PEAKS -> copy(peaks = on)
         HorizonLayer.SUN -> copy(sun = on)
         HorizonLayer.FLIGHTS -> copy(flights = on)
+        HorizonLayer.TOWNS -> copy(towns = on)
     }
 
     /** The layers on, in button order. */
@@ -48,7 +53,7 @@ data class HorizonLayers(val satellites: Boolean = true, val peaks: Boolean = tr
         fun buttons(flightTracking: Boolean): List<HorizonLayer> = HorizonLayer.entries.filter { flightTracking || it != HorizonLayer.FLIGHTS }
 
         val DEFAULT = HorizonLayers()
-        val NONE = HorizonLayers(false, false, false, false)
+        val NONE = HorizonLayers(false, false, false, false, false)
 
         /**
          * The layers named in [spec], the rest off: `satellites,sun`, `all` or `none` (the debug route's `layers=`); null

@@ -49,6 +49,23 @@ object HorizonText {
 
     const val PEAK_CLEAR = "Clear the peak"
 
+    // T419: towns and cities.
+    /** The section's title, the toggle's label ([io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.TOWNS]) and the help's. */
+    const val TOWNS = "Towns and cities"
+    const val TOWNS_WORKING = "Finding the towns in view..."
+
+    /** "3 towns and cities in view or just out of sight within 30 km, closest first." */
+    fun townsCount(n: Int, units: ContourUnits, rangeM: Double = io.github.jasondorjeshort.dystopo.dem.Horizon.DEFAULT_RANGE_M) =
+        "$n ${if (n == 1) "town or city" else "towns and cities"} in view or just out of sight within ${range(units, rangeM)}, closest first."
+
+    /** "No town or city in view or just out of sight within 30 km." */
+    fun townsNone(units: ContourUnits, rangeM: Double = io.github.jasondorjeshort.dystopo.dem.Horizon.DEFAULT_RANGE_M) = "No town or city in view or just out of sight within ${range(units, rangeM)}."
+
+    /** A town's kind as its row says it: "City", "Town", "Village"; a capital "City, capital". */
+    fun townKind(kind: String, capital: Int?): String =
+        (when (kind) { "city" -> "City"; "town" -> "Town"; "village" -> "Village"; else -> kind.replaceFirstChar { it.uppercase() } }) +
+            if (capital != null) ", capital" else ""
+
     // The sun.
     const val SUN = "Sun"
     const val SUN_NO_POSITION = "No position yet, so no sun path."

@@ -79,7 +79,8 @@ object HorizonPlace {
 
     /**
      * The layers that draw: at a chosen point ([moved]) Satellites and Flights off, the rest as set. T408: looking down
-     * ([down]) the peaks alone (the satellites, the sun and the aircraft stand above the level, off the flipped plot).
+     * ([down]) the peaks alone (the satellites, the sun and the aircraft stand above the level, off the flipped plot), and
+     * T419's towns and cities below.
      */
     fun layers(effective: HorizonLayers, moved: Boolean, down: Boolean = false): HorizonLayers = when {
         down -> effective.copy(satellites = false, sun = false, flights = false)

@@ -206,6 +206,7 @@ fun PanoramaScreen() {
             val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null) }
             val h = work?.state
             val peaks = if (layers.peaks) work?.peaks else null
+            val towns = if (layers.towns) work?.peaks else null // T419: read with the peaks, drawn by its own toggle
             val selected = HorizonUi.selected
             val picked = peaks?.candidates?.firstOrNull { HorizonUi.keyOf(it) == selected }
             val pickedLabel = picked?.let { p -> peaks.scoreOf(p)?.label }
@@ -217,7 +218,7 @@ fun PanoramaScreen() {
             val plotted = plotSats(sats)
             val flights = if (layers.flights) HorizonData.flightsFor(h, fix, skyRange, System.currentTimeMillis()) else null
             val flight = pickedFlight()
-            val lens = LensLayers(sunDay?.takeIf { pos != null }, sunNow, plotted, layers.satellites, flights, HorizonUi.selectedFlight, night)
+            val lens = LensLayers(sunDay?.takeIf { pos != null }, sunNow, plotted, layers.satellites, flights, HorizonUi.selectedFlight, night, towns?.townsRanked.orEmpty())
             // T327: the target follows the picks (a row, a name, the pick's ×, the card's Close, Back), and its direction now.
             val target = PanoramaUi.targets.target
             val dir = when (target?.kind) {
@@ -333,6 +334,7 @@ fun PanoramaScreen() {
                     "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) }, "placeLine" to place.text,
                     "moved" to place.moved, "backShown" to moved, "rangeKm" to rangeM / 1000, "stepsWanted" to steps,
                     "layersOpen" to PanoramaUi.layersOpen,
+                    "townsListed" to towns?.towns?.size, "townsDrawn" to PanoramaUi.townNames.map { it.placed.label.name }, // T419
                 )
             }
         }

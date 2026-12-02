@@ -82,6 +82,7 @@ import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.RimBox
 import io.github.jasondorjeshort.dystopo.horizon.RimGeometry
 import io.github.jasondorjeshort.dystopo.horizon.RimPt
+import io.github.jasondorjeshort.dystopo.horizon.TownRim
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import java.time.LocalDate
 import kotlin.math.hypot
@@ -109,6 +110,7 @@ object HorizonUi {
         view = v
         drawn = null
         names = emptyList()
+        townNames = emptyList()
         flightMarks = emptyList()
         scrollTo = 0
     }
@@ -135,6 +137,9 @@ object HorizonUi {
 
     /** T309: the keys of the names last drawn, as Compose state (the list's bold rows read it; written from the draw only on a change). */
     var namedKeys by mutableStateOf<Set<String>>(emptySet())
+
+    /** T419: the towns the round plot last named (`HorizonData.townKey`), for `GET /horizon` `towns.named` and `drawn.townsDrawn`. */
+    @Volatile var townNames: List<io.github.jasondorjeshort.dystopo.horizon.TownView> = emptyList()
 
     /** T312: the flight a tap on its dot, its name or its row picked (its hex code), whose card shows; or null. */
     var selectedFlight by mutableStateOf<String?>(null)
@@ -336,7 +341,8 @@ fun HorizonScreen() {
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
     val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)
     // T397: a chosen point stands on its top; T408: at the altitude while flying; T415: the skyline and its names swap together.
-    val (h, settledPeaks) = HorizonUi.settle(HorizonUi.horizonFor(point, fix, down), layers.peaks)
+    // T419: the towns come with the peaks' read, so either layer asks for it; each draws only while its own layer is on.
+    val (h, settledNames) = HorizonUi.settle(HorizonUi.horizonFor(point, fix, down), layers.peaks || layers.towns)
     val altM = HorizonUi.altitudeFor(point, fix, down)
     val horizon = h?.profile
     val fn = horizon?.let { p -> { az: Double -> p.angleAt(az) } }
@@ -348,7 +354,8 @@ fun HorizonScreen() {
     val now = System.currentTimeMillis()
     val sunNow = pos?.let { io.github.jasondorjeshort.dystopo.nav.Sun.position(it.first, it.second, now) }
     val sunDay = if (layers.sun && pos != null) HorizonData.sunFor(h?.takeIf { it.profile != null }, pos.first, pos.second, HorizonUi.date, now) else null
-    val peaks = settledPeaks
+    val peaks = settledNames?.takeIf { layers.peaks }
+    val towns = settledNames?.takeIf { layers.towns }
     val flights = if (layers.flights) HorizonData.flightsFor(h, fix, skyRange, now) else null
     val pickedFlight = pickedFlight()
     val selected = HorizonUi.selected
@@ -378,6 +385,7 @@ fun HorizonScreen() {
                     if (down) HorizonText.LOOKING_DOWN else null, // T408
                     horizon?.let { p -> GnssText.horizonLine(p.angleDeg[p.highest], p.bearingDeg(p.highest), p.distanceM[p.highest], h.source, units) },
                     peaks?.ranked?.takeIf { it.isNotEmpty() }?.let { l -> "${HorizonText.PEAKS}: " + l.take(5).joinToString(", ") { it.label.name } },
+                    towns?.townsRanked?.takeIf { it.isNotEmpty() }?.let { l -> "${HorizonText.TOWNS}: " + l.take(TownRim.MAX_NAMED).joinToString(", ") { it.label.name } }, // T419
                     sunNow?.takeIf { layers.sun }?.let { s -> HorizonText.sunNow(s.apparentAltitudeDeg, s.azimuthDeg, fn?.let { f -> s.apparentAltitudeDeg < f(s.azimuthDeg) } ?: false) },
                     flights?.let { f -> "${HorizonText.FLIGHTS}: " + (f.list.take(5).joinToString(", ") { it.label }.ifEmpty { "0" }) },
                     if (layers.satellites) "${GnssText.SATELLITES}: ${GnssText.usedOf(summary.used, summary.inView)}" else null,
@@ -408,7 +416,7 @@ fun HorizonScreen() {
                         extra = { g -> sunDay?.let { drawSunPath(g, it, pal, night) } },
                         // T309: the names placed by rank and density, the picked peak first (a row of the list may pick one the plot did not name).
                         // T312: the flights' tails and dots, then the names in two passes (peaks as before, flights around them).
-                        over = { g -> drawNames(g, peaks, picked, selected, sunDay, flights, HorizonUi.selectedFlight, pal) },
+                        over = { g -> drawNames(g, peaks, picked, selected, sunDay, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty()) },
                     )
                     // T312: the feed's credit while the Flights layer draws, in the square's lower left corner (outside the circle).
                     flights?.let { f ->
@@ -446,6 +454,7 @@ fun HorizonScreen() {
                         TerrainLine(h, pos, units, pal)
                         // T312: Flights before Peaks: a short live list, where the Peaks list runs to dozens of rows.
                         flights?.let { FlightsSection(it, fix != null, HorizonUi.selectedFlight, pal, units, help = "horizon.flights") }
+                        if (layers.towns) TownsSection(h, towns, pal, units, help = "horizon.towns", rangeM = HorizonData.namesRangeM(h), down = down) // T419: before Peaks, a short list where Peaks runs to dozens of rows
                         if (layers.peaks) PeaksSection(h, peaks, selected, pal, units, help = "horizon.peaks", rangeM = HorizonData.namesRangeM(h), down = down)
                         if (layers.sun) SunSection(pos != null, sunDay, sunNow, fn, pal, night, tick, help = "horizon.sun")
                         if (layers.satellites) SatellitesSection(sats, plotted, summary, fn, pal, units, tick) { clock.bump() }
@@ -478,6 +487,8 @@ fun HorizonScreen() {
                     "rotationDeg" to Math.round(rotation * 10) / 10.0, "orientation" to orientation.key, "night" to night,
                     "horizonDrawn" to (horizon != null), "satellitesDrawn" to plotted.size, "gnssHeld" to Gnss.held,
                     "peaksDrawn" to HorizonUi.names.map { it.peak.peak.name }, "namesDrawn" to HorizonUi.names.size, "peaksListed" to (peaks?.candidates?.size ?: 0),
+                    // T419: the towns named on the plot, and those listed (in sight).
+                    "townsDrawn" to HorizonUi.townNames.map { it.town.name }, "townsListed" to (towns?.towns?.size ?: 0),
                     "hollowDrawn" to HorizonUi.names.filter { !PeakRim.inSight(it.peak) }.map { it.peak.peak.name },
                     "leadersDrawn" to HorizonUi.names.filter { it.leader != null }.map { it.peak.peak.name },
                     "sunPathDrawn" to (sunDay?.sun?.path?.size ?: 0), "sunHourMarks" to (sunDay?.marks?.size ?: 0), "sunNowDrawn" to sunDrawn,
@@ -526,6 +537,8 @@ class PlacedName(val peak: PeakView, val anchor: Offset, val box: androidx.compo
 private fun DrawScope.drawNames(
     g: PlotGeometry, peaks: HorizonData.Peaks?, picked: PeakView?, selected: String?, sunDay: HorizonData.SunDay?,
     flights: HorizonData.Flights?, pickedFlight: String?, pal: GnssPalette,
+    /** T419: the towns ranked ([TownRim.rank]); empty while the layer is off. */
+    towns: List<HorizonLabels.Scored> = emptyList(),
 ) {
     val text = android.graphics.Paint().apply { isAntiAlias = true; textSize = 12.dp.toPx(); color = pal.ink.toArgb(); textAlign = android.graphics.Paint.Align.CENTER }
     val rim = RimGeometry(g.c.x.toDouble(), g.c.y.toDouble(), g.radius.toDouble(), g.rotationDeg, density.toDouble(), g.down) // T408: turned over
@@ -560,9 +573,12 @@ private fun DrawScope.drawNames(
     val compass = rim.compassBoxes({ compassPaint.measureText(it).toDouble() }, cfm.ascent.toDouble(), cfm.descent.toDouble())
     val layers = HorizonLabels.placeLayers(
         rim, peaks?.ranked.orEmpty(), flightRanked, { text.measureText(it).toDouble() }, fm.ascent.toDouble(), fm.descent.toDouble(), blocked, lines, first, firstFlight,
-        aircraftBlocked = compass,
+        aircraftBlocked = compass, towns = towns,
     )
     HorizonUi.flightMarks = drawFlightLayer(flightList, layers.aircraft, pickedFlight, text, pal) { el, az -> g.at(el, az) }
+    // T419: the towns' squares and names, after the flights and under the peaks' (placed around the peaks: never over one).
+    HorizonUi.townNames = layers.towns.map { it.label.ref as io.github.jasondorjeshort.dystopo.horizon.TownView }
+    drawTownNames(layers.towns, text, pal) { el, az -> g.at(el, az) }
     val placed = layers.peaks
     val names = placed.map { n ->
         PlacedName(
@@ -599,6 +615,45 @@ private fun DrawScope.drawNames(
         drawRoundRect(pal.sky.copy(alpha = 0.85f), n.box.topLeft, n.box.size, androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
         drawContext.canvas.nativeCanvas.drawText(n.peak.peak.name, n.anchor.x, n.anchor.y, text)
     }
+}
+
+/**
+ * T419: the towns named ([placed], `HorizonLabels.placeLayers`' towns): each a small square at its place (the ink, edged in
+ * the sky's colour, so it reads on the skyline band and off it, in both themes), a thin leader when its name stands away,
+ * and its name in italics on the plate the peaks' names use: a square and italics against a peak's triangle and upright
+ * name. [at] places an angle and a bearing on the view (the round plot's or the lens'). Shared with the Panorama.
+ */
+internal fun DrawScope.drawTownNames(placed: List<HorizonLabels.Placed>, text: android.graphics.Paint, pal: GnssPalette, plate: Color = pal.sky, edge: Color? = null, at: (Double, Double) -> Offset?) {
+    if (placed.isEmpty()) return
+    val half = 3.5.dp.toPx()
+    for (n in placed) n.leader?.let { l ->
+        drawLine(pal.ink.copy(alpha = 0.55f), Offset(l[0].x.toFloat(), l[0].y.toFloat()), Offset(l[1].x.toFloat(), l[1].y.toFloat()), 1.dp.toPx())
+    }
+    for (n in placed) {
+        val p = at(n.label.angleDeg, n.label.bearingDeg) ?: continue
+        val tl = Offset(p.x - half, p.y - half)
+        val sz = androidx.compose.ui.geometry.Size(2 * half, 2 * half)
+        drawRect(plate, Offset(tl.x - 1.dp.toPx(), tl.y - 1.dp.toPx()), androidx.compose.ui.geometry.Size(sz.width + 2.dp.toPx(), sz.height + 2.dp.toPx()))
+        // Just out of sight (as a peak's hollow triangle): an outline, the plate's colour inside.
+        if (n.label.outOfSight) drawRect(pal.ink, Offset(tl.x + 0.75.dp.toPx(), tl.y + 0.75.dp.toPx()), androidx.compose.ui.geometry.Size(sz.width - 1.5.dp.toPx(), sz.height - 1.5.dp.toPx()), style = Stroke(1.5.dp.toPx()))
+        else drawRect(pal.ink, tl, sz)
+    }
+    val upright = text.typeface
+    val align = text.textAlign
+    text.typeface = android.graphics.Typeface.create(upright ?: android.graphics.Typeface.DEFAULT, android.graphics.Typeface.ITALIC)
+    text.isFakeBoldText = false
+    text.color = pal.ink.toArgb()
+    text.textAlign = android.graphics.Paint.Align.CENTER
+    for (n in placed) {
+        val b = n.box
+        val tl = Offset(b.left.toFloat(), b.top.toFloat())
+        val sz = androidx.compose.ui.geometry.Size((b.right - b.left).toFloat(), (b.bottom - b.top).toFloat())
+        drawRoundRect(plate.copy(alpha = if (edge == null) 0.85f else 0.92f), tl, sz, androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+        edge?.let { drawRoundRect(it, tl, sz, androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()), style = Stroke(1.dp.toPx())) }
+        drawContext.canvas.nativeCanvas.drawText(n.label.name, n.x.toFloat(), n.y.toFloat(), text)
+    }
+    text.typeface = upright
+    text.textAlign = align
 }
 
 private fun DrawScope.drawSunPath(g: PlotGeometry, day: HorizonData.SunDay, pal: GnssPalette, night: Boolean) {
@@ -740,6 +795,12 @@ internal val HORIZON_HELP: List<HelpText> = run {
                 "${UnitFormat.elevation(PeakRim.HIDDEN_M, units)}: a hollow triangle). The plot names the highest on the skyline, then the closest " +
                 "and most in view, spaced out where crowded; the list has all, closest first. Tap one for its height, distance and bearing; " +
                 "${HorizonText.VIEW_FROM_HERE} shows the sky from its top." // T321
+        },
+        // T419
+        HelpText("horizon.towns", HorizonText.TOWNS, "$placed › ${HorizonText.TOWNS}", show = show) { units ->
+            "Towns and villages in view, from the place names of your maps. A square marks each, hollow when just out of sight " +
+                "(hidden by under ${UnitFormat.elevation(PeakRim.HIDDEN_M, units)}). The plot names up to ${TownRim.MAX_NAMED}, cities first, " +
+                "never over a peak's name; the list has all, closest first."
         },
         HelpText("horizon.sun", HorizonText.SUN, "$placed › ${HorizonText.SUN}", show = show) { _ ->
             "Today's path of the sun, with the hours, dashed where the terrain hides it. The times are when the top of the " +

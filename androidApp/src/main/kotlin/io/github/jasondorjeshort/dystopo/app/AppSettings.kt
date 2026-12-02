@@ -636,6 +636,10 @@ object AppSettings {
     val HORIZON_SATELLITES = flag(KEY_HORIZON_SATELLITES, true, synced = true)
     val HORIZON_PEAKS = flag(KEY_HORIZON_PEAKS, true, synced = true)
     val HORIZON_SUN = flag(KEY_HORIZON_SUN, true, synced = true)
+    // T419: "Towns and cities" (the sky views' towns and cities in view), on by default, synced as the other toggles; its
+    // button stands with them in each sky view (ADR 0068: one show key for the sky views; ADR 0033: one key added).
+    const val KEY_HORIZON_TOWNS = "horizonTowns"
+    val HORIZON_TOWNS = flag(KEY_HORIZON_TOWNS, true, synced = true)
 
     /** The setting behind [layer]'s toggle. */
     fun horizonLayer(layer: io.github.jasondorjeshort.dystopo.horizon.HorizonLayer): Setting<Boolean> = when (layer) {
@@ -643,9 +647,10 @@ object AppSettings {
         io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.PEAKS -> HORIZON_PEAKS
         io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.SUN -> HORIZON_SUN
         io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.FLIGHTS -> HORIZON_FLIGHTS // T312
+        io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.TOWNS -> HORIZON_TOWNS // T419
     }
     val horizonLayers: io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
-        get() = io.github.jasondorjeshort.dystopo.horizon.HorizonLayers(HORIZON_SATELLITES.value, HORIZON_PEAKS.value, HORIZON_SUN.value, HORIZON_FLIGHTS.value)
+        get() = io.github.jasondorjeshort.dystopo.horizon.HorizonLayers(HORIZON_SATELLITES.value, HORIZON_PEAKS.value, HORIZON_SUN.value, HORIZON_FLIGHTS.value, HORIZON_TOWNS.value)
     // end T308
     // T311: Flight tracking (the Flights layer, off by default: a new data flow), its refresh interval (20 s; 10, 20, 30 or
     // 60) and how airports read (codes on labels and both on the card; codes; cities). Each synced, ADR 0044 (the research
