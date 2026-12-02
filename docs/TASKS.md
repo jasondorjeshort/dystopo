@@ -328,8 +328,6 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Goal:** v0.1.52's fast sweep went red on `features-sky` `peaks-tiles`: since T425 the sky views name peaks from the downloaded area and the map viewed earlier together, and the step demanded the area alone. The step requires the area first and allows the cache after it.
 **Owns:** `tools/android-ui.py` (the `peaks-tiles` step and its docstring).
 **Done when:** `features-sky` `peaks-tiles` ok on an emulator against a build with T425; `check` green.
-**Status:** branch `task/T427` at 575179d7, pushed; needs its verifier (the draft check that carried it was cut short by the PC's memory running out).
-
 ### T428. Idle Gradle and Kotlin daemons exit after ten minutes
 **Goal:** the owner, 2026-12-02, after the 128 GB PC ran out of memory and was rebooted: "Do idea 1 now" (idea `docs/ideas/2026-12-02-idle-gradle-daemons-exit-after-ten-minutes.md`). Gradle's daemon idles for three hours by default, and every worktree's build can leave one (2 GB heap) beside the Kotlin daemon (6 GB heap). Set both to shut down after ten idle minutes.
 **Owns:** `gradle.properties`; `docs/reference/machines.md` or `android-emulator.md` lines on memory, if they name daemon lifetimes; the idea file (deleted on the branch).
