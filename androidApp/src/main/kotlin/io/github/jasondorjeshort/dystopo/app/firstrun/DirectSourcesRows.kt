@@ -17,6 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -160,6 +162,7 @@ private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(if (selected) Accent else Color(0xEEFFFCF5), RoundedCornerShape(16.dp))
             .border(1.dp, if (selected) Accent else Line, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
+            .then(if (selected) Modifier.semantics { this.selected = true } else Modifier) // T431: the state not only a colour (T223), read by settings-mirrors
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }

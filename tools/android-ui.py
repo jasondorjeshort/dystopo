@@ -7145,6 +7145,37 @@ def tap_row_choice(dev, srv, label, choices, choice, swipes=24):
     return False
 
 
+def _sky_node(nodes, text):
+    """The sky view's own clickable node with [text]: not the map's controls, which stay in the tree under a sky view
+    (the map's Flights toggle says "✓ Flights" too)."""
+    return next((x for x in nodes if x.get("text") == text and x.get("clickable") and x.get("testTag") not in MAP_CHROME_TAGS), None)
+
+
+MAP_CHROME_TAGS = ("flightsToggle", "activityChip", "routesChip", "trackBar")
+
+
+def tap_visible_text(dev, srv, text, tries=10):
+    """Scrolls the screen (a sky view's page) until its clickable node whose text is [text] ([_sky_node]) is wholly on
+    screen, then taps it. True when tapped. (A tap on a node scrolled out of sight lands on whatever is drawn there: a
+    plane once, and the map's own toggle sits in the tree under the view.)"""
+    for _ in range(tries):
+        ns, scr = sem_nodes(srv)
+        n = _sky_node(ns, text)
+        if n is None:
+            return False
+        if _on_screen(n, scr, 0.05):
+            tap_node(dev, n)
+            return True
+        b = n.get("boundsPx") or [0, 0, 0, 0]
+        w, h = scr[0], scr[1]
+        if b[2] > b[0] and b[1] < h * 0.05:
+            dev.shell("input", "swipe", str(w // 2), str(h * 6 // 10), str(w // 2), str(h * 8 // 10), "400")
+        else:
+            dev.shell("input", "swipe", str(w // 2), str(h * 8 // 10), str(w // 2), str(h * 6 // 10), "400")
+        time.sleep(0.8)
+    return False
+
+
 def until(read, want, seconds=MIRROR_SETTLE_S):
     """Polls [read]() until it equals [want] or [seconds] pass; the last value read (a read whose connection dropped
     counts as None and is polled again)."""
@@ -7234,11 +7265,12 @@ def _flights_mirrors(dev, srv, out, errors):
     end = time.time() + 8
     while chip is None and time.time() < end:
         time.sleep(1)
-        chip = next((x for x in sem_nodes(srv)[0] if x.get("text") == "✓ Flights" and x.get("clickable")), None)
+        chip = _sky_node(sem_nodes(srv)[0], "✓ Flights")
     if not chip:
         errors.append("no ticked Flights button in the Horizon view")
+    elif not tap_visible_text(dev, srv, "✓ Flights"):
+        errors.append("the Horizon view's ticked Flights button was not brought on screen")
     else:
-        tap_node(dev, chip)
         if until(sky, False) is not False:
             errors.append("the Horizon view's Flights button did not turn the key off")
         time.sleep(1)
@@ -7383,15 +7415,8 @@ def settings_mirrors_step(dev, args):
 
         def flip_sky(b):
             def tap():
-                for _ in range(8):
-                    ns, scr = sem_nodes(srv)
-                    n = next((x for x in ns if x.get("text") == b and x.get("clickable")), None)
-                    if n and _on_screen(n, scr, 0.0):
-                        tap_node(dev, n)
-                        time.sleep(1)
-                        return
-                    dev.shell("input", "swipe", str(scr[0] // 2), str(scr[1] * 8 // 10), str(scr[0] // 2), str(scr[1] * 6 // 10), "400")
-                    time.sleep(0.8)
+                if tap_visible_text(dev, srv, b):
+                    time.sleep(1)
             in_horizon(tap)
         _row_mirror(dev, srv, out, errors, "skyPlot", "navigation", "Sky plot", SKY_PLOT_LABELS, "North up", "Follow the phone",
                     lambda: in_horizon(sky_read), flip_sky)
@@ -7410,6 +7435,7 @@ def settings_mirrors_step(dev, args):
         try:
             close_settings(srv)
             srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/aircraft?select=none")
             put = {k: v for k, v in before.items() if v is not None}
             if put:
                 q = "&".join(f"{k}={urllib.parse.quote(str(int(v) if isinstance(v, bool) else v), safe='')}" for k, v in put.items())

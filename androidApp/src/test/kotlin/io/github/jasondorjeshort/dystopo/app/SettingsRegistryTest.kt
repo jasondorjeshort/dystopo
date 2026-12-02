@@ -658,6 +658,9 @@ class SettingsRegistryTest {
             assertTrue(Regex("""OnOff\(\s*(io\.github\.[\w.]+\.)?AppSettings\.""").find(text) == null, "$f: a row reads a setting inside its On/Off call")
             assertTrue(Regex("""remember \{ mutableStateOf\((OnlineDetail|DirectPrefs|AppSettings)""").find(text) == null, "$f: a row keeps a one-time copy of a setting")
         }
+        val pages = java.io.File(dir + "settings/SettingsPages.kt").readText()
+        val body = pages.substringAfter("private fun RowContent(").substringBefore("when (row)")
+        assertTrue("SettingsUi.revision" in body, "every Settings row reads the revision (Units and Recording: Activity did not)")
     }
     // end T431
 
