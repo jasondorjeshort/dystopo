@@ -263,6 +263,11 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Owns:** `androidApp/.../app/areas/` and its tests; the docs lines they touch.
 **Done when:** a fixture area in that state (Rainier, direct sources, partly held, stale) on an emulator: Update leads to "Update queued" or "Updating", or a written reason on the row, never nothing; T413's states still behave; `check` green.
 
+### T417. A large area in direct mode downloads in parts, each started by a tap (ADR 0074)
+**Goal:** the owner, 2026-12-01: "Surely we should just break the large area up somehow to meet the tos." and the choice of a next-part button. Build ADR 0074: the stable, non-overlapping cut in `shared`; the record's part index migrated (old records as one part); the row's "Part k of n saved" and "Download part k+1"; Update and Retry part by part; the Download card's refusal naming the parts. After T416 (the same files).
+**Owns:** `androidApp/.../app/areas/`, the area plan's cut in `shared/.../` (a new file) and their tests; the docs lines they touch.
+**Done when:** on an emulator in direct mode a fixture area of about three caps (Rainier, Full) reads "Part 0 of 3", each tap downloads one part within 3,000 tiles and 50 MB (counted in the run's record), no part starts without a tap, the finished area is searched and drawn whole; a record from before migrates; `check` green.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
