@@ -44,6 +44,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   through [pointFor].
  * - T403: where no offline map and no area answers, both views read the names from the online map as an offline download the
  *   press starts and keep its tiles as an area ([OnlinePeaks]; [readPeaksAt]'s `online`); the Panorama does not (yet).
+ * - T425: with no network every read also asks the online map's tiles viewed earlier (the tile cache, [withCache]), and its
+ *   coarser cached tiles for what the bands missed ([coarserFromCache]): in flight the map is looked at from z6 to z10.
  */
 object HorizonData {
     private val app get() = DystopoApp.instance
@@ -285,6 +287,14 @@ object HorizonData {
      * after the others: "Names from the offline map wide and the online map, kept on this phone."
      */
     fun namesFrom(maps: List<String>, kinds: List<String> = emptyList()): String? {
+        // T425: the tile cache's names, after the others: "Names from the map viewed earlier.", "Names from the offline map
+        // wide and the map viewed earlier."
+        val cached = maps.indices.filter { kinds.getOrNull(it) == CACHE_KIND }
+        if (cached.isNotEmpty()) {
+            val rest = maps.indices.filter { it !in cached }
+            val others = namesFrom(rest.map { maps[it] }, rest.map { kinds.getOrNull(it) ?: "" }) ?: return HorizonText.NAMES_CACHE
+            return others.removeSuffix(".") + " and " + HorizonText.NAMES_CACHE.removePrefix("Names from ")
+        }
         val online = maps.indices.filter { kinds.getOrNull(it) == OnlinePeaks.KIND }
         if (online.isNotEmpty()) {
             val rest = maps.indices.filter { it !in online }
@@ -320,7 +330,12 @@ object HorizonData {
      * ([OnlinePeaks.read]; [label] names the kept area: the point's name).
      */
     fun readPeaksAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?, online: Boolean = false, label: String? = null, view: OnlinePeaks.View = OnlinePeaks.View.HORIZON): PeakRead {
-        val first = withMaps { readPeaks(it, lat, lon, rangeM, zoom) }
+        // T425: with no network the online map's tiles viewed earlier (the tile cache) answer after every offline source.
+        val cache = if (offline()) cachedVector() else null
+        val first = withMaps { maps ->
+            val read = readPeaks(if (cache == null) maps else withCache(maps, cache), lat, lon, rangeM, zoom)
+            if (cache == null) read else coarserFromCache(read, cache, lat, lon, rangeM, zoom ?: Viewshed.peakZoom(lat, rangeM))
+        }
         // T403: the tiles no offline source answered, read from the online map as a download the press starts and kept
         // ([OnlinePeaks]); then the names again from every source, the kept tiles among them.
         if (!online || first.unanswered.isEmpty()) return first
@@ -329,6 +344,78 @@ object HorizonData {
         return withMaps { readPeaks(it, lat, lon, rangeM, zoom) }.copy(online = r)
     }
 
+    // ---- T425: the map viewed earlier (the online tile cache), offline ----
+
+    /** T425: [PeakRead.kinds]' word for the names the tile cache gave (`Holdings.Kind.CACHE`'s). */
+    val CACHE_KIND = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.CACHE.word
+
+    /** T425: the cache's name in [PeakRead.maps] (its line reads [HorizonText.NAMES_CACHE], never this). */
+    const val CACHE_NAME = "viewed earlier"
+
+    /** T425: the coarsest zoom the cache is read at for names (the map's world view of a flight shows z6 and up). */
+    const val CACHE_MIN_ZOOM = 6
+
+    /** T425: whether the phone has no network now (`OnlineUi.hasNetwork`, the one rule; none to ask reads as offline). */
+    private fun offline(): Boolean = runCatching { !io.github.jasondorjeshort.dystopo.app.online.OnlineUi.hasNetwork(app, orElse = false) }.getOrDefault(true)
+
+    /**
+     * T425: the online map's vector tiles the phone holds ([io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.cachedOnly]:
+     * viewed earlier, at their current or a pinned version), never the network; null with no online source set.
+     */
+    private fun cachedVector(): ((Int, Int, Int) -> ByteArray?)? {
+        val fetcher = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).fetcher }.getOrNull() ?: return null
+        return { z, x, y ->
+            runCatching {
+                fetcher.cachedOnly(io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM, "$z/$x/$y.pbf")
+                    ?.let(io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher::gunzipIfNeeded)
+            }.getOrNull()
+        }
+    }
+
+    /** T425: [maps] with the tile cache asked last (after the world overview: what was viewed is where it is). */
+    fun withCache(maps: (Int, Int, Int) -> List<PeakMap>, cache: (Int, Int, Int) -> ByteArray?): (Int, Int, Int) -> List<PeakMap> {
+        val member = PeakMap(CACHE_NAME, MAX_CACHE_ZOOM, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.CACHE, tile = cache)
+        return { z, x, y -> maps(z, x, y) + member }
+    }
+
+    private const val MAX_CACHE_ZOOM = 14
+
+    /**
+     * T425: the peaks [read] lacks, from the tile cache at the zooms coarser than the read's finest down to [CACHE_MIN_ZOOM],
+     * each over the whole range: in flight the map is looked at from z6 to z10, so the cache holds no z12 tile near the
+     * point and the read's bands found nothing; the coarser tiles carry the names the map showed (thinned: the larger peaks).
+     * A name already found within [SAME_PEAK_M] is the same peak. The cache's tiles answered count into [PeakRead.tiles].
+     */
+    fun coarserFromCache(read: PeakRead, cache: (Int, Int, Int) -> ByteArray?, lat: Double, lon: Double, rangeM: Double, zoom: Int, classes: Set<String> = Viewshed.PEAK_CLASSES): PeakRead {
+        val found = ArrayList(read.found)
+        var tiles = read.tiles
+        var gave = false
+        val zooms = ArrayList<Int>()
+        for (z in minOf(11, maxOf(zoom, 12) - 1) downTo CACHE_MIN_ZOOM) {
+            var answered = 0
+            val at = Viewshed.readPeaks({ tz, tx, ty -> if (tz != z) null else cache(tz, tx, ty)?.also { answered++ } }, lat, lon, rangeM, z, classes)
+            if (answered > 0) { tiles += answered; zooms += z }
+            for (p in at) {
+                if (found.any { it.name == p.name && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(it.lat, it.lon, p.lat, p.lon) < SAME_PEAK_M }) continue
+                found += p
+                gave = true
+            }
+        }
+        cacheZooms = zooms.toList()
+        if (!gave) return read.copy(tiles = tiles)
+        val maps = read.maps.toMutableList()
+        val kinds = read.kinds.toMutableList()
+        if (CACHE_NAME !in maps) { maps += CACHE_NAME; kinds += CACHE_KIND }
+        return read.copy(found = found, tiles = tiles, maps = maps, kinds = kinds)
+    }
+
+    /** T425: the same name within this many metres is one peak (a coarse tile places it to a few hundred metres). */
+    const val SAME_PEAK_M = 1500.0
+
+    /** T425: the zooms the last offline read found cache tiles at, coarser than its bands (`GET /horizon` `peaks.cacheZooms`). */
+    @Volatile var cacheZooms: List<Int> = emptyList()
+        private set
+
     /**
      * T419: the named towns and cities ([TownRim.CLASSES]) of the `place` layer within [rangeM] of [lat], [lon] (at [zoom],
      * else the peak read's default), from the same sources in the same order as the peaks ([PeakTiles] on the `place` layer:
@@ -336,8 +423,9 @@ object HorizonData {
      * Any thread but the UI one.
      */
     fun readTownsAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?): List<Town> = try {
+        val cache = if (offline()) cachedVector() else null // T425: offline, the map viewed earlier too
         withMaps { maps ->
-            val tiles = PeakTiles(maps, TownRim.CLASSES, TownRim.LAYER)
+            val tiles = PeakTiles(if (cache == null) maps else withCache(maps, cache), TownRim.CLASSES, TownRim.LAYER)
             if (zoom == null) TownRim.read(tiles, lat, lon, rangeM) else TownRim.read(tiles, lat, lon, rangeM, zoom)
         }
     } catch (e: Exception) {
@@ -494,6 +582,7 @@ object HorizonData {
             "hiddenM" to PeakRim.HIDDEN_M, "named" to named?.size, "maps" to it.maps,
             "sources" to it.maps.mapIndexed { i, m -> linkedMapOf("name" to m, "kind" to it.kinds.getOrNull(i)) }, "areaTilesRead" to it.areaTiles, // T378
             "online" to it.online?.json(), // T403
+            "cacheZooms" to cacheZooms, // T425: the coarser zooms the last offline read found cached tiles at
             "peaks" to it.candidates.map { v ->
                 val s = it.scoreOf(v)
                 linkedMapOf(

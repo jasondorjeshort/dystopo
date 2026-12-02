@@ -100,18 +100,39 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     private fun onlinePyramid(o: OnlineTiles): DemPyramid = onlinePyramid ?: synchronized(this) {
         onlinePyramid ?: DemPyramid(o.demMinZoom, OnlineTiles.DEM_MAX_ZOOM, TileService.demDecoder(), cacheTiles = 48) { z, x, y ->
             if (z !in o.demMinZoom..OnlineTiles.DEM_MAX_ZOOM) null
-            else (o.fetcher.get("dem", "$z/$x/$y.png") as? io.github.jasondorjeshort.dystopo.app.online.Fetch.Hit)?.bytes?.also { b -> synchronized(this) { onlineTiles++; onlineBytes += b.size } } // T368: and their bytes
+            else (o.fetcher.get("dem", "$z/$x/$y.png") as? io.github.jasondorjeshort.dystopo.app.online.Fetch.Hit)?.bytes?.also { b -> synchronized(this) { onlineTiles++; onlineBytes += b.size; onlineZooms[z] = (onlineZooms[z] ?: 0) + 1 } } // T368: and their bytes; T425: their zooms
         }.also { onlinePyramid = it }
     }
 
+    /** T425: the online source's tiles that answered, by zoom (offline: the tiles viewed earlier, at the zooms the map showed). */
+    val onlineZooms = java.util.TreeMap<Int, Int>()
+
+    /** T425: the latitude of the first window read (the cells' size in [answered]). */
+    @Volatile private var lat: Double? = null
+
     /** [w] by the rule, counted in [tally]. */
-    fun read(w: MercatorWindow): ElevationGrid = MergedTerrain.read(w, sources, tally, onlineByDepth) // T368: the setting
+    fun read(w: MercatorWindow): ElevationGrid {
+        if (lat == null) lat = WebMercator.yToLat((w.y0 + w.height / 2.0) / w.tileSize, w.zoom)
+        return MergedTerrain.read(w, sources, tally, onlineByDepth) // T368: the setting
+    }
 
     /** The zoom to read ([lat], [lon]) at, at most [cap]; null when nothing answers there. */
     fun pointZoom(lat: Double, lon: Double, cap: Int): Int? = MergedTerrain.pointZoom(sources, lat, lon, cap, onlineByDepth) // T368
 
     /** What answered so far, in the views' words and as JSON. */
-    fun answered(): Answered = Answered(tally.maps, tally.online, tally.complete, tally.json() + linkedMapOf("tiles" to tilesRead, "bytes" to bytesRead, "onlineAsked" to (online != null), "onlineByDepth" to onlineByDepth, "onlineTiles" to onlineTiles, "onlineBytes" to onlineBytes, "epoch" to epoch.json()))
+    fun answered(): Answered {
+        // T425: with no network the online source's cells are the tiles viewed earlier: named so, and coarse when the finest
+        // zoom that answered has cells wider than [TerrainText.COARSE_CELL_M] (in flight the map is looked at from z6 to z10).
+        val zooms = synchronized(this) { java.util.TreeMap(onlineZooms) }
+        val viewed = !epoch.network && tally.online
+        val cellM = if (viewed && zooms.isNotEmpty()) WebMercator.metersPerPixel(lat ?: 0.0, zooms.lastKey(), 256) else null
+        return Answered(
+            tally.maps, tally.online, tally.complete,
+            tally.json() + linkedMapOf("tiles" to tilesRead, "bytes" to bytesRead, "onlineAsked" to (online != null), "onlineByDepth" to onlineByDepth, "onlineTiles" to onlineTiles, "onlineBytes" to onlineBytes, "epoch" to epoch.json(),
+                "onlineZooms" to zooms.mapKeys { it.key.toString() }, "viewedEarlier" to viewed, "viewedCellM" to cellM?.let { Math.round(it) }),
+            viewed, cellM,
+        )
+    }
 
     /** The epoch the read was opened in. */
     val epoch: Epoch = Companion.epoch()
@@ -125,9 +146,12 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
      * What a read took its cells from: [maps] the offline maps (by name, in the order they first gave cells), [online] the
      * online source, [complete] no cell left without data. [text] is the terrain line's "from the ..." part.
      */
-    class Answered(val maps: List<String>, val online: Boolean, val complete: Boolean, val counts: Map<String, Any?>) {
-        /** T396: a downloaded area (`area:<name>`, [TerrainText.AREA_PREFIX]) reads "downloaded area", not "offline map". */
-        val text: String? get() = maps.count { it.startsWith(TerrainText.AREA_PREFIX) }.let { a -> TerrainText.from(maps.size - a, online, a) }
+    class Answered(val maps: List<String>, val online: Boolean, val complete: Boolean, val counts: Map<String, Any?>, val viewedEarlier: Boolean = false, val viewedCellM: Double? = null) {
+        /**
+         * T396: a downloaded area (`area:<name>`, [TerrainText.AREA_PREFIX]) reads "downloaded area", not "offline map". T425:
+         * offline, the online source's cells read "map viewed earlier", with their coarseness ([TerrainText.viewed]).
+         */
+        val text: String? get() = maps.count { it.startsWith(TerrainText.AREA_PREFIX) }.let { a -> TerrainText.from(maps.size - a, online, a, if (viewedEarlier) TerrainText.viewed(viewedCellM) else null) }
         fun json(): Map<String, Any?> = linkedMapOf<String, Any?>("text" to text, "maps" to maps, "online" to online, "complete" to complete) + counts
     }
 
@@ -190,6 +214,18 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
 
 /** T340: the words of the merged read (ADR 0031: built in alpha, the owner adjusts them). */
 object TerrainText {
+    /** T425: cells wider than this (metres) read as coarse in [viewed] (z11 and coarser at mid latitudes). */
+    const val COARSE_CELL_M = 50.0
+
+    /**
+     * T425: the online source's part with no network: "map viewed earlier", and "map viewed earlier, coarse" where its finest
+     * cells are wider than [COARSE_CELL_M] (`GET /horizon` `horizon.terrain.viewedCellM` gives the size).
+     */
+    fun viewed(cellM: Double?): String {
+        if (cellM == null || cellM <= COARSE_CELL_M) return "map viewed earlier"
+        return "map viewed earlier, coarse"
+    }
+
     /** T396: the merged read's name for a downloaded area's cells (`TerrainRead`'s area members: `area:<name>`). */
     const val AREA_PREFIX = "area:"
 
@@ -198,11 +234,11 @@ object TerrainText {
      * source". T396: [areas] the downloaded areas among the sources (not counted in [maps]): "downloaded area", "2 downloaded
      * areas", "offline map and the downloaded area", "offline map, the downloaded area and the online source".
      */
-    fun from(maps: Int, online: Boolean, areas: Int = 0): String? {
+    fun from(maps: Int, online: Boolean, areas: Int = 0, viewed: String? = null): String? {
         val parts = listOfNotNull(
             when (maps) { 0 -> null; 1 -> "offline map"; else -> "$maps offline maps" },
             when (areas) { 0 -> null; 1 -> "downloaded area"; else -> "$areas downloaded areas" },
-            "online source".takeIf { online },
+            (viewed ?: "online source").takeIf { online }, // T425: offline, [viewed]
         )
         if (parts.isEmpty()) return null
         val named = parts.mapIndexed { i, p -> if (i == 0) p else "the $p" }

@@ -184,7 +184,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
 The terrain is read to the `viewRange` setting on the viewshed's plan (`Viewshed.plan` and `Viewshed.terrain`) through
 T340's merged read, the Horizon view's (`android-horizon-view.md`, The screen: the open maps cell by cell, the deepest
 first, a coarser one where it ends, then the online elevation source under the same Mobile data and limit rules, then a
-map's whole tiles past its box), off the main thread (`PanoramaData`). Before T340 it read the offline maps alone, so a
+map's whole tiles past its box), off the main thread (`PanoramaData`). T425: with no network its names come from the map viewed earlier too and its terrain line says so (`android-horizon-view.md` › Offline, the map viewed earlier). Before T340 it read the offline maps alone, so a
 place outside every map said "No elevation data here" while the Horizon view drew the online skyline. While the terrain is
 read the plot says "Reading the terrain..." and then "Working out the skyline..."; where there is none it says the Horizon
 view's own sentence (no maps and no online source: "No elevation data here (no offline map, no online source), ..."; none
