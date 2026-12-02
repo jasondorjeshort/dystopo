@@ -917,6 +917,7 @@ object Areas : VersionPins {
         val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
         val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
         peakPins = AreaPins(peakCovers)
+        peakEach = all.filter { it.pinned && peakNames(it) }.zip(peakCovers) { r, c -> r.id to AreaPins(listOf(c)) } // T421b: per row
         // T140: an opaque record pins its box at the zooms the heap allows ([opaquePinArea]): a newer kind may be far larger.
         val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) } } +
             transient.values.map { it.first }
@@ -973,6 +974,34 @@ object Areas : VersionPins {
      * the cache's index is built (never waits for it); counted again only when the pins or the pinned bytes change. Any thread but
      * the UI one.
      */
+    /** T421b: each kept peak read's own pins (its id first), for [peakBytes]. */
+    @Volatile private var peakEach: List<Pair<String, AreaPins>> = emptyList()
+    @Volatile private var peakMemo: Triple<List<Pair<String, AreaPins>>, Long, Map<String, Long>>? = null
+
+    /**
+     * T421b: the bytes each kept peak read's pins hold in the online cache (its tiles under [OnlinePeaks.ROUTE]), by record id: the
+     * size of its Offline maps row, so the rows add up to [budgetBytes]. A tile two reads share counts for the first of them only.
+     * Its record's `bytes` counted what the read fetched and copied, which drifted from what the cache holds (a viewshed read of
+     * 378 kB held 1.47 MB). Null while the cache's index is built (never waits); counted again only when the reads or the pinned
+     * bytes change. Any thread but the UI one.
+     */
+    fun peakBytes(): Map<String, Long>? {
+        val each = peakEach
+        if (each.isEmpty()) return emptyMap()
+        val cache = OnlineService.get(app).cache
+        if (!cache.ready) return null
+        val pinnedNow = cache.pinnedBytes
+        peakMemo?.takeIf { it.first === each && it.second == pinnedNow }?.let { return it.third }
+        val route = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE
+        val out = LinkedHashMap<String, Long>()
+        for ((i, e) in each.withIndex()) {
+            val earlier = each.subList(0, i).map { it.second }
+            out[e.first] = cache.bytesWhere(pinned = true) { k -> k.split('/').getOrNull(1) == route && e.second.isPinned(k) && earlier.none { it.isPinned(k) } }
+        }
+        peakMemo = Triple(each, pinnedNow, out)
+        return out
+    }
+
     fun tripBytes(): Long? {
         val pins = transientPins
         if (pins === AreaPins.NONE) return 0L

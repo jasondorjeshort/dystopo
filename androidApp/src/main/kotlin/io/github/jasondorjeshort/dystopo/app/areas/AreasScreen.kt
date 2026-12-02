@@ -488,6 +488,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         elevationBehind = behind, // T413
         trip = AheadPrefetch.held(), // T421
         worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
+        peakBytes = Areas.peakBytes().orEmpty(), // T421b: each sky read's row by what its pins hold
     )
 }
 
