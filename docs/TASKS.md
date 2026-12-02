@@ -268,6 +268,11 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Owns:** `androidApp/.../app/areas/`, the area plan's cut in `shared/.../` (a new file) and their tests; the docs lines they touch.
 **Done when:** on an emulator in direct mode a fixture area of about three caps (Rainier, Full) reads "Part 0 of 3", each tap downloads one part within 3,000 tiles and 50 MB (counted in the run's record), no part starts without a tap, the finished area is searched and drawn whole; a record from before migrates; `check` green.
 
+### T418. The "No offline map covers this view" card shrinks to a line
+**Goal:** the owner, 2026-12-01, in airplane mode over a region with no offline map that draws from tiles viewed earlier: "the overlay is overly intrusive". The owner chose "Shrink to a line": in place of the centred card, a one-line hint at the bottom edge above the readout, "No offline map here · Offline maps" (the link opens Offline maps), never covering the map's middle.
+**Owns:** `androidApp/.../app/firstrun/MapMessage.kt` and its callers' placement, their tests, the a11y baseline lines it moves, the docs lines they touch.
+**Done when:** on an emulator in airplane mode over a public area held only as viewed-earlier tiles, and over a blank map, the line shows at the bottom edge without covering the readout, scale bar or switch (normal and font scale 2.0, upright and sideways; screenshots viewed); the link opens Offline maps; `a11y` has no new line; `check` green.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
