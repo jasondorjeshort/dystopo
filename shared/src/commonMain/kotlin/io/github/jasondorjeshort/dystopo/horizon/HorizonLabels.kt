@@ -350,7 +350,11 @@ data class RimBox(val left: Double, val top: Double, val right: Double, val bott
  * draws them, so names keep off them. T408: [down] the plot turned over (`LookDown.plotFraction`): the centre the nadir,
  * an angle below the level (negative) toward it, one above on the rim.
  */
-class RimGeometry(val cx: Double, val cy: Double, val radius: Double, val rotationDeg: Double, override val dp: Double, val down: Boolean = false) : LabelProjection {
+class RimGeometry(
+    val cx: Double, val cy: Double, val radius: Double, val rotationDeg: Double, override val dp: Double, val down: Boolean = false,
+    /** T424: how far past the level the rim stands (`LookDown.beyondDeg`); 0 the level itself, as before. */
+    val beyondDeg: Double = 0.0,
+) : LabelProjection {
     /** T322: the rim as a [LabelProjection]: every mark is on the view ([at], clamped to the rim). */
     override fun mark(elDeg: Double, azDeg: Double): RimPt = at(elDeg, azDeg)
 
@@ -366,14 +370,14 @@ class RimGeometry(val cx: Double, val cy: Double, val radius: Double, val rotati
     override fun separation(a: HorizonLabel, b: HorizonLabel): Double = HorizonLabels.apart(a.bearingDeg, b.bearingDeg)
 
     fun at(elDeg: Double, azDeg: Double): RimPt {
-        val r = radius * LookDown.plotFraction(elDeg, down) // T408: looking down the centre is the nadir
+        val r = radius * LookDown.plotFraction(elDeg, down, beyondDeg) // T408: looking down the centre is the nadir; T424: the rim past the level
         val a = (azDeg - rotationDeg) * PI / 180
         return RimPt(cx + r * sin(a), cy - r * cos(a))
     }
 
     /** The box of a ring's label ("0°", "30°", "60°" at [elDeg]): left-aligned 3 dp right of and 3 dp above the ring at 45° on screen. */
-    fun ringLabel(elDeg: Double, width: Double, ascent: Double, descent: Double): RimBox {
-        val p = at(elDeg, rotationDeg + 45)
+    fun ringLabel(elDeg: Double, width: Double, ascent: Double, descent: Double, screenDeg: Double = 45.0): RimBox {
+        val p = at(elDeg, rotationDeg + screenDeg) // T424: the rim's own label at [RIM_LABEL_DEG]
         val x = p.x + 3 * dp
         val y = p.y - 3 * dp
         return RimBox(x, y + ascent, x + width, y + descent)
@@ -421,8 +425,11 @@ class RimGeometry(val cx: Double, val cy: Double, val radius: Double, val rotati
         /** T312: the compass letters' text size (dp), as `SkyPlot` draws them (`PlotGeometry.labelPx`). */
         const val COMPASS_DP = 15.0
 
+        /** T424: where on screen (degrees clockwise from up) the rim's label stands, away from the rings' at 45. */
+        const val RIM_LABEL_DEG = 135.0
+
         /** The plot [width] by [height] px at [dp] px per dp: the rim the square's half less room for N E S W (15 dp × 1.6). */
-        fun of(width: Double, height: Double, dp: Double, rotationDeg: Double, down: Boolean = false): RimGeometry =
-            RimGeometry(width / 2, height / 2, min(width, height) / 2 - 15 * dp * 1.6, rotationDeg, dp, down)
+        fun of(width: Double, height: Double, dp: Double, rotationDeg: Double, down: Boolean = false, beyondDeg: Double = 0.0): RimGeometry =
+            RimGeometry(width / 2, height / 2, min(width, height) / 2 - 15 * dp * 1.6, rotationDeg, dp, down, beyondDeg)
     }
 }

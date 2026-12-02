@@ -1,5 +1,5 @@
 ---
-verified: 2026-11-23
+verified: 2026-12-02
 source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit); moved from android-app.md in T308
 ---
 
@@ -191,6 +191,39 @@ had, same text within the same bounds, is the map's under the view and not count
 touch target above the four-segment switch reaches 3 dp into it) and `android-a11y.py`
 (screen `horizon`, `gps` before T308).
 
+## Past the level (T424)
+
+The owner, 2026-12-02, after the first flight: "we draw nothing below 0 degrees ... If you're at the top of a mountain
+you'll see nothing, as everything is below you? And similarly in looking down mode you can't see anything above you ... we
+want to show the full horizon regardless." Before T424 the rim was the level and everything past it sat on the rim. Now
+the rim stands **past the level** by `LookDown.beyondDeg`: looking up, the lowest skyline angle below 0° plus a 3° margin
+(`BEYOND_MARGIN_DEG`); looking down, the highest skyline angle above 0° plus the margin; at least the margin, rounded up to
+a whole degree (so the rings hold still while the view follows a moving fix), at most 30° (`BEYOND_MAX_DEG`). The level
+is a ring inside the rim, labelled "0°" as before; the rim carries its own angle ("−11°" up, "+24°" down) at the lower
+right (`RimGeometry.RIM_LABEL_DEG`, 135° on screen, kept clear of names); the land is drawn out to the rim, so the land
+below 0° from a summit and the land above 0° looking down from the ground show, and their peaks are named where they
+stand (`LookDown.plotFraction(el, down, beyondDeg)`, `PlotGeometry`/`RimGeometry` `beyondDeg`). Not a setting (ADR 0044:
+one rule, measured; the depth follows the skyline).
+
+- **Measured** (API 35 emulator, the Rainier pack): at Columbia Crest (`POST /horizon/ui?lat=46.8529&lon=-121.7604`) the
+  skyline runs from −7.7° to −1.85°, the rim at −11°, the level at 0.89 of the radius, nine peaks named below the level;
+  from 10,000 m 5.4 km west of the summit looking down the skyline runs from −4.6° to −3.1°, the rim at +3°; at Paradise
+  on the ground looking down it runs to +20.7°, the rim at +24°.
+- **No white first frame** (the owner: "Changing to horizon mode in looking down mode starts with the sky view before
+  flipping to the ground ... annoying flash of white"): looking down with no horizon yet the disc is drawn as land
+  (`SkyPlot` `landPending`), not as sky; the sweep then draws the skyline (1.1 s later on the emulator, cold). Before,
+  the disc was the sky's colour until the sweep came.
+- **No land** (the sweep found no elevation, as offline outside any map or downloaded area, which T425 addresses): the plot
+  says "No land data here" under its centre and the look line gives the sweep's own reason ("No elevation data at this
+  point, so no terrain horizon: the flat horizon is used."); before, the look line read "Under 300 m above the ground"
+  at any height.
+- **Routes**: `GET /horizon` `drawn.beyondDeg`, `rimLabel`, `levelFraction`, `skylineMinDeg`, `skylineMaxDeg`,
+  `landPending`, `noLand`, `firstFrames` (the plot's frames in the first 3 s after the view came on screen).
+- **Sweep**: `android-ui.py features` (half `sky`) step `horizon-down`: after frame `horizon-down`, the view closed, the fix
+  moved 20 km and the view opened again by the switch, still looking down; no frame grabbed in its first 1.5 s may show
+  the plot's inner disc as sky (`firstFrames`, `skyFrames`; frame `horizon-down-first`). The summit's land below 0° is in
+  step `horizon`'s frame `horizon-point` (the view at the summit by "Sky from here").
+
 ## Towns and cities (T419)
 
 The owner, 2026-12-01: "the option for towns and cities to show on the horizon and pano views". A layer of its own in
@@ -275,7 +308,7 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
 - **The plot turned over.** The rim is the level, the centre the nadir, the rings 30 and 60 degrees below the level,
   labelled "−30°" and "−60°" (`LookDown.plotFraction`, `plotAngle`, `ringLabel`); north and east stand as on the map below.
   The land is the shaded area inside the skyline (the whole disc where the skyline stands above the level) and the sky the
-  ring between it and the rim; anything above the level sits on the rim. Only the Peaks layer draws (`HorizonPlace.layers`
+  ring between it and the rim; T424: the rim stands past the level (below, Past the level). Only the Peaks layer draws (`HorizonPlace.layers`
   with `down`): Satellites, Sun and Flights are muted and disabled, with the look line in place of the chosen point's
   sentence. Each peak row adds its angle below the level ("8° below"). The plot's spoken label adds "Looking down".
 - **The observer aloft.** At the fix the view stands at the fix's altitude (the receiver's mean-sea-level figure on API 34,
@@ -304,7 +337,8 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
 - **Debug**: `GET|POST /horizon?down=1|0|auto&altM=<m>|none`, `POST /horizon/ui?lat=&lon=&altM=` (`android-debug-routes.md`).
 - **Sweep**: `android-ui.py features` (half `sky`) step `horizon-down`, by taps on the release build: the emulator's fix
   moved 5.4 km west of Mount Rainier's summit at 10,000 m (T411: inside the `rainier` area; `emu geo fix` with an altitude), the view opened by the switch,
-  "Looking down" (frame `horizon-down`), "Looking up", the fix back at Paradise, "Map".
+  "Looking down" (frame `horizon-down`), T424's reopening at a second place (frame `horizon-down-first`), "Looking up",
+  the fix back at Paradise, "Map".
 - **The position under Flying** is T409's `MapController.positionNow()` (the fix moved along its course and speed for its
   age, at most 10 s, from 20 m/s), read by `Gnss.position` through the map's fix; off Flying the raw fix.
 
@@ -322,7 +356,7 @@ Code: `shared/.../horizon/HorizonFlights.kt` (pure: the sky position, the terrai
   the view is open (T311), so one query is polled.
 - **Where:** each aircraft at its bearing and elevation angle from the profile's own point and eye height (`groundM +
   observerHeightM`; the phone's fix without a profile) by T311's `AircraftGeo.elevationAngleDeg` (the earth's curvature,
-  no refraction). Below 0° it sits on the rim. Aircraft on the ground are left out of the layer and the list (the owner,
+  no refraction). Below 0° it stands at its angle down to the rim, past which it sits on the rim (T424). Aircraft on the ground are left out of the layer and the list (the owner,
   2026-11-20); one with no altitude has no angle and is left out (`noAltitude`).
 - **Hollow** when hidden by the terrain, meaning below `HorizonProfile.angleAt(bearing)` **and** farther than the ridge's
   `distanceAt(bearing)` (a helicopter below the ridge line but in front of the ridge is in sight; the profile's refraction,

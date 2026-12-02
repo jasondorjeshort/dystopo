@@ -20,6 +20,10 @@ import kotlin.math.max
  *   the downloaded areas only: no online peak read at that range, ADR 0060's limits).
  * - **The cache** ([moveThresholdM], [sameHeight]): a kept horizon answers a call within a distance that grows with the
  *   height (100 m on foot is a sweep every 0.4 s at 250 m/s) and within a height band.
+ * - **Past the level** ([beyondDeg], T424; the owner, 2026-12-02: "we draw nothing below 0 degrees ... we want to show the
+ *   full horizon regardless"): the rim is no longer the level but [beyondDeg] past it, the lowest skyline in view (the
+ *   highest looking down) plus [BEYOND_MARGIN_DEG]; the level is a ring inside the rim. From a summit the land below 0°
+ *   is drawn and its peaks named; looking down from the ground the land above the level is.
  */
 object LookDown {
     /** The terrain sweep's reach aloft, metres (fixed: the task's cap). */
@@ -63,7 +67,32 @@ object LookDown {
      * the centre: up ([down] false) the rim is 0 degrees and the centre 90 above; down the rim is 0 and the centre 90
      * below. An angle on the other side of the level sits on the rim (1.0).
      */
-    fun plotFraction(elDeg: Double, down: Boolean): Double = (90 - (if (down) -elDeg else elDeg).coerceIn(0.0, 90.0)) / 90
+    fun plotFraction(elDeg: Double, down: Boolean, beyondDeg: Double = 0.0): Double =
+        (90 - (if (down) -elDeg else elDeg).coerceIn(-beyondDeg, 90.0)) / (90 + beyondDeg)
+
+    /** T424: the margin (degrees) past the lowest skyline (the highest looking down) the rim stands at ([beyondDeg]). */
+    const val BEYOND_MARGIN_DEG = 3.0
+
+    /** T424: the most the rim stands past the level (degrees), so a near cliff never squeezes the sky into the centre. */
+    const val BEYOND_MAX_DEG = 30.0
+
+    /**
+     * T424: how far past the level (degrees, at least [BEYOND_MARGIN_DEG]) the plot's rim stands for a skyline of
+     * [angleDeg] (null: none yet): up, the lowest skyline angle below 0 plus the margin; [down], the highest above 0 plus
+     * the margin. Rounded up to a whole degree so the rings hold still while the view follows a moving fix; at most
+     * [BEYOND_MAX_DEG].
+     */
+    fun beyondDeg(angleDeg: DoubleArray?, down: Boolean): Double {
+        val past = when {
+            angleDeg == null || angleDeg.isEmpty() -> 0.0
+            down -> max(0.0, angleDeg.max())
+            else -> max(0.0, -angleDeg.min())
+        }
+        return kotlin.math.ceil(past + BEYOND_MARGIN_DEG).coerceAtMost(BEYOND_MAX_DEG)
+    }
+
+    /** T424: the rim's label, the angle it stands at: "−7°" up (below the level), "+4°" down (above it). */
+    fun rimLabel(beyondDeg: Double, down: Boolean): String = if (down) "+${beyondDeg.toInt()}°" else "−${beyondDeg.toInt()}°"
 
     /** The angle the plot's math is drawn with: [elDeg] up, its negation (the depression) down. */
     fun plotAngle(elDeg: Double, down: Boolean): Double = if (down) -elDeg else elDeg

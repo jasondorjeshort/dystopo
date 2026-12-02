@@ -120,4 +120,34 @@ class LookDownTest {
         assertEquals(100.0 * (90 + v.angleDeg) / 90, sqrt(p.x * p.x + p.y * p.y), 1e-6)
         assertTrue(p.y < 0 && kotlin.math.abs(p.x) < 1.0, "north, up the plot")
     }
+
+    @Test
+    fun theRimStandsPastTheLevelAtTheLowestSkylinePlusTheMargin() {
+        // T424: from a summit the skyline lies below the level all round: the rim at its lowest less the margin, rounded up.
+        val summit = doubleArrayOf(-1.2, -3.6, -2.0, -0.5)
+        assertEquals(7.0, LookDown.beyondDeg(summit, down = false), "3.6 + 3, rounded up")
+        assertEquals(LookDown.BEYOND_MARGIN_DEG, LookDown.beyondDeg(summit, down = true), "looking down nothing stands above the level")
+        // On a valley floor the skyline stands above the level: up the margin alone; looking down it reaches the highest.
+        val valley = doubleArrayOf(4.0, 12.5, 2.0)
+        assertEquals(LookDown.BEYOND_MARGIN_DEG, LookDown.beyondDeg(valley, down = false))
+        assertEquals(16.0, LookDown.beyondDeg(valley, down = true))
+        assertEquals(LookDown.BEYOND_MARGIN_DEG, LookDown.beyondDeg(null, down = false), "no skyline yet: the margin")
+        assertEquals(LookDown.BEYOND_MAX_DEG, LookDown.beyondDeg(doubleArrayOf(-60.0), down = false), "capped")
+        // The plot: the rim at -beyond, the level a ring inside it, the zenith still the centre.
+        assertEquals(1.0, LookDown.plotFraction(-7.0, false, 7.0))
+        assertEquals(90.0 / 97.0, LookDown.plotFraction(0.0, false, 7.0), 1e-12)
+        assertEquals(0.0, LookDown.plotFraction(90.0, false, 7.0))
+        assertTrue(LookDown.plotFraction(-3.6, false, 7.0) < 1.0, "the lowest skyline inside the rim, not on it")
+        assertEquals(1.0, LookDown.plotFraction(-20.0, false, 7.0), "past the rim sits on it")
+        // Looking down the rim stands above the level.
+        assertEquals(1.0, LookDown.plotFraction(16.0, true, 16.0))
+        assertEquals(90.0 / 106.0, LookDown.plotFraction(0.0, true, 16.0), 1e-12)
+        assertEquals(0.0, LookDown.plotFraction(-90.0, true, 16.0))
+        assertEquals("−7°", LookDown.rimLabel(7.0, false))
+        assertEquals("+16°", LookDown.rimLabel(16.0, true))
+        // A peak below the level is placed inside the rim, below the level ring.
+        val rim = RimGeometry(0.0, 0.0, 100.0, 0.0, 1.0, beyondDeg = 7.0)
+        val p = rim.mark(-2.0, 0.0)
+        assertEquals(100.0 * 92.0 / 97.0, -p.y, 1e-9)
+    }
 }

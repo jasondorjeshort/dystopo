@@ -163,6 +163,26 @@ object HorizonUi {
      */
     var lookOverride by mutableStateOf<Boolean?>(null)
 
+    /** T424: when the view was last opened (`elapsedRealtime`), and its first frames: what the plot drew, for `drawn.firstFrames`. */
+    @Volatile private var openedMs = 0L
+    private val frames = java.util.concurrent.ConcurrentLinkedQueue<Map<String, Any?>>()
+
+    /** T424: notes one composed frame of the plot within 3 s of opening (looking down, land drawn, the land pending, the rim). */
+    fun noteFrame(down: Boolean, land: Boolean, pending: Boolean, beyondDeg: Double) {
+        val t = android.os.SystemClock.elapsedRealtime() - openedMs
+        if (t > 3000 || frames.size >= 40) return
+        frames += linkedMapOf("ms" to t, "down" to down, "land" to land, "pending" to pending, "sky" to (!land && !pending), "beyondDeg" to beyondDeg)
+    }
+
+    /** T424: the frames noted since the view was last opened. */
+    fun firstFrames(): List<Map<String, Any?>> = frames.toList()
+
+    /** T424: the Horizon view came on screen at [ms] (its first composition): the frames count from here. */
+    fun markOpened(ms: Long) {
+        openedMs = ms
+        frames.clear()
+    }
+
     /** T408: whether the view looks down now ([LookDown.down]: the activity, picked or remembered, and [lookOverride]). */
     fun lookingDown(): Boolean = LookDown.down(io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity(), lookOverride)
 
@@ -324,6 +344,7 @@ fun HorizonScreen() {
     val moved = point != null
     // T408: turned over (looking down) while Flying or by the session's toggle: the peaks alone draw.
     val down = HorizonUi.lookingDown()
+    remember { android.os.SystemClock.elapsedRealtime().also { HorizonUi.markOpened(it) } } // T424: the first frames count from here
     val layers = HorizonPlace.layers(AppSettings.horizonLayers.effective(tracking), moved, down)
     val skyRange = AppSettings.skyRange
     val night = AppSettings.mapOptions.night
@@ -345,6 +366,12 @@ fun HorizonScreen() {
     val (h, settledNames) = HorizonUi.settle(HorizonUi.horizonFor(point, fix, down), layers.peaks || layers.towns)
     val altM = HorizonUi.altitudeFor(point, fix, down)
     val horizon = h?.profile
+    // T424: the rim stands past the level, at the lowest skyline in view (the highest looking down) plus a margin.
+    val beyond = LookDown.beyondDeg(horizon?.angleDeg, down)
+    // T424: looking down with nothing swept yet the disc is the land (no white sky first); swept with no land, it says so.
+    val landPending = down && h == null && pos != null
+    val noLand = if (h != null && horizon == null) HorizonText.NO_LAND else null
+    HorizonUi.noteFrame(down, horizon != null, landPending, beyond)
     val fn = horizon?.let { p -> { az: Double -> p.angleAt(az) } }
     val sats = if (layers.satellites) Gnss.satellites else emptyList()
     val plotted = plotSats(sats)
@@ -396,6 +423,7 @@ fun HorizonScreen() {
                     SkyPlot(
                         plotted, horizon, rotation, sunNow?.azimuthDeg?.takeIf { layers.sun }, sunNow?.apparentAltitudeDeg?.takeIf { layers.sun }, pal, description,
                         down = down, // T408: turned over, the centre the nadir
+                        beyondDeg = beyond, landPending = landPending, noLand = noLand, // T424
                         modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                             detectTapGestures { tap ->
                                 // The nearest name drawn (its box, or within 24 dp of it) picks its peak; a tap elsewhere lets it go.
@@ -510,6 +538,12 @@ fun HorizonScreen() {
                     "down" to down, "lookOverride" to HorizonUi.lookOverride, "flying" to HorizonUi.flying(),
                     "altM" to altM?.let { Math.round(it) }, "aloft" to (h?.aloft == true), "heightM" to h?.heightM?.let { Math.round(it) },
                     "ringLabels" to (listOf(0.0) + LookDown.RINGS).map { LookDown.ringLabel(it, down) },
+                    // T424: the rim past the level, the skyline's extremes it was drawn from, and the first frames after opening.
+                    "beyondDeg" to beyond, "rimLabel" to LookDown.rimLabel(beyond, down),
+                    "levelFraction" to LookDown.plotFraction(0.0, down, beyond),
+                    "skylineMinDeg" to horizon?.angleDeg?.minOrNull()?.let { Math.round(it * 100) / 100.0 },
+                    "skylineMaxDeg" to horizon?.angleDeg?.maxOrNull()?.let { Math.round(it * 100) / 100.0 },
+                    "landPending" to landPending, "noLand" to noLand, "firstFrames" to HorizonUi.firstFrames(),
                 )
             }
         }
@@ -541,7 +575,7 @@ private fun DrawScope.drawNames(
     towns: List<HorizonLabels.Scored> = emptyList(),
 ) {
     val text = android.graphics.Paint().apply { isAntiAlias = true; textSize = 12.dp.toPx(); color = pal.ink.toArgb(); textAlign = android.graphics.Paint.Align.CENTER }
-    val rim = RimGeometry(g.c.x.toDouble(), g.c.y.toDouble(), g.radius.toDouble(), g.rotationDeg, density.toDouble(), g.down) // T408: turned over
+    val rim = RimGeometry(g.c.x.toDouble(), g.c.y.toDouble(), g.radius.toDouble(), g.rotationDeg, density.toDouble(), g.down, g.beyondDeg) // T408: turned over; T424: past the level
     // What the names keep off: the ring labels (SkyPlot's, 12 dp) and, with the Sun layer, its hour labels (10 dp) and arc.
     val ringPaint = android.graphics.Paint().apply { textSize = 12.dp.toPx() }
     val rfm = ringPaint.fontMetrics
@@ -549,6 +583,10 @@ private fun DrawScope.drawNames(
     for (el in listOf(0.0) + LookDown.RINGS) {
         val label = LookDown.ringLabel(el, g.down) // T408: "−30°" looking down, at -30
         blocked += rim.ringLabel(if (g.down) -el else el, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble())
+    }
+    if (g.beyondDeg > 0) { // T424: the rim's own label
+        val label = LookDown.rimLabel(g.beyondDeg, g.down)
+        blocked += rim.ringLabel(if (g.down) g.beyondDeg else -g.beyondDeg, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble(), RimGeometry.RIM_LABEL_DEG)
     }
     val lines = ArrayList<List<RimPt>>()
     sunDay?.let { day ->
