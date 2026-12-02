@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-01
+
+- T416: Update on a partly downloaded Full area from the direct sources still does nothing
+
 ## v0.1.50-alpha (2026-12-01)
 
 ### 2026-12-01
