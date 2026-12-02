@@ -5990,7 +5990,7 @@ def kept_folder_step(dev):
 # The sky views read an area's cached vector tiles for peak names (HorizonData.sourcesOf), so with the Rainier pack off and
 # the area at Paradise kept as tiles, the Horizon view, the Panorama and the List name the peaks of the area's tiles, and
 # the names line says the area's name. Like search-tiles, the step drives the debug build beside the release one.
-PEAKS_TILES_LINE = r"Names from the downloaded area Paradise tiles\."  # HorizonData.namesFrom on the area's row name (T396: its kind)
+PEAKS_TILES_LINE = r"Names from the downloaded area Paradise tiles( and the map viewed earlier)?\."  # HorizonData.namesFrom on the area's row name (T396: its kind)
 
 
 def _peaks_of(answer):
@@ -6011,8 +6011,9 @@ def _open_sky_at(srv, lat, lon, wait_ms=120000):
 
 def peaks_tiles_step(dev, args):
     """T378: peak names inside an area kept as tiles. On the fixture (the Rainier pack off, the area at Paradise kept as
-    tiles): `GET /horizon` at Paradise names peaks from the area (`maps` the area's name, `sources` kind `area`), the
-    Horizon view's names line reads "Names from the downloaded area Paradise tiles." (`peaks-tiles-horizon`), the Panorama's
+    tiles): `GET /horizon` at Paradise names peaks from the area (`maps` the area's name first, then optionally the map
+    cache "viewed earlier" (T425), `sources` kind `area` and optionally `cache`), the
+    Horizon view's names line reads "Names from the downloaded area Paradise tiles[ and the map viewed earlier]." (`peaks-tiles-horizon`), the Panorama's
     route names the area as its peaks' map (`peaks-tiles-panorama`) and the List names the same peaks
     (`peaks-tiles-list`); then the pack on beside the area: each peak named once, the pack's own count reported. The pack
     is on again after it (the fixture). The area is seeded with its elevation too (`dem=1`) and the reads run in airplane
@@ -6097,7 +6098,9 @@ def peaks_tiles_step(dev, args):
             off = _peaks_of(h)
             out["horizonPackOff"] = off
             kinds = {s.get("kind") for s in off.get("sources") or []}
-            if off.get("maps") != [TILE_AREA_NAME] or kinds != {"area"} or not off.get("names"):
+            # T425: the map cache ("viewed earlier", kind "cache") may read beside the area, after it.
+            offmaps = off.get("maps") or []
+            if offmaps[:1] != [TILE_AREA_NAME] or "area" not in kinds or not kinds <= {"area", "cache"} or not off.get("names"):
                 errors.append(f"with the pack off, GET /horizon names no peak from the area: {off}")
             # The Peaks section with its line is below the controls: scrolled to as a swipe would.
             n, nodes = dev.wait_for(PEAKS_TILES_LINE, 3)
@@ -6119,7 +6122,7 @@ def peaks_tiles_step(dev, args):
             out["panorama"] = {"maps": work.get("maps"), "tiles": work.get("tiles"), "read": work.get("read"),
                                "candidates": work.get("candidates"), "ms": work.get("ms"), "peaksLine": (pano or {}).get("peaksLine"),
                                "names": [x.get("name") for x in (pano or {}).get("names") or []]}
-            if work.get("maps") != [TILE_AREA_NAME] or not work.get("read"):
+            if (work.get("maps") or [])[:1] != [TILE_AREA_NAME] or not work.get("read"):
                 errors.append(f"the Panorama's peaks do not come from the area: {out['panorama']}")
             time.sleep(1.5)
             out["panoramaPng"] = dev.screencap("peaks-tiles-panorama")[0]
