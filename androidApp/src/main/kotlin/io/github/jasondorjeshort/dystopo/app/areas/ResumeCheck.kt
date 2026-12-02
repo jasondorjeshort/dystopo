@@ -40,6 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   foreground trigger skip the backoff's wait (the user is there), never the stop or the cancel. T386: a raise of detail the
  *   user left for later ([Areas.Record.Raise.deferred]: Later, or a raise stopped) is never started here, at a launch or after;
  *   only its Start on the row does. A raise started and cut short resumes as any unfinished download does.
+ * - **A part waits for its tap** (T417, ADR 0074): an area downloaded in parts never starts its next part here; only a part a
+ *   tap started and that was cut short (a stall, a pause, the app closed) goes on, as any download does.
  * - **No record holds the others** (T407): one refused at its start (the cap, the budget, no source) is passed over in the same
  *   check and the next ready one starts.
  *
@@ -302,7 +304,7 @@ internal fun unfinished(r: Areas.Record): Boolean = r.pack == null && r.opaque =
 
 /**
  * T151: the cheap check's decision over [records] (in memory): each unfinished one with its reason (`running`, `ending`,
- * `cancelled`, `deferred` (T386: a raise of detail left for later), `stopped`, `refused`, `refused now` (T407: [refusedNow], tried in
+ * `cancelled`, `tap` (T417: an area in parts whose next part waits for its tap; a part cut short resumes as any download), `deferred` (T386: a raise of detail left for later), `stopped`, `refused`, `refused now` (T407: [refusedNow], tried in
  * this check and refused, so the next goes), `backoff`, `ready`), the oldest `ready` one to start when no job runs ([live] null), the
  * earliest backoff's end, and the running job when something waits for it. [userPresent] (app start, foreground) skips the
  * backoff's wait; a budget refusal waits for another [budgetMb]. T369: one over the public vector source's cap waits
@@ -318,6 +320,7 @@ internal fun decide(records: List<Areas.Record>, live: String?, now: Long, budge
         val why = when {
             r.id == live -> "running"
             r.cancelled -> "cancelled"
+            r.parts?.started == false -> "tap" // T417 (ADR 0074): the next part of an area in parts starts only by its tap
             r.id in refusedNow -> "refused now" // T407: tried in this check and refused: the next one goes
             r.raise?.deferred == true -> "deferred" // T386: a raise the user left for later starts only by its Start
             a?.stopped == AutoResume.STOP_FAILURES -> "stopped"

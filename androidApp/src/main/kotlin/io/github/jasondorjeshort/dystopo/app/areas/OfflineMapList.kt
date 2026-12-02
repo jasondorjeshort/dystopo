@@ -205,6 +205,25 @@ object OfflineMapList {
     const val START = "Start"
     // end T386
 
+    // T417 (ADR 0074, ADR 0031): an area in parts in direct mode. Its words come before the table's for the rows it concerns.
+    /** "Part 1 of 3 saved": the next part waits for its tap. */
+    fun partsSaved(saved: Int, count: Int): String = "Part $saved of $count saved"
+    /** "Part 1 of 3 updated": an Update of an area held whole, part by part; the next part waits for its tap. */
+    fun partsUpdated(saved: Int, count: Int): String = "Part $saved of $count updated"
+    /** "Downloading part 2 of 3", "Updating part 2 of 3", with the part's percent. */
+    fun partRunning(updating: Boolean, part: Int, count: Int, percent: Double?): String =
+        (if (updating) "Updating part $part of $count" else "Downloading part $part of $count") + (percent?.let { ", ${floor(it).toInt().coerceIn(0, 99)}%" } ?: "")
+    /** The row's action that starts the next part: "Download part 2", "Update part 2". */
+    fun downloadPart(part: Int): String = "$DOWNLOAD_PART$part"
+    fun updatePart(part: Int): String = "$UPDATE_PART$part"
+    const val DOWNLOAD_PART = "Download part "
+    const val UPDATE_PART = "Update part "
+    /** The words of an area in parts (prefixes), before [AREA_WORDS]' for the rows they concern. */
+    val PARTS_WORDS = listOf("Part ", "Downloading part ", "Updating part ")
+    /** The detail line of an area in parts. */
+    fun partsLine(count: Int): String = "In $count parts, each downloaded by a tap: the public map source allows 3,000 map tiles a download."
+    // end T417
+
     // The actions, by their labels.
     const val SHOW_ON_MAP = "Show on map"
     /** T361 (ADR 0066, the owner's name): makes the map the one the app opens on and the tie between two maps of equal depth. */
@@ -327,6 +346,7 @@ object OfflineMapList {
         val olderFrom = i.older[r.id]
         val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
+        val parts = r.parts?.takeIf { r.opaque == null && raise == null } // T417
         // T413: only its elevation is behind (its vector tiles held), so an earlier whole-area run's stop and its reason are past
         val behind = r.id in i.elevationBehind && raise == null && r.opaque == null && olderFrom != null
         val (state, tone) = when {
@@ -335,6 +355,9 @@ object OfflineMapList {
             job != null && raise != null -> percentWord(ADDING_DETAIL, job.percent) to Tone.BUSY // T386
             raise != null && (r.state == "pending" || r.state == "downloading") -> WAITING to Tone.BUSY // T386
             raise != null -> if (r.pinned) SAVED to Tone.GOOD else MAY_BE_CLEARED to Tone.PLAIN // T386: its old detail is whole
+            // T417: an area in parts: the part running, or the parts saved while the next waits for its tap
+            job != null && parts != null -> partRunning(parts.updating, parts.saved + 1, parts.count, job.percent) to Tone.BUSY
+            parts != null && !queued && partWaits(r) -> (if (parts.updating) partsUpdated(parts.saved, parts.count) else partsSaved(parts.saved, parts.count)) to Tone.PLAIN
             job != null -> percentWord(if (job.isNew) DOWNLOADING else UPDATING, job.percent) to Tone.BUSY
             queued -> (if (r.state == "done" || behind) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits; T413
             behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
@@ -363,6 +386,7 @@ object OfflineMapList {
             lowering?.let { detail += loweringLine(it, i.indexing) }
             raise?.let { detail += raiseLine(r, job != null, i.raiseBytes[r.id]) }
             if (r.tripId != null) detail += TRIP_DETAIL_LINE
+            parts?.let { detail += partsLine(it.count) } // T417
             val share = i.coverage[r.id]
             detail += "${sizeText(r.bytes)} downloaded (about ${sizeText(r.estimateBytes)} planned)" +
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing) " · $INDEXING_LINE" else "") // T242
@@ -380,14 +404,24 @@ object OfflineMapList {
                 actions += if (r.pinned) ALLOW_CLEARING else KEEP
                 // T386: a raise that waits or stopped is started again by Start (Retry, Update and Download again are the whole area's)
                 if (raise != null) { if (state != WAITING) actions += START } // a raise just started reads Waiting until its job shows
+                else if (parts != null && partWaits(r)) actions += if (parts.updating) updatePart(parts.saved + 1) else downloadPart(parts.saved + 1) // T417: one part per tap
                 else actions += if (failed) RETRY else if (olderFrom != null) UPDATE else DOWNLOAD_AGAIN
-                if (failed && raise == null) actions += DISMISS
+                if (failed && raise == null && parts == null) actions += DISMISS // T417: an area in parts keeps its parts' state
                 if (detailOffered(r)) actions += DETAIL // T386
                 actions += RENAME
             }
             actions += REMOVE
         }
         return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r))
+    }
+
+    /**
+     * T417: [r] is an area in parts whose next part waits for its tap: some still to download (or, during an Update, to update),
+     * none started. Pure.
+     */
+    fun partWaits(r: Areas.Record): Boolean {
+        val p = r.parts ?: return false
+        return !p.started && p.saved < p.count && (!p.updating || p.saved > 0) && r.state != "downloading" && r.state != "pending"
     }
 
     /**

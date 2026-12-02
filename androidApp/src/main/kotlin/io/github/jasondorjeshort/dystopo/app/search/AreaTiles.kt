@@ -38,7 +38,21 @@ object AreaTiles {
     /** [r]'s vector tile item: its saved manifest's, else the one the phone makes for its shape; null when it has none. */
     fun vectorItem(r: Areas.Record): TilesItem? {
         val m = Areas.manifest(r.id) ?: runCatching { AreaDownload.localManifest(r.area, r.source) }.getOrNull() ?: return null
-        return m.items.filterIsInstance<TilesItem>().firstOrNull { it.route == AreaManifest.ROUTE_OSM }
+        val item = m.items.filterIsInstance<TilesItem>().firstOrNull { it.route == AreaManifest.ROUTE_OSM } ?: return null
+        return heldParts(r, item)
+    }
+
+    /**
+     * T417 (ADR 0074): [item] where [r]'s parts are held: the whole item for a record in one part or held whole, else the tiles of
+     * its saved parts alone, so a partly downloaded area is searched where it is held. Pure but for the cut ([Areas.partsOf]).
+     */
+    fun heldParts(r: Areas.Record, item: TilesItem): TilesItem {
+        val p = r.parts ?: return item
+        if (p.held >= p.count) return item
+        val cut = Areas.partsOf(r) ?: return item
+        val parts = (0 until p.held).map { cut.filter(item, it) }
+        val tiles = item.tiles.keys.associateWith { z -> TileSet(z).also { u -> parts.forEach { part -> part.tiles[z]?.forEachRow { y, x0, x1 -> u.addRow(y, x0, x1) } } } }.filterValues { it.size > 0 }
+        return TilesItem(item.route, item.ext, item.url, tiles, parts.sumOf { it.bytes })
     }
 
     /** [r]'s vector tile rows per zoom (empty when it has no vector item). */
