@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +47,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -118,7 +120,8 @@ private fun BoxScope.Controls() {
         if (NotificationPrompt.shouldAsk(context)) notificationAsk.launch(NotificationPrompt.PERMISSION) else BatteryExemption.onRecord(context)
     }
 
-    io.github.jasondorjeshort.dystopo.app.MapChrome { Box(Modifier.fillMaxSize()) { // T91: capped font scale
+    KeyboardLifts(TrackBar.naming && ui.recording) // T423: the name field stays above the keyboard
+    io.github.jasondorjeshort.dystopo.app.MapChrome { Box(Modifier.fillMaxSize().let { if (TrackBar.naming && ui.recording) it.imePadding() else it }) { // T91: capped font scale
         val density = androidx.compose.ui.platform.LocalDensity.current
         // T381: the bar's column as one layout ([TrackRow]): the chip row flowed at the width the layout rule chose for it
         // (beside the online column or across), and under it what hangs from it, right-aligned, 6 dp apart. Before T381 the
@@ -150,7 +153,7 @@ private fun BoxScope.Controls() {
                     // chip stay reachable; the chips above it (Hide and the record group) never scroll away.
                     val scroll = androidx.compose.foundation.rememberScrollState()
                     Panel((if (scroll.maxValue > 0) Modifier else Modifier.hideOnSwipe()).verticalScroll(scroll, enabled = scroll.maxValue > 0)) {
-                        BasicText(ui.activeName ?: "", style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+                        RecordingName(ui.activeId, ui.activeName) // T423: a tap renames it while it records
                         // T172: the recording's activity; a tap changes it (the recording then uses that activity's settings).
                         ActivityLine(ui.activeId, ui.activeName, ui.activeActivity)
                         // T260: the gaps bridged on the map, their count and time, after the live stats.
@@ -493,6 +496,88 @@ internal fun ImportList(tracking: Tracking, onDone: () -> Unit) {
     }
 }
 
+/** T423: the recording panel's name and its editor (ADR 0031: the owner's to adjust). */
+internal const val RENAME_RECORDING = "Rename this recording"
+internal const val NAME_SAVE = "Save"
+internal const val NAME_CANCEL = "Cancel"
+
+/**
+ * T423 (pure, tested): what the name editor's Save stores for the recording named [current]: the typed [text] trimmed, or
+ * null (nothing to store) when it is blank or unchanged.
+ */
+internal fun renamedTo(current: String?, text: String): String? = text.trim().takeIf { it.isNotEmpty() && it != current }
+
+/**
+ * T423 (the owner, 2026-12-02, "Tap name to rename"): the recording's name on its panel, in bold with a small pencil; a tap
+ * opens it in a field with Save and Cancel (the keyboard's Done saves too), its text selected so typing replaces it. The
+ * recording starts at once with its automatic name and is never paused or asked anything: the rename is the Tracks and
+ * routes screen's ([Tracking.rename], a synced field), on the recording's own id.
+ */
+@Composable
+private fun RecordingName(id: String?, name: String?) {
+    if (!TrackBar.naming || id == null) {
+        Row(
+            Modifier.clickable(enabled = id != null, onClickLabel = RENAME_RECORDING) { TrackBar.discardAsk = false; TrackBar.naming = true }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            BasicText(name ?: "", Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+            if (id != null) PencilMark()
+        }
+        return
+    }
+    val start = name ?: ""
+    var field by remember(id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(start, androidx.compose.ui.text.TextRange(0, start.length))) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(id) { runCatching { focus.requestFocus() } }
+    val save = {
+        TrackBar.naming = false
+        renamedTo(name, field.text)?.let { n -> Thread { tracker().rename(id, n) }.start() }
+    }
+    BasicTextField(
+        field, { field = it },
+        singleLine = true,
+        textStyle = TextStyle(color = Ink, fontSize = 15.sp),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
+        modifier = Modifier.widthIn(min = 160.dp).focusRequester(focus)
+            .border(1.dp, Ink.copy(alpha = 0.4f), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        Action(NAME_SAVE) { save() }
+        Action(NAME_CANCEL) { TrackBar.naming = false }
+    }
+}
+
+/**
+ * T423: while [on] (a name field open on the map: the recording panel's, the route card's), the window neither pans nor
+ * resizes for the keyboard on its own (the default panned the whole map up to the field's top edge, leaving the field's
+ * Save under the keys); the caller lifts its own column by the keyboard's height (`imePadding`), so the field and its
+ * Save and Cancel stay in view, upright and sideways. Put back as it was when [on] ends or the caller leaves.
+ */
+@Composable
+internal fun KeyboardLifts(on: Boolean) {
+    val window = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window ?: return
+    DisposableEffect(on, window) {
+        if (!on) return@DisposableEffect onDispose {}
+        val before = window.attributes.softInputMode
+        @Suppress("DEPRECATION") window.setSoftInputMode((before and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { window.setSoftInputMode(before) }
+    }
+}
+
+/** T423: a small pencil after the recording's name, saying the name can be changed (the name's own node carries the label). */
+@Composable
+private fun PencilMark() {
+    Canvas(Modifier.size(12.dp)) {
+        val w = size.width
+        val s = 1.6.dp.toPx()
+        drawLine(Link, Offset(w * 0.15f, w * 0.85f), Offset(w * 0.8f, w * 0.2f), strokeWidth = s * 1.6f)
+        drawLine(Link, Offset(w * 0.05f, w * 0.95f), Offset(w * 0.15f, w * 0.85f), strokeWidth = s)
+        drawLine(Link, Offset(w * 0.05f, w), Offset(w * 0.95f, w), strokeWidth = s * 0.6f)
+    }
+}
+
 /**
  * T172: a track's activity as a link ("On foot ›"; "Activity ›" when the track has none, an import for example); a tap
  * opens the activity picker for that track.
@@ -525,6 +610,9 @@ object TrackBar {
     /** T253: Discard's question is up on the paused panel. */
     var discardAsk by mutableStateOf(false)
 
+    /** T423: the recording's name is open for editing on its panel (a tap on the name; `POST /tracks/name?open=1`). */
+    var naming by mutableStateOf(false)
+
     fun closeList() {
         io.github.jasondorjeshort.dystopo.app.tracks.TracksUi.close()
     }
@@ -533,6 +621,7 @@ object TrackBar {
     fun hide() {
         open = false
         discardAsk = false
+        naming = false
         closeList()
     }
 }
@@ -543,7 +632,7 @@ object TrackBar {
  */
 internal val TRACK_BAR_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(
     io.github.jasondorjeshort.dystopo.app.help.HelpText("tracks.bar", "Recording tracks", "The map, top right: Tracks, then the bar", show = { TrackBar.open = true }) {
-        "Record starts a track; it goes on with the screen off. " +
+        "Record starts a track; it goes on with the screen off. Tap its name on the panel to rename it; it keeps recording. " +
             "Pause holds it; then Resume goes on, or Finish ends it and keeps it in Tracks and routes; " +
             "Discard deletes it, after asking. Hide, Back or a swipe on the panel puts the bar away; the " +
             "recording goes on, its distance in red on the chip. Waypoint marks where you are."

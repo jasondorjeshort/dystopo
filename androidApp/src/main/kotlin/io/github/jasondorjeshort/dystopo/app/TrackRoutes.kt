@@ -40,6 +40,9 @@ import io.github.jasondorjeshort.dystopo.store.TrackSummary
  *   encoded `value`). The activity picker's and the battery card's routes: [io.github.jasondorjeshort.dystopo.app.tracking.ActivityPicker.handle],
  *   [io.github.jasondorjeshort.dystopo.app.tracking.BatteryExemption.handle].
  * - `POST /tracks/stop`, `POST /tracks/pause`, `POST /tracks/resume`.
+ * - T423: `POST /tracks/name?open=1|0` opens or closes the recording panel's name editor, as a tap on the name and its
+ *   Cancel do (the bar unfolds); `POST /tracks/name?name=<text>` is the editor's Save (the recording goes on; 409 when
+ *   nothing records, 400 for a blank name). Both answer `naming` (the editor is open), `id` and `name` (the store's).
  * - T180, the way back of the recording ([io.github.jasondorjeshort.dystopo.app.nav.WayBackClock]): `GET /tracks` `wayBack`
  *   (null when nothing records) is `GET /nav/turnaround`'s free-tracking reading: `anchor` (`source` `start` | `walk` |
  *   `here`, `index` of the recording's point, `lat`, `lon`, `timeMs`, the card's `line`, `override`), `retrace`
@@ -243,6 +246,21 @@ object TrackRoutes {
                 val activity = p.s("activity")?.let { io.github.jasondorjeshort.dystopo.model.Activity.of(it.lowercase()) ?: return Response.json(mapOf("error" to "activity must be foot, bike, road, rail, boat or air"), 400) } // T172
                 val s = t.start(p.s("name"), mode, activity)
                 return Response.json(mapOf("started" to summaryJson(s), "service" to t.serviceState))
+            }
+            "POST" to "/tracks/name" -> { // T423: the recording panel's name editor
+                val id = t.call { t.recorder.activeId } ?: return Response.json(mapOf("error" to "not recording"), 409)
+                val name = p.s("name")
+                when {
+                    name != null -> {
+                        if (name.isBlank()) return Response.json(mapOf("error" to "name is blank"), 400)
+                        app.map.onMain { io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.naming = false }
+                        t.rename(id, name)
+                    }
+                    p.s("open") == "1" -> app.map.onMain { io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.open = true; io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.naming = true }
+                    p.s("open") == "0" -> app.map.onMain { io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.naming = false }
+                    else -> return Response.json(mapOf("error" to "open=1|0 or name= required"), 400)
+                }
+                return Response.json(mapOf("naming" to app.map.onMain { io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.naming }, "id" to id, "name" to t.call { t.store.summary(id)?.name }))
             }
             "POST" to "/tracks/stop" -> {
                 val s = t.stop() ?: return Response.json(mapOf("error" to "not recording"), 409)

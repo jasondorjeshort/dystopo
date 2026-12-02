@@ -81,6 +81,10 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  * `POST /route/water?open=`, unchanged). `POST /route/details?open=1|0` opens or folds the row as a tap does and stores it;
  * answers `tripDetails`.
  * - `POST /route/more?open=1|0`: opens or closes the card's three-dot overflow (a tap on it); answers `card`.
+ * - T423: `POST /route/savename?open=1|0` is the card's Save (the name field opens, filled with the automatic name once
+ *   worked out) or the field's Cancel; `POST /route/savename?name=<text>` types that name in the field and Saves (the route is
+ *   kept under it; `name=` empty keeps the automatic name, as an untouched field does). 409 with no route on the card.
+ *   Answers `card` (`card.saveName`: `open`, `text`, `auto`, `edited`; `card.actions` holds the field's Save and Cancel).
  * - `POST /route/lines?holdMs=<n>`: the next water and terrain computations wait `n` ms first (0 clears), so the working
  *   state can be read and viewed; answers `holdMs`. An answer already computed for the same points still shows at once.
  * T65: `route` (in `POST /route` and `GET /route`) has the route's one set of numbers, distance, `ascentM`,
@@ -182,6 +186,22 @@ object RouteRoutes {
             "POST" to "/route/more" -> { // T217: the card's three-dot overflow
                 val open = when (r.query["open"]) { "1", "true" -> true; "0", "false" -> false; else -> return bad("open=1|0 required") }
                 app.map.onMain { RouteSession.moreOpen = open }
+                Response.json(RouteSession.cardJson())
+            }
+            "POST" to "/route/savename" -> { // T423: the card's Save and its name field
+                val name = r.query["name"]
+                val open = r.query["open"]
+                if (name == null && open !in listOf("1", "0")) return bad("open=1|0 or name= required")
+                val ok = app.map.onMain {
+                    val p = RouteSession.plan?.takeIf { RouteSession.phase == "route" } ?: return@onMain false
+                    when {
+                        name != null -> io.github.jasondorjeshort.dystopo.app.routing.RouteSaveUiState.save(p, name)
+                        open == "1" -> io.github.jasondorjeshort.dystopo.app.routing.RouteSaveUiState.open(p, RouteSession.from, RouteSession.to)
+                        else -> io.github.jasondorjeshort.dystopo.app.routing.RouteSaveUiState.close()
+                    }
+                    true
+                }
+                if (!ok) return Response.json(mapOf("error" to "no route on the card"), 409)
                 Response.json(RouteSession.cardJson())
             }
             "POST" to "/route/lines" -> { // T217: holds the water and terrain computations, to see the card's working state

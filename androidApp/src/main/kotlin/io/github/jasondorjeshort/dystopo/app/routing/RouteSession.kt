@@ -690,13 +690,13 @@ object RouteSession {
         if (p != null && isEveryday(p.route.points)) return linkedMapOf<String, Any?>(
             "headline" to PaceSettings.headline(p), "drawnHeadline" to BottomPanels.routeCardHeadline,
             "basis" to PaceSettings.secondLine(p),
-            "actions" to CardActions.of(phase, canTryCrow()).map { it.json() }, "moreOpen" to moreOpen,
+            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p)).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
             "lines" to linkedMapOf("water" to EVERYDAY_JSON, "exposure" to EVERYDAY_JSON, "bestStart" to EVERYDAY_JSON, "pastEffort" to EVERYDAY_JSON),
         ) + fuelJson
         return linkedMapOf(
             "headline" to p?.let { PaceSettings.headline(it) }, "drawnHeadline" to BottomPanels.routeCardHeadline,
             "basis" to p?.let { PaceSettings.secondLine(it) },
-            "actions" to CardActions.of(phase, canTryCrow()).map { it.json() }, "moreOpen" to moreOpen,
+            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p)).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
             "lines" to linkedMapOf(
                 "water" to if (p == null) LineState.NONE_JSON else RouteWater.lineJson(p.route.points, units),
                 "exposure" to if (p == null) LineState.NONE_JSON else RouteExposure.lineJson(p.route.points, p.mode, units),
