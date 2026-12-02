@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
             // T332: what the map says about its maps ([MapMessage]): asked again every half second, since the view moves,
             // the packs reopen and areas finish downloading; the boxes are in memory and the camera is read here, on the UI thread.
             var message by remember { mutableStateOf<MapMessage?>(FirstRun.mapMessage(app, null)) }
+            var blank by remember { mutableStateOf(true) } // T418: nothing draws at the view but the overview
             LaunchedEffect(Unit) {
                 var current: TileService? = null
                 while (true) {
@@ -140,15 +141,18 @@ class MainActivity : ComponentActivity() {
                         current = t
                         attribution = withContext(Dispatchers.Default) { attribution(t) }
                     }
-                    val view = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineView.currentOnMain(app)?.bounds }.getOrNull()
+                    val current = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineView.currentOnMain(app) }.getOrNull()
+                    val view = current?.bounds
                     val m = FirstRun.mapMessage(app, view)
                     FirstRun.lastView = view
                     FirstRun.lastMessage = m
+                    FirstRun.lastSource = current?.source
                     message = m
+                    blank = current?.source?.let { MapMessage.blank(it) } ?: true
                     Foreground.delay(500) // T150: paused while the app is in the background
                 }
             }
-            MapScreen(mapView, attribution, message)
+            MapScreen(mapView, attribution, message, blank)
         }
 
         StartupTrace.mark("permissions")
@@ -264,7 +268,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage?) {
+private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage?, blank: Boolean) {
     // T332: Recentre, the scale bar and the view switch hide only on a phone that holds no map with nothing online.
     val controls = message?.hidesControls != true
     // T228: StartupTrace.composing names the first composition's steps, so a long splash is attributed (marks only, until the first frame).
@@ -308,7 +312,7 @@ private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage
         if (controls) io.github.jasondorjeshort.dystopo.app.controls.ScaleBar() // T101: scale bar lower left, above the credit line and the bottom panels
         if (controls) io.github.jasondorjeshort.dystopo.app.controls.MapViewSwitch() // T309, T315: "Map | Horizon" at its anchor, the bottom-left corner (`controls/ViewSwitch.kt`)
         StartupTrace.composing("compose FirstRunCard")
-        io.github.jasondorjeshort.dystopo.app.firstrun.FirstRunCard(message) // T79: the first-run card (no map held), else the no-map line; T332: or the outside line
+        io.github.jasondorjeshort.dystopo.app.firstrun.FirstRunCard(message, blank) // T79: the first-run card (no map held), else the no-map line; T332: or the outside line
         StartupTrace.composing("compose UpdateOverlay")
         io.github.jasondorjeshort.dystopo.app.update.UpdateOverlay() // T83: "Update to <version>" (Install, Not now) or why an update was refused
         io.github.jasondorjeshort.dystopo.app.aircraft.AircraftOverlay() // T311: the Flights layer's card (over the bottom controls) and status line

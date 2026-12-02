@@ -85,7 +85,7 @@ def summarize(reads):
     return {
         "map": {"noPack": get(fr, "noPack"), "mapMessage": get(fr, "mapMessage"), "viewInside": get(fr, "viewInside"),
                 "textShown": get(fr, "textShown"), "actionShown": get(fr, "actionShown"), "cardVisible": get(fr, "cardVisible"),
-                "mapHolds": get(fr, "mapHolds")},
+                "mapHolds": get(fr, "mapHolds"), "blank": get(fr, "blank")},  # T418: nothing draws but the overview
         "chip": {"text": get(on, "chip", "text"), "source": get(on, "chip", "source"), "dot": get(on, "chip", "dot"),
                  "hidden": get(on, "chip", "hidden"), "offerDownload": get(on, "offerDownload"), "state": get(on, "state")},
         "rows": [{"id": r.get("id"), "state": r.get("state"), "detail": [d for d in (r.get("detail") or []) if isinstance(d, str) and len(d) <= 60]}
@@ -388,7 +388,7 @@ def assertions(table):
 # cold start (so nothing kept from the phases answers): the place inside both maps read with the fine map off, then on again
 # with no restart (the app's pid the same), then with both maps off; both are put back on at the end, whatever failed. With
 # the fine map off every reader is on the wide one (the maps in use, the Horizon's and the Panorama's terrain); on again the
-# fine one is read again; both off, the map says "No offline map covers this view" with its action, never the first-run
+# fine one is read again; both off, the map says "No offline map here" with its action, never the first-run
 # card, and Storage still counts both maps (with the online sources off as well, put back at the end: the network off alone
 # leaves the phone's own reading of the sources counted as drawing). Depends on nothing an earlier part leaves: it switches
 # the network off and restarts the app itself; it needs only the fixture this part installed.
@@ -491,7 +491,9 @@ def t342_assertions(table):
                 out.append({"what": "T342:restarted", "pids": [before, r.get("pid")]})
         if case == "both-off":
             m = sm.get("map") or {}
-            if in_use or m.get("mapMessage") != "outside" or not m.get("actionShown") or m.get("noPack") or m.get("cardVisible"):
+            # T418: the line shows only where nothing draws but the overview (`blank`); where tiles viewed earlier draw, none.
+            line_ok = bool(m.get("actionShown")) if m.get("blank") is not False else not m.get("actionShown")
+            if in_use or m.get("mapMessage") != "outside" or not line_ok or m.get("noPack") or m.get("cardVisible"):
                 out.append({"what": "T342:both-off-message", "inUse": in_use, "map": m})
     return out
 # end T342
@@ -1112,7 +1114,7 @@ def t368_assertions(table):
 # (T368's rule; `GET /holdings` names the cache there, ranking it by the source's depth: T368's follow-up). Then search (`GET /search`, the index built first) for a name in
 # the coarse map from a point inside it only (found, `vector`) and from outside both (a sentence, no `vector`), each phase.
 # Last, offline with no server and the phone's own reading of the sources on (T342's and T332's follow-up): both maps off,
-# the map says "No offline map covers this view" outside them and the chip "a map here is off" over them. Pinned: it switches
+# the map says "No offline map here" outside them and the chip "a map here is off" over them. Pinned: it switches
 # the network and restarts the app itself and empties the caches; the server, direct reading and the maps' off switches are
 # read first and put back; the clock only in its waits. It depends on no earlier part, only on the fixture this part installed.
 T359_ZOOMS = [12, 7.5]

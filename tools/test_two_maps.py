@@ -191,6 +191,15 @@ t342_bad["rows"][0]["storageBytes"] = {W: 10, F: None}
 assert sorted(f["what"] for f in part.t342_assertions({"t342": t342_bad})) == sorted([
     "T342:switch", "T342:rows-off", "T342:storage", "T342:fine-off-inUse", "T342:fine-off-horizon", "T342:on-again-inUse",
     "T342:on-again-horizon", "T342:on-again-panorama", "T342:restarted", "T342:both-off-message"]), part.t342_assertions({"t342": t342_bad})
+# T418: where tiles viewed earlier draw (`blank` false) the outside message has no line; a line there is the bug.
+def t418_both_off(blank, action):
+    r = t342_row("both-off", [], None, None, {W: True, F: True}, pid=4343, message="outside", action=action)
+    r["summary"]["map"]["blank"] = blank
+    return {"t342": {"switches": [], "rows": t342_good["rows"][:2] + [r]}}
+assert part.t342_assertions(t418_both_off(False, None)) == []
+assert part.t342_assertions(t418_both_off(True, "Offline maps")) == []
+assert [f["what"] for f in part.t342_assertions(t418_both_off(False, "Offline maps"))] == ["T342:both-off-message"]
+assert [f["what"] for f in part.t342_assertions(t418_both_off(True, None))] == ["T342:both-off-message"]
 # end T342
 
 # T343's block: the three cards (held coarser, nothing new, nothing held) and the chip and the button agreeing in every row.

@@ -54,8 +54,6 @@ private val Accent = Color(0xFF7A4E2D)
 private val Line = Color(0xFFE2D8C6)
 private val Red = Color(0xFFB0302A)
 private val Link = Color(0xFF2C7BB6)
-/** T332: the outside line's action, darker than [Link] so it reads at 4.5:1 or more over the translucent paper (about 7:1). */
-private val DeepLink = Color(0xFF1B5E8C)
 
 private class CardUi(val server: String,val progress: String?, val importing: Boolean, val direct: Boolean, val notice: String? = null)
 
@@ -71,7 +69,7 @@ private class CardUi(val server: String,val progress: String?, val importing: Bo
  * in the height the rule gives it, and what still does not fit is hidden by the rule's ladder with its reason.
  */
 @Composable
-fun FirstRunCard(message: MapMessage?) {
+fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
     ImportPickerHost()
     val app = DystopoApp.instance
     var tick by remember { mutableStateOf(0) }
@@ -110,38 +108,35 @@ fun FirstRunCard(message: MapMessage?) {
     FirstRunCardState.yieldedTo = if (noPack && !FirstRun.dismissed && cardsBelow) "bottomCards" else null
     Box(Modifier.fillMaxSize()) {
         if (!show) {
-            // After "Not now" with nothing held and nothing online, the no-map text; T332: with maps held and the view
-            // outside every one (nothing online), the outside line and the way to Offline maps.
+            // After "Not now" with nothing held and nothing online, the no-map text, centred; T332: with maps held and the view
+            // outside every one (nothing online), the outside line and the way to Offline maps (T418: a small notice, [MapHint]).
             val clear = !PacksUi.visible && !SettingsUi.visible && !cardsBelow
             val text = when {
                 !clear -> null
                 message == MapMessage.NOTHING_HELD -> io.github.jasondorjeshort.dystopo.app.MainActivity.NO_PACK
-                message == MapMessage.OUTSIDE -> OUTSIDE_TEXT
+                message == MapMessage.OUTSIDE && blank -> OUTSIDE_TEXT // T418: only where nothing draws ([MapMessage.blank])
                 else -> null
             }
             val action = if (text == OUTSIDE_TEXT) OUTSIDE_ACTION else null
             FirstRunCardState.text = text
             FirstRunCardState.action = action
-            if (text != null) {
+            if (text != OUTSIDE_TEXT) FirstRunCardState.hintRectPx = null
+            if (text == OUTSIDE_TEXT) {
+                // T418 (the owner, 2026-12-01): the outside line is a small notice at the bottom edge ([MapHint]), never over the map's middle.
+                MapHint()
+            } else if (text != null) {
                 Column(
                     Modifier.align(Alignment.Center).padding(24.dp).background(Color(0xEEFFFCF5), RoundedCornerShape(8.dp)).padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     BasicText(text, style = TextStyle(color = Ink, fontSize = 16.sp, textAlign = TextAlign.Center))
-                    if (action != null) {
-                        BasicText(
-                            action,
-                            Modifier.heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) { PacksUi.visible = true }
-                                .wrapContentHeight().padding(horizontal = 12.dp),
-                            style = TextStyle(color = DeepLink, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
-                        )
-                    }
                 }
             }
             return@Box
         }
         FirstRunCardState.text = null
         FirstRunCardState.action = null
+        FirstRunCardState.hintRectPx = null
         // T320: the layout rule places and sizes the card (`OverlayLayout`, a bottom card under the whole top block, the
         // lower controls standing on it) through its control node; the paddings here only hold it for the first frame,
         // before the rule has measured it: under the search box (T220), above the update offer (T106) and the switch (T315).
