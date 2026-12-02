@@ -15,3 +15,5 @@ Anchors: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/contr
 
 ## Open
 - The zoom-out losing focus may be its own bug; reproduce first.
+
+Came up again: 2026-12-02, the owner, after a flight: "With the recenter button. First recenters with no zoom change, second click takes you to default zoom. I think. A bit awkward for the 1 and 2 button forms. I still think there should be different 1 2 3 and 4 button forms." (the earlier discussion is in the bug-wave session's logs, which the owner will bring).

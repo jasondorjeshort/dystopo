@@ -30,6 +30,8 @@ Elevation is one rule (ADR 0066: `TileService`, `TerrainRead`, `PointRead`). Nam
 6. Search reads packs and areas only, no online names, no cache (T39, T377): never stated as a decision.
 7. Routing reads packs only: documented (ADR 0066 out of scope; ADR 0073).
 8. **Range.** The owner, 2026-12-02, beside a large airport on the plains: the Horizon view showed no mountains while the Panorama named peaks 63 miles away. The Horizon view's terrain stops at `Horizon.DEFAULT_RANGE_M`, 30 km (`HorizonData.kt:103`, `shared/.../dem/Horizon.kt:501`), while the Panorama reads to the `viewRange` setting (to 100 km, `PanoramaData.kt` KDoc); only that KDoc says so, with no reason. Under ADR 0077 the Horizon view takes the same range.
+9. **Updating.** The owner, 2026-12-02, after a flight: "Pano view updating seems very different from horizon view. Slower and the poi's still disappear." Likely the range and zoom plan of item 8 (the Panorama reads farther, at a coarser plan); measure both views' read time and names kept across a move once item 8 is fixed.
+10. **Compass.** The owner, 2026-12-02: "Odd but even the compass seems different in pano vs horizon view. Horizon view actually points the right direction but pano can be way off. This may be an issue with accuracy at different phone orientations." The two views may read the heading from different sensors or with different handling of the phone held upright versus flat; unaudited.
 
 ## Next
 
