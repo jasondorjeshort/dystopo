@@ -11,7 +11,8 @@ import io.github.jasondorjeshort.dystopo.gnss.GnssCases
  *   band, the plot's `rotationDeg` and `orientation`, `followsHeading`, `horizonDrawn`, `sunDrawn`, `night`), the GNSS
  *   (`holders`, `engine`, `error`, `permission`, `source`: `device` or `injected:<case>`, `statusCallbacks`, `fixes`,
  *   `statusAgeMs`), `summary` (`inView`, `used`, `best4`, `best4Mean`, `constellations`, `bands`, `bandLine`,
- *   `accuracyM`, `fixAgeMs`, `ttffMs`: the app's own first fix, `engineTtffMs`), `bandLine` (as the view words it),
+ *   `accuracyM`, `fixAgeMs`, `ttffMs`: the app's own first fix, `engineTtffMs`; T429: `position`, `lat`, `lon`, `provider`
+ *   of the one position the summary describes), `bandLine` (as the view words it),
  *   `satellites` (the list's order, each with `behindTerrain`), `horizon` (`source`: what answered in the terrain line's words, T340: `offline map`, `2 offline maps and the online source`; `terrain`: the merged read's `maps`, `online`, `complete`, `cells`; `zoom`,
  *   `ms`, `stepDeg`, `eyeHeightM`, `groundM`, `highestDeg`, `highestBearingDeg`, `highestDistanceM`, `angleDeg`: one per
  *   degree from true north) or null with `horizonReason`, `orientation`, `headingDeg`, `check` (`state`, `seconds`,

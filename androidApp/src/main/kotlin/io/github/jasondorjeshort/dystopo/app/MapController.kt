@@ -553,6 +553,8 @@ class MapController {
         flagged: Boolean = false,
     ) {
         val terrain = origin == Origin.TERRAIN
+        // T429: every fix the map hears is offered to the one position (the recorder's in [onRecorder], in the background too).
+        if (origin != Origin.RECORDER) Position.offer(loc, if (terrain) "estimate" else if (injectedLocation) "inject" else "map", injected = !terrain && injectedLocation)
         if (origin == Origin.MAP) {
             if (!injectedLocation) io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource.onMapFix(loc) // T203
             // T251: while a recording takes fixes, the recorder's kept fixes drive the puck ([onRecorder]), so the puck and the
@@ -653,7 +655,9 @@ class MapController {
     private fun aheadOf(loc: Location, flying: Boolean = flying()): io.github.jasondorjeshort.dystopo.readout.FixAhead.Ahead =
         io.github.jasondorjeshort.dystopo.readout.FixAhead.of(
             loc.latitude, loc.longitude, if (loc.hasSpeed()) loc.speed.toDouble() else null, if (loc.hasBearing()) loc.bearing.toDouble() else null,
-            SystemClock.elapsedRealtime() - fixElapsedMs(loc), flying,
+            SystemClock.elapsedRealtime() - fixElapsedMs(loc),
+            // T429 (ADR 0077): a network or passive fix is never moved ahead, on the puck as in the views.
+            flying && io.github.jasondorjeshort.dystopo.readout.PositionRule.movesAhead(io.github.jasondorjeshort.dystopo.readout.FixKind.of(loc.provider, "map")),
         )
 
     /** T409: a copy of [loc] at [ahead]'s position, its time and elapsed stamp advanced by the age used (speed, course, accuracy and height kept). */
@@ -665,20 +669,15 @@ class MapController {
     }
 
     /**
-     * T409, for T408 and any reader that wants where the phone is *now* rather than where its last fix was. Off Flying it
-     * is [lastLocation] itself (the raw fix, the same object). Under Flying ([flying]: the readout's activity is
-     * `Activity.AIR`) it is a copy of the fix moved along the fix's own course by its own speed for its age at this call
-     * (`FixAhead`: the age capped at 10 s; moved only at 20 m/s or more and with a course; else the raw fix again), its
-     * time and elapsed stamp advanced by the age used. [lastLocation] is never changed (waypoints, navigation, the
-     * recorder and the other readers keep the raw fix). A terrain estimate is never moved. Null before the first fix.
-     * Any thread; one geodesic step.
+     * T409, for T408 and any reader that wants where the phone is *now* rather than where its last fix was. T429: the one
+     * position's choice ([Position.now]: every listener's newest fix, a GPS fix winning over a network fix for 10 s; never
+     * the terrain estimate), not [lastLocation]. Off Flying it is that fix as taken. Under Flying ([flying]: the readout's
+     * activity is `Activity.AIR`) a GPS-class fix is a copy moved along its own course by its own speed for its age at this
+     * call (`FixAhead`: the age capped at 10 s; moved only at 20 m/s or more and with a course; else the fix again), its
+     * time and elapsed stamp advanced by the age used; a network fix is never moved ahead. [lastLocation] (the puck's) is
+     * never changed. Null before the first fix. Any thread; one geodesic step.
      */
-    fun positionNow(): Location? {
-        val loc = lastLocation ?: return null
-        if (loc.provider == io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource.SOURCE) return loc
-        val a = aheadOf(loc)
-        return if (a.moved) movedTo(loc, a) else loc
-    }
+    fun positionNow(): Location? = Position.now()
 
     /** T409: `GET /readout` > `ahead`: the fix moved up to now, at this call and at the puck's last draw. Any thread. */
     fun aheadJson(): Map<String, Any?> {
@@ -724,6 +723,7 @@ class MapController {
             // plausible (a fix seconds old), else now: so a recorded flight is moved up to now as a live one is.
             elapsedRealtimeNanos = recordedElapsedMs(kept) * 1_000_000
         }
+        Position.offer(loc, "recorder", injected = injectedLocation) // T429: the one position, in the background too
         main.post {
             if (!Foreground.started) {
                 pendingRecorded = loc to flagged
@@ -911,11 +911,13 @@ class MapController {
      */
     fun injectLocation(
         lat: Double, lon: Double, accuracy: Float, bearing: Float?,
-        altM: Double? = null, speed: Float? = null, lagMs: Long = 0,
+        altM: Double? = null, speed: Float? = null, lagMs: Long = 0, provider: String? = null,
     ): Map<String, Any?> {
         // T409: the height, speed and course a fix carries, and its age: [lagMs] before now, as a real fix arrives late.
         val lag = lagMs.coerceAtLeast(0)
-        val loc = Location("dystopo-debug").apply {
+        // T429: `provider` gps or network names the fix as that provider's (a GPS one reaches the GNSS view's own fix too).
+        val name = when (provider?.lowercase()) { "gps" -> LocationManager.GPS_PROVIDER; "network" -> LocationManager.NETWORK_PROVIDER; "passive" -> LocationManager.PASSIVE_PROVIDER; else -> "dystopo-debug" }
+        val loc = Location(name).apply {
             latitude = lat
             longitude = lon
             this.accuracy = accuracy
@@ -927,6 +929,7 @@ class MapController {
         }
         FixAges.record(loc) // T409
         injectedLocation = true
+        if (name == LocationManager.GPS_PROVIDER) io.github.jasondorjeshort.dystopo.app.gnss.Gnss.injectFix(loc) // T429
         onMain {
             stopDeviceLocation()
             onFix(loc)
@@ -937,6 +940,7 @@ class MapController {
     /** Ends injection: the puck follows the device's own fixes again (when permitted). */
     fun useDeviceLocation(): Map<String, Any?> {
         injectedLocation = false
+        Position.clearInjected() // T429
         onMain { startDeviceLocation() }
         return locationJson()
     }

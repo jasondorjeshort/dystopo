@@ -23,7 +23,8 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   `tiltDeg`, `fovDeg`, `opening`: where the opening's bearing came from, `peak`, `heading`, `heading-late`, `north`, T426 `heading-rotated`),
  *   `plot` (`rectPx` in the Compose root, `widthPx`, `heightPx`, `dp`, `widthDp`, `heightDp`, `levelY` (px from the plot's
  *   top, null off the view), `zoomButtonsPx` (in the Compose root, as `rectPx`)), `drawn` (the
- *   layout, the place line, the layers, the steps wanted), `place` (`point`, `placeLine`), `range` (`viewRangeKm`),
+ *   layout, the place line, the layers, the steps wanted; T429: `placeNote`, `position`), `place` (`point`, `placeLine`;
+ *   T429: `note`, the line on a coarse or old fix, and `position`, `lat`, `lon`, `provider` of the one position), `range` (`viewRangeKm`),
  *   `names` (each placed: `name`, `x`, `y`, `markX`, `markY`, `dominant`, `distanceKm`, `bearingDeg`, `angleDeg`, `leader`),
  *   `leftOut` (`name`, `reason`: `behind the viewer`, `off the view`, `no room`), `dominant` and `closest` (the candidates'),
  *   `tape` (`tickStepDeg`, `labelStepDeg`, `labels`), `work` (the place's terrain: `tiles`, `bytes`, `network` (T340: the
@@ -313,7 +314,7 @@ object PanoramaRoutes {
         val place = PanoramaData.kept.firstOrNull()
         val fix = Gnss.position()
         val point = HorizonUi.point
-        val line = HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units)
+        val line = HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429
         val ranked = place?.peaks?.ranked.orEmpty()
         val open = HorizonUi.open && HorizonUi.view == SkyView.PANORAMA
         return linkedMapOf(
@@ -349,6 +350,7 @@ object PanoramaRoutes {
             "place" to linkedMapOf(
                 "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) },
                 "placeLine" to line.text, "moved" to line.moved,
+                "note" to line.note, "position" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429: the one position it stands on
             ),
             "range" to linkedMapOf("viewRangeKm" to AppSettings.viewRangeKm),
             "selected" to HorizonUi.selected,

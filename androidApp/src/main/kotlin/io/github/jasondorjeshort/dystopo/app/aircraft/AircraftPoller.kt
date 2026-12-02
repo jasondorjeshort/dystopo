@@ -338,9 +338,12 @@ object AircraftPoller {
 
     // --- the phone's position, its undulation ---
 
-    /** Where the phone is (the map's last fix), its height above EGM2008 and the undulation the fix measures. */
+    /**
+     * Where the phone is, its height above EGM2008 and the undulation the fix measures. T429: the one position
+     * (`app/Position.now`, as the Horizon view's Flights layer reads it through `Gnss.position()`), not the map's last fix.
+     */
     fun observer(): Observer? {
-        val l = DystopoApp.instance.map.lastLocation ?: return null
+        val l = io.github.jasondorjeshort.dystopo.app.Position.now() ?: return null
         return Observer(l.latitude, l.longitude, msl(l) ?: 0.0, undulation(l))
     }
 
@@ -351,7 +354,7 @@ object AircraftPoller {
     }
 
     /** The fix's ellipsoid height minus its mean-sea-level altitude (API 34; LocationSource.kt), or the debug override. */
-    private fun undulation(l: Location? = DystopoApp.instance.map.lastLocation): Double? {
+    private fun undulation(l: Location? = io.github.jasondorjeshort.dystopo.app.Position.now()): Double? { // T429
         undulationOverride?.let { return it }
         l ?: return null
         if (Build.VERSION.SDK_INT >= 34 && l.hasAltitude() && l.hasMslAltitude()) return l.altitude - l.mslAltitudeMeters

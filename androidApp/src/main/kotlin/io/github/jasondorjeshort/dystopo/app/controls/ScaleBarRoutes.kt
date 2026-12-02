@@ -57,6 +57,8 @@ import io.github.jasondorjeshort.dystopo.app.Response
  * - `POST /readout/reset`: forgets every input (between replays); answers like `GET`.
  * - `POST /readout/stations[?url=<endpoint>]` (T173's test hook): the weather station fetch reads `url` instead of the
  *   registry's (`url=` empty restores it), forgets the stations and fetches at the next refresh; answers the URL.
+ * - T429 `GET /readout` › `position` (`lat`, `lon`, `provider`, `ageMs`, `accuracyM`: the glance line's, the one position's
+ *   choice, `app/Position.kt`) and `lastFed` (`lat`, `lon`, `source`: the fix the estimator took last).
  * - T178 `GET /readout` › `trend` ([io.github.jasondorjeshort.dystopo.app.readout.PressureWatch.json]): the barometer's
  *   trend and the pressure-fall warning: `setting` (`code`, `label`, `thresholdHPa`), `sampling` (`recording`,
  *   `barometerSwitch`, `present`, `trendWanted`), `synthetic`, `minutes` (one value a minute while a track records),

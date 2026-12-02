@@ -75,8 +75,14 @@ degrees, N E S W with north marked, and the land's skyline as a band; it turns w
 
 Each toggle is a synced switch (`horizonSatellites`, `horizonPeaks`, `horizonSun`, T419's `horizonTowns`, `app.` in the sync log; on by
 default; no settings row: the buttons set them through `SettingsRoutes.apply`). With Satellites off the GNSS is not
-held (`GET /horizon` `gnss.held` false, `engine` off) and the view follows the map's own fix (`Gnss.position`): the
-skyline, the peaks and the sun move after `POST /location`. With every layer off the plot shows the skyline alone.
+held (`GET /horizon` `gnss.held` false, `engine` off). Either way the view stands on the one position (T429, ADR 0077:
+`Gnss.position` reads `app/Position.kt`, every listener's newest fix, a GPS fix winning over a network fix only while
+younger than 10 s; before T429, with Satellites on, the GNSS listener's own GPS fix, never aged, so after a flight the
+view kept a fix an hour old while the map showed the network's): the skyline, the peaks and the sun move after
+`POST /location`. On a coarse fix (accuracy past 100 m, or a network fix with none) the place line reads "Approximate
+position, ±3 km" (the accuracy in the user's units) in place of "Your location", and on a fix a minute old or more its
+age ("Last fix 1 h ago"; both: "Approximate position, ±3 km, 1 h ago"); the Panorama then shows the line too (at the
+fix it otherwise shows none), and the List. With every layer off the plot shows the skyline alone.
 
 **The terrain's horizon** is T307's: `Horizon.sweep` at the position (1 degree bearings, eye height 1.7 m, 30 km), on a
 thread of its own, kept with the terrain it read until the position moves 100 m. T415: while the view follows a moving
@@ -361,7 +367,8 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
   "Looking down" (frame `horizon-down`), T424's reopening at a second place (frame `horizon-down-first`), "Looking up",
   the fix back at Paradise, "Map".
 - **The position under Flying** is T409's `MapController.positionNow()` (the fix moved along its course and speed for its
-  age, at most 10 s, from 20 m/s), read by `Gnss.position` through the map's fix; off Flying the raw fix.
+  age, at most 10 s, from 20 m/s), read by `Gnss.position`; off Flying the raw fix. T429: both are the one position's
+  (`Position.now()`), and a network fix is never moved ahead.
 
 ## Flights (T312)
 

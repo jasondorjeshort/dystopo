@@ -36,6 +36,13 @@ Parts:
                Flights section offline (`horizon-flights-offline`); both put back.
                T314: in the `flights` step, the Flight tracking: Route lines row (frame `flights-route-lines-row`) and
                its help pop-up (`flights-route-lines-help`), read before Flight tracking is turned on.
+               T429: the `position-agree` step (position_agree_step, on the debug build beside the release one): with
+               Satellites on and the Horizon view open, a GPS fix at Rainier an hour old (`provider=gps&lagMs=3600000`)
+               then a network fix at Mont Blanc (`provider=network&accuracy=3000`): GET /position, the readout, the
+               Horizon view, the Panorama, the List, the GNSS summary and the viewshed from the position all name the
+               network fix at Mont Blanc, and the sky views' place line reads "Approximate position, ..." (frames
+               `position-agree-horizon`, `position-agree-panorama`); then a fresh GPS fix brings every one back to `gps`
+               (frame `position-agree-gps`).
                --feature-steps runs only the steps named. T353: --features-half map runs install-map to drive, sky
                install-map then horizon to horizonflights (the sweep's parts `features` and `features-sky`).
   flights      (T311, debug build: --serial, --port) the Flights layer on the replay fixture
@@ -3569,8 +3576,8 @@ def part_horizonflights(args):
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed")
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree")
 
 
 def feature_half(half):
@@ -3867,7 +3874,8 @@ def part_features(args):
                      ("peaks-tiles", lambda: peaks_tiles_step(dev, args)),  # T378
                      ("viewshed", lambda: viewshed_step(dev, args)),  # T396
                      ("peaks-online", lambda: peaks_online_step(dev, args)),  # T403
-                     ("peaks-viewed", lambda: peaks_viewed_step(dev, args))):  # T425
+                     ("peaks-viewed", lambda: peaks_viewed_step(dev, args)),  # T425
+                     ("position-agree", lambda: position_agree_step(dev, args))):  # T429
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -6874,6 +6882,162 @@ def horizon_down_step(dev):
             **({} if ok else {"error": "not flipped" if not flipped else "no look line" if not line else "Looking up did not turn it back" if not back_up
                               else "the view did not close" if not closed else "no first frames grabbed" if not first_frames else f"{sky_frames} first frames show the disc as sky"})}
 # end T408
+
+
+# T429
+# --- features-sky: one position for every view (T429, ADR 0077 decision 2), on the debug build -----------------------
+# The owner after a flight: the map showed the network's position while the Horizon view and the Panorama kept a GPS fix
+# an hour old and far away. Public places only (areas.json `rainier`, `montblanc`).
+POSITION_GPS_AT = (46.786, -121.736)  # Paradise, Rainier
+POSITION_NET_AT = (45.923, 6.869)  # Chamonix, under Mont Blanc
+POSITION_APPROX = r"^Approximate position"  # PositionRule.APPROXIMATE
+
+
+def _views_position(srv):
+    """Each view's own report of the position it stands on: `{view: {lat, lon, provider}}` (None where it has none)."""
+    out = {}
+    _, p = srv.call("GET", "/position")
+    out["position"] = (p or {}).get("chosen")
+    _, r = srv.call("GET", "/readout")
+    out["readout"] = (r or {}).get("position")
+    _, g = srv.call("GET", "/gnss")
+    out["gnss"] = ((g or {}).get("summary") or {}).get("position")
+    _, h = srv.call("GET", "/horizon")
+    out["horizon"] = (h or {}).get("positionUsed")
+    out["horizonDrawn"] = ((h or {}).get("drawn") or {}).get("position")
+    return out, p, h
+
+
+def position_disagree(views, lat, lon, provider):
+    """The views whose position is not ([lat], [lon]) within 1e-5 degrees with [provider]: `{view: what it said}`."""
+    bad = {}
+    for k, v in views.items():
+        if not v or abs((v.get("lat") or 0) - lat) > 1e-5 or abs((v.get("lon") or 0) - lon) > 1e-5 or v.get("provider") != provider:
+            bad[k] = v
+    return bad
+
+
+def _sky_positions(srv, views):
+    """Adds the Panorama's and the List's positions to [views] (each shown in turn by the switch), then the viewshed's from
+    the position (started without waiting, its origin read, closed). Leaves the map showing."""
+    srv.call("POST", "/horizon/switch?to=panorama")
+    _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+    place = (pa or {}).get("place") or {}
+    views["panorama"] = place.get("position")
+    srv.call("POST", "/horizon/switch?to=list")
+    time.sleep(2)
+    _, sl = srv.call("GET", "/skylist")
+    views["list"] = ((sl or {}).get("drawn") or {}).get("position")
+    srv.call("POST", "/horizon/switch?to=map")
+    srv.call("POST", "/viewshed?from=position&km=10&wait=0")
+    _, vs = srv.call("GET", "/viewshed")
+    views["viewshed"] = (vs or {}).get("lastOrigin")
+    srv.call("POST", "/viewshed/close")
+    return place, ((sl or {}).get("drawn") or {})
+
+
+def position_agree_step(dev, args):
+    """T429: one position for every view. On the debug build (beside the release one) at Paradise: the Horizon view open
+    with Satellites on (the GNSS held, the case of 2026-12-02); a GPS fix at Rainier stamped an hour ago
+    (`provider=gps&lagMs=3600000`, which also reaches the GNSS view's own fix), then a network fix at Mont Blanc with
+    3000 m accuracy. GET /position chooses the network fix (the GPS one rejected as older), and the readout, the GNSS
+    summary, the Horizon view, the Panorama, the List and the viewshed from the position name the same place and
+    provider; the Horizon view's and the Panorama's place line read "Approximate position, ..." (frames
+    `position-agree-horizon`, `position-agree-panorama`). Then a fresh GPS fix at Rainier: every one back to `gps` and the
+    line "Your location" (frame `position-agree-gps`). Always after: device fixes again, the views closed, Satellites as
+    found, the debug build stopped if it was not running, the release build back at Paradise."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the views through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    glat, glon = POSITION_GPS_AT
+    nlat, nlon = POSITION_NET_AT
+    uri = f"'dystopo://map?lat={glat}&lon={glon}&z=12'"
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors = []
+    out = {}
+    sats_before = None
+    try:
+        _, h0 = srv.call("GET", "/horizon")
+        sats_before = ((h0 or {}).get("layers") or {}).get("satellites")
+        srv.call("POST", "/horizon?satellites=1")
+        srv.call("POST", "/horizon/ui?open=1")
+        time.sleep(2)
+        # The stale GPS fix first (the receiver's last before landing), then the network's.
+        srv.call("POST", f"/location?lat={glat}&lon={glon}&accuracy=5&provider=gps&lagMs=3600000")
+        time.sleep(1.5)
+        srv.call("POST", f"/location?lat={nlat}&lon={nlon}&accuracy=3000&provider=network")
+        time.sleep(3)
+        views, pos, h = _views_position(srv)
+        out["held"] = ((h or {}).get("gnss") or {}).get("held")
+        if out["held"] is not True:
+            errors.append(f"the GNSS is not held with Satellites on (the case needs it): {(h or {}).get('gnss')}")
+        out["rejected"] = [{k: r.get(k) for k in ("provider", "listener", "ageMs", "reason")} for r in (pos or {}).get("rejected") or []]
+        if not any(r.get("provider") == "gps" and r.get("reason") == "older" for r in out["rejected"]):
+            errors.append(f"GET /position does not reject the hour-old GPS fix as older: {out['rejected']}")
+        out["note"] = (pos or {}).get("note")
+        out["horizonLine"] = ((h or {}).get("placeLine") or {}).get("text")
+        if not re.search(POSITION_APPROX, out["horizonLine"] or ""):
+            errors.append(f"the Horizon view's place line is not approximate: {out['horizonLine']!r}")
+        n, nodes = dev.wait_for(POSITION_APPROX, 8)
+        if not n:
+            errors.append(f"no 'Approximate position' on the Horizon view's screen (texts: {dev.texts(nodes)[:20]})")
+        out["horizonPng"] = dev.screencap("position-agree-horizon")[0]
+        srv.call("POST", "/horizon/switch?to=panorama")
+        srv.call("GET", "/panorama?wait=60000", timeout=120)
+        n, nodes = dev.wait_for(POSITION_APPROX, 8)
+        if not n:
+            errors.append(f"no 'Approximate position' on the Panorama's screen (texts: {dev.texts(nodes)[:20]})")
+        time.sleep(1)
+        out["panoramaPng"] = dev.screencap("position-agree-panorama")[0]
+        place, listed = _sky_positions(srv, views)
+        out["panoramaLine"] = place.get("placeLine")
+        out["listLine"] = listed.get("placeLine")
+        for k in ("panoramaLine", "listLine"):
+            if not re.search(POSITION_APPROX, out[k] or ""):
+                errors.append(f"{k} is not approximate: {out[k]!r}")
+        out["network"] = views
+        bad = position_disagree(views, nlat, nlon, "network")
+        if bad:
+            errors.append(f"views not on the network fix at Mont Blanc: {bad}")
+        # A fresh GPS fix: every view back to GPS, the line "Your location".
+        srv.call("POST", f"/location?lat={glat}&lon={glon}&accuracy=5&provider=gps")
+        srv.call("POST", "/horizon/ui?open=1")
+        time.sleep(3)
+        views2, pos2, h2 = _views_position(srv)
+        out["gpsPng"] = dev.screencap("position-agree-gps")[0]
+        _sky_positions(srv, views2)
+        out["gps"] = views2
+        out["gpsLine"] = ((h2 or {}).get("placeLine") or {}).get("text")
+        out["gpsNote"] = (pos2 or {}).get("note")
+        bad = position_disagree(views2, glat, glon, "gps")
+        if bad:
+            errors.append(f"views not back on the fresh GPS fix: {bad}")
+        if out["gpsLine"] != "Your location":
+            errors.append(f"the Horizon view's line on a fresh GPS fix is {out['gpsLine']!r}, not 'Your location'")
+    finally:
+        try:
+            srv.call("POST", "/location?device=1")
+            srv.call("POST", "/viewshed/close")
+            srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/horizon/ui?open=0")
+            if sats_before is not None:
+                srv.call("POST", f"/horizon?satellites={1 if sats_before else 0}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] position-agree cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        open_map(dev, *PARADISE, 13)
+    return {"ok": not errors, **out, "png": out.get("horizonPng"), "seconds": round(time.time() - t0, 1),
+            **({"error": "; ".join(errors)} if errors else {})}
+# end T429
 
 
 if __name__ == "__main__":

@@ -188,7 +188,7 @@ object TrackRoutes {
                 val lon = p.d("lon")
                 if (lat != null && lon != null) {
                     // T159: provider=network (or passive) stands in for the recording's network fallback.
-                    val source = when (p.s("provider")?.lowercase()) { "network" -> "network"; "passive" -> "passive"; else -> "debug" }
+                    val source = when (p.s("provider")?.lowercase()) { "network" -> "network"; "passive" -> "passive"; "gps" -> "gps"; else -> "debug" } // T429: gps
                     val lag = (p.d("lagMs")?.toLong() ?: 0L).coerceAtLeast(0) // T409: the fix's age, its speed and course
                     t.injected.publish(LocationFix(lat, lon, p.d("ele") ?: p.d("alt") ?: p.d("altM"), System.currentTimeMillis() - lag, p.d("accuracy") ?: 10.0, source,
                         speedMps = p.d("speed"), courseDeg = p.d("bearing"), elapsedMs = android.os.SystemClock.elapsedRealtime() - lag))

@@ -36,6 +36,14 @@ import java.io.File
  *   device's own location engine stays detached until `POST /location?device=1`. `GET /location`.
  *   T409: `altM` (or `alt`, `ele`), `speed` (m/s) and `lagMs` (the fix stamped that long ago, so it arrives late as a
  *   real one does; 0 by default) as well; under Flying the puck stands at the fix moved up to now (`GET /readout` › `ahead`).
+ *   T429: `provider=gps|network` (or `passive`) names the fix as that provider's (default `dystopo-debug`, which stands in
+ *   for a GPS fix); a `gps` one also reaches the GNSS view's own fix (`Gnss.injectFix`), as a real one does.
+ * - T429 `GET /position`: the one position every view reads ([Position.json], ADR 0077): `chosen` (`lat`, `lon`,
+ *   `provider`, `kind` `gps|network|passive|injected|recorder`, `listener` `map|gnss|recorder|nav|inject`, `accuracyM`,
+ *   `ageMs` the fix's own age, `arrivedAgoMs`, `injected`, `coarse`), `now` (where it stands now: moved ahead under Flying,
+ *   a GPS fix only), `movedAhead`, `aheadM`, `note` (the sky views' place line on a coarse or old fix, null otherwise),
+ *   `rejected` (each other candidate as `chosen` with `reason` `estimate|injecting|gpsPrecedence|older` and `why`),
+ *   `injecting`, `flying`, `offered` (fixes offered per listener) and `rule` (`gpsPrecedenceMs`, `coarseM`, `oldMs`).
  * - `GET /settings`, `POST /settings?textScale=1.5&units=m&warmup=0`, `POST /settings/ui`, T103 `GET /settings/layout` and `POST /settings/open?group=`: user settings and the sheet's groups ([SettingsRoutes]).
  * - `GET /features` (alias `/labels`), `GET /features/text`: what the map drew ([FeatureRoutes]).
  * - T341 `GET /why[?z=&lat=&lon=]`: why a view is sparse: the maps, the overview and the online source at the point, the
@@ -220,6 +228,7 @@ class Routes(private val app: DystopoApp) {
             }
             "GET" to "/screenshot" -> screenshot(r)
             "GET" to "/location" -> Response.json(app.map.locationJson())
+            "GET" to "/position" -> Response.json(Position.json()) // T429
             "POST" to "/location" -> {
                 val p = params(r)
                 if (p.d("device") == 1.0) return Response.json(app.map.useDeviceLocation())
@@ -228,6 +237,7 @@ class Routes(private val app: DystopoApp) {
                 Response.json(app.map.injectLocation(
                     lat, lon, (p.d("accuracy") ?: 10.0).toFloat(), p.d("bearing")?.toFloat(),
                     altM = p.d("altM") ?: p.d("alt") ?: p.d("ele"), speed = p.d("speed")?.toFloat(), lagMs = p.d("lagMs")?.toLong() ?: 0, // T409
+                    provider = p.s("provider"), // T429
                 ))
             }
             "POST" to "/reload" -> {
@@ -267,6 +277,8 @@ class Routes(private val app: DystopoApp) {
             is String -> v.toDoubleOrNull()
             else -> null
         }
+
+        fun s(key: String): String? = map[key]?.toString()?.takeIf { it.isNotEmpty() } // T429
     }
 
     /** Query parameters, overlaid by a JSON object body when there is one. */

@@ -59,7 +59,10 @@ import java.time.LocalDate
  *   `drawn` adds `townsDrawn` (the names on the plot) and `townsListed`.
  *   T317: `point` (`lat`, `lon`, `name`: the chosen point, null at the fix), `placeLine` (`text`, `moved`, `kind`
  *   `here|named|offset|unknown`, `distanceM`, `bearingDeg` from the fix); `horizon`, `peaks` and `sun` are the point's, and
- *   `drawn` adds `point`, `placeLine`, `placeKind`, `moved`, `backShown`, `disabledButtons`. T397: at a chosen point the
+ *   `drawn` adds `point`, `placeLine`, `placeKind`, `moved`, `backShown`, `disabledButtons`. T429: `positionUsed` (`lat`,
+ *   `lon`, `provider`: the one position the view stands on, `app/Position.kt`), `placeLine.note` and `drawn` `placeNote`
+ *   (on a coarse or old fix the line's text: "Approximate position, ±3 km", "Last fix 1 h ago"; else null) and `drawn`
+ *   `position`. T397: at a chosen point the
  *   horizon is swept under the summit rule (`SummitRule`, `HorizonPlace.summitRule`): `horizon.observer` (`groundM`,
  *   `chosenBy` `bilinear|localTop|tag`, `bilinearM`, `topM`, `topDistanceM`, `tagM`, `summitRule`) and
  *   `horizon.nearRingBearings` (bearings whose highest ground lies within two fine cells and above level); `point` adds `tagM`.
@@ -212,10 +215,10 @@ object HorizonRoutes {
         } ?: app.map.onMain { HorizonUi.date }
         // T317: the view's point (the chosen one, else the fix) and the place line, as the screen works them out.
         val point = app.map.onMain { HorizonUi.point }
-        val raw = app.map.lastLocation // T408: read with the view's position, so the two compare at one moment
+        val raw = io.github.jasondorjeshort.dystopo.app.Position.location() // T408: read with the view's position, so the two compare at one moment; T429: the one position's fix as taken
         val fix = Gnss.position()
         val src = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-        val place = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units)
+        val place = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429
         // T408: the horizon the screen stands on (at its altitude when looking down or flying).
         val down = app.map.onMain { HorizonUi.lookingDown() }
         val h = awaitView(point, fix, down, wait)
@@ -231,6 +234,7 @@ object HorizonRoutes {
             "open" to HorizonUi.open, "layers" to layers.json(), "flightTracking" to tracking, "skyRange" to AppSettings.skyRange.key,
             "gnss" to linkedMapOf("held" to Gnss.held, "holders" to Gnss.holders(), "engine" to Gnss.engine),
             "position" to (pos != null), "drawn" to HorizonUi.drawn,
+            "positionUsed" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429: the one position the view stands on
             "look" to linkedMapOf( // T408
                 "down" to down, "override" to app.map.onMain { HorizonUi.lookOverride }, "flying" to HorizonUi.flying(),
                 "activity" to io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity().code,
@@ -244,7 +248,7 @@ object HorizonRoutes {
             ),
             "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name, "tagM" to p.tagM, "altM" to p.altM) },
             "placeLine" to linkedMapOf(
-                "text" to place.text, "moved" to place.moved, "kind" to place.kind,
+                "text" to place.text, "moved" to place.moved, "kind" to place.kind, "note" to place.note, // T429
                 "distanceM" to place.distanceM?.let { Math.round(it) }, "bearingDeg" to place.bearingDeg?.let { Math.round(it * 10) / 10.0 },
             ),
             "horizon" to Gnss.horizonJson(h)?.filterKeys { it != "angleDeg" },

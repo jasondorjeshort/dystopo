@@ -37,6 +37,12 @@ import java.util.concurrent.atomic.AtomicLong
  * recording holds it status-only (`recording`, [hold]'s `statusOnly`): the callback alone, the recorder's own listener
  * being the one that fixes, and [position] unchanged by it.
  *
+ * T429 (ADR 0077): [position] is the one position (`app/Position.kt`), not this listener's own fix. Before it, while the
+ * view held the receiver [position] was this GPS-only listener's [lastFix], never aged nor cleared: after a flight, with
+ * no GPS fix on the ground, the Horizon view and the Panorama stood on a fix an hour old while the map showed the
+ * network's. The listener now offers its fixes to the holder like every other; the GNSS screen still shows the
+ * receiver's own satellites ([satellites]).
+ *
  * - **Time to first fix** ([ttffMs]) is the app's own: from the first time `MapController` started its device fixes in
  *   this process to the first GPS fix its listener heard ([onDeviceStart], [onDeviceFix]); null (a dash) before that.
  *   The engine's own figure from [GnssStatus.Callback.onFirstFix] is kept beside it ([engineTtffMs], JSON only).
@@ -85,7 +91,7 @@ object Gnss {
     val statusCallbacks = AtomicLong()
     val fixes = AtomicLong()
 
-    /** The newest fix of the view's own GPS listener. */
+    /** The newest fix of the view's own GPS listener (T429: offered to the one position; [position] reads that). */
     @Volatile var lastFix: Location? = null
         private set
 
@@ -150,8 +156,8 @@ object Gnss {
     private val statusOnly = HashSet<String>()
 
     /**
-     * T333: whether a holder wants the view's own fixes ([lastFix]): every holder but a status-only one. [position] reads the
-     * view's own fix only then, so a recording's hold changes no fix the sky views stand on.
+     * T333: whether a holder wants the view's own fixes ([lastFix]): every holder but a status-only one; only then does the
+     * view's own GPS listener run (T429: its fixes go to the one position like every listener's).
      */
     val fixHeld: Boolean get() = synchronized(holders) { holders.any { it !in statusOnly } }
 
@@ -247,6 +253,7 @@ object Gnss {
         val l = io.github.jasondorjeshort.dystopo.app.tracking.locationListener { loc ->
             fixes.incrementAndGet()
             lastFix = loc
+            io.github.jasondorjeshort.dystopo.app.Position.offer(loc, "gnss") // T429
         }
         try {
             val m = manager
@@ -311,37 +318,28 @@ object Gnss {
     }
 
     /**
-     * The map's last fix, never its terrain estimate (T203), which drifts while the GPS is poor and is not a fix. T408: under
-     * Flying the fix moved up to now (T409's `MapController.positionNow()`: along its course and speed for its age), so the
-     * Horizon view looking down stands where the aircraft is, not a few seconds behind it.
+     * T429: a debug fix injected as a GPS one (`POST /location?provider=gps`) reaches this listener's own fix as a real
+     * one would (the path the bug of 2026-12-02 took); the map's injection offers it to the one position.
      */
-    private fun mapFix(): Location? = (if (flying()) app.map.positionNow() else app.map.lastLocation)?.takeIf { it.provider != io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource.SOURCE }
-        ?: if (app.map.injectedLocation) injectedFix() else null
-
-    /** T408: whether the readout's activity is Flying (the map's fix is then moved up to now, [mapFix]). */
-    private fun flying(): Boolean = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
-
-    /** While fixes are injected (debug), the last one ([io.github.jasondorjeshort.dystopo.app.LastFix]) once the estimate holds the puck. */
-    private fun injectedFix(): Location? = io.github.jasondorjeshort.dystopo.app.LastFix.get()?.let { f ->
-        Location("dystopo-debug").apply {
-            latitude = f.lat
-            longitude = f.lon
-            f.accuracyM?.let { accuracy = it.toFloat() }
-            time = f.at
-            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos() - (System.currentTimeMillis() - f.at) * 1_000_000
-        }
+    fun injectFix(loc: Location) {
+        fixes.incrementAndGet()
+        lastFix = loc
     }
 
     /**
-     * The position the view describes and the check holds still: while fixes are injected (debug) the injected one, else
-     * the view's own GPS fix while the GNSS is held, else the map's (T308: the Horizon view with Satellites off follows
-     * the map's fix). Never the terrain estimate; never written to a report. T333: a status-only hold (a recording's)
-     * does not count, so recording changes no fix the sky views stand on.
+     * The position the view describes and the check holds still. T429 (ADR 0077): the one position's choice
+     * ([io.github.jasondorjeshort.dystopo.app.Position.now]: the newest fix of every listener, this one's included, a GPS
+     * fix winning over a network fix while it is younger than 10 s; injected fixes only while injecting; never the terrain
+     * estimate), moved up to now under Flying for a GPS fix (T408, T409), never a network fix. Before T429 it was this
+     * listener's own GPS fix while the GNSS was held, never aged. Never written to a report.
      */
-    fun position(): Location? = if (app.map.injectedLocation || !fixHeld) mapFix() else lastFix ?: mapFix()
+    fun position(): Location? = io.github.jasondorjeshort.dystopo.app.Position.now()
 
     /** The fix the summary describes (accuracy, age, height, speed, course): as [position]. */
     fun fix(): Location? = position()
+
+    /** T408: whether the readout's activity is Flying (the pacing's interval and the stand-in's reach). */
+    private fun flying(): Boolean = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
 
     // ---- the terrain's horizon ----
 
@@ -684,7 +682,7 @@ object Gnss {
         )
     }
 
-    /** `GET /gnss`: the status, the summary, the band line, the horizon and the check (no position). */
+    /** `GET /gnss`: the status, the summary (T429: `summary.position`, the one position it describes), the band line, the horizon and the check. */
     fun json(): Map<String, Any?> {
         val sats = satellites
         val h = horizonAtPhone()
@@ -700,6 +698,7 @@ object Gnss {
                 "constellations" to s.constellations.map { it.code }, "bands" to s.bands.map { it.label }, "bandLine" to s.bandLine,
                 "accuracyM" to f?.takeIf { it.hasAccuracy() }?.accuracy?.toDouble()?.let(::r1),
                 "fixAgeMs" to f?.let { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000 },
+                "position" to io.github.jasondorjeshort.dystopo.app.Position.brief(f), // T429: the one position the summary describes
                 "ttffMs" to ttffMs, "engineTtffMs" to engineTtffMs,
             ),
             "bandLine" to (s.bandLine ?: GnssText.BAND_UNKNOWN),

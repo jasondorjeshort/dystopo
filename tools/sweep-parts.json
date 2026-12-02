@@ -151,6 +151,7 @@
   {"id": "app-map", "files": ["{app}/CliffTiles.kt", "{app}/Glyphs.kt", "{app}/SpriteFiles.kt"], "parts": ["device-tour", "first-run", "apk-strings"], "why": "what the map draws with"},
   {"id": "app-camera", "files": ["{app}/MapController.kt"], "parts": ["device-tour", "first-run", "recenter", "features", "features-sky", "two-maps", "a11y", "apk-strings"], "why": "the map's camera and layers"},
   {"id": "app-layout", "files": ["{app}/MapInsets.kt", "{app}/MapLayout.kt", "{app}/TopChips.kt"], "parts": ["device-tour", "a11y", "features", "features-sky", "two-maps", "matrix", "apk-strings"], "why": "the map screen's layout (the tour's cards step, the a11y screens)"},
+  {"id": "app-position", "files": ["{app}/Position.kt", "{shared}/readout/PositionRule.kt"], "parts": ["recenter", "device-tour", "features", "features-sky", "background", "apk-strings"], "why": "the one position every view reads (T429): the sky views, the readout, the viewshed, the flights"},
   {"id": "app-puck", "files": ["{app}/LocationPuck.kt", "{app}/LastFix.kt"], "parts": ["recenter", "device-tour", "features-sky", "apk-strings"], "why": "the puck and the last fix"},
   {"id": "app-clock", "files": ["{app}/ClockFormat.kt"], "parts": ["features", "features-sky", "a11y", "apk-strings"], "why": "clock times on cards"},
   {"id": "app-files", "files": ["{app}/SaveFile.kt", "{app}/DeepLink.kt"], "parts": ["features", "apk-strings"], "why": "GPX export and shared links"},
