@@ -176,6 +176,25 @@ the same); with no source and no refusal "No peak names here: no offline map, do
 `direct`, `stoppedAtCap`, `lastError`; null when no read ran. One read at a time; only a press starts one. The sweep's
 `features-sky` step `peaks-online` (frames `viewshed-online-names`, `horizon-online-names`, `viewshed-online-limit`).
 
+**Offline, the map viewed earlier** (T425; the owner, flying offline on 2026-12-02 across a country outside his downloaded
+areas: peaks named on the map, none in the views). With no network (`OnlineUi.hasNetwork`, the one rule) every sky view's
+read (`HorizonData.readPeaksAt` and `readTownsAt`: the Horizon view standing and aloft, the Panorama, the List, the
+viewshed) asks the online map's vector tiles the phone holds (the tile cache, "viewed earlier": `OnlineFetcher.cachedOnly`
+on the `osm` route, never the network) after every offline source (`HorizonData.withCache`, kind `cache`), and then, as
+the map in flight is looked at from z6 to z10 and the cache then holds no z12 tile near the point, the cached tiles at
+each zoom from z11 down to z6 over the whole range for the names the bands missed (`HorizonData.coarserFromCache`; the
+same name within 1.5 km is one peak). Those tiles are thinned, so the names are the larger peaks, those the map showed.
+The line ends "Names from the map viewed earlier." (after the others: "... the offline map wide and the map viewed
+earlier."); `GET /horizon` `peaks.sources` kind `cache` and `peaks.cacheZooms`, the coarser zooms the last offline read
+found cached tiles at. Online nothing changes (the T403 read above). The elevation was already read from the cache
+offline (T340's online member answers from the fetcher's cache first, its tiles at whatever zoom it holds, overzoomed
+down to the source's first zoom: z8 for the public sources, z6 for a server); T425 names it: with no network the terrain
+line reads "from the map viewed earlier" and ", coarse" where the finest cached zoom that answered has cells wider than
+50 m (`TerrainText.viewed`; `horizon.terrain` adds `onlineZooms`, the cached tiles by zoom, `viewedEarlier` and
+`viewedCellM`). Aloft the cache holds what the map showed along the way, so the far windows are often partly empty
+(`horizon.terrain.missing`). The sweep's `features-sky` step `peaks-viewed` (the map viewed around the Jungfrau at z6 to
+z10, then airplane mode; frames `horizon-viewed-earlier`, `panorama-viewed-earlier`).
+
 **Sun** (`HorizonData.sunFor`, `shared/.../horizon/SunPath.kt`): the day's path at the point (the date whose solar noon
 it is, `Sun.dayAt`, or a `date=` from the debug route), sampled every 5 minutes down to 1 degree below the horizon and
 drawn at the sun's centre, solid in view and dashed behind the terrain, with a dot and the hour (the phone's zone) on

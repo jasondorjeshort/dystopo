@@ -22,6 +22,8 @@ object HorizonText {
     const val PEAKS_NO_NAMES = "No peak names"
     /** T403: the names came from a kept online read ([HorizonData.namesFrom]). */
     const val NAMES_ONLINE = "Names from the online map, kept on this phone."
+    /** T425: the names came from the online map's tiles viewed earlier, read offline ([HorizonData.namesFrom]). */
+    const val NAMES_CACHE = "Names from the map viewed earlier."
 
     /** T403: the line with no names: why an online read was refused ([OnlinePeaks.Result.reason]), else [PEAKS_NO_MAP]. */
     fun noPeakNames(reason: String?): String = reason?.let { "$PEAKS_NO_NAMES: $it" } ?: PEAKS_NO_MAP

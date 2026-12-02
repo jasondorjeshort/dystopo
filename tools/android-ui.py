@@ -3414,8 +3414,8 @@ def part_horizonflights(args):
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed")
 
 
 def feature_half(half):
@@ -3687,7 +3687,8 @@ def part_features(args):
                      ("horizonflights", lambda: horizon_flights_step(dev)),  # T312
                      ("peaks-tiles", lambda: peaks_tiles_step(dev, args)),  # T378
                      ("viewshed", lambda: viewshed_step(dev, args)),  # T396
-                     ("peaks-online", lambda: peaks_online_step(dev, args))):  # T403
+                     ("peaks-online", lambda: peaks_online_step(dev, args)),  # T403
+                     ("peaks-viewed", lambda: peaks_viewed_step(dev, args))):  # T425
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -6505,6 +6506,84 @@ def peaks_online_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T403
+
+
+# T425
+# --- features-sky: the sky views offline from the map viewed earlier (T425), on the wave's fixture (T377's) -----------
+# The owner flew offline outside his downloaded areas with the map drawn from tiles viewed earlier and saw no peak names
+# and no terrain in the sky views. With the direct sources the map is looked at around the Jungfrau (public, no pack there)
+# from z6 to z10 as from the air, then in airplane mode the Horizon view and the Panorama at a point there draw terrain
+# "from the map viewed earlier" and name peaks from its cached vector tiles (kind `cache`).
+PEAKS_VIEWED_AT = (46.585, 7.961)  # areas.json `jungfrau`'s valley side (Kleine Scheidegg)
+PEAKS_VIEWED_LINE = r"Names from the map viewed earlier\."  # HorizonText.NAMES_CACHE
+
+
+def peaks_viewed_step(dev, args):
+    """T425: (1) the direct sources in use, the network on, the map at the point at z6 to z10 (the cache keeps the tiles
+    viewed); (2) airplane mode on; (3) the Horizon view at the point: a terrain horizon whose source reads "map viewed
+    earlier", peaks named from the cache (`peaks.sources` kind `cache`) and the line "Names from the map viewed earlier."
+    (`horizon-viewed-earlier`); (4) the Panorama there: a skyline and names (`panorama-viewed-earlier`); airplane mode off."""
+    lat, lon = PEAKS_VIEWED_AT
+
+    def body(fx):
+        srv = fx["srv"]
+        errors = []
+        out = {"direct": _use_direct(srv)}
+        if not out["direct"]:
+            return fail("the direct sources did not come into use")
+        try:
+            airplane(dev, False)
+            for z in (6, 7, 8, 9, 10):
+                srv.call("POST", f"/camera?lat={lat}&lon={lon}&zoom={z}&bearing=0")
+                time.sleep(20)
+            airplane(dev, True)
+            t_net = time.time()
+            while True:
+                _, o = srv.call("GET", "/online")
+                if ((o or {}).get("chip") or {}).get("network") is False or time.time() - t_net > 20:
+                    break
+                time.sleep(0.5)
+            _, before = srv.call("GET", "/horizon")
+            if (((before or {}).get("layers") or {}).get("peaks")) is not True:
+                srv.call("POST", "/horizon?peaks=1")
+            h = _open_sky_at(srv, lat, lon)
+            hz = (h or {}).get("horizon") or {}
+            hp = _peaks_of(h)
+            out["horizon"] = {"source": hz.get("source"), "terrain": {k: (hz.get("terrain") or {}).get(k) for k in ("text", "online", "complete", "onlineZooms", "viewedCellM")},
+                              "reason": (h or {}).get("horizonReason"), "peaks": hp, "cacheZooms": ((h or {}).get("peaks") or {}).get("cacheZooms")}
+            if not hz or "viewed earlier" not in str(hz.get("source") or ""):
+                errors.append(f"the Horizon view's terrain is not from the map viewed earlier: {out['horizon']}")
+            if not hp.get("names") or "cache" not in {s.get("kind") for s in hp.get("sources") or []}:
+                errors.append(f"the Horizon view names no peak from the map viewed earlier: {hp}")
+            n, nodes = dev.wait_for(PEAKS_VIEWED_LINE, 3)
+            for _ in range(8):
+                if n:
+                    break
+                _, hs = srv.call("GET", "/horizon")
+                dd = (hs or {}).get("drawn") or {}
+                srv.call("POST", f"/horizon?scroll={min((dd.get('scrollPx') or 0) + 600, dd.get('scrollMaxPx') or 0)}")
+                n, nodes = dev.wait_for(PEAKS_VIEWED_LINE, 3)
+            if not n:
+                errors.append(f"the Horizon view does not read {PEAKS_VIEWED_LINE!r} (texts: {dev.texts(nodes)[:30]})")
+            srv.call("POST", "/horizon?scroll=0")
+            out["horizonPng"] = dev.screencap("horizon-viewed-earlier")[0]
+            srv.call("POST", "/horizon/switch?to=panorama")
+            _, pa = srv.call("GET", "/panorama?wait=120000", timeout=200)
+            w = (pa or {}).get("work") or {}
+            out["panorama"] = {"text": (w.get("terrain") or {}).get("text"), "reason": w.get("reason"), "names": [x.get("name") for x in (pa or {}).get("names") or []],
+                               "peaks": w.get("peaks")}
+            if "viewed earlier" not in str(out["panorama"]["text"] or "") or not out["panorama"]["names"]:
+                errors.append(f"the Panorama draws no terrain or names from the map viewed earlier: {out['panorama']}")
+            time.sleep(2)
+            out["panoramaPng"] = dev.screencap("panorama-viewed-earlier")[0]
+        finally:
+            airplane(dev, False)
+            srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/horizon/ui?open=0")
+        return {"ok": not errors, **out, "png": out.get("horizonPng"), **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T425
 
 
 # T408

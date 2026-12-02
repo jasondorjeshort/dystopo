@@ -153,7 +153,7 @@ _m, _s = ui.feature_half("map"), ui.feature_half("sky")
 assert _m[0] == _s[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:])
 assert list(_m) == [x for x in ui.FEATURE_STEPS if x in _m] and list(_s) == [x for x in ui.FEATURE_STEPS if x in _s]
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T378, T396, T403, T408
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed")  # T378, T396, T403, T408, T425
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -797,3 +797,12 @@ assert re.search(ui.OFFLINE_WORLD, "World overview (built in)") and re.search(ui
 assert 'the online data limit for this session' in _op and ui._online_of({"result": {"peakOnline": {"bytes": 0}}}) == {"bytes": 0}
 print("test_android_ui (T403): ok")
 # end T403
+
+
+# T425: the peaks-viewed step's line is the app's (HorizonText.NAMES_CACHE), in the sky half.
+assert "peaks-viewed" in ui.feature_half("sky") and "peaks-viewed" not in ui.feature_half("map")
+with open(os.path.join(_app, "horizon", "HorizonText.kt"), encoding="utf-8") as _f:
+    _ht = _f.read()
+assert '"Names from the map viewed earlier."' in _ht and re.search(ui.PEAKS_VIEWED_LINE, "Names from the map viewed earlier.")
+print("test_android_ui (T425): ok")
+# end T425
