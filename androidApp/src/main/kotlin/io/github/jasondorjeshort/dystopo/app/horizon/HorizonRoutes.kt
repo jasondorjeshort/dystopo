@@ -28,7 +28,7 @@ import java.time.LocalDate
  *   read of the names, `OnlinePeaks.Result.json`, null when none ran), `sun` (`date`, `onTerrain`, the terrain
  *   and flat `…SunriseMs`/`…SunsetMs` with their clock times and UTC, `noonMs`, `sunMinutes`, `alwaysUp`, `sunlit`,
  *   `gaps`, `pathSamples`, `pathClear`, `highestDeg`, `hourMarks`; `nowAltitudeDeg`, `nowAzimuthDeg`). No position.
- *   T312: `layers` has `flights` (the stored toggle, `horizonFlights`) and `flightTracking` (T311's setting: the layer and
+ *   T312: `layers` has `flights` (the stored toggle; T431: `mapFlights`, the one show key for flights of every view, ADR 0078) and `flightTracking` (T311's setting: the layer and
  *   its button only while on); `skyRange`; `flights` (null while the layer does not draw): `state`, `message`, `range`,
  *   `credit`, `owners` (the poller's askers: `horizon` while the view asks), `held` (the poller's aircraft), `listed`,
  *   `onGround` and `noAltitude` (left out), `hollow`, `named` (null before the plot drew), and each flight listed, closest

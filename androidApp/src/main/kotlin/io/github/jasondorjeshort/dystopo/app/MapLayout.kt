@@ -402,6 +402,7 @@ object MapLayout {
         OverlayIds.ONLINE, OverlayIds.TRACK_BAR, OverlayIds.ROUTES, OverlayIds.POSITION, OverlayIds.ORIENTATION, OverlayIds.LOCK,
         OverlayIds.SCALE_BAR, OverlayIds.STRIP,
         OverlayIds.ACTIVITY, // T263: the activity chip, under the Routes chip
+        OverlayIds.FLIGHTS, // T431: the Flights toggle, under the activity chip (ADR 0078)
         OverlayIds.FIRST_RUN_CARD, // T320: the first-run card, a bottom card the rule places and sizes
         // T315: not the "Map | Horizon" switch: it stands at its own anchor (`controls/ViewSwitch.kt`), which the rule reserves.
     ).mapTo(LinkedHashSet()) { OverlayIds.NAMES.getValue(it) }
@@ -667,6 +668,7 @@ object MapLayout {
                 io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.open && !io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.listOpen,
             routes = dp(c.sizeOf(nameOf(OverlayIds.ROUTES))),
             activity = dp(c.sizeOf(nameOf(OverlayIds.ACTIVITY))), // T263
+            flights = dp(c.sizeOf(nameOf(OverlayIds.FLIGHTS))), // T431
             horizonSwitch = dp(c.sizeOf(nameOf(OverlayIds.HORIZON_SWITCH))), // T309; T315: the rule reserves its anchor
             compass = if (turned) CompassView.sizePx()?.let { OverlaySize(it[0] / d, it[1] / d) } else null,
             scaleBar = dp(c.sizeOf(nameOf(OverlayIds.SCALE_BAR))),
@@ -801,6 +803,7 @@ object MapLayout {
         out += seen(OverlayIds.TRACK_BAR, null)
         out += seen(OverlayIds.ROUTES, null)
         out += seen(OverlayIds.ACTIVITY, null) // T263
+        out += seen(OverlayIds.FLIGHTS, if (io.github.jasondorjeshort.dystopo.app.AppSettings.AIRCRAFT.value) null else "flightTrackingOff") // T431
         val compass = compassTarget
         out += CompassView.boundsPx()?.let { Seen(OverlayIds.COMPASS, it, SHOWN, null) }
             ?: gone(OverlayIds.COMPASS, if (turned && compass?.hidden == true) compass.reason ?: OverlayLayout.REASON_NO_ROOM else "mapFacingNorth")
@@ -855,7 +858,7 @@ object MapLayout {
     fun topChromeDp(density: Float): List<List<Float>>? {
         val search = controls.lastRectOf(nameOf(OverlayIds.SEARCH)) ?: return null
         val bands = listOfNotNull(search, controls.lastRectOf(nameOf(OverlayIds.SETTINGS_ROW)))
-        val rects = listOf(OverlayIds.ONLINE, OverlayIds.TRACK_BAR, OverlayIds.ROUTES, OverlayIds.ACTIVITY, OverlayIds.NAV_CARD).mapNotNull { controls.lastRectOf(nameOf(it)) }
+        val rects = listOf(OverlayIds.ONLINE, OverlayIds.TRACK_BAR, OverlayIds.ROUTES, OverlayIds.ACTIVITY, OverlayIds.FLIGHTS, OverlayIds.NAV_CARD).mapNotNull { controls.lastRectOf(nameOf(it)) }
         return topChrome(bands, rects, rootSize()[0], insetsPx()[1], density)
     }
 

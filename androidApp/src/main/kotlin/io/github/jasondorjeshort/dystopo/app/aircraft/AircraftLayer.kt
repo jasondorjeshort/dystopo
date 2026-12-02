@@ -102,7 +102,8 @@ import java.util.zip.GZIPInputStream
  * T364: "Show flights" (Settings › Map options, the synced `mapFlights`, on by default; the row shows while Flight tracking
  * is on) is the map's own show key. Off, the map stops asking ([FlightAsks.mapReason] `hidden`), clears its marks once
  * and pushes nothing more; covered by a sky view or in the background it keeps its marks and pushes nothing either
- * ([pushesSkipped]); on again, it asks at once and draws within one poll. The sky views' own Flights toggle is theirs.
+ * ([pushesSkipped]); on again, it asks at once and draws within one poll. T431 (ADR 0078): the key is the one show key of
+ * every view: the sky views' Flights button and the map's Flights toggle ([FlightsToggle]) flip it too.
  *
  * Feed data stays in memory (ODbL): nothing of it is written to disk, cached or exported; turning the layer off forgets
  * it. Stored on the phone: the day's request count ([AircraftQuota], a number and a day). No call sign leaves the phone:
@@ -151,7 +152,7 @@ object AircraftLayer {
 
     val on: Boolean get() = AircraftPoller.on
 
-    /** T364: "Show flights", the map's own show key (`mapFlights`). */
+    /** T364: "Show flights" (`mapFlights`; T431: the one show key of every view). */
     val shown: Boolean get() = AppSettings.MAP_FLIGHTS.value
 
     /** Whether the layer draws (for the credit line): on and shown (T364), and the feed has answered or aircraft are drawn. */
@@ -570,15 +571,14 @@ object AircraftLayer {
 
     /**
      * T364: "Show flights" on or off as its row sets it (stored, synced, acted on at once): off, the map stops asking and its
-     * marks go; on, it asks at once. Off the main thread, as the settings sheet applies a change.
+     * marks go; on, it asks at once. Off the main thread, as the settings sheet applies a change. T431 (ADR 0078): the one
+     * show key of every view, set by the Settings row, the map's Flights toggle ([FlightsToggle]) and the sky views' button;
+     * On with Flight tracking off turns tracking on ([io.github.jasondorjeshort.dystopo.app.SettingsRoutes.applyByUser]), which
+     * also bumps the settings' revision on the main thread, so the row and the toggle follow at once.
      */
-    fun setShown(show: Boolean, after: () -> Unit = {}) {
+    fun setShown(show: Boolean) {
         Thread({
-            try {
-                io.github.jasondorjeshort.dystopo.app.SettingsRoutes(DystopoApp.instance).apply(io.github.jasondorjeshort.dystopo.app.SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, show))
-            } finally {
-                after()
-            }
+            io.github.jasondorjeshort.dystopo.app.SettingsRoutes(DystopoApp.instance).applyByUser(io.github.jasondorjeshort.dystopo.app.SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, show))
         }, "dystopo-settings-ui").start()
     }
 

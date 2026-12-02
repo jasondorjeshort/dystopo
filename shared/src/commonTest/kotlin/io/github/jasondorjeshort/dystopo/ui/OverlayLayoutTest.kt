@@ -139,6 +139,52 @@ class OverlayLayoutTest {
         assertTrue(OverlayLayout.place(i.copy(trackPanel = 10f)).isShown(OverlayIds.ACTIVITY))
     }
 
+    // T431
+    /** T431: [i] with the map's Flights toggle up (Flight tracking on), sized as the chips are (48 dp tall at the least). */
+    private fun withFlights(i: OverlayInput): OverlayInput {
+        val chip = (i.activity?.height ?: 36f) / 36f
+        return i.copy(flights = OverlaySize(84f * chip, maxOf(48f, 36f * chip)))
+    }
+
+    /** T431: the Flights toggle under the activity chip at the chips' right edge, or hidden for room; nothing overlaps. */
+    @Test
+    fun theFlightsToggleSitsUnderTheActivityChipAndNothingOverlaps() = grid { i0, _, at ->
+        val i = withFlights(i0)
+        for ((j, where) in listOf(i to at, drawnFrom(i) to "drawn: $at")) {
+            val o = OverlayLayout.place(j)
+            assertEquals(emptyList(), o.overlaps(), where)
+            val f = assertNotNull(o[OverlayIds.FLIGHTS], "the Flights toggle is placed or hidden at $where")
+            val r = f.rect ?: run { assertEquals(OverlayLayout.REASON_NO_ROOM, f.reason, where); null } ?: continue
+            o[OverlayIds.ACTIVITY]?.rect?.let { a -> assertTrue(r.top >= a.bottom, "the Flights toggle $r under the activity chip $a at $where") }
+            val right = j.windowWidth - j.insetRight - 8f
+            assertTrue(kotlin.math.abs(r.right - right) < 0.01f, "the Flights toggle $r at the chips' right edge $right at $where")
+            assertTrue(r.height >= 48f - 0.01f, "the Flights toggle $r at least 48 dp tall at $where")
+        }
+    }
+
+    /** T431 (ADR 0078 §2): the toggle is shown on a common phone upright and on its side, at font scale 1.0 and 2.0, no card. */
+    @Test
+    fun theFlightsToggleIsShownOnACommonPhone() {
+        for (landscape in listOf(false, true)) for (scale in listOf(1f, 2f)) {
+            val i = withFlights(input(if (landscape) 915f else 412f, if (landscape) 412f else 915f, landscape, scale, 0, 1, false, true))
+            assertTrue(OverlayLayout.place(i).isShown(OverlayIds.FLIGHTS), "landscape $landscape scale $scale")
+            assertTrue(OverlayLayout.place(drawnFrom(i)).isShown(OverlayIds.FLIGHTS), "drawn: landscape $landscape scale $scale")
+            assertTrue(OverlayLayout.place(i).isShown(OverlayIds.ACTIVITY), "the activity chip kept beside it: landscape $landscape scale $scale")
+        }
+    }
+
+    /** T431: to an open activity picker it leaves short, the Flights toggle yields before the activity chip. */
+    @Test
+    fun theFlightsToggleYieldsFirstToAnOpenTrackPanel() {
+        val i = drawnFrom(withFlights(input(915f, 412f, true, 2f, 0, 1, false, true))).copy(trackPanel = 300f)
+        val o = OverlayLayout.place(i)
+        assertEquals(OverlayLayout.REASON_NO_ROOM, o[OverlayIds.FLIGHTS]?.reason)
+        assertEquals(emptyList(), o.overlaps())
+        assertEquals(OverlayLayout.place(i.copy(flights = null)).trackRoom, o.trackRoom, "the panel gets the room it had without the toggle")
+        assertTrue(OverlayLayout.place(i.copy(trackPanel = 10f)).isShown(OverlayIds.ACTIVITY), "a short panel leaves the activity chip in place")
+    }
+    // end T431
+
     @Test
     fun theRectanglesNeverIntersect() = grid { _, o, at ->
         assertEquals(emptyList(), o.overlaps(), at)

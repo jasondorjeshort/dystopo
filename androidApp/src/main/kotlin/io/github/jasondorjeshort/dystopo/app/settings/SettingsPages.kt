@@ -92,6 +92,9 @@ private fun leaveFor(open: () -> Unit) {
 
 @Composable
 private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> Unit) {
+    // T431 (ADR 0078 §4): every row reads its values again after each applied change (the settings-mirrors step found
+    // Units and Recording: Activity unchanged in an open page after a tap: they read plain fields with no revision).
+    @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
     val units = AppSettings.units
     when (row) {
         SettingsRow.SOURCES -> SourcesSection() // T79: first on the first page, so a fresh install finds the server field at once
@@ -690,7 +693,7 @@ private fun SourcesSection() {
                             }
                         } finally {
                             SettingsUi.busy = false
-                            SettingsUi.revision++
+                            SettingsUi.bump() // T431: on the main thread
                         }
                     }
                 }

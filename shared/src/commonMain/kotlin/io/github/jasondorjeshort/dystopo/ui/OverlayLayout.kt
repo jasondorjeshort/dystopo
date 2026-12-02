@@ -66,6 +66,11 @@ data class OverlayInput(
     val routes: OverlaySize? = null,
     /** T263: the activity chip, under the Routes chip in the chips' column (the app's current activity; a tap opens the picker). */
     val activity: OverlaySize? = null,
+    /**
+     * T431 (ADR 0078): the map's Flights toggle, under the activity chip in the chips' column, up while Flight tracking is
+     * on; it flips the one show key for flights of every view.
+     */
+    val flights: OverlaySize? = null,
     val compass: OverlaySize? = null,
     val scaleBar: OverlaySize? = null,
     val strip: List<OverlaySize> = emptyList(),
@@ -181,6 +186,9 @@ object OverlayIds {
     /** T263: the activity chip; added after the inventory was drawn up, so it has no M-number and keeps a name of its own. */
     const val ACTIVITY = "activityChip"
 
+    /** T431: the map's Flights toggle (ADR 0078); added after the inventory, so it keeps a name of its own. */
+    const val FLIGHTS = "flightsToggle"
+
     /** T309: the "Map | Horizon" switch; added after the inventory, so it has no M-number and keeps a name of its own. */
     const val HORIZON_SWITCH = "horizonSwitch"
 
@@ -205,6 +213,7 @@ object OverlayIds {
         WARNING_CARD to "warningCard", LOCK to "lockButton", ORIENTATION to "orientationButton", POSITION to "positionButton",
         STRIP to "readoutStrip", CREDIT to "creditLine", UPDATE_CARD to "updateCard", SCALE_BAR to "scaleBar", COMPASS to "compass",
         ACTIVITY to "activityChip", // T263
+        FLIGHTS to "flightsToggle", // T431
         HORIZON_SWITCH to "horizonSwitch", // T309
         AIRCRAFT_CARD to "aircraftCard", // T311
         FIRST_RUN_CARD to "firstRunCard", // T320
@@ -227,7 +236,7 @@ object OverlayIds {
  *   (centred only) the position button. (T315) The "Map | Horizon" switch is not on the ladder: it stands at its anchor
  *   ([switchRect]) in the frame like the credit line, which moves beside it, and the body ends above it.
  *   The ladder is global: a rung is taken for the whole screen, so the order holds where the two sides are short apart too.
- * - The Waypoint and Tracks bar, the Routes chip, (T263) the activity chip, the compass and the online indicator keep their size while they fit
+ * - The Waypoint and Tracks bar, the Routes chip, (T263) the activity chip, (T431) the Flights toggle, the compass and the online indicator keep their size while they fit
  *   and hide rather than sit under a card or the credit line; they do not wait for the ladder.
  * - A window under [COMPACT_HEIGHT] dp tall (a phone on its side, Material's compact height) keeps the chips and the
  *   buttons in a column of their own at the right and the cards in the rest, side by side when one stack does not hold
@@ -607,6 +616,7 @@ object OverlayLayout {
         if (i.trackBar == null || chips.isNotEmpty()) tryChip(OverlayIds.ROUTES, i.routes)
         else if (i.routes != null) hidden(OverlayIds.ROUTES, REASON_NO_ROOM) // also with the chips' width gone
         tryChip(OverlayIds.ACTIVITY, i.activity) // T263: under the Routes chip, before the compass
+        tryChip(OverlayIds.FLIGHTS, i.flights) // T431: under the activity chip, before the compass
         tryChip(OverlayIds.COMPASS, i.compass)
         val online = i.online?.takeIf { o -> o.width <= columnW && band(o) + GAP + (if (side) 0f else reserve) <= free }
         if (i.online != null && online == null) hidden(OverlayIds.ONLINE, REASON_NO_ROOM)
@@ -776,6 +786,7 @@ object OverlayLayout {
         // The Routes chip sits under the bar: without the bar it hides with it.
         if (row == null || barShown) tryChip(OverlayIds.ROUTES, i.routes) else if (i.routes != null) hidden(OverlayIds.ROUTES, REASON_NO_ROOM)
         tryChip(OverlayIds.ACTIVITY, i.activity) // T263: under the Routes chip, before the compass
+        tryChip(OverlayIds.FLIGHTS, i.flights) // T431: under the activity chip, before the compass
         tryChip(OverlayIds.COMPASS, i.compass)
 
         // The online column at the main column's top; where it reaches the chips (upright, narrow), they go under it.
@@ -795,11 +806,14 @@ object OverlayLayout {
         if (barShown && row != null) {
             val keep = max(if (i.buttons >= 1) BUTTON + GAP else 0f, reserve)
             var left = (by - (chipTop + chipsH() + keep)).coerceAtLeast(0f)
-            // T263: the activity chip yields to an open panel it would leave short (the picker it opens hangs there).
-            val activity = chips.indexOfFirst { it.first == OverlayIds.ACTIVITY }
-            if (activity >= 0 && i.trackPanel > left) {
-                chips.removeAt(activity)
-                hidden(OverlayIds.ACTIVITY, REASON_NO_ROOM)
+            // T263: the activity chip yields to an open panel it would leave short (the picker it opens hangs there); T431: the
+            // Flights toggle under it yields first.
+            for (id in listOf(OverlayIds.FLIGHTS, OverlayIds.ACTIVITY)) {
+                if (i.trackPanel <= left) break
+                val k = chips.indexOfFirst { it.first == id }
+                if (k < 0) continue
+                chips.removeAt(k)
+                hidden(id, REASON_NO_ROOM)
                 left = (by - (chipTop + chipsH() + keep)).coerceAtLeast(0f)
             }
             // T381: the activity picker is a box: the compass and then the Routes chip yield to it as well.
@@ -891,17 +905,17 @@ object OverlayLayout {
 
     /** The chips' column's width (on a phone on its side, the column of its own at the right). */
     private fun chipsWidth(i: OverlayInput): Float =
-        max(max(i.trackBar?.width ?: 0f, max(i.routes?.width ?: 0f, i.activity?.width ?: 0f)), max(i.compass?.width ?: 0f, COLUMN - EDGE)) + EDGE
+        max(max(i.trackBar?.width ?: 0f, max(i.routes?.width ?: 0f, max(i.activity?.width ?: 0f, i.flights?.width ?: 0f))), max(i.compass?.width ?: 0f, COLUMN - EDGE)) + EDGE
 
     /** T320: the top block: the first-run card stands under the lowest of these across its span. */
     private val TOP_BLOCK = setOf(
         OverlayIds.SEARCH, OverlayIds.SETTINGS_ROW, OverlayIds.ONLINE, OverlayIds.TRACK_BAR, OverlayIds.ROUTES, OverlayIds.ACTIVITY,
-        OverlayIds.COMPASS, OverlayIds.NAV_CARD, OverlayIds.WARNING_CARD,
+        OverlayIds.FLIGHTS, OverlayIds.COMPASS, OverlayIds.NAV_CARD, OverlayIds.WARNING_CARD,
     )
 
     /** T320: what the chips' fits and the ladder may take for a card: the elements hidden and the readout's entries left out. */
     private val TAKEN = setOf(
-        OverlayIds.ONLINE, OverlayIds.TRACK_BAR, OverlayIds.ROUTES, OverlayIds.ACTIVITY, OverlayIds.COMPASS,
+        OverlayIds.ONLINE, OverlayIds.TRACK_BAR, OverlayIds.ROUTES, OverlayIds.ACTIVITY, OverlayIds.FLIGHTS, OverlayIds.COMPASS,
         OverlayIds.LOCK, OverlayIds.ORIENTATION, OverlayIds.POSITION, OverlayIds.SCALE_BAR, OverlayIds.STRIP,
     )
 

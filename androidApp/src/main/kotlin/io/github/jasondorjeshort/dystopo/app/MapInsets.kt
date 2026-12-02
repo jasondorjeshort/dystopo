@@ -232,7 +232,7 @@ object CameraFit {
     /** T422: the chrome at the top as the layout last placed it (Search, the settings row, the online and track columns, the Routes chip), px. */
     private fun chromeRectsPx(): List<FloatArray> {
         val ids = io.github.jasondorjeshort.dystopo.ui.OverlayIds
-        return listOf(ids.SEARCH, ids.SETTINGS_ROW, ids.ONLINE, ids.TRACK_BAR, ids.ROUTES, ids.ACTIVITY, ids.NAV_CARD)
+        return listOf(ids.SEARCH, ids.SETTINGS_ROW, ids.ONLINE, ids.TRACK_BAR, ids.ROUTES, ids.ACTIVITY, ids.FLIGHTS, ids.NAV_CARD)
             .mapNotNull { MapLayout.controls.lastRectOf(ids.NAMES[it] ?: it) }
     }
 

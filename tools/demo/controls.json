@@ -1456,6 +1456,18 @@
       }
     },
     {
+      "id": "flightsToggle",
+      "kind": "action",
+      "platforms": ["android"],
+      "placement": {
+        "android": {
+          "category": "map",
+          "order": 32,
+          "zone": "map-right"
+        }
+      }
+    },
+    {
       "id": "scaleBar.zoom",
       "kind": "setting",
       "platforms": ["android"],

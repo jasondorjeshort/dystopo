@@ -19,7 +19,7 @@ enum class HorizonLayer(val key: String, val label: String) {
 
 /**
  * T308: which of the Horizon view's layers are on. All on by default (the task's word); the app keeps each in a synced
- * setting of its own (`horizonSatellites`, `horizonPeaks`, `horizonSun`, T312's `horizonFlights`, T419's `horizonTowns`),
+ * setting of its own (`horizonSatellites`, `horizonPeaks`, `horizonSun`, flights in T431's `mapFlights` (ADR 0078: shared with the map; T312's `horizonFlights` before), T419's `horizonTowns`),
  * the way the map keeps its layer choices. T312: [flights] draws only while Flight tracking (T311's setting, off by default) is on ([effective]).
  */
 data class HorizonLayers(val satellites: Boolean = true, val peaks: Boolean = true, val sun: Boolean = true, val flights: Boolean = true, val towns: Boolean = true) {

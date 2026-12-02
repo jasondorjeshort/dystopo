@@ -305,12 +305,15 @@ object HorizonUi {
         switchPx = null
     }
 
-    /** Turns [layer] [on] (stored and synced as a setting, off the main thread), then redraws. */
+    /**
+     * Turns [layer] [on] (stored and synced as a setting, off the main thread), then redraws ([SettingsRoutes.apply] bumps the
+     * settings' revision on the main thread, T431). T431 (ADR 0078): Flights is the one show key for flights of every view,
+     * the map's Flights toggle and the Settings row included.
+     */
     fun setLayer(layer: HorizonLayer, on: Boolean, then: () -> Unit = {}) {
         val app = DystopoApp.instance
         Thread({
-            SettingsRoutes(app).apply(SettingsRoutes.Parsed.Ok.of(AppSettings.horizonLayer(layer), on))
-            app.map.onMain { SettingsUi.revision++ }
+            SettingsRoutes(app).applyByUser(SettingsRoutes.Parsed.Ok.of(AppSettings.horizonLayer(layer), on)) // T431: Flights on turns tracking on
             then()
         }, "dystopo-horizon-layer").start()
     }
