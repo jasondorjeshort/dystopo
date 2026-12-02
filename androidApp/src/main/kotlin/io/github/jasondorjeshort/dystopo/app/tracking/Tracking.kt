@@ -1135,6 +1135,7 @@ class Tracking private constructor(private val app: DystopoApp) {
             ActivityPicker.target
             BatteryExemption.cardOpen
             TrackBar.open
+            io.github.jasondorjeshort.dystopo.app.routing.RouteSaveUiState.planId // T423: GET /route reads it from the server thread
             io.github.jasondorjeshort.dystopo.app.tracks.TracksUi.open // T262
             LongPressMenu.sun
         }

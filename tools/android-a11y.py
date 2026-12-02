@@ -2004,6 +2004,36 @@ SCREENS = SCREENS + [("coordinate-format", scr_coordinate_format, None, "screen"
 # end T388
 
 
+# T423: the name bar on the keyboard: a recording's (its name tapped on the panel, `POST /tracks/name?open=1`) and a route's
+# (the card's Save, `POST /route/savename?open=1`), each closed again by its Cancel's route.
+def scr_recording_naming(c):
+    scr_recording(c)
+    c.srv.ok("POST", "/tracks/name?open=1")
+    time.sleep(1.5)
+
+
+def end_recording_naming(c):
+    c.srv.call("POST", "/tracks/name?open=0")
+    end_recording(c)
+
+
+def scr_route_naming(c):
+    pin_clock(c)
+    plan_route(c.srv)
+    c.srv.ok("POST", "/route/savename?open=1")
+    time.sleep(2.0)
+
+
+def end_route_naming(c):
+    c.srv.call("POST", "/route/savename?open=0")
+    unpin_clock(c)
+
+
+SCREENS = SCREENS + [("recording-naming", scr_recording_naming, end_recording_naming, "map"),
+                     ("route-naming", scr_route_naming, end_route_naming, "map")]
+# end T423
+
+
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
         for n in w.get("merged") or []:

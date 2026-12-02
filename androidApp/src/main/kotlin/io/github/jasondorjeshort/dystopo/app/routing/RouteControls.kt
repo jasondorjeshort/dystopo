@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import io.github.jasondorjeshort.dystopo.app.tracking.NameBar
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -604,7 +605,9 @@ fun RouteControls() {
             footer = {
                 // T114: the actions wrap (Turn on location and Try Crow join them), and Go comes first. T217: one list
                 // ([CardActions]) for what is drawn here and what `GET /route` `card.actions` lists.
-                val actions = CardActions.of(phase, RouteSession.canTryCrow())
+                // T423: Save opens the name bar ([RouteSaveUiState], [RouteNameBar]), which holds the field's Save and Cancel.
+                val naming = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
+                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming).takeUnless { naming }.orEmpty()
                 val more = actions.firstOrNull { it.id == CardActions.MORE.id }
                 if (more != null && RouteSession.moreOpen) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -621,7 +624,8 @@ fun RouteControls() {
                     for (a in actions) when (a.id) {
                         CardActions.GO.id -> CardAction(a, row) { Thread { io.github.jasondorjeshort.dystopo.app.nav.NavSession.startRoute() }.start() } // T61: navigate
                         // T60's Keep: stored as a trip (synced, its corridor offline), clearing the plan.
-                        CardActions.SAVE.id -> CardAction(a, row) { plan?.let { p -> val f = RouteSession.from; val t = RouteSession.to; val k = RouteSession.tripKind; RouteSession.clear(); io.github.jasondorjeshort.dystopo.app.trips.Trips.background { io.github.jasondorjeshort.dystopo.app.trips.Trips.keep(p, from = f, to = t, kind = k) } } } // T219: the ends name it; T278: the card's kind
+                        // T423: Save opens the name field with the automatic name ("A to B", T219's), which the next Save keeps.
+                        CardActions.SAVE.id -> CardAction(a, row) { plan?.let { p -> RouteSaveUiState.open(p, RouteSession.from, RouteSession.to) } }
                         CardActions.TURN_ON.id -> CardAction(a, row) {
                             when (RouteSession.locationState()) {
                                 "noPermission" -> askLocation.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -880,9 +884,14 @@ internal object CardActions {
     val TURN_ON = Item("turnOnLocation", TURN_ON_LOCATION, TEXT)
     val TRY_CROW_ACTION = Item("tryCrow", TRY_CROW, TEXT)
 
-    fun of(phase: String, canTryCrow: Boolean): List<Item> = when (phase) {
+    /** T423: the name field's Save (it keeps the route under the field's name) and Cancel (back to the card's actions). */
+    val SAVE_NAMED = Item("saveNamed", "Save", FILLED)
+    val CANCEL_NAME = Item("cancelName", "Cancel", TEXT)
+
+    /** T423: with [naming] (the name field open on a route) only the field's Save and Cancel. */
+    fun of(phase: String, canTryCrow: Boolean, naming: Boolean = false): List<Item> = when (phase) {
         "idle" -> emptyList()
-        "route" -> listOf(GO, SAVE, FIT, CLEAR, MORE)
+        "route" -> if (naming) listOf(SAVE_NAMED, CANCEL_NAME) else listOf(GO, SAVE, FIT, CLEAR, MORE)
         else -> listOfNotNull(TURN_ON.takeIf { phase == "noLocation" }, TRY_CROW_ACTION.takeIf { canTryCrow }, CANCEL)
     }
 }
@@ -1361,4 +1370,74 @@ private fun OverflowItem(item: CardActions.Item, onClick: () -> Unit) {
             modifier = Modifier.background(Color.White, ButtonShape).border(1.dp, Link.copy(alpha = 0.4f), ButtonShape).padding(horizontal = 14.dp, vertical = 9.dp),
         )
     }
+}
+
+/** T423: the route card's name field's words (ADR 0031: the owner's to adjust). */
+internal const val ROUTE_NAME_LABEL = "Route name"
+internal const val ROUTE_NAME_FINDING = "Naming…"
+
+/**
+ * T423 (the owner, 2026-12-02, "Name field on Save"): the route card's Save opens the name bar ([RouteNameBar]), filled with
+ * the automatic name ([io.github.jasondorjeshort.dystopo.app.trips.Trips.nameFor]: "Paradise to Panorama Point", T219's,
+ * worked out off the main thread, the field reading [ROUTE_NAME_FINDING] meanwhile) and selected, so typing replaces it; the
+ * field's Save (or the keyboard's Done) keeps the route under what the field holds, and an untouched or emptied field keeps
+ * the automatic name ([keptName]). Cancel goes back to the card's actions. Held for one plan ([planId]): a new plan, Clear or
+ * a mode change closes it. Main thread; `GET /route` `card.saveName`, `POST /route/savename`.
+ */
+internal object RouteSaveUiState {
+    var planId by mutableStateOf<String?>(null)
+    var auto by mutableStateOf<String?>(null)
+    var field by mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
+    /** The field was typed in (an untouched field takes the automatic name when it arrives). */
+    var edited by mutableStateOf(false)
+
+    fun isOpen(p: io.github.jasondorjeshort.dystopo.routing.PlannedRoute): Boolean = planId == p.route.id
+
+    /** Save on the card: the field opens and the automatic name is worked out on a thread of its own (it reads the packs). */
+    fun open(p: io.github.jasondorjeshort.dystopo.routing.PlannedRoute, from: RouteOrigin.End?, to: RouteOrigin.End?) {
+        val id = p.route.id
+        planId = id; auto = null; edited = false
+        field = androidx.compose.ui.text.input.TextFieldValue("")
+        RouteSession.moreOpen = false
+        Thread({
+            val n = runCatching { io.github.jasondorjeshort.dystopo.app.trips.Trips.nameFor(p, from, to) }.getOrNull() ?: "Route"
+            DystopoApp.instance.map.onMain {
+                if (planId == id) {
+                    auto = n
+                    if (!edited) field = androidx.compose.ui.text.input.TextFieldValue(n, androidx.compose.ui.text.TextRange(0, n.length))
+                }
+            }
+        }, "route-name").start()
+    }
+
+    fun close() { planId = null; auto = null; edited = false }
+
+    /** The field's Save: keeps [p] under [keptName] (the automatic one when the field is untouched or empty) and clears the card. */
+    fun save(p: io.github.jasondorjeshort.dystopo.routing.PlannedRoute, typed: String? = null) {
+        val text = typed ?: field.text
+        val given = keptName(text, edited || typed != null, auto)
+        val f = RouteSession.from; val t = RouteSession.to; val k = RouteSession.tripKind
+        close()
+        RouteSession.clear()
+        io.github.jasondorjeshort.dystopo.app.trips.Trips.background { io.github.jasondorjeshort.dystopo.app.trips.Trips.keep(p, givenName = given, from = f, to = t, kind = k) } // T219: null names it after its ends; T278: the card's kind
+    }
+
+    fun json(): Map<String, Any?> = linkedMapOf("open" to (planId != null && planId == RouteSession.plan?.route?.id), "text" to field.text, "auto" to auto, "edited" to edited)
+}
+
+/**
+ * T423 (pure, tested): the name a route is kept under from its name field: what was typed, trimmed, when the field was
+ * [edited] and holds something; otherwise [auto] (the automatic name shown in the field), or null while that is still being
+ * worked out ([io.github.jasondorjeshort.dystopo.app.trips.Trips.keep] then names it after its ends itself).
+ */
+internal fun keptName(text: String, edited: Boolean, auto: String?): String? = text.trim().takeIf { edited && it.isNotEmpty() } ?: auto
+
+/** T423: the route's name bar on the keyboard ([io.github.jasondorjeshort.dystopo.app.tracking.NameBar]), over the card. */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.RouteNameBar() {
+    val p = RouteSession.plan ?: return
+    if (RouteSession.phase != "route" || !RouteSaveUiState.isOpen(p)) return
+    NameBar(ROUTE_NAME_LABEL, RouteSaveUiState.field, { RouteSaveUiState.field = it; RouteSaveUiState.edited = true },
+        onSave = { RouteSaveUiState.save(p) }, onCancel = { RouteSaveUiState.close() }, key = RouteSaveUiState.planId,
+        hint = if (RouteSaveUiState.auto == null && !RouteSaveUiState.edited) ROUTE_NAME_FINDING else null)
 }

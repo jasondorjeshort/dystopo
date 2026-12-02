@@ -1120,9 +1120,11 @@ def start_recording(dev, allow=True, dialog_timeout=4):
     return asked
 
 
-def record_track(dev, points, interval=1.0, finish_via="panel", out=None):
+def record_track(dev, points, interval=1.0, finish_via="panel", out=None, rename=None):
     """Record, feed the fixes, Pause and Finish (T253; Stop before it); returns the points count the panel showed just before.
-    T272: [finish_via] "notification" ends it through the notification; what it read goes into [out] (a dict)."""
+    T272: [finish_via] "notification" ends it through the notification; what it read goes into [out] (a dict).
+    T423: with [rename], halfway through the fixes the recording's name on its panel is tapped and renamed ([rename_recording],
+    its findings under `rename` in [out])."""
     lat, lon, *_ = points[0]
     dev.adb("emu", "geo", "fix", str(lon), str(lat), check_ok=False)  # the first fix is already here, not the image's default place
     time.sleep(2)
@@ -1130,6 +1132,13 @@ def record_track(dev, points, interval=1.0, finish_via="panel", out=None):
     if not dev.find("^Record$", nodes):  # a recording left running: end it first
         finish_recording(dev)
     start_recording(dev, allow=True, dialog_timeout=3)  # the picker, a notification prompt and the battery card, if shown
+    if rename:
+        half = len(points) // 2
+        geo_fixes(dev, points[:half], interval)
+        r = rename_recording(dev, rename)
+        if out is not None:
+            out["rename"] = r
+        points = points[half:]
     geo_fixes(dev, points, interval)
     n = dev.find(r"\d+ pts")
     pts = int(PTS.search(n["text"]).group(1)) if n else None
@@ -1137,6 +1146,55 @@ def record_track(dev, points, interval=1.0, finish_via="panel", out=None):
     if out is not None and r:
         out.update(r)
     return pts
+
+
+def name_bar_field(dev, nodes):
+    """T423: the name bar's field: the EditText on the row of its Save (the search box is an EditText too, earlier in the
+    tree), or the last EditText on screen."""
+    save = dev.find("^Save$", nodes)
+    edits = [x for x in nodes if x["cls"] == "android.widget.EditText" and x["bounds"]]
+    if save:
+        row = [x for x in edits if x["bounds"][1] < save["bounds"][3] and x["bounds"][3] > save["bounds"][1]]
+        if row:
+            return row[0]
+    return edits[-1] if edits else None
+
+
+def rename_recording(dev, new):
+    """T423: the recording panel's name tapped, [new] typed over it (its text selected) and saved, as a user renames a
+    recording while it records: the frames `track-naming` (the field with the keyboard up) and `track-renamed` (the panel
+    after Save), the points count before and after (the recording goes on: never paused) and the name the panel shows."""
+    nodes = tracks_bar(dev)
+    before = dev.find(r"\d+ pts", nodes)
+    pts0 = int(PTS.search(before["text"]).group(1)) if before else None
+    name = next((x for x in nodes if re.match(r"^Track \d{4}-", x["text"] or x["desc"] or "") and x["bounds"]), None)  # the row's clickable node holds it
+    if not name:
+        return {"ok": False, "error": f"no recording name on the panel (texts: {dev.texts(nodes)[:20]})"}
+    old = name["text"] or name["desc"]
+    dev.tap(name)
+    cancel, nodes = dev.wait_for("^Cancel$", 8)
+    field = name_bar_field(dev, nodes)
+    if not cancel or not field:
+        return {"ok": False, "old": old, "error": f"no name field after tapping the name (texts: {dev.texts(nodes)[:20]})"}
+    type_text(dev, new.replace(" ", "%s"))
+    keyboard = "mInputShown=true" in dev.shell("dumpsys", "input_method", check_ok=False)
+    nodes = dev.nodes()
+    save = dev.find("^Save$", nodes)
+    field = name_bar_field(dev, nodes)
+    png = dev.screencap("track-naming")[0]
+    out = {"old": old, "field": field and field["text"], "fieldBounds": field and field["bounds"],
+           "saveBounds": save and save["bounds"], "keyboardUp": keyboard, "namingPng": png}
+    if not save:
+        return {"ok": False, **out, "error": f"no Save beside the name field (texts: {dev.texts(nodes)[:20]})"}
+    dev.tap(save)
+    hide_keyboard(dev)
+    shown, nodes = dev.wait_for("^" + re.escape(new) + "$", 8)
+    after = dev.find(r"\d+ pts", nodes)
+    out["pts"] = [pts0, int(PTS.search(after["text"]).group(1)) if after else None]
+    out["renamedPng"] = dev.screencap("track-renamed")[0]
+    out["paused"] = bool(dev.find("^Resume$", nodes))
+    ok = bool(shown) and not out["paused"] and out["field"] == new
+    return {"ok": ok, **out, **({} if ok else {"error": f"the panel does not read {new!r} after Save, or the recording paused"})}
 
 
 def parse_track_rows(texts):
@@ -1174,13 +1232,47 @@ def same_first_track(before, after):
     return a == b or a.endswith(" · " + b) or b.endswith(" · " + a) or ("pts" in a) != ("pts" in b)
 
 
-def tap_save_route(dev):
-    """The route card's way to keep the route: "Keep" before T217 (when "Save" was a file), "Save" since."""
+def tap_save_route(dev, name=None, out=None):
+    """The route card's way to keep the route: "Keep" before T217 (when "Save" was a file), "Save" since. T423: Save opens a
+    name field filled with the automatic name ("A to B"); the step waits for it, types [name] over it when given (the
+    field's text is selected, so typing replaces it), screenshots the field (`namingPng`, with the keyboard up) and taps the
+    field's Save. What the field held goes into [out] (`field`, `typed`). A build before T423 keeps the route at the first
+    Save (`field` None)."""
     nodes = dev.nodes()
     n = dev.find("^Keep$", nodes) or dev.find("^Save$", nodes)
     if not n:
         raise RuntimeError(f"no Save or Keep on the route card (texts: {dev.texts(nodes)[:25]})")
     dev.tap(n)
+    out = out if out is not None else {}
+    out["field"] = None
+    deadline = time.time() + 20
+    field = None
+    while time.time() < deadline:
+        nodes = dev.nodes()
+        if dev.find("^Done$", nodes):
+            return out  # a build before T423: kept at once, its editor open
+        label = dev.find("^Route name$", nodes)
+        field = name_bar_field(dev, nodes) if label else None
+        if field and field["text"] and field["text"] != "Naming\u2026":
+            break
+        time.sleep(1)
+    if not field:
+        raise RuntimeError(f"no name field after the route card's Save (texts: {dev.texts(nodes)[:25]})")
+    out["field"] = field["text"]
+    if name:
+        type_text(dev, name.replace(" ", "%s"))
+        out["typed"] = name
+        nodes = dev.nodes()
+        typed = (name_bar_field(dev, nodes) or {}).get("text")
+        out["fieldAfterTyping"] = typed
+    out["namingPng"] = dev.screencap("route-naming" + ("-typed" if name else ""))[0]
+    out["keyboardUp"] = "mInputShown=true" in dev.shell("dumpsys", "input_method", check_ok=False)
+    nodes = dev.nodes()
+    save = dev.find("^Save$", nodes)
+    if not save:
+        raise RuntimeError(f"no Save beside the name field (texts: {dev.texts(nodes)[:25]})")
+    dev.tap(save)
+    return out
 
 
 def is_save_button(node):
@@ -1252,7 +1344,7 @@ def line_frame(dev, name, rgb, timeout=20, min_px=150):
         time.sleep(0.5)
 
 
-def plan_and_keep(dev, a=PARADISE, b=PANORAMA, z=13, shots=None, export=False):
+def plan_and_keep(dev, a=PARADISE, b=PANORAMA, z=13, shots=None, export=False, name=None):
     """Long-press start and end on the map, read the route card, tap Save (Keep before T217); returns the card's numbers
     line. With [shots] (a dict), also screenshots the route card with its line (`routePng`, `routeLinePx`) and the kept
     trip in its editor (`tripPng`, `tripLinePx`) before Done; T219: with [export], first the card's Export GPX through the
@@ -1284,7 +1376,10 @@ def plan_and_keep(dev, a=PARADISE, b=PANORAMA, z=13, shots=None, export=False):
         shots["routePng"], shots["routeLinePx"] = line_frame(dev, "route-card", ROUTE_LINE)
     if export and shots is not None:
         shots["export"] = export_route_card(dev)
-    tap_save_route(dev)
+    naming = tap_save_route(dev, name)  # T423: the name field, typed over with [name] when given
+    if shots is not None:
+        shots["naming"] = naming
+    hide_keyboard(dev)
     done, _ = dev.wait_for("^Done$", 8)  # Save opens the kept route's editor
     if shots is not None and done:
         shots["tripPng"], shots["tripLinePx"] = line_frame(dev, "route-kept", TRIP_LINE)
@@ -3472,7 +3567,7 @@ def part_horizonflights(args):
 # T353: the features part's steps in order, and its two halves (the owner, 2026-11-23: the part had outgrown its 1500 s
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
-FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
+FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
                  "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed")
@@ -3520,10 +3615,27 @@ def part_features(args):
         # route-kept. Before, the screenshot came after Done, which closes the trip and its line by design.
         drawn = shots.get("routeLinePx", 0) >= 150 and shots.get("tripLinePx", 0) >= 150
         saved = shots.get("export", {}).get("ok")  # T219: the card's Export GPX, the system's dialog, the file
-        ok = drawn and saved
+        field = (shots.get("naming") or {}).get("field")
+        st["autoName"] = field  # T423: Save with the field untouched keeps it (routes-list reads it in the list)
+        ok = drawn and saved and bool(field and " to " in field)
         return {"ok": ok, "card": line, "via": via, "png": shots.get("routePng"), **shots,
                 **({} if ok else {"error": f"route line not drawn (route {shots.get('routeLinePx')}, kept {shots.get('tripLinePx')} samples)" if not drawn
-                                  else f"the card's Export GPX: {shots.get('export', {}).get('error')}"})}
+                                  else f"the card's Export GPX: {shots.get('export', {}).get('error')}" if not saved
+                                  else f"the name field after Save holds {field!r}, not an automatic 'A to B'"})}
+
+    def route_name():
+        # T423: a route kept under a name typed in Save's field lists under that name.
+        clear_search(dev)
+        hide_keyboard(dev)
+        shots = {}
+        new = "Paradise ridge walk"
+        plan_and_keep(dev, a=PARADISE, b=(46.7950, -121.7330), shots=shots, name=new)
+        names = []
+        rows, png = routes_list(dev, names)
+        naming = shots.get("naming") or {}
+        ok = new in names and naming.get("fieldAfterTyping") == new
+        return {"ok": ok, "naming": naming, "names": names, "png": naming.get("namingPng"), "listPng": png,
+                **({} if ok else {"error": f"{new!r} not in the Routes list's names {names} (field {naming.get('fieldAfterTyping')!r})"})}
 
     def route_to():
         # T114: Route to here from the GPS fix, one long-press and one tap; the card names "From: Your location". Before
@@ -3537,7 +3649,7 @@ def part_features(args):
         rows, png = routes_list(dev, names)
         # T219: the row prints the card's figures, and the route is called after its two ends.
         ok = any(r.startswith(st.get("route", "?")) for r in rows)
-        named = any(n and " to " in n for n in names)
+        named = any(n and " to " in n for n in names) and (st.get("autoName") is None or st["autoName"] in names)  # T423: the field's name kept
         return {"ok": ok and named, "rows": rows, "names": names, "png": png,
                 **({} if ok and named else {"error": "the kept route is not in the Routes list" if not ok else f"the kept route has no place-to-place name: {names}"})}
 
@@ -3604,11 +3716,18 @@ def part_features(args):
         return {"ok": gone, **out, **({} if gone else {"error": f"the waypoint is still under the press after Delete: {dev.texts(nodes)[:6]}"})}
 
     def track():
-        pts = record_track(dev, walk(*PARADISE, 46.7950, -121.7330, 12))
+        # T423: renamed halfway by a tap on its name on the panel; the recording goes on, and the list has the new name.
+        rec = {}
+        new = "Track at Paradise"  # parse_track_rows reads rows by their "Track " start
+        pts = record_track(dev, walk(*PARADISE, 46.7950, -121.7330, 12), out=rec, rename=new)
         rows = track_rows(dev)
-        ok = bool(rows) and (pts or 0) >= 8
+        renamed = rec.get("rename") or {}
+        listed = bool(rows) and rows[0][0] == new
+        ok = bool(rows) and (pts or 0) >= 8 and renamed.get("ok") and listed
         st["track"] = rows[0] if rows else None
-        return {"ok": ok, "pointsWhileRecording": pts, "tracks": rows[:3], **({} if ok else {"error": "no track with at least 8 points"})}
+        return {"ok": ok, "pointsWhileRecording": pts, "tracks": rows[:3], "rename": renamed, "png": renamed.get("renamedPng"),
+                **({} if ok else {"error": "no track with at least 8 points" if (pts or 0) < 8 or not rows
+                                  else renamed.get("error") or f"the list's first track is {rows[0][0]!r}, not {new!r}"})}
 
     def two_tracks():
         # T262: a second recording leaves the first on the map: the list has both, newest first, and both read Shown.
@@ -3734,7 +3853,7 @@ def part_features(args):
         return {"ok": not missing, "png": png, **({"error": f"missing {missing}"} if missing else {})}
 
     half = feature_half(getattr(args, "features_half", "all"))  # T353; test_android_ui.py checks FEATURE_STEPS is this list
-    for name, fn in (("install-map", setup), ("search", search), ("route-to", route_to), ("route", route), ("routes-list", trips),
+    for name, fn in (("install-map", setup), ("search", search), ("route-to", route_to), ("route", route), ("routes-list", trips), ("route-name", route_name),  # T423
                      ("waypoint", waypoint), ("track", track), ("two-tracks", two_tracks), ("track-pick", track_pick), ("gpx", gpx), ("share-gpx", share_gpx), ("sync", sync), ("sync-sheet", sync_sheet), ("share", share),
                      ("settings", settings), ("search-tiles", lambda: search_tiles_step(dev, args)),  # T377
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380

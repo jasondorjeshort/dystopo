@@ -316,6 +316,7 @@ private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage
         StartupTrace.composing("compose UpdateOverlay")
         io.github.jasondorjeshort.dystopo.app.update.UpdateOverlay() // T83: "Update to <version>" (Install, Not now) or why an update was refused
         io.github.jasondorjeshort.dystopo.app.aircraft.AircraftOverlay() // T311: the Flights layer's card (over the bottom controls) and status line
+        io.github.jasondorjeshort.dystopo.app.tracking.NameBarHost() // T423: a recording's or a route's name bar, on the keyboard over the controls
         StartupTrace.composing("compose TracksScreen")
         io.github.jasondorjeshort.dystopo.app.tracks.TracksScreen() // T262: Tracks and routes, full screen over the map's own controls (T219's two sheets before)
         StartupTrace.composing("compose SettingsSheet")
