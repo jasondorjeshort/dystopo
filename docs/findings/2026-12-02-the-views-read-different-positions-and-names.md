@@ -29,6 +29,7 @@ Elevation is one rule (ADR 0066: `TileService`, `TerrainRead`, `PointRead`). Nam
 5. ADR 0066 decision 3 still says the viewshed reads offline maps only; T396 changed it (owner's ruling, `android-app.md`). Stale KDoc at `TerrainRead.kt:136`.
 6. Search reads packs and areas only, no online names, no cache (T39, T377): never stated as a decision.
 7. Routing reads packs only: documented (ADR 0066 out of scope; ADR 0073).
+8. **Range.** The owner, 2026-12-02, beside a large airport on the plains: the Horizon view showed no mountains while the Panorama named peaks 63 miles away. The Horizon view's terrain stops at `Horizon.DEFAULT_RANGE_M`, 30 km (`HorizonData.kt:103`, `shared/.../dem/Horizon.kt:501`), while the Panorama reads to the `viewRange` setting (to 100 km, `PanoramaData.kt` KDoc); only that KDoc says so, with no reason. Under ADR 0077 the Horizon view takes the same range.
 
 ## Next
 
