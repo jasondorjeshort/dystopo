@@ -244,7 +244,7 @@ object AheadPrefetch {
     fun held(): OfflineMapList.Trip? {
         if (NavSession.navigator == null) return null
         val box = segments.values.map { it.area.bounds }.reduceOrNull { a, b -> a.union(b) }
-        return OfflineMapList.Trip(Areas.tripBytes(), routeName, box?.toList(), segments.size)
+        return OfflineMapList.Trip(Areas.tripBytes(), routeName, box?.toList(), segments.size, AHEAD_M)
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(

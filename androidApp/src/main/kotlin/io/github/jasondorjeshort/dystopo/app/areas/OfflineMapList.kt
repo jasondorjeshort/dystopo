@@ -160,7 +160,7 @@ object OfflineMapList {
      * T421: the trip's stretch: [bytes] only its pins hold (null while the cache's index is built), the route's [name], the box of
      * the segments held ([bounds], west, south, east, north) and how many [segments].
      */
-    data class Trip(val bytes: Long?, val name: String?, val bounds: List<Double>?, val segments: Int = 0)
+    data class Trip(val bytes: Long?, val name: String?, val bounds: List<Double>?, val segments: Int = 0, val aheadM: Double = 3000.0)
 
     /** T421: the list's two sections, in their order on the screen. */
     enum class Section(val key: String) { YOURS("yours"), APP("app") }
@@ -211,7 +211,11 @@ object OfflineMapList {
     const val WORLD_OVERVIEW = "World overview (built in)"
     /** The trip's row's word while navigation runs. */
     const val IN_USE = "In use"
-    const val TRIP_LINE = "The map and terrain along the next 3 km of your route, kept while you navigate and let go when navigation ends."
+    /** The trip's row's first line, the stretch ahead ([Trip.aheadM]) in the user's units: "3 km", "1.9 mi". */
+    fun tripLine(aheadM: Double, units: ContourUnits): String {
+        val ahead = if (units == ContourUnits.FEET) io.github.jasondorjeshort.dystopo.render.UnitFormat.distance(aheadM, units) else "${Math.round(aheadM / 1000)} km"
+        return "The map and terrain along the next $ahead of your route, kept while you navigate and let go when navigation ends."
+    }
     const val WORLD_LINE = "Coastlines, borders, and country and city names for the whole world, zooms 0 to 5, shown where no other map is."
     const val WORLD_KEPT = "Comes with the app and is restored by it, so it cannot be removed."
     /** The trip's row while the online cache's index is built: its size is not known yet. */
@@ -330,11 +334,11 @@ object OfflineMapList {
     }
 
     /** T421: the app's rows that are no record, in their order (a new kind of holding is one more line here). */
-    private fun appRows(i: Inputs): List<Row> = listOfNotNull(i.trip?.let { tripRow(it) }, i.worldBytes?.let { worldRow(it) })
+    private fun appRows(i: Inputs): List<Row> = listOfNotNull(i.trip?.let { tripRow(it, i.units) }, i.worldBytes?.let { worldRow(it) })
 
     /** T421: the trip's row: no Remove (navigation lets it go); Show on map once a segment is held. */
-    fun tripRow(t: Trip): Row {
-        val detail = arrayListOf(TRIP_LINE, IN_BUDGET)
+    fun tripRow(t: Trip, units: ContourUnits = ContourUnits.METERS): Row {
+        val detail = arrayListOf(tripLine(t.aheadM, units), IN_BUDGET)
         t.name?.takeIf { it.isNotBlank() }?.let { detail += "Route: $it" }
         if (t.bytes == null) detail += TRIP_COUNTING
         t.bounds?.let { detail += boundsLine(it) }
