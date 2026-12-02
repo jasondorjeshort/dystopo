@@ -86,6 +86,11 @@ import java.time.LocalDate
  *   the horizon shown was swept from it), `horizon` adds `altM`, `aloft`, `rangeM`, `heightM` and
  *   `terrainLayers` (each layer's `zoom` and `cells`), `peaks.rangeM`; each candidate's `angleDeg` is negative below the
  *   level; `drawn` adds `down`, `lookOverride`, `flying`, `altM`, `aloft`, `heightM` and `ringLabels`.
+ *   T424, the rim past the level: `drawn` adds `beyondDeg` (how far past the level the rim stands), `rimLabel`,
+ *   `levelFraction` (the level ring's share of the rim's radius), `skylineMinDeg`, `skylineMaxDeg`, `landPending` (looking
+ *   down, the disc drawn as land while it is swept), `noLand` (the plot's caption when the sweep found no land) and
+ *   `firstFrames` (the plot's frames in the first 3 s after the view came on screen: `ms`, `down`, `land`, `pending`, `sky`,
+ *   `beyondDeg`).
  *   `memory` (`GET /horizon?memory=1`): the process's Java heap in use and the native heap, MB, with `horizonsKept`.
  */
 object HorizonRoutes {

@@ -6511,8 +6511,25 @@ def peaks_online_step(dev, args):
 # --- features-sky: the Horizon view turned over, looking down from the air (T408), by taps on the release build ---------
 HORIZON_LOOK_DOWN = "^Looking down$"  # HorizonText.LOOKING_DOWN (T408): the view's toggle
 HORIZON_LOOK_UP = "^Looking up$"  # HorizonText.LOOKING_UP
-HORIZON_LOOK_LINE = r"^(From .+ above the ground: the land to .+|No altitude from the GPS yet: .+|Under .+ above the ground: .+|Working out the land below\.\.\.)$"  # HorizonText.lookLine
-HORIZON_DOWN_FIX = (46.8500, -121.8400, 10000)  # T411: 5.4 km west of Mount Rainier's summit (a public place), inside areas.json's rainier box, 10,000 m up (the geo fix's altitude)
+HORIZON_LOOK_LINE = r"^(From .+ above the ground: the land to .+|No altitude from the GPS yet: .+|Under .+ above the ground: .+|Working out the land below\.\.\.|No elevation data .+|No land data here\.)$"  # HorizonText.lookLine (T424: the sweep's reason when no land)
+HORIZON_DOWN_FIX = (46.8500, -121.8400, 10000)
+HORIZON_DOWN_COLD = (46.7800, -121.6000, 9000)  # T424: a second place in the rainier box, 20 km on, for the reopening's first frames
+HORIZON_SKY_RGB = (0xff, 0xfd, 0xf7)  # GnssPalette.sky by day (#fffdf7): the plot's sky
+
+
+def plot_sky_share(r, box):
+    """T424: the share of 48 samples on a circle at a third of the plot's radius (inside the -60° ring looking down) that
+    are the sky's colour: near 1 when the disc is drawn as sky, low when the land fills it."""
+    x0, y0, x1, y1 = box
+    cx, cy, rad = (x0 + x1) / 2, (y0 + y1) / 2, min(x1 - x0, y1 - y0) / 2 * 0.33
+    hits = 0
+    for k in range(48):
+        x = int(cx + rad * math.cos(2 * math.pi * k / 48))
+        y = int(cy + rad * math.sin(2 * math.pi * k / 48))
+        i = (y * r.w + x) * 3
+        if all(abs(r.data[i + c] - HORIZON_SKY_RGB[c]) <= 6 for c in range(3)):
+            hits += 1
+    return hits / 48  # T411: 5.4 km west of Mount Rainier's summit (a public place), inside areas.json's rainier box, 10,000 m up (the geo fix's altitude)
 
 
 def horizon_down_step(dev):
@@ -6554,6 +6571,29 @@ def horizon_down_step(dev):
     peaks = re.search(r"; Peaks: ([^;]+)", label or "")
     peaks = peaks.group(1) if peaks else None  # the plot's first five names, as its spoken label reads them
     png = dev.screencap("horizon-down")[0]
+    # T424 (the owner, 2026-12-02: "starts with the sky view before flipping to the ground ... annoying flash of white"): the
+    # view closed, the fix moved 20 km, the view opened again by the switch while still looking down: no frame in its first
+    # 1.5 s may show the disc as sky (before T424 the disc was the sky until the land was swept). Frame `horizon-down-first`.
+    plot = next((nd for nd in nodes if (nd.get("desc") or nd.get("text") or "").startswith("Horizon plot;") and nd.get("bounds")), None)
+    first_frames, sky_frames, first_png = [], 0, None
+    m = dev.find(MAP_SEGMENT)
+    if m and plot:
+        dev.tap(m)
+        time.sleep(1.5)
+        clat, clon, calt = HORIZON_DOWN_COLD
+        dev.adb("emu", "geo", "fix", str(clon), str(clat), str(calt), check_ok=False)
+        time.sleep(2)
+        n = dev.find(HORIZON_SEGMENT)
+        if n:
+            dev.tap(n)
+            t_tap = time.time()
+            while time.time() - t_tap < 1.5:
+                at, r = dev.frame()
+                share = plot_sky_share(r, plot["bounds"])
+                first_frames.append({"ms": round((at - t_tap) * 1000), "skyShare": round(share, 2)})
+                sky_frames += share > 0.9
+            first_png = dev.screencap("horizon-down-first")[0]
+    nodes = dev.nodes()
     up = dev.find(HORIZON_LOOK_UP, nodes)
     if up:
         dev.tap(up)
@@ -6565,10 +6605,13 @@ def horizon_down_step(dev):
         dev.tap(m)
         time.sleep(1.5)
     closed = dev.find(HORIZON_LOOK_DOWN) is None
-    ok = flipped and bool(line) and back_up and closed
+    no_flash = bool(first_frames) and sky_frames == 0
+    ok = flipped and bool(line) and back_up and closed and no_flash
     return {"ok": ok, "flipped": flipped, "lookLine": line, "peaksLine": peaks, "backUp": back_up, "closed": closed, "png": png,
+            "firstFrames": first_frames, "skyFrames": sky_frames, "firstPng": first_png,  # T424
             "seconds": round(time.time() - t0, 1),
-            **({} if ok else {"error": "not flipped" if not flipped else "no look line" if not line else "Looking up did not turn it back" if not back_up else "the view did not close"})}
+            **({} if ok else {"error": "not flipped" if not flipped else "no look line" if not line else "Looking up did not turn it back" if not back_up
+                              else "the view did not close" if not closed else "no first frames grabbed" if not first_frames else f"{sky_frames} first frames show the disc as sky"})}
 # end T408
 
 

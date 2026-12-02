@@ -192,6 +192,9 @@ object HorizonText {
     const val LOOK_FROM_GROUND = "Looking down from eye height: the centre is straight down."
     const val LOOK_WORKING = "Working out the land below..."
 
+    /** T424: drawn in the plot's centre when the sweep found no land to draw (the terrain line says why). */
+    const val NO_LAND = "No land data here"
+
     /**
      * The line under the toggles looking down: where the eye stands. [h] the horizon the view stands on, [altM] the altitude
      * asked (null: none, eye height), [atPoint] the view at a chosen point (no GPS altitude asked there).
@@ -202,6 +205,8 @@ object HorizonText {
         return when {
             altM == null -> if (atPoint) LOOK_FROM_GROUND else LOOK_NO_ALTITUDE
             h == null -> LOOK_WORKING
+            // T424: no land swept (before, this read "Under 300 m above the ground" at any height): the sweep's own reason.
+            h.profile == null -> h.reason ?: "$NO_LAND."
             h.aloft -> "From ${UnitFormat.elevation(altM, units)}, ${UnitFormat.elevation(h.heightM ?: 0.0, units)} above the ground: " +
                 "the land to ${UnitFormat.distance(l.RANGE_M, units)} and the peak names to ${UnitFormat.distance(l.NAMES_M, units)}; the centre is straight down."
             else -> "Under ${UnitFormat.elevation(l.AIR_MIN_M, units)} above the ground: looking down from eye height."
