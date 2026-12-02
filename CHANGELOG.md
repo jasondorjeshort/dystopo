@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-01
 
+- T418: The "No offline map covers this view" card shrinks to a line
 - T417: A large area in direct mode downloads in parts, each started by a tap (ADR 0074)
 - T416: Update on a partly downloaded Full area from the direct sources still does nothing
 
