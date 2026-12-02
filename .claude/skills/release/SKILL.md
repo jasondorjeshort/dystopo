@@ -23,6 +23,9 @@ zoom label off by default (`ScaleBarSettings.ZOOM_LABEL_DEFAULT = false`, T346; 
 
 ## Steps
 
+A quick release (the owner asks for one, or an emergency fix) replaces the closing sweep with the parts the changes
+reach and keeps every step below; ADR 0076 says when and how, and that the full sweep follows the same day.
+
 The hold on `main` stands from the closing sweep through step 6 (set it here when no sweep set it); the
 coordinator clears it once the release is published (`gh release view` read) or abandoned with its tag
 deleted (`wave` skill, A hold on main). The hold refuses its setter's pushes too: the coordinator clears it

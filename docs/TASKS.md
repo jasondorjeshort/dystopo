@@ -313,6 +313,11 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Owns:** `androidApp/.../app/horizon/HorizonData.kt`'s reads, the Panorama's terrain and names reads, `OnlinePeaks.kt`'s offline path, their tests, debug route fields, the docs lines they touch.
 **Done when:** on an emulator in airplane mode, after viewing Mont Blanc's map online (no downloaded area there), the Horizon view and Panorama there draw terrain and name the peaks the map shows; the report gives which zooms of elevation and names the cache held and what was drawn from them; `check` green.
 
+### T426. The Panorama always wide: its long side horizontal whatever the rotation lock
+**Goal:** the owner, 2026-12-02: "pano view should have a pano mode, or just called flipped. So you can have your phone in no-rotate mode, but still use the pano in pano mode. I guess the option would be to always have the widest dimension be the horizontal and ignore rotation while in pano mode. This one should be soon." Chose "Try for 12:30" (in today's quick release only if reviewed in time). The Panorama lays itself out with the screen's long side horizontal when the phone is held sideways even with auto-rotate off, its lens and compass using the held orientation; the rest of the app keeps the system's rotation.
+**Owns:** `androidApp/.../app/panorama/` layout and orientation handling, the activity's orientation request while the Panorama is up, their tests, debug route fields, the `features-sky` Panorama step, the docs lines they touch.
+**Done when:** on an emulator with auto-rotate off held sideways, the Panorama fills the screen wide, its labels upright, the compass bearing right for the held orientation; leaving it puts the app back as it was; `check` green.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
