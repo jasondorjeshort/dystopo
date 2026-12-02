@@ -497,7 +497,7 @@ class OutsideSrv:
         if path == "/firstrun/direct":
             return {"enabled": True}
         if path == "/firstrun":
-            return {"mapMessage": "outside", "actionShown": "Go to my offline maps"}
+            return {"mapMessage": "outside", "actionShown": "Offline maps"}
         return {}
 
     def call(self, method, path, **kw):

@@ -54,8 +54,12 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
     }
 }
 
-/** T332 (ADR 0031: listed for the owner): the map's line when the phone holds maps and none covers the view. */
-internal const val OUTSIDE_TEXT = "No offline map covers this view"
+/**
+ * T332 (ADR 0031: listed for the owner): the map's line when the phone holds maps and none covers the view. T418 (the
+ * owner's words, 2026-12-01): "No offline map here · Offline maps", a small notice ([MapHint]); before, the centred
+ * "No offline map covers this view" with "Go to my offline maps".
+ */
+internal const val OUTSIDE_TEXT = "No offline map here"
 
-/** T332: its action, opening Offline maps. */
-internal const val OUTSIDE_ACTION = "Go to my offline maps"
+/** T332: its action, opening Offline maps (T418: the link "Offline maps"). */
+internal const val OUTSIDE_ACTION = "Offline maps"

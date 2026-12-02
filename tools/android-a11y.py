@@ -1024,8 +1024,8 @@ OUTSIDE_VIEW = (45.8326, 6.8652, 10)  # Mont Blanc (a public area of areas.json)
 
 
 def scr_map_outside(c):
-    """T332: the phone holds the Rainier pack and the view is at Mont Blanc with no online source: "No offline map covers
-    this view" with "Go to my offline maps", Recentre, the scale bar and the switch kept. The online sources (the server
+    """T332: the phone holds the Rainier pack and the view is at Mont Blanc with no online source: "No offline map here ·
+    Offline maps" (T418: a small notice above the bottom controls), Recentre, the scale bar and the switch kept. The online sources (the server
     and the phone's own reading of the public sources) are turned off and put back by end_map_outside."""
     s = c.srv.ok("GET", "/settings") or {}
     d = c.srv.ok("GET", "/firstrun/direct") or {}

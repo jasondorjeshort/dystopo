@@ -257,6 +257,22 @@ object FirstRun {
         }.getOrNull()
     }
 
+    /**
+     * T418: the outside line's place for `GET /firstrun`: its slot, its rectangle (dp from the root's top left) and the
+     * map's controls on screen it meets (`overlaps`, by name; empty when it covers none of them); null while it is not shown.
+     */
+    private fun hintJson(app: DystopoApp): Map<String, Any?>? {
+        val slot = FirstRunCardState.hintSlot ?: return null
+        val r = FirstRunCardState.hintRectPx
+        val d = app.resources.displayMetrics.density
+        val rects = runCatching { app.map.onMain { controlRects() } }.getOrNull()
+        return linkedMapOf(
+            "slot" to slot,
+            "rectDp" to r?.map { Math.round(it / d) },
+            "overlaps" to if (r != null && rects != null) hintOverlaps(r, rects) else null,
+        )
+    }
+
     fun json(): Map<String, Any?> {
         val app = DystopoApp.instance
         val m = PackManager.get(app)
@@ -271,6 +287,7 @@ object FirstRun {
                 "off" to app.tiles.packs.off, // T342: maps on the phone that are off (held, covering nothing)
             ),
             "mapMessage" to lastMessage?.code, "textShown" to FirstRunCardState.text, "actionShown" to FirstRunCardState.action,
+            "hint" to hintJson(app), // T418: the outside line's slot, rectangle and what it meets
             "viewInside" to lastView?.let { v -> MapMessage.covers(regionBoxes(app) + areaBoxes(), v) },
             "dismissed" to dismissed,
             "cardVisible" to FirstRunCardState.visible, "cardYieldedTo" to FirstRunCardState.yieldedTo, // T106
@@ -344,6 +361,10 @@ internal object FirstRunCardState {
     /** T332: the centred line drawn instead of the card (the no-map text or the outside line), and its action's label. */
     @Volatile var text: String? = null
     @Volatile var action: String? = null
+
+    /** T418: the outside line's slot ([HintSlot.code]) while it shows, and its rectangle as last drawn (px from the root's top left). */
+    @Volatile var hintSlot: String? = null
+    @Volatile var hintRectPx: FloatArray? = null
 
     /**
      * T320: the card's scrolling body as last measured (its height on screen, px) and its scroll state, for the layout
