@@ -6,6 +6,8 @@ related: [2026-11-20-horizon-view-from-another-place-and-saying-where-it-is.md, 
 
 # The Horizon view moves with you along a route, refreshed as cost allows
 
+Came up again: 2026-12-02, the owner: "I'm still not happy with the update rate of horizon and pano. We want to balance cpu use against usability, and I assume rebuilding is expensive. ... one idea is when the location (xyz) is off and a rebuild isn't triggered yet show how much it's off by. Another is to have a 'refresh' button. And a third is configurable refresh rates, or off entirely without the button press." New: three options on the file's rebuild rule: show how far the fix has moved since the view was built, a refresh button, and a refresh-rate setting that includes off.
+
 Proposed 2026-11-21 as a Horizon view that scrubs along a planned route (the peaks in view, the sun at the time you'd be
 there, when you drop below a ridge). The owner, 2026-11-21: "We want the horizon view to move with us, but given the
 cost of updating it this can't be immediate."

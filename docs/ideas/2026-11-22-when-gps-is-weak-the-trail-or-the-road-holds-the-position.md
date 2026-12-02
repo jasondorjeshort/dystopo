@@ -6,6 +6,8 @@ related: [2026-11-19-a-weak-gps-note-while-recording.md, 2026-11-19-gnss-signal-
 
 # When GPS is weak, the trail or the road holds the position: dead reckoning on the known line
 
+Came up again: 2026-12-02, the owner: "Losing a fix while flying seems pretty common. Maybe we should use dead reckoning. Can't really add it to the track though." New: seen on a flight in a cabin, GPS searching 8 minutes with 25 satellites seen and none used (best signal 31 dB-Hz) while the readout kept the last fix's speed and course; the estimate is for the sky views and the moved dot, not written into the recorded track.
+
 Status: **untriaged** (an idea of the coordinator's own from wave 46's work, offered when the owner asked "Any ideas out of this wave? Moonshots welcome." and recorded on the owner's word, 2026-11-22: "Record them all; we'll triage and think through them later."). The anchors are files wave 46 wrote or read; nothing else here was checked against the code or measured.
 
 T333 notices when the GPS signal stays unusually weak (`shared/src/commonMain/kotlin/io/github/jasondorjeshort/dystopo/gnss/WeakSignalWatch.kt`) and says so; this is what the app could do about it. On foot: steps, the barometer's height and the trail being walked carry the position along the line through a bad stretch (a canyon, heavy forest), where today the fix wanders or stops.
