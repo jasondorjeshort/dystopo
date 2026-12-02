@@ -14,3 +14,5 @@ Anchors: the sensor is read in `androidApp/src/main/kotlin/io/github/jasondorjes
 
 ## Open
 - Storage cost per point; whether to sample slower than the fix.
+
+Came up again, 2026-12-02 (after the flight): pressure as a pressure altitude ("10k feet of pressure, regardless of weather or pressurization"), and mbar, inHg and feet together, or secondary units for everything. The independent check: `Altimeter.pressureAltitudeM` exists in shared; "Pressure altitude" as a readout entry is small but must be labelled so it is never read as elevation (cabin pressure reads about 6 to 8 thousand feet); a second pressure unit fits the scale bar's Both units; checkboxes for every quantity would be settings bloat. The Glance view already exists (`GlanceView.kt`).

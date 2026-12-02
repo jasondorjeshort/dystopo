@@ -29,3 +29,5 @@ c) Wait for the camera behind the drawing.
 d) Not worth building.
 
 Answer: A, wait for the drawn ground and the line-of-sight function, then a pass (the owner, 2026-11-22, multiple choice).
+
+Came up again, 2026-12-02 (after the flight): "One day we should be able to view a track or route in pano or horizon view, including from places other than where we are."

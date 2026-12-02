@@ -1,5 +1,5 @@
 ---
-verified: 2026-11-27
+verified: 2026-12-02
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
@@ -20,7 +20,7 @@ powershell -ExecutionPolicy Bypass -File tools\android-emu.ps1 -Avd dystopo35-T2
 
 ## The emulator cap (T190)
 
-At most `emulators.max` emulators run on the machine at once (`.claude/hooks/policy.json`; 4, the owner's cap of 2026-11-30, 2 from 2026-10-31). Every boot goes through `tools/android-emu.ps1`, which writes one lock file per emulator, `emulator-<console port>.json`, in `emulators.lockDir` (default `~/.dystopo/emulators/`, one folder for the whole machine; a lock under a worktree's `out/` would bind nobody else). The lock holds the qemu process's PID (the console port's owner, not the wrapper's), its `emulator.exe` parent, the serial, the AVD, the owner (`-Owner <task>`, the task or role of the brief; default the AVD name without `dystopo35-`), the host port, the checkout and the time. Before a boot the script reclaims dead locks (the PID gone or now running another program; a lock still booting whose script is gone), printing each, then refuses once the live locks plus any running emulator without a lock reach the cap, naming them:
+At most `emulators.max` emulators run on the machine at once (`.claude/hooks/policy.json`; 2, the owner's cap of 2026-12-02 after the PC ran out of memory; 4 from 2026-11-30, 2 from 2026-10-31). Every boot goes through `tools/android-emu.ps1`, which writes one lock file per emulator, `emulator-<console port>.json`, in `emulators.lockDir` (default `~/.dystopo/emulators/`, one folder for the whole machine; a lock under a worktree's `out/` would bind nobody else). The lock holds the qemu process's PID (the console port's owner, not the wrapper's), its `emulator.exe` parent, the serial, the AVD, the owner (`-Owner <task>`, the task or role of the brief; default the AVD name without `dystopo35-`), the host port, the checkout and the time. Before a boot the script reclaims dead locks (the PID gone or now running another program; a lock still booting whose script is gone), printing each, then refuses once the live locks plus any running emulator without a lock reach the cap, naming them:
 ```
 emulator cap reached: 2 of 2 running (emulators.max in .claude/hooks/policy.json; locks in C:\Users\<you>\.dystopo\emulators): emulator-5666 (dystopo35-T190, owner T190, pid 1234, since 18:55, <checkout>); emulator-5668 (...). Not booting dystopo35-T190c on emulator-5670. Wait in the foreground until one is stopped (adb devices), or stop your own by serial (-Stop).
 ```

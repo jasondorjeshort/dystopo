@@ -54,3 +54,5 @@ follows (areas only), with the re-download caveat in words and the size shown be
 pack is left aside.
 
 Answer: yes: "Download this area" opens the polygon editor on the visible rectangle, the present card its last step; resizing a saved area follows, areas only, the size shown before confirming (the owner, 2026-11-22, by multiple choice at triage).
+
+Came up again, 2026-12-02: the owner, "Can I change the polygon of an existing download? This should be a thing. I'm aware the re-download or extra download could be tedious though." The independent check: strong; tiles are content-keyed so held tiles survive a reshape; the risk is releasing pins another area shares; wave-sized, together with this editor.

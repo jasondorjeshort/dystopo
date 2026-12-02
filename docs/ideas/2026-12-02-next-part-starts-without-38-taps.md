@@ -18,3 +18,5 @@ The owner chose, 2026-12-02, by multiple choice: "Notification tap": when a part
 
 ## Open
 - Whether the pack format allows zoom-ordered fill across parts (ADR 0074's parts are cut by area today).
+
+Came up again, 2026-12-02 (after the flight): the owner, with thousands of tile sets queued, wants priority: "anything without data before updates, longer interval updates before shorter, lower zoom before higher (this could trump update age)". The independent check: within an area rows already go low zoom first (`AreaManifest.ORDER`); across areas the oldest ready record starts (`ResumeCheck.kt`); missing data before updates and coarse zooms first across all work are sound, "longer interval first" weak (staleness is per source version).

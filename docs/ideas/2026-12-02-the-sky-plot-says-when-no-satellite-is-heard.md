@@ -1,0 +1,13 @@
+---
+date: 2026-12-02
+kind: bug
+related: [2026-11-19-gnss-signal-recorded-with-each-track-point.md]
+---
+
+# The sky plot says when no satellite is heard, and its numbers avoid the ring labels
+
+The owner, 2026-12-02, after a flight: "I really think my gps is dying even though it passed the gps test several times ... maybe I'm not getting reception in this large airplane?" The screenshot: about thirty satellites on the sky plot while the readout said "no fix 1 h"; the 60° ring label ran into a satellite's number ("460°") and the N marker sat on a satellite at the rim.
+
+An independent read-only check (2026-12-02, after the owner asked for one) read the code at 79eda248: `SkyPlot.kt` draws every satellite `GnssStatus` lists, filled only when C/N0 > 0 and thick only when `usedInFix`; thirty hollow marks with no fix are positions predicted from almanac or ephemeris with nothing received. The summary line "used of in view" (`GnssScreen.kt`) is the real count. A metal fuselage attenuates strongly; reports say electrochromic airliner windows block GNSS whatever the seat (anecdotes, not measurements). The phone is most likely fine.
+
+Wanted (small): a line in words when nothing is heard ("Hearing 0 of 30 satellites: indoors or in an aircraft?"); satellite numbers placed to avoid the ring labels and compass letters (reuse `RimGeometry`, as the peak names do, `android-horizon-view.md`).
