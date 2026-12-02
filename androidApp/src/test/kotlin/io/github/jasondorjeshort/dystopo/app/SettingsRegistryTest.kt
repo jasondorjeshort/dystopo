@@ -170,8 +170,8 @@ class SettingsRegistryTest {
     fun aSeededStoreSyncsAndReportsAsBefore() {
         AppSettings.load(FakePrefs(seed))
         assertEquals(SEEDED_SYNCED, canon(beforeT257(SettingsSync.current())))
-        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 2 + 1 + 1 + 1 + 1 + 1 + 1 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two, T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one")
-        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 2 + 1 + 1 + 1 + 1 + 1 + 1 + 1, t257Synced().size)
+        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two (T431: one, its flights key folded into mapFlights), T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one")
+        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, t257Synced().size)
         assertEquals("off", SettingsSync.current()["app.horizonTowns"], "T419: the seeded off syncs as off")
         assertEquals("utm", SettingsSync.current()["app.coordinateFormat"], "T388: the seeded utm syncs as utm")
         assertEquals("off", SettingsSync.current()["app.mapFlights"], "T364: the seeded off syncs as off")
@@ -181,7 +181,7 @@ class SettingsRegistryTest {
         assertEquals("follow", SettingsSync.current()["app.panoramaSteering"], "T330: the seeded follow syncs as follow")
         assertEquals("inhg", SettingsSync.current()["app.pressureUnit"], "T337: the seeded inhg syncs as inhg")
         assertEquals(listOf("on", "30", "codes"), t311Keys.map { SettingsSync.current()["app.$it"] }, "T311: the seeded Flights settings sync as stored")
-        assertEquals(listOf("off", "overhead"), t312Keys.map { SettingsSync.current()["app.$it"] }, "T312: the seeded toggle and sky range sync as stored")
+        assertEquals(listOf(null, "overhead"), t312Keys.map { SettingsSync.current()["app.$it"] }, "T312: the seeded sky range syncs as stored; T431: the toggle is mapFlights now (both seeded off: off)")
         assertEquals(listOf("off", "off", "off"), t308Keys.map { SettingsSync.current()["app.$it"] }, "T308: the seeded toggles sync as off")
         assertEquals("north", SettingsSync.current()["app.skyPlot"], "T307: the seeded north syncs as north")
         assertEquals("quick", SettingsSync.current()["app.drivePreference"], "T282: the seeded quick syncs as quick")
@@ -325,11 +325,12 @@ class SettingsRegistryTest {
         AppSettings.load(FakePrefs(mapOf("server" to "")))
         assertTrue(AppSettings.horizonLayers.flights)
         assertEquals(io.github.jasondorjeshort.dystopo.horizon.SkyRange.ALL, AppSettings.skyRange)
-        assertEquals("on", SettingsSync.current()["app.horizonFlights"])
+        assertEquals(null, SettingsSync.current()["app.horizonFlights"], "T431: one show key for flights, mapFlights")
         assertEquals("all", SettingsSync.current()["app.skyRange"])
         assertEquals("all", AppSettings.json()["skyRange"])
-        assertEquals(AppSettings.HORIZON_FLIGHTS, AppSettings.horizonLayer(io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.FLIGHTS))
-        val posted = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(mapOf("skyRange" to "near", "horizonFlights" to "0")))
+        assertEquals(AppSettings.MAP_FLIGHTS, AppSettings.horizonLayer(io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.FLIGHTS), "T431: the sky views' button flips the map's key")
+        assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(mapOf("horizonFlights" to "0")), "T431: the old key is gone")
+        val posted = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(mapOf("skyRange" to "near", "mapFlights" to "0")))
         for ((s, v) in posted.plain) @Suppress("UNCHECKED_CAST") AppSettings.set(s as Setting<Any>, v)
         assertEquals(io.github.jasondorjeshort.dystopo.horizon.SkyRange.NEAR, AppSettings.skyRange)
         assertTrue(!AppSettings.horizonLayers.flights)
@@ -602,12 +603,63 @@ class SettingsRegistryTest {
         AppSettings.load(FakePrefs(mapOf("server" to "", "aircraft" to true)))
         assertEquals(true, AppSettings.MAP_FLIGHTS.value, "tracking on, nothing stored: shown")
         val options = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/options/MapOptionsSection.kt").readText()
-        assertTrue("if (AppSettings.AIRCRAFT.value) {" in options && "OptionRow(SHOW_FLIGHTS" in options, "the row is drawn in Map options while Flight tracking is on")
+        assertTrue("val flightsShown = AppSettings.AIRCRAFT.value && AppSettings.MAP_FLIGHTS.value" in options && "OnOff(flightsShown)" in options,
+            "T431: the row is drawn in Map options whether or not Flight tracking is on, reading On only while flights show")
         assertEquals("Show flights", io.github.jasondorjeshort.dystopo.app.options.SHOW_FLIGHTS)
         val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.MAP)
         assertEquals(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SHOW_DIVERGENCE, rows.last(), "T370: the Flight tracking rows moved to Data and storage; Show flights stays in Map options")
     }
     // end T364
+
+    // T431
+    /**
+     * T431 (ADR 0078 §1, ADR 0033): the sky views' old show key `horizonFlights` is folded into `mapFlights` at load, on when
+     * either was on (an unset key read as on), and removed from the store.
+     */
+    @Test
+    fun theSkyViewsFlightsKeyFoldsIntoTheOneShowKey() {
+        fun load(vararg kv: Pair<String, Any>): FakePrefs = FakePrefs(mapOf<String, Any>("server" to "") + kv).also { AppSettings.load(it) }
+        load("mapFlights" to false, "horizonFlights" to false)
+        assertEquals(false, AppSettings.MAP_FLIGHTS.value, "both off: off")
+        val p = load("mapFlights" to false, "horizonFlights" to true)
+        assertEquals(true, AppSettings.MAP_FLIGHTS.value, "the sky views' on wins")
+        assertTrue(!p.contains("horizonFlights"), "the old key is removed")
+        assertEquals(true, p.getBoolean("mapFlights", false), "and the result stored")
+        load("mapFlights" to true, "horizonFlights" to false)
+        assertEquals(true, AppSettings.MAP_FLIGHTS.value, "the map's on wins")
+        load("horizonFlights" to false)
+        assertEquals(true, AppSettings.MAP_FLIGHTS.value, "the map's key unset reads on")
+        load("mapFlights" to false)
+        assertEquals(false, AppSettings.MAP_FLIGHTS.value, "no old key: the map's as stored")
+        assertTrue(AppSettings.PLAIN.none { it.key == "horizonFlights" }, "no registry line for the old key")
+    }
+
+    /** T431 (ADR 0078 §3): Show flights on while Flight tracking is off turns tracking on too; nothing else does. */
+    @Test
+    fun showFlightsOnTurnsTrackingOn() {
+        val on = SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, true)
+        assertEquals(true, SettingsRoutes.withTracking(on, trackingOn = false)[AppSettings.AIRCRAFT])
+        assertEquals(null, SettingsRoutes.withTracking(on, trackingOn = true)[AppSettings.AIRCRAFT], "tracking already on: untouched")
+        assertEquals(null, SettingsRoutes.withTracking(SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, false), trackingOn = false)[AppSettings.AIRCRAFT])
+        val both = SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, true).and(AppSettings.AIRCRAFT, false)
+        assertEquals(false, SettingsRoutes.withTracking(both, trackingOn = false)[AppSettings.AIRCRAFT], "a request that sets tracking itself keeps it")
+    }
+
+    /**
+     * T431 (ADR 0078 §4): the Show flights row did not change when tapped because it read its value inside its row's content
+     * lambda: the memoized lambda never changed, so the row skipped every recomposition. No Settings row reads a setting
+     * inside its On/Off call, and no row keeps a one-time copy of a setting (`remember` without the revision as its key).
+     */
+    @Test
+    fun settingsRowsReadTheirValuesWhereTheyRecompose() {
+        val dir = "src/main/kotlin/io/github/jasondorjeshort/dystopo/app/"
+        for (f in listOf("options/MapOptionsSection.kt", "firstrun/DirectSourcesRows.kt")) {
+            val text = java.io.File(dir + f).readText()
+            assertTrue(Regex("""OnOff\(\s*(io\.github\.[\w.]+\.)?AppSettings\.""").find(text) == null, "$f: a row reads a setting inside its On/Off call")
+            assertTrue(Regex("""remember \{ mutableStateOf\((OnlineDetail|DirectPrefs|AppSettings)""").find(text) == null, "$f: a row keeps a one-time copy of a setting")
+        }
+    }
+    // end T431
 
     // T388
     /**

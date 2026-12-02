@@ -10,7 +10,7 @@ package io.github.jasondorjeshort.dystopo.aircraft
  * - the map asks while its own show key is on ([Inputs.mapShown], the synced `mapFlights`, "Show flights" in Map options),
  *   the app is in the foreground, no sky view covers it and it has a view;
  * - the sky views, Horizon, Panorama and List, ask as one owner ([SKY]) while one of them is open and their shared
- *   toggle is on ([Inputs.skyShown], `horizonFlights`) and they have a fix to ask around.
+ *   toggle is on ([Inputs.skyShown]; T431: the same `mapFlights`, ADR 0078: one show key for every view) and they have a fix to ask around.
  *
  * With nobody asking the poller makes no request and builds and publishes nothing ([Plan.rebuild]); a view that stops
  * asking because the user hid it clears its marks once ([mapClears]).

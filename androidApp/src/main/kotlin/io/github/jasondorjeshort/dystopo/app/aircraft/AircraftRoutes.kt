@@ -36,6 +36,8 @@ import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
  *   setting change, not each second); `offMainCalls` (MapLibre calls that arrived off the main thread, reposted: 0 is
  *   the rule), `lastOffMain` (the last one's caller, with a stack in a debug build) and `skippedDetached` (pushes skipped
  *   for a destroyed activity's view).
+ *   T431 (ADR 0078): `toggle`, the map's Flights toggle: `up` (Flight tracking on), `on` (the show key), `text` and `state`
+ *   as drawn and read aloud; `mapShown` is the one show key of every view.
  *   T364, who asks and what an idle layer costs: `mapShown` ("Show flights", `mapFlights`), `mapAsksBecause` (why the map
  *   does not ask: `off`, `hidden`, the lifecycle's `stopped (<state>)`, `horizonViewOpen` for any sky view over it,
  *   `noView`; null while it asks), `pausedBecause` adds `nobodyAsks`; `tickerRunning` (the once-a-second ticker: only while
@@ -44,7 +46,8 @@ import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
  *   the map), `pushesSkipped` (views the map did not push: covered, in the background or hidden) and `clears` (the map's
  *   marks cleared on hiding or turning off).
  * - `POST /aircraft`: `on=1|0` (Flight tracking, as the row sets it: stored, synced), T364: `map=1|0` ("Show flights", as
- *   its row in Map options sets it: stored, synced, acted on at once), `select=<hex>|nearest|none` (as a
+ *   its row in Map options sets it: stored, synced, acted on at once; T431: in every view, and `map=1` with Flight tracking
+ *   off turns tracking on), `select=<hex>|nearest|none` (as a
  *   tap on the map does), `offline=1|0` (polls fail as with no connection, without a request), `spent=<n>` (the day's
  *   count), `limit=<s>` (a 429 with Retry-After `s`; 0 lifts it). Answers `GET /aircraft` after `wait=<ms>` (default 800).
  * - `POST /aircraft/replay`: the body is a replay file (`{"loopS", "frames": [{"t", "ac": [readsb aircraft]}]}`; the
@@ -99,6 +102,7 @@ object AircraftRoutes {
 
     private fun answer(app: DystopoApp): Map<String, Any?> {
         val out = LinkedHashMap(AircraftLayer.json())
+        out["toggle"] = FlightsToggle.json() // T431
         val sel = app.map.onMain { AircraftLayer.selected }
         out["card"] = sel?.let { h ->
             AircraftLayer.drawn.firstOrNull { it.hex == h }?.let { a ->

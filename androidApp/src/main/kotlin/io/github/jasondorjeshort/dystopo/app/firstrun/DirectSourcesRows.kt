@@ -41,8 +41,11 @@ import kotlin.concurrent.thread
 @OptIn(ExperimentalLayoutApi::class)
 fun DirectSourcesRows() {
     val app = DystopoApp.instance
-    var mobile by remember { mutableStateOf(DirectPrefs.onMobileData(app)) }
-    var mb by remember { mutableStateOf(DirectPrefs.sessionMb(app)) }
+    // T431 (ADR 0078 §4): read again after every applied change (`POST /settings`, a sync), not copied once: a tap shows at
+    // once through the local copy, and the next revision brings the stored value.
+    val rev = SettingsUi.revision
+    var mobile by remember(rev) { mutableStateOf(DirectPrefs.onMobileData(app)) }
+    var mb by remember(rev) { mutableStateOf(DirectPrefs.sessionMb(app)) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         BasicText("With no server the phone reads the public sources itself: OpenStreetMap via OpenFreeMap, Copernicus, USGS and national surveys. A Dystopo server is faster.", style = TextStyle(color = Muted, fontSize = 11.sp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) { // T103: wraps at font scale 2.0; T109: choices centred on the help icon
@@ -103,7 +106,7 @@ internal const val DOWNLOAD_CAP_HELP =
 @OptIn(ExperimentalLayoutApi::class)
 fun OnlineDetailRow() {
     val app = DystopoApp.instance
-    var on by remember { mutableStateOf(OnlineDetail.on) }
+    var on by remember(SettingsUi.revision) { mutableStateOf(OnlineDetail.on) } // T431: read again after every applied change
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         BasicText(ONLINE_DETAIL_LABEL, Modifier.align(Alignment.CenterVertically), style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium))
         HelpIcon("direct.onlineDetail", Modifier.align(Alignment.CenterVertically))

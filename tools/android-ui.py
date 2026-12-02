@@ -43,6 +43,15 @@ Parts:
                network fix at Mont Blanc, and the sky views' place line reads "Approximate position, ..." (frames
                `position-agree-horizon`, `position-agree-panorama`); then a fresh GPS fix brings every one back to `gps`
                (frame `position-agree-gps`).
+               T431: the `settings-mirrors` step (settings_mirrors_step, on the debug build beside the release one): every
+               setting shown in two places agrees, flipped from either (ADR 0078 §5, the audit of 2026-12-02): Show flights
+               (the Settings row, the map's Flights toggle and the Horizon view's Flights button, each flipped from the
+               others; a route's change in the open page; On with Flight tracking off turns it on; frames
+               `mirrors-flights-row-before`, `mirrors-flights-row-after`, `mirrors-flights-toggle`, `mirrors-flights-sky`),
+               Keep north up and the lock button (flipped from the button), Position button and the buttons drawn, Readout
+               bar and the strip, Scale bar: Both units and Show zoom level and the scale bar, Recording: Activity and the
+               activity chip, Units and the readout's unit, Sky plot and the Horizon view's choice (flipped there), More
+               detail from online changed by the route in the open Sources page. Every value put back.
                --feature-steps runs only the steps named. T353: --features-half map runs install-map to drive, sky
                install-map then horizon to horizonflights (the sweep's parts `features` and `features-sky`).
   flights      (T311, debug build: --serial, --port) the Flights layer on the replay fixture
@@ -3576,8 +3585,8 @@ def part_horizonflights(args):
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree")
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors")
 
 
 def feature_half(half):
@@ -3875,7 +3884,8 @@ def part_features(args):
                      ("viewshed", lambda: viewshed_step(dev, args)),  # T396
                      ("peaks-online", lambda: peaks_online_step(dev, args)),  # T403
                      ("peaks-viewed", lambda: peaks_viewed_step(dev, args)),  # T425
-                     ("position-agree", lambda: position_agree_step(dev, args))):  # T429
+                     ("position-agree", lambda: position_agree_step(dev, args)),  # T429
+                     ("settings-mirrors", lambda: settings_mirrors_step(dev, args))):  # T431
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -7039,6 +7049,386 @@ def position_agree_step(dev, args):
             **({"error": "; ".join(errors)} if errors else {})}
 # end T429
 
+
+# T431
+# --- features-sky: settings shown in two places agree (T431, ADR 0078 §5), on the debug build -------------------------
+# The owner, 2026-12-02: "The literal button on the settings page didn't update when clicked" (Show flights). For each
+# setting the audit of 2026-12-02 found shown or changed in two places, the step flips it in Settings by taps and reads the
+# other place, then flips it there (where it is a control) and reads the Settings row; a route's change must show in an
+# open Settings page. Every value is put back. The rows and the mirrors are read from GET /semantics (a row's choice by its
+# `selected`), the layout and the views' routes.
+MIRROR_SETTLE_S = 6.0  # the longest a row or a mirror may take to follow a change (polled every 0.4 s)
+SHOW_FLIGHTS_ROW = "Show flights"  # options/MapOptionsSection.kt SHOW_FLIGHTS
+ON_OFF = ("On", "Off")
+ACTIVITY_LABELS = ("On foot", "Bike", "Car or bus", "Train", "Boat", "Flying")  # tracking/ActivityPicker.kt RecordingProfiles.label
+SKY_PLOT_LABELS = ("Follow the phone", "North up")  # gnss/GnssText.kt FOLLOW_PHONE, NORTH_UP
+
+
+def sem_nodes(srv):
+    """The merged semantics of the app's windows in drawn order (`GET /semantics?tree=merged`), and the screen's size. A
+    dropped connection (seen once while a sky view was closing) is asked again, twice."""
+    for attempt in range(3):
+        try:
+            _, j = srv.call("GET", "/semantics?tree=merged")
+            break
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+            if attempt == 2:
+                raise
+            print(f"[ui] GET /semantics: {type(e).__name__}; asking again", file=sys.stderr)
+            time.sleep(1)
+    wins = (j or {}).get("windows") or []
+    return [n for w in wins for n in (w.get("merged") or [])], (j or {}).get("screenPx") or [1080, 2400]
+
+
+def row_choices(nodes, label, choices):
+    """A Settings row's choices after its label (the node whose text is [label]): `{choice text: node}`, the first node of
+    each of [choices] after the label and before the next row's label (a short text that is not clickable and not a
+    choice); {} when the label is not in the tree."""
+    out = {}
+    start = next((i for i, n in enumerate(nodes) if n.get("text") == label), None)
+    if start is None:
+        return out
+    for n in nodes[start + 1:]:
+        t = n.get("text")
+        if t in choices and t not in out:
+            out[t] = n
+            if len(out) == len(choices):
+                break
+        elif t and out and not n.get("clickable") and t not in choices and len(t) < 40:
+            break  # the next row's label
+    return out
+
+
+def row_value(nodes, label, choices):
+    """The one selected choice of a Settings row, or None (none or two selected, or the row not in the tree)."""
+    on = [t for t, n in row_choices(nodes, label, choices).items() if n.get("selected")]
+    return on[0] if len(on) == 1 else None
+
+
+def tagged(nodes, tag):
+    """The node carrying test tag [tag] (a `Modifier.control` id), or None."""
+    return next((n for n in nodes if n.get("testTag") == tag), None)
+
+
+def _on_screen(n, screen_px, top=0.0):
+    b = n.get("boundsPx") or [0, 0, 0, 0]
+    return b[2] > b[0] and b[3] - b[1] >= 60 and b[1] >= screen_px[1] * top and b[3] <= screen_px[1] * 0.97
+
+
+def tap_node(dev, n):
+    b = n["boundsPx"]
+    dev.shell("input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+
+
+def tap_row_choice(dev, srv, label, choices, choice, swipes=24):
+    """Scrolls the open Settings page until [label]'s [choice] is wholly on screen, then taps it. True when tapped."""
+    for _ in range(swipes):
+        nodes, scr = sem_nodes(srv)
+        n = row_choices(nodes, label, choices).get(choice)
+        if n and _on_screen(n, scr, 0.3):
+            tap_node(dev, n)
+            return True
+        w, h = scr[0], scr[1]
+        b = (n or {}).get("boundsPx") or [0, 0, 0, 0]
+        if n and b[2] > b[0] and b[1] < h * 0.3:
+            up = False  # under the sheet's header: bring it down a little
+        else:
+            # Not drawn: before the first drawn text (scroll back) or after it (scroll on).
+            at = next((i for i, x in enumerate(nodes) if x.get("text") == label), None)
+            drawn = [i for i, x in enumerate(nodes) if (x.get("boundsPx") or [0, 0, 0, 0])[3] > h * 0.3 and x.get("text")]
+            up = not (at is not None and drawn and at < drawn[0])
+        if up:
+            dev.shell("input", "swipe", str(w // 2), str(h * 85 // 100), str(w // 2), str(h * 55 // 100), "400")
+        else:
+            dev.shell("input", "swipe", str(w // 2), str(h * 55 // 100), str(w // 2), str(h * 85 // 100), "400")
+        time.sleep(0.8)
+    return False
+
+
+def until(read, want, seconds=MIRROR_SETTLE_S):
+    """Polls [read]() until it equals [want] or [seconds] pass; the last value read (a read whose connection dropped
+    counts as None and is polled again)."""
+    def safe():
+        try:
+            return read()
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+            print(f"[ui] settings-mirrors read: {type(e).__name__}: {e}", file=sys.stderr)
+            return None
+    end = time.time() + seconds
+    v = safe()
+    while v != want and time.time() < end:
+        time.sleep(0.4)
+        v = safe()
+    return v
+
+
+def open_group(srv, group):
+    srv.call("POST", f"/settings/open?group={group}")
+    time.sleep(1.2)
+
+
+def close_settings(srv):
+    srv.call("POST", "/settings/ui?open=0")
+    time.sleep(0.8)
+
+
+def settings_now(srv):
+    return srv.call("GET", "/settings")[1] or {}
+
+
+def _flights_mirrors(dev, srv, out, errors):
+    """Show flights: the Settings row, the map's Flights toggle and the sky views' Flights button, each flipped from the
+    others; a route's change in the open page; Show on with Flight tracking off turns tracking on. Frames
+    `mirrors-flights-row-before` and `-after` (the row before and after a tap on Off), `mirrors-flights-toggle` (the map's
+    toggle tapped on), `mirrors-flights-sky` (the Horizon view's button tapped off)."""
+    srv.call("POST", "/settings?aircraft=1&mapFlights=1")
+    row = lambda: row_value(sem_nodes(srv)[0], SHOW_FLIGHTS_ROW, ON_OFF)
+    toggle = lambda: ((srv.call("GET", "/aircraft")[1] or {}).get("toggle") or {}).get("on")
+    sky = lambda: (((srv.call("GET", "/horizon")[1] or {}).get("layers")) or {}).get("flights")
+    # 1. The Settings row Off by a tap: the row itself at once, then the map's toggle and the sky views.
+    open_group(srv, "map")
+    if not tap_row_choice(dev, srv, SHOW_FLIGHTS_ROW, ON_OFF, "On"):  # brings the row on screen (On is chosen: no change)
+        errors.append("Settings > Map options: the Show flights row was not reached")
+        return
+    time.sleep(0.8)
+    out["flightsRowBefore"] = row()
+    out["flightsRowBeforePng"] = dev.screencap("mirrors-flights-row-before")[0]
+    t0 = time.time()
+    tap_row_choice(dev, srv, SHOW_FLIGHTS_ROW, ON_OFF, "Off")
+    got = until(row, "Off")
+    out["flightsRowFollowS"] = round(time.time() - t0, 1)
+    out["flightsRowAfter"] = got
+    out["flightsRowAfterPng"] = dev.screencap("mirrors-flights-row-after")[0]
+    if got != "Off":
+        errors.append(f"the Show flights row reads {got!r} after a tap on Off")
+    if until(toggle, False) is not False:
+        errors.append("the map's Flights toggle did not follow the Settings row to off")
+    if until(sky, False) is not False:
+        errors.append("the sky views' Flights did not follow the Settings row to off")
+    close_settings(srv)
+    # 2. The map's toggle on by a tap: the row reads On.
+    n = None
+    end = time.time() + MIRROR_SETTLE_S
+    while n is None and time.time() < end:
+        n = tagged(sem_nodes(srv)[0], "flightsToggle")
+        if n is None:
+            time.sleep(0.4)
+    if not n:
+        errors.append("no Flights toggle on the map while Flight tracking is on")
+    else:
+        out["flightsToggleOff"] = {k: n.get(k) for k in ("text", "role", "toggle", "stateDescription", "contentDescription", "sizePx")}
+        tap_node(dev, n)
+        if until(toggle, True) is not True:
+            errors.append("the map's Flights toggle did not turn on when tapped")
+        time.sleep(0.8)
+        n2 = tagged(sem_nodes(srv)[0], "flightsToggle") or {}
+        out["flightsToggleOn"] = {k: n2.get(k) for k in ("text", "role", "toggle", "stateDescription", "contentDescription", "sizePx")}
+        out["flightsTogglePng"] = dev.screencap("mirrors-flights-toggle")[0]
+        open_group(srv, "map")
+        if until(row, "On") != "On":
+            errors.append("the Show flights row did not follow the map's toggle to on")
+        close_settings(srv)
+    # 3. The sky views' Flights button off by a tap (the Horizon view): the map's toggle and the row read off.
+    srv.call("POST", "/horizon/switch?to=horizon")
+    chip = None
+    end = time.time() + 8
+    while chip is None and time.time() < end:
+        time.sleep(1)
+        chip = next((x for x in sem_nodes(srv)[0] if x.get("text") == "✓ Flights" and x.get("clickable")), None)
+    if not chip:
+        errors.append("no ticked Flights button in the Horizon view")
+    else:
+        tap_node(dev, chip)
+        if until(sky, False) is not False:
+            errors.append("the Horizon view's Flights button did not turn the key off")
+        time.sleep(1)
+        out["flightsSkyPng"] = dev.screencap("mirrors-flights-sky")[0]
+    srv.call("POST", "/horizon/switch?to=map")
+    time.sleep(1.5)
+    if until(toggle, False) is not False:
+        errors.append("the map's Flights toggle did not follow the sky views' button to off")
+    open_group(srv, "map")
+    if until(row, "Off") != "Off":
+        errors.append("the Show flights row did not follow the sky views' button to off")
+    # 4. A route's change shows in the open page.
+    srv.call("POST", "/settings?mapFlights=1")
+    if until(row, "On") != "On":
+        errors.append("POST /settings?mapFlights=1 did not show in the open Settings page")
+    srv.call("POST", "/aircraft?map=0&wait=0")
+    if until(row, "Off") != "Off":
+        errors.append("POST /aircraft?map=0 did not show in the open Settings page")
+    # 5. Show on with Flight tracking off: tracking comes on.
+    srv.call("POST", "/settings?aircraft=0&mapFlights=1")
+    if until(row, "Off") != "Off":
+        errors.append("the Show flights row does not read Off with Flight tracking off")
+    tap_row_choice(dev, srv, SHOW_FLIGHTS_ROW, ON_OFF, "On")
+    if until(lambda: settings_now(srv).get("aircraft"), True) is not True:
+        errors.append("Show flights On with Flight tracking off did not turn Flight tracking on")
+    if until(row, "On") != "On":
+        errors.append("the Show flights row does not read On once it turned Flight tracking on")
+    close_settings(srv)
+
+
+def _row_mirror(dev, srv, out, errors, name, group, label, choices, a, b, mirror, flip=None):
+    """One pair: the row [label] in Settings > [group] set to [a] by a tap, and [mirror]() must read [a]; then [b], by
+    [flip](b) on the mirror where it is a control, else by a tap on the row, and the row and the mirror read [b]."""
+    row = lambda: row_value(sem_nodes(srv)[0], label, choices)
+    rec = {"group": group, "row": label}
+    open_group(srv, group)
+    if not tap_row_choice(dev, srv, label, choices, a):
+        errors.append(f"{name}: Settings row {label!r} not reached")
+        out[name] = rec
+        close_settings(srv)
+        return
+    rec["rowA"] = until(row, a)
+    close_settings(srv)
+    rec["mirrorA"] = until(mirror, a)
+    if rec["rowA"] != a or rec["mirrorA"] != a:
+        errors.append(f"{name}: row {rec['rowA']!r}, mirror {rec['mirrorA']!r} after the row was set to {a!r}")
+    if flip:
+        flip(b)
+        rec["flippedBy"] = "mirror"
+    else:
+        open_group(srv, group)
+        tap_row_choice(dev, srv, label, choices, b)
+        close_settings(srv)
+        rec["flippedBy"] = "row"
+    rec["mirrorB"] = until(mirror, b)
+    open_group(srv, group)
+    rec["rowB"] = until(row, b)
+    close_settings(srv)
+    if rec["rowB"] != b or rec["mirrorB"] != b:
+        errors.append(f"{name}: row {rec['rowB']!r}, mirror {rec['mirrorB']!r} after it was set to {b!r} from the {rec['flippedBy']}")
+    out[name] = rec
+
+
+def settings_mirrors_step(dev, args):
+    """T431 (ADR 0078 §5): every setting shown in two places agrees, flipped from either (the audit of 2026-12-02). On the
+    debug build (beside the release one) at Paradise: Show flights (the Settings row, the map's Flights toggle and the sky
+    views' Flights button, each flipped from the others; a route's change in the open page; On with tracking off turns it
+    on), Keep north up (the row and the lock button, flipped from the button), Position button (the row and the buttons
+    drawn), Readout bar (the row and the strip), Scale bar: Both units and Show zoom level (the rows and the scale bar),
+    Recording: Activity (the row and the activity chip), Units (the row and the readout's unit), Sky plot (the row and the
+    Horizon view's choice, flipped there) and More detail from online (a route's change in the open Sources page). Red on
+    any mismatch; every value put back; the release build back at Paradise."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the rows through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    uri = f"'dystopo://map?lat={lat}&lon={lon}&z=13'"
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {}
+    keys = ("aircraft", "mapFlights", "orientationLock", "mapControls", "readoutBar", "trackActivity", "skyPlot", "units", "onlineDetail")
+    before = {}
+    both_before = zoom_before = None
+    try:
+        time.sleep(3)
+        st = settings_now(srv)
+        before = {k: st.get(k) for k in keys}
+        _, sb = srv.call("GET", "/scalebar")
+        both_before = (sb or {}).get("bothUnits")
+        zoom_before = ((sb or {}).get("zoomLabel") or {}).get("on")
+        _flights_mirrors(dev, srv, out, errors)
+        nodes_of = lambda: sem_nodes(srv)[0]
+        # Keep north up and the lock button (three buttons), flipped from the button.
+        srv.call("POST", "/settings?mapControls=3")
+        lock = lambda: {"Locked": "On", "Unlocked": "Off"}.get((tagged(nodes_of(), "lockButton") or {}).get("stateDescription"))
+
+        def tap_lock(_b):
+            n = tagged(nodes_of(), "lockButton")
+            if n:
+                tap_node(dev, n)
+        _row_mirror(dev, srv, out, errors, "orientationLock", "map", "Keep north up", ON_OFF, "On", "Off", lock, tap_lock)
+        # Position button: the buttons drawn.
+        buttons = ("1 button", "2 buttons", "3 buttons")
+        drawn = lambda: buttons[sum(1 for t in ("positionButton", "orientationButton", "lockButton") if tagged(nodes_of(), t)) - 1]
+        _row_mirror(dev, srv, out, errors, "mapControls", "map", "Position button", buttons, "2 buttons", "3 buttons", drawn)
+        # Readout bar: the strip.
+        strip = lambda: "On" if tagged(nodes_of(), "readoutStrip") else "Off"
+        _row_mirror(dev, srv, out, errors, "readoutBar", "navigation", "Readout bar", ON_OFF, "Off", "On", strip)
+        # Scale bar: Both units and Show zoom level, read from the scale bar.
+        both = lambda: "On" if (srv.call("GET", "/scalebar")[1] or {}).get("bothUnits") else "Off"
+        _row_mirror(dev, srv, out, errors, "scaleBarBoth", "map", "Scale bar: Both units", ON_OFF, "On", "Off", both)
+        zoom = lambda: "On" if any(re.match(r"^z\d", x.get("text") or "") for x in nodes_of()) else "Off"
+        _row_mirror(dev, srv, out, errors, "showZoom", "map", "Show zoom level", ON_OFF, "Off", "On", zoom)
+        # Recording: Activity and the activity chip.
+        chip = lambda: (tagged(nodes_of(), "activityChip") or {}).get("text")
+        _row_mirror(dev, srv, out, errors, "trackActivity", "navigation", "Recording: Activity", ACTIVITY_LABELS, "Bike", "On foot", chip)
+
+        # Units and the readout strip's unit.
+        def unit():
+            m = re.search(r"elevation [\d,.\-]+ (ft|m)\b", (tagged(nodes_of(), "readoutStrip") or {}).get("contentDescription") or "")
+            return {"ft": "Feet", "m": "Metres"}.get(m.group(1)) if m else None
+        _row_mirror(dev, srv, out, errors, "units", "display", "Units", ("Feet", "Metres"), "Metres", "Feet", unit)
+
+        # Sky plot and the Horizon view's choice, flipped there.
+        def in_horizon(fn):
+            srv.call("POST", "/horizon/switch?to=horizon")
+            time.sleep(2.5)
+            try:
+                return fn()
+            finally:
+                srv.call("POST", "/horizon/switch?to=map")
+                time.sleep(1.2)
+
+        def sky_read():
+            sel = [x.get("text") for x in nodes_of() if x.get("text") in SKY_PLOT_LABELS and x.get("selected") and x.get("clickable")]
+            return sel[0] if len(sel) == 1 else None
+
+        def flip_sky(b):
+            def tap():
+                for _ in range(8):
+                    ns, scr = sem_nodes(srv)
+                    n = next((x for x in ns if x.get("text") == b and x.get("clickable")), None)
+                    if n and _on_screen(n, scr, 0.0):
+                        tap_node(dev, n)
+                        time.sleep(1)
+                        return
+                    dev.shell("input", "swipe", str(scr[0] // 2), str(scr[1] * 8 // 10), str(scr[0] // 2), str(scr[1] * 6 // 10), "400")
+                    time.sleep(0.8)
+            in_horizon(tap)
+        _row_mirror(dev, srv, out, errors, "skyPlot", "navigation", "Sky plot", SKY_PLOT_LABELS, "North up", "Follow the phone",
+                    lambda: in_horizon(sky_read), flip_sky)
+        # More detail from online: a route's change shows in the open Sources page (Data and storage).
+        detail = lambda: row_value(nodes_of(), "More detail from online", ON_OFF)
+        open_group(srv, "data")
+        for v, want in ((0, "Off"), (1, "On")):
+            srv.call("POST", f"/settings?onlineDetail={v}")
+            got = until(detail, want)
+            out.setdefault("onlineDetail", []).append(got)
+            if got != want:
+                errors.append(f"POST /settings?onlineDetail={v}: the open Sources page reads {got!r}")
+        close_settings(srv)
+        out["night"] = "one place: Settings > Map options (the map's colours follow it; no other control)"
+    finally:
+        try:
+            close_settings(srv)
+            srv.call("POST", "/horizon/switch?to=map")
+            put = {k: v for k, v in before.items() if v is not None}
+            if put:
+                q = "&".join(f"{k}={urllib.parse.quote(str(int(v) if isinstance(v, bool) else v), safe='')}" for k, v in put.items())
+                srv.call("POST", "/settings?" + q)
+            if both_before is not None:
+                srv.call("POST", f"/scalebar?both={'on' if both_before else 'off'}")
+            if zoom_before is not None:
+                srv.call("POST", f"/scalebar?zoom={'on' if zoom_before else 'off'}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] settings-mirrors cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    return {"ok": not errors, **out, "png": out.get("flightsRowAfterPng"), "seconds": round(time.time() - t0, 1),
+            **({"error": "; ".join(errors)} if errors else {})}
+# end T431
 
 if __name__ == "__main__":
     main()

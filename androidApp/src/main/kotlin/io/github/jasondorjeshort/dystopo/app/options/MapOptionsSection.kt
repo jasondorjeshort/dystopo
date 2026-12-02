@@ -148,11 +148,14 @@ fun MapOptionsSection(change: (Map<String, Any?>) -> Unit) {
         OptionRow("Show zoom level", ZOOM_LABEL_HINT, help = "map.zoomLabel") {
             OnOff(zoom) { io.github.jasondorjeshort.dystopo.app.controls.ScaleBarSettings.setShowZoom(it) }
         }
-        // T364: the map's own show key for flights, while Flight tracking (the data) is on; synced (`mapFlights`).
-        if (AppSettings.AIRCRAFT.value) {
-            OptionRow(SHOW_FLIGHTS, SHOW_FLIGHTS_HINT, help = "map.flights") {
-                OnOff(AppSettings.MAP_FLIGHTS.value) { io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.setShown(it) { SettingsUi.revision++ } }
-            }
+        // T364: the show key for flights (synced `mapFlights`). T431 (ADR 0078): the one show key of every view, shown whether
+        // or not Flight tracking (the data) is on: it reads On only while flights show (tracking on and the key on), and On
+        // turns tracking on too. The value is read here, outside the row's content lambda: read inside it, the memoized
+        // lambda never changed, so the row skipped every recomposition and a tap left it showing the old value (the owner's
+        // report of 2026-12-02).
+        val flightsShown = AppSettings.AIRCRAFT.value && AppSettings.MAP_FLIGHTS.value
+        OptionRow(SHOW_FLIGHTS, SHOW_FLIGHTS_HINT, help = "map.flights") {
+            OnOff(flightsShown) { io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.setShown(it) }
         }
         // end T364
     }
@@ -225,7 +228,7 @@ private fun ViewshedRows() {
 
 // T364: the Show flights row (ADR 0031 strings).
 internal const val SHOW_FLIGHTS = "Show flights"
-internal const val SHOW_FLIGHTS_HINT = "aircraft on this map; the Horizon, Panorama and List views have their own Flights button"
+internal const val SHOW_FLIGHTS_HINT = "aircraft on the map and in the Horizon, Panorama and List views; On also turns on Flight tracking"
 // end T364
 
 /** T346: under the Show zoom level row's On and Off. */
@@ -452,10 +455,11 @@ internal val MAP_OPTIONS_HELP: List<HelpText> = run {
                 "such as an offline map's detail, so the number tells you which you are looking at."
         },
         // T364
-        HelpText("map.flights", SHOW_FLIGHTS, "$place › $SHOW_FLIGHTS", needs = "Flight tracking on", show = show) {
-            "Shows on this map the aircraft Flight tracking finds; tap one for its card. Off, the map draws none and asks " +
-                "for no flight data, saving data and battery. The Horizon, Panorama and List views keep their own Flights " +
-                "button. Flight tracking turns the flight data on or off everywhere."
+        HelpText("map.flights", SHOW_FLIGHTS, "$place › $SHOW_FLIGHTS", show = show) {
+            "Shows the aircraft Flight tracking finds, on the map and in the Horizon, Panorama and List views; tap one for " +
+                "its card. The map's Flights button and the views' Flights button turn the same setting. Off, no view draws " +
+                "flights or asks for flight data, saving data and battery. On while Flight tracking is off turns Flight " +
+                "tracking on, which uses mobile data; Flight tracking off hides flights everywhere."
         },
         // end T364
     )

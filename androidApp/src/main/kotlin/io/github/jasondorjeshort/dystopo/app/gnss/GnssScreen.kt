@@ -243,7 +243,7 @@ internal fun OrientationRow(o: SkyPlotOrientation, pal: GnssPalette) {
             BasicText("${io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_PLOT.label}:", style = TextStyle(color = pal.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium))
         }
         for ((v, label) in SKY_PLOT_CHOICES) Choice(label, o == v, pal) {
-            Thread({ SettingsRoutes(DystopoApp.instance).apply(SettingsRoutes.Parsed.Ok.of(AppSettings.SKY_PLOT, v)); io.github.jasondorjeshort.dystopo.app.SettingsUi.revision++ }, "dystopo-gnss-setting").start()
+            Thread({ SettingsRoutes(DystopoApp.instance).apply(SettingsRoutes.Parsed.Ok.of(AppSettings.SKY_PLOT, v)); io.github.jasondorjeshort.dystopo.app.SettingsUi.bump() }, "dystopo-gnss-setting").start()
         }
         HelpIcon("gnss.skyPlot")
     }

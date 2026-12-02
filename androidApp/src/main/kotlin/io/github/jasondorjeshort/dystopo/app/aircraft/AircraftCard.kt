@@ -49,6 +49,7 @@ import io.github.jasondorjeshort.dystopo.app.help.HelpText
 @Composable
 fun AircraftOverlay() {
     @Suppress("UNUSED_VARIABLE") val rev = AircraftLayer.revision
+    @Suppress("UNUSED_VARIABLE") val settingsRev = io.github.jasondorjeshort.dystopo.app.SettingsUi.revision // T431: the status line goes with Show flights at once
     if (!AircraftLayer.on) return
     val density = LocalDensity.current
     AircraftLayer.message?.let { msg ->

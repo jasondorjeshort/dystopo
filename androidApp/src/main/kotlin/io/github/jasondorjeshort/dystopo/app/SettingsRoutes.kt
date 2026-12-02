@@ -94,9 +94,13 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   synced as `app.<key>`; turning it on polls at once, off forgets every aircraft. `GET /aircraft` shows the effect.
  *   T314: `aircraftRouteLines=selected|all` (default selected: "Flight tracking: Route lines"), synced as
  *   `app.aircraftRouteLines`; the map's faint lines follow at once (`GET /aircraft` › `routeLines`).
- *   T364: `mapFlights=1|0` (default on: "Show flights", Settings › Map options, shown while Flight tracking is on), synced
- *   as `app.mapFlights`: off, the map stops asking for flights and clears its marks; on, it asks at once (`GET /aircraft` ›
- *   `mapShown`, `mapAsksBecause` `hidden`; `POST /aircraft?map=` sets the same).
+ *   T364: `mapFlights=1|0` (default on: "Show flights", Settings › Map options), synced as `app.mapFlights`: off, the map
+ *   stops asking for flights and clears its marks; on, it asks at once (`GET /aircraft` › `mapShown`, `mapAsksBecause`
+ *   `hidden`; `POST /aircraft?map=` sets the same). T431 (ADR 0078): the one show key of every view (the sky views' old
+ *   `horizonFlights` is gone, folded in at load; `POST /horizon?flights=` sets this key), and `mapFlights=1` with Flight
+ *   tracking off also sets `aircraft=1`.
+ *   T431 (ADR 0078 §4): every apply (this route, a Settings row, a button, a sync) bumps the Settings sheet's revision on
+ *   the main thread, so an open Settings page shows the change at once.
  *   T337: `pressureUnit=mbar|hpa|inhg|mmhg` (default mbar whatever `units` says; the symbols `hPa`, `inHg`, `mmHg` read
  *   too), synced as `app.pressureUnit`: the unit every shown pressure reads in (the readout bar, the warning card and the
  *   help); the bar and the card follow at once. `GET /readout` reports it (`pressureUnit`, `bar.pressure.unit` and `text`).
@@ -160,7 +164,20 @@ class SettingsRoutes(private val app: DystopoApp) {
     }
 
     /** Sets, persists and applies validated settings (also used by the settings sheet; call off the main thread). */
-    fun apply(parsed: Parsed.Ok) {
+    fun apply(request: Parsed.Ok) {
+        // T431 (ADR 0078 §3): Show flights turned on while Flight tracking is off turns tracking on too, stored and synced
+        // with it (the map's status line then says what the feed does); tracking off hides flights in every view.
+        val parsed = withTracking(request, AppSettings.AIRCRAFT.value)
+        try {
+            applyNow(parsed)
+        } finally {
+            // T431 (ADR 0078 §4): every apply path (a row, a button, `POST /settings`, a route that sets a key, a sync) tells
+            // the open Settings page and the map's controls on the main thread, posted (never waited for).
+            SettingsUi.bump()
+        }
+    }
+
+    private fun applyNow(parsed: Parsed.Ok) {
         val styleBefore = AppSettings.textScale
         val unitsBefore = AppSettings.units
         val warmupBefore = AppSettings.warmup
@@ -221,19 +238,18 @@ class SettingsRoutes(private val app: DystopoApp) {
         if (given(AppSettings.PRESSURE_FALL_WARNING, AppSettings.READOUT_BAROMETER)) io.github.jasondorjeshort.dystopo.app.readout.PressureWatch.onSettings()
         // T187: water along the route; the route and trip markers redraw (or go) at once.
         if (given(AppSettings.WATER_ALONG_ROUTE, AppSettings.WATER_SPOKEN)) io.github.jasondorjeshort.dystopo.app.routing.RouteWater.onSettings()
-        // T184: the route card's time; the card recomposes at once (also after POST /settings, which bumps no revision itself).
-        if (given(AppSettings.TIME_ESTIMATE_FORM)) runCatching { app.map.onMain { SettingsUi.revision++ } }
+        // T184: the route card's time; the card recomposes at once (T431: [apply] bumps the revision after every change).
         // T337: the pressure unit; the readout bar and the warning card's lines follow at once.
-        if (given(AppSettings.PRESSURE_UNIT)) { io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.refresh(); runCatching { app.map.onMain { SettingsUi.revision++ } } }
+        if (given(AppSettings.PRESSURE_UNIT)) io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.refresh()
         // T388: the coordinate format; the glance view and the open cards follow at once.
-        if (given(AppSettings.COORDINATE_FORMAT)) { io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.refresh(); runCatching { app.map.onMain { SettingsUi.revision++ } } }
+        if (given(AppSettings.COORDINATE_FORMAT)) io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.refresh()
         // T203: the terrain estimate's switch; the source starts or stops watching at once.
         if (given(AppSettings.ESTIMATE_POSITION)) io.github.jasondorjeshort.dystopo.app.tracking.TerrainSource.update()
         // T213: the trail disagreements' layer switch; the markers follow at once.
         if (given(AppSettings.SHOW_DIVERGENCE)) io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer.refresh()
         // T311: the Flights layer polls at once when turned on, forgets every aircraft when turned off.
         if (given(AppSettings.AIRCRAFT, AppSettings.AIRCRAFT_REFRESH_S, AppSettings.AIRCRAFT_AIRPORTS, AppSettings.AIRCRAFT_ROUTE_LINES)) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.settingsChanged() // T314: route lines
-        // T364: "Show flights" on the map; the map asks, or stops asking and clears its marks, at once (no poll forced).
+        // T364: "Show flights" (T431: in every view); the views ask, or stop asking and the map clears its marks, at once (no poll forced).
         if (given(AppSettings.MAP_FLIGHTS)) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.nudge()
         // T47: map options; a fixed interval the new units do not offer goes back to auto.
         var map = if (parsed.map.isEmpty()) mapBefore else MapOptions.parse(parsed.map, mapBefore, AppSettings.units)
@@ -293,6 +309,13 @@ class SettingsRoutes(private val app: DystopoApp) {
     }
 
     companion object {
+        /**
+         * T431 (ADR 0078 §3, pure): [request] with Flight tracking turned on too when it turns Show flights on while tracking
+         * is off ([trackingOn]) and does not set tracking itself; else [request] unchanged.
+         */
+        fun withTracking(request: Parsed.Ok, trackingOn: Boolean): Parsed.Ok =
+            if (request[AppSettings.MAP_FLIGHTS] == true && request[AppSettings.AIRCRAFT] == null && !trackingOn) request.and(AppSettings.AIRCRAFT, true) else request
+
         /** T103: `GET /settings/layout` ([SettingsLayout.json] with what the sheet shows now). */
         fun layout(): Map<String, Any?> = SettingsLayout.json(SettingsUi.visible, SettingsUi.group, SettingsUi.twoPane, AppSettings.cacheBudgetMb)
 

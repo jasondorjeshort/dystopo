@@ -690,7 +690,7 @@ private fun SourcesSection() {
                             }
                         } finally {
                             SettingsUi.busy = false
-                            SettingsUi.revision++
+                            SettingsUi.bump() // T431: on the main thread
                         }
                     }
                 }

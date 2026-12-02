@@ -124,6 +124,10 @@ object AndroidControls {
         element(OverlayIds.AIRCRAFT_CARD, ControlKind.DISPLAY, "map", 30, "card"),
         element("flightsStatus", ControlKind.DISPLAY, "map", 31, "map-top", emptyList()),
         // end T311
+        // T431 (ADR 0078): the map's Flights toggle, under the activity chip while Flight tracking is on; it flips the one
+        // show key for flights (`mapFlights`, the Settings row's and the sky views' Flights button's). The map's next free order.
+        element(OverlayIds.FLIGHTS, ControlKind.ACTION, "map", 32, "map-right"),
+        // end T431
     )
 
     // T370

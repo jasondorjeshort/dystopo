@@ -74,8 +74,17 @@ object SettingsUi {
         shown = true
     }
 
-    /** Bumped after a change is applied, so the sheet re-reads [AppSettings]. */
+    /** Bumped after a change is applied, so the sheet re-reads [AppSettings]. Main thread: [bump] from any other. */
     var revision by mutableStateOf(0)
+
+    /**
+     * T431 (ADR 0078 §4): [revision] + 1, on the main thread: at once there, else posted (never waited for, so an apply on a
+     * worker never blocks on a busy main thread). Every apply path ends here ([SettingsRoutes.apply]).
+     */
+    fun bump() {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) revision++
+        else android.os.Handler(android.os.Looper.getMainLooper()).post { revision++ }
+    }
     var busy by mutableStateOf(false)
 }
 
@@ -104,7 +113,7 @@ fun SettingsSheet() {
                 SettingsRoutes(DystopoApp.instance).apply(parsed)
             } finally {
                 SettingsUi.busy = false
-                SettingsUi.revision++
+                SettingsUi.bump() // T431: on the main thread (apply bumps too)
             }
         }
     }

@@ -282,6 +282,7 @@ private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage
         StartupTrace.composing("compose TripControls")
         io.github.jasondorjeshort.dystopo.app.trips.TripControls() // T60: Routes list, trip card, route editor overlay
         io.github.jasondorjeshort.dystopo.app.activity.ActivityChipOverlay() // T263: the current activity's chip, under Routes
+        io.github.jasondorjeshort.dystopo.app.aircraft.FlightsToggleOverlay() // T431: the Flights toggle, under the activity chip
         StartupTrace.composing("compose AttributionLine")
         // T315: beside the "Map | Horizon" switch at its right, inside the same insets as the switch's anchor. T326 (wave 45's
         // choice (h)): beside the three segments with 240 dp of room there, else above the switch across the window

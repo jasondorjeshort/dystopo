@@ -67,6 +67,7 @@ object AppSettings {
         prefs = p
         for (s in PLAIN) s.load(p) // T248: every plain setting, before what reads them (the pace fit below)
         migrateBarometer(p) // T250: T161's on/off switch to the three-valued mode
+        migrateFlights(p) // T431: the sky views' show key folded into the one show key for flights
         // Stored as a Float; round so 1.6 reads back as 1.6, not 1.600000023841858.
         textScale = MapLibreStyle.clampTextScale(Math.round(p.getFloat(KEY_TEXT_SCALE, 1.0f) * 1000.0) / 1000.0)
         unitPreference = UnitPreference(
@@ -178,6 +179,21 @@ object AppSettings {
         val e = p.edit()
         READOUT_BAROMETER.write(e, mode)
         e.remove(old).apply()
+    }
+
+    /**
+     * T431 (ADR 0078, ADR 0033): before T431 the sky views had their own show key for flights, `horizonFlights`, beside the
+     * map's `mapFlights`. The one key is on when either was on (an unset key read as its default, on); the old key is removed.
+     */
+    internal fun migrateFlights(p: SharedPreferences) {
+        if (!p.contains(KEY_HORIZON_FLIGHTS)) return
+        val sky = runCatching { p.getBoolean(KEY_HORIZON_FLIGHTS, true) }.getOrDefault(true)
+        val e = p.edit()
+        if (sky && !MAP_FLIGHTS.value) {
+            MAP_FLIGHTS.value = true
+            MAP_FLIGHTS.write(e, true)
+        }
+        e.remove(KEY_HORIZON_FLIGHTS).apply()
     }
 
     /** The stored options by [io.github.jasondorjeshort.dystopo.app.readout.ReadoutSettings.key] (`readout.<activity>.<entry>`); missing ones are the defaults. */
@@ -646,11 +662,11 @@ object AppSettings {
         io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.SATELLITES -> HORIZON_SATELLITES
         io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.PEAKS -> HORIZON_PEAKS
         io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.SUN -> HORIZON_SUN
-        io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.FLIGHTS -> HORIZON_FLIGHTS // T312
+        io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.FLIGHTS -> MAP_FLIGHTS // T312; T431: the one show key for flights (ADR 0078)
         io.github.jasondorjeshort.dystopo.horizon.HorizonLayer.TOWNS -> HORIZON_TOWNS // T419
     }
     val horizonLayers: io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
-        get() = io.github.jasondorjeshort.dystopo.horizon.HorizonLayers(HORIZON_SATELLITES.value, HORIZON_PEAKS.value, HORIZON_SUN.value, HORIZON_FLIGHTS.value, HORIZON_TOWNS.value)
+        get() = io.github.jasondorjeshort.dystopo.horizon.HorizonLayers(HORIZON_SATELLITES.value, HORIZON_PEAKS.value, HORIZON_SUN.value, MAP_FLIGHTS.value, HORIZON_TOWNS.value)
     // end T308
     // T311: Flight tracking (the Flights layer, off by default: a new data flow), its refresh interval (20 s; 10, 20, 30 or
     // 60) and how airports read (codes on labels and both on the card; codes; cities). Each synced, ADR 0044 (the research
@@ -668,12 +684,13 @@ object AppSettings {
         { io.github.jasondorjeshort.dystopo.aircraft.AirportNaming.of(it.toString()) },
         { "$KEY_AIRCRAFT_AIRPORTS must be both, codes or cities (got $it)" }))
     // end T311
-    // T312: the Horizon view's Flights toggle (on by default; its button shows only while Flight tracking is on), synced as
-    // the other toggles; and "Sky range" (ADR 0044: the apps split, the finding of 2026-11-20): which aircraft the layer
-    // draws, `overhead` (above 45°), `near` (within 50 km) or `all` (the default); a stored value this build does not know
-    // reads as the default. Synced (ADR 0033: two keys added).
+    // T312: the Horizon view's Flights toggle (on by default; its button shows only while Flight tracking is on) was a key of
+    // its own, `horizonFlights`, until T431 made it [MAP_FLIGHTS] (ADR 0078: one show key for flights in every view; the
+    // stored value is folded in by [migrateFlights]); and "Sky range" (ADR 0044: the apps split, the finding of 2026-11-20):
+    // which aircraft the layer draws, `overhead` (above 45°), `near` (within 50 km) or `all` (the default); a stored value
+    // this build does not know reads as the default. Synced (ADR 0033).
+    /** T431: the sky views' old show key for flights, read once by [migrateFlights] and removed. */
     const val KEY_HORIZON_FLIGHTS = "horizonFlights"
-    val HORIZON_FLIGHTS = flag(KEY_HORIZON_FLIGHTS, true, synced = true)
     const val KEY_SKY_RANGE = "skyRange"
     val SKY_RANGE = add(Setting(KEY_SKY_RANGE, io.github.jasondorjeshort.dystopo.horizon.SkyRange.DEFAULT, true,
         Setting.Type.code({ it.key }, { io.github.jasondorjeshort.dystopo.horizon.SkyRange.of(it) }),
@@ -712,10 +729,12 @@ object AppSettings {
         { "$KEY_PRESSURE_UNIT must be mbar, hpa, inhg or mmhg (got $it)" }))
     val pressureUnit: io.github.jasondorjeshort.dystopo.render.PressureUnit get() = PRESSURE_UNIT.value
     // end T337
-    // T364: "Show flights", the map's own show key for the Flights layer (the owner, 2026-11-23: Map options "can stay where it
-    // is for now and get 'Show flights'"; a setting by the owner's asking, ADR 0044). On by default; its row shows while
-    // Flight tracking is on. Off, the map stops asking for flights and draws none (`aircraft/AircraftLayer`); the sky views
-    // keep their own toggle (`horizonFlights`). Synced (ADR 0033: one key added). Row: Settings › Map options.
+    // T364: "Show flights", the show key for the Flights layer (the owner, 2026-11-23: Map options "can stay where it is for
+    // now and get 'Show flights'"; a setting by the owner's asking, ADR 0044). On by default. Off, no view asks for flights
+    // or draws them (`aircraft/AircraftLayer`, `shared/.../aircraft/FlightAsks`). T431 (ADR 0078): the one show key of every
+    // view, the map, Horizon, Panorama and List (`horizonFlights` folded in by [migrateFlights]); flipped by its row in
+    // Settings › Map options, the map's Flights toggle and the sky views' Flights button. The key keeps its name: renaming it
+    // would be a second migration and a sync alias for no gain (ADR 0033). Synced.
     const val KEY_MAP_FLIGHTS = "mapFlights"
     val MAP_FLIGHTS = flag(KEY_MAP_FLIGHTS, true, synced = true)
     // end T364

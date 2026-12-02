@@ -377,7 +377,9 @@ Code: `shared/.../horizon/HorizonFlights.kt` (pure: the sky position, the terrai
 `HorizonLabels.placeLayers` (the two passes), `app/horizon/` (drawing, list, card, routes).
 
 - **When:** the "Flights" button shows only while Flight tracking (T311's setting, off by default) is on; its own toggle
-  `horizonFlights` is synced and on by default (`HorizonLayers.effective` / `buttons`). While the view is open, started and
+  is the one show key for flights, `mapFlights` (T431, ADR 0078: shared with the map's Flights toggle and Settings › Map
+  options › Show flights; the old `horizonFlights` is folded into it at load), synced and on by default
+  (`HorizonLayers.effective` / `buttons`). While the view is open, started and
   the layer on, it asks the poller as owner `horizon` (`AircraftPoller.request`, released on close or when the layer goes
   off) for the phone's position, rounded to 0.1° by the poller, at a radius by Sky range: Overhead 15 nm, Near 30 nm, All
   100 nm (185 km, where a cruising aircraft stands about 1° above a flat horizon). The map's own request is released while
