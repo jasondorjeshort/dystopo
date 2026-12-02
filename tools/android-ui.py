@@ -6222,7 +6222,7 @@ def viewshed_step(dev, args):
 PEAKS_ONLINE_PREFIX = ("Seen from the Horizon view, ", "What can I see from here, ", "Seen from the sky views, ")  # OnlinePeaks.View titles, OLD_TITLE (T421)
 # T421 (ADR 0075): Offline maps in two sections, the kept reads under the app's; the frame `offline-maps-sections`.
 OFFLINE_YOURS = "^Your areas$"  # OfflineMapList.YOUR_AREAS
-OFFLINE_BY_APP = r"^Downloaded by the app · [\d.]+ (kB|MB|GB)$"  # OfflineMapList.appHeading
+OFFLINE_BY_APP = r"^Downloaded by the app · [\d.]+\s(kB|MB|GB)$"  # OfflineMapList.appHeading (a no-break space before the unit)
 OFFLINE_WORLD = r"^World overview \(built in\)$"  # OfflineMapList.WORLD_OVERVIEW
 PEAKS_ONLINE_LINE = r"Names from the online map, kept on this phone\."  # HorizonText.NAMES_ONLINE
 PEAKS_ONLINE_LIMIT = r"^No named peaks: the online data limit for this session \(1 MB\) is reached\."  # ViewshedText.noPeaks + Refusal.LIMIT

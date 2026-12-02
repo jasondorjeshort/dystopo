@@ -612,7 +612,7 @@ class OfflineMapListTest {
         val w = rows[4]
         assertEquals(L.WORLD_OVERVIEW, w.name)
         assertEquals(emptyList(), w.actions, "no Remove: the app restores it")
-        assertEquals("Downloaded by the app · 68 MB", L.appHeading(rows))
+        assertEquals("Downloaded by the app · 68\u00A0MB", L.appHeading(rows))
         // The budget's rows: the kept area and the three app rows; the pack is outside the budget.
         assertEquals(40_000_000L + 6_000_000L + (34L shl 20) + (28L shl 20), L.budgetRowsBytes(rows))
         assertEquals("app", rows[4].json()["section"])
@@ -631,7 +631,7 @@ class OfflineMapListTest {
         // No overview copy (never copied): no row; the heading still shows with what there is.
         val empty = L.rows(L.Inputs())
         assertEquals(emptyList(), empty)
-        assertEquals("Downloaded by the app · 0 kB", L.appHeading(empty))
+        assertEquals("Downloaded by the app · 0\u00A0kB", L.appHeading(empty))
     }
 
     @Test

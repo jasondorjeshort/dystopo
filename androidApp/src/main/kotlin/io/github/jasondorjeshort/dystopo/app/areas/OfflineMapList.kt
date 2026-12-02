@@ -349,8 +349,8 @@ object OfflineMapList {
     fun worldRow(bytes: Long): Row =
         Row(WORLD_ID, WORLD_OVERVIEW, bytes, SAVED, Tone.GOOD, listOf(WORLD_LINE, IN_BUDGET, WORLD_KEPT), emptyList(), null, null, null, 0L, section = Section.APP)
 
-    /** T421: the heading of the app's section with its total: "Downloaded by the app · 96 MB". */
-    fun appHeading(rows: List<Row>): String = "$BY_THE_APP · ${sizeText(rows.filter { it.section == Section.APP }.sumOf { it.bytes })}"
+    /** T421: the heading of the app's section with its total: "Downloaded by the app · 96 MB" (the size never split over two lines). */
+    fun appHeading(rows: List<Row>): String = "$BY_THE_APP · ${sizeText(rows.filter { it.section == Section.APP }.sumOf { it.bytes }).replace(' ', '\u00A0')}"
 
     /**
      * T421 (ADR 0075's prediction: "the budget's figure equals the sum of the rows within 1 MB"): the bytes of the rows that count in
