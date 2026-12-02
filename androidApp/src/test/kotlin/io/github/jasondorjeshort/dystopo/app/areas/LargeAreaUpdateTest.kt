@@ -36,7 +36,7 @@ class LargeAreaUpdateTest {
         // T406's queue (startOrQueue): its run's end tries the queued starts in turn until one runs; T407 writes a refusal's reason
         val queued = src.substring(src.indexOf("private fun startQueued()"), src.indexOf("// end T406", src.indexOf("private fun startQueued()")))
         assertTrue("while (job?.running != true)" in queued, "a refused one is passed over and the next tried")
-        assertTrue("if (e !is CapRefused) Areas.update(id) { it.copy(error = e.message" in queued, "its row says why")
+        assertTrue("refusedStart(id, e)" in queued, "its row says why (T416: as a tap's refusal)")
         assertTrue("startQueued() // T406" in src, "every run's end, whatever its state, starts the next")
     }
 

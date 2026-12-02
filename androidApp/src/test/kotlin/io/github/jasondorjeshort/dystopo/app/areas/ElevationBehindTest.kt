@@ -110,8 +110,10 @@ class ElevationBehindTest {
         // alone (z8-15) passed the pinned budget, start threw BudgetRefused, and the row's tap only logged it.
         val queue = src.substring(src.indexOf("fun startOrQueue(r: Areas.Record)"), src.indexOf("fun unqueue("))
         assertTrue("catch (e: IllegalStateException)" in queue, "a refusal at the tap is written on the row")
-        assertTrue("if (e is BudgetRefused) Areas.update(r.id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED" in queue, "a budget refusal replaces a stale cap stop")
-        assertTrue("else if (e !is CapRefused) Areas.update(r.id) { it.copy(error = e.message" in queue)
+        assertTrue("refusedStart(r.id, e)" in queue)
+        val refused = src.substring(src.indexOf("private fun refusedStart("), src.indexOf("fun unqueue("))
+        assertTrue("if (e is BudgetRefused) Areas.update(id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED" in refused, "a budget refusal replaces a stale cap stop")
+        assertTrue("else if (e !is CapRefused) Areas.update(id) { it.copy(error = e.message" in refused)
         val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
         assertTrue("if (demOnly) elevationBudgetLine(area, service.cache.pinnedBytes, m.bytes, replacedElevation(old!!)" in start, "start counts the net change")
         assertTrue("if (j.demOnly) elevationBudgetLine(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, Areas.get(j.id)?.let(::replacedElevation)" in src, "and so does the run's own check")

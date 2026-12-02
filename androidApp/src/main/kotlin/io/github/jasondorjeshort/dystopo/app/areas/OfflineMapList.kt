@@ -234,6 +234,11 @@ object OfflineMapList {
     const val REMOVE_STOPS_ONLY = "Remove stops this download; the map stays until you remove it again."
     /** T242: where an area row's share would be while the online cache's index is built. */
     const val INDEXING_LINE = io.github.jasondorjeshort.dystopo.app.online.TileCache.INDEXING_LINE
+    /**
+     * T416 (ADR 0031): a start (Update, Download again, Retry) tapped while the online cache's index is built waits for it
+     * ([AreaDownload.startOrQueue]): the row reads Update queued (or Waiting) with this line, and starts by itself.
+     */
+    const val QUEUED_FOR_COUNT = "Starts by itself once the map tiles are counted."
 
     private val LIVE_JOB_STATES = setOf("queued", "running", "paused", "failed")
     private val REGION_STATES = setOf("building", "downloading", "paused", "failed")
@@ -366,6 +371,7 @@ object OfflineMapList {
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
             // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
             r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += it }
+            if (queued && i.indexing) detail += QUEUED_FOR_COUNT // T416: why a start waits that no other download holds up
             resumeLine(r, i.now)?.let { detail += it }
             if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
             val failed = state == STOPPED || state == PART_SAVED

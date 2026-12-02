@@ -463,7 +463,12 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
     val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to Areas.coverage(it) }
     val older = records.associate { it.id to Areas.older(it) }
     // T413: an area behind only in its elevation, with no elevation update under way (counted from the coverage just read)
-    val behind = records.filter { r -> !AreaDownload.updatingElevation(r.id) && AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) }.map { it.id }.toSet()
+    // T416: and, while the index is built, one an earlier whole-area run stopped (its vector tiles counted when its Update starts)
+    val indexing = !service.cache.ready
+    val behind = records.filter { r ->
+        !AreaDownload.updatingElevation(r.id) &&
+            (AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) || behindWhileCounting(r, older[r.id], indexing))
+    }.map { it.id }.toSet()
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
         coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() },
@@ -474,7 +479,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         catalog = runCatching { manager.catalogClient.rows() }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
         older = records.mapNotNull { r -> if (older[r.id].isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
         active = manager.activeName(), units = AppSettings.units, now = now,
-        indexing = !service.cache.ready, // T242
+        indexing = indexing, // T242
         off = manager.offNames(), // T342
         lowerings = Areas.lowerings, // T386
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
