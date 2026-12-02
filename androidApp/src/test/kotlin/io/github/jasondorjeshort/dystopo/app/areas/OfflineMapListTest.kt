@@ -626,8 +626,8 @@ class OfflineMapListTest {
         val counting = L.tripRow(L.Trip(null, null, null))
         assertEquals(0L, counting.bytes)
         assertTrue(L.TRIP_COUNTING in counting.detail && counting.actions.isEmpty())
-        assertTrue(counting.detail.first().startsWith("The map and terrain along the next 3 km of your route"))
-        assertTrue(L.tripRow(L.Trip(1, null, null), io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET).detail.first().startsWith("The map and terrain along the next 1.9 mi "))
+        assertEquals("Map and terrain for the next 3 km of your route, kept while you navigate.", counting.detail.first())
+        assertEquals("Map and terrain for the next 1.9 mi of your route, kept while you navigate.", L.tripRow(L.Trip(1, null, null), io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET).detail.first())
         // No overview copy (never copied): no row; the heading still shows with what there is.
         val empty = L.rows(L.Inputs())
         assertEquals(emptyList(), empty)

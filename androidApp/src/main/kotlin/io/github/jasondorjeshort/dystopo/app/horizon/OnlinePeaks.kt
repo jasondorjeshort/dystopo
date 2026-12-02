@@ -176,7 +176,7 @@ object OnlinePeaks {
     fun holdsLine(minZoom: Int): String = "Peak names and heights, and town names, zooms $minZoom to $MAX_ZOOM; no terrain"
 
     /** T421: the row's line saying why the app keeps it. */
-    const val KEPT_LINE = "Kept so the view names the peaks offline. Remove frees the space; the view reads the names again when online."
+    const val KEPT_LINE = "Kept so the view names the peaks offline."
 
     /** Pure: [tiles] as rows per zoom (a manifest's [TilesItem] sets), added to [into] (a kept record's earlier tiles). */
     fun setsOf(tiles: Collection<Tile>, into: Map<Int, TileSet> = emptyMap()): Map<Int, TileSet> {

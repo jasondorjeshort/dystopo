@@ -214,10 +214,10 @@ object OfflineMapList {
     /** The trip's row's first line, the stretch ahead ([Trip.aheadM]) in the user's units: "3 km", "1.9 mi". */
     fun tripLine(aheadM: Double, units: ContourUnits): String {
         val ahead = if (units == ContourUnits.FEET) io.github.jasondorjeshort.dystopo.render.UnitFormat.distance(aheadM, units) else "${Math.round(aheadM / 1000)} km"
-        return "The map and terrain along the next $ahead of your route, kept while you navigate and let go when navigation ends."
+        return "Map and terrain for the next $ahead of your route, kept while you navigate."
     }
-    const val WORLD_LINE = "Coastlines, borders, and country and city names for the whole world, zooms 0 to 5, shown where no other map is."
-    const val WORLD_KEPT = "Comes with the app and is restored by it, so it cannot be removed."
+    const val WORLD_LINE = "Coasts, borders, and country and city names, zooms 0 to 5, where no other map is."
+    const val WORLD_KEPT = "Comes with the app; it cannot be removed."
     /** The trip's row while the online cache's index is built: its size is not known yet. */
     const val TRIP_COUNTING = "Its size is known once the map tiles are counted."
 
