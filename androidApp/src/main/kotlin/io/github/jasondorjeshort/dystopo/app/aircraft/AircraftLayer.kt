@@ -573,12 +573,12 @@ object AircraftLayer {
      * T364: "Show flights" on or off as its row sets it (stored, synced, acted on at once): off, the map stops asking and its
      * marks go; on, it asks at once. Off the main thread, as the settings sheet applies a change. T431 (ADR 0078): the one
      * show key of every view, set by the Settings row, the map's Flights toggle ([FlightsToggle]) and the sky views' button;
-     * On with Flight tracking off turns tracking on ([io.github.jasondorjeshort.dystopo.app.SettingsRoutes.apply]), which
+     * On with Flight tracking off turns tracking on ([io.github.jasondorjeshort.dystopo.app.SettingsRoutes.applyByUser]), which
      * also bumps the settings' revision on the main thread, so the row and the toggle follow at once.
      */
     fun setShown(show: Boolean) {
         Thread({
-            io.github.jasondorjeshort.dystopo.app.SettingsRoutes(DystopoApp.instance).apply(io.github.jasondorjeshort.dystopo.app.SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, show))
+            io.github.jasondorjeshort.dystopo.app.SettingsRoutes(DystopoApp.instance).applyByUser(io.github.jasondorjeshort.dystopo.app.SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, show))
         }, "dystopo-settings-ui").start()
     }
 

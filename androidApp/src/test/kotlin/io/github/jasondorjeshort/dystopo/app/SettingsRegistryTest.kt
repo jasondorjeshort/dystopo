@@ -646,6 +646,30 @@ class SettingsRegistryTest {
     }
 
     /**
+     * T431 (the verifier's FIX): a sync that brings `mapFlights` on to a phone with Flight tracking off leaves tracking off
+     * (a data flow is turned on only by a tap here), and the row reads Off. Only the user's entry points join the two.
+     */
+    @Test
+    fun aSyncedShowFlightsLeavesTrackingOff() {
+        AppSettings.load(FakePrefs(mapOf("server" to "", "aircraft" to false, "mapFlights" to false)))
+        val pulled = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.mapFlights" to "on"), emptyMap(), SettingsRoutes.KEYS).params))
+        assertEquals(true, pulled[AppSettings.MAP_FLIGHTS])
+        assertEquals(null, pulled[AppSettings.AIRCRAFT], "the sync's request does not set tracking")
+        for ((s, v) in pulled.plain) @Suppress("UNCHECKED_CAST") AppSettings.set(s as Setting<Any>, v)
+        assertEquals(false, AppSettings.AIRCRAFT.value, "Flight tracking stays off after a sync")
+        assertEquals(false, AppSettings.AIRCRAFT.value && AppSettings.MAP_FLIGHTS.value, "the Show flights row reads Off")
+        val dir = "src/main/kotlin/io/github/jasondorjeshort/dystopo/app/"
+        val routes = java.io.File(dir + "SettingsRoutes.kt").readText()
+        val applyBody = routes.substringAfter("    fun apply(request: Parsed.Ok) {").substringBefore("    private fun applyNow(")
+        assertTrue("withTracking" !in applyBody, "apply (the sync's path) never joins tracking to Show")
+        assertTrue("applyByUser(" !in java.io.File(dir + "sync/SettingsSync.kt").readText(), "a sync applies plainly")
+        for (f in listOf("aircraft/AircraftLayer.kt", "aircraft/AircraftRoutes.kt", "horizon/HorizonScreen.kt")) {
+            assertTrue("applyByUser(" in java.io.File(dir + f).readText(), "$f: the user's entry point joins Show and tracking")
+        }
+        assertTrue("applyByUser(parsed)" in routes, "POST /settings stands for the user's choice")
+    }
+
+    /**
      * T431 (ADR 0078 §4): the Show flights row did not change when tapped because it read its value inside its row's content
      * lambda: the memoized lambda never changed, so the row skipped every recomposition. No Settings row reads a setting
      * inside its On/Off call, and no row keeps a one-time copy of a setting (`remember` without the revision as its key).

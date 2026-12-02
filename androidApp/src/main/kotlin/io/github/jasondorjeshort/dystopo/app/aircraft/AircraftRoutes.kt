@@ -64,7 +64,7 @@ object AircraftRoutes {
             "POST" to "/aircraft" -> {
                 val q = r.query
                 q["on"]?.let { v -> setOn(app, flag(v) ?: return bad("on=1 or on=0")) }
-                q["map"]?.let { v -> SettingsRoutes(app).apply(SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, flag(v) ?: return bad("map=1 or map=0"))) } // T364
+                q["map"]?.let { v -> SettingsRoutes(app).applyByUser(SettingsRoutes.Parsed.Ok.of(AppSettings.MAP_FLIGHTS, flag(v) ?: return bad("map=1 or map=0"))) } // T364; T431: as a tap
                 q["offline"]?.let { v -> AircraftPoller.forceOffline = flag(v) ?: return bad("offline=1 or offline=0") }
                 q["spent"]?.let { v -> AircraftPoller.setSpent(v.toIntOrNull()?.takeIf { it >= 0 } ?: return bad("spent must be a whole number")) }
                 q["limit"]?.let { v -> AircraftPoller.limit(v.toLongOrNull()?.takeIf { it >= 0 } ?: return bad("limit must be seconds")) }

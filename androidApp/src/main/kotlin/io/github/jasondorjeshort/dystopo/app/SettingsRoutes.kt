@@ -98,7 +98,8 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   stops asking for flights and clears its marks; on, it asks at once (`GET /aircraft` › `mapShown`, `mapAsksBecause`
  *   `hidden`; `POST /aircraft?map=` sets the same). T431 (ADR 0078): the one show key of every view (the sky views' old
  *   `horizonFlights` is gone, folded in at load; `POST /horizon?flights=` sets this key), and `mapFlights=1` with Flight
- *   tracking off also sets `aircraft=1`.
+ *   tracking off also sets `aircraft=1` (`applyByUser`: this route, `POST /aircraft?map=`, the row, the map's toggle and
+ *   the sky views' button; never a sync, which leaves Flight tracking as this phone has it).
  *   T431 (ADR 0078 §4): every apply (this route, a Settings row, a button, a sync) bumps the Settings sheet's revision on
  *   the main thread, so an open Settings page shows the change at once.
  *   T337: `pressureUnit=mbar|hpa|inhg|mmhg` (default mbar whatever `units` says; the symbols `hPa`, `inHg`, `mmHg` read
@@ -159,15 +160,21 @@ class SettingsRoutes(private val app: DystopoApp) {
         val onlineDetail = params["onlineDetail"]?.let { raw -> when (raw.toString()) { "1", "true", "on" -> true; "0", "false", "off" -> false; else -> return Response.json(mapOf("error" to "onlineDetail must be 1 or 0 (got $raw)"), 400) } }
         io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).setDirect(directMb, directMobile)?.let { return Response.json(mapOf("error" to it), 400) }
         onlineDetail?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineDetail.set(app, it) }
-        apply(parsed)
+        applyByUser(parsed) // T431: a debug POST stands for the user's choice
         return Response.json(AppSettings.json() + io.github.jasondorjeshort.dystopo.app.online.DirectPrefs.json(app))
     }
 
-    /** Sets, persists and applies validated settings (also used by the settings sheet; call off the main thread). */
+    /**
+     * T431 (ADR 0078 §3): [apply] for a choice the user made here (the Show flights row, the map's Flights toggle, the sky
+     * views' Flights button, and the debug routes that stand for them: `POST /settings`, `POST /aircraft?map=`): Show
+     * flights turned on while Flight tracking is off turns tracking on too. Never for a sync or another device's change: a
+     * pulled `mapFlights` on leaves Flight tracking (a data flow) as this phone has it. Off the main thread.
+     */
+    fun applyByUser(request: Parsed.Ok) = apply(withTracking(request, AppSettings.AIRCRAFT.value))
+
+    /** Sets, persists and applies validated settings (also used by the settings sheet and a sync; call off the main thread). */
     fun apply(request: Parsed.Ok) {
-        // T431 (ADR 0078 §3): Show flights turned on while Flight tracking is off turns tracking on too, stored and synced
-        // with it (the map's status line then says what the feed does); tracking off hides flights in every view.
-        val parsed = withTracking(request, AppSettings.AIRCRAFT.value)
+        val parsed = request
         try {
             applyNow(parsed)
         } finally {

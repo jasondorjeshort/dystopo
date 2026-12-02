@@ -313,7 +313,7 @@ object HorizonUi {
     fun setLayer(layer: HorizonLayer, on: Boolean, then: () -> Unit = {}) {
         val app = DystopoApp.instance
         Thread({
-            SettingsRoutes(app).apply(SettingsRoutes.Parsed.Ok.of(AppSettings.horizonLayer(layer), on))
+            SettingsRoutes(app).applyByUser(SettingsRoutes.Parsed.Ok.of(AppSettings.horizonLayer(layer), on)) // T431: Flights on turns tracking on
             then()
         }, "dystopo-horizon-layer").start()
     }
