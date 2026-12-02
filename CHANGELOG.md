@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-02
 
+- T421: Offline maps: "Your areas", then "Downloaded by the app" listing everything the phone holds by itself (ADR 0075)
 - T422: A saved track or route picked from the list: the map fits it; "Zoom to track" on its card
 
 ## v0.1.51-alpha (2026-12-02)
