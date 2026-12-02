@@ -23,6 +23,8 @@ Anchors: the recorder and its fixes (`androidApp/.../app/tracking/Tracking.kt`),
 - Off the known line (no route, no trail under the user) there is nothing to hold onto: say so and do nothing.
 - The driving half may be the first to build: one dimension (distance along the road), a clear start and end (a tunnel's portals are in the map data).
 
+Use: 2026-12-02, coordinator (claude-opus-5-5), a brainstorm the owner accepted: a flight's route is a known line too; in an airliner cabin with no GPS the position follows the route by the clock from the last fix. The line comes from the flight the app works out (2026-11-21-moonshot-which-flight-am-i-on.md), from the user picking their flight from the flights list (the schedule data's origin and destination, already on the map's labels), or as the great circle between two airports the user names; the last GPS fix's place, course and speed seed it. The owner asked: "how do we find the line? Are we assuming we know the flight number?" — no: any of the three works without a flight number, the first is the only one that finds it by itself.
+
 Question: take this as a research pass then a proposal (dead reckoning along a known line, driving first: distance along the road through a tunnel from the last speed and the gyroscope's turns, `NavPath.project` for the line), rather than any build now?
 Recommendation: yes, research then a proposal, driving first; it changes what position the app shows and records, so the reckoned position's look (hollow puck, dashed track), its record in the track and when GPS takes back over want one decision, and the published error per minute decides whether it is worth it. The walking half (steps, barometer, trail) follows on the driving numbers.
 Options:

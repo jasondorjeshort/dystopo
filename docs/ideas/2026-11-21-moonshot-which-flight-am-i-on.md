@@ -25,6 +25,8 @@ somehow."
   and the offline track only confirms it.
 - The quota: polling during a flight counts against the 500-a-day allowance like any other.
 
+New: 2026-12-02, coordinator (claude-opus-5-5): once the app knows the flight, its live ADS-B position stands in for a dead GPS whenever the cabin has Wi-Fi (on 2026-12-02 the owner's GPS heard no satellites in an airliner for an hour), named as such under ADR 0077's one position.
+
 Plan: one pass, the match and its mark (the owner said yes above). `shared/.../aircraft/` gains a pure matcher fed each
 second with the phone's fix (position, speed, course, GPS altitude, age) and `AircraftTracker`'s moved-up aircraft: a
 candidate must stay within a distance that grows with both positions' ages, its speed, course and (where the fix has
