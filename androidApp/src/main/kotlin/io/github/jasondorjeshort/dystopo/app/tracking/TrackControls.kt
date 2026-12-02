@@ -463,6 +463,9 @@ private fun StaleAction(text: String, onClick: () -> Unit) {
 
 /** T348: the answers' blue, darker than [Link] (4.3:1 on the card), so the two buttons pass 4.5:1. */
 private val StaleLink = Color(0xFF1B5E91)
+
+/** T422: the profile header's actions (Zoom to track, Close), darker than [Link] so they read at 4.5 to 1 on the panel's paper. */
+private val HeaderLink = Color(0xFF1B5E91)
 // end T348
 
 /** T272: the toast after "Turn back to here" on a waypoint (ADR 0031). Pure. */
@@ -630,7 +633,7 @@ private fun HeaderAction(text: String, label: String? = null, onClick: () -> Uni
         Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(text, style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+        BasicText(text, style = TextStyle(color = HeaderLink, fontSize = 13.sp, fontWeight = FontWeight.Bold)) // T422: 4.5 to 1 on the panel
     }
 }
 
@@ -645,16 +648,26 @@ private fun ProfilePanel(p: Tracking.ProfileView) {
     // T277: a swipe down on the panel closes it, as Close does (down only: the panel sits at the bottom).
     Panel(Modifier.fillMaxWidth().hideOnSwipe(downOnly = true) { closeProfile() }) {
         // T277: the header fills the width: the name takes what is left (one line, cut with an ellipsis), Zoom to track next, Close
-        // at the right edge as a 48 dp target, so it stays whole at a narrow width and a large font scale.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BasicText(
-                p.name, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                modifier = Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-            io.github.jasondorjeshort.dystopo.app.help.HelpIcon("tracks.profile")
-            // T265: the whole track in view, the short way round; T422: named for what it does (was "Fit").
-            HeaderAction(io.github.jasondorjeshort.dystopo.app.tracks.ZOOM_TO_TRACK) { tracker().overlay.fit(p.trackId) }
-            HeaderAction(PROFILE_CLOSE, PROFILE_CLOSE_ACTION) { closeProfile() }
+        // at the right edge as a 48 dp target, so it stays whole at a narrow width and a large font scale. T422: where the actions
+        // would leave the name under about 120 dp (a large font scale upright), the name has a line of its own above them.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val own = maxWidth.value < HEADER_ACTIONS_DP * androidx.compose.ui.platform.LocalDensity.current.fontScale + 120f
+            val name = @Composable { m: Modifier ->
+                BasicText(
+                    p.name, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                    modifier = m, maxLines = if (own) 2 else 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+            Column {
+                if (own) name(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    if (!own) name(Modifier.weight(1f))
+                    io.github.jasondorjeshort.dystopo.app.help.HelpIcon("tracks.profile")
+                    // T265: the whole track in view, the short way round; T422: named for what it does (was "Fit").
+                    HeaderAction(io.github.jasondorjeshort.dystopo.app.tracks.ZOOM_TO_TRACK) { tracker().overlay.fit(p.trackId) }
+                    HeaderAction(PROFILE_CLOSE, PROFILE_CLOSE_ACTION) { closeProfile() }
+                }
+            }
         }
         val s = p.stats
         GapStatsLine(
@@ -673,8 +686,10 @@ private fun ProfilePanel(p: Tracking.ProfileView) {
         val lo = eles.min()
         val hi = eles.max()
         val total = p.samples.last().distanceM.takeIf { it > 0 } ?: 1.0
-        // T277: 110 dp tall, less where the column has less room (its cap above), the axis line kept under it.
-        Canvas(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = 110.dp).fillMaxHeight()) {
+        // T277: 110 dp tall, less where the column has less room (its cap above), the axis line kept under it. T422: 56 dp in a
+        // short window (a phone on its side), so a track picked from the list has room to show whole above the card.
+        val chartMax = if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < SHORT_WINDOW_DP) 56.dp else 110.dp
+        Canvas(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = chartMax).fillMaxHeight()) {
             val span = (hi - lo).takeIf { it > 1.0 } ?: 1.0
             fun x(d: Double) = (d / total * size.width).toFloat()
             fun y(e: Double) = (size.height - (e - lo) / span * (size.height * 0.9) - size.height * 0.05).toFloat()
@@ -727,6 +742,12 @@ private fun GapStatsLine(stats: String, gapText: String?, size: Int) {
 /** T277: the profile panel's Close (the word the other cards use) and its spoken action. */
 internal const val PROFILE_CLOSE = "Close"
 internal const val PROFILE_CLOSE_ACTION = "Close the profile; the track stays on the map"
+
+/** T422: about how wide the profile header's help, Zoom to track and Close are at font scale 1.0 (dp). */
+internal const val HEADER_ACTIONS_DP = 230f
+
+/** T422: a window shorter than this (dp) gets the profile's short chart. */
+internal const val SHORT_WINDOW_DP = 480
 
 /** T277: the profile panel's help: Zoom to track (T422), Close, the swipe and Back (ADR 0031: the owner's to adjust). */
 internal val TRACK_PROFILE_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(

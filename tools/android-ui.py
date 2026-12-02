@@ -3412,9 +3412,9 @@ def part_horizonflights(args):
 # T353: the features part's steps in order, and its two halves (the owner, 2026-11-23: the part had outgrown its 1500 s
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
-FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "gpx", "share-gpx",
+FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online")
 
 
@@ -3564,6 +3564,38 @@ def part_features(args):
         return {"ok": ok, "pointsWhileRecording": pts, "tracks": rows[:3], "states": states[:3], "png": png, "notification": notif,
                 **({} if ok else {"error": "the list does not read two tracks, both Shown"})}
 
+    def track_pick():
+        # T422: a saved track picked from Tracks and routes moves the map to it, above its card (frame `track-pick`, the
+        # card's "Zoom to track" on screen); the map dragged away (`track-panned`), then "Zoom to track" brings it back
+        # (`track-zoom`). Back closes the card. Release build: taps only; the frames are what shows the track whole.
+        nodes = tracks_list(dev)
+        row = dev.find(r"^\W*Track ", nodes)
+        if not row:
+            return fail("no track row in Tracks and routes", texts=dev.texts(nodes)[:20])
+        name = row["text"].split("\n")[0].strip()
+        dev.tap(row)
+        button, nodes = dev.wait_for("^Zoom to track$", 10)
+        if not button:
+            return fail("no 'Zoom to track' on the track's card after the pick", texts=dev.texts(nodes)[:20])
+        time.sleep(2)
+        out = {"track": name, "png": dev.screencap("track-pick")[0]}
+        w, h, _ = screen(dev)
+        for _ in range(3):
+            dev.shell("input", "swipe", str(w * 4 // 5), str(h // 3), str(w // 5), str(h // 3), "300")
+            time.sleep(0.5)
+        time.sleep(1)
+        out["pannedPng"] = dev.screencap("track-panned")[0]
+        button, nodes = dev.wait_for("^Zoom to track$", 5)
+        if not button:
+            return fail("the card's 'Zoom to track' went away after the drag", **out)
+        dev.tap(button)
+        time.sleep(2)
+        out["zoomPng"] = dev.screencap("track-zoom")[0]
+        dev.shell("input", "keyevent", "KEYCODE_BACK")  # T277: Back closes the profile first
+        time.sleep(1)
+        closed = not dev.find("^Zoom to track$", dev.nodes())
+        return {"ok": closed, **out, "closed": closed, **({} if closed else {"error": "Back left the track's card open"})}
+
     def gpx():
         # T219: a row's overflow, Export GPX, the system's save dialog; "GPX" in the row before it.
         nodes = tracks_list(dev)
@@ -3643,7 +3675,7 @@ def part_features(args):
 
     half = feature_half(getattr(args, "features_half", "all"))  # T353; test_android_ui.py checks FEATURE_STEPS is this list
     for name, fn in (("install-map", setup), ("search", search), ("route-to", route_to), ("route", route), ("routes-list", trips),
-                     ("waypoint", waypoint), ("track", track), ("two-tracks", two_tracks), ("gpx", gpx), ("share-gpx", share_gpx), ("sync", sync), ("sync-sheet", sync_sheet), ("share", share),
+                     ("waypoint", waypoint), ("track", track), ("two-tracks", two_tracks), ("track-pick", track_pick), ("gpx", gpx), ("share-gpx", share_gpx), ("sync", sync), ("sync-sheet", sync_sheet), ("share", share),
                      ("settings", settings), ("search-tiles", lambda: search_tiles_step(dev, args)),  # T377
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
