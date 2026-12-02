@@ -456,10 +456,9 @@ internal val MAP_OPTIONS_HELP: List<HelpText> = run {
         },
         // T364
         HelpText("map.flights", SHOW_FLIGHTS, "$place › $SHOW_FLIGHTS", show = show) {
-            "Shows the aircraft Flight tracking finds, on the map and in the Horizon, Panorama and List views; tap one for " +
-                "its card. The map's Flights button and the views' Flights button turn the same setting. Off, no view draws " +
-                "flights or asks for flight data, saving data and battery. On while Flight tracking is off turns Flight " +
-                "tracking on, which uses mobile data; Flight tracking off hides flights everywhere."
+            "Aircraft from Flight tracking on the map and in the Horizon, Panorama and List views; the Flights buttons " +
+                "there turn this same setting. Off, nothing draws or asks for flights, saving data and battery. On turns " +
+                "Flight tracking on if it is off (it uses data); Flight tracking off hides flights everywhere."
         },
         // end T364
     )
