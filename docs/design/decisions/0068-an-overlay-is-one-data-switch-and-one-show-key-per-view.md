@@ -1,7 +1,8 @@
 # 0068. An overlay is one data switch and one show key per view; a hidden view stops asking
 
 Date: 2026-11-24
-Status: accepted
+Status: accepted; superseded for flights' show key by 0078
+ADR 0078 (2026-12-02) makes flights one show key for every view with a toggle on the map; the data switch and a hidden view stopping its requests stand.
 
 Record: `docs/ideas/2026-11-22-flights-have-two-switches-and-the-map-view-has-no-way-to-hide-them.md` (the owner's
 words, the survey, the architect's model A, the Plan); wave 48's T364 in `docs/TASKS.md` and its dated entry in
