@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
  * T182 viewshed debug routes (debug builds only, behind the loopback token; registered from
  * [io.github.jasondorjeshort.dystopo.app.Routes]):
  * - `GET /viewshed`: the sheet's state ([ViewshedSession.json]): `open`, `running`, `rangeKm` (the sweep's) and
- *   `setting` (`viewRange`), `error`, `requests`, `lastSource` (`longpress`, `position`, `route`), `sort`, `selected`;
+ *   `setting` (`viewRange`), `error`, `requests`, `lastSource` (`longpress`, `position`, `route`), T429 `lastOrigin` (the
+ *   last one from the position: `lat`, `lon`, `provider`, `from` `position` (the one position) or `lastFix`), `sort`, `selected`;
  *   `result` with the point, `viewshed` (the shared report: visible, hidden and no-data km², `visibleFraction`, `rays`,
  *   `samples`, `sweepMs`, `dataStopped` with `bearingsShort`, the levels and the horizon's highest point), `timingsMs`
  *   (`demMs` reading the packs, `sweepMs`, `peakReadMs`, `peakTestMs`), `demPacks`, `peakZoom`, `peakTiles`,

@@ -360,7 +360,7 @@ fun HorizonScreen() {
     val tick = clock.tick
     // T317: the point the view describes (the chosen one, else the fix), and the place line saying which.
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)
+    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429: a coarse or old fix says so
     // T397: a chosen point stands on its top; T408: at the altitude while flying; T415: the skyline and its names swap together.
     // T419: the towns come with the peaks' read, so either layer asks for it; each draws only while its own layer is on.
     val (h, settledNames) = HorizonUi.settle(HorizonUi.horizonFor(point, fix, down), layers.peaks || layers.towns)
@@ -533,6 +533,7 @@ fun HorizonScreen() {
                     // T317: the point and the place line as drawn.
                     "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) }, "placeLine" to place.text,
                     "placeKind" to place.kind, "moved" to place.moved, "backShown" to moved,
+                    "placeNote" to place.note, "position" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429
                     "disabledButtons" to HorizonPlace.disabled(moved, down).map { it.key },
                     // T408: which way the view looks and why, and the altitude it stands at.
                     "down" to down, "lookOverride" to HorizonUi.lookOverride, "flying" to HorizonUi.flying(),

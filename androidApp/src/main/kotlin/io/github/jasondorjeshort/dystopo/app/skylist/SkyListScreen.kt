@@ -168,7 +168,7 @@ fun SkyListScreen() {
     )
     val tick = clock.tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)
+    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429: a coarse or old fix says so
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     val scroll = rememberScrollState()
@@ -259,6 +259,7 @@ fun SkyListScreen() {
                     "disabledButtons" to HorizonPlace.disabled(moved).map { it.key },
                     "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) }, "placeLine" to place.text,
                     "moved" to place.moved, "backShown" to moved, "rangeKm" to rangeM / 1000, "steps" to steps,
+                    "placeNote" to place.note, "position" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429
                     "terrain" to (h?.profile != null), "peaksLine" to (if (layers.peaks) peaksLine(hr, peaks, units, rangeM) else null),
                     "peaks" to peaks?.candidates?.map { it.peak.name }, "selected" to picked?.peak?.name,
                     "towns" to towns?.towns?.map { it.town.name }, // T419

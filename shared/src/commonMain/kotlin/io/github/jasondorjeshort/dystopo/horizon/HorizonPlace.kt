@@ -40,9 +40,10 @@ data class SkyState(val view: SkyView, val point: HorizonPoint?, val picked: Str
 /**
  * T317: the place line under the horizon: [text] as shown, [moved] true when the view is not where the phone is (tinted
  * apart, with "Back to here"), [kind] `here`, `named`, `offset` or `unknown` (no fix to measure from), [distanceM] and
- * [bearingDeg] from the fix to the point (null at the fix or without one).
+ * [bearingDeg] from the fix to the point (null at the fix or without one). T429: [note] the fix's own note when the view
+ * stands on a coarse or old fix ("Approximate position, ±3 km", `PositionRule.note`), then also its [text]; else null.
  */
-data class PlaceLine(val text: String, val moved: Boolean, val kind: String, val distanceM: Double?, val bearingDeg: Double?)
+data class PlaceLine(val text: String, val moved: Boolean, val kind: String, val distanceM: Double?, val bearingDeg: Double?, val note: String? = null)
 
 /**
  * T317: where the Horizon view stands, said so it is never read as the phone's own sky (the owner, 2026-11-20). Pure.
@@ -52,7 +53,8 @@ data class PlaceLine(val text: String, val moved: Boolean, val kind: String, val
  *   hears, the poll centred on its fix) and their buttons are disabled, the synced settings untouched.
  * - **The place line** ([line]): "Your location" when the point is the fix or within [HERE_M] of it; "At <name>, <distance>
  *   <compass> of you" on a named feature ("At <name>" with no fix); "<distance> <compass> of you" otherwise (16-point
- *   compass, the distance in the user's units, ADR 0022); without a fix, the point's coordinates.
+ *   compass, the distance in the user's units, ADR 0022); without a fix, the point's coordinates. T429: at the fix on a
+ *   coarse or old fix, the fix's note in place of "Your location" ("Approximate position, ±3 km", "Last fix 1 h ago").
  */
 object HorizonPlace {
     /** A point this close to the fix (metres) is the fix: the line says "Your location" (the idea's 50 m). */
@@ -95,9 +97,12 @@ object HorizonPlace {
         else -> emptySet()
     }
 
-    /** The line for [point] (null: the fix) seen from the fix ([fixLat], [fixLon]; null without one) in [units]. */
-    fun line(point: HorizonPoint?, fixLat: Double?, fixLon: Double?, units: ContourUnits): PlaceLine {
-        if (point == null) return PlaceLine(YOUR_LOCATION, false, "here", null, null)
+    /**
+     * The line for [point] (null: the fix) seen from the fix ([fixLat], [fixLon]; null without one) in [units]. T429:
+     * [fixNote] the fix's note (`PositionRule.note`: coarse or old), said at the fix in place of "Your location".
+     */
+    fun line(point: HorizonPoint?, fixLat: Double?, fixLon: Double?, units: ContourUnits, fixNote: String? = null): PlaceLine {
+        if (point == null) return PlaceLine(fixNote ?: YOUR_LOCATION, false, "here", null, null, fixNote)
         if (fixLat == null || fixLon == null) {
             val text = point.name?.let { "At $it" } ?: "${coord(point.lat)}, ${coord(point.lon)}"
             return PlaceLine(text, true, if (point.name != null) "named" else "unknown", null, null)

@@ -114,6 +114,10 @@ object ViewshedSession {
     @Volatile var lastSource: String? = null
         private set
 
+    /** T429: where the last viewshed from the position stood (`lat`, `lon`, `provider`, `from`: `position` read from the one position, `lastFix` from the open view's last fix). */
+    @Volatile var lastOrigin: Map<String, Any?>? = null
+        private set
+
     /**
      * Starts a viewshed from ([lat], [lon]); [source] is `longpress`, `position` or `route`. Any thread. T396: [radiusM] how far
      * a named feature is looked for (null: [pressRadiusM] for a press, none from the position; 0: none); [fix] the point is the
@@ -147,11 +151,15 @@ object ViewshedSession {
         }
     }
 
-    /** From the phone's position (the last fix); false (and the sheet says so) without one. */
+    /**
+     * From the phone's position (T429: the one position's fix as taken, `app/Position.kt`, as the sky views stand on, never
+     * the terrain estimate; else the open view's last fix); false (and the sheet says so) without one.
+     */
     fun startAtPosition(source: String = POSITION): Boolean {
-        val app = DystopoApp.instance
-        val loc = app.map.lastLocation
+        val loc = io.github.jasondorjeshort.dystopo.app.Position.location()
         val fix = loc?.let { it.latitude to it.longitude } ?: runCatching { io.github.jasondorjeshort.dystopo.app.LastFix.get() }.getOrNull()?.let { it.lat to it.lon }
+        lastOrigin = io.github.jasondorjeshort.dystopo.app.Position.brief(loc)?.plus("from" to "position")
+            ?: fix?.let { linkedMapOf("lat" to it.first, "lon" to it.second, "provider" to null, "from" to "lastFix") }
         if (fix == null) {
             ui { open = true; running = false; done = null; error = ViewshedText.NO_FIX }
             return false
@@ -258,7 +266,7 @@ object ViewshedSession {
         val d = done
         return linkedMapOf(
             "open" to open, "running" to running, "rangeKm" to rangeKm, "setting" to AppSettings.viewRangeKm,
-            "error" to error, "requests" to requests, "lastSource" to lastSource, "sort" to sort.key,
+            "error" to error, "requests" to requests, "lastSource" to lastSource, "lastOrigin" to lastOrigin, // T429 "sort" to sort.key,
             "selected" to selected?.peak?.name,
             "result" to d?.let { r ->
                 linkedMapOf(

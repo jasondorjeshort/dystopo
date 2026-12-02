@@ -35,7 +35,8 @@ import java.util.concurrent.TimeUnit
  * app, fed on a thread of its own (it is not thread-safe, and a fix may read a DEM tile):
  *
  * - **Fixes**: the map's device fixes ([onMapFix], from `controls/Heading.onFix`, every fix the location puck shows; a
- *   network fix within [GPS_PRECEDENCE_MS] of a GPS one is skipped, it would pull a walking speed about) and injected ones
+ *   network fix within [GPS_PRECEDENCE_MS] of a GPS one is skipped, it would pull a walking speed about; T429: the one
+ *   position's rule decides, `app/Position.kt`, so a GPS fix the GNSS view's own listener heard counts too) and injected ones
  *   ([onInjectedFix]: `POST /location` and replays, through the recorder's injected source, which carries their
  *   elevation, speed and accuracy; while they flow the map's own fixes are ignored, as the recorder does).
  * - **Pressure**: the [Barometer] ([onSensorPressure]) or a replay's pressure column ([onReplayPressure]); while fixes are
@@ -100,8 +101,8 @@ import java.util.concurrent.TimeUnit
 object LiveReadout {
     const val TAG = "DystopoReadout"
 
-    /** A network fix this soon after a GPS one is not used (the map listens to both providers). */
-    const val GPS_PRECEDENCE_MS = 10_000L
+    /** A network fix this soon after a GPS one is not used (the map listens to both providers). T429: the one position's rule's. */
+    const val GPS_PRECEDENCE_MS = io.github.jasondorjeshort.dystopo.readout.PositionRule.GPS_PRECEDENCE_MS
 
     /** The map's own fixes and the sensor's pressure are ignored this long after an injected fix or pressure. */
     const val INJECTED_PRECEDENCE_MS = 10_000L
@@ -144,7 +145,6 @@ object LiveReadout {
         return linkedMapOf("skewMs" to if (left > 0) skewMs else 0L, "leftS" to if (left > 0) left / 1000 else 0L)
     }
     @Volatile private var lastInjectedAt = 0L
-    @Volatile private var lastGpsAt = 0L
     @Volatile private var lastReplayPressureAt = 0L
     @Volatile private var route: Map<String, Any?> = mapOf("navigating" to false)
 
@@ -162,8 +162,7 @@ object LiveReadout {
         if (app.map.injectedLocation || SystemClock.elapsedRealtime() - lastInjectedAt < INJECTED_PRECEDENCE_MS) { bump("mapFixesIgnoredInjected"); return }
         val now = SystemClock.elapsedRealtime()
         val provider = loc.provider ?: LocationManager.GPS_PROVIDER
-        if (provider == LocationManager.GPS_PROVIDER) lastGpsAt = now
-        else if (lastGpsAt != 0L && now - lastGpsAt < GPS_PRECEDENCE_MS) { bump("networkFixesSkipped"); return }
+        if (provider != LocationManager.GPS_PROVIDER && !io.github.jasondorjeshort.dystopo.app.Position.sameClassAsChosen(loc)) { bump("networkFixesSkipped"); return } // T429: the one position's rule
         val wall = System.currentTimeMillis()
         // T385: the debug skew of the fix's own time, then the clock check; the fix is used whatever it says.
         val l = if (skewUntil != 0L && now < skewUntil) Location(loc).apply { time += skewMs } else loc
@@ -299,6 +298,9 @@ object LiveReadout {
         val s = runCatching { call { recompute(); snapshot } }.getOrNull()
         val b = Barometer.json()
         return linkedMapOf(
+            // T429: the position the readout's glance line names (the one position's choice) and the fix the estimator took last.
+            "position" to position()?.let { p -> linkedMapOf("lat" to Math.round(p.lat * 1e6) / 1e6, "lon" to Math.round(p.lon * 1e6) / 1e6, "provider" to p.provider, "ageMs" to p.ageMs, "accuracyM" to p.accuracyM) },
+            "lastFed" to lastFix?.let { f -> linkedMapOf("lat" to Math.round(f.lat * 1e6) / 1e6, "lon" to Math.round(f.lon * 1e6) / 1e6, "source" to f.source) },
             "shown" to StripLayout.shown,
             "hiddenBecause" to StripLayout.hiddenBecause,
             // T177: the bar as drawn: its switch, the climb window, both-units mode and each field's state and text.
@@ -525,11 +527,12 @@ object LiveReadout {
         private set
 
     /**
-     * T384: the glance view's position: [lastFix] with its provider (`gps`, `network`, `passive`, `debug` for an injected
-     * one) and its age; null before any fix.
+     * T384: the glance view's position with its provider (`gps`, `network`, `passive`, `debug` for an injected one), its
+     * age and accuracy; null before any fix. T429: the one position's choice (`app/Position.kt`, the fix's own age), not
+     * the readout's last fed fix, so the glance line and the sky views name one place and one provider.
      */
-    fun position(now: Long = SystemClock.elapsedRealtime()): GlanceText.Position? = lastFix?.let {
-        GlanceText.Position(it.lat, it.lon, it.source, (now - lastFixAt).coerceAtLeast(0L), it.accuracyM)
+    fun position(now: Long = SystemClock.elapsedRealtime()): GlanceText.Position? = io.github.jasondorjeshort.dystopo.app.Position.chosenWithLocation()?.let { (f, loc) ->
+        GlanceText.Position(f.lat, f.lon, io.github.jasondorjeshort.dystopo.app.Position.provider(loc) ?: f.kind.code, f.ageMs(now), f.accuracyM)
     }
 
     /** T363: when the mark last went (elapsed realtime) and why (`pinEnd`), for the glance view's last minute; null before. */

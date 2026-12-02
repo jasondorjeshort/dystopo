@@ -23,7 +23,8 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   the List last drew: `landscape`, `windowDp`, `fontScale`, `night`, `layers`, `buttons`, `disabledButtons`, `point`,
  *   `placeLine`, `moved`, `backShown`, `rangeKm`, `steps`, `terrain`, `peaksLine`, `peaks` (the rows' names, closest
  *   first), `selected`, `flightsListed`, `flightCard`, `selectedFlight`, `sunNow` (whether the sun's line is a row: up),
- *   `satellitesListed`, `target`, `scrollPx`, `scrollMaxPx`, `switchRoomDp`), `listPx` (the list's viewport in the Compose
+ *   `satellitesListed`, `target`, `scrollPx`, `scrollMaxPx`, `switchRoomDp`; T429: `placeNote`, the line on a coarse or
+ *   old fix, and `position`, `lat`, `lon`, `provider` of the one position), `listPx` (the list's viewport in the Compose
  *   root) and `switchPx` (the List's switch), `lastRow` (`kind:id` of the last row shown in the Panorama) and `rowsShown`.
  *   `wait=<ms>` waits that long for the Panorama's peaks at the List's place (or its reason for none).
  * - `POST /skylist`: `open=1` the Panorama's list button (from the Panorama; from elsewhere as the switch's "List");

@@ -187,7 +187,7 @@ fun PanoramaScreen() {
     PanoramaOrientation.Hold() // T426: wide when held sideways while the Panorama is up, whatever the rotation lock
     @Suppress("UNUSED_VARIABLE") val tick = clock.tick // read so the view redraws on the clock's tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units)
+    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429: a coarse or old fix says so
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     // T331 (choice (h)): the weak-compass line while the compass reads weak in Follow.
@@ -261,7 +261,7 @@ fun PanoramaScreen() {
                 slots[Item.ZOOM_OUT] = { ZoomButton(false, pal) }
                 if (sensor) slots[Item.FOLLOW] = { FollowButton(PanoramaFollow.following, pal) }
             }
-            if (moved) slots[Item.PLACE] = { PlaceRow(place, moved, pal, night) }
+            if (moved || place.note != null) slots[Item.PLACE] = { PlaceRow(place, moved, pal, night) } // T429: and on a coarse or old fix
             if (picked != null) slots[Item.PICKED] = { PickedPeak(picked, pal, units) }
             if (hint) slots[Item.HINT] = {
                 BasicText(
@@ -334,6 +334,7 @@ fun PanoramaScreen() {
                     "flightCard" to (flight != null), "selectedFlight" to flight?.hex, "creditShown" to flights?.credit,
                     "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) }, "placeLine" to place.text,
                     "moved" to place.moved, "backShown" to moved, "rangeKm" to rangeM / 1000, "stepsWanted" to steps,
+                    "placeNote" to place.note, "position" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429
                     "layersOpen" to PanoramaUi.layersOpen,
                     "townsListed" to towns?.towns?.size, "townsDrawn" to PanoramaUi.townNames.map { it.placed.label.name }, // T419
                 )

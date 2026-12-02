@@ -265,8 +265,8 @@ object NavSession {
             ui = waitingUi(path)
             tick()
         }
-        // Begin where the walker already is, if known.
-        app.map.lastLocation?.let { l ->
+        // Begin where the walker already is, if known (T429: the one position's fix, never the terrain estimate).
+        io.github.jasondorjeshort.dystopo.app.Position.location()?.let { l ->
             worker.execute { onFix(LocationFix(l.latitude, l.longitude, null, l.time, l.accuracy.toDouble(), l.provider ?: "last"), "last") }
         }
         Log.i(TAG, "navigating ${path.name}: ${path.points.size} points, ${path.totalM.toInt()} m, ${shownDirections.size} directions")
@@ -467,6 +467,7 @@ object NavSession {
                 ignored++
                 return@locationListener
             }
+            io.github.jasondorjeshort.dystopo.app.Position.offer(loc, "nav") // T429: the one position hears navigation's GPS too
             val fix = GpsLocationSource.toFix(loc)
             io.github.jasondorjeshort.dystopo.app.LastFix.record(fix) // T162's last fix, from navigation's own listener (T163)
             val course = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 0.7f) loc.bearing.toDouble() else null

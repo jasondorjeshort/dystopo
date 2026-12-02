@@ -31,6 +31,21 @@ class HorizonPlaceTest {
         assertEquals("here", l.kind)
         // No fix at all: still the phone's own view.
         assertEquals("Your location", HorizonPlace.line(null, null, null, ContourUnits.FEET).text)
+        assertNull(l.note)
+    }
+
+    @Test
+    fun aCoarseOrOldFixSaysSoAtTheFix() {
+        // T429: the fix's note stands in for "Your location"; a chosen point's line is unchanged by it.
+        val l = HorizonPlace.line(null, lat, lon, ContourUnits.METERS, "Approximate position, ±3 km")
+        assertEquals("Approximate position, ±3 km", l.text)
+        assertEquals("Approximate position, ±3 km", l.note)
+        assertFalse(l.moved)
+        assertEquals("here", l.kind)
+        val (plat, plon) = toward(12_000.0, 157.5)
+        val moved = HorizonPlace.line(HorizonPoint(plat, plon), lat, lon, ContourUnits.METERS, "Last fix 1 h ago")
+        assertTrue(moved.moved)
+        assertNull(moved.note)
     }
 
     @Test
