@@ -14,3 +14,5 @@ names peaks only (lakes, glaciers and aircraft below are in wave 52's Later). Th
 named from the place labels of offline maps and downloaded areas, ranked by population or place rank as peaks are by
 prominence (`shared/.../horizon/PeakRim.kt`, `LookDown.kt`). The moonshot past it: at night, the look-down view drawn
 as the lights' pattern, so a passenger can match what they see to the names.
+
+Came up again: 2026-12-01, the owner, for the flight: "the option for towns and cities to show on the horizon and pano views"; chose to hold v0.1.51 for it (T419), in the Horizon view, the look-down view and the Panorama, as an option.
