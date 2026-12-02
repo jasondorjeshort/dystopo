@@ -97,6 +97,51 @@ object FitPadding {
         }
         return intArrayOf(side, top, side, bottom)
     }
+
+    /**
+     * T422: [pad] (left, top, right, bottom) widened on the left past the [controls] (rectangles, px) in the left half that
+     * reach into its frame, and on the right past those in the right half, each by [MARGIN_DP]: both sides when the frame
+     * stays [MIN_FRAME_DP] wide, else the side whose controls reach further in, else neither. Pure, tested.
+     */
+    fun clearSides(pad: IntArray, controls: List<FloatArray>, mapWidthPx: Int, mapHeightPx: Int, density: Float): IntArray {
+        if (mapWidthPx <= 0) return pad
+        fun px(dp: Int) = (dp * density).toInt()
+        val top = pad[1].toFloat()
+        val bottom = (mapHeightPx - pad[3]).toFloat()
+        val inFrame = controls.filter { it[3] > top && it[1] < bottom && it[2] > it[0] }
+        val mid = mapWidthPx / 2f
+        val left = inFrame.filter { (it[0] + it[2]) / 2 < mid }.maxOfOrNull { it[2] }?.let { maxOf(pad[0], it.toInt() + px(MARGIN_DP)) }
+        val right = inFrame.filter { (it[0] + it[2]) / 2 >= mid }.minOfOrNull { it[0] }?.let { maxOf(pad[2], mapWidthPx - it.toInt() + px(MARGIN_DP)) }
+        fun wide(l: Int, r: Int) = mapWidthPx - l - r >= px(MIN_FRAME_DP)
+        val l = left ?: pad[0]
+        val r = right ?: pad[2]
+        return when {
+            wide(l, r) -> intArrayOf(l, pad[1], r, pad[3])
+            left != null && right != null && (left - pad[0] >= right - pad[2]) && wide(l, pad[2]) -> intArrayOf(l, pad[1], pad[2], pad[3])
+            right != null && wide(pad[0], r) -> intArrayOf(pad[0], pad[1], r, pad[3])
+            left != null && wide(l, pad[2]) -> intArrayOf(l, pad[1], pad[2], pad[3])
+            else -> pad
+        }
+    }
+
+    /**
+     * T422: the padding that frames a line beside the chrome rather than under it, for a window wider than tall where the
+     * band between the chrome and the card is too short: from [statusBarPx] down to the card ([cardTopPx] from the bottom),
+     * between the right edge of the chrome on the left half ([chromePx], rectangles left, top, right, bottom) and the left
+     * edge of the chrome on the right half, each cleared by [MARGIN_DP]. Null when the window is taller than wide or the
+     * frame left would be under [MIN_FRAME_DP] wide or under [MIN_TOP_DP] tall. Pure, tested.
+     */
+    fun beside(chromePx: List<FloatArray>, mapWidthPx: Int, mapHeightPx: Int, statusBarPx: Int, cardTopPx: Int, density: Float): IntArray? {
+        if (mapWidthPx <= mapHeightPx || mapWidthPx <= 0) return null
+        fun px(dp: Int) = (dp * density).toInt()
+        val real = chromePx.filter { it[2] > it[0] && it[3] > it[1] }
+        val mid = mapWidthPx / 2f
+        val left = real.filter { (it[0] + it[2]) / 2 < mid }.maxOfOrNull { it[2] }?.toInt() ?: 0
+        val right = real.filter { (it[0] + it[2]) / 2 >= mid }.minOfOrNull { it[0] }?.toInt() ?: mapWidthPx
+        val pad = intArrayOf(maxOf(left + px(MARGIN_DP), px(SIDE_DP)), statusBarPx + px(MARGIN_DP), maxOf(mapWidthPx - right + px(MARGIN_DP), px(SIDE_DP)), cardTopPx + px(MARGIN_DP))
+        if (mapWidthPx - pad[0] - pad[2] < px(MIN_FRAME_DP) || mapHeightPx - pad[1] - pad[3] < px(MIN_TOP_DP)) return null
+        return pad
+    }
 }
 
 /**
@@ -109,31 +154,103 @@ object FitPadding {
 object CameraFit {
     /**
      * Fits [points] (lat, lon) above a card whose top is [cardTopDp] from the window's bottom, over [ms]; [onPaddingDropped]
-     * runs when the padding is dropped. The fit's report (`bounds` west, south, east, north with east past 180 the short
-     * way across the seam, `shortWay`, `paddingPx`, `chromeBottomPx`, `mapHeightPx`, `clearOfChrome`), or null with no
-     * map or no point.
+     * runs when the padding is dropped. T422: a line shorter than [MIN_SPAN_M] (one point, a few steps) is framed as a box
+     * that long ([minSpanBox]), a street-level view rather than the map's deepest zoom or the zoom it had; [onLanded] runs
+     * when the camera lands with what it shows ([landed]). The fit's report (`bounds` west, south, east, north with east
+     * past 180 the short way across the seam, `shortWay`, `framed` the box framed, `widened` when it is [MIN_SPAN_M]'s,
+     * `paddingPx`, `chromeBottomPx`, `cardTopPx`, `mapHeightPx`, `clearOfChrome`), or null with no map or no point.
      */
-    fun fit(points: List<Pair<Double, Double>>, cardTopDp: Float, ms: Int, onPaddingDropped: () -> Unit = {}): Map<String, Any?>? {
+    fun fit(
+        points: List<Pair<Double, Double>>, cardTopDp: Float, ms: Int, onPaddingDropped: () -> Unit = {},
+        onLanded: (Map<String, Any?>) -> Unit = {},
+    ): Map<String, Any?>? {
         val app = DystopoApp.instance
         val m = app.map.map ?: return null
         val box = io.github.jasondorjeshort.dystopo.gpx.TrackDrawing.shortWayBox(points) ?: return null
         val (w, s, e, n) = box.toList()
+        val framed = minSpanBox(w, s, e, n, MIN_SPAN_M)
+        val (fw, fs, fe, fn) = framed
         val d = app.resources.displayMetrics.density
         val chrome = MapInsets.topChromeBottomPx(d)
-        val cardPx = (cardTopDp * d).toInt()
         val mapH = app.map.mapView?.height ?: 0
-        val pad = FitPadding.of(chrome, cardPx, mapH, d)
-        val update = if (n - s < 1e-6 && e - w < 1e-6) org.maplibre.android.camera.CameraUpdateFactory.newLatLng(org.maplibre.android.geometry.LatLng(s, normalize(w)))
-        else org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.from(n, e, s, w), pad[0], pad[1], pad[2], pad[3])
+        // T422: the controls riding above the card (the readout strip, the scale bar, the position buttons) are cleared too,
+        // unless that leaves less than FitPadding's smallest frame below the chrome (a tall card: the trip editor's); the line
+        // then passes behind them rather than under the chrome at the top.
+        val controls = bottomControlsPx(mapH, chrome)
+        val controlsTopPx = controls.minOfOrNull { it[1] }?.toInt()
+        val cardOnlyPx = (cardTopDp * d).toInt()
+        val withControlsPx = maxOf(cardOnlyPx, if (controlsTopPx != null) mapH - controlsTopPx else 0)
+        val roomPx = mapH - withControlsPx - chrome - 2 * (FitPadding.MARGIN_DP * d).toInt()
+        val cardPx = if (roomPx >= (FitPadding.MIN_FRAME_DP * d).toInt()) withControlsPx else cardOnlyPx
+        val mapW = app.map.mapView?.width ?: 0
+        // T422: when the line must pass the controls rather than sit above them, it is kept beside them where the frame
+        // stays wide enough (a tall readout strip at font scale 2.0 on the left, the position buttons on the right).
+        val vertical = FitPadding.of(chrome, cardPx, mapH, d).let { v -> if (cardPx == withControlsPx) v else FitPadding.clearSides(v, controls, mapW, mapH, d) }
+        // T422: a phone on its side, where the band between the chrome and the card is too short: the line framed between
+        // the chrome's left and right columns instead, from under the status bar ([FitPadding.beside]).
+        val beside = if (roomPx < (FitPadding.MIN_FRAME_DP * d).toInt()) FitPadding.beside(chromeRectsPx(), mapW, mapH, statusBarPx(), cardPx, d) else null
+        val pad = beside ?: vertical
+        val update = org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.from(fn, fe, fs, fw), pad[0], pad[1], pad[2], pad[3])
         m.animateCamera(update, ms, object : org.maplibre.android.maps.MapLibreMap.CancelableCallback {
-            override fun onCancel() { if (dropPadding(m)) onPaddingDropped() }
-            override fun onFinish() { if (dropPadding(m)) onPaddingDropped() }
+            override fun onCancel() = done(false)
+            override fun onFinish() = done(true)
+            private fun done(finished: Boolean) {
+                if (dropPadding(m)) onPaddingDropped()
+                onLanded(landed(m, w, s, e, n, pad, (FitPadding.MARGIN_DP * d).toInt()) + ("finished" to finished))
+            }
         })
         return linkedMapOf(
-            "bounds" to listOf(w, s, e, n), "shortWay" to (e > 180.0), "paddingPx" to pad.toList(),
-            "chromeBottomPx" to chrome, "mapHeightPx" to mapH, "clearOfChrome" to (pad[1] >= chrome),
+            "bounds" to listOf(w, s, e, n), "shortWay" to (e > 180.0), "framed" to framed, "widened" to (framed != listOf(w, s, e, n)),
+            "paddingPx" to pad.toList(), "beside" to (beside != null), "chromeBottomPx" to chrome, "cardTopPx" to cardPx, "controlsTopPx" to controlsTopPx,
+            "mapHeightPx" to mapH, "clearOfChrome" to (beside != null || pad[1] >= chrome),
         )
     }
+
+    /**
+     * T422: where the camera landed after a fit: its `zoom`, the line's box on the screen (`boxPx` left, top, right, bottom),
+     * `framePx` (the fit's frame: the map inside its padding [pad], widened by the [marginPx] the padding adds) and `inView`:
+     * the box lies inside that frame (within 2 px), so clear of the chrome and the card. Main thread.
+     */
+    private fun landed(m: org.maplibre.android.maps.MapLibreMap, w: Double, s: Double, e: Double, n: Double, pad: IntArray, marginPx: Int): Map<String, Any?> {
+        val v = DystopoApp.instance.map.mapView
+        val a = m.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(n, w))
+        val b = m.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(s, e))
+        val box = listOf(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)).map { Math.round(it).toInt() }
+        val width = v?.width ?: 0
+        val height = v?.height ?: 0
+        val frame = listOf(pad[0] - marginPx, pad[1] - marginPx, width - pad[2] + marginPx, height - pad[3] + marginPx)
+        val inView = v != null && box[0] >= frame[0] - 2 && box[1] >= frame[1] - 2 && box[2] <= frame[2] + 2 && box[3] <= frame[3] + 2
+        return linkedMapOf("zoom" to Math.round(m.cameraPosition.zoom * 100) / 100.0, "boxPx" to box, "framePx" to frame, "inView" to inView)
+    }
+
+    /** T422: the status bar's height over the map, px (0 before the window's insets are known). */
+    private fun statusBarPx(): Int {
+        val v = DystopoApp.instance.map.mapView ?: return 0
+        return androidx.core.view.ViewCompat.getRootWindowInsets(v)?.getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars())?.top ?: 0
+    }
+
+    /** T422: the chrome at the top as the layout last placed it (Search, the settings row, the online and track columns, the Routes chip), px. */
+    private fun chromeRectsPx(): List<FloatArray> {
+        val ids = io.github.jasondorjeshort.dystopo.ui.OverlayIds
+        return listOf(ids.SEARCH, ids.SETTINGS_ROW, ids.ONLINE, ids.TRACK_BAR, ids.ROUTES, ids.ACTIVITY, ids.NAV_CARD)
+            .mapNotNull { MapLayout.controls.lastRectOf(ids.NAMES[it] ?: it) }
+    }
+
+    /**
+     * T422: the controls that ride above the bottom cards (the readout strip, the scale bar, the position, orientation and
+     * lock buttons) as the layout last placed them, px from the map's top left, among those below the chrome at the top
+     * ([chromePx]) and the map's top quarter.
+     */
+    private fun bottomControlsPx(mapH: Int, chromePx: Int): List<FloatArray> {
+        if (mapH <= 0) return emptyList()
+        val o = io.github.jasondorjeshort.dystopo.ui.OverlayIds
+        return listOf(o.STRIP, o.SCALE_BAR, o.POSITION, o.ORIENTATION, o.LOCK)
+            .mapNotNull { MapLayout.controls.lastRectOf(o.NAMES[it] ?: it) }
+            .filter { r -> r[2] > r[0] && r[3] > r[1] && r[1] >= chromePx && r[1] > mapH / 4f }
+    }
+
+    /** T422: the shortest line a fit frames, in metres: one point or a few steps show the street around them. */
+    const val MIN_SPAN_M = 400.0
 
     /** The same view without a fit's padding (MapLibre keeps it on the camera otherwise); true when there was one. */
     fun dropPadding(m: org.maplibre.android.maps.MapLibreMap): Boolean {
@@ -145,5 +262,22 @@ object CameraFit {
         return true
     }
 
-    private fun normalize(lon: Double): Double = ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+}
+
+/**
+ * T422: the box west, south, east, north (east past 180 the short way round) widened about its centre to at least [minM]
+ * metres north to south and east to west, so a fit of one point or a very short line shows a street-level view. Latitudes
+ * stay within the map's (85.05). Pure, tested.
+ */
+internal fun minSpanBox(w: Double, s: Double, e: Double, n: Double, minM: Double): List<Double> {
+    val mPerDegLat = 111_320.0
+    val midLat = (s + n) / 2
+    val minLat = minM / mPerDegLat
+    val minLon = minM / (mPerDegLat * maxOf(Math.cos(Math.toRadians(midLat)), 0.01))
+    var (s2, n2) = s to n
+    if (n - s < minLat) { s2 = midLat - minLat / 2; n2 = midLat + minLat / 2 }
+    var (w2, e2) = w to e
+    if (e - w < minLon) { val mid = (w + e) / 2; w2 = mid - minLon / 2; e2 = mid + minLon / 2 }
+    if (w2 < -180.0) { w2 += 360.0; e2 += 360.0 } // west of the seam: the same box with its east edge past 180
+    return listOf(w2, maxOf(s2, -85.05), e2, minOf(n2, 85.05))
 }

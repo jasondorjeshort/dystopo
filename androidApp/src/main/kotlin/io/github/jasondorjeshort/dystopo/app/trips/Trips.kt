@@ -27,9 +27,6 @@ import io.github.jasondorjeshort.dystopo.store.RouteImport
 import io.github.jasondorjeshort.dystopo.sync.EntityKind
 import io.github.jasondorjeshort.dystopo.sync.RouteListItem
 import io.github.jasondorjeshort.dystopo.sync.SyncStore
-import org.maplibre.android.camera.CameraUpdateFactory
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.geometry.LatLngBounds
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -551,22 +548,35 @@ object Trips {
      * put the trip under the Routes chip at the top and left a band of map empty above a short card. The fit's padding is
      * dropped from the camera when it lands, as `RouteSession` does (T114), so later moves centre on the screen. Main thread.
      */
-    private fun fitCamera(p: RoutePlan) {
-        main.postDelayed({ if (editingId == p.id) fitNow(p) }, FIT_AFTER_MS)
+    private fun fitCamera(p: RoutePlan, via: String = "open") {
+        main.postDelayed({ if (editingId == p.id) fitNow(p, via) }, FIT_AFTER_MS)
     }
 
-    private fun fitNow(p: RoutePlan) {
-        val m = app.map.map ?: return
-        val pts = p.path.points
-        if (pts.isEmpty()) return
-        if (pts.size == 1) { m.animateCamera(CameraUpdateFactory.newLatLng(LatLng(pts[0].lat, pts[0].lon)), 600); return }
-        // T265: the short way round across the antimeridian, through the one fit the route and track cards use.
-        val insets = io.github.jasondorjeshort.dystopo.app.MapInsets
-        val fit = io.github.jasondorjeshort.dystopo.app.CameraFit.fit(pts.map { it.lat to it.lon }, maxOf(insets.tripCardTop.value, CARD_MIN_DP), 600) {
-            lastFit = lastFit?.plus("paddingDropped" to true)
-        } ?: return
-        lastFit = fit + mapOf("tripId" to p.id, "cardTopDp" to insets.tripCardTop.value)
+    /**
+     * T422: the trip card's "Zoom to route": the whole trip again, after the map has moved (`GET /route` `ui.tripFit.via`
+     * `zoom`). False with no trip open. Main thread.
+     */
+    fun zoom(): Boolean {
+        val p = editing ?: return false
+        return fitNow(p, "zoom")
     }
+
+    private fun fitNow(p: RoutePlan, via: String): Boolean {
+        val pts = p.path.points
+        if (pts.isEmpty()) return false
+        // T265: the short way round across the antimeridian, through the one fit the route and track cards use; T422: one
+        // point or a very short trip at a street-level zoom (CameraFit.MIN_SPAN_M), not the zoom the map had.
+        val insets = io.github.jasondorjeshort.dystopo.app.MapInsets
+        val token = ++fits
+        val fit = io.github.jasondorjeshort.dystopo.app.CameraFit.fit(
+            pts.map { it.lat to it.lon }, maxOf(insets.tripCardTop.value, CARD_MIN_DP), 600,
+            { if (fits == token) lastFit = lastFit?.plus("paddingDropped" to true) },
+        ) { landed -> if (fits == token) lastFit = lastFit?.plus("landed" to landed) } ?: return false
+        lastFit = fit + linkedMapOf("tripId" to p.id, "cardTopDp" to insets.tripCardTop.value, "via" to via, "count" to token, "atMs" to System.currentTimeMillis())
+        return true
+    }
+
+    @Volatile private var fits = 0
 
     /** T130: how long a change off the main thread waits for its Compose state to be applied (a stuck main thread). */
     const val UI_WAIT_MS = 5_000L

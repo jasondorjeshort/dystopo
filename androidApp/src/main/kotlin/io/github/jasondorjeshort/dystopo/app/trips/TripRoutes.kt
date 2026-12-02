@@ -61,7 +61,9 @@ import java.security.MessageDigest
  *   (T122's follow-up: the editor's last camera fit, as `GET /route` `ui.tripFit`). Every trip saved, edited or deleted
  *   here moves its corridor (`GET /areas/trips`).
  * - `POST /routes/import[?replace=1]` with a GPX body. `POST /routes/ui?open=1|0` (the Routes list),
- *   `POST /routes/close` (closes the editor), `POST /routes/tool?tool=none|via|waypoint`,
+ *   `POST /routes/close` (closes the editor), T422: `POST /routes/zoom` (the trip card's "Zoom to route"; 409 with no trip
+ *   open; `tripFit.via` `zoom`, a pick or `/open` is `open`; `tripFit` also has `count`, `atMs`, `framed`, `widened` and
+ *   `landed`, as `GET /tracks` `overlay.lastFit`), `POST /routes/tool?tool=none|via|waypoint`,
  *   `POST /routes/tap?lat=&lon=` (a tap on the map with the current tool).
  * - T124: every route but a GET answers only once the main thread has run what the change posted to it ([answerSettled]):
  *   the editor's state ([Trips] writes it on the main thread) is then the answer's for the next request, so `GET /routes`
@@ -121,6 +123,11 @@ object TripRoutes {
                 val open = q["open"] != "0"
                 app.map.onMain { Trips.listOpen = open }
                 if (open) Trips.refresh()
+                return Response.json(state())
+            }
+            "POST" to "/routes/zoom" -> {
+                // T422: the trip card's "Zoom to route" (409 with no trip open).
+                if (!app.map.onMain { Trips.zoom() }) return Response.json(mapOf("error" to "no trip open (POST /routes/{id}/open)"), 409)
                 return Response.json(state())
             }
             "POST" to "/routes/close" -> {

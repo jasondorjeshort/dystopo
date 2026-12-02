@@ -32,4 +32,55 @@ class FitPaddingTest {
         val q = FitPadding.of(2000, 2000, 2200, d)
         assertTrue(q[1] == (FitPadding.MIN_TOP_DP * d).toInt() && q[3] >= 0 && 2200 - q[1] - q[3] >= (FitPadding.MIN_FRAME_DP * d).toInt(), q.toList().toString())
     }
+
+    @Test
+    fun onePointOrAShortLineIsFramedAtStreetLevel() {
+        // T422: one point on Rainier's flank widens to 400 m each way, about its centre.
+        val b = minSpanBox(-121.76, 46.85, -121.76, 46.85, 400.0)
+        val nsM = (b[3] - b[1]) * 111_320.0
+        val ewM = (b[2] - b[0]) * 111_320.0 * kotlin.math.cos(Math.toRadians(46.85))
+        assertTrue(kotlin.math.abs(nsM - 400) < 1 && kotlin.math.abs(ewM - 400) < 1, "$nsM x $ewM")
+        assertTrue(kotlin.math.abs((b[0] + b[2]) / 2 + 121.76) < 1e-9 && kotlin.math.abs((b[1] + b[3]) / 2 - 46.85) < 1e-9)
+        // A long line is left alone.
+        assertContentEquals(listOf(6.80, 45.80, 6.90, 45.90), minSpanBox(6.80, 45.80, 6.90, 45.90, 400.0))
+        // Long east to west but one latitude: only the north-south span widens.
+        val flat = minSpanBox(6.80, 45.80, 6.90, 45.80, 400.0)
+        assertTrue(flat[0] == 6.80 && flat[2] == 6.90 && flat[3] > flat[1])
+    }
+
+    @Test
+    fun aShortLineAtTheSeamStaysOneBox() {
+        // T422: a point at the antimeridian widens past 180 in the east, never below -180 in the west.
+        val b = minSpanBox(-180.0, -16.0, -180.0, -16.0, 400.0)
+        assertTrue(b[0] >= -180.0 && b[2] > 180.0 && b[2] - b[0] < 0.01, b.toString())
+        val c = minSpanBox(179.9999, -16.0, 180.0001, -16.0, 400.0)
+        assertTrue(c[0] < 180.0 && c[2] > 180.0, c.toString())
+    }
+
+    @Test
+    fun onItsSideTheLineIsFramedBesideTheChrome() {
+        // T422: a 2,400 x 1,080 px window: Search and the online column on the left to 600 px, the settings row on the right
+        // from 1,860 px, the card's top 650 px above the bottom, a 60 px status bar.
+        val chrome = listOf(floatArrayOf(21f, 90f, 600f, 180f), floatArrayOf(150f, 200f, 570f, 368f), floatArrayOf(1860f, 95f, 2370f, 180f))
+        val p = FitPadding.beside(chrome, 2400, 1080, 60, 650, d)!!
+        assertContentEquals(intArrayOf(600 + 42, 60 + 42, 2400 - 1860 + 42, 650 + 42), p)
+        // Upright, or with no room between the columns, there is none.
+        assertTrue(FitPadding.beside(chrome, 1080, 2400, 60, 650, d) == null)
+        assertTrue(FitPadding.beside(listOf(floatArrayOf(0f, 0f, 1150f, 100f), floatArrayOf(1250f, 0f, 2400f, 100f)), 2400, 1080, 60, 650, d) == null)
+    }
+
+    @Test
+    fun aLinePassingTheControlsKeepsBesideThem() {
+        // T422: font scale 2.0 upright: the readout strip on the left (21 to 447 px wide, 575 to 1,080 px down) and the
+        // position button on the right (922 to 1,048) reach into a frame from 759 to 1,179 px down a 1,080 px wide map.
+        val pad = intArrayOf(105, 759, 105, 1221)
+        val strip = floatArrayOf(21f, 575f, 447f, 1080f)
+        val button = floatArrayOf(922f, 1080f, 1048f, 1200f)
+        // Both sides leave 1,080 - 489 - 200 = 391 px, under the 420 px frame: the strip, reaching further in, is cleared.
+        assertContentEquals(intArrayOf(447 + 42, 759, 105, 1221), FitPadding.clearSides(pad, listOf(strip, button), 1080, 2400, d))
+        // A control above the frame is left alone; none in it changes nothing.
+        assertContentEquals(pad, FitPadding.clearSides(pad, listOf(floatArrayOf(21f, 300f, 447f, 700f)), 1080, 2400, d))
+        // On a wide map both sides are cleared.
+        assertContentEquals(intArrayOf(489, 759, 2400 - 2274 + 42, 1221), FitPadding.clearSides(pad, listOf(strip, floatArrayOf(2274f, 1080f, 2390f, 1200f)), 2400, 2400, d))
+    }
 }

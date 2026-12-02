@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -60,6 +61,9 @@ import io.github.jasondorjeshort.dystopo.sync.RouteListItem
 private val Ink = Color(0xFF2B2420)
 private val Paper = Color(0xF2FFFCF5)
 private val Link = Color(0xFF2C7BB6)
+
+/** T422: the card's header actions (Zoom to route, Done), darker than [Link] for 4.5 to 1 on its paper. */
+private val HeaderLink = Color(0xFF1B5E91)
 private val Violet = Color(0xFF7B3294)
 private val Flag = Color(0xFFC79A00)
 
@@ -129,7 +133,10 @@ private fun TripCard(modifier: Modifier) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             BasicText(p.name.ifBlank { "Route" }, style = TextStyle(color = Violet, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Action("Done") { Trips.close() }
+            // T422: the whole trip again; it and Done in a darker blue that reads at 4.5 to 1 on the card.
+            Action(io.github.jasondorjeshort.dystopo.app.tracks.ZOOM_TO_ROUTE, HeaderLink) { Trips.zoom() }
+            Spacer(Modifier.width(14.dp))
+            Action("Done", HeaderLink) { Trips.close() }
         }
         BasicText(
             // T219: the figures of the route card and the list (T217's formatter); T108: an unknown mode by its own name.

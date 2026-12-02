@@ -144,18 +144,43 @@ class TrackOverlay {
     }
 
     /**
-     * T265: the track card's Fit: the camera shows the whole of track [id] as drawn now (the recording's fixes so far), the
-     * short way round across the antimeridian ([io.github.jasondorjeshort.dystopo.app.CameraFit]), above the track panels.
-     * False when the track is not drawn. Main thread.
+     * T265: the track card's Fit (T422: "Zoom to track"): the camera shows the whole of track [id] as drawn now (the
+     * recording's fixes so far), the short way round across the antimeridian ([io.github.jasondorjeshort.dystopo.app.CameraFit]),
+     * above the track panels. [via] says what asked (`zoom` the card's button, `pick` a pick from Tracks and routes); the
+     * report is [lastFit] (with `landed` when the camera stops). False when the track is not drawn. Main thread.
      */
-    fun fit(id: String): Boolean {
+    fun fit(id: String, via: String = "zoom"): Boolean {
         val t = drawnTracks[id] ?: return false
         val pts = t.points.map { it.lat to it.lon }
-        val cardTop = io.github.jasondorjeshort.dystopo.app.routing.BottomPanels.trackPanelsTop.value
-        val fit = io.github.jasondorjeshort.dystopo.app.CameraFit.fit(pts, cardTop, FIT_MS) { lastFit = lastFit?.plus("paddingDropped" to true) } ?: return false
-        lastFit = fit + ("trackId" to id)
+        val cardTop = io.github.jasondorjeshort.dystopo.app.routing.BottomPanels.let { b -> if (b.trackPanelsTop > b.trackPanelsBottom) b.trackPanelsTop.value else 0f }
+        val token = ++fits
+        val fit = io.github.jasondorjeshort.dystopo.app.CameraFit.fit(
+            pts, cardTop, FIT_MS, { if (fits == token) lastFit = lastFit?.plus("paddingDropped" to true) },
+        ) { landed -> if (fits == token) lastFit = lastFit?.plus("landed" to landed) } ?: return false
+        lastFit = fit + linkedMapOf("trackId" to id, "via" to via, "cardTopDp" to cardTop, "count" to token, "atMs" to System.currentTimeMillis())
         return true
     }
+
+    /**
+     * T422: a pick from Tracks and routes: fits track [id] once it is drawn and its card has been laid out (from [PICK_WAIT_MS]
+     * after the pick, trying again every [PICK_POLL_MS] for up to [PICK_GIVE_UP_MS]). A later pick, or the card closed,
+     * drops an earlier one's wait. Any thread.
+     */
+    fun fitWhenReady(id: String, cardShown: () -> Boolean) {
+        val token = ++picks
+        val start = android.os.SystemClock.elapsedRealtime()
+        fun attempt() {
+            if (token != picks || !cardShown()) return
+            val ready = drawnTracks.containsKey(id) && io.github.jasondorjeshort.dystopo.app.routing.BottomPanels.let { it.trackPanelsTop > it.trackPanelsBottom }
+            if (ready && fit(id, via = "pick")) return
+            if (android.os.SystemClock.elapsedRealtime() - start < PICK_GIVE_UP_MS) main.postDelayed({ attempt() }, PICK_POLL_MS)
+            else lastFit = linkedMapOf("trackId" to id, "via" to "pick", "skipped" to (if (!drawnTracks.containsKey(id)) "notDrawn" else "noCard"), "atMs" to System.currentTimeMillis())
+        }
+        main.postDelayed({ attempt() }, PICK_WAIT_MS)
+    }
+
+    @Volatile private var fits = 0
+    @Volatile private var picks = 0
 
     private fun features(scene: TrackScene.Scene): List<Feature> {
         val fs = ArrayList<Feature>()
@@ -327,6 +352,10 @@ class TrackOverlay {
         const val LIVE_POINTS = "dystopo-track-live-points"
         private const val TAP_RADIUS_PX = 36f
         private const val FIT_MS = 600
+        /** T422: a pick's fit waits this long for the card to be laid out (as the trip editor's, `Trips.FIT_AFTER_MS`), then polls. */
+        private const val PICK_WAIT_MS = 250L
+        private const val PICK_POLL_MS = 100L
+        private const val PICK_GIVE_UP_MS = 3_000L
     }
 }
 

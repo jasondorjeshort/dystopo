@@ -318,12 +318,16 @@ internal const val SORT_NAME = "Name"
 internal const val SORT_LENGTH = "Length"
 internal const val NOTHING_SELECTED = "Tick tracks and routes to act on them together."
 
+/** T422: the track card's and the trip card's button that moves the map to the whole line again (ADR 0031: the owner's to adjust). */
+internal const val ZOOM_TO_TRACK = "Zoom to track"
+internal const val ZOOM_TO_ROUTE = "Zoom to route"
+
 /** T262: the list's help, by the key of the icon after its title. */
 internal val TRACKS_LIST_HELP: List<HelpText> = listOf(
     HelpText("tracks.list", TITLE, "The map, top right: Tracks, then Tracks; or Routes", show = { TracksUi.show(TracksUi.Filter.ALL) }) {
-        "Every track and route, newest first or by name or length. The eye shows or hides one on this phone's map; a hidden " +
-            "one stays here, marked Hidden. A tap opens its card; the dots hold Rename, Export GPX, Share GPX, Statistics and " +
-            "Delete. Select, or a long press, ticks several to show, hide, export, share or delete together."
+        "Every track and route, newest first or by name or length. The eye shows or hides one on the map; a hidden one " +
+            "stays here, marked Hidden. A tap opens its card and moves the map to it; the dots hold Rename, Export GPX, Share GPX, Statistics and " +
+            "Delete. Select, or a long press, ticks several to act on together."
     },
     // T380: the kept folder's row.
     HelpText("tracks.keptFolder", KEEP_FOLDER, "Tracks and routes, under the sort", show = { TracksUi.show(TracksUi.Filter.ALL) }) { KEPT_HELP },
@@ -601,11 +605,18 @@ private fun DeleteLine(r: ListRow) {
     }
 }
 
-/** T262: a row's tap: its card on the map (a track's statistics, shown if it was hidden; a route's trip card). */
+/**
+ * T262: a row's tap: its card on the map (a track's statistics, shown if it was hidden; a route's trip card). T422: a pick
+ * moves the map to the whole track or route above its card (the trip editor's own fit for a route), wherever the map was;
+ * the eye, Show and the app starting move nothing.
+ */
 internal fun open(r: ListRow) {
     TracksUi.close()
     if (r.kind == "route") Trips.background { Trips.open(r.id) }
-    else Thread { Tracking.of(DystopoApp.instance).showProfile(r.id) }.start()
+    else Thread {
+        val t = Tracking.of(DystopoApp.instance)
+        if (t.showProfile(r.id)) t.overlay.fitWhenReady(r.id) { t.profileId == r.id }
+    }.start()
 }
 
 /** T262: the eye's tap (and `POST /tracks/ui?eye=`). */
