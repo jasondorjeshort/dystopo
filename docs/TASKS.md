@@ -297,6 +297,12 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Owns:** `androidApp/.../app/tracks/TracksScreen.kt`'s pick, the track's and route's card and its profile (where the card lives), the camera fit, their strings, tests, a debug route field reporting the last fit, the `features` step that opens a saved track, the docs lines they touch.
 **Done when:** on an emulator, a track on Rainier picked with the map over Mont Blanc ends with the whole track in view above the card (screenshot viewed, upright and sideways, font 1.0 and 2.0); "Zoom to track" after panning away brings it back; toggling visibility moves nothing; a11y new 0; `check` green.
 
+### T423. Name a track while recording it; name a route as you save it
+**Goal:** the owner, 2026-12-02: "In recording a track, should we be able to name it at the time of? What about creating a route or making a download?" Chosen by multiple choice: "Tap name to rename" (recording starts at once with its automatic name; tapping the name on the recording panel edits it at any time while recording; no prompt at start or stop) and "Name field on Save" (Save on a route's card shows the automatic "A to B" name in an editable field, then Save again). Downloads already take a name in the area picker; unchanged.
+**Owns:** the recording panel's name in `androidApp/.../app/tracking/TrackControls.kt`, the route card's Save in `androidApp/.../app/routing/RouteControls.kt` and the keep in `trips/Trips.kt`, their strings, help lines, tests, debug route fields, the `features` steps that record a track and save a route, the docs lines they touch.
+**Interacts with:** T422 (the track card and the trip card); starts after T422 merges.
+**Done when:** on an emulator: while recording, a tap on the name opens an edit, the new name shows on the panel and in Tracks and routes, recording never pauses; a route saved with an edited name lists under it, and Save with the field untouched keeps "A to B"; upright and sideways at font 1.0 and 2.0 (screenshots viewed), the keyboard covering nothing needed; a11y new 0; `check` green.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
