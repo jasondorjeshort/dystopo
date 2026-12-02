@@ -655,7 +655,9 @@ class MapController {
     private fun aheadOf(loc: Location, flying: Boolean = flying()): io.github.jasondorjeshort.dystopo.readout.FixAhead.Ahead =
         io.github.jasondorjeshort.dystopo.readout.FixAhead.of(
             loc.latitude, loc.longitude, if (loc.hasSpeed()) loc.speed.toDouble() else null, if (loc.hasBearing()) loc.bearing.toDouble() else null,
-            SystemClock.elapsedRealtime() - fixElapsedMs(loc), flying,
+            SystemClock.elapsedRealtime() - fixElapsedMs(loc),
+            // T429 (ADR 0077): a network or passive fix is never moved ahead, on the puck as in the views.
+            flying && io.github.jasondorjeshort.dystopo.readout.PositionRule.movesAhead(io.github.jasondorjeshort.dystopo.readout.FixKind.of(loc.provider, "map")),
         )
 
     /** T409: a copy of [loc] at [ahead]'s position, its time and elapsed stamp advanced by the age used (speed, course, accuracy and height kept). */

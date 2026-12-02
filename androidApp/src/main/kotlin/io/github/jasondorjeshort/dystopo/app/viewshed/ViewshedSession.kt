@@ -266,7 +266,7 @@ object ViewshedSession {
         val d = done
         return linkedMapOf(
             "open" to open, "running" to running, "rangeKm" to rangeKm, "setting" to AppSettings.viewRangeKm,
-            "error" to error, "requests" to requests, "lastSource" to lastSource, "lastOrigin" to lastOrigin, // T429 "sort" to sort.key,
+            "error" to error, "requests" to requests, "lastSource" to lastSource, "lastOrigin" to lastOrigin, "sort" to sort.key, // T429: lastOrigin
             "selected" to selected?.peak?.name,
             "result" to d?.let { r ->
                 linkedMapOf(
