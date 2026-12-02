@@ -69,7 +69,7 @@ private class CardUi(val server: String,val progress: String?, val importing: Bo
  * in the height the rule gives it, and what still does not fit is hidden by the rule's ladder with its reason.
  */
 @Composable
-fun FirstRunCard(message: MapMessage?) {
+fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
     ImportPickerHost()
     val app = DystopoApp.instance
     var tick by remember { mutableStateOf(0) }
@@ -114,16 +114,15 @@ fun FirstRunCard(message: MapMessage?) {
             val text = when {
                 !clear -> null
                 message == MapMessage.NOTHING_HELD -> io.github.jasondorjeshort.dystopo.app.MainActivity.NO_PACK
-                message == MapMessage.OUTSIDE -> OUTSIDE_TEXT
+                message == MapMessage.OUTSIDE && blank -> OUTSIDE_TEXT // T418: only where nothing draws ([MapMessage.blank])
                 else -> null
             }
             val action = if (text == OUTSIDE_TEXT) OUTSIDE_ACTION else null
             FirstRunCardState.text = text
             FirstRunCardState.action = action
-            FirstRunCardState.hintSlot = if (text == OUTSIDE_TEXT) hintSlot.code else null
             if (text != OUTSIDE_TEXT) FirstRunCardState.hintRectPx = null
             if (text == OUTSIDE_TEXT) {
-                // T418 (the owner, 2026-12-01): the outside line is a small notice in its slot ([MapHint]), never over the map's middle.
+                // T418 (the owner, 2026-12-01): the outside line is a small notice at the bottom edge ([MapHint]), never over the map's middle.
                 MapHint()
             } else if (text != null) {
                 Column(
@@ -137,7 +136,6 @@ fun FirstRunCard(message: MapMessage?) {
         }
         FirstRunCardState.text = null
         FirstRunCardState.action = null
-        FirstRunCardState.hintSlot = null
         FirstRunCardState.hintRectPx = null
         // T320: the layout rule places and sizes the card (`OverlayLayout`, a bottom card under the whole top block, the
         // lower controls standing on it) through its control node; the paddings here only hold it for the first frame,

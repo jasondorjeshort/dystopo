@@ -85,7 +85,7 @@ def summarize(reads):
     return {
         "map": {"noPack": get(fr, "noPack"), "mapMessage": get(fr, "mapMessage"), "viewInside": get(fr, "viewInside"),
                 "textShown": get(fr, "textShown"), "actionShown": get(fr, "actionShown"), "cardVisible": get(fr, "cardVisible"),
-                "mapHolds": get(fr, "mapHolds")},
+                "mapHolds": get(fr, "mapHolds"), "blank": get(fr, "blank")},  # T418: nothing draws but the overview
         "chip": {"text": get(on, "chip", "text"), "source": get(on, "chip", "source"), "dot": get(on, "chip", "dot"),
                  "hidden": get(on, "chip", "hidden"), "offerDownload": get(on, "offerDownload"), "state": get(on, "state")},
         "rows": [{"id": r.get("id"), "state": r.get("state"), "detail": [d for d in (r.get("detail") or []) if isinstance(d, str) and len(d) <= 60]}
@@ -491,7 +491,9 @@ def t342_assertions(table):
                 out.append({"what": "T342:restarted", "pids": [before, r.get("pid")]})
         if case == "both-off":
             m = sm.get("map") or {}
-            if in_use or m.get("mapMessage") != "outside" or not m.get("actionShown") or m.get("noPack") or m.get("cardVisible"):
+            # T418: the line shows only where nothing draws but the overview (`blank`); where tiles viewed earlier draw, none.
+            line_ok = bool(m.get("actionShown")) if m.get("blank") is not False else not m.get("actionShown")
+            if in_use or m.get("mapMessage") != "outside" or not line_ok or m.get("noPack") or m.get("cardVisible"):
                 out.append({"what": "T342:both-off-message", "inUse": in_use, "map": m})
     return out
 # end T342

@@ -38,19 +38,6 @@ import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.MapLayout
 import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 
-/**
- * T418 (the owner, 2026-12-01, on v0.1.50: the centred card was "overly intrusive" over a map drawn from tiles viewed
- * earlier): where the map's small notice stands. One slot, so the place can move without touching the notice itself;
- * [BOTTOM], the owner's choice, is the only one built.
- */
-enum class HintSlot(val code: String) {
-    /** A line at the bottom edge, above the lowest controls (the readout, the scale bar, the switch, the credit line) in its columns. */
-    BOTTOM("bottom"),
-}
-
-/** T418: the slot the notice stands in. */
-internal val hintSlot = HintSlot.BOTTOM
-
 /** T418: the notice's room kept clear of the position column at the right (its buttons and margin, as `OverlayLayout`'s COLUMN and EDGE). */
 private const val RIGHT_COLUMN_DP = 68
 private const val EDGE_DP = 8
@@ -77,7 +64,11 @@ internal fun controlRects(): Map<String, FloatArray> =
     MapLayout.controls.onScreen().mapNotNull { id -> MapLayout.controls.rectOf(id)?.let { id to it } }.toMap()
 
 /**
- * T418: the notice "No offline map here · Offline maps" ([OUTSIDE_TEXT], [OUTSIDE_ACTION]) in [hintSlot]: one line on its
+ * T418 (the owner, 2026-12-01, on v0.1.50: the centred card was "overly intrusive" over a map drawn from tiles viewed
+ * earlier; after a survey of the established apps, "Chip if drawn, line if blank"): the notice "No offline map here ·
+ * Offline maps" ([OUTSIDE_TEXT], [OUTSIDE_ACTION]), shown only where nothing draws but the world overview
+ * ([MapMessage.blank]), at the bottom edge above the lowest controls in its columns (the readout, the scale bar, the
+ * switch, the credit line; the position column at the right kept clear), never over the map's middle. One line on its
  * paper, the action a link of at least 48 dp that opens Offline maps; at a large font or in a narrow window the link wraps
  * under the text. Only the link takes touches: the map under the rest of the line still pans.
  */

@@ -55,6 +55,15 @@ class MapHintTest {
     fun theOwnersWords() {
         assertEquals("No offline map here", OUTSIDE_TEXT)
         assertEquals("Offline maps", OUTSIDE_ACTION)
-        assertEquals("bottom", hintSlot.code)
+    }
+
+    @Test
+    fun theLineOnlyWhereNothingDrawsButTheOverview() {
+        // The chip's source words (OnlineView.source): the overview, nothing, or terrain cut from a wider zoom is blank; a map
+        // tile the phone or the network serves is not.
+        assertTrue(MapMessage.blank("world"))
+        assertTrue(MapMessage.blank("none"))
+        assertTrue(MapMessage.blank("wider")) // no map tile, only terrain cut from a coarser one
+        for (drawn in listOf("cached", "online", "pack", "area")) kotlin.test.assertFalse(MapMessage.blank(drawn), drawn)
     }
 }

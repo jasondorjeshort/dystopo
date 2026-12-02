@@ -152,6 +152,9 @@ object FirstRun {
 
     /** T332: what the map last chose (`GET /firstrun` `mapMessage`), set by the map screen each half second. */
     @Volatile var lastMessage: MapMessage? = null
+
+    /** T418: the chip's source word for the view as last read with [lastMessage] ([MapMessage.blank] decides the outside line). */
+    @Volatile var lastSource: String? = null
     @Volatile var lastView: PackBounds? = null
 
     /** Starts "Download the map around me" on a background thread ([lat]/[lon]: debug override of the fix). */
@@ -258,16 +261,15 @@ object FirstRun {
     }
 
     /**
-     * T418: the outside line's place for `GET /firstrun`: its slot, its rectangle (dp from the root's top left) and the
+     * T418: the outside line's place for `GET /firstrun`: its rectangle (dp from the root's top left) and the
      * map's controls on screen it meets (`overlaps`, by name; empty when it covers none of them); null while it is not shown.
      */
     private fun hintJson(app: DystopoApp): Map<String, Any?>? {
-        val slot = FirstRunCardState.hintSlot ?: return null
+        if (FirstRunCardState.text != OUTSIDE_TEXT) return null
         val r = FirstRunCardState.hintRectPx
         val d = app.resources.displayMetrics.density
         val rects = runCatching { app.map.onMain { controlRects() } }.getOrNull()
         return linkedMapOf(
-            "slot" to slot,
             "rectDp" to r?.map { Math.round(it / d) },
             "overlaps" to if (r != null && rects != null) hintOverlaps(r, rects) else null,
         )
@@ -287,7 +289,8 @@ object FirstRun {
                 "off" to app.tiles.packs.off, // T342: maps on the phone that are off (held, covering nothing)
             ),
             "mapMessage" to lastMessage?.code, "textShown" to FirstRunCardState.text, "actionShown" to FirstRunCardState.action,
-            "hint" to hintJson(app), // T418: the outside line's slot, rectangle and what it meets
+            "viewSource" to lastSource, "blank" to lastSource?.let { MapMessage.blank(it) }, // T418: the chip's source; nothing draws but the overview
+            "hint" to hintJson(app), // T418: the outside line's rectangle and what it meets
             "viewInside" to lastView?.let { v -> MapMessage.covers(regionBoxes(app) + areaBoxes(), v) },
             "dismissed" to dismissed,
             "cardVisible" to FirstRunCardState.visible, "cardYieldedTo" to FirstRunCardState.yieldedTo, // T106
@@ -362,8 +365,7 @@ internal object FirstRunCardState {
     @Volatile var text: String? = null
     @Volatile var action: String? = null
 
-    /** T418: the outside line's slot ([HintSlot.code]) while it shows, and its rectangle as last drawn (px from the root's top left). */
-    @Volatile var hintSlot: String? = null
+    /** T418: the outside line's rectangle as last drawn (px from the root's top left). */
     @Volatile var hintRectPx: FloatArray? = null
 
     /**

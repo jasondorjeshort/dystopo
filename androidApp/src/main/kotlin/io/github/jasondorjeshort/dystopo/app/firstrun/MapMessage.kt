@@ -49,6 +49,23 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
             return boxes.any { b -> halves.any { v -> v.minLon <= b.maxLon && v.maxLon >= b.minLon && v.minLat <= b.maxLat && v.maxLat >= b.minLat } }
         }
 
+        /**
+         * T418 (the owner, 2026-12-01, "Chip if drawn, line if blank"): nothing draws at the view but the bundled world
+         * overview, by the lookup's answer the status chip reads ([source], `OnlineView.source`): `world` or `none`, and
+         * `wider`. Only then does [OUTSIDE] show its line; where tiles viewed earlier, an area or the network draw, the chip
+         * alone says where the map comes from. `wider` counts as blank: under [OUTSIDE] it means no map tile (roads, water,
+         * names) serves the view, only terrain cut from a coarser elevation tile, which on the emulator at Aconcagua z10 drew
+         * nothing to the eye (every phone that has shown the world at a low zoom holds such a tile almost anywhere, so
+         * without it the line would hardly ever show). Pure, tested.
+         */
+        fun blank(source: String): Boolean = source in BLANK
+
+        /** T418: [blank]'s source words. */
+        private val BLANK = setOf(
+            io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.WORLD, io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.NONE,
+            io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.WIDER,
+        )
+
         /** Pure, tested: a downloaded area counts once it holds tiles: done, or stopped part way (an area that became a pack is a region). */
         fun heldArea(state: String, isPack: Boolean): Boolean = !isPack && (state == "done" || state == "partial")
     }

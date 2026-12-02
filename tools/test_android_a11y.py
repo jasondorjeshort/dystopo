@@ -512,7 +512,7 @@ try:
     ctx = type("C", (), {"srv": osrv})()
     mo[0][1](ctx)
     assert [p for _m, p in osrv.calls][:4] == ["/settings", "/firstrun/direct", "/settings?server=", "/firstrun/direct?on=0"], osrv.calls
-    assert osrv.calls[4][1].startswith("/camera?lat=45.8326&lon=6.8652") and osrv.calls[-1] == ("GET", "/firstrun"), osrv.calls
+    assert osrv.calls[4][1].startswith("/camera?lat=-32.653&lon=-70.011") and osrv.calls[-1] == ("GET", "/firstrun"), osrv.calls
     osrv.calls.clear()
     mo[0][2](ctx)
     assert [p for _m, p in osrv.calls][:2] == ["/settings?server=http%3A%2F%2F10.0.2.2%3A9050", "/firstrun/direct?on=1"], osrv.calls
