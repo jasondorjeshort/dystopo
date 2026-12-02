@@ -543,7 +543,9 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             plan.dismissRegion?.let { region.dismiss(it) }
             out
         }
-        else -> throw IllegalArgumentException("'$action' is the sheet's own (Rename: POST /areas/{id}/rename)")
+        // T417 (ADR 0074): an area in parts: the tap starts its next part, one download (queued behind another as Update is)
+        else -> if (action.startsWith(OfflineMapList.DOWNLOAD_PART) || action.startsWith(OfflineMapList.UPDATE_PART)) AreaDownload.startOrQueue(record())
+            else throw IllegalArgumentException("'$action' is the sheet's own (Rename: POST /areas/{id}/rename)")
     }
 }
 

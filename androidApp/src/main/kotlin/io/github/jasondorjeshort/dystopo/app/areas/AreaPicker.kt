@@ -96,6 +96,10 @@ import kotlin.concurrent.thread
  * Download not offered, with the cap's sentence ([AreaDownload.Plan.capRefusal]; the pack path included, which the budget does
  * not refuse); the other details stay offered as choices (less detail cuts the vector tiles by about four).
  *
+ * T417 (ADR 0074): with no server set, an area path plan over that cap is no longer refused: the card says it downloads in n parts
+ * ([AreaDownload.Plan.partsLine]) and its button, "Save in n parts", saves it as an area in parts ([AreaDownload.saveInParts]) whose
+ * row starts each part by a tap; the budget still refuses it as one area. The pack path keeps the cap's refusal.
+ *
  * Plans are made on one worker thread, newest request first (a stale one is skipped), and published to the UI thread.
  */
 object AreaPicker {
@@ -361,7 +365,16 @@ object AreaPicker {
      * T153: the refusal of the plan shown: the pinned budget's, except on the pack path (a pack is not pinned tiles). T343: and
      * [nothingNewOf], so Download is not offered (and `POST /areas/picker/download` makes no row) where nothing would be new.
      */
-    fun refusalOf(s: Summary?): String? = nothingNewOf(s) ?: if (packPath(s)) planOf(s)?.capRefusal else planOf(s)?.refusal // T369: the cap on the pack path too
+    fun refusalOf(s: Summary?): String? = nothingNewOf(s) ?: if (packPath(s)) planOf(s)?.capRefusal else planOf(s)?.let { p -> if (p.parts > 1) p.budgetRefusalOnly else p.refusal } // T369: the cap on the pack path too; T417: in parts, the budget only
+
+    /**
+     * T417 (ADR 0074): the parts the plan shown downloads in with no server set (1: one download); more than one, the card says so
+     * ([partsLineOf]) and its button saves the area in parts ([download], [AreaDownload.saveInParts]). Not on a region's pack path.
+     */
+    fun partsOf(s: Summary?): Int = if (packPath(s)) 1 else planOf(s)?.parts ?: 1
+
+    /** T417: the card's sentence for an area in parts, in the refusal's place ([partsCardLine]); null otherwise. */
+    fun partsLineOf(s: Summary?): String? = if (partsOf(s) > 1 && nothingNewOf(s) == null) planOf(s)?.partsLine else null
 
     /** T369: true when the refusal shown is the public vector source's cap ([AreaDownload.Plan.capRefusal]; `GET /areas/picker` `overCap`). */
     fun capRefusalOf(s: Summary?): Boolean = planOf(s)?.capRefusal.let { it != null && it == refusalOf(s) }
@@ -399,9 +412,9 @@ object AreaPicker {
 
     /** Starts the download of the plan shown (any thread but the UI's: it records the area). */
     fun download(): Map<String, Any?> {
-        class Pick(val plan: AreaDownload.Plan?, val label: String, val mode: Mode?, val pack: Boolean, val refusal: String?)
+        class Pick(val plan: AreaDownload.Plan?, val label: String, val mode: Mode?, val pack: Boolean, val refusal: String?, val parts: Int)
         val app = DystopoApp.instance
-        val k = app.map.onMain { summary.let { s -> Pick(planOf(s), name.trim(), mode, packPath(s), refusalOf(s)) } }
+        val k = app.map.onMain { summary.let { s -> Pick(planOf(s), name.trim(), mode, packPath(s), refusalOf(s), partsOf(s)) } }
         val p = k.plan
         check(p != null) { "nothing planned yet" }
         k.refusal?.let { throw IllegalStateException(it) }
@@ -412,6 +425,11 @@ object AreaPicker {
                 val r = OnlineService.get(app).region
                 val started = r.start(region.box, null, null, RegionDownload.packNameFrom(k.label, r.defaultName()))
                 linkedMapOf("kind" to "box", "path" to PATH_PACK, "region" to started).also { app.map.onMain { close() } }
+            } else if (k.parts > 1) {
+                // T417 (ADR 0074): saved in parts, none downloaded: its row's "Download part 1" starts the first
+                val n = k.label.ifEmpty { p.area.name ?: defaultName(p.area, java.time.LocalDate.now()) }
+                val saved = AreaDownload.saveInParts(p.area.withName(n), n)
+                (if (region != null) linkedMapOf<String, Any?>("path" to PATH_AREA) + saved else saved).also { app.map.onMain { close(); Areas.screenOpen = true } }
             } else {
                 val n = k.label.ifEmpty { p.area.name ?: defaultName(p.area, java.time.LocalDate.now()) }
                 val started = AreaDownload.start(p.area.withName(n), n)
@@ -439,6 +457,7 @@ object AreaPicker {
             "alternatives" to s?.let { alternativeLines(detailOf(it), it).map { (d, l) -> linkedMapOf("detail" to d, "line" to l) } }, "hint" to hintOf(s),
             "refusal" to refusalOf(s), "refused" to (refusalOf(s) != null), "canDownload" to (p != null && refusalOf(s) == null),
             "overCap" to capRefusalOf(s), "cap" to p?.json()?.get("cap"), // T369: the public vector source's cap, for the plan shown
+            "parts" to partsOf(s), "partsLine" to partsLineOf(s), "button" to if (partsOf(s) > 1) savePartsLabel(partsOf(s)) else "Download", // T417
             // T343: what the phone holds here (the card's first line), the line in place of Download, and the rule's answer per detail.
             "heldLine" to heldLineOf(s), "nothingNew" to nothingNewOf(s), "held" to s?.held?.mapValues { it.value.json() },
             "pastHeapLimit" to p?.pastHeapLimit, "heapTiles" to p?.heapTiles, // T152: said, never a refusal
@@ -821,9 +840,10 @@ private fun SummaryLines() {
     val refusal = AreaPicker.refusalOf(s)
     // T343: nothing new is no error: said in the muted ink, where Download would be
     refusal?.let { BasicText(it, style = TextStyle(color = if (it == AreaPicker.nothingNewOf(s)) Muted else Red, fontSize = if (it == AreaPicker.nothingNewOf(s)) 13.sp else 12.sp)) }
+    AreaPicker.partsLineOf(s)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) } // T417: saved in parts, each by a tap
     if (refusal == null) {
         BasicText(
-            "Download",
+            AreaPicker.partsOf(s).let { n -> if (n > 1) savePartsLabel(n) else "Download" }, // T417
             style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold),
             modifier = Modifier.background(Teal, RoundedCornerShape(16.dp)).clickable {
                 if (io.github.jasondorjeshort.dystopo.app.tracking.NotificationPrompt.shouldAsk(context)) notificationAsk.launch(io.github.jasondorjeshort.dystopo.app.tracking.NotificationPrompt.PERMISSION)

@@ -13,6 +13,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaParts
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.AssetItem
@@ -125,6 +126,12 @@ object AreaDownload {
         val raise: Boolean = false,
         /** T407: an Update needed only for the elevation: [planned0] is the area's DEM tiles alone ([updateManifest]), no vector tile. */
         val demOnly: Boolean = false,
+        /** T417: one part (0-based) of an area in parts: [planned0] is that part's tiles ([partManifestFile]); null for a whole area. */
+        val part: Int? = null,
+        /** T417: the area's parts ([Areas.Record.Parts.count]). */
+        val partsCount: Int = 1,
+        /** T417: the whole area's estimated bytes, what a part's budget check counts (the budget sees the area as one). */
+        val wholeBytes: Long? = null,
     ) {
         @Volatile var state = "starting" // starting, manifest, tiles, retry, contours, done, partial, failed, refused, cancelled
         /** T95: what the area held before and after (versions per source), and the tiles deleted after a refresh. */
@@ -232,6 +239,7 @@ object AreaDownload {
                 "cap" to capJson(), // T369
                 "raise" to raise, // T386
                 "elevationOnly" to demOnly, // T407
+                "part" to part?.let { linkedMapOf("part" to it + 1, "of" to partsCount, "vectorTiles" to manifest?.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES) }, // T417
             )
         }
     }
@@ -411,7 +419,13 @@ object AreaDownload {
         /** T369: the public vector source's refusal (no server set, over [AreaLimit.DIRECT_MAX_TILES] vector tiles); null otherwise. */
         val capRefusal: String? get() = if (direct) capRefusalLine(manifest.vectorTileCount.toLong(), lessDetailHelps(area)) else null
         /** T152: the budget's refusal: the heap no longer refuses an area ([AreaLimit]). T369: the cap's first, which no budget lifts. */
-        val refusal: String? get() = capRefusal ?: if (userShape(area)) areaBudgetError(pinnedBytes, bytes, alreadyBytes, budgetMb) else budgetError(pinnedBytes, bytes, alreadyBytes, budgetMb)
+        val refusal: String? get() = capRefusal ?: budgetRefusalOnly
+        /** T417: the budget's refusal alone (an area saved in parts is refused by the budget only: it sees the area as one). */
+        val budgetRefusalOnly: String? get() = if (userShape(area)) areaBudgetError(pinnedBytes, bytes, alreadyBytes, budgetMb) else budgetError(pinnedBytes, bytes, alreadyBytes, budgetMb)
+        /** T417 (ADR 0074): the parts this plan downloads in, with no server set ([AreaParts]; 1 within the cap or with a server). */
+        val parts: Int = if (direct) AreaParts.of(manifest).count else 1 // made with the plan, on its worker thread
+        /** T417: the Download card's sentence for an area in parts ([partsCardLine]); null for one download. */
+        val partsLine: String? get() = if (parts > 1) partsCardLine(manifest.vectorTileCount.toLong(), parts) else null
         val pastHeapLimit: Boolean get() = AreaLimit.pastHeap(tiles.toLong(), heapTiles)
 
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -427,6 +441,7 @@ object AreaDownload {
             "cap" to linkedMapOf(
                 "direct" to direct, "vectorTiles" to manifest.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES, "maxBytes" to AreaLimit.DIRECT_MAX_BYTES,
                 "over" to (capRefusal != null), "refusal" to capRefusal,
+                "parts" to parts, "partsLine" to partsLine, // T417
             ),
             // T152: past the tile cache index's comfortable size the download still proceeds (ADR 0041 §3's T152 note).
             "pastHeapLimit" to pastHeapLimit, "heapTiles" to heapTiles.takeIf { it != Long.MAX_VALUE },
@@ -520,7 +535,11 @@ object AreaDownload {
         // public map source's tile cap does not count; it goes on from its cursor over the same DEM manifest.
         // T413: whatever state an earlier run left it in (stopped by the cap, partial, failed), once its vector tiles are held.
         val demOnly = !raise && manifest == null && old != null && elevationOnly(old, wait = true)
-        val cursor = old?.takeIf { manifest == null && (unfinished(it) || it.state == "cancelled") }?.cursor
+        // T417 (ADR 0074): in direct mode a large area downloads in parts, one part per tap ([startPart]); null: within the cap.
+        if (!raise && !demOnly && manifest == null && old != null && old.tripId == null && fetcher.server == DirectSources.SERVER) {
+            startPart(old, area, name, fetcher, trigger)?.let { return it }
+        }
+        val cursor = old?.takeIf { manifest == null && it.parts == null && (unfinished(it) || it.state == "cancelled") }?.cursor // T417: a part's cursor is over its own rows
         val saved = cursor?.let { if (raise) Areas.raiseManifest(area.id) else if (demOnly) updateManifest(area.id) else Areas.manifest(area.id) }?.takeIf { it.id == area.id }
         val planned = manifest?.takeIf { it.id == area.id } ?: saved ?: when {
             raise -> Areas.raiseManifest(area.id)?.takeIf { it.id == area.id } ?: raiseManifestOf(old!!, fetcher.server)
@@ -596,6 +615,8 @@ object AreaDownload {
             changesAtStart = fetcher.sourceList.sumOf { it.versionChanges.get() }
             Areas.update(j.id) { r -> if (r.versions.isEmpty()) r.copy(versions = fetcher.currentVersions()) else r }
             j.versionsBefore = Areas.get(j.id)?.versions
+            // T417: a pass of parts keeps the versions its first part fetched at (its last records them only if they still hold)
+            if (j.part != null) Areas.update(j.id) { r -> r.parts?.takeIf { it.passVersions == null }?.let { r.copy(parts = it.copy(passVersions = fetcher.currentVersions())) } ?: r }
             // T151: the tiles before the cursor were fetched at the versions the record holds; when the source moved on, the
             // whole walk runs again (the tiles cached at the current version are found in the cache, the rest refreshed).
             j.resumedFrom = j.cursor0?.takeIf { !versionsMoved(j.versionsBefore.orEmpty(), fetcher.currentVersions()) }
@@ -604,11 +625,11 @@ object AreaDownload {
             j.manifestFrom = if (j.planned0 != null) "plan" else if (fromServer != null) "server" else "phone"
             j.manifestMs = System.currentTimeMillis() - t0
             j.manifest = m
-            if (j.raise) Areas.saveRaiseManifest(m) else if (j.demOnly) saveUpdateManifest(m) else Areas.saveManifest(m) // T386: the area's whole manifest stays as the change wrote it; T407: and an elevation update's
+            if (j.part != null) savePartManifest(m) else if (j.raise) Areas.saveRaiseManifest(m) else if (j.demOnly) saveUpdateManifest(m) else Areas.saveManifest(m) // T417: a part's; T386: the area's whole manifest stays as the change wrote it; T407: and an elevation update's
             // T91: pinned tiles have their own budget (pinnedCacheMb, Settings › Storage); refuse a download that would pass it.
             OnlineService.get(app).cache.awaitReady("AreaDownload's pinned budget check") // T242: the pinned bytes are partial until then
             (if (j.demOnly) elevationBudgetLine(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, Areas.get(j.id)?.let(::replacedElevation) ?: 0L, AppSettings.pinnedCacheMb) // T413: as start's
-                else budgetRefusal(j.area, OnlineService.get(app).cache.pinnedBytes, m.bytes, if (j.raise) 0L else pinnedOwn(Areas.get(j.id)), AppSettings.pinnedCacheMb))?.let { throw Refused(it) }
+                else budgetRefusal(j.area, OnlineService.get(app).cache.pinnedBytes, j.wholeBytes ?: m.bytes, if (j.raise) 0L else pinnedOwn(Areas.get(j.id)), AppSettings.pinnedCacheMb))?.let { throw Refused(it) } // T417: a part counts the whole area
             // T106: it fits, so it is pinned now, before any tile is fetched (nothing fetched for it is evicted on the way).
             Areas.update(j.id) { if (it.pinned) it else it.copy(pinned = true) }
             // T152: the manifest's rows in the walk's order (zoom, route, row), never a list of every tile.
@@ -657,7 +678,9 @@ object AreaDownload {
                 else -> "done"
             }
             // T386: a raise's manifest is not the area's; T407: nor an elevation update's, whose area keeps its whole manifest
-            if (j.state == "done" && !j.raise) refreshed(j, fetcher, if (j.demOnly) Areas.manifest(j.id)?.takeIf { it.id == j.id } ?: localManifest(j.area, fetcher.server) else m, changesAtStart)
+            // T417: a part refreshes the area only as the pass's last, and only when the source still serves the versions it began at
+            if (j.state == "done" && j.part != null) { if (lastPart(j, fetcher)) refreshed(j, fetcher, Areas.manifest(j.id)?.takeIf { it.id == j.id } ?: localManifest(j.area, fetcher.server), changesAtStart) }
+            else if (j.state == "done" && !j.raise) refreshed(j, fetcher, if (j.demOnly) Areas.manifest(j.id)?.takeIf { it.id == j.id } ?: localManifest(j.area, fetcher.server) else m, changesAtStart)
         } catch (e: Refused) {
             j.error = e.message
             j.state = "refused"
@@ -672,7 +695,7 @@ object AreaDownload {
             if (j.state == "refused" && j.isNew) {
                 // T95: a new area the budget refused leaves nothing behind (an area already on the phone keeps its tiles).
                 runCatching { Areas.remove(j.id) }
-            } else if (j.raise) raiseEnded(j) else if (j.demOnly) elevationEnded(j) else Areas.update(j.id) { r ->
+            } else if (j.part != null) partEnded(j) else if (j.raise) raiseEnded(j) else if (j.demOnly) elevationEnded(j) else Areas.update(j.id) { r ->
                 val ms = j.finishedAt - j.startedAt
                 // T406: an update of a whole area that the user stopped leaves it whole at its old versions: Saved, Update available.
                 val stoppedUpdate = j.state == "cancelled" && j.stateBefore == "done"
@@ -825,6 +848,153 @@ object AreaDownload {
         }
         if (dropped) updateManifestFile(j.id).delete()
     }
+
+    // T417
+    /**
+     * T417 (ADR 0074): the start of [old]'s next part in direct mode, or null when the area is within the cap (one download, as
+     * before; a record's [Areas.Record.Parts] is then dropped by the whole start's record). An area over the cap is cut into
+     * parts ([AreaParts], stable for the area); the record says how many and how many are saved. The user's tap ([TRIGGER_USER]:
+     * Download part k+1, Update, Download again, Retry, a queued start) starts exactly one part: the one after those saved, from
+     * its cursor when it was cut short; a pass over an area held whole (Update, Download again) starts again at part 1. Any other
+     * trigger (the resume check, the chain) only goes on with a part a tap started; a record over the cap with no parts yet is
+     * the cap's to refuse, as before (null). The budget counts the whole area, as a whole download's does.
+     */
+    private fun startPart(old: Areas.Record, area: AreaOfInterest, name: String?, fetcher: OnlineFetcher, trigger: String): Map<String, Any?>? {
+        val user = trigger == TRIGGER_USER
+        if (old.parts == null && !user) return null
+        val whole = Areas.manifest(area.id)?.takeIf { it.id == area.id && it.tiles(AreaManifest.ROUTE_OSM) != null } ?: localManifest(area, fetcher.server)
+        val cut = AreaParts.of(whole)
+        if (cut.count == 1) return null
+        var p = old.parts?.takeIf { it.count == cut.count }
+        val goingOn = p?.started == true // a part a tap started, cut short: it goes on from its cursor
+        if (p == null) p = Areas.Record.Parts(cut.count, 0, started = false, updating = old.state == "done")
+        if (!p.started) {
+            check(user) { PART_WAITS }
+            if (p.saved >= p.count) p = Areas.Record.Parts(p.count, 0, started = false, updating = true) // a new pass over the whole area
+            p = p.copy(started = true, passVersions = if (p.saved == 0) null else p.passVersions)
+        }
+        val k = p.saved
+        val cursor = old.takeIf { goingOn && (unfinished(it) || it.state == "cancelled") }?.cursor
+        val saved = cursor?.let { partManifest(area.id) }?.takeIf { it.id == area.id }
+        val planned = saved ?: cut.manifest(whole, k)
+        val from = cursor?.takeIf { saved != null }
+        budgetRefusal(area, OnlineService.get(app).cache.pinnedBytes, whole.bytes, pinnedOwn(old), AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
+        capRefusalLine(planned.vectorTileCount.toLong(), lessDetailHelps(area))?.let { why -> throw CapRefused(why) } // never: each part is cut within it
+        if (Areas.manifest(area.id)?.id != area.id) Areas.saveManifest(whole)
+        savePartManifest(planned)
+        val label = name ?: old.name
+        val j = Job(
+            area.id, label, area, fetcher.server, contours = false, planned0 = planned, isNew = false, trigger = trigger, cursor0 = from,
+            part = k, partsCount = p.count, wholeBytes = whole.bytes,
+        ).also { it.stateBefore = old.state; it.bytes0 = old.bytes; it.direct = true }
+        job = j
+        val resumeState = (if (user) AutoResume() else old.autoResume ?: AutoResume()).copy(runFrom = from?.key ?: "", trigger = trigger, nextAt = 0L)
+        Areas.put(
+            old.copy(
+                name = label, area = area.withName(label), state = "downloading", source = fetcher.server, error = null, cursor = from, cancelled = false,
+                autoResume = resumeState, parts = p, estimateBytes = whole.bytes, tiles = whole.tileCount,
+            ),
+        )
+        Log.i(Areas.TAG, "area $label: part ${k + 1} of ${p.count} (${planned.vectorTileCount} vector tiles), ${if (p.updating) "update" else "download"}, $trigger")
+        Thread({ run(j, fetcher) }, "area-download").apply { isDaemon = true }.start()
+        runCatching { DownloadWorker.handOver(app, trigger) }.onFailure { Log.w(Areas.TAG, "the download chain could not be enqueued", it) }
+        return linkedMapOf("kind" to area.kind, "part" to k + 1, "parts" to p.count, "download" to j.json())
+    }
+
+    /**
+     * T417: the record of an area over the cap saved in parts with none downloaded ("Part 0 of n saved", "Download part 1"): the
+     * Download card's choice for such an area in direct mode ([AreaPicker.download]). Its whole manifest is kept; nothing starts.
+     */
+    fun saveInParts(area: AreaOfInterest, name: String): Map<String, Any?> {
+        val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException(NO_SOURCE)
+        check(fetcher.server == DirectSources.SERVER) { "an area is saved in parts only with no server set" }
+        check(Areas.get(area.id) == null) { "area ${area.id} is on the phone already" }
+        val whole = localManifest(area, fetcher.server)
+        val cut = AreaParts.of(whole)
+        check(cut.count > 1) { "this area is within the public map source's cap: download it whole" }
+        budgetRefusal(area, OnlineService.get(app).cache.pinnedBytes, whole.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
+        Areas.saveManifest(whole)
+        Areas.put(
+            Areas.Record(
+                id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), pinned = true, state = "partial",
+                source = fetcher.server, estimateBytes = whole.bytes, tiles = whole.tileCount, parts = Areas.Record.Parts(cut.count),
+            ),
+        )
+        Log.i(Areas.TAG, "area $name: saved in ${cut.count} parts (${whole.vectorTileCount} vector tiles)")
+        return linkedMapOf("kind" to area.kind, "id" to area.id, "parts" to cut.json(), "record" to Areas.get(area.id)?.json())
+    }
+
+    /** T417: [j] is its pass's last part, and the source still serves the versions the pass began at (so the area may record them). */
+    private fun lastPart(j: Job, fetcher: OnlineFetcher): Boolean {
+        val p = Areas.get(j.id)?.parts ?: return false
+        return j.part == j.partsCount - 1 && (p.passVersions == null || p.passVersions == fetcher.currentVersions())
+    }
+
+    /**
+     * T417: the end of a part's run, written over the record. Done: one more part saved, nothing else starts (the next waits for
+     * its tap); the last one leaves the area done whole ([refreshed] ran in the run when the versions held). Cut short (a stall, a
+     * pause, failures, the cap's 50 MB): the part stays started with its cursor, and goes on by itself as any download (a part a
+     * tap began). Cancelled: a first download's part keeps its cursor for Retry; an Update's part leaves the area whole, the part
+     * to its tap again. Refused or failed: as a whole run's. The area's bytes are counted from the cache when its index is whole.
+     */
+    private fun partEnded(j: Job) {
+        val done = j.state == "done"
+        val counted = if (done && OnlineService.get(app).cache.ready) Areas.get(j.id)?.let { Areas.countBytes(it) } else null
+        val ms = j.finishedAt - j.startedAt
+        val resumed = j.resumedFrom != null
+        Areas.update(j.id) { r ->
+            val p = r.parts ?: Areas.Record.Parts(j.partsCount, j.part ?: 0, started = true)
+            val updating = p.updating
+            when {
+                done -> {
+                    val saved = (j.part ?: p.saved) + 1
+                    val last = saved >= p.count
+                    r.copy(
+                        state = if (last || updating) "done" else "partial", error = null, cursor = null, autoResume = null, cancelled = false,
+                        parts = if (last) p.copy(saved = p.count, started = false, updating = false, passVersions = null) else p.copy(saved = saved, started = false),
+                        bytes = counted ?: if (updating) r.bytes else j.bytes0 + j.bytes.get() + if (resumed) 0L else j.cachedBytes.get(),
+                        downloadMs = (r.downloadMs ?: 0L) + ms,
+                    )
+                }
+                j.state == "cancelled" && updating -> r.copy(state = "done", error = null, cursor = null, autoResume = null, cancelled = false, parts = p.copy(started = false))
+                j.state == "refused" -> r.copy(state = j.stateBefore ?: "partial", error = j.error, autoResume = afterRun(r.autoResume, j.state, false, false, j.finishedAt, AppSettings.pinnedCacheMb), parts = p.copy(started = false))
+                else -> r.copy(
+                    state = j.state,
+                    error = j.error ?: when {
+                        j.state == "cancelled" -> null
+                        j.capStopped -> CAP_STOPPED
+                        j.pausedBy != null && j.state == "partial" -> RESUME_PAUSED
+                        j.stalled != null && j.state == "partial" -> RESUME_STALLED
+                        j.failed.get() > 0 -> failedTilesLine(j.failed.get())
+                        else -> null
+                    },
+                    bytes = j.bytes0 + j.bytes.get(),
+                    downloadMs = (r.downloadMs ?: 0L) + ms,
+                    cursor = if (j.manifest == null) r.cursor else cursorNow(j, keepEarlier = !j.againDone),
+                    autoResume = afterRun(r.autoResume, j.state, progressed = j.fetched.get() > 0, stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb)
+                        .let { a -> if (j.capStopped) (a ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, nextAt = 0L) else a },
+                    parts = p,
+                )
+            }
+        }
+        if (done || (j.state == "cancelled" && Areas.get(j.id)?.parts?.started == false)) partManifestFile(j.id).delete()
+        Log.i(Areas.TAG, "area ${j.name}: part ${(j.part ?: 0) + 1} of ${j.partsCount} ${j.state}; ${Areas.get(j.id)?.parts?.json()}")
+    }
+
+    /** T417: where the part under way keeps its manifest (its tiles alone, the cursor's rows), beside the area's whole one. */
+    fun partManifestFile(id: String): java.io.File = java.io.File(Areas.manifestFile(id).parentFile, "$id.part.json")
+
+    private fun savePartManifest(m: AreaManifest) {
+        runCatching { partManifestFile(m.id).writeText(MiniJson.encode(m.json())) }.onFailure { Log.w(Areas.TAG, "saving the part manifest ${m.id} failed", it) }
+    }
+
+    /** T417: the manifest of the part under way, or null. */
+    fun partManifest(id: String): AreaManifest? =
+        runCatching { partManifestFile(id).takeIf { it.isFile }?.let { AreaManifest.parse(it.readText()) } }.getOrNull()
+
+    /** T417: why a part does not start by itself (the resume check passes over such a record: `why` `tap`). */
+    const val PART_WAITS = "the next part waits for its tap"
+    // end T417
 
     /** T407: where an elevation update's manifest (the area's DEM tiles alone) lives while it runs or waits to go on, beside the area's. */
     fun updateManifestFile(id: String): java.io.File = java.io.File(Areas.manifestFile(id).parentFile, "$id.update.json")
@@ -1406,6 +1576,20 @@ internal fun capRefusalLine(vectorTiles: Long, lessHelps: Boolean): String? {
 }
 
 /** T369: the remedies the cap's sentences offer: a smaller area, less detail (where it helps) or a server. Pure, tested. */
+/**
+ * T417 (ADR 0074, ADR 0031): the Download card's sentence for an area over the public map source's cap with no server set, saved
+ * in [parts] parts: "This area needs about 9,100 map tiles, and the public map source allows 3,000 a download, so it downloads in
+ * 4 parts, each started by a tap on its row in Offline maps."
+ */
+internal fun partsCardLine(vectorTiles: Long, parts: Int): String {
+    fun n(v: Long) = String.format(java.util.Locale.US, "%,d", v)
+    return "This area needs about ${n(roundTiles(vectorTiles))} map tiles, and the public map source allows ${n(AreaLimit.DIRECT_MAX_TILES)} a download, " +
+        "so it downloads in $parts parts, each started by a tap on its row in Offline maps."
+}
+
+/** T417: the Download card's button for an area in parts: "Save in 4 parts". */
+internal fun savePartsLabel(parts: Int): String = "Save in $parts parts"
+
 internal fun capRemedies(lessHelps: Boolean): String =
     if (lessHelps) "Make the area smaller, choose less detail, or set a server in $CAP_SERVER_PLACE." else "Make the area smaller, or set a server in $CAP_SERVER_PLACE."
 
