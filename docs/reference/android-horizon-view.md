@@ -192,7 +192,8 @@ down to the source's first zoom: z8 for the public sources, z6 for a server); T4
 line reads "from the map viewed earlier" and ", coarse" where the finest cached zoom that answered has cells wider than
 50 m (`TerrainText.viewed`; `horizon.terrain` adds `onlineZooms`, the cached tiles by zoom, `viewedEarlier` and
 `viewedCellM`). Aloft the cache holds what the map showed along the way, so the far windows are often partly empty
-(`horizon.terrain.missing`).
+(`horizon.terrain.missing`). The sweep's `features-sky` step `peaks-viewed` (the map viewed around the Jungfrau at z6 to
+z10, then airplane mode; frames `horizon-viewed-earlier`, `panorama-viewed-earlier`).
 
 **Sun** (`HorizonData.sunFor`, `shared/.../horizon/SunPath.kt`): the day's path at the point (the date whose solar noon
 it is, `Sun.dayAt`, or a `date=` from the debug route), sampled every 5 minutes down to 1 degree below the horizon and
