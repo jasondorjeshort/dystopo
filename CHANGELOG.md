@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-02
 
+- T426: The Panorama always wide: its long side horizontal whatever the rotation lock
 - T425: The Horizon view and Panorama offline outside downloaded areas: elevation and names from the map viewed earlier
 - T424: The Horizon view draws the land below 0° (and the look-down view above it); no white flash when it turns over
 - T421: Offline maps: "Your areas", then "Downloaded by the app" listing everything the phone holds by itself (ADR 0075)
