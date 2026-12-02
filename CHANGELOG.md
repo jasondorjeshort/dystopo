@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-02
+
+- T422: A saved track or route picked from the list: the map fits it; "Zoom to track" on its card
+
 ## v0.1.51-alpha (2026-12-02)
 
 ### 2026-12-01
