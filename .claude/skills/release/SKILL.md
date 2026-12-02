@@ -23,8 +23,9 @@ zoom label off by default (`ScaleBarSettings.ZOOM_LABEL_DEFAULT = false`, T346; 
 
 ## Steps
 
-A quick release (the owner asks for one, or an emergency fix) replaces the closing sweep with the parts the changes
-reach and keeps every step below; ADR 0076 says when and how, and that the full sweep follows the same day.
+Three tiers (ADR 0076): normal (the closing sweep first), fast (only the sweep parts the changes reach) and urgent
+(`check` only); every tier keeps every step below. Pick the fastest that meets the owner's time; after a faster one
+the full sweep runs the same day, and a red ships as a follow-up release.
 
 The hold on `main` stands from the closing sweep through step 6 (set it here when no sweep set it); the
 coordinator clears it once the release is published (`gh release view` read) or abandoned with its tag
