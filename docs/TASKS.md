@@ -328,8 +328,9 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Goal:** v0.1.52's fast sweep went red on `features-sky` `peaks-tiles`: since T425 the sky views name peaks from the downloaded area and the map viewed earlier together, and the step demanded the area alone. The step requires the area first and allows the cache after it.
 **Owns:** `tools/android-ui.py` (the `peaks-tiles` step and its docstring).
 **Done when:** `features-sky` `peaks-tiles` ok on an emulator against a build with T425; `check` green.
+**Status: merged.** Verifier MERGE on 575179d7: `check` green, `features-sky` ok with `peaks-tiles` reading the area then the cache.
 ### T428. Idle Gradle and Kotlin daemons exit after ten minutes
-**Goal:** the owner, 2026-12-02, after the 128 GB PC ran out of memory and was rebooted: "Do idea 1 now" (idea `docs/ideas/2026-12-02-idle-gradle-daemons-exit-after-ten-minutes.md`). Gradle's daemon idles for three hours by default, and every worktree's build can leave one (2 GB heap) beside the Kotlin daemon (6 GB heap). Set both to shut down after ten idle minutes.
+**Goal:** the owner, 2026-12-02, after the 128 GB PC ran out of memory and was rebooted: "Do idea 1 now" (idea `docs/ideas/2026-12-02-idle-gradle-daemons-exit-after-ten-minutes.md`) [no-check: the idea was deleted when T428 landed]. Gradle's daemon idles for three hours by default, and every worktree's build can leave one (2 GB heap) beside the Kotlin daemon (6 GB heap). Set both to shut down after ten idle minutes.
 **Owns:** `gradle.properties`; `docs/reference/machines.md` or `android-emulator.md` lines on memory, if they name daemon lifetimes; the idea file (deleted on the branch).
 **Done when:** `gradle.properties` sets `org.gradle.daemon.idletimeout` to 600000 and the Kotlin daemon's idle shutdown to 600 s by an option the Kotlin Gradle plugin in use honours (cited); a build then idle shows both daemons gone after the timeout (shown with a short timeout passed for the test); `check` green.
 **Status: merged.** Verifier MERGE WITH NOTES on 0cf5c489: `check` green, the file's 600000 read from a daemon's log; the note in the log entry.
