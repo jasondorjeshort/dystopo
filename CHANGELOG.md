@@ -4,12 +4,14 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.51-alpha (2026-12-02)
+
 ### 2026-12-01
 
 - T419: Towns and cities named in the Horizon view, the look-down view and the Panorama
-- T418: The "No offline map covers this view" card shrinks to a line
+- T418: No notice while the map draws; over a blank view one line, "No offline map here · Offline maps"
 - T417: A large area in direct mode downloads in parts, each started by a tap (ADR 0074)
-- T416: Update on a partly downloaded Full area from the direct sources still does nothing
+- T416: Update tapped while the map tiles are counted waits and starts by itself
 
 ## v0.1.50-alpha (2026-12-01)
 
