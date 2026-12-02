@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
@@ -33,7 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.focusRequester
+import io.github.jasondorjeshort.dystopo.app.tracking.NameBar
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -463,10 +462,7 @@ fun RouteControls() {
     }
     @Suppress("UNUSED_VARIABLE") val settingsRev = io.github.jasondorjeshort.dystopo.app.SettingsUi.revision // T212: the whole card recomposes
     val density = LocalDensity.current
-    // T423: while Save's name field is open the card stands on the keyboard ([io.github.jasondorjeshort.dystopo.app.tracking.KeyboardLifts]).
-    val namingNow = RouteSession.plan?.let { phase == "route" && RouteSaveUiState.isOpen(it) } == true
-    io.github.jasondorjeshort.dystopo.app.tracking.KeyboardLifts(namingNow)
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().let { if (namingNow) it.imePadding() else it }) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         // T192 (T184's follow-up): the card stays under the top chips (the search box, the online indicator, the Routes
         // chip) at any font scale, its height capped at the room between them and its bottom gap. T212: the cap is that
         // measured band less the scale bar's line on the left ([BottomPanels.mapRowDp]: the bar and the readout strip's
@@ -609,10 +605,9 @@ fun RouteControls() {
             footer = {
                 // T114: the actions wrap (Turn on location and Try Crow join them), and Go comes first. T217: one list
                 // ([CardActions]) for what is drawn here and what `GET /route` `card.actions` lists.
-                // T423: Save opens the name field ([RouteSaveUiState]); its Save keeps the route under the field's name.
+                // T423: Save opens the name bar ([RouteSaveUiState], [RouteNameBar]), which holds the field's Save and Cancel.
                 val naming = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
-                if (naming) SaveNameField()
-                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming)
+                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming).takeUnless { naming }.orEmpty()
                 val more = actions.firstOrNull { it.id == CardActions.MORE.id }
                 if (more != null && RouteSession.moreOpen) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -631,8 +626,6 @@ fun RouteControls() {
                         // T60's Keep: stored as a trip (synced, its corridor offline), clearing the plan.
                         // T423: Save opens the name field with the automatic name ("A to B", T219's), which the next Save keeps.
                         CardActions.SAVE.id -> CardAction(a, row) { plan?.let { p -> RouteSaveUiState.open(p, RouteSession.from, RouteSession.to) } }
-                        CardActions.SAVE_NAMED.id -> CardAction(a, row) { plan?.let { p -> RouteSaveUiState.save(p) } }
-                        CardActions.CANCEL_NAME.id -> CardAction(a, row) { RouteSaveUiState.close() }
                         CardActions.TURN_ON.id -> CardAction(a, row) {
                             when (RouteSession.locationState()) {
                                 "noPermission" -> askLocation.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -1380,11 +1373,11 @@ private fun OverflowItem(item: CardActions.Item, onClick: () -> Unit) {
 }
 
 /** T423: the route card's name field's words (ADR 0031: the owner's to adjust). */
-internal const val ROUTE_NAME_LABEL = "Name"
+internal const val ROUTE_NAME_LABEL = "Route name"
 internal const val ROUTE_NAME_FINDING = "Naming…"
 
 /**
- * T423 (the owner, 2026-12-02, "Name field on Save"): the route card's Save opens a name field above the actions, filled with
+ * T423 (the owner, 2026-12-02, "Name field on Save"): the route card's Save opens the name bar ([RouteNameBar]), filled with
  * the automatic name ([io.github.jasondorjeshort.dystopo.app.trips.Trips.nameFor]: "Paradise to Panorama Point", T219's,
  * worked out off the main thread, the field reading [ROUTE_NAME_FINDING] meanwhile) and selected, so typing replaces it; the
  * field's Save (or the keyboard's Done) keeps the route under what the field holds, and an untouched or emptied field keeps
@@ -1439,25 +1432,12 @@ internal object RouteSaveUiState {
  */
 internal fun keptName(text: String, edited: Boolean, auto: String?): String? = text.trim().takeIf { edited && it.isNotEmpty() } ?: auto
 
-/** T423: the name field over the card's actions while Save is naming the route. */
+/** T423: the route's name bar on the keyboard ([io.github.jasondorjeshort.dystopo.app.tracking.NameBar]), over the card. */
 @Composable
-private fun SaveNameField() {
-    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(RouteSaveUiState.planId) { runCatching { focus.requestFocus() } }
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        BasicText(ROUTE_NAME_LABEL, style = TextStyle(color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
-        Box(Modifier.fillMaxWidth().border(1.dp, Ink.copy(alpha = 0.4f), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 8.dp)) {
-            androidx.compose.foundation.text.BasicTextField(
-                RouteSaveUiState.field, { RouteSaveUiState.field = it; RouteSaveUiState.edited = true },
-                singleLine = true,
-                textStyle = TextStyle(color = Ink, fontSize = 16.sp),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { RouteSession.plan?.let { RouteSaveUiState.save(it) } }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            )
-            if (RouteSaveUiState.field.text.isEmpty() && RouteSaveUiState.auto == null && !RouteSaveUiState.edited) {
-                BasicText(ROUTE_NAME_FINDING, style = TextStyle(color = Ink.copy(alpha = 0.6f), fontSize = 16.sp))
-            }
-        }
-    }
+internal fun androidx.compose.foundation.layout.BoxScope.RouteNameBar() {
+    val p = RouteSession.plan ?: return
+    if (RouteSession.phase != "route" || !RouteSaveUiState.isOpen(p)) return
+    NameBar(ROUTE_NAME_LABEL, RouteSaveUiState.field, { RouteSaveUiState.field = it; RouteSaveUiState.edited = true },
+        onSave = { RouteSaveUiState.save(p) }, onCancel = { RouteSaveUiState.close() }, key = RouteSaveUiState.planId,
+        hint = if (RouteSaveUiState.auto == null && !RouteSaveUiState.edited) ROUTE_NAME_FINDING else null)
 }

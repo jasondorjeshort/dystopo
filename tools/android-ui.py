@@ -1239,7 +1239,7 @@ def tap_save_route(dev, name=None, out=None):
         nodes = dev.nodes()
         if dev.find("^Done$", nodes):
             return out  # a build before T423: kept at once, its editor open
-        label = dev.find("^Name$", nodes)
+        label = dev.find("^(Route name|Name)$", nodes)  # "Name" on the first T423 draft
         edits = [x for x in nodes if x["cls"] == "android.widget.EditText" and x["bounds"]]
         field = next((x for x in edits if label and x["bounds"][1] >= label["bounds"][1]), None)
         if field and field["text"] and field["text"] != "Naming\u2026":

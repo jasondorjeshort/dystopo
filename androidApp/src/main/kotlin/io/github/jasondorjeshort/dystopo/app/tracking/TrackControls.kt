@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.routing.ImportText
+import io.github.jasondorjeshort.dystopo.app.routing.RouteNameBar
 import java.io.File
 import java.util.Locale
 
@@ -121,7 +122,7 @@ private fun BoxScope.Controls() {
     }
 
     KeyboardLifts(TrackBar.naming && ui.recording) // T423: the name field stays above the keyboard
-    io.github.jasondorjeshort.dystopo.app.MapChrome { Box(Modifier.fillMaxSize().let { if (TrackBar.naming && ui.recording) it.imePadding() else it }) { // T91: capped font scale
+    io.github.jasondorjeshort.dystopo.app.MapChrome { Box(Modifier.fillMaxSize()) { // T91: capped font scale
         val density = androidx.compose.ui.platform.LocalDensity.current
         // T381: the bar's column as one layout ([TrackRow]): the chip row flowed at the width the layout rule chose for it
         // (beside the online column or across), and under it what hangs from it, right-aligned, 6 dp apart. Before T381 the
@@ -498,6 +499,7 @@ internal fun ImportList(tracking: Tracking, onDone: () -> Unit) {
 
 /** T423: the recording panel's name and its editor (ADR 0031: the owner's to adjust). */
 internal const val RENAME_RECORDING = "Rename this recording"
+internal const val RECORDING_NAME_LABEL = "Recording name"
 internal const val NAME_SAVE = "Save"
 internal const val NAME_CANCEL = "Cancel"
 
@@ -509,43 +511,101 @@ internal fun renamedTo(current: String?, text: String): String? = text.trim().ta
 
 /**
  * T423 (the owner, 2026-12-02, "Tap name to rename"): the recording's name on its panel, in bold with a small pencil; a tap
- * opens it in a field with Save and Cancel (the keyboard's Done saves too), its text selected so typing replaces it. The
+ * opens it in the name bar on the keyboard ([RecordingNameBar], [NameBar]), its text selected so typing replaces it. The
  * recording starts at once with its automatic name and is never paused or asked anything: the rename is the Tracks and
  * routes screen's ([Tracking.rename], a synced field), on the recording's own id.
  */
 @Composable
 private fun RecordingName(id: String?, name: String?) {
-    if (!TrackBar.naming || id == null) {
-        Row(
-            Modifier.clickable(enabled = id != null, onClickLabel = RENAME_RECORDING) { TrackBar.discardAsk = false; TrackBar.naming = true }.padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            BasicText(name ?: "", Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold))
-            if (id != null) PencilMark()
-        }
-        return
+    Row(
+        Modifier.clickable(enabled = id != null, onClickLabel = RENAME_RECORDING) { TrackBar.discardAsk = false; TrackBar.naming = true }.padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        BasicText(name ?: "", Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+        if (id != null) PencilMark()
     }
+}
+
+/**
+ * T423: the name bars ([NameBar]) of the recording and of a route being saved, composed by the map screen over its controls
+ * and cards (the readout strip, the compass, the update card were drawn over a bar composed inside the track controls) and
+ * under the full screens. A full-size box with no input of its own: with no bar up, touches reach the map.
+ */
+@Composable
+fun NameBarHost() {
+    val ui = TrackingUiState.ui
+    Box(Modifier.fillMaxSize()) {
+        if (TrackBar.naming && ui.recording) RecordingNameBar(ui.activeId, ui.activeName)
+        RouteNameBar()
+    }
+}
+
+/** T423: the recording's name bar on the keyboard ([NameBar]); Save renames it ([renamedTo]), the recording going on. */
+@Composable
+private fun BoxScope.RecordingNameBar(id: String?, name: String?) {
+    if (id == null) return
     val start = name ?: ""
     var field by remember(id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(start, androidx.compose.ui.text.TextRange(0, start.length))) }
-    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(id) { runCatching { focus.requestFocus() } }
-    val save = {
-        TrackBar.naming = false
-        renamedTo(name, field.text)?.let { n -> Thread { tracker().rename(id, n) }.start() }
-    }
-    BasicTextField(
-        field, { field = it },
-        singleLine = true,
-        textStyle = TextStyle(color = Ink, fontSize = 15.sp),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
-        modifier = Modifier.widthIn(min = 160.dp).focusRequester(focus)
-            .border(1.dp, Ink.copy(alpha = 0.4f), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+    NameBar(
+        RECORDING_NAME_LABEL, field, { field = it },
+        onSave = { TrackBar.naming = false; renamedTo(name, field.text)?.let { n -> Thread { tracker().rename(id, n) }.start() } },
+        onCancel = { TrackBar.naming = false },
+        key = id,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        Action(NAME_SAVE) { save() }
-        Action(NAME_CANCEL) { TrackBar.naming = false }
+}
+
+/**
+ * T423: a name being given on the map (the recording's, a route's as it is saved): a bar across the bottom, standing on the
+ * keyboard, with [label] over a field and the field's Save (filled) and Cancel beside it; the field takes focus, so the
+ * keyboard comes up, and the keyboard's Done is Save. Drawn over the panels and the card rather than inside them: at a large
+ * font or sideways the room they keep above the keyboard was too small to hold the field and its actions. [KeyboardLifts]
+ * keeps the window from panning while it shows; Back closes the keyboard, then the bar's Cancel is the way out. [hint] shows
+ * in an empty field. Its font is capped by the map's chrome ([io.github.jasondorjeshort.dystopo.app.MapChrome]).
+ */
+@Composable
+internal fun BoxScope.NameBar(
+    label: String,
+    value: androidx.compose.ui.text.input.TextFieldValue,
+    onChange: (androidx.compose.ui.text.input.TextFieldValue) -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+    key: Any?,
+    hint: String? = null,
+) {
+    KeyboardLifts(true)
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(key) { runCatching { focus.requestFocus() } }
+    io.github.jasondorjeshort.dystopo.app.MapChrome {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().background(Color(0xFFFFFCF5)).border(1.dp, Ink.copy(alpha = 0.15f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            BasicText(label, style = TextStyle(color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.weight(1f).border(1.dp, Ink.copy(alpha = 0.4f), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    BasicTextField(
+                        value, onChange,
+                        singleLine = true,
+                        textStyle = TextStyle(color = Ink, fontSize = 16.sp),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSave() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    )
+                    if (value.text.isEmpty() && hint != null) BasicText(hint, style = TextStyle(color = Ink.copy(alpha = 0.6f), fontSize = 16.sp))
+                }
+                BasicText(
+                    NAME_SAVE, style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight().background(Link, RoundedCornerShape(20.dp)).clickable(onClick = onSave)
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                )
+                BasicText(
+                    NAME_CANCEL, style = TextStyle(color = Link, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight().clickable(onClick = onCancel).padding(horizontal = 4.dp, vertical = 9.dp),
+                )
+            }
+        }
     }
 }
 
