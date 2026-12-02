@@ -99,3 +99,5 @@ Predictions (the trigger scan reads these):
 - Prediction, check when task 1 merges: on an API 35 emulator the US z7 B builds under the coarse guard in under 30 s.
 - Prediction, check when task 4 merges: a devtool tour of five end pairs (Sea-Tac, Yakima, Spokane, Portland, Paradise inside a Rainier area held whole) finds no B U-turn, uses a straight connector at no end, and every drive with a reference is within 5% of it.
 - Prediction, check by 2027-03-01: the owner's own cross-country drive plans on the phone from the owner's areas and roads rows with no step beyond the one tap.
+
+Amended 2026-12-02: task 3 (layer A per area and end discs) is built first, as T432, because it alone routes a trip inside one area, the owner's case that day (a full-detail state-sized direct area that would not route); tasks 1, 2, 4 and 5 follow as T433 to T436.
