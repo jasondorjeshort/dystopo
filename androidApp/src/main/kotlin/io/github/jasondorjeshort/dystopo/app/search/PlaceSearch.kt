@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
+import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.Compression
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
@@ -48,6 +49,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * while the app is off the screen. An index file whose area is gone is deleted ([sweepOrphans], on the worker, when the set
  * of areas changes). Search's coverage counts such an area ([searchCoverage]); the route's ([coverage]) does not, so the
  * route card keeps saying that routes need an offline map there.
+ *
+ * T439 (ADR 0077; the owner, 2026-12-02: "Add tiles from browsing"): the readers are the source resolver's for
+ * `Holdings.Purpose.SEARCH` ([members]): the maps, the areas and the map viewed earlier, the online map's vector tiles the tile
+ * cache keeps ([CacheTiles]), never the network. The cache's index ([viewedState], key `cache`) is one more state like an
+ * area's: built on use only (ADR 0071), from the tiles at z6 to z14 that no area kept as tiles holds, kept as
+ * `files/search/viewed-earlier-search.idx`, rebuilt when the cache's tile set fingerprint changes (a tile viewed since, or
+ * evicted), checked again after [RECHECK_MS] of use; its hits are named [CacheTiles.NAME]. A cache hit does not count in
+ * [searchCoverage]: a place the phone holds only as tiles viewed earlier still says that search needs an offline map there.
  */
 object PlaceSearch {
     /**
@@ -83,7 +92,7 @@ object PlaceSearch {
      * The index state for one pack's vector archive ([vector]), or T377 for one area kept as tiles ([area]; [pack] is then
      * its name, as a hit names it). Fields are written by the worker thread.
      */
-    class State(val pack: String, val vector: File?, val file: File, stamp: Stamp?, val area: AreaRef? = null) {
+    class State(val pack: String, val vector: File?, val file: File, stamp: Stamp?, val area: AreaRef? = null, val viewed: Boolean = false) {
         /** T170: the archive's size and time this state was made for; null until a thread other than the UI's read them. */
         @Volatile var stamp: Stamp? = stamp
         @Volatile var status = "queued" // queued, loading, waiting (T149: for the heap guard), building, ready, refused (T149), error; idle in [peek]
@@ -110,8 +119,14 @@ object PlaceSearch {
          */
         @Volatile var stale = false
 
-        /** The key [ensure] keeps states by: `pack:<name>` or `area:<id>`. */
-        val key: String get() = area?.let { "area:${it.id}" } ?: "pack:$pack"
+        /** T439: the map viewed earlier's last scan of the cache ([viewed] only). */
+        @Volatile var cacheScan: CacheTiles.Found? = null
+
+        /** The key [ensure] keeps states by: `pack:<name>`, `area:<id>` or T439 `cache`. */
+        val key: String get() = if (viewed) CACHE_KEY else area?.let { "area:${it.id}" } ?: "pack:$pack"
+
+        /** T439: where this index's hits come from, as `GET /search` names it per hit: `map`, `area` or `cache`. */
+        val source: String get() = if (viewed) "cache" else if (area != null) "area" else "map"
 
         /** T170: the stamps compared only when both are known (on the UI thread from [stamps]; never a file read there). */
         fun matches(name: String?, f: File?): Boolean {
@@ -130,12 +145,30 @@ object PlaceSearch {
         }
 
         fun json(): Map<String, Any?> = linkedMapOf(
-            "pack" to pack, "kind" to if (area != null) "area" else "pack", "status" to status, "file" to file.path, "bytes" to file.takeIf { it.isFile }?.length(),
+            "pack" to pack, "kind" to if (viewed) "cache" else if (area != null) "area" else "pack", "status" to status, "file" to file.path, "bytes" to file.takeIf { it.isFile }?.length(),
             "progress" to if (total > 0) linkedMapOf("tiles" to done, "of" to total, "percent" to done * 100 / total) else null,
             "buildMs" to buildMs, "loadMs" to loadMs, "rebuildReason" to rebuildReason, "error" to error,
             "entries" to index?.entries?.size, "tokens" to index?.tokenCount,
             "guard" to guard?.json(), "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes, // T149
         ).also { m ->
+            if (viewed) { // T439: the map viewed earlier: its tiles per zoom, what the scan walked and left to the areas
+                val f = cacheScan
+                val sc = f?.scan
+                m["prefixes"] = f?.prefixes
+                m["keysWalked"] = f?.keysWalked
+                m["skippedForAreas"] = f?.skippedForAreas
+                m["zooms"] = sc?.zooms
+                m["tilesPresent"] = sc?.source?.tileCount ?: f?.let { 0 }
+                m["presentByZoom"] = sc?.planned?.mapKeys { it.key.toString() }
+                m["tilesBytes"] = sc?.bytesAt()
+                m["scanMs"] = sc?.ms
+                m["fingerprint"] = sc?.source?.fingerprint
+                m["indexFingerprint"] = index?.source?.fingerprint
+                m["stale"] = stale
+                m["indexedZooms"] = index?.source?.zooms
+                m["checks"] = checks
+                m["checkedAgoMs"] = if (checkedAt > 0) SystemClock.elapsedRealtime() - checkedAt else null
+            }
             val a = area ?: return@also
             // T377: the area's tiles at the scanned zooms: planned by its shape, present, missing (skipped under an open map).
             val sc = scan
@@ -222,7 +255,8 @@ object PlaceSearch {
     @Synchronized
     fun ensure(app: DystopoApp = DystopoApp.instance, rebuild: Boolean = false): List<State> {
         val old = states.associateBy { it.key }
-        val packs = app.tiles.packs.regions.mapNotNull { r ->
+        val from = members()
+        val packs = if (Holdings.From.MAP !in from) emptyList() else app.tiles.packs.regions.mapNotNull { r ->
             val vector = r.osm?.file ?: return@mapNotNull null
             val cur = old["pack:${r.name}"]
             // A failed build is not retried on its own (the overlay polls this); POST /search/build retries it.
@@ -234,7 +268,7 @@ object PlaceSearch {
             state
         }
         // T377: the areas kept as tiles, each by its id and versions; a ready one is checked again after RECHECK_MS of use.
-        val records = areaRecords()
+        val records = if (Holdings.From.AREA in from) areaRecords() else emptyList()
         val now = SystemClock.elapsedRealtime()
         val areas = records.map { r ->
             val cur = old["area:${r.id}"]
@@ -257,9 +291,41 @@ object PlaceSearch {
             sweptFor = ids
             worker.execute { sweepOrphans(app) }
         }
-        val next = packs + areas
+        // T439: the map viewed earlier (the tile cache), last: one state, checked again after RECHECK_MS of use.
+        val viewed = if (Holdings.From.CACHE !in from) emptyList() else listOf(
+            old[CACHE_KEY]?.takeIf { !rebuild || it.busy }?.also { cur ->
+                val every = if (cur.status == "refused" || cur.stale) REFUSED_RECHECK_MS else RECHECK_MS
+                if ((cur.status == "ready" || (cur.status == "refused" && cur.index != null)) && !cur.checking && now - cur.checkedAt >= every) {
+                    cur.checking = true
+                    worker.execute { recheck(cur) }
+                } else if (cur.status == "refused" && cur.index == null && now - cur.refusedAt >= REFUSED_RETRY_MS) {
+                    cur.status = "queued"
+                    worker.execute { run(cur, false) }
+                }
+            } ?: viewedState(app).also { worker.execute { run(it, rebuild) } },
+        )
+        val next = packs + areas + viewed
         states = next
         return next
+    }
+
+    /**
+     * T439 (ADR 0077 decision 3): the members search reads, from the source resolver ([Holdings.resolve] of
+     * [Holdings.Purpose.SEARCH]): the network is never one, so they do not depend on the online member, which is not read here
+     * (the UI thread calls [ensure]).
+     */
+    fun members(): List<Holdings.From> = Holdings.resolve(Holdings.Purpose.SEARCH, null).members
+
+    /** T439: the key of the map viewed earlier's state. */
+    const val CACHE_KEY = "cache"
+
+    /** T439: a fresh state for the map viewed earlier: its index file in `files/search/`. */
+    private fun viewedState(app: DystopoApp): State =
+        State(CacheTiles.NAME, null, File(File(app.filesDir, "search"), "viewed-earlier" + SearchIndex.SUFFIX), null, viewed = true)
+
+    /** T439, debug (`POST /search/recheck`): every area's and the cache's tiles counted again at the next use. */
+    fun recheckSoon() {
+        for (s in states) if (s.area != null || s.viewed) s.checkedAt = 0L
     }
 
     /**
@@ -346,7 +412,8 @@ object PlaceSearch {
             old["pack:${r.name}"]?.takeIf { it.matches(r.name, vector) }
                 ?: State(r.name, vector, File(vector.absoluteFile.parentFile, SearchIndex.fileNameFor(vector.name)), stampOf(vector)).apply { status = "idle" }
         }
-        return packs + peekAreas(app)
+        val viewed = if (Holdings.From.CACHE in members()) listOf(states.firstOrNull { it.viewed } ?: viewedState(app).apply { status = "idle" }) else emptyList() // T439
+        return packs + peekAreas(app) + viewed
     }
 
     /** T377: the areas' states without starting anything: a known state for the same id and versions, else an idle one. */
@@ -407,10 +474,11 @@ object PlaceSearch {
     /** Drops a deleted pack's state (its index file is deleted by the pack manager). */
     @Synchronized
     fun forget(pack: String) {
-        states = states.filter { it.area != null || it.pack != pack }
+        states = states.filter { it.area != null || it.viewed || it.pack != pack }
     }
 
     private fun run(s: State, rebuild: Boolean) {
+        if (s.viewed) return runViewed(s, rebuild) // T439
         if (s.area != null) return runArea(s, s.area, rebuild)
         val vector = s.vector!!
         try {
@@ -549,6 +617,7 @@ object PlaceSearch {
 
     /** T377: a ready area's tiles counted again; a changed fingerprint rebuilds its index (the old one searchable meanwhile). */
     private fun recheck(s: State) {
+        if (s.viewed) return recheckViewed(s) // T439
         val a = s.area ?: return
         try {
             val scan = AreaTiles.source(a.record) ?: return
@@ -565,6 +634,83 @@ object PlaceSearch {
             }
         } catch (e: Exception) {
             Log.w(TAG, "checking the area ${s.pack}'s index failed", e)
+        } finally {
+            s.checking = false
+        }
+    }
+
+    /**
+     * T439: the map viewed earlier's index: the cache's tiles counted ([CacheTiles.scan], less the areas' own); the file used
+     * when its fingerprint matches, else built from the tiles (the heap guard's turn, fewer zooms when all do not fit, as an
+     * area's). A cache with no vector tile at these zooms has an empty index, ready, and no file.
+     */
+    private fun runViewed(s: State, rebuild: Boolean) {
+        try {
+            s.status = "loading"
+            val found = CacheTiles.scan(DystopoApp.instance, areaRecords())
+            s.cacheScan = found
+            s.scan = found.scan
+            s.checkedAt = SystemClock.elapsedRealtime()
+            val scan = found.scan
+            if (scan == null) {
+                emptyViewed(s)
+                return
+            }
+            if (s.file.isFile && (!rebuild || s.index == null)) {
+                val t0 = SystemClock.elapsedRealtime()
+                val loaded = runCatching { SearchIndex.decode(s.file.readBytes()) }
+                s.loadMs = SystemClock.elapsedRealtime() - t0
+                val idx = loaded.getOrNull()
+                if (idx != null && !rebuild && idx.source.fingerprint == scan.source.fingerprint) {
+                    s.index = idx
+                    s.stale = false
+                    s.status = "ready"
+                    return
+                }
+                if (idx != null && s.index == null) { s.index = idx; s.stale = true } // searchable while the new one is built
+                s.rebuildReason = if (rebuild) "requested" else loaded.exceptionOrNull()?.message ?: "stale (the tiles viewed earlier changed)"
+            } else {
+                s.rebuildReason = if (rebuild) "requested" else "missing"
+            }
+            buildArea(s, scan)
+        } catch (e: Exception) {
+            s.error = "${e.javaClass.simpleName}: ${e.message}"
+            s.status = "error"
+            Log.w(TAG, "search index for the map viewed earlier failed", e)
+        }
+    }
+
+    /** T439: the cache holds no vector tile to index: an empty index, ready; a file left from before is deleted. */
+    private fun emptyViewed(s: State) {
+        s.index = SearchIndex.of(emptyList(), io.github.jasondorjeshort.dystopo.search.SearchSource(s.file.name, "empty", emptyList(), System.currentTimeMillis()))
+        s.stale = false
+        s.rebuildReason = null
+        s.status = "ready"
+        if (s.file.isFile) s.file.delete()
+    }
+
+    /** T439: the cache's tiles counted again; a changed fingerprint (a tile viewed since, or evicted) rebuilds the index. */
+    private fun recheckViewed(s: State) {
+        try {
+            val found = CacheTiles.scan(DystopoApp.instance, areaRecords())
+            s.checks++
+            s.checkedAt = SystemClock.elapsedRealtime()
+            s.cacheScan = found
+            s.scan = found.scan
+            val scan = found.scan
+            if (scan == null) {
+                if (s.index?.entries?.isNotEmpty() == true || s.file.isFile) { s.rebuildReason = "the tiles viewed earlier are gone"; emptyViewed(s) }
+                return
+            }
+            if (scan.source.fingerprint != s.index?.source?.fingerprint) {
+                s.stale = s.index?.entries?.isNotEmpty() == true
+                s.rebuildReason = "stale (the tiles viewed earlier changed)"
+                buildArea(s, scan)
+            } else if (s.status == "refused") {
+                s.status = "ready"
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "checking the map viewed earlier's index failed", e)
         } finally {
             s.checking = false
         }
@@ -599,8 +745,9 @@ object PlaceSearch {
     fun json(app: DystopoApp = DystopoApp.instance): Map<String, Any?> {
         val s = peek(app)
         return linkedMapOf(
-            "status" to status(s), "ready" to s.count { it.index != null }, "packs" to s.filter { it.area == null }.map { it.json() },
+            "status" to status(s), "ready" to s.count { it.index != null }, "packs" to s.filter { it.area == null && !it.viewed }.map { it.json() },
             "areas" to s.filter { it.area != null }.map { it.json() }, "orphansSwept" to orphansSwept, // T377
+            "members" to members().map { it.word }, "cache" to s.firstOrNull { it.viewed }?.json(), // T439: the resolver's members; the map viewed earlier
             "stampRefreshes" to stampRefreshes,
         )
     }

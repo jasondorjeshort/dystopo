@@ -359,8 +359,15 @@ object Holdings {
             "ADR 0060's limits: no online names read from the air (T408, android-horizon-view.md, The observer aloft)",
         ),
 
-        /** Place search: the offline maps and the areas only (T39, T377); whether it reads the cache or online is the owner's Question (ADR 0077). */
-        SEARCH("search", Role.VECTOR, listOf(From.MAP, From.AREA), false, "T39, T377: search reads maps and areas; the cache and online are the owner's Question (ADR 0077)"),
+        /**
+         * Place search: the offline maps, the areas (T39, T377) and the map viewed earlier, the tile cache (T439: the owner, 2026-12-02,
+         * "Add tiles from browsing"), each through an index built on use (`PlaceSearch`); the views' rule less the network (a
+         * search starts no download: no new data flow) and less the world overview (its z0 to z5 names are not indexed).
+         */
+        SEARCH(
+            "search", Role.VECTOR, listOf(From.MAP, From.AREA, From.CACHE), false,
+            "T439 (the owner's choice of 2026-12-02 on ADR 0077's Question): search reads maps, areas and the map viewed earlier, never the network nor the world overview",
+        ),
 
         /** Routing: graphs from the packs and the areas kept as tiles (ADR 0066, out of scope; ADR 0073). */
         ROUTING("routing", Role.VECTOR, listOf(From.MAP, From.AREA), false, "ADR 0066 (out of scope) and ADR 0073: routing reads packs and tile areas"),
