@@ -1607,7 +1607,7 @@ def end_coverage_panel(c):
 # T384
 GLANCE_GPS_CASE = "indoors"  # GnssCases: four satellites heard, none used, 17 to 23 dB-Hz
 GLANCE_GPS_SEEN = 4
-GLANCE_SEARCH_WAIT_S = 6.0  # past the readout's 5 s gap with no GPS fix: the GPS searches
+GLANCE_SEARCH_WAIT_S = 11.0  # past the readout's 5 s gap with no GPS fix, the GPS searching; T438: and past PositionRule.GPS_PRECEDENCE_MS (10 s, T429), so the network fix is the position
 
 
 def glance_gps_settings(c):
