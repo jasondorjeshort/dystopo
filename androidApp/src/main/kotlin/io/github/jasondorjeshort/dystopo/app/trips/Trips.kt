@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.routing.EndNames
@@ -29,6 +28,7 @@ import io.github.jasondorjeshort.dystopo.sync.RouteListItem
 import io.github.jasondorjeshort.dystopo.sync.SyncStore
 import java.io.File
 import java.util.concurrent.Executors
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * Trips on the phone (T60): planned routes as synced entities in the track store's operation log
@@ -71,22 +71,22 @@ object Trips {
             if (v) io.github.jasondorjeshort.dystopo.app.tracks.TracksUi.show(io.github.jasondorjeshort.dystopo.app.tracks.TracksUi.Filter.ROUTES)
             else io.github.jasondorjeshort.dystopo.app.tracks.TracksUi.close()
         }
-    var list by mutableStateOf<List<RouteListItem>>(emptyList())
+    var list by objectStateOf<List<RouteListItem>>(emptyList())
         private set
     /** T262: the routes hidden on this device's map (every other route is drawn, [Tracking.refreshOverlay]). */
-    var hiddenRoutes by mutableStateOf<Set<String>>(emptySet())
+    var hiddenRoutes by objectStateOf<Set<String>>(emptySet())
         private set
     /** The route open in the editor and its summary. */
-    var editing by mutableStateOf<RoutePlan?>(null)
+    var editing by objectStateOf<RoutePlan?>(null)
         private set
-    var summary by mutableStateOf<RouteSummary?>(null)
+    var summary by objectStateOf<RouteSummary?>(null)
         private set
     /** T108: the trip card's list of directions is open ("Show N directions"; `POST /routes/{id}/directions?open=1`). */
-    var directionsOpen by mutableStateOf(false)
+    var directionsOpen by objectStateOf(false)
 
     /** What a tap on the map does while a route is open: `via` (add a via point), `waypoint`, or `none` (drag only). */
-    var tool by mutableStateOf("none")
-    var message by mutableStateOf<String?>(null)
+    var tool by objectStateOf("none")
+    var message by objectStateOf<String?>(null)
         private set
 
     /** T95: the Offline button's offer for one trip: the size of its corridor before anything downloads. */
@@ -95,7 +95,7 @@ object Trips {
     }
 
     /** T95: the offer the trip card shows under its actions (Download and Cancel, or Close when it does not fit). */
-    var offline by mutableStateOf<OfflineOffer?>(null)
+    var offline by objectStateOf<OfflineOffer?>(null)
         private set
     /** The last edit: what it did, how long, and why legs are straight. */
     @Volatile var lastEdit: Map<String, Any?>? = null
@@ -454,7 +454,7 @@ object Trips {
         private set
 
     /** T108: the trip whose directions [open] is making now (the card says so instead of "not saved"). */
-    var directionsWorking by mutableStateOf<String?>(null)
+    var directionsWorking by objectStateOf<String?>(null)
         private set
 
     /**

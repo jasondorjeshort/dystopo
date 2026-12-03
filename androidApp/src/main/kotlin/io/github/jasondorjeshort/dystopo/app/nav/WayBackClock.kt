@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.tracking.WayBackAnchor
@@ -25,6 +24,7 @@ import io.github.jasondorjeshort.dystopo.routing.CostModel
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.store.LocationFix
 import io.github.jasondorjeshort.dystopo.store.RecordingAge
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T180, the way back on a recording: T163's turn-around clock in free tracking, on screen while a track records and no
@@ -66,11 +66,11 @@ import io.github.jasondorjeshort.dystopo.store.RecordingAge
  */
 /** T252: the way back's Compose state (the chip's on, the card's basis open), made and written on the main thread only. */
 object WayBackUiState {
-    var basisOpen by mutableStateOf(false)
-    var chipOn by mutableStateOf(false)
+    var basisOpen by objectStateOf(false)
+    var chipOn by objectStateOf(false)
 
     /** T272: the waypoint the way back goes to, by name, for the chip; null for the start or "here". */
-    var target by mutableStateOf<String?>(null)
+    var target by objectStateOf<String?>(null)
 }
 
 object WayBackClock {

@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -23,6 +22,7 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T130 (the owner's answer of 2026-10-23 to the auto-download idea): every trip keeps a corridor offline, [widthM] each side
@@ -69,15 +69,15 @@ object TripCorridors {
     private val file: File get() = File(File(app.filesDir, "areas").apply { mkdirs() }, "trip-corridors.json")
 
     /** Trips the user stopped keeping offline (Compose state, written on the main thread). */
-    var notKept by mutableStateOf<Set<String>>(emptySet())
+    var notKept by objectStateOf<Set<String>>(emptySet())
         private set
 
     /** Why a trip has no corridor (over the budget, no source), by trip id (Compose state). */
-    var notes by mutableStateOf<Map<String, String>>(emptyMap())
+    var notes by objectStateOf<Map<String, String>>(emptyMap())
         private set
 
     /** Trips waiting for their corridor's download behind another one, and the one downloading now (Compose state). */
-    var queued by mutableStateOf<Set<String>>(emptySet())
+    var queued by objectStateOf<Set<String>>(emptySet())
         private set
 
     // T369
@@ -85,7 +85,7 @@ object TripCorridors {
     private val tapped: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** T369: the corridors offered and not tapped, by trip: the area id and its estimated bytes (Compose state). */
-    var offers by mutableStateOf<Map<String, Pair<String, Long>>>(emptyMap())
+    var offers by objectStateOf<Map<String, Pair<String, Long>>>(emptyMap())
         private set
 
     /** T369: the user's tap for trip [tripId]'s corridor (any thread). */

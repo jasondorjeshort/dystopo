@@ -2,11 +2,11 @@ package io.github.jasondorjeshort.dystopo.app.panorama
 
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaAim
 import io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaScene
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T326: the Panorama's own state (wave 45's choice (i): which sky view is open, the place and a pick are `HorizonUi`'s; the
@@ -16,14 +16,14 @@ import io.github.jasondorjeshort.dystopo.horizon.PanoramaScene
  */
 object PanoramaUi {
     /** Where the lens looks, or null while the aim at opening is pending. */
-    var aim by mutableStateOf<PanoramaAim?>(null)
+    var aim by objectStateOf<PanoramaAim?>(null)
 
     /** Counts the openings (the plot sets the aim at opening once per count). */
-    var openings by mutableStateOf(0)
+    var openings by objectStateOf(0)
         private set
 
     /** True while a finger drags or pinches: the names keep their offsets from their marks (choice (g)). */
-    var gesturing by mutableStateOf(false)
+    var gesturing by objectStateOf(false)
 
     /** When the view last opened (elapsed realtime, ms). */
     @Volatile var openedAtMs = 0L
@@ -50,8 +50,8 @@ object PanoramaUi {
     // T351: the overlays as last placed on the plot by their rule (plot px; Compose state: the scene keeps its names off
     // them, and the waiting line and a flight's card stand in its free band), whether the layers' panel is open (the
     // Layers button, Back and a tap outside close it) and the panel's rectangle in the Compose root (px).
-    var overlays by mutableStateOf<io.github.jasondorjeshort.dystopo.horizon.PanoramaOverlays.Layout?>(null)
-    var layersOpen by mutableStateOf(false)
+    var overlays by objectStateOf<io.github.jasondorjeshort.dystopo.horizon.PanoramaOverlays.Layout?>(null)
+    var layersOpen by objectStateOf(false)
     @Volatile var layersPx: List<Int>? = null
     // end T351
 
@@ -72,11 +72,11 @@ object PanoramaUi {
      * T327: the two picks as last seen and the target ([PanoramaTargets]); Compose state, written on the main thread by
      * [apply] (a row, a name, the arrow, Back, the route) and by the screen when `HorizonUi`'s picks change.
      */
-    var targets by mutableStateOf(TargetState())
+    var targets by objectStateOf(TargetState())
         private set
 
     /** T327: a turn to the target asked for (counted; the screen animates it, [TURN_MS], at once under reduced motion). */
-    var turnRequests by mutableStateOf(0)
+    var turnRequests by objectStateOf(0)
         private set
 
     /** T327: the target's direction now (elevation, true bearing), or null (no target, or it is gone from its layer); the screen writes it. */
@@ -105,7 +105,7 @@ object PanoramaUi {
      * T327, debug only (`POST /panorama?sunAt=`): the instant the Panorama's Sun layer is drawn for (the day's path, the
      * hours and the sun now), or null for the clock. Compose state so the view redraws when it is set.
      */
-    var sunAtMs by mutableStateOf<Long?>(null)
+    var sunAtMs by objectStateOf<Long?>(null)
 
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before a debug route's thread reads it (T226). */
     fun prepare() {

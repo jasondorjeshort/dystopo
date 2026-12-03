@@ -2,7 +2,6 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
@@ -20,6 +19,7 @@ import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T75: the phone's areas of interest (design principle 4). An area is a box or a route corridor with a zoom range
@@ -294,11 +294,11 @@ object Areas : VersionPins {
     }
 
     /** For the Areas screen (Compose state, replaced on every change). */
-    var list by mutableStateOf<List<Record>>(emptyList())
+    var list by objectStateOf<List<Record>>(emptyList())
         private set
 
     /** The Areas screen is open. */
-    var screenOpen by mutableStateOf(false)
+    var screenOpen by objectStateOf(false)
 
     /**
      * T221: an area on its way out, for its row: [record] as it was, the tiles deleted so far of [total] (null until they
@@ -307,11 +307,11 @@ object Areas : VersionPins {
     data class Removal(val record: Record, val startedAt: Long, val done: Int = 0, val total: Int? = null)
 
     /** T221: the removals under way, oldest first, for the Areas screen and `GET /areas` (Compose state, replaced on every chunk). */
-    var removals by mutableStateOf<List<Removal>>(emptyList())
+    var removals by objectStateOf<List<Removal>>(emptyList())
         private set
 
     /** T221: the ids of the rows whose detail (zooms, bounds) a tap has opened; screen state, never saved. */
-    var detailOpen by mutableStateOf<Set<String>>(emptySet())
+    var detailOpen by objectStateOf<Set<String>>(emptySet())
 
     /** T221: a row tapped: its detail opens, or closes. */
     fun toggleDetail(id: String) {
@@ -673,14 +673,14 @@ object Areas : VersionPins {
     data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null)
 
     /** T386: the lowerings under way (Compose state, replaced on every chunk), for the rows and `GET /areas`. */
-    var lowerings by mutableStateOf<List<Lowering>>(emptyList())
+    var lowerings by objectStateOf<List<Lowering>>(emptyList())
         private set
 
     /** T386: the record whose Detail sheet is open on its row (screen state, never saved; null for none). */
-    var detailSheet by mutableStateOf<String?>(null)
+    var detailSheet by objectStateOf<String?>(null)
 
     /** T386: the detail chosen on the open sheet ([io.github.jasondorjeshort.dystopo.areas.AreaDetail.key]; null: none yet), whose confirm shows. */
-    var detailChoice by mutableStateOf<String?>(null)
+    var detailChoice by objectStateOf<String?>(null)
 
     /**
      * T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]).

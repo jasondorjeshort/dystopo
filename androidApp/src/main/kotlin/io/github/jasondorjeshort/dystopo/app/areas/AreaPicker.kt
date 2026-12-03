@@ -57,6 +57,7 @@ import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T142 (ADR 0041 §5, the area picker's first pass): the three ways to choose an area in the Offline areas sheet, each
@@ -118,24 +119,24 @@ object AreaPicker {
     }
 
     /** What the picker shows (null: the sheet's list of areas). Main thread writes. */
-    var mode by mutableStateOf<Mode?>(null)
+    var mode by objectStateOf<Mode?>(null)
         private set
     /** The country list's filter text. */
-    var filter by mutableStateOf("")
+    var filter by objectStateOf("")
     /** The area's name (renamable before Download). */
-    var name by mutableStateOf("")
+    var name by objectStateOf("")
     /** The detail the user chose (`full`, `medium`, `less`), null for the default ([defaultDetail]). */
-    var detailChoice by mutableStateOf<String?>(null)
+    var detailChoice by objectStateOf<String?>(null)
     /** The newest plan published. */
-    var summary by mutableStateOf<Summary?>(null)
+    var summary by objectStateOf<Summary?>(null)
         private set
     /** Why the last Download did not start. */
-    var downloadError by mutableStateOf<String?>(null)
+    var downloadError by objectStateOf<String?>(null)
         private set
     /** The around flow's typed value, as typed. */
-    var typed by mutableStateOf("")
+    var typed by objectStateOf("")
     /** T366: the levels the card's key lists ([PickerKey]: the outlines in view, and the area being drawn), as last drawn. */
-    var keyLevels by mutableStateOf<List<DetailOutline.Level>>(emptyList())
+    var keyLevels by objectStateOf<List<DetailOutline.Level>>(emptyList())
         internal set
 
     /** Whether Cancel goes back to the sheet's list (opened from the sheet) or to the map (the long-press card, search). */

@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.app.horizon.HorizonData
@@ -18,6 +17,7 @@ import io.github.jasondorjeshort.dystopo.horizon.LayeredSkyline
 import io.github.jasondorjeshort.dystopo.horizon.SweepPacing
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T326: what the Panorama draws from, worked out off the main thread (wave 45's choice (f)): the terrain read to the
@@ -45,7 +45,7 @@ object PanoramaData {
     /** How many places are kept: the fix's and one other. */
     const val KEEP = 2
 
-    var revision by mutableStateOf(0)
+    var revision by objectStateOf(0)
         private set
 
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before the worker bumps it (T226). */

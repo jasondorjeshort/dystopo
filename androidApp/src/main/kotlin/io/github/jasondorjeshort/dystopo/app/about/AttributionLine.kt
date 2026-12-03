@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.control
 import io.github.jasondorjeshort.dystopo.attribution.HtmlText
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * The always-visible credit line on the map: the composed compact attribution (plain text, no HTML
@@ -35,7 +36,7 @@ import io.github.jasondorjeshort.dystopo.attribution.HtmlText
  * window edge, above the navigation bar), so panels at the bottom (the track profile) sit above it.
  */
 object AttributionInsets {
-    var credit by mutableStateOf(0.dp)
+    var credit by objectStateOf(0.dp)
 
     /** T315: the higher of the credit line and the map's "Map | Horizon" switch beside it (`controls/ViewSwitch.kt`). */
     val bottom: Dp get() = maxOf(credit, io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.floorDp.dp)
@@ -48,7 +49,7 @@ object AttributionInsets {
  * next move (T106's follow-up). [shown] is the text it composed last, for `GET /attribution`.
  */
 object CreditLine {
-    var revision by mutableStateOf(0)
+    var revision by objectStateOf(0)
     @Volatile var shown: String? = null
         private set
     @Volatile var composedAt = 0L

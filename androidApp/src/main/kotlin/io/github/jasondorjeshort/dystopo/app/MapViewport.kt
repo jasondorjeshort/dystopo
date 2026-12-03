@@ -1,7 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app
 
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableStateOf
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import org.maplibre.android.maps.MapLibreMap
 
@@ -28,12 +27,12 @@ object MapViewport {
 
     /** Makes the Compose state on the main thread, outside any composition. Idempotent. */
     fun prepare() {
-        if (state == null) state = mutableStateOf(current)
+        if (state == null) state = objectStateOf(current)
     }
 
     /** The box as Compose state: read in composition only (main thread). */
     val bounds: PackBounds?
-        get() = (state ?: mutableStateOf(current).also { state = it }).value // prepare() normally ran; this is the fallback on the main thread
+        get() = (state ?: objectStateOf(current).also { state = it }).value // prepare() normally ran; this is the fallback on the main thread
 
     /** Main thread (the camera-idle listener). */
     fun update(m: MapLibreMap) {

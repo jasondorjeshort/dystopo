@@ -53,6 +53,8 @@ import io.github.jasondorjeshort.dystopo.app.control
 import io.github.jasondorjeshort.dystopo.routing.PlaceName
 import io.github.jasondorjeshort.dystopo.routing.RouteChip
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 private val Ink = Color(0xFF2B2420)
 private val Paper = Color(0xEEFFFCF5)
@@ -66,13 +68,13 @@ private val Orange = Color(0xFFE66101)
  */
 object BottomPanels {
     /** Top edge of the route card. */
-    var routeCardTop by mutableStateOf(0.dp)
+    var routeCardTop by objectStateOf(0.dp)
 
     /** Bottom edge of the track panels column (reported by TrackControls). */
-    var trackPanelsBottom by mutableStateOf(0.dp)
+    var trackPanelsBottom by objectStateOf(0.dp)
 
     /** Top edge of the track panels column. */
-    var trackPanelsTop by mutableStateOf(0.dp)
+    var trackPanelsTop by objectStateOf(0.dp)
 
     /** What the track panels must clear: the route card when it is shown, else the credit line. */
     val trackPanelsFloor: Dp get() = maxOf(routeCardTop, AttributionInsets.bottom)
@@ -177,8 +179,8 @@ object BottomPanels {
  * region's bounds in the window (px) and its scroll.
  */
 internal class CardLayout {
-    var headerPx by mutableStateOf(0)
-    var footerPx by mutableStateOf(0)
+    var headerPx by objectStateOf(0)
+    var footerPx by objectStateOf(0)
     @Volatile var shown = false
     @Volatile var mode = CardBands.FIXED
     @Volatile var capDp = 0f
@@ -727,7 +729,7 @@ internal object TripDetails {
 
 /** T278: [TripDetails]' Compose state (made on first use, on the main thread: the card reads it first). */
 internal object TripDetailsUiState {
-    var rev by androidx.compose.runtime.mutableIntStateOf(0)
+    var rev by objectIntStateOf(0)
 }
 
 /** T278: the Trip details row's words (pure, `TripDetailsTextTest`; ADR 0031, the owner adjusts them). */
@@ -1136,8 +1138,8 @@ private fun Directions(plan: io.github.jasondorjeshort.dystopo.routing.PlannedRo
  * through `app.map.onMain` by `POST /route/water`).
  */
 internal object WaterUi {
-    var routeOpen by mutableStateOf(false)
-    var tripOpen by mutableStateOf(false)
+    var routeOpen by objectStateOf(false)
+    var tripOpen by objectStateOf(false)
 }
 
 /**
@@ -1194,7 +1196,7 @@ internal fun WaterAlongLine(points: List<io.github.jasondorjeshort.dystopo.model
 
 /** T195: whether the terrain sheet under the card's line is open (Compose state; `POST /route/exposure?open=` sets it). */
 internal object ExposureUi {
-    var routeOpen by mutableStateOf(false)
+    var routeOpen by objectStateOf(false)
 }
 
 /**
@@ -1385,11 +1387,11 @@ internal const val ROUTE_NAME_FINDING = "Naming…"
  * a mode change closes it. Main thread; `GET /route` `card.saveName`, `POST /route/savename`.
  */
 internal object RouteSaveUiState {
-    var planId by mutableStateOf<String?>(null)
-    var auto by mutableStateOf<String?>(null)
-    var field by mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
+    var planId by objectStateOf<String?>(null)
+    var auto by objectStateOf<String?>(null)
+    var field by objectStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
     /** The field was typed in (an untouched field takes the automatic name when it arrives). */
-    var edited by mutableStateOf(false)
+    var edited by objectStateOf(false)
 
     fun isOpen(p: io.github.jasondorjeshort.dystopo.routing.PlannedRoute): Boolean = planId == p.route.id
 

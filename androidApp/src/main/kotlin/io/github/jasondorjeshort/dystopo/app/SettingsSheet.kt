@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +50,7 @@ import kotlin.concurrent.thread
  * in debug builds), and T103: which group's page it shows.
  */
 object SettingsUi {
-    private var shown by mutableStateOf(false)
+    private var shown by objectStateOf(false)
 
     /** Open or closed; closing forgets the page, so the Settings chip opens on the list of groups again. */
     var visible: Boolean
@@ -62,7 +61,7 @@ object SettingsUi {
         }
 
     /** T103: the open group's page, or null for the list of groups (two panes: null shows [SettingsLayout.SERVER_GROUP]). */
-    var group by mutableStateOf<SettingsGroup?>(null)
+    var group by objectStateOf<SettingsGroup?>(null)
 
     /** T103: whether the last frame showed the list and a page side by side (a window at least [TWO_PANE_MIN_WIDTH] wide). */
     @Volatile var twoPane: Boolean? = null
@@ -75,7 +74,7 @@ object SettingsUi {
     }
 
     /** Bumped after a change is applied, so the sheet re-reads [AppSettings]. Main thread: [bump] from any other. */
-    var revision by mutableStateOf(0)
+    var revision by objectStateOf(0)
 
     /**
      * T431 (ADR 0078 §4): [revision] + 1, on the main thread: at once there, else posted (never waited for, so an apply on a
@@ -85,7 +84,7 @@ object SettingsUi {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) revision++
         else android.os.Handler(android.os.Looper.getMainLooper()).post { revision++ }
     }
-    var busy by mutableStateOf(false)
+    var busy by objectStateOf(false)
 }
 
 /** T103: from this window width the list of groups and the open page sit side by side (tablets, phones in landscape not). */

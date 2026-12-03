@@ -1,7 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -44,10 +43,10 @@ object MapInsets {
      * The recentre button rides above them ([bottomCardsTop]) as it does above the route card and the track panels;
      * it hid under the trip card and shared its corner with the update offer in release builds. Compose state.
      */
-    var tripCardTop by mutableStateOf(0.dp)
-    var updateCardTop by mutableStateOf(0.dp)
+    var tripCardTop by objectStateOf(0.dp)
+    var updateCardTop by objectStateOf(0.dp)
     /** T311: the flight card's top edge (`aircraft/AircraftCard.kt`), 0 while no aircraft is tapped. */
-    var aircraftCardTop by mutableStateOf(0.dp)
+    var aircraftCardTop by objectStateOf(0.dp)
 
     /** T106: the highest of those edges (0 when none shows). */
     val bottomCardsTop: Dp get() = maxOf(tripCardTop, updateCardTop, aircraftCardTop)

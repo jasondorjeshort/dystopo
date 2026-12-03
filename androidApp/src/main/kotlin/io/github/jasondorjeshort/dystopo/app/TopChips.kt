@@ -3,7 +3,6 @@ package io.github.jasondorjeshort.dystopo.app
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -37,14 +36,14 @@ import io.github.jasondorjeshort.dystopo.ui.OverlayIds
  */
 object TopChips {
     /** Bottom edge of the navigation stats card. */
-    var navCardBottom by mutableStateOf(0.dp)
+    var navCardBottom by objectStateOf(0.dp)
 
     /** T128: the navigation card's header row height (0 when not navigating); not Compose state, only reported. */
     @Volatile var navHeaderDp = 0f
 
     /** Top and bottom edges of the track controls column. */
-    var trackColumnTop by mutableStateOf(0.dp)
-    var trackColumnBottom by mutableStateOf(0.dp)
+    var trackColumnTop by objectStateOf(0.dp)
+    var trackColumnBottom by objectStateOf(0.dp)
 
     /** T239: the track column's rectangle as drawn (px from the window's top left; null while hidden), for the checks below. */
     @Volatile var trackColumnPx: FloatArray? = null
@@ -72,7 +71,7 @@ object TopChips {
     }
 
     /** T110: bottom edge of the Routes chip from the window top (0 while it is not shown). */
-    var routesChipBottom by mutableStateOf(0.dp)
+    var routesChipBottom by objectStateOf(0.dp)
 
     /**
      * T110: the lowest bottom edge of what sits at the top right (the track controls with their open list, the Routes
@@ -81,12 +80,12 @@ object TopChips {
     val topRightBottom: Dp get() = maxOf(trackColumnBottom, routesChipBottom, navCardBottom)
 
     /** T91: left edge of the Settings and Packs row, and bottom edge of the search column (0 until measured). */
-    var topRowLeft by mutableStateOf(0.dp)
+    var topRowLeft by objectStateOf(0.dp)
     /** T91: right edge of the online indicator in px (0 when it is hidden). */
-    var onlineRightPx by mutableStateOf(0f)
+    var onlineRightPx by objectStateOf(0f)
     /** T115: bottom edge of the online indicator column in px from the window top (0 when it is hidden). */
-    var onlineBottomPx by mutableStateOf(0f)
-    var searchBottom by mutableStateOf(0.dp)
+    var onlineBottomPx by objectStateOf(0f)
+    var searchBottom by objectStateOf(0.dp)
 
     /** T91: the search box's width: 220 dp, or less so it ends before the Settings chip. */
     fun searchWidth(): Dp = if (topRowLeft > 0.dp) minOf(SEARCH_WIDTH, topRowLeft - 8.dp - GAP).coerceAtLeast(96.dp) else SEARCH_WIDTH
@@ -107,9 +106,9 @@ object TopChips {
 
     fun hiddenReason(kind: Chip): String? = hiddenBecause[kind]
 
-    private val onlineOwn = mutableStateOf(0)
-    private val tracksOwn = mutableStateOf(0)
-    private val routesOwn = mutableStateOf(0)
+    private val onlineOwn = objectStateOf(0)
+    private val tracksOwn = objectStateOf(0)
+    private val routesOwn = objectStateOf(0)
     private fun own(kind: Chip) = when (kind) { Chip.ONLINE -> onlineOwn; Chip.TRACKS -> tracksOwn; Chip.ROUTES -> routesOwn }
 
     /** T224: a column's own height as last measured (px), kept while it is hidden, 0 once it leaves the composition. Compose state. */

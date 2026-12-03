@@ -56,16 +56,17 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.roundToLong
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /** Whether the Storage screen is open (Settings, or `POST /storage/ui?open=1` in debug builds). */
 object StorageUi {
-    var visible by mutableStateOf(false)
-    var busy by mutableStateOf(false)
-    var message by mutableStateOf<String?>(null)
+    var visible by objectStateOf(false)
+    var busy by objectStateOf(false)
+    var message by objectStateOf<String?>(null)
     /** Bumped after a change, so the screen reads the numbers again at once. */
-    var revision by mutableStateOf(0)
+    var revision by objectStateOf(0)
     /** T112: the custom budget row (a size, or a share of the free space) is open. */
-    var custom by mutableStateOf(false)
+    var custom by objectStateOf(false)
 }
 
 /**

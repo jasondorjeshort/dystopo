@@ -3,7 +3,6 @@ package io.github.jasondorjeshort.dystopo.app.options
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.BuildConfig
 import io.github.jasondorjeshort.dystopo.app.ClockFormat
@@ -21,6 +20,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T188: the rules of the sun-and-shade time control, pure so `SunClockTest` checks them.
@@ -130,22 +130,22 @@ object SunClock {
  * Compose state, written on the main thread; `GET /shade` `sun` and `POST /shade/sun` drive it ([json]).
  */
 object SunShade {
-    var on by mutableStateOf(false)
+    var on by objectStateOf(false)
         private set
 
     /** The day shown, in the phone's zone. */
-    var date by mutableStateOf<LocalDate>(LocalDate.now())
+    var date by objectStateOf<LocalDate>(LocalDate.now())
         private set
 
     /** The instant the tiles are for (on the slider's step). */
-    var instantMs by mutableStateOf(0L)
+    var instantMs by objectStateOf(0L)
         private set
 
     /** What set [instantMs]: `now`, `beforeSunset`, `noon` (the opening rule), `slider`, `step` or `route`. */
-    var source by mutableStateOf("now")
+    var source by objectStateOf("now")
         private set
 
-    var range by mutableStateOf(SunClock.Range(0, 0))
+    var range by objectStateOf(SunClock.Range(0, 0))
         private set
 
     /** The flat-horizon day at [centre] that set [range]. */

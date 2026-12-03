@@ -10,7 +10,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.Locale
 import io.github.jasondorjeshort.dystopo.app.AppSettings
@@ -21,6 +20,7 @@ import io.github.jasondorjeshort.dystopo.routing.Directions
 import io.github.jasondorjeshort.dystopo.routing.DirectionsText
 import io.github.jasondorjeshort.dystopo.routing.Instruction
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T126: spoken turn directions. While navigating with the `navSpeech` setting on ([AppSettings.navSpeech], off by
@@ -88,7 +88,7 @@ object NavSpeech {
     private var mutedCount = 0
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    var ui by mutableStateOf(Ui())
+    var ui by objectStateOf(Ui())
         private set
 
     private fun publish() {

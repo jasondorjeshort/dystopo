@@ -6,19 +6,17 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * T240 (T226's follow-up): Compose state a composition reads must be made on the main thread before any composition,
- * not by whichever thread touches its owner first (`docs/reference/android-app.md`, The UI thread and the watchdog).
- * This test reads the app's sources for every named `object` whose top level (outside every function and nested
- * block) holds `mutableStateOf` or a sibling (`mutableIntStateOf`, `mutableStateListOf`, `derivedStateOf`, ...).
- * Each must either be prepared from `DystopoApp.onCreate` or `MainActivity.onCreate` or be a `*UiState` object. Prepared
- * is: its name appears as `Name.member` in either `onCreate`'s body, or in the body of the `prepare()` of an owner
- * those name (one level of calls, as `Tracking.prepare()` touches `TerrainSource.display`). T347: the deferred place counts
- * as `onCreate`: the body of `MainActivity.prepareAfterFirstFrame()`, run on the main thread after the first frame for
- * state the first composition does not read, as long as `MainActivity.onCreate` names it.
- *
- * The rest are named in [ALLOW], `path | Object | reason`, one line each: a follow-up, not a pass. A line that allows
- * nothing (the object is gone, prepared now or a `*UiState`) fails too. A regex read, not a parse: the checks that
- * the read found what it expects name the pattern they could not find.
+ * T240 (T226's follow-up), T440: Compose state held in an `object` is made when the object is first touched, by whichever
+ * thread touches it; made on a thread outside any snapshot while a composition's snapshot is open, a plain
+ * `mutableStateOf` cannot be read in that composition ("Reading a state that was created after the snapshot was taken";
+ * finding 2026-12-02-updater-state-read-before-it-exists-crashes-a-cold-start, `docs/reference/android-app.md`, The UI
+ * thread and the watchdog). Until T440 this test asked that each such object be prepared from `onCreate`; it counted a
+ * name written there, so `Updater.start` inside the launch's `updater` stage (a worker, after the first frame) passed, and
+ * crashed a cold start. Since T440 every such state is made by [objectStateOf] and its siblings ([visibleToEverySnapshot]),
+ * readable from every snapshot whatever thread made it. This test reads the app's sources for every named `object` (or companion object) whose
+ * top level (outside every function and nested block) calls `mutableStateOf` or a sibling (`mutableIntStateOf`,
+ * `mutableStateListOf`, `derivedStateOf`, ...) and fails on each. A regex read, not a parse: the checks that the read
+ * found what it expects name the pattern they could not find.
  */
 class ComposeStatePrepareTest {
     private val root = File("..")
@@ -28,108 +26,60 @@ class ComposeStatePrepareTest {
 
     private val sources: List<File> by lazy { mainDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.toList() }
 
-    private data class Allow(val path: String, val name: String, val reason: String, val lineNo: Int)
-
-    private val allows: List<Allow> by lazy {
-        File(ALLOW).readLines().mapIndexedNotNull { i, raw ->
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("#")) return@mapIndexedNotNull null
-            val parts = line.split(" | ")
-            require(parts.size == 3 && parts.all { it.isNotBlank() }) { "$ALLOW:${i + 1}: want `path | Object | reason`, got \"$line\"" }
-            Allow(parts[0].trim(), parts[1].trim(), parts[2].trim(), i + 1)
-        }
-    }
-
     @Test
-    fun everyObjectWithComposeStateIsPreparedOrAllowed() {
-        val found = ArrayList<Pair<String, Found>>()
-        val prepares = ArrayList<Prepare>()
-        val onCreates = ArrayList<String>()
-        val deferred = ArrayList<String>()
-        var activityOnCreate = ""
+    fun everyObjectsComposeStateIsVisibleToEverySnapshot() {
+        val plain = ArrayList<String>()
+        var safe = 0
         val unbalanced = ArrayList<String>()
         for (f in sources) {
             val scan = scan(f.readText())
-            found += scan.objects.map { rel(f) to it }
-            prepares += scan.prepares
-            if (f.name == "DystopoApp.kt" || f.name == "MainActivity.kt") onCreates += scan.onCreates
-            if (f.name == "MainActivity.kt") { deferred += scan.deferred; activityOnCreate = scan.onCreates.joinToString(" ") }
+            plain += scan.plain.map { "${rel(f)}:${it.line} object ${it.name}" }
+            safe += scan.safe.size
             if (scan.unbalanced) unbalanced += rel(f)
         }
         assertEquals(emptyList(), unbalanced, "the braces of these files did not balance after strings and comments were blanked: has the reader's string handling failed?")
-        assertTrue(onCreates.size == 2, "expected `fun onCreate(` bodies in DystopoApp.kt and MainActivity.kt (found ${onCreates.size}): has that pattern changed?")
-        // T347: the deferred place counts only while MainActivity.onCreate still calls it.
-        if (deferred.isNotEmpty()) assertTrue(
-            DEFERRED_CALL.containsMatchIn(activityOnCreate),
-            "MainActivity has `fun prepareAfterFirstFrame()` but its onCreate never names it: the state it prepares would be made by whichever thread touches it first",
-        )
-        val named = (onCreates + deferred).flatMap { REF.findAll(it).map { m -> m.groupValues[1] } }.toSet()
-        val prepared = named + prepares.filter { it.owner in named }.flatMap { REF.findAll(it.body).map { m -> m.groupValues[1] } }
-        assertTrue(
-            "Areas" in prepared && "MapViewport" in prepared && "TrackingUiState" in prepared,
-            "expected Areas, MapViewport and TrackingUiState among the prepared names (read $prepared): has `X.prepare()` in onCreate or Tracking.prepare's body changed?",
-        )
-        assertTrue(found.size > 15, "expected to find the app's objects holding Compose state (found ${found.size}): has the pattern `object Name { ... mutableStateOf` changed?")
-
-        val problems = ArrayList<String>()
-        val used = HashSet<Allow>()
-        for ((path, o) in found) {
-            if (o.name in prepared || o.name.endsWith("UiState")) continue
-            val allow = allows.firstOrNull { it.name == o.name && path.endsWith(it.path) }
-            if (allow != null) { used += allow; continue }
-            problems += "$path:${o.line} object ${o.name} holds Compose state and is not prepared"
-        }
-        val stale = allows.filter { it !in used }.map { "$ALLOW:${it.lineNo}: \"${it.path} | ${it.name}\" allows nothing now (gone, prepared or a *UiState); remove the line" }
+        assertTrue(safe > 15, "expected to find the app's objects holding Compose state by objectStateOf (found $safe): has the pattern `object Name { ... objectStateOf` changed?")
         assertEquals(
-            emptyList(), problems + stale,
-            "Compose state made off the main thread breaks a composition that reads it (T226). Pass either way: call " +
-                "`Name.prepare()` (touching the state) from DystopoApp.onCreate or MainActivity.onCreate, or move the state into a `*UiState` object; " +
-                "or, for a follow-up, add `path | Name | reason` to $ALLOW",
+            emptyList(), plain,
+            "these objects make Compose state with a plain mutableStateOf (or a sibling) at their top level; made by a thread outside " +
+                "any snapshot while a composition's snapshot is open, it throws when that composition reads it (T440). Use objectStateOf, " +
+                "objectIntStateOf, objectStateMapOf (app/ObjectState.kt; add a sibling there if one is missing)",
         )
     }
 
     @Test
-    fun theReaderFindsObjectsStatesAndPrepares() {
+    fun theReaderFindsObjectsAndTheirStates() {
         val src = """
             package p
             // object Commented { val a = mutableStateOf(1) }
             object Plain { val n = 1; fun f() { val x = mutableStateOf(2) } }
             object Holds { val s = "}{ object Fake" ; var a by mutableStateOf(0) }
             object Derived { val d: Int by derivedStateOf { 1 } }
-            class K(val a: Int)
+            object Safe { var a by objectStateOf(0); val m = objectStateMapOf<String, Int>() }
+            class K(val a: Int) { var b by mutableStateOf(0) }
             fun top() { }
-            class Owner { companion object { fun prepare() { Holds.a; Derived.d } } }
-            object Short { fun prepare() = Holds.a }
-            class App { override fun onCreate() { later { prepareAfterFirstFrame() } }; private fun prepareAfterFirstFrame() { Derived.prepare() } }
+            class Owner { companion object { var c by mutableStateOf(0) } }
         """.trimIndent()
         val s = scan(src)
-        assertEquals(listOf("Holds", "Derived"), s.objects.map { it.name })
-        assertEquals(listOf(4, 5), s.objects.map { it.line })
-        assertEquals(listOf("Owner", "Short"), s.prepares.map { it.owner })
-        assertEquals(1, s.onCreates.size)
-        assertEquals(1, s.deferred.size)
-        assertTrue("Derived.prepare" in s.deferred.single())
-        assertTrue(DEFERRED_CALL.containsMatchIn(s.onCreates.single()))
+        assertEquals(listOf("Holds", "Derived", "Owner"), s.plain.map { it.name })
+        assertEquals(listOf(4, 5, 9), s.plain.map { it.line })
+        assertEquals(listOf("Safe"), s.safe.map { it.name })
         assertEquals(false, s.unbalanced)
     }
 
     private class Found(val name: String, val line: Int)
-    private class Prepare(val owner: String?, val body: String)
-    private class Scan(val objects: List<Found>, val prepares: List<Prepare>, val onCreates: List<String>, val deferred: List<String>, val unbalanced: Boolean)
+    private class Scan(val plain: List<Found>, val safe: List<Found>, val unbalanced: Boolean)
 
-    private class Frame(val name: String?, val kind: String?, val header: String, val line: Int) {
+    private class Frame(val name: String?, val kind: String?, val line: Int) {
         val own = StringBuilder()
-        val all = StringBuilder()
     }
 
     private fun scan(raw: String): Scan {
         val s = Blanker(raw).run()
         val stack = ArrayList<Frame>()
-        stack += Frame(null, null, "", 1)
-        val objects = ArrayList<Found>()
-        val prepares = ArrayList<Prepare>()
-        val onCreates = ArrayList<String>()
-        val deferred = ArrayList<String>()
+        stack += Frame(null, null, 1)
+        val plain = ArrayList<Found>()
+        val safe = ArrayList<Found>()
         var line = 1
         var boundary = -1
         var unbalanced = false
@@ -153,7 +103,7 @@ class ComposeStatePrepareTest {
                             if (k.startsWith("companion")) { name = owner(); kind = "companion" } else { name = m.groupValues[2].ifEmpty { null }; kind = k }
                         }
                     }
-                    stack += Frame(name, kind, header, line)
+                    stack += Frame(name, kind, line)
                     boundary = i
                 }
                 '}' -> {
@@ -161,27 +111,18 @@ class ComposeStatePrepareTest {
                         unbalanced = true
                     } else {
                         val f = stack.removeAt(stack.size - 1)
-                        if (f.kind == "object" && f.name != null && STATE.containsMatchIn(f.own)) objects += Found(f.name, f.line)
-                        if (FUN_PREPARE.containsMatchIn(f.header)) prepares += Prepare(owner(), f.all.toString())
-                        if (FUN_ONCREATE.containsMatchIn(f.header)) onCreates += f.all.toString()
-                        if (FUN_DEFERRED.containsMatchIn(f.header)) deferred += f.all.toString()
+                        if ((f.kind == "object" || f.kind == "companion") && f.name != null && STATE.containsMatchIn(f.own)) plain += Found(f.name, f.line)
+                        if ((f.kind == "object" || f.kind == "companion") && f.name != null && SAFE_STATE.containsMatchIn(f.own)) safe += Found(f.name, f.line)
                     }
                     boundary = i
                 }
                 ';' -> boundary = i
                 '\n' -> line++
             }
-            if (c != '{' && c != '}') {
-                stack.last().own.append(c)
-                for (f in stack) f.all.append(c)
-                if (c == 'f' && s.startsWith("fun", i)) {
-                    val m = PREPARE_EXPR.toPattern().matcher(s).region(i, s.length)
-                    if (m.lookingAt()) prepares += Prepare(owner(), m.group())
-                }
-            }
+            if (c != '{' && c != '}') stack.last().own.append(c)
         }
         if (stack.size != 1) unbalanced = true
-        return Scan(objects, prepares, onCreates, deferred, unbalanced)
+        return Scan(plain, safe, unbalanced)
     }
 
     /** A Kotlin source with comments and the insides of string and character literals replaced by spaces (newlines kept). */
@@ -237,16 +178,10 @@ class ComposeStatePrepareTest {
     }
 
     private companion object {
-        const val ALLOW = "src/test/resources/compose-state-prepare-allow.txt"
         val STATE = Regex("""\b(?:mutableStateOf|mutableIntStateOf|mutableLongStateOf|mutableFloatStateOf|mutableDoubleStateOf|mutableStateListOf|mutableStateMapOf|mutableStateSetOf|derivedStateOf)\b""")
-        val REF = Regex("""\b([A-Z]\w*)\.\w+""")
+        val SAFE_STATE = Regex("""\b(?:objectStateOf|objectIntStateOf|objectStateMapOf)\b""")
         val DECL = Regex("""\b(companion\s+object|object|class|interface)\b\s*(\w*)""")
         val BAD_AFTER = Regex("""\b(fun|val|var|class|object|interface|import|typealias)\b|[=;]""")
         val PARENS = Regex("""\([^()]*\)""")
-        val FUN_PREPARE = Regex("""\bfun\s+prepare\s*\(""")
-        val FUN_ONCREATE = Regex("""\bfun\s+onCreate\s*\(""")
-        val FUN_DEFERRED = Regex("""\bfun\s+prepareAfterFirstFrame\s*\(""")
-        val DEFERRED_CALL = Regex("""\bprepareAfterFirstFrame\s*\(\s*\)""")
-        val PREPARE_EXPR = Regex("""fun\s+prepare\s*\(\s*\)\s*=\s*[^\n]*""")
     }
 }

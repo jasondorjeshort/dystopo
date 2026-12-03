@@ -34,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,6 +85,7 @@ import io.github.jasondorjeshort.dystopo.horizon.TownRim
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import java.time.LocalDate
 import kotlin.math.hypot
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T308: whether the Horizon view is open (Settings › Navigation and tracking › "Horizon view ›", `POST /horizon/ui?open=1`
@@ -94,14 +94,14 @@ import kotlin.math.hypot
  */
 object HorizonUi {
     /** Whether a sky view is open; T326 (wave 45's choice (i)): true for either, the Horizon view or the Panorama ([view]). */
-    var open by mutableStateOf(false)
+    var open by objectStateOf(false)
         private set
 
     /**
      * T326: which sky view shows while [open]: the Horizon view (the round plot) or the Panorama (`app/panorama/`). The
      * switch sets it ([show]); [close] returns it to the Horizon view, so the settings row and "Sky from here" open that.
      */
-    var view by mutableStateOf(io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON)
+    var view by objectStateOf(io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON)
         private set
 
     /** T326: shows sky view [v] (the switch, main thread): the place and a pick stay; opening is [open]'s or [openAt]'s. */
@@ -116,13 +116,13 @@ object HorizonUi {
     }
 
     /** The peak a tap on its label or its row picked (its name and bearing), or null. */
-    var selected by mutableStateOf<String?>(null)
+    var selected by objectStateOf<String?>(null)
 
     /** The day the Sun layer shows: null for today at the point (debug: `POST /horizon?date=`). */
-    var date by mutableStateOf<LocalDate?>(null)
+    var date by objectStateOf<LocalDate?>(null)
 
     /** A scroll of the control area a debug route asked for (px from its top), done once. */
-    var scrollTo by mutableStateOf<Int?>(null)
+    var scrollTo by objectStateOf<Int?>(null)
 
     @Volatile var drawn: Map<String, Any?>? = null
 
@@ -136,13 +136,13 @@ object HorizonUi {
     @Volatile var names: List<PlacedName> = emptyList()
 
     /** T309: the keys of the names last drawn, as Compose state (the list's bold rows read it; written from the draw only on a change). */
-    var namedKeys by mutableStateOf<Set<String>>(emptySet())
+    var namedKeys by objectStateOf<Set<String>>(emptySet())
 
     /** T419: the towns the round plot last named (`HorizonData.townKey`), for `GET /horizon` `towns.named` and `drawn.townsDrawn`. */
     @Volatile var townNames: List<io.github.jasondorjeshort.dystopo.horizon.TownView> = emptyList()
 
     /** T312: the flight a tap on its dot, its name or its row picked (its hex code), whose card shows; or null. */
-    var selectedFlight by mutableStateOf<String?>(null)
+    var selectedFlight by objectStateOf<String?>(null)
 
     /** T312: the flights as last drawn: each dot, its name's box when named (the plot's taps and `drawn` read them). */
     @Volatile var flightMarks: List<FlightMark> = emptyList()
@@ -153,7 +153,7 @@ object HorizonUi {
      * the switch's "Map" let it go. T321: also a picked peak's "View from here" ([viewFrom]) and the switch's "Horizon" with a place
      * selected on the map (`ViewSwitch.openAtSelection`); with nothing selected the switch opens at the fix.
      */
-    var point by mutableStateOf<io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?>(null)
+    var point by objectStateOf<io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?>(null)
         private set
 
     /**
@@ -161,7 +161,7 @@ object HorizonUi {
      * activity (down while Flying). In memory only: the app restarts following the activity again. Not a setting (ADR 0044:
      * one practice, the view follows the activity, overridden in place).
      */
-    var lookOverride by mutableStateOf<Boolean?>(null)
+    var lookOverride by objectStateOf<Boolean?>(null)
 
     /** T424: when the view was last opened (`elapsedRealtime`), and its first frames: what the plot drew, for `drawn.firstFrames`. */
     @Volatile private var openedMs = 0L

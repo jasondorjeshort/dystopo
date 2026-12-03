@@ -25,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,6 +45,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T145: Settings › About and advanced › Report a problem, on every build. Lists the kept reports ([Reports], newest
@@ -163,13 +163,13 @@ object ReportUi {
     /** What the row reads on a worker: the list and the report on show. */
     data class Loaded(val items: List<Item>, val open: Open?)
 
-    var selected by mutableStateOf<String?>(null)
-    var revision by mutableStateOf(0)
-    var items by mutableStateOf<List<Item>?>(null)
-    var open by mutableStateOf<Open?>(null)
-    var message by mutableStateOf<String?>(null)
+    var selected by objectStateOf<String?>(null)
+    var revision by objectStateOf(0)
+    var items by objectStateOf<List<Item>?>(null)
+    var open by objectStateOf<Open?>(null)
+    var message by objectStateOf<String?>(null)
     /** T258: the line under Send diagnostics. */
-    var dumpMessage by mutableStateOf<String?>(null)
+    var dumpMessage by objectStateOf<String?>(null)
 
     /** T258: Send diagnostics' line, from any thread. */
     fun sayDump(line: String) {
@@ -177,8 +177,8 @@ object ReportUi {
     }
 
     /** T301: the dump the dialog saved (Share and Open GitHub issue show under it), and the line after one of them. */
-    var dumpSaved by mutableStateOf<DiagnosticDump.Saved?>(null)
-    var dumpAction by mutableStateOf<String?>(null)
+    var dumpSaved by objectStateOf<DiagnosticDump.Saved?>(null)
+    var dumpAction by objectStateOf<String?>(null)
 
     /** T301: [DiagnosticDump.save]'s answer, from any thread: null when a new dump starts, the saved one after the save. */
     fun dumpReady(s: DiagnosticDump.Saved?) {

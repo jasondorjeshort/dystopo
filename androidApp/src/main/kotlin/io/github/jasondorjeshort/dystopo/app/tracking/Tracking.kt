@@ -7,7 +7,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -41,6 +40,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * Track recording for the app process (T31, T40): the durable [TrackStore] (SQLDelight, `tracks.db`
@@ -1241,13 +1241,13 @@ class Tracking private constructor(private val app: DystopoApp) {
  * [tracking] arrives.
  */
 internal object TrackingUiState {
-    var ui by mutableStateOf(Tracking.UiState())
+    var ui by objectStateOf(Tracking.UiState())
 
     /** T229: the tracker once built (main thread); null until then. */
-    var tracking by mutableStateOf<Tracking?>(null)
+    var tracking by objectStateOf<Tracking?>(null)
 
     /** T229: a recording asked for before [tracking] was ready waits ([Tracking.once]): the Record chip says "Starting". */
-    var starting by mutableStateOf(false)
+    var starting by objectStateOf(false)
 
     /** Forces creation now (call from the main thread, before the first composition). */
     fun prepare() {}

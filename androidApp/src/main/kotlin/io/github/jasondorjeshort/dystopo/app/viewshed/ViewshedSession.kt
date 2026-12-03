@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -20,6 +19,7 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T182: "What can I see from here" on the phone: [start] from a long-pressed point or [startAtPosition] from the fix,
@@ -84,29 +84,29 @@ object ViewshedSession {
     val overlay = ViewshedOverlay()
 
     /** The sheet is up (a viewshed asked for and not closed). */
-    var open by mutableStateOf(false)
+    var open by objectStateOf(false)
         private set
 
     /** A sweep is running. */
-    var running by mutableStateOf(false)
+    var running by objectStateOf(false)
         private set
 
     /** The range the running or last sweep looks, km. */
-    var rangeKm by mutableStateOf(AppSettings.viewRangeKm)
+    var rangeKm by objectStateOf(AppSettings.viewRangeKm)
         private set
 
-    var done by mutableStateOf<Done?>(null)
+    var done by objectStateOf<Done?>(null)
         private set
 
     /** What went wrong with the last request (no DEM there, no fix), shown in the sheet; null when fine. */
-    var error by mutableStateOf<String?>(null)
+    var error by objectStateOf<String?>(null)
         private set
 
-    var sort by mutableStateOf(PeakSort.DISTANCE)
+    var sort by objectStateOf(PeakSort.DISTANCE)
         private set
 
     /** The peak the sheet's tap showed on the map, or null. */
-    var selected by mutableStateOf<PeakView?>(null)
+    var selected by objectStateOf<PeakView?>(null)
         private set
 
     @Volatile var requests = 0

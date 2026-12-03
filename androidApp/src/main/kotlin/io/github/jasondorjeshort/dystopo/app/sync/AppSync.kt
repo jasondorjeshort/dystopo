@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -68,7 +68,7 @@ class AppSync private constructor(private val app: DystopoApp) {
         private set
 
     /** Fields edited on two devices, newest first, as JSON maps ([io.github.jasondorjeshort.dystopo.sync.Conflict.json] plus `seenAt`); observable by Compose. */
-    var conflicts by mutableStateOf<List<Map<String, Any?>>>(emptyList())
+    var conflicts by objectStateOf<List<Map<String, Any?>>>(emptyList())
         private set
 
     /** Conflicts found since install (the list keeps the newest [MAX_CONFLICTS]). */

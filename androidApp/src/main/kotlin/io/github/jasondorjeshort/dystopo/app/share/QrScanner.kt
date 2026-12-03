@@ -47,6 +47,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import java.util.concurrent.Executors
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T57: the in-app QR scanner ("Scan QR code" on the Share screen). CameraX (Apache-2.0) delivers the
@@ -55,7 +56,7 @@ import java.util.concurrent.Executors
  * user then taps Sync. Anything else read is shown and ignored.
  */
 object ScanUi {
-    var visible by mutableStateOf(false)
+    var visible by objectStateOf(false)
 
     @Volatile var frames = 0L
         private set

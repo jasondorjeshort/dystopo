@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -24,6 +23,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
 
 /**
  * T213: the stretches where the user's own tracks leave the mapped trails ([TrailDivergence]), kept on the phone.
@@ -61,7 +61,7 @@ object DivergenceStore {
     private val lock = Any()
 
     /** Bumped on the main thread after the records or the dismissals change (Compose state). */
-    var revision by mutableIntStateOf(0)
+    var revision by objectIntStateOf(0)
         private set
 
     @Volatile var records: List<Divergence> = emptyList()

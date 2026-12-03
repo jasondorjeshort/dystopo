@@ -14,7 +14,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.aircraft.AdsbLolSource
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftFetch
@@ -65,6 +64,7 @@ import java.net.HttpURLConnection
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T311: the Flights layer on the map (Settings › Map options › Flight tracking, off by default). While it is on and the
@@ -624,8 +624,8 @@ object AircraftLayer {
 
 /** T311: the Flights layer's Compose state, made on the main thread at its first read in composition (a `*UiState`, T226). */
 object AircraftUiState {
-    var revision by mutableStateOf(0)
-    var selected by mutableStateOf<String?>(null)
+    var revision by objectStateOf(0)
+    var selected by objectStateOf<String?>(null)
 
     /** Touches the state on the main thread before the first composition (`MainActivity.onCreate`). */
     fun prepare() {

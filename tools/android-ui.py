@@ -93,6 +93,12 @@ Parts:
                T129/T139: the three newer fixtures announce tags derived from --apk's versionName (one, two and
                three patch steps above it), listed in the report's `offeredTags` with `derived`; T143: so do the two
                quiet ones (one patch step below --prev-apk's and below --apk's versionName).
+  coldupdate   (T440, debug build: --serial, --port, --mock-port, --cold-runs 10) a cold start with an update check in
+               flight, ten times: force-stop, start cold, POST /update/check (wait=0) as soon as the debug server answers,
+               against a mock releases API announcing the installed debug APK as newer, so the check downloads and hashes
+               it while the first compositions run and the updater is made; it ends refused (not a higher versionCode),
+               shown on the map. Each run: the check ended, the process that started is still running, no crash of the
+               app since its start (before T440: "Reading a state that was created after the snapshot was taken").
   permissions  fresh installs with no permission granted in advance: location allowed (the dialog's "While using
                the app") and denied ("Don't allow": the app keeps working, "Download the map around me" says why it
                cannot), then notifications at the first recording (API 33+): allowed (the recording notification is
@@ -169,7 +175,7 @@ debug = _load("android_debug", "android_debug.py")
 firstrun = _load("android_firstrun", "android-firstrun.py")  # Device, settle_map, contour_share, fresh_install
 # T303: the release parts drive the release build (its own id); routes, search and bothunits drive the debug build, whose
 # id carries the .debug suffix. main() calls use_package for those. The ids live in android_debug.py.
-DEBUG_PARTS = ("routes", "search", "bothunits", "flights", "horizonflights")  # T311: flights; T312: horizonflights
+DEBUG_PARTS = ("routes", "search", "bothunits", "flights", "horizonflights", "coldupdate")  # T311: flights; T312: horizonflights; T440: coldupdate
 PACKAGE = debug.RELEASE_PACKAGE
 ACTIVITY = debug.activity(PACKAGE)
 EXTERNAL = f"/sdcard/Android/data/{PACKAGE}/files"
@@ -5389,6 +5395,95 @@ def part_update(args):
                       updaterLog=log.path, updaterLines=log.lines()[-60:])
 
 
+
+# --- a cold start with an update check in flight (T440) ------------------------------------------------------------
+
+COLD_UPDATE_DONE = ("refused", "failed", "up_to_date", "ready")
+SNAPSHOT_CRASH = "created after the snapshot was taken"  # finding 2026-12-02-updater-state-read-before-it-exists-crashes-a-cold-start
+
+
+def part_coldupdate(args):
+    """T440 (debug build: --serial, --port, --mock-port; --cold-runs, default 10): a cold start with an update check in
+    flight, --cold-runs times. Each run force-stops the app, starts it cold, takes the debug port and token from logcat as
+    soon as the server announces them and asks `POST /update/check` at once (`wait=0`) against a mock releases API (as the
+    `update` part's) that announces the installed debug APK itself as a newer release, so the check downloads and hashes
+    it while the map's first compositions run and the launch's `updater` stage makes the updater; the package check then
+    refuses it (not a higher versionCode), and the refusal shows on the map. Before T440 the updater's Compose state made on
+    another thread while a composition's snapshot was open crashed that composition ("Reading a state that was created
+    after the snapshot was taken", seen once in seven cold starts). A run passes when the check ends (refused, or any
+    other end), the process that started is the one still running, and the crash buffer holds nothing of the app since its
+    start. The refusal is acknowledged and the updater reset after each run."""
+    out_dir = os.path.abspath(args.out)
+    os.makedirs(out_dir, exist_ok=True)
+    dev = firstrun.Device(args.serial, out_dir)
+    exe = debug.adb_path()
+    path = dev.shell("pm", "path", PACKAGE, check_ok=False)
+    base = next((l.split(":", 1)[1].strip() for l in path.splitlines() if l.startswith("package:") and l.strip().endswith("base.apk")), None)
+    if not base:
+        return fail(f"the debug build ({PACKAGE}) is not installed on {args.serial}")
+    apk = os.path.join(out_dir, "installed-debug.apk")
+    dev.adb("pull", base, apk, timeout=300)
+    mock = MockReleases(args.mock_port)
+    ann = mock.announce("v99.0.0-alpha", apk, code=2_000_000_000)
+    runs = []
+    try:
+        for i in range(1, args.cold_runs + 1):
+            t0 = time.time()
+            dev.shell("am", "force-stop", PACKAGE, check_ok=False)
+            since = debug.device_now(exe, args.serial)
+            dev.shell("am", "start", "-n", ACTIVITY, check_ok=False)
+            r = {"run": i}
+            try:
+                _, token = debug.bootstrap(exe, args.serial, args.port, since=since)
+                pid = app_pid(dev)
+                r["endpointS"] = round(time.time() - t0, 1)
+                base_url = f"http://127.0.0.1:{args.port}"
+
+                def call(method, route):
+                    req = urllib.request.Request(base_url + route, method=method, headers={"X-Dystopo-Token": token})
+                    with urllib.request.urlopen(req, timeout=60) as resp:
+                        return json.loads(resp.read().decode("utf-8") or "null")
+
+                st = call("POST", "/update/check?wait=0&api=" + urllib.parse.quote(mock.api, safe=""))
+                r["checkAskedS"] = round(time.time() - t0, 1)
+                phases = [((st or {}).get("state") or {}).get("phase")]
+                deadline = time.time() + 180
+                while time.time() < deadline and phases[-1] not in COLD_UPDATE_DONE:
+                    time.sleep(0.5)
+                    ph = ((call("GET", "/update") or {}).get("state") or {}).get("phase")
+                    if ph != phases[-1]:
+                        phases.append(ph)
+                time.sleep(2)  # the map's offer recomposes with the end of the check
+                upd = call("GET", "/update") or {}
+                r.update(phases=phases, message=(upd.get("state") or {}).get("message"), offer=(upd.get("overlay") or {}).get("shown"),
+                         downloaded=mock.downloaded_apk(), png=dev.screencap(f"cold-{i:02d}")[0])
+                call("POST", "/update/ack")
+                call("POST", "/update/reset")
+                still = app_pid(dev)
+                crash = debug.launch_crash(exe, args.serial, since, PACKAGE, out_dir)
+                r.update(pid=pid, pidAfter=still)
+                problems = []
+                if phases[-1] not in COLD_UPDATE_DONE:
+                    problems.append(f"the check did not end within 180 s (phases {phases})")
+                if not still or still != pid:
+                    problems.append(f"the process that started ({pid}) is not the one running ({still})")
+                if crash:
+                    problems.append(f"the app crashed: {crash}" + (" (the snapshot read of T440)" if SNAPSHOT_CRASH in crash else ""))
+                r["ok"] = not problems
+                if problems:
+                    r["error"] = "; ".join(problems)
+            except Exception as e:
+                crash = debug.launch_crash(exe, args.serial, since, PACKAGE, out_dir)
+                r.update(ok=False, error=f"{type(e).__name__}: {e}" + (f"; the app crashed: {crash}" if crash else ""))
+            r["seconds"] = round(time.time() - t0, 1)
+            runs.append(r)
+            print(f"[ui] coldupdate run {i}: {'ok' if r['ok'] else r.get('error')} ({r['seconds']} s)", file=sys.stderr)
+    finally:
+        mock.close()
+    passed = sum(1 for r in runs if r["ok"])
+    return {"ok": passed == len(runs) and len(runs) == args.cold_runs, "runs": len(runs), "passed": passed, "announced": ann,
+            "steps": runs, **({} if passed == len(runs) else {"error": f"{len(runs) - passed} of {len(runs)} cold starts failed"})}
+
 # --- diagnostics (T143) ---------------------------------------------------------------------------------------
 
 DIAG_NOW = ["Max heap", "Heap used now", "Peak since launch", "Native heap", "PSS", "Phone memory free", "Map renders", "Trims",
@@ -5558,7 +5653,8 @@ PARTS = {"strings": part_strings, "routes": part_routes, "search": part_search, 
          "upgrade": part_upgrade, "update": part_update, "network": part_network, "matrix": part_matrix, "permissions": part_permissions,
          "background": part_background, "recenter": part_recenter, "bothunits": part_bothunits, "diagnostics": part_diagnostics,
          "flights": part_flights,  # T311
-         "horizonflights": part_horizonflights}  # T312
+         "horizonflights": part_horizonflights,  # T312
+         "coldupdate": part_coldupdate}  # T440
 
 
 def main():
@@ -5568,7 +5664,8 @@ def main():
     ap.add_argument("--apk", default="", help="the release APK (default: the build's split for the device's ABI; universal for strings)")
     ap.add_argument("--prev-apk", default="", help="upgrade, update: the previous published release's APK")
     ap.add_argument("--new-apk", default="", help="update: a build of this branch with a higher versionCode than --apk (same key)")
-    ap.add_argument("--mock-port", type=int, default=9171, help="update: port of the mock releases API on 127.0.0.1 (the emulator's 10.0.2.2)")
+    ap.add_argument("--mock-port", type=int, default=9171, help="update, coldupdate: port of the mock releases API on 127.0.0.1 (the emulator's 10.0.2.2)")
+    ap.add_argument("--cold-runs", type=int, default=10, help="coldupdate: cold starts with an update check in flight (T440)")
     ap.add_argument("--dem", default=os.path.join(REPO, "out", "rainier-dem.pmtiles"))
     ap.add_argument("--osm", default=os.path.join(REPO, "out", "rainier-outdoors.pmtiles"))
     ap.add_argument("--drive-dem", default=os.path.join(REPO, "out", "montblanc-dem.pmtiles"), help="features: the drive step's DEM pack (T288)")

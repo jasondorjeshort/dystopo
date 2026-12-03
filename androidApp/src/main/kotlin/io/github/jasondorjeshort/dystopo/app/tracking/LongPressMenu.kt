@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +38,7 @@ import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
 import io.github.jasondorjeshort.dystopo.horizon.SightKind
 import io.github.jasondorjeshort.dystopo.horizon.SightLine
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T91: what a long-press on the map offers. Before, a long-press always started a route (T45); now it
@@ -85,7 +85,7 @@ import io.github.jasondorjeshort.dystopo.horizon.SightLine
  * "Cannot tell from here"; worked out off the main thread. `GET /map/longpress` › `sight` has the answer and its figures.
  */
 object LongPressMenu {
-    private var pointState by mutableStateOf<Pair<Double, Double>?>(null)
+    private var pointState by objectStateOf<Pair<Double, Double>?>(null)
 
     /** The long-pressed point the card is open for, or null. T188: opening the card at a point starts its sun line. */
     var point: Pair<Double, Double>?
@@ -114,14 +114,14 @@ object LongPressMenu {
      * T188: the card's sun line for the open point ([SunPoint]: when the sun reaches it and leaves it on the terrain, the
      * day of [SunShade.answerDate]); `working` while the horizon sweep runs on its own thread.
      */
-    var sun by mutableStateOf<SunPoint.Answer?>(null)
+    var sun by objectStateOf<SunPoint.Answer?>(null)
         private set
     private val sunRuns = java.util.concurrent.atomic.AtomicInteger()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     // T197: the card's "I am at <name>, <height>" for the open point: worked out on its own thread when the card opens.
     /** The known height the press is on, offered as an action; null while none (or while it is worked out). */
-    var known by mutableStateOf<KnownHeight?>(null)
+    var known by objectStateOf<KnownHeight?>(null)
         private set
     @Volatile private var knownInfo: Map<String, Any?>? = null
     private val knownRuns = java.util.concurrent.atomic.AtomicInteger()
@@ -130,11 +130,11 @@ object LongPressMenu {
     const val FINGER_DP = 24.0
 
     /** T251: the card's first line when the press is on the position marker (what the marker is), else null. T383: or on any mark. */
-    var mark by mutableStateOf<String?>(null)
+    var mark by objectStateOf<String?>(null)
         private set
 
     /** T383: the help key beside [mark] (`map.marks` for the position), null with no mark or no help for its kind. */
-    var markHelp by mutableStateOf<String?>(null)
+    var markHelp by objectStateOf<String?>(null)
         private set
 
     /** T383: the marks under the press, in their order of precedence (`GET /map/longpress` › `marksUnder`). */
@@ -145,7 +145,7 @@ object LongPressMenu {
      * T399: the named mark's own id when the card can act on it (a waypoint's, [MapMarks.Mark.idProp]), else null; with it,
      * [markActions] puts the waypoint's Rename and Delete on the card.
      */
-    var markId by mutableStateOf<String?>(null)
+    var markId by objectStateOf<String?>(null)
         private set
 
     /** T399: the trip open in the editor when the mark is one of its waypoints (its Delete removes it from that trip). */
@@ -264,7 +264,7 @@ object LongPressMenu {
 
     // T334: "Can I see it from here?", the card's line for the open point, worked out on its own thread when the card opens.
     /** The card's sight line: null while there is no fresh fix (no line drawn), else its text, [SightUi.working] until it is known. */
-    var sight by mutableStateOf<SightUi?>(null)
+    var sight by objectStateOf<SightUi?>(null)
         private set
     @Volatile private var sightInfo: Map<String, Any?>? = null
     private val sightRuns = java.util.concurrent.atomic.AtomicInteger()

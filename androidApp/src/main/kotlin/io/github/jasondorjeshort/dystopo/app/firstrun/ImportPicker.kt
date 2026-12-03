@@ -7,12 +7,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import java.io.File
 import java.io.FileInputStream
+import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
 
 /**
  * T79: "Import pack files": the system file picker (several files at once: the `-dem.pmtiles` and the
@@ -23,7 +23,7 @@ import java.io.FileInputStream
  */
 object ImportPicker {
     /** Picker requests; the host launches once per new value. */
-    var requests by mutableIntStateOf(0)
+    var requests by objectIntStateOf(0)
     private var handled = 0
     @Volatile var launches = 0
         private set

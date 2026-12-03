@@ -17,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +32,7 @@ import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
 import io.github.jasondorjeshort.dystopo.model.Activity
 import io.github.jasondorjeshort.dystopo.model.ActivityProfile
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T172: the recording settings the user sets per [Activity] (ADR 0044; the research of 2026-10-30,
@@ -189,20 +189,20 @@ object ActivityPicker {
     const val MODE = "mode"
 
     /** Null: closed. Compose state, main thread. */
-    var target by mutableStateOf<String?>(null)
+    var target by objectStateOf<String?>(null)
 
     /** The name of the track [target] names, for the panel's title. */
-    var targetName by mutableStateOf<String?>(null)
+    var targetName by objectStateOf<String?>(null)
 
     /** The activity the panel marks. */
-    var marked by mutableStateOf<Activity?>(null)
+    var marked by objectStateOf<Activity?>(null)
 
     /** The last choice (`GET /tracks/picker`). */
     @Volatile var lastChoice: Map<String, Any?>? = null
         private set
 
     /** T263: the activity chip opened the panel, unfolding the track bar if [unfolded]; [close] folds it again. */
-    var openedByChip by mutableStateOf(false)
+    var openedByChip by objectStateOf(false)
         private set
     private var unfolded = false
 
@@ -210,7 +210,7 @@ object ActivityPicker {
      * T263: a recording started by Record without the picker, for the panel to ask what a new recording asks once (the
      * notification permission, the battery exemption); the panel takes it ([ActivityPickerPanel]).
      */
-    var startedUnasked by mutableStateOf(false)
+    var startedUnasked by objectStateOf(false)
         internal set
 
     /**

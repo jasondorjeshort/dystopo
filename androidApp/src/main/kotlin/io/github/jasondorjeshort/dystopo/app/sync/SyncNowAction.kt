@@ -41,6 +41,7 @@ import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 private val Link = Color(0xFF2C7BB6)
 private val Ink = Color(0xFF2B2420)
@@ -51,8 +52,8 @@ private val Warn = Color(0xFFB5541C)
 
 /** The sync status sheet's state (T51): open or not, and the last status read off the main thread. */
 object SyncUi {
-    var visible by mutableStateOf(false)
-    var status by mutableStateOf<Map<String, Any?>?>(null)
+    var visible by objectStateOf(false)
+    var status by objectStateOf<Map<String, Any?>?>(null)
         private set
 
     /** Re-reads [AppSync.status] in the background (cheap; the sheet calls it on open and after a sync). */

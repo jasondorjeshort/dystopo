@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -33,6 +32,7 @@ import org.maplibre.android.geometry.LatLngBounds
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.roundToLong
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * The route being planned on the map: long-press once for the start, again for the end; the route is
@@ -70,28 +70,28 @@ object RouteSession {
      * idle, start (waiting for the end), planning, route, failed; T114: waitingFix (a route to here waits for the first
      * fix), noLocation (the same while location is off), pickStart (Choose on map: the next long-press is the start).
      */
-    var phase by mutableStateOf("idle")
+    var phase by objectStateOf("idle")
         private set
-    var message by mutableStateOf<String?>(null)
+    var message by objectStateOf<String?>(null)
         private set
-    var mode by mutableStateOf(TravelMode.HIKE)
+    var mode by objectStateOf(TravelMode.HIKE)
         private set
-    var plan by mutableStateOf<PlannedRoute?>(null)
+    var plan by objectStateOf<PlannedRoute?>(null)
         private set
 
     /**
      * T285 (ADR 0063 Decision 7): the drive's fuel against its least-time route, for the plan [SessionFuel.planId]; null off
      * drives and while nothing is planned. Written on the main thread ([ui]); the second plan runs on [compareWorker].
      */
-    var fuel by mutableStateOf<SessionFuel?>(null)
+    var fuel by objectStateOf<SessionFuel?>(null)
         private set
 
     /** T276: the route's kind; null on foot while nothing is planned or a route is planning (no foot chip is lit). */
-    var tripKind by mutableStateOf<TripKind?>(null)
+    var tripKind by objectStateOf<TripKind?>(null)
         private set
 
     /** T276: why the route has [tripKind] (`GET /route` `ui.tripKindReason`). */
-    var kindReason by mutableStateOf<KindReason?>(null)
+    var kindReason by objectStateOf<KindReason?>(null)
         private set
 
     /** T276: the planned route's share in town on foot ([TripKinds.townShare]); null when not known. */
@@ -124,23 +124,23 @@ object RouteSession {
     }
 
     /** T102: the route card's list of turn directions is open (the "Directions" action, `POST /nav/directions?open=1`). */
-    var directionsOpen by mutableStateOf(false)
+    var directionsOpen by objectStateOf(false)
 
     /** T102: the directions the card counts and lists: the plan's at the default detail level. */
     fun shownDirections(p: PlannedRoute): List<io.github.jasondorjeshort.dystopo.routing.Instruction> =
         io.github.jasondorjeshort.dystopo.routing.Directions.shown(p.instructions)
 
     /** T114: the route's ends as the card names them (a fix or a placed point); Compose state mirrored from [fromEnd], [toEnd]. */
-    var from by mutableStateOf<RouteOrigin.End?>(null)
+    var from by objectStateOf<RouteOrigin.End?>(null)
         private set
-    var to by mutableStateOf<RouteOrigin.End?>(null)
+    var to by objectStateOf<RouteOrigin.End?>(null)
         private set
 
     /** T114: the From choices (Your location, Choose on map, Swap) are open under the From line. Main thread. */
-    var fromOpen by mutableStateOf(false)
+    var fromOpen by objectStateOf(false)
 
     /** T217: the card's three-dot overflow is open (Compose state; `POST /route/more?open=` sets it). */
-    var moreOpen by mutableStateOf(false)
+    var moreOpen by objectStateOf(false)
 
     @Volatile private var fromEnd: RouteOrigin.End? = null
     @Volatile private var toEnd: RouteOrigin.End? = null

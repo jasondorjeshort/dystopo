@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +43,7 @@ import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.boundaries.Country
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T142 ("Choose a country" in the Offline areas sheet; the owner's answer of 2026-10-25, ADR 0041 §5): the bundled
@@ -84,7 +84,7 @@ object CountrySizes {
         private set
 
     /** Bumped on the main thread when [entries] changes, so the list recomposes. */
-    var revision by mutableStateOf(0)
+    var revision by objectStateOf(0)
         private set
 
     /** The codes to measure, in order (the rows shown, or a route's); the worker idles when all are measured. */
