@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-03
+
+- T438: The v0.1.53 sweep's two reds: the download-retry step and twelve new a11y findings; the stalled diff
+
 ### 2026-12-02
 
 - T432: Routes inside a tile area: layer A per area and end discs (ADR 0073, task 3, taken first)
