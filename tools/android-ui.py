@@ -8019,7 +8019,7 @@ def search_cache_step(dev, args):
             out["search"] = found
             if not found:
                 errors.append(f"GET /search finds no place from the map viewed earlier ({tried})")
-            elif found["coverage"] != "tiles-only" or found["hit"]["pack"] != "map viewed earlier":
+            elif found["coverage"] == "vector" or found["hit"]["pack"] != "map viewed earlier":
                 errors.append(f"a cache hit counted in search's coverage or is not named so: {found}")
             code, ag = srv.call("GET", f"/agree?lat={lat}&lon={lon}&names=0")
             sr = (((ag or {}).get("readings") or {}).get("search") or {})

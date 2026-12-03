@@ -201,7 +201,7 @@ object SearchRoutes {
             }
         }
         seeded = keys
-        return linkedMapOf("pack" to name, "prefix" to prefix, "copied" to copied, "tiles" to keys.size, "bytes" to bytes, "ms" to System.currentTimeMillis() - t0)
+        return linkedMapOf("pack" to name, "prefix" to prefix, "copied" to copied.mapKeys { it.key.toString() }, "tiles" to keys.size, "bytes" to bytes, "ms" to System.currentTimeMillis() - t0)
     }
 
     /** T439: the tiles [seedViewed] put in the cache removed, as an eviction does. */
