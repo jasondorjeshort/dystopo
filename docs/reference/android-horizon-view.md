@@ -84,8 +84,8 @@ position, ±3 km" (the accuracy in the user's units) in place of "Your location"
 age ("Last fix 1 h ago"; both: "Approximate position, ±3 km, 1 h ago"); the Panorama then shows the line too (at the
 fix it otherwise shows none), and the List. With every layer off the plot shows the skyline alone.
 
-**The terrain's horizon** is T307's: `Horizon.sweep` at the position (1 degree bearings, eye height 1.7 m, 30 km), on a
-thread of its own, kept with the terrain it read until the position moves 100 m. T415: while the view follows a moving
+**The terrain's horizon** is T307's: `Horizon.sweep` at the position (1 degree bearings, eye height 1.7 m, out to the view
+range: T430, ADR 0077), on a thread of its own, kept with the terrain it read until the position moves 100 m. T415: while the view follows a moving
 fix it never clears: the last skyline, its names, the sun and the satellites stay drawn until the next sweep and its peak
 names are ready, then swap in one frame (only the first sweep after opening shows "Working out..."). The sweeps are
 paced (`shared/.../horizon/SweepPacing.kt`): one at a time, the latest position winning; the next no sooner than 1.5
@@ -151,7 +151,8 @@ Peak, Chutla Peak, Osborne Mountain, Mount Rainier); T309's figures are in its m
 
 **Peak names from the online map** (T403; `horizon/OnlinePeaks.kt`; the owner, 2026-11-29: "Get them from openfreemap or
 osm, but cache for offline download", ADR 0060's line "Peak names for a view"). The Horizon view and the viewshed
-(`HorizonData.readPeaksAt(..., online = true)`; not the Panorama yet) hand the tiles no open map and no area answered
+(`HorizonData.readPeaksAt` with the resolver's `NAMES` purpose; T430: the Panorama too, its kept row "Seen from the
+Panorama, 100 km around ...") hand the tiles no open map and no area answered
 (`PeakRead.unanswered`, `Viewshed.readPeaks`' bands: about 110 tiles at 30 km, 240 at 100 km) to `OnlinePeaks.read`, an
 offline download the press starts: the tiles the online cache holds are taken first with no request
 (`OnlineFetcher.cachedOnly`); before any request it is refused with a sentence when no online source is in use, mobile
@@ -192,7 +193,9 @@ each zoom from z11 down to z6 over the whole range for the names the bands misse
 same name within 1.5 km is one peak). Those tiles are thinned, so the names are the larger peaks, those the map showed.
 The line ends "Names from the map viewed earlier." (after the others: "... the offline map wide and the map viewed
 earlier."); `GET /horizon` `peaks.sources` kind `cache` and `peaks.cacheZooms`, the coarser zooms the last offline read
-found cached tiles at. Online nothing changes (the T403 read above). The elevation was already read from the cache
+found cached tiles at. T430 (ADR 0077 decision 3): the cache is a member online too: after the T403 read where it runs (that
+read takes the cached tiles first and keeps them), otherwise (from the air, a refused read, or every tile answered) after the
+offline sources with its coarser tiles, so on in-flight Wi-Fi the views name what the map drew. The elevation was already read from the cache
 offline (T340's online member answers from the fetcher's cache first, its tiles at whatever zoom it holds, overzoomed
 down to the source's first zoom: z8 for the public sources, z6 for a server); T425 names it: with no network the terrain
 line reads "from the map viewed earlier" and ", coarse" where the finest cached zoom that answered has cells wider than
@@ -200,6 +203,32 @@ line reads "from the map viewed earlier" and ", coarse" where the finest cached 
 `viewedCellM`). Aloft the cache holds what the map showed along the way, so the far windows are often partly empty
 (`horizon.terrain.missing`). The sweep's `features-sky` step `peaks-viewed` (the map viewed around the Jungfrau at z6 to
 z10, then airplane mode; frames `horizon-viewed-earlier`, `panorama-viewed-earlier`).
+
+**One range, one names rule; the cross-check** (T430, ADR 0077 decisions 3 to 5; finding
+`2026-12-02-the-views-read-different-positions-and-names`). The owner on a plain beside an airport: no mountains in the Horizon
+view while the Panorama named peaks 63 miles away. On the ground both sky views now read to the view range (`viewRange`,
+Settings > Map > View range: 10, 30 or 100 km; `HorizonData.viewRangeM`, `Gnss.groundRangeM`), the names within it at one zoom
+(`HorizonData.namesZoom`, `Viewshed.peakZoom`), by one rule: the source resolver (`shared/.../packs/Holdings.kt`
+`Holdings.resolve`) gives each reader its ordered members and network policy per purpose: `terrain` (maps, areas' held cells,
+the cache, the online source; ADR 0066), `names` (maps and areas in the lookup's order, the world overview, the cache, an online
+read kept as an area), `namesAloft` (the same without the online read: ADR 0060's limits; the Horizon view looking down and the
+Panorama at a fix that stands aloft by the same test, Flying or looking down and 300 m above the ground), `search` and `routing`
+(their records below). Before T430 the Horizon view stopped at 30 km (`Horizon.DEFAULT_RANGE_M`), the Panorama read no online
+names, the cache was asked only offline and the two views read the names at different zooms. Beyond 30 km the sweep reads
+`Horizon.windowsTo`'s layers (the look-down's: at 47 degrees north from z14, z10 to 60 km and z9 to 100 km, about 2.3 million
+cells); to 30 km the windows are as before. A kept horizon of another range is dropped when the setting changes. The help
+lines give the view range in the user's units ("the land's skyline within 100 km", "Named peaks within 100 km").
+Kept divergences, each with its record: the look-down's ranges are the Horizon view's (T408: 200 km of terrain, names to
+120 km at their own zoom; the Panorama aloft keeps the view range); the Panorama and the viewshed read the point's elevation on
+the viewshed's plan (15, 60 and 240 m cells: T182, T326), the Horizon view at the deepest map's zoom there (T340, capped at
+z14); search reads maps and areas only (T39, T377: whether it reads the cache or online is the owner's Question, ADR 0077);
+routing reads packs and tile areas (ADR 0066 out of scope, ADR 0073). The two views' compass is not unified: the Horizon view
+reads the compass held flat (`Heading`), the Panorama the attitude sensor's lens (`PanoramaFollow`; the finding's item 10,
+open). `GET /agree?lat=&lon=[&altM=]` (debug, `app/AgreeRoutes.kt`, `android-debug-routes.md`) asks each view's own reader at
+one point and lists every disagreement with its record or "no reason"; the sweep's `features-sky` step `sky-agree` runs it at
+`rainier` (Camp Muir) and `montblanc` (the Aiguille du Midi) online, in airplane mode with the cache warm and while Flying 10 km
+up, with the frames `sky-agree-<place>-horizon` and `sky-agree-<place>-panorama` (the Horizon view naming peaks beyond 30 km,
+the Panorama aimed at one of them).
 
 **Sun** (`HorizonData.sunFor`, `shared/.../horizon/SunPath.kt`): the day's path at the point (the date whose solar noon
 it is, `Sun.dayAt`, or a `date=` from the debug route), sampled every 5 minutes down to 1 degree below the horizon and

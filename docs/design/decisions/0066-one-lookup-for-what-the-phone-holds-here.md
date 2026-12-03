@@ -70,3 +70,5 @@ wanting the chosen map to win everywhere.
   each refresh after a batch of deeper tiles re-asks every visible tile from the loopback (43 of 64 tile paths in a
   pan of 10 swipes, 57 contour tiles regenerated; at most one refresh per rest).
 - Prediction, check by 2027-02-28: no new owner report of two views disagreeing on what the phone holds at a point.
+
+Amended 2026-12-02 (T430, ADR 0077 decision 5): decision 3's "The viewshed stays on offline maps only" is out of date since the owner's T396 ruling ("Read online", 2026-11-29; `docs/reference/android-app.md`): the viewshed reads its terrain online as the sky views do, through `TerrainRead` with the online source a member, and its names by the sky views' rule (an online read kept as an area, T403). The read's members now come from the source resolver (`Holdings.resolve`, purpose `terrain`; ADR 0077 decision 3), and `TerrainRead.open`'s KDoc, which still said the viewshed read the offline maps alone, says so.

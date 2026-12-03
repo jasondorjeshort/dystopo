@@ -173,7 +173,7 @@ object AgreeRoutes {
                     "horizon" to GnssUi.headingDeg()?.let(::round1),
                     "panorama" to (if (PanoramaFollow.following) panoramaAim?.bearingDeg?.let(::round1) else null),
                     "panoramaFollowing" to PanoramaFollow.following,
-                    "why" to "the Horizon view reads the compass held flat (Heading), the Panorama the attitude sensor's lens (PanoramaFollow): finding 2026-12-02 item 10, not resolved by T430",
+                    "why" to "the Horizon view reads the flat compass, the Panorama the attitude sensor's lens bearing: finding 2026-12-02 item 10, not resolved by T430",
                 ),
             ),
             "ms" to SystemClock.elapsedRealtime() - t0,

@@ -209,7 +209,17 @@ again, and so is one lacking cells (or none) once the network comes back. `GET /
 round the whole circle at `PanoramaSweep.steps` for the zoom: 1 degree first, then the step fine enough (0.5 at 60
 degrees on a 1080 px plot, 0.1 at 10). The scenes of two places are kept (the fix's and one other), each by place within
 100 m, range and step; a changed `viewRange` drops the other ranges and sweeps again. The peaks are read once per place
-and range at `Viewshed.peakZoom` and tested on the farthest skyline, again on each finer one. T378: they come from the
+and range at `Viewshed.peakZoom` (`HorizonData.namesZoom`, the Horizon view's) and tested on the farthest skyline, again on
+each finer one. T430 (ADR 0077 decision 3): by the Horizon view's rule, the source resolver's purpose: on the ground `names`,
+so where no offline map and no area answers the names are read from the online map and kept as an area, "Seen from the
+Panorama, 100 km around ..." (`OnlinePeaks.View.PANORAMA`; before T430 the Panorama read no online names), and the map viewed
+earlier is asked online too; at the fix aloft (Flying or looking down, 300 m or more above the ground: the Horizon view's
+test) `namesAloft`, no online read (ADR 0060's limits); the Panorama has no look-down, so aloft it keeps the view range.
+`GET /panorama` `work.peaks` adds `purpose`, `rangeM`, `zoom` and `online` (the online read's outcome). The Horizon view
+now reads to the same view range (`android-horizon-view.md`, One range, one names rule). The point's elevation is the
+viewshed's plan's (its fine band's 15 m cells, z13 at Rainier) where the Horizon view's is the deepest map's (z14): a
+kept divergence (T182, T326: the Panorama sweeps the whole circle at several steps, so it shares the viewshed's plan of
+cell sizes, which bounds its cost); `GET /agree` reports it with that record. T378: they come from the
 open maps and the downloaded areas kept as tiles, in ADR 0066's lookup order, through the Horizon view's read
 (`android-horizon-view.md`, Peaks), so the Panorama and the List name the peaks of an area with no map there;
 `GET /panorama` `work.peaks.maps` names the area as its Offline maps row does. Measured on a settled

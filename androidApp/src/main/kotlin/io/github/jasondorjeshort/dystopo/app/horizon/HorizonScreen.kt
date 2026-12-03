@@ -823,7 +823,7 @@ internal val HORIZON_HELP: List<HelpText> = run {
     listOf(
         HelpText("horizon.view", HorizonText.TITLE, placed, show = show) { units ->
             "The sky around you as a circle: its edge the horizon, its centre overhead, the shaded band the land's skyline " +
-                "within ${HorizonText.range(units, HorizonData.viewRangeM())} (the view range, as the Panorama). Show turns the layers on and off: the satellites, the peaks in view and the sun's path. " +
+                "within ${HorizonText.range(units, HorizonData.viewRangeM())}. Show turns the layers on and off: the satellites, the peaks in view and the sun's path. " +
                 "${HorizonText.SKY_FROM_HERE} on the map's long-press card, or Horizon with a place selected on the map, shows another place's." // T317, T321
         },
         // T408
