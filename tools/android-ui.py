@@ -97,7 +97,7 @@ Parts:
                flight, ten times: force-stop, start cold, POST /update/check (wait=0) as soon as the debug server answers,
                against a mock releases API announcing the installed debug APK as newer, so the check downloads and hashes
                it while the first compositions run and the updater is made; it ends refused (not a higher versionCode),
-               shown on the map. Each run: the check ended, the process that started is still running, no crash of the
+               shown on the map. Each run: the check ended, a refusal is on the map, the process that started is still running, no crash of the
                app since its start (before T440: "Reading a state that was created after the snapshot was taken").
   permissions  fresh installs with no permission granted in advance: location allowed (the dialog's "While using
                the app") and denied ("Don't allow": the app keeps working, "Download the map around me" says why it
@@ -5412,7 +5412,8 @@ def part_coldupdate(args):
     another thread while a composition's snapshot was open crashed that composition ("Reading a state that was created
     after the snapshot was taken", seen once in seven cold starts). A run passes when the check ends (refused, or any
     other end), the process that started is the one still running, and the crash buffer holds nothing of the app since its
-    start. The refusal is acknowledged and the updater reset after each run."""
+    start, and a refusal shows on the map within 10 s (`GET /update` `overlay.shown`). The refusal is acknowledged and the
+    updater reset after each run."""
     out_dir = os.path.abspath(args.out)
     os.makedirs(out_dir, exist_ok=True)
     dev = firstrun.Device(args.serial, out_dir)
@@ -5422,13 +5423,24 @@ def part_coldupdate(args):
     if not base:
         return fail(f"the debug build ({PACKAGE}) is not installed on {args.serial}")
     apk = os.path.join(out_dir, "installed-debug.apk")
-    dev.adb("pull", base, apk, timeout=300)
+    want = int((dev.shell("stat", "-c", "%s", base, check_ok=False).strip() or "0").split()[-1])
+    for attempt in range(3):  # a pull of the APK was cut short once (exit 1 at 2.6 MB); it is only read here
+        dev.adb("pull", base, apk, timeout=300, check_ok=False)
+        if os.path.isfile(apk) and os.path.getsize(apk) == want:
+            break
+        time.sleep(2)
+    else:
+        return fail(f"could not pull the installed debug APK ({want} bytes) from {args.serial}")
     mock = MockReleases(args.mock_port)
-    ann = mock.announce("v99.0.0-alpha", apk, code=2_000_000_000)
+    ann = None
     runs = []
     try:
         for i in range(1, args.cold_runs + 1):
             t0 = time.time()
+            # A tag of its own per run: the previous run's "OK" (acknowledgedTag) and the reset after it are both written with
+            # SharedPreferences.apply(), and a force-stop between the two writes left the acknowledgement on disk once, which
+            # hid the next run's refusal of the same tag (nothingToOffer).
+            ann = mock.announce(f"v99.0.{i}-alpha", apk, code=2_000_000_000)
             dev.shell("am", "force-stop", PACKAGE, check_ok=False)
             since = debug.device_now(exe, args.serial)
             dev.shell("am", "start", "-n", ACTIVITY, check_ok=False)
@@ -5453,9 +5465,15 @@ def part_coldupdate(args):
                     ph = ((call("GET", "/update") or {}).get("state") or {}).get("phase")
                     if ph != phases[-1]:
                         phases.append(ph)
-                time.sleep(2)  # the map's offer recomposes with the end of the check
-                upd = call("GET", "/update") or {}
+                upd = {}
+                shown_by = time.time() + 10  # the map's offer recomposes with the end of the check
+                while time.time() < shown_by:
+                    upd = call("GET", "/update") or {}
+                    if (upd.get("overlay") or {}).get("shown"):
+                        break
+                    time.sleep(0.5)
                 r.update(phases=phases, message=(upd.get("state") or {}).get("message"), offer=(upd.get("overlay") or {}).get("shown"),
+                         offerHiddenBecause=(upd.get("overlay") or {}).get("hiddenBecause"),
                          downloaded=mock.downloaded_apk(), png=dev.screencap(f"cold-{i:02d}")[0])
                 call("POST", "/update/ack")
                 call("POST", "/update/reset")
@@ -5465,6 +5483,8 @@ def part_coldupdate(args):
                 problems = []
                 if phases[-1] not in COLD_UPDATE_DONE:
                     problems.append(f"the check did not end within 180 s (phases {phases})")
+                if phases[-1] == "refused" and not r["offer"]:
+                    problems.append(f"the refusal is not shown on the map (hidden because {r['offerHiddenBecause']})")
                 if not still or still != pid:
                     problems.append(f"the process that started ({pid}) is not the one running ({still})")
                 if crash:
