@@ -43,6 +43,13 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  * - T414: `ui.offer` in `GET /search/status`: what shows under the box for the chosen result: `around` ("Download around
  *   <name>", the result in or near the view), `far` (its name, "<distance> away", Show and Clear) or null; `ui.offerText`
  *   its words. `POST /search/show`: the far row's Show (the camera back to the result).
+ * - T439 (ADR 0077): search also reads the map viewed earlier (the tile cache's vector tiles, `search/CacheTiles.kt`): each hit
+ *   of `GET /search` has `source` (`map`, `area`, `cache`; a cache hit's `pack` is "map viewed earlier"), and `coverage` is
+ *   unchanged by a cache hit. `GET /search/status` `index.members` (the resolver's `SEARCH` members) and `index.cache` (the
+ *   cache's index: `status`, `tilesPresent`, `presentByZoom`, `skippedForAreas`, `fingerprint`, `indexFingerprint`, `stale`,
+ *   `checks`, build figures). `POST /search/recheck`: the areas' and the cache's tiles counted again now. `POST
+ *   /search/fixture/viewed?pack=&bbox=minLon,minLat,maxLon,maxLat[&zooms=]`: the pack's vector tiles of the box put in the cache
+ *   as the map keeps what it showed (nothing fetched); `DELETE /search/fixture/viewed` removes them, as an eviction.
  */
 object SearchRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
