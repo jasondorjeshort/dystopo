@@ -1,7 +1,7 @@
 # 0079. The want record: its fields, its two ids, its store and what a peer is served (specification, T451)
 
 Date: 2026-12-03
-Status: revised after critic review 1 (a specification under ADR 0079, items 1 to 4; no code; adopted by an amendment of ADR 0079, the coordinator's)
+Status: revised after critic reviews 1 and 2 (a specification under ADR 0079, items 1 to 4; no code; adopted by an amendment of ADR 0079, the coordinator's)
 
 ## Question
 
@@ -24,8 +24,7 @@ shape, layer or reason should be one enumerated value and one version step, read
 
 ## Prior art
 
-None new: ADR 0079's surveys settled the model, and the wave's survey of 2026-12-03 (`research-edit-area.md`) found no
-app that documents an identity for a kept map across a reshape. The choices here are technical.
+None new: ADR 0079's surveys settled the model; `research-edit-area.md` found no documented identity across a reshape.
 
 ## What the code does today
 
@@ -61,9 +60,9 @@ app that documents an identity for a kept map across a reshape. The choices here
 - **`depths`**: one entry per layer, ADR 0079's two: `elevation` (`max`) and `map` (`min`, `max`). For a want with
   `area` it is **derived from the triple at every read and written for other readers; the triple wins**, by one table:
   `map` is `minZoom` to the lesser of `maxZoom` and 14, none when `minZoom` is past 14; `elevation.max` is `demMaxZoom`,
-  or `maxZoom` without one (the source clamps it, `AreaOfInterest.demZooms`); an ask of reason `view` (the peak form,
-  `OnlinePeaks.areaFor`: to 12, `demMaxZoom` 0) has no `elevation`, as the read fetches none. ADR 0075's presets stay
-  triples (`DetailChange`); T449's Roads triple gets its row in pass 2.
+  or `maxZoom` without one (the source clamps it, `AreaOfInterest.demZooms`); the peak form (`OnlinePeaks.isPeakArea`:
+  to 12, `demMaxZoom` 0; the rule keys on the form, not the ask) has no `elevation`, as the read fetches none. ADR
+  0075's presets stay triples (`DetailChange`); T449's Roads triple gets its row in pass 2.
 - **`asks`**: who wants it, never empty (section 2). Reasons, strongest first: `user`; `trip` (with `tripId`: a saved
   trip's corridor, today's record with `tripId`); `roads` (T434's rows); `view` (with `kind`: `horizon`, `viewshed`,
   `panorama`, read at the migration from the name's title, `OnlinePeaks.titleOf`; absent when it matches none). The
@@ -72,10 +71,10 @@ app that documents an identity for a kept map across a reshape. The choices here
   `TRIP_ID`, under the app's heading; ADR 0079's "held for this trip"), is the same type in memory, never written.
 - **`flags`**: `keep` (false is today's unpinned "May be cleared": listed, asking nothing of the union), `routing` and
   `search` (T444b reads them), `off` (a pack's want), `released` (section 5), `contours`; an unknown one is kept.
-- **`pack`**: the archive that satisfies this want (section 5). **`bounds`** and **`maxZoom`** are always written: a
-  promise that a reader which understands nothing else can still pin a box. **`progress`**: fetching state, none of it
-  what was asked: today's `state`, `source`, sizes, `error`, `versions`, `cursor`, `cancelled`, `autoResume`, `parts`,
-  and `holding` (section 6); every record key the migration does not map is carried here unchanged (objection 16).
+- **`pack`**: the archive that satisfies this want (section 5). **`bounds`** and **`maxZoom`** are always written, so
+  a reader that understands nothing else can pin a box. **`progress`**: fetching state, none of it what was asked
+  (`state`, `source`, sizes, `error`, `versions`, `cursor`, `cancelled`, `autoResume`, `parts`, and `holding`, section
+  6); every record key the migration does not map is carried here unchanged (objection 16).
 - **Reading**: `version`, `shape.kind`, the layer names, each ask's reason, then the fields; a failure keeps the record
   opaque (ADR 0041 §2). `HeldHere.Want` (an ask) is not this type; T445 renames it `HeldHere.Ask`.
 - Shows it built right: `WantTest` (a byte-equal round trip; each refusal in the reading order gives an opaque want
@@ -103,17 +102,19 @@ The local id is the row's handle, unchanged by an edit. Recommended: **L1**: not
   cells go with the last. A row whose Remove leaves asks says so first ("Still kept for the trip Rainier loop") and
   moves to the heading of what is left. Two trips over one route are two asks. **A pack's own want is outside the
   rule**: it is keyed by `pack`, and one found by its file has no `area` and no content id.
-- **An edit** is one ask's and keeps the local id for the user: edited by the user, the other asks move to a new want
-  holding the old content (nothing fetched or released); edited by the app (a trip's corridor changed), that ask moves
-  to the want with the new content, or a new one. **Into content already wanted**: where that want has a `user` ask
-  the edit is refused with today's sentence (`Areas.DETAIL_TAKEN`; the lift is another detail or removing the other),
-  as `Areas.rekey` refuses now; otherwise its asks join the edited want and it goes. The old content's manifest files
-  go and its derived files are swept, as `rekey` does, until T444b keys them by cells.
+- **An edit** keeps the local id for the user. **By the want's only ask it is in place, with `holding` (section 6),
+  whoever made it**, so a trip's corridor holds its old cells until the new are fetched. An ask moves only when others
+  remain: edited by the user, the other asks move to a new want holding the old content (nothing fetched or
+  released); edited by the app, that ask moves to the want with the new content, or a new one. **Into content already
+  wanted**: where that want has a `user` ask the edit is refused with today's sentence (`Areas.DETAIL_TAKEN`; the lift
+  is another detail or removing the other), as `Areas.rekey` refuses now; otherwise its asks join the edited want and
+  it goes. A content's manifest and derived files go only when no want has that content (review 2, C).
 - Shows it built right: `WantIdTest`: `contentId(fromRecord(r)) == r.id` over every readable record of the fixtures
   (a kept peak read, a `demMaxZoom` 0 area at zoom 7, triples to 15 and 16 over one shape); `WantAsksTest`: two trips
   over one route and width, one released, the want and the other ask stay; a user's ask over a trip's want, its Remove
   leaves the trip's ask and `TripCorridors.reconcile` asks nothing; two packs with equal bounds are two wants; an edit
-  into a user's content is refused, into a view's merges, with others asking splits. `GET /wants` prints ids and asks.
+  into a user's content is refused, into a view's merges, with others asking splits (the old manifest's id is still a
+  want's); a sole trip ask edited keeps the old cells until completion. `GET /wants` prints ids and asks.
 
 ## 3. The store, the migration and a downgrade
 
@@ -150,19 +151,23 @@ Recommended: **D4**, ADR 0041 §2's own mechanism (objection 17: chosen by the t
 - **Write order** (finding 5): the originals copied aside once (`*.pre-wants`), then `wants.json` (temporary file,
   sync, rename), then the stubs, which carry the store's save count at top level.
 - **The import, one pass over the old names**: a record without `stub` (the old build wrote it) is taken in first,
-  joining the want of its content id; a stub whose id no want has becomes an opaque want pinned by its box and
-  versions, counted (`stubsAdopted`); only when the save count is gone (the old build rewrote the file) is a want whose
-  stub is missing, and which this pass did not touch, removed as that build's Remove. `wants.json` unreadable: kept as
+  joining the want of its content id. A stub whose id no want has is adopted as an opaque want pinned by its box and
+  versions, counted (`stubsAdopted`), **only when the stub file's save count is not older than the store's, or the
+  store is unreadable**; otherwise the store wins and the stubs are rewritten, so a Remove followed by a crash does
+  not bring the area back (review 2, A). Only when the save count is gone (the old build rewrote the file) is a want
+  with any stub missing, untouched by this pass, removed as that build's Remove (there the `.2` stubs are rows of the
+  same name, and a Remove of one leaves the others pinning the box). `wants.json` unreadable: kept as
   `wants.json.bad`, every stub adopted, `storeLost` counted, each row reading "This area's details could not be read.
   Its tiles are kept." A map file gone after a downgrade is the row "Not on this phone", as on any build:
-  `PackManager.delete` leaves no mark in the records to tell a delete from a vanished file (minor 18).
+  `PackManager.delete` leaves no mark in the records to tell a delete from a vanished file.
 - **Their end** (minor 19): the copies are deleted at the first start 30 days after the import; the stubs are written
   until ADR 0079 retires them, a line in its Review section, due at the tenth release after pass 2.
 - Shows it built right, in `shared` (pass 1): `WantMigrationTest` over the v0.1.53 fixture and copies of the v0.1.10
   and v0.1.13 ones; `StubTest`: each stub has no `area` and every key of a written list; an `AreaPins` built from the
   stub's box and `versions` answers `holds(source, name, v, tile)` for `osm` and `dem` over every tile of the want's
   mask with the source's current version moved past `v` (the question `dropUnheld` asks; `isPinned` is not the test),
-  and fails with `versions` left out; a truncated `wants.json` beside stubs adopts every one; a stub file with a new
+  and fails with `versions` left out; a truncated `wants.json` beside stubs adopts every one, and a store at
+  save N+1 without a want beside stubs at N with it adopts nothing; a stub file with a new
   record over a stub's id and one stub missing imports one and removes one. On the old reader itself (pass 2, finding
   4): a frozen copy of the tag's `Record.parse`, `opaqueOf`, `AreaFiles`, `opaquePinArea`, `unfinished` and the
   `dropUnheld` predicate (`git show v0.1.53-alpha:`) as test code, run over the stubs; and one device run: the tag's
@@ -175,8 +180,7 @@ Recommended: **D4**, ADR 0041 §2's own mechanism (objection 17: chosen by the t
   the old reader shows and served as today's manifest, versions as today. A want with a `c` id is served with `want`
   (shape and depths) in place of `area`, at **the next unused manifest version when it is first written** (finding 7:
   wave 54's Roads may take 4), which every build since v0.1.11 refuses at `AreaManifest.checkVersion`.
-- **P2. New routes (`/peer/wants`), the old frozen**: two lists to keep true, the old emptying silently. **P3. The old
-  routes answer nothing**: a v0.1.53 peer sees a phone with no areas and no reason, a silent drop.
+- **P2. New routes, the old frozen**: two lists, the old emptying silently. **P3. The old routes answer nothing**.
 
 Recommended: **P1**. Until T447b every listed want has `area`, so T444 changes no byte a v0.1.53 peer reads. An opaque
 want is not listed. **What a peer is served**: the manifest, then tiles by `PeerServe.tile`, which asks the packs
@@ -185,9 +189,9 @@ raw as now; Get reads the manifest and makes a want from `m.area` and `m.name` w
 0033 §3)**: `PeerSources.area` catches every `IllegalArgumentException` of `AreaManifest.parse` (a manifest without
 `area` at a known version throws a plain one), counts it (`areasRefused` in `GET /share/peers`) and shows
 `NeedsNewerApp.USER_SENTENCE` over the raw sentence; the lift is an update of the app, which the sentence says.
-Shows it built right: `PeerWantTest`: every list entry of a migrated fixture has a string `id` equal to the record's
-before; a manifest with `want` and no `area` is refused by `AreaManifest.parse` above `VERSION` and at `VERSION` (pass
-3's app test: the counter moves both times); a v0.1.53 manifest fixture becomes a want of the manifest's id.
+Shows it built right: `PeerWantTest` (pass 1): a manifest with `want` and no `area` is refused by `AreaManifest.parse`
+above `VERSION` and at `VERSION`; a v0.1.53 manifest fixture becomes a want of the manifest's id. Pass 3's app tests:
+`PeerServe`'s list over a migrated fixture keeps each record's string `id`; the counter moves at both refusals.
 
 ## 5. Packs
 
@@ -196,22 +200,22 @@ before; a manifest with `want` and no `area` is refused by `AreaManifest.parse` 
   record naming P gives the name, `createdAt`, `source`, shape and triple (older ones leave ids in `migratedFrom`);
   with no record the header gives `bounds` and the archives' zooms as `depths`, and there is no `area`; `flags.off`
   when a record naming P is off or `PackSet.storedOff` lists P. A record whose file is gone stays a want with `pack`.
-- **A pack's want asks no cells.** It adds nothing to the union; its coverage is subtracted from the other wants'
-  wanted-minus-held. At plan time the coverage is the archives' header boxes and zooms (as `Holdings.Stored` has them;
-  no directory is walked, minor 25), labelled an estimate; `AreaDownload.fetchTile`'s per-tile rule stays the truth.
+- **A pack's want asks no cells.** Its coverage is subtracted from the other wants' wanted-minus-held: at plan time the
+  archives' header boxes and zooms (no directory walked), an estimate; `AreaDownload.fetchTile`'s rule stays the truth.
 - **Arrivals, one seam, with a carrier** (finding 8). `PackManager.onDownloaded` makes or completes the want. The
   origin (the asked shape and triple, start time, source, a peer's `m.name` and `m.area`) is saved with the download
   job, as `job.region` is, and handed to `importFiles` by its callers (`RegionDownload`'s own build, `ImportPicker`),
-  so it is there at the seam and after a kill, for the catalog and a peer (`PackCatalogClient.download`,
-  `downloadFrom`), a link, an import and a region build. `PeerSources.area` stops writing a finished record before the
-  file exists. `PackManager.onUpdated` (an update, `LocalPackBuild`'s sharpen) refreshes `bounds` and `depths`. **The
-  reconcile** gives a pack file without a want its own, from the header, whenever `PackManager`'s list is read anew.
+  so it is there at the seam and after a kill, for the catalog, a peer, a link, an import and a region build.
+  `PeerSources.area` stops writing a finished record before the file exists. `PackManager.onUpdated` refreshes
+  `bounds` and `depths`. **The reconcile** gives a pack file without a want its own whenever the list is read anew.
 - **Removal is ADR 0079 item 4 as written** (the coordinator's decision on finding 6; this document had recommended
   removing the file). Remove on a map's row, when no other want is satisfied by the file (its mask meets the pack's
   coverage in cells held nowhere else): the file and the want go. Otherwise the file is kept, the want is marked
   `flags.released`, and the row stays, says why, and offers an explicit second removal that names what each dependent
   want would then fetch; that fetch is item 5's act (the map's profile to the online source's), sized, and waits for
-  a tap. A released map's file goes by itself with the last such want: the ADR's first prediction, zero bytes.
+  a tap. Meanwhile a released map still draws, routes and is searched over its whole box (a file cannot be half in
+  use), which the row says; "Keep this map" clears `released`. Its file goes by itself with the last such want (the
+  ADR's first prediction, zero bytes), so that want's Remove names the map and its size in its confirmation.
 - Shows it built right: on a debug emulator each arrival leaves exactly one want naming the pack in `GET /wants`, also
   after the process is stopped between the file's rename and the seam; a pack pushed by adb has one without a restart;
   `POST /areas/plan` for a want inside a pack reports zero bytes there; a Remove with a dependent want keeps the file
@@ -224,13 +228,14 @@ before; a manifest with `want` and no `area` is refused by `AreaManifest.parse` 
 manifest's margin; the wanted set is the union over every want with `keep` and no `pack`, an opaque want giving its
 box, less the packs' coverage. A want names no source: the cell key's source is the fetch's. Tiles below zoom 10 are
 their own cells (ADR 0060 C2). `WantUnion.diff(before, after, held)` gives the fetch, its estimate and the release.
+The source's lowest elevation zoom (`AreaOfInterest.demZooms(sourceMin, ...)`) and the held route of a want asked only
+by `view` (`peaks`) are parameters of `WantUnion`, not facts it knows.
 
 - **A view is a `map` want** (finding 13; ADR 0079 keeps two layers). Its tiles are the map's vector tiles
-  (`TilesItem(ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf")`), filed under the cache route `peaks` since T403 so the map's
-  lookup would not see them and the row would pin only its own. Where a held tile is filed is a fact of the ledger,
-  not a layer: until T444b a `view` ask's cells are held and fetched under `peaks` as now, the union is taken per held
-  route, and **a view's disc inside a kept area is held twice, as today**. T444b files them under `osm` (one copy; a
-  view inside a kept area fetches nothing) and has `Areas.lookupHoldings` leave out a want asked only by `view`.
+  (`TilesItem(ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf")`), filed under the cache route `peaks` since T403. Where a held
+  tile is filed is a fact of the ledger, not a layer: until T444b a `view` ask's cells are held and fetched under
+  `peaks` as now, the union is taken per held route, and **a view's disc inside a kept area is held twice, as
+  today**. T444b files them under `osm` (one copy) and has `Areas.lookupHoldings` leave out a want asked only by `view`.
 - **An edit holds before it releases** (finding 10). ADR 0079 item 2 gives no order. Today a raise holds first
   (`Record.Raise`), and a trip does not: `TripCorridors.make` unpins the stale corridor, which runs `dropUnheld`, then
   plans the new one, and that order is what lets the budget pass. With wants, an edit writes the new shape and triple
@@ -238,8 +243,9 @@ their own cells (ADR 0060 C2). `WantUnion.diff(before, after, held)` gives the f
   **completion** (cleared, the difference released) or **revert** (the want returns to the held shape and triple, as
   choosing the held detail again does today, and what was fetched beyond it is released). A cancel, a deferral
   (`Raise.deferred`) and a wait for a tap leave `holding` set, with resume and revert offered as a cancelled raise has
-  them; a refusal by the budget or the cap reverts at once, and a trip's card then reads not kept (`notKept`). The
-  budget counts the act's fetch, wanted minus held. One `holding`: a second edit replaces the target only.
+  them; a refusal by the budget or the cap reverts at once and, for a trip, stays in `TripCorridors`' `refusals` with
+  its note, retried as today; `notKept`, the user's opt-out, is untouched (review 2, E). The budget counts the act's
+  fetch, wanted minus held. One `holding`: a second edit replaces the target only.
 - **A trip's corridor** is the want with a `trip` ask of that `tripId`; `TripCorridors.reconcile` compares content ids.
 - Shows it built right: `WantUnionTest` (two overlapping wants at `rainier`: removing one fetches nothing and releases
   exactly the cells outside the other; a pack's box inside a want leaves the fetch; a cancel keeps both sets, a revert
@@ -251,8 +257,18 @@ their own cells (ADR 0060 C2). `WantUnion.diff(before, after, held)` gives the f
 The store pass keeps `Areas.all()`, `list`, `get`, `holdings()`, `lookupHoldings()` **and the writers `Areas.put` and
 `Areas.update`** (8 and 16 call sites, none edited) working through a **two-way area-shaped view** (finding 9):
 `toRecord` gives one `Record` per want with `area` (`id` the content id, `tripId` the first trip ask's, `pinned` from
-`keep`, `off` from `flags.off`, the state fields from `progress`, `raise` from `holding`) and an opaque one per opaque
-want; `fromRecord` writes them back, a `tripId` adding an ask, a changed `area` being an edit. Total until T447b.
+`keep`, `off` from `flags.off`, the state fields from `progress`) and an opaque one per opaque want; of two pack wants
+with one content id it lists the newer. Total until T447b.
+- **`holding` in a record** (review 2, D): `toRecord` writes `raise` only when `holding` differs from the want in zooms
+  alone (`Record.heldArea` is the new shape at the raise's zooms); for a shape `holding` the record shows the held
+  shape and triple with the state of a download running, as today's swap looks, so no lookup claims unfetched ground.
+- **Writes** (review 2, B): `fromRecord` over an existing content id never removes an ask and adds only a `trip` ask
+  whose `tripId` is new (`AreaDownload.start` puts a whole record with at most one `tripId`); the migration's
+  "otherwise `user`" applies to a new want only. A changed `area` is an edit.
+- **One trip shown**: `TripRoutes.corridorJson`, `TripControls` and `OfflineMapList` find rows by `tripId`, so a second
+  trip over the same route shows no corridor of its own, as today; `OfflineMapList` changes in pass 4, the two trip
+  files in a follow-up. Until pass 4 a user's Remove takes the whole want, as today.
+
 
 | Reader | Today | With wants |
 |---|---|---|
@@ -265,21 +281,22 @@ want; `fromRecord` writes them back, a `tripId` adding an ask, a changed `area` 
 
 **Row ids** (minor 20): `pack:<name>` and `area:<content id>` until pass 4, then `want:<local id>` with both old forms
 as aliases in `/areas/ui`, `/areas/rows/off` and `PacksRoutes`; `/areas/{id}` takes either id or a prefix.
-Shows it built right: `RecordViewTest` (pass 1, over record JSON): `toRecord(fromRecord(r)) == r` for every readable
-record of both fixtures, the folded pack records listed; `GET /areas` on the upgraded emulator equals the route before.
+Shows it built right: `RecordViewTest` (pass 1): `toRecord(fromRecord(r)) == r` on parsed fields, not bytes (the
+fixtures are hand-written; `Record.json()` writes computed keys and nulls), over both fixtures, the folded pack records
+listed; a want with two trip asks and a user ask keeps its `asks` through `fromRecord(toRecord(w))` with a changed
+state; a zoom `holding` gives a `raise`, a shape `holding` the held shape; `GET /areas` after the upgrade is unchanged.
 
 ## 8. ADR 0074's parts and the direct-mode cap (objection 18, finding 11)
 
 ADR 0074 stands as written: the cut is of the area (`AreaParts.of(whole)`, "the same area always gives the same
 parts"), `startPart` saves the whole area's manifest under the id and the running part in `<id>.part.json`, and nothing
 is frozen. Two rules change, both from the difference. **Whether a want is cut** is asked of the act's fetch, the
-vector tiles wanted and not held (as `DetailChange.raiseManifest` counts added tiles alone): under the cap it is one
-download. **Over it**, the parts are the area's own, each fetching what it lacks, and a part that lacks nothing is
-saved with no tap; the cut can always be made again and no part's fetch passes the cap. An edit is a new content id
-and a new cut. An Update on a split area works as now (`Parts.updating`); T434's roads rows keep their parts "each
-started by the area's own tap". `Parts.saved` stops being a holdings fact once T443b's ledger says what is held
-(`Areas.heldCells` reads it). A part's edge may cross a cell: its mask is intersected. Pass 4 builds it for a new
-want that overlaps a held one, T445 for an edit.
+vector tiles wanted and not held at a current version from this source (so an Update is cut too): under the cap it
+is one download. **Over it**, the parts are the area's own, each fetching what it lacks, and a part that lacks
+nothing is saved with no tap; the cut can always be made again and no part's fetch passes the cap. An edit is a new
+content id and a new cut; T434's roads rows keep their parts "each started by the area's own tap". `Parts.saved`
+stops being a holdings fact once T443b's ledger says what is held. A part's edge may cross a cell: its mask is
+intersected. Pass 4 builds it for a new want that overlaps a held one, T445 for an edit.
 Shows it built right: `DirectCapTest` and `AreaPartsTest` gain a want over the cap whole and under it by the difference
 (one download), and one over it with two parts held (no tap, the cut equal to `AreaParts.of`'s); a direct-mode run.
 
@@ -289,6 +306,8 @@ Shows it built right: `DirectCapTest` and `AreaPartsTest` gain a want over the c
 |---|---|---|
 | a map's row after Remove, another want drawn from it | "Kept: Rainier is drawn from this map", action "Remove anyway" | 4 |
 | the second removal's confirmation | "Rainier is drawn from this map and will need about 48 MB to stay kept." with "Remove anyway" and "Cancel" | 4 |
+| a released map's row, also | "Still used for the map, routes and search until then", action "Keep this map" | 4 |
+| the Remove of the last want drawn from a released map | "This also removes the map Rainier region, 1.2 GB, kept only for this area." | 4 |
 | an area's Remove that leaves an ask | "Still kept for the trip Rainier loop" | 4 |
 | a row adopted from a stub after the store was lost | "This area's details could not be read. Its tiles are kept." | 2 |
 | a peer's area this build cannot read | `NeedsNewerApp.USER_SENTENCE`, unchanged | 3 |
@@ -300,8 +319,9 @@ writer reaches the store; passes 3 and 4 change what a want does. Every pass's C
 
 **Pass 1, the pure want (beside wave 54).** Owns: new `Want.kt`, `WantUnion.kt`, `WantMigration.kt` (the import, the
 fold, the stubs, `fromRecord` and `toRecord`) in `shared/src/commonMain/kotlin/io/github/jasondorjeshort/dystopo/areas/`;
-`WantTest`, `WantIdTest`, `WantAsksTest`, `WantMigrationTest`, `StubTest`, `WantUnionTest`, `RecordViewTest` and
-`PeerWantTest` in `shared/src/commonTest/kotlin/io/github/jasondorjeshort/dystopo/areas/`; under
+`WantTest`, `WantAsksTest`, `WantUnionTest` in `shared/src/commonTest/kotlin/io/github/jasondorjeshort/dystopo/areas/`;
+the five that read fixtures (`WantMigrationTest`, `WantIdTest`, `RecordViewTest`, `StubTest`, `PeerWantTest`) in
+`shared/src/jvmTest/kotlin/io/github/jasondorjeshort/dystopo/areas/`, as `SkylineFixtureTest` is; under
 `shared/src/commonTest/resources/areas/` a hand-written `areas-v0.1.53.json` and `areas2-v0.1.53.json` (a box, a
 corridor, a disc and a polygon; triples to 14, 15 and 16 and with `demMaxZoom`; a `demMaxZoom` 0 area at zoom 7; a
 kept peak read under each title; a trip corridor; a raise; an area in parts; an unpinned one; pack records, one off,
@@ -368,8 +388,8 @@ passes. None is the owner's under ADR 0031 (no flow removed, no new data flow); 
 3. Item 1 keeps two layers. A view is a `map` want; the `peaks` cache route and the second copy last until T444b.
    `keep` false asks nothing; `off`, `released`, `contours` are flags; `bounds` and `maxZoom` are promised to readers.
 4. The store is `files/areas/wants.json`, written before the stubs; the old files are imported at every start (new
-   records first, a missing stub a Remove only in a file the old build rewrote, an orphan stub adopted) and hold stubs
-   with every key `opaqueOf` reads, so a downgrade keeps the tiles at their versions. The stubs' review date, the
+   records first; a missing stub a Remove only in a file the old build rewrote; an orphan stub adopted only at a save
+   count not older than the store's) and hold stubs with every key `opaqueOf` reads. The stubs' review date, the
    copies' 30 days, and the area-shaped view's end (T447b).
 5. Item 2: nothing is released before its replacement is held (`holding`); the budget counts the act's fetch.
 6. Item 4: a pack's own want asks no cells; one per pack name, made at `onDownloaded` with its origin and by the
@@ -390,11 +410,11 @@ passes. None is the owner's under ADR 0031 (no flow removed, no new data flow); 
 
 ## Critic's objections and responses
 
-Review 1 (2026-12-03): adopt after revision; 3 blocking, 10 serious, 14 minor. Line by line in the task's report.
+Review 1 (2026-12-03): adopt after revision; 3 blocking, 10 serious, 14 minor. All accepted: whole stubs and the
+`holds` test, the stored triple, a list of asks; 6 as the coordinator decided; 11 with no plan file (the cut stays the
+area's); 13 as two layers; 18 with a vanished map file staying "Not on this phone"; 19 with 30 days for the copies.
 
-- **Blocking 1, 2, 3** (the stub loses kept tiles; depths cannot give the ids back; one reason loses asks): accepted.
-  Whole stubs and the `holds` test (section 3); the stored triple (sections 1, 2); a list of asks (section 2).
-- **Serious 4 to 13**: accepted. 6 is the coordinator's decision for ADR 0079 item 4 as written. 11 with a change: no
-  frozen plan file; the cut stays the area's and a held part costs no tap. 13: two layers; the second copy to T444b.
-- **Minor 14 to 27**: accepted. 18 with a change: a vanished map file stays "Not on this phone", since the old
-  build's delete leaves nothing in the records to tell it from a Remove.
+Review 2 (2026-12-03): adopt after a named small edit; 0 blocking, 5 serious, 9 minor. All taken: A (an orphan stub
+adopted only at a save count not older than the store's), B (writes never remove an ask), C (a sole ask's edit is in
+place), D (`raise` for zooms alone), E (`refusals`, never `notKept`), F (fixture tests in `jvmTest`), the minors. One
+is T444b's: T403's other reason for `peaks` (the map's cache member and the chip's "viewed earlier" would see them).
