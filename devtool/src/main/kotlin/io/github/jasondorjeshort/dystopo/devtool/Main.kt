@@ -65,4 +65,7 @@ fun main(args: Array<String>) = useUtf8Output().let { Devtool() }
     // T311: the Flights layer's route table and the layer on the replay (or one live poll).
     .subcommands(AircraftRoutesCommand(), AircraftCommand())
     // end T311
+    // T442: a region cut from a planet archive, planned from its directories; the seam step with a perimeter bias.
+    .subcommands(PlanetCutCommand(), SeamBiasCommand())
+    // end T442
     .main(args)
