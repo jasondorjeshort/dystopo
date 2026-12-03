@@ -823,7 +823,7 @@ internal val HORIZON_HELP: List<HelpText> = run {
     listOf(
         HelpText("horizon.view", HorizonText.TITLE, placed, show = show) { units ->
             "The sky around you as a circle: its edge the horizon, its centre overhead, the shaded band the land's skyline " +
-                "within ${HorizonText.range(units)}. Show turns the layers on and off: the satellites, the peaks in view and the sun's path. " +
+                "within ${HorizonText.range(units, HorizonData.viewRangeM())}. Show turns the layers on and off: the satellites, the peaks in view and the sun's path. " +
                 "${HorizonText.SKY_FROM_HERE} on the map's long-press card, or Horizon with a place selected on the map, shows another place's." // T317, T321
         },
         // T408
@@ -833,7 +833,7 @@ internal val HORIZON_HELP: List<HelpText> = run {
                 "(names from offline maps and downloaded areas). The two buttons change it until the app restarts."
         },
         HelpText("horizon.peaks", HorizonText.PEAKS, "$placed › ${HorizonText.PEAKS}", show = show) { units ->
-            "Named peaks within ${HorizonText.range(units)} in view, or just out of sight (hidden by under " +
+            "Named peaks within ${HorizonText.range(units, HorizonData.viewRangeM())} in view, or just out of sight (hidden by under " +
                 "${UnitFormat.elevation(PeakRim.HIDDEN_M, units)}: a hollow triangle). The plot names the highest on the skyline, then the closest " +
                 "and most in view, spaced out where crowded; the list has all, closest first. Tap one for its height, distance and bearing; " +
                 "${HorizonText.VIEW_FROM_HERE} shows the sky from its top." // T321

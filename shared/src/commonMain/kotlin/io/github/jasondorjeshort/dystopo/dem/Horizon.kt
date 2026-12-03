@@ -608,6 +608,15 @@ object Horizon {
         return out
     }
 
+    /**
+     * T430 (ADR 0077: the Horizon view reads the Panorama's range): the windows a sweep on the ground out to [rangeM] needs.
+     * To [DEFAULT_RANGE_M] they are [windowsAround]'s (fine, then one window [COARSE_ZOOMS] coarser); farther (the `viewRange`
+     * setting's 100 km) [windowsAloft]'s layering, so no window passes some 1,300 cells a side whatever the range: at 47 degrees
+     * north from z14, z10 to 60 km and z9 to 100 km (about 2.3 million cells against a single z11 window's 15 million).
+     */
+    fun windowsTo(lat: Double, lon: Double, zoom: Int, rangeM: Double, tileSize: Int = 256): List<Pair<MercatorWindow, Double>> =
+        if (rangeM <= DEFAULT_RANGE_M) windowsAround(lat, lon, zoom, rangeM, tileSize) else windowsAloft(lat, lon, zoom, rangeM, tileSize)
+
     /** The terrain of [windowsAround], each window read by [read]. */
     fun terrainAround(lat: Double, lon: Double, zoom: Int, rangeM: Double = DEFAULT_RANGE_M, tileSize: Int = 256, coarseZooms: Int = COARSE_ZOOMS, read: (MercatorWindow) -> ElevationGrid): Terrain =
         Terrain.read(windowsAround(lat, lon, zoom, rangeM, tileSize, coarseZooms), read)

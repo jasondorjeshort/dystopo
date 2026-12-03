@@ -28,6 +28,12 @@ import kotlin.math.floor
  * task 2. The world overview stores z0 to z5 (Natural Earth); the online vector sources store to z14 (OpenFreeMap) or a
  * server's declared `osmMaxZoom`; `OnlineTiles.OSM_MAX_ZOOM` is the URL range, which for vector tiles is the same 14.
  *
+ * **T430: the source resolver** ([resolve], ADR 0077 decision 3): per [Purpose] the ordered members ([From]: maps, areas, the
+ * world overview, the tile cache, the network) and the network policy ([Policy]); the sky views' terrain and names readers take
+ * their members from it, and a purpose that departs from the views' rule names its record. **The cross-check** ([agree], ADR
+ * 0077 decision 4): each view's own readings at one point, the disagreements with their documented reason or [NO_REASON]
+ * (`GET /agree`).
+ *
  * Pure, tested (`HoldingsTest`).
  */
 object Holdings {
@@ -308,5 +314,138 @@ object Holdings {
             maps.filter { holds(MergedTerrain.wholeTileReach(it.bounds!!, it.minZoom)) }.map { it.maxZoom },
             online?.demMaxZoom, onlineByDepth, cap,
         )
+    }
+
+    // ---- T430: the source resolver (ADR 0077 decision 3) ----
+
+    /** A kind of member a reader asks, in the order it asks them ([Purpose.from]). */
+    enum class From(val word: String) {
+        /** The offline maps (packs), deepest first ([ORDER]). */
+        MAP("map"),
+        /** The downloaded areas kept as tiles, their own held cells. */
+        AREA("area"),
+        /** The built-in world overview (vector only). */
+        OVERVIEW("overview"),
+        /** The online tiles viewed earlier, kept in the tile cache: always a member, after the offline sources. */
+        CACHE("cache"),
+        /** The online source itself, under the network policy ([Policy]). */
+        NETWORK("network"),
+    }
+
+    /**
+     * What a reader reads for (ADR 0077 decision 3): [role] the tiles it reads, [from] its members in order, [network] whether
+     * the online source is one of them (a fetch, under [Policy]), and [record] the document that gives the reason where the
+     * purpose departs from the views' rule ([TERRAIN] for elevation, [NAMES] for names); null for the rule itself. A reader that
+     * departs without a purpose of its own here is a bug ([agree] reads it as "no reason").
+     */
+    enum class Purpose(val word: String, val role: Role, val from: List<From>, val network: Boolean, val record: String?) {
+        /**
+         * The elevation every view reads at a point or a window (the sky views, the viewshed, the readout): what the phone holds
+         * by depth, the cache and the network, the network ahead where it stores deeper under "More detail from online" (ADR 0066
+         * decisions 1 to 3; the viewshed reads online since T396, ADR 0066's amendment).
+         */
+        TERRAIN("terrain", Role.DEM, listOf(From.MAP, From.AREA, From.CACHE, From.NETWORK), true, null),
+
+        /**
+         * The peak and town names of the sky views on the ground (the Horizon view, the Panorama, the List, the viewshed): the
+         * open maps and the areas in the lookup's order, the world overview, the cache (also online: T430), then an online read
+         * of what none answered, kept as an area (T403).
+         */
+        NAMES("names", Role.VECTOR, listOf(From.MAP, From.AREA, From.OVERVIEW, From.CACHE, From.NETWORK), true, null),
+
+        /** The names from the air (the look-down's 120 km): no online read at that range (ADR 0060's limits; T408). */
+        NAMES_ALOFT(
+            "namesAloft", Role.VECTOR, listOf(From.MAP, From.AREA, From.OVERVIEW, From.CACHE), false,
+            "ADR 0060's limits: no online names read from the air (T408, android-horizon-view.md, The observer aloft)",
+        ),
+
+        /** Place search: the offline maps and the areas only (T39, T377); whether it reads the cache or online is the owner's Question (ADR 0077). */
+        SEARCH("search", Role.VECTOR, listOf(From.MAP, From.AREA), false, "T39, T377: search reads maps and areas; the cache and online are the owner's Question (ADR 0077)"),
+
+        /** Routing: graphs from the packs and the areas kept as tiles (ADR 0066, out of scope; ADR 0073). */
+        ROUTING("routing", Role.VECTOR, listOf(From.MAP, From.AREA), false, "ADR 0066 (out of scope) and ADR 0073: routing reads packs and tile areas"),
+        ;
+
+        companion object {
+            /** The names' purpose for a view standing [aloft] (the look-down's rule, `LookDown.aloft`) or not. */
+            fun names(aloft: Boolean): Purpose = if (aloft) NAMES_ALOFT else NAMES
+        }
+    }
+
+    /**
+     * The network policy for one purpose now: [member] the purpose has the network and a source is set, [allowed] a fetch may run
+     * now ([Online.allowed]: not offline, not paused by Mobile data or the session limit), [ahead] the network goes ahead of what the
+     * phone holds where it stores deeper (`onlineDetail`, ADR 0066 decision 2; the elevation's rule), [reason] why not allowed.
+     */
+    class Policy(val member: Boolean, val allowed: Boolean, val ahead: Boolean, val reason: String?) {
+        fun json(): Map<String, Any?> = linkedMapOf("member" to member, "allowed" to allowed, "ahead" to ahead, "notAllowedBecause" to reason)
+    }
+
+    /** The resolver's answer for a purpose: [members] in order ([From.NETWORK] only while it is a [Policy.member]) and [policy]. */
+    class Resolved(val purpose: Purpose, val members: List<From>, val policy: Policy) {
+        /** Whether the tile cache is asked. */
+        val cache: Boolean get() = From.CACHE in members
+
+        /** Whether the network is a member (a fetch may still be refused: [Policy.allowed]). */
+        val network: Boolean get() = From.NETWORK in members
+
+        fun json(): Map<String, Any?> = linkedMapOf(
+            "purpose" to purpose.word, "role" to purpose.role.word, "members" to members.map { it.word }, "network" to policy.json(), "record" to purpose.record,
+        )
+    }
+
+    /**
+     * ADR 0077 decision 3: the ordered members and the network policy for [purpose] with [online] the online member now (null:
+     * no source set: no server and direct reading off). Every reader of elevation and names takes its members from here.
+     */
+    fun resolve(purpose: Purpose, online: Online?): Resolved {
+        val member = purpose.network && online != null
+        val policy = Policy(member, member && online!!.allowed, member && purpose.role == Role.DEM && online!!.detail && online.allowed, if (member) online!!.reason else null)
+        return Resolved(purpose, purpose.from.filter { it != From.NETWORK || member }, policy)
+    }
+
+    // ---- T430: the cross-check (ADR 0077 decision 4) ----
+
+    /**
+     * One view's own reading of one [field] at a point: [value] (a number, a string, a list), [record] the document giving the
+     * reason this reader departs on purpose (its [Purpose.record], or a reference page's), null when it follows the views' rule.
+     */
+    class Reading(val view: String, val field: String, val value: Any?, val record: String? = null)
+
+    /**
+     * One disagreement: [field], each view's value, and [reason]: the records of the departing readers, or [NO_REASON] when a
+     * reader that follows the rule disagrees with another that does too.
+     */
+    class Disagreement(val field: String, val values: Map<String, Any?>, val reason: String) {
+        val documented: Boolean get() = reason != NO_REASON
+
+        fun json(): Map<String, Any?> = linkedMapOf("field" to field, "values" to values, "reason" to reason, "documented" to documented)
+    }
+
+    /** [Disagreement.reason] for a disagreement no document gives a reason for: a bug by ADR 0077's rule. */
+    const val NO_REASON = "no reason"
+
+    /**
+     * Pure: the disagreements among [readings], field by field. Two values agree when equal, or for numbers within [tolerance]
+     * of the field (absent: exactly). Values are grouped (each joins the first group it agrees with); one group is no
+     * disagreement. Otherwise the readers without a record must all sit in one group (the rule's answer) and the other groups
+     * hold only readers with a record: then the reason is their records, else [NO_REASON].
+     */
+    fun agree(readings: List<Reading>, tolerance: Map<String, Double> = emptyMap()): List<Disagreement> {
+        val out = ArrayList<Disagreement>()
+        for ((field, rs) in readings.groupBy { it.field }) {
+            val tol = tolerance[field]
+            fun same(a: Any?, b: Any?): Boolean =
+                if (tol != null && a is Number && b is Number) kotlin.math.abs(a.toDouble() - b.toDouble()) <= tol else a == b
+            val groups = ArrayList<MutableList<Reading>>()
+            for (r in rs) (groups.firstOrNull { g -> same(g[0].value, r.value) } ?: ArrayList<Reading>().also { groups += it }) += r
+            if (groups.size <= 1) continue
+            val ruled = groups.filter { g -> g.any { it.record == null } }
+            val reason = if (ruled.size <= 1) {
+                groups.filter { it !== ruled.firstOrNull() }.flatten().mapNotNull { it.record }.distinct().joinToString("; ")
+            } else NO_REASON
+            out += Disagreement(field, rs.associate { it.view to it.value }, reason.ifEmpty { NO_REASON })
+        }
+        return out
     }
 }

@@ -256,4 +256,99 @@ class HoldingsTest {
         assertEquals(null, here.serving)
     }
     // end T360
+
+    // ---- T430: the source resolver and the cross-check (ADR 0077 decisions 3 and 4) ----
+
+    @Test
+    fun theNamesAskTheCacheAndTheNetworkOnlineAndOffline() {
+        val on = Holdings.resolve(Holdings.Purpose.NAMES, online())
+        assertEquals(listOf("map", "area", "overview", "cache", "network"), on.members.map { it.word })
+        assertEquals(true, on.cache)
+        assertEquals(true, on.policy.allowed)
+        // Offline the cache is still a member; the network stays one, refused by its policy (the read says why).
+        val off = Holdings.resolve(Holdings.Purpose.NAMES, online(allowed = false))
+        assertEquals(true, off.cache)
+        assertEquals(true, off.network)
+        assertEquals(false, off.policy.allowed)
+        assertEquals("offline", off.policy.reason)
+        // No source set: no network member, the cache still asked.
+        val none = Holdings.resolve(Holdings.Purpose.NAMES, null)
+        assertEquals(listOf("map", "area", "overview", "cache"), none.members.map { it.word })
+        assertEquals(false, none.policy.member)
+    }
+
+    @Test
+    fun aloftTheNamesReadNoNetworkAndSayWhy() {
+        assertEquals(Holdings.Purpose.NAMES_ALOFT, Holdings.Purpose.names(aloft = true))
+        assertEquals(Holdings.Purpose.NAMES, Holdings.Purpose.names(aloft = false))
+        val r = Holdings.resolve(Holdings.Purpose.NAMES_ALOFT, online())
+        assertEquals(false, r.network)
+        assertEquals(true, r.cache)
+        assertEquals(true, r.purpose.record!!.contains("ADR 0060"))
+        assertEquals(null, Holdings.Purpose.NAMES.record)
+        assertEquals(null, Holdings.Purpose.TERRAIN.record)
+    }
+
+    @Test
+    fun theTerrainGoesAheadByDepthOnlyUnderTheSettingWhileAllowed() {
+        assertEquals(true, Holdings.resolve(Holdings.Purpose.TERRAIN, online()).policy.ahead)
+        assertEquals(false, Holdings.resolve(Holdings.Purpose.TERRAIN, online(detail = false)).policy.ahead)
+        assertEquals(false, Holdings.resolve(Holdings.Purpose.TERRAIN, online(allowed = false)).policy.ahead)
+        // The names never go "ahead": what no source answered is read, nothing is fetched over a held tile.
+        assertEquals(false, Holdings.resolve(Holdings.Purpose.NAMES, online()).policy.ahead)
+    }
+
+    @Test
+    fun searchAndRoutingAreNamedPurposesWithTheirRecords() {
+        for (p in listOf(Holdings.Purpose.SEARCH, Holdings.Purpose.ROUTING)) {
+            val r = Holdings.resolve(p, online())
+            assertEquals(listOf("map", "area"), r.members.map { it.word })
+            assertEquals(true, p.record != null)
+        }
+    }
+
+    private fun rd(view: String, field: String, value: Any?, record: String? = null) = Holdings.Reading(view, field, value, record)
+
+    @Test
+    fun readingsThatAgreeGiveNoDisagreement() {
+        val d = Holdings.agree(listOf(rd("horizon", "rangeM", 100_000.0), rd("panorama", "rangeM", 100_000.0), rd("viewshed", "rangeM", 100_000.0)))
+        assertEquals(0, d.size)
+    }
+
+    @Test
+    fun aDisagreementBetweenTwoRuledReadersHasNoReason() {
+        // The bug of 2026-12-02: the Horizon view stopped at 30 km while the Panorama read to the view range.
+        val d = Holdings.agree(listOf(rd("horizon", "rangeM", 30_000.0), rd("panorama", "rangeM", 100_000.0)))
+        assertEquals(1, d.size)
+        assertEquals(Holdings.NO_REASON, d[0].reason)
+        assertEquals(false, d[0].documented)
+        assertEquals(mapOf("horizon" to 30_000.0, "panorama" to 100_000.0), d[0].values)
+    }
+
+    @Test
+    fun aRecordedReaderDepartsWithItsReason() {
+        val d = Holdings.agree(
+            listOf(
+                rd("horizon", "namesNetwork", false, "ADR 0060"), rd("panorama", "namesNetwork", true), rd("viewshed", "namesNetwork", true),
+                rd("search", "namesNetwork", false, "T39"),
+            ),
+        )
+        assertEquals(1, d.size)
+        assertEquals("ADR 0060; T39", d[0].reason)
+        assertEquals(true, d[0].documented)
+    }
+
+    @Test
+    fun aRecordDoesNotExcuseTwoRuledReadersThatDiffer() {
+        val d = Holdings.agree(listOf(rd("a", "f", 1), rd("b", "f", 2), rd("c", "f", 3, "ADR x")))
+        assertEquals(Holdings.NO_REASON, d.single().reason)
+    }
+
+    @Test
+    fun numbersAgreeWithinTheFieldsTolerance() {
+        val rs = listOf(rd("horizon", "elevationM", 1647.0), rd("panorama", "elevationM", 1651.0), rd("readout", "elevationM", 1649.5))
+        assertEquals(0, Holdings.agree(rs, mapOf("elevationM" to 5.0)).size)
+        assertEquals(1, Holdings.agree(rs).size)
+    }
+    // end T430
 }

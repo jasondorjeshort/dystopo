@@ -49,7 +49,8 @@ import java.util.concurrent.atomic.AtomicLong
  * T421 (ADR 0075, "Every holding listed"): the kept read's row sits under "Downloaded by the app" in Offline maps, named by the view
  * whose press kept it ([View], [nameFor]: "Seen from the Horizon view, 30 km around Liberty Cap"; a record named before T421, "Peak
  * names, ...", is shown by [titleOf]), its line saying what it holds ([holdsLine]), never "elevation to z0". The Panorama and the
- * Horizon view looking down read no online names (they read what the phone holds), so they keep no read and have no title here.
+ * Horizon view looking down reads no online names (it reads what the phone holds), so it keeps no read. T430 (ADR 0077): the
+ * Panorama on the ground reads online names as the Horizon view does ([View.PANORAMA], "Seen from the Panorama, 100 km around ...").
  */
 object OnlinePeaks {
     /** The public vector source's parallel requests for one download (its terms; [DirectSources.OFM_DOWNLOAD_PARALLEL]). */
@@ -150,6 +151,8 @@ object OnlinePeaks {
     enum class View(val title: String) {
         HORIZON("Seen from the Horizon view"),
         VIEWSHED("What can I see from here"),
+        /** T430 (ADR 0077): the Panorama reads online names as the Horizon view does. */
+        PANORAMA("Seen from the Panorama"),
     }
 
     /** The start of a kept read's name before T421 (T403's), which [titleOf] shows in the new words. */

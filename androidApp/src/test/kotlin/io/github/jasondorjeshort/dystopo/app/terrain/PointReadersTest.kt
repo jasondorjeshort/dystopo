@@ -41,6 +41,7 @@ class PointReadersTest {
         "tracking/TerrainSource.kt" to listOf(asks("HELD")),
         "aircraft/AircraftPoller.kt" to listOf(Regex("""Trips\.elevationAt\(""")),
         "tracking/Tracking.kt" to listOf(Regex("""Trips\.elevationAt\(""")),
+        "AgreeRoutes.kt" to listOf(asks("HELD")), // T430: the cross-check reads the readout's point, starting no fetch
     )
 
     @Test

@@ -52,6 +52,11 @@ Parts:
                bar and the strip, Scale bar: Both units and Show zoom level and the scale bar, Recording: Activity and the
                activity chip, Units and the readout's unit, Sky plot and the Horizon view's choice (flipped there), More
                detail from online changed by the route in the open Sources page. Every value put back.
+               T430: the `sky-agree` step (sky_agree_step, on the debug build beside the release one): the view range
+               100 km, a GPS fix at Camp Muir (rainier) then the Aiguille du Midi (mont-blanc): the Horizon view sweeps to
+               100 km and names peaks beyond 30 km, the Panorama aimed at one names it too, its names read online
+               (frames `sky-agree-<place>-horizon`, `sky-agree-<place>-panorama`); GET /agree at each place online, in
+               airplane mode with the cache warm, and while Flying 10 km up reads no undocumented disagreement.
                --feature-steps runs only the steps named. T353: --features-half map runs install-map to drive, sky
                install-map then horizon to horizonflights (the sweep's parts `features` and `features-sky`).
   flights      (T311, debug build: --serial, --port) the Flights layer on the replay fixture
@@ -3585,8 +3590,8 @@ def part_horizonflights(args):
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors")  # T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors")
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
 def feature_half(half):
@@ -3886,7 +3891,8 @@ def part_features(args):
                      ("peaks-online", lambda: peaks_online_step(dev, args)),  # T403
                      ("peaks-viewed", lambda: peaks_viewed_step(dev, args)),  # T425
                      ("position-agree", lambda: position_agree_step(dev, args)),  # T429
-                     ("settings-mirrors", lambda: settings_mirrors_step(dev, args))):  # T431
+                     ("settings-mirrors", lambda: settings_mirrors_step(dev, args)),  # T431
+                     ("sky-agree", lambda: sky_agree_step(dev, args))):  # T430
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -7197,6 +7203,190 @@ def position_agree_step(dev, args):
     return {"ok": not errors, **out, "png": out.get("horizonPng"), "seconds": round(time.time() - t0, 1),
             **({"error": "; ".join(errors)} if errors else {})}
 # end T429
+
+
+# T430
+# --- features-sky: every view reads the same range, names rule and zoom; GET /agree (T430, ADR 0077 decisions 3, 4) -----
+# The owner, 2026-12-02, on a plain: no mountains in the Horizon view while the Panorama named peaks 63 miles away. Public
+# places only (areas.json `rainier`, `mont-blanc`): Camp Muir on Rainier and the Aiguille du Midi above Chamonix, both with
+# peaks beyond 30 km in sight (Adams, St Helens; the Grand Combin, the Matterhorn, Monte Rosa).
+SKY_AGREE_AT = {"rainier": (46.8355, -121.7323), "mont-blanc": (45.8786, 6.8874)}
+SKY_AGREE_ALOFT = (46.8529, -122.2855, 10000)  # west of Rainier, 10 km up (T408's measuring point)
+SKY_AGREE_FAR_M = 30000  # the Horizon view's old reach: a name beyond it is one the view could not draw before T430
+
+
+def _agree(srv, lat, lon, alt=None):
+    """`GET /agree` at a point (its answer, the undocumented disagreements as `field: values`)."""
+    q = f"/agree?lat={lat}&lon={lon}" + (f"&altM={alt}" if alt is not None else "")
+    _, a = srv.call("GET", q, timeout=180)
+    bad = [f"{d.get('field')}: {d.get('values')}" for d in (a or {}).get("disagreements") or [] if not d.get("documented")]
+    return a or {}, bad
+
+
+def _agree_brief(a):
+    return {"ok": a.get("ok"), "aloft": a.get("aloft"), "undocumented": a.get("undocumented"), "ms": a.get("ms"),
+            "disagreements": [{k: d.get(k) for k in ("field", "values", "reason")} for d in a.get("disagreements") or []],
+            "names": {v: {k: (n or {}).get(k) for k in ("count", "tiles", "sources")} for v, n in (a.get("names") or {}).items()}}
+
+
+def sky_agree_step(dev, args):
+    """T430 (debug build, beside the release one): the view range set to 100 km and the device's fix replaced by a GPS fix at
+    each place. Online: the Horizon view at the fix sweeps to 100 km (`horizon.rangeM`) and names peaks beyond 30 km; the
+    Panorama there, aimed at the farthest of them it also names (a lens of 30, else 15 degrees), names it (frames `sky-agree-<place>-horizon`,
+    `sky-agree-<place>-panorama`); its names read online (`work.peaks.purpose` `names`); `GET /agree` reads no undocumented
+    disagreement. Then airplane mode (the cache warm from the online pass): `GET /agree` at both places again. Then Flying
+    (the readout's activity) with a fix 10 km up west of Rainier: `GET /agree` aloft, every disagreement documented (T408's
+    look-down, ADR 0060's limits). Always after: the network, the activity, the view range and the device's fixes put back, the
+    views closed, the debug build stopped if it was not running, the release build back at Paradise."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the views through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat0, lon0 = SKY_AGREE_AT["rainier"]
+    uri = f"'dystopo://map?lat={lat0}&lon={lon0}&z=12'"
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors = []
+    out = {"places": {}}
+    before = {}
+    direct_turned_on = False
+    try:
+        _, st = srv.call("GET", "/settings")
+        before = {k: (st or {}).get(k) for k in ("viewRange", "trackActivity")}
+        _, o = srv.call("GET", "/online")
+        if not (((o or {}).get("direct") or {}).get("direct") or (o or {}).get("server")):
+            direct_turned_on = _use_direct(srv)
+        srv.call("POST", "/settings?viewRange=100&trackActivity=foot")
+        _, h0 = srv.call("GET", "/horizon")
+        if (((h0 or {}).get("layers") or {}).get("peaks")) is not True:
+            srv.call("POST", "/horizon?peaks=1")
+        airplane(dev, False)
+        for place, (lat, lon) in SKY_AGREE_AT.items():
+            res = {}
+            srv.call("POST", f"/location?lat={lat}&lon={lon}&accuracy=5&provider=gps")
+            srv.call("POST", "/horizon/ui?open=0")
+            srv.call("POST", "/horizon/ui?open=1")
+            t1 = time.time()
+            _, h = srv.call("GET", "/horizon?wait=240000", timeout=300)
+            res["horizonS"] = round(time.time() - t1, 1)
+            for _ in range(30):  # the names the plot drew (`named` is null, then 0, until it drew them)
+                if ((h or {}).get("peaks") or {}).get("named"):
+                    break
+                time.sleep(1)
+                _, h = srv.call("GET", "/horizon")
+            hz = (h or {}).get("horizon") or {}
+            res["rangeM"] = hz.get("rangeM")
+            res["terrainLayers"] = hz.get("terrainLayers")
+            peaks = (h or {}).get("peaks") or {}
+            res["peaksRangeM"] = peaks.get("rangeM")
+            far = sorted([p for p in peaks.get("peaks") or [] if p.get("named") and (p.get("distanceM") or 0) > SKY_AGREE_FAR_M],
+                         key=lambda p: -(p.get("distanceM") or 0))
+            res["horizonFarNamed"] = [(p.get("name"), round((p.get("distanceM") or 0) / 1000, 1), p.get("bearingDeg")) for p in far]
+            res["horizonNamed"] = peaks.get("named")
+            res["online"] = (peaks.get("online") or {}).get("fetched"), (peaks.get("online") or {}).get("fromCache"), (peaks.get("online") or {}).get("refusal")
+            if res["rangeM"] != 100000:
+                errors.append(f"{place}: the Horizon view's range is {res['rangeM']}, not the view range 100000")
+            if not far:
+                errors.append(f"{place}: the Horizon view names no peak beyond {SKY_AGREE_FAR_M} m ({res['horizonNamed']} named)")
+            time.sleep(1)
+            res["horizonPng"] = dev.screencap(f"sky-agree-{place}-horizon")[0]
+            # The Panorama there: the farthest of the Horizon view's far names that it lists too, aimed at.
+            srv.call("POST", "/horizon/switch?to=panorama")
+            t1 = time.time()
+            _, pa = srv.call("GET", "/panorama?wait=240000", timeout=300)
+            res["panoramaS"] = round(time.time() - t1, 1)
+            work = (pa or {}).get("work") or {}
+            res["panoramaPeaks"] = work.get("peaks")
+            if ((work.get("peaks") or {}).get("purpose")) != "names":
+                errors.append(f"{place}: the Panorama's names purpose is {(work.get('peaks') or {}).get('purpose')!r}, not 'names'")
+            target = far[0] if far else None
+            named = []
+            for p in far:  # aimed at it, the lens narrowed until it has room for the name (a 60 degree lens names five)
+                for fov in (30, 15, 8):
+                    srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
+                    _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                    named = [n.get("name") for n in (pa or {}).get("names") or []]
+                    if p.get("name") in named:
+                        break
+                if p.get("name") in named:
+                    target = p
+                    res["panoramaFov"] = fov
+                    break
+            res["panoramaTarget"] = target and target.get("name")
+            res["panoramaNamed"] = named
+            if target is None or target.get("name") not in named:
+                # The two views place their names by their own ranking and room (the plot's circle, the lens): where none of
+                # the Horizon view's far names is drawn in the lens, a far peak the lens names must be one the Horizon view
+                # lists in sight (the same names read), reported as `labelsDiffer`.
+                listed = {p.get("name"): p for p in peaks.get("peaks") or [] if p.get("inSight") and (p.get("distanceM") or 0) > SKY_AGREE_FAR_M}
+                if far:  # the lens of 30 degrees on the farthest of them, for the frame
+                    srv.call("POST", f"/panorama?bearing={far[-1].get('bearingDeg')}&tilt=0&fov=30")
+                _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
+                both = [n for n in lens_far if n in listed]
+                res["labelsDiffer"] = {"horizonFarNamed": [p.get("name") for p in far], "lensFar": lens_far, "listedByHorizon": both}
+                if not both:
+                    errors.append(f"{place}: the Panorama names none of the Horizon view's far names {[p.get('name') for p in far][:6]} (it names {named})")
+            time.sleep(1)
+            res["panoramaPng"] = dev.screencap(f"sky-agree-{place}-panorama")[0]
+            srv.call("POST", "/horizon/switch?to=map")
+            a, bad = _agree(srv, lat, lon)
+            res["agreeOnline"] = _agree_brief(a)
+            if bad or not a.get("ok"):
+                errors.append(f"{place} online: /agree undocumented {bad}")
+            out["places"][place] = res
+        # Offline, the cache warm from the pass above.
+        airplane(dev, True)
+        t_net = time.time()
+        while time.time() - t_net < 20:
+            _, o = srv.call("GET", "/online")
+            if ((o or {}).get("chip") or {}).get("network") is False:
+                break
+            time.sleep(0.5)
+        time.sleep(2)  # TerrainRead's epoch reads the network at most once a second
+        for place, (lat, lon) in SKY_AGREE_AT.items():
+            a, bad = _agree(srv, lat, lon)
+            out["places"][place]["agreeOffline"] = _agree_brief(a)
+            if bad or not a.get("ok"):
+                errors.append(f"{place} offline: /agree undocumented {bad}")
+        airplane(dev, False)
+        # Flying: the readout's activity and a fix 10 km up.
+        alat, alon, alt = SKY_AGREE_ALOFT
+        srv.call("POST", "/settings?trackActivity=air")
+        srv.call("POST", f"/location?lat={alat}&lon={alon}&accuracy=5&provider=gps&altM={alt}")
+        time.sleep(1)
+        a, bad = _agree(srv, alat, alon)
+        out["agreeFlying"] = _agree_brief(a)
+        if a.get("aloft") is not True:
+            errors.append(f"Flying: /agree does not stand aloft at {alt} m: {out['agreeFlying']}")
+        if bad or not a.get("ok"):
+            errors.append(f"Flying: /agree undocumented {bad}")
+    finally:
+        try:
+            airplane(dev, False)
+            srv.call("POST", "/location?device=1")
+            srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/horizon/ui?open=0")
+            q = "&".join(f"{k}={v}" for k, v in before.items() if v is not None)
+            if q:
+                srv.call("POST", f"/settings?{q}")
+            if direct_turned_on:
+                srv.call("POST", "/firstrun/direct?on=0")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] sky-agree cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        open_map(dev, *PARADISE, 13)
+    first = next(iter(out["places"].values()), {})
+    return {"ok": not errors, **out, "png": first.get("horizonPng"), "seconds": round(time.time() - t0, 1),
+            **({"error": "; ".join(errors)} if errors else {})}
+# end T430
 
 
 # T431

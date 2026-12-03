@@ -46,6 +46,11 @@ import java.util.concurrent.atomic.AtomicLong
  *   press starts and keep its tiles as an area ([OnlinePeaks]; [readPeaksAt]'s `online`); the Panorama does not (yet).
  * - T425: with no network every read also asks the online map's tiles viewed earlier (the tile cache, [withCache]), and its
  *   coarser cached tiles for what the bands missed ([coarserFromCache]): in flight the map is looked at from z6 to z10.
+ * - T430 (ADR 0077 decision 3): the members and the network policy come from the source resolver
+ *   ([io.github.jasondorjeshort.dystopo.packs.Holdings.resolve]) per purpose: on the ground `NAMES` (the maps and areas, the
+ *   overview, the cache, then an online read), from the air `NAMES_ALOFT` (no online read: ADR 0060's limits). The cache is a
+ *   member online too, after the online read where one runs (it takes the cached tiles first and keeps them). The Horizon view
+ *   and the Panorama read to the same range ([viewRangeM], the `viewRange` setting) at the same zoom ([namesZoom]).
  */
 object HorizonData {
     private val app get() = DystopoApp.instance
@@ -98,9 +103,30 @@ object HorizonData {
     /** T415: [h]'s peaks when they are read and kept, never starting a read. */
     fun peaksKept(h: Gnss.HorizonState): Peaks? = peaks?.takeIf { it.horizon === h } ?: before?.takeIf { it.horizon === h }
 
-    /** T408: how far the peak names reach on [h]: [LookDown.NAMES_M] aloft, else the plot's range (30 km). */
-    fun namesRangeM(h: Gnss.HorizonState?): Double =
-        if (h?.aloft == true) io.github.jasondorjeshort.dystopo.horizon.LookDown.NAMES_M else io.github.jasondorjeshort.dystopo.dem.Horizon.DEFAULT_RANGE_M
+    /**
+     * T408: how far the peak names reach on [h]: [LookDown.NAMES_M] aloft, else the horizon's range. T430 (ADR 0077): on the
+     * ground that is the view range ([viewRangeM]), the Panorama's; before, the plot's 30 km.
+     */
+    fun namesRangeM(h: Gnss.HorizonState?): Double = when {
+        h?.aloft == true -> io.github.jasondorjeshort.dystopo.horizon.LookDown.NAMES_M
+        else -> h?.profile?.rangeM ?: viewRangeM()
+    }
+
+    /**
+     * T430 (ADR 0077; the owner, 2026-12-02: no mountains in the Horizon view, peaks 63 miles away in the Panorama): how far
+     * both sky views read the terrain and the names on the ground, metres: the `viewRange` setting (10, 30 or 100 km).
+     */
+    fun viewRangeM(): Double = io.github.jasondorjeshort.dystopo.app.AppSettings.viewRangeKm * 1000.0
+
+    /** T430: the zoom both sky views read the names at for [rangeM] ([Viewshed.peakZoom]: z12 near, coarser to the range). */
+    fun namesZoom(lat: Double, rangeM: Double): Int = Viewshed.peakZoom(lat, rangeM)
+
+    /** T430: the online member now (`OnlineTiles.onlineMember`), null with no source set: the resolver's input. */
+    fun onlineMember(): io.github.jasondorjeshort.dystopo.packs.Holdings.Online? = runCatching { app.tiles.online?.onlineMember() }.getOrNull()
+
+    /** T430: the resolver's answer for [purpose] now (ADR 0077 decision 3). */
+    fun resolve(purpose: io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose): io.github.jasondorjeshort.dystopo.packs.Holdings.Resolved =
+        io.github.jasondorjeshort.dystopo.packs.Holdings.resolve(purpose, onlineMember())
 
     /** Waits up to [ms] for [h]'s peaks (the debug route). */
     fun awaitPeaks(h: Gnss.HorizonState, ms: Long): Peaks? {
@@ -122,11 +148,14 @@ object HorizonData {
             // T403: the view shows because the user opened it or chose a point (the screen and the debug route ask, never the
             // background), so the names no offline source holds are read online and kept.
             // T408: aloft the names reach 120 km from the open maps and the downloaded areas only (no online read at that range, ADR 0060).
-            val read = if (h.aloft) readPeaksAt(h.lat, h.lon, namesRangeM(h), null, online = false) else readPeaksAt(h.lat, h.lon, profile.rangeM, null, online = true)
+            // T430: the purpose names the rule (the resolver's members), the range and zoom are the Panorama's on the ground.
+            val range = namesRangeM(h)
+            val purpose = io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.names(h.aloft)
+            val read = readPeaksAt(h.lat, h.lon, range, namesZoom(h.lat, range), purpose)
             if (read.tiles == 0) return none(HorizonText.noPeakNames(read.online?.reason), online = read.online)
             // T419: the towns and cities from the same sources, after the peaks (an online read the peaks started kept whole
             // tiles, so their `place` layer is read from them too; the towns start no read of their own).
-            val towns = readTownsAt(h.lat, h.lon, if (h.aloft) namesRangeM(h) else profile.rangeM, null)
+            val towns = readTownsAt(h.lat, h.lon, range, namesZoom(h.lat, range))
             peaksOn(h, terrain, profile, read.found, read.tiles, t0, read.maps, read.kinds, read.areaTiles, towns).let { p ->
                 if (read.online == null) p else p.withOnline(read.online)
             }
@@ -156,6 +185,8 @@ object HorizonData {
     data class PeakRead(
         val found: List<io.github.jasondorjeshort.dystopo.dem.Peak>, val tiles: Int, val maps: List<String>, val kinds: List<String> = emptyList(), val areaTiles: Int = 0,
         val unanswered: List<OnlinePeaks.Tile> = emptyList(), val online: OnlinePeaks.Result? = null,
+        /** T430: the resolver's answer the read took its members from (null: a read not made by [readPeaksAt]). */
+        val resolved: io.github.jasondorjeshort.dystopo.packs.Holdings.Resolved? = null,
     )
 
     /**
@@ -326,22 +357,34 @@ object HorizonData {
      * and the tiles read: the Panorama reads them once per place and range (its `viewRange`, to 100 km; [Viewshed.peakZoom]).
      * T352: through [PeakTiles] (stepping past a tile with no peaks) under the tile service's lease. T378: the areas kept as
      * tiles too, every source in the lookup's order. Any thread but the UI one (the sky views' own workers call it). T403:
-     * [online] (a press: the Horizon view, the viewshed) reads what no offline source answered from the online map and keeps it
-     * ([OnlinePeaks.read]; [label] names the kept area: the point's name).
+     * where the network is a member ([purpose]'s, T430: the Horizon view, the Panorama and the viewshed on the ground) reads what
+     * no offline source answered from the online map and keeps it ([OnlinePeaks.read]; [label] names the kept area: the point's
+     * name; [view] the view whose read keeps it).
+     *
+     * T430 (ADR 0077 decision 3): the members are the resolver's for [purpose]. The tile cache ("viewed earlier", T425) is one
+     * online too: after the online read where it runs (that read takes the cached tiles first and keeps them pinned), else after
+     * the offline sources; then its coarser tiles for what the bands missed ([coarserFromCache]).
      */
-    fun readPeaksAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?, online: Boolean = false, label: String? = null, view: OnlinePeaks.View = OnlinePeaks.View.HORIZON): PeakRead {
-        // T425: with no network the online map's tiles viewed earlier (the tile cache) answer after every offline source.
-        val cache = if (offline()) cachedVector() else null
-        val first = withMaps { maps ->
-            val read = readPeaks(if (cache == null) maps else withCache(maps, cache), lat, lon, rangeM, zoom)
-            if (cache == null) read else coarserFromCache(read, cache, lat, lon, rangeM, zoom ?: Viewshed.peakZoom(lat, rangeM))
-        }
+    fun readPeaksAt(
+        lat: Double, lon: Double, rangeM: Double, zoom: Int?, purpose: io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose = io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.NAMES,
+        label: String? = null, view: OnlinePeaks.View = OnlinePeaks.View.HORIZON,
+    ): PeakRead {
+        val res = resolve(purpose)
+        var read = withMaps { readPeaks(it, lat, lon, rangeM, zoom) }
         // T403: the tiles no offline source answered, read from the online map as a download the press starts and kept
         // ([OnlinePeaks]); then the names again from every source, the kept tiles among them.
-        if (!online || first.unanswered.isEmpty()) return first
-        val r = OnlinePeaks.read(lat, lon, rangeM, first.unanswered, label, view) // T421: [view] names the kept row
-        if (r.keptTiles == 0) return first.copy(online = r)
-        return withMaps { readPeaks(it, lat, lon, rangeM, zoom) }.copy(online = r)
+        var online: OnlinePeaks.Result? = null
+        if (res.network && read.unanswered.isNotEmpty()) {
+            val r = OnlinePeaks.read(lat, lon, rangeM, read.unanswered, label, view) // T421: [view] names the kept row
+            online = r
+            if (r.keptTiles > 0) read = withMaps { readPeaks(it, lat, lon, rangeM, zoom) }
+        }
+        // T425, T430: the map viewed earlier for what is still unanswered (or every time no online read ran), and its coarser tiles.
+        if (res.cache && (read.unanswered.isNotEmpty() || online == null)) {
+            val cache = cachedVector()
+            if (cache != null) read = withMaps { maps -> coarserFromCache(readPeaks(withCache(maps, cache), lat, lon, rangeM, zoom), cache, lat, lon, rangeM, zoom ?: Viewshed.peakZoom(lat, rangeM)) }
+        }
+        return read.copy(online = online, resolved = res)
     }
 
     // ---- T425: the map viewed earlier (the online tile cache), offline ----
@@ -354,9 +397,6 @@ object HorizonData {
 
     /** T425: the coarsest zoom the cache is read at for names (the map's world view of a flight shows z6 and up). */
     const val CACHE_MIN_ZOOM = 6
-
-    /** T425: whether the phone has no network now (`OnlineUi.hasNetwork`, the one rule; none to ask reads as offline). */
-    private fun offline(): Boolean = runCatching { !io.github.jasondorjeshort.dystopo.app.online.OnlineUi.hasNetwork(app, orElse = false) }.getOrDefault(true)
 
     /**
      * T425: the online map's vector tiles the phone holds ([io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.cachedOnly]:
@@ -420,10 +460,10 @@ object HorizonData {
      * T419: the named towns and cities ([TownRim.CLASSES]) of the `place` layer within [rangeM] of [lat], [lon] (at [zoom],
      * else the peak read's default), from the same sources in the same order as the peaks ([PeakTiles] on the `place` layer:
      * a source whose tile has none is stepped past). Never online: the towns follow the peaks' read and its kept tiles.
-     * Any thread but the UI one.
+     * Any thread but the UI one. T430: the map viewed earlier is a member online too (the resolver's `NAMES`, less the network).
      */
     fun readTownsAt(lat: Double, lon: Double, rangeM: Double, zoom: Int?): List<Town> = try {
-        val cache = if (offline()) cachedVector() else null // T425: offline, the map viewed earlier too
+        val cache = if (resolve(io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.NAMES).cache) cachedVector() else null // T425, T430
         withMaps { maps ->
             val tiles = PeakTiles(if (cache == null) maps else withCache(maps, cache), TownRim.CLASSES, TownRim.LAYER)
             if (zoom == null) TownRim.read(tiles, lat, lon, rangeM) else TownRim.read(tiles, lat, lon, rangeM, zoom)
