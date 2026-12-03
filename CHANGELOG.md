@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-03
 
+- T451: Specification: the want record, its id, its store and what a peer is served (ADR 0079, items 1 to 4; the critic's objection 5)
 - T442: Measurements for bulk map data without a central server (ADR 0079, out of scope's trigger; proposal 0079 part 3)
 - T439: Place search reads the map viewed earlier (the tile cache) too (ADR 0077; T430's question)
 - T452: `merge-log.py` reads a lettered task id

@@ -103,8 +103,11 @@ fields, the footprint command and the rank, beside 1 to 3; (5) named regions in 
   provider; the id. The read cut-offs by cell size are a cost rule apart from the rank. Guarded by an order test
   at every cell size and a compare against the hand order, since no golden reads the composite.
 - Item 10: a source that is `ongoing` and reads a pinned list (no live index) keeps the list as its truth.
-- Items 1 to 4: the want's stored form, its id against the manifest's content id, and what a peer is served are
-  specified by T451 before any want code; this record is amended again when that specification is adopted.
+- Items 1 to 4: the want's stored form is `../proposals/0079-the-want-record-specification.md` (T451, two critic
+  rounds, adopted 2026-12-03): the zoom triple stored and the depths derived; a list of asks on one want per
+  content; a local id beside the content id of today's area form, so manifests, the server and peers do not change;
+  one store file, with stubs under the old names that a v0.1.53 build keeps opaque; two layers, a sky view's read
+  a map want with a view ask; item 4's rule for a pack kept, with an explicit "Remove anyway".
 
 ## Consequences
 
