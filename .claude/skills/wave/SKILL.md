@@ -75,8 +75,10 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    why not in the wave paragraph; launch after the edits, re-plan on a blocking one.
 3. Size the wave by its whole cost, not by whether its launch fits (ADR 0048): per task an
    implementer, a verifier, one fix round with its re-verify and the merge, plus the wave's fixed cost
-   of research agents, the critic, the post-wave sweep and the release. Figures: 1.75 points of the
-   7-day meter per task, 2 per wave and 0.5 per release (revised 2026-11-28 from wave 49's close: 38 points read for
+   of research agents, the critic, the post-wave sweep and the release. Figures: 1.0 point of the
+   7-day meter per task, 2 per wave and 0.5 per release (revised 2026-12-03 from the close of waves 51 to 53: the agents took
+   50.2M fresh tokens over 40 tasks, 1.26M a task against wave 49's 2.1M; the meter ran across a reset and three waves at once, so
+   the token sums rule; before that 1.75, revised 2026-11-28 from wave 49's close: 38 points read for
    twenty tasks, a critic, three full closing sweeps and a release on a meter the phone session shared, against 32.5
    figured; the tasks' agents took 42.8M fresh tokens, 2.1M a task, one of them 10.2M; before that 1.5, revised
    2026-11-26 from wave 48's close: 52 points read for twenty
