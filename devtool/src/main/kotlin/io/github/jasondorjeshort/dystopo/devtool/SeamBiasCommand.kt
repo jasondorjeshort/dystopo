@@ -32,8 +32,9 @@ import kotlin.math.roundToInt
  * `--below` (Copernicus, a surface model) fills, it measures:
  * - the hard step: `below - top` at the top's outermost cells (what a cut with no feather would show);
  * - what the feather leaves: the composite as `best` makes it (`Composite.over`, `--feather-m`), its largest jump between
- *   neighbouring cells across the edge (`SwissAltiSource.seamSteps`), and the grade the feather adds, `|grad(composite -
- *   top)|` over the band, in percent;
+ *   neighbouring cells across the edge (`SwissAltiSource.seamSteps`), the ramp the step leaves (`rampGradePercent`, the
+ *   `|below - top| * |grad s|` term of the band's slope) and the whole `|grad(composite - top)|` over the band
+ *   (`bandGradePercent`, which also holds the fill's own texture), in percent;
  * - the same with a perimeter bias: the median of the hard step over the edge cells within `--bias-radius-m`, subtracted
  *   from `below` at the edge and faded out over `--bias-taper-m` beyond it (a relative of Delta Surface Fill), with the
  *   grade that fade adds outside the edge.
@@ -216,6 +217,20 @@ object SeamBias {
             }
             return stats(g)
         }
+        // The feather's own term: where the band blends fill f into top t with weight s(w), grad(composite - t) =
+        // (1 - s) grad(f - t) - (f - t) grad(s). The first term is the fill's texture, there outside the edge too; the
+        // second is the ramp the step leaves, |f - t| * 6w(1 - w) / band, with w as Composite.over takes it.
+        fun ramp(fill: FloatArray, sel: BooleanArray): Map<String, Any?> {
+            val g = ArrayList<Double>()
+            for (k in 0 until n) {
+                if (!inBand[k] || !sel[k]) continue
+                val ke = edge[nearest[k]]
+                val dist = hypot((k % w - ke % w).toDouble(), (k / w - ke / w).toDouble()) + 1
+                val wt = ((dist - 0.5) / feather).coerceIn(0.0, 1.0)
+                g += abs(fill[k] - tv[k]) * 6 * wt * (1 - wt) / (feather * cs) * 100
+            }
+            return stats(g)
+        }
         val all = BooleanArray(n) { true }
         // The grade the fade adds beyond the edge (bias case only): |grad(corr)| where the top does not cover.
         val fade = ArrayList<Double>()
@@ -232,9 +247,11 @@ object SeamBias {
             "edgeCells" to edge.size, "edgeCellsLow" to low.size, "edgeCellsHigh" to high.size,
             "hardStepM" to hard, "perimeterBiasM" to biasStats, "residualStepWithBiasM" to residual,
             "featherOnly" to linkedMapOf("largestNeighbourJumpM" to plainJump?.first?.let { r2(it) },
-                "addedGradePercent" to linkedMapOf("all" to grades(plain, all), "low" to grades(plain, edgeLow), "high" to grades(plain, edgeHigh))),
+                "rampGradePercent" to linkedMapOf("all" to ramp(cv, all), "low" to ramp(cv, edgeLow), "high" to ramp(cv, edgeHigh)),
+                "bandGradePercent" to linkedMapOf("all" to grades(plain, all), "low" to grades(plain, edgeLow), "high" to grades(plain, edgeHigh))),
             "featherWithBias" to linkedMapOf("largestNeighbourJumpM" to corrJump?.first?.let { r2(it) },
-                "addedGradePercent" to linkedMapOf("all" to grades(corrected, all), "low" to grades(corrected, edgeLow), "high" to grades(corrected, edgeHigh)),
+                "rampGradePercent" to linkedMapOf("all" to ramp(c2.values, all), "low" to ramp(c2.values, edgeLow), "high" to ramp(c2.values, edgeHigh)),
+                "bandGradePercent" to linkedMapOf("all" to grades(corrected, all), "low" to grades(corrected, edgeLow), "high" to grades(corrected, edgeHigh)),
                 "fadeGradeBeyondEdgePercent" to stats(fade)),
         )
         return Result(report, plain, corrected)
