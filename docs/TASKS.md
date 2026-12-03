@@ -379,6 +379,7 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Goal:** T430's verifier saw "Reading a state that was created after the snapshot was taken" from `UpdateOverlay.offerShown` reading `Updater.started` on a cold start while the update check downloaded the published release. Create the updater's state before the first composition (or hold it outside composition) so the first read cannot throw; look for other `object`s holding `mutableStateOf` that are first touched inside composition and fix them the same way.
 **Owns:** `androidApp/.../app/update/Updater.kt`, `UpdateOverlay.kt`, the line in `MainActivity` or the `Application` that touches them early, any other such `object` found (listed in the report), a test, a `features` step or an extension of the existing update step for a cold start with a check in flight.
 **Done when:** a test that first touches `Updater` inside a composition passes (it fails before the fix); the cold-start step green ten times running on an emulator; `check` green.
+**Status: merged.** Verifier MERGE on 5902086d: `check` green, the cold-start test fails without the fix, `coldupdate` 6 of 6 green on an emulator.
 
 ### T441. The release check's `drive` step runs the drive it was written for, or says it cannot
 **Goal:** the v0.1.53 draft check's `features` was red on `drive` alone. Find whether the app or the test is at fault; if the test, make a missing Mont Blanc fixture loud instead of a silent fallback, make the fallback drive work, and let `-FromDraft` runs find the fixture.
