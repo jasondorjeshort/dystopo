@@ -258,7 +258,7 @@ def first_order(first):
 # whose largest channel difference passes `pixel`; the heat image (the after, grey and pale, the differing pixels red)
 # as a data URL when asked.
 COMPARE_JS = """
-async ({a, b, width, pixel, mask, heat}) => {
+async ({a, b, width, pixel, mask, heat, heatOver}) => {
   const load = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ': ' + r.status); return await createImageBitmap(await r.blob()); };
   const [ia, ib] = await Promise.all([load(a), load(b)]);
   const size = {a: [ia.width, ia.height], b: [ib.width, ib.height]};
@@ -294,7 +294,7 @@ async ({a, b, width, pixel, mask, heat}) => {
     }
   }
   const out = {size, fraction: n ? diff / n : 0, compared: [w, h], maskTop};
-  if (hd && heat) {
+  if (hd && heat && (heatOver == null || out.fraction > heatOver)) {
     hx.putImageData(hd, 0, 0);
     const blob = await hc.convertToBlob({type: 'image/png'});
     const buf = new Uint8Array(await blob.arrayBuffer());
@@ -304,6 +304,24 @@ async ({a, b, width, pixel, mask, heat}) => {
   return out;
 }
 """
+
+
+# T438: pairs compared BATCH at a time in one call, their images fetched and decoded side by side (the decode runs off
+# the page's thread), and each pair's heat image made in the same pass when its fraction passes --frac: the full sweep's
+# 341 pairs took 73 s one by one with a second pass for the 74 changed. Progress goes to stderr every PROGRESS_EVERY pairs.
+BATCH = 8
+PROGRESS_EVERY = 50
+BATCH_JS = ("async ({pairs, width, pixel, frac}) => { const one = " + COMPARE_JS.strip()
+            + "; return await Promise.all(pairs.map(p => one({a: p.a, b: p.b, width, pixel, mask: p.mask, heat: p.heat,"
+            " heatOver: frac}))); }")
+
+
+def compare_batch(page, pairs, width, pixel, frac):
+    """[(before, after, heat)] -> one result per pair as compare() gives it, a heat image only for a pair that asked
+    for one and whose fraction passed [frac]."""
+    return page.evaluate(BATCH_JS, {"pairs": [{"a": f"{ORIGIN}/a/{a}", "b": f"{ORIGIN}/b/{b}", "heat": bool(h),
+                                               "mask": STATUS_BAR if is_device(b) else None} for a, b, h in pairs],
+                                    "width": width, "pixel": pixel, "frac": frac})
 
 
 def compare(page, before, after, width, pixel, heat=False):
@@ -413,8 +431,14 @@ def run(prev, this, first, width, pixel, frac, channel, leave_out=(), leave_unkn
             ctx = new_ctx()
             page = ctx.new_page()
             page.goto(ORIGIN + "/index.html")
-            for was, rel in paired:
-                r = compare(page, was, rel, width, pixel)
+            results, t_cmp = [], time.time()
+            for i in range(0, len(paired), BATCH):
+                chunk = paired[i:i + BATCH]
+                results += compare_batch(page, [(was, rel, not in_flight(rel)) for was, rel in chunk], width, pixel, frac)
+                done = min(i + BATCH, len(paired))
+                if done // PROGRESS_EVERY != (done - len(chunk)) // PROGRESS_EVERY or done == len(paired):
+                    print(f"[sweep-diff] {done} of {len(paired)} pairs compared in {time.time() - t_cmp:.1f} s", file=sys.stderr, flush=True)
+            for (was, rel), r in zip(paired, results):
                 f = round(r["fraction"], 5)
                 fractions[rel] = f
                 if not (r.get("sizeChanged") or f > frac):
@@ -429,7 +453,7 @@ def run(prev, this, first, width, pixel, frac, channel, leave_out=(), leave_unkn
                 if hits:
                     entry["first"] = hits
                 if not r.get("sizeChanged"):
-                    heats[rel] = compare(page, was, rel, width, pixel, heat=True).get("heat")
+                    heats[rel] = r.get("heat") or compare(page, was, rel, width, pixel, heat=True).get("heat")
                 changed.append(entry)
             # The owner's screens first (in --first order), then the rest in the folder's order; T288: the same among the
             # added shots (a wave's own new step has no namesake in the previous sweep).
@@ -446,6 +470,7 @@ def run(prev, this, first, width, pixel, frac, channel, leave_out=(), leave_unkn
                     os.remove(png)
                 raise OutsideOnSheet("a frame on the sheet is outside the public areas: no changes.png written")
             if changed or added:
+                print(f"[sweep-diff] drawing changes.png: {len(changed)} changed, {len(added)} added", file=sys.stderr, flush=True)
                 sheet = render_sheet(new_ctx, pages, os.path.basename(os.path.normpath(prev)), os.path.basename(os.path.normpath(this)),
                                      changed, added, heats, png, outcome)
             elif os.path.exists(png):

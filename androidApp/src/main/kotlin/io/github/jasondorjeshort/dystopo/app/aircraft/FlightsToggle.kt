@@ -31,7 +31,9 @@ import io.github.jasondorjeshort.dystopo.app.control
  * `ui/OverlayLayout.kt`, id [io.github.jasondorjeshort.dystopo.ui.OverlayIds.FLIGHTS]). Up only while Flight tracking (the
  * data switch, `aircraft`) is on; a tap flips the one show key for flights of every view (`mapFlights`: the Settings row
  * "Show flights" and the sky views' Flights button flip the same value). Its words are the sky views' button's: "✓ Flights"
- * on, "Flights" off, and it reads as a switch with its state to a screen reader.
+ * on, "Flights" off, and it reads as a switch with its state to a screen reader. T438: composed only while the map shows; the
+ * Horizon view and the Panorama are drawn over the map and have their own Flights button, and the toggle left under them
+ * was a switch TalkBack reached where nothing of it was drawn (the a11y part's contrast, text-outside and overlap lines).
  */
 object FlightsToggle {
     /** The toggle's word (ADR 0031: the owner's to adjust); the sky views' button says the same. */
@@ -46,18 +48,21 @@ object FlightsToggle {
     /** Whether the toggle is up: Flight tracking on. */
     val up: Boolean get() = AppSettings.AIRCRAFT.value
 
+    /** T438: whether it is drawn: up, and the map showing (not under the Horizon view, the Panorama or the List). */
+    val drawn: Boolean get() = up && !io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi.open
+
     /** Whether it reads on: the show key. */
     val on: Boolean get() = AppSettings.MAP_FLIGHTS.value
 
     /** `GET /aircraft`'s `toggle`: up, on, and its words. */
-    fun json(): Map<String, Any?> = linkedMapOf("up" to up, "on" to on, "text" to text(on), "state" to state(on))
+    fun json(): Map<String, Any?> = linkedMapOf("up" to up, "drawn" to drawn, "on" to on, "text" to text(on), "state" to state(on))
 }
 
 /** T431: the toggle ([FlightsToggle]); composed over the map beside the activity chip, drawn where the layout rule puts it. */
 @Composable
 fun FlightsToggleOverlay() {
     @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision // every apply bumps it on the main thread (T431)
-    if (!FlightsToggle.up) return
+    if (!FlightsToggle.drawn) return // T438: not under a sky view, which has its own Flights button
     val on = FlightsToggle.on
     io.github.jasondorjeshort.dystopo.app.MapChrome { // T91: capped font scale, as the other chips
         Box(Modifier.fillMaxSize()) {

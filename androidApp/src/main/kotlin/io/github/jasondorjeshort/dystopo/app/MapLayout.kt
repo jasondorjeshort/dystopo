@@ -803,7 +803,11 @@ object MapLayout {
         out += seen(OverlayIds.TRACK_BAR, null)
         out += seen(OverlayIds.ROUTES, null)
         out += seen(OverlayIds.ACTIVITY, null) // T263
-        out += seen(OverlayIds.FLIGHTS, if (io.github.jasondorjeshort.dystopo.app.AppSettings.AIRCRAFT.value) null else "flightTrackingOff") // T431
+        out += seen(OverlayIds.FLIGHTS, when { // T431; T438: not composed under a sky view
+            !io.github.jasondorjeshort.dystopo.app.AppSettings.AIRCRAFT.value -> "flightTrackingOff"
+            io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi.open -> "skyViewOpen"
+            else -> null
+        })
         val compass = compassTarget
         out += CompassView.boundsPx()?.let { Seen(OverlayIds.COMPASS, it, SHOWN, null) }
             ?: gone(OverlayIds.COMPASS, if (turned && compass?.hidden == true) compass.reason ?: OverlayLayout.REASON_NO_ROOM else "mapFacingNorth")
