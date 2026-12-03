@@ -1,7 +1,7 @@
 ---
 date: 2026-11-22
 kind: feature
-related: [2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-21-the-view-from-a-routes-high-point.md]
+related: [2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-21-the-view-from-a-routes-high-point.md, 2026-11-20-horizon-view-from-another-place-and-saying-where-it-is.md]
 ---
 
 # Moonshot: your route drawn on the hillside, through the Panorama's lens
