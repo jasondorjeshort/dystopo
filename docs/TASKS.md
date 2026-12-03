@@ -380,6 +380,11 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Owns:** `androidApp/.../app/update/Updater.kt`, `UpdateOverlay.kt`, the line in `MainActivity` or the `Application` that touches them early, any other such `object` found (listed in the report), a test, a `features` step or an extension of the existing update step for a cold start with a check in flight.
 **Done when:** a test that first touches `Updater` inside a composition passes (it fails before the fix); the cold-start step green ten times running on an emulator; `check` green.
 
+### T441. The release check's `drive` step runs the drive it was written for, or says it cannot
+**Goal:** the v0.1.53 draft check's `features` was red on `drive` alone. Find whether the app or the test is at fault; if the test, make a missing Mont Blanc fixture loud instead of a silent fallback, make the fallback drive work, and let `-FromDraft` runs find the fixture.
+**Owns:** `tools/android-ui.py` (the drive step's placement), `tools/test_android_ui.py`, `tools/sweep.ps1` (the fixture copy), `docs/reference/release-realism.md`, `.claude/skills/sweep/SKILL.md`.
+**Done when:** `features` green on the v0.1.53 draft APK with the Mont Blanc fixture; the fallback drive green; a sweep without the fixture warns and records it in meta.json; `check` green.
+
 ### T433. Layer B's builder: the coarse mode and `devtool route --coarse` (ADR 0073, task 1)
 **Goal:** ADR 0073, Layer B: `RoutingGraphBuilder`'s coarse mode from z7 tiles (motorway, trunk, primary; snap 2 tile units; the 16-unit grid floor; the interchange heal within 60 degrees and 1 km), undirected, class speeds; the B heap estimate fitted against a measured peak. Prediction to check at the merge: the US z7 B builds under the coarse guard in under 30 s on an API 35 emulator.
 **Owns:** `shared/.../routing/RoutingGraphBuilder.kt` (the coarse mode), new tests, `devtool` route command's `--coarse`, `docs/reference/devtool-commands.md`. After T432 (both touch the builder).
