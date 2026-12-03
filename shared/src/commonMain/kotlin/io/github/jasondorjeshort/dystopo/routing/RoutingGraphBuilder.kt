@@ -134,9 +134,9 @@ data class GraphBuildSize(
 class RoutingGraphBuilder(
     private val elevation: ElevationSampler? = null,
     private val demFingerprint: String = "",
-    private val progress: (Int, Int) -> Unit = { _, _ -> },
-    /** T433: build layer B's coarse graph (see the class comment). */
+    /** T433: build layer B's coarse graph (see the class comment). Before [progress], which callers pass as a trailing lambda. */
     private val coarse: Boolean = false,
+    private val progress: (Int, Int) -> Unit = { _, _ -> },
 ) {
     var stats: GraphBuildStats? = null
         private set
@@ -816,12 +816,16 @@ class RoutingGraphBuilder(
         }
 
         /**
-         * The coarse estimate's fixed part (ADR 0073: `48 MiB + 250 B x vertices, x1.2`, refitted by T433 against measured
-         * peaks; see [COARSE_ESTIMATE_BYTES_PER_VERTEX]).
+         * The coarse estimate's fixed part. ADR 0073 proposed `48 MiB + 250 B x vertices, x1.2`; T433 fitted it against the
+         * smallest heap a coarse build passes (the builder alone, tiles read from disk as they are needed): on an API 35
+         * emulator under ART the contiguous US at z7 (287 tiles, 609,381 input vertices) passes in 112 MiB and fails in 108;
+         * on the desktop JVM, less the tiles it holds, 24,506 vertices 8.8 MB, 68,177 15.8 MB, 240,688 61.0 MB, 598,975
+         * 149.2 MB (3 MB + 244 B a vertex). The per-vertex 250 B covers both; the fixed part is 8 MiB, not 48 (the estimate
+         * for the US, 193 MB, is 1.65 times ART's peak and 1.3 times the desktop's; with 48 MiB it would be 2.1 times ART's).
          */
-        const val COARSE_ESTIMATE_BASE_BYTES = 48L shl 20
+        const val COARSE_ESTIMATE_BASE_BYTES = 8L shl 20
 
-        /** The coarse estimate's part per input vertex ([measureTiles] with `coarse = true`). */
+        /** The coarse estimate's part per input vertex ([measureTiles] with `coarse = true`; see [COARSE_ESTIMATE_BASE_BYTES]). */
         const val COARSE_ESTIMATE_BYTES_PER_VERTEX = 250L
 
         /** What [coarseEstimatePeakBytes] adds on top of [coarseFittedPeakBytes]. */
