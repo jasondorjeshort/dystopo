@@ -128,7 +128,7 @@ import kotlin.math.cos
  */
 class RouteCommand : CliktCommand(name = "route") {
     init {
-        subcommands(RouteBuildCommand())
+        subcommands(RouteBuildCommand(), RouteAreaCommand())
     }
 
     override val invokeWithoutSubcommand = true

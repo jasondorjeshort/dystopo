@@ -22,7 +22,7 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  *   (`vector`, `tiles-only`, `no-map`, null), and `ui.offerOfflineMaps`, the box shows the Offline maps link under its line.
  *   T377: the hits come from the areas kept as tiles too (a downloaded area with no pack: each hit's `pack` is then the
  *   area's name), and `coverage` is search's own: `vector` also where such an area covers lat/lon, while `routeCoverage` is
- *   what a route there reads (`tiles-only` inside such an area: routes need an offline map); `searchFrom` `map`, `area` or
+ *   what a route there reads (T432: `vector` inside such an area too, which routes on its tiles); `searchFrom` `map`, `area` or
  *   null says which; `reason` `indexing` (and the box's line as `sentence`) while that area's first index is being built.
  *   `GET /search/status` `index.areas`: one entry per area kept as tiles, as a pack's (`status`, `progress`, `buildMs`,
  *   `loadMs`, `entries`, `bytes` of the index file, `guard`, `peakHeapBytes`, `rebuildReason`) with `kind` `area`, `areaId`,
@@ -60,7 +60,7 @@ object SearchRoutes {
                 // T255: why, at the centre (the view's source read now, at the camera's zoom).
                 val zoom = runCatching { app.map.onMain { app.map.map?.cameraPosition?.zoom } }.getOrNull() ?: 12.0
                 val route = if (lat != null && lon != null) PlaceSearch.coverage(app, lat, lon, zoom) else null
-                // T377: search's own coverage: an area kept as tiles covering the centre is searchable, never routable.
+                // T377: search's own coverage: an area kept as tiles covering the centre is searchable; T432: and routable.
                 val area = if (lat != null && lon != null) PlaceSearch.areaAt(app, lat, lon) else null
                 val cov = route?.let { MapCoverage.forSearch(it, area != null) }
                 val indexing = area != null && route != MapCoverage.VECTOR && area.index == null
@@ -68,7 +68,7 @@ object SearchRoutes {
                     "query" to q, "center" to listOf(lat, lon), "queryMs" to queryMs,
                     "count" to hits.size, "hits" to hits.map { it.json() },
                     "reason" to cov?.let { MapCoverage.searchReason(it, hits.size, indexing) }, "coverage" to cov?.code,
-                    "routeCoverage" to route?.code, "searchFrom" to when { route == MapCoverage.VECTOR -> "map"; area != null -> "area"; else -> null },
+                    "routeCoverage" to route?.let { MapCoverage.forRoute(it, area != null) }?.code, "searchFrom" to when { route == MapCoverage.VECTOR -> "map"; area != null -> "area"; else -> null },
                     "area" to area?.let { mapOf("name" to it.pack, "id" to it.area?.id, "status" to it.status) },
                     "sentence" to cov?.let { if (indexing && hits.isEmpty()) io.github.jasondorjeshort.dystopo.app.search.areaIndexingLine(area!!.pack, area.done, area.total) else MapCoverage.searchSentence(it, hits.size) },
                 ))

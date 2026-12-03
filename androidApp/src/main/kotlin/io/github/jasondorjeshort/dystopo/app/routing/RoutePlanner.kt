@@ -372,15 +372,22 @@ object RoutePlanner {
             if (s.archive == null && left > 0) s.finished.await(left, TimeUnit.MILLISECONDS)
         }
         val ready = wanted.filter { it.archive != null }
+        // T432 (ADR 0073, layer A): an end in no ready pack's box but in an area kept as tiles routes on the area's graph, or
+        // on an end disc where that graph is too large (AreaRouting's precedence: a pack, then the area's A, then a disc).
+        val ends = if (points.size >= 2) listOf(points.first(), points.last()) else points
+        val area = if (ends.isEmpty()) null else AreaRouting.select(DystopoApp.instance, ends, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)) { la, lo ->
+            ready.any { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }
+        }
+        val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
         val server = remote()
-        if (ready.isEmpty()) {
+        if (archives.isEmpty()) {
             // T77: no pack here (or none on the device): the server plans it when one is set.
             if (server != null) return Measured(FallbackRouter(null, server) { _, _ -> false })
             throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary)
         }
-        val local = localRouter(ready, AppSettings.drivePreference)
+        val local = localRouter(archives, AppSettings.drivePreference)
         if (server == null) return Measured(local)
-        val boxes = states.values.map { it.bounds }
+        val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
         return Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } })
     }
 
@@ -388,9 +395,9 @@ object RoutePlanner {
      * The packs' own router. T102: descriptions and messages in the units preference. T282: Plan drives for (least time on
      * the drive search; quicker planning on the node search). T285: least fuel on the drive search with the fuel metric.
      */
-    private fun localRouter(ready: List<State>, preference: DrivePreference): TileRouter =
+    private fun localRouter(archives: List<GraphTileArchive>, preference: DrivePreference): TileRouter =
         TileRouter(
-            TiledGraph(ready.mapNotNull { it.archive }, tileCache), driveOverlay, maxSettled = MAX_SETTLED, units = AppSettings.units,
+            TiledGraph(archives, tileCache), driveOverlay, maxSettled = MAX_SETTLED, units = AppSettings.units,
             minDistanceM = overlayMinM, driveTurns = preference.turns, metric = preference.metric,
             keepTrace = io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG, // T290: `GET /route?breakdown=1`; a release build keeps none
         )
@@ -415,15 +422,23 @@ object RoutePlanner {
      * loaded (waits at most [waitMs]). Not counted as the last route (`lastRoute` stays the shown one's).
      */
     fun planLeastTime(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, waitMs: Long = 2_000, snapM: Double = AppSettings.routeSnapM.toDouble()): RouteResult {
-        val wanted = states.values.filter { it.near(listOf(fromLat to fromLon, toLat to toLon), NEAR_M) }
+        val ends = listOf(fromLat to fromLon, toLat to toLon)
+        val wanted = states.values.filter { it.near(ends, NEAR_M) }
         val deadline = SystemClock.elapsedRealtime() + waitMs
         for (s in wanted) {
             val left = deadline - SystemClock.elapsedRealtime()
             if (s.archive == null && left > 0) s.finished.await(left, TimeUnit.MILLISECONDS)
         }
         val ready = wanted.filter { it.archive != null }
-        if (ready.isEmpty()) throw NotReady(wanted.firstOrNull())
-        return localRouter(ready, DrivePreference.TIME).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
+        // T432: the same ends' area graphs or discs (kept from the first plan, so nothing is built again).
+        val area = runCatching {
+            AreaRouting.select(DystopoApp.instance, ends, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)) { la, lo ->
+                ready.any { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }
+            }
+        }.getOrNull()
+        val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
+        if (archives.isEmpty()) throw NotReady(wanted.firstOrNull())
+        return localRouter(archives, DrivePreference.TIME).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
     }
 
     /**
@@ -472,7 +487,8 @@ object RoutePlanner {
      */
     fun json(app: DystopoApp = DystopoApp.instance): Map<String, Any?>? {
         val regions = regions(app)
-        if (regions.isEmpty()) return null
+        // T432: with no pack, the areas kept as tiles route (their graphs, end discs and the last route's layers).
+        if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app))
         val each = regions.map { r ->
             states[r.osm!!.file.path]?.takeIf { it.matches(r.name, r.osm.file) }?.json() ?: run {
                 val f = File(r.osm.file.absoluteFile.parentFile, RoutingGraph.fileNameFor(r.osm.file.name))
@@ -483,6 +499,7 @@ object RoutePlanner {
             "packs" to each, "tileCache" to tileCache.json(), "lastRoute" to lastRoute,
             "driveOverlay" to driveOverlay.json(), "remote" to remoteJson(), // T77
             "guardNow" to guardJson(app), // T149
+            "areaRouting" to AreaRouting.json(), // T432
         )
     }
 

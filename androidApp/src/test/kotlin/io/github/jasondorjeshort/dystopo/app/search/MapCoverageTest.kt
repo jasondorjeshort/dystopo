@@ -65,4 +65,36 @@ class MapCoverageTest {
         assertEquals(ROUTE_NO_MAP, routeSentence(MapCoverage.NO_MAP))
         assertEquals(listOf("vector", "tiles-only", "no-map"), MapCoverage.entries.map { it.code })
     }
+
+    @Test
+    fun anEndInAnAreaKeptAsTilesRoutes() {
+        // T432 (ADR 0073, layer A): the area's graph or an end disc covers it.
+        assertEquals(MapCoverage.VECTOR, MapCoverage.forRoute(MapCoverage.TILES_ONLY, areaCovers = true))
+        assertEquals(MapCoverage.TILES_ONLY, MapCoverage.forRoute(MapCoverage.TILES_ONLY, areaCovers = false))
+        assertEquals(MapCoverage.NO_MAP, MapCoverage.forRoute(MapCoverage.NO_MAP, areaCovers = false))
+        assertEquals(MapCoverage.VECTOR, MapCoverage.ofRoute(MapCoverage.forRoute(MapCoverage.TILES_ONLY, true), MapCoverage.VECTOR))
+        assertEquals(
+            "This end is in a part of the map too dense to route on this phone now; move the end or try again",
+            io.github.jasondorjeshort.dystopo.app.routing.DISC_TOO_DENSE,
+        )
+        // An area of 396 z14 tiles (the rainier-park box) is one graph on a 512 MB heap; a 12,144-tile Alpine box is not.
+        val heap = 512L shl 20
+        assertEquals(false, io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.likelyTooLarge(396, heap))
+        assertEquals(true, io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.likelyTooLarge(12_144, heap))
+    }
+
+    @Test
+    fun endsOnDiscsThatDoNotJoinSayTheAreaIsTooLargeNotThatNoRoadJoinsThem() {
+        // T432 (the verifier's FIX): a disc at either end and the ends not on one disc: the phone's limit, its own line.
+        val ar = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
+        assertTrue(ar.discsApart(listOf("disc" to "a", "disc" to "b")), "two discs that did not join")
+        assertTrue(ar.discsApart(listOf("disc" to "a", "area" to null)), "a disc and the other end elsewhere")
+        assertTrue(ar.discsApart(listOf("pack" to null, "disc" to "a")))
+        assertFalse(ar.discsApart(listOf("disc" to "u", "disc" to "u")), "one joined disc: a missing path is the roads'")
+        assertFalse(ar.discsApart(listOf("area" to null, "area" to null)))
+        assertFalse(ar.discsApart(listOf("pack" to null, "area" to null)))
+        assertEquals("discs-apart", ar.DISCS_APART_REASON)
+        val line = io.github.jasondorjeshort.dystopo.app.routing.DISCS_APART
+        assertTrue(line.startsWith("This area is too large to route across on this phone") && "connects" !in line, line)
+    }
 }

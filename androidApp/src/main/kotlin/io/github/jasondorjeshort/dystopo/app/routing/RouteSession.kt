@@ -440,6 +440,12 @@ object RouteSession {
                     f
                 }
             }
+        } catch (e: AreaRouting.DiscRefused) {
+            // T432 (ADR 0073): an end's disc does not fit the heap even at 1 km.
+            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, DISC_TOO_DENSE, mapOf("reason" to "disc-refused", "disc" to e.plan.json())))
+        } catch (e: AreaRouting.Building) {
+            // T432: the area's route network is still being built past the wait.
+            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, AREA_BUILDING, mapOf("reason" to "area-building", "area" to e.state.json())))
         } catch (e: RoutePlanner.NotReady) {
             // T255: an end no offline map with a vector archive covers: no trail network to wait for there; a failure that
             // says why (the Offline maps link, Try Crow), whatever the graph of a pack elsewhere is doing.
@@ -473,6 +479,12 @@ object RouteSession {
                 main.postDelayed({ if (plan === result.plan) fitCamera(result.plan) }, FIT_AFTER_MS)
             }
             is RouteResult.Failed -> {
+                // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
+                val sel = AreaRouting.last
+                if (result.reason == RouteFailure.NOT_CONNECTED && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
+                    sel.outcome = AreaRouting.DISCS_APART_REASON
+                    return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
+                }
                 // T255: the reason code; an end with map tiles only (or nothing) says so rather than the far pack's "off the network".
                 val cov = coverage(fromLat, fromLon, toLat, toLon)
                 return failed(if (cov == MapCoverage.VECTOR) result.copy(details = result.details + ("reason" to cov.code)) else result.copy(message = routeSentence(cov), details = result.details + ("reason" to cov.code)))
@@ -526,7 +538,7 @@ object RouteSession {
     private fun coverage(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): MapCoverage = runCatching {
         val app = DystopoApp.instance
         val zoom = runCatching { app.map.onMain { app.map.map?.cameraPosition?.zoom } }.getOrNull() ?: 12.0
-        MapCoverage.ofRoute(PlaceSearch.coverage(app, fromLat, fromLon, zoom), PlaceSearch.coverage(app, toLat, toLon, zoom))
+        MapCoverage.ofRoute(PlaceSearch.routeCoverage(app, fromLat, fromLon, zoom), PlaceSearch.routeCoverage(app, toLat, toLon, zoom))
     }.getOrDefault(MapCoverage.VECTOR)
 
     /** T255: the card offers the Offline maps link: the route failed for want of an offline map at an end. */
@@ -795,8 +807,15 @@ interface ShippedGraphWait {
     fun source(pack: String, graphFile: File): Map<String, Any?>?
 }
 
-/** T255 (ADR 0031: listed for the owner): the route card's line when an end has map tiles only ([MapCoverage.TILES_ONLY]). */
+/**
+ * T255 (ADR 0031: listed for the owner): the route card's line when an end has map tiles only ([MapCoverage.TILES_ONLY]). T432:
+ * not where an area kept as tiles holds the end (it routes, [PlaceSearch.routeCoverage]); only map tiles seen earlier or cut
+ * from a wider zoom, with no area behind them, still say it.
+ */
 const val ROUTE_TILES_ONLY = "Routes need an offline map here; this area has map tiles only"
+
+/** T432 (ADR 0031: listed for the owner): the route card's line while an area's route network is still being built past the wait. */
+const val AREA_BUILDING = "The route network for this area is still being built; try again in a moment"
 
 /** T255: the same where nothing on the phone covers an end ([MapCoverage.NO_MAP]). */
 const val ROUTE_NO_MAP = "Routes need an offline map here"
