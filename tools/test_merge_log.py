@@ -75,6 +75,45 @@ for bad, says in (("- 2026-10-27: T2 merged: second task. Did it.", "must start 
     except ValueError as e:
         assert says in str(e) and "nothing was written" in str(e), str(e)
 
+# T452: a lettered task beside its unlettered sibling (and the reverse): each id matched whole, each its own lines.
+LB = ("# Tasks\n\n### T43. Short\n**Goal:** g.\n**Done when:** d.\n\n"
+      "### T443. Cells\n**Goal:** g.\n**Done when:** d.\n\n"
+      "### T443b. Cells walk\n**Goal:** g.\n**Done when:** d.\n")
+for order in (("T443", "T443b"), ("T443b", "T443")):
+    tb, pl, cl = LB, PLANNING, CHANGELOG
+    for t in order:
+        e = f"**2026-12-04: {t} merged: {t} done.** x"
+        assert ml.check_entry(t, e) == "2026-12-04"
+        pl = ml.add_log(pl, t, e)
+        tb, title = ml.add_status(tb, t, f"**Status: merged ({t}).** s")
+        cl, line = ml.add_changelog(cl, t, title, e)
+        assert line.startswith(f"- {t}: "), line
+    for t in ("T443", "T443b"):
+        assert tb.count(f"**Status: merged ({t}).**") == 1
+        assert f"- {t}: " in cl and pl.count(f"{t} merged:") == 1, (t, cl)
+    h0, h1, h2 = tb.index("### T43. "), tb.index("### T443. "), tb.index("### T443b. ")
+    assert "**Status:" not in tb[h0:h1]  # T43 untouched
+    assert "(T443)" in tb[h1:h2] and "(T443b)" not in tb[h1:h2]
+    assert "(T443b)" in tb[h2:] and "(T443)" not in tb[h2:]
+try:
+    ml.add_log(ml.add_log(PLANNING, "T443b", "**2026-12-04: T443b merged: x.** y"), "T443b", "z")
+    raise SystemExit("a second T443b entry was not refused")
+except AssertionError:
+    pass
+assert ml.check_entry("T443b", "**2026-12-04: T443b merged: x.** y") == "2026-12-04"
+for t, e in (("T443", "**2026-12-04: T443b merged: x.** y"), ("T443b", "**2026-12-04: T443 merged: x.** y")):
+    try:
+        ml.check_entry(t, e)
+        raise SystemExit(f"{t} accepted {e!r}")
+    except ValueError as ex:
+        assert "is for" in str(ex)
+for bad in ("T443B", "T443bc", "443b", "T"):
+    try:
+        ml.check_entry(bad, "**2026-12-04: T443b merged: x.** y")
+        raise SystemExit(f"{bad!r} accepted")
+    except ValueError as ex:
+        assert "not a task id" in str(ex)
+
 # The script end to end in a scratch repository, on the last task of a board that ends without a blank line.
 d = tempfile.mkdtemp(prefix="t154-merge-log-")
 try:
