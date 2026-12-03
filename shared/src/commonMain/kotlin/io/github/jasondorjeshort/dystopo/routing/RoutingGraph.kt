@@ -569,9 +569,11 @@ class RoutingGraph(
 
 /**
  * Edge segments bucketed in a square grid of [CELL_M] metres in a local equirectangular frame
- * around the graph's centre, for nearest-edge queries.
+ * around the graph's centre, for nearest-edge queries. T433: for a graph read at a coarse zoom (layer B, z7), whose
+ * segments run for kilometres, the cell grows with the zoom ([cellM]).
  */
 private class SegmentGrid(private val g: RoutingGraph) {
+    private val CELL_M = cellM(g.source.zoom)
     private val lat0: Double
     private val lon0: Double
     private val mPerLon: Double
@@ -655,7 +657,8 @@ private class SegmentGrid(private val g: RoutingGraph) {
     }
 
     companion object {
-        const val CELL_M = 200.0
+        /** T433: the cell for a graph read at [zoom]: 200 m from z12 up (packs, areas), doubling per zoom below (6.4 km at z7). */
+        fun cellM(zoom: Int): Double = if (zoom >= 12) 200.0 else 200.0 * (1 shl (12 - zoom.coerceAtLeast(0)))
     }
 }
 
