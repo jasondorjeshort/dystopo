@@ -1,7 +1,7 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-03, at the commit that carries this file (v0.1.53-alpha published; T430, T440, T441 merged), by the second-clone session (`dystopo-2`), the owner moving to the PC for the next day
+Updated: 2026-12-03, at the commit that carries this file (v0.1.53-alpha published; T430, T440, T441 merged; wave 54 launched), by the second-clone session (`dystopo-2`), the owner moving to the PC for the next day
 Resume: this file, `docs/reference/machines.md` (its second-clone paragraph), the `wave` skill, the board `docs/TASKS.md`, the log entries of 2026-12-02 and 2026-12-03 in `docs/PLANNING.md`.
 
 ## Now
@@ -15,7 +15,7 @@ Resume: this file, `docs/reference/machines.md` (its second-clone paragraph), th
 
 ## Next
 
-1. The queued wave, in board order: T439 (place search reads the tile cache; owner chose "Add tiles from browsing"), then T433 to T436 (ADR 0073 layer B and the joined search, card and navigation), T437 (peak marks).
+1. **Wave 54 is running** (planned and critic-reviewed at e923e33f; lanes in its paragraph in `docs/TASKS.md`): implementers T439 (lane A) and T437 (lane B) launched 2026-12-03; then T433, T434, T435, T448 in lane A, T436, T449, T420 in lane B, each after its verifier's MERGE and the merge sequence. The 8765 viewer is down (the main checkout is on an old commit; not started).
 2. Follow-ups into the board's Later: T438 (Cancel close to Save at text size 2.0; the naming bar should hide what it covers from accessibility); T430 (one heading for both sky views; the viewshed's aloft rule; the `/agree` 3.6 m elevation note without a pack; `sky-agree` fragility; the slow cold open); T432's (log entry); T423's (log entry); `search-tiles` red once in the first v0.1.53 draft sweep, green since.
 3. Waves 51 to 53 are closed (records `docs/tasks/wave-51.md` to `wave-53.md`; Later lines naming only tasks below T300 in `docs/tasks/later-to-t299.md`; per-task figure 1.0). Still open from the close: the ADR predictions due since 2026-12-01 (ADR 0043, 0048 twice, 0052) for the next triage's scan; the brainstorm offer's answers and the rest review, if the owner left them unanswered. Hatchery had no new commits on 2026-12-03.
 4. Ask the owner for the flight's diagnostic report (Settings, Report a problem): fix ages by provider, the look-down view, the moved dot.
