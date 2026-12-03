@@ -355,7 +355,7 @@ class RoutingGraphBuilder(
         val crossed0 = timed("crossings") { addCrossings(lines, acc.attrs, verts, tol) }
         // T433: the coarse mode's interchange heal (appends a connector line, and its attrs, per joined end).
         healed = 0
-        val crossed = if (!coarse) crossed0 else timed("heal") { heal(crossed0, acc.attrs, verts, COARSE_HEAL_M / acc.metersPerUnit) }
+        val crossed = if (!coarse) crossed0 else timed("heal") { heal(crossed0, acc.attrs, verts, UNITS.toDouble() * (1 shl acc.z)) }
         // 4. Split at junctions.
         val occ = IntArray(verts.x.size)
         val isEnd = BooleanArray(verts.x.size)
@@ -560,71 +560,84 @@ class RoutingGraphBuilder(
 
     /**
      * T433 (the coarse mode's interchange heal; T412's spike): each end of a line used by no other line (a dangling end)
-     * is joined by a new straight line, with its own line's attributes, to the nearest point within [maxU] world units of
+     * is joined by a new straight line, with its own line's attributes, to the nearest point within [COARSE_HEAL_M] of
      * another line's segment that lies ahead of it (within [COARSE_HEAL_MAX_DEG] of the heading of the line's last
      * segment); that point becomes a vertex of the segment. Every line here is a major road (the coarse mode reads no other).
+     * The reach is converted to world units ([world] per world width) at each end's own latitude (T412's spike used the
+     * box's middle latitude; a phone-wide graph spans too many degrees for one).
      */
-    private fun heal(lines: List<IntArray>, attrs: ArrayList<WayAttrs>, verts: Vertices, maxU: Double): List<IntArray> {
+    private fun heal(lines: List<IntArray>, attrs: ArrayList<WayAttrs>, verts: Vertices, world: Double): List<IntArray> {
         val use = IntArray(verts.x.size)
         for (l in lines) if (l.size >= 2) for (v in l) use[v]++
-        val cell = maxU
+        fun reachU(y: Double): Double = COARSE_HEAL_M * world / (40_075_016.686 * cos(unmercY(y / world) * PI / 180))
+        var cell = 0.0 // the widest reach: at the vertex farthest from the equator
+        for (i in 0 until verts.y.size) cell = max(cell, reachU(verts.y[i]))
+        if (cell == 0.0) return lines
         val minCos = cos(COARSE_HEAL_MAX_DEG * PI / 180)
         fun key(cx: Long, cy: Long) = (cx shl 32) xor (cy and 0xFFFFFFFFL)
         fun seg(li: Int, k: Int) = (li.toLong() shl 32) or k.toLong()
-        val grid = HashMap<Long, LongList>()
-        for ((li, l) in lines.withIndex()) {
-            for (k in 0 until l.size - 1) {
-                val ax = verts.x[l[k]]; val ay = verts.y[l[k]]; val bx = verts.x[l[k + 1]]; val by = verts.y[l[k + 1]]
-                val cx0 = floor(min(ax, bx) / cell).toLong(); val cx1 = floor(max(ax, bx) / cell).toLong()
-                val cy0 = floor(min(ay, by) / cell).toLong(); val cy1 = floor(max(ay, by) / cell).toLong()
-                for (cy in cy0..cy1) for (cx in cx0..cx1) grid.getOrPut(key(cx, cy)) { LongList(2) }.add(seg(li, k))
-            }
-        }
-        val inserts = HashMap<Long, MutableList<Pair<Double, Int>>>()
-        val extra = ArrayList<IntArray>()
+        // The dangling ends (few) in a grid of the widest reach; each segment then visits the cells round its box. A grid
+        // of the segments instead (T412's spike) held every long coarse segment in hundreds of cells.
+        val endLine = IntList(); val endV = IntList(); val endDx = DoubleList(); val endDy = DoubleList(); val endReach = DoubleList()
+        val grid = HashMap<Long, IntList>()
         for ((li, l) in lines.withIndex()) {
             if (l.size < 2) continue
             for (end in intArrayOf(0, l.size - 1)) {
                 val v = l[end]
                 if (use[v] != 1) continue
                 val prev = l[if (end == 0) 1 else l.size - 2]
-                var dx = verts.x[v] - verts.x[prev]; var dy = verts.y[v] - verts.y[prev]
+                val dx = verts.x[v] - verts.x[prev]; val dy = verts.y[v] - verts.y[prev]
                 val dl = sqrt(dx * dx + dy * dy)
                 if (dl == 0.0) continue
-                dx /= dl; dy /= dl
-                val px = verts.x[v]; val py = verts.y[v]
-                var best = maxU; var bestSeg = -1L; var bestT = 0.0
-                val cx = floor(px / cell).toLong(); val cy = floor(py / cell).toLong()
-                for (oy in -1L..1L) for (ox in -1L..1L) {
-                    val list = grid[key(cx + ox, cy + oy)] ?: continue
-                    for (i in 0 until list.size) {
-                        val sg = list[i]
-                        val lj = (sg shr 32).toInt(); val k = (sg and 0xFFFFFFFFL).toInt()
-                        if (lj == li) continue
-                        val a = lines[lj][k]; val b = lines[lj][k + 1]
+                val i = endLine.size
+                endLine.add(li); endV.add(v); endDx.add(dx / dl); endDy.add(dy / dl); endReach.add(reachU(verts.y[v]))
+                grid.getOrPut(key(floor(verts.x[v] / cell).toLong(), floor(verts.y[v] / cell).toLong())) { IntList(2) }.add(i)
+            }
+        }
+        val ends = endLine.size
+        val best = DoubleArray(ends) { endReach[it] }
+        val bestSeg = LongArray(ends) { -1L }
+        val bestT = DoubleArray(ends)
+        for ((lj, l) in lines.withIndex()) {
+            for (k in 0 until l.size - 1) {
+                val a = l[k]; val b = l[k + 1]
+                val ax = verts.x[a]; val ay = verts.y[a]; val rx = verts.x[b] - ax; val ry = verts.y[b] - ay
+                val len2 = rx * rx + ry * ry
+                if (len2 == 0.0) continue
+                val cx0 = floor(min(ax, ax + rx) / cell).toLong() - 1; val cx1 = floor(max(ax, ax + rx) / cell).toLong() + 1
+                val cy0 = floor(min(ay, ay + ry) / cell).toLong() - 1; val cy1 = floor(max(ay, ay + ry) / cell).toLong() + 1
+                for (cy in cy0..cy1) for (cx in cx0..cx1) {
+                    val list = grid[key(cx, cy)] ?: continue
+                    for (j in 0 until list.size) {
+                        val i = list[j]
+                        if (endLine[i] == lj) continue
+                        val v = endV[i]
                         if (a == v || b == v) continue
-                        val ax = verts.x[a]; val ay = verts.y[a]; val rx = verts.x[b] - ax; val ry = verts.y[b] - ay
-                        val len2 = rx * rx + ry * ry
-                        if (len2 == 0.0) continue
+                        val px = verts.x[v]; val py = verts.y[v]
                         val t = (((px - ax) * rx + (py - ay) * ry) / len2).coerceIn(0.0, 1.0)
                         val qx = ax + t * rx - px; val qy = ay + t * ry - py
                         val d = sqrt(qx * qx + qy * qy)
-                        if (d >= best || d == 0.0) continue
-                        if ((qx * dx + qy * dy) / d < minCos) continue // not ahead of the end
-                        best = d; bestSeg = sg; bestT = t
+                        if (d >= best[i] || d == 0.0) continue
+                        if ((qx * endDx[i] + qy * endDy[i]) / d < minCos) continue // not ahead of the end
+                        best[i] = d; bestSeg[i] = seg(lj, k); bestT[i] = t
                     }
                 }
-                if (bestSeg < 0) continue
-                val lj = (bestSeg shr 32).toInt(); val k = (bestSeg and 0xFFFFFFFFL).toInt()
-                val a = lines[lj][k]; val b = lines[lj][k + 1]
-                val w = verts.id(verts.x[a] + bestT * (verts.x[b] - verts.x[a]), verts.y[a] + bestT * (verts.y[b] - verts.y[a]))
-                if (w == v) continue
-                if (w != a && w != b) inserts.getOrPut(bestSeg) { ArrayList(1) } += bestT to w
-                extra += intArrayOf(v, w)
-                attrs += attrs[li]
-                use[v]++
-                healed++
             }
+        }
+        val inserts = HashMap<Long, MutableList<Pair<Double, Int>>>()
+        val extra = ArrayList<IntArray>()
+        for (i in 0 until ends) {
+            val sg = bestSeg[i]
+            if (sg < 0) continue
+            val v = endV[i]
+            val lj = (sg shr 32).toInt(); val k = (sg and 0xFFFFFFFFL).toInt()
+            val a = lines[lj][k]; val b = lines[lj][k + 1]
+            val w = verts.id(verts.x[a] + bestT[i] * (verts.x[b] - verts.x[a]), verts.y[a] + bestT[i] * (verts.y[b] - verts.y[a]))
+            if (w == v) continue
+            if (w != a && w != b) inserts.getOrPut(sg) { ArrayList(1) } += bestT[i] to w
+            extra += intArrayOf(v, w)
+            attrs += attrs[endLine[i]]
+            healed++
         }
         if (extra.isEmpty()) return lines
         val out = lines.mapIndexed { li, l ->
@@ -977,16 +990,3 @@ class RoutingGraphBuilder(
     }
 }
 
-/** A growable LongArray (T433: the heal's segment grid). */
-private class LongList(capacity: Int = 16) {
-    private var a = LongArray(capacity)
-    var size = 0
-        private set
-
-    fun add(v: Long) {
-        if (size == a.size) a = a.copyOf(maxOf(8, a.size * 2))
-        a[size++] = v
-    }
-
-    operator fun get(i: Int): Long = a[i]
-}
