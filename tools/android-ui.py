@@ -1651,16 +1651,27 @@ DRIVES = {"montblanc": {"name": "Les Houches to Chamonix", "from": (45.8905, 6.8
 EXTENDED_ROW = "^Extended readout$"
 
 
-def fit_zoom(a, b, w, h, density, share=0.7):
-    """The zoom (to a tenth) at which a and b, centred, lie inside `share` of the screen's width and of its upper half's
-    height (the route card covers the lower part), at most 14."""
+DRIVE_BAND = (0.25, 0.52)  # T441: the share of the screen's height both ends of a drive lie in (drive_view)
+
+
+def drive_view(a, b, w, h, density, share=0.7, band=DRIVE_BAND):
+    """T441: the map centre and the zoom (to a tenth, at most 14) that put a and b inside `share` of the screen's width
+    and inside the band of its height `band` gives, their midpoint at the band's middle. While the second end is awaited
+    the "Route: start set" card covers the lower part and the readout bar sits just above it (y 1352 to 1478 of 2400 on
+    a 1080x2400 emulator), and a long-press on the bar opens the figures full screen instead of setting the end. Before,
+    the midpoint was centred on the screen (fit_zoom): Paradise to Longmire's end fell on the bar at y 1450, the v0.1.53
+    draft sweep's red, the first run of the rainier drive. The band's top clears the search field and the chips."""
     def merc(la, lo):
         s = math.sin(math.radians(la))
         return (lo + 180) / 360, 0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)
     (x0, y0), (x1, y1) = merc(*a), merc(*b)
     dx, dy = max(abs(x1 - x0), 1e-9), max(abs(y1 - y0), 1e-9)
-    z = min(math.log2(share * w / (dx * 512 * density)), math.log2(share * h / 2 / (dy * 512 * density)), 14.0)
-    return math.floor(z * 10) / 10
+    top, bottom = band
+    z = min(math.log2(share * w / (dx * 512 * density)), math.log2(share * (bottom - top) * h / (dy * 512 * density)), 14.0)
+    z = math.floor(z * 10) / 10
+    world = 512 * 2 ** z * density
+    yc = (y0 + y1) / 2 + (0.5 - (top + bottom) / 2) * h / world  # the centre lies that many px below the midpoint
+    return (math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * yc)))), (a[1] + b[1]) / 2), z
 
 
 def drive_pack(args):
@@ -1774,8 +1785,7 @@ def plan_drive(dev, key, a, b, first=False, fuel_wait=0):
     line, the fuel line (waited for up to `fuel_wait` s) and the frame with the route's line."""
     clear_route(dev)
     w, h, d = screen(dev)
-    z = fit_zoom(a, b, w, h, d)
-    c = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    c, z = drive_view(a, b, w, h, d)  # T441: both ends above the readout bar, which rises over the start-set card
     open_map(dev, *c, z, cold=first)  # the first plan after the push: a cold start loads the new pack
     time.sleep(10 if first else 5)
     t0 = time.time()

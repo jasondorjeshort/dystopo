@@ -46,8 +46,9 @@ under `first-run.direct` and its own section of the sheet), then T81's release r
 (`docs/reference/release-realism.md`; T105: every one installs the sweep's own copies of the release
 APKs in `apk\`): `features` (T288: its last step `drive` opens Settings > Navigation and tracking at Plan drives for and
 its help, then plans one drive under each value on the `montblanc` pack, Les Houches to Chamonix, where the card's fuel
-line shows; the pair is the checkout's `out\montblanc-*.pmtiles` (in a worktree copied there from `-DataDir`, T299); without it the step
-drives on `rainier` and reports `fuelLine: absent`), `features-sky` (T353: the same tool's steps from `horizon` on, the
+line shows; the pair is the checkout's `out\montblanc-*.pmtiles` (in a worktree copied there from `-DataDir`, T299, else from the main checkout's or `DYSTOPO_CACHE`'s sibling `out\`,
+T441); without it the step drives on `rainier` and reports `fuelLine: absent`, and `meta.json` lists `driveFixtureMissing`;
+T441: the step places both ends above the readout bar, which a long-press would open as the figures full screen), `features-sky` (T353: the same tool's steps from `horizon` on, the
 sky views and Flight tracking, after its own install of the map; the part was split from `features` when it passed its
 ceiling), `recenter` (T105), `diagnostics` (T154: the Diagnostics row by taps,
 T143's checks), `permissions`, `upgrade` (from `-PrevRelease`,

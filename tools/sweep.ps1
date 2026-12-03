@@ -1270,16 +1270,29 @@ try {
     # T299: the montblanc pair and its graph (the route sheet's drives, the features drive step) are optional too.
     $optionalPacks = @('rainier-osm.pmtiles', 'montblanc-outdoors.pmtiles', 'montblanc-dem.pmtiles', 'montblanc-outdoors-graph.idx')
     $localOut = Join-Path $repo 'out'
+    # T441: the montblanc files are also looked for in the main checkout's out\ and in the out\ beside DYSTOPO_CACHE (the
+    # checkout whose cache the sweep shares), after -DataDir: the v0.1.53 draft sweep's -DataDir held only the Rainier
+    # pair, so the features drive step fell back to rainier, a drive no sweep had run before.
+    $extraDirs = @((Join-Path $mainCheckout 'out')) + $(if ($env:DYSTOPO_CACHE) { @(Join-Path (Split-Path -Parent $env:DYSTOPO_CACHE) 'out') } else { @() })
     foreach ($f in $packs + $optionalPacks) {
         $dst = Join-Path $localOut $f
-        $src = Join-Path $DataDir $f
-        if (-not (Test-Path $dst) -and (Test-Path $src) -and ([IO.Path]::GetFullPath($src) -ne [IO.Path]::GetFullPath($dst))) {
-            Copy-Item -LiteralPath $src -Destination $dst
-            Write-Host "[sweep] copied $f from $DataDir"
+        $dirs = @($DataDir) + $(if ($f -like 'montblanc-*') { $extraDirs } else { @() })
+        foreach ($dir in $dirs) {
+            $src = Join-Path $dir $f
+            if (-not (Test-Path $dst) -and (Test-Path $src) -and ([IO.Path]::GetFullPath($src) -ne [IO.Path]::GetFullPath($dst))) {
+                Copy-Item -LiteralPath $src -Destination $dst
+                Write-Host "[sweep] copied $f from $dir"
+            }
         }
     }
     $missing = @($packs | Where-Object { -not (Test-Path (Join-Path $localOut $_)) })
     if ($missing.Count) { Write-Host "[sweep] missing in out\: $($missing -join ', ') (demo and device parts will fail)" }
+    $noDrive = @('montblanc-outdoors.pmtiles', 'montblanc-dem.pmtiles' | Where-Object { -not (Test-Path (Join-Path $localOut $_)) })
+    if ($noDrive.Count) {
+        Write-Host "[sweep] WARNING: missing in out\ and in -DataDir, $($extraDirs -join ', '): $($noDrive -join ', '); the features drive step drives on rainier (no fuel line)"
+        $meta['driveFixtureMissing'] = $noDrive
+        $meta | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Out 'meta.json')
+    }
 
     # --- JVM parts ----------------------------------------------------------------------------------------
     $null = Part 'check' {

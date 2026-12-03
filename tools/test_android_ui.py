@@ -542,10 +542,11 @@ assert re.match(ui.TRIP_DETAILS, "▸ Trip details") and re.match(ui.TRIP_DETAIL
 # T288: the features part's drive step. The zoom that fits both ends; the pack it drives on; a filled choice; the row's
 # values and lines as the app draws them (SettingsPages.kt) and the card's fuel line (RouteControls.kt).
 for key, d in ui.DRIVES.items():
-    z = ui.fit_zoom(d["from"], d["to"], 1080, 2400, 2.625)
-    pts = [ui.to_screen(*p, (d["from"][0] + d["to"][0]) / 2, (d["from"][1] + d["to"][1]) / 2, z, 1080, 2400, 2.625) for p in (d["from"], d["to"])]
-    assert 9 <= z <= 14 and all(0 < x < 1080 and 600 < y < 1800 for x, y in pts), (key, z, pts)
-assert ui.fit_zoom((45.8905, 6.8), (45.8905, 6.8), 1080, 2400, 2.625) == 14.0
+    c, z = ui.drive_view(d["from"], d["to"], 1080, 2400, 2.625)
+    pts = [ui.to_screen(*p, *c, z, 1080, 2400, 2.625) for p in (d["from"], d["to"])]
+    # T441: above the readout bar (y 1352 to 1478 while the start-set card shows) and below the chips (to y 540).
+    assert 9 <= z <= 14 and all(100 < x < 980 and 600 <= y <= 1248 for x, y in pts), (key, z, pts)
+assert ui.drive_view((45.8905, 6.8), (45.8905, 6.8), 1080, 2400, 2.625)[1] == 14.0
 class _A:
     drive_osm, drive_dem = os.path.join(here, "no-such-pack.pmtiles"), ""
 assert ui.drive_pack(_A()) == ("rainier", None, None)
