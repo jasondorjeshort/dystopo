@@ -377,7 +377,8 @@ private fun ResultRow(p: PackHit, first: Boolean, onClick: () -> Unit) {
             e.alt,
             e.ele?.let { UnitFormat.elevation(it.toDouble(), AppSettings.units) },
             h.distanceKm?.let { UnitFormat.distance(it * 1000, AppSettings.units) },
-            p.pack.takeIf { PlaceSearch.states.size > 1 }, // T41: which pack, when there are several
+            // T41: which pack, when there are several; T439: the map viewed earlier's hits read "map viewed earlier" (an empty index is none)
+            p.pack.takeIf { PlaceSearch.states.count { it.index?.entries?.isEmpty() != true } > 1 },
         )
         BasicText(parts.joinToString("  ·  "), style = TextStyle(color = Muted, fontSize = 12.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

@@ -37,14 +37,15 @@ import kotlin.math.floor
  *   at) and `elevationM` there (the sky views by `TerrainRead`, the readout by [PointRead] `held`; within [ELEVATION_TOL_M];
  *   the readout's zoom is in `unchecked`: a cached tile kept past the source's stored depth reads as its own zoom).
  *   A reading that departs on purpose carries its record: the Horizon view aloft (T408's look-down: 200 km of terrain, names to
- *   120 km at their own zoom), a names purpose's (`NAMES_ALOFT`: ADR 0060's limits; `SEARCH`: the owner's Question), and the
+ *   120 km at their own zoom), a names purpose's (`NAMES_ALOFT`: ADR 0060's limits; `SEARCH`: T439, maps, areas and the map viewed earlier (`cache`), no network nor overview), and the
  *   Panorama's and the viewshed's elevation on the viewshed's plan ([PLAN_RECORD]).
  * - `names` (unless `names=0`): each sky view's peak names read at the point by its own rule from what the phone holds (the
  *   network left out: the cross-check starts no download), `count`, `tiles`, `sources` and the first ten names; the counts are
  *   compared (`namesCount`).
  * - `disagreements`: `field`, `values` (per view), `reason`, `documented`; `undocumented` their count, `ok` none.
  * - `resolver`: [Holdings.resolve] for every purpose now (members, network policy, record), `online` the online member.
- * - `unchecked`: readings reported and not compared: the readout's zoom (`readoutZoom`, `readoutHeldZoom`); the heading each view reads (the Horizon view `GnssUi.headingDeg`, the
+ * - `unchecked`: readings reported and not compared: the readout's zoom (`readoutZoom`, `readoutHeldZoom`); T439 `searchIndexes`,
+ *   search's indexes now (`name`, `source` `map`, `area` or `cache`, `status`, `entries`; started only by a use of search); the heading each view reads (the Horizon view `GnssUi.headingDeg`, the
  *   compass held flat; the Panorama the attitude sensor's lens bearing while it follows the phone, `PanoramaUi.aim`): finding
  *   2026-12-02-the-views-read-different-positions-and-names item 10, unresolved.
  * - `ms`: the time taken.
@@ -130,8 +131,10 @@ object AgreeRoutes {
         val purposes = linkedMapOf("horizon" to Purpose.names(aloft), "panorama" to Purpose.names(aloft), "viewshed" to Purpose.NAMES, "search" to Purpose.SEARCH)
         for ((v, p) in purposes) {
             val res = HorizonData.resolve(p)
-            add(v, "namesMembers", res.members.filter { it != Holdings.From.NETWORK }.map { it.word }, p.record)
-            add(v, "namesNetwork", res.network, p.record)
+            // T439: search's members are the ones its own reader asks (PlaceSearch.members, the resolver's SEARCH), not a copy here.
+            val members = if (v == "search") io.github.jasondorjeshort.dystopo.app.search.PlaceSearch.members() else res.members
+            add(v, "namesMembers", members.filter { it != Holdings.From.NETWORK }.map { it.word }, p.record)
+            add(v, "namesNetwork", Holdings.From.NETWORK in members, p.record)
         }
         for (v in listOf("horizon", "panorama", "viewshed", "readout")) add(v, "terrainMembers", HorizonData.resolve(Purpose.TERRAIN).members.map { it.word })
         add("horizon", "elevationZoom", hZoom)
@@ -172,6 +175,8 @@ object AgreeRoutes {
                 // The point read's zoom is the tile it read: a cached tile kept at a zoom past the source's stored depth (the map
                 // asks the online DEM to z15) reads as that zoom with the stored depth's values; its elevation is compared.
                 "readoutZoom" to readout?.zoom, "readoutHeldZoom" to readout?.heldZoom,
+                // T439: the indexes search holds now, by source (`map`, `area`, `cache`) and state: what its members gave
+                "searchIndexes" to io.github.jasondorjeshort.dystopo.app.search.PlaceSearch.states.map { linkedMapOf("name" to it.pack, "source" to it.source, "status" to it.status, "entries" to it.index?.entries?.size) },
                 "headingDeg" to linkedMapOf(
                     "horizon" to GnssUi.headingDeg()?.let(::round1),
                     "panorama" to (if (PanoramaFollow.following) panoramaAim?.bearingDeg?.let(::round1) else null),

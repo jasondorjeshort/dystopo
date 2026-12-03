@@ -815,3 +815,9 @@ assert ui.area_route_ends(None) == ([], []) and ui.area_route_ends({"areaRouting
 assert len(ui.AREA_ROUTES_PAIRS) == 3 and ui.DISC_TOO_DENSE.startswith("This end is in a part of the map too dense")
 print("test_android_ui (T432): ok")
 assert ui.DISCS_APART.startswith("This area is too large to route across") and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
+# T439: the search-cache step runs in the map half, its row's words are the app's (CacheTiles.NAME).
+assert "search-cache" in ui.feature_half("map") and "search-cache" not in ui.feature_half("sky")
+with open(os.path.join(_app, "search", "CacheTiles.kt"), encoding="utf-8") as _f:
+    assert 'const val NAME = "map viewed earlier"' in _f.read() and re.search(ui.SEARCH_CACHE_ROW, "Lake  ·  map viewed earlier")
+print("test_android_ui (T439): ok")
+# end T439

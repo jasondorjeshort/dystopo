@@ -3605,8 +3605,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
@@ -3894,6 +3894,7 @@ def part_features(args):
                      ("waypoint", waypoint), ("track", track), ("two-tracks", two_tracks), ("track-pick", track_pick), ("gpx", gpx), ("share-gpx", share_gpx), ("sync", sync), ("sync-sheet", sync_sheet), ("share", share),
                      ("settings", settings), ("search-tiles", lambda: search_tiles_step(dev, args)),  # T377
                      ("area-routes", lambda: area_routes_step(dev, args)),  # T432
+                     ("search-cache", lambda: search_cache_step(dev, args)),  # T439
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
@@ -6012,9 +6013,18 @@ def search_tiles_step(dev, args):
         out["rowPng"] = dev.screencap("search-tiles-row")[0]
         if not n:
             errors.append("the area's row does not read 'With routing and place search'")
-        srv.call("POST", "/areas/ui?open=0")
-        srv.call("POST", "/areas/draw")
-        n, nodes = dev.wait_for(DRAW_TILES_LINE, 15)
+        # T439: the v0.1.53 draft's red run: Draw an area asked while Offline maps was still closing left the list on screen
+        # (`draw` false): wait for it to close, and ask once more after a miss (`drawTries`, `drawCodes`).
+        out["drawCodes"] = []
+        for out["drawTries"] in (1, 2):
+            srv.call("POST", "/areas/picker/close")
+            srv.call("POST", "/areas/ui?open=0")
+            _wait_gone(dev, "^Offline maps$", 10)
+            code, _ = srv.call("POST", "/areas/draw")
+            out["drawCodes"].append(code)
+            n, nodes = dev.wait_for(DRAW_TILES_LINE, 15)
+            if n:
+                break
         out["drawPng"] = dev.screencap("search-tiles-draw")[0]
         if not n:
             errors.append("Draw an area does not say what a drawn area brings")
@@ -7921,6 +7931,138 @@ def settings_mirrors_step(dev, args):
     return {"ok": not errors, **out, "png": out.get("flightsRowAfterPng"), "seconds": round(time.time() - t0, 1),
             **({"error": "; ".join(errors)} if errors else {})}
 # end T431
+
+
+# T439
+# --- features: place search reads the map viewed earlier, the tile cache (T439, ADR 0077; the owner's "Add tiles from browsing") --
+# On the wave's fixture (T377's: the Rainier pack off, a drawn area around Paradise kept as tiles, the online source a server that
+# never answers): the pack's vector tiles of a box in the north-west of areas.json `rainier`, outside the fixture's area, are put
+# in the tile cache as the map keeps the tiles it showed (`POST /search/fixture/viewed`, nothing fetched); in airplane mode
+# `GET /search` there finds a place from them with `source: cache` while the coverage stays `tiles-only` (a cache hit does not
+# count in search's coverage), `GET /agree` names `cache` among search's members, and the box's row reads "map viewed earlier"
+# (`search-cache`); then the tiles are evicted (`DELETE /search/fixture/viewed`) and the index, checked again, no longer finds it.
+SEARCH_CACHE_BBOX = "-121.86,46.90,-121.80,46.93"  # Mowich Lake to Spray Park, inside areas.json rainier, north of the fixture's ring
+SEARCH_CACHE_AT = (46.913, -121.835)
+SEARCH_CACHE_QUERIES = ("Mowich Lake", "Spray Park", "Eunice Lake", "Mowich", "Spray")  # the first whose hit is the cache's
+SEARCH_CACHE_ROW = r"map viewed earlier"  # CacheTiles.NAME in a result row
+
+
+def _wait_gone(dev, pattern, timeout):
+    """T439: waits until nothing on screen matches [pattern] (or the time is up); whether it went."""
+    deadline = time.time() + timeout
+    while True:
+        nodes = dev.nodes()
+        if not dev.find(pattern, nodes):
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.5)
+
+
+def _cache_status(srv, until=None, timeout=120):
+    """T439: `GET /search/status` `index.cache` once it is no longer busy and [until] (a predicate on it) holds, or the time is up."""
+    deadline = time.time() + timeout
+    while True:
+        _, st = srv.call("GET", "/search/status")
+        c = ((st or {}).get("index") or {}).get("cache") or {}
+        if c.get("status") in ("ready", "error", "refused") and (until is None or until(c)) or time.time() >= deadline:
+            return c, (st or {}).get("index") or {}
+        time.sleep(1)
+
+
+def _cache_search(srv, q, lat, lon, timeout=60):
+    """T439: `GET /search` until it answers 200 (503 while no index is ready)."""
+    deadline = time.time() + timeout
+    while True:
+        code, r = srv.call("GET", f"/search?q={urllib.parse.quote(q)}&lat={lat}&lon={lon}&limit=20")
+        if code != 503 or time.time() >= deadline:
+            return code, r or {}
+        time.sleep(1)
+
+
+def search_cache_step(dev, args):
+    """T439: search finds a place in tiles viewed earlier outside every downloaded area, offline (see the block's comment)."""
+    lat, lon = SEARCH_CACHE_AT
+    keys = ("status", "tilesPresent", "presentByZoom", "skippedForAreas", "entries", "fingerprint", "indexFingerprint", "buildMs", "loadMs",
+            "rebuildReason", "checks", "stale", "indexedZooms", "peakHeapBytes")
+
+    def body(fx):
+        srv, pack = fx["srv"], fx["pack"]
+        errors = []
+        out = {"pack": pack, "area": {k: fx["area"].get(k) for k in ("id", "copied")}}
+        code, seeded = srv.call("POST", f"/search/fixture/viewed?pack={urllib.parse.quote(pack)}&bbox={SEARCH_CACHE_BBOX}&zooms=8,9,10,11,12,13,14")
+        out["seeded"] = {k: (seeded or {}).get(k) for k in ("copied", "tiles", "bytes", "ms", "prefix")} if code == 200 else {"code": code, "error": seeded}
+        if code != 200:
+            return fail(f"POST /search/fixture/viewed: {code} {seeded}")
+        try:
+            airplane(dev, True)
+            srv.call("POST", "/search/recheck")
+            cache, index = _cache_status(srv, lambda c: (c.get("tilesPresent") or 0) > 0 and c.get("fingerprint") == c.get("indexFingerprint"))
+            out["cache"] = {k: cache.get(k) for k in keys}
+            out["members"] = index.get("members")
+            if "cache" not in (index.get("members") or []):
+                errors.append(f"GET /search/status: search's members name no cache: {index.get('members')}")
+            if cache.get("status") != "ready" or not cache.get("tilesPresent"):
+                errors.append(f"the index of the map viewed earlier is not ready with tiles: {out['cache']}")
+            found = None
+            tried = []
+            for q in SEARCH_CACHE_QUERIES:
+                code, r = _cache_search(srv, q, lat, lon)
+                hits = r.get("hits") or []
+                tried.append({"q": q, "code": code, "top": [(h.get("name"), h.get("kind"), h.get("source")) for h in hits[:3]]})
+                hit = next((h for h in hits if h.get("source") == "cache"), None)
+                if hit:
+                    found = {"q": q, "code": code, "hit": {k: hit.get(k) for k in ("name", "kind", "lat", "lon", "pack", "source", "rank", "minZoom")},
+                             "reason": r.get("reason"), "coverage": r.get("coverage"), "searchFrom": r.get("searchFrom"), "sentence": r.get("sentence")}
+                    break
+            out["tried"] = tried
+            out["search"] = found
+            if not found:
+                errors.append(f"GET /search finds no place from the map viewed earlier ({tried})")
+            elif found["coverage"] == "vector" or found["hit"]["pack"] != "map viewed earlier":
+                errors.append(f"a cache hit counted in search's coverage or is not named so: {found}")
+            code, ag = srv.call("GET", f"/agree?lat={lat}&lon={lon}&names=0")
+            sr = (((ag or {}).get("readings") or {}).get("search") or {})
+            res = next((x for x in (ag or {}).get("resolver") or [] if x.get("purpose") == "search"), {})
+            out["agree"] = {"code": code, "searchMembers": sr.get("namesMembers"), "resolver": res.get("members"), "record": res.get("record"),
+                            "searchIndexes": ((ag or {}).get("unchecked") or {}).get("searchIndexes"),
+                            "undocumented": (ag or {}).get("undocumented")}
+            if "cache" not in (sr.get("namesMembers") or []) or "cache" not in (res.get("members") or []):
+                errors.append(f"GET /agree does not report the cache among search's sources: {out['agree']}")
+            # The frame: the box at the place with the cache's rows.
+            if found:
+                srv.call("POST", f"/camera?lat={lat}&lon={lon}&zoom=12&bearing=0")
+                srv.call("POST", f"/search/ui?focus=1&q={urllib.parse.quote(found['q'])}")
+                n, nodes = dev.wait_for(SEARCH_CACHE_ROW, 20)
+                out["box"] = [t for t in dev.texts(nodes) if found["q"].split()[0] in t or "earlier" in t or "Search" in t][:8]
+                out["png"] = dev.screencap("search-cache")[0]
+                if not n:
+                    errors.append(f"no result row reads {SEARCH_CACHE_ROW!r} (texts: {dev.texts(nodes)[:20]})")
+                srv.call("POST", "/search/ui?focus=0")
+                srv.call("POST", "/search/clear")
+            # Eviction: the tiles go, the index is checked again and finds the place no more.
+            code, ev = srv.call("DELETE", "/search/fixture/viewed")
+            out["evicted"] = ev
+            fp = cache.get("fingerprint")
+            srv.call("POST", "/search/recheck")
+            after, _ = _cache_status(srv, lambda c: c.get("fingerprint") != fp and not c.get("stale"))
+            out["afterEviction"] = {k: after.get(k) for k in keys}
+            if after.get("fingerprint") == fp:
+                errors.append(f"the index was not checked again after the eviction: {out['afterEviction']}")
+            if found:
+                code, r = _cache_search(srv, found["q"], lat, lon)
+                left = [h.get("name") for h in r.get("hits") or [] if h.get("source") == "cache" and h.get("name") == found["hit"]["name"]]
+                out["afterSearch"] = {"code": code, "cacheHits": left, "reason": r.get("reason")}
+                if left:
+                    errors.append(f"after the eviction search still finds {left} from the cache")
+        finally:
+            airplane(dev, False)
+            srv.call("DELETE", "/search/fixture/viewed")
+            srv.call("POST", "/search/clear")
+        return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T439
 
 if __name__ == "__main__":
     main()

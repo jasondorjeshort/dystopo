@@ -43,6 +43,13 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  * - T414: `ui.offer` in `GET /search/status`: what shows under the box for the chosen result: `around` ("Download around
  *   <name>", the result in or near the view), `far` (its name, "<distance> away", Show and Clear) or null; `ui.offerText`
  *   its words. `POST /search/show`: the far row's Show (the camera back to the result).
+ * - T439 (ADR 0077): search also reads the map viewed earlier (the tile cache's vector tiles, `search/CacheTiles.kt`): each hit
+ *   of `GET /search` has `source` (`map`, `area`, `cache`; a cache hit's `pack` is "map viewed earlier"), and `coverage` is
+ *   unchanged by a cache hit. `GET /search/status` `index.members` (the resolver's `SEARCH` members) and `index.cache` (the
+ *   cache's index: `status`, `tilesPresent`, `presentByZoom`, `skippedForAreas`, `fingerprint`, `indexFingerprint`, `stale`,
+ *   `checks`, build figures). `POST /search/recheck`: the areas' and the cache's tiles counted again now. `POST
+ *   /search/fixture/viewed?pack=&bbox=minLon,minLat,maxLon,maxLat[&zooms=]`: the pack's vector tiles of the box put in the cache
+ *   as the map keeps what it showed (nothing fetched); `DELETE /search/fixture/viewed` removes them, as an eviction.
  */
 object SearchRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -57,6 +64,7 @@ object SearchRoutes {
                 val hits = PlaceSearch.search(q, lat, lon, limit, kinds)
                     ?: return Response.json(mapOf("error" to "search index not ready", "index" to PlaceSearch.json(app)), 503)
                 val queryMs = (System.nanoTime() - t0) / 10_000 / 100.0
+                val sources = PlaceSearch.states.associate { it.pack to it.source } // T439
                 // T255: why, at the centre (the view's source read now, at the camera's zoom).
                 val zoom = runCatching { app.map.onMain { app.map.map?.cameraPosition?.zoom } }.getOrNull() ?: 12.0
                 val route = if (lat != null && lon != null) PlaceSearch.coverage(app, lat, lon, zoom) else null
@@ -66,7 +74,7 @@ object SearchRoutes {
                 val indexing = area != null && route != MapCoverage.VECTOR && area.index == null
                 Response.json(linkedMapOf(
                     "query" to q, "center" to listOf(lat, lon), "queryMs" to queryMs,
-                    "count" to hits.size, "hits" to hits.map { it.json() },
+                    "count" to hits.size, "hits" to hits.map { h -> h.json() + ("source" to sources[h.pack]) }, // T439: map, area or cache
                     "reason" to cov?.let { MapCoverage.searchReason(it, hits.size, indexing) }, "coverage" to cov?.code,
                     "routeCoverage" to route?.let { MapCoverage.forRoute(it, area != null) }?.code, "searchFrom" to when { route == MapCoverage.VECTOR -> "map"; area != null -> "area"; else -> null },
                     "area" to area?.let { mapOf("name" to it.pack, "id" to it.area?.id, "status" to it.status) },
@@ -79,6 +87,13 @@ object SearchRoutes {
                 PlaceSearch.guardMaxBytes = if (v == "off") null else v.toLongOrNull()?.takeIf { it >= 0 } ?: return bad("maxBytes must be a number of bytes or off")
                 Response.json(mapOf("maxBytes" to PlaceSearch.guardMaxBytes))
             }
+            "POST" to "/search/recheck" -> { // T439: the areas' and the cache's tiles counted again at this use
+                PlaceSearch.recheckSoon()
+                PlaceSearch.ensure(app)
+                Response.json(mapOf("index" to PlaceSearch.json(app)))
+            }
+            "POST" to "/search/fixture/viewed" -> Response.json(seedViewed(app, r.query)) // T439
+            "DELETE" to "/search/fixture/viewed" -> Response.json(evictViewed(app)) // T439
             "POST" to "/search/build" -> Response.json(PlaceSearch.ensure(app, rebuild = true).takeIf { it.isNotEmpty() }?.let { l -> mapOf("packs" to l.map { it.json() }) } ?: mapOf("error" to "no pack on the map has a vector archive, and no area is kept as tiles"))
             "POST" to "/search/ui" -> {
                 val focus = r.query["focus"]
@@ -145,4 +160,56 @@ object SearchRoutes {
     }
 
     private fun bad(message: String) = Response.json(mapOf("error" to message), 400)
+
+    /** T439: the keys [seedViewed] put in the cache, for [evictViewed]. */
+    @Volatile private var seeded: List<String> = emptyList()
+
+    /**
+     * T439, the fixture of "a tile browsed earlier": pack [q] `pack`'s vector tiles inside `bbox=minLon,minLat,maxLon,maxLat` at
+     * `zooms` (default 10 to 14) copied into the tile cache under the online source's current `osm` keys, as the map keeps the
+     * tiles it showed (no area is recorded, nothing is fetched). Replaces an earlier seeding's list.
+     */
+    private fun seedViewed(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
+        val t0 = System.currentTimeMillis()
+        val name = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
+        val vector = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(name)?.files?.vector ?: throw NoSuchElementException("no pack '$name' with a vector archive")
+        val b = q["bbox"]?.split(',')?.map { it.trim().toDouble() }?.takeIf { it.size == 4 } ?: throw IllegalArgumentException("bbox=minLon,minLat,maxLon,maxLat")
+        val zooms = q["zooms"]?.split(',')?.map { it.trim().toInt() } ?: (10..14).toList()
+        val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
+        val fetcher = service.fetcher ?: throw IllegalStateException("no online source in use (the map keeps tiles under its keys)")
+        val ad = io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM
+        val prefix = io.github.jasondorjeshort.dystopo.app.areas.Areas.keyPrefixes(ad, fetcher.server, held = false).first()
+        val keys = ArrayList<String>()
+        val copied = sortedMapOf<Int, Int>()
+        var bytes = 0L
+        FileRangeSource(vector).use { src ->
+            val reader = io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader.open(src, mapOf(io.github.jasondorjeshort.dystopo.pmtiles.Compression.GZIP to gunzip))
+            for (z in zooms) {
+                val n = 1 shl z
+                val x0 = kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(b[0], z)).toInt().coerceIn(0, n - 1)
+                val x1 = kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(b[2], z)).toInt().coerceIn(0, n - 1)
+                val y0 = kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(b[3], z)).toInt().coerceIn(0, n - 1)
+                val y1 = kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(b[1], z)).toInt().coerceIn(0, n - 1)
+                for (x in x0..x1) for (y in y0..y1) {
+                    val tile = reader.tile(z, x, y) ?: continue
+                    val key = "$prefix/$z/$x/$y.${io.github.jasondorjeshort.dystopo.app.search.AreaTiles.EXT}"
+                    service.cache.put(key, tile)
+                    keys += key
+                    bytes += tile.size
+                    copied[z] = (copied[z] ?: 0) + 1
+                }
+            }
+        }
+        seeded = keys
+        return linkedMapOf("pack" to name, "prefix" to prefix, "copied" to copied.mapKeys { it.key.toString() }, "tiles" to keys.size, "bytes" to bytes, "ms" to System.currentTimeMillis() - t0)
+    }
+
+    /** T439: the tiles [seedViewed] put in the cache removed, as an eviction does. */
+    private fun evictViewed(app: DystopoApp): Map<String, Any?> {
+        val cache = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).cache
+        val removed = seeded.count { cache.remove(it) }
+        val n = seeded.size
+        seeded = emptyList()
+        return linkedMapOf("removed" to removed, "of" to n)
+    }
 }

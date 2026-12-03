@@ -300,11 +300,18 @@ class HoldingsTest {
 
     @Test
     fun searchAndRoutingAreNamedPurposesWithTheirRecords() {
-        for (p in listOf(Holdings.Purpose.SEARCH, Holdings.Purpose.ROUTING)) {
-            val r = Holdings.resolve(p, online())
-            assertEquals(listOf("map", "area"), r.members.map { it.word })
-            assertEquals(true, p.record != null)
+        val routing = Holdings.resolve(Holdings.Purpose.ROUTING, online())
+        assertEquals(listOf("map", "area"), routing.members.map { it.word })
+        assertEquals(true, Holdings.Purpose.ROUTING.record != null)
+        // T439: search reads the map viewed earlier (the tile cache) after the maps and areas, online or not, never the network.
+        for (o in listOf(online(), online(allowed = false), null)) {
+            val search = Holdings.resolve(Holdings.Purpose.SEARCH, o)
+            assertEquals(listOf("map", "area", "cache"), search.members.map { it.word })
+            assertEquals(true, search.cache)
+            assertEquals(false, search.network)
+            assertEquals(false, search.policy.member)
         }
+        assertEquals(true, Holdings.Purpose.SEARCH.record!!.contains("T439"))
     }
 
     private fun rd(view: String, field: String, value: Any?, record: String? = null) = Holdings.Reading(view, field, value, record)
