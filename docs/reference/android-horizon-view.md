@@ -147,8 +147,8 @@ crosses no other name. A triangle is solid in sight and hollow just out of sight
 8.5 dp tall). T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline; the owner: "peak display should be lined
 up with the topo, ignoring their listed elevation"): the mark of a peak in sight is on the drawn skyline
 (`Viewshed.snapMarks`), at its highest local top within max(0.3°, the bearing 300 m subtends) of the peak, else on the line
-at the peak's own bearing; only where the skyline's ground there lies at the peak's distance (within 600 m or 5 %), within
-150 m of the peak's height and no lower than the line at its bearing; two peaks on one top, the higher listed keeps it. A
+at the peak's own bearing; only where the skyline's ground there lies at the peak's distance (within 600 m or 5 %), at most
+150 m above the peak's height (any way below it) and no lower than the line at its bearing; two peaks on one top, the higher listed keeps it. A
 peak in front of a higher far ridge, or hidden, keeps its own apparent angle. The name, the list and the line keep the
 listed height (`PeakView.json` adds `markBearingDeg`, `markAngleDeg` and `snapped`).
 names are drawn over the satellites on a plate of the sky's colour (T308's stroke halo showed as a ghost "M" where

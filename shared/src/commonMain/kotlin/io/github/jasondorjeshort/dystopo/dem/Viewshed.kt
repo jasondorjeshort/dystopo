@@ -629,7 +629,7 @@ object Viewshed {
 
     const val SNAP_DEPTH_SHARE = 0.05
 
-    /** T437: a mark moves up or down by at most this height (metres) at its peak's distance: the tag test's 150 m. */
+    /** T437: a mark rises by at most this height (metres) at its peak's distance (the tag test's 150 m); it may fall any way. */
     const val SNAP_VERTICAL_M = 150.0
 
     /** T437: the bearing either side of a peak [distanceM] away its mark may snap within, degrees. */
@@ -642,9 +642,9 @@ object Viewshed {
      * as both neighbours) within [snapWindowDeg] of the peak's bearing, that bin's angle and bearing; with none there (bins
      * wider than the window, or the line rising past it), on the line at the peak's own bearing. Either only where the
      * skyline's highest ground there lies within [SNAP_DEPTH_M] (or [SNAP_DEPTH_SHARE] of the distance) of the peak's own
-     * distance, so a peak in front of a higher far ridge keeps its own angle; within [SNAP_VERTICAL_M] of the peak's own
-     * height at its distance, so a shoulder below a higher summit beside it is not lifted onto that summit; and no lower
-     * than the line at the peak's own bearing. A snapped peak stands on the skyline
+     * distance, so a peak in front of a higher far ridge keeps its own angle; no more than [SNAP_VERTICAL_M] above the
+     * peak's own height at its distance, so a shoulder below a higher summit beside it is not lifted onto that summit;
+     * and no lower than the line at the peak's own bearing. A snapped peak stands on the skyline
      * ([PeakView.skyline]). Two peaks snapping to one point (the Grandes Jorasses' points within 300 m): the higher listed
      * one keeps it, the other keeps its own angle and bearing. The listed height stays the text's ([PeakView.eleM],
      * [PeakView.angleDeg]).
@@ -668,11 +668,12 @@ object Viewshed {
         val w = snapWindowDeg(v.distanceM)
         val tol = max(SNAP_DEPTH_M, SNAP_DEPTH_SHARE * v.distanceM)
         fun near(dist: Double) = dist > 0 && kotlin.math.abs(dist - v.distanceM) <= tol
-        // The mark moves up or down by at most SNAP_VERTICAL_M at the peak's distance (a farther tag is wrong or another
-        // point's, as the tag test above takes it), and never below the line at the peak's own bearing.
+        // The mark rises by at most SNAP_VERTICAL_M at the peak's distance (higher is another summit beside it) and never
+        // falls below the line at the peak's own bearing; it may fall any way onto the skyline (the owner: "ignoring their
+        // listed elevation"; the coarse far layer alone shaves 100 m and more off a sharp top 80 km out).
         val vertical = atan(SNAP_VERTICAL_M / max(v.distanceM, 1.0)) / DEG
         val own = horizon.angleAt(v.bearingDeg)
-        fun fits(angle: Double) = kotlin.math.abs(angle - v.angleDeg) <= vertical && angle >= own - 1e-9
+        fun fits(angle: Double) = angle - v.angleDeg <= vertical && angle >= own - 1e-9
         var bestB = Double.NaN
         var bestA = Double.NEGATIVE_INFINITY
         val step = horizon.stepDeg
