@@ -385,6 +385,7 @@ The owner, 2026-12-01, on v0.1.48-alpha: search "vastly improved"; "Long routing
 **Goal:** the v0.1.53 draft check's `features` was red on `drive` alone. Find whether the app or the test is at fault; if the test, make a missing Mont Blanc fixture loud instead of a silent fallback, make the fallback drive work, and let `-FromDraft` runs find the fixture.
 **Owns:** `tools/android-ui.py` (the drive step's placement), `tools/test_android_ui.py`, `tools/sweep.ps1` (the fixture copy), `docs/reference/release-realism.md`, `.claude/skills/sweep/SKILL.md`.
 **Done when:** `features` green on the v0.1.53 draft APK with the Mont Blanc fixture; the fallback drive green; a sweep without the fixture warns and records it in meta.json; `check` green.
+**Status: merged.** Verifier MERGE on 4c98ce93: `check` green, the old placement fails the new bound, the fixture copy and warning checked against fake folders.
 
 ### T433. Layer B's builder: the coarse mode and `devtool route --coarse` (ADR 0073, task 1)
 **Goal:** ADR 0073, Layer B: `RoutingGraphBuilder`'s coarse mode from z7 tiles (motorway, trunk, primary; snap 2 tile units; the 16-unit grid floor; the interchange heal within 60 degrees and 1 km), undirected, class speeds; the B heap estimate fitted against a measured peak. Prediction to check at the merge: the US z7 B builds under the coarse guard in under 30 s on an API 35 emulator.
