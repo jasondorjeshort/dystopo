@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-03
+
+- T430: One source resolver for elevation and names, the same range, and the `/agree` cross-check (ADR 0077, decisions 3 to 5)
+
 ## v0.1.53-alpha (2026-12-03)
 
 ### 2026-12-03
