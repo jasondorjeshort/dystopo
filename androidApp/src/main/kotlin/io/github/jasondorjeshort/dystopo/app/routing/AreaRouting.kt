@@ -294,8 +294,30 @@ object AreaRouting {
     /** The layer per end and the graphs to add to the route's network. */
     class Selection(val ends: List<End>, val archives: List<GraphTileArchive>) {
         val boxes: List<DoubleArray> get() = ends.mapNotNull { e -> e.area?.area?.bounds?.let { b -> doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat) } }
-        fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size)
+        /** An end routed on a disc, and the two ends not on one disc: no path between them can be on this network. */
+        val discsApart: Boolean get() = discsApart(ends.map { it.layer to it.disc?.key })
+        /** The route's outcome where this layer explains it (`discs-apart`), for `GET /route/status`; null otherwise. */
+        @Volatile var outcome: String? = null
+        /** Whether this selection was made for a route between these ends (within a metre). */
+        fun isFor(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): Boolean =
+            ends.size >= 2 && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends.first().lat, ends.first().lon, fromLat, fromLon) < 1.0 &&
+                io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends.last().lat, ends.last().lon, toLat, toLon) < 1.0
+        fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size, "discsApart" to discsApart, "outcome" to outcome)
     }
+
+    /**
+     * T432 (the verifier's FIX), pure: given each end's (layer, disc key), whether some end routes on a disc and the ends are
+     * not all on one disc. Then a route that finds no path failed because the phone limited the network, not because no
+     * road joins the ends: the card says [DISCS_APART] (layer B, T435, replaces it).
+     */
+    fun discsApart(ends: List<Pair<String, String?>>): Boolean {
+        if (ends.none { it.first == "disc" }) return false
+        val keys = ends.map { (layer, key) -> if (layer == "disc") key else null }
+        return keys.any { it == null } || keys.distinct().size > 1
+    }
+
+    /** The failure's reason code for [DISCS_APART]. */
+    const val DISCS_APART_REASON = "discs-apart"
 
     /** The last selection made ([select]), for `GET /route/status`. */
     @Volatile var last: Selection? = null
@@ -403,3 +425,9 @@ object AreaRouting {
 
 /** T432 (ADR 0073; ADR 0031, listed for the owner): the route card's line when an end's disc does not fit even at 1 km. */
 const val DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this phone now; move the end or try again"
+
+/**
+ * T432 (the verifier's FIX; ADR 0031, listed for the owner): the route card's line when the ends route on end discs that do
+ * not join ([AreaRouting.discsApart]) and no path was found: the roads may exist; the phone planned only near each end.
+ */
+const val DISCS_APART = "This area is too large to route across on this phone; routes work near each end. Plan between closer points or download a smaller area"

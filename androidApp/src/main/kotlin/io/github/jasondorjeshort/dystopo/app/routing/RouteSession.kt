@@ -479,6 +479,12 @@ object RouteSession {
                 main.postDelayed({ if (plan === result.plan) fitCamera(result.plan) }, FIT_AFTER_MS)
             }
             is RouteResult.Failed -> {
+                // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
+                val sel = AreaRouting.last
+                if (result.reason == RouteFailure.NOT_CONNECTED && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
+                    sel.outcome = AreaRouting.DISCS_APART_REASON
+                    return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
+                }
                 // T255: the reason code; an end with map tiles only (or nothing) says so rather than the far pack's "off the network".
                 val cov = coverage(fromLat, fromLon, toLat, toLon)
                 return failed(if (cov == MapCoverage.VECTOR) result.copy(details = result.details + ("reason" to cov.code)) else result.copy(message = routeSentence(cov), details = result.details + ("reason" to cov.code)))

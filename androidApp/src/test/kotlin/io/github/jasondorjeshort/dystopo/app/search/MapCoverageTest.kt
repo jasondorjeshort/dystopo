@@ -82,4 +82,19 @@ class MapCoverageTest {
         assertEquals(false, io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.likelyTooLarge(396, heap))
         assertEquals(true, io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.likelyTooLarge(12_144, heap))
     }
+
+    @Test
+    fun endsOnDiscsThatDoNotJoinSayTheAreaIsTooLargeNotThatNoRoadJoinsThem() {
+        // T432 (the verifier's FIX): a disc at either end and the ends not on one disc: the phone's limit, its own line.
+        val ar = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
+        assertTrue(ar.discsApart(listOf("disc" to "a", "disc" to "b")), "two discs that did not join")
+        assertTrue(ar.discsApart(listOf("disc" to "a", "area" to null)), "a disc and the other end elsewhere")
+        assertTrue(ar.discsApart(listOf("pack" to null, "disc" to "a")))
+        assertFalse(ar.discsApart(listOf("disc" to "u", "disc" to "u")), "one joined disc: a missing path is the roads'")
+        assertFalse(ar.discsApart(listOf("area" to null, "area" to null)))
+        assertFalse(ar.discsApart(listOf("pack" to null, "area" to null)))
+        assertEquals("discs-apart", ar.DISCS_APART_REASON)
+        val line = io.github.jasondorjeshort.dystopo.app.routing.DISCS_APART
+        assertTrue(line.startsWith("This area is too large to route across on this phone") && "connects" !in line, line)
+    }
 }
