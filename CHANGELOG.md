@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-03
 
+- T439: Place search reads the map viewed earlier (the tile cache) too (ADR 0077; T430's question)
 - T452: `merge-log.py` reads a lettered task id
 - T441: The release check's `drive` step runs the drive it was written for, or says it cannot
 - T440: A cold start with an update check in flight does not crash (finding 2026-12-02-updater-state-read-before-it-exists-crashes-a-cold-start)

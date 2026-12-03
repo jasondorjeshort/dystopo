@@ -22,6 +22,7 @@ Tasks written during wave 53: T439 first (the owner chose "Add tiles from browsi
 **Interacts with:** T434 (`Holdings.kt`: T439 merges first).
 **Done when:** offline, a place in a tile browsed earlier at rainier but outside every downloaded area is found by search, `GET /search?q=` returning it with `source: cache`; `/agree` reports search's sources with the cache; `search-cache` and `search-tiles` green on an emulator; `check` green.
 **Checks:** `{"commands":[["python","-I","tools/test_android_ui.py"]]}`
+**Status: merged 2026-12-03 (1aee0dd9).** Follow-ups: the search box wording above cache results (the owner's); a place first seen at a low zoom gets the browsing-depth rank bonus.
 
 ### T433. Layer B's builder: the coarse mode and `devtool route --coarse` (ADR 0073, task 1)
 **Goal:** ADR 0073, Layer B: `RoutingGraphBuilder`'s coarse mode from z7 tiles (motorway, trunk, primary; snap 2 tile units; the 16-unit grid floor; the interchange heal within 60 degrees and 1 km), undirected, class speeds; the B heap estimate fitted against a measured peak. Prediction to check at the merge: the US z7 B builds under the coarse guard in under 30 s on an API 35 emulator.
