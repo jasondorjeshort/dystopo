@@ -4,6 +4,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.53-alpha (2026-12-03)
+
 ### 2026-12-03
 
 - T438: The v0.1.53 sweep's two reds: the download-retry step and twelve new a11y findings; the stalled diff
