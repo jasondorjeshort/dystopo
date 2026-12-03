@@ -106,6 +106,7 @@ class OnlinePeaksTest {
         // T421 (ADR 0075): named by the view whose press kept it
         assertEquals("Seen from the Horizon view, 30 km around Liberty Cap", OnlinePeaks.nameFor(OnlinePeaks.View.HORIZON, "Liberty Cap", "30 km", lat, lon))
         assertEquals("What can I see from here, 30 km around Liberty Cap", OnlinePeaks.nameFor(OnlinePeaks.View.VIEWSHED, "Liberty Cap", "30 km", lat, lon))
+        assertEquals("Seen from the Panorama, 100 km around Liberty Cap", OnlinePeaks.nameFor(OnlinePeaks.View.PANORAMA, "Liberty Cap", "100 km", lat, lon)) // T430
         assertEquals("Seen from the Horizon view, 19 mi around 46.8630, -121.7749", OnlinePeaks.nameFor(OnlinePeaks.View.HORIZON, null, "19 mi", lat, lon))
     }
 

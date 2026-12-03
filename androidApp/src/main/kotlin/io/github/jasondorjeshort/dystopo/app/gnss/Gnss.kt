@@ -56,7 +56,9 @@ import java.util.concurrent.atomic.AtomicLong
  *   T340: one made before a map opened or closed, or lacking cells (or none) before the network came back, is swept again.
  *   T397: the Horizon view at a chosen point sweeps under the summit rule (`SummitRule`: the ground raised to a local top
  *   or the feature's tag, the position unchanged); the phone's own position never does, and a kept horizon answers only
- *   a call under the same rule.
+ *   a call under the same rule. T430 (ADR 0077): on the ground the sweep reaches the view range ([groundRangeM], the
+ *   `viewRange` setting, the Panorama's; `Horizon.windowsTo`), not the 30 km it stopped at before; a kept horizon of another
+ *   range is dropped when the setting changes.
  * - T408: **aloft** (the Horizon view looking down from the air): a call with an altitude (`altM`, metres above sea level:
  *   the fix's under Flying or looking down, a chosen point's in debug) stands the observer at that altitude; once it is
  *   [LookDown.AIR_MIN_M] or more above the ground the sweep reaches [LookDown.RANGE_M] over [Horizon.windowsAloft]'s
@@ -433,8 +435,10 @@ object Gnss {
      */
     fun horizonAt(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null, altM: Double? = null, follow: Boolean = false): HorizonState? {
         val now = TerrainRead.epoch()
+        val rangeM = groundRangeM()
         synchronized(horizons) {
             horizons.removeAll { it.stale(now) } // T340: no "none" or partial answer kept past a map opening or closing or the network returning
+            horizons.removeAll { !it.aloft && it.profile != null && it.profile.rangeM != rangeM } // T430: the view range changed
             val i = horizons.indexOfFirst { it.answers(lat, lon, summit, altM, follow) } // T408: by height too; T415: farther from a far ridge
             if (i >= 0) {
                 val h = horizons.removeAt(i)
@@ -607,7 +611,9 @@ object Gnss {
                 // T408: with an altitude, the fine window first (the ground under it), then aloft the windows out to 200 km.
                 val grids = HashMap<io.github.jasondorjeshort.dystopo.geo.MercatorWindow, io.github.jasondorjeshort.dystopo.dem.ElevationGrid>()
                 val read = { w: io.github.jasondorjeshort.dystopo.geo.MercatorWindow -> grids.getOrPut(w) { r.read(w) } }
-                val standing = Horizon.windowsAround(lat, lon, zoom)
+                // T430 (ADR 0077): on the ground to the view range, the Panorama's (before, 30 km).
+                val rangeM = groundRangeM()
+                val standing = Horizon.windowsTo(lat, lon, zoom, rangeM)
                 var aloft = false
                 var heightM = Horizon.EYE_HEIGHT_M
                 if (altM != null) {
@@ -623,7 +629,7 @@ object Gnss {
                 val profile = try {
                     // Aloft no summit rule: the observer is in the air, its eye at the altitude over the bilinear ground.
                     if (aloft) Horizon.sweep(terrain, lat, lon, rangeM = LookDown.RANGE_M, observerHeightM = heightM)
-                    else Horizon.sweep(terrain, lat, lon, observerHeightM = heightM, summit = summit)
+                    else Horizon.sweep(terrain, lat, lon, rangeM = rangeM, observerHeightM = heightM, summit = summit)
                 } catch (e: IllegalArgumentException) {
                     return none(GnssText.NO_TERRAIN_HERE, a)
                 }
@@ -633,6 +639,9 @@ object Gnss {
             none("${GnssText.NO_TERRAIN_ERROR} (${e.javaClass.simpleName})")
         }
     }
+
+    /** T430: how far a horizon on the ground reaches, metres: the view range, the Panorama's ([HorizonData.viewRangeM]). */
+    fun groundRangeM(): Double = runCatching { io.github.jasondorjeshort.dystopo.app.horizon.HorizonData.viewRangeM() }.getOrDefault(Horizon.DEFAULT_RANGE_M)
 
     /** T408: a fix's altitude above sea level (metres; the receiver's mean-sea-level figure on API 34, else its altitude), or null. */
     fun altitudeM(l: Location?): Double? = when {

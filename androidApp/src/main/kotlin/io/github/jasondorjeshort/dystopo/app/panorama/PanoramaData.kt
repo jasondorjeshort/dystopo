@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * T326: what the Panorama draws from, worked out off the main thread (wave 45's choice (f)): the terrain read to the
- * `viewRange` setting on the viewshed's plan ([Viewshed.plan], [Viewshed.terrain]; the Horizon view's own terrain stops at
- * 30 km) through T340's merged read ([TerrainRead]: the open maps cell by cell, the deepest first, then the online source,
+ * `viewRange` setting on the viewshed's plan ([Viewshed.plan], [Viewshed.terrain]; T430: the Horizon view reads to the same
+ * range, `HorizonData.viewRangeM`, at the deepest map's zoom near the point) through T340's merged read ([TerrainRead]: the open maps cell by cell, the deepest first, then the online source,
  * as the Horizon view reads it), the skylines swept round the whole circle at the steps
  * the zoom asks for ([LayeredSkyline.sweep], coarse first so a drag round the circle never waits on a sweep, then the
  * step fine enough for the zoom), and the named peaks within the range tested on the farthest skyline.
@@ -37,6 +37,11 @@ import java.util.concurrent.atomic.AtomicLong
  * place is made once the fix is past the distance its nearest ridge allows ([SweepPacing.moveThresholdM], 100 m to 1 km)
  * and no sooner than the interval after the last ([SweepPacing.intervalMs]: 1.5 times the last place's time, 1 s at least,
  * 5 s while Flying); one place at a time, the next made at the position the fix has once the last is drawn (the latest wins).
+ *
+ * T430 (ADR 0077 decision 3): the names are read by the Horizon view's rule (`HorizonData.readPeaksAt` with the resolver's
+ * purpose): on the ground `NAMES`, the online read included (kept as an area named "Seen from the Panorama, ..."), before T430
+ * none; at the fix aloft (Flying, or looking down, and 300 m or more above the ground: the Horizon view's test) `NAMES_ALOFT`,
+ * no online read. The range and zoom are the Horizon view's ([HorizonData.namesZoom]).
  */
 object PanoramaData {
     /** Two requests within this of each other (metres) are the same place. */
@@ -86,6 +91,10 @@ object PanoramaData {
         @Volatile var peakTiles = 0
         @Volatile var peakMaps: List<String> = emptyList() // T352: the maps that gave the names
         @Volatile var peakKinds: List<String> = emptyList() // T396: their kinds (an area reads "downloaded area")
+        /** T430: the names' purpose (`names` or `namesAloft`), zoom and the online read's outcome (null: none ran). */
+        @Volatile var namesPurpose: io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose? = null
+        @Volatile var namesZoom: Int? = null
+        @Volatile var peakOnline: io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.Result? = null
         @Volatile var peaks: HorizonData.Peaks? = null
         @Volatile var peaksStep: Double? = null
         @Volatile var state: Gnss.HorizonState? = null
@@ -106,7 +115,8 @@ object PanoramaData {
                 "layers" to terrain?.layers?.map { l -> linkedMapOf("zoom" to l.window.zoom, "width" to l.window.width, "height" to l.window.height) }) + (answered?.json() ?: emptyMap()) + (if (terrain == null) mapOf("text" to null) else emptyMap())), // T340: no terrain horizon, no source named
             "sweeps" to sweeps.map { s -> linkedMapOf("stepDeg" to s.stepDeg, "samples" to s.samples, "ms" to s.ms, "atMs" to s.atMs) },
             "pending" to pending.sorted(),
-            "peaks" to linkedMapOf("tiles" to peakTiles, "maps" to peakMaps, "read" to found?.size, "candidates" to peaks?.candidates?.size, "testedOnStepDeg" to peaksStep, "ms" to peaks?.ms),
+            "peaks" to linkedMapOf("tiles" to peakTiles, "maps" to peakMaps, "read" to found?.size, "candidates" to peaks?.candidates?.size, "testedOnStepDeg" to peaksStep, "ms" to peaks?.ms,
+                "purpose" to namesPurpose?.word, "rangeM" to Math.round(rangeM), "zoom" to namesZoom, "online" to peakOnline?.json()), // T430
         )
     }
 
@@ -235,15 +245,22 @@ object PanoramaData {
             p.state = Gnss.HorizonState(p.lat, p.lon, p.finest!!.outer, null, p.answered?.text, null, p.terrainMs + (SystemClock.elapsedRealtime() - t0), terrain, p.epoch, p.answered)
             // The peaks: read once per place and range, tested again on each finer skyline.
             if (p.found == null) {
-                val read = HorizonData.readPeaksAt(p.lat, p.lon, p.rangeM, Viewshed.peakZoom(p.lat, p.rangeM))
+                // T430: the Horizon view's rule: the resolver's purpose (an online read on the ground), its zoom for the range.
+                val purpose = io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.names(aloftAt(p, terrain))
+                val zoom = HorizonData.namesZoom(p.lat, p.rangeM)
+                p.namesPurpose = purpose
+                p.namesZoom = zoom
+                val read = HorizonData.readPeaksAt(p.lat, p.lon, p.rangeM, zoom, purpose, view = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.View.PANORAMA)
                 p.peakTiles = read.tiles
                 p.peakMaps = read.maps
                 p.peakKinds = read.kinds
-                p.foundTowns = HorizonData.readTownsAt(p.lat, p.lon, p.rangeM, Viewshed.peakZoom(p.lat, p.rangeM)) // T419
+                p.peakOnline = read.online
+                p.foundTowns = HorizonData.readTownsAt(p.lat, p.lon, p.rangeM, zoom) // T419
                 p.found = read.found
             }
             if (p.peaksStep == null || finestStep < p.peaksStep!!) {
                 p.peaks = HorizonData.peaksOn(p.state!!, terrain, p.finest!!.outer, p.found.orEmpty(), p.peakTiles, maps = p.peakMaps, kinds = p.peakKinds, towns = p.foundTowns)
+                    .let { pk -> if (p.peakOnline == null) pk else pk.withOnline(p.peakOnline) }
                 p.peaksStep = finestStep
             }
         } catch (e: Exception) {
@@ -269,6 +286,18 @@ object PanoramaData {
             }
         }
         main.postDelayed(check, WATCH_MS)
+    }
+
+    /**
+     * T430: whether the fix's place [p] stands aloft by the Horizon view's test (`HorizonUi.altitudeFor`: Flying or looking
+     * down, the fix's altitude; `LookDown.aloft`: 300 m or more above the ground here). A chosen point never is.
+     */
+    fun aloftAt(p: Place, terrain: Terrain): Boolean {
+        if (!p.isFix) return false
+        val ui = io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi
+        val alt = runCatching { ui.altitudeFor(null, Gnss.position(), ui.lookingDown()) }.getOrNull() ?: return false
+        val ground = terrain.elevationAt(p.lat, p.lon)
+        return !ground.isNaN() && io.github.jasondorjeshort.dystopo.horizon.LookDown.aloft(io.github.jasondorjeshort.dystopo.horizon.LookDown.heightAboveGround(alt, ground))
     }
 
     /** T340: how often a place read with no network looks for it, ms. */

@@ -44,6 +44,8 @@ import java.io.File
  *   a GPS fix only), `movedAhead`, `aheadM`, `note` (the sky views' place line on a coarse or old fix, null otherwise),
  *   `rejected` (each other candidate as `chosen` with `reason` `estimate|injecting|gpsPrecedence|older` and `why`),
  *   `injecting`, `flying`, `offered` (fixes offered per listener) and `rule` (`gpsPrecedenceMs`, `coarseM`, `oldMs`).
+ * - T430 `GET /agree[?lat=&lon=][&altM=][&names=0]`: what each view reads at one point and every disagreement with its
+ *   documented reason or "no reason" ([AgreeRoutes], ADR 0077 decision 4).
  * - `GET /settings`, `POST /settings?textScale=1.5&units=m&warmup=0`, `POST /settings/ui`, T103 `GET /settings/layout` and `POST /settings/open?group=`: user settings and the sheet's groups ([SettingsRoutes]).
  * - `GET /features` (alias `/labels`), `GET /features/text`: what the map drew ([FeatureRoutes]).
  * - T341 `GET /why[?z=&lat=&lon=]`: why a view is sparse: the maps, the overview and the online source at the point, the
@@ -157,6 +159,7 @@ class Routes(private val app: DystopoApp) {
             return Response.json(mapOf("error" to "the app is in the background", "reason" to why, "route" to r.path), 503)
         }
         AttributionRoutes.handle(app, r)?.let { return it }
+        AgreeRoutes.handle(app, r)?.let { return it } // T430: GET /agree, the views' readers at one point (ADR 0077)
         NavRoutes.handle(app, r)?.let { return it } // T61: /nav, /nav/status, /nav/start|stop|camera|heading; observes POST /location?bearing=
         TrackRoutes.handle(app, r)?.let { return it } // T31: /tracks, /location/replay; observes POST /location
         io.github.jasondorjeshort.dystopo.app.tracking.MapMarks.handle(app, r)?.let { return it } // T383: GET /map/marks

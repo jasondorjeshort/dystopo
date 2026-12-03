@@ -103,4 +103,40 @@ class HorizonTest {
         assertTrue(p.reachedM[270] <= edge + f.mpp(14) && p.reachedM[270] > edge * 0.9, "reached ${p.reachedM[270]} of $edge")
         assertTrue(abs(p.angleAt(90.0)) < 0.5)
     }
+
+    // ---- T430: the Horizon view's range is the view range (ADR 0077) ----
+
+    @Test
+    fun windowsToTheDefaultRangeAreWindowsAround() {
+        val a = Horizon.windowsTo(46.853, -121.76, 14, Horizon.DEFAULT_RANGE_M)
+        val b = Horizon.windowsAround(46.853, -121.76, 14)
+        assertEquals(b.map { it.first.zoom to it.first.width }, a.map { it.first.zoom to it.first.width })
+    }
+
+    @Test
+    fun windowsTo100KmStayBoundedAndReachTheRange() {
+        val lat = 46.853
+        val ws = Horizon.windowsTo(lat, -121.76, 14, 100_000.0)
+        assertEquals(listOf(14, 10, 9), ws.map { it.first.zoom })
+        for ((w, _) in ws.drop(1)) assertTrue(w.width <= 2 * (Horizon.ALOFT_HALF_CELLS + 2) + 1, "window ${w.zoom}: ${w.width}")
+        val far = ws.last().first
+        assertTrue((far.width / 2) * io.github.jasondorjeshort.dystopo.geo.WebMercator.metersPerPixel(lat, far.zoom) >= 100_000.0)
+        val cells = ws.sumOf { it.first.width.toLong() * it.first.height }
+        assertTrue(cells < 2_500_000, "cells $cells")
+    }
+
+    @Test
+    fun aRangeFarAwayStandsOnTheSkylineOnlyWithTheViewRange() {
+        // The owner's case of 2026-12-02: a plain, the mountains 63 miles off. A range 2,500 m high from 90 to 110 km east
+        // (a plateau: the ray's 2% step, T437's to refine, does not step over its top).
+        val f = TerrainFixture(40.0, -105.0) { e, _ -> (2500.0 * minOf(1.0, (e - 89_000.0) / 1_000.0, (111_000.0 - e) / 1_000.0)).coerceAtLeast(0.0) }
+        val zoom = 13
+        val near = Horizon.sweep(f.terrain(Horizon.windowsTo(f.lat, f.lon, zoom, Horizon.DEFAULT_RANGE_M)), f.lat, f.lon, rangeM = Horizon.DEFAULT_RANGE_M, observerHeightM = 1.7)
+        val far = Horizon.sweep(f.terrain(Horizon.windowsTo(f.lat, f.lon, zoom, 100_000.0)), f.lat, f.lon, rangeM = 100_000.0, observerHeightM = 1.7)
+        assertTrue(near.angleAt(90.0) <= 0.0, "30 km: the plain only (${near.angleAt(90.0)})")
+        val expectedDeg = atan((2500.0 - Horizon.dropM(90_000.0) - 1.7) / 90_000.0) / deg
+        assertEquals(expectedDeg, far.angleAt(90.0), 0.05)
+        assertEquals(90_000.0, far.distanceAt(90.0), 2_000.0)
+    }
+    // end T430
 }

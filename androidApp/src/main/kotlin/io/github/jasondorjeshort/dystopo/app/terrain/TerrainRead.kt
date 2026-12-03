@@ -13,7 +13,7 @@ import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
 
 /**
  * T340: the one terrain read for a chosen point that the Horizon view (`Gnss.sweep`), the Panorama (`PanoramaData`) and the
- * viewshed (`ViewshedSession`) share: [MergedTerrain]'s rule (the open maps cell by cell, the deepest that holds data first, a
+ * viewshed (`ViewshedSession`) share (T430: its members the source resolver's, `Holdings.resolve` for `TERRAIN`): [MergedTerrain]'s rule (the open maps cell by cell, the deepest that holds data first, a
  * coarser one where it ends, then the online source) over the maps [PackSet][io.github.jasondorjeshort.dystopo.app.PackSet]
  * opens, each through a small [DemPyramid] of its own, and the online DEM's own tiles ([onlinePyramid]: the map's fetcher,
  * so the same cache and the same Mobile data and session limit rules as the map's online tiles).
@@ -156,11 +156,17 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     }
 
     companion object {
-        /** Opens a read on the tile service now published; [online] false reads the offline maps alone (the viewshed). */
-        fun open(online: Boolean = true): TerrainRead {
+        /**
+         * Opens a read on the tile service now published, its members the source resolver's for [purpose] (T430, ADR 0077
+         * decision 3: `TERRAIN`, the maps, the areas' held cells, the cache and the online source whenever one is set). Every
+         * caller reads online: the Horizon view, the Panorama and, since the owner's T396 ruling ("Read online", 2026-11-29;
+         * ADR 0066's amendment), the viewshed; before T430 this said the viewshed read the offline maps alone.
+         */
+        fun open(purpose: io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose = io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.TERRAIN): TerrainRead {
             val app = DystopoApp.instance
             val lease = app.leaseTiles()
             return try {
+                val online = io.github.jasondorjeshort.dystopo.packs.Holdings.resolve(purpose, runCatching { app.tiles.online?.onlineMember() }.getOrNull()).network
                 TerrainRead(lease, app.tiles, online)
             } catch (e: Throwable) {
                 lease.close()
