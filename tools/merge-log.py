@@ -19,13 +19,16 @@ import subprocess
 import sys
 
 LOG_ANCHOR = 'Phase-0 algorithms live in `shared` from the start'
-ENTRY_HEAD = re.compile(r'\*\*(\d{4}-\d{2}-\d{2}): (T\d+) merged(?: \(PR #\d+\))?: \S.*?\.\*\*')
+TASK_ID = re.compile(r'T\d+[a-z]?')  # T452: digits and at most one lowercase letter (T443, T443b)
+ENTRY_HEAD = re.compile(r'\*\*(\d{4}-\d{2}-\d{2}): (T\d+[a-z]?) merged(?: \(PR #\d+\))?: \S.*?\.\*\*')
 
 
 def check_entry(task, entry):
     """T185: the entry's opening, `**YYYY-MM-DD: Tnn merged: <title>.**` for this task, or a ValueError that says what
     was found. The bold date is what the changelog line keys on."""
     e = entry.strip()
+    if not TASK_ID.fullmatch(task):
+        raise ValueError(f"{task!r} is not a task id (T and digits, at most one lowercase letter); nothing was written")
     m = ENTRY_HEAD.match(e)
     if not m:
         raise ValueError(f"the entry must start with the bold date, **YYYY-MM-DD: {task} merged: <title>.** "
@@ -37,7 +40,9 @@ def check_entry(task, entry):
 
 def add_log(s, task, entry):
     """docs/PLANNING.md: the entry inserted before the paragraph that closes the development log."""
-    assert LOG_ANCHOR in s and (task + ' merged') not in s, 'log anchor missing or task already logged'
+    # T452: the id is matched whole (T443 is not found inside T443b, nor T43 inside T443).
+    assert LOG_ANCHOR in s and not re.search(r'(?<![\w])' + re.escape(task) + r' merged', s), \
+        'log anchor missing or task already logged'
     return s.replace(LOG_ANCHOR, entry.strip() + '\n\n' + LOG_ANCHOR, 1)
 
 
@@ -45,7 +50,7 @@ def add_status(s, task, status):
     """docs/TASKS.md: the Status line appended after the task's Done-when paragraph. Returns (text, title), the title
     such as "T59. Norway and Austria bare-earth elevation". The paragraph ends at the next blank line, or (T154: the last
     task of the board, the file ending without a blank line) at the end of the file."""
-    h = s.index('### ' + task + '.')
+    h = s.index('### ' + task + '. ')  # the dot and space end the id: T443 never matches the heading of T443b
     title = s[h + 4:s.index('\n', h)].strip()
     d = s.index('**Done when:**', h)
     j = s.find('\n\n', d)
