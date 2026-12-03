@@ -4628,9 +4628,13 @@ def part_network(args):
     def retry_download():
         srv.start()
         throttle(dev, "full", "none")
-        d, nodes = dev.wait_for("^(Download|Resume|Retry)$", 20)
-        if not d:
-            return fail("no Download/Retry button after the failure", texts=dev.texts(nodes)[:25])
+        dev.wait_for("^(Download|Resume|Retry)$", 20)
+        # T438: once the area has a row of its own under "Your areas", the catalog's row sits below the sheet's edge: its
+        # button is dumped cut to the edge, and a tap at its centre reached nothing, so the retry never started (the red
+        # of the v0.1.52 and v0.1.53 sweeps). The list is swiped until the button stands on screen.
+        d, nodes = scroll_row(dev, "^(Download|Resume|Retry)$")
+        if not d or d["bounds"][3] - d["bounds"][1] < 20:
+            return fail("no Download/Retry button on screen after the failure", texts=dev.texts(nodes)[:25])
         label = d["text"]
         saved_before = dev.texts(nodes).count("Saved")
         dev.tap(d)
