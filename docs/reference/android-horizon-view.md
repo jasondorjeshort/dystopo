@@ -226,7 +226,7 @@ routing reads packs and tile areas (ADR 0066 out of scope, ADR 0073). The two vi
 reads the compass held flat (`Heading`), the Panorama the attitude sensor's lens (`PanoramaFollow`; the finding's item 10,
 open). `GET /agree?lat=&lon=[&altM=]` (debug, `app/AgreeRoutes.kt`, `android-debug-routes.md`) asks each view's own reader at
 one point and lists every disagreement with its record or "no reason"; the sweep's `features-sky` step `sky-agree` runs it at
-`rainier` (Camp Muir) and `montblanc` (the Aiguille du Midi) online, in airplane mode with the cache warm and while Flying 10 km
+`rainier` (Camp Muir) and `mont-blanc` (the Aiguille du Midi) online, in airplane mode with the cache warm and while Flying 10 km
 up, with the frames `sky-agree-<place>-horizon` and `sky-agree-<place>-panorama` (the Horizon view naming peaks beyond 30 km,
 the Panorama aimed at one of them).
 

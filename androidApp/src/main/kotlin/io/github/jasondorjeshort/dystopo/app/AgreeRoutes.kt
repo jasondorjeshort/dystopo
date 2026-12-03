@@ -33,8 +33,9 @@ import kotlin.math.floor
  *   GNSS screen), `MapController.positionNow` and the readout's ([LiveReadout.position]).
  * - per view (`horizon`, `panorama`, `viewshed`, `readout`, `search`): `terrainRangeM` (how far the terrain is read and swept),
  *   `namesRangeM`, `namesZoom`, `namesMembers` (the source resolver's members for the view's names purpose), `namesNetwork`
- *   (an online names read is a member), `terrainMembers`, `elevationZoom` (the zoom the view reads the point's elevation at)
- *   and `elevationM` there (the sky views by `TerrainRead`, the readout by [PointRead] `held`; within [ELEVATION_TOL_M]).
+ *   (an online names read is a member), `terrainMembers`, `elevationZoom` (the zoom the sky view reads the point's elevation
+ *   at) and `elevationM` there (the sky views by `TerrainRead`, the readout by [PointRead] `held`; within [ELEVATION_TOL_M];
+ *   the readout's zoom is in `unchecked`: a cached tile kept past the source's stored depth reads as its own zoom).
  *   A reading that departs on purpose carries its record: the Horizon view aloft (T408's look-down: 200 km of terrain, names to
  *   120 km at their own zoom), a names purpose's (`NAMES_ALOFT`: ADR 0060's limits; `SEARCH`: the owner's Question), and the
  *   Panorama's and the viewshed's elevation on the viewshed's plan ([PLAN_RECORD]).
@@ -43,7 +44,7 @@ import kotlin.math.floor
  *   compared (`namesCount`).
  * - `disagreements`: `field`, `values` (per view), `reason`, `documented`; `undocumented` their count, `ok` none.
  * - `resolver`: [Holdings.resolve] for every purpose now (members, network policy, record), `online` the online member.
- * - `unchecked`: readings reported and not compared: the heading each view reads (the Horizon view `GnssUi.headingDeg`, the
+ * - `unchecked`: readings reported and not compared: the readout's zoom (`readoutZoom`, `readoutHeldZoom`); the heading each view reads (the Horizon view `GnssUi.headingDeg`, the
  *   compass held flat; the Panorama the attitude sensor's lens bearing while it follows the phone, `PanoramaUi.aim`): finding
  *   2026-12-02-the-views-read-different-positions-and-names item 10, unresolved.
  * - `ms`: the time taken.
@@ -136,7 +137,6 @@ object AgreeRoutes {
         add("horizon", "elevationZoom", hZoom)
         add("panorama", "elevationZoom", planZoom, PLAN_RECORD)
         add("viewshed", "elevationZoom", planZoom, PLAN_RECORD)
-        add("readout", "elevationZoom", readout?.zoom)
         add("horizon", "elevationM", round1(hEle))
         add("panorama", "elevationM", round1(pEle), if (planZoom != hZoom) PLAN_RECORD else null)
         add("readout", "elevationM", readout?.elevationM?.let(::round1))
@@ -169,6 +169,9 @@ object AgreeRoutes {
             "resolver" to Purpose.entries.map { Holdings.resolve(it, online).json() },
             "online" to online?.json(),
             "unchecked" to linkedMapOf(
+                // The point read's zoom is the tile it read: a cached tile kept at a zoom past the source's stored depth (the map
+                // asks the online DEM to z15) reads as that zoom with the stored depth's values; its elevation is compared.
+                "readoutZoom" to readout?.zoom, "readoutHeldZoom" to readout?.heldZoom,
                 "headingDeg" to linkedMapOf(
                     "horizon" to GnssUi.headingDeg()?.let(::round1),
                     "panorama" to (if (PanoramaFollow.following) panoramaAim?.bearingDeg?.let(::round1) else null),

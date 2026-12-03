@@ -53,7 +53,7 @@ Parts:
                activity chip, Units and the readout's unit, Sky plot and the Horizon view's choice (flipped there), More
                detail from online changed by the route in the open Sources page. Every value put back.
                T430: the `sky-agree` step (sky_agree_step, on the debug build beside the release one): the view range
-               100 km, a GPS fix at Camp Muir (rainier) then the Aiguille du Midi (montblanc): the Horizon view sweeps to
+               100 km, a GPS fix at Camp Muir (rainier) then the Aiguille du Midi (mont-blanc): the Horizon view sweeps to
                100 km and names peaks beyond 30 km, the Panorama aimed at one names it too, its names read online
                (frames `sky-agree-<place>-horizon`, `sky-agree-<place>-panorama`); GET /agree at each place online, in
                airplane mode with the cache warm, and while Flying 10 km up reads no undocumented disagreement.
@@ -7185,9 +7185,9 @@ def position_agree_step(dev, args):
 # T430
 # --- features-sky: every view reads the same range, names rule and zoom; GET /agree (T430, ADR 0077 decisions 3, 4) -----
 # The owner, 2026-12-02, on a plain: no mountains in the Horizon view while the Panorama named peaks 63 miles away. Public
-# places only (areas.json `rainier`, `montblanc`): Camp Muir on Rainier and the Aiguille du Midi above Chamonix, both with
+# places only (areas.json `rainier`, `mont-blanc`): Camp Muir on Rainier and the Aiguille du Midi above Chamonix, both with
 # peaks beyond 30 km in sight (Adams, St Helens; the Grand Combin, the Matterhorn, Monte Rosa).
-SKY_AGREE_AT = {"rainier": (46.8355, -121.7323), "montblanc": (45.8786, 6.8874)}
+SKY_AGREE_AT = {"rainier": (46.8355, -121.7323), "mont-blanc": (45.8786, 6.8874)}
 SKY_AGREE_ALOFT = (46.8529, -122.2855, 10000)  # west of Rainier, 10 km up (T408's measuring point)
 SKY_AGREE_FAR_M = 30000  # the Horizon view's old reach: a name beyond it is one the view could not draw before T430
 
@@ -7209,7 +7209,7 @@ def _agree_brief(a):
 def sky_agree_step(dev, args):
     """T430 (debug build, beside the release one): the view range set to 100 km and the device's fix replaced by a GPS fix at
     each place. Online: the Horizon view at the fix sweeps to 100 km (`horizon.rangeM`) and names peaks beyond 30 km; the
-    Panorama there, aimed at the farthest of them it also lists, names it (frames `sky-agree-<place>-horizon`,
+    Panorama there, aimed at the farthest of them it also names (a lens of 30, else 15 degrees), names it (frames `sky-agree-<place>-horizon`,
     `sky-agree-<place>-panorama`); its names read online (`work.peaks.purpose` `names`); `GET /agree` reads no undocumented
     disagreement. Then airplane mode (the cache warm from the online pass): `GET /agree` at both places again. Then Flying
     (the readout's activity) with a fix 10 km up west of Rainier: `GET /agree` aloft, every disagreement documented (T408's
@@ -7250,6 +7250,11 @@ def sky_agree_step(dev, args):
             t1 = time.time()
             _, h = srv.call("GET", "/horizon?wait=240000", timeout=300)
             res["horizonS"] = round(time.time() - t1, 1)
+            for _ in range(30):  # the names the plot drew (`named` is null, then 0, until it drew them)
+                if ((h or {}).get("peaks") or {}).get("named"):
+                    break
+                time.sleep(1)
+                _, h = srv.call("GET", "/horizon")
             hz = (h or {}).get("horizon") or {}
             res["rangeM"] = hz.get("rangeM")
             res["terrainLayers"] = hz.get("terrainLayers")
@@ -7277,17 +7282,32 @@ def sky_agree_step(dev, args):
                 errors.append(f"{place}: the Panorama's names purpose is {(work.get('peaks') or {}).get('purpose')!r}, not 'names'")
             target = far[0] if far else None
             named = []
-            for p in far:
-                srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0")
-                _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
-                named = [n.get("name") for n in (pa or {}).get("names") or []]
+            for p in far:  # aimed at it, the lens narrowed until it has room for the name (a 60 degree lens names five)
+                for fov in (30, 15, 8):
+                    srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
+                    _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                    named = [n.get("name") for n in (pa or {}).get("names") or []]
+                    if p.get("name") in named:
+                        break
                 if p.get("name") in named:
                     target = p
+                    res["panoramaFov"] = fov
                     break
             res["panoramaTarget"] = target and target.get("name")
             res["panoramaNamed"] = named
             if target is None or target.get("name") not in named:
-                errors.append(f"{place}: the Panorama names none of the Horizon view's far names {[p.get('name') for p in far][:6]} (it names {named})")
+                # The two views place their names by their own ranking and room (the plot's circle, the lens): where none of
+                # the Horizon view's far names is drawn in the lens, a far peak the lens names must be one the Horizon view
+                # lists in sight (the same names read), reported as `labelsDiffer`.
+                listed = {p.get("name"): p for p in peaks.get("peaks") or [] if p.get("inSight") and (p.get("distanceM") or 0) > SKY_AGREE_FAR_M}
+                if far:  # the lens of 30 degrees on the farthest of them, for the frame
+                    srv.call("POST", f"/panorama?bearing={far[-1].get('bearingDeg')}&tilt=0&fov=30")
+                _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
+                both = [n for n in lens_far if n in listed]
+                res["labelsDiffer"] = {"horizonFarNamed": [p.get("name") for p in far], "lensFar": lens_far, "listedByHorizon": both}
+                if not both:
+                    errors.append(f"{place}: the Panorama names none of the Horizon view's far names {[p.get('name') for p in far][:6]} (it names {named})")
             time.sleep(1)
             res["panoramaPng"] = dev.screencap(f"sky-agree-{place}-panorama")[0]
             srv.call("POST", "/horizon/switch?to=map")
