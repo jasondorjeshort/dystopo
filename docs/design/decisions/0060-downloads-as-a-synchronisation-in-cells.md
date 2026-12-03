@@ -108,6 +108,11 @@ public instance to 3,000 tiles or 50 MB per area.
   packs by block. C3 (a cell as one file): T249's numbers show the file count limits phones. P3 (packs as cells, one
   store on disk): a bug fixed twice, once per store, in two consecutive waves, or pack updates the larger share of
   traffic. W3 (two roots): the copy fallback runs on many phones.
+- **Amended 2026-12-03 (wave 55's plan, after a survey and its critic).** The ledger lies beside `tiles.index`, not
+  inside the tile tree (a file at the tree's root trips the snapshot's validator), and is an append-only journal of
+  framed records, compacted into a fresh file and rebuilt from the files on a mismatch. Automatic refresh is a daily
+  WorkManager check with the `CONNECTED` constraint only; a refused foreground start defers it, so the app's next
+  opening is the guaranteed path. The day is the local calendar day; payload bytes of automatic work alone count.
 - **Rejected:** W1 (the loss repeats, silently), C1 (runs with no shared identity), S3 (data by the clock), T3 (blobs
   by hash: a second index and garbage collection before dedupe is measured), H3 (a registered phone: an account in all
   but name), a per-tile download unit (the owner).

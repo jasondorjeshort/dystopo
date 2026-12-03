@@ -92,6 +92,20 @@ fields, the footprint command and the rank, beside 1 to 3; (5) named regions in 
 - Android's user-initiated transfer job and the stop reasons on a row: with part 3's proposal, or earlier as its
   own task if a download on Android 15 meets the six-hour limit in the owner's use.
 
+**Amended 2026-12-03 (wave 55's plan; two read-only surveys and the plan's critic; the coordinator's, technical).**
+- Item 8's fields: one `resolutionM` cannot describe a source with two products or with overviews, so an entry
+  lists `products` (each with its id, `resolutionM` and footprint); `captured` is a range (`from`, `to`);
+  `verticalDatumId` and `geoid` are new ids beside the free-text `verticalDatum`; `priority` is pairwise (`over`
+  an id, with its `why`), not a number. `lifecycle` means the footprint: `fixed` only when the footprint covers at
+  least 99 percent of the source's country, otherwise `ongoing`; content refresh stays `updateCadence`.
+- Item 9's order, made exact: the larger of native resolution and output cell, in steps of a factor of two; bare
+  earth over a surface model; the finer native resolution; the newer capture only between two products of one
+  provider; the id. The read cut-offs by cell size are a cost rule apart from the rank. Guarded by an order test
+  at every cell size and a compare against the hand order, since no golden reads the composite.
+- Item 10: a source that is `ongoing` and reads a pinned list (no live index) keeps the list as its truth.
+- Items 1 to 4: the want's stored form, its id against the manifest's content id, and what a peer is served are
+  specified by T451 before any want code; this record is amended again when that specification is adopted.
+
 ## Consequences
 
 - Easier: overlapping maps cost their overlap once by rule; a change of shape costs the difference; the ideas
