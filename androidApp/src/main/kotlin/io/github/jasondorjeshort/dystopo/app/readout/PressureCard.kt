@@ -57,6 +57,7 @@ import org.maplibre.android.style.layers.PropertyFactory
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T178: the barometer's trend and the pressure-fall warning on the phone, around `shared`'s [PressureTrend] (the method,
@@ -130,7 +131,7 @@ object PressureWatch {
         val station: String? get() = stationHPa?.let { PressureText.station(it, AppSettings.pressureUnit) }
     }
 
-    var card by mutableStateOf<Card?>(null)
+    var card by objectStateOf<Card?>(null)
         private set
     @Volatile var dismissedAtMs: Long? = null
         private set
@@ -141,7 +142,7 @@ object PressureWatch {
      * keeps below it (the scale bar's layout takes it as the bar's ceiling, so the bar leaves entries out, or hides
      * with `noRoomBelowWarningCard`, rather than lying under the warning).
      */
-    var cardBottomPx by mutableStateOf<Float?>(null)
+    var cardBottomPx by objectStateOf<Float?>(null)
         private set
 
     internal fun setCardBottom(px: Float?) { if (cardBottomPx != px) cardBottomPx = px }
@@ -667,7 +668,7 @@ object WayDownWatch {
     /** What the card shows: its [lines] (empty below a ridge) and whether the stretch is drawn. */
     data class Ui(val lines: List<String>, val drawn: Boolean)
 
-    var ui by mutableStateOf<Ui?>(null)
+    var ui by objectStateOf<Ui?>(null)
         private set
 
     @Volatile var result: io.github.jasondorjeshort.dystopo.nav.WayDownResult? = null

@@ -51,6 +51,7 @@ import io.github.jasondorjeshort.dystopo.app.control
 import io.github.jasondorjeshort.dystopo.app.controls.RecenterLayout
 import io.github.jasondorjeshort.dystopo.app.controls.ScaleBarLayout
 import io.github.jasondorjeshort.dystopo.app.routing.BottomPanels
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T161: where the readout strip is and why not, for `GET /readout` `layout` ([LiveReadout.json]). The scale bar's layout
@@ -108,7 +109,7 @@ object StripLayout {
      * 0 before the first measure), kept while the bar is hidden. Compose state: the cards' reservation for the scale bar's
      * line (`BottomPanels.mapRowDp`) reads it, measured where T212 estimated it from line-height constants.
      */
-    var elevationPlatePx by mutableStateOf(0)
+    var elevationPlatePx by objectStateOf(0)
         private set
 
     /** T224: every entry's measured size in drawn order (px, without the plate's padding), for `GET /layout`'s function. */

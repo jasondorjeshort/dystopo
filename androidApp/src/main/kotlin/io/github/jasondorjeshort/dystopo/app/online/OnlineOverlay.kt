@@ -42,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.concurrent.thread
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 private val Ink = Color(0xFF2B2420)
 private val Line = Color(0xFFE2D8C6)
@@ -365,7 +366,7 @@ class OnlineUi(
  * it was last drawn at, for `GET /online` and `GET /layout` (px from the window's top left, null while closed or hidden).
  */
 object OnlineChip {
-    var open by mutableStateOf(false)
+    var open by objectStateOf(false)
     @Volatile var cardPx: FloatArray? = null
         internal set
 

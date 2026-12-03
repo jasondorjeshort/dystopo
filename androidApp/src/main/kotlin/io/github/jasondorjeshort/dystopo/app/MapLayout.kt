@@ -3,7 +3,6 @@ package io.github.jasondorjeshort.dystopo.app
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -477,7 +476,7 @@ object MapLayout {
     var compassListener: ((CompassTarget) -> Unit)? = null
 
     /** T239: the position column's buttons the rule draws (for their icons and actions); Compose state, a frame late for the icons only. */
-    var buttonsDrawn by mutableStateOf(1)
+    var buttonsDrawn by objectStateOf(1)
         private set
 
     @Volatile private var latch: OverlayLatch? = null

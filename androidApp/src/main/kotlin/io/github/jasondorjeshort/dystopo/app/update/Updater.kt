@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.BuildConfig
 import io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy
@@ -15,6 +14,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T83: in-app updates from GitHub Releases. Android installs nothing silently outside a privileged store, so
@@ -78,11 +78,11 @@ object Updater {
     }
 
     /** The current state; Compose reads it ([UpdateOverlay], [UpdateRow]). */
-    var state by mutableStateOf(State())
+    var state by objectStateOf(State())
         private set
 
     /** T247: whether the Updates row's "Technical details" fold of a failed check is open (`POST /update/fold`). */
-    var foldOpen by mutableStateOf(false)
+    var foldOpen by objectStateOf(false)
 
     /** The verified APK of a [Phase.READY] state. */
     @Volatile var readyFile: File? = null
@@ -131,7 +131,7 @@ object Updater {
      * T392 the launch's `updater` stage runs after the first frame, so the map's first composition reads false and, with a
      * plain read, nothing recomposed it when the start and then a ready or refused update came.
      */
-    var started by mutableStateOf(false)
+    var started by objectStateOf(false)
         private set
 
     /** What [start] does once the context is set; separate so a unit test can make the start without one. */
@@ -361,14 +361,14 @@ object Updater {
     }
 
     /** The refused version whose map message the user dismissed. */
-    var acknowledgedTag by mutableStateOf<String?>(null)
+    var acknowledgedTag by objectStateOf<String?>(null)
         private set
 
     /**
      * T110: whether an install waits for navigation to end ([InstallWait]); Compose state for the map's offer and the
      * Settings row. Installing replaces the running app, which ends navigation.
      */
-    var waitingForNavigation by mutableStateOf(false)
+    var waitingForNavigation by objectStateOf(false)
         private set
     private val installWait = InstallWait { io.github.jasondorjeshort.dystopo.app.nav.NavSession.active }
 

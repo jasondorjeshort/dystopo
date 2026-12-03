@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +48,7 @@ import io.github.jasondorjeshort.dystopo.gnss.GnssHealth
 import io.github.jasondorjeshort.dystopo.gnss.SkyPlotOrientation
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import java.util.Locale
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T307: the satellites layer's menu and confirmation, and what the plot last drew of it ([drawn], `GET /gnss` `drawn`).
@@ -56,9 +56,9 @@ import java.util.Locale
  */
 object GnssUi {
     val open: Boolean get() = HorizonUi.open
-    var menuOpen by mutableStateOf(false)
-    var confirmReset by mutableStateOf(false)
-    var message by mutableStateOf<String?>(null)
+    var menuOpen by objectStateOf(false)
+    var confirmReset by objectStateOf(false)
+    var message by objectStateOf<String?>(null)
 
     @Volatile var drawn: Map<String, Any?>? = null
 

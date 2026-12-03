@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.controls.Heading
@@ -15,6 +14,7 @@ import io.github.jasondorjeshort.dystopo.horizon.Quat
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T330: the Panorama following the phone (wave 46's choices (a) to (e), (j); ADR 0064): the attitude sensor's samples
@@ -27,10 +27,10 @@ import kotlin.math.sqrt
  */
 object PanoramaFollow {
     /** Whether the view follows the phone now (the setting, a sensor, the view open; the screen writes it). Compose state. */
-    var following by mutableStateOf(false)
+    var following by objectStateOf(false)
 
     /** True while the drawn attitude moves (the filter not resting): the names keep their offsets. Compose state. */
-    var moving by mutableStateOf(false)
+    var moving by objectStateOf(false)
 
     /** Whether the source is started (the view open in Follow, the app in the foreground). */
     @Volatile var active = false
@@ -173,7 +173,7 @@ object PanoramaFollow {
      * T331: the heading correction now (wave 46's choice (f): degrees added to the phone's true bearing, positive east; null:
      * none, no line), by [PanoramaCorrection]'s rule. Compose state: the plot's line and Reset read it.
      */
-    var correctionDeg by mutableStateOf<Double?>(null)
+    var correctionDeg by objectStateOf<Double?>(null)
         private set
 
     /** The corrections applied (drags' frames, actions, the route; `GET /panorama` `correction.changes`). */
@@ -207,7 +207,7 @@ object PanoramaFollow {
         private set
 
     /** Whether the weak-compass line shows (choice (h)). Compose state. */
-    var hintShown by mutableStateOf(false)
+    var hintShown by objectStateOf(false)
         private set
 
     /** The weak-compass rule at [nowMs] (main thread: each sample, and when Follow starts or ends). */

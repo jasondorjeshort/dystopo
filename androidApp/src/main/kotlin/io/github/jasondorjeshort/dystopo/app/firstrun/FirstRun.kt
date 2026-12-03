@@ -7,7 +7,6 @@ import android.location.Location
 import android.location.LocationManager
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -27,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T79: the first run on a real phone. A fresh install has no pack and no server; the map then shows the
@@ -50,10 +50,10 @@ import kotlin.math.roundToInt
  */
 object FirstRun {
     /** "Not now" on the card: hidden for this session (the plain no-pack message shows instead). */
-    var dismissed by mutableStateOf(false)
+    var dismissed by objectStateOf(false)
 
     /** A line under the card's buttons (what the last action did or why it could not). */
-    var message by mutableStateOf<String?>(null)
+    var message by objectStateOf<String?>(null)
 
     /** The "around me" step before the region download takes over: idle, locating, starting, started, failed. */
     @Volatile var aroundMe: String = "idle"
@@ -403,5 +403,5 @@ internal object FirstRunCardState {
 /** T320: the first-run card's Compose state (a `*UiState` object, T240). */
 internal object FirstRunCardUiState {
     /** The rule gave the card less than its least, so the links scroll with the choices (set by `MapLayout`). */
-    var allScroll by mutableStateOf(false)
+    var allScroll by objectStateOf(false)
 }

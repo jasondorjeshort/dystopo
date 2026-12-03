@@ -48,6 +48,7 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.ScaleLength
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import org.maplibre.android.maps.MapLibreMap
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T101: the scale bar's one option, "both units" (a two-sided ruler: the user's units above the line, the
@@ -70,8 +71,8 @@ object ScaleBarSettings {
      */
     const val ZOOM_LABEL_DEFAULT = true
 
-    private var both by mutableStateOf(false)
-    private var zoomLabel by mutableStateOf(ZOOM_LABEL_DEFAULT)
+    private var both by objectStateOf(false)
+    private var zoomLabel by objectStateOf(ZOOM_LABEL_DEFAULT)
     @Volatile private var loaded = false
 
     /** Whether the bar shows both unit systems (reading this in a composable recomposes it on a change). */
@@ -176,8 +177,8 @@ object ScaleBarLayout {
      * T224: the bar's plate as last placed (px; 0 before that), kept while it is hidden. Compose state: the cards'
      * reservation for its line (`BottomPanels.mapRowDp`) reads the height, measured where T212 estimated it.
      */
-    var plateWidthPx by mutableStateOf(0)
-    var plateHeightPx by mutableStateOf(0)
+    var plateWidthPx by objectStateOf(0)
+    var plateHeightPx by objectStateOf(0)
 
     /** T115: the bottom edge of the top-left column (search box, online indicator) the bar stays below, dp from the window top. */
     @Volatile var topLeftBottomDp = 0f

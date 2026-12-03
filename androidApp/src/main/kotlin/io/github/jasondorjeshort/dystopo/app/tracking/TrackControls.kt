@@ -62,6 +62,7 @@ import io.github.jasondorjeshort.dystopo.app.routing.ImportText
 import io.github.jasondorjeshort.dystopo.app.routing.RouteNameBar
 import java.io.File
 import java.util.Locale
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 private val Ink = Color(0xFF2B2420)
 private val Paper = Color(0xEEFFFCF5)
@@ -661,7 +662,7 @@ private fun ActivityLine(id: String?, name: String?, activity: io.github.jasondo
 
 /** T109: whether the track bar is unfolded (Hide, Tracks, Record or Pause). Compose state, main thread. */
 object TrackBar {
-    var open by mutableStateOf(false)
+    var open by objectStateOf(false)
 
     /**
      * T219: the Tracks sheet is open (`POST /tracks/ui?open=1`). T262: the Tracks and routes screen
@@ -675,10 +676,10 @@ object TrackBar {
         }
 
     /** T253: Discard's question is up on the paused panel. */
-    var discardAsk by mutableStateOf(false)
+    var discardAsk by objectStateOf(false)
 
     /** T423: the recording's name is open for editing on its panel (a tap on the name; `POST /tracks/name?open=1`). */
-    var naming by mutableStateOf(false)
+    var naming by objectStateOf(false)
 
     fun closeList() {
         io.github.jasondorjeshort.dystopo.app.tracks.TracksUi.close()

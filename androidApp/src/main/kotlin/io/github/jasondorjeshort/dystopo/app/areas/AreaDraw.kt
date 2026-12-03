@@ -7,7 +7,6 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -31,6 +30,7 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 import kotlin.math.hypot
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T142 (ADR 0041 §5, "Draw an area"): the drawing editor. It starts from the current view as a four-vertex polygon
@@ -47,9 +47,9 @@ object AreaDraw {
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** The ring being drawn (open: the first point not repeated); main thread writes. */
-    var ring by mutableStateOf<List<AreaPoint>>(emptyList())
+    var ring by objectStateOf<List<AreaPoint>>(emptyList())
         private set
-    var canUndo by mutableStateOf(false)
+    var canUndo by objectStateOf(false)
         private set
     private val history = ArrayList<List<AreaPoint>>()
 

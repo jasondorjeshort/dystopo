@@ -23,7 +23,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +51,7 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
 import io.github.jasondorjeshort.dystopo.horizon.SwitchAction
 import io.github.jasondorjeshort.dystopo.horizon.SwitchFrom
 import io.github.jasondorjeshort.dystopo.ui.OverlayLayout
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T309 (the owner, 2026-11-20: "Yeah, I want this as a real button."): the switch between the map view and the Horizon
@@ -118,20 +118,20 @@ object ViewSwitch {
     const val TAG_ON_VIEW = "horizonViewSwitch"
 
     /** T315: the switch's size as last laid out in either view (dp; both are the same control at the same capped scale). */
-    var widthDp by mutableStateOf(150f)
+    var widthDp by objectStateOf(150f)
         private set
-    var heightDp by mutableStateOf(HEIGHT_DP.toFloat())
+    var heightDp by objectStateOf(HEIGHT_DP.toFloat())
         private set
 
     /**
      * T315: while the map's switch is composed, its top from the bottom of the window (the Compose root), dp; 0 while it is
      * not. The map's cards and panels stand on the higher of this and the credit line (`about/AttributionLine.kt`).
      */
-    var floorDp by mutableStateOf(0f)
+    var floorDp by objectStateOf(0f)
         private set
 
     /** T315: while the map's switch is composed, how far right of its own start the credit line starts (dp); 0 while it is not. */
-    var creditStartDp by mutableStateOf(0f)
+    var creditStartDp by objectStateOf(0f)
         private set
 
     /** T315: the room the switch takes from the bottom of the inset area: its height and the anchor's edge (dp). */

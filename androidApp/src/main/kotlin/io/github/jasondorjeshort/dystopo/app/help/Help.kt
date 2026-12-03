@@ -1,8 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.help
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.areas.AREAS_HELP
 import io.github.jasondorjeshort.dystopo.app.firstrun.DIRECT_SOURCES_HELP
@@ -13,6 +11,8 @@ import io.github.jasondorjeshort.dystopo.app.storage.STORAGE_HELP
 import io.github.jasondorjeshort.dystopo.app.tracking.LONG_PRESS_HELP
 import io.github.jasondorjeshort.dystopo.app.tracking.TRACK_BAR_HELP
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
+import io.github.jasondorjeshort.dystopo.app.objectStateMapOf
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T109: one help pop-up's text. [key] is what the control's [HelpIcon] names; [title] heads the pop-up and is the
@@ -164,17 +164,17 @@ data class PxRect(val left: Int, val top: Int, val right: Int, val bottom: Int) 
  * laid out, with whether its text fitted, for `POST /help/open`. Compose state, written on the main thread.
  */
 object HelpUi {
-    var openKey by mutableStateOf<String?>(null)
+    var openKey by objectStateOf<String?>(null)
         private set
 
-    val anchors = mutableStateMapOf<String, PxRect>()
+    val anchors = objectStateMapOf<String, PxRect>()
 
     /** How the open pop-up was last laid out: its bounds, the window, whether it fits inside and its text is whole. */
     @Volatile var popup: Map<String, Any?>? = null
         internal set
 
     /** Opens so far; Compose state (T122: an icon scrolls itself into view again on each open of its key). */
-    var opened by mutableStateOf(0)
+    var opened by objectStateOf(0)
         private set
 
     fun open(key: String) {

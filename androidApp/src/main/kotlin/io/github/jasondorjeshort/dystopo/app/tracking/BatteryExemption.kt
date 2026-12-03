@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T172: the battery-optimisation exemption, asked once on the first Record (the recorder idea's item 2; the research of
@@ -49,7 +49,7 @@ object BatteryExemption {
     private const val TAG = "DystopoTracks"
 
     /** The card is shown (Compose state, main thread). */
-    var cardOpen by mutableStateOf(false)
+    var cardOpen by objectStateOf(false)
 
     /** Times the card was shown in this process, and what the last "Open battery settings" opened (`GET /tracks/battery`). */
     @Volatile var shown = 0L

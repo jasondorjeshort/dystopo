@@ -6,7 +6,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -18,6 +17,7 @@ import org.maplibre.android.gestures.RotateGestureDetector
 import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T100: the map's one orientation state and the camera that follows the fix, for the whole app: the recentre
@@ -487,7 +487,7 @@ internal object OrientationUi {
      */
     data class State(val orientation: Orientation, val following: Boolean, val compass: Boolean, val bearing: Int = 0, val locked: Boolean = false, val layout: Int = 1)
 
-    var state by mutableStateOf(State(Orientation.NORTH_UP, following = false, compass = false))
+    var state by objectStateOf(State(Orientation.NORTH_UP, following = false, compass = false))
 
     /** Forces creation now (main thread, before the first composition). */
     fun prepare() {}

@@ -13,8 +13,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,6 +23,8 @@ import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import io.github.jasondorjeshort.dystopo.app.trips.Trips
+import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T65: importing a route from a GPX file anywhere on the phone (Downloads, a cloud drive) through the system
@@ -36,7 +36,7 @@ import io.github.jasondorjeshort.dystopo.app.trips.Trips
  */
 object RouteImportPicker {
     /** Picker requests from the debug route; the Import action launches once per new value. */
-    var requests by mutableIntStateOf(0)
+    var requests by objectIntStateOf(0)
     private var handled = 0
 
     @Volatile var last: Map<String, Any?>? = null
@@ -101,7 +101,7 @@ object RouteImportPicker {
     }
 
     /** T219: the import's line in the Routes list, from its start to its end (a route that opens has the end on its card). */
-    var line by mutableStateOf<String?>(null)
+    var line by objectStateOf<String?>(null)
         private set
 
     private fun say(text: String) = main.post { line = text }

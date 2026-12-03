@@ -7,7 +7,6 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
@@ -34,6 +33,7 @@ import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /*
  * T380: the kept folder. The user picks a folder once ("Keep a folder" on Tracks and routes, the system's folder picker,
@@ -414,7 +414,7 @@ internal data class KeptUi(
 
 /** T380: the row's Compose state, made and changed on the main thread (T240: a `*UiState` object). */
 internal object KeptUiState {
-    var ui by mutableStateOf(KeptUi())
+    var ui by objectStateOf(KeptUi())
 }
 
 /** T380: the confirm after a pick: the folder, what would be written. */

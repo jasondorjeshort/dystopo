@@ -5,7 +5,6 @@ import android.location.LocationManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
@@ -32,6 +31,7 @@ import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.ceil
 import kotlin.math.sinh
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T203: a position from the terrain when the GPS is gone (pass 1; the design is `docs/PLANNING.md` › Position from the terrain;
@@ -107,7 +107,7 @@ object TerrainSource : LocationSource {
     /** What the puck and the chip show, published on the main thread. */
     data class Display(val state: TerrainState, val spreadM: Double?, val atWallMs: Long)
 
-    var display by mutableStateOf<Display?>(null)
+    var display by objectStateOf<Display?>(null)
         private set
 
     /** The state the map gates its poor fixes on: true while the estimate (or its grey give-up) holds the puck. */

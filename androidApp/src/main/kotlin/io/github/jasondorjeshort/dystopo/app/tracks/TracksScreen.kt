@@ -63,6 +63,7 @@ import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.store.TrackSummary
 import io.github.jasondorjeshort.dystopo.sync.RouteListItem
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * The Tracks and routes screen's state (T262; main thread, `POST /tracks/ui` sets it too). One full-screen list, built like
@@ -76,15 +77,15 @@ object TracksUi {
     /** T272: the list's order (the survey's point 3: name and length beside newest first); not a setting (survey point 6). */
     enum class Sort(val code: String, val label: String) { NEWEST("newest", SORT_NEWEST), NAME("name", SORT_NAME), LENGTH("length", SORT_LENGTH) }
 
-    var sort by mutableStateOf(Sort.NEWEST)
+    var sort by objectStateOf(Sort.NEWEST)
 
     /** T272: select mode: the rows carry a tick box, the bar under the list acts on the ticked ones ([selected], row keys). */
-    var selecting by mutableStateOf(false)
+    var selecting by objectStateOf(false)
         private set
-    var selected by mutableStateOf<Set<String>>(emptySet())
+    var selected by objectStateOf<Set<String>>(emptySet())
 
     /** T272: the select bar's Delete is asking. */
-    var bulkDeleteAsk by mutableStateOf(false)
+    var bulkDeleteAsk by objectStateOf(false)
 
     /** T272: opens the folder picker for the select bar's Export GPX (set while the screen is composed). */
     internal var pickFolder: (() -> Unit)? = null
@@ -111,20 +112,20 @@ object TracksUi {
         bulkDeleteAsk = false
     }
 
-    var open by mutableStateOf(false)
+    var open by objectStateOf(false)
         private set
-    var filter by mutableStateOf(Filter.TRACKS)
+    var filter by objectStateOf(Filter.TRACKS)
 
     /** The title row's overflow (Sync now, Sync status, Share) is open. */
-    var moreOpen by mutableStateOf(false)
+    var moreOpen by objectStateOf(false)
 
     /** The tracks' Import line (Pick file and the app's own GPX files) is open. */
-    var importOpen by mutableStateOf(false)
+    var importOpen by objectStateOf(false)
 
     /** The row whose menu is open ([rowKey]), its name being edited, its delete being asked. */
-    var menu by mutableStateOf<String?>(null)
-    var renaming by mutableStateOf<String?>(null)
-    var deleteAsk by mutableStateOf<String?>(null)
+    var menu by objectStateOf<String?>(null)
+    var renaming by objectStateOf<String?>(null)
+    var deleteAsk by objectStateOf<String?>(null)
 
     /** Opens the screen on [f]. */
     fun show(f: Filter) {

@@ -11,7 +11,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +29,7 @@ import io.github.jasondorjeshort.dystopo.app.tracking.TrackingUiState
 import io.github.jasondorjeshort.dystopo.model.Activity
 import io.github.jasondorjeshort.dystopo.nav.TurnActivity
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T263 (the idea `2026-11-07-the-activity-is-the-apps-mode-not-a-track-setting.md`; the survey `tracks-manager.md`,
@@ -48,7 +48,7 @@ object ActivityMode {
 
 /** T263: the activity the chip shows when not recording, kept up with [AppSettings.trackActivity] (a sync, a settings row). */
 internal object ActivityChipUiState {
-    var current by mutableStateOf(AppSettings.trackActivity)
+    var current by objectStateOf(AppSettings.trackActivity)
 }
 
 /**

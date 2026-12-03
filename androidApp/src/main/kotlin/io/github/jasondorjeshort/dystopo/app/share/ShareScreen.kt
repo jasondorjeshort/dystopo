@@ -50,30 +50,31 @@ import io.github.jasondorjeshort.dystopo.sync.crypto.ShareCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /** Whether the Share screen is open (`POST /share/start` and `/share/stop` set it too). */
 object ShareUi {
-    var visible by mutableStateOf(false)
+    var visible by objectStateOf(false)
 
     /** T57: the address and code fields (a tapped share link or a scanned QR code fills them). */
-    var addr by mutableStateOf("")
-    var code by mutableStateOf("")
+    var addr by objectStateOf("")
+    var code by objectStateOf("")
 
     /** T72: the code typed to join another phone through the server relay. */
-    var relayCode by mutableStateOf("")
+    var relayCode by objectStateOf("")
 
     /** T220: the folds of the screen: the identity line's reasons, the link and addresses; closed each time it opens. */
-    var whyOpen by mutableStateOf(false)
-    var detailsOpen by mutableStateOf(false)
+    var whyOpen by objectStateOf(false)
+    var detailsOpen by objectStateOf(false)
 
     /** T220: "Enter details instead" opened (true) or closed (false) by a tap; null: [enterDetailsShown]'s default. */
-    var enterChoice by mutableStateOf<Boolean?>(null)
+    var enterChoice by objectStateOf<Boolean?>(null)
 
     /** T220: what the fold last drew (for `GET /share/status`). */
     @Volatile var enterShown = false
 
     /** Where the fields came from: `link` (a tapped `dystopo://share` link), `qr` (the scanner), `scan` (`POST /share/scan`), or null (typed). */
-    var prefilledFrom by mutableStateOf<String?>(null)
+    var prefilledFrom by objectStateOf<String?>(null)
 
     /** Main thread. */
     fun prefill(addr: String, code: String, source: String) {

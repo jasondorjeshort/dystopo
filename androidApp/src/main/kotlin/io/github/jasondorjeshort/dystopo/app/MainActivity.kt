@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
      * T347: Compose state that only an open sky view reads, made on the main thread after the first frame ([afterFirstFrame]),
      * out of the launch's `map.attach`. Nothing opens a sky view before then (a tap, Settings or a debug route does; no link),
      * and the first composition reads only [io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi], made above.
-     * `ComposeStatePrepareTest` counts a name here as prepared.
+     * Since T440 the state is readable from any snapshot whatever thread makes it ([objectStateOf]); this is about when.
      */
     private fun prepareAfterFirstFrame() {
         io.github.jasondorjeshort.dystopo.app.gnss.GnssUi.prepare() // T307, T308: the Horizon view's own Compose state

@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.nav
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T86: the Compose state behind [NavSession.ui], in an object of its own that only the UI path touches.
@@ -14,10 +15,10 @@ import androidx.compose.runtime.setValue
  * nothing else creates it.
  */
 internal object NavUiState {
-    var ui: NavSession.Ui? by mutableStateOf(null)
+    var ui: NavSession.Ui? by objectStateOf(null)
 
     /** T180: the free-tracking turn-around clock ([WayBackClock]); null when nothing records or while navigating. */
-    var wayBack: WayBackClock.Ui? by mutableStateOf(null)
+    var wayBack: WayBackClock.Ui? by objectStateOf(null)
 
     /** Forces creation now (call from the main thread, before the first composition). */
     fun prepare() {}

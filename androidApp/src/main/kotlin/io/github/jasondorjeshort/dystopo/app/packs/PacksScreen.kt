@@ -73,6 +73,7 @@ import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sinh
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * The Offline maps screen's state (main thread; `POST /packs/ui` and `POST /areas/ui` set it too).
@@ -91,22 +92,22 @@ object PacksUi {
         }
 
     /** T53: the "From server" section is open (the list shrinks to the lower part, the map shows the catalog outlines). T235: the fold opens with it. */
-    var catalogOpen by mutableStateOf(false)
+    var catalogOpen by objectStateOf(false)
 
     /** T235: the list at its lower height after Show on map, the map above it ("Full list" goes back). */
-    var lowered by mutableStateOf(false)
+    var lowered by objectStateOf(false)
 
     /** T235: the fold "More ways to add a map" opened (true) or closed (false) by a tap; null: open while the list is empty. */
-    var foldOpen by mutableStateOf<Boolean?>(null)
+    var foldOpen by objectStateOf<Boolean?>(null)
 
     /** Bumped to make the open screen fit the camera to the catalog again (`POST /packs/ui?catalog=1`). */
-    var fitRequest by mutableStateOf(0)
+    var fitRequest by objectStateOf(0)
 
     /** T57: bumped by `POST /packs/catalog/refresh` (and the Refresh chip) to reload the open catalog section. */
-    var catalogRefresh by mutableStateOf(0)
+    var catalogRefresh by objectStateOf(0)
 
     /** T222: the catalog row whose detail is open (`cat:<id>`); T235: the list's rows open through [Areas.detailOpen]. */
-    var detail by mutableStateOf<String?>(null)
+    var detail by objectStateOf<String?>(null)
 
     /** T222: a tap on a catalog row: its detail opens, or closes. */
     fun toggle(key: String) {

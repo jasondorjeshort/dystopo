@@ -51,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T210: the glance view's state (main thread): whether it is open ([open], Compose state), how it was opened and left,
@@ -58,7 +59,7 @@ import kotlin.math.roundToInt
  * `POST /readout/glance?open=1`; left by the back gesture, a tap anywhere, or `?open=0`.
  */
 object Glance {
-    var open by mutableStateOf(false)
+    var open by objectStateOf(false)
         private set
 
     private var opens = 0

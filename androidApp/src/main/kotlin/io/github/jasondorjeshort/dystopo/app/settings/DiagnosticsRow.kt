@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
  * T143: the Diagnostics row of Settings › About and advanced, under Updates, on every build: the numbers of
@@ -102,5 +103,5 @@ object DiagnosticsUi {
     @Volatile var copied: String? = null
 
     /** T223: whether the "Technical details" fold is open; the row closes it when it leaves the screen. Main thread. */
-    var foldOpen by mutableStateOf(false)
+    var foldOpen by objectStateOf(false)
 }

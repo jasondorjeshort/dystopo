@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +43,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.search.PackHit
 import java.util.Locale
 import kotlin.concurrent.thread
+import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 private val Ink = Color(0xFF2B2420)
 private val Muted = Color(0xFF6B5A4A)
@@ -55,22 +55,22 @@ private val Link = Color(0xFF2C7BB6)
 
 /** Search box state (main thread; the debug routes change it through `onMain`). */
 object SearchUi {
-    var query by mutableStateOf("")
-    var hits by mutableStateOf<List<PackHit>>(emptyList())
+    var query by objectStateOf("")
+    var hits by objectStateOf<List<PackHit>>(emptyList())
     /** The result list is open (typing opens it, choosing a result closes it). */
-    var open by mutableStateOf(false)
-    var status by mutableStateOf<String?>(null)
-    var selected by mutableStateOf<PackHit?>(null)
+    var open by objectStateOf(false)
+    var status by objectStateOf<String?>(null)
+    var selected by objectStateOf<PackHit?>(null)
     /** T149: the text field has the focus (the box is open for typing). */
-    var focused by mutableStateOf(false)
+    var focused by objectStateOf(false)
     /** T255: what the offline maps hold at the camera's centre, read while the box is [wanted] (null otherwise). */
-    var coverage by mutableStateOf<MapCoverage?>(null)
+    var coverage by objectStateOf<MapCoverage?>(null)
 
     /**
      * T414: the camera's visible box, read with each [refresh] (main thread), so the chosen result's offer knows whether its
      * point is in view ([pointNear]); null before a first read.
      */
-    var viewBox by mutableStateOf<io.github.jasondorjeshort.dystopo.packs.PackBounds?>(null)
+    var viewBox by objectStateOf<io.github.jasondorjeshort.dystopo.packs.PackBounds?>(null)
 
     /** T414: the chosen result is in or near the view (its download offer), else far from it (where it is, Show and Clear). */
     val selectedNear: Boolean get() = selected?.hit?.entry?.let { pointNear(viewBox, it.lat, it.lon) } ?: false
