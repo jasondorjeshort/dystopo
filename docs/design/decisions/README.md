@@ -82,3 +82,4 @@ Record: <proposal, log entry, or PLANNING section it comes from>
 ## Decision
 ## Consequences
 ```
+| [0079-wants-over-one-cell-store-and-elevation-sources-as-data.md](0079-wants-over-one-cell-store-and-elevation-sources-as-data.md) | Wants (a shape with a depth per layer, flags, a reason) over ADR 0060's cell store: the union held once, an edit fetches the difference, an archive stays a pack that satisfies a want, one editor as the entrance; elevation sources as data (fields, z10 footprints, a computed rank with a `priority` override, no averaging); named regions as masks. Supersedes the area record of 0027 and 0041 and 0056's join in part. Bulk without a central server is not decided | 2026-12-03 | accepted |

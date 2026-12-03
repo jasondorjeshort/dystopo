@@ -1,8 +1,8 @@
 # 0079. One model for map data: wants, one cell store, sources as data, and bulk without a central server
 
 Date: 2026-12-03
-Status: under review (revised on the critic's 18 objections, `0079-critic-review.md`: one document, three parts;
-parts 1 and 2 are put for promotion, part 3 is a direction that returns as its own proposal after measurements)
+Status: promoted to ADR 0079 (parts 1 and 2, revised on the critic's 18 objections, `0079-critic-review.md`; part 3 is a
+direction that returns as its own proposal after the measurements of T442)
 
 ## Question
 

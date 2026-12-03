@@ -11,6 +11,7 @@ Resume: this file, `docs/reference/machines.md` (its second-clone paragraph), th
 - **The next release's `-Prev`:** `dystopo-wt/sweep-053/out/sweep-20261202-1922` [no-check: a sibling folder]. Packs for agents: `dystopo-wt/T414/out` (no montblanc); the Mont Blanc dem, outdoors and graph files are in `dystopo-wt/sweep-053/out` [no-check: sibling folders].
 - **Memory cap (owner):** "It would be best if we didn't use >40 gigabytes of ram though." At most two heavy agents at once, one emulator each, or one sweep alone.
 - **The owner's ~/src scan (2026-12-03):** dystopo's leftovers are merged or superseded, except `dystopo-wt/inv-viewpoint` [no-check: a sibling folder] (uncommitted Main.kt and ProbeCommand.kt), one stash "T277 red run", and deleted `.claude/agreement` files showing in 16 old worktrees. Other repos (hatchery `task/T94`, broodforge `setup-redo-2026-11-25` with an untracked key file, the ER Workspace repos' branches) were reported to the owner and not touched.
+- **ADR 0079 accepted (2026-12-03):** wants over ADR 0060's cell store and elevation sources as data; proposal 0079's part 3 (bulk map data without a central server) waits for T442 and the public host's answer. The owner: "Lets earmark this rework for the next available wave" (after the queued one).
 
 ## Next
 
@@ -20,9 +21,11 @@ Resume: this file, `docs/reference/machines.md` (its second-clone paragraph), th
 4. Ask the owner for the flight's diagnostic report (Settings, Report a problem): fix ages by provider, the look-down view, the moved dot.
 5. Chore: a memory reading per process during the next sweep (where the 128 GB went).
 6. Chores: remove worktrees T430, T430-verify, T438, T438-verify, T440, T440-verify, T441, rel-053, rel-053-assets and those Next 6 of the handoff at 9e0e3317 listed (`git show 9e0e3317:docs/HANDOFF.md`), keeping sweep-053 while it is `-Prev`; delete the merged task branches (`-d`, never `-D`) and the local `merge-check-440`; leftover AVDs; `inv-viewpoint` needs `-DiscardChanges` (ask the owner first: it holds uncommitted code).
+7. The map data rework, the wave after the queued one: T443 to T447 on the board (ADR 0079's build order); T442's measurements touch no code and may run beside any wave. Part 3's proposal when T442 reports and the host has answered, or by 2027-01-15.
 
 ## Waiting on user
 
+- **The letter to the public tile host** (may an app cut regions from its weekly planet file, or may we mirror it): drafted in chat on 2026-12-03 for you to send; tell me the answer.
 - **v0.1.53-alpha on your phone:** routes inside an area downloaded as tiles; one position in every view (after a flight the sky views should agree with the map); the Flights toggle on the map; tap a recording's name to rename it. Tell me what you see.
 - **The flight's diagnostic report**, and what you saw of v0.1.48 to v0.1.52 on the phone (as `git show 9e0e3317:docs/HANDOFF.md` lists them).
 - **Your phones:** reconnect wireless adb when you next need them checked.

@@ -2,6 +2,7 @@
 
 Date: 2026-11-04
 Status: accepted
+Amended by `0079-wants-over-one-cell-store-and-elevation-sources-as-data.md` (2026-12-03): the list's join of packs and area records becomes one list of wants; the noun and the chip stand.
 
 Record: proposal `../proposals/0056-one-name-one-list-for-offline-maps.md` (the specification: the list's join and state words, the chip's tables, every string site by file, what stays as it is) and `../proposals/0056-critic-review.md`.
 

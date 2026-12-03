@@ -51,6 +51,40 @@ Tasks written during wave 53 and not launched: T439 first (the owner chose "Add 
 **Owns:** `docs/design/proposals/` (the proposal and its critic review), a measurement spike on its own branch.
 **Done when:** the proposal, the critic's review and the revision; the ADR by the coordinator.
 
+## The map data rework (ADR 0079; earmarked 2026-12-03 for the next available wave after the queued one)
+
+The owner, 2026-12-03: "Lets earmark this rework for the next available wave", after choosing "After the queued wave". ADR 0079's build order; T442 touches no code and may run beside any wave. The `wave` skill's Plan and launch applies before launch (the critic, the exact Owns lines, the allowance); T443 to T445 are in order, T446 beside them, T447 after T445 and T446.
+
+### T442. Measurements for bulk map data without a central server (ADR 0079, out of scope's trigger; proposal 0079 part 3)
+**Goal:** the numbers part 3's proposal waits for, on public data only: bytes, requests and time to cut the state around `rainier` at z13 and z14 from the public planet archive by byte ranges, from a desktop and from an emulator, and the requests it costs the host (within its terms: few parallel requests, our User-Agent; stop and report if the owner has had a no); the public instance's tile count for the same shape; the share of z14 cells whose decoded content differs between two consecutive planet runs; the size of a per-cell listing; Planetiler's time and memory for that state; footprint mask sizes for the registry's `dem` sources; the seam step at a forested Copernicus edge with and without a perimeter bias.
+**Owns:** a finding in `docs/findings/`, scripts under `tools/` or a devtool command of its own, nothing in `shared`'s existing files.
+**Done when:** the finding holds every figure above with the commands that produced it, and says which of the proposal's "What would change this recommendation" lines fired.
+
+### T443. Cells with a ledger and S1 staleness (ADR 0060, build step 3; ADR 0079, build step 1)
+**Goal:** ADR 0060's cell and `tiles/cells.bin` as accepted: the cell as the unit of progress, fetched-at, failures and staleness; resume as wanted minus present; the three interruptions of its prediction.
+**Owns:** to be drawn at planning from ADR 0060's proposal (the tile store, `areas/` resume and pins, `GET /areas/resume`, their tests and reference pages).
+**Done when:** ADR 0060's step 3 checks, on an emulator; `check` green.
+
+### T444. The want record: union and difference, adds and frees, a pack satisfying a want, the migration (ADR 0079, items 1 to 6)
+**Goal:** wants replace area records and packs' rows; the store wants the OR of all wants; one act for extend, shrink, depth and remove; the row's adds and frees; the planner subtracts a pack's coverage; derived data keyed by its partition's cell set; area records and packs migrated (ADR 0033).
+**Owns:** to be drawn at planning (`shared/.../areas/`, the Offline maps list, `Holdings`' inputs, a debug route and a devtool command that report the union and a difference as JSON, tests, reference pages). After T443.
+**Done when:** ADR 0079's first two predictions hold on the sweep's emulator; a v0.1.53 fixture's areas and packs read as wants; `check` green; strings and screenshots in the report.
+
+### T445. The polygon editor as the one entrance, and Edit shape (ADR 0079, item 7)
+**Goal:** "Download this area" opens the editor on the visible rectangle; a want's row has "Edit shape"; both show adds and frees as the shape moves; a pack's want offers "Draw an area inside it". Idea: `docs/ideas/2026-11-22-edit-and-resize-a-downloaded-area-and-download-this-area-opens-the-polygon-editor.md` (deleted on this branch).
+**Owns:** to be drawn at planning (the area picker and editor, the row's actions, a `features` step, reference pages). After T444.
+**Done when:** on an emulator, an area grown on one side fetches only the new cells and one shrunk frees only the dropped ones, by the debug route's counts; screenshots and strings in the report; `check` green.
+
+### T446. Elevation sources as data: the fields, the footprint command, the computed rank (ADR 0079, items 8 to 10)
+**Goal:** the new `dem` fields in `sources.json`; a devtool command that builds z10 footprint masks from the providers' catalogues and tile grids; `BestSource`'s order computed per output cell size with `priority` as the override; the footprint gating only `fixed` sources; footprint dates in `GET /holdings`; a bypass flag and route.
+**Owns:** to be drawn at planning (`shared/.../sources/`, `sources.json`, the footprint resources, a devtool command, goldens, `docs/PLANNING.md` › Elevation compositing, reference pages). Beside T443 to T445.
+**Done when:** every golden unchanged or listed with its reason in the report; renders of `rainier`, the US and Canada overlap and a Swiss and Austrian border area viewed; `check` green.
+
+### T447. Named regions as masks in the picker (ADR 0079, item 11)
+**Goal:** countries and states as shipped cell masks from Natural Earth's admin 0 and admin 1 with a buffer, picked by name in the editor, the outline drawn, the size first.
+**Owns:** to be drawn at planning (the footprint command's region mode, the picker, resources, tests). After T445 and T446.
+**Done when:** a state picked by name on an emulator shows its outline, its size and what it adds; a region across the antimeridian is two parts in a unit test; `check` green.
+
 ## Owner actions pending (as of 2026-10-27)
 
 The owner's to-do list; the coordinator adds to it whenever a task leaves something only the owner can do, and strikes an item when it is done. `docs/HANDOFF.md` › Waiting on user points here.
