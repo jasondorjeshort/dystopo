@@ -90,3 +90,24 @@ PNG text (labels, contact sheets) is drawn with the bundled Noto Sans TTFs (`ser
 ## Working directory, cache and output
 
 `devtool` runs with the repo root as working directory. Downloads are cached in `cache/` (or `$DYSTOPO_CACHE`), output goes to `out/`. Both are gitignored. **View output PNGs** to check rendering; several bugs so far were only visible in the image.
+
+<!-- T437 -->
+## Peak marks on the drawn skyline (T437)
+
+```
+./gradlew :devtool:run --args="panorama --from 46.1912,-122.1944 --range-km 100 --source copernicus --pack out/rainier-outdoors.pmtiles"   # T437: Mount Rainier from Mount St. Helens' summit
+./gradlew :devtool:run --args="panorama --from 46.1912,-122.1944 --range-km 100 --source copernicus --pack out/rainier-outdoors.pmtiles --no-refine"   # the same swept as before T437
+```
+
+`panorama`'s JSON adds `refine` and `marks` (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline): `peaks` (the
+skyline peaks), `snapped`, `maxSagDeg`, `maxGapDeg` and `each`, per skyline peak closest first: `listedDeg` (the angle of
+the listed height at the node: the mark before T437), `markDeg` and `markBearingDeg` (where the mark is drawn,
+`Viewshed.snapMarks`), `snapped`, `skylineDeg` (the drawn skyline's highest over the bins within the snap window whose
+ground lies at the peak's distance, every bin of the window when none does), `referenceDeg` (the same bins marched in steps
+of 0.1 percent with no refinement), `sagDeg` (reference less skyline), `gapDeg` (listed less skyline), `moveDeg` (the mark
+from the listed point on the sky) and `moveM` (across, at the peak's distance), `bins`. `--no-refine` sweeps without
+`RayMarch.refine`, as before T437; `timingsMs.marks` is the reference's cost. Measured (T437, Copernicus, 100 km, the 0.5
+degree step): from Mount St. Helens' summit the worst sag 0.19 degrees before, 0.012 after; from Paradise 0.128 and 0.0;
+from the summit 1.4 km north-west of the Great St Bernard pass (`--from 45.87895,7.15768 --bearing 260`, toward the Mont
+Blanc group) 0.395 and 0.002.
+<!-- end T437 -->
