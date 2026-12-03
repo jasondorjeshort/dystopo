@@ -6,17 +6,22 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.int
 import io.github.jasondorjeshort.dystopo.dem.ElevationGrid
+import io.github.jasondorjeshort.dystopo.dem.Horizon
+import io.github.jasondorjeshort.dystopo.dem.HorizonProfile
 import io.github.jasondorjeshort.dystopo.dem.Peak
 import io.github.jasondorjeshort.dystopo.dem.PeakView
+import io.github.jasondorjeshort.dystopo.dem.RayMarch
 import io.github.jasondorjeshort.dystopo.dem.Terrain
 import io.github.jasondorjeshort.dystopo.dem.Viewshed
 import io.github.jasondorjeshort.dystopo.geo.MercatorWindow
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.horizon.Enu
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLabels
 import io.github.jasondorjeshort.dystopo.horizon.PhoneAttitude
@@ -61,7 +66,9 @@ import kotlin.math.tan
  * line, the bearing tape, the pack's peaks named, the zoom buttons' corner, and with `--target` the edge arrow and its
  * line ([OffView]). A JSON report of the aim, the sweeps, the names placed and left out with their reasons, the target and
  * the scene's build time. T329: `--roll` and a tilt past Drag's -45 draw a Follow aim ([PanoramaAim.follow]); `--attitude`
- * with `--rotation` draws the aim [PhoneAttitude] derives from a rotation vector and prints it with its axes.
+ * with `--rotation` draws the aim [PhoneAttitude] derives from a rotation vector and prints it with its axes. T437: `marks`,
+ * each skyline peak's mark against the drawn skyline and a reference march ([PanoramaMarks]); `--no-refine` sweeps as
+ * before T437 (no crest refinement), the before of its measurements.
  */
 class PanoramaCommand : CliktCommand(name = "panorama") {
     override fun help(context: Context) =
@@ -88,6 +95,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
     private val pack by option("--pack", help = "Outdoors vector pack for the peaks (default out/<area>-outdoors.pmtiles when it exists)").file(mustExist = true, canBeDir = false)
     private val target by option("--target", help = "elevation,bearing (degrees) of a picked thing: its edge arrow and line when it is off the view")
     private val targetName by option("--target-name", help = "The target's name in its line").default("Target")
+    private val noRefine by option("--no-refine", help = "Sweep without the crest refinement (as before T437), to measure what it changes").flag()
     private val out by option("--out", help = "Output PNG (default out/<area>-panorama-b<bearing>-t<tilt>-f<fov>.png)").file()
 
     override fun run() {
@@ -132,7 +140,19 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         val terrain = timings.time("fetch") { Viewshed.terrain(plan, read) }
         val ranges = LayeredSkyline.ranges(rangeM)
         // Coarse to fine, as the phone sweeps; the finest is drawn.
-        val sweeps = steps.map { s -> timings.time("sweep.$s") { LayeredSkyline.sweep(terrain, lat, lon, ranges, s, eye) } }
+        val sweeps = steps.map { s ->
+            timings.time("sweep.$s") {
+                if (!noRefine) LayeredSkyline.sweep(terrain, lat, lon, ranges, s, eye)
+                else {
+                    val ms = ArrayList<Long>()
+                    val profiles = ranges.map { r ->
+                        val t0 = System.nanoTime()
+                        Horizon.sweep(terrain, lat, lon, s, r, eye, refine = false).also { ms += (System.nanoTime() - t0) / 1_000_000 }
+                    }
+                    LayeredSkyline(ranges, profiles, ms)
+                }
+            }
+        }
         val skyline = sweeps.last()
 
         val packFile = pack ?: area?.let { File("out/$it-outdoors.pmtiles").takeIf { f -> f.isFile } }
@@ -151,6 +171,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
             roll != null || t < PanoramaAim.MIN_TILT_DEG -> PanoramaAim.follow(opening.bearingDeg, t, roll ?: 0.0, fovDeg)
             else -> PanoramaAim(opening.bearingDeg, t, fovDeg)
         }
+        val marks = timings.time("marks") { PanoramaMarks.of(terrain, skyline.outer, views) }
         val drawn = timings.time("render") { PanoramaRender.draw(aim, w, h, dp, skyline, ranked, targetDir?.let { Triple(targetName, it.first, it.second) }) }
         val cost = PanoramaRender.sceneCost(drawn)
 
@@ -174,7 +195,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                 "axes" to aim.axes?.let { a -> linkedMapOf("forward" to enu(a.forward), "right" to enu(a.right), "up" to enu(a.up)) },
             ),
             "attitude" to q?.let { linkedMapOf("x" to it.x, "y" to it.y, "z" to it.z, "w" to it.w, "rotationDeg" to rotationDeg, "north" to "the vector's (magnetic on a phone), taken as true") },
-            "steps" to steps,
+            "steps" to steps, "refine" to !noRefine,
             "sweeps" to sweeps.map { s ->
                 linkedMapOf("stepDeg" to s.stepDeg, "samples" to s.profiles.sumOf { it.samples }, "ms" to s.sweepMs.sum(), "perRangeMs" to s.sweepMs)
             },
@@ -194,6 +215,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                     "distanceKm" to r1(p.label.distanceM / 1000), "bearingDeg" to r1(p.label.bearingDeg), "angleDeg" to r2(p.label.angleDeg),
                     "score" to r2(p.scored.score), "dominant" to p.label.dominant, "leader" to (p.leader != null))
             },
+            "marks" to PanoramaMarks.json(marks),
             "dominant" to ranked.firstOrNull { it.label.dominant }?.label?.name,
             "closest" to ranked.minByOrNull { it.label.distanceM }?.label?.name,
             "leftOut" to scene.leftOut.map { l ->
@@ -243,6 +265,69 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
 private fun r1(d: Double) = (d * 10).roundToLong() / 10.0
 private fun r2(d: Double) = (d * 100).roundToLong() / 100.0
 private fun r4(d: Double) = (d * 10_000).roundToLong() / 10_000.0
+
+/**
+ * T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline): each skyline peak's mark against the drawn skyline
+ * ([profile], the view range's at the finest step) and against a reference march of 0.1 percent steps with no refinement,
+ * over the profile's bins within [Viewshed.snapWindowDeg] of the peak whose highest ground lies at the peak's distance
+ * (as [Viewshed.snapMarks] counts them; every bin of the window when none does): `listedDeg` the angle of the listed height
+ * at the node (the mark before T437), `markDeg` and `markBearingDeg` where the mark is drawn, `skylineDeg` the drawn
+ * skyline's highest there, `referenceDeg` the reference's, `sagDeg` the one less the other, `gapDeg` the listed angle over
+ * the drawn skyline, and `moveDeg` and `moveM` how far the mark moved from the listed point (on the sky, and across at the
+ * peak's distance).
+ */
+object PanoramaMarks {
+    class Mark(
+        val view: PeakView, val bins: Int, val skylineDeg: Double, val referenceDeg: Double, val moveDeg: Double, val moveM: Double,
+    ) {
+        val sagDeg: Double get() = referenceDeg - skylineDeg
+        val gapDeg: Double get() = view.angleDeg - skylineDeg
+    }
+
+    private const val DEG = PI / 180
+
+    fun of(terrain: Terrain, profile: HorizonProfile, views: List<PeakView>): List<Mark> {
+        val mpp = WebMercator.metersPerPixel(profile.lat, terrain.zoom, terrain.tileSize)
+        val gx = terrain.gx(profile.lon)
+        val gy = terrain.gy(profile.lat)
+        val eye = profile.groundM + profile.observerHeightM
+        val ref = RayMarch(terrain, profile.rangeM, 0.001, Horizon.REFRACTION_K, refine = false)
+        val n = profile.size
+        val cache = HashMap<Int, Double>()
+        fun reference(i: Int): Double = cache.getOrPut(i) {
+            val b = profile.bearingDeg(i) * DEG
+            kotlin.math.atan(ref.maxTangent(gx, gy, eye, kotlin.math.sin(b), kotlin.math.cos(b), 1 / mpp, mpp)) / DEG
+        }
+        return views.filter { it.skyline }.map { v ->
+            val w = Viewshed.snapWindowDeg(v.distanceM)
+            val tol = maxOf(Viewshed.SNAP_DEPTH_M, Viewshed.SNAP_DEPTH_SHARE * v.distanceM)
+            val window = (kotlin.math.ceil((v.bearingDeg - w) / profile.stepDeg).toInt()..kotlin.math.floor((v.bearingDeg + w) / profile.stepDeg).toInt()).map { it.mod(n) }
+            val matched = window.filter { profile.distanceM[it] > 0 && abs(profile.distanceM[it] - v.distanceM) <= tol }
+            val bins = matched.ifEmpty { window }
+            val skyline = bins.maxOf { profile.angleDeg[it] }
+            val reference = bins.maxOf { reference(it) }
+            val dB = ((v.markBearingDeg - v.bearingDeg + 540) % 360) - 180
+            val move = kotlin.math.hypot(v.markAngleDeg - v.angleDeg, dB * kotlin.math.cos(v.angleDeg * DEG))
+            Mark(v, bins.size, skyline, reference, move, move * DEG * v.distanceM)
+        }
+    }
+
+    fun json(marks: List<Mark>): Map<String, Any?> = linkedMapOf(
+        "peaks" to marks.size, "snapped" to marks.count { it.view.snapped },
+        "maxSagDeg" to marks.maxOfOrNull { it.sagDeg }?.let { (it * 1000).roundToLong() / 1000.0 },
+        "maxGapDeg" to marks.maxOfOrNull { it.gapDeg }?.let { (it * 1000).roundToLong() / 1000.0 },
+        "each" to marks.sortedBy { it.view.distanceM }.map { m ->
+            val v = m.view
+            fun r3(d: Double) = (d * 1000).roundToLong() / 1000.0
+            linkedMapOf(
+                "name" to v.peak.name, "distanceKm" to r1(v.distanceM / 1000), "bearingDeg" to r2(v.bearingDeg), "eleM" to v.eleM.roundToLong(),
+                "listedDeg" to r3(v.angleDeg), "markDeg" to r3(v.markAngleDeg), "markBearingDeg" to r2(v.markBearingDeg), "snapped" to v.snapped,
+                "skylineDeg" to r3(m.skylineDeg), "referenceDeg" to r3(m.referenceDeg), "sagDeg" to r3(m.sagDeg), "gapDeg" to r3(m.gapDeg),
+                "moveDeg" to r3(m.moveDeg), "moveM" to m.moveM.roundToLong(), "bins" to m.bins,
+            )
+        },
+    )
+}
 
 /**
  * T322, T324: the Panorama drawn from a [PanoramaScene], as the phone's Canvas draws it: the sky shaded by elevation, each
@@ -467,5 +552,6 @@ object PanoramaRender {
         return Drawn(image, scene, text, arrow, rebuild)
     }
 
-    private fun triangle(x: Double, y: Double, s: Double) = Path2D.Double().apply { moveTo(x, y - s); lineTo(x + s, y + s * 0.7); lineTo(x - s, y + s * 0.7); closePath() }
+    /** T437: a peak's triangle standing on its mark ([x], [y]: the middle of its base), as the phone draws it. */
+    private fun triangle(x: Double, y: Double, s: Double) = Path2D.Double().apply { moveTo(x, y - s * 1.7); lineTo(x + s, y); lineTo(x - s, y); closePath() }
 }

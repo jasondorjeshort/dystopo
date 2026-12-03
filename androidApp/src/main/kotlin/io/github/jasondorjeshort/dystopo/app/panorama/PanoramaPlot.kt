@@ -431,7 +431,8 @@ private fun DrawScope.drawNames(scene: PanoramaScene, pal: GnssPalette, namePain
     namePaint.textAlign = android.graphics.Paint.Align.LEFT
 }
 
-private fun triangle(x: Float, y: Float, s: Float) = Path().apply { moveTo(x, y - s); lineTo(x + s, y + s * 0.7f); lineTo(x - s, y + s * 0.7f); close() }
+/** T437: a peak's triangle standing on its mark ([x], [y]: the middle of its base), [s] its half width. */
+private fun triangle(x: Float, y: Float, s: Float) = Path().apply { moveTo(x, y - s * 1.7f); lineTo(x + s, y); lineTo(x - s, y); close() }
 
 /**
  * T327: the Sun, Satellites and Flights through the scene's lens, under the peaks' names (the round plot's order: the
