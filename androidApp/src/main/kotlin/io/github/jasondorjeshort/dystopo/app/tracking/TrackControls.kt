@@ -161,9 +161,14 @@ private fun BoxScope.Controls() {
                         GapStatsLine(UnitFormat.distance(ui.distanceM, AppSettings.units) + String.format(Locale.US, "  %d pts  %s", ui.points, duration(ui.durationS)), ui.gapText, 13)
                         RecordingStateLine(ui)
                         if (ui.weakSignal) WeakSignalLine() // T333
-                        if (ui.paused) DiscardLine() // T253: paused only, and it asks first
-                        TurnBackChip() // T252: the card off by default, on with this chip
-                        WayBackLine() // T180
+                        // T438: while the name bar is up its Save and Cancel are the actions; the rows below the stats are left
+                        // out, since at a large font they reached under the bar (TalkBack read them there, a tap in the bar's gap
+                        // fell to them).
+                        if (!TrackBar.naming) {
+                            if (ui.paused) DiscardLine() // T253: paused only, and it asks first
+                            TurnBackChip() // T252: the card off by default, on with this chip
+                            WayBackLine() // T180
+                        }
                     }
                 }
             }),
@@ -561,7 +566,8 @@ private fun BoxScope.RecordingNameBar(id: String?, name: String?) {
  * keyboard comes up, and the keyboard's Done is Save. Drawn over the panels and the card rather than inside them: at a large
  * font or sideways the room they keep above the keyboard was too small to hold the field and its actions. [KeyboardLifts]
  * keeps the window from panning while it shows; Back closes the keyboard, then the bar's Cancel is the way out. [hint] shows
- * in an empty field. Its font is capped by the map's chrome ([io.github.jasondorjeshort.dystopo.app.MapChrome]).
+ * in an empty field. Its font is capped by the map's chrome ([io.github.jasondorjeshort.dystopo.app.MapChrome]). T438: the bar
+ * is hit-tested whole, so a tap between its label, field and actions reaches nothing under it.
  */
 @Composable
 internal fun BoxScope.NameBar(
@@ -579,6 +585,7 @@ internal fun BoxScope.NameBar(
     io.github.jasondorjeshort.dystopo.app.MapChrome {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().background(Color(0xFFFFFCF5)).border(1.dp, Ink.copy(alpha = 0.15f))
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } } // T438: a tap in the bar's gaps stays in the bar
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

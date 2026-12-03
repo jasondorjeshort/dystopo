@@ -4523,6 +4523,9 @@ def throttle(dev, speed, delay):
 # T222's "Download stopped: the connection dropped." as well as the older failure lines.
 FAILED = r"(?i)(fail|error|could not|couldn.t|interrupted|refused|unreachable|timed out|timeout|reset|stopped)"
 
+# T438: how long the network part's retry may take to leave the kill's "Download stopped" and show "Downloading".
+RETRY_START_S = 60
+
 # T235 (ADR 0056 B1b): the one list's labels, each accepting the Packs screen's too until the sweep has passed on both.
 PACKS_CHIP = r"^(Packs|Offline maps)$"
 ADD_FOLD = r"^[▸▾] More ways to add a map$"
@@ -4625,27 +4628,47 @@ def part_network(args):
     def retry_download():
         srv.start()
         throttle(dev, "full", "none")
-        d, nodes = dev.wait_for("^(Download|Resume|Retry)$", 20)
-        if not d:
-            return fail("no Download/Retry button after the failure", texts=dev.texts(nodes)[:25])
+        dev.wait_for("^(Download|Resume|Retry)$", 20)
+        # T438: once the area has a row of its own under "Your areas", the catalog's row sits below the sheet's edge: its
+        # button is dumped cut to the edge, and a tap at its centre reached nothing, so the retry never started (the red
+        # of the v0.1.52 and v0.1.53 sweeps). The list is swiped until the button stands on screen.
+        d, nodes = scroll_row(dev, "^(Download|Resume|Retry)$")
+        if not d or d["bounds"][3] - d["bounds"][1] < 20:
+            return fail("no Download/Retry button on screen after the failure", texts=dev.texts(nodes)[:25])
         label = d["text"]
         saved_before = dev.texts(nodes).count("Saved")
         dev.tap(d)
         t0 = time.time()
+        # T438: the rows still read the kill's "Download stopped" (FAILED matches it) until the app takes the tap up, so a
+        # failure counts only once the retry has been seen running ("Downloading"); before that the step waits up to
+        # RETRY_START_S for the rows to leave the stopped state, and a retry that never starts is its own error.
+        started, start_png, stopped_seen = None, None, []
         while time.time() - t0 < 600:
             texts = dev.texts()
             if pack_saved(texts, saved_before):
                 break
-            if not any(t.startswith("Downloading") for t in texts) and any(re.search(FAILED, t) for t in texts if "rainier" not in t):
-                return fail("the retry failed too", texts=texts[:25])
+            running = [t for t in texts if t.startswith("Downloading")]
+            failed = [t for t in texts if re.search(FAILED, t) and "rainier" not in t]
+            if running and started is None:
+                started = round(time.time() - t0, 1)
+                start_png = dev.screencap("download-retrying")[0]
+            if started is None:
+                stopped_seen = failed or stopped_seen
+                if time.time() - t0 > RETRY_START_S:
+                    png = dev.screencap("download-retry-not-started")[0]
+                    return fail(f"the retry did not start in {RETRY_START_S} s (the row still reads {stopped_seen[:2]})",
+                                texts=texts[:25], png=png)
+            elif not running and failed:
+                return fail("the retry failed too", startedS=started, texts=texts[:25], startPng=start_png)
             time.sleep(2)
         else:
-            return fail("the retry did not finish in 600 s")
+            return fail("the retry did not finish in 600 s", startedS=started, startPng=start_png)
         close_sheet(dev)
         open_map(dev, *PARADISE, 13, cold=True)
         r = map_settled(dev, "after-retry")
-        return {"ok": r["ok"], "button": label, "seconds": round(time.time() - t0), "contourShare": r.get("contourShare"),
-                "png": r.get("png"), **({} if r["ok"] else {"error": "no map after the retried download"})}
+        return {"ok": r["ok"], "button": label, "seconds": round(time.time() - t0), "startedS": started,
+                "startPng": start_png, "contourShare": r.get("contourShare"), "png": r.get("png"),
+                **({} if r["ok"] else {"error": "no map after the retried download"})}
 
     def kill_mid_sync():
         record_track(dev, walk(*PARADISE, 46.7900, -121.7350, 6))

@@ -235,6 +235,7 @@
 {"screen": "recording-naming:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 142, 88]},
 {"screen": "recording-naming:2.0", "kind": "overlap", "label": "Routes", "boundsDp": [317, 504, 403, 542]},
 {"screen": "recording-naming:2.0", "kind": "overlap", "label": "Routes", "boundsDp": [317, 504, 403, 542]},
+{"screen": "recording-naming:2.0", "kind": "textOutside", "label": "Routes", "boundsDp": [317, 496, 403, 534]},
 {"screen": "recording-naming:2.0", "kind": "overlap", "label": "On foot", "boundsDp": [317, 548, 403, 586]},
 {"screen": "recording-naming:2.0", "kind": "overlap", "label": "On foot", "boundsDp": [317, 548, 403, 586]},
 {"screen": "recording-naming:2.0", "kind": "overlap", "label": "elevation # ft · climb # ft/h · pressure # mbar", "boundsDp": [8, 527, 170, 718]},

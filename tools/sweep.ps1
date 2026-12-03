@@ -491,8 +491,11 @@ function Write-Summary {
         $diffArgs = @('-I', (Join-Path $repo 'tools\sweep-diff.py'), $Prev, $Out, '--channel', $Channel)
         if ($First.Count) { $diffArgs += @('--first', ($First -join ',')) }
         $diffArgs += $extraDiffArgs # T292: -DiffArgs, as given
-        # T335: the step cannot be silent. Before the call a `stopped` line goes into steps.tsv and summary.json (a sweep
-        # stopped during the diff leaves it red, not quiet); the call's own result replaces it. After the call changes.json
+        # T335: the step cannot be silent. Before the call a `running` line goes into steps.tsv and summary.json (a sweep
+        # stopped during the diff leaves it red, not quiet); the call's own result replaces it. T438: it read `stopped`,
+        # "started at ... and did not finish", until 2026-12-02, and a sweep agent that took the `diff` line for the sweep's
+        # end read that placeholder as a diff that never finished (the full sweep's diff took 79 s, the network rerun's 1.6 s,
+        # so only the long ones were caught); a line reading `running` is not the end. After the call changes.json
         # must exist and be newer than the call's start; when it is not, the call runs once more, and a second miss is
         # `diff` failed with the reason in both files (exit 2 when sweep-diff.py itself said 0).
         $diffPy = Join-Path $repo 'tools\sweep-diff.py'
@@ -506,9 +509,9 @@ function Write-Summary {
             & python -I $diffPy --record-failure $Out --code $c --seconds ([math]::Round($s, 1)) --note ($n -replace '"', "'") | Out-Null
         }
         $d0 = Get-Date
-        $stoppedNote = "sweep-diff.py started at $($d0.ToString('HH:mm:ss')) and did not finish"
-        Set-DiffLine 'stopped' 0 $stoppedNote
-        Record-DiffFailure 'stopped' 0 $stoppedNote
+        $stoppedNote = "sweep-diff.py running since $($d0.ToString('HH:mm:ss')); this line stays only when the sweep stopped during the diff"
+        Set-DiffLine 'running' 0 $stoppedNote
+        Record-DiffFailure 'running' 0 $stoppedNote
         $misses = @()
         foreach ($try in 1, 2) {
             $t = Get-Date

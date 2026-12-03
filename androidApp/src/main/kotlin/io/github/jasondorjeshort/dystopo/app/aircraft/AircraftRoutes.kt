@@ -36,7 +36,7 @@ import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
  *   setting change, not each second); `offMainCalls` (MapLibre calls that arrived off the main thread, reposted: 0 is
  *   the rule), `lastOffMain` (the last one's caller, with a stack in a debug build) and `skippedDetached` (pushes skipped
  *   for a destroyed activity's view).
- *   T431 (ADR 0078): `toggle`, the map's Flights toggle: `up` (Flight tracking on), `on` (the show key), `text` and `state`
+ *   T431 (ADR 0078): `toggle`, the map's Flights toggle: `up` (Flight tracking on), `drawn` (up and the map showing, not under a sky view; T438), `on` (the show key), `text` and `state`
  *   as drawn and read aloud; `mapShown` is the one show key of every view.
  *   T364, who asks and what an idle layer costs: `mapShown` ("Show flights", `mapFlights`), `mapAsksBecause` (why the map
  *   does not ask: `off`, `hidden`, the lifecycle's `stopped (<state>)`, `horizonViewOpen` for any sky view over it,
