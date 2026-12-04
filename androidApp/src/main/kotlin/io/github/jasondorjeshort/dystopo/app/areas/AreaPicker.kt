@@ -848,6 +848,7 @@ private fun AroundControls(a: AreaPicker.Mode.Around) {
 }
 
 /** The size-first summary: the size line, the other detail as a choice, the time line, the refusal or Download. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryLines() {
     // T156: POST_NOTIFICATIONS (Android 13+) asked once, at the first Download (the download's notification); denied, the download still runs.
@@ -864,7 +865,10 @@ private fun SummaryLines() {
     else BasicText(AreaPicker.sizeLineOf(s) ?: "", style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
     AreaPicker.hintOf(s)?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 12.sp)) } // T157: what medium detail drops
     AreaPicker.pathLineOf(s)?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 13.sp)) } // T153: which path, and why
-    for ((d, alt) in alternativeLines(shown, s)) CardAction(alt) { AreaPicker.detailChoice = d } // T157: the two other details
+    // T157: the other details; T449: flowed, so the fourth (Main roads only) costs no line where two fit side by side
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((d, alt) in alternativeLines(shown, s)) CardAction(alt) { AreaPicker.detailChoice = d }
+    }
     if (p == null) return
     timeLine(p.bytes, p.bytesPerMs)?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 12.sp)) }
     val refusal = AreaPicker.refusalOf(s)
