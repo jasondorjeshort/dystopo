@@ -56,11 +56,13 @@ data class GraphBuildStats(
     val duplicateEdges: Int,
     val elevationSamples: Int,
     val timingsMs: Map<String, Long>,
+    /** T433: dangling major-road ends joined by the coarse mode's interchange heal (0 outside it). */
+    val healed: Int = 0,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "zoom" to zoom, "tiles" to tiles, "tileErrors" to tileErrors, "features" to features, "lines" to lines,
         "inputVertices" to inputVertices, "vertices" to vertices, "crossings" to crossings, "nodes" to nodes, "edges" to edges,
-        "duplicateEdges" to duplicateEdges, "elevationSamples" to elevationSamples, "timingsMs" to timingsMs,
+        "duplicateEdges" to duplicateEdges, "elevationSamples" to elevationSamples, "healed" to healed, "timingsMs" to timingsMs,
     )
 }
 
@@ -77,13 +79,15 @@ data class GraphBuildSize(
     val sampledVertices: Long,
     /** Routable vertices in every tile at [zoom], scaled from the sample (the build's `inputVertices`, about). */
     val vertices: Long,
+    /** T433: measured for a coarse build (layer B: its classes only, and its own fitted estimate). */
+    val coarse: Boolean = false,
 ) {
-    val fittedPeakBytes: Long get() = RoutingGraphBuilder.fittedPeakBytes(vertices)
-    val estimateBytes: Long get() = RoutingGraphBuilder.estimatePeakBytes(vertices)
+    val fittedPeakBytes: Long get() = if (coarse) RoutingGraphBuilder.coarseFittedPeakBytes(vertices) else RoutingGraphBuilder.fittedPeakBytes(vertices)
+    val estimateBytes: Long get() = if (coarse) RoutingGraphBuilder.coarseEstimatePeakBytes(vertices) else RoutingGraphBuilder.estimatePeakBytes(vertices)
 
     fun json(): Map<String, Any?> = linkedMapOf(
         "zoom" to zoom, "tiles" to tiles, "archiveBytes" to archiveBytes, "sampledTiles" to sampledTiles,
-        "sampledVertices" to sampledVertices, "vertices" to vertices, "fittedPeakBytes" to fittedPeakBytes, "estimateBytes" to estimateBytes,
+        "sampledVertices" to sampledVertices, "vertices" to vertices, "coarse" to coarse, "fittedPeakBytes" to fittedPeakBytes, "estimateBytes" to estimateBytes,
     )
 }
 
@@ -115,10 +119,23 @@ data class GraphBuildSize(
  *
  * Coordinates are snapped in the integer frame of the read zoom (4096 units per tile).
  * [progress] is called after each tile with (done, total).
+ *
+ * T433, the coarse mode ([coarse]; ADR 0073 layer B, the phone-wide major-roads graph from z7 tiles of the public
+ * OpenMapTiles-schema source, [COARSE_ZOOM]): only motorway, trunk and primary are read ([coarseAttrs]), undirected (the
+ * coarse zooms carry no `oneway`) and without speed limits (none at z6 to z10), so drive times come from class speeds.
+ * Generalisation moves a road's vertices by up to a tile unit and two tiles simplify one road differently, so the snap and
+ * crossing tolerance is [COARSE_SNAP_UNITS] tile units instead of [SNAP_M], and the crossing grid's cell is never under
+ * [COARSE_CELL_FLOOR_UNITS] (a coarse segment can be tens of kilometres long). The coarse zooms drop interchange ramps, so
+ * a motorway meeting another only through ramps stops short of it: after the crossings, each dangling end of a line is
+ * joined to the nearest point of another line ahead of it, within [COARSE_HEAL_MAX_DEG] of its heading and [COARSE_HEAL_M]
+ * ([GraphBuildStats.healed] counts them). Build with [build] (tiles at one zoom; B never mixes zooms) or from lines with
+ * `source.zoom` = [COARSE_ZOOM]; weigh a build first with [measureTiles] (`coarse = true`) and [coarseEstimatePeakBytes].
  */
 class RoutingGraphBuilder(
     private val elevation: ElevationSampler? = null,
     private val demFingerprint: String = "",
+    /** T433: build layer B's coarse graph (see the class comment). Before [progress], which callers pass as a trailing lambda. */
+    private val coarse: Boolean = false,
     private val progress: (Int, Int) -> Unit = { _, _ -> },
 ) {
     var stats: GraphBuildStats? = null
@@ -190,7 +207,7 @@ class RoutingGraphBuilder(
                         val scale = UNITS.toDouble() / layer.extent
                         for (f in layer.features) {
                             val g = f.geometry as? Geometry.Lines ?: continue
-                            val attrs = WayAttrs.of(f.properties, openMapTiles) ?: continue
+                            val attrs = readAttrs(f.properties, openMapTiles, coarse) ?: continue
                             features++
                             for (line in g.lines) {
                                 val xs = DoubleArray(line.size) { t.x * UNITS + line[it].x * scale }
@@ -215,7 +232,8 @@ class RoutingGraphBuilder(
         val acc = Accumulator(z, lat0)
         val world = UNITS.toDouble() * (1 shl z)
         for (l in lines) {
-            acc.add(DoubleArray(l.lons.size) { (l.lons[it] + 180) / 360 * world }, DoubleArray(l.lats.size) { mercY(l.lats[it]) * world }, l.attrs)
+            val a = if (coarse) coarseAttrs(l.attrs) ?: continue else l.attrs
+            acc.add(DoubleArray(l.lons.size) { (l.lons[it] + 180) / 360 * world }, DoubleArray(l.lats.size) { mercY(l.lats[it]) * world }, a)
         }
         progress(1, 1)
         return assemble(acc, source, 0, 0, lines.size, null)
@@ -314,7 +332,7 @@ class RoutingGraphBuilder(
      * null without an archive (every component counts as open).
      */
     private fun assemble(acc: Accumulator, source: GraphSource, tiles: Int, errors: Int, features: Int, present: Set<Long>?): RoutingGraph {
-        val tol = SNAP_M / acc.metersPerUnit
+        val tol = if (coarse) COARSE_SNAP_UNITS else SNAP_M / acc.metersPerUnit
         val verts = Vertices(tol)
         // 2. Snap.
         val lines = timed("snap") {
@@ -334,7 +352,10 @@ class RoutingGraphBuilder(
         }
         val vertexCountBeforeCrossings = verts.x.size
         // 3. Crossings.
-        val crossed = timed("crossings") { addCrossings(lines, acc.attrs, verts, tol) }
+        val crossed0 = timed("crossings") { addCrossings(lines, acc.attrs, verts, tol) }
+        // T433: the coarse mode's interchange heal (appends a connector line, and its attrs, per joined end).
+        healed = 0
+        val crossed = if (!coarse) crossed0 else timed("heal") { heal(crossed0, acc.attrs, verts, UNITS.toDouble() * (1 shl acc.z)) }
         // 4. Split at junctions.
         val occ = IntArray(verts.x.size)
         val isEnd = BooleanArray(verts.x.size)
@@ -529,12 +550,107 @@ class RoutingGraphBuilder(
         stats = GraphBuildStats(
             zoom = acc.z, tiles = tiles, tileErrors = errors, features = features, lines = acc.xs.size,
             inputVertices = acc.inputVertices, vertices = verts.x.size, crossings = verts.x.size - vertexCountBeforeCrossings + crossingsOnExisting,
-            nodes = n, edges = m, duplicateEdges = duplicates, elevationSamples = samples, timingsMs = LinkedHashMap(timings),
+            nodes = n, edges = m, duplicateEdges = duplicates, elevationSamples = samples, timingsMs = LinkedHashMap(timings), healed = healed,
         )
         return graph
     }
 
     private var crossingsOnExisting = 0
+    private var healed = 0
+
+    /**
+     * T433 (the coarse mode's interchange heal; T412's spike): each end of a line used by no other line (a dangling end)
+     * is joined by a new straight line, with its own line's attributes, to the nearest point within [COARSE_HEAL_M] of
+     * another line's segment that lies ahead of it (within [COARSE_HEAL_MAX_DEG] of the heading of the line's last
+     * segment); that point becomes a vertex of the segment. Every line here is a major road (the coarse mode reads no other).
+     * The reach is converted to world units ([world] per world width) at each end's own latitude (T412's spike used the
+     * box's middle latitude; a phone-wide graph spans too many degrees for one).
+     */
+    private fun heal(lines: List<IntArray>, attrs: ArrayList<WayAttrs>, verts: Vertices, world: Double): List<IntArray> {
+        val use = IntArray(verts.x.size)
+        for (l in lines) if (l.size >= 2) for (v in l) use[v]++
+        fun reachU(y: Double): Double = COARSE_HEAL_M * world / (40_075_016.686 * cos(unmercY(y / world) * PI / 180))
+        var cell = 0.0 // the widest reach: at the vertex farthest from the equator
+        for (i in 0 until verts.y.size) cell = max(cell, reachU(verts.y[i]))
+        if (cell == 0.0) return lines
+        val minCos = cos(COARSE_HEAL_MAX_DEG * PI / 180)
+        fun key(cx: Long, cy: Long) = (cx shl 32) xor (cy and 0xFFFFFFFFL)
+        fun seg(li: Int, k: Int) = (li.toLong() shl 32) or k.toLong()
+        // The dangling ends (few) in a grid of the widest reach; each segment then visits the cells round its box. A grid
+        // of the segments instead (T412's spike) held every long coarse segment in hundreds of cells.
+        val endLine = IntList(); val endV = IntList(); val endDx = DoubleList(); val endDy = DoubleList(); val endReach = DoubleList()
+        val grid = HashMap<Long, IntList>()
+        for ((li, l) in lines.withIndex()) {
+            if (l.size < 2) continue
+            for (end in intArrayOf(0, l.size - 1)) {
+                val v = l[end]
+                if (use[v] != 1) continue
+                val prev = l[if (end == 0) 1 else l.size - 2]
+                val dx = verts.x[v] - verts.x[prev]; val dy = verts.y[v] - verts.y[prev]
+                val dl = sqrt(dx * dx + dy * dy)
+                if (dl == 0.0) continue
+                val i = endLine.size
+                endLine.add(li); endV.add(v); endDx.add(dx / dl); endDy.add(dy / dl); endReach.add(reachU(verts.y[v]))
+                grid.getOrPut(key(floor(verts.x[v] / cell).toLong(), floor(verts.y[v] / cell).toLong())) { IntList(2) }.add(i)
+            }
+        }
+        val ends = endLine.size
+        val best = DoubleArray(ends) { endReach[it] }
+        val bestSeg = LongArray(ends) { -1L }
+        val bestT = DoubleArray(ends)
+        for ((lj, l) in lines.withIndex()) {
+            for (k in 0 until l.size - 1) {
+                val a = l[k]; val b = l[k + 1]
+                val ax = verts.x[a]; val ay = verts.y[a]; val rx = verts.x[b] - ax; val ry = verts.y[b] - ay
+                val len2 = rx * rx + ry * ry
+                if (len2 == 0.0) continue
+                val cx0 = floor(min(ax, ax + rx) / cell).toLong() - 1; val cx1 = floor(max(ax, ax + rx) / cell).toLong() + 1
+                val cy0 = floor(min(ay, ay + ry) / cell).toLong() - 1; val cy1 = floor(max(ay, ay + ry) / cell).toLong() + 1
+                for (cy in cy0..cy1) for (cx in cx0..cx1) {
+                    val list = grid[key(cx, cy)] ?: continue
+                    for (j in 0 until list.size) {
+                        val i = list[j]
+                        if (endLine[i] == lj) continue
+                        val v = endV[i]
+                        if (a == v || b == v) continue
+                        val px = verts.x[v]; val py = verts.y[v]
+                        val t = (((px - ax) * rx + (py - ay) * ry) / len2).coerceIn(0.0, 1.0)
+                        val qx = ax + t * rx - px; val qy = ay + t * ry - py
+                        val d = sqrt(qx * qx + qy * qy)
+                        if (d >= best[i] || d == 0.0) continue
+                        if ((qx * endDx[i] + qy * endDy[i]) / d < minCos) continue // not ahead of the end
+                        best[i] = d; bestSeg[i] = seg(lj, k); bestT[i] = t
+                    }
+                }
+            }
+        }
+        val inserts = HashMap<Long, MutableList<Pair<Double, Int>>>()
+        val extra = ArrayList<IntArray>()
+        for (i in 0 until ends) {
+            val sg = bestSeg[i]
+            if (sg < 0) continue
+            val v = endV[i]
+            val lj = (sg shr 32).toInt(); val k = (sg and 0xFFFFFFFFL).toInt()
+            val a = lines[lj][k]; val b = lines[lj][k + 1]
+            val w = verts.id(verts.x[a] + bestT[i] * (verts.x[b] - verts.x[a]), verts.y[a] + bestT[i] * (verts.y[b] - verts.y[a]))
+            if (w == v) continue
+            if (w != a && w != b) inserts.getOrPut(sg) { ArrayList(1) } += bestT[i] to w
+            extra += intArrayOf(v, w)
+            attrs += attrs[endLine[i]]
+            healed++
+        }
+        if (extra.isEmpty()) return lines
+        val out = lines.mapIndexed { li, l ->
+            val o = IntList(l.size + 2)
+            for (k in l.indices) {
+                if (o.size == 0 || o[o.size - 1] != l[k]) o.add(l[k])
+                if (k == l.size - 1) break
+                inserts[seg(li, k)]?.sortedBy { it.first }?.forEach { (_, w) -> if (o[o.size - 1] != w) o.add(w) }
+            }
+            o.toArray()
+        }
+        return out + extra
+    }
 
     /**
      * Adds a shared vertex where two segments cross or touch (within the snap tolerance) without
@@ -542,7 +658,8 @@ class RoutingGraphBuilder(
      * intersection point only, so each crossing is found once.
      */
     private fun addCrossings(lines: List<IntArray>, attrs: List<WayAttrs>, verts: Vertices, tol: Double): List<IntArray> {
-        val cell = max(CROSSING_CELL_M / (SNAP_M / tol), tol * 4)
+        // T433: at coarse zooms 60 m is a fraction of a tile unit and a long segment would span millions of cells.
+        val cell = max(CROSSING_CELL_M / (SNAP_M / tol), tol * 4).let { if (coarse) max(it, COARSE_CELL_FLOOR_UNITS) else it }
         val segLine = IntList()
         val segK = IntList()
         val grid = HashMap<Long, IntList>()
@@ -668,6 +785,58 @@ class RoutingGraphBuilder(
 
         private fun motorRank(f: Int) = if (f and WayAttrs.MOTOR_NO != 0) 2 else if (f and WayAttrs.MOTOR_DESTINATION != 0) 1 else 0
 
+        // ---- T433: the coarse mode (ADR 0073 layer B) ----
+
+        /** The zoom layer B reads: the public source's z7 carries motorway, trunk and primary (z6 misses I-82; ADR 0073). */
+        const val COARSE_ZOOM = 7
+
+        /** The coarse mode's snap and crossing tolerance, in tile units (4096 per tile) of the read zoom (about 104 m at 47 N on z7). */
+        const val COARSE_SNAP_UNITS = 2.0
+
+        /** The coarse mode's floor on the crossing grid's cell, in tile units (without it a z6 build ran out of a 2 GB heap; T412). */
+        const val COARSE_CELL_FLOOR_UNITS = 16.0
+
+        /** The interchange heal's reach in metres (T412: 2 km joined more ends and changed no drive). */
+        const val COARSE_HEAL_M = 1000.0
+
+        /** The interchange heal's cone: the joined point lies within this many degrees of the dangling end's heading. */
+        const val COARSE_HEAL_MAX_DEG = 60.0
+
+        /**
+         * T433: what the coarse mode reads of a line, or null for one it leaves out: motorway, trunk and primary only, with
+         * the one-way flags and the speed limit cleared (layer B is undirected and timed by class speeds; ADR 0073).
+         */
+        fun coarseAttrs(a: WayAttrs): WayAttrs? =
+            if (a.cls.code < WayClass.PRIMARY.code) null
+            else a.copy(flags = a.flags and (WayAttrs.ONEWAY or WayAttrs.ONEWAY_REVERSE).inv(), maxspeedKmh = 0)
+
+        private fun readAttrs(props: Map<String, io.github.jasondorjeshort.dystopo.mvt.Value>, openMapTiles: Boolean, coarse: Boolean): WayAttrs? {
+            val a = WayAttrs.of(props, openMapTiles) ?: return null
+            return if (coarse) coarseAttrs(a) else a
+        }
+
+        /**
+         * The coarse estimate's fixed part. ADR 0073 proposed `48 MiB + 250 B x vertices, x1.2`; T433 fitted it against the
+         * smallest heap a coarse build passes (the builder alone, tiles read from disk as they are needed): on an API 35
+         * emulator under ART the contiguous US at z7 (287 tiles, 609,381 input vertices) passes in 112 MiB and fails in 108;
+         * on the desktop JVM, less the tiles it holds, 24,506 vertices 8.8 MB, 68,177 15.8 MB, 240,688 61.0 MB, 598,975
+         * 149.2 MB (3 MB + 244 B a vertex). The per-vertex 250 B covers both; the fixed part is 8 MiB, not 48 (the estimate
+         * for the US, 193 MB, is 1.65 times ART's peak and 1.3 times the desktop's; with 48 MiB it would be 2.1 times ART's).
+         */
+        const val COARSE_ESTIMATE_BASE_BYTES = 8L shl 20
+
+        /** The coarse estimate's part per input vertex ([measureTiles] with `coarse = true`; see [COARSE_ESTIMATE_BASE_BYTES]). */
+        const val COARSE_ESTIMATE_BYTES_PER_VERTEX = 250L
+
+        /** What [coarseEstimatePeakBytes] adds on top of [coarseFittedPeakBytes]. */
+        const val COARSE_ESTIMATE_MARGIN = 1.2
+
+        /** T433: the peak heap a coarse build of [vertices] input vertices takes, fitted. Pure. */
+        fun coarseFittedPeakBytes(vertices: Long): Long = COARSE_ESTIMATE_BASE_BYTES + COARSE_ESTIMATE_BYTES_PER_VERTEX * vertices
+
+        /** T433: [coarseFittedPeakBytes] with [COARSE_ESTIMATE_MARGIN]: what layer B's heap guard compares with the heap free now. Pure. */
+        fun coarseEstimatePeakBytes(vertices: Long): Long = (coarseFittedPeakBytes(vertices) * COARSE_ESTIMATE_MARGIN).toLong()
+
         const val LAYER = "transportation"
         private val LAYERS = setOf(LAYER)
         /** Tile width in the snapping frame. */
@@ -756,20 +925,24 @@ class RoutingGraphBuilder(
         /**
          * T432: [measure] for tiles held elsewhere (an area kept as tiles): [ids] at zoom [z], up to [sample] of them read through
          * [read], spread evenly over the list, and their routable vertices scaled to all. No archive: `archiveBytes` is 0.
+         * T433: [coarse] counts what the coarse mode reads, and the result's estimate is [coarseEstimatePeakBytes].
          */
-        fun measureTiles(z: Int, ids: List<Long>, sample: Int = ESTIMATE_SAMPLE_TILES, openMapTiles: Boolean = true, read: (Int, Int, Int) -> ByteArray?): GraphBuildSize {
+        fun measureTiles(
+            z: Int, ids: List<Long>, sample: Int = ESTIMATE_SAMPLE_TILES, openMapTiles: Boolean = true, coarse: Boolean = false,
+            read: (Int, Int, Int) -> ByteArray?,
+        ): GraphBuildSize {
             val tiles = ids.size
             val n = min(tiles, sample.coerceAtLeast(1))
             var sampled = 0L
             for (k in 0 until n) {
                 val t = TileIds.toZxy(ids[(k.toLong() * tiles / n).toInt()])
-                sampled += routableVertices(runCatching { read(t.z, t.x, t.y) }.getOrNull(), openMapTiles)
+                sampled += routableVertices(runCatching { read(t.z, t.x, t.y) }.getOrNull(), openMapTiles, coarse)
             }
-            return GraphBuildSize(z, tiles, 0L, n, sampled, if (n == 0) 0L else sampled * tiles / n)
+            return GraphBuildSize(z, tiles, 0L, n, sampled, if (n == 0) 0L else sampled * tiles / n, coarse)
         }
 
-        /** T432: the routable vertices of one tile's bytes ([bytes] null or undecodable: 0), as [build] reads them. */
-        fun routableVertices(bytes: ByteArray?, openMapTiles: Boolean): Long {
+        /** T432: the routable vertices of one tile's bytes ([bytes] null or undecodable: 0), as [build] reads them ([coarse]: T433's classes). */
+        fun routableVertices(bytes: ByteArray?, openMapTiles: Boolean, coarse: Boolean = false): Long {
             if (bytes == null) return 0
             return try {
                 var n = 0L
@@ -777,7 +950,7 @@ class RoutingGraphBuilder(
                     if (layer.name != LAYER) continue
                     for (f in layer.features) {
                         val g = f.geometry as? Geometry.Lines ?: continue
-                        if (WayAttrs.of(f.properties, openMapTiles) == null) continue
+                        if (readAttrs(f.properties, openMapTiles, coarse) == null) continue
                         for (line in g.lines) n += line.size
                     }
                 }
@@ -820,3 +993,4 @@ class RoutingGraphBuilder(
         }
     }
 }
+

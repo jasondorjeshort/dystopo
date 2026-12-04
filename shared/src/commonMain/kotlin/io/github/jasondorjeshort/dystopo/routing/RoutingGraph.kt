@@ -395,6 +395,13 @@ class RoutingGraph(
         const val SUFFIX = "-graph.idx"
         const val E6 = 1e6
 
+        /**
+         * T433: the nearest-edge index's cell in metres for a graph read at [zoom]: 200 m from z12 up (packs, areas, unchanged);
+         * below, the same share of a tile as 200 m is of a z14 tile (25.6 km at z7, layer B, whose segments run for kilometres:
+         * the US B's index is 9.7 MB at 25.6 km against 19 MB at 6.4 km). Queries are exact whatever the cell.
+         */
+        fun nearestCellM(zoom: Int): Double = if (zoom >= 12) 200.0 else 200.0 * (1 shl (14 - zoom.coerceAtLeast(0)))
+
         /** T89: [nodeLevel] of a bridge cut at a tile border. */
         const val LEVEL_BRIDGE: Byte = 1
         /** T89: [nodeLevel] of a tunnel cut at a tile border. */
@@ -569,9 +576,11 @@ class RoutingGraph(
 
 /**
  * Edge segments bucketed in a square grid of [CELL_M] metres in a local equirectangular frame
- * around the graph's centre, for nearest-edge queries.
+ * around the graph's centre, for nearest-edge queries. T433: for a graph read at a coarse zoom (layer B, z7), whose
+ * segments run for kilometres, the cell grows with the zoom ([cellM]).
  */
 private class SegmentGrid(private val g: RoutingGraph) {
+    private val CELL_M = RoutingGraph.nearestCellM(g.source.zoom)
     private val lat0: Double
     private val lon0: Double
     private val mPerLon: Double
@@ -654,9 +663,6 @@ private class SegmentGrid(private val g: RoutingGraph) {
         return EdgeSnap(e, k, if (total > 0) (along / total).coerceIn(0.0, 1.0) else 0.0, sLat, sLon, TrackStats.distanceM(lat, lon, sLat, sLon))
     }
 
-    companion object {
-        const val CELL_M = 200.0
-    }
 }
 
 /** A growable IntArray. */

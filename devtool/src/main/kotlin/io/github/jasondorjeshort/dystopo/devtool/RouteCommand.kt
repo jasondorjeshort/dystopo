@@ -121,6 +121,11 @@ import kotlin.math.cos
  *   time and fuel from a forward and backward pass under `--profile-limits low|first|high`) beside `table`, the table
  *   model's time and fuel; under a preference other than time also `againstTime`, the least-time route's figures and the
  *   saving in percent by each model. Without `--profile` nothing changes.
+ *   T433 (ADR 0073, layer B): `--coarse` drives on the major-roads graph built in the builder's coarse mode from the
+ *   public source's z7 tiles over `--box w,s,e,n` (`us`: the contiguous states; default the ends' box plus a degree), no
+ *   pack: the report has the tiles, the coarse estimate, the build's time and heap peak, `distanceKm`, and `withinRef`
+ *   (within 5% of `--ref-km` or of a known reference such as Seattle to Yakima, 229.3 km; null without one). The ends
+ *   snap up to 25 km unless `--snap` is given. PNG `out/route-coarse.png` unless `--no-render` ([CoarseRoute]).
  * - `route build --pack ... [--dem ...]`: (re)builds the graph and reports size, timings and counters; T281:
  *   `driveStates`, the drive search's states per junction on this graph.
  *
@@ -160,12 +165,18 @@ class RouteCommand : CliktCommand(name = "route") {
     private val priceGpx by option("--price", help = "Instead of planning, price the drive along this GPX's line under --prefer: a line route --gpx wrote from this graph; any other is refused (T290)").file(mustExist = true, canBeDir = false)
     private val profile by option("--profile", help = "Drives: add the route's speed profile (time and fuel from a forward and backward pass under acceleration, braking, bend and turn limits) beside the table model's figures; under a preference other than time also the least-time route's (T291)").flag()
     private val profileLimits by option("--profile-limits", help = "With --profile: the limits' set, the low end, the first values or the high end of each range (T291)").choice("low", "first", "high").default("first")
+    // T433 (ADR 0073, layer B)
+    private val coarse by option("--coarse", help = "Drive on the major-roads graph built from the public source's z7 tiles over --box (no pack; T433)").flag()
+    private val coarseBox by option("--box", help = "With --coarse: w,s,e,n, or us for the contiguous states (default: the ends' box plus a degree)")
+    private val refKm by option("--ref-km", help = "With --coarse: the reference distance in km withinRef is judged against (default: a known reference for these ends)").double()
+    // end T433
 
     /** T290, T291: a plan keeps its steps when a table or a profile is asked for. */
     private val keepTrace: Boolean get() = breakdown || profile
 
     override fun run() {
         if (currentContext.invokedSubcommand != null) return
+        if (coarse) return runCoarse() // T433
         if ((breakdown || priceGpx != null || profile) && mode != "drive" && fixture == null) throw UsageError("--breakdown, --price and --profile price drives: add --mode drive")
         if (against != null && !breakdown) throw UsageError("--against needs --breakdown")
         fixture?.let { return runFixture(it) }
@@ -464,6 +475,22 @@ class RouteCommand : CliktCommand(name = "route") {
             "bbox" to listOf(box.west, box.south, box.east, box.north), "osmTiles" to osm?.tiles,
             "routePoints" to overlay.stats.trackPoints, "profileSamples" to overlay.stats.profileSamples, "pointsOutside" to overlay.stats.pointsOutside,
         )
+    }
+
+    /** T433: `--coarse` ([CoarseRoute]); exit 1 when no route. */
+    private fun runCoarse() {
+        if (mode != "drive" && mode != "hike") throw UsageError("--coarse plans drives")
+        val (fromLat, fromLon) = latLon(from ?: throw UsageError("--from lat,lon is required"), "--from")
+        val (toLat, toLon) = latLon(to ?: throw UsageError("--to lat,lon is required"), "--to")
+        val snapM = if (snap == Router.DEFAULT_SNAP_M) 25_000.0 else snap
+        val png = if (noRender) null else out ?: File("out/route-coarse.png")
+        val (report, found) = try {
+            CoarseRoute.run(fromLat, fromLon, toLat, toLon, coarseBox, refKm, snapM, png)
+        } catch (e: IllegalArgumentException) {
+            throw UsageError(e.message ?: "bad --box")
+        }
+        echo(pretty(report))
+        if (!found) throw ProgramResult(1)
     }
 
     private fun latLon(s: String, opt: String): Pair<Double, Double> {
