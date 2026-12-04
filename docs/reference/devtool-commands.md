@@ -172,7 +172,7 @@ grid per tile) and `tilesOutside`, `edges` (public areas each mask must hold or 
 reader's). `--refresh` adds `requests` and `bytesRead` per source and `network` (`byHost`, the request `log`), one
 request at a time with the devtool's User-Agent. `--png` draws each mask over the bundled country outlines to
 `out/footprints/<id>.png` and a close view around each held edge area (`<id>-<area>.png`). `--source` limits the masks,
-`--resources` and `--out` move the folders. Nothing reads the masks for ranking or gating yet (T446b).
+`--resources` and `--out` move the folders. T446b reads the masks: `best` skips a `fixed` source whose masks miss the window (`render --no-footprint-gate`, the phone's `POST /online/footprint-gate?on=0`), and `GET /holdings`' `footprints` gives each mask's date.
 <!-- end T446 -->
 <!-- T446c -->
 ## Footprints of the growing sources (T446c)
