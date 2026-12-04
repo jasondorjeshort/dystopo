@@ -144,3 +144,32 @@ Blanc group) 0.395 and 0.002.
 
 `panorama-roads` (T420, the measurement spike of proposal 0080, the map draped over the land in the Panorama): the `transportation` lines of `--classes` (tunnels left out) from the public OpenMapTiles-schema source through `cache/openfreemap/<build>/` (one request at a time, the devtool's User-Agent), one zoom per distance band (`--bands zoom:km,...`, or `--bands names`: the zooms and bands the Panorama's names read reads, `Viewshed.readPeaks`), each line cut to its band and densified (30 m, or 0.2 percent of its distance), stood on the Panorama's terrain (the viewshed's plan, `--source best` or `--dem`) 1 m up, and tested against the land three ways: one ray per vertex as a peak is tested (`RayMarch`, crests refined as the skylines are), the viewshed raster (`Viewshed.compute`, `stateAt`) and with `--polar N` a table of N skylines at ranges spaced geometrically from 1 km (what the sweep could keep). `--summit-m` moves the observer to the highest ground within that many metres. JSON: `tiles` per band (zoom, tiles, bytes, features, decode and read ms), `fetched`, `vertices`, `byBand`, `occlusion` (visible by ray and by raster, their agreement, µs per vertex), `polar` (agreement with the rays, the table's bytes; `bracket`: the vertices hidden or visible for certain by the rows either side, the ambiguous share left to the ray, the certain cases against the ray, the lookup and the ambiguous rays' ms), `frame` (visible vertices, on the view, a frame's projection ms, the Java2D draw), `compare` (the `--compare-zoom` lines' distance from the bands' lines by distance: median and p95 in metres and degrees), `visibleSample`, `timingsMs`; PNG `out/<name>-panorama-roads-b<bearing>.png`, the Panorama as `panorama` draws it with the visible roads by class (width and opacity falling with distance). Measurements: proposal 0080.
 <!-- end T420 -->
+
+<!-- T446 -->
+## Elevation footprints (T446)
+
+```
+./gradlew :devtool:run --args="footprints --check"                # T446: offline; rebuild each mask from the cached catalogue and compare (upToDate)
+./gradlew :devtool:run --args="footprints --refresh --png"        # the one mode that reads a provider: one catalogue read per source, then write
+./gradlew :devtool:run --args="footprints --write --source 3dep"  # offline: rewrite the shipped file from the cached catalogue
+./gradlew :devtool:run --args="sources"                           # adds `dem` (each entry's fields as parsed) and `footprints` (date, rows, bytes)
+```
+
+`footprints` (T446, ADR 0079 item 8) builds the z10 masks of where an elevation source has data and ships them as
+`shared/src/commonMain/resources/footprints/<id>.txt` (`Footprint`'s text form: a `# key: value` header with `format`,
+`source`, `built` (the UTC date of the catalogue read), `catalogue` (its URL), `z`, `tiles` and `rows`, then bands of
+equal tile rows, `y n x0 len [gap len]...`). Readers (`devtool/.../footprints/`): `copernicus` from the bucket's
+`tileList.txt` (one GET, about 1.1 MB, 26,450 one-degree cells on 2026-12-04), `3dep` from a delimited listing of the
+bucket's `StagedProducts/Elevation/13/TIFF/current/` prefixes (two pages, about 144 kB, 1,449 cells), `swissalti3d` from
+the STAC collection document (one GET, 1.6 kB; no item crawl): its extent cuts the bundled outlines of Switzerland and
+Liechtenstein grown by one z10 tile. Each response is kept as the snapshot `<cache>/footprints/<id>/` (`part-<n>.bin`,
+`snapshot.json`), which `--check` and `--write` read with no network; `--check` compares the rebuilt text with the shipped
+file byte for byte (`upToDate`, false with a missing snapshot; `differs` counts the tiles either side), and reports the
+budget (60 kB a source, 400 kB together, uncompressed; `withinBudget`). Per source: `tiles`, `rows` (`TileSet` spans),
+`bands`, `bytes`, `overstatementKm` (the farthest a mask tile reaches past the catalogue geometry, sampled on a 5 by 5
+grid per tile) and `tilesOutside`, `edges` (public areas each mask must hold or leave out, `ok`), `counts` (the
+reader's). `--refresh` adds `requests` and `bytesRead` per source and `network` (`byHost`, the request `log`), one
+request at a time with the devtool's User-Agent. `--png` draws each mask over the bundled country outlines to
+`out/footprints/<id>.png` and a close view around each held edge area (`<id>-<area>.png`). `--source` limits the masks,
+`--resources` and `--out` move the folders. Nothing reads the masks for ranking or gating yet (T446b).
+<!-- end T446 -->
