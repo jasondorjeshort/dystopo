@@ -1288,7 +1288,8 @@ object AreaDownload {
         // T356 (ADR 0066): skipped only where a map stores the tile at its own depth; a map answers deeper elevation by
         // overzoom, so a z15 area inside a map to z11 skipped its elevation before.
         val held = runCatching { app.tiles.held }.getOrNull()
-        val inPack = when (item.route) {
+        // T434: a roads row keeps every z7 tile of its country, a map's too: B reads the rows' tiles alone (Holdings ROUTING).
+        val inPack = !io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area) && when (item.route) {
             AreaManifest.ROUTE_DEM -> held?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y) == true
             AreaManifest.ROUTE_OSM -> runCatching { app.tiles.packs }.getOrNull()?.osmFor(z, x, y) != null
             else -> false

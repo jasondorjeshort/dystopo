@@ -263,7 +263,7 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
         }
         Row(verticalAlignment = Alignment.CenterVertically) { // T366: the level's swatch and name, then the size
             row.level?.let { LevelSwatch(it); BasicText("${it.label} · ", style = TextStyle(color = Muted, fontSize = 12.sp)) }
-            BasicText(OfflineMapList.sizeText(row.bytes), style = TextStyle(color = Muted, fontSize = 12.sp))
+            BasicText(row.sizeLine ?: OfflineMapList.sizeText(row.bytes), style = TextStyle(color = Muted, fontSize = 12.sp)) // T434: an offer's size to get
         }
         // T342: "Use on this phone" on every map that opens, so whether it is used shows without opening the row.
         row.off?.let { off -> UseOnPhone(row.id, off, help) { onAction(USE_ON_PHONE) } }

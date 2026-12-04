@@ -195,6 +195,8 @@ object OfflineMapList {
         val level: DetailOutline.Level? = null,
         /** T421: the section it is listed under. */
         val section: Section = Section.YOURS,
+        /** T434: the line drawn in place of the size under the title (a roads offer's "About 32 MB to get"), null for the size. */
+        val sizeLine: String? = null,
     ) {
         /** The key a tap toggles in [Areas.detailOpen]: the record id for an area row (as T221's `POST /areas/ui?detail=`), else [id]. */
         val detailKey: String get() = if (id.startsWith(AREA)) recordId ?: id else id
@@ -205,6 +207,7 @@ object OfflineMapList {
             // T366: the level's key and its outline in the palette shown ([night]: the map's night style)
             "level" to level?.key, "outline" to level?.let { DetailOutline.look(it, night).json() + ("night" to night) },
             "section" to section.key, // T421
+            "sizeLine" to sizeLine, // T434
         )
     }
 
@@ -372,7 +375,7 @@ object OfflineMapList {
      */
     fun roadsOfferRow(o: io.github.jasondorjeshort.dystopo.routing.RoadsLayer.Offer): Row =
         Row(ROADS_OFFER + o.country, roadsTitle(o.name), 0L, NOT_ON_PHONE, Tone.PLAIN, listOf(ROADS_LINE, ROADS_OFFER_LINE, String.format(Locale.US, "About %s, %,d map tiles at zoom 7", aboutSize(o.bytes), o.tiles)),
-            listOf(roadsGet(o.bytes)), null, null, null, 0L, section = Section.APP)
+            listOf(roadsGet(o.bytes)), null, null, null, 0L, section = Section.APP, sizeLine = roadsOfferSize(o.bytes))
 
     /**
      * T434: a roads row on the phone: [areaRow]'s state, lines and actions (its parts' buttons, Retry, Remove) under its title, its first
@@ -692,6 +695,9 @@ object OfflineMapList {
     private fun boundsLine(b: List<Double>): String = String.format(Locale.US, "Bounds %.2f, %.2f to %.2f, %.2f", b[1], b[0], b[3], b[2])
 
     /** A row's size: "3.4 MB", "212 MB", "1.2 GB", "48 kB". */
+    /** T434: a roads offer's line under its title. */
+    fun roadsOfferSize(bytes: Long): String = "About ${aboutSize(bytes)} to get"
+
     fun sizeText(bytes: Long): String = if (bytes < 1_048_576) String.format(Locale.US, "%d kB", bytes / 1024) else DownloadStatus.sizeText(bytes)
 }
 

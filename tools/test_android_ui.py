@@ -821,3 +821,15 @@ with open(os.path.join(_app, "search", "CacheTiles.kt"), encoding="utf-8") as _f
     assert 'const val NAME = "map viewed earlier"' in _f.read() and re.search(ui.SEARCH_CACHE_ROW, "Lake  ·  map viewed earlier")
 print("test_android_ui (T439): ok")
 # end T439
+# T434: the roads-row step runs in the map half after search-cache; its words are the app's (OfflineMapList's roads strings).
+assert "roads-row" in ui.feature_half("map") and "roads-row" not in ui.feature_half("sky")
+assert ui.FEATURE_STEPS.index("roads-row") == ui.FEATURE_STEPS.index("search-cache") + 1
+with open(os.path.join(_app, "areas", "OfflineMapList.kt"), encoding="utf-8") as _f:
+    _oml = _f.read()
+assert 'const val ROADS = "Roads for long routes"' in _oml and 'fun roadsTitle(country: String): String = "$ROADS, $country"' in _oml
+assert 'const val ROADS_GET = "Get (about "' in _oml and f'const val ROADS_LINE = "{ui.ROADS_LINE}' in _oml
+assert re.search(ui.ROADS_TITLE, "Roads for long routes, United States of America") and re.search(ui.ROADS_GET, "Get (about 33 MB)")
+assert 'fun roadsOfferSize(bytes: Long): String = "About ${aboutSize(bytes)} to get"' in _oml and re.search(ui.ROADS_OFFER_SIZE, "About 32 MB to get")
+assert not re.search(ui.ROADS_GET, "Get (about 33 MB) now") and ui.ROADS_PROBE.startswith("around=46.7864,-121.7366")
+print("test_android_ui (T434): ok")
+# end T434

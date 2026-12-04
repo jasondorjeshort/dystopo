@@ -3605,8 +3605,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
@@ -3895,6 +3895,7 @@ def part_features(args):
                      ("settings", settings), ("search-tiles", lambda: search_tiles_step(dev, args)),  # T377
                      ("area-routes", lambda: area_routes_step(dev, args)),  # T432
                      ("search-cache", lambda: search_cache_step(dev, args)),  # T439
+                     ("roads-row", lambda: roads_row_step(dev, args)),  # T434
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
@@ -8063,6 +8064,151 @@ def search_cache_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T439
+
+# T434
+# --- features: the roads rows and the B file (T434, ADR 0073 "Its data, the roads rows"; ADR 0075) -----------------------------
+# On the wave's fixture (T377's: the Rainier pack off, a drawn area around Paradise recorded as a finished tile area, as an area
+# held from before T434 is; the online source a server that never answers): (1) Offline maps offers the United States' roads row
+# ("Roads for long routes, United States of America" with "Get (about N MB)", frame `roads-row-offer`) and nothing is started
+# without that tap (`GET /areas/download` runs nothing, `GET /areas/roads` records no row), `GET /route/status` `roads` reads
+# `missing` with the Get's size; (2) the row recorded as downloaded from the pack's own z7 tiles (`POST /areas/fixture/roads`,
+# nothing fetched) reads Saved under "Downloaded by the app" (frame `roads-row`), and B is built in the app's process
+# (`POST /route/build?roads=1`): `held`, its nodes, build time and peak heap; (3) the row removed, B reads `missing` again; (4) a
+# new area's tap (`POST /areas/download`, a disc at Paradise) records the United States' row behind it (`lastAreaStart.started`),
+# then the download is stopped and both are removed.
+ROADS_TITLE = r"^Roads for long routes, United States of America$"  # OfflineMapList.roadsTitle
+ROADS_GET = r"^Get \(about [\d.]+ (MB|GB)\)$"  # OfflineMapList.roadsGet
+ROADS_OFFER_SIZE = r"^About [\d.]+ (MB|GB) to get$"  # OfflineMapList.roadsOfferSize
+ROADS_LINE = "Major roads (motorways, trunk and primary roads) of the whole country"  # OfflineMapList.ROADS_LINE's start
+ROADS_PROBE = "around=46.7864,-121.7366&radiusM=800&detail=less&name=Roads%20probe"  # a disc at Paradise (areas.json rainier)
+
+
+def _roads_rows(srv):
+    """T434: `GET /areas/roads` (rows, offers, lastAreaStart)."""
+    _, r = srv.call("GET", "/areas/roads", timeout=60)
+    return r or {}
+
+
+def _roads_status(srv):
+    """T434: `GET /route/status` `roads`."""
+    _, st = srv.call("GET", "/route/status", timeout=60)
+    return (st or {}).get("roads") or {}
+
+
+def _offline_frame(dev, srv, title, frame, detail=None):
+    """T434: Offline maps open (the row [detail] opened, `POST /areas/ui?detail=`), scrolled until [title] is on screen (at most
+    eight swipes); the frame; the texts near it."""
+    srv.call("POST", "/areas/ui?open=1" + (f"&detail={urllib.parse.quote(detail, safe='')}" if detail else ""))
+    dev.wait_for(OFFLINE_YOURS, 15)
+    nodes = dev.nodes()
+    for _ in range(8):
+        n = dev.find(title, nodes)
+        if n:
+            w, h, _d = screen(dev)
+            if n["bounds"][1] < h * 0.8:
+                break
+        w, h, _d = screen(dev)
+        dev.shell("input", "swipe", str(w // 2), str(h * 5 // 6), str(w // 2), str(h * 5 // 12), "400")
+        time.sleep(1)
+        nodes = dev.nodes()
+    found = dev.find(title, nodes)
+    png = dev.screencap(frame)[0]
+    return found, png, dev.texts(nodes)
+
+
+def roads_row_step(dev, args):
+    """T434: the roads rows offered, saved and brought by a new area's tap; B built in the app (see the block's comment)."""
+    keys = ("state", "held", "tiles", "rows", "offers", "getBytes", "nodes", "edges", "fileBytes", "buildMs", "loadMs", "peakHeapBytes", "heapStartBytes", "estimateBytes", "error")
+
+    def clear_rows(srv):
+        for row in _roads_rows(srv).get("rows") or []:
+            srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
+
+    def body(fx):
+        srv, pack = fx["srv"], fx["pack"]
+        errors, out = [], {}
+        probe = None
+        try:
+            clear_rows(srv)
+            # (1) the area held from before: the row offered, nothing started without the tap
+            rr = _roads_rows(srv)
+            out["offers"] = rr.get("offers")
+            out["holders"] = rr.get("holders")
+            us = next((o for o in rr.get("offers") or [] if o.get("country") == "USA"), None)
+            if not us:
+                errors.append(f"the area held offers no United States roads row: {rr.get('offers')}")
+            _, dl = srv.call("GET", "/areas/download")
+            running = (dl or {}).get("state") in ("starting", "manifest", "tiles", "retry") and (dl or {}).get("running", True)
+            out["downloadBefore"] = {k: (dl or {}).get(k) for k in ("id", "name", "state")}
+            if rr.get("rows") or (running and (dl or {}).get("name") == "United States of America"):
+                errors.append(f"a roads row was started without a tap: rows {rr.get('rows')}, download {out['downloadBefore']}")
+            _, a = srv.call("GET", "/areas/rows", timeout=60)
+            offer_row = next((x for x in (a or {}).get("rows") or [] if x.get("id") == "app:roads:USA"), None)
+            out["offerRow"] = {k: (offer_row or {}).get(k) for k in ("id", "name", "state", "section", "bytes", "detail", "actions")}
+            if not offer_row or offer_row.get("section") != "app" or not re.match(ROADS_GET, ((offer_row.get("actions") or [""])[0])):
+                errors.append(f"no app row offers Get for the United States: {out['offerRow']}")
+            n, png, texts = _offline_frame(dev, srv, ROADS_GET, "roads-row-offer", detail="app:roads:USA")
+            out["offerPng"] = png
+            if not n or not dev.find(ROADS_TITLE, dev.nodes()) or not dev.find(ROADS_OFFER_SIZE, dev.nodes()):
+                errors.append(f"Offline maps shows no {ROADS_TITLE!r} with {ROADS_OFFER_SIZE!r} and, opened, {ROADS_GET!r} (texts: {texts[:40]})")
+            srv.call("POST", "/areas/ui?open=0")
+            st = _roads_status(srv)
+            out["statusMissing"] = {k: st.get(k) for k in keys}
+            if st.get("state") != "missing" or not st.get("getBytes"):
+                errors.append(f"GET /route/status roads is not missing with a Get size: {out['statusMissing']}")
+            # (2) the row as downloaded from the pack's z7 tiles; B built in the app's process
+            code, seeded = srv.call("POST", f"/areas/fixture/roads?pack={urllib.parse.quote(pack)}&country=USA", timeout=120)
+            out["seeded"] = {k: (seeded or {}).get(k) for k in ("id", "copied", "tilesOfRow", "bytes", "ms")} if code == 200 else {"code": code, "error": seeded}
+            if code != 200:
+                return fail(f"POST /areas/fixture/roads: {code} {seeded}", **out)
+            code, built = srv.call("POST", "/route/build?roads=1&wait=120000", timeout=180)
+            out["build"] = {k: (built or {}).get(k) for k in keys} | {"code": code, "detail": (built or {}).get("build")}
+            if code != 200 or (built or {}).get("state") != "held" or not (built or {}).get("nodes"):
+                errors.append(f"POST /route/build?roads=1 did not leave B held: {out['build']}")
+            _, a = srv.call("GET", "/areas/rows", timeout=60)
+            row = next((x for x in (a or {}).get("rows") or [] if x.get("recordId") == out["seeded"]["id"]), None)
+            out["row"] = {k: (row or {}).get(k) for k in ("id", "name", "state", "section", "bytes", "detail", "actions")}
+            if not row or not re.match(ROADS_TITLE, row.get("name") or "") or row.get("section") != "app" or row.get("state") != "Saved" \
+                    or not (row.get("detail") or [""])[0].startswith(ROADS_LINE) or "Remove" not in (row.get("actions") or []):
+                errors.append(f"the roads row is not listed as the app's, Saved, with its line and Remove: {out['row']}")
+            if any(x.get("id") == "app:roads:USA" for x in (a or {}).get("rows") or []):
+                errors.append("the United States is still offered with its row on the phone")
+            n, png, texts = _offline_frame(dev, srv, ROADS_TITLE, "roads-row")
+            out["png"] = png
+            if not n:
+                errors.append(f"Offline maps shows no {ROADS_TITLE!r} (texts: {texts[:30]})")
+            srv.call("POST", "/areas/ui?open=0")
+            # (3) removed: B has no tiles left
+            srv.call("DELETE", f"/areas/{out['seeded']['id']}", timeout=120)
+            st = _roads_status(srv)
+            out["statusAfterRemove"] = {k: st.get(k) for k in ("state", "tiles", "fileBytes")}
+            if st.get("state") != "missing" or st.get("fileBytes"):
+                errors.append(f"after the row's Remove B is not missing with no file: {out['statusAfterRemove']}")
+            # (4) a new area's tap brings the row, queued behind it
+            code, started = srv.call("POST", f"/areas/download?{ROADS_PROBE}", timeout=60)
+            probe = ((started or {}).get("download") or {}).get("id")
+            out["probe"] = {"code": code, "id": probe}
+            deadline = time.time() + 30
+            rr = {}
+            while time.time() < deadline:
+                rr = _roads_rows(srv)
+                if (rr.get("lastAreaStart") or {}).get("area") == probe:
+                    break
+                time.sleep(1)
+            out["lastAreaStart"] = rr.get("lastAreaStart")
+            out["rowsAfterTap"] = [{k: x.get(k) for k in ("country", "state", "id")} for x in rr.get("rows") or []]
+            if "USA" not in ((rr.get("lastAreaStart") or {}).get("started") or []) or not any(x.get("country") == "USA" for x in rr.get("rows") or []):
+                errors.append(f"a new area's tap did not bring the United States' row: {out['lastAreaStart']}, rows {out['rowsAfterTap']}")
+        finally:
+            srv.call("DELETE", "/areas/download")
+            if probe:
+                srv.call("DELETE", f"/areas/{probe}", timeout=120)
+            clear_rows(srv)
+            srv.call("POST", "/areas/ui?open=0")
+        return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T434
 
 if __name__ == "__main__":
     main()

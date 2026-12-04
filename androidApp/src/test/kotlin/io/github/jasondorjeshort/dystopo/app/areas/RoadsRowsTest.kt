@@ -77,6 +77,8 @@ class RoadsRowsTest {
         assertEquals(L.NOT_ON_PHONE, get.state)
         assertEquals(listOf("Get (about 76 MB)"), get.actions)
         assertEquals(0L, get.bytes, "an offer holds nothing")
+        assertEquals("About 76 MB to get", get.sizeLine)
+        assertNull(road.sizeLine)
         assertEquals(L.Section.APP, get.section)
         // Yours first, then the app's records, then the offers before the world overview.
         assertEquals(listOf(paradise.id, usRoads.id, null, null), rows.map { it.recordId })

@@ -645,7 +645,7 @@ object AreaRouting {
             val s = state
             val word = when {
                 h.ids.isEmpty() -> RoadsLayer.MISSING
-                s == null -> RoadsLayer.STALE
+                s == null -> if (fileFingerprint(app) == h.fingerprint) RoadsLayer.HELD else RoadsLayer.STALE // on disk, not yet opened this run
                 s.busy -> RoadsLayer.BUILDING
                 s.status == "refused" -> RoadsLayer.REFUSED
                 s.status == "error" -> RoadsLayer.ERROR
@@ -659,6 +659,19 @@ object AreaRouting {
                 heapStartBytes = s?.heapStartBytes, estimateBytes = s?.size?.estimateBytes, needBytes = s?.size?.estimateBytes?.takeIf { word == RoadsLayer.REFUSED },
                 fingerprint = h.fingerprint.takeIf { h.ids.isNotEmpty() }, builtFingerprint = s?.held?.fingerprint, error = s?.error,
             )
+        }
+
+        @Volatile private var fileMemo: Triple<Long, Long, String?>? = null
+
+        /** The fingerprint B's file was built for (read once per file length and time), null without a readable file. */
+        private fun fileFingerprint(app: DystopoApp): String? {
+            val f = file(app)
+            if (!f.isFile) return null
+            val m = fileMemo
+            if (m != null && m.first == f.length() && m.second == f.lastModified()) return m.third
+            val fp = runCatching { GraphTileFile.open(f.readBytes()).source.fingerprint }.getOrNull()
+            fileMemo = Triple(f.length(), f.lastModified(), fp)
+            return fp
         }
 
         /** `GET /route/status` `roads`'s build details (the last build or load this session). */
