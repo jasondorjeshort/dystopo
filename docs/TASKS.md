@@ -92,6 +92,7 @@ Two peaks that snap to one maximum (the Grandes Jorasses' points are within 300 
 **Owns:** `tools/android-ui.py`'s `viewshed`, `peaks-online` and `sky-agree` step functions and their tests in `tools/test_android_ui.py` (end block), the app lines a wrong behaviour needs (named in the report), `AgreeRoutes.kt`'s documented-fields list, `docs/reference/android-debug-routes.md` lines. After T434 (both edit `android-ui.py`; the end blocks stay separate).
 **Done when:** `features-sky` green on an emulator from `main` plus this branch, run whole (`-SweepThrough features-sky`); each change's reason in the report; `check` green.
 **Checks:** `{"commands":[["python","-I","tools/test_android_ui.py"]]}`
+**Status: merged 2026-12-04 (4d3bba8b).** Follow-ups: the debug server breaks off large answers (`/horizon`, 172 KB cut at 32 KB) and the adb forward needs restoring; the Horizon view draws only near names at the Aiguille du Midi (a ranking question for the owner; `sky-agree` no longer compares drawn far names); removing a kept online-peaks row leaves its tiles readable as "map viewed earlier"; T434's verifier saw `peaks-tiles` red once, not reproduced.
 
 ## Wave 55: the map data rework (ADR 0079; planned 2026-12-03 beside wave 54; the owner: "Lets look at wave 55 and try to get as much of it done as we can in preparation for that finishing later")
 
