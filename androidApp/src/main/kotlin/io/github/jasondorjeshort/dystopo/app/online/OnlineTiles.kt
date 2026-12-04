@@ -343,7 +343,7 @@ class OnlineTiles(
      */
     val widerOsm = WiderZoom { az, ax, ay ->
         (if (packCoversOsm(az, ax, ay)) packs.osmFor(az, ax, ay)?.tile(az, ax, ay)?.let(OnlineFetcher::gunzipIfNeeded) else null)
-            ?: fetcher.cachedOnly("osm", "$az/$ax/$ay.pbf")
+            ?: fetcher.cachedOnly("osm", "$az/$ax/$ay.pbf")?.takeUnless { io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(az, ax, ay) } // T434: a roads row's tile is routing data, never cut for the map
     }
 
     /**

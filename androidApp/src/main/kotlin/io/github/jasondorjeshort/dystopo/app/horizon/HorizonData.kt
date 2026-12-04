@@ -405,7 +405,7 @@ object HorizonData {
     private fun cachedVector(): ((Int, Int, Int) -> ByteArray?)? {
         val fetcher = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).fetcher }.getOrNull() ?: return null
         return { z, x, y ->
-            runCatching {
+            if (io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(z, x, y)) null else runCatching { // T434: a roads row's tiles are routing data, not the map viewed earlier
                 fetcher.cachedOnly(io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM, "$z/$x/$y.pbf")
                     ?.let(io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher::gunzipIfNeeded)
             }.getOrNull()

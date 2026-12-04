@@ -65,6 +65,22 @@ class RoadsLayerTest {
     }
 
     @Test
+    fun aRoadsRowPinsItsZoomSevenTilesAndNothingDeeperNorElevation() {
+        // T434's second fix: a cover pins the tiles under its deepest zoom too, so a country's row pinned all browsing in it.
+        val a = RoadsLayer.roadsArea(Countries.byCode("USA")!!)!!
+        val cover = io.github.jasondorjeshort.dystopo.areas.AreaPins.cover(a)
+        val deep = io.github.jasondorjeshort.dystopo.areas.AreaPins(listOf(cover))
+        val shallow = io.github.jasondorjeshort.dystopo.areas.AreaPins(listOf(cover), demTops = listOf(-1), shallow = listOf(true))
+        // Rainier's z7 tile and a z12 tile under it, south of Rainier (the two-maps part's "outside", 46.0 N 121.7 W).
+        assertTrue(shallow.isPinned("s/osm/7/20/45.pbf") && deep.isPinned("s/osm/7/20/45.pbf"))
+        assertTrue(deep.isPinned("s/osm/12/663/1457.pbf"), "the default keeps the deeper tiles")
+        assertFalse(shallow.isPinned("s/osm/12/663/1457.pbf"), "a roads row pins nothing deeper")
+        assertFalse(shallow.isPinned("s/dem/7/20/45.png"), "nor elevation")
+        assertTrue(deep.isPinned("s/osm/6/10/22.pbf"))
+        assertFalse(shallow.isPinned("s/osm/6/10/22.pbf"), "nor coarser")
+    }
+
+    @Test
     fun theFingerprintNamesTheTilesAndTheirVersions() {
         val a = RoadsLayer.fingerprint(listOf(3L, 1L, 2L), listOf("osm@1"))
         assertEquals(a, RoadsLayer.fingerprint(listOf(1L, 2L, 3L), listOf("osm@1")), "order does not count")

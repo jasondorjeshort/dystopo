@@ -88,7 +88,7 @@ object CacheTiles {
         val keys = ArrayList<String>()
         if (pre.isNotEmpty()) cache.forEachKey { k -> if (pre.any { k.startsWith(it) }) keys += k }
         val present = present(keys.asSequence(), pre) { z, x, y ->
-            covers.any { c -> c[z]?.contains(x, y) == true }.also { if (it) skipped++ }
+            (covers.any { c -> c[z]?.contains(x, y) == true } || io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(z, x, y)).also { if (it) skipped++ } // T434: a roads row's tiles are no map viewed earlier
         }.filterValues { it.isNotEmpty() }
         if (present.isEmpty()) return Found(null, pre, keys.size, skipped)
         val lists = LinkedHashMap<Int, List<Long>>()

@@ -145,6 +145,32 @@ object RoadsRows {
         }, "dystopo-roads-rows").apply { isDaemon = true }.start()
     }
 
+    /**
+     * After [removed] (an area, not a row) left the phone: each roads row not yet on the phone (no tile kept: waiting, queued,
+     * running, stopped) whose country no area left touches is removed too, its download stopped and its place in the queue
+     * dropped: a tap brought it for that area, and nothing else asks for it now. A row on the phone (whole or a part saved)
+     * stays until its own Remove (ADR 0073: removable and shared). Returns the ids removed (`GET /areas/roads` `lastRemoved`).
+     */
+    fun afterAreaRemoved(removed: Areas.Record): List<String> {
+        if (isRoadsRow(removed) || RoadsLayer.roadsOnly(removed.area)) return emptyList()
+        val all = Areas.all()
+        val unfinished = rows(all).filter { (r, _) -> !Areas.keptWhole(r) && !Areas.partsHeld(r) }
+        if (unfinished.isEmpty()) return emptyList()
+        val wanted = all.filter { r -> r.pack == null && r.opaque == null && countryOf(r) == null && !RoadsLayer.roadsOnly(r.area) && r.area.shape !is AreaShape.Box && !Areas.peakNames(r) }
+            .flatMap { runCatching { countriesOf(it.area) }.getOrDefault(emptyList()) }.toSet()
+        val gone = unfinished.filter { (_, c) -> c.code !in wanted }.map { it.first.id }
+        for (id in gone) {
+            AreaDownload.unqueue(id)
+            runCatching { Areas.remove(id) }.onFailure { Log.w(TAG, "roads for long routes: removing $id failed", it) }
+        }
+        if (gone.isNotEmpty()) lastRemoved = linkedMapOf("after" to removed.id, "removed" to gone, "at" to System.currentTimeMillis())
+        return gone
+    }
+
+    /** The last [afterAreaRemoved] that removed a row. */
+    @Volatile var lastRemoved: Map<String, Any?>? = null
+        private set
+
     /** The last [afterAreaStart]: the area, the countries it touches, those already held, those started (`GET /areas/roads`). */
     @Volatile var last: Map<String, Any?>? = null
         private set
@@ -157,5 +183,6 @@ object RoadsRows {
         "offers" to offers(records).map { it.json() },
         "holders" to holders(records).map { r -> linkedMapOf("id" to r.id, "name" to r.name, "countries" to runCatching { countriesOf(r.area) }.getOrNull()) },
         "lastAreaStart" to last,
+        "lastRemoved" to lastRemoved,
     )
 }

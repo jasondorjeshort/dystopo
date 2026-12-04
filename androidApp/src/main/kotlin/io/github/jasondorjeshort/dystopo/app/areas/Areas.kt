@@ -658,6 +658,7 @@ object Areas : VersionPins {
             if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
                 runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
             }
+            runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
             return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
         } finally {
             synchronized(this) { removals = removals.filter { it.record !== r } }
@@ -796,7 +797,7 @@ object Areas : VersionPins {
     }
 
     /** T386: what [current] was made from ([changed]): the pinned records' ids, then every cover (theirs, then navigation's). */
-    private class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>)
+    private class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList())
 
     @Volatile private var pinInputs = PinInputs(emptyList(), emptyList(), emptyList(), emptyList())
 
@@ -808,7 +809,7 @@ object Areas : VersionPins {
         awaitLoaded()
         val p = pinInputs
         val keep = p.covers.indices.filter { i -> i >= p.ids.size || p.ids[i] != id }
-        return AreaPins(keep.map { p.covers[it] }, keep.map { p.versions.getOrElse(it) { emptyMap() } }, keep.map { p.demTops.getOrNull(it) })
+        return AreaPins(keep.map { p.covers[it] }, keep.map { p.versions.getOrElse(it) { emptyMap() } }, keep.map { p.demTops.getOrNull(it) }, keep.map { p.shallow.getOrNull(it) == true })
     }
 
     /** T386: [pinsWithout] of [id], made again only when the pins changed (a new [current]), so a chunk's second ask sees new pins. */
@@ -931,10 +932,11 @@ object Areas : VersionPins {
         val versions = pinned.map { it.versions } + transient.values.map { it.second }
         // T434: an area at z7 alone (a roads row) holds no elevation: it pins none, so an area removed beside it leaves none behind.
         val demTops = pinned.map { r -> if (r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) -1 else r.area.demMaxZoom.takeIf { r.opaque == null } }
-        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops) // T386: before [current], which [pinnedByOthers] keys on
-        current = AreaPins(covers, versions, demTops)
+        val shallow = pinned.map { r -> r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area) } // T434: no deeper tile
+        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops, shallow) // T386: before [current], which [pinnedByOthers] keys on
+        current = AreaPins(covers, versions, demTops, shallow)
         // T421: the trip's stretch apart from the records, for its row's size ([tripBytes])
-        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops)
+        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops, shallow)
         transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all

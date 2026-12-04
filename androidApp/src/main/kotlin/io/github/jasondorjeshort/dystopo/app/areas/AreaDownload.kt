@@ -773,7 +773,7 @@ object AreaDownload {
         j.versionsAfter = now
         now[fetcher.serverKey]?.filterValues { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }?.let { Areas.saveManifest(m.copy(versions = it)) }
         if (before.isEmpty() || before == now) return
-        val pins = AreaPins(listOf(AreaPins.cover(j.area)))
+        val pins = AreaPins(listOf(AreaPins.cover(j.area)), shallow = listOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area))) // T434
         val derived = if (now.any { (k, v) -> before[k]?.get("dem").let { b -> b != null && b != v["dem"] } }) fetcher.dropDerived { z, x, y -> pins.contains(z, x, y) } else 0
         j.refreshDropped = derived + Areas.dropUnheld() + dropOtherSources(j, before.keys - now.keys, pins)
         Log.i(Areas.TAG, "area ${j.name} refreshed from $before to $now: ${j.refreshDropped} old tiles deleted")
@@ -787,7 +787,7 @@ object AreaDownload {
     private fun dropOtherSources(j: Job, gone: Set<String>, cover: AreaPins): Int {
         if (gone.isEmpty()) return 0
         val others = Areas.all().filter { it.id != j.id && it.pinned && it.pack == null && it.versions.keys.any { k -> k in gone } }
-        val keep = gone.associateWith { src -> AreaPins(others.filter { src in it.versions.keys }.map { AreaPins.cover(it.area) }) }
+        val keep = gone.associateWith { src -> others.filter { src in it.versions.keys }.let { o -> AreaPins(o.map { AreaPins.cover(it.area) }, shallow = o.map { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(it.area) }) } } // T434
         return OnlineService.get(app).cache.clearWhere { k ->
             val src = k.substringBefore('/')
             val held = keep[src] ?: return@clearWhere false
