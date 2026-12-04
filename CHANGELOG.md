@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-04
+
+- T436: A sweep fitness line for B (ADR 0073, task 5)
+
 ### 2026-12-03
 
 - T444: The pure want: the record, the asks, the union, the import (ADR 0079, items 1 to 4; the specification's pass 1)
