@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.double
@@ -14,12 +15,16 @@ import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.CellLedgerFormat
+import io.github.jasondorjeshort.dystopo.areas.CellRecord
+import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.server.LiveTiles
 import io.github.jasondorjeshort.dystopo.server.reportJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import java.io.File
 
 /**
  * T140 (ADR 0041): plans an area of interest without the network: a polygon from `--ring` (repeat it for holes and
@@ -32,10 +37,17 @@ import kotlinx.serialization.json.JsonElement
  * T157: a range may cap the DEM below its top (`8-14/13`: elevation to z13, vector to z14), and the default ranges are the
  * three details (`8-13`, `8-14/13`, `8-15`: less, medium, full; `detail` names each, with the area's `id` and
  * `manifestVersion` at that range).
+ * T443: `--area <name>` plans a named area of `areas.json` (its box drawn as a polygon, the kind cells serve; a box area
+ * itself is a region pack, ADR 0060); `--cells` adds a `cells` block for the last range: the area's tiles as ADR 0060's
+ * cells ([Cells]), per route and zoom the cells, whole cells, tiles and bytes per cell, the bytes measured from the tile
+ * cache where it holds the tile (`live/<version>` for the DEM, `openfreemap/<build>` for vector) and estimated where not,
+ * the journal's size for one record per cell, and `withinSizes` (proposal 0060's "what would change": false when a whole
+ * DEM cell passes 8 MB or a typical whole vector cell is under 50 kB, [sizeFailures]).
  *
  * ```
  * devtool area-plan --around 46.786,-121.735 --radius 5km
  * devtool area-plan --ring "46.77,-121.76;46.77,-121.71;46.80,-121.71;46.80,-121.76" --ranges 8-13,8-15
+ * devtool area-plan --area rainier --cells
  * ```
  */
 class AreaPlanCommand : CliktCommand(name = "area-plan") {
@@ -50,6 +62,10 @@ class AreaPlanCommand : CliktCommand(name = "area-plan") {
     private val demMinZoom by option("--dem-min-zoom", help = "the lowest DEM zoom (contours sample coarser zooms than they show)").int().default(LiveTiles.LIVE_MIN_ZOOM)
     private val margin by option("--margin", help = "tiles of margin at every zoom").int().default(1)
     private val name by option("--name", help = "the area's name")
+    private val areaName by option("--area", help = "a named area from areas.json (its box planned as a drawn polygon)")
+    private val cells by option("--cells", help = "add the last range's cells (ADR 0060): cells, tiles and bytes per cell per route and zoom, measured from the tile cache where it has the tiles, and withinSizes").flag()
+    private val cacheDir by option("--cache", help = "the tile cache to measure cell bytes from (default \$DYSTOPO_CACHE, else cache/)")
+    private val sourceKey by option("--source-key", help = "the source key the cells and the journal's records carry").default("10.0.2.2_8765")
 
     override fun run() {
         val zoomRanges = ranges.split(',').filter { it.isNotBlank() }.map { parseRange(it) }
@@ -101,6 +117,11 @@ class AreaPlanCommand : CliktCommand(name = "area-plan") {
                 "radiusM" to (s as? AreaShape.Corridor)?.bufferM, "json" to base.json(),
             ),
             "plans" to plans,
+            "cells" to if (cells) {
+                val (zs, demCap) = zoomRanges.last()
+                val area = base.withZooms(zs.first, zs.last, demCap)
+                cellsReport(area, minOf(demMinZoom, area.demTop)..minOf(area.demTop, LiveTiles.LIVE_MAX_ZOOM), area.osmZooms(LiveTiles.OSM_MAX_ZOOM))
+            } else null,
             "estimate" to "bytes per tile as AreaManifest.estimate (DEM 160 kB; vector by zoom); mb is 10^6 bytes, mib 2^20",
             // T152: the phone's tile cache index (the one per-tile structure left); said in `pastHeapLimit`, never a refusal.
             "heapLimit" to linkedMapOf(
@@ -112,14 +133,21 @@ class AreaPlanCommand : CliktCommand(name = "area-plan") {
     }
 
     private fun shape(zs: IntRange): AreaOfInterest {
-        if (rings.isNotEmpty() && around != null) throw UsageError("use --ring or --around, not both")
+        if (listOf(rings.isNotEmpty(), around != null, areaName != null).count { it } > 1) throw UsageError("use one of --ring, --around and --area")
+        areaName?.let { n ->
+            val areas = Areas.load()
+            val a = areas[n] ?: throw UsageError(Areas.unknownAreaMessage(n, areas))
+            val (w, s, e, nn) = a.bbox
+            if (w > e) throw UsageError("area '$n' crosses the antimeridian; area-plan plans one polygon")
+            return AreaOfInterest.fromQuery(mapOf("ring" to "$s,$w;$s,$e;$nn,$e;$nn,$w", "bufferM" to buffer.toString(), "minZoom" to zs.first.toString(), "maxZoom" to zs.last.toString(), "name" to (name ?: n)))
+        }
         if (around != null) {
             val c = around!!.split(',').map { it.trim().toDoubleOrNull() }
             if (c.size != 2 || c.any { it == null }) throw UsageError("--around must be lat,lon")
             val r = radius ?: throw UsageError("--around needs --radius")
             return AreaOfInterest.around(AreaPoint(c[0]!!, c[1]!!), radiusM(r), zs.first, zs.last, name)
         }
-        if (rings.isEmpty()) throw UsageError("give --ring lat,lon;lat,lon;lat,lon (repeatable) or --around lat,lon --radius 5km")
+        if (rings.isEmpty()) throw UsageError("give --ring lat,lon;lat,lon;lat,lon (repeatable), --around lat,lon --radius 5km or --area <name>")
         return AreaOfInterest.fromQuery(buildMap {
             put("ring", rings.joinToString("|"))
             put("bufferM", buffer.toString())
@@ -129,7 +157,124 @@ class AreaPlanCommand : CliktCommand(name = "area-plan") {
         })
     }
 
+    /**
+     * T443: the `cells` block for [area] with DEM tiles at [dem] and vector tiles at [osm] (see the class comment). A tile
+     * the cache holds counts its file's bytes (vector as the phone stores it, gunzipped); one it lacks counts
+     * `AreaManifest.estimate`. A cell's whole size is the mean of its measured tiles times its tiles on a side squared.
+     */
+    private fun cellsReport(area: AreaOfInterest, dem: IntRange, osm: IntRange?): Map<String, Any?> {
+        val t0 = System.nanoTime()
+        val root = File(cacheDir ?: System.getenv("DYSTOPO_CACHE") ?: "cache")
+        val osmBuild = runCatching {
+            val tiles = MiniJson.parseObject(File(root, "openfreemap/planet.json").readText())["tiles"] as List<*>
+            tiles.first().toString().substringBeforeLast("/{z}").substringAfterLast('/')
+        }.getOrNull()
+        // Route to (the folder under the cache, null when unknown; the tiles' extension).
+        val dirs: Map<String, Pair<String?, String>> = mapOf(
+            AreaManifest.ROUTE_DEM to ("live/${LiveTiles.CACHE_VERSION}" to "png"),
+            AreaManifest.ROUTE_OSM to (osmBuild?.let { "openfreemap/$it" } to "pbf"),
+        )
+        val items = AreaManifest.tileItems(area, dem, osm, margin)
+        val set = Cells.ofItems(sourceKey, items)
+        val versions = mapOf(AreaManifest.ROUTE_DEM to LiveTiles.CACHE_VERSION, AreaManifest.ROUTE_OSM to (osmBuild ?: ""))
+        val now = System.currentTimeMillis()
+        val zooms = sortedMapOf<String, java.util.TreeMap<Int, ZoomCells>>()
+        var ledgerBytes = CellLedgerFormat.HEADER_BYTES.toLong()
+        var recordMax = 0
+        set.forEach { c ->
+            val k = c.key
+            val (dir, ext) = dirs[k.route] ?: (null to "")
+            val zc = zooms.getOrPut(k.route) { java.util.TreeMap() }.getOrPut(k.z) { ZoomCells(k.side) }
+            var bytes = 0L
+            var measured = 0
+            var measuredBytes = 0L
+            c.forEachTile { x, y ->
+                val f = dir?.let { File(root, "$it/${k.z}/$x/$y.$ext") }
+                val len = if (f != null && f.isFile) f.length() else -1L
+                if (len >= 0) { measured++; measuredBytes += len; bytes += len } else bytes += AreaManifest.estimate(k.route, k.z)
+            }
+            zc.add(c.tiles, c.whole, bytes, measured, measuredBytes)
+            val rb = CellLedgerFormat.recordBytes(CellRecord(k, versions[k.route].orEmpty(), now))
+            ledgerBytes += rb
+            recordMax = maxOf(recordMax, rb)
+        }
+        val perRoute = zooms.mapValues { (_, byZoom) ->
+            val all = byZoom.values
+            val cellsN = all.sumOf { it.cells }
+            val bytes = all.sumOf { it.bytes }
+            linkedMapOf(
+                "cells" to cellsN, "wholeCells" to all.sumOf { it.whole }, "tiles" to all.sumOf { it.tiles }, "measuredTiles" to all.sumOf { it.measured },
+                "bytes" to bytes, "bytesPerCell" to if (cellsN > 0) bytes / cellsN else 0L,
+                "perZoom" to byZoom.mapKeys { it.key.toString() }.mapValues { it.value.json() },
+            )
+        }
+        val failures = sizeFailures(zooms)
+        return linkedMapOf(
+            "zooms" to listOf(area.minZoom, area.maxZoom), "demZooms" to listOf(dem.first, dem.last), "osmZooms" to osm?.let { listOf(it.first, it.last) },
+            "sourceKey" to sourceKey,
+            "key" to "(source, route, z, x >> k, y >> k): k ${Cells.DEM_SHIFT} for dem (4 by 4, a 16-bit mask), ${Cells.VECTOR_SHIFT} for other routes (8 by 8, 64-bit), 0 below z${Cells.MIN_CELL_ZOOM}",
+            "order" to "zoom ascending, then route, then source, then cell rows top to bottom, each left to right",
+            "measuredFrom" to dirs.mapValues { it.value.first }, // relative to the tile cache
+            "cells" to set.size, "tiles" to set.tileCount,
+            "perRoute" to perRoute,
+            "ledger" to linkedMapOf("records" to set.size, "bytes" to ledgerBytes, "recordBytesMean" to if (set.size > 0) (ledgerBytes - CellLedgerFormat.HEADER_BYTES) / set.size else 0, "recordBytesMax" to recordMax),
+            "withinSizes" to failures.isEmpty(), "sizeFailures" to failures,
+            "sizeRule" to "false when a whole DEM cell (mean measured tile bytes x 16) passes ${DEM_CELL_MAX / 1_000_000} MB at any zoom from z${Cells.MIN_CELL_ZOOM}, or a typical whole vector cell (the zoom's mean, x 64) is under ${VECTOR_CELL_MIN / 1000} kB; MB and kB are 10^6 and 10^3 bytes",
+            "ms" to (System.nanoTime() - t0) / 1_000_000,
+        )
+    }
+
+    /** T443: one route and zoom's cells as [cellsReport] counts them. */
+    class ZoomCells(val side: Int) {
+        var cells = 0; var whole = 0; var tiles = 0L; var measured = 0L; var bytes = 0L; var maxCellBytes = 0L
+        var measuredBytes = 0L; var wholeCellSum = 0.0; var wholeCellN = 0; var maxWholeCell = 0L
+
+        fun add(cellTiles: Int, isWhole: Boolean, cellBytes: Long, cellMeasured: Int, cellMeasuredBytes: Long) {
+            cells++; if (isWhole) whole++; tiles += cellTiles; measured += cellMeasured; bytes += cellBytes; measuredBytes += cellMeasuredBytes
+            maxCellBytes = maxOf(maxCellBytes, cellBytes)
+            if (cellMeasured > 0) {
+                val w = cellMeasuredBytes.toDouble() / cellMeasured * side * side
+                wholeCellSum += w; wholeCellN++; maxWholeCell = maxOf(maxWholeCell, Math.round(w))
+            }
+        }
+
+        /** The mean whole cell over the cells with a measured tile; null when none was measured. */
+        val wholeCellBytes: Long? get() = if (wholeCellN > 0) Math.round(wholeCellSum / wholeCellN) else null
+
+        fun json() = linkedMapOf(
+            "side" to side, "cells" to cells, "wholeCells" to whole, "tiles" to tiles, "measuredTiles" to measured,
+            "bytes" to bytes, "bytesPerCell" to if (cells > 0) bytes / cells else 0L, "maxCellBytes" to maxCellBytes,
+            "meanTileBytes" to if (measured > 0) measuredBytes / measured else null,
+            "wholeCellBytes" to wholeCellBytes, "maxWholeCellBytes" to if (wholeCellN > 0) maxWholeCell else null,
+        )
+    }
+
     companion object {
+        /** T443: proposal 0060's limits: a DEM cell past this, or a typical vector cell under [VECTOR_CELL_MIN], calls for other sizes. */
+        const val DEM_CELL_MAX = 8_000_000L
+        const val VECTOR_CELL_MIN = 50_000L
+
+        /**
+         * T443: the reasons the cell sizes fail proposal 0060's "what would change" line, empty when they hold. Judged from
+         * z10 (below, a tile is its own cell) on whole cells extrapolated from measured tiles (an edge cell's few tiles say
+         * nothing of the size): the DEM by its largest whole cell, vector by each zoom's mean (the proposal's "typical
+         * ground"). A zoom with no tile measured is not judged. The one function to change if the coordinator rules
+         * another reading.
+         */
+        fun sizeFailures(zooms: Map<String, Map<Int, ZoomCells>>): List<String> {
+            val out = ArrayList<String>()
+            for ((route, byZoom) in zooms) for ((z, zc) in byZoom) {
+                if (z < Cells.MIN_CELL_ZOOM || zc.wholeCellN == 0) continue
+                if (route == AreaManifest.ROUTE_DEM) {
+                    if (zc.maxWholeCell > DEM_CELL_MAX) out += "dem z$z: a whole cell of ${zc.maxWholeCell} bytes passes $DEM_CELL_MAX"
+                } else {
+                    val w = zc.wholeCellBytes!!
+                    if (w < VECTOR_CELL_MIN) out += "$route z$z: a typical whole cell of $w bytes is under $VECTOR_CELL_MIN"
+                }
+            }
+            return out
+        }
+
         /** T157: `min-max` or `min-max/demMax` as the zooms and the DEM cap (null for none). */
         fun parseRange(r: String): Pair<IntRange, Int?> {
             val parts = r.trim().split('/')

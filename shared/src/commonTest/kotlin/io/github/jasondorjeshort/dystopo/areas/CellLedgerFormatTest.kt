@@ -1,0 +1,164 @@
+package io.github.jasondorjeshort.dystopo.areas
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** T443: the ledger's journal: a round trip, a torn tail, a compaction, a version mismatch, two versions of one cell. */
+class CellLedgerFormatTest {
+    private val src = "10.0.2.2_8765"
+    private fun key(i: Int, route: String = AreaManifest.ROUTE_OSM, z: Int = 14) = CellKey(src, route, z, 300 + i, 700 + i / 3)
+
+    private fun journal(records: List<CellRecord>): ByteArray {
+        val sink = ByteArrayLedgerSink()
+        CellLedgerFormat.writeHeader(sink)
+        for (r in records) CellLedgerFormat.append(sink, r)
+        return sink.toByteArray()
+    }
+
+    private fun readAll(bytes: ByteArray): Pair<CellLedgerFormat.ReadResult, List<CellRecord>> {
+        val out = ArrayList<CellRecord>()
+        val res = CellLedgerFormat.read(ByteArrayLedgerSource(bytes)) { out += it }
+        return res to out
+    }
+
+    private val sample = listOf(
+        CellRecord(key(0), "20261122_124456_pt", 1_764_700_000_000L),
+        CellRecord(key(1, AreaManifest.ROUTE_DEM, 13), "best-v2.3f9a", 1_764_700_000_500L, failures = 2),
+        CellRecord(key(2, z = 9), "", 0L, failures = 0, removed = true),
+        CellRecord(key(3), "v", 5L, listingId = ByteArray(16) { it.toByte() }, tileHashes = ByteArray(64 * 16) { (it * 7).toByte() }),
+        CellRecord(CellKey("pässe-ünïcode", "osm", 30, Int.MAX_VALUE, Int.MAX_VALUE), "é", Long.MAX_VALUE, Int.MAX_VALUE),
+    )
+
+    @Test
+    fun roundTrip() {
+        val bytes = journal(sample)
+        val (res, back) = readAll(bytes)
+        assertEquals(CellLedgerFormat.Status.OK, res.status)
+        assertEquals(sample, back)
+        assertEquals(sample.size.toLong(), res.records)
+        assertEquals(bytes.size.toLong(), res.validBytes)
+        assertEquals(0L, res.droppedBytes)
+        assertEquals(bytes.size, CellLedgerFormat.HEADER_BYTES + sample.sumOf { CellLedgerFormat.recordBytes(it) })
+        assertNull(back[0].listingId) // none written, none read
+        assertEquals(16, back[3].listingId!!.size)
+    }
+
+    @Test
+    fun aTypicalRecordIsSmall() {
+        val r = CellRecord(key(0), "20261122_124456_pt", 1_764_700_000_000L)
+        // 8 frame + flags 1 + source 14 + route 4 + z 1 + cx 2 + cy 2 + version 19 + fetchedAt 6 + failures 1 + 2 reserved.
+        assertEquals(60, CellLedgerFormat.recordBytes(r))
+    }
+
+    @Test
+    fun aTornTailIsCutAtTheLastWholeRecord() {
+        val bytes = journal(sample)
+        val whole = CellLedgerFormat.HEADER_BYTES + sample.dropLast(1).sumOf { CellLedgerFormat.recordBytes(it) }
+        // Every truncation inside the last record reads the records before it and no more.
+        for (cut in whole until bytes.size) {
+            val (res, back) = readAll(bytes.copyOf(cut))
+            if (cut == whole) assertEquals(CellLedgerFormat.Status.OK, res.status) else assertEquals(CellLedgerFormat.Status.TORN_TAIL, res.status, "cut $cut")
+            assertEquals(sample.dropLast(1), back, "cut $cut")
+            assertEquals(whole.toLong(), res.validBytes)
+            assertEquals((cut - whole).toLong(), res.droppedBytes)
+            assertTrue(res.usable)
+        }
+        // A flipped byte in the last payload fails its CRC: dropped, never misread.
+        val flipped = bytes.copyOf().also { it[it.size - 3] = (it[it.size - 3].toInt() xor 0x40).toByte() }
+        val (res, back) = readAll(flipped)
+        assertEquals(CellLedgerFormat.Status.TORN_TAIL, res.status)
+        assertEquals(sample.dropLast(1), back)
+        assertEquals(whole.toLong(), res.validBytes)
+        // Garbage after the records (a length past the limit) is a torn tail too.
+        val junk = bytes + byteArrayOf(0x7F, 0x7F, 0x7F, 0x7F, 1, 2, 3, 4, 5)
+        val (res2, back2) = readAll(junk)
+        assertEquals(CellLedgerFormat.Status.TORN_TAIL, res2.status)
+        assertEquals(sample, back2)
+        assertEquals(bytes.size.toLong(), res2.validBytes)
+        assertEquals(9L, res2.droppedBytes)
+        // Appending after cutting at validBytes reads whole again.
+        val sink = ByteArrayLedgerSink()
+        val kept = flipped.copyOf(res.validBytes.toInt())
+        sink.write(kept, 0, kept.size)
+        CellLedgerFormat.append(sink, sample.last())
+        assertEquals(sample, readAll(sink.toByteArray()).second)
+    }
+
+    @Test
+    fun aFrameThatChecksButDoesNotParseIsDropped() {
+        // A valid CRC over a payload that ends inside a string: a writer bug, still never misread.
+        val payload = byteArrayOf(0, 20, 'a'.code.toByte())
+        val frame = ByteArray(8 + payload.size)
+        frame[3] = payload.size.toByte()
+        val crc = Crc32.of(payload, 0, payload.size)
+        for (i in 0 until 4) frame[4 + i] = ((crc ushr (24 - 8 * i)) and 0xFF).toByte()
+        payload.copyInto(frame, 8)
+        val bytes = journal(sample.take(2)) + frame
+        val (res, back) = readAll(bytes)
+        assertEquals(CellLedgerFormat.Status.TORN_TAIL, res.status)
+        assertEquals(sample.take(2), back)
+    }
+
+    @Test
+    fun theCrcIsIeee() {
+        val s = "123456789".encodeToByteArray()
+        assertEquals(0xCBF43926L, Crc32.of(s, 0, s.size))
+    }
+
+    @Test
+    fun aVersionMismatchOrAnotherFileIsRebuiltNotRead() {
+        val bytes = journal(sample)
+        val other = bytes.copyOf().also { it[7] = 2 } // the header's version: 2
+        val (res, back) = readAll(other)
+        assertEquals(CellLedgerFormat.Status.VERSION_MISMATCH, res.status)
+        assertEquals(2, res.foundVersion)
+        assertTrue(back.isEmpty())
+        assertFalse(res.usable)
+        assertEquals(0L, res.validBytes)
+        val notOurs = bytes.copyOf().also { it[0] = 'X'.code.toByte() }
+        assertEquals(CellLedgerFormat.Status.NOT_A_LEDGER, readAll(notOurs).first.status)
+        assertEquals(CellLedgerFormat.Status.EMPTY, readAll(ByteArray(0)).first.status)
+        assertEquals(CellLedgerFormat.Status.EMPTY, readAll(bytes.copyOf(5)).first.status) // a torn header
+        assertTrue(readAll(ByteArray(0)).first.usable)
+        // compact writes nothing for a ledger it must not read.
+        val sink = ByteArrayLedgerSink()
+        val c = CellLedgerFormat.compact({ ByteArrayLedgerSource(other) }, sink)
+        assertEquals(CellLedgerFormat.Status.VERSION_MISMATCH, c.read.status)
+        assertEquals(0, sink.size)
+    }
+
+    @Test
+    fun twoRecordsForOneKeyAndACompaction() {
+        val k = key(0)
+        val j = key(1)
+        val records = listOf(
+            CellRecord(k, "v1", 100L),
+            CellRecord(j, "v1", 110L),
+            CellRecord(k, "v1", 120L, failures = 1), // replaces k@v1 whole
+            CellRecord(k, "v2", 200L), // a second version of k: both stand
+            CellRecord(j, "v1", 0L, removed = true), // j@v1 gone
+            CellRecord(key(2), "v1", 300L),
+            CellRecord(key(2), "v1", 310L),
+        )
+        val bytes = journal(records) + byteArrayOf(0, 0, 0) // and a torn tail
+        var opened = 0
+        val sink = ByteArrayLedgerSink()
+        val c = CellLedgerFormat.compact({ opened++; ByteArrayLedgerSource(bytes) }, sink)
+        assertEquals(2, opened) // two streamed passes, nothing held but one entry per (key, version)
+        assertEquals(CellLedgerFormat.Status.TORN_TAIL, c.read.status)
+        assertEquals(3L, c.kept)
+        assertEquals(3L, c.superseded) // k@v1 at 100, j@v1 at 110, key(2)@v1 at 300
+        assertEquals(1L, c.removed)
+        val (res, back) = readAll(sink.toByteArray())
+        assertEquals(CellLedgerFormat.Status.OK, res.status)
+        assertEquals(listOf(records[2], records[3], records[6]), back) // in the order of their last write
+        assertEquals(sink.size.toLong(), c.bytesWritten)
+        // Compacting a compacted ledger changes nothing.
+        val again = ByteArrayLedgerSink()
+        CellLedgerFormat.compact({ ByteArrayLedgerSource(sink.toByteArray()) }, again)
+        assertTrue(sink.toByteArray().contentEquals(again.toByteArray()))
+    }
+}
