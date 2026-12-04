@@ -144,8 +144,8 @@ class SourceRegistryTest {
         assertEquals(setOf("swissalti3d"), swiss.products.map { it.footprint }.toSet())
         assertEquals("catalogue", swiss.access)
         assertEquals(listOf("geoid18", "geoid18-prvi", "geoid12b-alaska", "geoid12b-hawaii"), registry.getValue("3dep").dem!!.geoids)
-        // The three fixed sources have footprints; the growing ones are ongoing until T446c measures them.
-        assertEquals(listOf("copernicus", "3dep", "swissalti3d"), dems.filter { it.dem!!.lifecycle == "fixed" }.map { it.id })
+        // T446c: fixed by the 99 percent rule (ADR 0079 item 8 as amended); the others under it, or without a mask, are ongoing.
+        assertEquals(listOf("copernicus", "3dep", "swissalti3d", "bev-als-dtm"), dems.filter { it.dem!!.lifecycle == "fixed" }.map { it.id })
     }
 
     @Test
