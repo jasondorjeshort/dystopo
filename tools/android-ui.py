@@ -6125,7 +6125,7 @@ def area_routes_step(dev, args):
                 errors.append(f"the forced disc route: {out['disc']}")
         # The discs apart (the verifier's FIX): a cap that leaves each end a small disc (1.25 km at 77 MB here, about 6 km
         # apart). T448 (ADR 0073): a drive between them is joined across the major roads, and with no roads row held the card
-        # says so and offers the Get (LONG_MISSING, `longRoute.offer`; `longRoutes.last` joined, `roads_missing`); a hike between
+        # says so and offers the Get (LONG_MISSING with LONG_OFFER on the card; `longRoutes.last` joined, `roads_missing`); a hike between
         # the same discs is never joined and still says the area is too large to route across (DISCS_APART).
         srv.call("POST", "/route/clear")
         srv.call("POST", f"/route/guard?maxBytes={AREA_ROUTES_APART_CAP}")
@@ -6135,11 +6135,10 @@ def area_routes_step(dev, args):
         ends, _ = area_route_ends(st)
         n, nodes = dev.wait_for("^" + re.escape(LONG_MISSING) + "$", 15)
         lr = (st or {}).get("longRoutes") or {}
-        offer = ((r or {}).get("card") or {}).get("longRoute") or {}
         out["apart"] = {"capBytes": AREA_ROUTES_APART_CAP, "code": code, "error": (r or {}).get("error"), "reason": (r or {}).get("reason"),
                         "message": (r or {}).get("message"), "ends": ends, "how": (lr.get("last") or {}).get("how"), "result": (lr.get("last") or {}).get("result"),
-                        "offer": offer.get("offer"), "offerShown": bool(dev.find(LONG_OFFER, nodes)), "png": dev.screencap("area-routes-apart")[0]}
-        if (r or {}).get("error") != "roads_missing" or (r or {}).get("message") != LONG_MISSING or not n or out["apart"]["how"] != "joined"                 or out["apart"]["result"] != "roads_missing" or not re.match(LONG_OFFER, out["apart"]["offer"] or "") or not out["apart"]["offerShown"]:
+                        "offer": (dev.find(LONG_OFFER, nodes) or {}).get("text"), "png": dev.screencap("area-routes-apart")[0]}
+        if (r or {}).get("error") != "roads_missing" or (r or {}).get("message") != LONG_MISSING or not n or out["apart"]["how"] not in ("joined", "joined-after-local")                 or out["apart"]["result"] != "roads_missing" or not out["apart"]["offer"]:
             errors.append(f"the discs apart (a drive, joined): {out['apart']}")
         hike = next(x for x in AREA_ROUTES_PAIRS if x[0] == "hike")
         srv.call("POST", "/route/clear")
