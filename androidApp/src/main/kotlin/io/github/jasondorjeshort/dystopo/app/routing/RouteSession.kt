@@ -797,7 +797,7 @@ object RouteSession {
         // T276: the computations an everyday route must not start (unchanged while one is shown).
         "computed" to linkedMapOf("water" to RouteWater.computed, "exposure" to RouteExposure.computed, "bestStart" to RouteBestStart.computed),
         "start" to start?.let { listOf(it.latitude, it.longitude) }, "end" to end?.let { listOf(it.latitude, it.longitude) },
-        "longPresses" to longPresses, "overlayFeatures" to overlay.features, "overlayStyles" to overlay.styles, // T448 "overlayInstalled" to overlay.installedOnStyle,
+        "longPresses" to longPresses, "overlayFeatures" to overlay.features, "overlayStyles" to overlay.styles, "overlayInstalled" to overlay.installedOnStyle, // T448: overlayStyles
         "summary" to plan?.let { PaceSettings.headline(it) }, "lastFile" to lastFile?.path,
         "cardHidden" to (io.github.jasondorjeshort.dystopo.app.nav.NavSession.active && phase != "idle"), // T65: hidden while navigating
         "via" to plan?.via?.map { it.first }, // T49: trail names

@@ -848,5 +848,6 @@ assert [n for n, _r in ui.LONG_MAPS] == ["Nisqually tiles", "US 12 tiles"] and a
 _w, _s, _e, _n = (-121.95, 46.68, -121.45, 46.98)  # the Rainier pack's bounds: every fixture point is inside it
 for _lat, _lon in [ui.LONG_NISQUALLY, ui.LONG_US12, ui.LONG_PARADISE] + [tuple(map(float, q.split(","))) for _n2, r in ui.LONG_MAPS for q in r.split(";")]:
     assert _s <= _lat <= _n and _w <= _lon <= _e, (_lat, _lon)
+assert f'ROADS_MISSING_SENTENCE = "{ui.LONG_MISSING}"' in _lr and re.search(ui.LONG_OFFER, "Roads for long routes: Get (about 32 MB)")  # T448 FIX: area-routes' discs apart
 print("test_android_ui (T448): ok")
 # end T448

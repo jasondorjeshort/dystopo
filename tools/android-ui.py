@@ -6054,6 +6054,8 @@ DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this ph
 DISCS_APART = ("This area is too large to route across on this phone; routes work near each end. Plan between closer points or "
                "download a smaller area")  # AreaRouting.DISCS_APART (the verifier's FIX)
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
+LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
+LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine
 
 
 def area_route_ends(status):
@@ -6068,7 +6070,7 @@ def area_routes_step(dev, args):
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
     own graph (`GET /route/status` `areaRouting.last.ends` layer `area`; the area's `buildMs`, `peakHeapBytes`, `tiles`,
     `nodes`); then, with `POST /route/guard?maxBytes=` one byte under the area graph's estimate, the drive routes on end
-    discs (layer `disc` with their `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join and the card says DISCS_APART
+    discs (layer `disc` with their `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says DISCS_APART
     (reason `discs-apart`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
     (`area-routes-drive`, `-hike`, `-edge`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
@@ -6122,19 +6124,33 @@ def area_routes_step(dev, args):
             if code != 200 or not ends or any(e[0] != "disc" or not e[1] for e in ends):
                 errors.append(f"the forced disc route: {out['disc']}")
         # The discs apart (the verifier's FIX): a cap that leaves each end a small disc (1.25 km at 77 MB here, about 6 km
-        # apart): no path on the phone's network, and the card says the area is too large to route across, not "no road".
+        # apart). T448 (ADR 0073): a drive between them is joined across the major roads, and with no roads row held the card
+        # says so and offers the Get (LONG_MISSING, `longRoute.offer`; `longRoutes.last` joined, `roads_missing`); a hike between
+        # the same discs is never joined and still says the area is too large to route across (DISCS_APART).
         srv.call("POST", "/route/clear")
         srv.call("POST", f"/route/guard?maxBytes={AREA_ROUTES_APART_CAP}")
         srv.call("POST", "/route/areas/reset?files=1")
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}", timeout=300)
         _, st = srv.call("GET", "/route/status")
         ends, _ = area_route_ends(st)
-        n, nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
+        n, nodes = dev.wait_for("^" + re.escape(LONG_MISSING) + "$", 15)
+        lr = (st or {}).get("longRoutes") or {}
+        offer = ((r or {}).get("card") or {}).get("longRoute") or {}
         out["apart"] = {"capBytes": AREA_ROUTES_APART_CAP, "code": code, "error": (r or {}).get("error"), "reason": (r or {}).get("reason"),
-                        "message": (r or {}).get("message"), "ends": ends, "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"),
-                        "card": next((t for t in dev.texts(nodes) if t.startswith("This area is too large")), None), "png": dev.screencap("area-routes-apart")[0]}
-        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apart"]["outcome"] != "discs-apart":
-            errors.append(f"the discs apart: {out['apart']}")
+                        "message": (r or {}).get("message"), "ends": ends, "how": (lr.get("last") or {}).get("how"), "result": (lr.get("last") or {}).get("result"),
+                        "offer": offer.get("offer"), "offerShown": bool(dev.find(LONG_OFFER, nodes)), "png": dev.screencap("area-routes-apart")[0]}
+        if (r or {}).get("error") != "roads_missing" or (r or {}).get("message") != LONG_MISSING or not n or out["apart"]["how"] != "joined"                 or out["apart"]["result"] != "roads_missing" or not re.match(LONG_OFFER, out["apart"]["offer"] or "") or not out["apart"]["offerShown"]:
+            errors.append(f"the discs apart (a drive, joined): {out['apart']}")
+        hike = next(x for x in AREA_ROUTES_PAIRS if x[0] == "hike")
+        srv.call("POST", "/route/clear")
+        srv.call("POST", "/route/areas/reset?files=1")
+        code, r = srv.call("POST", f"/route?from={hike[1][0]},{hike[1][1]}&to={hike[2][0]},{hike[2][1]}&mode=hike", timeout=300)
+        _, st = srv.call("GET", "/route/status")
+        n, _nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
+        out["apartHike"] = {"code": code, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
+                            "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"), "shown": bool(n)}
+        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apartHike"]["outcome"] != "discs-apart":
+            errors.append(f"the discs apart (a hike): {out['apartHike']}")
         srv.call("POST", "/route/clear")
         srv.call("POST", "/route/guard?maxBytes=1048576")
         srv.call("POST", "/route/areas/reset?files=1")
