@@ -104,7 +104,7 @@ class RouteEditor(
                 // T108: the server's directions along a leg it planned (this phone may have no graph there).
                 if (r.plan.memory["remote"] != null) planned(r.plan.instructions.filter { it.type != io.github.jasondorjeshort.dystopo.routing.Maneuver.DEPART && it.type != io.github.jasondorjeshort.dystopo.routing.Maneuver.ARRIVE })
                 // T89: a drive leg keeps the router's time (per-road speeds), which the summary adds up.
-                RouteLeg(LegKind.TRAIL, pts.map { RoutePoint(it.lat, it.lon, it.ele) }, r.plan.timeS.takeIf { travel == TravelMode.DRIVE })
+                RouteLeg(LegKind.TRAIL, pts.map { RoutePoint(it.lat, it.lon, it.ele) }, r.plan.timeS.takeIf { travel == TravelMode.DRIVE }, PathSpan.of(r.plan.layers)) // T448
             }
             is RouteResult.Failed -> {
                 notes += r.reason.code

@@ -53,6 +53,17 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   `waitedForScreenMs`). `POST /route/build?roads=1[&force=1][&rebuild=1][&wait=ms]` builds B now (read from its file when current
  *   unless `rebuild=1`; `force=1` without asking the heap guard) and answers when it is held, refused or failed (at most `wait`,
  *   default 120000 ms), 409 `roads_refused` when refused, 404 `roads_missing` with no z7 tile held.
+ * - T448 (ADR 0073, task 4 on the phone): a drive whose ends lie on different maps (or one on none) routes across B
+ *   (`LongRoutes`); `route` then has `layers` (`layer` `a|b|connector|edge|straight`, `first`, `last`, `distanceM`),
+ *   `metersByLayer` and `join`; `card.longRoute` has the card's `lines` (the approximate sentences), `metersByLayer`, and on a
+ *   failure `roads` (B's state), `offer` ("Roads for long routes: Get (about 28 MB)") with `offerBytes`, `tryAgain`, and `get` (the
+ *   last Get); `ui.overlayStyles` counts the line's features `solid|dashed|dotted`. A failure for want of B has `error`
+ *   `roads_missing`; refused by the heap guard, `reason` `roads_refused` and `needBytes` (the card's "Long routes need about
+ *   <n> MB ..."); still building, `reason` `roads-building`. `POST /route/tryagain[?wait=1]` is the card's Try again (B's refusal
+ *   asked again now), `POST /route/roads/get` the card's Get (each offered row fetched; answers what started). `GET /route/status`
+ *   `longRoutes`: the last join (`how` `joined|joined-after-local|local`, `apart`, `maps`, `details`, `bOpenMs`, `prepMs`,
+ *   `routeMs`, `result`, `layers`, `join`). `GET /nav` `options` has `approximateAlongM`, `approximateOffRouteM` (150),
+ *   `approximateBackOnRouteM` (100) and `offRouteMNow`; `GET /nav/speech` has `skippedOnRoads`.
  * - `POST /route/build[?force=1]`: rebuild the graph (progress in `/route/status` and `/packs`); T149: answers once the
  *   build is admitted (the state, status `building`), or refused (409, `error` `graph_refused`, `message` the route
  *   card's sentence, `graph`), at most 30 s; `force=1` builds without asking the heap guard (for measurement).
@@ -162,6 +173,7 @@ object RouteRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
         io.github.jasondorjeshort.dystopo.app.trips.TripRoutes.handle(app, r)?.let { return it } // T60: /routes (trips)
         if (r.path != "/route" && !r.path.startsWith("/route/")) return null
+        longRoutes(app, r)?.let { return it } // T448
         return when (r.method to r.path) {
             "POST" to "/route" -> {
                 val (fromLat, fromLon) = latLon(r.query["from"]) ?: return bad("from=lat,lon required")
@@ -482,3 +494,19 @@ private fun roadsBuild(app: DystopoApp, r: Request): Response {
     return if (s.status == "refused") Response.json(mapOf("error" to "roads_refused") + body, 409) else Response.json(body)
 }
 // end T434
+
+// T448 (ADR 0073, the phone's long routes): `POST /route/tryagain` and `POST /route/roads/get` (the object comment).
+private fun longRoutes(app: DystopoApp, r: Request): Response? = when (r.method to r.path) {
+    "POST" to "/route/tryagain" -> {
+        val wait = r.query["wait"] == "1"
+        if (!RouteSession.canTryAgain()) Response.json(mapOf("error" to "the card offers no Try again now", "card" to RouteSession.cardJson()), 409)
+        else {
+            RouteSession.tryAgain(wait)
+            Response.json(linkedMapOf("card" to RouteSession.cardJson(), "ui" to RouteSession.json(), "failure" to RouteSession.failure?.json(),
+                "route" to RouteSession.plan?.let { RouteSession.routeJson(it, false) }))
+        }
+    }
+    "POST" to "/route/roads/get" -> Response.json(RouteSession.getRoads() + ("card" to RouteSession.cardJson()))
+    else -> null
+}
+// end T448

@@ -553,6 +553,8 @@ fun RouteControls() {
                     // T285: least fuel against least time ("about 33 % less fuel than the least-time route, 1 min longer"), or a
                     // server's least-time plan said so; nothing while the second plan runs (the card never waits for it).
                     RouteSession.fuel?.takeIf { it.planId == plan.route.id }?.comparison?.line?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
+                    // T448 (ADR 0073): a route across the major roads says where it is approximate (drawn dashed and dotted on the map).
+                    for (line in LongRoutes.approximateLines(plan, io.github.jasondorjeshort.dystopo.app.AppSettings.units)) BasicText(line, style = TextStyle(color = Ink, fontSize = 12.sp))
                     LaunchedEffect(plan) { PaceSettings.refitSoon(app, "route") }
                 }
                 Ends(phase) // T114: From and To
@@ -582,6 +584,7 @@ fun RouteControls() {
                 if (phase == "planning") BuildProgress()
                 RouteSession.message?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
                 if (RouteSession.needsOfflineMap) io.github.jasondorjeshort.dystopo.app.search.OfflineMapsLink() // T255: an end with map tiles only
+                if (phase == "failed") RoadsOffer() // T448: the route card's Get for the roads (T434's state)
                 // T73: the mode chips (hike, bike, drive; T108: crow) on a row of their own; T108: they wrap rather than
                 // squeeze at large font scales. T212: in the scrolling part, under the lines, so the actions keep their room.
                 // T276: five chips, Walk (everyday) and Hike (backcountry) on the same routing ([RouteChip]); on foot the
@@ -609,7 +612,7 @@ fun RouteControls() {
                 // ([CardActions]) for what is drawn here and what `GET /route` `card.actions` lists.
                 // T423: Save opens the name bar ([RouteSaveUiState], [RouteNameBar]), which holds the field's Save and Cancel.
                 val naming = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
-                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming).takeUnless { naming }.orEmpty()
+                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming, RouteSession.canTryAgain()).takeUnless { naming }.orEmpty()
                 val more = actions.firstOrNull { it.id == CardActions.MORE.id }
                 if (more != null && RouteSession.moreOpen) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -636,6 +639,7 @@ fun RouteControls() {
                         }
                         // T114: no path between the two ends: the straight line (its notice shows under the chips once chosen).
                         CardActions.TRY_CROW_ACTION.id -> CardAction(a, row) { RouteSession.changeMode(TravelMode.CROW) }
+                        CardActions.TRY_AGAIN.id -> CardAction(a, row) { RouteSession.tryAgain() } // T448
                         // T265: Cancel drops a request that has made nothing yet; Clear removes a drawn route. One handler.
                         CardActions.CLEAR.id, CardActions.CANCEL.id -> CardAction(a, row) { RouteSession.clear() }
                         CardActions.FIT.id -> CardAction(a, row) { RouteSession.fit() } // T265: the whole route again
@@ -890,11 +894,14 @@ internal object CardActions {
     val SAVE_NAMED = Item("saveNamed", "Save", FILLED)
     val CANCEL_NAME = Item("cancelName", "Cancel", TEXT)
 
-    /** T423: with [naming] (the name field open on a route) only the field's Save and Cancel. */
-    fun of(phase: String, canTryCrow: Boolean, naming: Boolean = false): List<Item> = when (phase) {
+    /** T448 (ADR 0073, Refusals and their lifts): plans the same ends again (B refused, still building, or now held). */
+    val TRY_AGAIN = Item("tryAgain", "Try again", OUTLINED)
+
+    /** T423: with [naming] (the name field open on a route) only the field's Save and Cancel. T448: [tryAgain] first on a failure B lifts. */
+    fun of(phase: String, canTryCrow: Boolean, naming: Boolean = false, tryAgain: Boolean = false): List<Item> = when (phase) {
         "idle" -> emptyList()
         "route" -> if (naming) listOf(SAVE_NAMED, CANCEL_NAME) else listOf(GO, SAVE, FIT, CLEAR, MORE)
-        else -> listOfNotNull(TURN_ON.takeIf { phase == "noLocation" }, TRY_CROW_ACTION.takeIf { canTryCrow }, CANCEL)
+        else -> listOfNotNull(TRY_AGAIN.takeIf { tryAgain }, TURN_ON.takeIf { phase == "noLocation" }, TRY_CROW_ACTION.takeIf { canTryCrow }, CANCEL)
     }
 }
 
@@ -1442,4 +1449,26 @@ internal fun androidx.compose.foundation.layout.BoxScope.RouteNameBar() {
     NameBar(ROUTE_NAME_LABEL, RouteSaveUiState.field, { RouteSaveUiState.field = it; RouteSaveUiState.edited = true },
         onSave = { RouteSaveUiState.save(p) }, onCancel = { RouteSaveUiState.close() }, key = RouteSaveUiState.planId,
         hint = if (RouteSaveUiState.auto == null && !RouteSaveUiState.edited) ROUTE_NAME_FINDING else null)
+}
+
+/**
+ * T448 (ADR 0073): the route card's offer of the roads rows a long route needs, "Roads for long routes: Get (about 28 MB)",
+ * drawn when T434's state offers some and the route failed for want of B or left the areas ([LongRoutes.offersGet]); the tap
+ * fetches them as Offline maps' Get does ([RouteSession.getRoads]). The state is read off the main thread.
+ */
+@Composable
+private fun RoadsOffer() {
+    val failure = RouteSession.failure
+    val rev = RouteSession.roadsRev
+    val offer by androidx.compose.runtime.produceState<Long?>(null, failure, rev) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { AreaRouting.Roads.status(DystopoApp.instance) }.getOrNull()?.takeIf { LongRoutes.offersGet(it, failure) }?.getBytes
+        }
+    }
+    val bytes = offer ?: return
+    BasicText(
+        LongRoutes.offerLine(bytes),
+        style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+        modifier = Modifier.clickable { Thread { RouteSession.getRoads() }.start() }.padding(vertical = 4.dp),
+    )
 }
