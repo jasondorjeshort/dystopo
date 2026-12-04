@@ -641,8 +641,9 @@ private fun DrawScope.drawNames(
     }
     for (n in names) {
         val p = n.peak
-        val at = g.at(p.angleDeg, p.bearingDeg) // the plot clamps to its rim (T408: below the level looking down)
-        val tri = Path().apply { moveTo(at.x, at.y - s); lineTo(at.x + s, at.y + s * 0.7f); lineTo(at.x - s, at.y + s * 0.7f); close() }
+        val at = g.at(p.markAngleDeg, p.markBearingDeg) // the plot clamps to its rim (T408: below the level looking down); T437: on the drawn skyline
+        // T437: the triangle stands on the mark, its base at the point.
+        val tri = Path().apply { moveTo(at.x, at.y - s * 1.7f); lineTo(at.x + s, at.y); lineTo(at.x - s, at.y); close() }
         val colour = if (HorizonUi.keyOf(p) == selected) pal.link else pal.ink
         if (PeakRim.inSight(p)) drawPath(tri, colour)
         else {

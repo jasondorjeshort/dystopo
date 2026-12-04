@@ -85,7 +85,8 @@ age ("Last fix 1 h ago"; both: "Approximate position, ±3 km, 1 h ago"); the Pan
 fix it otherwise shows none), and the List. With every layer off the plot shows the skyline alone.
 
 **The terrain's horizon** is T307's: `Horizon.sweep` at the position (1 degree bearings, eye height 1.7 m, out to the view
-range: T430, ADR 0077), on a thread of its own, kept with the terrain it read until the position moves 100 m. T415: while the view follows a moving
+range: T430, ADR 0077; T437: each crest the ray's 2 percent steps stepped over is searched cell by cell, `RayMarch.refine`,
+so a summit 80 km out is not drawn 0.15 degrees low), on a thread of its own, kept with the terrain it read until the position moves 100 m. T415: while the view follows a moving
 fix it never clears: the last skyline, its names, the sun and the satellites stay drawn until the next sweep and its peak
 names are ready, then swap in one frame (only the first sweep after opening shows "Working out..."). The sweeps are
 paced (`shared/.../horizon/SweepPacing.kt`): one at a time, the latest position winning; the next no sooner than 1.5
@@ -142,7 +143,14 @@ the candidates within 5 km), the elevation in the candidates' range), +10 for th
 inward along the radius, and beside it either side along the rim) where its box touches no name, leader line, ring
 label, hour label or the sun's arc, and only where no name already placed
 stands within the density gap in bearing (`4° × sqrt(nLocal / 5)`, at least 2°, nLocal the candidates within ±15°). A name set more than 10 dp from its triangle gets a thin leader line to it (the ink at reduced alpha, 1 dp), which
-crosses no other name. A triangle is solid in sight and hollow just out of sight, at the peak's own apparent angle;
+crosses no other name. A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
+8.5 dp tall). T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline; the owner: "peak display should be lined
+up with the topo, ignoring their listed elevation"): the mark of a peak in sight is on the drawn skyline
+(`Viewshed.snapMarks`), at its highest local top within max(0.3°, the bearing 300 m subtends) of the peak, else on the line
+at the peak's own bearing; only where the skyline's ground there lies at the peak's distance (within 600 m or 5 %), at most
+150 m above the peak's height (any way below it) and no lower than the line at its bearing; two peaks on one top, the higher listed keeps it. A
+peak in front of a higher far ridge, or hidden, keeps its own apparent angle. The name, the list and the line keep the
+listed height (`PeakView.json` adds `markBearingDeg`, `markAngleDeg` and `snapped`).
 names are drawn over the satellites on a plate of the sky's colour (T308's stroke halo showed as a ghost "M" where
 "Mount Rainier" crossed the skyline band's edge). A tap on a name or a row picks the peak: its line ("Little Tahoma, 11138 ft, 4.5 mi, NNE 14°")
 under the heading and its name in the link colour; a second tap, the line's × or Back lets it go. At Paradise (T308): 149

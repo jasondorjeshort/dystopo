@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.dem
 import io.github.jasondorjeshort.dystopo.geo.MercatorWindow
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -208,6 +209,15 @@ class Terrain(val layers: List<TerrainLayer>) {
         return false
     }
 
+    /**
+     * T437: the cell size, reference pixels, of the layer a sample [distancePx] (reference pixels) from the ray's start
+     * reads first: the finest whose band reaches that far.
+     */
+    fun cellPx(distancePx: Double): Double {
+        for (i in 0 until count) if (distancePx <= until[i]) return 1 / scale[i]
+        return 1 / scale[count - 1]
+    }
+
     /** Global pixel x at [zoom] of longitude [lon]. */
     fun gx(lon: Double): Double = WebMercator.lonToX(lon, zoom) * tileSize
 
@@ -259,12 +269,21 @@ class Terrain(val layers: List<TerrainLayer>) {
  * `s` metres out at elevation `h` is seen at tangent `(h - s²(1 - k)/2R - eye) / s`. Steps start at one cell and grow
  * by [growth] of the distance (a step of 2 percent: 200 m at 10 km, where a coarse layer's cells are 50 m or more),
  * up to [rangeM]. One instance per thread ([steps], [distanceM] and [reachedM] are the last ray's).
+ *
+ * T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline): with [refine] a crest the steps stepped over is
+ * searched for. Between the two neighbours of a sample higher than both (a crest among the samples) whose tangent comes
+ * within [Horizon.REFINE_SLOPE] times half the bracket over its distance of the best so far, every cell is sampled at the
+ * layer's cell size ([Terrain.cellPx]), then halves of a cell either side of the highest down to an eighth, so the
+ * summit between two 1.6 km steps at 80 km is found to within some 15 m along the ray. The skyline
+ * sweep ([Horizon.sweep]) refines; the cast shadow, the route's shade and the sight-line and peak rays do not (off by
+ * default here).
  */
 class RayMarch(
     val terrain: Terrain,
     val rangeM: Double = Horizon.DEFAULT_RANGE_M,
     val growth: Double = Horizon.STEP_GROWTH,
     val k: Double = Horizon.REFRACTION_K,
+    val refine: Boolean = false,
 ) {
     init {
         require(rangeM > 0) { "rangeM must be positive" }
@@ -282,6 +301,16 @@ class RayMarch(
 
     /** Blocks skipped (the ground in them stood below the ray's line), over every ray so far. */
     var skips = 0L
+
+    /** T437: samples taken refining crests ([refine]), over every ray so far (counted in [steps] too). */
+    var refined = 0L
+
+    /** T437: crests refined, over every ray so far. */
+    var crests = 0L
+
+    // T437: the last climb's answer (no allocation per crest).
+    private var climbS = 0.0
+    private var climbT = Double.NEGATIVE_INFINITY
 
     private val block = DoubleArray(2)
 
@@ -314,6 +343,12 @@ class RayMarch(
         var s = minStepM
         var n = 0L
         var skipped = 0L
+        // T437: the last two samples with data (a crest among them is refined); NaN after a gap or a skip.
+        var s1 = Double.NaN
+        var t1 = Double.NEGATIVE_INFINITY
+        var s0 = Double.NaN
+        var t0 = Double.NEGATIVE_INFINITY
+        var stopped = false
         march@ while (s <= rangeM) {
             val line = max(best, floorTan)
             if ((dz - curvature * s * s) / s <= line) break
@@ -333,6 +368,14 @@ class RayMarch(
                         if (vertex > s && vertex < sEnd) floorLine = minOf(floorLine, eyeM + line * vertex + curvature * vertex * vertex)
                         if (block[0] < floorLine) {
                             skipped++
+                            // T437: the last sample may be a crest whose top lies before the block.
+                            if (refine && !s1.isNaN() && t1 > t0 && crest(gx, gy, eyeM, stepX, stepY, pxPerM, s0, s1, t1, s, best)) {
+                                best = climbT
+                                bestS = climbS
+                                if (best >= stopTan) { stopped = true; break@march }
+                            }
+                            s1 = Double.NaN
+                            s0 = Double.NaN
                             s = sEnd + 0.01 // past the side, so a ray going west or north lands in the next block
                             continue@march
                         }
@@ -349,16 +392,92 @@ class RayMarch(
                 if (t > best) {
                     best = t
                     bestS = s
-                    if (best >= stopTan) break
+                    if (best >= stopTan) { stopped = true; break }
                 }
+                // T437: the sample before this one is a crest among the samples: climb to its top between its neighbours.
+                if (refine && !s1.isNaN() && t1 >= t && t1 > t0 && crest(gx, gy, eyeM, stepX, stepY, pxPerM, s0, s1, t1, s, best)) {
+                    best = climbT
+                    bestS = climbS
+                    if (best >= stopTan) { stopped = true; break }
+                }
+                s0 = s1
+                t0 = t1
+                s1 = s
+                t1 = t
+            } else {
+                s1 = Double.NaN
+                s0 = Double.NaN
             }
             s += max(minStepM, s * growth)
+        }
+        // T437: the last sample with data may be a crest whose top lies past it (the early exit, the range's end).
+        if (refine && !stopped && !s1.isNaN() && t1 > t0) {
+            val hi = minOf(rangeM, s1 + max(minStepM, s1 * growth))
+            if (crest(gx, gy, eyeM, stepX, stepY, pxPerM, s0, s1, t1, hi, best)) {
+                best = climbT
+                bestS = climbS
+            }
         }
         steps += n
         skips += skipped
         distanceM = bestS
         reachedM = reached
         return best
+    }
+
+    /**
+     * T437: the crest at [s1] (tangent [t1]) between the samples at [s0] (NaN: none, a step before) and [hi]: when it comes
+     * within [Horizon.REFINE_SLOPE] times half the bracket over [s1] of [best], every cell between the two is sampled at the
+     * layer's cell size, then halves of a cell either side of the highest down to an eighth, staying strictly between them. True (and [climbS], [climbT] set) when it
+     * found a tangent above [best].
+     */
+    private fun crest(
+        gx: Double, gy: Double, eyeM: Double, stepX: Double, stepY: Double, pxPerM: Double,
+        s0: Double, s1: Double, t1: Double, hi: Double, best: Double,
+    ): Boolean {
+        val lo = if (s0.isNaN()) max(0.0, s1 - (hi - s1)) else s0
+        if (t1 + Horizon.REFINE_SLOPE * (hi - lo) / 2 / s1 < best) return false
+        crests++
+        val cellM = terrain.cellPx(s1 * pxPerM) / pxPerM
+        var sc = s1
+        var tc = t1
+        var taken = 0L
+        // Every cell between the neighbours (a crest's ground can hold several bumps a step apart), then halves of a
+        // cell either side of the highest, down to an eighth.
+        var h = cellM
+        var sn = lo + h
+        while (sn < hi) {
+            if (abs(sn - s1) > h / 2) {
+                val v = terrain.sample(gx + stepX * sn, gy + stepY * sn, sn * pxPerM)
+                taken++
+                if (v != Terrain.OUTSIDE && !v.isNaN()) {
+                    val tn = (v - curvature * sn * sn - eyeM) / sn
+                    if (tn > tc) { sc = sn; tc = tn }
+                }
+            }
+            sn += h
+        }
+        val hMin = cellM / 8
+        h /= 2
+        while (h >= hMin) {
+            val base = sc
+            for (d in doubleArrayOf(-h, h)) {
+                val sq = base + d
+                if (sq <= lo || sq >= hi) continue
+                val v = terrain.sample(gx + stepX * sq, gy + stepY * sq, sq * pxPerM)
+                taken++
+                if (v == Terrain.OUTSIDE || v.isNaN()) continue
+                val tn = (v - curvature * sq * sq - eyeM) / sq
+                if (tn > tc) { sc = sq; tc = tn }
+            }
+            h /= 2
+        }
+        refined += taken
+        steps += taken
+        if (tc <= best) return false
+        climbS = sc
+        climbT = tc
+        return true
     }
 
     /** How far (m, at most [rangeM]) the terrain's layers reach along the ray from ([gx], [gy]) toward ([east], [north]). */
@@ -521,6 +640,13 @@ object Horizon {
 
     /** A ray's step grows by this share of its distance (after a first run of one-cell steps). */
     const val STEP_GROWTH = 0.02
+
+    /**
+     * T437: a crest among a ray's samples is climbed ([RayMarch.refine]) when its tangent comes within this slope times
+     * half its bracket (over its distance) of the best so far: ground rising at most 1 in 1 between the samples could
+     * stand that much higher than the higher of them.
+     */
+    const val REFINE_SLOPE = 1.0
 
     /**
      * The fine layer is used this many of its cells out from a ray's start; the coarse layer beyond. Measured on
@@ -686,11 +812,12 @@ object Horizon {
      * The horizon from ([lat], [lon]) at [observerHeightM] above the ground: one ray per bearing every [stepDeg]
      * (360 / [stepDeg] bins, so the step should divide 360), each out to [rangeM] over [terrain] ([RayMarch]).
      * T397: [summit] (opt-in, null by default) raises the ground a chosen viewpoint stands on ([observerGround]).
-     * Throws when the terrain has no data at the point itself.
+     * T437: [refine] (on by default) climbs each crest the steps stepped over ([RayMarch.refine]); off, the march as before
+     * (devtool `panorama --no-refine` measures the difference). Throws when the terrain has no data at the point itself.
      */
     fun sweep(
         terrain: Terrain, lat: Double, lon: Double, stepDeg: Double = DEFAULT_STEP_DEG, rangeM: Double = DEFAULT_RANGE_M,
-        observerHeightM: Double = 0.0, k: Double = REFRACTION_K, summit: SummitRule? = null,
+        observerHeightM: Double = 0.0, k: Double = REFRACTION_K, summit: SummitRule? = null, refine: Boolean = true,
     ): HorizonProfile {
         require(stepDeg > 0 && stepDeg <= 90) { "stepDeg must be in (0, 90]" }
         val n = (360 / stepDeg).roundToInt()
@@ -700,7 +827,7 @@ object Horizon {
         val ground = observer.groundM
         val eye = ground + observerHeightM
         val mpp = WebMercator.metersPerPixel(lat, terrain.zoom, terrain.tileSize)
-        val march = RayMarch(terrain, rangeM, STEP_GROWTH, k)
+        val march = RayMarch(terrain, rangeM, STEP_GROWTH, k, refine)
         val angle = DoubleArray(n)
         val dist = DoubleArray(n)
         val reached = DoubleArray(n)

@@ -202,6 +202,10 @@ data class Peak(val name: String, val kind: String, val lat: Double, val lon: Do
  * (curvature and refraction), [visible] when the line of sight to its top is clear (to [Viewshed.PEAK_TOLERANCE_M] or
  * half a terrain cell there), [clearanceDeg] by how much (negative: hidden by that much), [skyline] when it stands
  * on the horizon line (nothing farther out along its bearing rises above it).
+ *
+ * T437: where the views draw its mark, [markBearingDeg] and [markAngleDeg]: on the swept skyline's highest point near it
+ * when [snapped] ([Viewshed.snapMarks]), else its own bearing and angle. The text and the card keep [eleM] and
+ * [angleDeg].
  */
 data class PeakView(
     val peak: Peak,
@@ -214,12 +218,16 @@ data class PeakView(
     val visible: Boolean,
     val clearanceDeg: Double,
     val skyline: Boolean,
+    val markBearingDeg: Double = bearingDeg,
+    val markAngleDeg: Double = angleDeg,
+    val snapped: Boolean = false,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "name" to peak.name, "kind" to peak.kind, "lat" to r6(peak.lat), "lon" to r6(peak.lon),
         "eleM" to eleM.roundToLong(), "eleFrom" to if (eleFromDem) "dem" else "tag",
         "distanceM" to distanceM.roundToLong(), "bearingDeg" to r1(bearingDeg), "compass" to compass,
         "angleDeg" to r2(angleDeg), "visible" to visible, "clearanceDeg" to r2(clearanceDeg), "skyline" to skyline,
+        "markBearingDeg" to r2(markBearingDeg), "markAngleDeg" to r2(markAngleDeg), "snapped" to snapped,
     )
 }
 
@@ -260,7 +268,8 @@ enum class PeakSort(val key: String, val label: String) {
  *
  * **The peaks.** [readPeaks] takes the named peaks and volcanoes of the pack's `mountain_peak` layer
  * (`tilebuild/PROFILE.md`) in range; [peaks] tests each with its own ray ([RayMarch], fine steps, the last
- * [PEAK_MARGIN] of the way left out so a summit's own shoulder does not hide it) and the horizon of the sweep.
+ * [PEAK_MARGIN] of the way left out so a summit's own shoulder does not hide it) and the horizon of the sweep; T437: each
+ * in sight is drawn on the sweep's skyline near it ([snapMarks]).
  *
  * The phone runs [compute] off the UI thread (one [RayMarch] per call); devtool's `viewshed` prints [ViewshedResult.json].
  */
@@ -606,7 +615,83 @@ object Viewshed {
             val skyline = visible && angle + atan(tolM / d) / DEG >= horizon.angleAt(bearing)
             out += PeakView(p, d, bearing, RejoinHint.compassWord(bearing), ele, fromDem, angle, visible, clearance, skyline)
         }
-        return out.sortedBy { it.distanceM }
+        return snapMarks(out, horizon).sortedBy { it.distanceM }
+    }
+
+    /** T437: a mark snaps within at least this much bearing of its peak (degrees; [snapWindowDeg]). */
+    const val SNAP_MIN_DEG = 0.3
+
+    /** T437: ... and within the bearing this many metres across subtends at its distance (an OSM node's error, a summit's top). */
+    const val SNAP_LATERAL_M = 300.0
+
+    /** T437: the skyline's ground there lies within this many metres of the peak's distance (or [SNAP_DEPTH_SHARE] of it). */
+    const val SNAP_DEPTH_M = 600.0
+
+    const val SNAP_DEPTH_SHARE = 0.05
+
+    /** T437: a mark rises by at most this height (metres) at its peak's distance (the tag test's 150 m); it may fall any way. */
+    const val SNAP_VERTICAL_M = 150.0
+
+    /** T437: the bearing either side of a peak [distanceM] away its mark may snap within, degrees. */
+    fun snapWindowDeg(distanceM: Double): Double = max(SNAP_MIN_DEG, atan(SNAP_LATERAL_M / max(distanceM, 1.0)) / DEG)
+
+    /**
+     * T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline; the owner: "peak display should be lined up with
+     * the topo, ignoring their listed elevation and maybe even adjusting their listed lat/lon"): each peak in sight is
+     * drawn on [horizon]'s skyline as drawn (straight between bins), at its highest local maximum (a bin at least as high
+     * as both neighbours) within [snapWindowDeg] of the peak's bearing, that bin's angle and bearing; with none there (bins
+     * wider than the window, or the line rising past it), on the line at the peak's own bearing. Either only where the
+     * skyline's highest ground there lies within [SNAP_DEPTH_M] (or [SNAP_DEPTH_SHARE] of the distance) of the peak's own
+     * distance, so a peak in front of a higher far ridge keeps its own angle; no more than [SNAP_VERTICAL_M] above the
+     * peak's own height at its distance, so a shoulder below a higher summit beside it is not lifted onto that summit;
+     * and no lower than the line at the peak's own bearing. A snapped peak stands on the skyline
+     * ([PeakView.skyline]). Two peaks snapping to one point (the Grandes Jorasses' points within 300 m): the higher listed
+     * one keeps it, the other keeps its own angle and bearing. The listed height stays the text's ([PeakView.eleM],
+     * [PeakView.angleDeg]).
+     */
+    fun snapMarks(views: List<PeakView>, horizon: HorizonProfile): List<PeakView> {
+        val snapped = views.map { v -> if (v.visible || v.clearanceDeg >= 90.0) snapOne(v, horizon) else v }
+        // The tie: one point, one peak (the higher listed; nearer, then by name, on equal heights).
+        val byPoint = snapped.withIndex().filter { it.value.snapped }.groupBy { (it.value.markBearingDeg * 1e6).roundToLong() to (it.value.markAngleDeg * 1e6).roundToLong() }
+        val revert = HashSet<Int>()
+        for (group in byPoint.values) {
+            if (group.size < 2) continue
+            val keep = group.minWith(compareByDescending<IndexedValue<PeakView>> { it.value.peak.eleM ?: it.value.eleM }.thenBy { it.value.distanceM }.thenBy { it.value.peak.name })
+            for (g in group) if (g.index != keep.index) revert += g.index
+        }
+        return snapped.mapIndexed { i, v -> if (i in revert) views[i] else v }
+    }
+
+    private fun snapOne(v: PeakView, horizon: HorizonProfile): PeakView {
+        val n = horizon.size
+        if (n < 3) return v
+        val w = snapWindowDeg(v.distanceM)
+        val tol = max(SNAP_DEPTH_M, SNAP_DEPTH_SHARE * v.distanceM)
+        fun near(dist: Double) = dist > 0 && kotlin.math.abs(dist - v.distanceM) <= tol
+        // The mark rises by at most SNAP_VERTICAL_M at the peak's distance (higher is another summit beside it) and never
+        // falls below the line at the peak's own bearing; it may fall any way onto the skyline (the owner: "ignoring their
+        // listed elevation"; the coarse far layer alone shaves 100 m and more off a sharp top 80 km out).
+        val vertical = atan(SNAP_VERTICAL_M / max(v.distanceM, 1.0)) / DEG
+        val own = horizon.angleAt(v.bearingDeg)
+        fun fits(angle: Double) = angle - v.angleDeg <= vertical && angle >= own - 1e-9
+        var bestB = Double.NaN
+        var bestA = Double.NEGATIVE_INFINITY
+        val step = horizon.stepDeg
+        val a = horizon.angleDeg
+        for (k in ceil((v.bearingDeg - w) / step).toInt()..floor((v.bearingDeg + w) / step).toInt()) {
+            val i = k.mod(n)
+            // A local maximum of the line as drawn (straight between bins) is a bin at least as high as both neighbours.
+            if (a[i] < a[(i + 1) % n] || a[i] < a[(i - 1 + n) % n] || !near(horizon.distanceM[i]) || !fits(a[i])) continue
+            if (a[i] > bestA) { bestA = a[i]; bestB = horizon.bearingDeg(i) }
+        }
+        if (bestB.isNaN()) {
+            // No top of the drawn line in the window (bins wider than it, or the line rising past it): the line at the
+            // peak's own bearing, where the ground there is the peak's.
+            if (!near(horizon.distanceAt(v.bearingDeg)) || !fits(own)) return v
+            bestB = v.bearingDeg
+            bestA = own
+        }
+        return v.copy(markBearingDeg = ((bestB % 360) + 360) % 360, markAngleDeg = bestA, snapped = true, skyline = true)
     }
 
     /** A peak ray's step grows by this share of its distance (finer than the horizon's 2 percent: a ray to one target). */

@@ -96,7 +96,9 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   each tinted from the style's tokens between the paper's line tone and the hillshade's shadow (night by the map's night
   colours), the sky from the paper's light at the level to a cool tone overhead, the level line dashed, the bearing tape
   on a plate along the top, the candidates' small triangles and the names placed by `HorizonLabels.place` through the
-  lens (the plot writes `HorizonUi.namedKeys`, so the list's rows bold the names drawn), each on a plate of the card's
+  lens (T437: each triangle's base on its mark, and a peak in sight marked on the drawn skyline as the Horizon view marks
+  it, `Viewshed.snapMarks`, against the view range's skyline at the finest step swept; `android-horizon-view.md` › the
+  peaks; the skylines' march refines each crest it stepped over, `RayMarch.refine`) (the plot writes `HorizonUi.namedKeys`, so the list's rows bold the names drawn), each on a plate of the card's
   colour with a thin edge (a pale plate with no edge read as a blob lying over a ridge), a hollow triangle an outline
   only. A tap on a name picks its peak.
   While nothing is ready a line stands in the plot (the reason, "Reading the terrain..." while the terrain is read, then

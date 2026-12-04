@@ -59,7 +59,8 @@ object PeakRim {
         return c.map { p ->
             val near = c.filter { it !== p && TrackStats.distanceM(it.peak.lat, it.peak.lon, p.peak.lat, p.peak.lon) <= HorizonLabels.PROMINENCE_NEAR_M }.map { it.eleM }
             HorizonLabel(
-                p.peak.name, LabelKind.PEAK, p.bearingDeg, p.angleDeg, p.distanceM, if (inSight(p)) max(p.clearanceDeg, 0.0) else p.clearanceDeg,
+                p.peak.name, LabelKind.PEAK, p.markBearingDeg, p.markAngleDeg, p.distanceM, // T437: the mark on the drawn skyline
+                if (inSight(p)) max(p.clearanceDeg, 0.0) else p.clearanceDeg,
                 p.eleM, HorizonLabels.prominence(p.eleM, near), dominant = p === top, ref = p,
             )
         }

@@ -8,7 +8,8 @@ import kotlin.test.assertEquals
  * T322: the round plot's placements pinned before [HorizonLabels.place] took a projection: a fixed candidate set (a dominant
  * summit, a crowd, a sparse stretch, labels low and high, one picked, a ring label and the sun's arc in the way, and an
  * aircraft pass) on a turned [RimGeometry] at a phone's density, each name with its x and y. Written against the code
- * before the refactor; it must pass unchanged after it.
+ * before the refactor; it must pass unchanged after it. T437 repinned it once: a peak's triangle now stands on its mark,
+ * so the box names keep off rises above the mark ([HorizonLabels.markBox]) and four names moved.
  */
 class HorizonLabelsPinTest {
     private val g = RimGeometry.of(1080.0, 1080.0, 2.625, 17.0)
@@ -63,11 +64,11 @@ class HorizonLabelsPinTest {
         const val EXPECTED = """
 alone
 Mount Summit 387.967,224.465 gap 2.0
-Overhead Rock 526.795,607.696 gap 2.0
+Overhead Rock 658.094,669.654 gap 2.0
 Steep Spire 596.513,323.839 gap 4.0
 Near Knob 966.541,449.404 gap 2.0 leader 982.761,462.792
-Crowd I 726.6,148.251 gap 6.693
-Crowd M 783.425,293.085 gap 5.657 leader 839.337,260.063
+Crowd I 779.766,227.655 gap 6.693
+Crowd E 680.291,120.671 gap 6.45
 Sparse 3 777.303,934.862 gap 3.578 leader 850.803,901.839
 Sparse 2 820.221,802.812 gap 3.578 leader 880.695,816.2
 Far Dome 165.273,827.92 gap 2.53 leader 120.657,794.898
@@ -77,10 +78,10 @@ Low Ridge 614.27,1022.947 gap 2.0
 blocked
 Crowd F 753.441,202.196 gap 6.693
 Mount Summit 387.967,224.465 gap 2.0
-Overhead Rock 526.795,607.696 gap 2.0
+Overhead Rock 658.094,669.654 gap 2.0
 Steep Spire 596.513,323.839 gap 4.0
 Near Knob 966.541,449.404 gap 2.0 leader 982.761,462.792
-Crowd M 895.17,300.528 gap 5.657 leader 839.337,267.506
+Crowd M 810.479,264.477 gap 5.657
 Crowd B 643.508,103.781 gap 5.933
 Sparse 3 777.303,934.862 gap 3.578 leader 850.803,901.839
 Sparse 2 761.699,750.118 gap 3.578 leader 835.199,763.506
@@ -90,10 +91,10 @@ Low Ridge 614.27,1022.947 gap 2.0
 peaks
 Crowd F 753.441,202.196 gap 6.693
 Mount Summit 387.967,224.465 gap 2.0
-Overhead Rock 526.795,607.696 gap 2.0
+Overhead Rock 658.094,669.654 gap 2.0
 Steep Spire 596.513,323.839 gap 4.0
 Near Knob 966.541,449.404 gap 2.0 leader 982.761,462.792
-Crowd M 895.17,300.528 gap 5.657 leader 839.337,267.506
+Crowd M 810.479,264.477 gap 5.657
 Crowd B 643.508,103.781 gap 5.933
 Sparse 3 777.303,934.862 gap 3.578 leader 850.803,901.839
 Sparse 2 761.699,750.118 gap 3.578 leader 835.199,763.506

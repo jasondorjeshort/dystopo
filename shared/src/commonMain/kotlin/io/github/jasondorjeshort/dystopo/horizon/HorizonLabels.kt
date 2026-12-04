@@ -166,6 +166,14 @@ object HorizonLabels {
         val label: HorizonLabel get() = scored.label
     }
 
+    /**
+     * The box a label's mark at [at] covers, which names keep off: T437, a peak's triangle stands on its mark (its base at
+     * the point, 8.5 dp tall, 10 dp wide), so its box rises above the point; the other kinds' marks are centred on it.
+     */
+    fun markBox(l: HorizonLabel, at: RimPt, dp: Double): RimBox =
+        if (l.kind == LabelKind.PEAK) RimBox(at.x - 6 * dp, at.y - 10 * dp, at.x + 6 * dp, at.y + 1.5 * dp)
+        else RimBox(at.x - 6 * dp, at.y - 6 * dp, at.x + 6 * dp, at.y + 5 * dp)
+
     /** The point of [b] nearest [p]. */
     private fun nearest(b: RimBox, p: RimPt) = RimPt(p.x.coerceIn(b.left, b.right), p.y.coerceIn(b.top, b.bottom))
 
@@ -213,7 +221,7 @@ object HorizonLabels {
                 val box = RimBox(x - w / 2 - pad, y + ascent - pad, x + w / 2 + pad, y + descent + pad)
                 val n = nearest(box, at)
                 val far = hypot(n.x - at.x, n.y - at.y) > LEADER_DP * g.dp
-                return Placed(s, x, y, box, gap, if (far) listOf(at, n) else null, RimBox(at.x - 6 * g.dp, at.y - 6 * g.dp, at.x + 6 * g.dp, at.y + 5 * g.dp))
+                return Placed(s, x, y, box, gap, if (far) listOf(at, n) else null, markBox(l, at, g.dp))
             }
             // The places around the mark, nearest first: inward along the radius, and beside it either side along the rim.
             val inward = (0 until STEPS).map { step ->
@@ -232,7 +240,7 @@ object HorizonLabels {
             fun dist(p: Placed) = nearest(p.box, at).let { n -> hypot(n.x - at.x, n.y - at.y) }
             val places = (inward + side).sortedBy(::dist)
             // T309: a name covers no named peak's triangle, its own included, and no triangle stands under a name placed before.
-            val mark = RimBox(at.x - 6 * g.dp, at.y - 6 * g.dp, at.x + 6 * g.dp, at.y + 5 * g.dp)
+            val mark = markBox(l, at, g.dp)
             if (!forced && placed.any { it.box.overlaps(mark) }) continue
             // A forced name with no free place takes the nearest that is over no other name, else the first inward.
             var chosen: Placed? = when {
@@ -310,7 +318,7 @@ object HorizonLabels {
         // A mark under a name placed before is not named (a peak's name wins over a town's marker too).
         val free = ranked.filter { s ->
             val at = g.mark(s.label.angleDeg, s.label.bearingDeg) ?: return@filter false
-            val m = RimBox(at.x - 6 * g.dp, at.y - 6 * g.dp, at.x + 6 * g.dp, at.y + 5 * g.dp)
+            val m = markBox(s.label, at, g.dp)
             placed.none { it.box.overlaps(m) }
         }
         return place(g, free, width, ascent, descent, taken, lines + placed.mapNotNull { it.leader }, forceClosest = false, keepIn = keepIn).take(cap)
