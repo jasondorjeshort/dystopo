@@ -74,4 +74,7 @@ fun main(args: Array<String>) = useUtf8Output().let { Devtool() }
     // T436: layer B's fitness survey (ADR 0073 task 5), judged by tools/roads-fitness.py.
     .subcommands(RoadsSurveyCommand())
     // end T436
+    // T420: spike, the roads draped over the Panorama's terrain (proposal 0080's measurements).
+    .subcommands(PanoramaRoadsSpikeCommand())
+    // end T420
     .main(args)
