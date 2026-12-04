@@ -196,13 +196,13 @@ object CountrySizes {
         val store = loadCovers()
         val known = store.idsOf(c.code)
         if (known != null && known.isEmpty()) return tooLarge
-        val real by lazy(LazyThreadSafetyMode.NONE) { AreaDetail.entries.associateWith { countryArea(c, it) } }
+        val real by lazy(LazyThreadSafetyMode.NONE) { AreaDetail.MAPS.associateWith { countryArea(c, it) } }
         if (known == null && real[AreaDetail.LESS] == null) {
             store.putIds(c.code, emptyMap())
             coversDirty = true
             return tooLarge
         }
-        val ids = known ?: AreaDetail.entries.associateWith { real.getValue(it)!!.id }.also { store.putIds(c.code, it); coversDirty = true }
+        val ids = known ?: AreaDetail.MAPS.associateWith { real.getValue(it)!!.id }.also { store.putIds(c.code, it); coversDirty = true }
         val pinned = runCatching { Areas.budgetBytes() }.getOrDefault(0L) // T421
         // T157: every zoom's cover filled once for the three details (the shape is the same; only the zooms differ).
         // T170: and kept for the next open; a zoom stored before is not filled again. The zooms come from the probe at
@@ -273,7 +273,7 @@ internal class CoverCounts(val key: String) {
         append("country-covers ").append(VERSION).append(' ').append(key).append('\n')
         for (code in (byCode.keys + idsByCode.keys).sorted()) {
             append(code).append('\t').append(of(code).entries.joinToString(",") { (z, n) -> "$z:$n" })
-            idsByCode[code]?.let { ids -> append('\t').append(if (ids.isEmpty()) TOO_LARGE else AreaDetail.entries.joinToString(",") { ids[it].orEmpty() }) }
+            idsByCode[code]?.let { ids -> append('\t').append(if (ids.isEmpty()) TOO_LARGE else AreaDetail.MAPS.joinToString(",") { ids[it].orEmpty() }) }
             append('\n')
         }
     }
@@ -309,8 +309,8 @@ internal class CoverCounts(val key: String) {
                 }
                 val ids = fields.getOrNull(2)?.trim() ?: continue
                 if (ids == TOO_LARGE) out.putIds(code, emptyMap())
-                else ids.split(',').takeIf { l -> l.size == AreaDetail.entries.size && l.all { it.isNotBlank() } }
-                    ?.let { l -> out.putIds(code, AreaDetail.entries.zip(l).toMap()) }
+                else ids.split(',').takeIf { l -> l.size == AreaDetail.MAPS.size && l.all { it.isNotBlank() } }
+                    ?.let { l -> out.putIds(code, AreaDetail.MAPS.zip(l).toMap()) }
             }
             return out
         }
@@ -358,7 +358,7 @@ internal fun countryArea(c: Country, maxZoom: Int): AreaOfInterest? = try {
 }
 
 /** T157: [c] as a polygon area at [detail] (the medium detail's elevation cap included); null as [countryArea]. Pure, tested. */
-internal fun countryArea(c: Country, detail: AreaDetail): AreaOfInterest? = countryArea(c, detail.maxZoom)?.at(detail)
+internal fun countryArea(c: Country, detail: AreaDetail): AreaOfInterest? = countryArea(c, maxOf(detail.maxZoom, AreaPicker.MIN_ZOOM))?.at(detail) // T449: Roads ends at z7
 
 /**
  * T142: the tiles and bytes of [area]'s manifest at DEM zooms [dem] and vector zooms [osm] with [margin] (the totals of

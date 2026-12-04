@@ -1131,7 +1131,9 @@ object AreaDownload {
         val direct = server == DirectSources.SERVER
         val old = Areas.manifest(r.id) ?: localManifest(r.area, server)
         val heldLabel = detailLabel(r.heldArea)
-        return AreaDetail.entries.reversed().map { d -> // Less, Medium, Full
+        // T449: Less, Medium, Full; "Main roads only" first for an area at that level (a raise from it is the usual change of detail)
+        val details = if (AreaDetail.ROADS in listOf(AreaDetail.of(r.area), AreaDetail.of(r.heldArea))) AreaDetail.entries else AreaDetail.MAPS
+        return details.reversed().map { d ->
             val c = changeOf(r, d, server)
             val dropped = Areas.droppedBytes(r, DetailChange.droppedItems(old, c))
             val own = dropped["own"] as Long
@@ -1585,6 +1587,7 @@ internal fun budgetSize(budgetMb: Long): String = when {
  */
 internal fun sizeLine(bytes: Long, tiles: Int, minZoom: Int, maxZoom: Int, demMaxZoom: Int? = null): String {
     val detail = when {
+        minZoom == AreaDetail.ROADS.minZoom && maxZoom == AreaDetail.ROADS.maxZoom -> "of ${detailWord(AreaDetail.ROADS)}" // T449
         demMaxZoom != null && minZoom == AreaDetail.MIN_ZOOM && maxZoom == AreaDetail.MEDIUM.maxZoom && demMaxZoom == AreaDetail.MEDIUM.demMaxZoom -> "at ${detailWord(AreaDetail.MEDIUM)} detail, elevation to z$demMaxZoom"
         demMaxZoom != null -> "at zoom $minZoom to $maxZoom, elevation to $demMaxZoom"
         maxZoom >= io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.DEM_MAX_ZOOM -> "at ${detailWord(AreaDetail.FULL)} detail"
@@ -1658,7 +1661,9 @@ internal fun raiseCapRefusalLine(vectorTiles: Long): String? {
 }
 
 /** T386: a detail's name as the app writes it everywhere (wave 48's one function, [io.github.jasondorjeshort.dystopo.packs.HeldHere.detailOf], through [DetailOutline]): "Less detail". */
-internal fun detailLabel(area: AreaOfInterest): String = DetailOutline.levelOf(area.maxZoom, area.demMaxZoom ?: area.maxZoom).label
+internal fun detailLabel(area: AreaOfInterest): String =
+    if (AreaDetail.of(area) == AreaDetail.ROADS) detailTitle(AreaDetail.ROADS) // T449: not "Low detail"
+    else DetailOutline.levelOf(area.maxZoom, area.demMaxZoom ?: area.maxZoom).label
 
 /** T386 (ADR 0031): the Detail action on an area's row, its sheet's title and its words. */
 internal const val DETAIL = "Detail"
@@ -1815,10 +1820,12 @@ internal fun detailWord(d: AreaDetail): String = when (d) {
     AreaDetail.FULL -> "full"
     AreaDetail.MEDIUM -> "medium"
     AreaDetail.LESS -> "less"
+    AreaDetail.ROADS -> "main roads only" // T449 (ADR 0075)
 }
 
-/** T157: "Full detail", "Medium detail", "Less detail". Pure, tested. */
-internal fun detailTitle(d: AreaDetail): String = detailWord(d).replaceFirstChar { it.uppercase() } + " detail"
+/** T157: "Full detail", "Medium detail", "Less detail"; T449 "Main roads only". Pure, tested. */
+internal fun detailTitle(d: AreaDetail): String =
+    detailWord(d).replaceFirstChar { it.uppercase() } + if (d == AreaDetail.ROADS) "" else " detail"
 
 /** T157: a detail as a choice, "Medium detail (about 60 MB)" (T140's "Less detail (about 30 MB)"); without [bytes] just the title. Pure, tested. */
 internal fun detailChoiceLine(d: AreaDetail, bytes: Long?): String = if (bytes == null) detailTitle(d) else "${detailTitle(d)} (about ${aboutSize(bytes)})"

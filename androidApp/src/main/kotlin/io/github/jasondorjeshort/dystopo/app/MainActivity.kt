@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -271,6 +272,10 @@ class MainActivity : ComponentActivity() {
 private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage?, blank: Boolean) {
     // T332: Recentre, the scale bar and the view switch hide only on a phone that holds no map with nothing online.
     val controls = message?.hidesControls != true
+    // T449: while the area picker's card stands over the map (its height capped at `AreaPicker.CARD_SHARE`, scrolling past it),
+    // the bottom controls lie under it: it takes their taps, so they leave the accessibility tree too (no focus on a control
+    // nobody can reach, no overlap with the card's own choices).
+    val underCard = if (io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.onMap()) Modifier.clearAndSetSemantics { } else Modifier
     // T228: StartupTrace.composing names the first composition's steps, so a long splash is attributed (marks only, until the first frame).
     Box(Modifier.fillMaxSize()) {
         StartupTrace.composing("compose the map view")
@@ -288,7 +293,7 @@ private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage
         // choice (h)): beside the three segments with 240 dp of room there, else above the switch across the window
         // (`OverlayLayout.creditAbove`, the layout rule's own test), its line cap kept either way.
         androidx.compose.foundation.layout.BoxWithConstraints(
-            Modifier.fillMaxSize().navigationBarsPadding().windowInsetsPadding(io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.anchorInsets),
+            Modifier.fillMaxSize().then(underCard).navigationBarsPadding().windowInsetsPadding(io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.anchorInsets),
         ) {
             val start = io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.creditStartDp
             val above = start > 0f && io.github.jasondorjeshort.dystopo.ui.OverlayLayout.creditAbove((maxWidth - start.dp - 12.dp).value)
@@ -309,9 +314,11 @@ private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage
         StartupTrace.composing("compose PressureCard")
         io.github.jasondorjeshort.dystopo.app.readout.PressureCard() // T178: the pressure-fall warning's card, under the search box and the nav card
         StartupTrace.composing("compose RecenterButton and ScaleBar")
-        if (controls) io.github.jasondorjeshort.dystopo.app.controls.RecenterButton() // T93, T100: recentre and orientation, lower right, under the cards and sheets below
-        if (controls) io.github.jasondorjeshort.dystopo.app.controls.ScaleBar() // T101: scale bar lower left, above the credit line and the bottom panels
-        if (controls) io.github.jasondorjeshort.dystopo.app.controls.MapViewSwitch() // T309, T315: "Map | Horizon" at its anchor, the bottom-left corner (`controls/ViewSwitch.kt`)
+        Box(Modifier.fillMaxSize().then(underCard)) { // T449: out of the accessibility tree under the picker's card
+            if (controls) io.github.jasondorjeshort.dystopo.app.controls.RecenterButton() // T93, T100: recentre and orientation, lower right, under the cards and sheets below
+            if (controls) io.github.jasondorjeshort.dystopo.app.controls.ScaleBar() // T101: scale bar lower left, above the credit line and the bottom panels
+            if (controls) io.github.jasondorjeshort.dystopo.app.controls.MapViewSwitch() // T309, T315: "Map | Horizon" at its anchor, the bottom-left corner (`controls/ViewSwitch.kt`)
+        }
         StartupTrace.composing("compose FirstRunCard")
         io.github.jasondorjeshort.dystopo.app.firstrun.FirstRunCard(message, blank) // T79: the first-run card (no map held), else the no-map line; T332: or the outside line
         StartupTrace.composing("compose UpdateOverlay")

@@ -106,4 +106,29 @@ class AreaDetailTest {
         val e = assertFailsWith<NeedsNewerApp> { AreaManifest.parse(m) }
         assertEquals("manifest version 4 is newer than this app reads (3)", e.message)
     }
+
+    // T449 (ADR 0075): "Main roads only", z7 alone with no elevation, below Less.
+    @Test
+    fun roadsIsZ7AloneWithNoElevation() {
+        val roads = disc.at(AreaDetail.ROADS)
+        assertEquals(7 to 7, roads.minZoom to roads.maxZoom)
+        assertNull(roads.demMaxZoom)
+        assertEquals(AreaDetail.ROADS, AreaDetail.of(roads))
+        assertTrue(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(roads), "T434's test for a z7-alone area")
+        assertTrue(roads.demZooms(6, 15).isEmpty(), "no elevation tiles")
+        assertEquals(7..7, roads.osmZooms(14))
+        assertEquals(1, roads.manifestVersion, "no new manifest version: a corridor stays 1")
+        val poly = AreaOfInterest(AreaShape.Polygon(listOf(listOf(AreaPoint(46.0, -124.0), AreaPoint(46.0, -117.0), AreaPoint(49.0, -117.0)))), 8, 15)
+        assertEquals(2, poly.at(AreaDetail.ROADS).manifestVersion, "a polygon stays 2")
+        assertEquals(4, setOf(disc.id, disc.at(AreaDetail.MEDIUM).id, disc.at(AreaDetail.LESS).id, roads.id).size)
+        assertEquals(roads, AreaOfInterest.parse(MiniJson.parseObject(MiniJson.encode(roads.json()))))
+        assertEquals(roads.id, AreaOfInterest.fromQuery(mapOf("around" to "46.786,-121.735", "radiusM" to "5000", "detail" to "roads")).id)
+        assertEquals(AreaDetail.LESS, AreaDetail.of(roads.at(AreaDetail.LESS)), "raised from z7 to the map details' z8")
+        assertEquals(8, roads.at(AreaDetail.LESS).minZoom)
+        // the order the picker shows them in, and the three map details without it
+        assertEquals(listOf(AreaDetail.FULL, AreaDetail.MEDIUM, AreaDetail.LESS, AreaDetail.ROADS), AreaDetail.entries)
+        assertEquals(listOf(AreaDetail.FULL, AreaDetail.MEDIUM, AreaDetail.LESS), AreaDetail.MAPS)
+        assertEquals(AreaDetail.ROADS, AreaDetail.byKey("roads"))
+        assertNull(AreaDetail.of(disc.withZooms(7, 8)))
+    }
 }
