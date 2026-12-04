@@ -489,7 +489,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         trip = AheadPrefetch.held(), // T421
         worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
         peakBytes = Areas.peakBytes().orEmpty(), // T421b: each sky read's row by what its pins hold
-        routesNearEnds = records.filter { it.pack == null && it.opaque == null && io.github.jasondorjeshort.dystopo.app.search.AreaTiles.keptAsTiles(it) && !RoadsRows.isRoadsRow(it) && io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly(it) }.map { it.id }.toSet(), // T432
+        routesNearEnds = records.filter { it.pack == null && it.opaque == null && io.github.jasondorjeshort.dystopo.app.search.AreaTiles.keptAsTiles(it) && !RoadsRows.routingOnly(it) && io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly(it) }.map { it.id }.toSet(), // T432
         // T434: the roads rows (those being removed too) and the countries an area touches without one
         roads = RoadsRows.rows(records + Areas.removals.map { it.record }).associate { (r, c) -> r.id to c.name },
         roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),

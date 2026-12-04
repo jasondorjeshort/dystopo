@@ -62,7 +62,7 @@ class MediumDetailTest {
         assertEquals("About 1.5 GB (12,000 tiles) at zoom 8 to 14", sizeLine(1536 * mb, 12_000, 8, 14))
         assertEquals("Medium detail (about 60 MB)", detailChoiceLine(AreaDetail.MEDIUM, 60 * mb))
         assertEquals("Medium detail", detailChoiceLine(AreaDetail.MEDIUM, null))
-        assertEquals(listOf("Full detail", "Medium detail", "Less detail"), AreaDetail.entries.map { detailTitle(it) })
+        assertEquals(listOf("Full detail", "Medium detail", "Less detail"), AreaDetail.MAPS.map { detailTitle(it) }) // T449: the map details; Roads in RoadsDetailTest
         assertEquals("Every path and place of full detail; the terrain shading and contours are coarser", MEDIUM_DETAIL_HINT)
     }
 

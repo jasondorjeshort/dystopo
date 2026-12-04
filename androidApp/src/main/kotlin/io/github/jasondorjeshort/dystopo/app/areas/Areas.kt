@@ -348,7 +348,7 @@ object Areas : VersionPins {
         val all = list
         val memo = recordedPins
         val pins = if (memo != null && memo.first === all) memo.second else {
-            val tiles = all.filter { it.pack == null && !peakNames(it) && !RoadsRows.isRoadsRow(it) } // T403: a peak names row is no map; T434: nor a roads row
+            val tiles = all.filter { it.pack == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row
             AreaPins(
                 tiles.map { r -> AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) },
                 demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
@@ -379,7 +379,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.isRoadsRow(it) }.map { r -> // T403; T434: a roads row is routing data, no map
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
             val parts = heldCells(r) // T417: an area in parts, where its parts are saved
@@ -411,7 +411,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.isRoadsRow(it) }.map { r -> // T403; T434: a roads row is routing data, no map
+        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386
             val parts = heldCells(r) // T417

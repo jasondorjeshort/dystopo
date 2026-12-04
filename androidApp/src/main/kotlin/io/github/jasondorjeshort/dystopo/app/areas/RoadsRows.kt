@@ -61,12 +61,19 @@ object RoadsRows {
         if (z != RoadsLayer.ZOOM) return false
         val all = runCatching { Areas.list }.getOrDefault(emptyList())
         val sets = coverMemo?.takeIf { it.first === all }?.second
-            ?: rows(all).map { (r, _) -> io.github.jasondorjeshort.dystopo.areas.TileCover.of(r.area, RoadsLayer.ZOOM) }.also { coverMemo = all to it }
+            ?: all.filter { routingOnly(it) }.map { r -> io.github.jasondorjeshort.dystopo.areas.TileCover.of(r.area, RoadsLayer.ZOOM) }.also { coverMemo = all to it } // T449: and "Main roads only" areas
         return sets.any { it.contains(x, y) }
     }
 
     /** Whether [r] is a roads row. */
     fun isRoadsRow(r: Areas.Record): Boolean = countryOf(r) != null
+
+    /**
+     * T449 (ADR 0075): whether [r] holds routing data alone: a roads row or a "Main roads only" area (the user's shape at z7 alone,
+     * [io.github.jasondorjeshort.dystopo.areas.AreaDetail.ROADS]). Such a record feeds B and is left out of the map's holdings, the
+     * lookup, search and layer A, as T434 left the rows out; only the lists (Your areas, Downloaded by the app) tell the two apart.
+     */
+    fun routingOnly(r: Areas.Record): Boolean = r.pack == null && r.opaque == null && RoadsLayer.roadsOnly(r.area)
 
     /** The codes of the countries [area]'s shape touches ([RoadsLayer.countriesTouching]; memo by its id). */
     fun countriesOf(area: AreaOfInterest): List<String> = touchedById.getOrPut(area.id) {

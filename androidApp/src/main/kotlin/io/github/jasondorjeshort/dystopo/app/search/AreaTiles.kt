@@ -25,7 +25,7 @@ import io.github.jasondorjeshort.dystopo.search.TileListSource
  */
 object AreaTiles {
     /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. */
-    fun areas(): List<Areas.Record> = Areas.all().filter { keptAsTiles(it) && !Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.isRoadsRow(it) } // T403: a peak names row is no map; T434: nor a roads row (layer B's, never A's)
+    fun areas(): List<Areas.Record> = Areas.all().filter { keptAsTiles(it) && !Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row (layer B's, never A's)
 
     /**
      * Pure: [r] is an area kept as tiles (the filter [Areas.lookupHoldings] applies, [Areas.keptWhole]). T386: also while a raise

@@ -22,7 +22,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `line=lat,lon;lat,lon`, or `trip=<trip id or prefix>` for a kept route's corridor; with `bufferM`, `minZoom`,
  *   `maxZoom`, `name`, `contours=1`). A box is "Download this region" (a pack); a corridor is fetched into the tile
  *   cache and pinned. `GET /areas/download`: progress; `DELETE /areas/download`: cancel. T157: `demMaxZoom` (body or
- *   query) caps the elevation below `maxZoom` (vector to `min(maxZoom, 14)`), or `detail=full|medium|less` in the query sets
+ *   query) caps the elevation below `maxZoom` (vector to `min(maxZoom, 14)`), or `detail=full|medium|less|roads` in the query sets
  *   the zooms (medium: `maxZoom` 14, `demMaxZoom` 13; its id differs from the less and full ones'); a box with a cap is
  *   refused (400: a region pack holds one zoom range).
  * - T95: `POST /areas/plan` with the same parameters: the corridor's manifest size, tiles per route, and whether the
@@ -116,7 +116,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     `wait` it measures the rows first. At the top `measured`, `greyed`, `tooLargeNames`, `pinnedBytes`, `budgetMb`, `heapTiles`
  *     (T152: the tiles the tile cache index holds comfortably; said, never a refusal), T170 `coverCache` (`CountrySizes.coverStats`).
  *     `POST /areas/countries[?filter=text]` opens the list in the sheet with that filter.
- *   - `POST /areas/country?code=<ADM0_A3 or ISO>[&detail=full|medium|less]`: the country's summary (the default detail without `detail`).
+ *   - `POST /areas/country?code=<ADM0_A3 or ISO>[&detail=full|medium|less|roads]`: the country's summary (the default detail without `detail`).
  *   - `POST /areas/draw[?ring=lat,lon;lat,lon;...]`: Draw an area (the ring, else four vertices from the current view);
  *     `GET /areas/draw[?wait=ms]` (also `GET /areas/picker`): the picker's state: `mode`, `name`, `detail`, `planned` (the
  *     size line is of the shape in view), `sizeLine`, `alternative` (the first other detail's line), T157 `alternatives`
@@ -127,7 +127,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     after it, tap the map, long-press a vertex); `POST /areas/draw/undo` is Undo. Each answers the state (`wait` as above).
  *   - `POST /areas/around?at=lat,lon[&radiusM=][&name=][&sheet=1]`: "Keep offline around here" (as the long-press card's
  *     entry, or a search result's with `name`).
- *   - `POST /areas/picker?detail=full|medium|less&name=&radiusM=`: the summary's choices; `POST /areas/picker/download` its
+ *   - `POST /areas/picker?detail=full|medium|less|roads&name=&radiusM=`: the summary's choices; `POST /areas/picker/download` its
  *     Download (202, the download's start; 409 with the refusal past the budget); `POST /areas/picker/close` Cancel.
  *   - T153: `POST /areas/region[?bbox=w,s,e,n][&zoom=z][&wait=ms]`: the overlay's "Download this region" (the visible map and
  *     its zoom by default): the region's summary; `GET /areas/picker` adds `region` (`bbox`, `viewZoom`, `defaultDetail`,
@@ -268,7 +268,7 @@ object AreaRoutes {
                         Areas.detailChoice = null
                         Areas.detailSheet = id
                     }
-                    r.query["choose"]?.let { c -> Areas.detailChoice = c.takeIf { it in DETAILS } }
+                    r.query["choose"]?.let { c -> Areas.detailChoice = c.takeIf { it in PICKER_DETAILS } }
                 }
                 return Response.json(mapOf("open" to open))
             }
@@ -325,7 +325,7 @@ object AreaRoutes {
             }
             "POST" to "/areas/country" -> {
                 val code = q["code"] ?: throw IllegalArgumentException("code=<country code> (GET /areas/countries)")
-                val detail = q["detail"]?.also { require(it in DETAILS) { "detail must be ${DETAILS.joinToString(", ")}" } }
+                val detail = q["detail"]?.also { require(it in PICKER_DETAILS) { "detail must be ${PICKER_DETAILS.joinToString(", ")}" } }
                 app.map.onMain { AreaPicker.openCountry(code, detail) }
                 Response.json(pickerState(app, q))
             }
@@ -365,7 +365,7 @@ object AreaRoutes {
                 Response.json(pickerState(app, q))
             }
             "POST" to "/areas/picker" -> {
-                val detail = q["detail"]?.also { require(it in DETAILS) { "detail must be ${DETAILS.joinToString(", ")}" } }
+                val detail = q["detail"]?.also { require(it in PICKER_DETAILS) { "detail must be ${PICKER_DETAILS.joinToString(", ")}" } }
                 val radius = q["radiusM"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("radiusM must be metres") }
                 app.map.onMain {
                     detail?.let { AreaPicker.detailChoice = it }

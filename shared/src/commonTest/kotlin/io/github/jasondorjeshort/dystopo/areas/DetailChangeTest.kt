@@ -106,4 +106,20 @@ class DetailChangeTest {
         assertEquals(mapOf(AreaManifest.ROUTE_DEM to setOf(14, 15), AreaManifest.ROUTE_OSM to setOf(14)), back.dropped)
         assertNotEquals(back.current.id, back.target.id)
     }
+
+    // T449 (ADR 0075): raising "Main roads only" is the usual change of detail; it never adds elevation of its own.
+    @Test
+    fun roadsToLessAddsTheMapAndDropsZ7() {
+        val c = change(AreaDetail.ROADS, AreaDetail.LESS)
+        assertTrue(c.raise)
+        assertEquals(mapOf(AreaManifest.ROUTE_DEM to (8..13).toSet(), AreaManifest.ROUTE_OSM to (8..13).toSet()), c.added)
+        assertEquals(mapOf(AreaManifest.ROUTE_OSM to setOf(7)), c.dropped)
+        assertEquals("roads", c.json()["from"])
+        assertEquals("less", c.json()["to"])
+        val back = change(AreaDetail.FULL, AreaDetail.ROADS)
+        assertEquals(mapOf(AreaManifest.ROUTE_OSM to setOf(7)), back.added)
+        assertEquals((8..15).toSet(), back.dropped[AreaManifest.ROUTE_DEM])
+        assertEquals((8..14).toSet(), back.dropped[AreaManifest.ROUTE_OSM])
+        assertEquals(drawn.at(AreaDetail.ROADS).id, DetailChange.raiseManifest(back).id)
+    }
 }

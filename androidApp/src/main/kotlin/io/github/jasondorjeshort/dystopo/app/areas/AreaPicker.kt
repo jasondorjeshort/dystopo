@@ -101,6 +101,13 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * ([AreaDownload.Plan.partsLine]) and its button, "Save in n parts", saves it as an area in parts ([AreaDownload.saveInParts]) whose
  * row starts each part by a tap; the budget still refuses it as one area. The pack path keeps the cap's refusal.
  *
+ * T449 (ADR 0075): a fourth choice below Less, "Main roads only" ([AreaDetail.ROADS], [DETAIL_ROADS]): the same shape at z7 alone,
+ * its major roads' tiles with no elevation, which layer B is built from. Every flow plans it beside the others ([Summary.roads]),
+ * lists it last among the choices with its size ([alternativeLines]) and, chosen, shows its size line first and [ROADS_DETAIL_HINT]
+ * under it; it is never the default. Download records it as any area (its own record, the user's shape at z7: listed under Your
+ * areas); a country at this level is that country's roads row itself (`RoadsLayer.roadsArea` makes the same shape and zooms, so the
+ * same id), and in every case the tile cache keeps each z7 tile once, whichever record asked for it.
+ *
  * Plans are made on one worker thread, newest request first (a stale one is skipped), and published to the UI thread.
  */
 object AreaPicker {
@@ -125,7 +132,7 @@ object AreaPicker {
     var filter by objectStateOf("")
     /** The area's name (renamable before Download). */
     var name by objectStateOf("")
-    /** The detail the user chose (`full`, `medium`, `less`), null for the default ([defaultDetail]). */
+    /** The detail the user chose (`full`, `medium`, `less`, T449 `roads`), null for the default ([defaultDetail]). */
     var detailChoice by objectStateOf<String?>(null)
     /** The newest plan published. */
     var summary by objectStateOf<Summary?>(null)
@@ -155,11 +162,14 @@ object AreaPicker {
         val medium: AreaDownload.Plan? = null,
         /** T343: a region's [HeldHere] answer per detail (`full`, `medium`, `less`); null for the other flows. */
         val held: Map<String, HeldHere.Held>? = null,
+        /** T449: the same shape at "Main roads only" ([AreaDetail.ROADS]). */
+        val roads: AreaDownload.Plan? = null,
     ) {
-        /** T157: the plan of [detail] (`full`, `medium`, `less`). */
+        /** T157: the plan of [detail] (`full`, `medium`, `less`; T449 `roads`). */
         fun plan(detail: String): AreaDownload.Plan? = when (detail) {
             DETAIL_LESS -> less
             DETAIL_MEDIUM -> medium
+            DETAIL_ROADS -> roads
             else -> full
         }
     }
@@ -306,20 +316,21 @@ object AreaPicker {
             if (rev != revision) return@execute // a newer shape is waiting
             try {
                 when (m) {
-                    Mode.Draw -> AreaDownload.plan(AreaDraw.area(ring, label)).let { p -> publish(Summary(rev, p, p.lessDetail, false, null, medium = p.mediumDetail)) }
-                    is Mode.Around -> AreaDownload.plan(AreaOfInterest.around(m.center, m.radiusM, MIN_ZOOM, FULL_MAX_ZOOM, label)).let { p -> publish(Summary(rev, p, p.lessDetail, false, null, medium = p.mediumDetail)) }
+                    Mode.Draw -> AreaDownload.plan(AreaDraw.area(ring, label)).let { p -> publish(Summary(rev, p, p.lessDetail, false, null, medium = p.mediumDetail, roads = roadsPlan(p.area))) }
+                    is Mode.Around -> AreaDownload.plan(AreaOfInterest.around(m.center, m.radiusM, MIN_ZOOM, FULL_MAX_ZOOM, label)).let { p -> publish(Summary(rev, p, p.lessDetail, false, null, medium = p.mediumDetail, roads = roadsPlan(p.area))) }
                     is Mode.Country -> {
                         val c = Countries.byCode(m.code)!!
                         val lessArea = countryArea(c, AreaDetail.LESS)
                         if (lessArea == null) { publish(Summary(rev, null, null, false, TOO_LARGE_ROW)); return@execute }
                         val less = AreaDownload.plan(lessArea, withLessDetail = false)
-                        publish(Summary(rev, null, less, true, null))
+                        val roads = roadsPlan(lessArea) // T449: the country's roads row's shape and zooms (its id)
+                        publish(Summary(rev, null, less, true, null, roads = roads))
                         if (rev != revision) return@execute
                         val medium = AreaDownload.plan(countryArea(c, AreaDetail.MEDIUM)!!, withLessDetail = false) // T157
-                        publish(Summary(rev, null, less, true, null, medium = medium))
+                        publish(Summary(rev, null, less, true, null, medium = medium, roads = roads))
                         if (rev != revision) return@execute
                         val full = AreaDownload.plan(countryArea(c, AreaDetail.FULL)!!, withLessDetail = false)
-                        publish(Summary(rev, full, less, false, null, medium = medium))
+                        publish(Summary(rev, full, less, false, null, medium = medium, roads = roads))
                     }
                     is Mode.Region -> {
                         // T343: what the phone holds over the box, per detail, worked out before the plans so the card says it first.
@@ -332,9 +343,9 @@ object AreaPicker {
                             val medium = AreaDownload.plan(regionArea(m.box, AreaDetail.MEDIUM, label), withLessDetail = false) // T157: tiles, the area path
                             if (rev != revision) return@execute
                             val pack = AreaDownload.plan(regionArea(m.box, RegionDownload.DEFAULT_MAX_ZOOM, label), withLessDetail = false)
-                            publish(Summary(rev, pack, less, false, null, pack = true, medium = medium, held = held))
+                            publish(Summary(rev, pack, less, false, null, pack = true, medium = medium, held = held, roads = roadsPlan(less.area)))
                         } else {
-                            AreaDownload.plan(regionArea(m.box, FULL_MAX_ZOOM, label)).let { p -> publish(Summary(rev, p, p.lessDetail, false, null, medium = p.mediumDetail, held = held)) }
+                            AreaDownload.plan(regionArea(m.box, FULL_MAX_ZOOM, label)).let { p -> publish(Summary(rev, p, p.lessDetail, false, null, medium = p.mediumDetail, held = held, roads = roadsPlan(p.area))) }
                         }
                     }
                     Mode.Countries -> Unit
@@ -347,6 +358,9 @@ object AreaPicker {
     }
 
     private fun publish(s: Summary) = main.post { if (s.revision == revision) summary = s }
+
+    /** T449: [area]'s shape at "Main roads only" ([AreaDetail.ROADS]), planned as the other details are. */
+    private fun roadsPlan(area: AreaOfInterest): AreaDownload.Plan = AreaDownload.plan(area.at(AreaDetail.ROADS), withLessDetail = false)
 
     /**
      * The detail shown: the user's choice, else full for a drawn area or a disc, for a country full only when it fits, and
@@ -402,14 +416,18 @@ object AreaPicker {
     fun graphBytesOf(p: AreaDownload.Plan): Long =
         graphEstimateBytes(p.manifest.items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>().filter { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM }.sumOf { it.bytes })
 
-    /** T157: the line under the size line: what the medium detail keeps and drops; null at the other details. */
-    fun hintOf(s: Summary?): String? = if (s != null && s.error == null && detailOf(s) == DETAIL_MEDIUM) MEDIUM_DETAIL_HINT else null
+    /** T157: the line under the size line: what the medium detail keeps and drops (T449: what main roads only holds); null at the other details. */
+    fun hintOf(s: Summary?): String? = if (s == null || s.error != null) null else when (detailOf(s)) {
+        DETAIL_MEDIUM -> MEDIUM_DETAIL_HINT
+        DETAIL_ROADS -> ROADS_DETAIL_HINT
+        else -> null
+    }
 
     /**
      * T153: a region's path line ([regionPathLine]); null for the other flows. T366 (T369's follow-up): and null on a refused card,
      * which offers no Download for the line to describe.
      */
-    fun pathLineOf(s: Summary?): String? = if (mode is Mode.Region && s != null && s.error == null && refusalOf(s) == null) regionPathLine(s.pack, detailOf(s)) else null
+    fun pathLineOf(s: Summary?): String? = if (mode is Mode.Region && s != null && s.error == null && refusalOf(s) == null && detailOf(s) != DETAIL_ROADS) regionPathLine(s.pack, detailOf(s)) else null // T449: the hint says what roads hold
 
     /** Starts the download of the plan shown (any thread but the UI's: it records the area). */
     fun download(): Map<String, Any?> {
@@ -464,7 +482,7 @@ object AreaPicker {
             "pastHeapLimit" to p?.pastHeapLimit, "heapTiles" to p?.heapTiles, // T152: said, never a refusal
             "bytes" to p?.bytes, "tiles" to p?.tiles, "zooms" to p?.let { listOf(it.area.minZoom, it.area.maxZoom) }, "demMaxZoom" to p?.area?.demMaxZoom,
             "id" to p?.area?.id, // T157: the id of the area Download would record (each detail's differs)
-            "full" to s?.full?.json(), "medium" to s?.medium?.json(), "less" to s?.less?.json(), "layerFeatures" to PickerLayer.features,
+            "full" to s?.full?.json(), "medium" to s?.medium?.json(), "less" to s?.less?.json(), "roads" to s?.roads?.json(), "layerFeatures" to PickerLayer.features, // T449: roads
             "drawing" to AreaDraw.json(),
             "key" to keyLevels.map { linkedMapOf("level" to it.key, "label" to it.label) }, // T366: the card's key, as drawn
             "around" to (m as? Mode.Around)?.let { a ->
@@ -628,17 +646,19 @@ internal fun alternativeLine(shown: String, s: AreaPicker.Summary): String? = al
  * T157: the details not shown, as choices under the size line, deepest first after the shown one's neighbour: at full
  * detail "Medium detail (about 60 MB)" then "Less detail (about 30 MB)"; at medium "Full detail (...)" then "Less detail
  * (...)"; at less "Medium detail (...)" then "Full detail (...)". A detail being measured shows its title alone; one with
- * no plan coming is left out. (detail key, line) pairs. Pure, tested.
+ * no plan coming is left out. (detail key, line) pairs. T449 (ADR 0075): "Main roads only (about 2 MB)" last, below Less;
+ * shown, the others follow from Less up. Pure, tested.
  */
 internal fun alternativeLines(shown: String, s: AreaPicker.Summary): List<Pair<String, String>> {
     val order = when (shown) {
-        DETAIL_FULL -> listOf(DETAIL_MEDIUM, DETAIL_LESS)
-        DETAIL_MEDIUM -> listOf(DETAIL_FULL, DETAIL_LESS)
-        else -> listOf(DETAIL_MEDIUM, DETAIL_FULL)
+        DETAIL_FULL -> listOf(DETAIL_MEDIUM, DETAIL_LESS, DETAIL_ROADS)
+        DETAIL_MEDIUM -> listOf(DETAIL_FULL, DETAIL_LESS, DETAIL_ROADS)
+        DETAIL_ROADS -> listOf(DETAIL_LESS, DETAIL_MEDIUM, DETAIL_FULL)
+        else -> listOf(DETAIL_MEDIUM, DETAIL_FULL, DETAIL_ROADS)
     }
     return order.mapNotNull { d ->
         val p = s.plan(d)
-        val pending = p == null && s.fullPending && d != DETAIL_LESS
+        val pending = p == null && s.fullPending && d != DETAIL_LESS && d != DETAIL_ROADS
         if (p == null && !pending) null else d to detailChoiceLine(AreaDetail.byKey(d)!!, p?.bytes)
     }
 }
@@ -680,6 +700,15 @@ internal fun countryBox(rings: List<List<AreaPoint>>): PackBounds {
 }
 
 private const val MILE_M = 1609.344
+
+/** T449 (ADR 0075): the fourth detail's key ([AreaDetail.ROADS]), below Less. */
+const val DETAIL_ROADS = "roads"
+
+/** T449: the picker's choices: the three map details ([DETAILS]) and [DETAIL_ROADS]. */
+val PICKER_DETAILS = DETAILS + DETAIL_ROADS
+
+/** T449 (ADR 0031: the coordinator's words, listed for the owner): what "Main roads only" holds, under its size line. */
+internal const val ROADS_DETAIL_HINT = "Major roads (motorways, trunk and primary roads) for long routes; no terrain, paths or places"
 
 /** T142: the sheet's two picker buttons and the cards' titles. */
 internal const val DRAW_AREA = "Draw an area"
