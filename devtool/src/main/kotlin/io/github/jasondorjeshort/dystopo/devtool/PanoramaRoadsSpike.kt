@@ -77,7 +77,7 @@ class PanoramaRoadsSpikeCommand : CliktCommand(name = "panorama-roads") {
     private val source by option("--source").choice(*ElevationSource.ids.toTypedArray()).default("best")
     private val dem by option("--dem", help = "DEM pack instead of --source").file(mustExist = true, canBeDir = false)
     private val pack by option("--pack", help = "Outdoors pack for peak names").file(mustExist = true, canBeDir = false)
-    private val bandsOpt by option("--bands", help = "zoom:km,... ascending km (default 12:10,10:30,8:<range>)")
+    private val bandsOpt by option("--bands", help = "zoom:km,... ascending km (default 12:10,10:30,8:<range>; `names`: the zooms and bands the Panorama's names read already reads, Viewshed.readPeaks)")
     private val classesOpt by option("--classes", help = "transportation classes (default motorway,trunk,primary)").default("motorway,trunk,primary")
     private val compareZoom by option("--compare-zoom", help = "Zoom whose lines are compared with the bands' (0: none)").int().default(7)
     private val summitM by option("--summit-m", help = "Move the observer to the highest ground within this many metres (0: stay)").double().default(0.0)
@@ -90,7 +90,11 @@ class PanoramaRoadsSpikeCommand : CliktCommand(name = "panorama-roads") {
         val (lat0, lon0) = from.split(",").map { it.trim().toDouble() }.let { it[0] to it[1] }
         val rangeM = rangeKm * 1000
         if (rangeM > Viewshed.MAX_RANGE_M) throw UsageError("--range-km at most 100")
-        val bands = (bandsOpt ?: "12:10,10:30,8:$rangeKm").split(",").map { s -> s.split(":").let { it[0].trim().toInt() to it[1].trim().toDouble() * 1000 } }
+        val bandSpec = if (bandsOpt == "names") {
+            val pz = Viewshed.peakZoom(lat0, rangeM)
+            (maxOf(pz, 12) downTo pz).joinToString(",") { z -> "$z:${(if (z == pz) rangeM else minOf(rangeM, Viewshed.peakBandM(lat0, z))) / 1000}" }
+        } else bandsOpt ?: "12:10,10:30,8:$rangeKm"
+        val bands = bandSpec.split(",").map { s -> s.split(":").let { it[0].trim().toInt() to it[1].trim().toDouble() * 1000 } }
         val classes = classesOpt.split(",").map { it.trim() }.toSet()
         val timings = Timings()
         val w = width.toDouble()
@@ -239,7 +243,45 @@ class PanoramaRoadsSpikeCommand : CliktCommand(name = "panorama-roads") {
                     if (ok == v.byRay) agreeRay++
                 }
             }
+            // The bracket: a vertex below the row short of it is hidden for certain, one at or above the first row past it
+            // visible for certain (that row's extra ground lies beyond the vertex); only the rest are decided by the ray.
+            var certainHidden = 0
+            var certainVisible = 0
+            var ambiguous = 0
+            var bracketWrong = 0
+            val amb = ArrayList<Vtx>()
+            val bracketNs = run {
+                val t0 = System.nanoTime()
+                for (v in standing) {
+                    val margin = max(2 * v.cellM, v.d * 0.005)
+                    val kb = ranges.indexOfLast { it <= v.d - margin }
+                    val ka = ranges.indexOfFirst { it >= v.d }
+                    val el = v.elDeg + atan((v.cellM / 2) / v.d) * 180 / PI
+                    fun bins(k: Int) = table.profiles[k].let { p -> p.angleAt(v.az - p.stepDeg / 2) to p.angleAt(v.az + p.stepDeg / 2) }
+                    val hidden = kb >= 0 && bins(kb).let { (a, b) -> el < minOf(a, b) }
+                    val visible = !hidden && ka >= 0 && bins(ka).let { (a, b) -> el >= maxOf(a, b) }
+                    when {
+                        hidden -> { certainHidden++; if (v.byRay) bracketWrong++ }
+                        visible -> { certainVisible++; if (!v.byRay) bracketWrong++ }
+                        else -> { ambiguous++; amb += v }
+                    }
+                }
+                System.nanoTime() - t0
+            }
+            val ambiguousRayMs = run {
+                val m = RayMarch(terrain, rangeM, Horizon.STEP_GROWTH, refine = true)
+                val t0 = System.nanoTime()
+                for (v in amb) {
+                    val stopAt = v.d - max(2 * v.cellM, v.d * 0.005)
+                    val b = v.az * PI / 180
+                    if (stopAt > refMpp) m.maxTangent(gx, gy, eye, sin(b), cos(b), 1 / refMpp, refMpp, rangeM = stopAt)
+                }
+                (System.nanoTime() - t0) / 1e6
+            }
             linkedMapOf("ranges" to polar, "stepDeg" to steps.last(), "visible" to vis, "agreeWithRay" to agreeRay,
+                "bracket" to linkedMapOf("certainHidden" to certainHidden, "certainVisible" to certainVisible, "ambiguous" to ambiguous,
+                    "ambiguousPct" to if (standing.isEmpty()) null else r1(100.0 * ambiguous / standing.size),
+                    "certainAgainstRay" to bracketWrong, "lookupMs" to r1(bracketNs / 1e6), "ambiguousRayMs" to r1(ambiguousRayMs)),
                 "agreePct" to if (standing.isEmpty()) null else r1(100.0 * agreeRay / standing.size),
                 "tableBytes" to polar.toLong() * table.profiles.first().size * 4)
         } else null
