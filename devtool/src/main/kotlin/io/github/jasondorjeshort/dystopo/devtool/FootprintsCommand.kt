@@ -32,7 +32,8 @@ import java.time.Instant
  * - `--check` (the default) is offline: it rebuilds each mask from the catalogue snapshot in the cache
  *   (`<cache>/footprints/<id>/`, [Snapshot]) and compares it with the shipped file byte for byte, which checks the rows,
  *   the header and the format at once; with the budget (60 kB a source, 400 kB together, uncompressed) reported beside.
- *   `upToDate` is true only when every mask matched (a missing snapshot or file is not up to date).
+ *   `upToDate` is true only when every mask matched (a missing snapshot or file is not up to date; per source
+ *   `noSnapshot` true says the cache has no snapshot, as in a fresh clone, rather than a stale mask).
  * - `--write` rebuilds the shipped files from the snapshots, offline.
  * - `--refresh` is the one mode that reads a provider: one catalogue read per source (the reader's `fetch`, one request
  *   at a time with the devtool's User-Agent), kept as the new snapshot, then as `--write`. Its report counts requests
@@ -82,6 +83,7 @@ class FootprintsCommand : CliktCommand(name = "footprints") {
                 val snap = Snapshot.read(Caches.root, r.id)
                 val file = File(resources, "${r.id}.txt")
                 val shipped = file.takeIf { it.isFile }?.readText()
+                row["noSnapshot"] = snap == null
                 if (snap == null) {
                     row["snapshot"] = "missing: run footprints --refresh"
                     allUpToDate = false

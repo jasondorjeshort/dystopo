@@ -1,6 +1,8 @@
 package io.github.jasondorjeshort.dystopo.devtool
 
+import com.github.ajalt.clikt.testing.test
 import io.github.jasondorjeshort.dystopo.areas.TileSet
+import io.github.jasondorjeshort.dystopo.server.Caches
 import io.github.jasondorjeshort.dystopo.devtool.footprints.CatalogueHttp
 import io.github.jasondorjeshort.dystopo.devtool.footprints.CopernicusTileList
 import io.github.jasondorjeshort.dystopo.devtool.footprints.DegreeBox
@@ -10,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.devtool.footprints.Snapshot
 import io.github.jasondorjeshort.dystopo.devtool.footprints.SwissAltiCollection
 import io.github.jasondorjeshort.dystopo.devtool.footprints.ThreeDepPrefixes
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.sources.Footprint
 import java.nio.file.Files
 import java.time.Instant
@@ -132,5 +135,29 @@ class FootprintsCommandTest {
         val box = DegreeBox(0.0, WebMercator.yToLat(100.5, 10), 10.0, WebMercator.yToLat(100.4, 10))
         val clipped = FootprintRaster.clip(set, box)
         assertEquals(listOf(listOf(100, 512, 540)), clipped.rows())
+    }
+
+    @Test
+    fun checkWithNoSnapshotSaysSoAndIsNotUpToDate() {
+        // A fresh clone: no catalogue snapshot in the cache. upToDate stays false, and noSnapshot says why (not a stale mask).
+        val cache = Files.createTempDirectory("footprints-cache").toFile()
+        val before = Caches.root
+        try {
+            Caches.root = cache
+            val r = FootprintsCommand().test(listOf("--check", "--source", "swissalti3d"))
+            val report = MiniJson.parseObject(r.stdout)
+            assertEquals(false, report["upToDate"])
+            val row = (report["sources"] as List<*>).single() as Map<*, *>
+            assertEquals(true, row["noSnapshot"])
+            assertEquals(null, row["error"])
+            // With a snapshot (a synthetic collection), noSnapshot is false and the check compares.
+            val collection = """{"extent":{"spatial":{"bbox":[[6.0,45.8,10.5,47.8]]}}}"""
+            Snapshot.write(cache, "swissalti3d", listOf(SwissAltiCollection.catalogue to collection.toByteArray()), Instant.parse("2026-12-03T10:00:00Z"))
+            val row2 = (MiniJson.parseObject(FootprintsCommand().test(listOf("--check", "--source", "swissalti3d")).stdout)["sources"] as List<*>).single() as Map<*, *>
+            assertEquals(false, row2["noSnapshot"])
+        } finally {
+            Caches.root = before
+            cache.deleteRecursively()
+        }
     }
 }

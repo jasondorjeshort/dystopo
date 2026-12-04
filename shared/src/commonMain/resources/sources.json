@@ -29,7 +29,7 @@
       "allowedUses": "Free use, modification and redistribution of derived products (including commercial) with the required credit.",
       "url": "https://copernicus-dem-30m.s3.amazonaws.com/{cell}/{cell}.tif",
       "updateCadence": "Static (2021 release); the public tile list can change.",
-      "notes": "Surface model (DSM): includes forest canopy and buildings, so it sits above bare-earth DEMs in forest. 1x1 degree Cloud-Optimized GeoTIFFs named by their south-west corner."
+      "notes": "Surface model (DSM): includes forest canopy and buildings, so it sits above bare-earth DEMs in forest. 1x1 degree Cloud-Optimized GeoTIFFs named by their south-west corner. accuracyM: absolute vertical accuracy under 4 m LE90, from the Copernicus DEM Product Handbook."
     },
     {
       "id": "3dep",
@@ -46,7 +46,7 @@
       "captured": {"from": null, "to": null},
       "verticalDatumId": "EPSG:5703",
       "geoid": ["geoid18", "geoid18-prvi", "geoid12b-alaska", "geoid12b-hawaii"],
-      "accuracyM": 1.55,
+      "accuracyM": 0.82,
       "access": "tile-names",
       "lifecycle": "fixed",
       "license": "LicenseRef-US-Government-Public-Domain",
@@ -57,7 +57,7 @@
       "allowedUses": "Unrestricted. USGS asks that it be credited as the source.",
       "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/{cell}/USGS_13_{cell}.tif",
       "updateCadence": "Rolling: cells are refreshed in 'current' as new lidar is incorporated, several times a year.",
-      "notes": "1x1 degree Cloud-Optimized GeoTIFFs named by their north-west corner, NAD83 geographic. Converted to EGM2008 with the hybrid geoid covering each cell (geoid18 in CONUS, geoid18-prvi in Puerto Rico / USVI, geoid12b-alaska, geoid12b-hawaii) and egm2008; not fetched where no hybrid geoid covers."
+      "notes": "1x1 degree Cloud-Optimized GeoTIFFs named by their north-west corner, NAD83 geographic. Converted to EGM2008 with the hybrid geoid covering each cell (geoid18 in CONUS, geoid18-prvi in Puerto Rico / USVI, geoid12b-alaska, geoid12b-hawaii) and egm2008; not fetched where no hybrid geoid covers. accuracyM: 0.82 m RMSE over the conterminous US (2022, against about 25,000 NOAA OPUS points), from the USGS FAQ \"What is the vertical accuracy of the seamless 3DEP DEMs?\" (https://www.usgs.gov/faqs/what-vertical-accuracy-seamless-3dep-dems)."
     },
     {
       "id": "3dep-1m",
@@ -85,7 +85,7 @@
       "allowedUses": "Unrestricted. USGS asks that it be credited as the source.",
       "url": "https://tnmaccess.nationalmap.gov/api/v1/products?bbox={west},{south},{east},{north}&datasets=Digital%20Elevation%20Model%20(DEM)%201%20meter&prodFormats=GeoTIFF",
       "updateCadence": "Continuous: new lidar projects are published as surveys are processed.",
-      "notes": "10x10 km tiles in NAD83 / UTM, grouped by survey project; newer surveys are composited on top. Bare earth. Converted to EGM2008 with the hybrid geoid covering each cell (geoid18, geoid18-prvi, geoid12b-alaska, geoid12b-hawaii) and egm2008."
+      "notes": "10x10 km tiles in NAD83 / UTM, grouped by survey project; newer surveys are composited on top. Bare earth. Converted to EGM2008 with the hybrid geoid covering each cell (geoid18, geoid18-prvi, geoid12b-alaska, geoid12b-hawaii) and egm2008. accuracyM: 0.1 m RMSEz, the quality level 2 requirement of the USGS Lidar Base Specification (a specification, not a measurement)."
     },
     {
       "id": "swissalti3d",
@@ -100,7 +100,7 @@
       "verticalDatum": "LN02 (EPSG:5728) on LV95 (EPSG:2056)",
       "type": "dtm",
       "products": [{"id": "2m", "resolutionM": 2, "footprint": "swissalti3d"}, {"id": "0.5m", "resolutionM": 0.5, "footprint": "swissalti3d"}],
-      "captured": {"from": "2019", "to": null},
+      "captured": {"from": null, "to": null},
       "verticalDatumId": "EPSG:5728",
       "geoid": "chgeo2004",
       "access": "catalogue",

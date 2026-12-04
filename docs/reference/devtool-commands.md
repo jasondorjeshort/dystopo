@@ -164,7 +164,8 @@ bucket's `StagedProducts/Elevation/13/TIFF/current/` prefixes (two pages, about 
 the STAC collection document (one GET, 1.6 kB; no item crawl): its extent cuts the bundled outlines of Switzerland and
 Liechtenstein grown by one z10 tile. Each response is kept as the snapshot `<cache>/footprints/<id>/` (`part-<n>.bin`,
 `snapshot.json`), which `--check` and `--write` read with no network; `--check` compares the rebuilt text with the shipped
-file byte for byte (`upToDate`, false with a missing snapshot; `differs` counts the tiles either side), and reports the
+file byte for byte (`upToDate`, false with a missing snapshot, which per source `noSnapshot` true tells apart from a stale
+mask; `differs` counts the tiles either side), and reports the
 budget (60 kB a source, 400 kB together, uncompressed; `withinBudget`). Per source: `tiles`, `rows` (`TileSet` spans),
 `bands`, `bytes`, `overstatementKm` (the farthest a mask tile reaches past the catalogue geometry, sampled on a 5 by 5
 grid per tile) and `tilesOutside`, `edges` (public areas each mask must hold or leave out, `ok`), `counts` (the
