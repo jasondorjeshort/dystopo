@@ -1,7 +1,7 @@
 # 0080. The map draped over the land in the Panorama, major roads first
 
 Date: 2026-12-04
-Status: under review (revised after the critic review, 2026-12-04)
+Status: promoted to ADR 0080 (2026-12-04; the owner answered the look, and the Horizon view draws the same as the Panorama)
 
 ## Question
 
