@@ -50,6 +50,21 @@ object RoadsRows {
         return code.takeIf { it.isNotEmpty() }?.let { Countries.byCode(it) }
     }
 
+    /** Records list to the z7 covers of its roads rows (memo, built again when [Areas.list] changes). */
+    @Volatile private var coverMemo: Pair<List<Areas.Record>, List<io.github.jasondorjeshort.dystopo.areas.TileSet>>? = null
+
+    /**
+     * Whether z/x/y is a z7 tile inside a roads row on the phone: routing data, so the map's holdings, its chip and its source
+     * naming do not count it as the tile cache's ([io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.cacheHolding]).
+     */
+    fun covers(z: Int, x: Int, y: Int): Boolean {
+        if (z != RoadsLayer.ZOOM) return false
+        val all = runCatching { Areas.list }.getOrDefault(emptyList())
+        val sets = coverMemo?.takeIf { it.first === all }?.second
+            ?: rows(all).map { (r, _) -> io.github.jasondorjeshort.dystopo.areas.TileCover.of(r.area, RoadsLayer.ZOOM) }.also { coverMemo = all to it }
+        return sets.any { it.contains(x, y) }
+    }
+
     /** Whether [r] is a roads row. */
     fun isRoadsRow(r: Areas.Record): Boolean = countryOf(r) != null
 

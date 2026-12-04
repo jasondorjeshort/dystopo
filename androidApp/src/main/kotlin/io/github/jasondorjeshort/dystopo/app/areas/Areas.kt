@@ -348,7 +348,7 @@ object Areas : VersionPins {
         val all = list
         val memo = recordedPins
         val pins = if (memo != null && memo.first === all) memo.second else {
-            val tiles = all.filter { it.pack == null && !peakNames(it) } // T403: a peak names row is no map
+            val tiles = all.filter { it.pack == null && !peakNames(it) && !RoadsRows.isRoadsRow(it) } // T403: a peak names row is no map; T434: nor a roads row
             AreaPins(
                 tiles.map { r -> AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) },
                 demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
@@ -379,7 +379,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.isRoadsRow(it) }.map { r -> // T403; T434: a roads row is routing data, no map
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
             val parts = heldCells(r) // T417: an area in parts, where its parts are saved
@@ -411,7 +411,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
+        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.isRoadsRow(it) }.map { r -> // T403; T434: a roads row is routing data, no map
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386
             val parts = heldCells(r) // T417
@@ -929,7 +929,8 @@ object Areas : VersionPins {
         pinCovers = covers + peakCovers
         // T95: with the versions; T170: and a medium area's elevation cap (DEM tiles past it are not pinned).
         val versions = pinned.map { it.versions } + transient.values.map { it.second }
-        val demTops = pinned.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } }
+        // T434: an area at z7 alone (a roads row) holds no elevation: it pins none, so an area removed beside it leaves none behind.
+        val demTops = pinned.map { r -> if (r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) -1 else r.area.demMaxZoom.takeIf { r.opaque == null } }
         pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops) // T386: before [current], which [pinnedByOthers] keys on
         current = AreaPins(covers, versions, demTops)
         // T421: the trip's stretch apart from the records, for its row's size ([tripBytes])

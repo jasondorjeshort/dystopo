@@ -266,13 +266,24 @@ object AreaDownload {
     fun direct(): Boolean = OnlineService.get(app).fetcher?.server == DirectSources.SERVER
 
     @Volatile var job: Job? = null
-        private set
+        private set(j) {
+            field = j
+            if (j != null && Areas.get(j.id)?.let { RoadsRows.isRoadsRow(it) } != true) ownJob = j // T434
+        }
+
+    /** T434: the last download of an area that is no roads row; `GET /areas/download` reports it while the rows its tap queued run. */
+    @Volatile private var ownJob: Job? = null
 
     /** T136: the last few downloads that ended before the current one (id, name, state, tiles), newest first: a cancelled one stays visible after the next starts. */
     private val recent = java.util.concurrent.ConcurrentLinkedDeque<Map<String, Any?>>()
 
     /** T140 (T136's follow-up): `recent` without the job shown above it, which ends up first in it once it finishes. */
-    fun json(): Map<String, Any?>? = job?.let { j -> j.json() + ("recent" to recentWithout(recent.toList(), j.id, j.finishedAt)) + ("queued" to queued) } // T406: queued
+    fun json(): Map<String, Any?>? = job?.let { cur ->
+        // T434: while a roads row its area's tap queued runs, the area's own job stays the one reported, the row's beside it.
+        val own = ownJob?.takeIf { it !== cur && RoadsRows.last?.get("area") == it.id && Areas.get(cur.id)?.let { r -> RoadsRows.isRoadsRow(r) } == true }
+        val j = own ?: cur
+        j.json() + ("recent" to recentWithout(recent.toList(), j.id, j.finishedAt)) + ("queued" to queued) + ("roadsRow" to own?.let { cur.json() })
+    } // T406: queued
 
     /** T140, T152: the tiles the tile cache's index holds comfortably in this process's heap ([AreaLimit.maxTiles]); never a refusal. */
     fun heapTiles(): Long = AreaLimit.maxTiles(Runtime.getRuntime().maxMemory())
@@ -488,7 +499,8 @@ object AreaDownload {
             plan(area.withZooms(area.minZoom, AreaDetail.MEDIUM.maxZoom, AreaDetail.MEDIUM.demMaxZoom), withLessDetail = false)
         } else null
         val t0 = System.currentTimeMillis()
-        val fromServer = if (fetcher.server == DirectSources.SERVER || userShape(area)) null else serverManifest(fetcher.server, area, null)
+        // T434: a roads row is its z7 vector tiles alone ([localManifest]); a server's manifest would add its elevation.
+        val fromServer = if (fetcher.server == DirectSources.SERVER || userShape(area) || io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)) null else serverManifest(fetcher.server, area, null)
         val m = fromServer ?: localManifest(area, fetcher.server)
         return Plan(
             area, m, if (fromServer != null) "server" else "phone", pinned, own, AppSettings.pinnedCacheMb, bytesPerMs = speed, lessDetail = less, mediumDetail = medium,
@@ -629,7 +641,7 @@ object AreaDownload {
             // T151: the tiles before the cursor were fetched at the versions the record holds; when the source moved on, the
             // whole walk runs again (the tiles cached at the current version are found in the cache, the rest refreshed).
             j.resumedFrom = j.cursor0?.takeIf { !versionsMoved(j.versionsBefore.orEmpty(), fetcher.currentVersions()) }
-            val fromServer = if (j.planned0 != null || fetcher.server == DirectSources.SERVER) null else serverManifest(fetcher.server, j.area, j)
+            val fromServer = if (j.planned0 != null || fetcher.server == DirectSources.SERVER || io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area)) null else serverManifest(fetcher.server, j.area, j) // T434
             val m = j.planned0 ?: fromServer ?: localManifest(j.area, fetcher.server)
             j.manifestFrom = if (j.planned0 != null) "plan" else if (fromServer != null) "server" else "phone"
             j.manifestMs = System.currentTimeMillis() - t0
