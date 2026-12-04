@@ -238,8 +238,10 @@ between the same points, read once on 2026-12-04 and kept in `RouteTour.kt` (it 
 PLANNING › T77's GraphHopper 229.3).
 
 The report: `tour` (`passed`: every drive found, no B U-turn, no straight connector, every distance within 5% of its
-reference), `maps` (tiles, nodes, km of primary or larger, the disc's steps), `roads` (B's tiles, nodes, build), and per
-drive in `drives`: `distanceKm`, `refKm`, `offRefPercent`, `withinRef`, `time` and `timeH` (reported, not judged: B and
+reference, or within 15% for a drive with an edge or straight connector, a straight line standing in for road the phone
+does not hold), `maps` (tiles, nodes, km of primary or larger, the disc's steps), `roads` (B's tiles, nodes, build), and per
+drive in `drives`: `distanceKm`, `refKm`, `offRefPercent`, `withinRef`, `tolerance` (0.05, or 0.15 with an approximate connector), `approximateM` (the
+edge and straight metres), `time` and `timeH` (reported, not judged: B and
 untagged roads drive at class speeds), `layersKm` (`a`, `b`, `connector`, `edge`, `straight`), `bUTurn`, `straight`, `edgeM` (the map-edge connectors' lengths),
 `join` (the handovers: side, kind, length, angle, the A and B classes and points; the transitions tried), `spans` (the layer per stretch of
 points), `kmByClass`, `ms`; `fetched`, `fetchedBytes`, `timingsMs`. The PNG draws B grey, the maps green, and each drive

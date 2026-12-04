@@ -42,7 +42,9 @@ import kotlin.math.floor
  * - **References** ([PAIRS]): the public OSRM demo server's car route between the same points (OSM data, read once on
  *   2026-12-04 and kept here), which gave Seattle to Yakima 229.7 km against PLANNING › T77's GraphHopper 229.3.
  *
- * `tour.passed`: every drive found, no B U-turn, no straight connector, every distance within 5% of its reference. Times
+ * `tour.passed`: every drive found, no B U-turn, no straight connector, every distance within [TOLERANCE] (5%) of its
+ * reference, or within [APPROXIMATE_TOLERANCE] (15%) for a drive with an edge or straight connector (a straight line standing
+ * in for road the phone does not hold: the coordinator's ruling on T435's tour). Times
  * are reported beside, not judged (B and roads with no maxspeed drive at class speeds). PNG `out/route-tour.png`.
  */
 internal object RouteTour {
@@ -65,6 +67,8 @@ internal object RouteTour {
     )
     const val REF_SOURCE = "OSRM demo server (router.project-osrm.org, OSM car profile), read 2026-12-04; Seattle to Yakima there 229.7 km against GraphHopper's 229.3 (PLANNING > T77)"
     const val TOLERANCE = 0.05
+    /** The tolerance for a drive with an approximate connector ([RouteLayer.EDGE] or [RouteLayer.STRAIGHT]). */
+    const val APPROXIMATE_TOLERANCE = 0.15
     const val ZOOM = 14
     /** The margin an area download takes round its tiles ([io.github.jasondorjeshort.dystopo.areas.AreaManifest.tileItems]). */
     const val AREA_MARGIN = 1
@@ -83,7 +87,7 @@ internal object RouteTour {
             t.bytes.takeIf { it.isNotEmpty() }
         }
         val build = live.osmVersion()
-        val report = linkedMapOf<String, Any?>("openFreeMapBuild" to build, "refSource" to REF_SOURCE, "tolerance" to TOLERANCE)
+        val report = linkedMapOf<String, Any?>("openFreeMapBuild" to build, "refSource" to REF_SOURCE, "tolerance" to TOLERANCE, "approximateTolerance" to APPROXIMATE_TOLERANCE)
 
         // Layer A: the five maps.
         val maps = ArrayList<DetailLayer>()
@@ -137,7 +141,9 @@ internal object RouteTour {
                     val plan = r.plan
                     drawn += plan
                     val km = plan.distanceM / 1000
-                    val within = abs(km - p.refKm) / p.refKm <= TOLERANCE
+                    val approximateM = (plan.metersByLayer[RouteLayer.EDGE] ?: 0.0) + (plan.metersByLayer[RouteLayer.STRAIGHT] ?: 0.0)
+                    val tolerance = if (approximateM > 0) APPROXIMATE_TOLERANCE else TOLERANCE
+                    val within = abs(km - p.refKm) / p.refKm <= tolerance
                     val join = plan.join
                     val uTurn = join?.bUTurn ?: false
                     val straight = join?.straight ?: false
@@ -147,6 +153,8 @@ internal object RouteTour {
                     out["distanceKm"] = Math.round(km * 10) / 10.0
                     out["offRefPercent"] = Math.round((km - p.refKm) / p.refKm * 1000) / 10.0
                     out["withinRef"] = within
+                    out["tolerance"] = tolerance
+                    out["approximateM"] = Math.round(approximateM)
                     out["timeH"] = Math.round(plan.timeS / 36) / 100.0
                     out["time"] = PlannedRoute.hm(plan.timeS)
                     out["layersKm"] = RouteLayer.entries.associate { l -> l.key to Math.round((plan.metersByLayer[l] ?: 0.0) / 100) / 10.0 }
