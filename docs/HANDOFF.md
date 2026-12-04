@@ -1,7 +1,7 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-03, at the commit that carries this file (v0.1.53-alpha published; T430, T440, T441 merged; wave 54 launched), by the second-clone session (`dystopo-2`), the owner moving to the PC for the next day
+Updated: 2026-12-03, at the commit that carries this file (wave 54: T439, T433, T437 merged; T434 running; the meter past its hold), by the second-clone session (`dystopo-2`), the owner moving to the PC for the next day
 Resume: this file, `docs/reference/machines.md` (its second-clone paragraph), the `wave` skill, the board `docs/TASKS.md`, the log entries of 2026-12-02 and 2026-12-03 in `docs/PLANNING.md`.
 
 ## Now
@@ -16,7 +16,7 @@ Resume: this file, `docs/reference/machines.md` (its second-clone paragraph), th
 
 ## Next
 
-1. **Wave 54 is running** (planned and critic-reviewed at e923e33f; lanes in its paragraph in `docs/TASKS.md`): implementers T439 (lane A) and T437 (lane B) launched 2026-12-03; then T433, T434, T435, T448 in lane A, T436, T449, T420 in lane B, each after its verifier's MERGE and the merge sequence. The 8765 viewer is down (the main checkout is on an old commit; not started).
+1. **Wave 54 is running** (planned and critic-reviewed at e923e33f; lanes in its paragraph in `docs/TASKS.md`). Merged 2026-12-03: T439, T433, T437 (log entries in `docs/PLANNING.md`). T434's implementer is running (lane A, emulator 5570). The 7-day meter read 98 after T437's merge, past the hold of 97: T436 (lane B, next), then T449, T453 (features-sky's three red steps after T430, added from T437's verification) and T420 wait for the reset (2026-12-04 about 03:00 UTC); T435 and T448 follow T434. Cleanup chores waiting: T433 (branch, worktrees T433 and T433-verify done, AVD dystopo35-T433), T437 (branch, worktree; `T437-verify` refused removal, held by an unnamed process). Chores' `worktree-remove.ps1` runs from the main checkout (`dystopo`), whose worktrees these are. The 8765 viewer is down.
 2. Follow-ups into the board's Later: T438 (Cancel close to Save at text size 2.0; the naming bar should hide what it covers from accessibility); T430 (one heading for both sky views; the viewshed's aloft rule; the `/agree` 3.6 m elevation note without a pack; `sky-agree` fragility; the slow cold open); T432's (log entry); T423's (log entry); `search-tiles` red once in the first v0.1.53 draft sweep, green since.
 3. Waves 51 to 53 are closed (records `docs/tasks/wave-51.md` to `wave-53.md`; Later lines naming only tasks below T300 in `docs/tasks/later-to-t299.md`; per-task figure 1.0). Still open from the close: the ADR predictions due since 2026-12-01 (ADR 0043, 0048 twice, 0052) for the next triage's scan; the brainstorm offer's answers and the rest review, if the owner left them unanswered. Hatchery had no new commits on 2026-12-03.
 4. Ask the owner for the flight's diagnostic report (Settings, Report a problem): fix ages by provider, the look-down view, the moved dot.
