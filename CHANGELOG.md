@@ -4,8 +4,17 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-04
+
+- T447: Named regions as masks: the states (ADR 0079, item 11)
+- T446c: The footprints of the growing sources (ADR 0079, item 8)
+- T420: Proposal: the map draped over the land in the Panorama, major roads first
+- T436: A sweep fitness line for B (ADR 0073, task 5)
+
 ### 2026-12-03
 
+- T446: Elevation sources as data: the fields, the mask, the three fixed footprints (ADR 0079, item 8 as amended 2026-12-03)
+- T444: The pure want: the record, the asks, the union, the import (ADR 0079, items 1 to 4; the specification's pass 1)
 - T437: Peak marks on the drawn skyline; summits not stepped over (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline)
 - T433: Layer B's builder: the coarse mode and `devtool route --coarse` (ADR 0073, task 1)
 - T443: Cells: the key, the masks, the ledger's format (ADR 0060, build step 3, the pure part; ADR 0079, item 2)

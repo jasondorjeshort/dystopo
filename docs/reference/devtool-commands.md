@@ -93,6 +93,11 @@ devtool/build/install/devtool/bin/devtool shade --tile-bench --source out/rainie
 # T433 (ADR 0073, layer B)
 ./gradlew :devtool:run --args="route --coarse --from 47.61,-122.33 --to 46.60,-120.51 [--box us] [--ref-km 229.3] [--no-render]"   # T433: a drive on layer B, the major-roads graph RoutingGraphBuilder's coarse mode builds (motorway, trunk and primary only, undirected, class speeds; snap and crossing tolerance 2 tile units, a 16-unit floor on the crossing grid's cell, the interchange heal joining a dangling end to a line ahead within 60 degrees and 1 km) from the public OpenMapTiles-schema source's z7 tiles over --box w,s,e,n (`us`: the contiguous states, 286 tiles, about 28 MB; default the ends' box plus a degree), fetched one at a time with the devtool's User-Agent into cache/openfreemap/<build>/ (the source's terms: 3,000 tiles and 50 MB per download at most; a box over 3,000 tiles is refused); no pack. The ends snap up to 25 km unless --snap is given. JSON: the tiles (`fetched`, `fetchedBytes`), `size` (the coarse estimate: `measureTiles(coarse = true)`, `coarseEstimatePeakBytes`), `graph` (nodes, edges, inputVertices, healed, bytes as one file and as graph tiles, buildMs, the JVM heap's start, sampled peak and growth: -Xmx and the GC make these loose, so the estimate was fitted by the smallest -Xmx a build passes), `memory` (the graph in RAM and its nearest-edge index, cell 25.6 km at z7), `route`, `distanceKm`, `withinRef` (within 5% of --ref-km or a known reference: Seattle to Yakima 229.3 km, PLANNING › T77; null without one), `offRefPercent`; PNG out/route-coarse.png (--out) unless --no-render: the network grey by class, the drive blue. Seattle to Yakima: 227.7 km (-0.7%) on the 4-tile default box and on the US; Seattle to New York 4,570 km. The US build: 145,581 nodes, 3,328 ends healed, 2.4 to 3.6 s, smallest passing -Xmx 175 MiB with 34 MB of tiles held (149 MB for the build); on an API 35 emulator (ART, `dalvikvm64` running the shared builder over the same tiles read from disk) 4.5 s in a 576 MiB heap, passing in 112 MiB, failing in 108; the coarse estimate `8 MiB + 250 B x vertices, x1.2` says 193 MB for it
 # end T433
+# T444: the pure want (ADR 0079 items 1 to 4; docs/design/proposals/0079-the-want-record-specification.md, pass 1; shared areas/Want.kt, WantUnion.kt, WantMigration.kt, unused by the app until T444c)
+./gradlew :devtool:run --args="wants --parse out/wants/wants.json"   # the store read by the reading order (version, shape.kind, the layer names, each ask's reason, then the fields): per want `id` (local), `contentId` (today's area id, computed from the stored shape and triple; null for a pack found by its file), `kind` (area, pack, packFile, opaqueRecord, opaque, content), `asks`, `heading`, `depths`, `flags`, `bounds`, `maxZoom`, `holding`, `opaqueReason`; `unreadable`; `sameBytes` (written back byte for byte)
+./gradlew :devtool:run --args="wants --migrate shared/src/commonTest/resources/areas --tag v0.1.53 --pack glacier-waterton=-114.05,48.92,-113.8,49.08,0,14 --write-store out/wants/wants.json"   # the import of areas(-<tag>).json and areas2(-<tag>).json (beside wants.json without --tag), --pack name=w,s,e,n,minZoom,maxZoom a pack file on the phone (repeat), --seed for the local ids: `counters` (recordsRead, wantsMade, recordsJoined, opaqueRecords, idMismatches (wants not carrying their record's id: 0), idsNotRecomputable (records kept under an id their stored shape does not compute), packWants, packRecordsFolded, packsWithoutRecord, packRecordsWithoutFile, stubsRead, stubsAdopted, stubsDropped, stubsRemoved, unreadable, storeLost), each want with its `shape`, `stubs`, `storeBytes`, `stubBytes`, `importMs`; --write-store writes the imported store for --parse. It prints shapes: fixtures of public places only, never a folder pulled from a phone
+./gradlew :devtool:run --args="wants --synthetic"          # the union and both differences over Washington's outline (coarse) at 8-15, a box around Mount Hood across its southern border at 8-16 and the rainier box as a pack at 8-13, planned and not fetched (--source-key, --dem-min-zoom): `masks`, `union`, `removeHood`, `addHood`, `lowerStateToMedium` (each: wanted before and after, fetch and release in cells, tiles and estimated bytes, the fetch's vector tiles, ms); `idAfterSave`: of --shapes random corridors, circles past 20 km and boxes, how many get another content id when the area is saved (7 decimals) and read back (the id rounds to 6): why the want stores its content id (proposal 0079 §2, corrected)
+# end T444
 ```
 
 ## Fonts in PNGs
@@ -123,3 +128,94 @@ degree step): from Mount St. Helens' summit the worst sag 0.19 degrees before, 0
 from the summit 1.4 km north-west of the Great St Bernard pass (`--from 45.87895,7.15768 --bearing 260`, toward the Mont
 Blanc group) 0.395 and 0.002.
 <!-- end T437 -->
+
+<!-- T436 -->
+```
+./gradlew :devtool:run --args="roads-survey [--build 20261122_124456_pt] [--tiles <dir> --build <stamp>] [--box w,s,e,n] [--from lat,lon --to lat,lon] [--margin-km 10] [--out <file>]"   # T436: layer B's fitness survey
+```
+
+`roads-survey` (T436, ADR 0073 task 5; judged by `tools/roads-fitness.py`, the sweep part `roads-fitness`, `docs/reference/release-realism.md`): one z7 region of the public OpenMapTiles-schema source under its build stamp (`build`: the path segment of the TileJSON's `tiles[0]` URL before `/{z}`; `buildFrom` says where it came from). Default region: the Seattle to Yakima box of `route --coarse` (z7 x 20 to 21, y 44 to 45); tiles through `cache/openfreemap/<build>/` one at a time with the devtool's User-Agent; `--build` reads a build already cached with no network, `--tiles` a folder `<dir>/7/<x>/<y>.pbf` under `--build`'s stamp. JSON: `classes` and `featuresByClass` (the `transportation` layer as the source carries it), `graph` (B's coarse graph: nodes, edges, inputVertices, healed, classes, `kmByClass`, km), `deadEnds` (`interior`: degree 1 and farther than `--margin-km` from the region's edge; `border`; `interiorByClass`), `drive` (found, `distanceKm`, `refKm`, `offRefPercent`, `kmByClass`), `fetched`, `ms`. The five cached builds of 2026-10-04 to 2026-11-22: about 11,300 km (motorway 3,126 to 3,137, trunk 2,473 to 2,742, primary 5,414 to 5,698), 121 to 125 interior dead ends, the drive 227.2 km in each; about 0.5 s a survey, 2 s with the JVM.
+<!-- end T436 -->
+
+<!-- T420 -->
+```
+./gradlew :devtool:run --args="panorama-roads --from 46.1912,-122.1944 --summit-m 300 --name helens --bearing 20 [--fov 60] [--tilt <deg>] [--range-km 100] [--bands 12:10,10:30,8:100] [--classes motorway,trunk,primary] [--compare-zoom 7] [--polar 64] [--pack <outdoors pack>] [--dem <DEM pack>]"   # T420: spike for proposal 0080
+```
+
+`panorama-roads` (T420, the measurement spike of proposal 0080, the map draped over the land in the Panorama): the `transportation` lines of `--classes` (tunnels left out) from the public OpenMapTiles-schema source through `cache/openfreemap/<build>/` (one request at a time, the devtool's User-Agent), one zoom per distance band (`--bands zoom:km,...`, or `--bands names`: the zooms and bands the Panorama's names read reads, `Viewshed.readPeaks`), each line cut to its band and densified (30 m, or 0.2 percent of its distance), stood on the Panorama's terrain (the viewshed's plan, `--source best` or `--dem`) 1 m up, and tested against the land three ways: one ray per vertex as a peak is tested (`RayMarch`, crests refined as the skylines are), the viewshed raster (`Viewshed.compute`, `stateAt`) and with `--polar N` a table of N skylines at ranges spaced geometrically from 1 km (what the sweep could keep). `--summit-m` moves the observer to the highest ground within that many metres. JSON: `tiles` per band (zoom, tiles, bytes, features, decode and read ms), `fetched`, `vertices`, `byBand`, `occlusion` (visible by ray and by raster, their agreement, µs per vertex), `polar` (agreement with the rays, the table's bytes; `bracket`: the vertices hidden or visible for certain by the rows either side, the ambiguous share left to the ray, the certain cases against the ray, the lookup and the ambiguous rays' ms), `frame` (visible vertices, on the view, a frame's projection ms, the Java2D draw), `compare` (the `--compare-zoom` lines' distance from the bands' lines by distance: median and p95 in metres and degrees), `visibleSample`, `timingsMs`; PNG `out/<name>-panorama-roads-b<bearing>.png`, the Panorama as `panorama` draws it with the visible roads by class (width and opacity falling with distance). Measurements: proposal 0080.
+<!-- end T420 -->
+
+<!-- T446 -->
+## Elevation footprints (T446)
+
+```
+./gradlew :devtool:run --args="footprints --check"                # T446: offline; rebuild each mask from the cached catalogue and compare (upToDate)
+./gradlew :devtool:run --args="footprints --refresh --png"        # the one mode that reads a provider: one catalogue read per source, then write
+./gradlew :devtool:run --args="footprints --write --source 3dep"  # offline: rewrite the shipped file from the cached catalogue
+./gradlew :devtool:run --args="sources"                           # adds `dem` (each entry's fields as parsed) and `footprints` (date, rows, bytes)
+```
+
+`footprints` (T446, ADR 0079 item 8) builds the z10 masks of where an elevation source has data and ships them as
+`shared/src/commonMain/resources/footprints/<id>.txt` (`Footprint`'s text form: a `# key: value` header with `format`,
+`source`, `built` (the UTC date of the catalogue read), `catalogue` (its URL), `z`, `tiles` and `rows`, then bands of
+equal tile rows, `y n x0 len [gap len]...`). Readers (`devtool/.../footprints/`): `copernicus` from the bucket's
+`tileList.txt` (one GET, about 1.1 MB, 26,450 one-degree cells on 2026-12-04), `3dep` from a delimited listing of the
+bucket's `StagedProducts/Elevation/13/TIFF/current/` prefixes (two pages, about 144 kB, 1,449 cells), `swissalti3d` from
+the STAC collection document (one GET, 1.6 kB; no item crawl): its extent cuts the bundled outlines of Switzerland and
+Liechtenstein grown by one z10 tile. Each response is kept as the snapshot `<cache>/footprints/<id>/` (`part-<n>.bin`,
+`snapshot.json`), which `--check` and `--write` read with no network; `--check` compares the rebuilt text with the shipped
+file byte for byte (`upToDate`, false with a missing snapshot, which per source `noSnapshot` true tells apart from a stale
+mask; `differs` counts the tiles either side), and reports the
+budget (60 kB a source, 400 kB together, uncompressed; `withinBudget`). Per source: `tiles`, `rows` (`TileSet` spans),
+`bands`, `bytes`, `overstatementKm` (the farthest a mask tile reaches past the catalogue geometry, sampled on a 5 by 5
+grid per tile) and `tilesOutside`, `edges` (public areas each mask must hold or leave out, `ok`), `counts` (the
+reader's). `--refresh` adds `requests` and `bytesRead` per source and `network` (`byHost`, the request `log`), one
+request at a time with the devtool's User-Agent. `--png` draws each mask over the bundled country outlines to
+`out/footprints/<id>.png` and a close view around each held edge area (`<id>-<area>.png`). `--source` limits the masks,
+`--resources` and `--out` move the folders. Nothing reads the masks for ranking or gating yet (T446b).
+<!-- end T446 -->
+<!-- T446c -->
+## Footprints of the growing sources (T446c)
+
+```
+./gradlew :devtool:run --args="footprints --check --source bev,kartverket,hrdem,linz --png"   # offline, as T446's
+```
+
+T446c adds four readers to `footprints` (`devtool/.../footprints/GrowingReaders.kt`, the shared geometry in `Shapes.kt`).
+Each mask is the catalogue's geometry cut by the source's country outline (the bundled `Countries`) grown by one z10 tile:
+`bev` from BEV's INSPIRE ATOM service feed (one GET, about 2 MB; the edition the source reads, its 50 km squares of
+EPSG:3035 reprojected), `kartverket` from the height-data metadata WFS (layer `NHM-prosjektdekning`, one outline per lidar
+project, GeoJSON gzipped, paged 500 features a request, about 10 MB in two requests; no project at all falls back to
+Norway's outline grown by a tile, `fallback` true), `hrdem` from the STAC items of the 2 m mosaic collection (one page; an
+item is a 500 km grid tile, so the mask is nearly all of Canada), `linz` from the root `catalog.json` and the national
+mosaic's collection (two GETs; its item links name the NZTopo50 sheets). Each reader's `counts` adds the `fixed` rule of
+ADR 0079 item 8 as amended: `country`, `countryTiles`, `countryTilesHeld`, `countryShare` (0 to 1) and `lifecycleByRule`
+(`fixed` at 0.99 or more, else `ongoing`; `3dep` and `swissalti3d` report it too); the registry's `lifecycle` follows it,
+which a devtool test checks. For `hrdem` and `linz` the pinned lists in the sources stay the truth; their masks are the
+planner's estimate only. `3dep-1m` has no mask: its one catalogue with extents (WESM) is a geopackage of about 2.5 GB, and
+its CSV twin carries no geometry. BEV's server chains to a root the JDK 21.0.5 trust store lacks (`PKIX path building
+failed`); on Windows, `--refresh` of `bev` runs with `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`.
+<!-- end T446c -->
+<!-- T447 -->
+## Named regions (T447)
+
+```
+./gradlew :devtool:run --args="footprints --regions --check --png"   # offline: rebuild and compare with the shipped file
+./gradlew :devtool:run --args="footprints --regions --write"         # rewrite shared/.../boundaries/regions.txt
+```
+
+`--regions` builds the named regions (`shared/.../boundaries/Regions.kt`, ADR 0079 item 11) from Natural Earth's 1:10m
+admin 1 table (`ne_10m_admin_1_states_provinces`) in the `natural_earth_vector.sqlite.zip` that tilebuild downloads into
+`<cache>/planetiler/` (`--natural-earth` points elsewhere); it makes no request, and without that file it stops. The
+states of every country whose bundled outline passes 300,000 km2 are candidates; each gets a mask (the tiles its polygons
+touch, grown by one tile) and an outline simplified at 5 km on a 1e-3 degree grid (rings that collapse below it left
+out, a region keeps at least one). The masks and the outlines are budgeted 400 kB each, counted apart (a line's last
+field is its mask); when either is passed, the smallest countries are left out until both fit. z10 and z11 are both
+built and fitted, and the zoom with the smaller overreach at Washington, Texas and Rhode Island ships. The report:
+`input` (path, bytes, Natural Earth version, rows, `requests` 0), `candidates`, `nearThreshold`, `unnamedRowsLeftOut`,
+`zooms` (per zoom the countries and regions kept, `leftOut`, `thresholdKm2`, `maskBytes`, `outlineBytes`, the
+`measured` states' `overreachKm`, `tiles` and `tilesOutside`), `shipped` (the zoom, both sizes, `toleranceM`, the
+outline points outside the mask, `idFallbacks`, `twoParts`), `upToDate` (`--check` exits 1 when false). `--png` draws
+each measured state and each region across 180 (part by part), mask and outline, at both zooms to
+`out/footprints/regions/`; `--regions-file` moves the shipped file. Nothing in the app reads the regions yet (T447b).
+<!-- end T447 -->

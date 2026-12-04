@@ -1,0 +1,14 @@
+# Dystopo elevation footprint (ADR 0079 item 8), written by `devtool footprints`; do not edit.
+# format: 1
+# source: swissalti3d
+# built: 2026-12-04
+# catalogue: https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d
+# z: 10
+# tiles: 124
+# rows: 10
+356 1 532 9
+357 1 530 11
+358 1 529 12
+359 1 529 13
+360 5 528 14
+365 1 530 9

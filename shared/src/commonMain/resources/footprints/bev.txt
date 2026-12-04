@@ -1,0 +1,18 @@
+# Dystopo elevation footprint (ADR 0079 item 8), written by `devtool footprints`; do not edit.
+# format: 1
+# source: bev
+# built: 2026-12-04
+# catalogue: https://data.bev.gv.at/geonetwork/srv/atom/describe/service?uuid=208cff7a-c8aa-42fe-bf4f-2b8156e37528
+# z: 10
+# tiles: 225
+# rows: 13
+351 1 551 11
+352 1 549 13
+353 2 547 14
+355 1 547 15
+356 2 538 24
+358 2 538 23
+360 1 538 22
+361 1 539 21
+362 1 541 18
+363 1 552 3

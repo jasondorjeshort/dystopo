@@ -784,6 +784,18 @@ def route_sheet(d, part):
 PARTS["route-sheet"] = route_sheet  # T289
 
 
+def roads_fitness(d, part):
+    """T436: layer B's fitness line (tools/roads-fitness.py): the verdict, the build stamps, the changes outside their bands."""
+    r = load_last_json(os.path.join(d, "roads-fitness.json"))
+    if not isinstance(r, dict):
+        return {}
+    return {"verdict": r.get("verdict"), "build": r.get("build"), "baselineBuild": r.get("baselineBuild"),
+            "counts4d": r.get("counts4d"), "changes": [c.get("figure") for c in r.get("changes") or []]}
+
+
+PARTS["roads-fitness"] = roads_fitness  # T436 (end T436)
+
+
 def route_changes(d):
     """T289: summary.json's `routeSheet` from route-changes.json (tools/route-diff.py diff), or None: the counts
     (changed, new, skipped, removed, unchanged, failed), the changed routes' names and what moved, the sheet's pages."""

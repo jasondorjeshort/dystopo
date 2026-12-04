@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.split
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.sources.Footprints
 import io.github.jasondorjeshort.dystopo.sources.SourceRegistry
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -17,7 +18,8 @@ import kotlinx.serialization.json.putJsonArray
 
 /**
  * Prints the data source registry (shared `sources.json`), or with `--ids` the composed attribution
- * for a set of registry ids, plus which registry ids each elevation source can draw on.
+ * for a set of registry ids, plus which registry ids each elevation source can draw on. T446: `dem` lists every
+ * elevation entry's own fields (ADR 0079 item 8) as parsed, `footprints` each shipped mask's date, rows and bytes.
  */
 class SourcesCommand : CliktCommand(name = "sources") {
     override fun help(context: Context) =
@@ -37,6 +39,8 @@ class SourcesCommand : CliktCommand(name = "sources") {
                 put("elevationSources", buildJsonObject {
                     for (id in ElevationSource.ids) putJsonArray(id) { ElevationSource.byId(id).registryIds.forEach { add(it) } }
                 })
+                put("dem", reportJson.parseToJsonElement(MiniJson.encode(demFields(registry))))
+                put("footprints", reportJson.parseToJsonElement(MiniJson.encode(footprints())))
             }
         } else {
             // Elevation source ids (best, 3dep-best...) expand to the registry ids they draw on.
@@ -64,5 +68,23 @@ class SourcesCommand : CliktCommand(name = "sources") {
             }
         }
         echo(reportJson.encodeToString(JsonObject.serializer(), out))
+    }
+
+    /** T446: every `dem` entry's elevation fields as parsed ([DemFields]), in registry order. */
+    private fun demFields(registry: SourceRegistry): List<Map<String, Any?>> = registry.sources.mapNotNull { s ->
+        val d = s.dem ?: return@mapNotNull null
+        linkedMapOf(
+            "id" to s.id, "type" to d.type,
+            "products" to d.products.map { linkedMapOf("id" to it.id, "resolutionM" to it.resolutionM, "footprint" to it.footprint) },
+            "captured" to linkedMapOf("from" to d.capturedFrom, "to" to d.capturedTo),
+            "verticalDatum" to s.verticalDatum, "verticalDatumId" to d.verticalDatumId, "geoid" to d.geoids,
+            "accuracyM" to d.accuracyM, "access" to d.access, "lifecycle" to d.lifecycle,
+        )
+    }
+
+    /** T446: each shipped footprint's date, catalogue, tiles, rows and bytes ([Footprints]). */
+    private fun footprints(): Map<String, Any?> = Footprints.ids.associateWith { id ->
+        val f = Footprints.byId(id)!!
+        linkedMapOf("built" to f.built, "catalogue" to f.catalogue, "z" to f.z, "tiles" to f.tiles.size, "rows" to f.tiles.rowCount, "bytes" to Footprints.bytes(id))
     }
 }
