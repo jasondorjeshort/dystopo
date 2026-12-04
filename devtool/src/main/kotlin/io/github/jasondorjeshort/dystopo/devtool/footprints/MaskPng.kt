@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.devtool.footprints
 
+import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
@@ -41,7 +42,7 @@ object MaskPng {
         return intArrayOf(max(0, x - radius), max(0, y - radius), min(n, x + radius), min(n, y + radius))
     }
 
-    fun write(set: TileSet, win: IntArray, pxPerTile: Int, markers: List<Marker>, title: String, out: File) {
+    fun write(set: TileSet, win: IntArray, pxPerTile: Int, markers: List<Marker>, title: String, out: File, outline: List<List<AreaPoint>> = emptyList()) {
         val z = set.z
         val (wx0, wy0, wx1, wy1) = listOf(win[0], win[1], win[2], win[3])
         val w = (wx1 - wx0 + 1) * pxPerTile
@@ -80,6 +81,15 @@ object MaskPng {
             g.stroke = BasicStroke(0.5f)
             for (x in 0..(wx1 - wx0 + 1)) g.drawLine(x * pxPerTile, 0, x * pxPerTile, h)
             for (y in 0..(wy1 - wy0 + 1)) g.drawLine(0, y * pxPerTile, w, y * pxPerTile)
+        }
+        if (outline.isNotEmpty()) { // T447: a region's drawn outline over its mask
+            g.color = Color(0x7A1FA2)
+            g.stroke = BasicStroke(2f)
+            for (r in outline) {
+                val p = Path2D.Double()
+                r.forEachIndexed { i, q -> if (i == 0) p.moveTo(px(q.lon), py(q.lat)) else p.lineTo(px(q.lon), py(q.lat)) }
+                g.draw(p)
+            }
         }
         g.font = RenderFonts.regular(max(11.0, min(16.0, w / 80.0)))
         g.stroke = BasicStroke(2f)
