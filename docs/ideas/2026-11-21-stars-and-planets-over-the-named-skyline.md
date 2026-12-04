@@ -13,7 +13,7 @@ horizon; what this app has that they do not is the skyline from the elevation mo
 
 What it needs: sidereal time and the conversion from a star's fixed position to bearing and angle, pure Kotlin in
 `shared` beside `nav/Sun.kt`; a table of the few hundred brightest stars, a data source whose licence and credit go in
-`sources.json` before any of it is used (`CLAUDE.md`, Rules); the planets from a low-precision model, which the Moon
+`sources.json` before any of it is used (`.claude/rules/dependencies-and-sources.md`); the planets from a low-precision model, which the Moon
 idea already names as its later half; a layer in the `HorizonLayer` list so the names take part in `HorizonLabels`.
 
 A use beyond looking: a star's position is known far better than the compass reads, so pointing at one named star is a

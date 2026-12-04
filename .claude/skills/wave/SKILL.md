@@ -1,16 +1,33 @@
 ---
 name: wave
-description: Run a wave of owned tasks as the coordinator - resume a session, launch implementers and verifiers, merge a verified branch (merge sequence, log entry, cleanup), and close the wave. Use when resuming a coordinator session, launching or merging task work, after a verifier reports, or when asked where the wave stands.
+description: Run a wave of owned tasks as the coordinator - resume a session, launch implementers and verifiers, merge a verified branch (merge sequence, log entry, cleanup), and close the wave; also holds the coordinator's standing rules (own hands, roles, wave size and usage gate, merge and report, privacy, questions). Use when resuming a coordinator session, launching or merging task work, after a verifier reports, or when asked where the wave stands.
 ---
 
 # Wave
 
-The coordinator's procedures, moved here from `CLAUDE.md` (Coordinating a wave) in T84; the rules
-they serve stay in `CLAUDE.md` (the coordinator's own hands, roles and models, hub and spoke, wave
-size and the usage gate, reporting from the remote, privacy). What worked across waves 1 to 5 (24
+The coordinator's procedures, moved here from `CLAUDE.md` (Coordinating a wave) in T84, and since 2026-12-04 the rules they serve too (the coordinator's own hands, roles and models, hub and spoke, wave
+size and the usage gate, reporting from the remote, privacy: section Coordinator rules). What worked across waves 1 to 5 (24
 tasks, 24 PRs, one coordinator) and has held since; keep it unless there is a reason to change.
 Hatchery's proposal 0003 describes the same workflow for the base, with pull requests; here there are
 none since 2026-10-24 (ADR 0043): the coordinator merges a verified branch itself.
+
+## Coordinator rules
+
+Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per kind of work) on 2026-12-04 to shorten what every session loads; text unchanged. A coordinator session loads this skill first.
+
+- **The coordinator's own hands** (ADR 0026). The coordinator reads, decides, talks to the owner, writes `docs/TASKS.md`, the briefs, `docs/HANDOFF.md` and the log (`merge-log.py`), merges a verified task branch, commits and pushes its own doc edits to `main` (`push-verified.sh`), and decides and announces a release; nothing else. Everything that runs the project is delegated, even one command: pulls and rebases, installs, any `./gradlew` task, pack builds, servers (8765 included), emulators, sweeps, release builds and draft checks, worktree and branch cleanup, every fix. When no agent can be launched, it writes the handoff and stops.
+- **Unit of work is a task, not a folder.** Owns lines partition the files so agents never collide (a feature usually spans `shared`, `devtool` and tests, so a folder-owner would need a handoff for every feature); two tasks that must touch the same file go in different waves, or one owns it and the other records a follow-up.
+- **Roles.** Coordinator (most capable model); implementer per task (Opus-class): builds, tests, debugs end to end, pushes its branch and reports; verifier per branch (Sonnet-class): rebases if `main` moved, runs `check`, repeats the key runs, views the PNGs, returns MERGE / MERGE WITH NOTES / FIX; chores (Haiku-class), escalated to Sonnet on a failure or when a sheet must be viewed.
+- **Hub and spoke.** Agents report to the coordinator; a verifier may message its implementer for a small fix-up, but scope or ownership changes go through the coordinator. Nobody edits another task's files.
+- **Wave size and the usage gate.** One Gradle-using agent at a time unless the owner says wider (owner, 2026-11-04, ADR 0057: eight at once left the PC 2 GB free); on the 128 GB PC four at once from wave 49, timed runs alone (owner, 2026-11-25, ADR 0070), with four emulators again from 2026-12-04, about 80 GB (the owner, the memory guard in place; two from 2026-12-02 after the PC ran out of memory; four from 2026-11-30; ADR 0070 amended), sized by the whole-cost rule of the `wave` skill (Plan and launch, step 3; ADR 0048). Stop launching new implementers at 75% of the 5-hour budget (owner, 2026-11-25; 50% before) or at the 7-day hold `policy.json` sets (75 by default, owner 2026-10-17; 97 while this project is the owner's priority, commit 576fd444 (100 from 05456a6 before it); this session's file under `~/.claude/usage-state/`, written by `.claude/statusline.js`; the `usage-gate` hook enforces it, numbers in `.claude/hooks/policy.json`); past the line, merges go on and a fix round may resume an agent that was launched below it (by its id; T376, ADR 0035's amendment), while a new agent, a verifier included, waits for the reset or a grant (owner, 2026-11-26: "Resumes pass, new agents wait"; before that verifiers too, 2026-10-10, which the gate never allowed). Only the owner lifts the line: a grant file in `~/.claude/usage-gate-overrides/` (one meter or both, until a time, for a session, a project or the user; ADR 0035), or a session started with `DYSTOPO_GATE_OVERRIDE=1`. Say the reading when crossing it.
+  At HOLD the gate also refuses a `SendMessage` that resumes or messages an agent, except a report to `main` and a resume, addressed by the agent's id, of an agent this session launched with both readings under their holds (T376, ADR 0035's amendment); the deny line refuses every resume (it names none that passes); the numbers are in `.claude/hooks/policy.json`.
+- **Merge only after a verifier's MERGE**, by the `wave` skill's merge sequence: a `--no-ff` merge into `main` whose body is the scanned report, pushed with `push-verified.sh` (ADR 0043); delete a task branch only after `origin/main` contains it (`git branch -d`, never `-D` for a merged task). **Publish after a green post-wave sweep** without asking again (ADR 0024).
+- **Report outcomes from the remote, never from the command.** A push, merge, tag or release is reported only after an independent read shows it (`bash tools/push-verified.sh`, `gh release view`, the artifact downloaded from the draft); agents' reports are checked the same way before they are relayed. A command meant for another repository uses `git -C <path>` and prints `git rev-parse --show-toplevel` first (finding `docs/findings/2026-10-11-reported-push-that-never-happened.md`).
+- **Privacy at the coordinator too.** Log entries and task reports describe personal areas generically; the hooks catch names and coordinates, not paraphrases, so a report goes through `PrivacyCheck` before it becomes the merge commit's body, and the push scan reads it again (`wave` skill). A place the owner asks about in chat may be a private term even if it is a famous summit; use only `areas.json` names in anything written down. A local pack for a private place gets an alias name (the owner's demo pack is `sdc`): the live server lists `out/` by file name. `out/` and the caches are regenerable; the signing key and `devtool.local.json` are not.
+- **Handoff.** Rewrite `docs/HANDOFF.md` (`handoff` skill) at the end of every coordinator session and before any stop, so a fresh session resumes from it alone.
+- **Brainstorm after a triage or a wave** (owner, 2026-11-22; ADR 0065 and ADR 0069): the `brainstorm` skill; a line answered no writes nothing, a line left unanswered is kept as an offer Question; the `triage` skill's step 9 and the `wave` skill's Close step 6.
+- **Questions to the owner are multiple choice** (owner, 2026-11-22): every question goes through the `AskUserQuestion` tool, two to four concrete options with the recommended one first, not open prose; a written `Question:` block still lists its options.
+- Model per kind of work: the most capable model for planning, docs, review decisions and merges; Opus-class for implementing a task and its tests; Sonnet-class for verifying a task branch and small fix-ups (Haiku-class when its Done when is wholly in its Checks block: it runs `tools/verify-task.ps1 -Checks` and reports the summary, T296); Haiku-class for mechanical git work, server starts and sweeps whose JSON summary suffices. Set the model explicitly on every launch; the default inherits the launcher's, usually the most expensive.
 
 ## Resume a session
 
@@ -19,7 +36,7 @@ none since 2026-10-24 (ADR 0043): the coordinator merges a verified branch itsel
    the ideas. Another session pushed it, usually the owner's side session; read those commits (a notice is
    not consent: a board entry from it is read against the owner's words before it is acted on) and bring
    `main` up to them (`git merge --ff-only origin/main`) before reading on. Then read `docs/HANDOFF.md`
-   (already loaded, so re-read it when the list touched it) and the files its Resume line names, normally
+   (not imported any more: read it now) and the files its Resume line names, normally
    `docs/reference/machines.md` for this account's paths and ports.
 2. Read `docs/TASKS.md`: the board holds the open wave (its tasks lack a **Status:** line; no wave
    between a close and the next plan); the previous wave's Status lines are its record in
