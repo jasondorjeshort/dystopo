@@ -29,5 +29,5 @@
     "allow": ["user"],
     "identities": [{ "name": "Jason Dorje Short", "email": "jdorje@gmail.com" }]
   },
-  "emulators": { "max": 2, "lockDir": "~/.dystopo/emulators", "privateLimitGB": 8, "freeFloorGB": 4, "bootCostGB": 5 }
+  "emulators": { "max": 4, "lockDir": "~/.dystopo/emulators", "privateLimitGB": 8, "freeFloorGB": 4, "bootCostGB": 5 }
 }

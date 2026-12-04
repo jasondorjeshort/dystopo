@@ -68,3 +68,5 @@ emulators: "Lets bump to four emulators on this PC." `emulators.max` is 4 on the
 hold. Four Gradle-using agents at once stands; timed runs are still taken alone.
 
 Amendment, 2026-12-02: the 128 GB PC ran out of memory during the v0.1.52-alpha fast release (a sweep, its draft check and a verifier with emulators, Gradle builds alongside; process creation failed, then the PC was rebooted by hand). The owner: "Halve the max emulators again. Back to 2?" `emulators.max` is 2 again; the RAM admission and the guard are unchanged. Where the memory went is not yet measured.
+
+Amendment, 2026-12-04: the owner, reading 31 GB in use of 128 GB with one verifier building: "I think with the grade guard we can double our usage at the 128gb physical", then chose 80 GB, four heavy agents with one emulator each. `emulators.max` is 4 again; the RAM admission (`freeFloorGB`, `bootCostGB`) and the guard (`privateLimitGB`) are unchanged and still refuse a boot the RAM cannot hold. Timed runs are still taken alone.
