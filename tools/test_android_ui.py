@@ -849,6 +849,7 @@ assert 'Kind.CACHE.word' in _hd and 'CACHE("cache"' in open(os.path.join(here, "
 import inspect as _inspect
 _po = _inspect.getsource(ui.peaks_online_step)
 assert _po.index('"/firstrun/direct?sessionMb=1"') < _po.index('"/storage/clear?store=online"') < _po.index("lim = _viewshed_of(v)")
+assert _po.index('f"/settings?viewRange={VIEWSHED_KM}"') < _po.index("# (1) The first press.") and 'viewRange={range_was}' in _po
 with open(os.path.join(_app, "storage", "Storage.kt"), encoding="utf-8") as _f:
     assert '"POST" to "/storage/clear" ->' in _f.read()
 # sky-agree: the Mont Blanc fixture found (pushed to the debug build) or warned, as T441's drive.
@@ -867,6 +868,7 @@ assert _fx["ready"] is True and _fx["pushed"] is False, _fx
 ui.sky_agree_fixture_off(None, _S([]), _fx)  # a pack found on the phone stays: nothing called on the device
 _sa = _inspect.getsource(ui.sky_agree_step)
 assert "fixtureMissing" in _sa and "far_errors" in _sa and "sky_agree_fixture_off(dev, srv, fixture)" in _sa
+assert "_restore_server(srv, server_was)" in _sa and _sa.index("_use_direct(srv)") < _sa.index("sky_agree_fixture(dev, srv, args)")  # direct sources, put back after
 assert '"horizonFarListed"' in _sa and "aims = far[-1:] if far else" in _sa  # the lens aimed at the far peaks listed in sight
 # /agree: the readout's elevation at another zoom carries its record (documented, AgreeRoutes.POINT_RECORD).
 with open(os.path.join(_app, "AgreeRoutes.kt"), encoding="utf-8") as _f:

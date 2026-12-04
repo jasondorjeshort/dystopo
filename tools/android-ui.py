@@ -6857,6 +6857,11 @@ def peaks_online_step(dev, args):
             _remove_row(srv, r)
         _, d0 = srv.call("GET", "/firstrun/direct")
         mb_was = (d0 or {}).get("sessionMb") or 300
+        # T453: the Horizon view reads names to the View range (T430), so (3) holds only at the press's own range: pinned here,
+        # put back after (a View range of 100 left by another run made the Horizon view read 100 km beyond the kept 30).
+        _, st0 = srv.call("GET", "/settings")
+        range_was = (st0 or {}).get("viewRange")
+        srv.call("POST", f"/settings?viewRange={VIEWSHED_KM}")
         try:
             # (1) The first press.
             t0 = time.time()
@@ -6998,6 +7003,8 @@ def peaks_online_step(dev, args):
         finally:
             airplane(dev, False)
             srv.call("POST", f"/firstrun/direct?sessionMb={mb_was}")
+            if range_was is not None:
+                srv.call("POST", f"/settings?viewRange={range_was}")  # T453
             srv.call("POST", "/viewshed/close")
             srv.call("POST", "/horizon/ui?open=0")
             for r in _peak_records(srv):
@@ -7432,7 +7439,8 @@ def sky_agree_step(dev, args):
     views closed, the debug build stopped if it was not running, the release build back at Paradise. T453: the Mont Blanc
     pair pushed to the debug build first (sky_agree_fixture; missing: `fixtureMissing`, a warning, mont-blanc's far names a
     note); the Horizon view's far names are its drawn ones where it draws any, else the far peaks its read lists in sight
-    (it draws its best-ranked names: near summits at the Aiguille du Midi), the lens aimed at the highest of them."""
+    (it draws its best-ranked names: near summits at the Aiguille du Midi), the lens aimed at the highest of them; the online
+    names from the direct sources (the server found put back after)."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
@@ -7454,9 +7462,15 @@ def sky_agree_step(dev, args):
     try:
         _, st = srv.call("GET", "/settings")
         before = {k: (st or {}).get(k) for k in ("viewRange", "trackActivity")}
-        _, o = srv.call("GET", "/online")
-        if not (((o or {}).get("direct") or {}).get("direct") or (o or {}).get("server")):
-            direct_turned_on = _use_direct(srv)
+        # T453: the online names from the direct sources whatever server an earlier part left set (in a sweep the debug build
+        # points at the sweep's live server, stopped by the time features-sky runs: the names read "noAnswer" and nothing past
+        # the pack is named); the server and the direct sources found are put back after (T391's _restore_server).
+        _, st_d = srv.call("GET", "/firstrun/direct")
+        server_was = {"server": (st or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
+        out["direct"] = _use_direct(srv)
+        if not out["direct"]:
+            errors.append("the direct sources did not come into use")
+        direct_turned_on = True
         out["fixture"] = fixture = sky_agree_fixture(dev, srv, args)  # T453
         if not fixture.get("ready"):
             out["fixtureMissing"] = fixture.get("missing") or [fixture.get("note")]
@@ -7594,7 +7608,7 @@ def sky_agree_step(dev, args):
             if q:
                 srv.call("POST", f"/settings?{q}")
             if direct_turned_on:
-                srv.call("POST", "/firstrun/direct?on=0")
+                _restore_server(srv, server_was)  # T453
             sky_agree_fixture_off(dev, srv, fixture)  # T453
         except Exception as e:  # reported by the checks above; never raised over the result
             print(f"[ui] sky-agree cleanup: {type(e).__name__}: {e}", file=sys.stderr)
