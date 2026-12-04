@@ -20,7 +20,8 @@ import kotlin.math.max
  *   download the size of a state. When the masks or the outlines pass their budget ([MASK_BUDGET], [OUTLINE_BUDGET],
  *   uncompressed bytes of the file counted apart: a line's last field is its mask, everything else, header included,
  *   is outline), the smallest country is left out, then the next, until both fit ([fit]); the file's `thresholdKm2` is
- *   then the area of the largest country left out.
+ *   then the area of the largest country left out. A row without a name (seven in 5.1.2, unnamed remnants, five of them
+ *   in countries past the threshold) has nothing to show in a list and is left out.
  * - **The mask:** the tiles the full-resolution polygons touch ([Shapes.union]) grown by [BUFFER_TILES] whole tiles.
  * - **The outline:** every ring simplified by Douglas-Peucker at one tolerance for every region, [TOLERANCE_M] (5 km),
  *   the rings that collapse below it left out of the drawing ([outline]), on a 1e-3 degree grid
@@ -117,7 +118,7 @@ object RegionMasks {
 
     fun line(p: Prepared, z: Int): Line {
         val m = mask(p.polygons, z)
-        return Line(p, Regions.line(p.id, p.row.country, p.row.name.ifEmpty { p.id }, p.row.type.ifEmpty { "Region" }, p.rings, m), m)
+        return Line(p, Regions.line(p.id, p.row.country, p.row.name, p.row.type, p.rings, m), m)
     }
 
     /** The result of fitting one zoom's lines to the budgets. */

@@ -18,7 +18,8 @@ data class RegionPart(val west: Double, val south: Double, val east: Double, val
  *   change when the area threshold moves; a code that later becomes unique in a newer Natural Earth release would change
  *   its row's id, which the build's report counts (`idFallbacks`). Ids are compared ignoring case ([Regions.byId]).
  * - [country] is the row's `adm0_a3`, the key of [Countries] (`Countries.byCode`); [name] is `name`, the one text a user
- *   sees; [type] is `type_en` (State, Province, Autonomous Province...), for a detail line.
+ *   sees (a row without one is not shipped); [type] is `type_en` (State, Province, Autonomous Province...), for a detail
+ *   line, empty where Natural Earth has none.
  * - [rings]: the outline, closed rings in GeoJSON order and inside by even-odd as [Country.rings] are, simplified to the
  *   file's `toleranceM` ([Regions.toleranceM]); for drawing only. No ring crosses the antimeridian (Natural Earth cuts
  *   its polygons at 180).
@@ -163,7 +164,8 @@ object Regions {
 
     /** One region's line (the object comment), without its newline; [rings] are written on the [RING_SCALE] grid. */
     fun line(id: String, country: String, name: String, type: String, rings: List<List<AreaPoint>>, mask: TileSet): String {
-        for (s in listOf(id, country, name, type)) require('\t' !in s && '\n' !in s && s.isNotEmpty()) { "a region field is empty or holds a tab or newline: '$s'" }
+        require(id.isNotEmpty() && country.isNotEmpty() && name.isNotEmpty()) { "a region's id, country and name are never empty: '$id'" }
+        for (s in listOf(id, country, name, type)) require('\t' !in s && '\n' !in s) { "a region field holds a tab or newline: '$s'" }
         return listOf(id, country, name, type, rings.joinToString(" ") { RingCodec.encode(it, RING_SCALE) }, maskField(mask)).joinToString("\t")
     }
 

@@ -40,7 +40,7 @@ class RegionsTest {
         assertTrue(total - mask <= 400_000 + 1, "outlines ${total - mask} bytes")
         for (r in all) {
             assertNotNull(Countries.byCode(r.country), "${r.id}: country ${r.country} is bundled")
-            assertTrue(r.name.isNotBlank() && r.type.isNotBlank(), r.id)
+            assertTrue(r.name.isNotBlank(), r.id)
             assertTrue(r.rings.isNotEmpty() && r.mask.tiles.size > 0, "${r.id} has an outline and a mask")
             for (ring in r.rings) {
                 assertTrue(ring.size >= 4 && ring.first() == ring.last(), "${r.id}: a ring is closed")

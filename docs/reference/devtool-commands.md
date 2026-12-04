@@ -196,3 +196,26 @@ planner's estimate only. `3dep-1m` has no mask: its one catalogue with extents (
 its CSV twin carries no geometry. BEV's server chains to a root the JDK 21.0.5 trust store lacks (`PKIX path building
 failed`); on Windows, `--refresh` of `bev` runs with `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`.
 <!-- end T446c -->
+<!-- T447 -->
+## Named regions (T447)
+
+```
+./gradlew :devtool:run --args="footprints --regions --check --png"   # offline: rebuild and compare with the shipped file
+./gradlew :devtool:run --args="footprints --regions --write"         # rewrite shared/.../boundaries/regions.txt
+```
+
+`--regions` builds the named regions (`shared/.../boundaries/Regions.kt`, ADR 0079 item 11) from Natural Earth's 1:10m
+admin 1 table (`ne_10m_admin_1_states_provinces`) in the `natural_earth_vector.sqlite.zip` that tilebuild downloads into
+`<cache>/planetiler/` (`--natural-earth` points elsewhere); it makes no request, and without that file it stops. The
+states of every country whose bundled outline passes 300,000 km2 are candidates; each gets a mask (the tiles its polygons
+touch, grown by one tile) and an outline simplified at 5 km on a 1e-3 degree grid (rings that collapse below it left
+out, a region keeps at least one). The masks and the outlines are budgeted 400 kB each, counted apart (a line's last
+field is its mask); when either is passed, the smallest countries are left out until both fit. z10 and z11 are both
+built and fitted, and the zoom with the smaller overreach at Washington, Texas and Rhode Island ships. The report:
+`input` (path, bytes, Natural Earth version, rows, `requests` 0), `candidates`, `nearThreshold`, `unnamedRowsLeftOut`,
+`zooms` (per zoom the countries and regions kept, `leftOut`, `thresholdKm2`, `maskBytes`, `outlineBytes`, the
+`measured` states' `overreachKm`, `tiles` and `tilesOutside`), `shipped` (the zoom, both sizes, `toleranceM`, the
+outline points outside the mask, `idFallbacks`, `twoParts`), `upToDate` (`--check` exits 1 when false). `--png` draws
+each measured state and each region across 180 (part by part), mask and outline, at both zooms to
+`out/footprints/regions/`; `--regions-file` moves the shipped file. Nothing in the app reads the regions yet (T447b).
+<!-- end T447 -->

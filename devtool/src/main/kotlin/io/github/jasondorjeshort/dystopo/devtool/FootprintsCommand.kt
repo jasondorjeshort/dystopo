@@ -233,7 +233,9 @@ class FootprintsCommand : CliktCommand(name = "footprints") {
         val readMs = (System.nanoTime() - t0) / 1_000_000
         val ids = NaturalEarthAdmin1.ids(table.rows)
         val areas = RegionMasks.countryAreas()
-        val byCountry = table.rows.groupBy { it.country }
+        // A row with no name (Natural Earth's unnamed remnants) has nothing to show in a list: left out, reported.
+        val unnamed = table.rows.filter { it.name.isEmpty() }
+        val byCountry = table.rows.filter { it.name.isNotEmpty() }.groupBy { it.country }
         val candidates = areas.filter { (code, a) -> a > RegionMasks.THRESHOLD_KM2 && byCountry.containsKey(code) }
         val noAdmin1 = areas.filter { (code, a) -> a > RegionMasks.THRESHOLD_KM2 && !byCountry.containsKey(code) }.keys.sorted()
         val prepared = candidates.keys.associateWith { c -> byCountry.getValue(c).map { RegionMasks.prepare(it, ids.getValue(it)) } }
@@ -286,6 +288,7 @@ class FootprintsCommand : CliktCommand(name = "footprints") {
             "candidates" to candidates.size,
             "nearThreshold" to areas.filter { it.value in 250_000.0..360_000.0 }.entries.sortedBy { it.value }.map { "${it.key} ${Math.round(it.value)}" },
             "countriesWithoutAdmin1" to noAdmin1,
+            "unnamedRowsLeftOut" to unnamed.map { "${it.adm1} ${it.country}" },
             "zooms" to zoomRows,
             "shipped" to linkedMapOf(
                 "z" to chosen.z, "countries" to chosen.kept.size, "regions" to sorted.size, "thresholdKm2" to chosen.thresholdKm2,
@@ -293,6 +296,7 @@ class FootprintsCommand : CliktCommand(name = "footprints") {
                 "withinBudget" to (maskBytes <= RegionMasks.MASK_BUDGET && totalBytes - maskBytes <= RegionMasks.OUTLINE_BUDGET),
                 "toleranceM" to tolerance, "vertices" to parsed.sumOf { it.vertexCount }, "rings" to parsed.sumOf { it.rings.size },
                 "ringsDropped" to sorted.sumOf { it.prepared.droppedRings }, "outlineSamplesOutsideMask" to outside.values.sum(), "regionsWithOutlineOutsideMask" to outside.entries.sortedByDescending { it.value }.take(10).map { "${it.key} ${it.value}" },
+                "withoutType" to sorted.count { it.prepared.row.type.isEmpty() },
                 "idFallbacks" to sorted.count { it.prepared.id == it.prepared.row.adm1 },
                 "idFallbackExamples" to sorted.filter { it.prepared.id == it.prepared.row.adm1 }.take(5).map { "${it.prepared.id} ${it.prepared.row.iso ?: "(no iso)"}" },
                 "twoParts" to parsed.filter { it.crossesAntimeridian }.map { "${it.id} ${it.name}" },
@@ -323,7 +327,7 @@ class FootprintsCommand : CliktCommand(name = "footprints") {
                 val across = maxOf(win[2] - win[0] + 1, win[3] - win[1] + 1)
                 val scale = (1400 / across).coerceIn(1, 48)
                 val suffix = if (parts.size > 1) "-part${k + 1}" else ""
-                val png = File(outDir, "regions/${p.id}-z${f.z}$suffix.png")
+                val png = File(outDir, "regions/${p.id.replace(Regex("[^A-Za-z0-9-]"), "_")}-z${f.z}$suffix.png") // adm1 codes may hold ? and +
                 MaskPng.write(m, win, scale, emptyList(), "${p.id} ${p.row.name}$suffix: z${f.z}, ${m.size} tiles, buffer ${RegionMasks.BUFFER_TILES}", png, p.rings)
                 out += png.path
             }
