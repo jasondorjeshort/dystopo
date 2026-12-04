@@ -867,6 +867,7 @@ assert _fx["ready"] is True and _fx["pushed"] is False, _fx
 ui.sky_agree_fixture_off(None, _S([]), _fx)  # a pack found on the phone stays: nothing called on the device
 _sa = _inspect.getsource(ui.sky_agree_step)
 assert "fixtureMissing" in _sa and "far_errors" in _sa and "sky_agree_fixture_off(dev, srv, fixture)" in _sa
+assert '"horizonFarListed"' in _sa and "aims = far[-1:] if far else" in _sa  # the lens aimed at the far peaks listed in sight
 # /agree: the readout's elevation at another zoom carries its record (documented, AgreeRoutes.POINT_RECORD).
 with open(os.path.join(_app, "AgreeRoutes.kt"), encoding="utf-8") as _f:
     _ar = _f.read()
