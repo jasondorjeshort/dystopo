@@ -98,7 +98,8 @@ class OnlineTiles(
         val dem = if (direct) service.direct.maxZoom else (service.info?.get("demMaxZoom") as? Number)?.toInt() ?: DEM_MAX_ZOOM
         return Holdings.Holding(
             "cache", Holdings.Kind.CACHE, Holdings.Stored(0, osm), Holdings.Stored(0, dem), io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
-            cells = { role, z, x, y -> if (role == Holdings.Role.VECTOR) fetcher.hasCached("osm", "$z/$x/$y.pbf") else fetcher.hasCached("dem", "$z/$x/$y.png") },
+            // T434: a z7 tile inside a roads row is routing data (ADR 0073 layer B), not the map's: no cache holding names it.
+            cells = { role, z, x, y -> if (role == Holdings.Role.VECTOR) fetcher.hasCached("osm", "$z/$x/$y.pbf") && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(z, x, y) else fetcher.hasCached("dem", "$z/$x/$y.png") },
         )
     }
 
@@ -342,7 +343,7 @@ class OnlineTiles(
      */
     val widerOsm = WiderZoom { az, ax, ay ->
         (if (packCoversOsm(az, ax, ay)) packs.osmFor(az, ax, ay)?.tile(az, ax, ay)?.let(OnlineFetcher::gunzipIfNeeded) else null)
-            ?: fetcher.cachedOnly("osm", "$az/$ax/$ay.pbf")
+            ?: fetcher.cachedOnly("osm", "$az/$ax/$ay.pbf")?.takeUnless { io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(az, ax, ay) } // T434: a roads row's tile is routing data, never cut for the map
     }
 
     /**

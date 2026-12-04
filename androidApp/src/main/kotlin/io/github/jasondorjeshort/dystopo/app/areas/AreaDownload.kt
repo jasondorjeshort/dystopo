@@ -266,13 +266,24 @@ object AreaDownload {
     fun direct(): Boolean = OnlineService.get(app).fetcher?.server == DirectSources.SERVER
 
     @Volatile var job: Job? = null
-        private set
+        private set(j) {
+            field = j
+            if (j != null && Areas.get(j.id)?.let { RoadsRows.isRoadsRow(it) } != true) ownJob = j // T434
+        }
+
+    /** T434: the last download of an area that is no roads row; `GET /areas/download` reports it while the rows its tap queued run. */
+    @Volatile private var ownJob: Job? = null
 
     /** T136: the last few downloads that ended before the current one (id, name, state, tiles), newest first: a cancelled one stays visible after the next starts. */
     private val recent = java.util.concurrent.ConcurrentLinkedDeque<Map<String, Any?>>()
 
     /** T140 (T136's follow-up): `recent` without the job shown above it, which ends up first in it once it finishes. */
-    fun json(): Map<String, Any?>? = job?.let { j -> j.json() + ("recent" to recentWithout(recent.toList(), j.id, j.finishedAt)) + ("queued" to queued) } // T406: queued
+    fun json(): Map<String, Any?>? = job?.let { cur ->
+        // T434: while a roads row its area's tap queued runs, the area's own job stays the one reported, the row's beside it.
+        val own = ownJob?.takeIf { it !== cur && RoadsRows.last?.get("area") == it.id && Areas.get(cur.id)?.let { r -> RoadsRows.isRoadsRow(r) } == true }
+        val j = own ?: cur
+        j.json() + ("recent" to recentWithout(recent.toList(), j.id, j.finishedAt)) + ("queued" to queued) + ("roadsRow" to own?.let { cur.json() })
+    } // T406: queued
 
     /** T140, T152: the tiles the tile cache's index holds comfortably in this process's heap ([AreaLimit.maxTiles]); never a refusal. */
     fun heapTiles(): Long = AreaLimit.maxTiles(Runtime.getRuntime().maxMemory())
@@ -488,7 +499,8 @@ object AreaDownload {
             plan(area.withZooms(area.minZoom, AreaDetail.MEDIUM.maxZoom, AreaDetail.MEDIUM.demMaxZoom), withLessDetail = false)
         } else null
         val t0 = System.currentTimeMillis()
-        val fromServer = if (fetcher.server == DirectSources.SERVER || userShape(area)) null else serverManifest(fetcher.server, area, null)
+        // T434: a roads row is its z7 vector tiles alone ([localManifest]); a server's manifest would add its elevation.
+        val fromServer = if (fetcher.server == DirectSources.SERVER || userShape(area) || io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)) null else serverManifest(fetcher.server, area, null)
         val m = fromServer ?: localManifest(area, fetcher.server)
         return Plan(
             area, m, if (fromServer != null) "server" else "phone", pinned, own, AppSettings.pinnedCacheMb, bytesPerMs = speed, lessDetail = less, mediumDetail = medium,
@@ -569,7 +581,7 @@ object AreaDownload {
         val label = name ?: area.name ?: defaultName(area, java.time.LocalDate.now())
         // T170 (T151's follow-up): a download started with contours keeps them on its resume, Retry and Download again.
         val withContours = contours || old?.contours == true
-        val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null, trigger = trigger, cursor0 = from, raise = raise, demOnly = demOnly).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct } // T369: the manifest checked
+        val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null || neverStarted(old), trigger = trigger, cursor0 = from, raise = raise, demOnly = demOnly).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct } // T369: the manifest checked
         job = j
         // T106 (a T95 follow-up): an unpinned area stays unpinned until the budget lets its download go on ([run]); an
         // Update the budget refused used to leave it pinned, with its tiles counted against that budget.
@@ -590,10 +602,19 @@ object AreaDownload {
         Thread({ run(j, fetcher) }, "area-download").apply { isDaemon = true }.start()
         // T156: the chain keeps it going when the app is in the background or the process ends (a tap shows the notification).
         runCatching { DownloadWorker.handOver(app, trigger) }.onFailure { Log.w(Areas.TAG, "the download chain could not be enqueued", it) }
+        // T434 (ADR 0073): a new area's tap also brings the roads rows of the countries it touches, each queued behind it.
+        if (j.isNew && trigger == TRIGGER_USER) RoadsRows.afterAreaStart(area)
         return linkedMapOf("kind" to area.kind, "download" to j.json())
     }
 
     private class Refused(message: String) : Exception(message)
+
+    /**
+     * T434: [r] was recorded before its first start and never ran (a roads row queued behind the area download its tap started,
+     * [RoadsRows.get]): its first run is a new download (its word Downloading, a budget refusal leaves nothing), not an update.
+     */
+    internal fun neverStarted(r: Areas.Record): Boolean =
+        r.state == "pending" && r.bytes == 0L && r.tiles == 0 && r.cursor == null && r.downloadMs == null && r.parts == null && r.versions.isEmpty()
 
     private fun run(j: Job, fetcher: OnlineFetcher) {
         // T152: in direct mode the sources' session cap neither stops nor counts the download (the pinned budget is its limit).
@@ -620,7 +641,7 @@ object AreaDownload {
             // T151: the tiles before the cursor were fetched at the versions the record holds; when the source moved on, the
             // whole walk runs again (the tiles cached at the current version are found in the cache, the rest refreshed).
             j.resumedFrom = j.cursor0?.takeIf { !versionsMoved(j.versionsBefore.orEmpty(), fetcher.currentVersions()) }
-            val fromServer = if (j.planned0 != null || fetcher.server == DirectSources.SERVER) null else serverManifest(fetcher.server, j.area, j)
+            val fromServer = if (j.planned0 != null || fetcher.server == DirectSources.SERVER || io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area)) null else serverManifest(fetcher.server, j.area, j) // T434
             val m = j.planned0 ?: fromServer ?: localManifest(j.area, fetcher.server)
             j.manifestFrom = if (j.planned0 != null) "plan" else if (fromServer != null) "server" else "phone"
             j.manifestMs = System.currentTimeMillis() - t0
@@ -725,6 +746,10 @@ object AreaDownload {
                         .let { a -> if (j.capStopped) (a ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, nextAt = 0L) else a }, // T369: not resumed by itself
                 )
             }
+            // T434 (ADR 0073, ADR 0071): a run that saved z7 tiles (a roads row, a part of one) has B rebuilt on its fingerprint.
+            if (j.state == "done" && (j.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true)) {
+                runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }.onFailure { Log.w(Areas.TAG, "the roads graph's trigger failed", it) }
+            }
             startQueued() // T406: a start the user queued behind this run goes first
             ResumeCheck.request(ResumeCheck.TRIGGER_DOWNLOAD_OVER) // T151: the next unfinished area, or this one after its backoff
             recent.addFirst(linkedMapOf("id" to j.id, "name" to j.name, "state" to j.state, "done" to j.done.get(), "planned" to j.planned.get(), "bytes" to j.bytes.get(), "finishedAt" to j.finishedAt, "ms" to j.finishedAt - j.startedAt))
@@ -748,7 +773,7 @@ object AreaDownload {
         j.versionsAfter = now
         now[fetcher.serverKey]?.filterValues { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }?.let { Areas.saveManifest(m.copy(versions = it)) }
         if (before.isEmpty() || before == now) return
-        val pins = AreaPins(listOf(AreaPins.cover(j.area)))
+        val pins = AreaPins(listOf(AreaPins.cover(j.area)), shallow = listOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area))) // T434
         val derived = if (now.any { (k, v) -> before[k]?.get("dem").let { b -> b != null && b != v["dem"] } }) fetcher.dropDerived { z, x, y -> pins.contains(z, x, y) } else 0
         j.refreshDropped = derived + Areas.dropUnheld() + dropOtherSources(j, before.keys - now.keys, pins)
         Log.i(Areas.TAG, "area ${j.name} refreshed from $before to $now: ${j.refreshDropped} old tiles deleted")
@@ -762,7 +787,7 @@ object AreaDownload {
     private fun dropOtherSources(j: Job, gone: Set<String>, cover: AreaPins): Int {
         if (gone.isEmpty()) return 0
         val others = Areas.all().filter { it.id != j.id && it.pinned && it.pack == null && it.versions.keys.any { k -> k in gone } }
-        val keep = gone.associateWith { src -> AreaPins(others.filter { src in it.versions.keys }.map { AreaPins.cover(it.area) }) }
+        val keep = gone.associateWith { src -> others.filter { src in it.versions.keys }.let { o -> AreaPins(o.map { AreaPins.cover(it.area) }, shallow = o.map { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(it.area) }) } } // T434
         return OnlineService.get(app).cache.clearWhere { k ->
             val src = k.substringBefore('/')
             val held = keep[src] ?: return@clearWhere false
@@ -921,6 +946,7 @@ object AreaDownload {
             ),
         )
         Log.i(Areas.TAG, "area $name: saved in ${cut.count} parts (${whole.vectorTileCount} vector tiles)")
+        RoadsRows.afterAreaStart(area) // T434: the Download card's tap brings the roads rows too
         return linkedMapOf("kind" to area.kind, "id" to area.id, "parts" to cut.json(), "record" to Areas.get(area.id)?.json())
     }
 
@@ -1274,7 +1300,8 @@ object AreaDownload {
         // T356 (ADR 0066): skipped only where a map stores the tile at its own depth; a map answers deeper elevation by
         // overzoom, so a z15 area inside a map to z11 skipped its elevation before.
         val held = runCatching { app.tiles.held }.getOrNull()
-        val inPack = when (item.route) {
+        // T434: a roads row keeps every z7 tile of its country, a map's too: B reads the rows' tiles alone (Holdings ROUTING).
+        val inPack = !io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area) && when (item.route) {
             AreaManifest.ROUTE_DEM -> held?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y) == true
             AreaManifest.ROUTE_OSM -> runCatching { app.tiles.packs }.getOrNull()?.osmFor(z, x, y) != null
             else -> false
@@ -1422,8 +1449,11 @@ object AreaDownload {
     fun localManifest(area: AreaOfInterest, server: String?): AreaManifest {
         val direct = server == DirectSources.SERVER
         val (demZooms, osmZooms) = zooms(area, server)
-        val items = ArrayList<ManifestItem>(AreaManifest.tileItems(area, demZooms, osmZooms))
-        items += LocalItem(ManifestItem.KIND_CONTOURS, "dem", true, "contour, hillshade and cliff tiles are made on the phone from the DEM tiles")
+        // T434 (ADR 0073, ADR 0075): an area at z7 alone (a roads row, a "Main roads only" area) holds its vector tiles alone, with
+        // no margin ([io.github.jasondorjeshort.dystopo.routing.RoadsLayer.MARGIN]) and nothing made from elevation.
+        val roads = io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)
+        val items = ArrayList<ManifestItem>(AreaManifest.tileItems(area, demZooms, osmZooms, margin = if (roads) io.github.jasondorjeshort.dystopo.routing.RoadsLayer.MARGIN else 1))
+        if (!roads) items += LocalItem(ManifestItem.KIND_CONTOURS, "dem", true, "contour, hillshade and cliff tiles are made on the phone from the DEM tiles")
         items += LocalItem(ManifestItem.KIND_GRAPH, null, false, "${if (area.shape is AreaShape.Polygon) "an area" else "a corridor"} is tiles in the cache; the trail graph is built from vector packs")
         items += AssetItem(ManifestItem.KIND_GLYPHS, "/glyphs/{fontstack}/{range}.pbf", 0, 0, bundled = true)
         items += AssetItem(ManifestItem.KIND_SPRITE, "/{file}", 4, 0, bundled = true, names = listOf("sprite.json", "sprite.png", "sprite@2x.json", "sprite@2x.png"))
@@ -1439,6 +1469,8 @@ object AreaDownload {
      */
     fun zooms(area: AreaOfInterest, server: String?): Pair<IntRange, IntRange?> {
         val demLo = if (server == DirectSources.SERVER) DirectSources.DEM_MIN_ZOOM else OnlineTiles.DEM_MIN_ZOOM
+        // T434: an area at z7 alone (a roads row) has no elevation tiles (the sources' elevation starts deeper).
+        if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)) return IntRange.EMPTY to area.osmZooms(OnlineTiles.OSM_MAX_ZOOM)
         return area.demZooms(demLo, OnlineTiles.DEM_MAX_ZOOM) to area.osmZooms(OnlineTiles.OSM_MAX_ZOOM)
     }
 
@@ -1465,7 +1497,7 @@ object AreaDownload {
 
     /** T151: failed tiles in one walk before it stops, which bounds the failed rows the record keeps (a few KB at most). */
     const val MAX_FAILED_TILES = 512
-    private const val NO_SOURCE = "no online source: set a server (Settings › Sources) or let the phone read the sources"
+    internal const val NO_SOURCE = "no online source: set a server (Settings › Sources) or let the phone read the sources"
 }
 
 /**

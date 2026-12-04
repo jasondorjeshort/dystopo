@@ -26,8 +26,13 @@ class AreaPins(
     covers: List<Map<Int, TileSet>>,
     versions: List<Map<String, Map<String, String>>> = emptyList(),
     demTops: List<Int?> = emptyList(),
+    /**
+     * T434: per cover, whether it holds its own zooms' tiles alone, nothing deeper nor coarser (a roads row: its z7 tiles are
+     * routing data, and pinning every tile under or over them kept the whole country's browsing); false keeps the rule below.
+     */
+    shallow: List<Boolean> = emptyList(),
 ) {
-    private class Cover(val sets: Map<Int, TileSet>, val versions: Map<String, Map<String, String>>, val demTop: Int?) {
+    private class Cover(val sets: Map<Int, TileSet>, val versions: Map<String, Map<String, String>>, val demTop: Int?, val shallow: Boolean = false) {
         val maxZoom = sets.keys.maxOrNull() ?: -1
         val minZoom = sets.keys.minOrNull() ?: 0
 
@@ -37,6 +42,7 @@ class AreaPins(
 
         fun contains(z: Int, x: Int, y: Int): Boolean {
             if (maxZoom < 0) return false
+            if (shallow) return z == maxZoom && sets[z]?.contains(x, y) == true // T434: its deepest zoom alone
             if (z > maxZoom) {
                 val s = z - maxZoom
                 return sets.getValue(maxZoom).contains(x shr s, y shr s)
@@ -46,7 +52,7 @@ class AreaPins(
         }
     }
 
-    private val covers = covers.mapIndexed { i, c -> Cover(c, versions.getOrNull(i).orEmpty(), demTops.getOrNull(i)) }.filter { it.maxZoom >= 0 }
+    private val covers = covers.mapIndexed { i, c -> Cover(c, versions.getOrNull(i).orEmpty(), demTops.getOrNull(i), shallow.getOrNull(i) == true) }.filter { it.maxZoom >= 0 }
 
     /** Source key to content name to the versions some cover holds. */
     private val held: Map<String, Map<String, Set<String>>> = buildMap<String, MutableMap<String, MutableSet<String>>> {

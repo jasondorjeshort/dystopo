@@ -206,6 +206,16 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `rectangles`), null for an area in one part. `GET /areas/download` `part` (`part`, `of`, `vectorTiles`, `maxTiles`) while a part
  *   runs; `GET /areas/rows`' row reads "Part k of n saved" ("Part k of n updated" during an Update) with the action "Download part
  *   k+1" ("Update part k+1"), run by `POST /areas/rows/action`; `GET /areas/resume` `why` `tap` for a record whose next part waits.
+ * - T434 (ADR 0073, the roads rows; [RoadsRows]): `GET /areas/roads` gives `rows` (each roads row on the phone: `country`, `name`,
+ *   `id`, `state`, `bytes`, `tiles`, `parts`, `error`), `offers` (each country an area touches with no row: `country`, `name`, `tiles`,
+ *   `bytes`), `holders` (the areas the offers come from, with the countries each touches) and `lastAreaStart` (the last new area's
+ *   tap: `area`, `countries`, `held`, `started`). `POST /areas/roads/get?country=<code>` is the offer's Get (as `POST
+ *   /areas/rows/action?id=app:roads:<code>&action=Get (about …)`): the row recorded and started, or queued behind a download. `GET
+ *   /areas/rows` lists a roads row in the `app` section titled "Roads for long routes, <country>" and an offer as `app:roads:<code>`
+ *   with the one action "Get (about N MB)". The fixture `POST /areas/fixture/roads?pack=<name>[&country=USA]` records country's row
+ *   as downloaded from the pack's own z7 tiles inside it (copied into the cache under the keys a download writes; nothing fetched;
+ *   409 with no online source), and B is made again as after a download: answers `id`, `country`, `copied`, `tilesOfRow`, `bytes`,
+ *   `ms` and the record; `DELETE /areas/{id}` removes it.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -270,6 +280,9 @@ object AreaRoutes {
                 return Response.json(linkedMapOf("id" to OfflineMapList.PACK + name, "result" to io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).setOff(name, off)) + rowsJson())
             }
             "POST" to "/areas/fixture/tiles" -> return Response.json(seedTileArea(app, r.query)) // T377: the wave's fixture
+            "GET" to "/areas/roads" -> return Response.json(RoadsRows.json()) // T434
+            "POST" to "/areas/roads/get" -> return Response.json(RoadsRows.get(r.query["country"] ?: throw IllegalArgumentException("country=<code> (GET /areas/roads offers)")) + rowsJson()) // T434
+            "POST" to "/areas/fixture/roads" -> return Response.json(seedRoadsRow(app, r.query)) // T434
             "POST" to "/areas/rows/action" -> { // T234: a row's action, as its tap
                 val inputs = offlineMapInputs(app)
                 val id = r.query["id"] ?: throw IllegalArgumentException("id=<row id> (GET /areas/rows)")
@@ -575,6 +588,52 @@ object AreaRoutes {
             "bytes" to bytes, "ms" to System.currentTimeMillis() - t0, "keyPrefix" to prefix, "network" to false, "area" to Areas.get(area.id)?.json(),
             "older" to Areas.get(area.id)?.let { Areas.older(it) }, "vectorTilesOfShape" to AreaDownload.localManifest(area, fetcher.server).vectorTileCount, // T407
             "elevationOnly" to Areas.get(area.id)?.let { AreaDownload.elevationOnly(it, wait = true) }, // T413: what an Update of it fetches
+        )
+    }
+
+    /**
+     * T434: `POST /areas/fixture/roads` (see the object comment): country's roads row recorded as downloaded from the z7 tiles the pack
+     * [q] names holds inside it, copied into the online cache under the keys a download writes; nothing is fetched.
+     */
+    private fun seedRoadsRow(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
+        val t0 = System.currentTimeMillis()
+        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
+        val listed = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
+        val vector = listed.files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
+        val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException("no online source in use (a row's tiles are kept under its keys)")
+        val country = io.github.jasondorjeshort.dystopo.boundaries.Countries.byCode(q["country"] ?: "USA") ?: throw NoSuchElementException("no country '${q["country"]}'")
+        val area = io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsArea(country) ?: throw IllegalArgumentException("no area holds ${country.name}")
+        val item = AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>().single()
+        val prefix = Areas.keyPrefixes(item.route, fetcher.server, held = false).first()
+        val held = HashMap<Int, io.github.jasondorjeshort.dystopo.areas.TileSet>()
+        var copied = 0
+        var bytes = 0L
+        io.github.jasondorjeshort.dystopo.app.FileRangeSource(vector).use { src ->
+            val reader = io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader.open(src, mapOf(io.github.jasondorjeshort.dystopo.pmtiles.Compression.GZIP to io.github.jasondorjeshort.dystopo.app.gunzip))
+            for ((z, set) in item.tiles) set.forEachRow { y, x0, x1 ->
+                for (x in x0..x1) {
+                    val tile = reader.tile(z, x, y) ?: continue
+                    held.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileSet(z) }.add(x, y)
+                    OnlineService.get(app).cache.put("$prefix/$z/$x/$y.${item.ext}", tile)
+                    bytes += tile.size
+                    copied++
+                }
+            }
+        }
+        check(copied > 0) { "the pack '$packName' holds no z7 tile inside ${country.name}" }
+        Areas.saveManifest(io.github.jasondorjeshort.dystopo.areas.AreaManifest(
+            area.id, country.name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY,
+            listOf(io.github.jasondorjeshort.dystopo.areas.TilesItem(item.route, item.ext, item.url, held.toSortedMap(), bytes)),
+            source = "phone (debug fixture from the pack $packName)", generatedAt = java.time.Instant.now().toString(),
+        ))
+        Areas.put(Areas.Record(
+            id = area.id, name = country.name, area = area, createdAt = System.currentTimeMillis(), pinned = true, state = "done",
+            source = fetcher.server, bytes = bytes, estimateBytes = bytes, tiles = copied, versions = fetcher.currentVersions(), downloadMs = System.currentTimeMillis() - t0,
+        ))
+        io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) // as a download that saved z7 tiles does
+        return linkedMapOf(
+            "id" to area.id, "country" to country.code, "name" to country.name, "pack" to packName, "copied" to copied, "tilesOfRow" to item.count,
+            "bytes" to bytes, "ms" to System.currentTimeMillis() - t0, "keyPrefix" to prefix, "network" to false, "area" to Areas.get(area.id)?.json(),
         )
     }
 

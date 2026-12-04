@@ -318,12 +318,15 @@ data class AreaManifest(
          * Typical bytes of one tile of [route] at zoom [z], for estimates before anything is fetched. DEM: the Rainier
          * pack (2026-10-12), 1404 Terrarium PNGs at z8 to 14 averaging 158 kB (mountain terrain: an upper end;
          * flat ground and ocean compress far better). Vector: OpenFreeMap tiles as the phone stores them
-         * (gunzipped), large at low zooms (about 0.8 MB at z5 to 7, T80) and a few kB at z13 and z14 in the hills.
+         * (gunzipped), large at low zooms (about 0.8 MB at z5 and z6, T80; about 0.1 MB at z7, T434) and a few kB at z13 and z14 in the hills.
          */
         fun estimate(route: String, z: Int): Long = when (route) {
             ROUTE_DEM -> 160_000L
             ROUTE_OSM -> when {
-                z <= 7 -> 800_000L
+                z <= 6 -> 800_000L
+                // T434: z7 (the roads rows, ADR 0073): 287 tiles over the United States and Canada averaged 103 kB (median 94 kB,
+                // nine in ten under 194 kB; OpenFreeMap, 2026-11-22), not z5's 0.8 MB.
+                z == 7 -> 100_000L
                 z <= 9 -> 250_000L
                 z <= 11 -> 60_000L
                 z <= 12 -> 25_000L

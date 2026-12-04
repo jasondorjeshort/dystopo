@@ -263,7 +263,7 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
         }
         Row(verticalAlignment = Alignment.CenterVertically) { // T366: the level's swatch and name, then the size
             row.level?.let { LevelSwatch(it); BasicText("${it.label} · ", style = TextStyle(color = Muted, fontSize = 12.sp)) }
-            BasicText(OfflineMapList.sizeText(row.bytes), style = TextStyle(color = Muted, fontSize = 12.sp))
+            BasicText(row.sizeLine ?: OfflineMapList.sizeText(row.bytes), style = TextStyle(color = Muted, fontSize = 12.sp)) // T434: an offer's size to get
         }
         // T342: "Use on this phone" on every map that opens, so whether it is used shows without opening the row.
         row.off?.let { off -> UseOnPhone(row.id, off, help) { onAction(USE_ON_PHONE) } }
@@ -489,7 +489,10 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         trip = AheadPrefetch.held(), // T421
         worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
         peakBytes = Areas.peakBytes().orEmpty(), // T421b: each sky read's row by what its pins hold
-        routesNearEnds = records.filter { it.pack == null && it.opaque == null && io.github.jasondorjeshort.dystopo.app.search.AreaTiles.keptAsTiles(it) && io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly(it) }.map { it.id }.toSet(), // T432
+        routesNearEnds = records.filter { it.pack == null && it.opaque == null && io.github.jasondorjeshort.dystopo.app.search.AreaTiles.keptAsTiles(it) && !RoadsRows.isRoadsRow(it) && io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly(it) }.map { it.id }.toSet(), // T432
+        // T434: the roads rows (those being removed too) and the countries an area touches without one
+        roads = RoadsRows.rows(records + Areas.removals.map { it.record }).associate { (r, c) -> r.id to c.name },
+        roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
     )
 }
 
@@ -550,6 +553,8 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
         }
         // T417 (ADR 0074): an area in parts: the tap starts its next part, one download (queued behind another as Update is)
         else -> if (action.startsWith(OfflineMapList.DOWNLOAD_PART) || action.startsWith(OfflineMapList.UPDATE_PART)) AreaDownload.startOrQueue(record())
+            // T434 (ADR 0073): a roads row offered: Get records it and starts it (queued behind a download running)
+            else if (action.startsWith(OfflineMapList.ROADS_GET) && row.id.startsWith(OfflineMapList.ROADS_OFFER)) RoadsRows.get(row.id.removePrefix(OfflineMapList.ROADS_OFFER))
             else throw IllegalArgumentException("'$action' is the sheet's own (Rename: POST /areas/{id}/rename)")
     }
 }

@@ -369,8 +369,16 @@ object Holdings {
             "T439 (the owner's choice of 2026-12-02 on ADR 0077's Question): search reads maps, areas and the map viewed earlier, never the network nor the world overview",
         ),
 
-        /** Routing: graphs from the packs and the areas kept as tiles (ADR 0066, out of scope; ADR 0073). */
-        ROUTING("routing", Role.VECTOR, listOf(From.MAP, From.AREA), false, "ADR 0066 (out of scope) and ADR 0073: routing reads packs and tile areas"),
+        /**
+         * Routing: graphs from the packs and the areas kept as tiles (ADR 0066, out of scope; ADR 0073 layer A), and T434's layer B,
+         * the major-roads graph `roads-z7-graph.idx`, from the z7 tiles the areas hold (the roads rows; an area at z7 alone), its
+         * fingerprint the tiles present and the versions they were fetched at. Never the map viewed earlier (B and A would change
+         * as the cache evicts) nor the network (a route starts no download; the roads rows are fetched by a tap).
+         */
+        ROUTING(
+            "routing", Role.VECTOR, listOf(From.MAP, From.AREA), false,
+            "ADR 0066 (out of scope) and ADR 0073: routing reads packs and tile areas; layer B the z7 roads rows the areas hold (T434), never the cache nor the network",
+        ),
         ;
 
         companion object {
