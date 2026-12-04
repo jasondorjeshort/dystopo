@@ -37,10 +37,17 @@ import io.github.jasondorjeshort.dystopo.packs.PackBounds
  *   `holds` answers that set one, `waits` downloads that waited one out, `refused` requests answered 429 without a request
  *   during one). `direct.userAgent`: the User-Agent every source request sends. `direct.inFlight` stays the all-sources count.
  * - The server itself is a setting: `POST /settings?server=http://10.0.2.2:8765` (empty for offline only), see [setServer].
+ * - T446b (ADR 0079 item 10): `GET /online/footprint-gate` and `POST /online/footprint-gate?on=1|0`: the footprint gate of
+ *   the elevation the phone composes in direct mode (`best`): a `fixed` source whose shipped masks miss a tile's window is
+ *   not read. `on=0` is the bypass (every source read as before T446b) until `on=1` or the app's next start. Answers
+ *   `on`, `gates` (the fixed source ids it may skip) and `skipped` (skips per source id since the app started; with the
+ *   gate on, a tile rendered outside Switzerland and Austria adds one each to `swissalti3d` and `bev-als-dtm`).
+ *   `GET /holdings`' `footprints` holds the masks' dates.
  */
 object OnlineRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
         if (r.path != "/online" && !r.path.startsWith("/online/")) return null
+        if (r.path == "/online/footprint-gate") return footprintGate(r) // T446b
         val s = OnlineService.get(app)
         return try {
             when (r.method to r.path) {
@@ -116,4 +123,22 @@ object OnlineRoutes {
         app.reload()
         return null
     }
+
+    // ---- T446b ----
+
+    /** T446b: `GET /online/footprint-gate`, and `POST` with `on=1|0` to turn the gate on or off (the class comment). */
+    private fun footprintGate(r: Request): Response {
+        val rank = io.github.jasondorjeshort.dystopo.sources.elevation.SourceRank
+        when (r.method) {
+            "GET" -> Unit
+            "POST" -> rank.gateOn = when (r.query["on"]) {
+                "1" -> true
+                "0" -> false
+                else -> return Response.json(mapOf("error" to "on must be 1 or 0"), 400)
+            }
+            else -> return Response.notFound()
+        }
+        return Response.json(rank.gateJson())
+    }
+    // end T446b
 }

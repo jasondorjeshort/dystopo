@@ -366,22 +366,37 @@ class ThreeDepBestSource : FeatheredSource {
 }
 
 /**
- * Best available elevation anywhere: Copernicus 30 m globally, with the national bare-earth models
- * laid over it where available: swissALTI3D, BEV, Kartverket, then US 3DEP (10 m, then 1 m lidar),
- * then NRCan HRDEM and LINZ. HRDEM goes over 3DEP because the 10 m 3DEP base reaches well into
- * Canada (half of the Garibaldi area), where the Canadian lidar is the better model. Everything is in EGM2008. The 30 m -> finer transitions get a wider blend
- * band than lidar -> 10 m, scaled to the coarser source's resolution.
+ * Best available elevation anywhere: Copernicus 30 m globally, with the national bare-earth models laid over it where
+ * available: swissALTI3D, BEV, Kartverket, US 3DEP (10 m, then 1 m lidar), NRCan HRDEM and LINZ. Everything is in EGM2008.
+ * The 30 m -> finer transitions get a wider blend band than lidar -> 10 m, scaled to the coarser source's resolution.
+ *
+ * T446b (ADR 0079 items 9 and 10): the stack is a loop over [SourceRank]'s order, computed per output cell size from the
+ * registry's fields, with its two `priority` overrides (BEV over swissALTI3D where Swiss tiles reach into Austria, HRDEM
+ * over 3DEP lidar where US projects reach into Canada); the fixed sources whose shipped masks miss the window are not
+ * read ([SourceRank.outside]). The US layer stays one layer, lidar newest on top over the 10 m model inside it
+ * ([ThreeDepBestSource]), placed at its lidar's rank. [hand] keeps the order of before T446b and no gate: the source id
+ * `best-hand`, kept for one release so `compare --sources best-hand,best` can show what the rank changed.
  */
-class BestSource : FeatheredSource {
+class BestSource(private val hand: Boolean = false) : FeatheredSource {
     companion object {
         const val GLOBAL_FEATHER_METERS = 300.0
     }
 
-    override val id = "best"
+    override val id = if (hand) "best-hand" else "best"
     override val registryIds = listOf(
         "copernicus", "3dep", "3dep-1m", "swissalti3d", "kartverket-dtm", "bev-als-dtm", "hrdem", "linz-dem",
         "chgeo2004", "href2018b", "bev-geoid", "cgg2013a", "nzgeoid2016",
     ) + Geoids.REGISTRY_IDS
+
+    /**
+     * One layer of the stack: the registry [ids] it reads (ranked by the best of them), its counters' prefix [key], the
+     * name its coverage and seam counters carry ([region]), whether it reports a seam step, whether it is credited only
+     * where no layer above it has data ([uncoveredCredit]; else wherever it has data), and its read.
+     */
+    private class Layer(
+        val ids: List<String>, val key: String, val region: String?, val seam: Boolean, val uncoveredCredit: Boolean = false,
+        val read: () -> ElevationSource.Result,
+    )
 
     override fun fetch(window: MercatorWindow, featherCellSizeMeters: Double): ElevationSource.Result =
         try {
@@ -391,77 +406,72 @@ class BestSource : FeatheredSource {
         }
 
     private fun fetchLayers(window: MercatorWindow, featherCellSizeMeters: Double): ElevationSource.Result {
-        // Regional layers barely overlap (Switzerland, Austria, Norway, US, Canada, New Zealand), so each feathers
-        // into what is below it; where Swiss and Austrian data both reach past the border, Austria's goes on top,
-        // and where 3DEP's 10 m base reaches into Canada, HRDEM lidar goes on top (T69).
-        val swiss = SwissAltiSource().fetch(window)
-        val austria = AustriaSource().fetch(window)
-        val norway = NorwaySource().fetch(window)
-        val us = ThreeDepBestSource().fetch(window, featherCellSizeMeters)
-        val canada = CanadaSource().fetch(window)
-        val newZealand = NewZealandSource().fetch(window)
-        // T80: Copernicus is read only when it can show. A regional layer with no hole replaces everything below it
-        // (Composite.over leaves full cover untouched), so when one does and each layer above it is either empty or
+        // Read on this thread: tile exports override it per thread (see OverviewLevels).
+        val cellMeters = OverviewLevels.targetMeters(window)
+        val regional = listOf(
+            Layer(listOf("swissalti3d"), "swissalti3d", "swiss", true) { SwissAltiSource().fetch(window) },
+            Layer(listOf("bev-als-dtm"), "bev", "austria", true) { AustriaSource().fetch(window) },
+            Layer(listOf("kartverket-dtm"), "kartverket", "norway", true) { NorwaySource().fetch(window) },
+            // T69: 3DEP's 10 m base reaches into Canada, under HRDEM; it is credited only where nothing above covers it.
+            Layer(listOf("3dep", "3dep-1m"), "3dep", "us", false, uncoveredCredit = true) { ThreeDepBestSource().fetch(window, featherCellSizeMeters) },
+            Layer(listOf("hrdem"), "hrdem", "canada", true) { CanadaSource().fetch(window) },
+            Layer(listOf("linz-dem"), "linz", "newZealand", true) { NewZealandSource().fetch(window) },
+        )
+        val global = Layer(listOf("copernicus"), "copernicus", null, false) { CopernicusSource().fetch(window) }
+        val order = if (hand) SourceRank.HAND_ORDER else SourceRank.order(SourceRank.HAND_ORDER, cellMeters)
+        fun rank(l: Layer) = l.ids.minOf { order.indexOf(it) }
+        // Bottom first: the worst-ranked layer is laid down first and each better one goes over it.
+        val stack = (regional + global).sortedByDescending { rank(it) }
+
+        val box = NationalDem.bounds(window)
+        val gate = !hand
+        fun skipped(l: Layer): Boolean = gate && l.ids.all { SourceRank.outside(it, box[0], box[1], box[2], box[3]) }
+        fun gated(l: Layer): ElevationSource.Result {
+            l.ids.forEach { SourceRank.countSkip(it) }
+            return NationalDem.nanResult(window, mapOf("skippedFootprint" to 1L))
+        }
+        val results = HashMap<Layer, ElevationSource.Result>()
+        for (l in regional) results[l] = if (skipped(l)) gated(l) else l.read()
+        // T80: Copernicus is read only when it can show. A layer with no hole replaces everything below it (Composite.over
+        // leaves full cover untouched), so when one above Copernicus does and each layer above that one is either empty or
         // also whole, the result cannot depend on Copernicus: skip its reads (half the bytes of a US view on a phone).
-        val stack = listOf(swiss, austria, norway, us, canada, newZealand).map { it.grid.values }
-        val hidden = stack.indices.any { i ->
-            stack[i].none { it.isNaN() } && (i + 1 until stack.size).all { j -> stack[j].all { it.isNaN() } || stack[j].none { it.isNaN() } }
+        val above = stack.drop(stack.indexOf(global) + 1).map { results.getValue(it).grid.values }
+        val hidden = above.indices.any { i ->
+            above[i].none { it.isNaN() } && (i + 1 until above.size).all { j -> above[j].all { it.isNaN() } || above[j].none { it.isNaN() } }
         }
-        val global = if (hidden) NationalDem.nanResult(window, mapOf("skippedCovered" to 1L)) else CopernicusSource().fetch(window)
+        results[global] = when {
+            hidden -> NationalDem.nanResult(window, mapOf("skippedCovered" to 1L))
+            skipped(global) -> gated(global)
+            else -> global.read()
+        }
+
         val feather = GLOBAL_FEATHER_METERS / featherCellSizeMeters
-        val withSwiss = Composite.over(swiss.grid, global.grid, feather)
-        val withAustria = Composite.over(austria.grid, withSwiss, feather)
-        val withNorway = Composite.over(norway.grid, withAustria, feather)
-        val withUs = Composite.over(us.grid, withNorway, feather)
-        val withCanada = Composite.over(canada.grid, withUs, feather)
-        val merged = Composite.over(newZealand.grid, withCanada, feather)
+        val seams = LinkedHashMap<String, Long>()
+        var merged = results.getValue(stack.first()).grid
+        for (l in stack.drop(1)) {
+            val layer = results.getValue(l).grid
+            val over = Composite.over(layer, merged, feather)
+            l.region?.let { seams["${it}CoveragePermille"] = (Composite.coverage(layer) * 1000).toLong() }
+            if (l.seam) SwissAltiSource.seamSteps(layer, merged, over)?.let { (feathered, hard) ->
+                seams["${l.region}SeamStepCm"] = roundL(feathered * 100)
+                seams["${l.region}SeamHardCutStepCm"] = roundL(hard * 100)
+            }
+            merged = over
+        }
+
         val counters = LinkedHashMap<String, Long>()
-        global.counters.forEach { (k, v) -> counters["copernicus.$k"] = v }
-        swiss.counters.forEach { (k, v) -> counters["swissalti3d.$k"] = v }
-        austria.counters.forEach { (k, v) -> counters["bev.$k"] = v }
-        norway.counters.forEach { (k, v) -> counters["kartverket.$k"] = v }
-        canada.counters.forEach { (k, v) -> counters["hrdem.$k"] = v }
-        newZealand.counters.forEach { (k, v) -> counters["linz.$k"] = v }
-        us.counters.forEach { (k, v) -> counters["3dep.$k"] = v }
-        counters["usCoveragePermille"] = (Composite.coverage(us.grid) * 1000).toLong()
-        counters["swissCoveragePermille"] = (Composite.coverage(swiss.grid) * 1000).toLong()
-        SwissAltiSource.seamSteps(swiss.grid, global.grid, withSwiss)?.let { (feathered, hard) ->
-            counters["swissSeamStepCm"] = roundL(feathered * 100)
-            counters["swissSeamHardCutStepCm"] = roundL(hard * 100)
-        }
-        counters["austriaCoveragePermille"] = (Composite.coverage(austria.grid) * 1000).toLong()
-        SwissAltiSource.seamSteps(austria.grid, withSwiss, withAustria)?.let { (feathered, hard) ->
-            counters["austriaSeamStepCm"] = roundL(feathered * 100)
-            counters["austriaSeamHardCutStepCm"] = roundL(hard * 100)
-        }
-        counters["norwayCoveragePermille"] = (Composite.coverage(norway.grid) * 1000).toLong()
-        SwissAltiSource.seamSteps(norway.grid, withAustria, withNorway)?.let { (feathered, hard) ->
-            counters["norwaySeamStepCm"] = roundL(feathered * 100)
-            counters["norwaySeamHardCutStepCm"] = roundL(hard * 100)
-        }
-        counters["canadaCoveragePermille"] = (Composite.coverage(canada.grid) * 1000).toLong()
-        SwissAltiSource.seamSteps(canada.grid, withUs, withCanada)?.let { (feathered, hard) ->
-            counters["canadaSeamStepCm"] = roundL(feathered * 100)
-            counters["canadaSeamHardCutStepCm"] = roundL(hard * 100)
-        }
-        counters["newZealandCoveragePermille"] = (Composite.coverage(newZealand.grid) * 1000).toLong()
-        SwissAltiSource.seamSteps(newZealand.grid, withCanada, merged)?.let { (feathered, hard) ->
-            counters["newZealandSeamStepCm"] = roundL(feathered * 100)
-            counters["newZealandSeamHardCutStepCm"] = roundL(hard * 100)
-        }
+        for (l in listOf(global) + regional) results.getValue(l).counters.forEach { (k, v) -> counters["${l.key}.$k"] = v }
+        counters += seams
+        stack.reversed().forEachIndexed { i, l -> counters["rank.${l.key}"] = i.toLong() } // 0: the top of the stack
         counters["noDataCells"] = merged.values.count { it.isNaN() }.toLong()
-        // Each layer counts only if it shows: the regional layers have data (they're NaN elsewhere), and
-        // Copernicus is visible wherever all of them have holes (Composite.over leaves full cover untouched).
-        val regional = listOf(us.grid, swiss.grid, austria.grid, norway.grid, canada.grid, newZealand.grid)
-        val globalShows = us.grid.values.indices.any { k -> regional.all { it.values[k].isNaN() } }
-        // 3DEP is credited only where HRDEM doesn't cover it (its 10 m base reaches into Canada).
-        val usShows = us.grid.values.indices.any { k -> !us.grid.values[k].isNaN() && canada.grid.values[k].isNaN() }
+        // Credit as before T446b: each layer where it has data (its own provenance is empty without), Copernicus at the
+        // bottom where no layer above it has data, and the US layer only where no layer above it has data.
+        val grids = stack.map { results.getValue(it).grid.values }
+        fun uncovered(i: Int) = grids[i].indices.any { k -> (i == 0 || !grids[i][k].isNaN()) && (i + 1 until grids.size).all { j -> grids[j][k].isNaN() } }
+        val credited = stack.indices.filter { i -> if (i == 0 || stack[i].uncoveredCredit) uncovered(i) else true }
         return ElevationSource.Result(
             merged, counters,
-            ElevationSource.mergeProvenance(
-                if (globalShows) global.provenance else emptyList(),
-                swiss.provenance, austria.provenance, norway.provenance, if (usShows) us.provenance else emptyList(), canada.provenance, newZealand.provenance,
-            ),
+            ElevationSource.mergeProvenance(*credited.map { results.getValue(stack[it]).provenance }.toTypedArray()),
         )
     }
 }

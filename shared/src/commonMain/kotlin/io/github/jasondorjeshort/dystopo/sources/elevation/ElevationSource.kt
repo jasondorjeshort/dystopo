@@ -41,10 +41,16 @@ interface ElevationSource {
     fun fetch(window: MercatorWindow): Result
 
     companion object {
-        val ids = listOf("best", "copernicus", "terrarium", "3dep", "3dep-1m", "3dep-best", "swissalti3d", "kartverket", "bev", "hrdem", "linz")
+        /**
+         * T446b: `best-hand` is `best` with the hand order of before the computed rank and no footprint gate
+         * ([BestSource], [SourceRank.HAND_ORDER]), kept for one release so `compare --sources best-hand,best` shows what the
+         * rank changed (a Later line removes it).
+         */
+        val ids = listOf("best", "best-hand", "copernicus", "terrarium", "3dep", "3dep-1m", "3dep-best", "swissalti3d", "kartverket", "bev", "hrdem", "linz")
 
         fun byId(id: String): ElevationSource = when (id) {
             "best" -> BestSource()
+            "best-hand" -> BestSource(hand = true)
             "copernicus" -> CopernicusSource()
             "terrarium" -> TerrariumSource()
             "3dep" -> ThreeDepSource()
