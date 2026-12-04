@@ -68,6 +68,9 @@ fun main(args: Array<String>) = useUtf8Output().let { Devtool() }
     // T442: a region cut from a planet archive, planned from its directories; the seam step with a perimeter bias.
     .subcommands(PlanetCutCommand(), SeamBiasCommand())
     // end T442
+    // T444: the pure want (ADR 0079 items 1 to 4): parse a store, migrate a folder of area records, the union timed.
+    .subcommands(WantsCommand())
+    // end T444
     // T436: layer B's fitness survey (ADR 0073 task 5), judged by tools/roads-fitness.py.
     .subcommands(RoadsSurveyCommand())
     // end T436
