@@ -123,3 +123,11 @@ degree step): from Mount St. Helens' summit the worst sag 0.19 degrees before, 0
 from the summit 1.4 km north-west of the Great St Bernard pass (`--from 45.87895,7.15768 --bearing 260`, toward the Mont
 Blanc group) 0.395 and 0.002.
 <!-- end T437 -->
+
+<!-- T436 -->
+```
+./gradlew :devtool:run --args="roads-survey [--build 20261122_124456_pt] [--tiles <dir> --build <stamp>] [--box w,s,e,n] [--from lat,lon --to lat,lon] [--margin-km 10] [--out <file>]"   # T436: layer B's fitness survey
+```
+
+`roads-survey` (T436, ADR 0073 task 5; judged by `tools/roads-fitness.py`, the sweep part `roads-fitness`, `docs/reference/release-realism.md`): one z7 region of the public OpenMapTiles-schema source under its build stamp (`build`: the path segment of the TileJSON's `tiles[0]` URL before `/{z}`; `buildFrom` says where it came from). Default region: the Seattle to Yakima box of `route --coarse` (z7 x 20 to 21, y 44 to 45); tiles through `cache/openfreemap/<build>/` one at a time with the devtool's User-Agent; `--build` reads a build already cached with no network, `--tiles` a folder `<dir>/7/<x>/<y>.pbf` under `--build`'s stamp. JSON: `classes` and `featuresByClass` (the `transportation` layer as the source carries it), `graph` (B's coarse graph: nodes, edges, inputVertices, healed, classes, `kmByClass`, km), `deadEnds` (`interior`: degree 1 and farther than `--margin-km` from the region's edge; `border`; `interiorByClass`), `drive` (found, `distanceKm`, `refKm`, `offRefPercent`, `kmByClass`), `fetched`, `ms`. The five cached builds of 2026-10-04 to 2026-11-22: about 11,300 km (motorway 3,126 to 3,137, trunk 2,473 to 2,742, primary 5,414 to 5,698), 121 to 125 interior dead ends, the drive 227.2 km in each; about 0.5 s a survey, 2 s with the JVM.
+<!-- end T436 -->
