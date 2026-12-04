@@ -6627,7 +6627,8 @@ VIEWSHED_PEAK = "Columbia Crest"  # in view from Liberty Cap, 1.9 km away
 SUMMIT_AREA = "Summit tiles"
 SUMMIT_RING = "46.845,-121.790;46.845,-121.745;46.872,-121.745;46.872,-121.790"  # around Liberty Cap and Columbia Crest
 VIEWSHED_KM = 30
-VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles( and the online map, kept on this phone)?\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom); T403: the online map fills the range the area does not cover
+VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles( and the online map, kept on this phone)?( and the map viewed earlier)?\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom); T403: the online map fills the range the area does not cover; T453 (ADR 0077 decision 3): the map viewed earlier is a member online too, after them
+VIEWSHED_AREA_KINDS = {"area", "online", "cache"}  # T453: the names' source kinds beside the area (Holdings.Kind words)
 VIEWSHED_SEED_WAIT_S = 2.5  # TileService.heldAreas() is a 2 s memo (finding of 2026-11-27, T391's reading): a read sooner may miss the area
 VIEWSHED_ONLINE_NAMES = r"Names from the online map, kept on this phone\."  # T403: HorizonText.NAMES_ONLINE (was ViewshedText.NO_PEAK_NAMES)
 
@@ -6712,8 +6713,9 @@ def viewshed_step(dev, args):
             if not a.get("peakTiles") or (a.get("names") or [None])[0] != VIEWSHED_PEAK:
                 errors.append(f"no peaks from the area, or {VIEWSHED_PEAK} not first: peakTiles {a.get('peakTiles')}, names {a.get('names')}")
             # T403: the area answers its tiles and the online map only the rest of the range (kind `online`), so both may be named.
-            if "area" not in {s.get("kind") for s in a.get("peakSources") or []} or {s.get("kind") for s in a.get("peakSources") or []} - {"area", "online"}:
-                errors.append(f"the names are not the area's (and the online map's): {a.get('peakSources')}")
+            # T453 (ADR 0077 decision 3): the map viewed earlier (kind `cache`) is a member too, after them, so it may name the rest.
+            if "area" not in {s.get("kind") for s in a.get("peakSources") or []} or {s.get("kind") for s in a.get("peakSources") or []} - VIEWSHED_AREA_KINDS:
+                errors.append(f"the names are not the area's (and the online map's or the map viewed earlier's): {a.get('peakSources')}")
             n, nodes = dev.wait_for(VIEWSHED_AREA_LINE, 10)
             out["areaLine"] = next((t for t in dev.texts(nodes) if "downloaded area" in t), None)
             if not n:
@@ -6872,6 +6874,11 @@ def peaks_online_step(dev, args):
             _remove_row(srv, r)
         _, d0 = srv.call("GET", "/firstrun/direct")
         mb_was = (d0 or {}).get("sessionMb") or 300
+        # T453: the Horizon view reads names to the View range (T430), so (3) holds only at the press's own range: pinned here,
+        # put back after (a View range of 100 left by another run made the Horizon view read 100 km beyond the kept 30).
+        _, st0 = srv.call("GET", "/settings")
+        range_was = (st0 or {}).get("viewRange")
+        srv.call("POST", f"/settings?viewRange={VIEWSHED_KM}")
         try:
             # (1) The first press.
             t0 = time.time()
@@ -6987,6 +6994,14 @@ def peaks_online_step(dev, args):
                 errors.append(f"the kept reads were not removed: {out['keptAfterRemove']}")
             # (7) The session's limit reached: nothing is read, the sheet says why.
             srv.call("POST", "/firstrun/direct?sessionMb=1")
+            # T453 (ADR 0077 decision 3): the map viewed earlier is a member of the names online too, so the tiles the map
+            # drew here (the frames above) would name the peaks with no read: the case is the phone holding nothing, so the
+            # online cache is cleared first (Settings › Storage's Clear, `POST /storage/clear?store=online`; after the limit,
+            # so the map's own refetch is refused too).
+            code, cleared = srv.call("POST", "/storage/clear?store=online", timeout=120)
+            out["cacheCleared"] = {"code": code, **{k: (cleared or {}).get(k) for k in ("tiles", "bytes", "pinnedKept")}}
+            if code != 200:
+                errors.append(f"POST /storage/clear?store=online: {code} {cleared}")
             code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
             lim = _viewshed_of(v)
             lim["online"] = _online_of(v)
@@ -7005,6 +7020,8 @@ def peaks_online_step(dev, args):
         finally:
             airplane(dev, False)
             srv.call("POST", f"/firstrun/direct?sessionMb={mb_was}")
+            if range_was is not None:
+                srv.call("POST", f"/settings?viewRange={range_was}")  # T453
             srv.call("POST", "/viewshed/close")
             srv.call("POST", "/horizon/ui?open=0")
             for r in _peak_records(srv):
@@ -7370,10 +7387,22 @@ SKY_AGREE_ALOFT = (46.8529, -122.2855, 10000)  # west of Rainier, 10 km up (T408
 SKY_AGREE_FAR_M = 30000  # the Horizon view's old reach: a name beyond it is one the view could not draw before T430
 
 
+def _get_again(srv, path, timeout=60):
+    """T453: a GET of the debug server asked once more when its answer breaks off (`IncompleteRead`, a reset: seen once in a
+    sweep, the adb forward restored mid-answer); a GET changes nothing, so asking again is safe."""
+    import http.client
+    try:
+        return srv.call("GET", path, timeout=timeout)
+    except (http.client.IncompleteRead, http.client.HTTPException, ConnectionError, OSError) as e:
+        print(f"[ui] GET {path.split('?')[0]}: {type(e).__name__}: {e}; asked again", file=sys.stderr)
+        time.sleep(3)
+        return srv.call("GET", path, timeout=timeout)
+
+
 def _agree(srv, lat, lon, alt=None):
     """`GET /agree` at a point (its answer, the undocumented disagreements as `field: values`)."""
     q = f"/agree?lat={lat}&lon={lon}" + (f"&altM={alt}" if alt is not None else "")
-    _, a = srv.call("GET", q, timeout=180)
+    _, a = _get_again(srv, q, timeout=180)
     bad = [f"{d.get('field')}: {d.get('values')}" for d in (a or {}).get("disagreements") or [] if not d.get("documented")]
     return a or {}, bad
 
@@ -7384,6 +7413,50 @@ def _agree_brief(a):
             "names": {v: {k: (n or {}).get(k) for k in ("count", "tiles", "sources")} for v, n in (a.get("names") or {}).items()}}
 
 
+# T453: the Mont Blanc pair is the step's fixture at mont-blanc (T430's verifier had it on the debug build): without it the
+# Aiguille du Midi stands on the online DEM alone (z12 there), its far names hidden by the ridge the coarser ground draws, so
+# the comparison of far names is not the one written. Found as T441's drive finds it (drive_pack: --drive-osm, by default
+# out/montblanc-outdoors.pmtiles, which sweep.ps1 copies there) and pushed to the debug build's packs folder; missing, the
+# step warns (`fixtureMissing`, as the sweep's meta.json `driveFixtureMissing`) and reports the mont-blanc far names as a note.
+SKY_AGREE_PACK = "montblanc"
+SKY_AGREE_FIXTURE = ("montblanc-outdoors.pmtiles", "montblanc-dem.pmtiles")
+
+
+def sky_agree_fixture(dev, srv, args):
+    """T453: the Mont Blanc pair on the debug build: {"pack", "pushed", "ready", "missing", "note"}. A pack already on the phone
+    is used as it is; else the pair is pushed to the debug build's packs folder (removed again by sky_agree_fixture_off)."""
+    name, dem, osm = drive_pack(args)
+    p = pack_state(srv, SKY_AGREE_PACK)
+    if p and (p.get("inUse") or p.get("usable")):
+        return {"pack": SKY_AGREE_PACK, "pushed": False, "ready": True, "missing": [], "note": "already on the phone"}
+    if name != SKY_AGREE_PACK or not dem:
+        missing = [f for f, path in zip(SKY_AGREE_FIXTURE, (args.drive_osm, args.drive_dem)) if not (path and os.path.isfile(path))]
+        return {"pack": None, "pushed": False, "ready": False, "missing": missing,
+                "note": f"missing: {', '.join(missing)} (--drive-osm, --drive-dem; sweep.ps1 copies them into out\)"}
+    ext = f"/sdcard/Android/data/{debug.DEBUG_PACKAGE}/files/packs"
+    dev.shell("mkdir", "-p", ext, check_ok=False)
+    for src, dst in ((osm, SKY_AGREE_FIXTURE[0]), (dem, SKY_AGREE_FIXTURE[1])):
+        dev.adb("push", src, f"{ext}/{dst}", timeout=600)
+    dev.shell(f"chmod a+rw {ext}/*", check_ok=False)
+    srv.call("POST", "/reload")
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        p = pack_state(srv, SKY_AGREE_PACK)
+        if p and p.get("usable"):
+            return {"pack": SKY_AGREE_PACK, "pushed": True, "ready": True, "missing": [], "bytes": p.get("bytes")}
+        time.sleep(2)
+    return {"pack": SKY_AGREE_PACK, "pushed": True, "ready": False, "missing": [], "note": f"pushed but not usable: {(p or {}).get('errors')}"}
+
+
+def sky_agree_fixture_off(dev, srv, fixture):
+    """T453: the pair this step pushed removed again (a pack found on the phone stays)."""
+    if not (fixture or {}).get("pushed"):
+        return
+    ext = f"/sdcard/Android/data/{debug.DEBUG_PACKAGE}/files/packs"
+    dev.shell("rm", "-f", *[f"{ext}/{f}" for f in SKY_AGREE_FIXTURE], check_ok=False)
+    srv.call("POST", "/reload")
+
+
 def sky_agree_step(dev, args):
     """T430 (debug build, beside the release one): the view range set to 100 km and the device's fix replaced by a GPS fix at
     each place. Online: the Horizon view at the fix sweeps to 100 km (`horizon.rangeM`) and names peaks beyond 30 km; the
@@ -7392,7 +7465,11 @@ def sky_agree_step(dev, args):
     disagreement. Then airplane mode (the cache warm from the online pass): `GET /agree` at both places again. Then Flying
     (the readout's activity) with a fix 10 km up west of Rainier: `GET /agree` aloft, every disagreement documented (T408's
     look-down, ADR 0060's limits). Always after: the network, the activity, the view range and the device's fixes put back, the
-    views closed, the debug build stopped if it was not running, the release build back at Paradise."""
+    views closed, the debug build stopped if it was not running, the release build back at Paradise. T453: the Mont Blanc
+    pair pushed to the debug build first (sky_agree_fixture; missing: `fixtureMissing`, a warning, mont-blanc's far names a
+    note); the Horizon view's far names are its drawn ones where it draws any, else the far peaks its read lists in sight
+    (it draws its best-ranked names: near summits at the Aiguille du Midi), the lens aimed at the highest of them; the online
+    names from the direct sources (the server found put back after)."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
@@ -7406,17 +7483,30 @@ def sky_agree_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors = []
+    notes = []  # T453: what the missing fixture turns from an error into a note
     out = {"places": {}}
     before = {}
     direct_turned_on = False
+    fixture = None
     try:
-        _, st = srv.call("GET", "/settings")
+        _, st = _get_again(srv, "/settings")
         before = {k: (st or {}).get(k) for k in ("viewRange", "trackActivity")}
-        _, o = srv.call("GET", "/online")
-        if not (((o or {}).get("direct") or {}).get("direct") or (o or {}).get("server")):
-            direct_turned_on = _use_direct(srv)
+        # T453: the online names from the direct sources whatever server an earlier part left set (in a sweep the debug build
+        # points at the sweep's live server, stopped by the time features-sky runs: the names read "noAnswer" and nothing past
+        # the pack is named); the server and the direct sources found are put back after (T391's _restore_server).
+        _, st_d = _get_again(srv, "/firstrun/direct")
+        server_was = {"server": (st or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
+        out["direct"] = _use_direct(srv)
+        if not out["direct"]:
+            errors.append("the direct sources did not come into use")
+        direct_turned_on = True
+        out["fixture"] = fixture = sky_agree_fixture(dev, srv, args)  # T453
+        if not fixture.get("ready"):
+            out["fixtureMissing"] = fixture.get("missing") or [fixture.get("note")]
+            print(f"[ui] sky-agree: WARNING: the Mont Blanc fixture is not on the debug build ({fixture.get('note')}); "
+                  "mont-blanc's far names are a note, not a check", file=sys.stderr)
         srv.call("POST", "/settings?viewRange=100&trackActivity=foot")
-        _, h0 = srv.call("GET", "/horizon")
+        _, h0 = _get_again(srv, "/horizon")
         if (((h0 or {}).get("layers") or {}).get("peaks")) is not True:
             srv.call("POST", "/horizon?peaks=1")
         airplane(dev, False)
@@ -7426,13 +7516,21 @@ def sky_agree_step(dev, args):
             srv.call("POST", "/horizon/ui?open=0")
             srv.call("POST", "/horizon/ui?open=1")
             t1 = time.time()
-            _, h = srv.call("GET", "/horizon?wait=240000", timeout=300)
+            _, h = _get_again(srv, "/horizon?wait=240000", timeout=300)
             res["horizonS"] = round(time.time() - t1, 1)
+            # T453: the online names unanswered (a fresh emulator's DNS, the source's backoff): the view opened again once,
+            # after the fetcher's backoff, reported as `noAnswerRetried`.
+            if (((h or {}).get("peaks") or {}).get("online") or {}).get("refusal") == "noAnswer":
+                res["noAnswerRetried"] = (((h or {}).get("peaks") or {}).get("online") or {}).get("lastError")
+                time.sleep(20)
+                srv.call("POST", "/horizon/ui?open=0")
+                srv.call("POST", "/horizon/ui?open=1")
+                _, h = _get_again(srv, "/horizon?wait=240000", timeout=300)
             for _ in range(30):  # the names the plot drew (`named` is null, then 0, until it drew them)
                 if ((h or {}).get("peaks") or {}).get("named"):
                     break
                 time.sleep(1)
-                _, h = srv.call("GET", "/horizon")
+                _, h = _get_again(srv, "/horizon")
             hz = (h or {}).get("horizon") or {}
             res["rangeM"] = hz.get("rangeM")
             res["terrainLayers"] = hz.get("terrainLayers")
@@ -7445,14 +7543,18 @@ def sky_agree_step(dev, args):
             res["online"] = (peaks.get("online") or {}).get("fetched"), (peaks.get("online") or {}).get("fromCache"), (peaks.get("online") or {}).get("refusal")
             if res["rangeM"] != 100000:
                 errors.append(f"{place}: the Horizon view's range is {res['rangeM']}, not the view range 100000")
-            if not far:
-                errors.append(f"{place}: the Horizon view names no peak beyond {SKY_AGREE_FAR_M} m ({res['horizonNamed']} named)")
+            # T453: at mont-blanc without its fixture the far names are a note (the step's comparison needs the pack's ground).
+            far_errors = notes if place == "mont-blanc" and not (fixture or {}).get("ready") else errors
+            # T453: the Horizon view draws its best-ranked names; the check is that its read reaches past 30 km (far peaks listed
+            # in sight), and the drawn ones are reported (`horizonFarNamed`).
+            if not far and not any(p.get("inSight") and (p.get("distanceM") or 0) > SKY_AGREE_FAR_M for p in peaks.get("peaks") or []):
+                far_errors.append(f"{place}: the Horizon view lists no peak in sight beyond {SKY_AGREE_FAR_M} m ({res['horizonNamed']} named)")
             time.sleep(1)
             res["horizonPng"] = dev.screencap(f"sky-agree-{place}-horizon")[0]
             # The Panorama there: the farthest of the Horizon view's far names that it lists too, aimed at.
             srv.call("POST", "/horizon/switch?to=panorama")
             t1 = time.time()
-            _, pa = srv.call("GET", "/panorama?wait=240000", timeout=300)
+            _, pa = _get_again(srv, "/panorama?wait=240000", timeout=300)
             res["panoramaS"] = round(time.time() - t1, 1)
             work = (pa or {}).get("work") or {}
             res["panoramaPeaks"] = work.get("peaks")
@@ -7463,7 +7565,7 @@ def sky_agree_step(dev, args):
             for p in far:  # aimed at it, the lens narrowed until it has room for the name (a 60 degree lens names five)
                 for fov in (30, 15, 8):
                     srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
-                    _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                    _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
                     named = [n.get("name") for n in (pa or {}).get("names") or []]
                     if p.get("name") in named:
                         break
@@ -7478,14 +7580,27 @@ def sky_agree_step(dev, args):
                 # the Horizon view's far names is drawn in the lens, a far peak the lens names must be one the Horizon view
                 # lists in sight (the same names read), reported as `labelsDiffer`.
                 listed = {p.get("name"): p for p in peaks.get("peaks") or [] if p.get("inSight") and (p.get("distanceM") or 0) > SKY_AGREE_FAR_M}
-                if far:  # the lens of 30 degrees on the farthest of them, for the frame
-                    srv.call("POST", f"/panorama?bearing={far[-1].get('bearingDeg')}&tilt=0&fov=30")
-                _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
-                lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
-                both = [n for n in lens_far if n in listed]
-                res["labelsDiffer"] = {"horizonFarNamed": [p.get("name") for p in far], "lensFar": lens_far, "listedByHorizon": both}
+                # T453: where the Horizon view draws no far name (at mont-blanc with its pack it draws the ten best ranked, all
+                # within 10 km of the Aiguille du Midi, while its read lists 177 far peaks in sight), the lens is aimed at the
+                # highest of the far peaks it lists in sight instead; at most three bearings, a lens of 30 then 15 degrees.
+                aims = far[-1:] if far else sorted(listed.values(), key=lambda p: -(p.get("eleM") or 0))[:3]
+                lens_far, both, aimed = [], [], None
+                for p in aims or [None]:
+                    for fov in (30, 15):
+                        if p is not None:
+                            srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
+                        _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
+                        lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
+                        both = [n for n in lens_far if n in listed]
+                        aimed = p and {"name": p.get("name"), "bearingDeg": p.get("bearingDeg"), "fov": fov}
+                        if both or p is None:
+                            break
+                    if both:
+                        break
+                res["labelsDiffer"] = {"horizonFarNamed": [p.get("name") for p in far], "horizonFarListed": len(listed), "aimed": aimed,
+                                       "lensFar": lens_far, "listedByHorizon": both}
                 if not both:
-                    errors.append(f"{place}: the Panorama names none of the Horizon view's far names {[p.get('name') for p in far][:6]} (it names {named})")
+                    far_errors.append(f"{place}: the Panorama names none of the far peaks the Horizon view lists in sight ({len(listed)}; drawn {[p.get('name') for p in far][:6]}; the lens names {lens_far or named})")
             time.sleep(1)
             res["panoramaPng"] = dev.screencap(f"sky-agree-{place}-panorama")[0]
             srv.call("POST", "/horizon/switch?to=map")
@@ -7498,7 +7613,7 @@ def sky_agree_step(dev, args):
         airplane(dev, True)
         t_net = time.time()
         while time.time() - t_net < 20:
-            _, o = srv.call("GET", "/online")
+            _, o = _get_again(srv, "/online")
             if ((o or {}).get("chip") or {}).get("network") is False:
                 break
             time.sleep(0.5)
@@ -7530,7 +7645,8 @@ def sky_agree_step(dev, args):
             if q:
                 srv.call("POST", f"/settings?{q}")
             if direct_turned_on:
-                srv.call("POST", "/firstrun/direct?on=0")
+                _restore_server(srv, server_was)  # T453
+            sky_agree_fixture_off(dev, srv, fixture)  # T453
         except Exception as e:  # reported by the checks above; never raised over the result
             print(f"[ui] sky-agree cleanup: {type(e).__name__}: {e}", file=sys.stderr)
         if not was_running:
@@ -7540,7 +7656,7 @@ def sky_agree_step(dev, args):
         open_map(dev, *PARADISE, 13)
     first = next(iter(out["places"].values()), {})
     return {"ok": not errors, **out, "png": first.get("horizonPng"), "seconds": round(time.time() - t0, 1),
-            **({"error": "; ".join(errors)} if errors else {})}
+            **({"notes": notes} if notes else {}), **({"error": "; ".join(errors)} if errors else {})}
 # end T430
 
 

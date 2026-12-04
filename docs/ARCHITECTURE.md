@@ -3,7 +3,7 @@
 A map of the system as built, with pointers to where each piece is documented in more depth. Design history and
 measurements are in [PLANNING.md](PLANNING.md) (the dated development log at the end records every merged task);
 the task board with ownership and follow-ups is [TASKS.md](TASKS.md); the server is in [SERVER.md](SERVER.md);
-the agent workflow's rules are in [CLAUDE.md](../CLAUDE.md), commands and endpoints in [reference/](reference/README.md),
+the agent workflow's rules are in [CLAUDE.md](../CLAUDE.md) (the coordinator's in the `wave` skill), commands and endpoints in [reference/](reference/README.md),
 decisions in [design/decisions/](design/decisions/README.md); one line per merged task is in
 [CHANGELOG.md](../CHANGELOG.md). Releases: tag-driven drafts from `.github/workflows/release.yml`, verified from the draft and published by hand per the `release` skill (`.claude/skills/release/`, policy in ADR 0024); the first public build was v0.1.2-alpha (2026-10-10).
 
@@ -76,15 +76,15 @@ the release smoke tour through a deep link, and the sync simulator. CI runs the 
 
 ## Where each topic is documented
 
-- Rules for agents (workflow, privacy, licences, debugging before the handover), with pointers: `CLAUDE.md`.
-- Where work stands now and next: `docs/HANDOFF.md` (imported into every session).
+- Rules for agents (workflow, privacy, licences, debugging before the handover), with pointers: `CLAUDE.md`; the coordinator's standing rules: the `wave` skill; licences and sources: `.claude/rules/dependencies-and-sources.md`.
+- Where work stands now and next: `docs/HANDOFF.md` (read by a coordinator on start, resume and after a compaction; not imported).
 - Commands, debug routes, emulators, this machine's paths and ports, Windows quirks: `docs/reference/` (index `docs/reference/README.md`, one topic per file with a `verified:` date).
 - Decisions (ADRs, from 0020): `docs/design/decisions/` (index in its README); proposals for major choices before they become ADRs: `docs/design/proposals/` (created with the first one).
 - Hatchery's own decisions and the reference entries its hooks and skills cite: `docs/hatchery/` (base-owned, arrives with each update from Hatchery, never edited here; ADR 0037).
 - Investigation results and incidents behind rules, dated and status-tagged: `docs/findings/` (index in its README).
 - Ideas, bugs nobody has looked into and missing features, one file each ending in at most one block (`Plan:`, `Question:`, `Waits:`; the `triage` skill writes it), deleted when built: `docs/ideas/` (format in its README; listed on demand, `node .claude/hooks/queue-list.js ideas`).
 - Procedures (task briefs, the wave and merge sequence, sweeps, releases, the handoff, proposals, ADRs, findings): skills in `.claude/skills/` (index in its README).
-- Conventions that load only when matching files are edited (docs caps and indexes, Kotlin, the track database): `.claude/rules/`.
+- Conventions that load only when matching files are edited (docs caps and indexes, Kotlin, the track database, Android, dependencies and sources): `.claude/rules/` (format: `reference/rules-format.md`).
 - Hooks (usage gate, `git-guard` with the base's push scan, `post-edit` doc checks; `node .claude/hooks/test-hooks.js`): `.claude/hooks/`, the base's scripts under this project's `policy.json` (ADR 0035). The base's working agreement, `.claude/agreement/`, is replaced section by section by the one-line pointers in `.claude/project/` that `CLAUDE.md` imports (ADR 0037). The privacy and commit-message git hooks, and the pre-push hook that chains the base's personal-data scan: `tools/git-hooks/`.
 - Design detail and the dated log of every task with measurements: `docs/PLANNING.md`.
 - Task board, ownership, done criteria, follow-ups: `docs/TASKS.md`; closed waves, one record each with their Status lines: `docs/tasks/` (index in its README).

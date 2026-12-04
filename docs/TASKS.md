@@ -62,6 +62,7 @@ Start from the spike on `task/T412` (ADR 0073's measurements); the 229.3 km refe
 **Interacts with:** T434 (the roads tiles and the B trigger a Roads area reuses).
 **Done when:** on an emulator a Roads area of Washington is picked, its size shown, downloaded, and `GET /route/status` reports B; screenshots (a11y `area-detail`); `check` green.
 **Checks:** none
+**Status: merged 2026-12-04 (b01a95f6), after one fix round (a11y).** Follow-ups: the area's outline on the map is labelled "Low detail"; search does not index a Roads area's z7 place names; a raise from Roads to Less is unit-tested, not run on a device; the first Roads download took 186 s while the map rendered elevation; the cleared map controls under the picker card are not tested in every picker mode.
 
 ### T436. A sweep fitness line for B (ADR 0073, task 5)
 **Goal:** a network sweep part `roads-fitness` surveying one z7 region per source build (classes present, interior dead ends, Seattle to Yakima) by a devtool survey, writing its summary and comparing it with a committed `tools/roads-b-baseline.json`, failing on a change; a new source build is detected by the tiles' build stamp; ADR 0073's trigger for 4d reads it. Related idea: `docs/ideas/2026-12-03-agree-as-a-sweep-fitness-line.md`. [no-check: the baseline and the test are this task's new files]
@@ -91,6 +92,7 @@ Two peaks that snap to one maximum (the Grandes Jorasses' points are within 300 
 **Owns:** `tools/android-ui.py`'s `viewshed`, `peaks-online` and `sky-agree` step functions and their tests in `tools/test_android_ui.py` (end block), the app lines a wrong behaviour needs (named in the report), `AgreeRoutes.kt`'s documented-fields list, `docs/reference/android-debug-routes.md` lines. After T434 (both edit `android-ui.py`; the end blocks stay separate).
 **Done when:** `features-sky` green on an emulator from `main` plus this branch, run whole (`-SweepThrough features-sky`); each change's reason in the report; `check` green.
 **Checks:** `{"commands":[["python","-I","tools/test_android_ui.py"]]}`
+**Status: merged 2026-12-04 (4d3bba8b).** Follow-ups: the debug server breaks off large answers (`/horizon`, 172 KB cut at 32 KB) and the adb forward needs restoring; the Horizon view draws only near names at the Aiguille du Midi (a ranking question for the owner; `sky-agree` no longer compares drawn far names); removing a kept online-peaks row leaves its tiles readable as "map viewed earlier"; T434's verifier saw `peaks-tiles` red once, not reproduced.
 
 ## Wave 55: the map data rework (ADR 0079; planned 2026-12-03 beside wave 54; the owner: "Lets look at wave 55 and try to get as much of it done as we can in preparation for that finishing later")
 

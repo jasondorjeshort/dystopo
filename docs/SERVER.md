@@ -414,7 +414,7 @@ like `/build`, because a box starts a build. `GET /area` lists the parameters an
 (the newest it reads, 3 since T157) and `shapes` (`box`, `corridor`, `polygon`; a phone treats a server whose answer has
 no `shapes` as reading box and corridor only), `maxAreaTiles`, and (T157) `zoomCaps` (`["dem"]`: it reads `demMaxZoom`;
 a phone asks a server without it for no capped manifest, and takes a server's manifest only when its `id` is the
-area's) and `details` (`full`, `medium`, `less`, each `minZoom`, `maxZoom`, `demMaxZoom`).
+area's) and `details` (`full`, `medium`, `less`, T449 `roads` at z7 alone, each `minZoom`, `maxZoom`, `demMaxZoom`).
 
 - **A box** (or `pack=1`) is an offline map built through the same jobs as `POST /build` (name: `name`, else
   the area's name when it is a valid offline map name, else `area-<12 hex digits of the id>`; the outdoors profile

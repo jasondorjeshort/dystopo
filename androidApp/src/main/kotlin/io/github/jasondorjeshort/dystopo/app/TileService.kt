@@ -437,7 +437,7 @@ class TileService(
         val holdings = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.lookupHoldings().filter { it.kind == Holdings.Kind.AREA } }.getOrDefault(emptyList())
         // Each area's own source key, at the versions it records and unversioned: read with no source set, or another one.
         val records = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.list }.getOrDefault(emptyList())
-            .filter { it.pack == null && it.opaque == null && (it.state == "done" || io.github.jasondorjeshort.dystopo.app.areas.Areas.partsHeld(it)) && it.source != null && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.isRoadsRow(it) } // T403; T434: no map
+            .filter { it.pack == null && it.opaque == null && (it.state == "done" || io.github.jasondorjeshort.dystopo.app.areas.Areas.partsHeld(it)) && it.source != null && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) } // T403; T434: no map
         val prefixes = listOf("dem", "osm").associateWith { route ->
             records.flatMap { r ->
                 val key = io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.keyFor(r.source!!)
@@ -477,7 +477,7 @@ class TileService(
      */
     private fun areaZooms(): Pair<List<Holdings.Stored>, List<Holdings.Stored>> {
         val records = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.list }.getOrDefault(emptyList())
-            .filter { it.pack == null && it.opaque == null && (it.state == "done" || io.github.jasondorjeshort.dystopo.app.areas.Areas.partsHeld(it)) && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.isRoadsRow(it) } // T403; T434: no map
+            .filter { it.pack == null && it.opaque == null && (it.state == "done" || io.github.jasondorjeshort.dystopo.app.areas.Areas.partsHeld(it)) && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) } // T403; T434: no map
         return records.map { Holdings.Stored(it.area.minZoom, it.area.demMaxZoom ?: it.area.maxZoom) } to records.map { Holdings.Stored(it.area.minZoom, minOf(it.area.maxZoom, OnlineTiles.OSM_MAX_ZOOM)) } // vector tiles stop at z14 (MapLibre overzooms)
     }
 

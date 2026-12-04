@@ -5,8 +5,8 @@ description: Rewrite docs/HANDOFF.md so the next session can resume from it alon
 
 # Handoff
 
-`docs/HANDOFF.md` is imported into every session and every subagent by `CLAUDE.md`, so it is the one
-file that is guaranteed to be read. It is rewritten, not appended. Hard cap 40 lines. From the Hatchery
+`docs/HANDOFF.md` is not imported (since 2026-12-04, to keep it out of every other session's context): `CLAUDE.md` tells a coordinator session to read it on start and resume, so it is the one
+file a coordinator is guaranteed to read. It is rewritten, not appended. Hard cap 40 lines. From the Hatchery
 base (single-file shape; `split.md` beside this file is the base's split shape, unused here); the
 resume pointers are this project's.
 
@@ -77,9 +77,7 @@ resume pointers are this project's.
 
 - Never write procedure, rationale or history here. The log in `docs/PLANNING.md` has the history;
   ADRs have the why; skills have the steps.
-- Public places only; local pack names are aliases (`CLAUDE.md`, Privacy at the coordinator too).
+- Public places only; local pack names are aliases (the `wave` skill, Coordinator rules, Privacy at the coordinator too).
 - A fresh session must be able to resume from this file and the files it names: if you needed to
   know something to continue, it is here or one pointer away.
-- The chain is checked, not assumed: `/context` lists `docs/HANDOFF.md` under Memory files; the
-  post-edit hook and `policy.js --claude-check` resolve every `@` line from the importing file's
-  directory. An `@` line that does not resolve loads nothing and says nothing.
+- The pointer is checked, not assumed: `CLAUDE.md` names `docs/HANDOFF.md` with its read-on-start sentence; any `@` line in `docs/HANDOFF.md` (or a file it imports) is still resolved by the post-edit hook and `policy.js --claude-check`. An `@` line that does not resolve loads nothing and says nothing.

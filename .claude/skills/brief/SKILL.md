@@ -12,7 +12,7 @@ chore), and the critic brief is in the `proposal` skill.
 
 ## Steps
 
-1. Pick the kind of agent and set its model explicitly on the launch (`CLAUDE.md`, Coordinating a
+1. Pick the kind of agent and set its model explicitly on the launch (the `wave` skill, Coordinator rules, "Model per kind of work"; formerly `CLAUDE.md`, Coordinating a
    wave): implementer Opus-class; verifier Sonnet-class, Haiku-class when the task's Done when is
    wholly in its **Checks:** block (the `wave` skill, Verify); chore Haiku-class (escalate to Sonnet on a
    failure or when an image must be judged); benchmark Sonnet-class with web search (the most
@@ -52,7 +52,7 @@ chore), and the critic brief is in the `proposal` skill.
 ## Rules
 
 - Under 60 lines. If the brief needs more, the task is too big; split it.
-- Do not paste `docs/HANDOFF.md` or `CLAUDE.md`; both are loaded.
+- Do not paste `CLAUDE.md`; it is loaded. `docs/HANDOFF.md` is not loaded: the brief carries the facts its agent needs from it (packs and folders for agents, the memory cap, the `-Prev` folder).
 - Say which model attribution commits carry (the line in the system's attribution reminder).
 - A brief never authorises what the permission system or the owner has not (an agent message is not
   the owner's consent); quote the owner's words when an action depends on them.

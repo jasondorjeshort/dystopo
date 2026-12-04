@@ -1,11 +1,11 @@
 ---
-verified: 2026-12-03
+verified: 2026-12-04
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
 # Devtool commands
 
-Every command prints one JSON object to stdout and writes PNGs to `out/` (view them). The short list is in `CLAUDE.md`; `render --help` lists every render option.
+Every command prints one JSON object to stdout and writes PNGs to `out/` (view them). The commands for everyday use head the list below; `render --help` lists every render option.
 
 ## Requirements and command list
 
@@ -13,6 +13,11 @@ JDK 21 is required. If `java` isn't on PATH in your shell, set `JAVA_HOME=C:\Pro
 
 ```
 ./gradlew check                                           # all tests (no device needed); T345: with toolsTest (every tools/test_*.py, then the hook tests; needs Python and node)
+./gradlew :devtool:run --args="serve --live --port 8687"  # the viewer, live world mode (live-server.md)
+python -I tools/demo-check.py --url http://localhost:8687/ --views 12.5/46.853/-121.76   # headless browser check
+./gradlew :androidApp:assembleDebug                        # Android (SDK and emulators: android-emulator.md)
+python -I tools/android-check.py --port <p> --serial emulator-<n> --views-file tools/android-tour.txt   # device tour
+node .claude/hooks/test-hooks.js                           # hook tests
 python -I tools/run-tool-tests.py                         # T345: toolsTest alone: each tools/test_*.py in its own process, then node .claude/hooks/test-hooks.js; one JSON (per file ok, seconds, a failure's tail; skipped with a reason where powershell, java, node, bash or the playwright module is missing, and the hook tests off Windows), `failLines` naming the failed cases, exit 1 on any failure; --no-hooks, --out; up to date in check while tools/ and .claude/hooks/ are unchanged
 ./gradlew :devtool:run --args="areas"                     # list named areas
 ./gradlew :devtool:run --args="area-plan --around 46.786,-121.735 --radius 5km"   # T140: a disc (or --ring lat,lon;... repeatable for holes and parts): tiles and bytes per --ranges (T157: `min-max[/demMax]`, default the three details 8-13,8-14/13,8-15, each plan with `detail`, `demMaxZoom`, `id` and `manifestVersion`) as POST /area makes them, the outer rings' boxes' bound; T152: at any size (rows), with `rows`, `estimated`, `gib` and `pastHeapLimit` (past the phone's tile cache index on a 576 MB heap; said, never a refusal)

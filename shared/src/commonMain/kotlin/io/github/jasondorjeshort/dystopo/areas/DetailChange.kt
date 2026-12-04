@@ -57,7 +57,7 @@ object DetailChange {
         return Change(held, current, target, added, dropped)
     }
 
-    /** [of] between two details of [area] (its shape and name kept), from z8 as every detail is. */
+    /** [of] between two details of [area] (its shape and name kept), each from its own first zoom (z8; T449: z7 for main roads only). */
     fun of(area: AreaOfInterest, from: AreaDetail, to: AreaDetail, demLo: Int): Change = of(area.at(from), area.at(to), demLo)
 
     /** The tiles [change] fetches over its target's shape, each zoom's cover grown by [margin] tiles as a download's are. */
