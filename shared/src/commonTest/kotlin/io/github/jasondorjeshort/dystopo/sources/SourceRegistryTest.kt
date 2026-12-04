@@ -69,6 +69,7 @@ class SourceRegistryTest {
         "resolution" to "1 m", "verticalDatum" to "EGM2008", "license" to "CC0-1.0", "licenseName" to "CC0",
         "licenseUrl" to "https://example.org/l", "attribution" to "A $id", "attributionHtml" to "<b>A $id</b>",
         "allowedUses" to "any", "url" to "https://example.org/{z}", "updateCadence" to "never", "notes" to "",
+        "type" to "dtm", "products" to listOf(mapOf("id" to "1m", "resolutionM" to 1)), "access" to "tile-names", "lifecycle" to "ongoing",
     ).apply { putAll(overrides) }
 
     private fun registryJson(vararg entries: Map<String, Any?>) = MiniJson.encode(mapOf("sources" to entries.toList()))
@@ -115,5 +116,66 @@ class SourceRegistryTest {
         SourceRegistry.parse(registryJson(entry("a", "license" to "BSD-3-Clause AND CC-BY-4.0")))
         val e = assertFailsWith<IllegalArgumentException> { SourceRegistry.parse(registryJson(entry("a", "license" to "MIT and ISC"))) }
         assertTrue("SPDX" in e.message!!)
+    }
+
+    @Test
+    fun everyDemEntryCarriesItsElevationFields() {
+        // T446 (ADR 0079 item 8 as amended): the fields as parsed, and the registry's order kept (it is the credit order).
+        val dems = registry.sources.filter { it.kind == SourceKind.DEM }
+        assertEquals(
+            listOf("copernicus", "3dep", "3dep-1m", "swissalti3d", "kartverket-dtm", "bev-als-dtm", "hrdem", "linz-dem", "terrarium"),
+            dems.map { it.id },
+        )
+        for (s in dems) {
+            val d = assertNotNull(s.dem, s.id)
+            assertTrue(d.type in DemFields.TYPES && d.access in DemFields.ACCESS && d.lifecycle in DemFields.LIFECYCLES, s.id)
+            assertTrue(d.products.isNotEmpty() && d.products.all { it.resolutionM > 0 }, s.id)
+            assertTrue(s.verticalDatum != null, "${s.id} keeps its free-text verticalDatum")
+            assertFalse("priority" in s.raw, "${s.id}: no priority before T446b")
+        }
+        for (s in registry.sources.filter { it.kind != SourceKind.DEM }) assertEquals(null, s.dem, s.id)
+        val cop = registry.getValue("copernicus").dem!!
+        assertEquals("dsm", cop.type)
+        assertEquals(listOf(DemProduct("glo-30", 30.0, "copernicus")), cop.products)
+        assertEquals("EPSG:3855" to listOf("egm2008"), cop.verticalDatumId to cop.geoids)
+        assertEquals("2010" to "2015", cop.capturedFrom to cop.capturedTo)
+        val swiss = registry.getValue("swissalti3d").dem!!
+        assertEquals(listOf("2m" to 2.0, "0.5m" to 0.5), swiss.products.map { it.id to it.resolutionM })
+        assertEquals(setOf("swissalti3d"), swiss.products.map { it.footprint }.toSet())
+        assertEquals("catalogue", swiss.access)
+        assertEquals(listOf("geoid18", "geoid18-prvi", "geoid12b-alaska", "geoid12b-hawaii"), registry.getValue("3dep").dem!!.geoids)
+        // The three fixed sources have footprints; the growing ones are ongoing until T446c measures them.
+        assertEquals(listOf("copernicus", "3dep", "swissalti3d"), dems.filter { it.dem!!.lifecycle == "fixed" }.map { it.id })
+    }
+
+    @Test
+    fun demFieldsAreValidated() {
+        fun problem(vararg overrides: Pair<String, Any?>): String =
+            assertFailsWith<IllegalArgumentException> { SourceRegistry.parse(registryJson(entry("a", *overrides))) }.message!!
+        assertTrue("type must be" in problem("type" to "surface"))
+        assertTrue("access must be" in problem("access" to null))
+        assertTrue("lifecycle must be" in problem("lifecycle" to "growing"))
+        assertTrue("lists its products" in problem("products" to emptyList<Any>()))
+        assertTrue("resolutionM" in problem("products" to listOf(mapOf("id" to "x", "resolutionM" to 0))))
+        assertTrue("duplicate product" in problem("products" to listOf(mapOf("id" to "x", "resolutionM" to 1), mapOf("id" to "x", "resolutionM" to 2))))
+        assertTrue("has no footprint" in problem("lifecycle" to "fixed"))
+        assertTrue("captured.from must be a year" in problem("captured" to mapOf("from" to "2010-05")))
+        assertTrue("after captured.to" in problem("captured" to mapOf("from" to "2015", "to" to "2010")))
+        assertTrue("EPSG" in problem("verticalDatumId" to "NAVD88"))
+        assertTrue("is not a geoid entry" in problem("geoid" to "egm2008"))
+        assertTrue("accuracyM" in problem("accuracyM" to -1))
+        assertTrue("not a number" in problem("accuracyM" to "4 m"))
+        // A non-DEM entry needs none of them.
+        SourceRegistry.parse(registryJson(entry("g", "kind" to "geoid", "type" to null, "products" to null, "access" to null, "lifecycle" to null)))
+        // A fixed source with its footprints, a geoid that is in the registry, a capture range still open.
+        val ok = SourceRegistry.parse(registryJson(
+            entry("g", "kind" to "geoid"),
+            entry("a", "lifecycle" to "fixed", "products" to listOf(mapOf("id" to "1m", "resolutionM" to 1, "footprint" to "a")),
+                "geoid" to "g", "captured" to mapOf("from" to "2019", "to" to null), "verticalDatumId" to "EPSG:5728", "accuracyM" to 0.5),
+        ))
+        val d = ok.getValue("a").dem!!
+        assertEquals(listOf("g"), d.geoids)
+        assertEquals("2019" to null, d.capturedFrom to d.capturedTo)
+        assertEquals(0.5, d.accuracyM)
     }
 }
