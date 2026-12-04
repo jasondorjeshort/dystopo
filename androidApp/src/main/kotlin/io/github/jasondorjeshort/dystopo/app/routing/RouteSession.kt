@@ -488,8 +488,10 @@ object RouteSession {
                 // T448 (ADR 0073): the ends are on different maps and the phone holds no major roads to join them.
                 if (result.reason == RouteFailure.ROADS_MISSING) return failed(result.copy(message = LongRoutes.ROADS_MISSING_SENTENCE, details = result.details + ("reason" to result.reason.code)))
                 // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
+                // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
+                // and bike routes are never joined and keep this sentence.
                 val sel = AreaRouting.last
-                if (result.reason == RouteFailure.NOT_CONNECTED && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
+                if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
                     sel.outcome = AreaRouting.DISCS_APART_REASON
                     return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
                 }
