@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-03
 
+- T437: Peak marks on the drawn skyline; summits not stepped over (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline)
 - T433: Layer B's builder: the coarse mode and `devtool route --coarse` (ADR 0073, task 1)
 - T443: Cells: the key, the masks, the ledger's format (ADR 0060, build step 3, the pure part; ADR 0079, item 2)
 - T451: Specification: the want record, its id, its store and what a peer is served (ADR 0079, items 1 to 4; the critic's objection 5)
