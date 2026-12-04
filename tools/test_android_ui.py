@@ -869,6 +869,7 @@ ui.sky_agree_fixture_off(None, _S([]), _fx)  # a pack found on the phone stays: 
 _sa = _inspect.getsource(ui.sky_agree_step)
 assert "fixtureMissing" in _sa and "far_errors" in _sa and "sky_agree_fixture_off(dev, srv, fixture)" in _sa
 assert "_restore_server(srv, server_was)" in _sa and _sa.index("_use_direct(srv)") < _sa.index("sky_agree_fixture(dev, srv, args)")  # direct sources, put back after
+assert "srv.call(\"GET\"" not in _sa and '"noAnswerRetried"' in _sa  # GETs asked again on a broken answer; one retry on noAnswer
 assert '"horizonFarListed"' in _sa and "aims = far[-1:] if far else" in _sa  # the lens aimed at the far peaks listed in sight
 # /agree: the readout's elevation at another zoom carries its record (documented, AgreeRoutes.POINT_RECORD).
 with open(os.path.join(_app, "AgreeRoutes.kt"), encoding="utf-8") as _f:

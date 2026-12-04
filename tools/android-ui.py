@@ -7370,10 +7370,22 @@ SKY_AGREE_ALOFT = (46.8529, -122.2855, 10000)  # west of Rainier, 10 km up (T408
 SKY_AGREE_FAR_M = 30000  # the Horizon view's old reach: a name beyond it is one the view could not draw before T430
 
 
+def _get_again(srv, path, timeout=60):
+    """T453: a GET of the debug server asked once more when its answer breaks off (`IncompleteRead`, a reset: seen once in a
+    sweep, the adb forward restored mid-answer); a GET changes nothing, so asking again is safe."""
+    import http.client
+    try:
+        return srv.call("GET", path, timeout=timeout)
+    except (http.client.IncompleteRead, http.client.HTTPException, ConnectionError, OSError) as e:
+        print(f"[ui] GET {path.split('?')[0]}: {type(e).__name__}: {e}; asked again", file=sys.stderr)
+        time.sleep(3)
+        return srv.call("GET", path, timeout=timeout)
+
+
 def _agree(srv, lat, lon, alt=None):
     """`GET /agree` at a point (its answer, the undocumented disagreements as `field: values`)."""
     q = f"/agree?lat={lat}&lon={lon}" + (f"&altM={alt}" if alt is not None else "")
-    _, a = srv.call("GET", q, timeout=180)
+    _, a = _get_again(srv, q, timeout=180)
     bad = [f"{d.get('field')}: {d.get('values')}" for d in (a or {}).get("disagreements") or [] if not d.get("documented")]
     return a or {}, bad
 
@@ -7460,12 +7472,12 @@ def sky_agree_step(dev, args):
     direct_turned_on = False
     fixture = None
     try:
-        _, st = srv.call("GET", "/settings")
+        _, st = _get_again(srv, "/settings")
         before = {k: (st or {}).get(k) for k in ("viewRange", "trackActivity")}
         # T453: the online names from the direct sources whatever server an earlier part left set (in a sweep the debug build
         # points at the sweep's live server, stopped by the time features-sky runs: the names read "noAnswer" and nothing past
         # the pack is named); the server and the direct sources found are put back after (T391's _restore_server).
-        _, st_d = srv.call("GET", "/firstrun/direct")
+        _, st_d = _get_again(srv, "/firstrun/direct")
         server_was = {"server": (st or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
         out["direct"] = _use_direct(srv)
         if not out["direct"]:
@@ -7477,7 +7489,7 @@ def sky_agree_step(dev, args):
             print(f"[ui] sky-agree: WARNING: the Mont Blanc fixture is not on the debug build ({fixture.get('note')}); "
                   "mont-blanc's far names are a note, not a check", file=sys.stderr)
         srv.call("POST", "/settings?viewRange=100&trackActivity=foot")
-        _, h0 = srv.call("GET", "/horizon")
+        _, h0 = _get_again(srv, "/horizon")
         if (((h0 or {}).get("layers") or {}).get("peaks")) is not True:
             srv.call("POST", "/horizon?peaks=1")
         airplane(dev, False)
@@ -7487,13 +7499,21 @@ def sky_agree_step(dev, args):
             srv.call("POST", "/horizon/ui?open=0")
             srv.call("POST", "/horizon/ui?open=1")
             t1 = time.time()
-            _, h = srv.call("GET", "/horizon?wait=240000", timeout=300)
+            _, h = _get_again(srv, "/horizon?wait=240000", timeout=300)
             res["horizonS"] = round(time.time() - t1, 1)
+            # T453: the online names unanswered (a fresh emulator's DNS, the source's backoff): the view opened again once,
+            # after the fetcher's backoff, reported as `noAnswerRetried`.
+            if (((h or {}).get("peaks") or {}).get("online") or {}).get("refusal") == "noAnswer":
+                res["noAnswerRetried"] = (((h or {}).get("peaks") or {}).get("online") or {}).get("lastError")
+                time.sleep(20)
+                srv.call("POST", "/horizon/ui?open=0")
+                srv.call("POST", "/horizon/ui?open=1")
+                _, h = _get_again(srv, "/horizon?wait=240000", timeout=300)
             for _ in range(30):  # the names the plot drew (`named` is null, then 0, until it drew them)
                 if ((h or {}).get("peaks") or {}).get("named"):
                     break
                 time.sleep(1)
-                _, h = srv.call("GET", "/horizon")
+                _, h = _get_again(srv, "/horizon")
             hz = (h or {}).get("horizon") or {}
             res["rangeM"] = hz.get("rangeM")
             res["terrainLayers"] = hz.get("terrainLayers")
@@ -7517,7 +7537,7 @@ def sky_agree_step(dev, args):
             # The Panorama there: the farthest of the Horizon view's far names that it lists too, aimed at.
             srv.call("POST", "/horizon/switch?to=panorama")
             t1 = time.time()
-            _, pa = srv.call("GET", "/panorama?wait=240000", timeout=300)
+            _, pa = _get_again(srv, "/panorama?wait=240000", timeout=300)
             res["panoramaS"] = round(time.time() - t1, 1)
             work = (pa or {}).get("work") or {}
             res["panoramaPeaks"] = work.get("peaks")
@@ -7528,7 +7548,7 @@ def sky_agree_step(dev, args):
             for p in far:  # aimed at it, the lens narrowed until it has room for the name (a 60 degree lens names five)
                 for fov in (30, 15, 8):
                     srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
-                    _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                    _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
                     named = [n.get("name") for n in (pa or {}).get("names") or []]
                     if p.get("name") in named:
                         break
@@ -7552,7 +7572,7 @@ def sky_agree_step(dev, args):
                     for fov in (30, 15):
                         if p is not None:
                             srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
-                        _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                        _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
                         lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
                         both = [n for n in lens_far if n in listed]
                         aimed = p and {"name": p.get("name"), "bearingDeg": p.get("bearingDeg"), "fov": fov}
@@ -7576,7 +7596,7 @@ def sky_agree_step(dev, args):
         airplane(dev, True)
         t_net = time.time()
         while time.time() - t_net < 20:
-            _, o = srv.call("GET", "/online")
+            _, o = _get_again(srv, "/online")
             if ((o or {}).get("chip") or {}).get("network") is False:
                 break
             time.sleep(0.5)
