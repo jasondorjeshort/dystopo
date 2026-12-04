@@ -183,3 +183,42 @@ class NavigatorTest {
         assertTrue(abs(Navigator.rel(h)) < 1.0)
     }
 }
+
+/** T448 (ADR 0073, Navigation on B): off route at 150 m on the major-roads layer, 50 m elsewhere. */
+class NavigatorOnRoadsLayerTest {
+    private val mPerDegLat = 111_195.0
+    private fun east(m: Double, lat: Double) = m / (mPerDegLat * cos(lat * PI / 180))
+
+    /** 10 km due north; from 2 km to 8 km planned on B. */
+    private val path = NavPath("north", (0..100).map { i -> NavPoint(i * 100.0 / mPerDegLat, 0.0) })
+    private val opts = NavOptions(mode = TravelMode.DRIVE, approximateAlongM = listOf(2000.0 to 8000.0))
+
+    private fun drive(nav: Navigator, alongM: Double, eastM: Double, seconds: Int, t0: Long): Long {
+        var t = t0
+        repeat(seconds) { t += 1000; val lat = alongM / mPerDegLat; nav.onFix(lat, east(eastM, lat), t) }
+        return t
+    }
+
+    @Test
+    fun thresholdsFollowTheLayer() {
+        assertEquals(50.0, opts.offRouteAt(1000.0))
+        assertEquals(150.0, opts.offRouteAt(5000.0))
+        assertEquals(100.0, opts.backOnRouteAt(5000.0))
+        assertEquals(30.0, opts.backOnRouteAt(9000.0))
+    }
+
+    @Test
+    fun onBA100MetreOffsetIsNotOffRouteButOnADetailedStretchItIs() {
+        val nav = Navigator(path, opts)
+        var t = drive(nav, 4000.0, 100.0, 30, 0L)
+        assertFalse(nav.state!!.offRoute, "100 m off the coarse line on B is on route")
+        assertNull(nav.state!!.rejoin)
+        t = drive(nav, 5000.0, 200.0, 12, t)
+        assertTrue(nav.state!!.offRoute, "200 m off on B is off route after 10 s")
+        t = drive(nav, 5100.0, 90.0, 1, t)
+        assertFalse(nav.state!!.offRoute, "back within 100 m on B")
+        drive(nav, 9000.0, 100.0, 12, t)
+        assertTrue(nav.state!!.offRoute, "100 m off on the detailed end is off route")
+        assertEquals(2, nav.events.count { it.type == NavEvent.OFF_ROUTE })
+    }
+}

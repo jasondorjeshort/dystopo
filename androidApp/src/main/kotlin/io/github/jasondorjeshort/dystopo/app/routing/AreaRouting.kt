@@ -678,6 +678,35 @@ object AreaRouting {
         fun json(): Map<String, Any?> = linkedMapOf("build" to state?.json())
     }
     // end T434
+
+    // ---- T448 (ADR 0073, the join on the phone): each end's map for [LongRoutes] ----
+
+    /**
+     * The detailed map an area or disc end routes on, for the join ([LongRoutes.EndMap]): the area's A (its tiles at the
+     * deepest zoom, as the tour holds an area) or the end's disc (its tiles); null for a pack's end or none.
+     */
+    fun endMap(e: End): LongRoutes.EndMap? {
+        val r = e.area ?: return null
+        val b = r.area.bounds
+        val box = doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat)
+        return when (e.layer) {
+            "area" -> {
+                val a = e.areaState?.archive ?: return null
+                LongRoutes.EndMap("area:${r.id}", box) { deepest(r)?.let { (z, ids) -> LongRoutes.detail(r.name, a, z, ids) } }
+            }
+            "disc" -> {
+                val d = e.disc ?: return null
+                val z = deepest(r)?.first ?: return null
+                val ts = d.tiles.map { TileIds.toZxy(it) }
+                fun lon(x: Int) = x / Math.pow(2.0, z.toDouble()) * 360 - 180
+                fun lat(y: Int) = Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2.0 * y / (1 shl z)))))
+                val dBox = if (ts.isEmpty()) box else doubleArrayOf(lon(ts.minOf { it.x }), lat(ts.maxOf { it.y } + 1), lon(ts.maxOf { it.x } + 1), lat(ts.minOf { it.y }))
+                LongRoutes.EndMap("disc:${d.key}", dBox) { LongRoutes.detail("${r.name} disc", d.archive, z, d.tiles) }
+            }
+            else -> null
+        }
+    }
+    // end T448
 }
 
 /** T432 (ADR 0073; ADR 0031, listed for the owner): the route card's line when an end's disc does not fit even at 1 km. */

@@ -39,6 +39,10 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  * `fuel`: what it was asked for (`prefer`), whether a server planned it (`remote`), and the least-time plan's
  * `leastTimeFuelIndex` and `leastTimeS` once the phone has planned it (with that plan's `ms` and `searchBytes`), so the
  * card's line survives a restart. A file without them reads as before T285: no line.
+ *
+ * T448 (ADR 0073): a joined route's `path` is version 3 ([RoutePath.VERSION_LAYERS]) with its layer per stretch, so a restored
+ * route is drawn dashed where it was and navigated with B's thresholds; a file written by v0.1.53 (version 2 or 1) reads as
+ * before, every point detailed.
  */
 object SessionRoute {
     const val VERSION = 1
@@ -66,7 +70,7 @@ object SessionRoute {
         linkedMapOf(
             "version" to VERSION, "savedAt" to now, "id" to p.route.id, "name" to p.route.name, "description" to p.route.description,
             "mode" to p.mode.label,
-            "path" to RoutePath.planned(p.route.points, p.mode.label, p.timeS).encode(),
+            "path" to RoutePath.planned(p.route.points, p.mode.label, p.timeS, p.layers).encode(), // T448: version 3 with a joined route's layers
             "distanceM" to p.distanceM, "ascentM" to p.ascentM, "descentM" to p.descentM, "timeS" to p.timeS,
             "via" to p.via.map { listOf(it.first, it.second) },
             "instructions" to p.instructions.map { it.json(p.mode) },
@@ -105,12 +109,24 @@ object SessionRoute {
         return RouteOrigin.End(at.first, at.second, fix, (m["ageS"] as? Number)?.toLong())
     }
 
+    /** T448: a one-leg path's layer spans as the plan carries them (their metres measured along the points). */
+    internal fun layersOf(path: RoutePath): List<io.github.jasondorjeshort.dystopo.routing.LayerSpan> {
+        val leg = path.legs.singleOrNull() ?: return emptyList()
+        val pts = leg.points
+        return leg.layers.map { sp ->
+            var m = 0.0
+            for (k in sp.first until sp.last) m += TrackStats.distanceM(pts[k].lat, pts[k].lon, pts[k + 1].lat, pts[k + 1].lon)
+            io.github.jasondorjeshort.dystopo.routing.LayerSpan(sp.layer, sp.first, sp.last, m)
+        }
+    }
+
     /** The route [text] holds; null for anything else (another version, a mode this build does not know, damage). */
     fun decode(text: String): Restored? = runCatching {
         val m = MiniJson.parseObject(text)
         if ((m["version"] as? Number)?.toInt() != VERSION) return null
         val mode = TravelMode.of(m["mode"] as? String) ?: return null
-        val pts = RoutePath.decode(m["path"] as String).points
+        val path = RoutePath.decode(m["path"] as String)
+        val pts = path.points
         if (pts.size < 2) return null
         fun num(k: String) = (m[k] as? Number)?.toDouble()
         fun pair(k: String) = (m[k] as List<*>).let { (it[0] as Number).toDouble() to (it[1] as Number).toDouble() }
@@ -126,6 +142,7 @@ object SessionRoute {
             instructions = (m["instructions"] as? List<*>).orEmpty().mapNotNull { Instruction.parse(it as? Map<*, *>) },
             metric = if (mode == TravelMode.DRIVE) io.github.jasondorjeshort.dystopo.routing.DriveMetric.of(m["metric"] as? String) else null, // T285
             fuelIndex = if (mode == TravelMode.DRIVE) num("fuelIndex") else null,
+            layers = layersOf(path), // T448
         )
         val start = pair("start")
         val end = pair("end")

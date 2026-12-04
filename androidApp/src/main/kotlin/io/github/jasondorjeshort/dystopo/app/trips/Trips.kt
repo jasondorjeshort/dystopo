@@ -209,7 +209,7 @@ object Trips {
      */
     fun keep(p: PlannedRoute, givenName: String? = null, from: RouteOrigin.End? = null, to: RouteOrigin.End? = null, kind: io.github.jasondorjeshort.dystopo.routing.TripKind? = null): RoutePlan {
         val name = givenName ?: nameFor(p, from, to)
-        val path = RoutePath.planned(p.route.points, p.mode.label, p.timeS) // T89: a drive keeps the router's time
+        val path = RoutePath.planned(p.route.points, p.mode.label, p.timeS, p.layers) // T89: a drive keeps the router's time; T448: its layers
         val directions = p.instructions.takeIf { it.isNotEmpty() }?.let { SavedDirections.of(it, path) }
         val plan = RoutePlan(p.route.id, name, path, type = p.mode.label, description = p.route.description, directions = directions, tripKind = kind)
         store { it.putRoutePlan(plan, System.currentTimeMillis()) }

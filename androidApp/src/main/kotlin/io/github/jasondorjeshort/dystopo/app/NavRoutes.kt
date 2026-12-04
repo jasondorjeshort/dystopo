@@ -186,6 +186,7 @@ object NavRoutes {
                 backOnRouteM = d("backOnRouteM") ?: minOf(defaults.backOnRouteM, d("offRouteM") ?: defaults.offRouteM),
                 arriveM = d("arriveM") ?: defaults.arriveM,
                 mode = mode,
+                approximateAlongM = res.approximateAlongM, // T448: 150 m on the major-roads layer
             )
             val cam = camera(q["camera"] ?: "follow") ?: return bad("camera must be follow, heading or free")
             val zoom = if (q["zoom"] == "keep") null else d("zoom") ?: 15.0

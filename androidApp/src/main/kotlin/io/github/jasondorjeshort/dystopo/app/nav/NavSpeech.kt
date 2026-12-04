@@ -115,6 +115,7 @@ object NavSpeech {
         noticeDismissedAtMs = null
         failure = null
         failureDetail = null
+        skippedOnRoads = 0 // T448
         publish()
     }
 
@@ -189,6 +190,20 @@ object NavSpeech {
             return line
         }
     }
+
+    /**
+     * T448 (ADR 0073, Navigation on B): whether direction [ins] is spoken where the route runs on the major-roads layer
+     * ([approximate]: its junctions are a coarse map's, so no turn there is said). Only a change of road class is announced
+     * (the class differs from the direction before it, [before]), and the arrival; off B every direction is, as before. Pure.
+     */
+    fun speaksOnRoads(ins: Instruction, before: Instruction?, approximate: Boolean): Boolean {
+        if (!approximate) return true
+        if (ins.type == io.github.jasondorjeshort.dystopo.routing.Maneuver.ARRIVE) return true
+        return ins.wayClass != null && before?.wayClass != null && ins.wayClass != before.wayClass
+    }
+
+    /** T448: directions skipped on B by [speaksOnRoads] in this navigation (`GET /nav/speech` `skippedOnRoads`). */
+    @Volatile var skippedOnRoads = 0
 
     /** T163: the index the turn-around clock's line is listed under (not a direction's). */
     const val TURN_AROUND_INDEX = -2
@@ -278,6 +293,7 @@ object NavSpeech {
         "state" to state(),
         "notice" to noticeJson(),
         "mutedCount" to mutedCount,
+        "skippedOnRoads" to skippedOnRoads, // T448
         "count" to lines.size,
         "skippedWhileOff" to gate.skippedOff,
         "spoken" to lines.map { l ->

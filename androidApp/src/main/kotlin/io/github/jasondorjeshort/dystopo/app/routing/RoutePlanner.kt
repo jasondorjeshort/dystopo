@@ -385,7 +385,16 @@ object RoutePlanner {
             if (server != null) return Measured(FallbackRouter(null, server) { _, _ -> false })
             throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary)
         }
-        val local = localRouter(archives, AppSettings.drivePreference)
+        // T448 (ADR 0073): ends on different maps, or an end on none, route across the major roads ([LongRoutes]).
+        val local = if (ends.size != 2) localRouter(archives, AppSettings.drivePreference) else LongRoutes.of(
+            localRouter(archives, AppSettings.drivePreference), ends,
+            ends.mapIndexed { i, (la, lo) ->
+                val e = area?.ends?.getOrNull(i)
+                if (e == null || e.layer == "pack") ready.firstOrNull { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }?.let { s -> s.archive?.let { LongRoutes.packMap(s.pack, it, s.bounds) } }
+                else AreaRouting.endMap(e)
+            },
+            deadline,
+        )
         if (server == null) return Measured(local)
         val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
         return Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } })
@@ -488,7 +497,7 @@ object RoutePlanner {
     fun json(app: DystopoApp = DystopoApp.instance): Map<String, Any?>? {
         val regions = regions(app)
         // T432: with no pack, the areas kept as tiles route (their graphs, end discs and the last route's layers).
-        if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app))
+        if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app), "longRoutes" to LongRoutes.json()) // T448
         val each = regions.map { r ->
             states[r.osm!!.file.path]?.takeIf { it.matches(r.name, r.osm.file) }?.json() ?: run {
                 val f = File(r.osm.file.absoluteFile.parentFile, RoutingGraph.fileNameFor(r.osm.file.name))
@@ -500,6 +509,7 @@ object RoutePlanner {
             "driveOverlay" to driveOverlay.json(), "remote" to remoteJson(), // T77
             "guardNow" to guardJson(app), // T149
             "areaRouting" to AreaRouting.json(), // T432
+            "longRoutes" to LongRoutes.json(), // T448: the last join
         )
     }
 

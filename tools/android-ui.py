@@ -3605,8 +3605,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
@@ -3896,6 +3896,7 @@ def part_features(args):
                      ("area-routes", lambda: area_routes_step(dev, args)),  # T432
                      ("search-cache", lambda: search_cache_step(dev, args)),  # T439
                      ("roads-row", lambda: roads_row_step(dev, args)),  # T434
+                     ("long-route", lambda: long_route_step(dev, args)),  # T448
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
@@ -6053,6 +6054,8 @@ DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this ph
 DISCS_APART = ("This area is too large to route across on this phone; routes work near each end. Plan between closer points or "
                "download a smaller area")  # AreaRouting.DISCS_APART (the verifier's FIX)
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
+LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
+LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine
 
 
 def area_route_ends(status):
@@ -6067,7 +6070,7 @@ def area_routes_step(dev, args):
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
     own graph (`GET /route/status` `areaRouting.last.ends` layer `area`; the area's `buildMs`, `peakHeapBytes`, `tiles`,
     `nodes`); then, with `POST /route/guard?maxBytes=` one byte under the area graph's estimate, the drive routes on end
-    discs (layer `disc` with their `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join and the card says DISCS_APART
+    discs (layer `disc` with their `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says DISCS_APART
     (reason `discs-apart`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
     (`area-routes-drive`, `-hike`, `-edge`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
@@ -6121,19 +6124,32 @@ def area_routes_step(dev, args):
             if code != 200 or not ends or any(e[0] != "disc" or not e[1] for e in ends):
                 errors.append(f"the forced disc route: {out['disc']}")
         # The discs apart (the verifier's FIX): a cap that leaves each end a small disc (1.25 km at 77 MB here, about 6 km
-        # apart): no path on the phone's network, and the card says the area is too large to route across, not "no road".
+        # apart). T448 (ADR 0073): a drive between them is joined across the major roads, and with no roads row held the card
+        # says so and offers the Get (LONG_MISSING with LONG_OFFER on the card; `longRoutes.last` joined, `roads_missing`); a hike between
+        # the same discs is never joined and still says the area is too large to route across (DISCS_APART).
         srv.call("POST", "/route/clear")
         srv.call("POST", f"/route/guard?maxBytes={AREA_ROUTES_APART_CAP}")
         srv.call("POST", "/route/areas/reset?files=1")
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}", timeout=300)
         _, st = srv.call("GET", "/route/status")
         ends, _ = area_route_ends(st)
-        n, nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
+        n, nodes = dev.wait_for("^" + re.escape(LONG_MISSING) + "$", 15)
+        lr = (st or {}).get("longRoutes") or {}
         out["apart"] = {"capBytes": AREA_ROUTES_APART_CAP, "code": code, "error": (r or {}).get("error"), "reason": (r or {}).get("reason"),
-                        "message": (r or {}).get("message"), "ends": ends, "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"),
-                        "card": next((t for t in dev.texts(nodes) if t.startswith("This area is too large")), None), "png": dev.screencap("area-routes-apart")[0]}
-        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apart"]["outcome"] != "discs-apart":
-            errors.append(f"the discs apart: {out['apart']}")
+                        "message": (r or {}).get("message"), "ends": ends, "how": (lr.get("last") or {}).get("how"), "result": (lr.get("last") or {}).get("result"),
+                        "offer": (dev.find(LONG_OFFER, nodes) or {}).get("text"), "png": dev.screencap("area-routes-apart")[0]}
+        if (r or {}).get("error") != "roads_missing" or (r or {}).get("message") != LONG_MISSING or not n or out["apart"]["how"] not in ("joined", "joined-after-local")                 or out["apart"]["result"] != "roads_missing" or not out["apart"]["offer"]:
+            errors.append(f"the discs apart (a drive, joined): {out['apart']}")
+        hike = next(x for x in AREA_ROUTES_PAIRS if x[0] == "hike")
+        srv.call("POST", "/route/clear")
+        srv.call("POST", "/route/areas/reset?files=1")
+        code, r = srv.call("POST", f"/route?from={hike[1][0]},{hike[1][1]}&to={hike[2][0]},{hike[2][1]}&mode=hike", timeout=300)
+        _, st = srv.call("GET", "/route/status")
+        n, _nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
+        out["apartHike"] = {"code": code, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
+                            "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"), "shown": bool(n)}
+        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apartHike"]["outcome"] != "discs-apart":
+            errors.append(f"the discs apart (a hike): {out['apartHike']}")
         srv.call("POST", "/route/clear")
         srv.call("POST", "/route/guard?maxBytes=1048576")
         srv.call("POST", "/route/areas/reset?files=1")
@@ -8325,6 +8341,111 @@ def roads_row_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T434
+
+# T448
+# --- features: a long drive across layer B on the phone (T448, ADR 0073 "What the user sees", "Navigation on B") ------------
+# On the wave's fixture (T377's: the Rainier pack off, Paradise kept as tiles, no network), the United States' roads row from the
+# pack's own z7 tile (T434's fixture) and two more areas kept as tiles from the pack, each on a major road: on SR 706 at the
+# Nisqually entrance and on US 12 by the Ohanapecosh junction, about 70 mi apart by road. (1) Nisqually to US 12 is a drive across
+# B (`route.layers` has `b`, `GET /route/status` `longRoutes.last.how` `joined`): the card's first line is ADR 0073's ("Detailed for
+# the first ... In between, major roads from a coarse map: distance and time are approximate."), the overlay draws B dashed
+# (`ui.overlayStyles.dashed`; frame `long-route`); (2) US 12 to Paradise, where no major road reaches the Paradise area, takes
+# the named straight fallback (`straight` in the layers, the card's "The end is ... from the nearest major road on this map; that
+# stretch is a straight line.", drawn dotted; frame `long-route-straight`); (3) navigation started on (1) keeps B's stretch
+# (`options.approximateAlongM`) and its 150 m off-route threshold; (4) everything seeded is removed.
+LONG_DETAILED = r"^Detailed for the first [\d.]+ (mi|ft|km|m) and the last [\d.]+ (mi|ft|km|m)\. In between, major roads from a coarse map: distance and time are approximate\.$"  # LongRoutes.detailedSentence
+LONG_STRAIGHT = r"^The end is [\d.]+ (mi|ft|km|m) from the nearest major road on this map; that stretch is a straight line\.$"  # LongRoutes.straightSentence
+LONG_MAPS = (("Nisqually tiles", "46.728,-121.935;46.728,-121.900;46.755,-121.900;46.755,-121.935"),  # SR 706 (primary) in the pack
+             ("US 12 tiles", "46.680,-121.595;46.680,-121.560;46.705,-121.560;46.705,-121.595"))  # US 12 (trunk) in the pack
+LONG_NISQUALLY = (46.7413, -121.9180)
+LONG_US12 = (46.6857, -121.5788)
+LONG_PARADISE = (46.7860, -121.7350)
+
+
+def _long_plan(srv, a, b):
+    """T448: a drive from a to b planned (`POST /route`, waiting for the plan), then `GET /route` and `GET /route/status`."""
+    code, plan = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=120000", timeout=180)
+    time.sleep(2)
+    _, ui = srv.call("GET", "/route", timeout=60)
+    _, st = srv.call("GET", "/route/status", timeout=60)
+    route = (plan or {}).get("route") or {}
+    return code, {
+        "error": (plan or {}).get("error"), "message": (plan or {}).get("message"),
+        "distanceM": route.get("distanceM"), "layers": [x.get("layer") for x in route.get("layers") or []],
+        "metersByLayer": route.get("metersByLayer"), "longRoute": ((plan or {}).get("card") or {}).get("longRoute"),
+        "overlayStyles": ((ui or {}).get("ui") or {}).get("overlayStyles"), "how": (((st or {}).get("longRoutes") or {}).get("last") or {}).get("how"),
+    }
+
+
+def long_route_step(dev, args):
+    """T448: long drives across B on the phone: the card's sentences, B dashed, the straight fallback dotted, navigation's threshold."""
+
+    def clear_rows(srv):
+        for row in _roads_rows(srv).get("rows") or []:
+            srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
+
+    def body(fx):
+        srv, pack = fx["srv"], fx["pack"]
+        errors, out, seeded = [], {}, []
+        try:
+            clear_rows(srv)
+            code, roads = srv.call("POST", f"/areas/fixture/roads?pack={urllib.parse.quote(pack)}&country=USA", timeout=120)
+            if code != 200:
+                return fail(f"POST /areas/fixture/roads: {code} {roads}")
+            seeded.append(roads["id"])
+            code, built = srv.call("POST", "/route/build?roads=1&wait=120000", timeout=180)
+            out["roads"] = {k: (built or {}).get(k) for k in ("state", "tiles", "nodes", "buildMs")}
+            if code != 200 or (built or {}).get("state") != "held":
+                return fail(f"POST /route/build?roads=1 did not leave B held: {code} {out['roads']}", **out)
+            for name, ring in LONG_MAPS:
+                code, a = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(pack)}&name={urllib.parse.quote(name)}&ring={ring}", timeout=300)
+                if code != 200:
+                    return fail(f"POST /areas/fixture/tiles ({name}): {code} {a}", **out)
+                seeded.append(a["id"])
+            # (1) across B: the detailed sentence and the dashes
+            code, r = _long_plan(srv, LONG_NISQUALLY, LONG_US12)
+            out["across"] = r
+            lines = (r.get("longRoute") or {}).get("lines") or []
+            if code != 200 or "b" not in r["layers"] or r["how"] != "joined":
+                errors.append(f"Nisqually to US 12 is not a drive joined across B: {code} {r}")
+            if not lines or not re.match(LONG_DETAILED, lines[0]):
+                errors.append(f"the card does not say where the route is detailed: {lines}")
+            if not ((r.get("overlayStyles") or {}).get("dashed") or 0) > 0:
+                errors.append(f"B's stretch is not drawn dashed: {r.get('overlayStyles')}")
+            png = dev.screencap("long-route")[0]
+            out["png"] = png
+            texts = dev.texts(dev.nodes())
+            if lines and lines[0] not in texts:
+                errors.append(f"the card on screen does not show {lines[0]!r} (texts: {texts[:30]})")
+            # (3) navigation on it: B's stretch and the 150 m threshold
+            srv.call("POST", "/nav/start?route=current", timeout=60)
+            _, nav = srv.call("GET", "/nav", timeout=60)
+            opts = (nav or {}).get("options") or {}
+            out["nav"] = {k: opts.get(k) for k in ("approximateAlongM", "approximateOffRouteM", "approximateBackOnRouteM", "offRouteMNow")}
+            if not opts.get("approximateAlongM") or opts.get("approximateOffRouteM") != 150:
+                errors.append(f"navigation does not know B's stretch or its 150 m threshold: {out['nav']}")
+            srv.call("POST", "/nav/stop", timeout=60)
+            # (2) the named straight fallback: no major road reaches the Paradise area
+            code, r = _long_plan(srv, LONG_US12, LONG_PARADISE)
+            out["straight"] = r
+            lines = (r.get("longRoute") or {}).get("lines") or []
+            if code != 200 or "straight" not in r["layers"]:
+                errors.append(f"US 12 to Paradise did not take the straight fallback: {code} {r}")
+            if not any(re.match(LONG_STRAIGHT, x) for x in lines):
+                errors.append(f"the card does not name the straight stretch: {lines}")
+            if not ((r.get("overlayStyles") or {}).get("dotted") or 0) > 0:
+                errors.append(f"the straight stretch is not drawn dotted: {r.get('overlayStyles')}")
+            out["straightPng"] = dev.screencap("long-route-straight")[0]
+        finally:
+            srv.call("POST", "/nav/stop", timeout=60)
+            srv.call("POST", "/route/clear")
+            for i in seeded:
+                srv.call("DELETE", f"/areas/{i}", timeout=120)
+            clear_rows(srv)
+        return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T448
 
 if __name__ == "__main__":
     main()
