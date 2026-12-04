@@ -4,9 +4,12 @@ import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.net.URLEncoder
 
-/** T446: the three readers of the sources whose footprint is fixed, by mask id. T446c adds the growing sources'. */
+/**
+ * T446: the readers by mask id: the three sources whose footprint is fixed, then T446c's growing sources
+ * (`GrowingReaders.kt`). The US 1 m lidar has none: its one catalogue with extents (WESM) is a geopackage of some 2.5 GB.
+ */
 object FootprintReaders {
-    val all: List<FootprintReader> = listOf(CopernicusTileList, ThreeDepPrefixes, SwissAltiCollection)
+    val all: List<FootprintReader> = listOf(CopernicusTileList, ThreeDepPrefixes, SwissAltiCollection, BevAtomGrid, KartverketProjects, HrdemItems, LinzSheets)
 
     fun byId(id: String): FootprintReader? = all.firstOrNull { it.id == id }
 }
@@ -101,9 +104,11 @@ object ThreeDepPrefixes : FootprintReader {
     override fun build(parts: List<ByteArray>, z: Int): Built {
         val names = parts.flatMap { prefixes(it.decodeToString()) }
         val cells = names.mapNotNull { cell(it) }
+        val tiles = FootprintRaster.boxes(cells, z)
         return Built(
-            FootprintRaster.boxes(cells, z), CellTruth(cells),
-            linkedMapOf("pages" to parts.size, "prefixes" to names.size, "cells" to cells.size, "skippedPrefixes" to names.size - cells.size),
+            tiles, CellTruth(cells),
+            linkedMapOf("pages" to parts.size, "prefixes" to names.size, "cells" to cells.size, "skippedPrefixes" to names.size - cells.size) +
+                Shapes.countryShare(tiles, listOf("USA")), // T446c: the fixed rule's share
         )
     }
 }
@@ -143,7 +148,8 @@ object SwissAltiCollection : FootprintReader {
         val tiles = FootprintRaster.clip(FootprintRaster.buffer(outline, BUFFER_TILES), box)
         return Built(
             tiles, PolygonTruth(rings, box),
-            linkedMapOf("extent" to listOf(box.west, box.south, box.east, box.north), "outlineTiles" to outline.size, "bufferTiles" to BUFFER_TILES),
+            linkedMapOf("extent" to listOf(box.west, box.south, box.east, box.north), "outlineTiles" to outline.size, "bufferTiles" to BUFFER_TILES) +
+                Shapes.countryShare(tiles, COUNTRIES), // T446c: the fixed rule's share
         )
     }
 }

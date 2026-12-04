@@ -174,3 +174,25 @@ request at a time with the devtool's User-Agent. `--png` draws each mask over th
 `out/footprints/<id>.png` and a close view around each held edge area (`<id>-<area>.png`). `--source` limits the masks,
 `--resources` and `--out` move the folders. Nothing reads the masks for ranking or gating yet (T446b).
 <!-- end T446 -->
+<!-- T446c -->
+## Footprints of the growing sources (T446c)
+
+```
+./gradlew :devtool:run --args="footprints --check --source bev,kartverket,hrdem,linz --png"   # offline, as T446's
+```
+
+T446c adds four readers to `footprints` (`devtool/.../footprints/GrowingReaders.kt`, the shared geometry in `Shapes.kt`).
+Each mask is the catalogue's geometry cut by the source's country outline (the bundled `Countries`) grown by one z10 tile:
+`bev` from BEV's INSPIRE ATOM service feed (one GET, about 2 MB; the edition the source reads, its 50 km squares of
+EPSG:3035 reprojected), `kartverket` from the height-data metadata WFS (layer `NHM-prosjektdekning`, one outline per lidar
+project, GeoJSON gzipped, paged 500 features a request, about 10 MB in two requests; no project at all falls back to
+Norway's outline grown by a tile, `fallback` true), `hrdem` from the STAC items of the 2 m mosaic collection (one page; an
+item is a 500 km grid tile, so the mask is nearly all of Canada), `linz` from the root `catalog.json` and the national
+mosaic's collection (two GETs; its item links name the NZTopo50 sheets). Each reader's `counts` adds the `fixed` rule of
+ADR 0079 item 8 as amended: `country`, `countryTiles`, `countryTilesHeld`, `countryShare` (0 to 1) and `lifecycleByRule`
+(`fixed` at 0.99 or more, else `ongoing`; `3dep` and `swissalti3d` report it too); the registry's `lifecycle` follows it,
+which a devtool test checks. For `hrdem` and `linz` the pinned lists in the sources stay the truth; their masks are the
+planner's estimate only. `3dep-1m` has no mask: its one catalogue with extents (WESM) is a geopackage of about 2.5 GB, and
+its CSV twin carries no geometry. BEV's server chains to a root the JDK 21.0.5 trust store lacks (`PKIX path building
+failed`); on Windows, `--refresh` of `bev` runs with `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`.
+<!-- end T446c -->
