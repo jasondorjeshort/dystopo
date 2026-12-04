@@ -219,3 +219,29 @@ outline points outside the mask, `idFallbacks`, `twoParts`), `upToDate` (`--chec
 each measured state and each region across 180 (part by part), mask and outline, at both zooms to
 `out/footprints/regions/`; `--regions-file` moves the shipped file. Nothing in the app reads the regions yet (T447b).
 <!-- end T447 -->
+<!-- T435 -->
+## The joined route tour (T435)
+
+```
+./gradlew :devtool:run --args="route --tour"               # five drives across layer B; exit 1 unless tour.passed
+./gradlew :devtool:run --args="route --tour --no-render"   # the same without out/route-tour.png
+```
+
+`route --tour` plans five drives with `JoinedRouter` (`shared/.../routing/JoinedRouter.kt`, ADR 0073's join): Sea-Tac to
+Yakima, Spokane and Portland, and Paradise to Yakima and Sea-Tac. Each end lies on a detailed map (layer A) built from the
+public source's z14 tiles: Sea-Tac on the `sea-tac` area and Paradise on `rainier-park`, each held whole with the one tile
+of margin an area download takes; Yakima, Spokane and Portland on an end disc (`EndDiscs.plan`, 5 km, grown while it holds
+no primary-or-larger road). B is built in the coarse mode from the z7 tiles over the ends' box plus a degree. Tiles come
+through the disk cache, one request at a time with the devtool's User-Agent (`docs/reference/android-online.md`); a first
+run fetches about 640 tiles (about 16 MB), later runs none. References are the public OSRM demo server's car distances
+between the same points, read once on 2026-12-04 and kept in `RouteTour.kt` (it gave Seattle to Yakima 229.7 km against
+PLANNING › T77's GraphHopper 229.3).
+
+The report: `tour` (`passed`: every drive found, no B U-turn, no straight connector, every distance within 5% of its
+reference), `maps` (tiles, nodes, km of primary or larger, the disc's steps), `roads` (B's tiles, nodes, build), and per
+drive in `drives`: `distanceKm`, `refKm`, `offRefPercent`, `withinRef`, `time` and `timeH` (reported, not judged: B and
+untagged roads drive at class speeds), `layersKm` (`a`, `b`, `connector`, `straight`), `bUTurn`, `straight`, `join` (the
+handovers: side, length, angle, the A and B classes and points; the transitions tried), `spans` (the layer per stretch of
+points), `kmByClass`, `ms`; `fetched`, `fetchedBytes`, `timingsMs`. The PNG draws B grey, the maps green, and each drive
+by layer (A red, B blue, connectors black, straight magenta).
+<!-- end T435 -->

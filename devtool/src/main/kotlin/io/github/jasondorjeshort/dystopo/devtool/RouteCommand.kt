@@ -126,6 +126,9 @@ import kotlin.math.cos
  *   pack: the report has the tiles, the coarse estimate, the build's time and heap peak, `distanceKm`, and `withinRef`
  *   (within 5% of `--ref-km` or of a known reference such as Seattle to Yakima, 229.3 km; null without one). The ends
  *   snap up to 25 km unless `--snap` is given. PNG `out/route-coarse.png` unless `--no-render` ([CoarseRoute]).
+ *   T435 (ADR 0073, the join): `--tour` plans five drives joined across layer B between public places and judges each
+ *   against its reference ([RouteTour]): `tour.passed`, per drive the distance, reference, time and km per layer; exit 1
+ *   when it does not pass. PNG `out/route-tour.png` unless `--no-render`.
  * - `route build --pack ... [--dem ...]`: (re)builds the graph and reports size, timings and counters; T281:
  *   `driveStates`, the drive search's states per junction on this graph.
  *
@@ -170,6 +173,9 @@ class RouteCommand : CliktCommand(name = "route") {
     private val coarseBox by option("--box", help = "With --coarse: w,s,e,n, or us for the contiguous states (default: the ends' box plus a degree)")
     private val refKm by option("--ref-km", help = "With --coarse: the reference distance in km withinRef is judged against (default: a known reference for these ends)").double()
     // end T433
+    // T435 (ADR 0073, the join)
+    private val tour by option("--tour", help = "Five drives joined across the major roads between public places (Sea-Tac, Paradise, Yakima, Spokane, Portland), each against a reference distance; tour.passed (T435)").flag()
+    // end T435
 
     /** T290, T291: a plan keeps its steps when a table or a profile is asked for. */
     private val keepTrace: Boolean get() = breakdown || profile
@@ -177,6 +183,7 @@ class RouteCommand : CliktCommand(name = "route") {
     override fun run() {
         if (currentContext.invokedSubcommand != null) return
         if (coarse) return runCoarse() // T433
+        if (tour) return runTour() // T435
         if ((breakdown || priceGpx != null || profile) && mode != "drive" && fixture == null) throw UsageError("--breakdown, --price and --profile price drives: add --mode drive")
         if (against != null && !breakdown) throw UsageError("--against needs --breakdown")
         fixture?.let { return runFixture(it) }
@@ -491,6 +498,13 @@ class RouteCommand : CliktCommand(name = "route") {
         }
         echo(pretty(report))
         if (!found) throw ProgramResult(1)
+    }
+
+    /** T435: `--tour` ([RouteTour]); exit 1 when it does not pass. */
+    private fun runTour() {
+        val (report, passed) = RouteTour.run(if (noRender) null else out ?: File("out/route-tour.png"))
+        echo(pretty(report))
+        if (!passed) throw ProgramResult(1)
     }
 
     private fun latLon(s: String, opt: String): Pair<Double, Double> {

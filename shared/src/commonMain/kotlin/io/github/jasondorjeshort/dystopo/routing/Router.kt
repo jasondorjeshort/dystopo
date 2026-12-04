@@ -423,6 +423,40 @@ enum class RouteFailure(val code: String) {
     REMOTE_UNAVAILABLE("remote_unavailable"),
     /** T89: the search settled [TileRouter.maxSettled] nodes without finding a route (a budget, not proof there is none). */
     SEARCH_LIMIT("search_limit"),
+    /**
+     * T435 (ADR 0073): the ends lie on different detailed maps and the phone holds no major-roads layer (B) to join them
+     * (the card's "Long routes need the major roads between here and there"; T448 words it).
+     */
+    ROADS_MISSING("roads_missing"),
+}
+
+/**
+ * T435 (ADR 0073, Navigation on B): the layer a stretch of a route was planned on. [DETAIL] is layer A (a pack's graph, an
+ * area's or an end disc: full detail, one-ways kept); [ROADS] is layer B (the z7 major roads: approximate, undirected);
+ * [CONNECTOR] a join's short hop between them (at most [JoinedRouter.CONNECTOR_M]); [STRAIGHT] the named fallback, a
+ * straight line from a detailed map to the nearest major road (up to [JoinedRouter.STRAIGHT_MAX_M]). [key] is what JSON
+ * and saved trips carry.
+ */
+enum class RouteLayer(val key: String) {
+    DETAIL("a"),
+    ROADS("b"),
+    CONNECTOR("connector"),
+    STRAIGHT("straight");
+
+    /** Whether this stretch is approximate (drawn dashed; T448): anything but [DETAIL]. */
+    val approximate: Boolean get() = this != DETAIL
+
+    companion object {
+        fun of(key: String?): RouteLayer? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * T435: a run of a route's points on one [layer]: points [first] to [last] of [PlannedRoute.route] inclusive (a span's last
+ * point is the next span's first), [distanceM] along them. A route's spans cover its points in order.
+ */
+data class LayerSpan(val layer: RouteLayer, val first: Int, val last: Int, val distanceM: Double) {
+    fun json(): Map<String, Any?> = linkedMapOf("layer" to layer.key, "first" to first, "last" to last, "distanceM" to PlannedRoute.r1(distanceM))
 }
 
 /** A route found by [Router]: the [Route] (T24 model) and its numbers. */
@@ -485,7 +519,20 @@ data class PlannedRoute(
      * price it edge by edge and turn by turn; null otherwise (by default, a restored or a server's plan). Not in [json].
      */
     val trace: RouteTrace? = null,
+    /**
+     * T435 (ADR 0073): the layer of each stretch of [route]'s points, in order ([LayerSpan]); empty for a route planned on
+     * one detailed map alone (every point [RouteLayer.DETAIL]), which is every route but a joined one.
+     */
+    val layers: List<LayerSpan> = emptyList(),
+    /** T435: how a joined route ([JoinedRouter]) crossed between its layers; null for any other route. */
+    val join: RouteJoin? = null,
 ) {
+    /** T435: the layer of point [i] of [route] (a point shared by two spans reads as the later one's). */
+    fun layerAt(i: Int): RouteLayer = layers.lastOrNull { i >= it.first && i <= it.last }?.layer ?: RouteLayer.DETAIL
+
+    /** T435: metres on each layer (empty for a route on one detailed map). */
+    val metersByLayer: Map<RouteLayer, Double> get() = layers.groupBy { it.layer }.mapValues { (_, l) -> l.sumOf { it.distanceM } }
+
     fun json(profileSamples: Boolean = true): Map<String, Any?> = linkedMapOf(
         "id" to route.id, "name" to route.name, "mode" to mode.label,
         "distanceM" to r1(distanceM), "ascentM" to ascentM?.let(::r1), "descentM" to descentM?.let(::r1),
@@ -505,6 +552,11 @@ data class PlannedRoute(
         if (turnCostS != null) { m["turns"] = turns; m["turnCostS"] = r1(turnCostS) } // T282: drive routes on the drive search only
         if (metric == null) m.remove("metric")
         fuelIndex?.let { m["fuelIndex"] = it.roundToLong() } // T284: drive routes, joules of the model's car
+        if (layers.isNotEmpty()) { // T435: a joined route's layers
+            m["layers"] = layers.map { it.json() }
+            m["metersByLayer"] = metersByLayer.entries.associate { it.key.key to r1(it.value) }
+        }
+        join?.let { m["join"] = it.json() }
     }
 
     companion object {
@@ -1326,6 +1378,12 @@ class TileRouter(
         turnFuelJ: Double = 0.0,
         /** T290: the steps kept for [price] ([keepTrace]); null when not asked for. */
         trace: RouteTrace? = null,
+        /** T435: each step's layer (a joined route); null: every step on one detailed map, no [PlannedRoute.layers]. */
+        layerOf: ((Step) -> RouteLayer)? = null,
+        /** T435: where the turn directions read junctions (a joined route: its two detailed maps, never B). */
+        junctionSource: JunctionSource = this,
+        /** T435: a joined route's join report. */
+        join: RouteJoin? = null,
     ): PlannedRoute {
         val pts = ArrayList<RoutePoint>()
         var ascent = 0.0
@@ -1336,7 +1394,13 @@ class TileRouter(
         val runRoadM = ArrayList<Double>() // T87: metres of each run on roads (service and up)
         var driveS = 0.0 // T73
         var fuelJ = 0.0 // T284
+        val spanLayer = ArrayList<RouteLayer>() // T435: per span, its layer and first point
+        val spanFirst = IntList()
         for (st in steps) {
+            if (layerOf != null) {
+                val l = layerOf(st)
+                if (spanLayer.isEmpty() || spanLayer.last() != l) { spanLayer += l; spanFirst.add(maxOf(0, pts.size - 1)) }
+            }
             val g = st.piece.graph
             val nm = g.name(st.e)
             val metres = g.edgeLength[st.e] * abs(st.f1 - st.f0)
@@ -1356,6 +1420,13 @@ class TileRouter(
         }
         if (pts.isEmpty()) pts += RoutePoint(s.snap.lat, s.snap.lon)
         if (pts.size == 1) pts += pts[0]
+        val layers = if (layerOf == null) emptyList() else spanLayer.indices.map { i ->
+            val first = spanFirst[i]
+            val last = if (i + 1 < spanLayer.size) spanFirst[i + 1] else pts.size - 1
+            var m = 0.0
+            for (k in first until last) m += TrackStats.distanceM(pts[k].lat, pts[k].lon, pts[k + 1].lat, pts[k + 1].lon)
+            LayerSpan(spanLayer[i], first, last, m)
+        }
         val track = listOf(pts.map { TrackPoint(it.lat, it.lon, it.ele) })
         val distance = TrackStats.of(track).distanceM
         val hasEle = pts.any { it.ele != null }
@@ -1372,12 +1443,13 @@ class TileRouter(
         return PlannedRoute(
             route, model.mode, distance, if (hasEle) ascent else null, if (hasEle) descent else null, time,
             TrackStats.profile(track, Router.PROFILE_SAMPLES), cost, steps.size, named(s), named(t), expanded, byClass, via, memory,
-            Directions.of(pts, model.mode, this), // T102
+            Directions.of(pts, model.mode, junctionSource), // T102; T435: a joined route's own junctions
             model.pace, // T164
             graded, // T276
             turns, if (turns != null) turnS else null, // T282
             if (model.mode == TravelMode.DRIVE) model.metric else null, if (model.mode == TravelMode.DRIVE) fuelJ + turnFuelJ else null, // T284
             trace, // T290
+            layers, join, // T435
         )
     }
 
