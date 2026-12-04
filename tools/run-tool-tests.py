@@ -25,6 +25,7 @@ import time
 SKIP_WITHOUT = {
     "test_verify_task.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/verify-task.ps1"),
     "test_privacy_check.py": ("java", "needs java (JAVA_HOME or on PATH) to run tools/PrivacyCheck.java"),
+    "test_roads_fitness.py": ("java", "needs java (JAVA_HOME or on PATH) to run the installed devtool's roads-survey"),  # T436
     "test_sweep_diff.py": ("python:playwright", "needs the Python module playwright (tools/sweep-diff.py draws with it)"),
 }
 HOOKS = os.path.join(".claude", "hooks", "test-hooks.js")

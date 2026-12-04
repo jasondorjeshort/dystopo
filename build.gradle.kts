@@ -56,6 +56,8 @@ val toolsTest = tasks.register<Exec>("toolsTest") {
     outputs.file(report)
     val python = if (System.getProperty("os.name").lowercase().contains("windows")) "python" else "python3"
     commandLine(python, "-I", "tools/run-tool-tests.py", "--out", report.get().asFile.path)
+    // T436: tools/test_roads_fitness.py surveys doctored tiles with the installed devtool.
+    dependsOn(":devtool:installDist")
 }
 
 tasks.named("check") {

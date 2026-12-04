@@ -3,6 +3,10 @@
 #                reports Unresolved reference, the stale build state of the 2026-10-14 finding; steps.tsv says so)
 #   server       ./gradlew :server:installDist
 #   notices      python -I tools/notices.py --check (after check, which writes the licence reports it reads)
+#   roads-fitness T436 (no device, network): layer B's fitness line (ADR 0073 task 5): tools/roads-fitness.py run surveys the
+#                z7 tiles of the Seattle to Yakima box with devtool roads-survey under the source's build stamp and judges
+#                the survey against tools/roads-b-baseline.json: red on a change outside its bands, the steps.tsv note
+#                naming the verdict ("regression" on the baseline's build, "new build: re-baseline" on another)
 #   tour         devtool tour --zooms 9,12 over the public areas of areas.json (never devtool.local.json's)
 #   demo-static  demo-check.py --views-file tools/demo-tour.txt against tools/demo-server.py (static page)
 #   demo-serve   the same tour against devtool serve (pack mode: the phone style, the Android stand-in)
@@ -320,6 +324,9 @@ $allParts += 'two-maps'; $deviceParts += 'two-maps'
 $phoneParts = @('phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release')
 $allParts += $phoneParts
 # end T303
+# T436: layer B's fitness line, a network part with no device
+$allParts += 'roads-fitness'
+# end T436
 foreach ($p in $Skip + $Only + @($InjectHang | Where-Object { $_ })) { if ($allParts -notcontains $p) { throw "unknown part '$p' (parts: $($allParts -join ', '))" } }
 
 # T191: the per-part ceilings, from the parts' timings in the sweeps of waves 20 to 23 (steps.tsv of out\sweep-w20,
@@ -380,7 +387,7 @@ $outsideTimeoutS = 1800
 
 # T292: the order the Part calls below run in (not $allParts: startup and a11y run after bothunits, apk-strings last);
 # tools/test_sweep_summary.py checks it against the calls. -ListParts prints it (the header gives the shape) and exits.
-$runOrder = @('check', 'server', 'notices', 'tour', 'demo-static', 'demo-serve', 'live', 'sync-sim', 'route-sheet', 'device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'release', 'first-run', 'features', 'features-sky', 'recenter', 'permissions', 'diagnostics', 'upgrade', 'background', 'network', 'update', 'matrix', 'phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release', 'apk-strings')
+$runOrder = @('check', 'server', 'notices', 'roads-fitness', 'tour', 'demo-static', 'demo-serve', 'live', 'sync-sim', 'route-sheet', 'device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'release', 'first-run', 'features', 'features-sky', 'recenter', 'permissions', 'diagnostics', 'upgrade', 'background', 'network', 'update', 'matrix', 'phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release', 'apk-strings')
 if ($ListParts) {
     $debugBuild = @('device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics')
     $i = 0
@@ -1316,10 +1323,28 @@ try {
     $debugDeviceParts += 'two-maps' # T339 (end T339)
     $needDevtool = @('tour', 'demo-serve', 'live', 'sync-sim', 'route-sheet') + $(if ($DeviceServer -eq 'live' -and -not $NoDevice) { $debugDeviceParts } else { @() }) |
         Where-Object { Want $_ }
+    # T436: roads-fitness runs devtool roads-survey
+    if (Want 'roads-fitness') { $needDevtool = @($needDevtool) + 'roads-fitness' }
+    # end T436
     if ($needDevtool) {
         $code = Run $gradle @(':devtool:installDist') (Join-Path $Out 'devtool-install.log') (Join-Path $Out 'devtool-install.err.log')
         if ($code -ne 0) { Write-Host "[sweep] :devtool:installDist failed (exit $code); devtool parts will fail" }
     }
+
+    # T436: layer B's fitness line (ADR 0073 task 5): one z7 region surveyed under the source's build stamp, judged against
+    # tools/roads-b-baseline.json (tools/roads-fitness.py: its bands and verdicts); the verdict and the stamps are the
+    # steps.tsv note. Placed before tour so that -SweepThrough roads-fitness runs only server, notices and this part.
+    $null = Part 'roads-fitness' {
+        $rfJson = Join-Path $Out 'roads-fitness.json'
+        $c = Run $py @('-I', 'tools/roads-fitness.py', 'run', '--devtool', $devtool, '--out', (Join-Path $Out 'roads-fitness')) $rfJson (Join-Path $Out 'roads-fitness.err.log')
+        try {
+            $v = Get-Content -Raw $rfJson | ConvertFrom-Json
+            $script:partNote = "$($v.verdict): build $($v.build)" + $(if ($v.newBuild) { ", baseline $($v.baselineBuild)" } else { '' }) +
+                $(if (@($v.changes).Count) { "; outside the bands: $(@($v.changes | ForEach-Object { $_.figure }) -join ', ')" } else { '' })
+        } catch { $script:partNote = "no verdict read from roads-fitness.json" }
+        $c
+    }
+    # end T436
 
     $null = Part 'tour' {
         # Public areas only: the tour's default also reads devtool.local.json in the main checkout.

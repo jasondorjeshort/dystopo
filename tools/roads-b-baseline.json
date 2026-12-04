@@ -1,0 +1,74 @@
+{
+ "about": "T436: layer B's fitness baseline (tools/roads-fitness.py judges a survey against it; re-baseline with run --rebaseline after a reviewed change).",
+ "schema": 1,
+ "build": "20261122_124456_pt",
+ "box": [
+  -123.3321,
+  45.6021,
+  -119.5059,
+  48.6062
+ ],
+ "tileRange": {
+  "x": [
+   20,
+   21
+  ],
+  "y": [
+   44,
+   45
+  ]
+ },
+ "tiles": 4,
+ "classes": [
+  "ferry",
+  "motorway",
+  "motorway_construction",
+  "primary",
+  "primary_construction",
+  "trunk",
+  "trunk_construction"
+ ],
+ "graph": {
+  "classes": [
+   "motorway",
+   "primary",
+   "trunk"
+  ],
+  "km": 11300.9,
+  "kmByClass": {
+   "motorway": 3130.3,
+   "primary": 5697.5,
+   "trunk": 2473.1
+  },
+  "nodes": 3030,
+  "edges": 4299,
+  "healed": 123
+ },
+ "deadEnds": {
+  "interior": 121,
+  "border": 43,
+  "marginKm": 10.0,
+  "interiorByClass": {
+   "motorway": 17,
+   "primary": 91,
+   "trunk": 13
+  }
+ },
+ "drive": {
+  "name": "seattle-yakima",
+  "found": true,
+  "distanceKm": 227.2,
+  "refKm": 229.3
+ },
+ "tolerance": {
+  "kmPercent": 3.0,
+  "kmByClassPercent": 15.0,
+  "deadEndsAbs": 5,
+  "deadEndsPercent": 5.0,
+  "drivePercent": 2.0,
+  "refPercent": 5.0,
+  "ignoreClassSuffixes": [
+   "_construction"
+  ]
+ }
+}
