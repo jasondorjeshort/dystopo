@@ -41,7 +41,7 @@ import kotlin.random.Random
  *   folder pulled from a phone; `--write-store <file>` writes the imported store for `--parse`;
  * - `--synthetic`: the union and both differences timed over a state-sized polygon (Washington's outline, coarse), an area
  *   across its border (Mount Hood) and a pack's box (`rainier`'s), planned and not fetched; and how often a shape's content id changes when its area is saved and
- *   read back (`idAfterSave`: random corridors and circles at full precision).
+ *   read back (`idAfterSave`: random corridors and circles at full precision; why the want stores its content id).
  *
  * ```
  * devtool wants --migrate shared/src/commonTest/resources/areas --tag v0.1.53 --pack glacier-waterton=-114.05,48.92,-113.8,49.08,0,14 --write-store out/wants/wants.json
@@ -87,7 +87,7 @@ class WantsCommand : CliktCommand(name = "wants") {
     private fun summary(w: Want, withShape: Boolean = false): Map<String, Any?> = linkedMapOf<String, Any?>(
         "id" to w.id, "contentId" to w.contentId, "kind" to kindOf(w), "name" to w.name, "asks" to w.asks.map { it.json() },
         "heading" to w.heading?.name, "depths" to w.depths?.json(), "flags" to w.flags.json(), "pack" to w.pack,
-        "bounds" to w.bounds.toList(), "maxZoom" to w.maxZoom, "holding" to (w.holding != null), "migratedFrom" to w.migratedFrom,
+        "bounds" to w.bounds.toList(), "maxZoom" to w.maxZoom, "holding" to (w.holding != null),
     ).also { m ->
         w.opaque?.let { m["opaqueReason"] = it.reason }
         if (withShape) m["shape"] = w.shape?.let { Want.shapeJson(it) } ?: w.pinBox()?.let { Want.shapeJson(it.shape) }

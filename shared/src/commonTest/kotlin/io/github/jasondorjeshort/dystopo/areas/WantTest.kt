@@ -30,7 +30,7 @@ class WantTest {
         val text = MiniJson.encode(want.json())
         assertEquals(text, MiniJson.encode(Want.parse(text).json()))
         assertEquals(
-            listOf("id", "version", "name", "createdAt", "asks", "shape", "area", "depths", "flags", "bounds", "maxZoom", "progress"),
+            listOf("id", "version", "name", "createdAt", "asks", "contentId", "shape", "area", "depths", "flags", "bounds", "maxZoom", "progress"),
             MiniJson.parseObject(text).keys.toList(),
         )
         assertTrue(text.contains("\"depths\":{\"elevation\":{\"max\":13},\"map\":{\"min\":8,\"max\":14}}"), text)
@@ -38,14 +38,15 @@ class WantTest {
         val back = Want.parse(text)
         assertNull(back.opaque)
         assertEquals(want.contentId, back.contentId)
-        assertEquals(AreaOfInterest(rainier, 8, 14, demMaxZoom = 13).id, back.contentId) // today's id, bit for bit
+        assertEquals(AreaOfInterest(rainier, 8, 14, demMaxZoom = 13).id, back.contentId) // made in memory: the form's id, then stored
+        assertEquals(back.contentId, MiniJson.parseObject(text)["contentId"])
         // Every kind of want, each written and read back to the same bytes.
         val kinds = listOf(
             want.edited(AreaOfInterest(rainier, 8, 15)), // a zoom holding
             want.edited(AreaOfInterest(AreaShape.Corridor(listOf(AreaPoint(46.786, -121.735)), 3000.0), 8, 15)), // a shape holding
             Want("w0000000000000001", "glacier-waterton", 0L, listOf(Ask.USER), AreaShape.Box(-114.05, 48.92, -113.8, 49.08), storedDepths = WantDepths(13, 0, 14), pack = "glacier-waterton"),
             Want("w0000000000000002", "Washington state", 0L, listOf(Ask.USER), record = linkedMapOf("id" to "c1f0e2d3c4b5a6978", "bounds" to listOf(-124.8, 45.5, -116.9, 49.0), "zooms" to listOf(8L, 13L))),
-            want.copy(asks = listOf(Ask.view(Ask.VIEW_HORIZON), Ask.roads()), flags = WantFlags(keep = false, off = true, released = true, contours = true), migratedFrom = listOf("a77d1067270fd6927")),
+            want.copy(asks = listOf(Ask.view(Ask.VIEW_HORIZON), Ask.roads()), flags = WantFlags(keep = false, off = true, released = true, contours = true), storedContentId = "a77d1067270fd6927"),
         )
         for (w in kinds) {
             val t = MiniJson.encode(w.json())

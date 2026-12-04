@@ -187,12 +187,16 @@ data class WantDepths(val elevationMax: Int?, val mapMin: Int?, val mapMax: Int?
  * [deferred]: the user chose Later (today's `Raise.deferred`). JSON: `{"shape": {...}, "area": {...}, "deferred": true}`,
  * `shape` left out when it is the want's own (a change of zooms alone, today's raise).
  */
-data class Holding(val shape: AreaShape, val zooms: ZoomTriple, val deferred: Boolean = false) {
+data class Holding(val shape: AreaShape, val zooms: ZoomTriple, val deferred: Boolean = false, val contentId: String? = null) {
     fun area(name: String?): AreaOfInterest = AreaOfInterest(shape, zooms.minZoom, zooms.maxZoom, name, zooms.demMaxZoom)
+
+    /** The held content's id: as stored ([contentId], the want's before the edit), else computed from the held form. */
+    val id: String get() = contentId ?: area(null).id
 
     fun json(wantShape: AreaShape?): Map<String, Any?> = linkedMapOf<String, Any?>().also { m ->
         if (shape != wantShape) m["shape"] = Want.shapeJson(shape)
         m["area"] = zooms.json()
+        contentId?.let { m["contentId"] = it }
         if (deferred) m["deferred"] = true
     }
 
@@ -201,7 +205,7 @@ data class Holding(val shape: AreaShape, val zooms: ZoomTriple, val deferred: Bo
         fun parse(m: Map<String, Any?>, wantShape: AreaShape?): Holding {
             val zooms = ZoomTriple.parse(m["area"] as? Map<String, Any?> ?: throw IllegalArgumentException("holding without area"))
             val shape = (m["shape"] as? Map<String, Any?>)?.let { Want.parseShape(it) } ?: wantShape ?: throw IllegalArgumentException("holding without shape")
-            return Holding(shape, zooms, m["deferred"] == true)
+            return Holding(shape, zooms, m["deferred"] == true, m["contentId"] as? String)
         }
     }
 }
@@ -213,7 +217,7 @@ data class Holding(val shape: AreaShape, val zooms: ZoomTriple, val deferred: Bo
  * One stored want (`files/areas/wants.json`, [WantStore]; a key not listed is kept in [extra] and written back):
  * ```
  * {"id": "w3f9c2a7b1e04d5a6", "version": 1, "name": "Rainier", "createdAt": 1764700000000,
- *  "asks": [{"reason": "user"}, {"reason": "trip", "tripId": "t4c1"}],
+ *  "asks": [{"reason": "user"}, {"reason": "trip", "tripId": "t4c1"}], "contentId": "a1b2c3d4e5f607182",
  *  "shape": {"kind": "polygon", "rings": [[[-121.9, 46.7], ...]], "bufferM": 0.0},
  *  "area": {"minZoom": 8, "maxZoom": 14, "demMaxZoom": 13},
  *  "depths": {"elevation": {"max": 13}, "map": {"min": 8, "max": 14}},
@@ -221,8 +225,11 @@ data class Holding(val shape: AreaShape, val zooms: ZoomTriple, val deferred: Bo
  *  "bounds": [w, s, e, n], "maxZoom": 14, "progress": {"state": "done", "bytes": 0, "versions": {}}}
  * ```
  * Four kinds share the type:
- * - **an area want** ([shape] and [zooms]): its content id is [AreaOfInterest.id] of the stored shape and triple, never stored,
- *   so the ids of today's records, manifests, the server and the peers come back unchanged; [depths] derived from the triple;
+ * - **an area want** ([shape] and [zooms]): its content id is stored ([storedContentId], written as `contentId`): the record's
+ *   own `id` at the import, [AreaOfInterest.id] of the form the editor produced at a creation or an edit, so the ids of
+ *   today's records, manifests, the server and the peers come back unchanged (spec §2 as corrected by T444: recomputed from
+ *   the stored shape it is not today's id for most circles and corridors, whose rings the record keeps at 7 decimals while
+ *   the id rounds to 6); [depths] derived from the triple;
  * - **a pack found by its file** ([pack], a box [shape], [storedDepths], no triple): keyed by [pack], no content id (spec §2);
  *   a pack with a record has its triple and is an area want with [pack] set;
  * - **an opaque record** ([record]: a record this build or v0.1.53 keeps opaque, or an adopted stub): pinned by its record-level
@@ -234,7 +241,7 @@ data class Holding(val shape: AreaShape, val zooms: ZoomTriple, val deferred: Bo
  * by an edit, never sent or served. A want with neither a triple nor a pack (the reserved `region` shape, T447b) would get a
  * `c` content id ([contentId]); `w`, `a` and `c` cannot collide. [progress] is fetching state, none of it what was asked
  * (`state`, `source`, the sizes, `error`, `versions`, `cursor`, `cancelled`, `autoResume`, `parts`, and every record key the
- * migration does not map), with [holding] written into it as `holding`. [migratedFrom] notes the record ids it came from.
+ * migration does not map), with [holding] written into it as `holding`.
  */
 data class Want(
     val id: String,
@@ -248,7 +255,7 @@ data class Want(
     val pack: String? = null,
     val progress: Map<String, Any?> = emptyMap(),
     val holding: Holding? = null,
-    val migratedFrom: List<String> = emptyList(),
+    val storedContentId: String? = null,
     val record: Map<String, Any?>? = null,
     val opaque: Opaque? = null,
     val extra: Map<String, Any?> = emptyMap(),
@@ -285,15 +292,16 @@ data class Want(
         }
 
     /**
-     * The content id (spec §2): [AreaOfInterest.id] of the stored shape and triple, computed and never stored; an opaque
-     * record's `id`; `c` plus 16 hex of the SHA-256 of the shape and depths for a want with neither a triple nor a pack. Null
-     * for a pack found by its file (keyed by [pack]) and for an opaque want.
+     * The content id (spec §2 as corrected by T444): stored ([storedContentId]), and computed from the shape and triple only
+     * where none was stored (a want made in memory: [AreaOfInterest.id]); an opaque record's `id`; `c` plus 16 hex of the
+     * SHA-256 of the shape and depths for a want with neither a triple nor a pack. Null for a pack found by its file (keyed by
+     * [pack]) and for an opaque want.
      */
     val contentId: String?
         get() = when {
             opaque != null -> null
             record != null -> record["id"] as? String
-            area != null -> area!!.id
+            area != null -> storedContentId ?: area!!.id
             pack != null -> null
             shape != null && depths != null -> CONTENT_PREFIX + Sha256.hex((MiniJson.encode(shapeJson(shape)) + "|" + MiniJson.encode(depths!!.json())).encodeToByteArray()).take(16)
             else -> null
@@ -343,21 +351,23 @@ data class Want(
     }
 
     /**
-     * Spec §6: an edit in place to [target]'s shape and triple, keeping what was held in [holding]; a second edit replaces the
-     * target only (one holding, the first original kept); an edit back to the held shape and triple is a [reverted].
+     * Spec §6: an edit in place to [target]'s shape and triple, keeping what was held (and its content id) in [holding]; a
+     * second edit replaces the target only (one holding, the first original kept); an edit back to the held shape and triple
+     * (or to the held id) is a [reverted]. The content id becomes [newContentId]: [AreaOfInterest.id] of the form the editor
+     * produced, or the id a record from an old build carries.
      */
-    fun edited(target: AreaOfInterest): Want {
-        val held = holding ?: Holding(shape ?: target.shape, zooms ?: ZoomTriple.of(target))
-        if (target.shape == held.shape && ZoomTriple.of(target) == held.zooms) return reverted()
+    fun edited(target: AreaOfInterest, newContentId: String = target.id): Want {
+        val held = holding ?: Holding(shape ?: target.shape, zooms ?: ZoomTriple.of(target), contentId = contentId)
+        if ((target.shape == held.shape && ZoomTriple.of(target) == held.zooms) || newContentId == held.contentId) return reverted()
         if (target.shape == shape && ZoomTriple.of(target) == zooms) return this
-        return copy(shape = target.shape, zooms = ZoomTriple.of(target), holding = held)
+        return copy(shape = target.shape, zooms = ZoomTriple.of(target), holding = held, storedContentId = newContentId)
     }
 
     /** Spec §6: the edit completed: [holding] cleared (the difference released by the caller). */
     fun completed(): Want = if (holding == null) this else copy(holding = null)
 
     /** Spec §6: the edit reverted: back to the held shape and triple, what was fetched beyond it released by the caller. */
-    fun reverted(): Want = holding?.let { copy(shape = it.shape, zooms = it.zooms, holding = null) } ?: this
+    fun reverted(): Want = holding?.let { copy(shape = it.shape, zooms = it.zooms, holding = null, storedContentId = it.id) } ?: this
 
     fun json(): Map<String, Any?> {
         opaque?.let { return it.raw }
@@ -365,6 +375,7 @@ data class Want(
             "id" to id, "version" to VERSION, "name" to name, "createdAt" to createdAt,
             "asks" to asks.filter { it.reason.stored }.map { it.json() },
         )
+        if (record == null && area != null) m["contentId"] = contentId
         shape?.let { m["shape"] = shapeJson(it) }
         zooms?.let { m["area"] = it.json() }
         depths?.let { m["depths"] = it.json() }
@@ -376,7 +387,6 @@ data class Want(
         val p = LinkedHashMap(progress)
         holding?.let { p["holding"] = it.json(shape) }
         if (p.isNotEmpty()) m["progress"] = p
-        if (migratedFrom.isNotEmpty()) m["migratedFrom"] = migratedFrom
         m.putAll(extra)
         return m
     }
@@ -391,7 +401,7 @@ data class Want(
         /** The prefix of a content id made from a shape and depths (no triple). */
         const val CONTENT_PREFIX = "c"
 
-        private val KEYS = setOf("id", "version", "name", "createdAt", "asks", "shape", "area", "depths", "record", "flags", "pack", "bounds", "maxZoom", "progress", "migratedFrom")
+        private val KEYS = setOf("id", "version", "name", "createdAt", "asks", "shape", "area", "depths", "record", "flags", "pack", "bounds", "maxZoom", "progress", "contentId")
         private val AREA_KEYS = setOf("minZoom", "maxZoom", "demMaxZoom", "name")
 
         /** [shape] as [AreaOfInterest.json] writes it (its keys and rounding), without the zooms and the name. */
@@ -457,7 +467,7 @@ data class Want(
                 shape = shape, zooms = zooms, storedDepths = if (zooms == null && m["depths"] != null) WantDepths.parse(m["depths"] as? Map<*, *>) else null,
                 flags = WantFlags.parse(m["flags"] as? Map<String, Any?>), pack = m["pack"] as? String,
                 progress = LinkedHashMap(progressRaw).apply { remove("holding") }, holding = holding,
-                migratedFrom = (m["migratedFrom"] as? List<*>).orEmpty().map { it.toString() },
+                storedContentId = if (zooms != null) m["contentId"] as? String else null,
                 record = record, extra = m.filterKeys { it !in KEYS },
             )
         }
@@ -552,7 +562,7 @@ class WantSet(val wants: List<Want>) {
             val joined = w.withAsk(ask)
             return Change(if (joined === w) this else replaced(w, joined), joined, fetches = false)
         }
-        val w = Want(newId(random), name ?: area.name ?: area.id, now, listOf(ask), area.shape, ZoomTriple.of(area), flags = flags)
+        val w = Want(newId(random), name ?: area.name ?: area.id, now, listOf(ask), area.shape, ZoomTriple.of(area), flags = flags, storedContentId = area.id)
         return Change(WantSet(wants + w), w, fetches = true, added = listOf(w))
     }
 
@@ -594,7 +604,7 @@ class WantSet(val wants: List<Want>) {
                 val joined = other.withAsk(by)
                 return Change(replaced(w, kept).replaced(other, joined), joined, fetches = false)
             }
-            val moved = Want(newId(random), w.name, now, listOf(by), target.shape, ZoomTriple.of(target), flags = w.flags)
+            val moved = Want(newId(random), w.name, now, listOf(by), target.shape, ZoomTriple.of(target), flags = w.flags, storedContentId = target.id)
             return Change(WantSet(replaced(w, kept).wants + moved), moved, fetches = true, added = listOf(moved))
         }
         if (other != null && other.asks.any { it.reason == AskReason.USER }) return Change(this, w, refused = DETAIL_TAKEN)
@@ -609,7 +619,7 @@ class WantSet(val wants: List<Want>) {
             val split = w.copy(id = set.newId(random), asks = others)
             added += split
             set = WantSet(set.wants + split)
-            edited = w.copy(asks = w.asks.filter { it.reason == AskReason.USER }, shape = target.shape, zooms = ZoomTriple.of(target), progress = emptyMap(), holding = null)
+            edited = w.copy(asks = w.asks.filter { it.reason == AskReason.USER }, shape = target.shape, zooms = ZoomTriple.of(target), progress = emptyMap(), holding = null, storedContentId = target.id)
         }
         var merged = edited
         val removed = ArrayList<Want>()

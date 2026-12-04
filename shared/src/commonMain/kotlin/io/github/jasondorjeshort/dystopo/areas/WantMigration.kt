@@ -214,17 +214,18 @@ object WantView {
             return Want(
                 newId(), r.name, r.createdAt, asks, r.area.shape, triple,
                 flags = WantFlags(keep = r.pinned, routing = !view, search = !view, off = r.off, contours = r.contours),
-                pack = r.pack, progress = progressOf(r), holding = holdingOf(r),
+                pack = r.pack, progress = progressOf(r), holding = holdingOf(r), storedContentId = r.id,
             )
         }
         val asks = r.tripId?.takeIf { t -> existing.asks.none { it.reason == AskReason.TRIP && it.tripId == t } }?.let { existing.asks + Ask.trip(it) } ?: existing.asks
         val flags = existing.flags.copy(keep = r.pinned, off = r.off, contours = r.contours)
         if (existing.pack != null) { // a pack's want: the record gives its shape and triple, no edit (spec §5)
-            return existing.copy(name = r.name, createdAt = r.createdAt, asks = asks, shape = r.area.shape, zooms = triple, storedDepths = null, flags = flags, progress = progressOf(r), holding = holdingOf(r))
+            return existing.copy(name = r.name, createdAt = r.createdAt, asks = asks, shape = r.area.shape, zooms = triple, storedDepths = null, flags = flags, progress = progressOf(r), holding = holdingOf(r), storedContentId = r.id)
         }
-        val heldView = existing.holding != null && existing.heldArea?.id == r.area.id && existing.area?.id != r.area.id
+        // By the stored ids, never recomputed (spec §2 as corrected by T444): the record's id is the content it shows.
+        val heldView = existing.holding != null && existing.holding.id == r.id && existing.contentId != r.id
         if (heldView) return existing.copy(name = r.name, asks = asks, flags = flags, progress = progressOf(r) + ("state" to (existing.progress["state"] ?: r.state)))
-        val base = if (existing.area?.id != r.area.id) existing.edited(r.area) else existing
+        val base = if (existing.contentId != r.id) existing.edited(r.area, r.id) else existing
         val holding = holdingOf(r) ?: base.holding.takeIf { base !== existing }
         return base.copy(name = r.name, asks = asks, flags = flags, progress = progressOf(r), holding = holding)
     }
@@ -249,7 +250,7 @@ object WantView {
         fun long(k: String) = (p[k] as? Number)?.toLong()
         @Suppress("UNCHECKED_CAST")
         return AreaRecord(
-            id = shown.id, name = w.name, area = shown, createdAt = w.createdAt, pinned = w.flags.keep,
+            id = if (h != null && !zoomsOnly) h.id else w.contentId!!, name = w.name, area = shown, createdAt = w.createdAt, pinned = w.flags.keep,
             state = if (h != null && !zoomsOnly) "downloading" else p["state"] as? String ?: "pending",
             source = p["source"] as? String, pack = w.pack, tripId = w.tripId, bytes = long("bytes") ?: 0L, estimateBytes = long("estimateBytes") ?: 0L,
             tiles = long("tiles")?.toInt() ?: 0, error = p["error"] as? String, downloadMs = long("downloadMs"), versions = w.versions,
@@ -273,7 +274,7 @@ object WantView {
 
     /** Spec §4: Get from a peer's list: a want of the manifest's area and name with a user ask (its content id the manifest's id). */
     fun fromManifest(m: AreaManifest, newId: () -> String, now: Long): Want =
-        Want(newId(), m.name, now, listOf(Ask.USER), m.area.shape, ZoomTriple.of(m.area), progress = linkedMapOf("state" to "pending", "versions" to mapOf<String, Any?>()))
+        Want(newId(), m.name, now, listOf(Ask.USER), m.area.shape, ZoomTriple.of(m.area), progress = linkedMapOf("state" to "pending", "versions" to mapOf<String, Any?>()), storedContentId = m.id)
 }
 
 /**
@@ -352,6 +353,7 @@ object WantMigration {
         var recordsJoined = 0
         var opaqueRecords = 0
         var idMismatches = 0
+        var idsNotRecomputable = 0
         var packWants = 0
         var packRecordsFolded = 0
         var packsWithoutRecord = 0
@@ -365,7 +367,7 @@ object WantMigration {
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "recordsRead" to recordsRead, "wantsMade" to wantsMade, "recordsJoined" to recordsJoined, "opaqueRecords" to opaqueRecords,
-            "idMismatches" to idMismatches, "packWants" to packWants, "packRecordsFolded" to packRecordsFolded,
+            "idMismatches" to idMismatches, "idsNotRecomputable" to idsNotRecomputable, "packWants" to packWants, "packRecordsFolded" to packRecordsFolded,
             "packsWithoutRecord" to packsWithoutRecord, "packRecordsWithoutFile" to packRecordsWithoutFile, "stubsRead" to stubsRead,
             "stubsAdopted" to stubsAdopted, "stubsDropped" to stubsDropped, "stubsRemoved" to stubsRemoved, "unreadable" to unreadable,
             "storeLost" to storeLost,
@@ -397,9 +399,10 @@ object WantMigration {
             if (r.stub) { stubs += r; continue }
             c.recordsRead++
             if (r.opaque == null && r.pack != null) { packRecords.getOrPut(r.pack) { ArrayList() } += r; continue }
-            if (r.opaque != null) c.opaqueRecords++ else if (r.area.id != r.id) c.idMismatches++
-            val existing = set.byContent(if (r.opaque != null) r.id else r.area.id)
-            val w = WantView.fromRecord(r, existing, newId).let { if (existing == null) it.copy(migratedFrom = listOf(r.id)) else it }
+            if (r.opaque != null) c.opaqueRecords++ else if (r.area.id != r.id) c.idsNotRecomputable++
+            val existing = set.byContent(r.id)
+            val w = WantView.fromRecord(r, existing, newId)
+            if (w.contentId != r.id) c.idMismatches++
             set = upsert(set, existing, w)
             touched += w.id
             if (existing == null) c.wantsMade++ else c.recordsJoined++
@@ -431,7 +434,7 @@ object WantMigration {
 
     /**
      * Spec §5, the fold: one want per pack name P. The newest readable record naming P gives the name, `createdAt`, source,
-     * shape and triple (every record's id left in `migratedFrom`, newest first); with no record the file's header gives the
+     * shape, triple and content id; with no record the file's header gives the
      * box and the archives' zooms as depths, and there is no area; `flags.off` when a record naming P is off or [storedOff]
      * lists P. A record whose file is gone stays a want with its pack. A pack file with no want gets one (the reconcile).
      */
@@ -447,10 +450,9 @@ object WantMigration {
             if (recs.isNotEmpty()) {
                 val newest = recs.sortedByDescending { it.createdAt }
                 var w = WantView.fromRecord(newest.first(), existing, newId)
-                if (existing == null) {
-                    w = w.copy(migratedFrom = newest.map { it.id })
-                    c.packWants++
-                }
+                if (existing == null) c.packWants++
+                if (w.contentId != newest.first().id) c.idMismatches++
+                c.idsNotRecomputable += newest.count { it.area.id != it.id }
                 if (recs.any { it.off } || p in storedOff) w = w.copy(flags = w.flags.copy(off = true))
                 c.packRecordsFolded += recs.size
                 if (p !in files) c.packRecordsWithoutFile++

@@ -22,8 +22,8 @@ class RecordViewTest {
         var seen = 0
         for ((release) in WantFixtures.releases) for (r in WantFixtures.records(release)) {
             val w = WantView.fromRecord(r, null, ids)
-            // An id its stored shape does not reproduce comes back as the content id (WantFixtures.viewOf); every other field as it was.
-            val e = WantFixtures.viewOf(r)
+            // Every field as it was, the id included (stored, never recomputed: WantFixtures.idNotReproduced).
+            val e = r
             assertEquals(e, WantView.toRecord(w), "${r.name} ($release)")
             assertEquals(e, WantView.toRecord(Want.parse(MiniJson.encode(w.json()))), "${r.name} ($release), through the store's JSON")
             assertEquals(MiniJson.encode(e.json()), MiniJson.encode(WantView.toRecord(w)!!.json()), "${r.name} ($release), as the record writes it")
@@ -39,8 +39,7 @@ class RecordViewTest {
         val records = WantFixtures.records("v0.1.53")
         // Every record not naming a pack, unchanged.
         for (r in records.filter { it.pack == null }) {
-            val e = WantFixtures.viewOf(r)
-            assertEquals(e, view.single { it.id == e.id }, r.name)
+            assertEquals(r, view.single { it.id == r.id }, r.name)
         }
         // A pack's record once: the newest of mont-blanc's two (now off, as the older was), none for a pack with no record.
         val packs = view.filter { it.pack != null }

@@ -41,17 +41,12 @@ internal object WantFixtures {
      * The records whose stored id is not the content id of their stored shape: the three peak reads whose disc passes 20 km,
      * written by `AreaOfInterest.around` as a 48-vertex ring. Their id was computed from the ring in memory; the record keeps the
      * ring rounded to 7 decimals and the id rounds each coordinate to 6, so a coordinate whose seventh decimal moves the sixth
-     * changes the id. The specification's "today's id bit for bit, by construction" does not hold for them (T444's report).
+     * changes the id. That is why the want stores its content id (spec §2 as corrected by T444); they keep their id like every
+     * other record (`WantIdTest`).
      */
     val idNotReproduced = setOf(
         "Seen from the Horizon view, 30 km around Liberty Cap", "Seen from the Panorama, 100 km around Gibraltar Rock", "Peak names, 30 km around Camp Muir",
     )
-
-    /**
-     * The record the view gives back for [r]: [r] itself, but under its content id where its stored id does not reproduce
-     * ([idNotReproduced], and the copied fixtures' hand-written pack id `abox0000000000001`, which no build computes).
-     */
-    fun viewOf(r: AreaRecord): AreaRecord = if (r.opaque == null && (r.name in idNotReproduced || !Regex("a[0-9a-f]{16}").matches(r.id))) r.copy(id = r.area.id) else r
 
     fun migrate(release: String, seed: Int = 53, packs: List<PackFile> = if (release == "v0.1.53") packFiles else emptyList(), storedOff: Set<String> = if (release == "v0.1.53") setOf("glacier-waterton") else emptySet()): WantMigration.Result =
         files(release).let { (m, s) -> WantMigration.import(null, m, s, Random(seed), packs, storedOff) }
@@ -74,7 +69,8 @@ class WantMigrationTest {
         assertEquals(14, c.wantsMade) // 13 readable records not naming a pack, and the opaque one
         assertEquals(1, c.opaqueRecords)
         assertEquals(1, c.unreadable)
-        assertEquals(WantFixtures.idNotReproduced.size, c.idMismatches) // counted, the old id kept in migratedFrom
+        assertEquals(0, c.idMismatches) // every want carries its record's id
+        assertEquals(WantFixtures.idNotReproduced.size, c.idsNotRecomputable) // kept although the stored shape gives another
         assertEquals(20, r.store.wants.size)
         assertEquals(1L, r.store.saveCount)
         assertEquals("An entry without an id", r.store.unreadable.single()["name"])
@@ -106,9 +102,9 @@ class WantMigrationTest {
         assertEquals("c1f0e2d3c4b5a6978", opaque.contentId)
         assertEquals(PackBounds(-124.8, 45.5, -116.9, 49.0), opaque.bounds)
         assertEquals(13, opaque.maxZoom)
-        // Each want notes the record it came from.
+        // Each record's id is a want's content id.
         val records = WantFixtures.records("v0.1.53").filter { it.pack == null || it.opaque != null }
-        for (rec in records) assertTrue(r.store.wants.any { rec.id in it.migratedFrom }, rec.name)
+        for (rec in records) assertTrue(r.store.wants.any { it.contentId == rec.id }, rec.name)
     }
 
     @Test
@@ -125,11 +121,11 @@ class WantMigrationTest {
         val rainier = packs.getValue("rainier-z13")
         assertEquals(ZoomTriple(8, 13), rainier.zooms)
         assertEquals(WantFixtures.records("v0.1.53").single { it.pack == "rainier-z13" }.id, rainier.contentId)
-        // With two: the newest gives the triple, both ids noted, newest first; off because one record was.
+        // With two: the newest gives the triple and the content id; off because one record was.
         val mb = packs.getValue("mont-blanc")
         val mbRecords = WantFixtures.records("v0.1.53").filter { it.pack == "mont-blanc" }.sortedByDescending { it.createdAt }
         assertEquals(ZoomTriple(8, 14), mb.zooms)
-        assertEquals(mbRecords.map { it.id }, mb.migratedFrom)
+        assertEquals(mbRecords.first().id, mb.contentId)
         assertTrue(mb.flags.off)
         // A record whose file is gone stays a want with its pack.
         assertEquals("bonneville", packs.getValue("bonneville").pack)
