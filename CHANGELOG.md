@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-04
 
+- T448: B on the phone: the dashes, the card, saved trips and navigation (ADR 0073, task 4, second half)
 - T453: features-sky after the one resolver: `viewshed`, `peaks-online`, `sky-agree` (added 2026-12-03 from T437's verification)
 - T449: The Roads level in the area picker (ADR 0075)
 - T435: The joined search on B, in shared and devtool (ADR 0073, task 4, first half)

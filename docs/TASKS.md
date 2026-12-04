@@ -55,6 +55,7 @@ Start from the spike on `task/T412` (ADR 0073's measurements); the 229.3 km refe
 **Interacts with:** T434 (the B file and `/route/status`); T435 (the layer per step).
 **Done when:** a long drive routes on an emulator with the dashes and the card's sentence (screenshots; a11y `route`, `route-details`, `navigation`; `features` `long-route`); a v0.1.53 saved trip reads after the migration; `check` green.
 **Checks:** `{"commands":[["python","-I","tools/test_android_ui.py"]]}`
+**Status: merged 2026-12-04 (0d164a89), after one fix round (area-routes).** Follow-ups: the card's corridor-download offer (ADR 0073, Navigation on B); a whole-route reroute after leaving B; speech on B not yet heard on a device; a refusal on `POST /route` answers 422 `roads_refused`, not 409; the first long plan pays B's build (about 40 s in all); B stayed "missing" after a roads Get until the pinned server setting returned to direct (a debug-flow quirk, maybe a cache key by server); `tools/android-emu.ps1`'s default `-Apk androidApp-debug.apk` no longer exists since main builds split debug APKs (the sweep's device-boot was not affected).
 
 ### T449. The Roads level in the area picker (ADR 0075)
 **Goal:** ADR 0075: "ADR 0073's task (2) … also builds `AreaDetail.ROADS`": the level `minZoom == maxZoom == 7`, below Less in `AreaPicker.kt`, its size first; a Roads-only area holds the major-roads tiles and so B.
