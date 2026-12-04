@@ -51,9 +51,12 @@ import kotlin.math.floor
  *   [peakRow]): titled by the view that kept it, its line naming what it holds, Show on map and Remove;
  * - while navigating, [TRIP_HELD] ([Inputs.trip], [tripRow]): the stretch ahead, no Remove, gone when navigation ends;
  * - [WORLD_OVERVIEW] ([Inputs.worldBytes], [worldRow]): the copy of the built-in overview, no Remove.
- * Another kind the app holds by itself (ADR 0073's roads for long routes) is one more input and one more row builder, placed in
- * [appRows]. Every app row counts in the offline budget ([IN_BUDGET]); [budgetRowsBytes] is the sum the budget figure
- * ([Areas.budgetBytes]) is checked against.
+ * - T434 (ADR 0073, "the roads rows"): each country's [ROADS] row ([Inputs.roads], [roadsRow]): an area record ([RoadsRows]) titled
+ *   by its country, its state words and part buttons an area's, no Detail nor Rename (its shape and name are the country's); and,
+ *   for each country an area touches without one ([Inputs.roadsOffers], [roadsOfferRow]), the row that offers it: [NOT_ON_PHONE] with
+ *   [roadsGet] ("Get (about 28 MB)"), nothing fetched before that tap, no bytes counted.
+ * Another kind the app holds by itself is one more input and one more row builder, placed in [appRows]. Every app row counts in the
+ * offline budget ([IN_BUDGET]); [budgetRowsBytes] is the sum the budget figure ([Areas.budgetBytes]) is checked against.
  */
 object OfflineMapList {
     /** A pack on the phone ([io.github.jasondorjeshort.dystopo.app.packs.PackManager.list]). [bounds] west, south, east, north. */
@@ -158,6 +161,10 @@ object OfflineMapList {
         val peakBytes: Map<String, Long> = emptyMap(),
         /** T432: the areas kept as tiles whose routes plan on end discs ([io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly]). */
         val routesNearEnds: Set<String> = emptySet(),
+        /** T434: the records that are roads rows ([RoadsRows.countryOf]), by id, to their country's name. */
+        val roads: Map<String, String> = emptyMap(),
+        /** T434: the countries an area touches with no roads row on the phone ([RoadsRows.offers]): each a row offering Get. */
+        val roadsOffers: List<io.github.jasondorjeshort.dystopo.routing.RoadsLayer.Offer> = emptyList(),
     )
 
     /**
@@ -205,6 +212,8 @@ object OfflineMapList {
     const val AREA = "area:"
     /** T421: the rows of the app's own holdings that are no record ([TRIP_ID], [WORLD_ID]). */
     const val APP = "app:"
+    /** T434: a roads row offered (no record yet): `app:roads:<country code>`. */
+    const val ROADS_OFFER = "app:roads:"
     const val TRIP_ID = "app:trip"
     const val WORLD_ID = "app:world"
 
@@ -222,6 +231,15 @@ object OfflineMapList {
     }
     const val WORLD_LINE = "Coasts, borders, and country and city names, zooms 0 to 5, where no other map is."
     const val WORLD_KEPT = "Comes with the app; it cannot be removed."
+    // T434 (ADR 0073, ADR 0075; ADR 0031: the owner adjusts the words): the roads rows.
+    const val ROADS = "Roads for long routes"
+    /** A roads row's title: "Roads for long routes, Canada". */
+    fun roadsTitle(country: String): String = "$ROADS, $country"
+    const val ROADS_LINE = "Major roads (motorways, trunk and primary roads) of the whole country, for long routes between your areas. Distances on them are approximate."
+    const val ROADS_OFFER_LINE = "Long routes between your areas need these major roads. Nothing is downloaded until you tap Get."
+    /** The offer's action: "Get (about 28 MB)". */
+    fun roadsGet(bytes: Long): String = "$ROADS_GET${aboutSize(bytes)})"
+    const val ROADS_GET = "Get (about "
     /** The trip's row while the online cache's index is built: its size is not known yet. */
     const val TRIP_COUNTING = "Its size is known once the map tiles are counted."
 
@@ -346,7 +364,26 @@ object OfflineMapList {
     }
 
     /** T421: the app's rows that are no record, in their order (a new kind of holding is one more line here). */
-    private fun appRows(i: Inputs): List<Row> = listOfNotNull(i.trip?.let { tripRow(it, i.units) }, i.worldBytes?.let { worldRow(it) })
+    private fun appRows(i: Inputs): List<Row> = i.roadsOffers.map { roadsOfferRow(it) } + listOfNotNull(i.trip?.let { tripRow(it, i.units) }, i.worldBytes?.let { worldRow(it) })
+
+    /**
+     * T434: a roads row offered for a country an area touches: [NOT_ON_PHONE], its line and size, one action [roadsGet]; no bytes (it
+     * holds nothing yet, so the section's total and the budget do not count it).
+     */
+    fun roadsOfferRow(o: io.github.jasondorjeshort.dystopo.routing.RoadsLayer.Offer): Row =
+        Row(ROADS_OFFER + o.country, roadsTitle(o.name), 0L, NOT_ON_PHONE, Tone.PLAIN, listOf(ROADS_LINE, ROADS_OFFER_LINE, String.format(Locale.US, "About %s, %,d map tiles at zoom 7", aboutSize(o.bytes), o.tiles)),
+            listOf(roadsGet(o.bytes)), null, null, null, 0L, section = Section.APP)
+
+    /**
+     * T434: a roads row on the phone: [areaRow]'s state, lines and actions (its parts' buttons, Retry, Remove) under its title, its first
+     * line [ROADS_LINE] in place of the routing one, no Detail nor Rename, in the app's section.
+     */
+    private fun roadsRow(r: Areas.Record, i: Inputs, country: String): Row {
+        val row = areaRow(r, i.copy(roads = emptyMap()))
+        val detail = row.detail.toMutableList()
+        if (detail.isNotEmpty() && (detail[0] == HOLDS_TILES || detail[0] == HOLDS_TILES_NEAR_ENDS)) detail[0] = ROADS_LINE else detail.add(0, ROADS_LINE)
+        return row.copy(name = roadsTitle(country), detail = detail, actions = row.actions.filter { it != DETAIL && it != RENAME }, section = Section.APP, level = null)
+    }
 
     /** T421: the trip's row: no Remove (navigation lets it go); Show on map once a segment is held. */
     fun tripRow(t: Trip, units: ContourUnits = ContourUnits.METERS): Row {
@@ -432,6 +469,7 @@ object OfflineMapList {
 
     private fun areaRow(r: Areas.Record, i: Inputs): Row {
         if (peakRecord(r)) return peakRow(r, i.units, i.peakBytes[r.id]) // T421; T421b: sized by its pins
+        i.roads[r.id]?.let { return roadsRow(r, i, it) } // T434
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
         val queued = job == null && r.id in i.areaQueued // T406
         val olderFrom = i.older[r.id]
@@ -569,6 +607,7 @@ object OfflineMapList {
 
     private fun removingAreaRow(x: Areas.Removal, i: Inputs): Row = if (peakRecord(x.record)) // T421: in its section, by its title
         Row(AREA + x.record.id, OnlinePeaks.titleOf(x.record.name), x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, section = Section.APP)
+        else if (x.record.id in i.roads) Row(AREA + x.record.id, roadsTitle(i.roads.getValue(x.record.id)), x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, section = Section.APP) // T434
         else Row(AREA + x.record.id, x.record.name, x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, level = recordLevel(x.record))
 
     /** T421: [r] keeps a sky view's online read (T403): listed in the app's section. */

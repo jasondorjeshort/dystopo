@@ -1,0 +1,146 @@
+package io.github.jasondorjeshort.dystopo.app.areas
+
+import android.util.Log
+import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.boundaries.Countries
+import io.github.jasondorjeshort.dystopo.boundaries.Country
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * T434 (ADR 0073, "Its data, the roads rows"; ADR 0075, "Every holding listed"): the "Roads for long routes" rows, one per country,
+ * the z7 major-roads tiles layer B is built from ([RoadsLayer]).
+ *
+ * - **A row is an area record** of the country's polygon at z7 alone ([RoadsLayer.roadsArea], named by the country), downloaded by
+ *   [AreaDownload] as any area is: the public source's cap and its parts (ADR 0074: a country past 3,000 tiles or 50 MB downloads in
+ *   parts, each started by a tap), the budget, the notification, Remove. Its tiles carry no elevation and no margin
+ *   ([AreaDownload.localManifest]). It is listed under "Downloaded by the app" ([OfflineMapList.roadsRow]) and is never a map for
+ *   search or layer A ([io.github.jasondorjeshort.dystopo.app.search.AreaTiles.areas] leaves it out). [isRoadsRow] tells one by its
+ *   id, which is the country polygon's own: one row per country, shared by every area in it.
+ * - **A new area's tap** ([AreaDownload.start] of a new area by the user, [AreaDownload.saveInParts]) brings the rows of the countries
+ *   its shape touches ([afterAreaStart], [RoadsLayer.countriesTouching]) that the phone lacks: each recorded and queued behind the
+ *   area's download, so the same tap starts them (one part each; a row in parts then offers its next part's button).
+ * - **An area held from before** whose countries have no row offers each as [offers] ([OfflineMapList.ROADS_GET]: "Get (about 28
+ *   MB)"), fetched only on that tap ([get]); the route card's offer (T448) reads the same list from `GET /route/status` `roads`.
+ *
+ * Nothing here runs at a start without a screen: the offers are read by the Offline maps list's poll and the debug routes, the
+ * downloads run under the download's notification (ADR 0071).
+ */
+object RoadsRows {
+    private const val TAG = Areas.TAG
+
+    /** Record id to its country's code, "" for a record that is no roads row (memo: the id is the polygon's hash). */
+    private val countryById = ConcurrentHashMap<String, String>()
+
+    /** Area id to the codes of the countries its shape touches (memo). */
+    private val touchedById = ConcurrentHashMap<String, List<String>>()
+
+    /** Country code to its row's (tiles, estimated bytes) (memo). */
+    private val sizeByCode = ConcurrentHashMap<String, Pair<Int, Long>>()
+
+    /** [r]'s country when it is a roads row (a polygon at z7 alone whose id is its named country's row), else null. */
+    fun countryOf(r: Areas.Record): Country? {
+        if (r.pack != null || r.opaque != null || r.area.shape !is AreaShape.Polygon || !RoadsLayer.roadsOnly(r.area)) return null
+        val code = countryById.getOrPut(r.id) {
+            val names = setOfNotNull(r.area.name, r.name)
+            Countries.all.firstOrNull { c -> c.name in names && RoadsLayer.roadsArea(c)?.id == r.id }?.code ?: ""
+        }
+        return code.takeIf { it.isNotEmpty() }?.let { Countries.byCode(it) }
+    }
+
+    /** Whether [r] is a roads row. */
+    fun isRoadsRow(r: Areas.Record): Boolean = countryOf(r) != null
+
+    /** The codes of the countries [area]'s shape touches ([RoadsLayer.countriesTouching]; memo by its id). */
+    fun countriesOf(area: AreaOfInterest): List<String> = touchedById.getOrPut(area.id) {
+        RoadsLayer.countriesTouching(area, Countries.all).map { it.code }
+    }
+
+    /** Country [code]'s row: its tiles and estimated bytes ([RoadsLayer.estimate]); null when no area holds the country. */
+    fun sizeOf(code: String): Pair<Int, Long>? = sizeByCode[code] ?: Countries.byCode(code)?.let { RoadsLayer.roadsArea(it) }?.let { RoadsLayer.estimate(it) }?.also { sizeByCode[code] = it }
+
+    /**
+     * The areas the offers come from: the user's areas kept as tiles (whole or in part), not a roads row, not a sky view's read, not
+     * at z7 alone (a "Main roads only" area holds its own roads).
+     */
+    fun holders(records: List<Areas.Record>): List<Areas.Record> = records.filter { r ->
+        r.pack == null && r.opaque == null && r.area.shape !is AreaShape.Box && !RoadsLayer.roadsOnly(r.area) &&
+            !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.partsHeld(r))
+    }
+
+    /** The roads rows among [records], with their countries. */
+    fun rows(records: List<Areas.Record>): List<Pair<Areas.Record, Country>> = records.mapNotNull { r -> countryOf(r)?.let { r to it } }
+
+    /**
+     * The rows a Get would fetch: each country an area of [records] ([holders]) touches that has no roads row on the phone (in any
+     * state: a row stopped or waiting has its own Retry and part buttons), in the order the areas list them.
+     */
+    fun offers(records: List<Areas.Record>): List<RoadsLayer.Offer> {
+        val have = rows(records).map { it.second.code }.toSet()
+        val want = LinkedHashSet<String>()
+        for (r in holders(records)) for (code in runCatching { countriesOf(r.area) }.getOrDefault(emptyList())) if (code !in have) want += code
+        return want.mapNotNull { code ->
+            val c = Countries.byCode(code) ?: return@mapNotNull null
+            val (tiles, bytes) = sizeOf(code) ?: return@mapNotNull null
+            RoadsLayer.Offer(code, c.name, tiles, bytes)
+        }
+    }
+
+    /**
+     * The user's tap that fetches country [code]'s row (Offline maps' Get, the route card's, a new area's tap through
+     * [afterAreaStart]): recorded as waiting and started now, or queued behind the area download running ([AreaDownload.startOrQueue]).
+     * A row already on the phone is started again as its own row's Retry would. Over the public source's cap the row is cut into parts
+     * and the tap starts the first ([AreaDownload] T417).
+     */
+    fun get(code: String): Map<String, Any?> {
+        val c = Countries.byCode(code) ?: throw NoSuchElementException("no country '$code'")
+        val area = RoadsLayer.roadsArea(c) ?: throw IllegalArgumentException("no area can hold ${c.name}")
+        val fetcher = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
+        val old = Areas.get(area.id)?.takeIf { it.id == area.id }
+        if (old == null) {
+            Areas.put(Areas.Record(id = area.id, name = c.name, area = area, createdAt = System.currentTimeMillis(), pinned = true, state = "pending", source = fetcher.server))
+            countryById[area.id] = c.code
+        }
+        val r = Areas.get(area.id) ?: throw IllegalStateException("the roads row of ${c.name} was not recorded")
+        Log.i(TAG, "roads for long routes, ${c.name}: ${if (old == null) "new" else "again"} (${sizeOf(code)?.first} tiles)")
+        return linkedMapOf("country" to c.code, "id" to area.id) + AreaDownload.startOrQueue(r)
+    }
+
+    /**
+     * After a new area's download was started by the user's tap: the rows of the countries [area] touches that the phone lacks, each
+     * fetched by [get] (queued behind the area). On a thread of its own (the countries are measured against the area's shape). Not for
+     * a roads row itself, nor an area at z7 alone.
+     */
+    fun afterAreaStart(area: AreaOfInterest) {
+        if (RoadsLayer.roadsOnly(area) || area.shape is AreaShape.Box) return
+        Thread({
+            try {
+                val have = rows(Areas.all()).map { it.second.code }.toSet()
+                val queued = ArrayList<String>()
+                for (code in countriesOf(area)) {
+                    if (code in have) continue
+                    runCatching { get(code) }.onSuccess { queued += code }.onFailure { Log.w(TAG, "roads for long routes, $code: not started: ${it.message}") }
+                }
+                last = linkedMapOf("area" to area.id, "countries" to countriesOf(area), "held" to have.toList(), "started" to queued, "at" to System.currentTimeMillis())
+            } catch (e: Exception) {
+                Log.w(TAG, "roads for long routes after ${area.name} failed", e)
+            }
+        }, "dystopo-roads-rows").apply { isDaemon = true }.start()
+    }
+
+    /** The last [afterAreaStart]: the area, the countries it touches, those already held, those started (`GET /areas/roads`). */
+    @Volatile var last: Map<String, Any?>? = null
+        private set
+
+    /** `GET /areas/roads`: the rows held, the offers, the last area's countries. */
+    fun json(records: List<Areas.Record> = Areas.all()): Map<String, Any?> = linkedMapOf(
+        "rows" to rows(records).map { (r, c) ->
+            linkedMapOf("country" to c.code, "name" to c.name, "id" to r.id, "state" to r.state, "bytes" to r.bytes, "tiles" to r.tiles, "parts" to r.parts?.json(), "error" to r.error)
+        },
+        "offers" to offers(records).map { it.json() },
+        "holders" to holders(records).map { r -> linkedMapOf("id" to r.id, "name" to r.name, "countries" to runCatching { countriesOf(r.area) }.getOrNull()) },
+        "lastAreaStart" to last,
+    )
+}

@@ -654,6 +654,10 @@ object Areas : VersionPins {
                 )
             }
             val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
+            // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
+            if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
+                runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
+            }
             return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
         } finally {
             synchronized(this) { removals = removals.filter { it.record !== r } }
