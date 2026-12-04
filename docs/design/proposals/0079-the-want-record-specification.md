@@ -86,6 +86,14 @@ None new: ADR 0079's surveys settled the model; `research-edit-area.md` found no
   id bit for bit, by construction (finding 2). Manifests and their file names, the id checks, the server, the peer
   routes, the stubs and derived files keep using it. A want with no `area` and no `pack` (first with `region`, T447b)
   gets `c` plus 16 hex of the SHA-256 of its shape and depths; `w`, `a` and `c` cannot collide in `Areas.get`.
+- **Corrected 2026-12-03 by T444:** the content id is **stored** (`contentId`), not derived. A want carries the id it
+  was imported with (the record's own `id`, hand-written fixture ids included) or the one its shape got at creation;
+  only an edit of the shape or the triple sets it again, to `AreaOfInterest.id` of the form the editor produced, and a
+  revert restores the held one. Why: a record keeps a ring at 7 decimals while the id rounds to 6, so recomputed from the
+  stored shape the id changes for 978 of 1,000 random circles past 20 km, 741 of 1,000 corridors and no box
+  (`WantIdTest.whyTheIdIsStored`; three of the v0.1.53 fixture's peak reads). Manifests, the id checks, peers and the
+  stubs use the stored id. And a stub (section 3) is built from the record-level keys alone, so an opaque record's raw
+  `area` never reaches it.
 
 | | The local id's form | Cost |
 |---|---|---|
