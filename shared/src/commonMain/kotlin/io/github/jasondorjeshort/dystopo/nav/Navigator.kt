@@ -20,9 +20,36 @@ data class NavOptions(
     /** Fixes less accurate than this are ignored for the off-route decision (they still move the progress). */
     val maxAccuracyM: Double = 75.0,
     val mode: TravelMode = TravelMode.HIKE,
+    /**
+     * T448 (ADR 0073, Navigation on B): where the line is approximate (planned on the major-roads layer, its connectors or a
+     * straight fallback), as (from, to) metres along it ([io.github.jasondorjeshort.dystopo.model.RoutePath.approximateAlongM]).
+     * There the thresholds are [approximateOffRouteM] and [approximateBackOnRouteM].
+     */
+    val approximateAlongM: List<Pair<Double, Double>> = emptyList(),
+    /** T448: off the line on an approximate stretch beyond this (ADR 0073: 150 m; the coarse map's line lies off the road). */
+    val approximateOffRouteM: Double = APPROXIMATE_OFF_ROUTE_M,
+    /** T448: back on an approximate stretch within this (the same gap below the threshold as 30 against 50). */
+    val approximateBackOnRouteM: Double = APPROXIMATE_BACK_ON_ROUTE_M,
 ) {
     init {
         require(offRouteM > 0 && backOnRouteM in 0.0..offRouteM && offRouteSeconds >= 0 && arriveM > 0) { "bad navigation options" }
+        require(approximateOffRouteM > 0 && approximateBackOnRouteM in 0.0..approximateOffRouteM) { "bad navigation options" }
+    }
+
+    /** T448: whether [alongM] lies on an approximate stretch. */
+    fun approximateAt(alongM: Double): Boolean = approximateAlongM.any { (a, b) -> alongM >= a && alongM <= b }
+
+    /** T448: the off-route threshold at [alongM] along the line. */
+    fun offRouteAt(alongM: Double): Double = if (approximateAt(alongM)) approximateOffRouteM else offRouteM
+
+    /** T448: the back-on-route threshold at [alongM]. */
+    fun backOnRouteAt(alongM: Double): Double = if (approximateAt(alongM)) approximateBackOnRouteM else backOnRouteM
+
+    companion object {
+        /** ADR 0073: the off-route threshold on the major-roads layer (50 m elsewhere). */
+        const val APPROXIMATE_OFF_ROUTE_M = 150.0
+        /** T448: back on route on the major-roads layer within this (100 m: 150 m scaled as 30 is to 50 m would be 90). */
+        const val APPROXIMATE_BACK_ON_ROUTE_M = 100.0
     }
 }
 
@@ -123,7 +150,8 @@ data class NavState(
  * (position and fix time), it answers [NavState] and appends [events]; the app wires it to the GPS,
  * injected fixes and replays.
  *
- * - Off route: the perpendicular distance to the line is over [NavOptions.offRouteM] on every fix for
+ * - Off route: the perpendicular distance to the line is over [NavOptions.offRouteM] (T448: [NavOptions.approximateOffRouteM],
+ *   150 m, where the line was planned on the major-roads layer, ADR 0073) on every fix for
  *   [NavOptions.offRouteSeconds] (fix time, so a replay at any speed decides the same); one
  *   [NavEvent.OFF_ROUTE] then, and a [NavEvent.BACK_ON_ROUTE] once a fix is within
  *   [NavOptions.backOnRouteM] again (the gap between the two thresholds stops flapping on the edge).
@@ -192,7 +220,7 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
         if (firstFixMs == null) firstFixMs = timeMs
         val p = tracker.place(lat, lon, timeMs)
         val before = maxAlong
-        if (p.distanceM <= options.offRouteM) maxAlong = max(maxAlong, p.alongM)
+        if (p.distanceM <= options.offRouteAt(p.alongM)) maxAlong = max(maxAlong, p.alongM) // T448: 150 m on B
         // A fix older than the last one (a replay after live fixes, a clock change) starts the off-route clock over.
         lastTime?.let { if (timeMs < it) restartClock(timeMs) }
         lastTime = timeMs
@@ -214,7 +242,7 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
         val end = leg("End", path.totalM, p.alongM, rejoinM, timeMs)
         val nextWp = path.waypoints.drop(passed).firstOrNull { it.alongM > p.alongM + WAYPOINT_REACHED_M }
         val next = nextWp?.let { leg(it.name, it.alongM, p.alongM, rejoinM, timeMs) }
-        val rejoin = if (offRoute || p.distanceM > options.offRouteM) {
+        val rejoin = if (offRoute || p.distanceM > options.offRouteAt(p.alongM)) {
             val b = TrackStats.bearingDeg(lat, lon, p.lat, p.lon)
             RejoinHint(p.lat, p.lon, b, p.distanceM, headingDeg?.let { rel(b - it) })
         } else null
@@ -243,7 +271,7 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
     private fun updateOffRoute(p: Projection, lat: Double, lon: Double, timeMs: Long) {
         val d = p.distanceM
         if (offSince == null) {
-            if (d > options.offRouteM) {
+            if (d > options.offRouteAt(p.alongM)) { // T448: 150 m on the major-roads layer
                 val since = offCandidateSince ?: timeMs.also { offCandidateSince = it }
                 offMax = max(offMax, d)
                 if ((timeMs - since) / 1000.0 >= options.offRouteSeconds) {
@@ -256,7 +284,7 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
             }
         } else {
             offMax = max(offMax, d)
-            if (d <= options.backOnRouteM) {
+            if (d <= options.backOnRouteAt(p.alongM)) {
                 _events += NavEvent(NavEvent.BACK_ON_ROUTE, timeMs, lat, lon, d, p.alongM, afterS = (timeMs - offSince!!) / 1000.0, maxDistanceM = offMax)
                 offSince = null
                 offCandidateSince = null
