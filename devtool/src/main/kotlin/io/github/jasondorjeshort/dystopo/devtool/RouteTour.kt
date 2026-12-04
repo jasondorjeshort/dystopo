@@ -152,6 +152,7 @@ internal object RouteTour {
                     out["layersKm"] = RouteLayer.entries.associate { l -> l.key to Math.round((plan.metersByLayer[l] ?: 0.0) / 100) / 10.0 }
                     out["bUTurn"] = uTurn
                     out["straight"] = straight
+                    out["edgeM"] = join?.edgeM?.map { Math.round(it) } ?: emptyList<Long>() // T435's ruling: map-edge connectors
                     out["join"] = join?.json()
                     out["spans"] = plan.layers.map { it.json() }
                     out["points"] = plan.route.points.size
@@ -199,7 +200,7 @@ internal object RouteTour {
         )
     }
 
-    /** B (grey), the maps' boxes (green) and each drive by layer: A red, B blue, connectors black, straight magenta. */
+    /** B (grey), the maps' boxes (green) and each drive by layer: A red, B blue, connectors black, edge connectors orange, straight magenta. */
     private fun draw(b: RoutingGraph, routes: List<PlannedRoute>, maps: List<DetailLayer>, box: BoundingBox, file: File): Map<String, Any?> {
         val width = 1800
         val my0 = WebMercator.latToY(box.north, 0); val my1 = WebMercator.latToY(box.south, 0)
@@ -220,13 +221,13 @@ internal object RouteTour {
         for (r in routes) {
             val pts = r.route.points
             for (i in 1 until pts.size) {
-                gr.color = when (r.layerAt(i)) { RouteLayer.DETAIL -> Color(220, 30, 30); RouteLayer.ROADS -> Color(30, 90, 230); RouteLayer.CONNECTOR -> Color.BLACK; RouteLayer.STRAIGHT -> Color.MAGENTA }
+                gr.color = when (r.layerAt(i)) { RouteLayer.DETAIL -> Color(220, 30, 30); RouteLayer.ROADS -> Color(30, 90, 230); RouteLayer.CONNECTOR -> Color.BLACK; RouteLayer.EDGE -> Color(255, 140, 0); RouteLayer.STRAIGHT -> Color.MAGENTA }
                 gr.stroke = BasicStroke(3f)
                 gr.drawLine(px(pts[i - 1].lon), py(pts[i - 1].lat), px(pts[i].lon), py(pts[i].lat))
             }
         }
         gr.color = Color.BLACK
-        gr.drawString("T435 tour: B grey; A red, B blue, connectors black, straight magenta; maps green", 10, 20)
+        gr.drawString("T435 tour: B grey; A red, B blue, connectors black, edge connectors orange, straight magenta; maps green", 10, 20)
         gr.dispose()
         file.absoluteFile.parentFile?.mkdirs()
         ImageIO.write(img, "png", file)

@@ -433,7 +433,9 @@ enum class RouteFailure(val code: String) {
 /**
  * T435 (ADR 0073, Navigation on B): the layer a stretch of a route was planned on. [DETAIL] is layer A (a pack's graph, an
  * area's or an end disc: full detail, one-ways kept); [ROADS] is layer B (the z7 major roads: approximate, undirected);
- * [CONNECTOR] a join's short hop between them (at most [JoinedRouter.CONNECTOR_M]); [STRAIGHT] the named fallback, a
+ * [CONNECTOR] a join's short hop between them (at most [JoinedRouter.CONNECTOR_M]); [EDGE] a map-edge transition's
+ * connector, from where a secondary-or-larger road leaves a map's held tiles to B (at most [JoinedRouter.EDGE_CONNECTOR_M]);
+ * [STRAIGHT] the named fallback, a
  * straight line from a detailed map to the nearest major road (up to [JoinedRouter.STRAIGHT_MAX_M]). [key] is what JSON
  * and saved trips carry.
  */
@@ -441,6 +443,8 @@ enum class RouteLayer(val key: String) {
     DETAIL("a"),
     ROADS("b"),
     CONNECTOR("connector"),
+    /** The coordinator's ruling on ADR 0073's 2a trigger: a connector of up to 5 km from where a road leaves a map to B. */
+    EDGE("edge"),
     STRAIGHT("straight");
 
     /** Whether this stretch is approximate (drawn dashed; T448): anything but [DETAIL]. */

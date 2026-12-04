@@ -46,22 +46,45 @@ class DetailLayer(val name: String, val pieces: GraphPieces, val zoom: Int, tile
         return !covers(lat + dLat, lon) || !covers(lat - dLat, lon) || !covers(lat, lon + dLon) || !covers(lat, lon - dLon)
     }
 
+    /**
+     * T435 (the map-edge transition): whether a road at ([lat], [lon]) heading [headingDeg] leaves the held tiles there: the
+     * point [JoinedRouter.LEAVES_M] ahead lies outside them and the point as far behind inside (a node at the tiles' outer
+     * boundary with the road going on outward, never a dead end inside the map).
+     */
+    fun leaves(lat: Double, lon: Double, headingDeg: Double): Boolean {
+        val m = JoinedRouter.LEAVES_M
+        fun at(d: Double): Pair<Double, Double> {
+            val a = headingDeg * PI / 180
+            return (lat + d * cos(a) / M_PER_DEG) to (lon + d * kotlin.math.sin(a) / (M_PER_DEG * max(0.01, cos(lat * PI / 180))))
+        }
+        val (aLat, aLon) = at(m)
+        val (bLat, bLon) = at(-m)
+        return !covers(aLat, aLon) && covers(bLat, bLon)
+    }
+
     override fun toString() = "$name (${tiles.size} tiles at z$zoom)"
 }
 
 /**
  * T435: one crossing between the layers of a joined route. [side] `out` (A to B, at the start's map) or `in` (B to A, at
- * the end's); [straight] when it is the named fallback ([RouteLayer.STRAIGHT]); [lengthM] the connector's length; [angleDeg]
+ * the end's); [kind] the connector's layer: [RouteLayer.CONNECTOR] (a transition within 150 m), [RouteLayer.EDGE] (a
+ * map-edge transition) or [RouteLayer.STRAIGHT] (the named fallback); [lengthM] the connector's length; [angleDeg]
  * the angle between the A heading and the B direction taken (null for a straight connector, which has no heading rule);
  * the A road's class ([aClass], null at a straight connector's A end when it was reached by no edge) and B's ([bClass]); the
  * point on B ([bLat], [bLon]) and on A ([aLat], [aLon]).
  */
 data class Handover(
-    val side: String, val straight: Boolean, val lengthM: Double, val angleDeg: Double?, val aClass: WayClass?, val bClass: WayClass,
+    val side: String, val kind: RouteLayer, val lengthM: Double, val angleDeg: Double?, val aClass: WayClass?, val bClass: WayClass,
     val bLat: Double, val bLon: Double, val aLat: Double, val aLon: Double,
 ) {
+    /** The named fallback ([RouteLayer.STRAIGHT]). */
+    val straight: Boolean get() = kind == RouteLayer.STRAIGHT
+
+    /** A map-edge transition ([RouteLayer.EDGE]). */
+    val edge: Boolean get() = kind == RouteLayer.EDGE
+
     fun json(): Map<String, Any?> = linkedMapOf(
-        "side" to side, "straight" to straight, "lengthM" to PlannedRoute.r1(lengthM), "angleDeg" to angleDeg?.let { PlannedRoute.r1(it) },
+        "side" to side, "kind" to kind.key, "straight" to straight, "edge" to edge, "lengthM" to PlannedRoute.r1(lengthM), "angleDeg" to angleDeg?.let { PlannedRoute.r1(it) },
         "aClass" to aClass?.label, "bClass" to bClass.label, "b" to listOf(r6(bLat), r6(bLon)), "a" to listOf(r6(aLat), r6(aLon)),
     )
 
@@ -80,8 +103,11 @@ data class RouteJoin(
 ) {
     val straight: Boolean get() = handovers.any { it.straight }
 
+    /** The map-edge connectors' lengths (T435's ruling), out first. */
+    val edgeM: List<Double> get() = handovers.filter { it.edge }.map { it.lengthM }
+
     fun json(): Map<String, Any?> = linkedMapOf(
-        "startMap" to startMap, "endMap" to endMap, "straight" to straight, "straightRetry" to straightRetry,
+        "startMap" to startMap, "endMap" to endMap, "straight" to straight, "straightRetry" to straightRetry, "edgeM" to edgeM.map { PlannedRoute.r1(it) },
         "handovers" to handovers.map { it.json() }, "bEdges" to bEdges, "bUTurn" to bUTurn,
         "entriesTried" to entriesTried, "entries" to entries, "exits" to exits,
     )
@@ -102,9 +128,15 @@ data class RouteJoin(
  *   any part inside them is never travelled whole, and a transition travels only the part of its edge outside them.
  *   Connectors cost their length at [CONNECTOR_KMH] (50 km/h); B at its class speeds; A as a drive on the node search
  *   ([CostModel], one-ways kept, no turn seconds).
+ * - **The map-edge transition** (the coordinator's ruling on ADR 0073's 2a trigger, T435): where a road of secondary or
+ *   larger leaves a map's held tiles (its node a dead end of the piece at the tiles' outer boundary, the road going on
+ *   outward: [DetailLayer.leaves]), it may hand over to the nearest point of B outside the maps within
+ *   [EDGE_CONNECTOR_M] (5 km) by an edge connector ([RouteLayer.EDGE]), the B direction within 90 degrees of the road's
+ *   heading there, at 50 km/h; at the end's map the same from B onto such a road heading in. Beside the 150 m transition,
+ *   not instead of it; not the named fallback.
  * - **The fallback**: when an end's map gives the search no transition at all (no primary-or-larger road within 150 m of
  *   B outside it), the search runs once more with a **straight connector** at that end: from any A node within
- *   [EDGE_M] of the edge of the map's tiles to the nearest point of B outside them, up to [straightMaxM] (40 km), any
+ *   [STRAIGHT_EDGE_M] of the edge of the map's tiles to the nearest point of B outside them, up to [straightMaxM] (40 km), any
  *   direction, at 50 km/h; the plan names it ([RouteJoin.straight], [RouteLayer.STRAIGHT]).
  *
  * The plan carries its layer per stretch ([PlannedRoute.layers]) and the join's report ([PlannedRoute.join]). Pure: the
@@ -183,7 +215,7 @@ class JoinedRouter(
     private class Exit(
         val bEdge: Int, val forward: Boolean, val frac: Double, val bLat: Double, val bLon: Double,
         val aPiece: GraphPiece, val aNode: Int, val aEdge: Int, val aForward: Boolean, val toGoal: Boolean,
-        val connM: Double, val connCost: Double, val tailCost: Double, val tailF0: Double, val tailF1: Double, val angle: Double?, val straight: Boolean,
+        val connM: Double, val connCost: Double, val tailCost: Double, val tailF0: Double, val tailF1: Double, val angle: Double?, val kind: RouteLayer,
     )
 
     /** Pieces of one map, each tile looked up once (a search never meets one node in two reloaded copies). */
@@ -357,7 +389,7 @@ class JoinedRouter(
         val sView = MapView(sMap)
         val eView = MapView(eMap)
         val bPiece = WholeGraph(b).pieces(0, 0).single()
-        val bIdx = BIndex(b, if (sMap === eMap) listOf(sMap) else listOf(sMap, eMap), max(connectorM, if (straightOut || straightIn) straightMaxM else 0.0) + CELL_M)
+        val bIdx = BIndex(b, if (sMap === eMap) listOf(sMap) else listOf(sMap, eMap), max(EDGE_CONNECTOR_M, if (straightOut || straightIn) straightMaxM else 0.0) + CELL_M)
         var entries = 0
         var entriesTried = 0
         var exitCount = 0
@@ -522,18 +554,39 @@ class JoinedRouter(
                                 if (ang > MAX_ANGLE_DEG) continue
                                 if (!bIdx.outside(pr.e, if (fwd) 0.0 else b.edgeLength[pr.e].toDouble(), pr.along)) continue
                                 addExit(Exit(pr.e, fwd, pr.frac, pr.lat, pr.lon, p, n, e, atFrom, endEdge, pr.m, connCost(pr.m), tail,
-                                    nf, if (endEdge) t.snap.fraction else 1.0 - nf, ang, false))
+                                    nf, if (endEdge) t.snap.fraction else 1.0 - nf, ang, RouteLayer.CONNECTOR))
                             }
                         }
                     }
-                    if (straightIn && eMap.nearEdge(lat, lon, EDGE_M)) {
+                    // T435's ruling: a road of secondary or larger that leaves the map here (a dead end of the piece at the
+                    // tiles' outer boundary) takes B within 5 km, the B direction within 90 degrees of its heading in.
+                    if (g.adjStart[n + 1] - g.adjStart[n] == 1) {
+                        val a = g.adjEdge[g.adjStart[n]]
+                        val e = a shr 1
+                        val atFrom = a and 1 == 0
+                        val endEdge = p === t.piece && e == te
+                        val hl = leaveHeading(g, e, atFrom)
+                        if (g.wayClass(e).code >= WayClass.SECONDARY.code && usableA(p, e, endEdge) && eMap.leaves(lat, lon, (hl + 180) % 360)) {
+                            val nf = if (atFrom) 0.0 else 1.0
+                            val tail = if (endEdge) model.partCost(g, e, nf, t.snap.fraction) else model.partCost(g, e, nf, 1.0 - nf)
+                            val pr = if (tail.isInfinite()) null else bIdx.project(lat, lon, EDGE_CONNECTOR_M)
+                            if (pr != null) for (fwd in listOf(true, false)) {
+                                val ang = angle(hl, if (fwd) pr.heading else (pr.heading + 180) % 360)
+                                if (ang > MAX_ANGLE_DEG) continue
+                                if (!bIdx.outside(pr.e, if (fwd) 0.0 else b.edgeLength[pr.e].toDouble(), pr.along)) continue
+                                addExit(Exit(pr.e, fwd, pr.frac, pr.lat, pr.lon, p, n, e, atFrom, endEdge, pr.m, connCost(pr.m), tail,
+                                    nf, if (endEdge) t.snap.fraction else 1.0 - nf, ang, RouteLayer.EDGE))
+                            }
+                        }
+                    }
+                    if (straightIn && eMap.nearEdge(lat, lon, STRAIGHT_EDGE_M)) {
                         var drivable = false
                         for (i in g.adjStart[n] until g.adjStart[n + 1]) if (usableA(p, g.adjEdge[i] shr 1, false)) { drivable = true; break }
                         if (!drivable) continue
                         val pr = bIdx.project(lat, lon, straightMaxM) ?: continue
                         for (fwd in listOf(true, false)) {
                             if (!bIdx.outside(pr.e, if (fwd) 0.0 else b.edgeLength[pr.e].toDouble(), pr.along)) continue
-                            addExit(Exit(pr.e, fwd, pr.frac, pr.lat, pr.lon, p, n, -1, true, false, pr.m, connCost(pr.m), 0.0, 0.0, 0.0, null, true))
+                            addExit(Exit(pr.e, fwd, pr.frac, pr.lat, pr.lon, p, n, -1, true, false, pr.m, connCost(pr.m), 0.0, 0.0, 0.0, null, RouteLayer.STRAIGHT))
                         }
                     }
                 }
@@ -550,7 +603,7 @@ class JoinedRouter(
         private fun exitSteps(x: Exit): List<JStep> {
             val out = ArrayList<JStep>(2)
             val g = x.aPiece.graph
-            out += JStep.Line(x.bLat, x.bLon, g.nodeLat[x.aNode] / E6, g.nodeLon[x.aNode] / E6, if (x.straight) RouteLayer.STRAIGHT else RouteLayer.CONNECTOR)
+            out += JStep.Line(x.bLat, x.bLon, g.nodeLat[x.aNode] / E6, g.nodeLon[x.aNode] / E6, x.kind)
             if (x.aEdge >= 0) out += JStep.Edge(x.aPiece, x.aEdge, x.tailF0, x.tailF1, RouteLayer.DETAIL)
             return out
         }
@@ -563,7 +616,7 @@ class JoinedRouter(
 
         private fun exitHandover(x: Exit): Handover {
             val g = x.aPiece.graph
-            return Handover("in", x.straight, x.connM, x.angle, if (x.aEdge >= 0) g.wayClass(x.aEdge) else null, b.wayClass(x.bEdge),
+            return Handover("in", x.kind, x.connM, x.angle, if (x.aEdge >= 0) g.wayClass(x.aEdge) else null, b.wayClass(x.bEdge),
                 x.bLat, x.bLon, g.nodeLat[x.aNode] / E6, g.nodeLon[x.aNode] / E6)
         }
 
@@ -577,8 +630,9 @@ class JoinedRouter(
         }
 
         /** The A-to-B transitions from phase-0 node [u] at ([lat], [lon]). */
-        private fun entries(u: Int, du: Double, lat: Double, lon: Double, straight: Boolean) {
-            val pr = bIdx.project(lat, lon, if (straight) straightMaxM else connectorM) ?: return
+        private fun entries(u: Int, du: Double, lat: Double, lon: Double, kind: RouteLayer) {
+            val straight = kind == RouteLayer.STRAIGHT
+            val pr = bIdx.project(lat, lon, when (kind) { RouteLayer.STRAIGHT -> straightMaxM; RouteLayer.EDGE -> EDGE_CONNECTOR_M; else -> connectorM }) ?: return
             entriesTried++
             val len = b.edgeLength[pr.e].toDouble()
             for (fwd in listOf(true, false)) {
@@ -590,8 +644,8 @@ class JoinedRouter(
                 if (bCost.isInfinite()) continue
                 val conn = connCost(pr.m)
                 val bl = block(u); val g = basePiece[bl].graph; val n = u - bases[bl]
-                val line = JStep.Line(g.nodeLat[n] / E6, g.nodeLon[n] / E6, pr.lat, pr.lon, if (straight) RouteLayer.STRAIGHT else RouteLayer.CONNECTOR)
-                val h = Handover("out", straight, pr.m, ang, if (arrClass[u] > 0) WayClass.ofCode(arrClass[u]) else null, b.wayClass(pr.e), pr.lat, pr.lon, g.nodeLat[n] / E6, g.nodeLon[n] / E6)
+                val line = JStep.Line(g.nodeLat[n] / E6, g.nodeLon[n] / E6, pr.lat, pr.lon, kind)
+                val h = Handover("out", kind, pr.m, ang, if (arrClass[u] > 0) WayClass.ofCode(arrClass[u]) else null, b.wayClass(pr.e), pr.lat, pr.lon, g.nodeLat[n] / E6, g.nodeLon[n] / E6)
                 val bNode = if (fwd) b.edgeTo[pr.e] else b.edgeFrom[pr.e]
                 entries++
                 relax(base(1, bPiece) + bNode, du + conn + bCost, u, link(listOf(line, JStep.Edge(bPiece, pr.e, pr.frac, tip, RouteLayer.ROADS)), h), Double.NaN, 0, pr.e)
@@ -648,8 +702,12 @@ class JoinedRouter(
             when (phase) {
                 0 -> {
                     val lat = g.nodeLat[lu] / E6; val lon = g.nodeLon[lu] / E6
-                    if (arrClass[u] >= WayClass.PRIMARY.code && !arrHead[u].isNaN()) entries(u, du, lat, lon, false)
-                    if (straightOut && sMap.nearEdge(lat, lon, EDGE_M)) entries(u, du, lat, lon, true)
+                    if (arrClass[u] >= WayClass.PRIMARY.code && !arrHead[u].isNaN()) entries(u, du, lat, lon, RouteLayer.CONNECTOR)
+                    // T435's ruling, the map-edge transition: a road of secondary or larger leaving the map here (a dead end of
+                    // the piece at the tiles' outer boundary, the road going on outward) takes B within 5 km.
+                    if (arrClass[u] >= WayClass.SECONDARY.code && !arrHead[u].isNaN() && g.adjStart[lu + 1] - g.adjStart[lu] == 1 &&
+                        sMap.leaves(lat, lon, arrHead[u])) entries(u, du, lat, lon, RouteLayer.EDGE)
+                    if (straightOut && sMap.nearEdge(lat, lon, STRAIGHT_EDGE_M)) entries(u, du, lat, lon, RouteLayer.STRAIGHT)
                 }
                 1 -> exitsFrom[lu]?.forEach { x ->
                     if (x.bEdge == lastB[u]) return@forEach
@@ -810,7 +868,11 @@ class JoinedRouter(
         /** ADR 0073: the farthest the straight fallback reaches from a map to B (the end disc's largest radius). */
         const val STRAIGHT_MAX_M = EndDiscs.MAX_M
         /** The straight fallback leaves a map from A nodes this close to the edge of its tiles. */
-        const val EDGE_M = 300.0
+        const val STRAIGHT_EDGE_M = 300.0
+        /** The coordinator's ruling on ADR 0073's 2a trigger (T435): how far a map-edge transition's connector may reach to B. */
+        const val EDGE_CONNECTOR_M = 5_000.0
+        /** How far ahead of a map-edge node (along its road) the held tiles must have ended: the road leaves the map there. */
+        const val LEAVES_M = 5.0
 
         private const val START = 0
         private const val GOAL = 1

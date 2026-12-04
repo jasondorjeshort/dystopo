@@ -240,8 +240,13 @@ PLANNING › T77's GraphHopper 229.3).
 The report: `tour` (`passed`: every drive found, no B U-turn, no straight connector, every distance within 5% of its
 reference), `maps` (tiles, nodes, km of primary or larger, the disc's steps), `roads` (B's tiles, nodes, build), and per
 drive in `drives`: `distanceKm`, `refKm`, `offRefPercent`, `withinRef`, `time` and `timeH` (reported, not judged: B and
-untagged roads drive at class speeds), `layersKm` (`a`, `b`, `connector`, `straight`), `bUTurn`, `straight`, `join` (the
-handovers: side, length, angle, the A and B classes and points; the transitions tried), `spans` (the layer per stretch of
+untagged roads drive at class speeds), `layersKm` (`a`, `b`, `connector`, `edge`, `straight`), `bUTurn`, `straight`, `edgeM` (the map-edge connectors' lengths),
+`join` (the handovers: side, kind, length, angle, the A and B classes and points; the transitions tried), `spans` (the layer per stretch of
 points), `kmByClass`, `ms`; `fetched`, `fetchedBytes`, `timingsMs`. The PNG draws B grey, the maps green, and each drive
-by layer (A red, B blue, connectors black, straight magenta).
+by layer (A red, B blue, connectors black, edge connectors orange, straight magenta).
+
+The map-edge transition (the coordinator's ruling on ADR 0073's 2a trigger): where a secondary-or-larger road leaves a
+map's held tiles, the join may cross to the nearest B within 5 km, the B direction within 90 degrees of the road's
+heading, at 50 km/h; it is the `edge` layer (approximate), not the named straight fallback, which `tour.passed` still
+refuses.
 <!-- end T435 -->

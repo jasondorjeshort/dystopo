@@ -145,6 +145,73 @@ class JoinedRouterTest {
         assertEquals(RouteFailure.END_OFF_NETWORK, r.reason)
     }
 
+    // ---- T435's ruling on ADR 0073's 2a trigger: the map-edge transition ----
+
+    private val secondary = WayAttrs(WayClass.SECONDARY, Surface.PAVED)
+
+    /** The start tile's east edge (longitude of tile x 513 at z10). */
+    private val eastEdge = WebMercator.xToLon(513.0, 10)
+
+    /** A start map with no primary road: a minor road north from (0.1, 0.1) to [lat], then a secondary road east to [toLon]. */
+    private fun edgeMap(lat: Double, toLon: Double, vararg more: WayLine): DetailLayer {
+        val g = graph(WayLine.of(minor, 0.1 to 0.1, lat to 0.1), WayLine.of(secondary, lat to 0.1, lat to toLon), *more)
+        return DetailLayer("start", WholeGraph(g), 10, listOf(tile(0.1, 0.1)))
+    }
+
+    @Test
+    fun edgeTransitionTakenWhereASecondaryRoadLeavesTheMap() {
+        // The secondary road leaves the map's east edge at latitude 0.18, 2.2 km south of B.
+        val plan = found(JoinedRouter(listOf(edgeMap(0.18, eastEdge - 1e-6), endMap()), roads()).route(0.1, 0.1, 0.1, 1.3, TravelMode.DRIVE))
+        val join = assertNotNull(plan.join)
+        assertFalse(join.straight)
+        val out = join.handovers.first { it.side == "out" }
+        assertTrue(out.edge)
+        assertEquals(RouteLayer.EDGE, out.kind)
+        assertEquals(WayClass.SECONDARY, out.aClass)
+        assertEquals(2.2, out.lengthM / 1000, 0.1)
+        assertTrue(out.angleDeg!! <= JoinedRouter.MAX_ANGLE_DEG)
+        assertEquals(listOf(2.2), join.edgeM.map { kotlin.math.round(it / 100) / 10 })
+        assertTrue(plan.layers.any { it.layer == RouteLayer.EDGE })
+        assertTrue(RouteLayer.EDGE.approximate)
+        assertTrue(plan.json().let { (it["join"] as Map<*, *>)["edgeM"] != null })
+    }
+
+    @Test
+    fun edgeTransitionRefusedForItsHeading() {
+        // The nearest B is the south end of a branch running north-west, away from the road's heading east (92 degrees):
+        // refused, and nothing else leaves the map toward B, so no route.
+        val b = graph(
+            WayLine.of(bMotorway, 0.2 to 0.0, 0.2 to 0.7),
+            WayLine.of(bMotorway, 0.2 to 0.7, 0.2 to 1.5),
+            WayLine.of(bMotorway, 0.18 to 0.37, 0.4 to 0.362, 0.4 to 0.7, 0.2 to 0.7),
+            source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true),
+        )
+        val r = JoinedRouter(listOf(edgeMap(0.18, eastEdge - 1e-6), endMap()), b).route(0.1, 0.1, 0.1, 1.3, TravelMode.DRIVE)
+        if (r is RouteResult.Found) assertTrue(r.plan.join!!.edgeM.isEmpty(), "no edge transition: ${r.plan.join}")
+        else assertEquals(RouteFailure.NOT_CONNECTED, (r as RouteResult.Failed).reason)
+    }
+
+    @Test
+    fun edgeTransitionRefusedBeyondFiveKilometres() {
+        // Leaving at latitude 0.15: B is 5.6 km away, past the 5 km reach; the named straight fallback takes it instead.
+        val plan = found(JoinedRouter(listOf(edgeMap(0.15, eastEdge - 1e-6), endMap()), roads()).route(0.1, 0.1, 0.1, 1.3, TravelMode.DRIVE))
+        val join = assertNotNull(plan.join)
+        assertTrue(join.edgeM.isEmpty())
+        assertTrue(join.straight)
+    }
+
+    @Test
+    fun deadEndInsideTheMapIsNeverAnEdge() {
+        // The secondary road ends 1.3 km inside the map (2.6 km from B): not a road leaving the map. Only a minor road leaves
+        // (east at latitude 0.1), so the route takes the named straight fallback from it, never an edge connector.
+        val plan = found(JoinedRouter(listOf(edgeMap(0.18, 0.34, WayLine.of(minor, 0.1 to 0.1, 0.1 to eastEdge - 1e-6)), endMap()), roads())
+            .route(0.1, 0.1, 0.1, 1.3, TravelMode.DRIVE))
+        val join = assertNotNull(plan.join)
+        assertTrue(join.edgeM.isEmpty())
+        assertTrue(join.straight)
+        assertTrue(join.handovers.first { it.side == "out" }.aLat < 0.11)
+    }
+
     @Test
     fun angleIsTheSmallerWayRound() {
         assertEquals(10.0, JoinedRouter.angle(355.0, 5.0), 1e-9)
