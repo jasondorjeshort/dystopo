@@ -69,4 +69,16 @@ class RoadsDetailTest {
         assertFalse(RoadsRows.routingOnly(rec(disc.at(AreaDetail.LESS))))
         assertFalse(RoadsRows.isRoadsRow(rec(disc.at(AreaDetail.ROADS))), "but no country's row: listed under Your areas")
     }
+
+    @Test
+    fun itsRowIsUnderYourAreasAndSaysWhatItHolds() {
+        val roads = disc.at(AreaDetail.ROADS)
+        val r = Areas.Record(id = roads.id, name = "Paradise roads", area = roads, createdAt = 1, state = "done")
+        val row = OfflineMapList.rows(OfflineMapList.Inputs(records = listOf(r))).single()
+        assertEquals(OfflineMapList.HOLDS_MAIN_ROADS, row.detail.first(), "${row.detail}")
+        assertFalse(OfflineMapList.HOLDS_TILES in row.detail, "no place search nor routes inside it")
+        assertEquals(null, row.level, "no map level swatch, as a roads row")
+        assertEquals(OfflineMapList.Section.YOURS, row.section)
+        assertEquals("Main roads only, for long routes: no terrain, paths or places", OfflineMapList.HOLDS_MAIN_ROADS)
+    }
 }

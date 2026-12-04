@@ -327,6 +327,8 @@ object OfflineMapList {
      * end discs), so a route between ends far apart in it may not be found.
      */
     const val HOLDS_TILES_NEAR_ENDS = "With place search; routes plan near their ends (too large to route across on this phone)"
+    /** T449 (ADR 0075, ADR 0031): a "Main roads only" area: its z7 major roads, for long routes (layer B); no map detail, no search. */
+    const val HOLDS_MAIN_ROADS = "Main roads only, for long routes: no terrain, paths or places"
     const val NEVER_CLEARED = "Never cleared; outside the budget"
     const val IN_BUDGET = "Counts in the budget"
     const val CLEARED_FIRST = "Counts in the budget; cleared first when space runs short"
@@ -384,7 +386,7 @@ object OfflineMapList {
     private fun roadsRow(r: Areas.Record, i: Inputs, country: String): Row {
         val row = areaRow(r, i.copy(roads = emptyMap()))
         val detail = row.detail.toMutableList()
-        if (detail.isNotEmpty() && (detail[0] == HOLDS_TILES || detail[0] == HOLDS_TILES_NEAR_ENDS)) detail[0] = ROADS_LINE else detail.add(0, ROADS_LINE)
+        if (detail.isNotEmpty() && (detail[0] == HOLDS_TILES || detail[0] == HOLDS_TILES_NEAR_ENDS || detail[0] == HOLDS_MAIN_ROADS)) detail[0] = ROADS_LINE else detail.add(0, ROADS_LINE)
         return row.copy(name = roadsTitle(country), detail = detail, actions = row.actions.filter { it != DETAIL && it != RENAME }, section = Section.APP, level = null)
     }
 
@@ -510,7 +512,7 @@ object OfflineMapList {
             actions += SHOW_ON_MAP
             actions += REMOVE
         } else {
-            detail += if (r.id in i.routesNearEnds) HOLDS_TILES_NEAR_ENDS else HOLDS_TILES // T432
+            detail += if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) HOLDS_MAIN_ROADS else if (r.id in i.routesNearEnds) HOLDS_TILES_NEAR_ENDS else HOLDS_TILES // T432; T449
             detail += if (r.pinned) IN_BUDGET else CLEARED_FIRST
             shapeLine(r, i.units)?.let { detail += it }
             detail += areaDetailLines(r.heldArea) // T386: the zooms it holds whole
@@ -544,7 +546,7 @@ object OfflineMapList {
             }
             actions += REMOVE
         }
-        return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r))
+        return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r).takeUnless { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.heldArea) }) // T449: no map level, as a roads row
     }
 
     /**
