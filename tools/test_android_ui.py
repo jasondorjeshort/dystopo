@@ -833,3 +833,20 @@ assert 'fun roadsOfferSize(bytes: Long): String = "About ${aboutSize(bytes)} to 
 assert not re.search(ui.ROADS_GET, "Get (about 33 MB) now") and ui.ROADS_PROBE.startswith("around=46.7864,-121.7366")
 print("test_android_ui (T434): ok")
 # end T434
+# T448: the long-route step runs in the map half right after roads-row; its sentences are the app's (LongRoutes).
+assert "long-route" in ui.feature_half("map") and "long-route" not in ui.feature_half("sky")
+assert ui.FEATURE_STEPS.index("long-route") == ui.FEATURE_STEPS.index("roads-row") + 1
+with open(os.path.join(_app, "routing", "LongRoutes.kt"), encoding="utf-8") as _f:
+    _lr = _f.read()
+assert "In between, major roads from a coarse map: distance and time are approximate." in _lr
+assert "from the nearest major road on this map; that stretch is a straight line." in _lr
+assert re.search(ui.LONG_DETAILED, "Detailed for the first 2.9 mi and the last 0.5 mi. In between, major roads from a coarse map: distance and time are approximate.")
+assert re.search(ui.LONG_DETAILED, "Detailed for the first 4.7 km and the last 850 m. In between, major roads from a coarse map: distance and time are approximate.")
+assert re.search(ui.LONG_STRAIGHT, "The end is 6.4 mi from the nearest major road on this map; that stretch is a straight line.")
+assert not re.search(ui.LONG_STRAIGHT, "The start is 6.4 mi from the nearest major road on this map; that stretch is a straight line.")
+assert [n for n, _r in ui.LONG_MAPS] == ["Nisqually tiles", "US 12 tiles"] and all(len(r.split(";")) == 4 for _n, r in ui.LONG_MAPS)
+_w, _s, _e, _n = (-121.95, 46.68, -121.45, 46.98)  # the Rainier pack's bounds: every fixture point is inside it
+for _lat, _lon in [ui.LONG_NISQUALLY, ui.LONG_US12, ui.LONG_PARADISE] + [tuple(map(float, q.split(","))) for _n2, r in ui.LONG_MAPS for q in r.split(";")]:
+    assert _s <= _lat <= _n and _w <= _lon <= _e, (_lat, _lon)
+print("test_android_ui (T448): ok")
+# end T448
