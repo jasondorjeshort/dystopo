@@ -833,3 +833,47 @@ assert 'fun roadsOfferSize(bytes: Long): String = "About ${aboutSize(bytes)} to 
 assert not re.search(ui.ROADS_GET, "Get (about 33 MB) now") and ui.ROADS_PROBE.startswith("around=46.7864,-121.7366")
 print("test_android_ui (T434): ok")
 # end T434
+# T453: features-sky after the one resolver (ADR 0077 decision 3: the map viewed earlier is a member of the names online too).
+# viewshed: the area's sentence may end with the cache's part, and the kinds beside the area include `cache`.
+for _t in ("Names from the downloaded area Summit tiles.", "Names from the downloaded area Summit tiles and the map viewed earlier.",
+           "Names from the downloaded area Summit tiles and the online map, kept on this phone.",
+           "Names from the downloaded area Summit tiles and the online map, kept on this phone and the map viewed earlier."):
+    assert re.search(ui.VIEWSHED_AREA_LINE, _t), _t
+assert not re.search(ui.VIEWSHED_AREA_LINE, "Names from the map viewed earlier.") and ui.VIEWSHED_AREA_KINDS == {"area", "online", "cache"}
+with open(os.path.join(_app, "horizon", "HorizonData.kt"), encoding="utf-8") as _f:
+    _hd = _f.read()
+assert 'others.removeSuffix(".") + " and " + HorizonText.NAMES_CACHE.removePrefix("Names from ")' in _hd  # the sentence's cache part
+assert 'Kind.CACHE.word' in _hd and 'CACHE("cache"' in open(os.path.join(here, "..", "shared", "src", "commonMain", "kotlin", "io", "github",
+                                                                    "jasondorjeshort", "dystopo", "packs", "Holdings.kt"), encoding="utf-8").read()
+# peaks-online: the limit case clears the online cache first (Storage's clear route), after the limit is set.
+import inspect as _inspect
+_po = _inspect.getsource(ui.peaks_online_step)
+assert _po.index('"/firstrun/direct?sessionMb=1"') < _po.index('"/storage/clear?store=online"') < _po.index("lim = _viewshed_of(v)")
+assert _po.index('f"/settings?viewRange={VIEWSHED_KM}"') < _po.index("# (1) The first press.") and 'viewRange={range_was}' in _po
+with open(os.path.join(_app, "storage", "Storage.kt"), encoding="utf-8") as _f:
+    assert '"POST" to "/storage/clear" ->' in _f.read()
+# sky-agree: the Mont Blanc fixture found (pushed to the debug build) or warned, as T441's drive.
+class _A:
+    drive_osm = os.path.join(tempfile.gettempdir(), "t453-absent", "montblanc-outdoors.pmtiles")
+    drive_dem = os.path.join(tempfile.gettempdir(), "t453-absent", "montblanc-dem.pmtiles")
+class _S:
+    def __init__(self, packs): self.packs = packs; self.calls = []
+    def call(self, m, path, **k):
+        self.calls.append((m, path))
+        return 200, {"packs": self.packs}
+_fx = ui.sky_agree_fixture(None, _S([]), _A())
+assert _fx["ready"] is False and _fx["pushed"] is False and _fx["missing"] == list(ui.SKY_AGREE_FIXTURE), _fx
+_fx = ui.sky_agree_fixture(None, _S([{"name": "montblanc", "usable": True}]), _A())
+assert _fx["ready"] is True and _fx["pushed"] is False, _fx
+ui.sky_agree_fixture_off(None, _S([]), _fx)  # a pack found on the phone stays: nothing called on the device
+_sa = _inspect.getsource(ui.sky_agree_step)
+assert "fixtureMissing" in _sa and "far_errors" in _sa and "sky_agree_fixture_off(dev, srv, fixture)" in _sa
+assert "_restore_server(srv, server_was)" in _sa and _sa.index("_use_direct(srv)") < _sa.index("sky_agree_fixture(dev, srv, args)")  # direct sources, put back after
+assert "srv.call(\"GET\"" not in _sa and '"noAnswerRetried"' in _sa  # GETs asked again on a broken answer; one retry on noAnswer
+assert '"horizonFarListed"' in _sa and "aims = far[-1:] if far else" in _sa  # the lens aimed at the far peaks listed in sight
+# /agree: the readout's elevation at another zoom carries its record (documented, AgreeRoutes.POINT_RECORD).
+with open(os.path.join(_app, "AgreeRoutes.kt"), encoding="utf-8") as _f:
+    _ar = _f.read()
+assert "const val POINT_RECORD" in _ar and 'readout.zoom != hZoom) POINT_RECORD else null' in _ar
+print("test_android_ui (T453): ok")
+# end T453
