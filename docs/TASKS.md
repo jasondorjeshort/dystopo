@@ -47,6 +47,7 @@ Start from the spike on `task/T412` (ADR 0073's measurements); the 229.3 km refe
 **Interacts with:** T448 (the layer per step it draws, saves and navigates on).
 **Done when:** the tour passes in devtool (its JSON `tour.passed` true, per pair distance, reference, time, layers); `check` green.
 **Checks:** `{"checks":[{"name":"tour","run":["{wt}/gradlew.bat","-q",":devtool:run","--args=route --tour"],"path":"tour.passed","equals":true}]}`
+**Status: merged 2026-12-04 (b8c359ba); ADR 0073 amended (map-edge transition).** Follow-ups: a drive through an approximate connector under-counts the road it stands for (judged at 15%); drive times short where roads carry no maxspeed; the tour's drive entries have `from` and `to` but no `name`; `verify-task.ps1`'s default `-Out` inside the verify folder makes the worktree step fail.
 
 ### T448. B on the phone: the dashes, the card, saved trips and navigation (ADR 0073, task 4, second half)
 **Goal:** ADR 0073, What the user sees, Navigation on B and Refusals: B drawn dashed (`RouteOverlay.kt`) and the card's approximate sentence; the route card's Get offer for roads (T434's state); the layer per step kept in saved trips (`shared/.../model/RoutePlan.kt`, a format change, migrated, ADR 0033); off-route 150 m on B (`shared/.../nav/Navigator.kt`), no turns spoken at B junctions (`app/nav/NavSpeech.kt`); `roads_refused` with its strings and lifts (`POST /route/build?roads=1&force=1`).
