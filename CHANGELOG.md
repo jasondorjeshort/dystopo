@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-04
 
+- T435: The joined search on B, in shared and devtool (ADR 0073, task 4, first half)
 - T434: The roads rows and the B file (ADR 0073, task 2)
 - T447: Named regions as masks: the states (ADR 0079, item 11)
 - T446c: The footprints of the growing sources (ADR 0079, item 8)
