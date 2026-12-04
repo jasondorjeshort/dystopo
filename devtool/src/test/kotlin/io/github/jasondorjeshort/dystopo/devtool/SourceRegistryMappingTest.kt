@@ -39,6 +39,8 @@ class SourceRegistryMappingTest {
             ),
             registry.ordered(ElevationSource.byId("best").registryIds),
         )
+        // T446b: best-hand reads the same layers in the hand order, so it credits the same entries.
+        assertEquals(ElevationSource.byId("best").registryIds, ElevationSource.byId("best-hand").registryIds)
         // USGS layers are converted from US datums, so their full credit includes every hybrid geoid and EGM2008.
         for (id in listOf("3dep", "3dep-1m", "3dep-best")) {
             assertTrue(ElevationSource.byId(id).registryIds.containsAll(Geoids.REGISTRY_IDS), id)

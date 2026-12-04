@@ -144,6 +144,11 @@
       "expectedElevation": [2200, 4478],
       "tags": ["world", "swiss-edge"]
     },
+    "piz-buin": {
+      "bbox": [10.07, 46.82, 10.17, 46.87],
+      "description": "Piz Buin (3312 m, summit 46.8442N 10.1190E), Silvretta, on the Swiss and Austrian border: the Ochsentaler glacier on the Austrian side, Val Tuoi on the Swiss. BEV on the Austrian side, swissALTI3D on the Swiss, whose 1 km tiles reach past the border under BEV (T446b's first priority override).",
+      "tags": ["swiss-edge"]
+    },
     "jungfrau": {
       "bbox": [7.92, 46.51, 8.00, 46.57],
       "description": "Jungfrau (4158 m, summit 46.5367N 7.9625E), Jungfraujoch and the head of the Lauterbrunnen valley, Switzerland. All swissALTI3D.",

@@ -219,3 +219,20 @@ outline points outside the mask, `idFallbacks`, `twoParts`), `upToDate` (`--chec
 each measured state and each region across 180 (part by part), mask and outline, at both zooms to
 `out/footprints/regions/`; `--regions-file` moves the shipped file. Nothing in the app reads the regions yet (T447b).
 <!-- end T447 -->
+<!-- T446b -->
+## The order of `best` and the footprint gate (T446b)
+
+```
+./gradlew :devtool:run --args="compare --area piz-buin --zoom 13 --sources best-hand,best"   # T446b: the hand order against the computed one; diff.maxAbsMeters
+./gradlew :devtool:run --args="render --area rainier --no-footprint-gate"                   # read every fixed source even where its mask misses the area
+```
+
+`best` stacks its sources in the order `SourceRank` computes per output cell size from the registry, with the
+`priority` overrides of `sources.json` (ADR 0079 item 9; `docs/PLANNING.md` › Elevation compositing), and skips a
+`fixed` source whose shipped footprint masks (T446, T446c) miss the window (item 10). `best-hand`, a source id for one
+release, keeps the hand order of before T446b and no gate, so `compare --sources best-hand,best` shows what the rank
+changed (`diff.maxAbsMeters`; zero at z12 to z14 at every area of T446b's list). `render --no-footprint-gate` is the
+gate's bypass; `render`'s `sourceCounters` gain `footprintGate.on` and `footprintGate.skipped.<id>` (skips this run),
+and `best`'s own counters `rank.<layer>` (0 the top of the stack: `bev`, `swissalti3d`, `hrdem`, `3dep`, `kartverket`,
+`linz`, `copernicus`) and `<layer>.skippedFootprint`.
+<!-- end T446b -->
