@@ -31,6 +31,7 @@ Start from the spike on `task/T412` (ADR 0073's measurements); the 229.3 km refe
 **Interacts with:** T434 (the coarse mode and the B heap estimate its trigger uses); T436 (the builder's output its survey reads).
 **Done when:** unit tests for the snap, the heal and the classes; `devtool route --coarse` Seattle to Yakima within 5% of 229.3 km (`withinRef` true); the build time and peak heap reported; `check` green.
 **Checks:** `{"checks":[{"name":"coarse-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*Coarse*"],"exit":0},{"name":"sea-yak","run":["{wt}/gradlew.bat","-q",":devtool:run","--args=route --coarse --from 47.61,-122.33 --to 46.60,-120.51 --no-render"],"path":"withinRef","equals":true}]}` (the implementer adjusts the arguments to the command's real flags and says so)
+**Status: merged 2026-12-03 (7bc4b695).** Follow-ups: ADR 0073's estimate sentence amended from 48 MiB to 8 MiB (the coordinator's); T434 measures the build inside the app once `POST /route/build?roads=1` exists.
 
 ### T434. The roads rows and the B file (ADR 0073, task 2)
 **Goal:** ADR 0073, Its data: every area download also fetches the z7 major-roads tiles of the countries its polygon touches as an Offline maps row "Roads for long routes" (removable, shared, split past 3,000 tiles or 50 MB, each part started by the area's own tap); areas already held offer "Roads for long routes: Get (about 28 MB)", never fetched without a tap; `roads-z7-graph.idx` built on its fingerprint (ADR 0066's Holdings, ADR 0071's rules); counted in the daily limit.

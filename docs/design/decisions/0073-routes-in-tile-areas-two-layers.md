@@ -101,3 +101,5 @@ Predictions (the trigger scan reads these):
 - Prediction, check by 2027-03-01: the owner's own cross-country drive plans on the phone from the owner's areas and roads rows with no step beyond the one tap.
 
 Amended 2026-12-02: task 3 (layer A per area and end discs) is built first, as T432, because it alone routes a trip inside one area, the owner's case that day (a full-detail state-sized direct area that would not route); tasks 1, 2, 4 and 5 follow as T433 to T436.
+
+Amended 2026-12-03 (T433): the coarse estimate is `8 MiB + 250 B x vertices, x1.2`, fitted against the measured peaks (the US z7 B passed in 112 MiB on ART; the 48 MiB base gave 2.1 times that); the Refusals paragraph keeps the first figure as written. Task 4 is built as T435 (the join, in shared and devtool) and T448 (the phone); ADR 0075's Roads level as T449.
