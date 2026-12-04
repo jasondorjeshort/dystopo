@@ -83,6 +83,16 @@ class Footprint(val source: String, val built: String, val catalogue: String, va
             sb.append("# z: ").append(tiles.z).append('\n')
             sb.append("# tiles: ").append(tiles.size).append('\n')
             sb.append("# rows: ").append(tiles.rowCount).append('\n')
+            for (b in encodeBands(tiles)) sb.append(b).append('\n')
+            return sb.toString()
+        }
+
+        /**
+         * The body of the text form: one string per band of consecutive rows with the same spans, `y n x0 len [gap len]...`,
+         * in rising y (the class comment). T447's regions store each region's mask as these bands.
+         */
+        internal fun encodeBands(tiles: TileSet): List<String> {
+            val out = ArrayList<String>()
             // Each row's spans as the line's tail, then rows with equal tails joined into bands.
             val tails = sortedMapOf<Int, StringBuilder>()
             val lastX = HashMap<Int, Int>()
@@ -97,7 +107,7 @@ class Footprint(val source: String, val built: String, val catalogue: String, va
             var bandN = 0
             var bandTail = ""
             fun flush() {
-                if (bandN > 0) sb.append(bandY).append(' ').append(bandN).append(' ').append(bandTail).append('\n')
+                if (bandN > 0) out.add("$bandY $bandN $bandTail")
             }
             for ((y, t) in tails) {
                 val tail = t.toString()
@@ -111,7 +121,7 @@ class Footprint(val source: String, val built: String, val catalogue: String, va
                 }
             }
             flush()
-            return sb.toString()
+            return out
         }
 
         /** Reads the text form; throws [IllegalArgumentException] on a malformed line or a missing header key. */
@@ -133,10 +143,19 @@ class Footprint(val source: String, val built: String, val catalogue: String, va
             fun need(k: String) = header[k] ?: throw IllegalArgumentException("footprint header has no '$k'")
             require(need("format") == FORMAT.toString()) { "footprint format ${header["format"]}, this build reads $FORMAT" }
             val z = need("z").toIntOrNull()?.takeIf { it in 0..20 } ?: throw IllegalArgumentException("footprint z: ${header["z"]}")
+            val tiles = decodeBands(bands, z)
+            header["tiles"]?.let { require(it == tiles.size.toString()) { "footprint header says $it tiles, the rows hold ${tiles.size}" } }
+            header["rows"]?.let { require(it == tiles.rowCount.toString()) { "footprint header says $it rows, the body holds ${tiles.rowCount}" } }
+            return Footprint(need("source"), need("built"), need("catalogue"), tiles)
+        }
+
+        /** The rows of [bands] (each band's numbers, [encodeBands]' form) at zoom [z]; throws on a band out of order or range. */
+        internal fun decodeBands(bands: List<IntArray>, z: Int): TileSet {
             val max = (1 shl z) - 1
             val tiles = TileSet(z)
             var lastY = -1
             for (b in bands) {
+                require(b.size >= 4 && b.size % 2 == 0) { "footprint band: y n x0 len [gap len]..." }
                 val y0 = b[0]
                 val n = b[1]
                 require(y0 > lastY && n >= 1 && y0 + n - 1 <= max) { "footprint band at y $y0: rows out of order or outside z$z" }
@@ -152,9 +171,7 @@ class Footprint(val source: String, val built: String, val catalogue: String, va
                     k += 2
                 }
             }
-            header["tiles"]?.let { require(it == tiles.size.toString()) { "footprint header says $it tiles, the rows hold ${tiles.size}" } }
-            header["rows"]?.let { require(it == tiles.rowCount.toString()) { "footprint header says $it rows, the body holds ${tiles.rowCount}" } }
-            return Footprint(need("source"), need("built"), need("catalogue"), tiles)
+            return tiles
         }
     }
 }

@@ -13,12 +13,17 @@ import io.github.jasondorjeshort.dystopo.devtool.footprints.FootprintRaster
 import io.github.jasondorjeshort.dystopo.devtool.footprints.FootprintReader
 import io.github.jasondorjeshort.dystopo.devtool.footprints.FootprintReaders
 import io.github.jasondorjeshort.dystopo.devtool.footprints.MaskPng
+import io.github.jasondorjeshort.dystopo.devtool.footprints.NaturalEarthAdmin1
+import io.github.jasondorjeshort.dystopo.devtool.footprints.PolygonsTruth
+import io.github.jasondorjeshort.dystopo.devtool.footprints.RegionMasks
+import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.devtool.footprints.Snapshot
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.server.Caches
 import io.github.jasondorjeshort.dystopo.server.reportJson
 import io.github.jasondorjeshort.dystopo.sources.Footprint
 import io.github.jasondorjeshort.dystopo.sources.SourceRegistry
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import java.io.File
@@ -43,6 +48,10 @@ import java.time.Instant
  * bytes, the overstatement in km ([FootprintRaster.overstatement]) and the edge areas of the reader, each inside or
  * outside as expected; `--png` draws each mask over the country outlines to `out/footprints/<id>.png` and a close view
  * around each edge area that must be inside (`<id>-<area>.png`).
+ *
+ * T447: `--regions` builds the named regions instead (`shared/.../boundaries/Regions.kt`, [RegionMasks]) from Natural
+ * Earth's admin 1 in the cache (no request), with `--check` (the default) or `--write`; `--png` draws the measured states'
+ * masks and outlines at both zooms to `out/footprints/regions/`. [runRegions] says what it reports.
  */
 class FootprintsCommand : CliktCommand(name = "footprints") {
     override fun help(context: Context) =
@@ -56,10 +65,17 @@ class FootprintsCommand : CliktCommand(name = "footprints") {
     private val png by option("--png", help = "draw each mask over the country outlines to out/footprints/").flag()
     private val resources by option("--resources", help = "the shipped masks' folder").default(RESOURCES)
     private val outDir by option("--out", help = "where --png writes").default("out/footprints")
+    private val regions by option("--regions", help = "build the named regions (states and provinces) from Natural Earth admin 1 in the cache instead").flag()
+    private val naturalEarth by option("--natural-earth", help = "with --regions: natural_earth_vector.sqlite.zip (default: the cache's planetiler folder)")
+    private val regionsFile by option("--regions-file", help = "with --regions: the shipped file").default(REGIONS_RESOURCE)
 
     override fun run() {
         if (listOf(check, write, refresh).count { it } > 1) throw UsageError("choose one of --check, --write, --refresh")
         val mode = when { refresh -> "refresh"; write -> "write"; else -> "check" }
+        if (regions) {
+            if (refresh) throw UsageError("--regions reads the cache only: use --check or --write")
+            return runRegions(mode)
+        }
         val readers = only?.map { id -> FootprintReaders.byId(id.trim()) ?: throw UsageError("no reader '$id'; known: ${FootprintReaders.all.joinToString { it.id }}") }
             ?: FootprintReaders.all
         val http = if (refresh) CountingHttp(HttpRangeReader.USER_AGENT) else null
@@ -202,8 +218,126 @@ class FootprintsCommand : CliktCommand(name = "footprints") {
         return named.groupBy({ it.first }, { it.second })
     }
 
+    /**
+     * T447: the regions mode. Reads the admin 1 table once, prepares every row of a country past
+     * [RegionMasks.THRESHOLD_KM2], fits each of [RegionMasks.ZOOMS] to the budgets, measures the overreach at
+     * [RegionMasks.MEASURED], chooses the zoom ([RegionMasks.choose]) and compares the text with the shipped file (or
+     * writes it). Reports the input (path, bytes, version, rows; `requests` 0), the candidates near the threshold, per
+     * zoom the countries kept and left out, the threshold, both sizes and the overreach, then the shipped file's figures,
+     * the id fallbacks, the regions in two parts and `upToDate`.
+     */
+    private fun runRegions(mode: String) {
+        val t0 = System.nanoTime()
+        val input = File(naturalEarth ?: NaturalEarthAdmin1.defaultInput(Caches.root).path)
+        val table = NaturalEarthAdmin1.read(input)
+        val readMs = (System.nanoTime() - t0) / 1_000_000
+        val ids = NaturalEarthAdmin1.ids(table.rows)
+        val areas = RegionMasks.countryAreas()
+        // A row with no name (Natural Earth's unnamed remnants) has nothing to show in a list: left out, reported.
+        val unnamed = table.rows.filter { it.name.isEmpty() }
+        val byCountry = table.rows.filter { it.name.isNotEmpty() }.groupBy { it.country }
+        val candidates = areas.filter { (code, a) -> a > RegionMasks.THRESHOLD_KM2 && byCountry.containsKey(code) }
+        val noAdmin1 = areas.filter { (code, a) -> a > RegionMasks.THRESHOLD_KM2 && !byCountry.containsKey(code) }.keys.sorted()
+        val prepared = candidates.keys.associateWith { c -> byCountry.getValue(c).map { RegionMasks.prepare(it, ids.getValue(it)) } }
+        val headerBytes = RegionMasks.header(table.version, 10, 1000.0, RegionMasks.THRESHOLD_KM2, candidates.size, prepared.values.sumOf { it.size }).length
+        val measured = RegionMasks.MEASURED.mapNotNull { id -> prepared.values.flatten().firstOrNull { it.id == id } }
+        val fits = ArrayList<RegionMasks.Fit>()
+        val zoomRows = ArrayList<Map<String, Any?>>()
+        val overreach = HashMap<Int, Double>()
+        for (z in RegionMasks.ZOOMS) {
+            val lines = prepared.mapValues { (_, ps) -> ps.map { RegionMasks.line(it, z) } }
+            val fit = RegionMasks.fit(z, candidates, lines, headerBytes)
+            fits += fit
+            val states = measured.map { p ->
+                val m = RegionMasks.mask(p.polygons, z)
+                val o = FootprintRaster.overstatement(m, PolygonsTruth(p.polygons))
+                linkedMapOf("id" to p.id, "name" to p.row.name, "overreachKm" to Math.round(o.maxKm * 10) / 10.0, "tiles" to m.size, "tilesOutside" to o.tilesOutside)
+            }
+            overreach[z] = states.maxOfOrNull { it["overreachKm"] as Double } ?: Double.MAX_VALUE
+            zoomRows += linkedMapOf(
+                "z" to z, "countries" to fit.kept.size, "regions" to fit.lines.size, "thresholdKm2" to fit.thresholdKm2,
+                "leftOut" to fit.leftOut.map { linkedMapOf("code" to it, "name" to Countries.byCode(it)?.name, "areaKm2" to Math.round(areas.getValue(it)), "regions" to lines.getValue(it).size) },
+                "maskBytes" to fit.maskBytes, "outlineBytes" to fit.outlineBytes,
+                "withinBudget" to (fit.maskBytes <= RegionMasks.MASK_BUDGET && fit.outlineBytes <= RegionMasks.OUTLINE_BUDGET),
+                "maskBytesAllCandidates" to lines.values.flatten().sumOf { it.maskBytes.toLong() },
+                "outlineBytesAllCandidates" to lines.values.flatten().sumOf { it.outlineBytes.toLong() },
+                "measured" to states,
+            )
+        }
+        val chosen = RegionMasks.choose(fits, overreach)
+        val tolerance = RegionMasks.storedTolerance(chosen.lines)
+        val sorted = chosen.lines.sortedWith(compareBy({ it.prepared.row.country }, { io.github.jasondorjeshort.dystopo.boundaries.TextFold.fold(it.prepared.row.name) }, { it.prepared.id }))
+        val text = RegionMasks.header(table.version, chosen.z, tolerance, chosen.thresholdKm2, chosen.kept.size, sorted.size) +
+            sorted.joinToString("") { it.text + "\n" }
+        val file = File(regionsFile)
+        val shipped = file.takeIf { it.isFile }?.readText()
+        if (mode == "write") {
+            file.absoluteFile.parentFile.mkdirs()
+            file.writeText(text)
+        }
+        val now = if (mode == "write") text else shipped
+        val maskBytes = text.lineSequence().filter { it.isNotEmpty() && !it.startsWith("#") }.sumOf { it.substring(it.lastIndexOf('\t') + 1).toByteArray().size.toLong() }
+        val totalBytes = text.toByteArray().size.toLong()
+        val parsed = io.github.jasondorjeshort.dystopo.boundaries.Regions.parse(text)
+        // The outline against its mask: points every 0.01 degree along every edge that fall outside the mask's tiles.
+        val outside = parsed.associate { r -> r.id to RegionMasks.outlineOutsideMask(r.rings, r.mask) }.filterValues { it > 0 }
+        val report = linkedMapOf<String, Any?>(
+            "mode" to "regions-$mode",
+            "input" to linkedMapOf("path" to input.path, "bytes" to input.length(), "version" to table.version, "table" to NaturalEarthAdmin1.TABLE, "rows" to table.rows.size, "requests" to 0, "readMs" to readMs),
+            "rule" to linkedMapOf("thresholdKm2" to RegionMasks.THRESHOLD_KM2, "maskBudget" to RegionMasks.MASK_BUDGET, "outlineBudget" to RegionMasks.OUTLINE_BUDGET, "bufferTiles" to RegionMasks.BUFFER_TILES, "toleranceParameterM" to RegionMasks.TOLERANCE_M),
+            "candidates" to candidates.size,
+            "nearThreshold" to areas.filter { it.value in 250_000.0..360_000.0 }.entries.sortedBy { it.value }.map { "${it.key} ${Math.round(it.value)}" },
+            "countriesWithoutAdmin1" to noAdmin1,
+            "unnamedRowsLeftOut" to unnamed.map { "${it.adm1} ${it.country}" },
+            "zooms" to zoomRows,
+            "shipped" to linkedMapOf(
+                "z" to chosen.z, "countries" to chosen.kept.size, "regions" to sorted.size, "thresholdKm2" to chosen.thresholdKm2,
+                "bytes" to totalBytes, "maskBytes" to maskBytes, "outlineBytes" to totalBytes - maskBytes,
+                "withinBudget" to (maskBytes <= RegionMasks.MASK_BUDGET && totalBytes - maskBytes <= RegionMasks.OUTLINE_BUDGET),
+                "toleranceM" to tolerance, "vertices" to parsed.sumOf { it.vertexCount }, "rings" to parsed.sumOf { it.rings.size },
+                "ringsDropped" to sorted.sumOf { it.prepared.droppedRings }, "outlineSamplesOutsideMask" to outside.values.sum(), "regionsWithOutlineOutsideMask" to outside.entries.sortedByDescending { it.value }.take(10).map { "${it.key} ${it.value}" },
+                "withoutType" to sorted.count { it.prepared.row.type.isEmpty() },
+                "idFallbacks" to sorted.count { it.prepared.id == it.prepared.row.adm1 },
+                "idFallbackExamples" to sorted.filter { it.prepared.id == it.prepared.row.adm1 }.take(5).map { "${it.prepared.id} ${it.prepared.row.iso ?: "(no iso)"}" },
+                "twoParts" to parsed.filter { it.crossesAntimeridian }.map { "${it.id} ${it.name}" },
+                "countriesKept" to chosen.kept,
+            ),
+            "file" to file.path,
+            "upToDate" to (now == text),
+        )
+        if (png) report["png"] = regionPngs(fits, prepared.values.flatten())
+        report["ms"] = (System.nanoTime() - t0) / 1_000_000
+        echo(reportJson.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(MiniJson.encode(report))))
+        if (mode == "check" && now != text) throw ProgramResult(1)
+    }
+
+    /** The measured states and the regions in two parts, mask and outline, at each zoom. */
+    private fun regionPngs(fits: List<RegionMasks.Fit>, all: List<RegionMasks.Prepared>): List<String> {
+        val out = ArrayList<String>()
+        val picks = all.filter { it.id in RegionMasks.MEASURED || io.github.jasondorjeshort.dystopo.boundaries.Regions.parts(it.rings).size > 1 }
+        for (f in fits) for (p in picks) {
+            val m = RegionMasks.mask(p.polygons, f.z)
+            val parts = io.github.jasondorjeshort.dystopo.boundaries.Regions.parts(p.rings)
+            for ((k, part) in parts.withIndex()) { // a region across 180 is drawn part by part, else its window is the world
+                val n = (1 shl f.z) - 1
+                val win = intArrayOf(
+                    (WebMercator.lonToX(part.west, f.z).toInt() - 3).coerceIn(0, n), (WebMercator.latToY(part.north, f.z).toInt() - 3).coerceIn(0, n),
+                    (WebMercator.lonToX(part.east, f.z).toInt() + 3).coerceIn(0, n), (WebMercator.latToY(part.south, f.z).toInt() + 3).coerceIn(0, n),
+                )
+                val across = maxOf(win[2] - win[0] + 1, win[3] - win[1] + 1)
+                val scale = (1400 / across).coerceIn(1, 48)
+                val suffix = if (parts.size > 1) "-part${k + 1}" else ""
+                val png = File(outDir, "regions/${p.id.replace(Regex("[^A-Za-z0-9-]"), "_")}-z${f.z}$suffix.png") // adm1 codes may hold ? and +
+                MaskPng.write(m, win, scale, emptyList(), "${p.id} ${p.row.name}$suffix: z${f.z}, ${m.size} tiles, buffer ${RegionMasks.BUFFER_TILES}", png, p.rings)
+                out += png.path
+            }
+        }
+        return out
+    }
+
     companion object {
         const val RESOURCES = "shared/src/commonMain/resources/footprints"
+        const val REGIONS_RESOURCE = "shared/src/commonMain/resources/boundaries/regions.txt"
 
         /** The budget (ADR 0079 survey of 2026-12-03): uncompressed bytes a source and for every mask together. */
         const val SOURCE_BUDGET = 60_000
