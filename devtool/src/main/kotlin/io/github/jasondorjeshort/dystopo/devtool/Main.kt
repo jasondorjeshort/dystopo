@@ -77,4 +77,7 @@ fun main(args: Array<String>) = useUtf8Output().let { Devtool() }
     // T420: spike, the roads draped over the Panorama's terrain (proposal 0080's measurements).
     .subcommands(PanoramaRoadsSpikeCommand())
     // end T420
+    // T446: the elevation footprints, z10 masks built from each provider's catalogue (ADR 0079 item 8).
+    .subcommands(FootprintsCommand())
+    // end T446
     .main(args)
