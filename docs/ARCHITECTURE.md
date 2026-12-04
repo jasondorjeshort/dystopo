@@ -77,7 +77,7 @@ the release smoke tour through a deep link, and the sync simulator. CI runs the 
 ## Where each topic is documented
 
 - Rules for agents (workflow, privacy, licences, debugging before the handover), with pointers: `CLAUDE.md`; the coordinator's standing rules: the `wave` skill; licences and sources: `.claude/rules/dependencies-and-sources.md`.
-- Where work stands now and next: `docs/HANDOFF.md` (imported into every session).
+- Where work stands now and next: `docs/HANDOFF.md` (read by a coordinator on start, resume and after a compaction; not imported).
 - Commands, debug routes, emulators, this machine's paths and ports, Windows quirks: `docs/reference/` (index `docs/reference/README.md`, one topic per file with a `verified:` date).
 - Decisions (ADRs, from 0020): `docs/design/decisions/` (index in its README); proposals for major choices before they become ADRs: `docs/design/proposals/` (created with the first one).
 - Hatchery's own decisions and the reference entries its hooks and skills cite: `docs/hatchery/` (base-owned, arrives with each update from Hatchery, never edited here; ADR 0037).

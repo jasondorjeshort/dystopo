@@ -1,11 +1,11 @@
 ---
-verified: 2026-12-03
+verified: 2026-12-04
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
 # Devtool commands
 
-Every command prints one JSON object to stdout and writes PNGs to `out/` (view them). The short list is in `CLAUDE.md`; `render --help` lists every render option.
+Every command prints one JSON object to stdout and writes PNGs to `out/` (view them). The commands for everyday use head the list below; `render --help` lists every render option.
 
 ## Requirements and command list
 

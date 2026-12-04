@@ -80,4 +80,4 @@ resume pointers are this project's.
 - Public places only; local pack names are aliases (the `wave` skill, Coordinator rules, Privacy at the coordinator too).
 - A fresh session must be able to resume from this file and the files it names: if you needed to
   know something to continue, it is here or one pointer away.
-- The pointer is checked, not assumed: `CLAUDE.md` names `docs/HANDOFF.md` with its read-on-start sentence; `docs/HANDOFF.md` and the files under `docs/handoff/` that import others still have every `@` line resolved by the post-edit hook and `policy.js --claude-check`. An `@` line that does not resolve loads nothing and says nothing.
+- The pointer is checked, not assumed: `CLAUDE.md` names `docs/HANDOFF.md` with its read-on-start sentence; any `@` line in `docs/HANDOFF.md` (or a file it imports) is still resolved by the post-edit hook and `policy.js --claude-check`. An `@` line that does not resolve loads nothing and says nothing.

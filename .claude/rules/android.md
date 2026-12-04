@@ -3,6 +3,8 @@ paths:
   - "androidApp/**"
   - "tools/android[-_]*"
   - "tools/test_android_*"
+  - "tools/sign-release.ps1"
+  - ".github/workflows/release.yml"
 ---
 
 # Android conventions

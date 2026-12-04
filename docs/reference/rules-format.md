@@ -16,8 +16,8 @@ Hatchery base (ADR 0020).
 | `docs.md` | `docs/**`, `CLAUDE.md` | Where a piece of text goes, size caps and exemptions, indexes, frontmatter |
 | `kotlin.md` | `**/*.kt`, `**/*.kts` | Platform boundaries, geodata conventions, tests and goldens, devtool and route conventions |
 | `trackdb.md` | the SQLDelight schema | Track database migrations, step by step |
-| `android.md` | `androidApp/**`, `tools/android[-_]*`, `tools/test_android_*` | Loopback token and debug routes, driving the app, no Wi-Fi gates, units, publishing |
-| `dependencies-and-sources.md` | build files, `gradle/**`, `sources.json`, `serverlib/**`, `devtool/**`, `androidApp/**`, `tools/*.py` | Permissive licences, the source registry, fair use of free shared sources |
+| `android.md` | `androidApp/**`, `tools/android[-_]*`, `tools/test_android_*`, `tools/sign-release.ps1`, `.github/workflows/release.yml` | Loopback token and debug routes, driving the app, no Wi-Fi gates, units, publishing |
+| `dependencies-and-sources.md` | build files, `gradle/**`, `sources.json`, `serverlib/**`, `devtool/**`, `server/**`, `tilebuild/**`, `androidApp/**`, `shared/src/**/sources/**` and `aircraft/**`, `tools/*.py` | Permissive licences, the source registry, fair use of free shared sources |
 
 Keep each rule short and concrete. Procedures belong in skills (`.claude/skills/`); decisions belong
 in ADRs (`docs/design/decisions/`); a rule is what to do and not do while editing matching files.

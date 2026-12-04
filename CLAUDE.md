@@ -1,7 +1,7 @@
 # Dystopo — notes for agents
 
 Open-source, offline-first topographic maps. This file holds the rules; facts, procedures and decisions are one pointer away.
-A coordinator session reads `docs/HANDOFF.md` (the current state) on start and resume; it is not imported, to keep it out of every other session's context.
+A coordinator session reads `docs/HANDOFF.md` (the current state) on start, on resume and after a compaction; it is not imported, to keep it out of every other session's context.
 **Process base:** shared with Hatchery (https://github.com/jasondorjeshort/hatchery); what Dystopo takes and what differs: ADR 0020; provenance, base line and departures: `docs/design/decisions/0038-adopted-from-hatchery-after-t121.md`. When a rule proves wrong in practice, fix it in the same sitting, say why in the commit message, and carry the fix back to Hatchery.
 The base's agreement sections are each replaced by a one-line pointer at this file's own section (imports below; files in `.claude/project/`, kept as imports because `policy.js --claude-check` requires each section imported or replaced).
 
@@ -31,7 +31,7 @@ Branch: main
 - JDK 21 is required (`JAVA_HOME` path in `docs/reference/machines.md`). `./gradlew check` runs all tests, goldens and the licence check (no device needed); every other command, `devtool` working directory and cache: `docs/reference/devtool-commands.md`.
 
 ## Android and dependencies (path-scoped rules, loaded when you touch the files)
-- `.claude/rules/android.md` (`androidApp/**`, `tools/android-*`): loopback token and debug routes, driving the app, no Wi-Fi gates, units, publishing.
+- `.claude/rules/android.md` (`androidApp/**`, `tools/android[-_]*`, `tools/test_android_*`, the release files): loopback token and debug routes, driving the app, no Wi-Fi gates, units, publishing.
 - `.claude/rules/dependencies-and-sources.md` (build files, `gradle/**`, `sources.json`, `serverlib/**`, `devtool/**`, `androidApp/**`, `tools/*.py`): the full text of the three rules kept below.
 
 ## Debug before you push
@@ -72,5 +72,7 @@ No new implementers at 75% of the 5-hour meter or at the 7-day hold `policy.json
 - **Dependencies must be permissively licensed** (MIT, BSD, Apache-2.0, EPL/EDL); no GPL or AGPL; LGPL only in `tilebuild`; don't copy code from other projects (`./gradlew check` enforces; detail `.claude/rules/dependencies-and-sources.md`).
 - **A new data source gets a `sources.json` registry entry first**, with licence and attribution.
 - **Fair use of free shared sources** (owner, 2026-12-02): keep to the published terms and courteous practice (own User-Agent, few parallel requests, caching, no forbidden bulk fetching); detail in the rule file above.
+- **Privacy beyond the hooks:** a place the owner asks about in chat may be a private term even if it is a famous summit; a local pack for a private place gets an alias name (the live server lists `out/` by file name); `out/` and the caches are regenerable, the signing key and `devtool.local.json` are not.
+- **The release key never changes and never enters the repo** (`.claude/rules/android.md`).
 - **Every feature must be agent-testable:** unit tests in `shared`, plus a devtool command or debug route that triggers it and reports results as JSON or PNG.
 - Commit as you go with descriptive messages. Don't amend pushed commits. The coordinator's own doc edits go straight to `main`; everything else goes through a task branch, a verifier and the coordinator's merge (above; no pull requests, ADR 0043).
