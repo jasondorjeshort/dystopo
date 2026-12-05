@@ -1,7 +1,8 @@
 ---
 date: 2026-12-05
-status: open
+status: resolved
 area: shared / elevation sources, the range-block cache
+promoted_to: docs/reference/code-layout.md
 ---
 
 # A range-cache cell kept its pre-republish blocks after T269, and a new block decoded as garbage
@@ -32,10 +33,24 @@ Grand Canyon area), then a counted rerun `-Only tour` after deleting that one ce
   cell) should have dropped this cell when the validator was first written, yet the October blocks were still there.
   A Windows delete that failed quietly, or a race, are both possible; neither was seen.
 - After deleting the folder the rerun `-Only tour` (`out/sweep-20261204-w54-rerunA`) rendered 66 of 66.
+- **T455, the answer (2026-12-05):** the legacy rule did fire; its deletes failed. A unit test of the pre-T455 code
+  with only the delete made swappable (`RangeCacheValidationTest`'s fixture: a legacy cell holding the header block
+  and tile 0, backdated, the file republished, every `.bin` delete failing) gives exactly the finding's state: the
+  new validator (`"b"`) beside the old `0-65536.bin` and tile block, tile 1 failing with `DataFormatException:
+  incorrect header check` (the deflate twin of the LZW error), and the next process reading the old tile 0 value
+  (1.0, not 101). The path: `drop` set only an in-memory `purgeBefore`; the reopened file's header read skipped the
+  leftover, fetched the new header, and `RangeCell.store`'s race path (the write refused because the name was taken)
+  returned the leftover as "the winner's bytes", so the old offsets came back and tile 1 was fetched at an old offset
+  from the new file and stored full length; at exit the mark was gone and the leftovers matched a current validator.
+  What held the files open on the second PC (another process on the shared cache, an indexer or a scanner) was not
+  seen.
+- The fix (`RemoteTiff.kt`): a drop whose deletes fail writes `refused.json`; blocks older than it are never read, a
+  leftover is never "the winner", the refusal survives the process and lifts when the last leftover is deleted; a
+  block not of the length asked for (bar the file's end by a known length) is not kept, and one on disk is deleted on
+  sight. `RangeValidation.json()` adds `legacyDrops`, `deleteFailures`, `cellsRefused`, `blocksRefused`. The length
+  check alone would not have caught this block (full length); the refusal does.
 
 ## Next
 
-A task: reproduce with a cell whose blocks predate a fresh validator (a unit test over `RangeCell` with a fake
-clock and a failing delete), make the legacy drop observable (log the drop and its failure), and decide whether
-`store` should check a block's length against the request. Other cells on either PC may predate their
-Last-Modified as well; a sweep of the cache by the same rule would list them.
+Other cells on either PC may still hold leftovers from a drop before T455 (no `refused.json` marks them): a sweep of
+the caches by the legacy rule would list them, or delete a cell by hand when a decode error names it.
