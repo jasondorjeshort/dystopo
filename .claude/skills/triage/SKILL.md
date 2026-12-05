@@ -184,7 +184,7 @@ and its three blocks is `docs/ideas/README.md`; read it first.
    - Already in the code: say so in the commit message and delete the file. This is the one
      deletion triage makes, and it is a fact about the tree.
 7. Append the block to the end of the file, below `## Open` if present. Keep the file under the
-   doc cap. Do not rewrite the idea above it. A block written on a file that carries `New:` lines
+   300-line guideline. Do not rewrite the idea above it. A block written on a file that carries `New:` lines
    takes them in and removes them, a first block included.
 8. Commit each file alone, through whoever the policy lets commit (`.claude/hooks/policy.json`;
    in the base that is the `runner`, via the `commit` skill), with a one-line subject naming the

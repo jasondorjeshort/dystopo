@@ -2,30 +2,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PostToolUse hook for the Write and Edit tools. Non-blocking: it never exits non-zero
 // and never denies. It returns hookSpecificOutput.additionalContext when an edit to CLAUDE.md,
-// .claude/agreement/*.md or .claude/project/*.md leaves a --claude-check FAIL (claudeCheck in
-// policy.js: sections, the 40 and 190 caps, unresolved imports), or an edited docs/**/*.md file
-// breaks a size cap or passes the 300 threshold without its [length:] marker, lacks required
+// .claude/agreement/*.md or .claude/project/*.md leaves a --claude-check FAIL or WARN (claudeCheck
+// in policy.js: sections and unresolved imports fail; the 40 and 190 guidelines and the handoff
+// total warn), or an edited docs/**/*.md file is over a size guideline (a handoff file's 40, the
+// handoff's 120 together, a stream's 6,000 bytes, what docs/HANDOFF.md loads from 4,800 bytes) or
+// passes the 300 threshold without its [length:] marker, lacks required
 // frontmatter, is missing from its directory index (or, in a queue directory listed on demand,
 // would list as ? in queue-list.js, or, an idea, has an entry line out of place, ADR 0026), or
 // names a repository path that does not exist, or an edited
 // .claude/skills/*/SKILL.md passes 500 lines, and it runs the formatter for the file's extension
-// if one is set. Every @
+// if one is set. After an edit of docs/HANDOFF.md or a docs/handoff/*.md in a tree whose map has
+// the marker line, it regenerates the map's block with handoff-map.js's generate() and says so,
+// and warns about the edited stream's Summary: line (ADR 0030). Every @
 // import is read by imports.js, the one parser; every queue file by queue-list.js's read().
 // Spec: docs/hatchery/decisions/0002-hook-specs.md section 2; policy: ADR 0006; CLAUDE.md: ADR 0016;
-// queue directories: ADR 0017.
+// queue directories: ADR 0017; the generated map: docs/hatchery/decisions/0030-handoff-map.md.
 // Test harness: node .claude/hooks/test-hooks.js
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const childProcess = require('child_process');
-const { load, matches, docCap, lineCount, overLimit, claudeCheck, DOCS_CAP, HANDOFF_CAP } = require('./policy');
+const { load, matches, docCap, lineCount, overLimit, claudeCheck, DOCS_CAP, HANDOFF_CAP, HANDOFF_TOTAL_CAP, HANDOFF_EARLY, hasMapMarker, handoffLines, streamBytesWarn, handoffLoaded, loadedWarn } = require('./policy');
 // The parser is loaded lazily and guarded, as policy.js loads it: a missing or broken imports.js
 // drops the import checks, never the hook's other messages, and never makes it exit non-zero.
 function resolve(root, file, opts) {
   try { return require('./imports').resolve(root, file, opts); } catch (_) { return []; }
 }
 function claudeLines(root) {
-  try { return claudeCheck(root, edit).lines; } catch (_) { return []; }
+  try { const c = claudeCheck(root, edit); return [...c.lines, ...c.warns]; } catch (_) { return []; }
+}
+// The map generator (ADR 0030) is loaded the same way: a missing or broken handoff-map.js drops the
+// regeneration and the Summary: warnings, never the hook's other messages. Required, never spawned.
+function handoffMap() {
+  try { return require('./handoff-map'); } catch (_) { return null; }
+}
+// What docs/HANDOFF.md loads, guarded like the parser it uses.
+function loadedLine(root) {
+  try { return loadedWarn(handoffLoaded(root), HANDOFF_EARLY); } catch (_) { return null; }
 }
 // The queue listing (ADR 0017) is loaded the same way, and only when a queue README carries a
 // Listed on demand: line: a missing or broken queue-list.js costs that check one line, never the
@@ -63,15 +76,15 @@ if (process.env.POST_EDIT_FORMATTERS_JSON) {
   try { Object.assign(FORMATTERS, JSON.parse(process.env.POST_EDIT_FORMATTERS_JSON)); } catch (_) { /* ignore */ }
 }
 
-// The per-file limits (DOCS_CAP, the 300 threshold a [length: <reason>] marker passes; HANDOFF_CAP
-// 40) and which applies are docCap and overLimit in policy.js, the one rule this hook and pusher
-// check 7 share.
-const HANDOFF_TOTAL_CAP = 120; // docs/HANDOFF.md plus every docs/handoff/*.md
+// The per-file size guidelines (DOCS_CAP, the 300 threshold a [length: <reason>] marker passes;
+// HANDOFF_CAP 40) and which applies are docCap and overLimit in policy.js, the one rule this hook and
+// pusher check 7 share; HANDOFF_TOTAL_CAP, the 120 of docs/HANDOFF.md plus every docs/handoff/*.md,
+// is there too. Each is a guideline (ADR 0030): the hook says so, nothing refuses.
 // .claude/skills/<name>/SKILL.md over this many lines (the whole file, as wc -l) is warned, never
 // failed, and has no marker (ADR 0023, item 5); a path matching edit.capExempt is not warned. The
 // docs rule does not load for skills, so the message carries its own guidance.
 const SKILL_THRESHOLD = 500;
-// The CLAUDE.md caps (40, and 190 loaded) are CLAUDE_MD_CAP and CLAUDE_LOADED_CAP in policy.js.
+// The CLAUDE.md guidelines (40, and 190 loaded) are CLAUDE_MD_CAP and CLAUDE_LOADED_CAP in policy.js.
 const INDEX_EXEMPT = new Set(['README.md', 'HANDOFF.md']);
 
 // True when the file starts with ---, closes with --- within the first 20 lines,
@@ -92,23 +105,37 @@ function readOr(file, fallback) {
   try { return fs.readFileSync(file, 'utf8'); } catch (_) { return fallback; }
 }
 
-function checkDocs(root, rel, abs) {
+// map is null outside the handoff files, else { marker, gen }: whether docs/HANDOFF.md has the
+// generated block's marker line, and handoff-map.js's generate() result (null when not run).
+function checkDocs(root, rel, abs, map) {
   const msgs = [];
-  const text = fs.readFileSync(abs, 'utf8');
+  const buf = fs.readFileSync(abs);
+  const text = buf.toString('utf8');
   const n = lineCount(text);
   const parts = rel.split('/');
   const base = parts[parts.length - 1];
+  const marker = !!(map && map.marker);
 
   const cap = docCap(edit, rel);
   if (cap === DOCS_CAP && overLimit(cap, n, text)) {
-    msgs.push(`post-edit: ${rel} is ${n} lines, over the ${cap}-line threshold without [length: <reason>] (ADR 0023, .claude/rules/docs.md). Ask what the doc is made of: cut an inventory or a settled deliberation, move rationale or a phase only some runs use one level deep; if it is one procedure read start to finish, or its length is the exact commands and checks a pass needs, put [length: <reason>] in its first 10 lines. Without it the pusher will refuse to push.`);
+    msgs.push(`post-edit: ${rel} is ${n} lines, over the ${cap}-line threshold without [length: <reason>] (ADR 0023, .claude/rules/docs.md). Ask what the doc is made of: cut an inventory or a settled deliberation, move rationale or a phase only some runs use one level deep; if it is one procedure read start to finish, or its length is the exact commands and checks a pass needs, put [length: <reason>] in its first 10 lines. Nothing refuses it; the pusher reports it.`);
   }
-  if (cap === HANDOFF_CAP && n > cap) {
-    msgs.push(`post-edit: ${rel} is ${n} lines; cap is ${cap}. Move detail to docs/ideas/ or a finding.`);
+  // The map's 40 counts its hand-written lines, up to the marker line (ADR 0030, item 7).
+  const hn = rel === 'docs/HANDOFF.md' ? handoffLines(text) : n;
+  if (cap === HANDOFF_CAP && hn > cap) {
+    msgs.push(`post-edit: ${rel} is ${hn} lines; guideline ${cap}. Trim it, or split the stream (.claude/skills/handoff/size.md).`);
   }
   const isStream = parts.length === 3 && parts[1] === 'handoff';
   const isHandoff = rel === 'docs/HANDOFF.md' || isStream;
-  if (isHandoff) {
+  if (isStream) {
+    const w = streamBytesWarn(rel, buf.length);
+    if (w) msgs.push(w);
+    // The edited stream's Summary: warnings, where the map is generated from them.
+    const mine = map && map.gen && Array.isArray(map.gen.entries) ? map.gen.entries.find((e) => e.rel === rel) : null;
+    if (mine) msgs.push(...mine.warns);
+  }
+  // The 120 together is not counted for a map with the marker, whose streams do not load.
+  if (isHandoff && !marker) {
     let total = n;
     const others = [];
     if (rel !== 'docs/HANDOFF.md') others.push(path.join(root, 'docs', 'HANDOFF.md'));
@@ -119,8 +146,13 @@ function checkDocs(root, rel, abs) {
     } catch (_) { /* no split directory */ }
     for (const f of others) total += lineCount(readOr(f, ''));
     if (total > HANDOFF_TOTAL_CAP) {
-      msgs.push(`post-edit: the handoff loads ${total} lines in total (docs/HANDOFF.md plus docs/handoff/*.md); cap is ${HANDOFF_TOTAL_CAP}. Close a stream or trim.`);
+      msgs.push(`post-edit: the handoff loads ${total} lines in total (docs/HANDOFF.md plus docs/handoff/*.md); guideline ${HANDOFF_TOTAL_CAP}. Close a stream or trim.`);
     }
+  }
+  // What docs/HANDOFF.md loads with its imports, from four fifths of the guideline (ADR 0030, item 6).
+  if (isHandoff) {
+    const w = loadedLine(root);
+    if (w) msgs.push(w);
   }
   if (parts.length === 3 && parts[1] === 'findings' && base !== 'README.md' &&
       !hasFrontmatter(text, ['date', 'status', 'area'])) {
@@ -136,9 +168,10 @@ function checkDocs(root, rel, abs) {
   // carries the marker is listed on demand instead (ADR 0017): no index check, the parser warning.
   const queue = !isStream && parts.length === 3 && !INDEX_EXEMPT.has(base) ? queueLines(root, rel, abs, parts[1]) : null;
   if (isStream) {
-    // docs/handoff/ has no README: a stream is listed when the map imports it.
-    const map = resolve(root, 'docs/HANDOFF.md', { hops: 1 }).map((i) => i.target);
-    if (!map.includes(rel)) {
+    // docs/handoff/ has no README: a stream is listed when the map imports it, or, in a map with
+    // the marker line, by the generated block, which lists every stream.
+    const imported = marker ? [rel] : resolve(root, 'docs/HANDOFF.md', { hops: 1 }).map((i) => i.target);
+    if (!imported.includes(rel)) {
       msgs.push(`post-edit: ${rel} is not imported by docs/HANDOFF.md. Add the line @handoff/${base} or delete the file.`);
     }
   } else if (parts.length === 3 && base === 'README.md') {
@@ -302,9 +335,27 @@ function main(raw) {
   const rel = inside ? relRaw.split(path.sep).join('/') : abs;
 
   const msgs = [];
-  if (inside && rel.startsWith('docs/') && rel.endsWith('.md')) msgs.push(...checkDocs(root, rel, abs));
-  if (inside && (rel === 'docs/HANDOFF.md' || /^docs\/handoff\/[^/]+\.md$/.test(rel))) {
+  const isHandoff = inside && (rel === 'docs/HANDOFF.md' || /^docs\/handoff\/[^/]+\.md$/.test(rel));
+  // In a tree whose map has the marker line, the block is regenerated from the streams first, so
+  // the checks below read the map as it now stands (ADR 0030, item 3; 0030-handoff-map.md, section 2).
+  let map = null;
+  if (isHandoff) {
+    map = { marker: hasMapMarker(readOr(path.join(root, 'docs', 'HANDOFF.md'), '')), gen: null };
+    const hm = map.marker ? handoffMap() : null;
+    if (hm && typeof hm.generate === 'function') {
+      try { map.gen = hm.generate(root); } catch (_) { /* dropped, never fatal */ }
+    }
+  }
+  if (inside && rel.startsWith('docs/') && rel.endsWith('.md')) msgs.push(...checkDocs(root, rel, abs, map));
+  if (isHandoff) {
     msgs.push(...missingImports(root, rel));
+    if (map.gen && map.gen.status === 'rewritten') {
+      msgs.push('post-edit: docs/HANDOFF.md stream lines regenerated from the streams (handoff-map.js); Read it again before editing it.');
+    }
+    // A map the script could not read or write stays stale: say so, never fail (exit 0 holds).
+    if (map.gen && map.gen.status === 'error') {
+      msgs.push(`post-edit: ${map.gen.error}; its stream lines were not regenerated. Fix that, then run: node .claude/hooks/handoff-map.js`);
+    }
   }
   // The project CLAUDE.md and the files it is built from: the same FAIL lines as pusher check 7's
   // policy.js --claude-check, for the whole tree, since an edit to one file can break another's line.

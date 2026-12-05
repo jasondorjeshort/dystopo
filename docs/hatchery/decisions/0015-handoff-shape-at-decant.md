@@ -1,7 +1,12 @@
 # 0015. Handoff shape at decant: chosen by writer count, not by a conflict count
 
 Date: 2026-10-16
-Status: accepted
+Status: accepted, superseded in part by 0030
+
+Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: item 4 (the index is a
+generated block of pointer lines, each carrying the stream's own `Summary:` line; the streams no
+longer load at start) and item 7 (the 40 and the 120, like every size, are guidelines that
+warn). The writer-count question, the switch day, fold-back and the absent README stand.
 
 Record: no proposal; a coordinator decision after the owner's objection to ADR 0014's trigger.
 Evidence: `docs/findings/2026-10-16-handoff-split-default.md` (the finding). Supersedes in part
@@ -103,4 +108,4 @@ Predictions (the trigger scan reads these; an outcome is recorded on the line):
 - Prediction, check by 2027-01-16: every project in the split shape indexes `docs/handoff/` by its
   map alone, with no `README.md` in that directory.
 - Prediction, check when the downstream project's next `update-from-hatchery` runs: its map plus
-  streams come under 120 by closing streams, with the cap unchanged.
+  streams come under 120 by closing streams, with the cap unchanged. Outcome 2026-12-04: failed, 1,184 lines across 30 streams, the total reported under a departure, not refused.

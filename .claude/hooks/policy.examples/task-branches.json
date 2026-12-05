@@ -12,7 +12,7 @@
     "deny": null,
     "staleSeconds": 7200,
     "whenStale": "allow",
-    "holdAdvice": "No new implementers. Finish work already in flight; a verifier for an already-launched task needs the owner's override. Otherwise wait for the reset or the owner's word."
+    "holdAdvice": "No new implementers. Finish work already in flight; a verifier for an already-launched task needs the owner's override. Otherwise wait for the reset or the owner's word. What follows per meter: .claude/skills/handoff/hold.md."
   },
   "edit": { "capExempt": ["docs/PLANNING.md", "docs/TASKS.md", "docs/SERVER.md"], "formatters": {} }
 }

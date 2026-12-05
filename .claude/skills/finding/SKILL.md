@@ -40,7 +40,7 @@ finding from the handoff's Open findings, as Resolve step 3 does.
 
 ## Rules
 
-- Cap 150 lines; link to logs rather than pasting them. Large evidence stays in `out/` (gitignored) or
+- Guideline 150 lines; link to logs rather than pasting them. Large evidence stays in `out/` (gitignored) or
   in the report.
 - Paste rule (Hatchery's ADR 0018): command output goes in as classes, counts and `file:line`,
   scrubbed. A value that would itself be a hit (a home path with a user segment, an email, a name, a

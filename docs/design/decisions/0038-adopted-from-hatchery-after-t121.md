@@ -3,7 +3,7 @@
 Date: 2026-10-21
 Status: accepted
 
-Hatchery base: 60072884005cdd8ffbd62210a6214b9382cfd7e7 (living line, bumped by update-from-hatchery; last 2026-11-26)
+Hatchery base: 173bf9cf7e792f09e6fb416835f2d8c529836957 (living line, bumped by update-from-hatchery; last 2026-12-05)
 Mechanism: Hatchery ADR 0016 (update by patch over the base-owned set, read from `.claude/hooks/ownership.json` at the base commit), its ADR 0019 (the carry-back channel), and for the adoption itself ADR 0020 here and Hatchery ADR 0004.
 
 Record: T120 (PR #7) and T121 (PR #9) in `docs/TASKS.md` and their 2026-10-21 entries in the
@@ -74,8 +74,8 @@ here).
   has a one-paragraph file `.claude/project/<section>.md` naming the replaced file and pointing at
   the section of `CLAUDE.md` that holds this project's rule; `CLAUDE.md` imports the ten and keeps
   its own text, so `node .claude/hooks/policy.js --claude-check` passes. `edit.capExempt` names
-  `CLAUDE.md` exactly, which lifts the base's 40-line and 190-loaded caps (the rule here stays under
-  130 lines, ADR 0020).
+  `CLAUDE.md` exactly, which silences the base's 40-line and 190-loaded guidelines (warnings since
+  Hatchery ADR 0030; the rule here stays under 130 lines, ADR 0020).
 - **Updating.** The `update-from-hatchery` skill as the base writes it, from the line above, run
   with `--exclude '.claude/skills/brief/template.md'` (a deleted file the base still edits; a skill
   file is a row, never an exclude). A conflict on a rowed path keeps the project text with the base's
@@ -95,7 +95,9 @@ goes. Carry-back is an idea file in Hatchery, the Hatchery commit or ADR that to
 2026-10-23 through the `carry-back` skill, awaiting Hatchery's landing: CB1's skip and the handoff
 skill's no-process-ids rule; the ownership map's project-side list became a request for Hatchery's
 queue instead (its row). Closed by the update of 2026-11-25: the two PV rows (Hatchery ADR 0020) and
-the `triage` row (landed there as b43ff36, in the shape of Hatchery ADR 0026).
+the `triage` row (landed there as b43ff36, in the shape of Hatchery ADR 0026). Closed by the update
+of 2026-12-05 (run once with `--exclude '.claude/rules/README.md'`): the `rules-format.md` row, as
+Hatchery ADR 0030 item 10 moved that README to `docs/hatchery/reference/claude-rules.md`.
 
 | Path | Reason | Carry-back |
 |---|---|---|
@@ -105,8 +107,7 @@ the `triage` row (landed there as b43ff36, in the shape of Hatchery ADR 0026).
 | `.claude/hooks/policy.json` (`git.push`) | excluded from updates, so a project file, but rowed for the carry-back channel: `git.push.branches` and `forceWithLease` name `carry-back/*` beside `task/*`, which the `carry-back` skill's Send needs (step 6) (T129) | none: the base default allows every branch, so there is nothing to carry back |
 | `.claude/hooks/ownership.json` | `projectOwned` names this project's modules, tooling, build files and the `docs/` files outside the listed folders, so fitness check O1 passes; the base's `$comment` target is kept (T121) | none as a branch: a project-side list would change the map's schema, a promised surface of Hatchery's ADR 0016, so the request (O1 and A1 skipping by the two-part test, or the list through a proposal there) waits in `docs/ideas/2026-10-23-hatchery-ownership-check-in-project-trees.md` for a Hatchery-rooted session to file |
 | `docs/hatchery/` | taken whole and never edited; this project's own ADRs, proposals and findings stay in `docs/design/decisions/`, `docs/design/proposals/` and `docs/findings/`, as the base's `adr` skill has every tree but Hatchery do: a row, not a move (T121) | none |
-| `docs/reference/rules-format.md` (was `.claude/rules/README.md`, moved 2026-12-04) | this project's rules table (`kotlin.md`, `trackdb.md`) | Hatchery is fixing this in the base (decided 2026-12-04: the base's `.claude/rules/README.md` is to stop loading every session); until it lands, the next `update-from-hatchery` must exclude or reconcile `.claude/rules/README.md` (this project moved it to `reference/rules-format.md`) |
-| `.claude/rules/docs.md` | this project's exemptions, indexes, places rule and ideas line; the base's new lines folded in by hand (2026-11-25: the Queues section of Hatchery ADR 0026 and the path check's placeholders; 2026-11-26: the `For the base: ` ideas bullet of Hatchery ADR 0028), its gate sentences (pusher check 7, the reviewer) rewritten for a tree without a pusher: the post-edit hook warns and `--cap-check` fails | none |
+| `.claude/rules/docs.md` | this project's exemptions, indexes, places rule and ideas line; the base's new lines folded in by hand (2026-11-25: the Queues section of Hatchery ADR 0026 and the path check's placeholders; 2026-11-26: the `For the base: ` ideas bullet of Hatchery ADR 0028; 2026-12-05: the size section's principle of Hatchery ADR 0030, sizes warn and nothing refuses), its gate sentences (pusher check 7, the reviewer) rewritten for a tree without a pusher: the post-edit hook and `--cap-check` warn, the verifier checks the marker's reason | none |
 | `.claude/settings.json` | mixed by the map: exec-form hooks, this project's permissions (ADR 0035); T190 adds `emulator-lock.js` beside `git-guard.js` under `PreToolUse` `Bash|PowerShell` and `emulator-stop.js` under `SubagentStop` (timeout 120 s), the emulator cap | none (the settings stay mixed; the two hooks are the project's) |
 | `.claude/hooks/policy.js` (`emulators`), `.claude/hooks/policy.schema.json`, `.claude/hooks/test-hooks.js` (PS2's fixture) | T190: the schema throws on an unknown key, so the project's `emulators` block (`max` an integer from 1, `lockDir` text; defaults 2 and `~/.dystopo/emulators`) needs a line in `DEFAULTS`, `TYPES` (`count`) and `SCHEMA`; since the update of 2026-11-25 the base's schema check (group PS) also needs the block's keys recorded in `policy.schema.json` and given in the pre-0025 fixture | Hatchery: a project-extension section the loader passes through without a schema edit (for example a `project` key whose members a project's own scripts check), so a project key no longer forks `policy.js` |
 | `.claude/hooks/emulator-lock.js`, `.claude/hooks/emulator-stop.js`, `.claude/hooks/test-hooks.js` (EL01 to EL15, ES01 to ES08) | T190: the emulator cap's two hooks (a raw-boot tripwire and claims at `PreToolUse`, the stop by the lock's PID at `SubagentStop`) live under the base-owned `.claude/hooks/` beside the scripts they reuse (`policy.js`, `shell-parse.js`), with their cases in the base's harness | Hatchery: the `SubagentStop` input fields seen on Claude Code 2.1.316 (`agent_id`, `agent_type`, `agent_transcript_path`, `background_tasks`) for its hook spec; the hooks themselves stay the project's |
@@ -115,7 +116,7 @@ the `triage` row (landed there as b43ff36, in the shape of Hatchery ADR 0026).
 | `.claude/skills/adr/SKILL.md` | numbering from 0020, the index in `decisions/README.md`, the PLANNING pointer | none |
 | `.claude/skills/brief/SKILL.md`, `brief/template.md` (deleted) | rewritten around the implementer, verifier and chore templates; the base's template is not taken; T296 (2026-11-16): a Haiku-class verifier when a task's Done when is wholly in its Checks block (`SKILL.md` step 1, `verifier.md`, `implementer.md`); T375 (2026-11-26): `implementer.md` and `verifier.md` each name `android-emu.ps1 -WaitForSlot 60` and say that a wait longer than ten minutes runs as a background command | the Checks block and the Haiku-class verifier, once a wave has used them; the wait for a shared resource as a template line, reported to the base as an idea titled `For the base: ` (no carry-back branch, the owner, 2026-11-26) |
 | `.claude/skills/finding/SKILL.md` | the board as a destination, evidence in `out/` | none |
-| `.claude/skills/handoff/SKILL.md` | resume pointers, `push-verified.sh`, no process ids (owner, 2026-10-17), the single-file shape; the base's new lines folded in by hand (2026-11-26: step 5's offer after an update from the base, Hatchery ADR 0028) | `carry-back/handoff-no-process-ids` at 22cb15f (sent 2026-10-23: the no-process-ids step and the Now line of the template) |
+| `.claude/skills/handoff/SKILL.md` | resume pointers, `push-verified.sh`, no process ids (owner, 2026-10-17), the single-file shape; the base's new lines folded in by hand (2026-11-26: step 5's offer after an update from the base, Hatchery ADR 0028; 2026-12-05: the header and step 4 against `size.md`, step 1's `hold.md` pointer with the `wave` skill winning, Hatchery ADR 0030) | `carry-back/handoff-no-process-ids` at 22cb15f (sent 2026-10-23: the no-process-ids step and the Now line of the template) |
 | `.claude/skills/proposal/SKILL.md`, `brief-critic.md` | this project's constraints and the task-driven flow | none |
 | `LICENSE` | this project's licence; the base's GPL text is never taken | none |
 | `.claude/project/this-agreement.md` | replaces `this-agreement`: the Process base paragraph of `CLAUDE.md` | none |
@@ -128,7 +129,7 @@ the `triage` row (landed there as b43ff36, in the shape of Hatchery ADR 0026).
 | `.claude/project/one-review.md` | replaces `one-review`: the verifier per PR | none |
 | `.claude/project/git.md` | replaces `git`: implementers commit and push `task/*`, ADR 0036 integration | none |
 | `.claude/project/licensing.md` | replaces `licensing`: permissive dependencies only, no SPDX headers | none |
-| `.claude/hooks/usage-gate.js` (a resume at HOLD), `.claude/hooks/agent-meter.js` (`launchedBelow`, `appendResume`), `.claude/hooks/test-hooks.js` (RS01 to RS13) | T376 (the owner, 2026-11-26: "Resumes pass, new agents wait"; ADR 0035's amendment): at HOLD only, a `SendMessage` to an agent id whose `agent-<id>.meta.json` in the session's `subagents/` folder (from the payload's `transcript_path`) names a `tool_use_id` with exactly one `launch` line in the session's `agents.tsv`, both readings under their holds, passes with a note and a `resume` line; every gap is the base's refusal; the deny line, `Agent` and `Workflow` unchanged | none as a branch (the owner, 2026-11-26: a report, and Hatchery's agent researches and integrates): `docs/ideas/2026-11-26-for-the-base-a-resume-of-launched-work-passes-the-hold.md`, which suggests a policy key in the base's schema for the rule |
+| `.claude/hooks/usage-gate.js` (a resume at HOLD), `.claude/hooks/agent-meter.js` (`launchedBelow`, `appendResume`), `.claude/hooks/test-hooks.js` (RS01 to RS13) | T376 (the owner, 2026-11-26: "Resumes pass, new agents wait"; ADR 0035's amendment): at HOLD only, a `SendMessage` to an agent id whose `agent-<id>.meta.json` in the session's `subagents/` folder (from the payload's `transcript_path`) names a `tool_use_id` with exactly one `launch` line in the session's `agents.tsv`, both readings under their holds, passes with a note and a `resume` line; every gap is the base's refusal; the deny line, `Agent` and `Workflow` unchanged; the cases expect the base's deny text with the `SendMessage` sentence after its `hold.md` pointer (2026-12-05, Hatchery ADR 0030) | none as a branch (the owner, 2026-11-26: a report, and Hatchery's agent researches and integrates): `docs/ideas/2026-11-26-for-the-base-a-resume-of-launched-work-passes-the-hold.md`, which suggests a policy key in the base's schema for the rule |
 
 ## Consequences
 

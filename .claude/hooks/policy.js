@@ -20,24 +20,31 @@
 // Debug: node .claude/hooks/policy.js [file]  prints the effective policy, or the error and exit 1.
 // CLAUDE.md check: node .claude/hooks/policy.js --claude-check  checks CLAUDE.md in the current
 // directory and the files it loads (ADR 0016; docs/hatchery/decisions/0016-update-procedure.md,
-// Checks): every .claude/agreement/<s>.md imported or replaced once, every .claude/project/<s>.md
-// replacing a section, CLAUDE.md at most CLAUDE_MD_CAP lines and loading at most CLAUDE_LOADED_CAP
-// (the handoff chain excepted), and every @ import from CLAUDE.md and the handoff files resolving.
-// One FAIL line per problem (a directory target included), exit 1 on any, a malformed policy
-// included; imports outside the root are listed in one "info: <n> imports outside the repository,
-// not counted: ..." line, never
-// failed; the last stdout line is
-// always "claude-check: <n> files, <m> FAIL". post-edit.js prints the same FAIL lines; the parser
-// is imports.js.
-// Cap check: node .claude/hooks/policy.js --cap-check <listfile>  reads a newline list of
-// repo-relative docs paths (relative to the current directory) and prints one FAIL per file over
-// its docCap: "FAIL <path>: <n> lines, cap 40" for a handoff file, "FAIL <path>: <n> lines, over
-// 300 without [length: <reason>]" for any other doc over the threshold that lacks the marker
-// (hasLengthMarker; ADR 0023), a marked one passing; exit 1 on any FAIL, a malformed
-// policy or an unreadable file included (a listed file absent from the working tree is skipped),
-// else 0. The last stdout line is always "cap-check: <N> files, <M> over cap" (N files checked
-// against a cap, M FAIL lines), on every exit: a run without it is a failed run (an older policy.js
-// that does not know the flag, a crash). Pusher check 7 runs it; post-edit.js uses docCap.
+// Checks, superseded in part by ADR 0030): structure, each a FAIL: every .claude/agreement/<s>.md imported or replaced once, every
+// .claude/project/<s>.md replacing a section, and every @ import from CLAUDE.md and the handoff
+// files resolving (a directory target included); sizes, each a WARN that changes no exit code (ADR
+// 0030): CLAUDE.md over CLAUDE_MD_CAP lines or loading over CLAUDE_LOADED_CAP (the handoff
+// chain excepted), the handoff files over HANDOFF_TOTAL_CAP lines together (not for a map with the
+// generated block's marker line), and docs/HANDOFF.md loading over HANDOFF_BYTES with what it
+// imports; for a map with the marker, the stale and malformed lines of handoff-map.js --check, as
+// WARN (ADR 0030, item 4; check() in handoff-map.js, a guarded require). Exit 1 on any
+// FAIL, a malformed policy included; imports outside the root are listed in one "info: <n> imports
+// outside the repository, not counted: ..." line, never failed. The WARN lines print after the FAIL
+// lines and before the last stdout line, which is always "claude-check: <n> files, <m> FAIL" (m
+// counts FAIL lines only). post-edit.js prints the same lines; the parser is imports.js.
+// Size check: node .claude/hooks/policy.js --cap-check <listfile>  reads a newline list of
+// repo-relative docs paths (relative to the current directory) and prints one WARN per guideline
+// a file is over (ADR 0030: sizes guide, they never refuse): "WARN <path>: <n> lines;
+// guideline 40. ..." for a handoff file (the map's lines counted up to its marker line), "WARN
+// <path>: <n> bytes; guideline 6000. ..." for a docs/handoff/*.md over HANDOFF_BYTES (with the split
+// point named over twice it), "WARN <path>: <n> lines, over 300 without [length:
+// <reason>]. ..." for any other doc over the threshold that lacks the marker (hasLengthMarker; ADR
+// 0023), a marked one printing nothing. A FAIL is kept for what stops the check itself: a malformed
+// policy or an unreadable list or file (a listed file absent from the working tree is skipped).
+// Exit 1 only on a FAIL, 2 on a usage error, else 0. The last stdout line is always "cap-check: <N>
+// files, <W> over guideline, <F> FAIL" (N files checked against a guideline, W WARN lines, F FAIL
+// lines), on every exit: a run without it is a failed run (an older policy.js that does not know
+// the flag, a crash). Pusher check 7 runs it; post-edit.js uses docCap.
 // Schema: node .claude/hooks/policy.js --schema  prints one JSON object, keys sorted, "<dotted key>":
 // { "type": <name in TYPES>, "default": <base value> } per leaf of SCHEMA. policy.schema.json beside
 // this file records it ({ "$comment", "keys" }) and is regenerated in any commit that changes the
@@ -83,7 +90,7 @@ const DEFAULTS = {
     // gate is about to deny at HOLD, its stdout read as the `cswap list --json` contract, to name
     // another account with room. timeoutSeconds defaults to 15 when the object omits it.
     pool: null,
-    holdAdvice: 'Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report.',
+    holdAdvice: 'Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report; what follows per meter: .claude/skills/handoff/hold.md.',
     denyAdvice: 'Stop all work, run the handoff skill, commit WIP from the main session, end the turn.',
   },
   edit: {
@@ -432,14 +439,88 @@ function matches(patterns, name) {
   return patterns.some((p) => new RegExp(`^${p.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(name));
 }
 
-// Doc size limits (ADR 0002, ADR 0014, ADR 0023, .claude/rules/docs.md). docCap(edit, rel) is the
-// limit for one docs/ path, rel from the root with forward slashes: HANDOFF_CAP (40, hard) for
-// docs/HANDOFF.md and docs/handoff/*.md whatever edit.capExempt says; null (none) under
-// docs/design/proposals/ or matching edit.capExempt; else DOCS_CAP, the 300-line threshold, which a
-// doc passes over only with the [length: <reason>] marker (hasLengthMarker). The post-edit hook and
-// pusher check 7 both read it, so they agree.
+// Doc size guidelines (ADR 0002, ADR 0014, ADR 0023, ADR 0030, .claude/rules/docs.md): crossing one
+// prints a WARN and refuses nothing. docCap(edit, rel) is the guideline for one docs/ path, rel from
+// the root with forward slashes: HANDOFF_CAP (40) for docs/HANDOFF.md and docs/handoff/*.md whatever
+// edit.capExempt says; null (none) under docs/design/proposals/ or matching edit.capExempt; else
+// DOCS_CAP, the 300-line threshold, over which a doc warns unless it carries the [length: <reason>]
+// marker (hasLengthMarker). The post-edit hook and pusher check 7 both read it, so they agree.
 const DOCS_CAP = 300;
 const HANDOFF_CAP = 40;
+// docs/HANDOFF.md plus every docs/handoff/*.md together; a WARN from --claude-check and the hook,
+// not counted for a map with the marker line, whose streams do not load (ADR 0030, item 7).
+const HANDOFF_TOTAL_CAP = 120;
+// Bytes, as wc -c counts them (ADR 0030, item 6; 0030-handoff-map.md, section 3): a stream warns
+// over HANDOFF_BYTES and gets the split text over twice it; what docs/HANDOFF.md loads warns over
+// it at push and from four fifths of it at an edit of a handoff file. Silenced by nothing, like
+// the handoff 40.
+const HANDOFF_BYTES = 6000;
+const STREAM_PATH = /^docs\/handoff\/[^/]+\.md$/;
+// The marker line's start (0030-handoff-map.md, section 1): the first line outside a fenced block
+// that starts with it. handoff-map.js's markerIndex() finds it and this file uses that; the copy of
+// the prefix and the loop below, on imports.js's fence rule, hold when the script does not load.
+// Read lazily, so the guard, which needs only load(), never depends on either.
+const MAP_MARKER_PREFIX = 'Streams (generated by node .claude/hooks/handoff-map.js';
+// The rows of the map (CR dropped, a BOM dropped) and the 0-based index of its marker line, or -1.
+function markerAt(text) {
+  const t = String(text);
+  const rows = (t.charCodeAt(0) === 0xfeff ? t.slice(1) : t).replace(/\r/g, '').split('\n');
+  try {
+    const i = require('./handoff-map').markerIndex(t);
+    if (Number.isInteger(i)) return { rows, i };
+  } catch (_) { /* the loop below */ }
+  let fenceOf = () => null;
+  try { fenceOf = require('./imports').fenceOf; } catch (_) { /* no fences known */ }
+  let fence = null;
+  const i = rows.findIndex((l) => {
+    const f = fenceOf(l);
+    if (fence !== null) {
+      if (f && f.ch === fence.ch && f.len >= fence.len && f.rest.trim() === '') fence = null;
+      return false;
+    }
+    if (f) { fence = { ch: f.ch, len: f.len }; return false; }
+    return l.startsWith(MAP_MARKER_PREFIX);
+  });
+  return { rows, i };
+}
+const hasMapMarker = (text) => markerAt(text).i >= 0;
+// The lines of docs/HANDOFF.md its 40 counts (as wc -l): up to and including the marker line when
+// the map has one, else all of them. The generated block is watched by the loaded bytes instead.
+function handoffLines(text) {
+  const { rows, i } = markerAt(text);
+  if (i < 0) return lineCount(text);
+  return i + 1 < rows.length ? i + 1 : i; // a marker on the last line without a newline is not counted by wc -l
+}
+// The WARN for a stream of n bytes at rel, or null.
+function streamBytesWarn(rel, n) {
+  if (n > 2 * HANDOFF_BYTES) return `WARN ${rel}: ${n} bytes; guideline ${HANDOFF_BYTES}, split point ${2 * HANDOFF_BYTES}. Split it by workstream, or move its dated record to docs/reference/ and findings (.claude/skills/handoff/size.md).`;
+  if (n > HANDOFF_BYTES) return `WARN ${rel}: ${n} bytes; guideline ${HANDOFF_BYTES}. Trim: done work out (git has it), evidence to a finding, standing facts to docs/reference/, later work to docs/ideas/ (.claude/skills/handoff/size.md).`;
+  return null;
+}
+// What docs/HANDOFF.md loads: { bytes, k }, bytes its own plus those of every file inside the root
+// its @ lines reach at any hop (imports.js; each counted once), k the count of those files; null
+// when the map cannot be read.
+function handoffLoaded(root) {
+  const { resolve, absOf } = require('./imports');
+  let bytes;
+  try { bytes = fs.statSync(absOf(root, 'docs/HANDOFF.md')).size; } catch (_) { return null; }
+  const seen = new Set();
+  for (const i of resolve(root, 'docs/HANDOFF.md')) {
+    if (i.outside || !i.exists || i.target === 'docs/HANDOFF.md' || seen.has(i.target)) continue;
+    seen.add(i.target);
+    try { bytes += fs.statSync(absOf(root, i.target)).size; } catch (_) { /* vanished */ }
+  }
+  return { bytes, k: seen.size };
+}
+// The loaded-bytes WARN for handoffLoaded's result, or null: over HANDOFF_BYTES at push, from
+// `from` bytes when given (the hook passes HANDOFF_EARLY).
+const HANDOFF_EARLY = HANDOFF_BYTES * 4 / 5;
+function loadedWarn(l, from) {
+  if (!l || (from === undefined ? l.bytes <= HANDOFF_BYTES : l.bytes < from)) return null;
+  return l.k > 0
+    ? `WARN docs/HANDOFF.md: loads ${l.bytes} bytes with the ${l.k} files it imports; guideline ${HANDOFF_BYTES}. Replace @handoff/ lines by the generated block (.claude/skills/handoff/split.md, Migrate).`
+    : `WARN docs/HANDOFF.md: loads ${l.bytes} bytes; guideline ${HANDOFF_BYTES}. Close finished streams, shorten Summary: clauses, or trim the single file (.claude/skills/handoff/size.md).`;
+}
 function docCap(edit, rel) {
   if (rel === 'docs/HANDOFF.md' || /^docs\/handoff\/[^/]+\.md$/.test(rel)) return HANDOFF_CAP;
   if (rel.startsWith('docs/design/proposals/') || matches(edit.capExempt, rel)) return null;
@@ -452,61 +533,74 @@ const lineCount = (text) => (text.match(/\n/g) || []).length; // same as wc -l
 const LENGTH_MARKER_LINES = 10;
 const hasLengthMarker = (text) => /\[length:[^\]\n]*[^\]\s][^\]\n]*\]/
   .test(text.replace(/\r/g, '').split('\n').slice(0, LENGTH_MARKER_LINES).join('\n'));
-// Whether a doc of n lines at rel breaks its limit: always over the handoff cap; over the threshold
-// only without the marker. text is read only in the second case.
+// Whether a doc of n lines at rel is over its guideline: always over the handoff 40; over the
+// threshold only without the marker. text is read only in the second case.
 function overLimit(cap, n, text) {
   if (cap === null || n <= cap) return false;
   return cap === HANDOFF_CAP || !hasLengthMarker(text);
 }
 
-// The project CLAUDE.md caps (ADR 0016): the file itself, and what it loads at every hop (itself and
-// each file reached once, docs/HANDOFF.md and its chain excepted, which keep the 120 of ADR 0014).
-// Lifted together, and only, by edit.capExempt holding the exact string CLAUDE.md; a pattern never
-// lifts them.
+// The project CLAUDE.md size guidelines (ADR 0016, ADR 0030: a WARN, never a FAIL): the file itself,
+// and what it loads at every hop (itself and each file reached once, docs/HANDOFF.md and its chain
+// excepted, which have the 120 of ADR 0014). Silenced together, and only, by edit.capExempt holding
+// the exact string CLAUDE.md; a pattern never silences them.
 const CLAUDE_MD_CAP = 40;
 const CLAUDE_LOADED_CAP = 190;
 const claudeCapsLifted = (edit) => edit.capExempt.includes('CLAUDE.md');
 
-// The --cap-check mode: returns { lines, code } so the CLI below only prints. A policy that does not
-// load is a FAIL here, never the defaults: the push must not pass on rules the project did not set.
-// files counts the listed files checked against a cap (exempt and deleted ones are not).
+// The --cap-check mode: returns { lines, warns, files, code } so the CLI below only prints. lines are
+// the FAIL lines (the check could not run or read), warns the WARN lines (a size over its guideline,
+// ADR 0030), and code is 1 only when lines is not empty. A policy that does not load is a FAIL here,
+// never the defaults: the check must not pass on rules the project did not set. files counts the
+// listed files checked against a guideline (exempt and deleted ones are not).
 function capCheck(listFile) {
   const r = load();
-  if (r.error) return { lines: [`FAIL policy: ${r.error}`], files: 0, code: 1 };
+  if (r.error) return { lines: [`FAIL policy: ${r.error}`], warns: [], files: 0, code: 1 };
   let list;
   try { list = fs.readFileSync(listFile, 'utf8'); } catch (e) {
-    return { lines: [`FAIL ${listFile}: cannot read the list (${e.message})`], files: 0, code: 1 };
+    return { lines: [`FAIL ${listFile}: cannot read the list (${e.message})`], warns: [], files: 0, code: 1 };
   }
   const out = [];
+  const warns = [];
   let files = 0;
   for (const rel of list.replace(/\r/g, '').split('\n').filter((l) => l !== '')) {
     const cap = docCap(r.policy.edit, rel);
     if (cap === null) continue;
-    let text;
-    try { text = fs.readFileSync(rel, 'utf8'); } catch (e) {
+    let buf;
+    try { buf = fs.readFileSync(rel); } catch (e) {
       // Listed but deleted in the working tree (a closed stream mid-update): no size to cap. The
       // pusher's own clean-tree check 1 stops before this matters; other read errors are a FAIL.
       if (e.code === 'ENOENT') continue;
       out.push(`FAIL ${rel}: cannot read (${e.code || e.message})`);
       continue;
     }
+    const text = buf.toString('utf8');
     files += 1;
-    const n = lineCount(text);
-    if (!overLimit(cap, n, text)) continue;
-    out.push(cap === HANDOFF_CAP ? `FAIL ${rel}: ${n} lines, cap ${cap}`
-      : `FAIL ${rel}: ${n} lines, over ${cap} without [length: <reason>]`);
+    // The map's 40 counts its hand-written lines, up to the marker line (ADR 0030, item 7).
+    const n = rel === 'docs/HANDOFF.md' ? handoffLines(text) : lineCount(text);
+    if (overLimit(cap, n, text)) {
+      warns.push(cap === HANDOFF_CAP
+        ? `WARN ${rel}: ${n} lines; guideline ${cap}. Trim it, or split the stream (.claude/skills/handoff/size.md).`
+        : `WARN ${rel}: ${n} lines, over ${cap} without [length: <reason>]. Cut, move or split it, or state the reason (.claude/rules/docs.md).`);
+    }
+    if (STREAM_PATH.test(rel)) {
+      const w = streamBytesWarn(rel, buf.length);
+      if (w) warns.push(w);
+    }
   }
-  return { lines: out, files, code: out.length ? 1 : 0 };
+  return { lines: out, warns, files, code: out.length ? 1 : 0 };
 }
 
 // The --claude-check lines for the tree at root, under the policy's edit block. Returns { lines,
-// info, files, code }: lines are the FAIL lines (post-edit.js prints them as they are), info the one
+// warns, info, files, code }: lines are the FAIL lines (structure), warns the WARN lines (sizes, ADR
+// 0030; post-edit.js prints both as they are), code 1 only when lines is not empty, info the one
 // "info: <n> imports outside the repository, not counted: ..." line or null (imports of ~/, absolute or ../ paths above the root
 // are never read, counted or failed), files the count of files read. imports.js is required here, not at the top, so the guard, which needs only load(),
 // never depends on it.
 function claudeCheck(root, edit) {
   const { resolve, absOf } = require('./imports');
   const lines = [];
+  const warns = [];
   const read = (rel) => { try { return fs.readFileSync(absOf(root, rel), 'utf8'); } catch (_) { return null; } };
   const mdIn = (dir) => {
     try {
@@ -530,14 +624,39 @@ function claudeCheck(root, edit) {
   }
   if (claude !== null && !claudeCapsLifted(edit)) {
     const n = lineCount(claude);
-    if (n > CLAUDE_MD_CAP) lines.push(`FAIL CLAUDE.md: ${n} lines, cap ${CLAUDE_MD_CAP}; lift: edit.capExempt naming CLAUDE.md`);
+    if (n > CLAUDE_MD_CAP) warns.push(`WARN CLAUDE.md: ${n} lines; guideline ${CLAUDE_MD_CAP}. Move a rule to the agreement or project file it belongs in, a fact to docs/reference/; silence: edit.capExempt naming CLAUDE.md`);
     const loaded = new Set(['CLAUDE.md']);
     for (const i of resolve(root, 'CLAUDE.md', { skip: ['docs/HANDOFF.md'] })) {
       if (i.exists && i.target !== 'docs/HANDOFF.md') loaded.add(i.target);
     }
     let total = 0;
     for (const f of loaded) { const t = read(f); if (t !== null) total += lineCount(t); }
-    if (total > CLAUDE_LOADED_CAP) lines.push(`FAIL CLAUDE.md: loads ${total} lines, cap ${CLAUDE_LOADED_CAP}; lift: edit.capExempt naming CLAUDE.md`);
+    if (total > CLAUDE_LOADED_CAP) warns.push(`WARN CLAUDE.md: loads ${total} lines; guideline ${CLAUDE_LOADED_CAP}. Move a procedure to a skill, a mechanism to docs/reference/, one pointer each; silence: edit.capExempt naming CLAUDE.md`);
+  }
+  // The handoff files together (ADR 0014's 120, a guideline since ADR 0030): docs/HANDOFF.md plus
+  // every docs/handoff/*.md, [length:] marker or not, whatever edit.capExempt says; not counted for
+  // a map with the marker line, whose streams do not load.
+  const map = read('docs/HANDOFF.md');
+  if (map === null || !hasMapMarker(map)) {
+    let total = 0;
+    for (const f of ['docs/HANDOFF.md', ...mdIn('docs/handoff').map((n) => `docs/handoff/${n}`)]) {
+      const t = read(f);
+      if (t !== null) total += lineCount(t);
+    }
+    if (total > HANDOFF_TOTAL_CAP) warns.push(`WARN handoff total: ${total} lines; guideline ${HANDOFF_TOTAL_CAP}. Close a stream or trim, or move to the generated map (.claude/skills/handoff/split.md, Migrate).`);
+  }
+  // What docs/HANDOFF.md loads, over HANDOFF_BYTES (ADR 0030, item 6), in either shape.
+  if (map !== null) {
+    const w = loadedWarn(handoffLoaded(root));
+    if (w) warns.push(w);
+  }
+  // The generated map (ADR 0030, item 4): handoff-map.js's --check lines, stale and malformed
+  // lines as WARN, never a FAIL. A guarded require: a tree without the script prints none.
+  if (map !== null && hasMapMarker(map)) {
+    try {
+      const c = require('./handoff-map').check(root);
+      if (Array.isArray(c.warns)) warns.push(...c.warns);
+    } catch (_) { /* the script does not load: no map lines */ }
   }
   // Unresolved imports from CLAUDE.md, the handoff files, and every file they import.
   const starts = ['CLAUDE.md', 'docs/HANDOFF.md', ...mdIn('docs/handoff').map((n) => `docs/handoff/${n}`)]
@@ -555,16 +674,16 @@ function claudeCheck(root, edit) {
     }
   }
   const info = outside.length ? `info: ${outside.length} imports outside the repository, not counted: ${outside.join(', ')}` : null;
-  return { lines, info, files: files.size, code: lines.length ? 1 : 0 };
+  return { lines, warns, info, files: files.size, code: lines.length ? 1 : 0 };
 }
 
-module.exports = { load, loadSection, matches, docCap, lineCount, hasLengthMarker, overLimit, capCheck, claudeCheck, DOCS_CAP, HANDOFF_CAP, CLAUDE_MD_CAP, CLAUDE_LOADED_CAP, claudeCapsLifted, integrateLimits, usageVerdict, meterThresholds, schemaKeys, classifyGrant, readGrants, judgeGrants, holdCovered, holdLifted, readAccount, accountLabel, accountsDiffer, DEFAULTS };
+module.exports = { load, loadSection, matches, docCap, lineCount, hasLengthMarker, overLimit, capCheck, claudeCheck, DOCS_CAP, HANDOFF_CAP, HANDOFF_TOTAL_CAP, HANDOFF_BYTES, HANDOFF_EARLY, STREAM_PATH, hasMapMarker, handoffLines, streamBytesWarn, handoffLoaded, loadedWarn, CLAUDE_MD_CAP, CLAUDE_LOADED_CAP, claudeCapsLifted, integrateLimits, usageVerdict, meterThresholds, schemaKeys, classifyGrant, readGrants, judgeGrants, holdCovered, holdLifted, readAccount, accountLabel, accountsDiffer, DEFAULTS };
 
 if (require.main === module && process.argv[2] === '--cap-check') {
   const c = process.argv[3] ? capCheck(process.argv[3])
-    : { lines: ['FAIL usage: --cap-check needs a list file'], files: 0, code: 2 };
+    : { lines: ['FAIL usage: --cap-check needs a list file'], warns: [], files: 0, code: 2 };
   if (c.code === 2) process.stderr.write('usage: node .claude/hooks/policy.js --cap-check <listfile>\n');
-  process.stdout.write(`${c.lines.map((l) => `${l}\n`).join('')}cap-check: ${c.files} files, ${c.lines.length} over cap\n`);
+  process.stdout.write(`${[...c.lines, ...c.warns].map((l) => `${l}\n`).join('')}cap-check: ${c.files} files, ${c.warns.length} over guideline, ${c.lines.length} FAIL\n`);
   process.exitCode = c.code; // not process.exit: a write to a pipe may still be in flight
 } else if (require.main === module && process.argv[2] === '--schema') {
   // One key per line, so a regenerated policy.schema.json diffs by key.
@@ -573,8 +692,8 @@ if (require.main === module && process.argv[2] === '--cap-check') {
 } else if (require.main === module && process.argv[2] === '--claude-check') {
   // A policy that does not load is a FAIL here, never the defaults, as in --cap-check.
   const r = load();
-  const c = r.error ? { lines: [`FAIL policy: ${r.error}`], files: 0, code: 1 } : claudeCheck(process.cwd(), r.policy.edit);
-  process.stdout.write(`${c.lines.map((l) => `${l}\n`).join('')}${c.info ? `${c.info}\n` : ''}claude-check: ${c.files} files, ${c.lines.length} FAIL\n`);
+  const c = r.error ? { lines: [`FAIL policy: ${r.error}`], warns: [], files: 0, code: 1 } : claudeCheck(process.cwd(), r.policy.edit);
+  process.stdout.write(`${[...c.lines, ...c.warns].map((l) => `${l}\n`).join('')}${c.info ? `${c.info}\n` : ''}claude-check: ${c.files} files, ${c.lines.length} FAIL\n`);
   process.exitCode = c.code;
 } else if (require.main === module) {
   const r = load(process.argv[2]);
