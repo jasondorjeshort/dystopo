@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-05
 
+- T443i: The store-wide download ranker, pure (ADR 0060's order as amended 2026-12-05)
 - T463: `HeldHere.Want` becomes `Ask` (the specification's §1; a chore-sized task)
 - T443h: Versions per cell and the per-cell holding rule, pure (T443c's pure part; ADR 0060, S1)
 - T455: The range cache: a length check, a visible legacy drop (wave 54's closing sweep)
