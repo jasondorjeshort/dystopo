@@ -44,6 +44,16 @@ median is over its ceiling or a stage shows an undeclared StrictMode kind; a sta
 is listed, not red. `--set-budget` writes the file from the reports of several sweeps, eight or more since T306 (`make_budget`,
 `ceiling`: the largest median times 1.25, and never under it plus 16 ms, `FLOOR_MS`; never under the file's old ceiling,
 `_keep`); lower a ceiling by hand in the commit that lands an improvement, never raise one without a line in the dated log.
+
+T454, a budget per PC: `--which-budget` prints the startup part's plan on this PC (`budget_plan`) and the sweep follows it.
+The PC's label is the environment variable DYSTOPO_MACHINE, else `machine` in the gitignored `machine.local.json` at the
+checkout's root or its main checkout's (never a host name; `docs/reference/machines.md`). No label: `tools/launch-budget.json`,
+set on the first PC. A label: `tools/launch-budget-<label>.json`, set by `--set-budget ... --budget tools/launch-budget-<label>.json`
+from eight or more `-Only startup` reports on that PC; until it exists the part skips with its reason while fewer than two
+closing sweeps have passed since one judged startup on any PC (`tools/startup-judged.json`: `lastClose`, and `judged` per
+label, written by the coordinator at each wave close, never by the sweep), and is red (`no-budget`) from the third.
+
+  python -I tools/android-startup.py --which-budget        # {"action": "run"|"skip"|"no-budget", "machine", "budget", "reason", ...}
 """
 import argparse
 import importlib.util
@@ -532,6 +542,78 @@ def run(args):
     return out
 
 
+# ---------- T454: a budget per PC, and the skip counter ----------
+MACHINE_ENV = "DYSTOPO_MACHINE"
+MACHINE_FILE = "machine.local.json"  # gitignored by *.local.*: {"machine": "<label>"}
+LABEL = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+SKIPS_ALLOWED = 2  # consecutive closing sweeps a PC with no budget of its own may skip startup; the third is red
+
+
+def main_checkout(repo):
+    """The main checkout of `repo` (a worktree's), from git's common dir; `repo` itself when git cannot say."""
+    import subprocess
+    try:
+        p = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=30)
+        d = p.stdout.strip()
+        return os.path.dirname(os.path.normpath(d)) if p.returncode == 0 and d else repo
+    except (OSError, subprocess.SubprocessError):
+        return repo
+
+
+def machine_label(env=None, roots=()):
+    """(label, where it came from): the environment variable DYSTOPO_MACHINE, else `machine` in machine.local.json at
+    the first of `roots` that holds one (the checkout, then its main checkout); ("", None) when neither says."""
+    env = os.environ if env is None else env
+    v = (env.get(MACHINE_ENV) or "").strip()
+    if v:
+        return v, MACHINE_ENV
+    for root in roots:
+        f = os.path.join(root, MACHINE_FILE)
+        if os.path.isfile(f):
+            try:
+                v = str(load_report(f).get("machine") or "").strip()
+            except (OSError, ValueError, AttributeError):
+                v = ""
+            if v:
+                return v, MACHINE_FILE
+    return "", None
+
+
+def budget_plan(label, budget_dir, judged, host=""):
+    """What the sweep's startup part does on this PC: {"action": "run" | "skip" | "no-budget", "machine", "budget" (the
+    file to compare with, when run), "reason", and with no budget of its own "lastClose", "lastJudged", "skipsSoFar"}.
+    No label: launch-budget.json, the budget set on the first PC (as before T454). A label: its own
+    launch-budget-<label>.json; without one the part skips while fewer than SKIPS_ALLOWED closing sweeps have passed since
+    the last one that judged startup on any PC (`judged`, tools/startup-judged.json, which the coordinator writes at each
+    wave close: `lastClose` and per label the wave that judged), and is red ("no-budget") from the third. A label that is
+    not a short lower-case word, or that is the host's name, is red: budget file names carry it and they are tracked."""
+    default = os.path.join(budget_dir, "launch-budget.json").replace(os.sep, "/")
+    if not label:
+        return {"action": "run", "machine": None, "budget": default, "reason": "no machine label: the default budget"}
+    plan = {"machine": label}
+    if not LABEL.match(label) or (host and label.lower() == host.lower()):
+        return dict(plan, action="no-budget", reason=f"the machine label is not usable ({MACHINE_ENV} or {MACHINE_FILE}): a short "
+                    "lower-case word that is not the host's name, such as first or second")
+    own = os.path.join(budget_dir, f"launch-budget-{label}.json").replace(os.sep, "/")
+    if os.path.isfile(own):
+        return dict(plan, action="run", budget=own, reason=f"the budget of machine {label}")
+    judged = judged if isinstance(judged, dict) else {}
+    waves = [v for v in (judged.get("judged") or {}).values() if isinstance(v, int) and not isinstance(v, bool)]
+    last_close, last_judged = judged.get("lastClose"), (max(waves) if waves else None)
+    plan.update(lastClose=last_close, lastJudged=last_judged)
+    if not isinstance(last_close, int) or isinstance(last_close, bool) or last_judged is None:
+        return dict(plan, action="no-budget", reason=f"no startup budget for machine {label} ({own}) and no skip counter "
+                    "(tools/startup-judged.json needs lastClose and a judged wave)")
+    skips = max(0, last_close - last_judged)
+    plan["skipsSoFar"] = skips
+    if skips < SKIPS_ALLOWED:
+        return dict(plan, action="skip", reason=f"no startup budget for machine {label} ({own}): skip {skips + 1} of "
+                    f"{SKIPS_ALLOWED} since startup was last judged (wave {last_judged}; tools/startup-judged.json)")
+    return dict(plan, action="no-budget", reason=f"no startup budget for machine {label} ({own}) and {skips} closing sweeps "
+                f"since startup was last judged (wave {last_judged}): set it with --set-budget from eight -Only startup runs on this PC")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--serial")
@@ -558,7 +640,24 @@ def main():
     ap.add_argument("--quiet", type=float, default=0, help="before the launches, wait up to this many s for a quiet device")
     ap.add_argument("--budget", help="the ceilings file (tools/launch-budget.json): compare, exit 1 when red")
     ap.add_argument("--set-budget", nargs="+", metavar="REPORT", help="write --budget from the reports (eight or more, T306) instead of launching")
+    # T454
+    ap.add_argument("--which-budget", action="store_true",
+                    help="print the startup part's plan on this PC (run with which budget, skip, or no-budget) and exit 0")
+    ap.add_argument("--budget-dir", default="tools", help="--which-budget: where the budget files are (default tools, from the checkout)")
+    ap.add_argument("--judged", default="", help="--which-budget: the skip counter (default <budget dir>/startup-judged.json)")
     args = ap.parse_args()
+    if args.which_budget:
+        import platform
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        label, source = machine_label(roots=(repo, main_checkout(repo)))
+        try:
+            judged = load_report(args.judged or os.path.join(args.budget_dir, "startup-judged.json"))
+        except (OSError, ValueError):
+            judged = None
+        plan = budget_plan(label, args.budget_dir, judged, host=os.environ.get("COMPUTERNAME") or platform.node())
+        plan["labelFrom"] = source
+        print(json.dumps(plan))
+        return 0
     if args.set_budget:
         if not args.budget:
             ap.error("--set-budget needs --budget, the file to write")

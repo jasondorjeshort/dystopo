@@ -26,7 +26,13 @@ State it pins, so a row does not depend on what ran before it:
   remains (terrain, peaks, the maps, the chip) does not depend on the time of day;
 - not pinned: the synced settings (the view range, the layers, the server) are read and written into the table's `settings`.
 At the end the fixture is removed, the other maps put back, the network on and the app restarted (`--keep` leaves the
-fixture installed and the network as the last phase left it, on).
+fixture installed and the network as the last phase left it, on). T454: a run killed by PID never gets there, so the sweep
+runs `two-maps-fixture.py restore` before and after the part as well.
+
+T454, the memory trace: `memory` in the table, one line after the start, the install, each network phase's rows and each
+collector (and the restore): `after`, `seconds`, the emulator's qemu private bytes in GB (`privateGb`, from the PID in its
+lock, the figure the emulator guard stops it on) and the app's `dumpsys meminfo` TOTAL PSS (`appPssMb`); each line is also
+printed to stderr as it is taken, for a run the sweep killed. A trace only: no figure fails the part.
 
     python -I tools/two-maps-part.py --serial emulator-5572 --port 8696 [--out out/two-maps/table.json] [--from <dir>]
 
@@ -235,14 +241,102 @@ def settings(dev):
     return {k: v for k, v in body.items() if any(w in k.lower() for w in words) and not isinstance(v, (dict, list))}
 
 
+# --- T454: the emulator's memory after each collector (a trace only, never a verdict) ---------------------------------
+
+def emu_lock(serial, repo=os.path.dirname(HERE)):
+    """The emulator cap's lock of `serial` (android-emu.ps1: <lockDir>/emulator-<console port>.json, lockDir from the
+    emulators block of .claude/hooks/policy.json, default ~/.dystopo/emulators), or None."""
+    port = serial.rsplit("-", 1)[-1] if serial and serial.startswith("emulator-") else ""
+    if not port.isdigit():
+        return None
+    d = "~/.dystopo/emulators"
+    try:
+        with open(os.path.join(repo, ".claude", "hooks", "policy.json"), encoding="utf-8") as fh:
+            d = (json.load(fh).get("emulators") or {}).get("lockDir") or d
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(os.path.join(os.path.expanduser(d), f"emulator-{port}.json"), encoding="utf-8-sig") as fh:
+            lock = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return lock if isinstance(lock, dict) and lock.get("serial") == serial else None
+
+
+def private_bytes(pid):
+    """A process's private bytes (Windows: PROCESS_MEMORY_COUNTERS_EX.PrivateUsage, the figure the guard and the sweep
+    read as PrivateMemorySize64) and its image's file name; (None, None) elsewhere or when it cannot be read."""
+    if os.name != "nt" or not pid:
+        return None, None
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in (
+            "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+            "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage", "PrivateUsage")]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None, None
+    try:
+        c = Counters()
+        c.cb = ctypes.sizeof(c)
+        if not ctypes.WinDLL("psapi").GetProcessMemoryInfo(wintypes.HANDLE(h), ctypes.byref(c), c.cb):
+            return None, None
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        image = os.path.basename(buf.value) if k32.QueryFullProcessImageNameW(wintypes.HANDLE(h), 0, buf, ctypes.byref(size)) else None
+        return int(c.PrivateUsage), image
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(h))
+
+
+def app_pss_kb(dev):
+    """The app's TOTAL PSS in kB from `dumpsys meminfo`, or None (the app not running, adb failed)."""
+    code, out = dev.adb("shell", "dumpsys", "meminfo", fx.PACKAGE, timeout=60)
+    if code != 0:
+        return None
+    for line in (out or "").splitlines():
+        head, _, rest = line.strip().partition(":")
+        if head.strip() == "TOTAL PSS" and rest.split() and rest.split()[0].isdigit():
+            return int(rest.split()[0])
+    return None
+
+
+def memory_point(dev, after, t0):
+    """One line of `memory`: the collector it follows, the seconds since the part began, the emulator's qemu private bytes
+    in GB (from the PID in its lock: what the guard stops it on) and the app's PSS in MB on the guest."""
+    point = {"after": after, "seconds": round(time.time() - t0, 1), "privateGb": None, "appPssMb": None}
+    try:
+        lock = emu_lock(dev.serial)
+        b, image = private_bytes((lock or {}).get("pid"))
+        if b is not None and image and ("qemu" in image.lower() or "emulator" in image.lower()):
+            point["privateGb"] = round(b / (1 << 30), 2)
+        pss = app_pss_kb(dev)
+        point["appPssMb"] = round(pss / 1024, 1) if pss is not None else None
+    except Exception as e:  # a trace: never fails the part
+        point["error"] = f"{type(e).__name__}: {e}"[:200]
+    return point
+# end T454
+
+
 def run(dev, out_path, wait_ms, from_dir=None, keep=False):
     t0 = time.time()
     out_dir = os.path.dirname(out_path) or "."
     raw_dir = os.path.join(out_dir, "raw")
     os.makedirs(raw_dir, exist_ok=True)
     table = {"schema": 1, "part": "two-maps", "serial": dev.serial, "fixtureKey": fx.recipe_key(), "maps": fx.MAPS,
-             "places": fx.PLACES, "phases": PHASES, "zoom": ZOOM, "waitMs": wait_ms, "rows": []}
+             "places": fx.PLACES, "phases": PHASES, "zoom": ZOOM, "waitMs": wait_ms, "rows": [], "memory": []}
+
+    def mark(after):  # T454: the memory trace, also on stderr as it goes (a killed run writes no table)
+        p = memory_point(dev, after, t0)
+        table["memory"].append(p)
+        print(f"[two-maps] memory after {after}: {json.dumps(p)}", file=sys.stderr, flush=True)
+
     try:
+        mark("start")
         built = fx.build(from_dir)
         table["build"] = built
         if not built.get("ok"):
@@ -253,6 +347,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         if not inst.get("ok"):
             table.update(ok=False, error=f"the fixture did not install: {inst.get('error') or inst.get('packs')}")
             return table
+        mark("install")
         st, cleared, err = dev.call("/online/cache/clear", "POST", timeout=120)
         table["onlineCacheCleared"] = cleared if not err else {"error": err}
         table["settings"] = settings(dev)
@@ -267,14 +362,23 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
             dev.restart()
             for place in fx.PLACES:
                 table["rows"].append(read_row(dev, place, net, wait_ms, raw_dir))
+            mark(f"rows-{net}")
         table["t352"] = t352_rows(dev, wait_ms, raw_dir)
+        mark("t352")
         table["t342"] = t342_collect(dev, wait_ms, raw_dir)  # T342: the rows with a map switched off (its block, below)
+        mark("t342")
         table["t343"] = t343_collect(dev, raw_dir)  # T343: the Download card at three places (its block, below)
+        mark("t343")
         table["t341"] = t341_collect(dev, raw_dir)  # T341: GET /why and the chip at the overview's zooms (its block, below)
+        mark("t341")
         table["t354"] = t354_collect(dev, wait_ms, raw_dir)  # T354: GET /holdings against /why and the sky views, each map chosen in turn (its block, below)
+        mark("t354")
         table["t356"] = t356_collect(dev, raw_dir)  # T356: an area's z15 cells inside the coarse map, offline and with no source (its block, below)
+        mark("t356")
         table["t368"] = t368_collect(dev, raw_dir)  # T368: the network's deeper elevation fetched behind the coarse map, the setting on and off (its block, below)
+        mark("t368")
         table["t359"] = t359_collect(dev, raw_dir)  # T359: the chip, the button, search and the first-run rule against GET /holdings, the network off and on (its block, below)
+        mark("t359")
     except Exception as e:
         table["error"] = f"{type(e).__name__}: {e}"[:500]
     finally:
@@ -283,6 +387,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
                 table["restore"] = fx.restore(dev)
             except Exception as e:
                 table["restore"] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+            mark("restore")
         table["seconds"] = round(time.time() - t0, 1)
     return table
 

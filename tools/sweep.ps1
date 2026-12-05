@@ -29,6 +29,9 @@
 #                GET /debug/launch, the first frame's and the map drawn's against tools/launch-budget.json: red on a median
 #                over its ceiling or a StrictMode kind a stage's declared work does not allow. Report startup.json; the
 #                table in summary.json. Runs after the reboot check every device part gets (-EmuRebootGB), and seeds after it.
+#                T454: the budget is the PC's (android-startup.py --which-budget, startup-budget.json: tools/launch-budget-<label>.json
+#                for the label DYSTOPO_MACHINE or machine.local.json gives, launch-budget.json with none); a PC with none of its
+#                own skips with the reason, or reads red (no-budget) once tools/startup-judged.json counts two skipped closes.
 #   a11y         (T270, debug build, after startup) tools/android-a11y.py at font scales 1.0 and 2.0: every screen's clickable
 #                nodes under 48 dp of touch area, unlabelled, duplicate or overlapping, text outside its bounds, low contrast,
 #                the map's controls left under a screen, from GET /semantics, uiautomator dump and a screencap; red only on a
@@ -37,6 +40,9 @@
 #                tools/two-maps-fixture.py) in place of the phone's maps, and at four places with the network off and on the
 #                answers of /firstrun, /online, /areas/rows, /packs, /debug/startup, /horizon and /panorama: two-maps\table.json
 #                (eight rows) and two-maps\raw\. Red on a row not read or a failed restore (and the fixing tasks' assertions).
+#                T454: two-maps-fixture.py restore runs before the part and after it whatever its exit (a kill by PID skips the
+#                part's own restore): two-maps\restore-before.json and two-maps\restore.json; table.json's memory traces the
+#                emulator's private bytes and the app's PSS after each collector.
 #   bothunits    (T139, T129's follow-up; T147: in every device sweep, -NoBothUnits leaves it out) android-ui.py bothunits: the scale bar's Both units choice set on
 #                the sweep's emulator (debug build) reaches a second one through a sync peer and back. The second emulator
 #                is booted on the matrix pattern (AVD <Avd>-b, console -MatrixEmuPort, default -EmuPort+2, debug forward
@@ -600,7 +606,9 @@ if (($Matrix -or -not $NoBothUnits) -and -not $NoDevice -and $MatrixEmuPort -eq 
 if ($BothUnits -and $NoBothUnits) { throw '-BothUnits and -NoBothUnits together' }
 
 $script:bootImplied = $false
+$script:planned = @{} # T454: a part decided before the device parts (startup's budget plan): skipped or red, never run
 function Want([string]$part) {
+    if ($script:planned.ContainsKey($part)) { return $false } # T454: Part reports it; nothing boots for it
     if ($part -eq 'device-boot' -and $script:bootImplied) { return -not $NoDevice } # T79: implied by device parts
     if ($part -eq 'matrix' -and -not $Matrix -and $Only -notcontains 'matrix') { return $false } # T81: opt-in
     if ($part -eq 'bothunits' -and $NoBothUnits) { return $false } # T139, T147: on unless -NoBothUnits (a second emulator)
@@ -938,7 +946,12 @@ function Get-RetryReason([string]$name, $code, [string]$note, [datetime]$t0, [do
     $null
 }
 
-function Part([string]$name, [scriptblock]$body) {
+# T454: -Before runs after the reboot check and before the body (and before a retry's body); -After runs once the
+# part's last run has ended, whatever its exit (a timeout and a guard stop included), but not before a retry (whose
+# -Before follows its reboot). Each returns @{ Ok; Note }; a failed -After turns a green part red. -InjectHang replaces
+# only the body. A planned part ($script:planned, the startup budget's plan) is skipped or red here without running.
+function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [scriptblock]$After = $null) {
+    if ($script:planned.ContainsKey($name)) { $pl = $script:planned[$name]; if ($pl.action -eq 'skip') { Skipped $name $pl.reason } else { Step $name $pl.action 0 $pl.reason }; return $false } # T454
     if (-not (Want $name)) { Skipped $name $(if ($NoDevice -and $deviceParts -contains $name) { 'no device' } elseif ($name -eq 'matrix' -and -not $Matrix) { 'needs -Matrix' } elseif ($name -eq 'bothunits' -and $NoBothUnits) { '-NoBothUnits' } elseif ($phoneParts -contains $name -and -not $Phone) { 'needs -Phone' } else { 'not selected' }); return $false }
     # T233: a device part runs on an emulator under the sweep's threshold (rebooted first when past it or gone), and its
     # private bytes are read while it runs.
@@ -967,6 +980,8 @@ function Part([string]$name, [scriptblock]$body) {
         $script:partCeiling = Part-Ceiling $name
         $script:partDeadline = $t0.AddSeconds($script:partCeiling)
         $script:partTimedOut = ''
+        $beforeNote = ''
+        if ($Before) { try { $b = & $Before $attempt; $beforeNote = "$($b.Note)" } catch { $beforeNote = "before: $($_.Exception.Message)" } } # T454
         if ($InjectHang -eq $name) {
             # T191, a test of the ceiling: a child that starts a grandchild, prints its PID and both sleep past any ceiling.
             # T233: it also leaves an empty <part>.stdout.json, as a killed device tour does, for the retry count to read.
@@ -1017,12 +1032,18 @@ function Part([string]$name, [scriptblock]$body) {
         $counts = $counts -join ', '
         if ($counts) { $script:partNote = (@($script:partNote, $counts) | Where-Object { $_ }) -join '; ' }
         if ($script:partNote) { $note = (@($script:partNote, $note) | Where-Object { $_ }) -join '; ' }
+        if ($beforeNote) { $note = (@($beforeNote, $note) | Where-Object { $_ }) -join '; ' } # T454
         if ($attempt -eq 1 -and $device -and "$code" -ne '0') { $retry = Get-RetryReason $name $code $note $t0 $sw.Elapsed.TotalSeconds }
         if ($attempt -eq 1 -and $retry) {
             Step $name $code $sw.Elapsed.TotalSeconds "retried once ($($retry.reason): $($retry.line) [$($retry.file)]; the first run's logs in retry\$name\); $note"
             continue
         }
         if ($retry) { $note = "the retry after $($retry.reason), with a fresh ceiling of $($script:partCeiling) s; $note" }
+        if ($After) { # T454
+            $a = try { & $After "$code" } catch { @{ Ok = $false; Note = "after: $($_.Exception.Message)" } }
+            if ($a.Note) { $note = (@($note, $a.Note) | Where-Object { $_ }) -join '; ' }
+            if (-not $a.Ok -and "$code" -eq '0') { $code = 'after-failed' }
+        }
         Step $name $code $sw.Elapsed.TotalSeconds $note
         return ("$code" -eq '0')
     }
@@ -1266,6 +1287,20 @@ $meta = [ordered]@{ host = 'windows'; startedAt = (Get-Date).ToString('s'); noDe
 if ($RerunOf) { $meta['rerunOf'] = $RerunOf } # T292
 # T400: the draft's APKs fetched and checked before anything runs (a refusal ends the run here, exit 1, no part run).
 if ($draftMode) { $drafted = Get-DraftApks; $meta['apkFrom'] = $drafted.from; $meta['apkVersion'] = $drafted.version; $meta['parts'] = @($Only) }
+# T454: the startup part's budget on this PC (android-startup.py --which-budget, startup-budget.json): its own budget, or
+# a skip with its reason while the skip counter (tools/startup-judged.json) allows, or red (no-budget). Decided before the
+# device parts, so a skip boots nothing for it.
+$startupBudget = 'tools/launch-budget.json'
+if (Want 'startup') {
+    $sbFile = Join-Path $Out 'startup-budget.json'
+    $c = Run $py @('-I', 'tools/android-startup.py', '--which-budget') $sbFile (Join-Path $Out 'startup-budget.err.log') -TimeoutS 120
+    $sb = try { Get-Content -Raw -LiteralPath $sbFile | ConvertFrom-Json } catch { $null }
+    if ("$c" -ne '0' -or -not $sb) { $script:planned['startup'] = @{ action = 'no-budget'; reason = "android-startup.py --which-budget failed (exit $c; startup-budget.err.log)" } }
+    elseif ($sb.action -eq 'run') { $startupBudget = "$($sb.budget)" }
+    else { $script:planned['startup'] = @{ action = "$($sb.action)"; reason = "$($sb.reason)" } }
+    $meta['startupBudget'] = $sb
+}
+# end T454
 $meta | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Out 'meta.json')
 
 $emulatorStarted = $false
@@ -1533,7 +1568,7 @@ try {
         # seeded tracks and the map then parses on the main thread (mapview 58 to about 200 ms).
         $null = Part 'startup' {
             Run $py @('-I', 'tools/android-startup.py', '--serial', $serial, '--port', "$Port", '--warmup', '1', '--launches', '9', '--seed-tracks', '52',
-                '--dem', $dem, '--osm', $osm, '--clear-online-cache', '--clear-divergences', '--quiet', '240', '--budget', 'tools/launch-budget.json') (Join-Path $Out 'startup.json') (Join-Path $Out 'startup.err.log')
+                '--dem', $dem, '--osm', $osm, '--clear-online-cache', '--clear-divergences', '--quiet', '240', '--budget', $startupBudget) (Join-Path $Out 'startup.json') (Join-Path $Out 'startup.err.log')
         }
         # end T268
         # T270: the accessibility part, on the debug build after the reboot check like any part: the packs are copied when the
@@ -1548,10 +1583,25 @@ try {
         # fixture's two (copied from -DataDir's two-maps\ when built there from the same recipe, else built into out\two-maps\
         # once), empties the online cache, restarts the app at each network phase, and at the end puts the maps, the network
         # and the app back, so the release parts after it find the phone as a11y left it.
+        # T454: the part restores the phone only at its own end, which a kill by PID (its ceiling, the emulator guard) never
+        # reaches: two-maps-fixture.py restore runs before it (a stale aside; two-maps\restore-before.json) and after it
+        # whatever its exit (two-maps\restore.json; a lost emulator is booted again first). Idempotent; a failed restore
+        # after the part turns it red.
+        function Restore-TwoMaps([string]$when, [string]$partExit = '') {
+            $tm = Join-Path $Out 'two-maps'
+            New-Item -ItemType Directory -Force $tm | Out-Null
+            $file = Join-Path $tm $(if ($when -eq 'before') { 'restore-before.json' } else { 'restore.json' })
+            $boot = ''
+            if ($when -eq 'after' -and $null -eq (Read-EmuPrivate)) { $e = Ensure-Emulator 'the two-maps restore'; $boot = "$($e.Note)"; if (-not $e.Ok) { return @{ Ok = $false; Note = "two-maps restore after: no emulator ($boot)" } } }
+            $c = Run $py @('-I', 'tools/two-maps-fixture.py', 'restore', '--serial', $serial, '--port', "$Port", '--when', $when, '--part-exit', $partExit, '--out', $file) (Join-Path $tm "restore-$when.log") (Join-Path $tm "restore-$when.err.log") -Cleanup -TimeoutS 300
+            $r = try { Get-Content -Raw -LiteralPath $file | ConvertFrom-Json } catch { $null }
+            $ok = ("$c" -eq '0') -and $r -and $r.ok
+            @{ Ok = [bool]$ok; Note = "two-maps restore ${when}: $(if ($ok) { 'ok' } else { "failed (exit $c, two-maps\$([IO.Path]::GetFileName($file)))" })$(if ($boot) { " after $boot" })" }
+        }
         $null = Part 'two-maps' {
             Run $py @('-I', 'tools/two-maps-part.py', '--serial', $serial, '--port', "$Port", '--from', (Join-Path $DataDir 'two-maps'),
                 '--out', (Join-Path $Out 'two-maps\table.json')) (Join-Path $Out 'two-maps.json') (Join-Path $Out 'two-maps.err.log')
-        }
+        } -Before { Restore-TwoMaps 'before' } -After { param($code) Restore-TwoMaps 'after' $code }
         # end T339
         Stop-Server 'device-server' # T105: the debug parts are done; the release build has no server unless a part types one
         $script:emuPhase = 'release' # T233: a reboot from here boots only; every release part installs its own APK

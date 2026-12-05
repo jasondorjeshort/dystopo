@@ -37,6 +37,10 @@ The full sweep, a read-only classification of every red part, then counted rerun
 - **features in `-rerunA`:** two steps lost to an Android system dialog ("Messages isn't responding") over the map;
   `-rerunC` was green in all 24 steps.
 - **tour:** a stale range-cache cell (`2026-12-05-range-cache-kept-pre-republish-blocks-after-t269.md`).
+- **T454 (2026-12-05):** the sweep restores the two-maps fixture before the part and after it whatever its exit
+  (`two-maps/restore.json`), `table.json` `memory` traces the emulator per collector, and `startup` reads a budget per
+  PC by a machine label (this PC: `second`), skipping with its reason for at most two closes (`tools/startup-judged.json`);
+  this PC's budget itself is still to be set.
 
 ## Next
 

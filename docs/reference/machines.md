@@ -1,5 +1,5 @@
 ---
-verified: 2026-11-26
+verified: 2026-12-05
 source: observed on this machine; the wave 12 and 13 paragraphs in docs/TASKS.md
 ---
 
@@ -27,6 +27,7 @@ wins and this file gets fixed.
 | Private terms | `devtool.local.json` in this main checkout; the privacy hooks read it from the main checkout even in worktrees |
 | Coordinator's servers | live viewer on 8765 (`serve --live`, Rainier packs in `out/`); PIDs in `out/coordinator-pids.txt` (`live-8765 <pid>`) |
 | RAM, CPU, disks | 128 GB, 16 cores (2026-11-09: 98 GB free with no emulator running); C: about 290 GB free, E: about 1.4 TB free. The owner widened ADR 0057's one-Gradle-agent default to two at once for this PC on 2026-11-09 (wave 31's paragraph in `docs/TASKS.md`), and to four from wave 49 with the emulators queued at two (ADR 0070, 2026-11-25; 81 GB free that day with one emulator up); the emulator cap of 2 and the guard stay |
+| Machine label | none (T454): a PC with no label reads the startup budget `tools/launch-budget.json`, set here. The label is the environment variable `DYSTOPO_MACHINE`, else `machine` in the gitignored `machine.local.json` at the checkout's or its main checkout's root; a short lower-case word, never the host's name (`tools/android-startup.py --which-budget`; the `sweep` skill, T454) |
 
 **A second clone on this account** (2026-11-24, the side session's; the coordinator of wave 48 sits in it):
 `C:\Users\Dorje\Documents\src\dystopo-2`. It has `core.hooksPath`, `core.longpaths` and `merge.conflictStyle diff3`
@@ -73,6 +74,7 @@ run of the local release path (fake tag, nothing published) passed here except t
 | Private terms | check for `devtool.local.json` before relying on the privacy hooks |
 | Task worktrees | `~\Documents\src\dystopo-wt\<task-id>` (wave 20, 2026-10-25); AVDs `dystopo35-<task>` under `~\Android\avd` |
 | Coordinator's servers | live viewer on 8765 from the installed `devtool` distribution; PID in `out\coordinator-pids.txt` (`live-8765 <pid>`) |
+| Machine label | `second` (T454): the sweep's `startup` part reads the budget `tools/launch-budget-second.json` [no-check: set by a later chore] and, until it exists, skips with its reason while `tools/startup-judged.json` allows. Set it as the user variable `DYSTOPO_MACHINE=second`, or in `machine.local.json` (`{"machine": "second"}`, gitignored by `*.local.*`) at the main checkout's root, which worktrees read too. Without it this PC reads the first PC's `tools/launch-budget.json` and goes red (finding `docs/findings/2026-12-05-closing-sweep-on-the-second-pc.md`) |
 | Home site | the owner's instance (ADR 0052, `home-site.md`): folder `~\.dystopo\site`, server on 127.0.0.1:8801, Caddy on 443; tasks `Dystopo site server` and `Dystopo site proxy`, installed by the owner. Test instances use `-Root <scratch> -Name " <id>"` and never the default folder or the unsuffixed names. Always-on cost about 0.5 GB (server about 425 MB working set after two live views, heap capped at 2 GB; Caddy about 37 MB) |
 | Port 80 | held machine-wide by a `java` in session 0 that is not the site's (2026-11-01; a bind of 127.0.0.1:80 is refused): the site's Caddy needs `DYSTOPO_SITE_AUTO_HTTPS=auto_https disable_redirects` here unless that program moves (`home-site.md`, Port 80) |
 | `tilebuild.bat` | the installed distribution's start script fails at once with "The input line is too long" (the classpath exceeds `cmd`'s line limit; from Git Bash and PowerShell alike); build packs with `./gradlew :tilebuild:run --no-daemon --args="..."` from the main checkout, or `java -cp "tilebuild/build/install/tilebuild/lib/*"` on the main class. The Rainier outdoors pack: `--extract <cache>/osm/north-america-us-washington-latest.osm.pbf --bbox -121.95,46.68,-121.45,46.98 --min-zoom 6 --max-zoom 14 --profile outdoors`, 33 s, 2.63 MB, the Paradise to Sunrise drive 82,069 m |
