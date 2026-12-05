@@ -42,8 +42,10 @@ Grand Canyon area), then a counted rerun `-Only tour` after deleting that one ce
   leftover, fetched the new header, and `RangeCell.store`'s race path (the write refused because the name was taken)
   returned the leftover as "the winner's bytes", so the old offsets came back and tile 1 was fetched at an old offset
   from the new file and stored full length; at exit the mark was gone and the leftovers matched a current validator.
-  What held the files open on the second PC (another process on the shared cache, an indexer or a scanner) was not
-  seen.
+  What held the files open on the second PC was not seen; one way needs no other process: T455's own `check` run (a
+  loaded PC) saw the background check's legacy drop meet a block a foreground read in the same process held open, and
+  one delete fail (`cellsRefused` 1 in the stale-cell test). Another process on the shared cache, an indexer or a
+  scanner are the others.
 - The fix (`RemoteTiff.kt`): a drop whose deletes fail writes `refused.json`; blocks older than it are never read, a
   leftover is never "the winner", the refusal survives the process and lifts when the last leftover is deleted; a
   block not of the length asked for (bar the file's end by a known length) is not kept, and one on disk is deleted on

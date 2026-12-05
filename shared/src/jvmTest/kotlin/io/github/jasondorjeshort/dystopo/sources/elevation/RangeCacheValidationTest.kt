@@ -230,11 +230,14 @@ class RangeCacheValidationTest {
         assertTrue(RangeValidation.awaitChecks(5_000))
         assertTrue(delta(c0, "legacyDrops") >= 1)
         assertEquals(delta(c0, "legacyDrops"), delta(c0, "cellsDropped"))
-        assertEquals(0, delta(c0, "cellsRefused"))
-        assertEquals(0, delta(c0, "deleteFailures"))
         assertEquals("\"b\"", validator()?.etag)
-        assertOnlyBlocksOf(tiff(version = 1))
         assertEquals(101f, tiff.at(0, 0, 0))
+        // On Windows the background drop can meet a block the read holds open: that cell is refused until the next
+        // process deletes what was left, so the blocks are judged after a restart.
+        restart()
+        assertEquals(101f, RemoteTiff(url, cache).at(0, 0, 0))
+        assertFalse(File(dir, "refused.json").exists())
+        assertOnlyBlocksOf(tiff(version = 1))
     }
 
     /**
