@@ -181,11 +181,16 @@ class RefreshPlan(
     /**
      * The plan's order over cell keys, for [CellProgress.next] (T443b's writer): a planned cell by its first step, a key not
      * planned after every planned one; ties (keys not planned) by [Cells.ORDER]. A total order, as [CellProgress.next] needs.
+     * The same instance on every call: [CellProgress] keeps its sort for the comparator it was last given.
      */
-    fun order(): Comparator<CellKey> = Comparator { a, b ->
-        val ra = rank[a] ?: Int.MAX_VALUE
-        val rb = rank[b] ?: Int.MAX_VALUE
-        if (ra != rb) ra.compareTo(rb) else Cells.ORDER.compare(a, b)
+    fun order(): Comparator<CellKey> = order
+
+    private val order: Comparator<CellKey> by lazy {
+        Comparator { a, b ->
+            val ra = rank[a] ?: Int.MAX_VALUE
+            val rb = rank[b] ?: Int.MAX_VALUE
+            if (ra != rb) ra.compareTo(rb) else Cells.ORDER.compare(a, b)
+        }
     }
 
     /** The cells planned, class [klass] only when given. */
