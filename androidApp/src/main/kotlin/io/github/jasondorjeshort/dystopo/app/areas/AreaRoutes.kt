@@ -22,7 +22,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `line=lat,lon;lat,lon`, or `trip=<trip id or prefix>` for a kept route's corridor; with `bufferM`, `minZoom`,
  *   `maxZoom`, `name`, `contours=1`). A box is "Download this region" (a pack); a corridor is fetched into the tile
  *   cache and pinned. `GET /areas/download`: progress; `DELETE /areas/download`: cancel. T157: `demMaxZoom` (body or
- *   query) caps the elevation below `maxZoom` (vector to `min(maxZoom, 14)`), or `detail=full|medium|less` in the query sets
+ *   query) caps the elevation below `maxZoom` (vector to `min(maxZoom, 14)`), or `detail=full|medium|less|roads` in the query sets
  *   the zooms (medium: `maxZoom` 14, `demMaxZoom` 13; its id differs from the less and full ones'); a box with a cap is
  *   refused (400: a region pack holds one zoom range).
  * - T95: `POST /areas/plan` with the same parameters: the corridor's manifest size, tiles per route, and whether the
@@ -116,7 +116,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     `wait` it measures the rows first. At the top `measured`, `greyed`, `tooLargeNames`, `pinnedBytes`, `budgetMb`, `heapTiles`
  *     (T152: the tiles the tile cache index holds comfortably; said, never a refusal), T170 `coverCache` (`CountrySizes.coverStats`).
  *     `POST /areas/countries[?filter=text]` opens the list in the sheet with that filter.
- *   - `POST /areas/country?code=<ADM0_A3 or ISO>[&detail=full|medium|less]`: the country's summary (the default detail without `detail`).
+ *   - `POST /areas/country?code=<ADM0_A3 or ISO>[&detail=full|medium|less|roads]`: the country's summary (the default detail without `detail`).
  *   - `POST /areas/draw[?ring=lat,lon;lat,lon;...]`: Draw an area (the ring, else four vertices from the current view);
  *     `GET /areas/draw[?wait=ms]` (also `GET /areas/picker`): the picker's state: `mode`, `name`, `detail`, `planned` (the
  *     size line is of the shape in view), `sizeLine`, `alternative` (the first other detail's line), T157 `alternatives`
@@ -127,7 +127,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     after it, tap the map, long-press a vertex); `POST /areas/draw/undo` is Undo. Each answers the state (`wait` as above).
  *   - `POST /areas/around?at=lat,lon[&radiusM=][&name=][&sheet=1]`: "Keep offline around here" (as the long-press card's
  *     entry, or a search result's with `name`).
- *   - `POST /areas/picker?detail=full|medium|less&name=&radiusM=`: the summary's choices; `POST /areas/picker/download` its
+ *   - `POST /areas/picker?detail=full|medium|less|roads&name=&radiusM=`: the summary's choices; `POST /areas/picker/download` its
  *     Download (202, the download's start; 409 with the refusal past the budget); `POST /areas/picker/close` Cancel.
  *   - T153: `POST /areas/region[?bbox=w,s,e,n][&zoom=z][&wait=ms]`: the overlay's "Download this region" (the visible map and
  *     its zoom by default): the region's summary; `GET /areas/picker` adds `region` (`bbox`, `viewZoom`, `defaultDetail`,
@@ -206,6 +206,16 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `rectangles`), null for an area in one part. `GET /areas/download` `part` (`part`, `of`, `vectorTiles`, `maxTiles`) while a part
  *   runs; `GET /areas/rows`' row reads "Part k of n saved" ("Part k of n updated" during an Update) with the action "Download part
  *   k+1" ("Update part k+1"), run by `POST /areas/rows/action`; `GET /areas/resume` `why` `tap` for a record whose next part waits.
+ * - T434 (ADR 0073, the roads rows; [RoadsRows]): `GET /areas/roads` gives `rows` (each roads row on the phone: `country`, `name`,
+ *   `id`, `state`, `bytes`, `tiles`, `parts`, `error`), `offers` (each country an area touches with no row: `country`, `name`, `tiles`,
+ *   `bytes`), `holders` (the areas the offers come from, with the countries each touches) and `lastAreaStart` (the last new area's
+ *   tap: `area`, `countries`, `held`, `started`). `POST /areas/roads/get?country=<code>` is the offer's Get (as `POST
+ *   /areas/rows/action?id=app:roads:<code>&action=Get (about …)`): the row recorded and started, or queued behind a download. `GET
+ *   /areas/rows` lists a roads row in the `app` section titled "Roads for long routes, <country>" and an offer as `app:roads:<code>`
+ *   with the one action "Get (about N MB)". The fixture `POST /areas/fixture/roads?pack=<name>[&country=USA]` records country's row
+ *   as downloaded from the pack's own z7 tiles inside it (copied into the cache under the keys a download writes; nothing fetched;
+ *   409 with no online source), and B is made again as after a download: answers `id`, `country`, `copied`, `tilesOfRow`, `bytes`,
+ *   `ms` and the record; `DELETE /areas/{id}` removes it.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -258,7 +268,7 @@ object AreaRoutes {
                         Areas.detailChoice = null
                         Areas.detailSheet = id
                     }
-                    r.query["choose"]?.let { c -> Areas.detailChoice = c.takeIf { it in DETAILS } }
+                    r.query["choose"]?.let { c -> Areas.detailChoice = c.takeIf { it in PICKER_DETAILS } }
                 }
                 return Response.json(mapOf("open" to open))
             }
@@ -270,6 +280,9 @@ object AreaRoutes {
                 return Response.json(linkedMapOf("id" to OfflineMapList.PACK + name, "result" to io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).setOff(name, off)) + rowsJson())
             }
             "POST" to "/areas/fixture/tiles" -> return Response.json(seedTileArea(app, r.query)) // T377: the wave's fixture
+            "GET" to "/areas/roads" -> return Response.json(RoadsRows.json()) // T434
+            "POST" to "/areas/roads/get" -> return Response.json(RoadsRows.get(r.query["country"] ?: throw IllegalArgumentException("country=<code> (GET /areas/roads offers)")) + rowsJson()) // T434
+            "POST" to "/areas/fixture/roads" -> return Response.json(seedRoadsRow(app, r.query)) // T434
             "POST" to "/areas/rows/action" -> { // T234: a row's action, as its tap
                 val inputs = offlineMapInputs(app)
                 val id = r.query["id"] ?: throw IllegalArgumentException("id=<row id> (GET /areas/rows)")
@@ -312,7 +325,7 @@ object AreaRoutes {
             }
             "POST" to "/areas/country" -> {
                 val code = q["code"] ?: throw IllegalArgumentException("code=<country code> (GET /areas/countries)")
-                val detail = q["detail"]?.also { require(it in DETAILS) { "detail must be ${DETAILS.joinToString(", ")}" } }
+                val detail = q["detail"]?.also { require(it in PICKER_DETAILS) { "detail must be ${PICKER_DETAILS.joinToString(", ")}" } }
                 app.map.onMain { AreaPicker.openCountry(code, detail) }
                 Response.json(pickerState(app, q))
             }
@@ -352,7 +365,7 @@ object AreaRoutes {
                 Response.json(pickerState(app, q))
             }
             "POST" to "/areas/picker" -> {
-                val detail = q["detail"]?.also { require(it in DETAILS) { "detail must be ${DETAILS.joinToString(", ")}" } }
+                val detail = q["detail"]?.also { require(it in PICKER_DETAILS) { "detail must be ${PICKER_DETAILS.joinToString(", ")}" } }
                 val radius = q["radiusM"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("radiusM must be metres") }
                 app.map.onMain {
                     detail?.let { AreaPicker.detailChoice = it }
@@ -575,6 +588,52 @@ object AreaRoutes {
             "bytes" to bytes, "ms" to System.currentTimeMillis() - t0, "keyPrefix" to prefix, "network" to false, "area" to Areas.get(area.id)?.json(),
             "older" to Areas.get(area.id)?.let { Areas.older(it) }, "vectorTilesOfShape" to AreaDownload.localManifest(area, fetcher.server).vectorTileCount, // T407
             "elevationOnly" to Areas.get(area.id)?.let { AreaDownload.elevationOnly(it, wait = true) }, // T413: what an Update of it fetches
+        )
+    }
+
+    /**
+     * T434: `POST /areas/fixture/roads` (see the object comment): country's roads row recorded as downloaded from the z7 tiles the pack
+     * [q] names holds inside it, copied into the online cache under the keys a download writes; nothing is fetched.
+     */
+    private fun seedRoadsRow(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
+        val t0 = System.currentTimeMillis()
+        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
+        val listed = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
+        val vector = listed.files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
+        val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException("no online source in use (a row's tiles are kept under its keys)")
+        val country = io.github.jasondorjeshort.dystopo.boundaries.Countries.byCode(q["country"] ?: "USA") ?: throw NoSuchElementException("no country '${q["country"]}'")
+        val area = io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsArea(country) ?: throw IllegalArgumentException("no area holds ${country.name}")
+        val item = AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>().single()
+        val prefix = Areas.keyPrefixes(item.route, fetcher.server, held = false).first()
+        val held = HashMap<Int, io.github.jasondorjeshort.dystopo.areas.TileSet>()
+        var copied = 0
+        var bytes = 0L
+        io.github.jasondorjeshort.dystopo.app.FileRangeSource(vector).use { src ->
+            val reader = io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader.open(src, mapOf(io.github.jasondorjeshort.dystopo.pmtiles.Compression.GZIP to io.github.jasondorjeshort.dystopo.app.gunzip))
+            for ((z, set) in item.tiles) set.forEachRow { y, x0, x1 ->
+                for (x in x0..x1) {
+                    val tile = reader.tile(z, x, y) ?: continue
+                    held.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileSet(z) }.add(x, y)
+                    OnlineService.get(app).cache.put("$prefix/$z/$x/$y.${item.ext}", tile)
+                    bytes += tile.size
+                    copied++
+                }
+            }
+        }
+        check(copied > 0) { "the pack '$packName' holds no z7 tile inside ${country.name}" }
+        Areas.saveManifest(io.github.jasondorjeshort.dystopo.areas.AreaManifest(
+            area.id, country.name, area, io.github.jasondorjeshort.dystopo.areas.AreaManifest.STATUS_READY,
+            listOf(io.github.jasondorjeshort.dystopo.areas.TilesItem(item.route, item.ext, item.url, held.toSortedMap(), bytes)),
+            source = "phone (debug fixture from the pack $packName)", generatedAt = java.time.Instant.now().toString(),
+        ))
+        Areas.put(Areas.Record(
+            id = area.id, name = country.name, area = area, createdAt = System.currentTimeMillis(), pinned = true, state = "done",
+            source = fetcher.server, bytes = bytes, estimateBytes = bytes, tiles = copied, versions = fetcher.currentVersions(), downloadMs = System.currentTimeMillis() - t0,
+        ))
+        io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) // as a download that saved z7 tiles does
+        return linkedMapOf(
+            "id" to area.id, "country" to country.code, "name" to country.name, "pack" to packName, "copied" to copied, "tilesOfRow" to item.count,
+            "bytes" to bytes, "ms" to System.currentTimeMillis() - t0, "keyPrefix" to prefix, "network" to false, "area" to Areas.get(area.id)?.json(),
         )
     }
 

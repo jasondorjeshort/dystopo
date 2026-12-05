@@ -762,7 +762,7 @@ class BuildRoutes(
         "maxZoom" to AreaOfInterest.MAX_ZOOM,
         // T157 (ADR 0041 §5's T157 note): the per-kind zoom caps read (`demMaxZoom`) and the details; a phone treats a missing `zoomCaps` as none.
         "zoomCaps" to listOf(AreaManifest.ROUTE_DEM),
-        "details" to AreaDetail.entries.associate { d -> d.key to linkedMapOf("minZoom" to AreaDetail.MIN_ZOOM, "maxZoom" to d.maxZoom, "demMaxZoom" to d.demMaxZoom) },
+        "details" to AreaDetail.entries.associate { d -> d.key to linkedMapOf("minZoom" to d.minZoom, "maxZoom" to d.maxZoom, "demMaxZoom" to d.demMaxZoom) },
         "bufferM" to listOf(AreaOfInterest.MIN_BUFFER_M, AreaOfInterest.MAX_BUFFER_M), "build" to limits(),
     )
 

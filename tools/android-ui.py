@@ -3605,8 +3605,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
@@ -3895,6 +3895,8 @@ def part_features(args):
                      ("settings", settings), ("search-tiles", lambda: search_tiles_step(dev, args)),  # T377
                      ("area-routes", lambda: area_routes_step(dev, args)),  # T432
                      ("search-cache", lambda: search_cache_step(dev, args)),  # T439
+                     ("roads-row", lambda: roads_row_step(dev, args)),  # T434
+                     ("long-route", lambda: long_route_step(dev, args)),  # T448
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
@@ -6052,6 +6054,8 @@ DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this ph
 DISCS_APART = ("This area is too large to route across on this phone; routes work near each end. Plan between closer points or "
                "download a smaller area")  # AreaRouting.DISCS_APART (the verifier's FIX)
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
+LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
+LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine
 
 
 def area_route_ends(status):
@@ -6066,7 +6070,7 @@ def area_routes_step(dev, args):
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
     own graph (`GET /route/status` `areaRouting.last.ends` layer `area`; the area's `buildMs`, `peakHeapBytes`, `tiles`,
     `nodes`); then, with `POST /route/guard?maxBytes=` one byte under the area graph's estimate, the drive routes on end
-    discs (layer `disc` with their `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join and the card says DISCS_APART
+    discs (layer `disc` with their `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says DISCS_APART
     (reason `discs-apart`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
     (`area-routes-drive`, `-hike`, `-edge`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
@@ -6120,19 +6124,32 @@ def area_routes_step(dev, args):
             if code != 200 or not ends or any(e[0] != "disc" or not e[1] for e in ends):
                 errors.append(f"the forced disc route: {out['disc']}")
         # The discs apart (the verifier's FIX): a cap that leaves each end a small disc (1.25 km at 77 MB here, about 6 km
-        # apart): no path on the phone's network, and the card says the area is too large to route across, not "no road".
+        # apart). T448 (ADR 0073): a drive between them is joined across the major roads, and with no roads row held the card
+        # says so and offers the Get (LONG_MISSING with LONG_OFFER on the card; `longRoutes.last` joined, `roads_missing`); a hike between
+        # the same discs is never joined and still says the area is too large to route across (DISCS_APART).
         srv.call("POST", "/route/clear")
         srv.call("POST", f"/route/guard?maxBytes={AREA_ROUTES_APART_CAP}")
         srv.call("POST", "/route/areas/reset?files=1")
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}", timeout=300)
         _, st = srv.call("GET", "/route/status")
         ends, _ = area_route_ends(st)
-        n, nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
+        n, nodes = dev.wait_for("^" + re.escape(LONG_MISSING) + "$", 15)
+        lr = (st or {}).get("longRoutes") or {}
         out["apart"] = {"capBytes": AREA_ROUTES_APART_CAP, "code": code, "error": (r or {}).get("error"), "reason": (r or {}).get("reason"),
-                        "message": (r or {}).get("message"), "ends": ends, "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"),
-                        "card": next((t for t in dev.texts(nodes) if t.startswith("This area is too large")), None), "png": dev.screencap("area-routes-apart")[0]}
-        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apart"]["outcome"] != "discs-apart":
-            errors.append(f"the discs apart: {out['apart']}")
+                        "message": (r or {}).get("message"), "ends": ends, "how": (lr.get("last") or {}).get("how"), "result": (lr.get("last") or {}).get("result"),
+                        "offer": (dev.find(LONG_OFFER, nodes) or {}).get("text"), "png": dev.screencap("area-routes-apart")[0]}
+        if (r or {}).get("error") != "roads_missing" or (r or {}).get("message") != LONG_MISSING or not n or out["apart"]["how"] not in ("joined", "joined-after-local")                 or out["apart"]["result"] != "roads_missing" or not out["apart"]["offer"]:
+            errors.append(f"the discs apart (a drive, joined): {out['apart']}")
+        hike = next(x for x in AREA_ROUTES_PAIRS if x[0] == "hike")
+        srv.call("POST", "/route/clear")
+        srv.call("POST", "/route/areas/reset?files=1")
+        code, r = srv.call("POST", f"/route?from={hike[1][0]},{hike[1][1]}&to={hike[2][0]},{hike[2][1]}&mode=hike", timeout=300)
+        _, st = srv.call("GET", "/route/status")
+        n, _nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
+        out["apartHike"] = {"code": code, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
+                            "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"), "shown": bool(n)}
+        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apartHike"]["outcome"] != "discs-apart":
+            errors.append(f"the discs apart (a hike): {out['apartHike']}")
         srv.call("POST", "/route/clear")
         srv.call("POST", "/route/guard?maxBytes=1048576")
         srv.call("POST", "/route/areas/reset?files=1")
@@ -6609,7 +6626,8 @@ VIEWSHED_PEAK = "Columbia Crest"  # in view from Liberty Cap, 1.9 km away
 SUMMIT_AREA = "Summit tiles"
 SUMMIT_RING = "46.845,-121.790;46.845,-121.745;46.872,-121.745;46.872,-121.790"  # around Liberty Cap and Columbia Crest
 VIEWSHED_KM = 30
-VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles( and the online map, kept on this phone)?\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom); T403: the online map fills the range the area does not cover
+VIEWSHED_AREA_LINE = r"Names from the downloaded area Summit tiles( and the online map, kept on this phone)?( and the map viewed earlier)?\."  # ViewshedText.readFrom's names sentence (HorizonData.namesFrom); T403: the online map fills the range the area does not cover; T453 (ADR 0077 decision 3): the map viewed earlier is a member online too, after them
+VIEWSHED_AREA_KINDS = {"area", "online", "cache"}  # T453: the names' source kinds beside the area (Holdings.Kind words)
 VIEWSHED_SEED_WAIT_S = 2.5  # TileService.heldAreas() is a 2 s memo (finding of 2026-11-27, T391's reading): a read sooner may miss the area
 VIEWSHED_ONLINE_NAMES = r"Names from the online map, kept on this phone\."  # T403: HorizonText.NAMES_ONLINE (was ViewshedText.NO_PEAK_NAMES)
 
@@ -6694,8 +6712,9 @@ def viewshed_step(dev, args):
             if not a.get("peakTiles") or (a.get("names") or [None])[0] != VIEWSHED_PEAK:
                 errors.append(f"no peaks from the area, or {VIEWSHED_PEAK} not first: peakTiles {a.get('peakTiles')}, names {a.get('names')}")
             # T403: the area answers its tiles and the online map only the rest of the range (kind `online`), so both may be named.
-            if "area" not in {s.get("kind") for s in a.get("peakSources") or []} or {s.get("kind") for s in a.get("peakSources") or []} - {"area", "online"}:
-                errors.append(f"the names are not the area's (and the online map's): {a.get('peakSources')}")
+            # T453 (ADR 0077 decision 3): the map viewed earlier (kind `cache`) is a member too, after them, so it may name the rest.
+            if "area" not in {s.get("kind") for s in a.get("peakSources") or []} or {s.get("kind") for s in a.get("peakSources") or []} - VIEWSHED_AREA_KINDS:
+                errors.append(f"the names are not the area's (and the online map's or the map viewed earlier's): {a.get('peakSources')}")
             n, nodes = dev.wait_for(VIEWSHED_AREA_LINE, 10)
             out["areaLine"] = next((t for t in dev.texts(nodes) if "downloaded area" in t), None)
             if not n:
@@ -6854,6 +6873,11 @@ def peaks_online_step(dev, args):
             _remove_row(srv, r)
         _, d0 = srv.call("GET", "/firstrun/direct")
         mb_was = (d0 or {}).get("sessionMb") or 300
+        # T453: the Horizon view reads names to the View range (T430), so (3) holds only at the press's own range: pinned here,
+        # put back after (a View range of 100 left by another run made the Horizon view read 100 km beyond the kept 30).
+        _, st0 = srv.call("GET", "/settings")
+        range_was = (st0 or {}).get("viewRange")
+        srv.call("POST", f"/settings?viewRange={VIEWSHED_KM}")
         try:
             # (1) The first press.
             t0 = time.time()
@@ -6969,6 +6993,14 @@ def peaks_online_step(dev, args):
                 errors.append(f"the kept reads were not removed: {out['keptAfterRemove']}")
             # (7) The session's limit reached: nothing is read, the sheet says why.
             srv.call("POST", "/firstrun/direct?sessionMb=1")
+            # T453 (ADR 0077 decision 3): the map viewed earlier is a member of the names online too, so the tiles the map
+            # drew here (the frames above) would name the peaks with no read: the case is the phone holding nothing, so the
+            # online cache is cleared first (Settings › Storage's Clear, `POST /storage/clear?store=online`; after the limit,
+            # so the map's own refetch is refused too).
+            code, cleared = srv.call("POST", "/storage/clear?store=online", timeout=120)
+            out["cacheCleared"] = {"code": code, **{k: (cleared or {}).get(k) for k in ("tiles", "bytes", "pinnedKept")}}
+            if code != 200:
+                errors.append(f"POST /storage/clear?store=online: {code} {cleared}")
             code, v, _ = _press(srv, VIEWSHED_KM, lat, lon)
             lim = _viewshed_of(v)
             lim["online"] = _online_of(v)
@@ -6987,6 +7019,8 @@ def peaks_online_step(dev, args):
         finally:
             airplane(dev, False)
             srv.call("POST", f"/firstrun/direct?sessionMb={mb_was}")
+            if range_was is not None:
+                srv.call("POST", f"/settings?viewRange={range_was}")  # T453
             srv.call("POST", "/viewshed/close")
             srv.call("POST", "/horizon/ui?open=0")
             for r in _peak_records(srv):
@@ -7352,10 +7386,22 @@ SKY_AGREE_ALOFT = (46.8529, -122.2855, 10000)  # west of Rainier, 10 km up (T408
 SKY_AGREE_FAR_M = 30000  # the Horizon view's old reach: a name beyond it is one the view could not draw before T430
 
 
+def _get_again(srv, path, timeout=60):
+    """T453: a GET of the debug server asked once more when its answer breaks off (`IncompleteRead`, a reset: seen once in a
+    sweep, the adb forward restored mid-answer); a GET changes nothing, so asking again is safe."""
+    import http.client
+    try:
+        return srv.call("GET", path, timeout=timeout)
+    except (http.client.IncompleteRead, http.client.HTTPException, ConnectionError, OSError) as e:
+        print(f"[ui] GET {path.split('?')[0]}: {type(e).__name__}: {e}; asked again", file=sys.stderr)
+        time.sleep(3)
+        return srv.call("GET", path, timeout=timeout)
+
+
 def _agree(srv, lat, lon, alt=None):
     """`GET /agree` at a point (its answer, the undocumented disagreements as `field: values`)."""
     q = f"/agree?lat={lat}&lon={lon}" + (f"&altM={alt}" if alt is not None else "")
-    _, a = srv.call("GET", q, timeout=180)
+    _, a = _get_again(srv, q, timeout=180)
     bad = [f"{d.get('field')}: {d.get('values')}" for d in (a or {}).get("disagreements") or [] if not d.get("documented")]
     return a or {}, bad
 
@@ -7366,6 +7412,50 @@ def _agree_brief(a):
             "names": {v: {k: (n or {}).get(k) for k in ("count", "tiles", "sources")} for v, n in (a.get("names") or {}).items()}}
 
 
+# T453: the Mont Blanc pair is the step's fixture at mont-blanc (T430's verifier had it on the debug build): without it the
+# Aiguille du Midi stands on the online DEM alone (z12 there), its far names hidden by the ridge the coarser ground draws, so
+# the comparison of far names is not the one written. Found as T441's drive finds it (drive_pack: --drive-osm, by default
+# out/montblanc-outdoors.pmtiles, which sweep.ps1 copies there) and pushed to the debug build's packs folder; missing, the
+# step warns (`fixtureMissing`, as the sweep's meta.json `driveFixtureMissing`) and reports the mont-blanc far names as a note.
+SKY_AGREE_PACK = "montblanc"
+SKY_AGREE_FIXTURE = ("montblanc-outdoors.pmtiles", "montblanc-dem.pmtiles")
+
+
+def sky_agree_fixture(dev, srv, args):
+    """T453: the Mont Blanc pair on the debug build: {"pack", "pushed", "ready", "missing", "note"}. A pack already on the phone
+    is used as it is; else the pair is pushed to the debug build's packs folder (removed again by sky_agree_fixture_off)."""
+    name, dem, osm = drive_pack(args)
+    p = pack_state(srv, SKY_AGREE_PACK)
+    if p and (p.get("inUse") or p.get("usable")):
+        return {"pack": SKY_AGREE_PACK, "pushed": False, "ready": True, "missing": [], "note": "already on the phone"}
+    if name != SKY_AGREE_PACK or not dem:
+        missing = [f for f, path in zip(SKY_AGREE_FIXTURE, (args.drive_osm, args.drive_dem)) if not (path and os.path.isfile(path))]
+        return {"pack": None, "pushed": False, "ready": False, "missing": missing,
+                "note": f"missing: {', '.join(missing)} (--drive-osm, --drive-dem; sweep.ps1 copies them into out\)"}
+    ext = f"/sdcard/Android/data/{debug.DEBUG_PACKAGE}/files/packs"
+    dev.shell("mkdir", "-p", ext, check_ok=False)
+    for src, dst in ((osm, SKY_AGREE_FIXTURE[0]), (dem, SKY_AGREE_FIXTURE[1])):
+        dev.adb("push", src, f"{ext}/{dst}", timeout=600)
+    dev.shell(f"chmod a+rw {ext}/*", check_ok=False)
+    srv.call("POST", "/reload")
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        p = pack_state(srv, SKY_AGREE_PACK)
+        if p and p.get("usable"):
+            return {"pack": SKY_AGREE_PACK, "pushed": True, "ready": True, "missing": [], "bytes": p.get("bytes")}
+        time.sleep(2)
+    return {"pack": SKY_AGREE_PACK, "pushed": True, "ready": False, "missing": [], "note": f"pushed but not usable: {(p or {}).get('errors')}"}
+
+
+def sky_agree_fixture_off(dev, srv, fixture):
+    """T453: the pair this step pushed removed again (a pack found on the phone stays)."""
+    if not (fixture or {}).get("pushed"):
+        return
+    ext = f"/sdcard/Android/data/{debug.DEBUG_PACKAGE}/files/packs"
+    dev.shell("rm", "-f", *[f"{ext}/{f}" for f in SKY_AGREE_FIXTURE], check_ok=False)
+    srv.call("POST", "/reload")
+
+
 def sky_agree_step(dev, args):
     """T430 (debug build, beside the release one): the view range set to 100 km and the device's fix replaced by a GPS fix at
     each place. Online: the Horizon view at the fix sweeps to 100 km (`horizon.rangeM`) and names peaks beyond 30 km; the
@@ -7374,7 +7464,11 @@ def sky_agree_step(dev, args):
     disagreement. Then airplane mode (the cache warm from the online pass): `GET /agree` at both places again. Then Flying
     (the readout's activity) with a fix 10 km up west of Rainier: `GET /agree` aloft, every disagreement documented (T408's
     look-down, ADR 0060's limits). Always after: the network, the activity, the view range and the device's fixes put back, the
-    views closed, the debug build stopped if it was not running, the release build back at Paradise."""
+    views closed, the debug build stopped if it was not running, the release build back at Paradise. T453: the Mont Blanc
+    pair pushed to the debug build first (sky_agree_fixture; missing: `fixtureMissing`, a warning, mont-blanc's far names a
+    note); the Horizon view's far names are its drawn ones where it draws any, else the far peaks its read lists in sight
+    (it draws its best-ranked names: near summits at the Aiguille du Midi), the lens aimed at the highest of them; the online
+    names from the direct sources (the server found put back after)."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
@@ -7388,17 +7482,30 @@ def sky_agree_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors = []
+    notes = []  # T453: what the missing fixture turns from an error into a note
     out = {"places": {}}
     before = {}
     direct_turned_on = False
+    fixture = None
     try:
-        _, st = srv.call("GET", "/settings")
+        _, st = _get_again(srv, "/settings")
         before = {k: (st or {}).get(k) for k in ("viewRange", "trackActivity")}
-        _, o = srv.call("GET", "/online")
-        if not (((o or {}).get("direct") or {}).get("direct") or (o or {}).get("server")):
-            direct_turned_on = _use_direct(srv)
+        # T453: the online names from the direct sources whatever server an earlier part left set (in a sweep the debug build
+        # points at the sweep's live server, stopped by the time features-sky runs: the names read "noAnswer" and nothing past
+        # the pack is named); the server and the direct sources found are put back after (T391's _restore_server).
+        _, st_d = _get_again(srv, "/firstrun/direct")
+        server_was = {"server": (st or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
+        out["direct"] = _use_direct(srv)
+        if not out["direct"]:
+            errors.append("the direct sources did not come into use")
+        direct_turned_on = True
+        out["fixture"] = fixture = sky_agree_fixture(dev, srv, args)  # T453
+        if not fixture.get("ready"):
+            out["fixtureMissing"] = fixture.get("missing") or [fixture.get("note")]
+            print(f"[ui] sky-agree: WARNING: the Mont Blanc fixture is not on the debug build ({fixture.get('note')}); "
+                  "mont-blanc's far names are a note, not a check", file=sys.stderr)
         srv.call("POST", "/settings?viewRange=100&trackActivity=foot")
-        _, h0 = srv.call("GET", "/horizon")
+        _, h0 = _get_again(srv, "/horizon")
         if (((h0 or {}).get("layers") or {}).get("peaks")) is not True:
             srv.call("POST", "/horizon?peaks=1")
         airplane(dev, False)
@@ -7408,13 +7515,21 @@ def sky_agree_step(dev, args):
             srv.call("POST", "/horizon/ui?open=0")
             srv.call("POST", "/horizon/ui?open=1")
             t1 = time.time()
-            _, h = srv.call("GET", "/horizon?wait=240000", timeout=300)
+            _, h = _get_again(srv, "/horizon?wait=240000", timeout=300)
             res["horizonS"] = round(time.time() - t1, 1)
+            # T453: the online names unanswered (a fresh emulator's DNS, the source's backoff): the view opened again once,
+            # after the fetcher's backoff, reported as `noAnswerRetried`.
+            if (((h or {}).get("peaks") or {}).get("online") or {}).get("refusal") == "noAnswer":
+                res["noAnswerRetried"] = (((h or {}).get("peaks") or {}).get("online") or {}).get("lastError")
+                time.sleep(20)
+                srv.call("POST", "/horizon/ui?open=0")
+                srv.call("POST", "/horizon/ui?open=1")
+                _, h = _get_again(srv, "/horizon?wait=240000", timeout=300)
             for _ in range(30):  # the names the plot drew (`named` is null, then 0, until it drew them)
                 if ((h or {}).get("peaks") or {}).get("named"):
                     break
                 time.sleep(1)
-                _, h = srv.call("GET", "/horizon")
+                _, h = _get_again(srv, "/horizon")
             hz = (h or {}).get("horizon") or {}
             res["rangeM"] = hz.get("rangeM")
             res["terrainLayers"] = hz.get("terrainLayers")
@@ -7427,14 +7542,18 @@ def sky_agree_step(dev, args):
             res["online"] = (peaks.get("online") or {}).get("fetched"), (peaks.get("online") or {}).get("fromCache"), (peaks.get("online") or {}).get("refusal")
             if res["rangeM"] != 100000:
                 errors.append(f"{place}: the Horizon view's range is {res['rangeM']}, not the view range 100000")
-            if not far:
-                errors.append(f"{place}: the Horizon view names no peak beyond {SKY_AGREE_FAR_M} m ({res['horizonNamed']} named)")
+            # T453: at mont-blanc without its fixture the far names are a note (the step's comparison needs the pack's ground).
+            far_errors = notes if place == "mont-blanc" and not (fixture or {}).get("ready") else errors
+            # T453: the Horizon view draws its best-ranked names; the check is that its read reaches past 30 km (far peaks listed
+            # in sight), and the drawn ones are reported (`horizonFarNamed`).
+            if not far and not any(p.get("inSight") and (p.get("distanceM") or 0) > SKY_AGREE_FAR_M for p in peaks.get("peaks") or []):
+                far_errors.append(f"{place}: the Horizon view lists no peak in sight beyond {SKY_AGREE_FAR_M} m ({res['horizonNamed']} named)")
             time.sleep(1)
             res["horizonPng"] = dev.screencap(f"sky-agree-{place}-horizon")[0]
             # The Panorama there: the farthest of the Horizon view's far names that it lists too, aimed at.
             srv.call("POST", "/horizon/switch?to=panorama")
             t1 = time.time()
-            _, pa = srv.call("GET", "/panorama?wait=240000", timeout=300)
+            _, pa = _get_again(srv, "/panorama?wait=240000", timeout=300)
             res["panoramaS"] = round(time.time() - t1, 1)
             work = (pa or {}).get("work") or {}
             res["panoramaPeaks"] = work.get("peaks")
@@ -7445,7 +7564,7 @@ def sky_agree_step(dev, args):
             for p in far:  # aimed at it, the lens narrowed until it has room for the name (a 60 degree lens names five)
                 for fov in (30, 15, 8):
                     srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
-                    _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
+                    _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
                     named = [n.get("name") for n in (pa or {}).get("names") or []]
                     if p.get("name") in named:
                         break
@@ -7460,14 +7579,27 @@ def sky_agree_step(dev, args):
                 # the Horizon view's far names is drawn in the lens, a far peak the lens names must be one the Horizon view
                 # lists in sight (the same names read), reported as `labelsDiffer`.
                 listed = {p.get("name"): p for p in peaks.get("peaks") or [] if p.get("inSight") and (p.get("distanceM") or 0) > SKY_AGREE_FAR_M}
-                if far:  # the lens of 30 degrees on the farthest of them, for the frame
-                    srv.call("POST", f"/panorama?bearing={far[-1].get('bearingDeg')}&tilt=0&fov=30")
-                _, pa = srv.call("GET", "/panorama?wait=60000", timeout=120)
-                lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
-                both = [n for n in lens_far if n in listed]
-                res["labelsDiffer"] = {"horizonFarNamed": [p.get("name") for p in far], "lensFar": lens_far, "listedByHorizon": both}
+                # T453: where the Horizon view draws no far name (at mont-blanc with its pack it draws the ten best ranked, all
+                # within 10 km of the Aiguille du Midi, while its read lists 177 far peaks in sight), the lens is aimed at the
+                # highest of the far peaks it lists in sight instead; at most three bearings, a lens of 30 then 15 degrees.
+                aims = far[-1:] if far else sorted(listed.values(), key=lambda p: -(p.get("eleM") or 0))[:3]
+                lens_far, both, aimed = [], [], None
+                for p in aims or [None]:
+                    for fov in (30, 15):
+                        if p is not None:
+                            srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
+                        _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
+                        lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
+                        both = [n for n in lens_far if n in listed]
+                        aimed = p and {"name": p.get("name"), "bearingDeg": p.get("bearingDeg"), "fov": fov}
+                        if both or p is None:
+                            break
+                    if both:
+                        break
+                res["labelsDiffer"] = {"horizonFarNamed": [p.get("name") for p in far], "horizonFarListed": len(listed), "aimed": aimed,
+                                       "lensFar": lens_far, "listedByHorizon": both}
                 if not both:
-                    errors.append(f"{place}: the Panorama names none of the Horizon view's far names {[p.get('name') for p in far][:6]} (it names {named})")
+                    far_errors.append(f"{place}: the Panorama names none of the far peaks the Horizon view lists in sight ({len(listed)}; drawn {[p.get('name') for p in far][:6]}; the lens names {lens_far or named})")
             time.sleep(1)
             res["panoramaPng"] = dev.screencap(f"sky-agree-{place}-panorama")[0]
             srv.call("POST", "/horizon/switch?to=map")
@@ -7480,7 +7612,7 @@ def sky_agree_step(dev, args):
         airplane(dev, True)
         t_net = time.time()
         while time.time() - t_net < 20:
-            _, o = srv.call("GET", "/online")
+            _, o = _get_again(srv, "/online")
             if ((o or {}).get("chip") or {}).get("network") is False:
                 break
             time.sleep(0.5)
@@ -7512,7 +7644,8 @@ def sky_agree_step(dev, args):
             if q:
                 srv.call("POST", f"/settings?{q}")
             if direct_turned_on:
-                srv.call("POST", "/firstrun/direct?on=0")
+                _restore_server(srv, server_was)  # T453
+            sky_agree_fixture_off(dev, srv, fixture)  # T453
         except Exception as e:  # reported by the checks above; never raised over the result
             print(f"[ui] sky-agree cleanup: {type(e).__name__}: {e}", file=sys.stderr)
         if not was_running:
@@ -7522,7 +7655,7 @@ def sky_agree_step(dev, args):
         open_map(dev, *PARADISE, 13)
     first = next(iter(out["places"].values()), {})
     return {"ok": not errors, **out, "png": first.get("horizonPng"), "seconds": round(time.time() - t0, 1),
-            **({"error": "; ".join(errors)} if errors else {})}
+            **({"notes": notes} if notes else {}), **({"error": "; ".join(errors)} if errors else {})}
 # end T430
 
 
@@ -8063,6 +8196,256 @@ def search_cache_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T439
+
+# T434
+# --- features: the roads rows and the B file (T434, ADR 0073 "Its data, the roads rows"; ADR 0075) -----------------------------
+# On the wave's fixture (T377's: the Rainier pack off, a drawn area around Paradise recorded as a finished tile area, as an area
+# held from before T434 is; the online source a server that never answers): (1) Offline maps offers the United States' roads row
+# ("Roads for long routes, United States of America" with "Get (about N MB)", frame `roads-row-offer`) and nothing is started
+# without that tap (`GET /areas/download` runs nothing, `GET /areas/roads` records no row), `GET /route/status` `roads` reads
+# `missing` with the Get's size; (2) the row recorded as downloaded from the pack's own z7 tiles (`POST /areas/fixture/roads`,
+# nothing fetched) reads Saved under "Downloaded by the app" (frame `roads-row`), and B is built in the app's process
+# (`POST /route/build?roads=1`): `held`, its nodes, build time and peak heap; (3) the row removed, B reads `missing` again; (4) a
+# new area's tap (`POST /areas/download`, a disc at Paradise) records the United States' row behind it (`lastAreaStart.started`),
+# then the download is stopped and both are removed.
+ROADS_TITLE = r"^Roads for long routes, United States of America$"  # OfflineMapList.roadsTitle
+ROADS_GET = r"^Get \(about [\d.]+ (MB|GB)\)$"  # OfflineMapList.roadsGet
+ROADS_OFFER_SIZE = r"^About [\d.]+ (MB|GB) to get$"  # OfflineMapList.roadsOfferSize
+ROADS_LINE = "Major roads (motorways, trunk and primary roads) of the whole country"  # OfflineMapList.ROADS_LINE's start
+ROADS_PROBE = "around=46.7864,-121.7366&radiusM=800&detail=less&name=Roads%20probe"  # a disc at Paradise (areas.json rainier)
+
+
+def _roads_rows(srv):
+    """T434: `GET /areas/roads` (rows, offers, lastAreaStart)."""
+    _, r = srv.call("GET", "/areas/roads", timeout=60)
+    return r or {}
+
+
+def _roads_status(srv):
+    """T434: `GET /route/status` `roads`."""
+    _, st = srv.call("GET", "/route/status", timeout=60)
+    return (st or {}).get("roads") or {}
+
+
+def _offline_frame(dev, srv, title, frame, detail=None):
+    """T434: Offline maps open (the row [detail] opened, `POST /areas/ui?detail=`), scrolled until [title] is on screen (at most
+    eight swipes); the frame; the texts near it."""
+    srv.call("POST", "/areas/ui?open=1" + (f"&detail={urllib.parse.quote(detail, safe='')}" if detail else ""))
+    dev.wait_for(OFFLINE_YOURS, 15)
+    nodes = dev.nodes()
+    for _ in range(8):
+        n = dev.find(title, nodes)
+        if n:
+            w, h, _d = screen(dev)
+            if n["bounds"][1] < h * 0.8:
+                break
+        w, h, _d = screen(dev)
+        dev.shell("input", "swipe", str(w // 2), str(h * 5 // 6), str(w // 2), str(h * 5 // 12), "400")
+        time.sleep(1)
+        nodes = dev.nodes()
+    found = dev.find(title, nodes)
+    png = dev.screencap(frame)[0]
+    return found, png, dev.texts(nodes)
+
+
+def roads_row_step(dev, args):
+    """T434: the roads rows offered, saved and brought by a new area's tap; B built in the app (see the block's comment)."""
+    keys = ("state", "held", "tiles", "rows", "offers", "getBytes", "nodes", "edges", "fileBytes", "buildMs", "loadMs", "peakHeapBytes", "heapStartBytes", "estimateBytes", "error")
+
+    def clear_rows(srv):
+        for row in _roads_rows(srv).get("rows") or []:
+            srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
+
+    def body(fx):
+        srv, pack = fx["srv"], fx["pack"]
+        errors, out = [], {}
+        probe = None
+        try:
+            clear_rows(srv)
+            # (1) the area held from before: the row offered, nothing started without the tap
+            rr = _roads_rows(srv)
+            out["offers"] = rr.get("offers")
+            out["holders"] = rr.get("holders")
+            us = next((o for o in rr.get("offers") or [] if o.get("country") == "USA"), None)
+            if not us:
+                errors.append(f"the area held offers no United States roads row: {rr.get('offers')}")
+            _, dl = srv.call("GET", "/areas/download")
+            running = (dl or {}).get("state") in ("starting", "manifest", "tiles", "retry") and (dl or {}).get("running", True)
+            out["downloadBefore"] = {k: (dl or {}).get(k) for k in ("id", "name", "state")}
+            if rr.get("rows") or (running and (dl or {}).get("name") == "United States of America"):
+                errors.append(f"a roads row was started without a tap: rows {rr.get('rows')}, download {out['downloadBefore']}")
+            _, a = srv.call("GET", "/areas/rows", timeout=60)
+            offer_row = next((x for x in (a or {}).get("rows") or [] if x.get("id") == "app:roads:USA"), None)
+            out["offerRow"] = {k: (offer_row or {}).get(k) for k in ("id", "name", "state", "section", "bytes", "detail", "actions")}
+            if not offer_row or offer_row.get("section") != "app" or not re.match(ROADS_GET, ((offer_row.get("actions") or [""])[0])):
+                errors.append(f"no app row offers Get for the United States: {out['offerRow']}")
+            n, png, texts = _offline_frame(dev, srv, ROADS_GET, "roads-row-offer", detail="app:roads:USA")
+            out["offerPng"] = png
+            if not n or not dev.find(ROADS_TITLE, dev.nodes()) or not dev.find(ROADS_OFFER_SIZE, dev.nodes()):
+                errors.append(f"Offline maps shows no {ROADS_TITLE!r} with {ROADS_OFFER_SIZE!r} and, opened, {ROADS_GET!r} (texts: {texts[:40]})")
+            srv.call("POST", "/areas/ui?open=0")
+            st = _roads_status(srv)
+            out["statusMissing"] = {k: st.get(k) for k in keys}
+            if st.get("state") != "missing" or not st.get("getBytes"):
+                errors.append(f"GET /route/status roads is not missing with a Get size: {out['statusMissing']}")
+            # (2) the row as downloaded from the pack's z7 tiles; B built in the app's process
+            code, seeded = srv.call("POST", f"/areas/fixture/roads?pack={urllib.parse.quote(pack)}&country=USA", timeout=120)
+            out["seeded"] = {k: (seeded or {}).get(k) for k in ("id", "copied", "tilesOfRow", "bytes", "ms")} if code == 200 else {"code": code, "error": seeded}
+            if code != 200:
+                return fail(f"POST /areas/fixture/roads: {code} {seeded}", **out)
+            code, built = srv.call("POST", "/route/build?roads=1&wait=120000", timeout=180)
+            out["build"] = {k: (built or {}).get(k) for k in keys} | {"code": code, "detail": (built or {}).get("build")}
+            if code != 200 or (built or {}).get("state") != "held" or not (built or {}).get("nodes"):
+                errors.append(f"POST /route/build?roads=1 did not leave B held: {out['build']}")
+            _, a = srv.call("GET", "/areas/rows", timeout=60)
+            row = next((x for x in (a or {}).get("rows") or [] if x.get("recordId") == out["seeded"]["id"]), None)
+            out["row"] = {k: (row or {}).get(k) for k in ("id", "name", "state", "section", "bytes", "detail", "actions")}
+            if not row or not re.match(ROADS_TITLE, row.get("name") or "") or row.get("section") != "app" or row.get("state") != "Saved" \
+                    or not (row.get("detail") or [""])[0].startswith(ROADS_LINE) or "Remove" not in (row.get("actions") or []):
+                errors.append(f"the roads row is not listed as the app's, Saved, with its line and Remove: {out['row']}")
+            if any(x.get("id") == "app:roads:USA" for x in (a or {}).get("rows") or []):
+                errors.append("the United States is still offered with its row on the phone")
+            n, png, texts = _offline_frame(dev, srv, ROADS_TITLE, "roads-row")
+            out["png"] = png
+            if not n:
+                errors.append(f"Offline maps shows no {ROADS_TITLE!r} (texts: {texts[:30]})")
+            srv.call("POST", "/areas/ui?open=0")
+            # (3) removed: B has no tiles left
+            srv.call("DELETE", f"/areas/{out['seeded']['id']}", timeout=120)
+            st = _roads_status(srv)
+            out["statusAfterRemove"] = {k: st.get(k) for k in ("state", "tiles", "fileBytes")}
+            if st.get("state") != "missing" or st.get("fileBytes"):
+                errors.append(f"after the row's Remove B is not missing with no file: {out['statusAfterRemove']}")
+            # (4) a new area's tap brings the row, queued behind it
+            code, started = srv.call("POST", f"/areas/download?{ROADS_PROBE}", timeout=60)
+            probe = ((started or {}).get("download") or {}).get("id")
+            out["probe"] = {"code": code, "id": probe}
+            deadline = time.time() + 30
+            rr = {}
+            while time.time() < deadline:
+                rr = _roads_rows(srv)
+                if (rr.get("lastAreaStart") or {}).get("area") == probe:
+                    break
+                time.sleep(1)
+            out["lastAreaStart"] = rr.get("lastAreaStart")
+            out["rowsAfterTap"] = [{k: x.get(k) for k in ("country", "state", "id")} for x in rr.get("rows") or []]
+            if "USA" not in ((rr.get("lastAreaStart") or {}).get("started") or []) or not any(x.get("country") == "USA" for x in rr.get("rows") or []):
+                errors.append(f"a new area's tap did not bring the United States' row: {out['lastAreaStart']}, rows {out['rowsAfterTap']}")
+        finally:
+            srv.call("DELETE", "/areas/download")
+            if probe:
+                srv.call("DELETE", f"/areas/{probe}", timeout=120)
+            clear_rows(srv)
+            srv.call("POST", "/areas/ui?open=0")
+        return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T434
+
+# T448
+# --- features: a long drive across layer B on the phone (T448, ADR 0073 "What the user sees", "Navigation on B") ------------
+# On the wave's fixture (T377's: the Rainier pack off, Paradise kept as tiles, no network), the United States' roads row from the
+# pack's own z7 tile (T434's fixture) and two more areas kept as tiles from the pack, each on a major road: on SR 706 at the
+# Nisqually entrance and on US 12 by the Ohanapecosh junction, about 70 mi apart by road. (1) Nisqually to US 12 is a drive across
+# B (`route.layers` has `b`, `GET /route/status` `longRoutes.last.how` `joined`): the card's first line is ADR 0073's ("Detailed for
+# the first ... In between, major roads from a coarse map: distance and time are approximate."), the overlay draws B dashed
+# (`ui.overlayStyles.dashed`; frame `long-route`); (2) US 12 to Paradise, where no major road reaches the Paradise area, takes
+# the named straight fallback (`straight` in the layers, the card's "The end is ... from the nearest major road on this map; that
+# stretch is a straight line.", drawn dotted; frame `long-route-straight`); (3) navigation started on (1) keeps B's stretch
+# (`options.approximateAlongM`) and its 150 m off-route threshold; (4) everything seeded is removed.
+LONG_DETAILED = r"^Detailed for the first [\d.]+ (mi|ft|km|m) and the last [\d.]+ (mi|ft|km|m)\. In between, major roads from a coarse map: distance and time are approximate\.$"  # LongRoutes.detailedSentence
+LONG_STRAIGHT = r"^The end is [\d.]+ (mi|ft|km|m) from the nearest major road on this map; that stretch is a straight line\.$"  # LongRoutes.straightSentence
+LONG_MAPS = (("Nisqually tiles", "46.728,-121.935;46.728,-121.900;46.755,-121.900;46.755,-121.935"),  # SR 706 (primary) in the pack
+             ("US 12 tiles", "46.680,-121.595;46.680,-121.560;46.705,-121.560;46.705,-121.595"))  # US 12 (trunk) in the pack
+LONG_NISQUALLY = (46.7413, -121.9180)
+LONG_US12 = (46.6857, -121.5788)
+LONG_PARADISE = (46.7860, -121.7350)
+
+
+def _long_plan(srv, a, b):
+    """T448: a drive from a to b planned (`POST /route`, waiting for the plan), then `GET /route` and `GET /route/status`."""
+    code, plan = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=120000", timeout=180)
+    time.sleep(2)
+    _, ui = srv.call("GET", "/route", timeout=60)
+    _, st = srv.call("GET", "/route/status", timeout=60)
+    route = (plan or {}).get("route") or {}
+    return code, {
+        "error": (plan or {}).get("error"), "message": (plan or {}).get("message"),
+        "distanceM": route.get("distanceM"), "layers": [x.get("layer") for x in route.get("layers") or []],
+        "metersByLayer": route.get("metersByLayer"), "longRoute": ((plan or {}).get("card") or {}).get("longRoute"),
+        "overlayStyles": ((ui or {}).get("ui") or {}).get("overlayStyles"), "how": (((st or {}).get("longRoutes") or {}).get("last") or {}).get("how"),
+    }
+
+
+def long_route_step(dev, args):
+    """T448: long drives across B on the phone: the card's sentences, B dashed, the straight fallback dotted, navigation's threshold."""
+
+    def clear_rows(srv):
+        for row in _roads_rows(srv).get("rows") or []:
+            srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
+
+    def body(fx):
+        srv, pack = fx["srv"], fx["pack"]
+        errors, out, seeded = [], {}, []
+        try:
+            clear_rows(srv)
+            code, roads = srv.call("POST", f"/areas/fixture/roads?pack={urllib.parse.quote(pack)}&country=USA", timeout=120)
+            if code != 200:
+                return fail(f"POST /areas/fixture/roads: {code} {roads}")
+            seeded.append(roads["id"])
+            code, built = srv.call("POST", "/route/build?roads=1&wait=120000", timeout=180)
+            out["roads"] = {k: (built or {}).get(k) for k in ("state", "tiles", "nodes", "buildMs")}
+            if code != 200 or (built or {}).get("state") != "held":
+                return fail(f"POST /route/build?roads=1 did not leave B held: {code} {out['roads']}", **out)
+            for name, ring in LONG_MAPS:
+                code, a = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(pack)}&name={urllib.parse.quote(name)}&ring={ring}", timeout=300)
+                if code != 200:
+                    return fail(f"POST /areas/fixture/tiles ({name}): {code} {a}", **out)
+                seeded.append(a["id"])
+            # (1) across B: the detailed sentence and the dashes
+            code, r = _long_plan(srv, LONG_NISQUALLY, LONG_US12)
+            out["across"] = r
+            lines = (r.get("longRoute") or {}).get("lines") or []
+            if code != 200 or "b" not in r["layers"] or r["how"] != "joined":
+                errors.append(f"Nisqually to US 12 is not a drive joined across B: {code} {r}")
+            if not lines or not re.match(LONG_DETAILED, lines[0]):
+                errors.append(f"the card does not say where the route is detailed: {lines}")
+            if not ((r.get("overlayStyles") or {}).get("dashed") or 0) > 0:
+                errors.append(f"B's stretch is not drawn dashed: {r.get('overlayStyles')}")
+            png = dev.screencap("long-route")[0]
+            out["png"] = png
+            texts = dev.texts(dev.nodes())
+            if lines and lines[0] not in texts:
+                errors.append(f"the card on screen does not show {lines[0]!r} (texts: {texts[:30]})")
+            # (3) navigation on it: B's stretch and the 150 m threshold
+            srv.call("POST", "/nav/start?route=current", timeout=60)
+            _, nav = srv.call("GET", "/nav", timeout=60)
+            opts = (nav or {}).get("options") or {}
+            out["nav"] = {k: opts.get(k) for k in ("approximateAlongM", "approximateOffRouteM", "approximateBackOnRouteM", "offRouteMNow")}
+            if not opts.get("approximateAlongM") or opts.get("approximateOffRouteM") != 150:
+                errors.append(f"navigation does not know B's stretch or its 150 m threshold: {out['nav']}")
+            srv.call("POST", "/nav/stop", timeout=60)
+            # (2) the named straight fallback: no major road reaches the Paradise area
+            code, r = _long_plan(srv, LONG_US12, LONG_PARADISE)
+            out["straight"] = r
+            lines = (r.get("longRoute") or {}).get("lines") or []
+            if code != 200 or "straight" not in r["layers"]:
+                errors.append(f"US 12 to Paradise did not take the straight fallback: {code} {r}")
+            if not any(re.match(LONG_STRAIGHT, x) for x in lines):
+                errors.append(f"the card does not name the straight stretch: {lines}")
+            if not ((r.get("overlayStyles") or {}).get("dotted") or 0) > 0:
+                errors.append(f"the straight stretch is not drawn dotted: {r.get('overlayStyles')}")
+            out["straightPng"] = dev.screencap("long-route-straight")[0]
+        finally:
+            srv.call("POST", "/nav/stop", timeout=60)
+            srv.call("POST", "/route/clear")
+            for i in seeded:
+                srv.call("DELETE", f"/areas/{i}", timeout=120)
+            clear_rows(srv)
+        return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T448
 
 if __name__ == "__main__":
     main()

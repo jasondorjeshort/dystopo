@@ -105,7 +105,7 @@ object PacksRoutes {
         val cache = if (o == null || member == null) null else Holdings.Holding(
             "cache", Holdings.Kind.CACHE, Holdings.Stored(0, member.storedMaxZoom), Holdings.Stored(0, member.demMaxZoom ?: OnlineTiles.DEM_MAX_ZOOM),
             VectorProfile.OPENMAPTILES,
-            cells = { role, z, x, y -> if (role == Holdings.Role.VECTOR) o.fetcher.hasCached("osm", "$z/$x/$y.pbf") else o.fetcher.hasCached("dem", "$z/$x/$y.png") },
+            cells = { role, z, x, y -> if (role == Holdings.Role.VECTOR) o.fetcher.hasCached("osm", "$z/$x/$y.pbf") && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(z, x, y) else o.fetcher.hasCached("dem", "$z/$x/$y.png") }, // T434
         )
         return (t.packs.holdings() + areas + listOfNotNull(cache)) to member
     }

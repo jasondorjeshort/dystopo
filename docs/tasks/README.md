@@ -217,6 +217,8 @@ cat "$T/lifted.txt"
 | [wave-49.md](wave-49.md) | T375 to T394 |
 | [wave-50.md](wave-50.md) | T395 to T395 |
 | [later-to-t299.md](later-to-t299.md) | the board's Later lines naming only tasks below T300, archived 2026-12-03 |
+| [later-t300-to-t349.md](later-t300-to-t349.md) | the board's Later lines naming only tasks below T350, archived 2026-12-05 |
 | [wave-51.md](wave-51.md) | T396 to T410 |
 | [wave-52.md](wave-52.md) | T408 to T411 |
 | [wave-53.md](wave-53.md) | T412 to T441 |
+| [wave-54.md](wave-54.md) | T420 to T453 |

@@ -47,6 +47,8 @@ object NavSources {
         val directions: List<Instruction> = emptyList(),
         /** T276: the route card's kind for the route on the map; T278: a kept trip's; null for everything else (as before). */
         val tripKind: io.github.jasondorjeshort.dystopo.routing.TripKind? = null,
+        /** T448 (ADR 0073): where [path] runs on the major-roads layer, (from, to) metres along it; empty for every other route. */
+        val approximateAlongM: List<Pair<Double, Double>> = emptyList(),
     )
 
     class NotFound(message: String) : Exception(message)
@@ -63,6 +65,7 @@ object NavSources {
             ),
             s.timeS, p.mode, onto(path, p.instructions),
             tripKind = if (RouteSession.everyday) io.github.jasondorjeshort.dystopo.routing.TripKind.EVERYDAY else RouteSession.tripKind,
+            approximateAlongM = io.github.jasondorjeshort.dystopo.model.RoutePath.planned(p.route.points, p.mode.label, p.timeS, p.layers).approximateAlongM, // T448
         )
     }
 
@@ -81,6 +84,7 @@ object NavSources {
             linkedMapOf("kind" to "trip", "route" to key, "id" to p.id, "name" to p.name, "mode" to p.path.mode, "directions" to if (saved != null) "saved" else "packs", "tripKind" to p.tripKind?.key),
             s.timeS, TravelMode.of(p.path.mode), directions,
             tripKind = io.github.jasondorjeshort.dystopo.routing.TripKinds.navKind(TravelMode.of(p.path.mode), p.tripKind), // T278
+            approximateAlongM = p.path.approximateAlongM, // T448: kept with the trip
         )
     }
 

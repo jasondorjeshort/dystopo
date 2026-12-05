@@ -348,7 +348,7 @@ object Areas : VersionPins {
         val all = list
         val memo = recordedPins
         val pins = if (memo != null && memo.first === all) memo.second else {
-            val tiles = all.filter { it.pack == null && !peakNames(it) } // T403: a peak names row is no map
+            val tiles = all.filter { it.pack == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row
             AreaPins(
                 tiles.map { r -> AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) },
                 demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
@@ -379,7 +379,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
             val parts = heldCells(r) // T417: an area in parts, where its parts are saved
@@ -411,7 +411,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) }.map { r -> // T403
+        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386
             val parts = heldCells(r) // T417
@@ -654,6 +654,11 @@ object Areas : VersionPins {
                 )
             }
             val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
+            // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
+            if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
+                runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
+            }
+            runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
             return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
         } finally {
             synchronized(this) { removals = removals.filter { it.record !== r } }
@@ -792,7 +797,7 @@ object Areas : VersionPins {
     }
 
     /** T386: what [current] was made from ([changed]): the pinned records' ids, then every cover (theirs, then navigation's). */
-    private class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>)
+    private class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList())
 
     @Volatile private var pinInputs = PinInputs(emptyList(), emptyList(), emptyList(), emptyList())
 
@@ -804,7 +809,7 @@ object Areas : VersionPins {
         awaitLoaded()
         val p = pinInputs
         val keep = p.covers.indices.filter { i -> i >= p.ids.size || p.ids[i] != id }
-        return AreaPins(keep.map { p.covers[it] }, keep.map { p.versions.getOrElse(it) { emptyMap() } }, keep.map { p.demTops.getOrNull(it) })
+        return AreaPins(keep.map { p.covers[it] }, keep.map { p.versions.getOrElse(it) { emptyMap() } }, keep.map { p.demTops.getOrNull(it) }, keep.map { p.shallow.getOrNull(it) == true })
     }
 
     /** T386: [pinsWithout] of [id], made again only when the pins changed (a new [current]), so a chunk's second ask sees new pins. */
@@ -925,11 +930,13 @@ object Areas : VersionPins {
         pinCovers = covers + peakCovers
         // T95: with the versions; T170: and a medium area's elevation cap (DEM tiles past it are not pinned).
         val versions = pinned.map { it.versions } + transient.values.map { it.second }
-        val demTops = pinned.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } }
-        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops) // T386: before [current], which [pinnedByOthers] keys on
-        current = AreaPins(covers, versions, demTops)
+        // T434: an area at z7 alone (a roads row) holds no elevation: it pins none, so an area removed beside it leaves none behind.
+        val demTops = pinned.map { r -> if (r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) -1 else r.area.demMaxZoom.takeIf { r.opaque == null } }
+        val shallow = pinned.map { r -> r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area) } // T434: no deeper tile
+        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops, shallow) // T386: before [current], which [pinnedByOthers] keys on
+        current = AreaPins(covers, versions, demTops, shallow)
         // T421: the trip's stretch apart from the records, for its row's size ([tripBytes])
-        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops)
+        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops, shallow)
         transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all

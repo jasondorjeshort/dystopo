@@ -821,3 +821,77 @@ with open(os.path.join(_app, "search", "CacheTiles.kt"), encoding="utf-8") as _f
     assert 'const val NAME = "map viewed earlier"' in _f.read() and re.search(ui.SEARCH_CACHE_ROW, "Lake  ·  map viewed earlier")
 print("test_android_ui (T439): ok")
 # end T439
+# T434: the roads-row step runs in the map half after search-cache; its words are the app's (OfflineMapList's roads strings).
+assert "roads-row" in ui.feature_half("map") and "roads-row" not in ui.feature_half("sky")
+assert ui.FEATURE_STEPS.index("roads-row") == ui.FEATURE_STEPS.index("search-cache") + 1
+with open(os.path.join(_app, "areas", "OfflineMapList.kt"), encoding="utf-8") as _f:
+    _oml = _f.read()
+assert 'const val ROADS = "Roads for long routes"' in _oml and 'fun roadsTitle(country: String): String = "$ROADS, $country"' in _oml
+assert 'const val ROADS_GET = "Get (about "' in _oml and f'const val ROADS_LINE = "{ui.ROADS_LINE}' in _oml
+assert re.search(ui.ROADS_TITLE, "Roads for long routes, United States of America") and re.search(ui.ROADS_GET, "Get (about 33 MB)")
+assert 'fun roadsOfferSize(bytes: Long): String = "About ${aboutSize(bytes)} to get"' in _oml and re.search(ui.ROADS_OFFER_SIZE, "About 32 MB to get")
+assert not re.search(ui.ROADS_GET, "Get (about 33 MB) now") and ui.ROADS_PROBE.startswith("around=46.7864,-121.7366")
+print("test_android_ui (T434): ok")
+# end T434
+# T448: the long-route step runs in the map half right after roads-row; its sentences are the app's (LongRoutes).
+assert "long-route" in ui.feature_half("map") and "long-route" not in ui.feature_half("sky")
+assert ui.FEATURE_STEPS.index("long-route") == ui.FEATURE_STEPS.index("roads-row") + 1
+with open(os.path.join(_app, "routing", "LongRoutes.kt"), encoding="utf-8") as _f:
+    _lr = _f.read()
+assert "In between, major roads from a coarse map: distance and time are approximate." in _lr
+assert "from the nearest major road on this map; that stretch is a straight line." in _lr
+assert re.search(ui.LONG_DETAILED, "Detailed for the first 2.9 mi and the last 0.5 mi. In between, major roads from a coarse map: distance and time are approximate.")
+assert re.search(ui.LONG_DETAILED, "Detailed for the first 4.7 km and the last 850 m. In between, major roads from a coarse map: distance and time are approximate.")
+assert re.search(ui.LONG_STRAIGHT, "The end is 6.4 mi from the nearest major road on this map; that stretch is a straight line.")
+assert not re.search(ui.LONG_STRAIGHT, "The start is 6.4 mi from the nearest major road on this map; that stretch is a straight line.")
+assert [n for n, _r in ui.LONG_MAPS] == ["Nisqually tiles", "US 12 tiles"] and all(len(r.split(";")) == 4 for _n, r in ui.LONG_MAPS)
+_w, _s, _e, _n = (-121.95, 46.68, -121.45, 46.98)  # the Rainier pack's bounds: every fixture point is inside it
+for _lat, _lon in [ui.LONG_NISQUALLY, ui.LONG_US12, ui.LONG_PARADISE] + [tuple(map(float, q.split(","))) for _n2, r in ui.LONG_MAPS for q in r.split(";")]:
+    assert _s <= _lat <= _n and _w <= _lon <= _e, (_lat, _lon)
+assert f'ROADS_MISSING_SENTENCE = "{ui.LONG_MISSING}"' in _lr and re.search(ui.LONG_OFFER, "Roads for long routes: Get (about 32 MB)")  # T448 FIX: area-routes' discs apart
+print("test_android_ui (T448): ok")
+# end T448
+# T453: features-sky after the one resolver (ADR 0077 decision 3: the map viewed earlier is a member of the names online too).
+# viewshed: the area's sentence may end with the cache's part, and the kinds beside the area include `cache`.
+for _t in ("Names from the downloaded area Summit tiles.", "Names from the downloaded area Summit tiles and the map viewed earlier.",
+           "Names from the downloaded area Summit tiles and the online map, kept on this phone.",
+           "Names from the downloaded area Summit tiles and the online map, kept on this phone and the map viewed earlier."):
+    assert re.search(ui.VIEWSHED_AREA_LINE, _t), _t
+assert not re.search(ui.VIEWSHED_AREA_LINE, "Names from the map viewed earlier.") and ui.VIEWSHED_AREA_KINDS == {"area", "online", "cache"}
+with open(os.path.join(_app, "horizon", "HorizonData.kt"), encoding="utf-8") as _f:
+    _hd = _f.read()
+assert 'others.removeSuffix(".") + " and " + HorizonText.NAMES_CACHE.removePrefix("Names from ")' in _hd  # the sentence's cache part
+assert 'Kind.CACHE.word' in _hd and 'CACHE("cache"' in open(os.path.join(here, "..", "shared", "src", "commonMain", "kotlin", "io", "github",
+                                                                    "jasondorjeshort", "dystopo", "packs", "Holdings.kt"), encoding="utf-8").read()
+# peaks-online: the limit case clears the online cache first (Storage's clear route), after the limit is set.
+import inspect as _inspect
+_po = _inspect.getsource(ui.peaks_online_step)
+assert _po.index('"/firstrun/direct?sessionMb=1"') < _po.index('"/storage/clear?store=online"') < _po.index("lim = _viewshed_of(v)")
+assert _po.index('f"/settings?viewRange={VIEWSHED_KM}"') < _po.index("# (1) The first press.") and 'viewRange={range_was}' in _po
+with open(os.path.join(_app, "storage", "Storage.kt"), encoding="utf-8") as _f:
+    assert '"POST" to "/storage/clear" ->' in _f.read()
+# sky-agree: the Mont Blanc fixture found (pushed to the debug build) or warned, as T441's drive.
+class _A:
+    drive_osm = os.path.join(tempfile.gettempdir(), "t453-absent", "montblanc-outdoors.pmtiles")
+    drive_dem = os.path.join(tempfile.gettempdir(), "t453-absent", "montblanc-dem.pmtiles")
+class _S:
+    def __init__(self, packs): self.packs = packs; self.calls = []
+    def call(self, m, path, **k):
+        self.calls.append((m, path))
+        return 200, {"packs": self.packs}
+_fx = ui.sky_agree_fixture(None, _S([]), _A())
+assert _fx["ready"] is False and _fx["pushed"] is False and _fx["missing"] == list(ui.SKY_AGREE_FIXTURE), _fx
+_fx = ui.sky_agree_fixture(None, _S([{"name": "montblanc", "usable": True}]), _A())
+assert _fx["ready"] is True and _fx["pushed"] is False, _fx
+ui.sky_agree_fixture_off(None, _S([]), _fx)  # a pack found on the phone stays: nothing called on the device
+_sa = _inspect.getsource(ui.sky_agree_step)
+assert "fixtureMissing" in _sa and "far_errors" in _sa and "sky_agree_fixture_off(dev, srv, fixture)" in _sa
+assert "_restore_server(srv, server_was)" in _sa and _sa.index("_use_direct(srv)") < _sa.index("sky_agree_fixture(dev, srv, args)")  # direct sources, put back after
+assert "srv.call(\"GET\"" not in _sa and '"noAnswerRetried"' in _sa  # GETs asked again on a broken answer; one retry on noAnswer
+assert '"horizonFarListed"' in _sa and "aims = far[-1:] if far else" in _sa  # the lens aimed at the far peaks listed in sight
+# /agree: the readout's elevation at another zoom carries its record (documented, AgreeRoutes.POINT_RECORD).
+with open(os.path.join(_app, "AgreeRoutes.kt"), encoding="utf-8") as _f:
+    _ar = _f.read()
+assert "const val POINT_RECORD" in _ar and 'readout.zoom != hZoom) POINT_RECORD else null' in _ar
+print("test_android_ui (T453): ok")
+# end T453

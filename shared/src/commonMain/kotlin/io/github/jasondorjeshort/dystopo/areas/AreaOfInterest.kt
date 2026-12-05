@@ -118,7 +118,9 @@ data class AreaOfInterest(val shape: AreaShape, val minZoom: Int, val maxZoom: I
      * T157: the DEM tile zooms of this area's manifest from a source whose DEM tiles run [sourceMin] to [sourceMax]: from
      * [sourceMin] (contours sample coarser zooms than they show) to [demTop], within the source's.
      */
-    fun demZooms(sourceMin: Int, sourceMax: Int): IntRange = sourceMin..minOf(maxOf(demTop, sourceMin), sourceMax)
+    fun demZooms(sourceMin: Int, sourceMax: Int): IntRange =
+        if (AreaDetail.of(this) == AreaDetail.ROADS) IntRange.EMPTY // T449 (ADR 0075): "Main roads only" has no elevation tiles
+        else sourceMin..minOf(maxOf(demTop, sourceMin), sourceMax)
 
     /** T157: the vector tile zooms of this area's manifest from a source whose vector tiles stop at [sourceMax]; null for none. */
     fun osmZooms(sourceMax: Int = AreaManifest.OSM_MAX_ZOOM): IntRange? = (minZoom..minOf(maxZoom, sourceMax)).takeIf { !it.isEmpty() }
@@ -129,8 +131,8 @@ data class AreaOfInterest(val shape: AreaShape, val minZoom: Int, val maxZoom: I
      */
     fun withZooms(min: Int, max: Int, dem: Int? = null): AreaOfInterest = copy(minZoom = min, maxZoom = max, demMaxZoom = dem?.takeIf { it < max })
 
-    /** T157: this area at [detail] (its zooms; the shape and the name kept). */
-    fun at(detail: AreaDetail): AreaOfInterest = withZooms(AreaDetail.MIN_ZOOM, detail.maxZoom, detail.demMaxZoom)
+    /** T157: this area at [detail] (its zooms; the shape and the name kept). T449: from the detail's own first zoom. */
+    fun at(detail: AreaDetail): AreaOfInterest = withZooms(detail.minZoom, detail.maxZoom, detail.demMaxZoom)
 
     /** The rectangle holding the whole area (for a corridor: the line's box grown by the buffer). */
     val bounds: PackBounds
@@ -281,7 +283,7 @@ data class AreaOfInterest(val shape: AreaShape, val minZoom: Int, val maxZoom: I
          * From query parameters: `bbox=w,s,e,n` or `line=lat,lon;lat,lon;...` (latitude first, like the phone's other
          * routes), plus `bufferM`, `minZoom`, `maxZoom`, `name`. T140: `ring=lat,lon;lat,lon;...` for a polygon (further
          * rings, holes or parts, after a `|`; `bufferM` 0 by default), or `around=lat,lon` with `radiusM` ([around]).
-         * T157: `demMaxZoom` caps the elevation below `maxZoom`, or `detail=full|medium|less` sets the zooms of
+         * T157: `demMaxZoom` caps the elevation below `maxZoom`, or `detail=full|medium|less|roads` sets the zooms of
          * [AreaDetail] (over `minZoom`, `maxZoom` and `demMaxZoom`).
          */
         fun fromQuery(q: Map<String, String>): AreaOfInterest {
@@ -332,28 +334,40 @@ data class AreaOfInterest(val shape: AreaShape, val minZoom: Int, val maxZoom: I
 }
 
 /**
- * T157 (ADR 0041 §5 and its T157 note): the three details an area is offered at, each from z8 ([MIN_ZOOM]):
+ * T157 (ADR 0041 §5 and its T157 note): the details an area is offered at, the three map details from z8 ([MIN_ZOOM]):
  * - [FULL]: elevation to z15, vector to z14;
  * - [MEDIUM]: elevation to z13, vector to z14: every sidewalk, crossing, driveway and point of interest that exists only at
  *   z14 (`tilebuild/PROFILE.md`) and the tiles the routing graph reads, with the terrain (hillshade, contours) overzoomed
  *   from z13; a tenth or less of the full detail's bytes over a large area (the DEM at z14 and z15 is nearly all of them),
  *   a third over a 5 km disc;
- * - [LESS]: both to z13.
+ * - [LESS]: both to z13;
+ * - T449 (ADR 0075): [ROADS], "Main roads only": the vector tiles at z7 alone ([minZoom] == [maxZoom] == 7), no elevation
+ *   ([AreaOfInterest.demZooms] is empty), the major roads layer B is built from. Such an area is an ordinary record of the
+ *   user's shape, as a country's roads row is of the country's (`RoadsLayer.roadsArea`); the tile cache holds each z7 tile
+ *   once whichever record asked for it.
  *
- * [key] is the debug routes' `detail=` and the reports' name; the words the user sees are the app's (ADR 0031).
+ * [key] is the debug routes' `detail=` and the reports' name; the words the user sees are the app's (ADR 0031). [MAPS] are the
+ * three map details (the Detail sheet's and a country row's sizes); [entries] adds [ROADS], last ("below Less").
  */
-enum class AreaDetail(val key: String, val maxZoom: Int, val demMaxZoom: Int?) {
+enum class AreaDetail(val key: String, val maxZoom: Int, val demMaxZoom: Int?, val minZoom: Int = MAP_MIN_ZOOM) {
     FULL("full", 15, null),
     MEDIUM("medium", 14, 13),
-    LESS("less", 13, null);
+    LESS("less", 13, null),
+    ROADS("roads", 7, null, 7);
 
     companion object {
-        const val MIN_ZOOM = 8
+        /** The first zoom of the three map details (not of [ROADS]). */
+        const val MIN_ZOOM = MAP_MIN_ZOOM
+
+        /** T449: the three map details, deepest first (without [ROADS]). */
+        val MAPS: List<AreaDetail> get() = listOf(FULL, MEDIUM, LESS)
 
         fun byKey(key: String): AreaDetail? = entries.firstOrNull { it.key == key }
 
         /** The detail [area]'s zooms are, or null for any other zooms. */
         fun of(area: AreaOfInterest): AreaDetail? =
-            entries.firstOrNull { area.minZoom == MIN_ZOOM && area.maxZoom == it.maxZoom && area.demMaxZoom == it.demMaxZoom }
+            entries.firstOrNull { area.minZoom == it.minZoom && area.maxZoom == it.maxZoom && area.demMaxZoom == it.demMaxZoom }
     }
 }
+
+private const val MAP_MIN_ZOOM = 8

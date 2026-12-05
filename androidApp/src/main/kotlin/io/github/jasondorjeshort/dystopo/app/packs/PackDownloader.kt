@@ -38,6 +38,12 @@ import java.util.concurrent.atomic.AtomicLong
  * (PMTiles header readable, file as long as the header says) before it gets its final name, so a
  * pack never appears half-written. The vector archive is optional: a 404 for it is fine.
  *
+ * T450 (ADR 0060, RFC 9110 §13.1.5): `If-Range` carries only a strong validator ([ifRange]): a strong `ETag`, never a weak
+ * one (`W/"..."`); else the `Last-Modified` date when it is strong (§8.8.2.2: at least 60 s before the response's `Date`).
+ * With neither, a part file is resumed (a `Range` with no `If-Range`) only when a catalog SHA-256 will check the finished
+ * file; otherwise it is deleted and the download starts over. A 200 to a ranged request is the whole (possibly changed)
+ * file: the part file is rewritten from byte 0, never appended to nor taken as complete.
+ *
  * T53: a download from a server's catalog ([startCatalog]) knows each archive's SHA-256 and size; the
  * finished part file must match ([PackHash.matches]) or it is deleted and the job fails with
  * `hash mismatch` (no resume: the bytes were wrong, not short). Catalog downloads keep verified files as
@@ -86,6 +92,8 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         @Volatile var total: Long? = null
         @Volatile var etag: String? = null
         @Volatile var lastModified: String? = null
+        /** T450: the `Date` of the response the part file's bytes began with: whether [lastModified] is a strong validator. */
+        @Volatile var date: String? = null
         @Volatile var status = "pending" // pending, downloading, verifying, verified (update, not swapped in yet), done, missing, unchanged
         val done = AtomicLong()
         val responses = ArrayList<String>()
@@ -287,6 +295,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                     gj.total = (g?.get("total") as? Number)?.toLong()
                     gj.etag = g?.get("etag") as? String
                     gj.lastModified = g?.get("lastModified") as? String
+                    gj.date = g?.get("date") as? String
                 }
                 job.restarts = m.restarts + 1
                 for (fm in m.files) {
@@ -294,6 +303,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                     fj.total = (fm["total"] as? Number)?.toLong()
                     fj.etag = fm["etag"] as? String
                     fj.lastModified = fm["lastModified"] as? String
+                    fj.date = fm["date"] as? String // T450: a state from before has none: its date is weak
                     if (fm["status"] == "missing" || fm["status"] == "unchanged") fj.status = fm["status"] as String
                     fj.expectSha256 = fm["expectSha256"] as? String
                     fj.expectBytes = (fm["expectBytes"] as? Number)?.toLong()
@@ -427,7 +437,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             "createdAt" to job.createdAt, "restarts" to job.restarts, "update" to job.update, "catalog" to job.catalog,
             "files" to job.files.map {
                 mapOf(
-                    "role" to it.role?.label, "total" to it.total, "etag" to it.etag, "lastModified" to it.lastModified, "status" to it.status,
+                    "role" to it.role?.label, "total" to it.total, "etag" to it.etag, "lastModified" to it.lastModified, "date" to it.date, "status" to it.status,
                     "expectSha256" to it.expectSha256, "expectBytes" to it.expectBytes,
                 )
             },
@@ -435,7 +445,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             "region" to job.region, // T222: a build before T222 ignores the key
             // T189: the shipped graph: its entry, URL, target and resume validators (a build before T189 ignores the key).
             "graph" to job.graph?.let { g ->
-                mapOf("entry" to job.shipped?.json(), "url" to g.url, "target" to g.target.path, "total" to g.total, "etag" to g.etag, "lastModified" to g.lastModified)
+                mapOf("entry" to job.shipped?.json(), "url" to g.url, "target" to g.target.path, "total" to g.total, "etag" to g.etag, "lastModified" to g.lastModified, "date" to g.date)
             },
         )
         val f = File(stateDir, "${job.name}.json")
@@ -527,14 +537,14 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         fun body(): java.io.InputStream
     }
 
-    private class HttpConn(url: String, have: Long, f: FileJob) : RangeConn {
+    private class HttpConn(url: String, have: Long, ifRange: String?, f: FileJob) : RangeConn {
         val conn: HttpURLConnection = io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.open(url).apply { // T79: plain http only to home-network hosts
             connectTimeout = 15_000
             readTimeout = 30_000
             setRequestProperty("Accept-Encoding", "identity") // byte offsets must be file offsets
             if (have > 0) {
                 setRequestProperty("Range", "bytes=$have-")
-                (f.etag ?: f.lastModified)?.let { setRequestProperty("If-Range", it) }
+                ifRange?.let { setRequestProperty("If-Range", it) } // T450: a strong validator or none
             }
         }
         override val status: Int get() = conn.responseCode
@@ -551,21 +561,29 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         override fun close() = conn.disconnect()
     }
 
-    private fun open(url: String, have: Long, f: FileJob): RangeConn =
+    private fun open(url: String, have: Long, ifRange: String?, f: FileJob): RangeConn =
         if (url.startsWith(io.github.jasondorjeshort.dystopo.app.share.PeerSources.SCHEME)) io.github.jasondorjeshort.dystopo.app.share.PeerFiles.open(url, have, f.expectSha256)
-        else HttpConn(url, have, f)
+        else HttpConn(url, have, ifRange, f)
 
-    private fun fetch(job: Job, f: FileJob) {
+    /** Internal for the tests (T450: `PackDownloadResumeTest`). */
+    internal fun fetch(job: Job, f: FileJob) {
         var failures = 0
         // T79: redirects are followed here, each Location checked by the cleartext policy (open() turns automatic ones off).
         var url = f.url
         var redirects = 0
         while (true) {
             if (job.cancelled) throw Cancelled()
-            val have = if (f.part.isFile) f.part.length() else 0L
+            var have = if (f.part.isFile) f.part.length() else 0L
+            val ifRange = ifRange(f.etag, f.lastModified, f.date)
+            if (have > 0 && ifRange == null && f.expectSha256 == null) {
+                // T450: nothing could tell these bytes from a changed file's: start over rather than splice.
+                synchronized(f.responses) { f.responses += "no strong validator and no SHA-256: starting over (had $have)" }
+                f.part.delete()
+                have = 0L
+            }
             f.done.set(have)
             f.status = "downloading"
-            val conn = open(url, have, f) // T78: a peer's first request is sent when the status is read, inside the retries
+            val conn = open(url, have, ifRange, f) // T78: a peer's first request is sent when the status is read, inside the retries
             try {
                 val next = conn.redirect
                 if (next != null) {
@@ -575,7 +593,10 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                     continue
                 }
                 val status = conn.status
-                val plan = PackDownload.plan(have, status, conn.header("Content-Range"), conn.contentLength, f.total)
+                val plan = PackDownload.plan(have, status, conn.header("Content-Range"), conn.contentLength, f.total).let { p ->
+                    // T450: a 200 to a ranged request is the whole file, changed or not: rewrite it, never keep the part as complete.
+                    if (have > 0 && status == 200 && p == PackDownload.Plan.Complete) PackDownload.Plan.Restart(conn.contentLength ?: f.total) else p
+                }
                 synchronized(f.responses) { f.responses += "$status from $have: ${plan.javaClass.simpleName}" }
                 when (plan) {
                     is PackDownload.Plan.Append, is PackDownload.Plan.Restart -> {
@@ -585,6 +606,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                         if (!append) {
                             f.etag = conn.header("ETag")
                             f.lastModified = conn.header("Last-Modified")
+                            f.date = conn.header("Date")
                         }
                         f.total = total
                         save(job)
@@ -598,6 +620,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                         f.total = null
                         f.etag = null
                         f.lastModified = null
+                        f.date = null
                         if (++failures > 3) throw IOException("${f.target.name}: ${plan.reason}")
                         continue
                     }
@@ -764,6 +787,23 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     }
 
     companion object {
+        /**
+         * T450: the `If-Range` value for resuming bytes that came with [etag], [lastModified] and [date] (the response's
+         * headers), or null when there is no strong validator to send (RFC 9110 §13.1.5, §8.8.1): a strong entity tag as it
+         * came, never a weak one (`W/"..."`, §8.8.3), which a server's strong comparison never matches; else the
+         * `Last-Modified` date when it is strong by §8.8.2.2, at least 60 s before the response's `Date` (ADR 0060 takes the
+         * date over a weak tag). A date that does not parse as an HTTP-date is not sent.
+         */
+        internal fun ifRange(etag: String?, lastModified: String?, date: String?): String? {
+            etag?.trim()?.takeIf { it.length >= 2 && it.startsWith('"') && it.endsWith('"') }?.let { return it }
+            val modified = lastModified?.let(::httpDate) ?: return null
+            val sent = date?.let(::httpDate) ?: return null
+            return if (sent.epochSecond - modified.epochSecond >= 60) lastModified.trim() else null
+        }
+
+        private fun httpDate(s: String): java.time.Instant? =
+            runCatching { java.time.ZonedDateTime.parse(s.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull()
+
         /** T189: [RoutingGraphBuilder.fingerprint] of a PMTiles archive's header (what a graph names its archives by). */
         fun fingerprint(file: File): String =
             FileRangeSource(file).use { src -> RoutingGraphBuilder.fingerprint(PmtilesReader.open(src, mapOf(Compression.GZIP to gunzip)).header) }

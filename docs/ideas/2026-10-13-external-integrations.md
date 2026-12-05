@@ -24,7 +24,7 @@ files directory; import from a body, that directory or the system file picker; `
 - Service APIs need an account, OAuth and a client registration (a secret that must not enter the
   repo), terms of use and privacy review. Track data can reveal where a user lives: nothing uploads
   without a visible, per-upload confirmation.
-- Licences: any client library must be permissive (CLAUDE.md, Rules); calling a documented
+- Licences: any client library must be permissive (`.claude/rules/dependencies-and-sources.md`); calling a documented
   HTTP API ourselves needs none.
 - These integrations must name the services they connect to, an exception to the
   no-other-product-names idea.

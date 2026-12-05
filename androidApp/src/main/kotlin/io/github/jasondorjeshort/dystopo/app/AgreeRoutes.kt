@@ -35,7 +35,10 @@ import kotlin.math.floor
  *   `namesRangeM`, `namesZoom`, `namesMembers` (the source resolver's members for the view's names purpose), `namesNetwork`
  *   (an online names read is a member), `terrainMembers`, `elevationZoom` (the zoom the sky view reads the point's elevation
  *   at) and `elevationM` there (the sky views by `TerrainRead`, the readout by [PointRead] `held`; within [ELEVATION_TOL_M];
- *   the readout's zoom is in `unchecked`: a cached tile kept past the source's stored depth reads as its own zoom).
+ *   the readout's zoom is in `unchecked`: a cached tile kept past the source's stored depth reads as its own zoom). T453: the
+ *   readout's `elevationM` read at another zoom than the Horizon view's carries [POINT_RECORD] (the point rule reads the
+ *   deepest held cell to z15, the sky views their observer's ground at most at z14: on a steep slope the two cells differ by
+ *   more than the tolerance, 3.6 m seen at rainier with no pack); at the same zoom it is compared within [ELEVATION_TOL_M].
  *   A reading that departs on purpose carries its record: the Horizon view aloft (T408's look-down: 200 km of terrain, names to
  *   120 km at their own zoom), a names purpose's (`NAMES_ALOFT`: ADR 0060's limits; `SEARCH`: T439, maps, areas and the map viewed earlier (`cache`), no network nor overview), and the
  *   Panorama's and the viewshed's elevation on the viewshed's plan ([PLAN_RECORD]).
@@ -56,6 +59,13 @@ object AgreeRoutes {
 
     /** The record for the Panorama's and the viewshed's elevation zoom: they sample the viewshed's plan, not the deepest map. */
     const val PLAN_RECORD = "T182, T326: the Panorama and the viewshed read the viewshed's plan (15, 60 and 240 m cells; android-panorama-view.md, Terrain)"
+
+    /**
+     * T453: the record for the readout's elevation read at another zoom than the Horizon view's: the point rule (ADR 0066
+     * decision 3, T358's [PointRead]) reads the deepest cell the phone holds, to z15; the sky views read their observer's ground
+     * at most at z14 (`ShadeTiles.POINT_ZOOM`, [TerrainRead.pointZoom]).
+     */
+    const val POINT_RECORD = "ADR 0066 decision 3, T358: the readout reads the point's deepest held cell (to z15), the sky views their ground at most at z14 (android-debug-routes.md, The cross-check)"
 
     /** The record for the Horizon view aloft: the look-down's ranges (T408). */
     const val ALOFT_RECORD = "T408: the look-down is the Horizon view's (200 km of terrain, names to 120 km; android-horizon-view.md, The observer aloft)"
@@ -142,7 +152,7 @@ object AgreeRoutes {
         add("viewshed", "elevationZoom", planZoom, PLAN_RECORD)
         add("horizon", "elevationM", round1(hEle))
         add("panorama", "elevationM", round1(pEle), if (planZoom != hZoom) PLAN_RECORD else null)
-        add("readout", "elevationM", readout?.elevationM?.let(::round1))
+        add("readout", "elevationM", readout?.elevationM?.let(::round1), if (readout != null && readout.zoom != hZoom) POINT_RECORD else null) // T453
 
         // The names each sky view reads here by its own rule, from what the phone holds (no download from a cross-check).
         val names = linkedMapOf<String, Any?>()

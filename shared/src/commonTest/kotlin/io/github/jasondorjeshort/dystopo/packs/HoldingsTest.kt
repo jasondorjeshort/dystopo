@@ -303,6 +303,13 @@ class HoldingsTest {
         val routing = Holdings.resolve(Holdings.Purpose.ROUTING, online())
         assertEquals(listOf("map", "area"), routing.members.map { it.word })
         assertEquals(true, Holdings.Purpose.ROUTING.record != null)
+        // T434: layer B reads the roads rows the areas hold, never the cache nor the network, online or not.
+        for (o in listOf(online(), online(allowed = false), null)) {
+            val r = Holdings.resolve(Holdings.Purpose.ROUTING, o)
+            assertEquals(false, r.cache)
+            assertEquals(false, r.network)
+        }
+        assertEquals(true, Holdings.Purpose.ROUTING.record!!.contains("T434"))
         // T439: search reads the map viewed earlier (the tile cache) after the maps and areas, online or not, never the network.
         for (o in listOf(online(), online(allowed = false), null)) {
             val search = Holdings.resolve(Holdings.Purpose.SEARCH, o)

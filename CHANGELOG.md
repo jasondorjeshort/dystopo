@@ -4,8 +4,19 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-05
+
+- T450: A pack's resume never sends a weak tag (ADR 0060, build step 6, first half)
+
+## v0.1.54-alpha (2026-12-05)
+
 ### 2026-12-04
 
+- T448: B on the phone: the dashes, the card, saved trips and navigation (ADR 0073, task 4, second half)
+- T453: features-sky after the one resolver: `viewshed`, `peaks-online`, `sky-agree` (added 2026-12-03 from T437's verification)
+- T449: The Roads level in the area picker (ADR 0075)
+- T435: The joined search on B, in shared and devtool (ADR 0073, task 4, first half)
+- T434: The roads rows and the B file (ADR 0073, task 2)
 - T447: Named regions as masks: the states (ADR 0079, item 11)
 - T446c: The footprints of the growing sources (ADR 0079, item 8)
 - T420: Proposal: the map draped over the land in the Panorama, major roads first

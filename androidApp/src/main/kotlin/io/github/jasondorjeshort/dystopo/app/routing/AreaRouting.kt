@@ -14,6 +14,7 @@ import io.github.jasondorjeshort.dystopo.routing.GraphBuildSize
 import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
 import io.github.jasondorjeshort.dystopo.routing.GraphTiler
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -40,6 +41,9 @@ import java.util.concurrent.TimeUnit
  *
  * `GET /route/status` carries [json]: each area's state (`areas`), the kept discs, and the last selection's layer per end
  * (`ends`: `pack`, `area` or `disc`, the disc's radius and sizes, build time and peak heap).
+ *
+ * T434 (ADR 0073, layer B): [Roads], the phone-wide major-roads graph `roads-z7-graph.idx` built from every z7 tile the areas hold
+ * (the roads rows, [io.github.jasondorjeshort.dystopo.app.areas.RoadsRows]); its state is `GET /route/status` `roads`.
  */
 object AreaRouting {
     /** One area's graph: its state and figures. Fields are written by [worker]. */
@@ -421,6 +425,288 @@ object AreaRouting {
         if (app == null) return 0
         return File(app.filesDir, Areas.DIR).listFiles { f -> f.name.endsWith(SUFFIX) }.orEmpty().count { it.delete() }
     }
+
+    // ---- T434: layer B, the major-roads graph (ADR 0073) ----
+
+    /**
+     * T434 (ADR 0073, layer B; ADR 0066's Holdings, ADR 0071's rules): the phone-wide graph [RoadsLayer.FILE_NAME] in `files/routing/`,
+     * built by [RoutingGraphBuilder]'s coarse mode from every z7 tile the phone's areas hold ([held]: the roads rows, and an area at z7
+     * alone; the tiles present in the cache under each record's keys, the routing purpose's members `map` and `area`, never the cache
+     * of browsing nor the network) and rebuilt when their fingerprint ([RoadsLayer.fingerprint]: the tiles and the versions they were
+     * fetched at) changes.
+     *
+     * - **When.** After a download that saved z7 tiles and after a removal of such a record ([changed], called by
+     *   [io.github.jasondorjeshort.dystopo.app.areas.AreaDownload] and [Areas.remove]), on demand by the first long route (T448 calls
+     *   [ensure]), and by `POST /route/build?roads=1`. Never at a start. The build runs only while the app is on screen
+     *   ([io.github.jasondorjeshort.dystopo.app.Foreground.block] before it and before each tile read: ADR 0071, no notification of its
+     *   own; a build begun on screen pauses at Home and goes on at the return).
+     * - **The guard.** Measured first ([RoutingGraphBuilder.measureTiles] with `coarse = true`) and asked of the heap guard with the
+     *   coarse estimate ([io.github.jasondorjeshort.dystopo.routing.GraphBuildSize.estimateBytes]); refused, its state is
+     *   [RoadsLayer.REFUSED] (asked again after [RoutePlanner.REFUSED_RETRY_MS]; `force=1` builds without asking).
+     * - **Its state** ([status], a [RoadsLayer.Status]): held, building, missing (no z7 tile: the offers say what a Get fetches), refused,
+     *   error, or stale (tiles held, not loaded or built this session, or changed since). [archive] is B for the router (T435, T448).
+     */
+    object Roads {
+        /** The z7 tiles held now: each tile's record and key prefixes, the versions, the countries of the rows, the middle latitude. */
+        class Held(val read: Map<Long, Pair<Areas.Record, List<String>>>, val versions: List<String>, val rows: List<String>, val records: Int) {
+            val ids: List<Long> = read.keys.sorted()
+            val fingerprint: String = RoadsLayer.fingerprint(ids, versions)
+            val midLat: Double get() = if (ids.isEmpty()) 0.0 else ids.map { id -> TileIds.toZxy(id).let { t -> tileLat(t.y + 0.5, t.z) } }.average()
+
+            fun tile(z: Int, x: Int, y: Int): ByteArray? = read[TileIds.fromZxy(z, x, y)]?.let { (r, pre) -> AreaTiles.vectorTile(r, z, x, y, pre) }
+        }
+
+        private fun tileLat(y: Double, z: Int): Double = Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * y / (1 shl z)))))
+
+        /** One build or load of B: its figures, written by [run]. */
+        class State(val held: Held, val file: File) {
+            @Volatile var status = "queued" // queued, loading, measuring, waiting, building, ready, refused, error
+            @Volatile var size: GraphBuildSize? = null
+            @Volatile var guard: HeapGuard.Admission? = null
+            @Volatile var buildMs: Long? = null
+            @Volatile var loadMs: Long? = null
+            @Volatile var heapStartBytes: Long? = null
+            @Volatile var peakHeapBytes: Long? = null
+            @Volatile var refusedAt = 0L
+            @Volatile var error: String? = null
+            @Volatile var rebuildReason: String? = null
+            @Volatile var archive: GraphTileArchive? = null
+            @Volatile var timings: Map<String, Long>? = null
+            @Volatile var healed: Int? = null
+            @Volatile var done = 0
+            @Volatile var total = 0
+            @Volatile var waitedForScreenMs = 0L
+            val startedAt = System.currentTimeMillis()
+            val finished = CountDownLatch(1)
+            val busy: Boolean get() = status in BUSY
+
+            fun json(): Map<String, Any?> = linkedMapOf(
+                "status" to status, "file" to file.path, "tiles" to held.ids.size, "records" to held.records,
+                "progress" to if (total > 0) linkedMapOf("tiles" to done, "of" to total) else null,
+                "size" to size?.json(), "guard" to guard?.json(), "rebuildReason" to rebuildReason, "timingsMs" to timings, "healed" to healed,
+                "waitedForScreenMs" to waitedForScreenMs,
+            )
+        }
+
+        private val executor = Executors.newSingleThreadExecutor { r ->
+            Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "dystopo-roads-graph").apply { isDaemon = true }
+        }
+
+        @Volatile var state: State? = null
+            private set
+
+        /** B's file: `files/routing/roads-z7-graph.idx`. */
+        fun file(app: DystopoApp): File = File(File(app.filesDir, DIR), RoadsLayer.FILE_NAME)
+
+        const val DIR = "routing"
+
+        /** B for the router: the graph built or read for the tiles held now, or null ([ensure] makes it). */
+        fun archive(): GraphTileArchive? = state?.takeIf { it.status == "ready" }?.archive
+
+        /**
+         * The z7 tiles the phone's areas hold now ([Areas.keptWhole] or with parts held; not a sky view's read; at z7 among their held
+         * zooms, so the roads rows and the areas at z7 alone): each tile present under its record's keys, the first record that holds it.
+         */
+        fun held(): Held {
+            val read = HashMap<Long, Pair<Areas.Record, List<String>>>()
+            val versions = ArrayList<String>()
+            val recs = Areas.all().filter { r ->
+                r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.partsHeld(r)) &&
+                    r.heldArea.osmZooms()?.contains(RoadsLayer.ZOOM) == true
+            }
+            for (r in recs) {
+                val set = AreaTiles.vectorItem(r)?.tiles?.get(RoadsLayer.ZOOM) ?: continue
+                val pre = AreaTiles.prefixes(r)
+                var n = 0
+                set.forEachRow { y, x0, x1 ->
+                    for (x in x0..x1) {
+                        val id = TileIds.fromZxy(RoadsLayer.ZOOM, x, y)
+                        if (id !in read && AreaTiles.present(RoadsLayer.ZOOM, x, y, pre)) { read[id] = r to pre; n++ }
+                    }
+                }
+                if (n > 0) versions += "${r.id}=${AreaTiles.versionsKey(r)}"
+            }
+            val rows = io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.rows(recs).map { it.second.code }
+            return Held(read, versions, rows, recs.size)
+        }
+
+        /**
+         * Starts (or returns) B for the tiles held now: read from its file when its fingerprint is theirs, else measured and built under
+         * the heap guard ([force]: without asking it; [rebuild]: built even when the file is current). Null with no z7 tile held (then
+         * any old file is deleted).
+         */
+        fun ensure(app: DystopoApp, rebuild: Boolean = false, force: Boolean = false): State? = synchronized(this) {
+            val h = held()
+            if (h.ids.isEmpty()) { drop(app); return@synchronized null }
+            val cur = state
+            val retry = cur?.status == "refused" && (force || SystemClock.elapsedRealtime() - cur.refusedAt >= RoutePlanner.REFUSED_RETRY_MS)
+            if (cur != null && cur.held.fingerprint == h.fingerprint && !retry && cur.status != "error" && (!rebuild || cur.busy)) return@synchronized cur
+            cur?.let { close(it) }
+            val s = State(h, file(app))
+            state = s
+            executor.execute { run(s, rebuild, force) }
+            s
+        }
+
+        /**
+         * A download saved z7 tiles, or a record holding some was removed: B is made again for the tiles held now (on screen only), or,
+         * with none left, dropped with its file.
+         */
+        fun changed(app: DystopoApp) {
+            ensure(app)
+        }
+
+        private fun close(s: State) {
+            s.archive?.let { RoutePlanner.tileCache.forget(it) }
+            s.archive = null
+        }
+
+        /** No z7 tile held: B is dropped and its file deleted. */
+        private fun drop(app: DystopoApp) {
+            state?.let { close(it) }
+            state = null
+            runCatching { file(app).delete() }
+        }
+
+        private fun run(s: State, rebuild: Boolean, force: Boolean) {
+            val h = s.held
+            try {
+                // ADR 0071: B is built while the app is on screen; begun there, it pauses at Home and goes on at the return.
+                val w0 = SystemClock.elapsedRealtime()
+                io.github.jasondorjeshort.dystopo.app.Foreground.block()
+                s.waitedForScreenMs = SystemClock.elapsedRealtime() - w0
+                if (!rebuild && s.file.isFile) {
+                    s.status = "loading"
+                    val t0 = SystemClock.elapsedRealtime()
+                    val a = runCatching { GraphTileFile.open(s.file.readBytes()) }.getOrNull()
+                    if (a != null && a.source.fingerprint == h.fingerprint && a.tileZoom == GraphTiler.ZOOM) {
+                        s.archive = a
+                        s.loadMs = SystemClock.elapsedRealtime() - t0
+                        s.status = "ready"
+                        return
+                    }
+                    s.rebuildReason = if (a == null) "unreadable" else "stale (the z7 tiles held changed)"
+                } else {
+                    s.rebuildReason = if (rebuild) "requested" else "missing"
+                }
+                s.status = "measuring"
+                val size = RoutingGraphBuilder.measureTiles(RoadsLayer.ZOOM, h.ids, coarse = true) { z, x, y -> h.tile(z, x, y) }
+                s.size = size
+                s.status = "waiting"
+                HeapGuard.buildTurn {
+                    val admission = HeapGuard.admitBuild("roads graph", size.estimateBytes, force, RoutePlanner.guardMaxBytes)
+                    s.guard = admission
+                    if (admission.refused) {
+                        s.refusedAt = SystemClock.elapsedRealtime()
+                        s.status = "refused"
+                        Log.i(RoutePlanner.TAG, "roads graph refused (${size.tiles} tiles, estimate ${size.estimateBytes shr 20} MB)")
+                        return@buildTurn
+                    }
+                    s.status = "building"
+                    val w = HeapGuard.watch("roads-graph")
+                    s.heapStartBytes = w.startBytes
+                    val t0 = SystemClock.elapsedRealtime()
+                    try {
+                        val builder = RoutingGraphBuilder(coarse = true) { d, n -> s.done = d; s.total = n }.withClock { SystemClock.elapsedRealtime() }
+                        val g = builder.build(RoadsLayer.ZOOM, h.ids, h.midLat, RoadsLayer.FILE_NAME, h.fingerprint, System.currentTimeMillis()) { z, x, y ->
+                            io.github.jasondorjeshort.dystopo.app.Foreground.block() // ADR 0071: off the screen the build waits
+                            h.tile(z, x, y)
+                        }
+                        val bytes = GraphTileFile.encode(g)
+                        s.file.parentFile?.mkdirs()
+                        val tmp = File(s.file.path + ".tmp")
+                        tmp.writeBytes(bytes)
+                        if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
+                        s.archive = GraphTileFile.open(bytes)
+                        s.buildMs = SystemClock.elapsedRealtime() - t0
+                        s.timings = builder.stats?.timingsMs
+                        s.healed = builder.stats?.healed
+                        s.status = "ready"
+                        Log.i(RoutePlanner.TAG, "built ${RoadsLayer.FILE_NAME}: ${g.nodeCount} nodes, ${g.edgeCount} edges from ${h.ids.size} tiles in ${s.buildMs} ms (${builder.stats?.timingsMs})")
+                    } finally {
+                        w.close()
+                        s.peakHeapBytes = w.peakBytes
+                    }
+                }
+            } catch (e: Exception) {
+                s.error = "${e.javaClass.simpleName}: ${e.message}"
+                s.status = "error"
+                Log.w(RoutePlanner.TAG, "roads graph failed", e)
+            } finally {
+                s.finished.countDown()
+            }
+        }
+
+        /** B's state now ([RoadsLayer.Status]) for `GET /route/status` `roads` and the route card (T448): no build is started here. */
+        fun status(app: DystopoApp): RoadsLayer.Status {
+            val h = held()
+            val records = Areas.all()
+            val offers = runCatching { io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.offers(records) }.getOrDefault(emptyList())
+            val s = state
+            val word = when {
+                h.ids.isEmpty() -> RoadsLayer.MISSING
+                s == null -> if (fileFingerprint(app) == h.fingerprint) RoadsLayer.HELD else RoadsLayer.STALE // on disk, not yet opened this run
+                s.busy -> RoadsLayer.BUILDING
+                s.status == "refused" -> RoadsLayer.REFUSED
+                s.status == "error" -> RoadsLayer.ERROR
+                s.status == "ready" && s.held.fingerprint == h.fingerprint -> RoadsLayer.HELD
+                else -> RoadsLayer.STALE
+            }
+            val a = s?.archive
+            return RoadsLayer.Status(
+                state = word, tiles = h.ids.size, rows = h.rows, offers = offers, nodes = a?.nodeCount, edges = a?.edgeCount,
+                fileBytes = file(app).takeIf { it.isFile }?.length(), buildMs = s?.buildMs, loadMs = s?.loadMs, peakHeapBytes = s?.peakHeapBytes,
+                heapStartBytes = s?.heapStartBytes, estimateBytes = s?.size?.estimateBytes, needBytes = s?.size?.estimateBytes?.takeIf { word == RoadsLayer.REFUSED },
+                fingerprint = h.fingerprint.takeIf { h.ids.isNotEmpty() }, builtFingerprint = s?.held?.fingerprint, error = s?.error,
+            )
+        }
+
+        @Volatile private var fileMemo: Triple<Long, Long, String?>? = null
+
+        /** The fingerprint B's file was built for (read once per file length and time), null without a readable file. */
+        private fun fileFingerprint(app: DystopoApp): String? {
+            val f = file(app)
+            if (!f.isFile) return null
+            val m = fileMemo
+            if (m != null && m.first == f.length() && m.second == f.lastModified()) return m.third
+            val fp = runCatching { GraphTileFile.open(f.readBytes()).source.fingerprint }.getOrNull()
+            fileMemo = Triple(f.length(), f.lastModified(), fp)
+            return fp
+        }
+
+        /** `GET /route/status` `roads`'s build details (the last build or load this session). */
+        fun json(): Map<String, Any?> = linkedMapOf("build" to state?.json())
+    }
+    // end T434
+
+    // ---- T448 (ADR 0073, the join on the phone): each end's map for [LongRoutes] ----
+
+    /**
+     * The detailed map an area or disc end routes on, for the join ([LongRoutes.EndMap]): the area's A (its tiles at the
+     * deepest zoom, as the tour holds an area) or the end's disc (its tiles); null for a pack's end or none.
+     */
+    fun endMap(e: End): LongRoutes.EndMap? {
+        val r = e.area ?: return null
+        val b = r.area.bounds
+        val box = doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat)
+        return when (e.layer) {
+            "area" -> {
+                val a = e.areaState?.archive ?: return null
+                LongRoutes.EndMap("area:${r.id}", box) { deepest(r)?.let { (z, ids) -> LongRoutes.detail(r.name, a, z, ids) } }
+            }
+            "disc" -> {
+                val d = e.disc ?: return null
+                val z = deepest(r)?.first ?: return null
+                val ts = d.tiles.map { TileIds.toZxy(it) }
+                fun lon(x: Int) = x / Math.pow(2.0, z.toDouble()) * 360 - 180
+                fun lat(y: Int) = Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2.0 * y / (1 shl z)))))
+                val dBox = if (ts.isEmpty()) box else doubleArrayOf(lon(ts.minOf { it.x }), lat(ts.maxOf { it.y } + 1), lon(ts.maxOf { it.x } + 1), lat(ts.minOf { it.y }))
+                LongRoutes.EndMap("disc:${d.key}", dBox) { LongRoutes.detail("${r.name} disc", d.archive, z, d.tiles) }
+            }
+            else -> null
+        }
+    }
+    // end T448
 }
 
 /** T432 (ADR 0073; ADR 0031, listed for the owner): the route card's line when an end's disc does not fit even at 1 km. */

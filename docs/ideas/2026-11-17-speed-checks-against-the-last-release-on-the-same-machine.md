@@ -22,6 +22,9 @@ part's download of the previous release by `gh`.
 - The margin: from the run-to-run spread of each figure, which the alternation itself measures.
 - Recorded from conversation, not triaged or checked against the code.
 
+Came up again: 2026-12-05, a finding (claude-opus-5-5), wave 54's closing sweep on the second PC: `startup` red in every stage at 1.4 to 1.65 times the first PC's ceilings, ruled machine by hand (`docs/findings/2026-12-05-closing-sweep-on-the-second-pc.md`).
+New: 2026-12-05, coordinator (claude-opus-5-5): the A/B mode also answers "which PC ran the sweep" (a ratio carries across machines, fixed ceilings do not), so the second PC could run a closing sweep's `startup` without its own budget; the plan's alternation should keep the emulator's private bytes under the guard's reboot line (6 GB) between rounds, since on the 48 GB PC the emulator reached 10.7 GB during the part.
+
 Plan: the `startup` part of `tools/sweep.ps1` and `tools/android-startup.py` get an A/B mode. The last published
 release's APK is fetched as the `upgrade` part already does (`gh release download`); the part then alternates, five
 rounds: uninstall, install the old APK, push the pack, N cold launches; uninstall, install the new build, push the

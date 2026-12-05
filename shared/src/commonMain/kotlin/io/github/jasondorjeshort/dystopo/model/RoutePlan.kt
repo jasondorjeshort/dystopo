@@ -1,7 +1,9 @@
 package io.github.jasondorjeshort.dystopo.model
 
 import io.github.jasondorjeshort.dystopo.routing.Instruction
+import io.github.jasondorjeshort.dystopo.routing.LayerSpan
 import io.github.jasondorjeshort.dystopo.routing.Maneuver
+import io.github.jasondorjeshort.dystopo.routing.RouteLayer
 import io.github.jasondorjeshort.dystopo.routing.TripKind
 import io.github.jasondorjeshort.dystopo.routing.WayClass
 import io.github.jasondorjeshort.dystopo.sync.ByteReader
@@ -21,6 +23,12 @@ import kotlin.math.roundToLong
  * `directions` ([RouteDirections]), keeps the turn directions with the trip, tied to the path they were made for. T278
  * (ADR 0033): `tripKind` ([TripKind.key]), the kind the trip was kept as (a Walk or a Hike on the same path); absent reads
  * as by the mode ([io.github.jasondorjeshort.dystopo.routing.TripKinds.kept]), so every trip stored before reads as it did.
+ *
+ * T448 (ADR 0073, Navigation on B; ADR 0033): a leg planned across the major-roads layer keeps its layer per stretch
+ * ([RouteLeg.layers], [PathSpan]), written as path version 3 ([RoutePath.VERSION_LAYERS]) only when a leg has one, so every
+ * other trip keeps its version 1 or 2 value byte for byte and an older build reads it. A version 3 value is refused by
+ * builds before T448, which show the trip's put points as one fixed leg (the Materializer's rule for a newer format, as
+ * for version 2 before T89).
  *
  * Coordinates in a path are quantised to 1e-7 degrees (about 1 cm) and elevations to centimetres
  * ([RoutePath.quantized]), so a path decodes to exactly what was encoded and a GPX written from it is
@@ -52,7 +60,36 @@ data class ViaPoint(val lat: Double, val lon: Double)
  * [timeS] (T89): for a drive leg the router planned, its travel time by the router's per-road speeds (whole seconds),
  * which [RouteSummary] adds up so every editor shows the router's time; null for every other leg.
  */
-data class RouteLeg(val kind: LegKind, val points: List<RoutePoint>, val timeS: Double? = null)
+data class RouteLeg(
+    val kind: LegKind,
+    val points: List<RoutePoint>,
+    val timeS: Double? = null,
+    /**
+     * T448 (ADR 0073): the layer of each stretch of [points] when the leg was planned across layers ([PathSpan], in order,
+     * covering the points); empty for a leg on one detailed map, which is every leg but a joined route's (all
+     * [RouteLayer.DETAIL]).
+     */
+    val layers: List<PathSpan> = emptyList(),
+) {
+    /** T448: the layer of point [i] (a point shared by two spans reads as the later one's). */
+    fun layerAt(i: Int): RouteLayer = layers.lastOrNull { i >= it.first && i <= it.last }?.layer ?: RouteLayer.DETAIL
+}
+
+/**
+ * T448 (ADR 0073, Navigation on B): points [first] to [last] (inclusive, indices into the leg's points) planned on [layer].
+ * A trip keeps these so navigation knows where the route is approximate ([RouteLayer.approximate]) after a restart, a sync or
+ * on another phone.
+ */
+data class PathSpan(val layer: RouteLayer, val first: Int, val last: Int) {
+    init {
+        require(first in 0..last) { "bad span $first..$last" }
+    }
+
+    companion object {
+        /** A plan's spans ([io.github.jasondorjeshort.dystopo.routing.PlannedRoute.layers]) as a leg keeps them; empty for none. */
+        fun of(spans: List<LayerSpan>): List<PathSpan> = spans.map { PathSpan(it.layer, it.first, it.last) }
+    }
+}
 
 /**
  * A route's shape: the travel [mode] (`hike`, `bike`), the [via] points and one [legs] entry between
@@ -79,11 +116,37 @@ data class RoutePath(val mode: String, val via: List<ViaPoint>, val legs: List<R
             return out
         }
 
+    /**
+     * T448 (ADR 0073, Navigation on B): where the path runs on an approximate layer ([RouteLayer.approximate]: the major
+     * roads, a connector, an edge connector or the straight fallback), as (from, to) metres along [points], touching
+     * stretches merged; empty for a path planned on detailed maps alone.
+     */
+    val approximateAlongM: List<Pair<Double, Double>>
+        get() {
+            if (legs.none { l -> l.layers.any { it.layer.approximate } }) return emptyList()
+            val out = ArrayList<Pair<Double, Double>>()
+            var base = 0.0
+            for (leg in legs) {
+                val cum = DoubleArray(leg.points.size)
+                for (i in 1 until leg.points.size) {
+                    val a = leg.points[i - 1]; val b = leg.points[i]
+                    cum[i] = cum[i - 1] + io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon)
+                }
+                for (sp in leg.layers) if (sp.layer.approximate) {
+                    val from = base + cum[sp.first]; val to = base + cum[sp.last]
+                    val prev = out.lastOrNull()
+                    if (prev != null && from <= prev.second + 0.5) out[out.size - 1] = prev.first to maxOf(prev.second, to) else out += from to to
+                }
+                base += cum.lastOrNull() ?: 0.0
+            }
+            return out
+        }
+
     /** The same path with coordinates rounded to 1e-7 degrees and elevations to centimetres (what [encode] keeps). */
     fun quantized(): RoutePath = RoutePath(
         mode,
         via.map { ViaPoint(q7(it.lat), q7(it.lon)) },
-        legs.map { leg -> RouteLeg(leg.kind, leg.points.map { RoutePoint(q7(it.lat), q7(it.lon), it.ele?.let(::qEle)) }, leg.timeS?.let { kotlin.math.round(it) }) },
+        legs.map { leg -> RouteLeg(leg.kind, leg.points.map { RoutePoint(q7(it.lat), q7(it.lon), it.ele?.let(::qEle)) }, leg.timeS?.let { kotlin.math.round(it) }, leg.layers) },
     )
 
     /**
@@ -91,11 +154,14 @@ data class RoutePath(val mode: String, val via: List<ViaPoint>, val legs: List<R
      * Version 1 unless a leg has a [RouteLeg.timeS]; then version 2 ([VERSION_TIMES], T89), which appends each
      * leg's time. Builds before T89 refuse version 2 and show the route's put points as one fixed leg instead
      * (the Materializer's rule for a newer format), so only drive routes planned on a newer build look different there.
+     * T448: version 3 ([VERSION_LAYERS]) when a leg has [RouteLeg.layers]: version 2's form (the times always written), then
+     * per leg a uvarint span count and per span its layer's key ([RouteLayer.key]), uvarint first and uvarint last - first.
      */
     fun encode(): String {
         val w = ByteWriter()
-        val times = legs.any { it.timeS != null }
-        w.byte(if (times) VERSION_TIMES else VERSION)
+        val layered = legs.any { it.layers.isNotEmpty() }
+        val times = layered || legs.any { it.timeS != null }
+        w.byte(if (layered) VERSION_LAYERS else if (times) VERSION_TIMES else VERSION)
         w.string(mode)
         w.uvarint(via.size.toLong())
         var lat = 0L
@@ -126,6 +192,11 @@ data class RoutePath(val mode: String, val via: List<ViaPoint>, val legs: List<R
         }
         // T89: version 2, then per leg 0 (no time) or 1 + whole seconds.
         if (times) for (leg in legs) w.uvarint(leg.timeS?.let { kotlin.math.round(it).toLong().coerceAtLeast(0) + 1 } ?: 0L)
+        // T448: version 3, then per leg its spans.
+        if (layered) for (leg in legs) {
+            w.uvarint(leg.layers.size.toLong())
+            for (sp in leg.layers) { w.string(sp.layer.key); w.uvarint(sp.first.toLong()); w.uvarint((sp.last - sp.first).toLong()) }
+        }
         return Base64Url.encode(w.toByteArray())
     }
 
@@ -134,6 +205,9 @@ data class RoutePath(val mode: String, val via: List<ViaPoint>, val legs: List<R
 
         /** T89: version 1 plus each leg's [RouteLeg.timeS]; written only when a leg has one. */
         const val VERSION_TIMES = 2
+
+        /** T448 (ADR 0073): version 2 plus each leg's [RouteLeg.layers]; written only when a leg has some. */
+        const val VERSION_LAYERS = 3
 
         /** An empty path (no via points yet). */
         fun empty(mode: String = "hike") = RoutePath(mode, emptyList(), emptyList())
@@ -155,10 +229,12 @@ data class RoutePath(val mode: String, val via: List<ViaPoint>, val legs: List<R
          * hike and bike, whose time the summary models from distance and climb). T108: a crow line is one
          * [LegKind.STRAIGHT] leg, as every crow leg is.
          */
-        fun planned(points: List<RoutePoint>, mode: String, timeS: Double): RoutePath {
+        fun planned(points: List<RoutePoint>, mode: String, timeS: Double, layers: List<LayerSpan> = emptyList()): RoutePath {
             val pts = points.map { RoutePoint(it.lat, it.lon, it.ele) }
             require(pts.size >= 2) { "a planned route has two points or more" }
-            val leg = RouteLeg(if (mode == "crow") LegKind.STRAIGHT else LegKind.TRAIL, pts, timeS.takeIf { mode == "drive" })
+            // T448: a joined route keeps its layer per stretch (spans index the same points).
+            val spans = PathSpan.of(layers).filter { it.last < pts.size }
+            val leg = RouteLeg(if (mode == "crow") LegKind.STRAIGHT else LegKind.TRAIL, pts, timeS.takeIf { mode == "drive" }, spans)
             return RoutePath(mode, listOf(ViaPoint(pts.first().lat, pts.first().lon), ViaPoint(pts.last().lat, pts.last().lon)), listOf(leg)).quantized()
         }
 
@@ -168,7 +244,7 @@ data class RoutePath(val mode: String, val via: List<ViaPoint>, val legs: List<R
             try {
                 val r = ByteReader(bytes)
                 val version = r.byte()
-                require(version == VERSION || version == VERSION_TIMES) { "unknown path version $version" }
+                require(version == VERSION || version == VERSION_TIMES || version == VERSION_LAYERS) { "unknown path version $version" }
                 val mode = r.string()
                 val nv = r.count()
                 var lat = 0L
@@ -196,13 +272,25 @@ data class RoutePath(val mode: String, val via: List<ViaPoint>, val legs: List<R
                         RoutePoint(lat / 1e7, lon / 1e7, e)
                     })
                 }
-                val timed = if (version != VERSION_TIMES) legs else legs.map { leg ->
+                val timed = if (version == VERSION) legs else legs.map { leg ->
                     val t = r.uvarint()
                     require(t >= 0) { "bad leg time" }
                     if (t == 0L) leg else leg.copy(timeS = (t - 1).toDouble())
                 }
+                // T448: version 3's spans; an unknown layer key refuses the value (a newer build's), as an unknown leg kind does.
+                val layered = if (version != VERSION_LAYERS) timed else timed.map { leg ->
+                    val ns = r.count()
+                    leg.copy(layers = List(ns) {
+                        val key = r.string()
+                        val layer = RouteLayer.of(key) ?: throw IllegalArgumentException("unknown route layer '$key'")
+                        val first = r.uvarint().toInt()
+                        val last = first + r.uvarint().toInt()
+                        require(last < leg.points.size) { "span $first..$last past the leg's ${leg.points.size} points" }
+                        PathSpan(layer, first, last)
+                    })
+                }
                 r.end()
-                return RoutePath(mode, via, timed)
+                return RoutePath(mode, via, layered)
             } catch (e: IllegalArgumentException) {
                 throw e
             } catch (e: RuntimeException) {

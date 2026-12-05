@@ -23,6 +23,9 @@ it prevents the clash, where the durable outbox idea only carries the message af
 - Where the line lives (the handoff, which both sessions already fetch, or policy, which a hook can read).
 - Whether a hook warns or refuses.
 
+Came up again: 2026-12-05, the owner (claude-opus-5-5 recording), wave 54's close: the coordinator session on the first PC died after setting the hold on `main` for the closing sweep; the owner moved the close to a new clone on the second PC, which found the hold by `git ls-remote` and took it over on the owner's word.
+New: 2026-12-05, coordinator (claude-opus-5-5): the holder line should carry what the hold commit already carries (setter session, purpose, lift) plus a liveness hint the next session can test without the dead session: the date of the holder's last push of `main` or of the handoff, so `tools/main-news.sh` can print "the hold is N hours old and its setter has pushed nothing since" and the owner decides whether to take it over.
+
 Plan: one pass, docs and the project's own skill only, no hook. The line lives in `docs/HANDOFF.md`, which every
 resume and both clones already fetch: `Holder: <clone> (<the coordinator's model>), wave <n>, since <date>` under the
 `Updated:` line, or `Holder: none` between waves. The `wave` skill (`.claude/skills/wave/SKILL.md`, project-owned:

@@ -219,7 +219,7 @@ object RouteSession {
             persistedKind = c
             val restoredFuel = r.fuel?.let { SessionFuel(r.plan.route.id, it) } // T285: the line survives a restart
             ui { if (plan == null && phase == "idle") { phase = "route"; mode = r.plan.mode; plan = r.plan; tripKind = c.kind; kindReason = c.reason; message = null; fuel = restoredFuel } }
-            overlay.show(r.plan.route.points, null, null)
+            overlay.show(r.plan.route.points, null, null, r.plan.layers) // T448
             Log.i(RoutePlanner.TAG, "restored the unsaved route ${r.plan.route.id} (${r.plan.route.points.size} points)")
         }
     }
@@ -443,6 +443,12 @@ object RouteSession {
         } catch (e: AreaRouting.DiscRefused) {
             // T432 (ADR 0073): an end's disc does not fit the heap even at 1 km.
             return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, DISC_TOO_DENSE, mapOf("reason" to "disc-refused", "disc" to e.plan.json())))
+        } catch (e: LongRoutes.RoadsRefused) {
+            // T448 (ADR 0073, Refusals): the heap guard refused B; lifted by Try again, the guard's retry or `POST /route/build?roads=1&force=1`.
+            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, LongRoutes.refusedSentence(e.needBytes), mapOf("reason" to io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, "needBytes" to e.needBytes)))
+        } catch (e: LongRoutes.RoadsBuilding) {
+            // T448: B is still being built past the wait.
+            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, LongRoutes.ROADS_BUILDING, mapOf("reason" to ROADS_BUILDING_REASON, "roads" to e.state.json())))
         } catch (e: AreaRouting.Building) {
             // T432: the area's route network is still being built past the wait.
             return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, AREA_BUILDING, mapOf("reason" to "area-building", "area" to e.state.json())))
@@ -473,15 +479,19 @@ object RouteSession {
                 persist(result.plan, kind, compare) // T108: outlives the process
                 uiq.publish(PUBLISH_MS) { phase = "route"; plan = result.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = null } // T119: before the caller answers
                 if (compare?.wantsLeastTime == true) compareLater(result.plan, compare, fromLat, fromLon, toLat, toLon)
-                overlay.show(result.plan.route.points, null, null)
+                overlay.show(result.plan.route.points, null, null, result.plan.layers) // T448: B dashed
                 // T49: show the whole route. T114: once the finished card has been measured (it grows by the numbers, the
                 // trails and the actions after planning, and the fit used to leave the start, the phone's position, under it).
                 main.postDelayed({ if (plan === result.plan) fitCamera(result.plan) }, FIT_AFTER_MS)
             }
             is RouteResult.Failed -> {
+                // T448 (ADR 0073): the ends are on different maps and the phone holds no major roads to join them.
+                if (result.reason == RouteFailure.ROADS_MISSING) return failed(result.copy(message = LongRoutes.ROADS_MISSING_SENTENCE, details = result.details + ("reason" to result.reason.code)))
                 // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
+                // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
+                // and bike routes are never joined and keep this sentence.
                 val sel = AreaRouting.last
-                if (result.reason == RouteFailure.NOT_CONNECTED && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
+                if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
                     sel.outcome = AreaRouting.DISCS_APART_REASON
                     return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
                 }
@@ -702,13 +712,15 @@ object RouteSession {
         if (p != null && isEveryday(p.route.points)) return linkedMapOf<String, Any?>(
             "headline" to PaceSettings.headline(p), "drawnHeadline" to BottomPanels.routeCardHeadline,
             "basis" to PaceSettings.secondLine(p),
-            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p)).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
+            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p), canTryAgain()).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
+            "longRoute" to longRouteJson(p), // T448: a drive is everyday
             "lines" to linkedMapOf("water" to EVERYDAY_JSON, "exposure" to EVERYDAY_JSON, "bestStart" to EVERYDAY_JSON, "pastEffort" to EVERYDAY_JSON),
         ) + fuelJson
         return linkedMapOf(
             "headline" to p?.let { PaceSettings.headline(it) }, "drawnHeadline" to BottomPanels.routeCardHeadline,
             "basis" to p?.let { PaceSettings.secondLine(it) },
-            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p)).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
+            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p), canTryAgain()).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
+            "longRoute" to longRouteJson(p), // T448
             "lines" to linkedMapOf(
                 "water" to if (p == null) LineState.NONE_JSON else RouteWater.lineJson(p.route.points, units),
                 "exposure" to if (p == null) LineState.NONE_JSON else RouteExposure.lineJson(p.route.points, p.mode, units),
@@ -716,6 +728,62 @@ object RouteSession {
                 "pastEffort" to LineState.of(p?.let { PaceSettings.pastEffortStarted(it.route.points, it.mode) }, null) { PaceSettings.pastEffortLine(it) },
             ),
         ) + fuelJson
+    }
+
+    /**
+     * T448 (ADR 0073, Refusals and their lifts): the card's Try again, offered when the route failed for want of B (refused by the
+     * heap guard, still building, not on the phone yet) or an end's disc did not fit.
+     */
+    fun canTryAgain(): Boolean = phase == "failed" && failure.let { f ->
+        f != null && (f.reason == RouteFailure.ROADS_MISSING || f.details["reason"] in TRY_AGAIN_REASONS)
+    }
+
+    /** T448: Try again: B's refusal is lifted for the next ask (the guard is asked again now), and the same ends planned again. */
+    fun tryAgain(wait: Boolean = false): Boolean {
+        val s = fromEnd ?: return false
+        val e = toEnd ?: return false
+        if (phase == "planning") return false
+        AreaRouting.Roads.state?.takeIf { it.status == "refused" }?.refusedAt = 0L
+        val travel = mode
+        val job = { runCatching { plan(s.lat, s.lon, e.lat, e.lon, travel, plan?.route?.name ?: "Route", WAIT_MS, s, e) }; Unit }
+        if (wait) job() else worker.execute(job)
+        return true
+    }
+
+    /**
+     * T448 (ADR 0073): the card's Get for the roads rows a route needs (T434's offers: every country an area touches with no row),
+     * each fetched by [io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.get], as Offline maps' Get does. Any thread but main.
+     */
+    fun getRoads(): Map<String, Any?> {
+        val app = DystopoApp.instance
+        val offers = AreaRouting.Roads.status(app).offers
+        val started = offers.map { o -> runCatching { io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.get(o.country) }.fold({ it }, { linkedMapOf("country" to o.country, "error" to it.message) }) }
+        lastRoadsGet = linkedMapOf("at" to System.currentTimeMillis(), "offers" to offers.map { it.json() }, "started" to started)
+        ui { roadsRev++ }
+        return lastRoadsGet!!
+    }
+
+    /** T448: the last Get from the card (`GET /route` `card.longRoute.get`). */
+    @Volatile var lastRoadsGet: Map<String, Any?>? = null
+        private set
+
+    /** T448: bumped by a Get, so the card reads the roads' state again. */
+    var roadsRev by objectStateOf(0)
+
+    /**
+     * T448: `card.longRoute`: the approximate lines of a joined route as the card draws them ([LongRoutes.approximateLines]), its
+     * layers' metres, and on a failure the Get offer ([LongRoutes.offerLine], from T434's state) and Try again.
+     */
+    fun longRouteJson(p: PlannedRoute?): Map<String, Any?> {
+        val f = failure?.takeIf { phase == "failed" }
+        val roads = if (f == null) null else runCatching { AreaRouting.Roads.status(DystopoApp.instance) }.getOrNull()
+        val offer = roads?.takeIf { LongRoutes.offersGet(it, f) }?.getBytes
+        return linkedMapOf(
+            "lines" to p?.let { LongRoutes.approximateLines(it, AppSettings.units) }.orEmpty(),
+            "metersByLayer" to p?.metersByLayer?.entries?.associate { it.key.key to Math.round(it.value) },
+            "roads" to roads?.state, "offer" to offer?.let { LongRoutes.offerLine(it) }, "offerBytes" to offer,
+            "tryAgain" to canTryAgain(), "get" to lastRoadsGet,
+        )
     }
 
     /** T114: no path between the two ends, and the card offers the straight line. */
@@ -731,7 +799,7 @@ object RouteSession {
         // T276: the computations an everyday route must not start (unchanged while one is shown).
         "computed" to linkedMapOf("water" to RouteWater.computed, "exposure" to RouteExposure.computed, "bestStart" to RouteBestStart.computed),
         "start" to start?.let { listOf(it.latitude, it.longitude) }, "end" to end?.let { listOf(it.latitude, it.longitude) },
-        "longPresses" to longPresses, "overlayFeatures" to overlay.features, "overlayInstalled" to overlay.installedOnStyle,
+        "longPresses" to longPresses, "overlayFeatures" to overlay.features, "overlayStyles" to overlay.styles, "overlayInstalled" to overlay.installedOnStyle, // T448: overlayStyles
         "summary" to plan?.let { PaceSettings.headline(it) }, "lastFile" to lastFile?.path,
         "cardHidden" to (io.github.jasondorjeshort.dystopo.app.nav.NavSession.active && phase != "idle"), // T65: hidden while navigating
         "via" to plan?.via?.map { it.first }, // T49: trail names
@@ -765,6 +833,9 @@ object RouteSession {
 
     /** T276: a card line of an everyday route in `GET /route` `card.lines`: not drawn, never computed. */
     val EVERYDAY_JSON: Map<String, Any?> = linkedMapOf("state" to LineState.NONE, "text" to null, "everyday" to true)
+
+    /** T448: failures the card's Try again lifts (B refused or still building; an end's disc too dense). */
+    val TRY_AGAIN_REASONS = setOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, ROADS_BUILDING_REASON, "disc-refused")
 
     /** How long a long-press waits for the graph to be built on first use. */
     const val WAIT_MS = 120_000L
@@ -816,6 +887,9 @@ const val ROUTE_TILES_ONLY = "Routes need an offline map here; this area has map
 
 /** T432 (ADR 0031: listed for the owner): the route card's line while an area's route network is still being built past the wait. */
 const val AREA_BUILDING = "The route network for this area is still being built; try again in a moment"
+
+/** T448: a failure's reason while B is still being built past the plan's wait. */
+const val ROADS_BUILDING_REASON = "roads-building"
 
 /** T255: the same where nothing on the phone covers an end ([MapCoverage.NO_MAP]). */
 const val ROUTE_NO_MAP = "Routes need an offline map here"

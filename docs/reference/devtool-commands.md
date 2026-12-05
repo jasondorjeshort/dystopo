@@ -1,11 +1,11 @@
 ---
-verified: 2026-12-03
+verified: 2026-12-04
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
 # Devtool commands
 
-Every command prints one JSON object to stdout and writes PNGs to `out/` (view them). The short list is in `CLAUDE.md`; `render --help` lists every render option.
+Every command prints one JSON object to stdout and writes PNGs to `out/` (view them). The commands for everyday use head the list below; `render --help` lists every render option.
 
 ## Requirements and command list
 
@@ -13,6 +13,11 @@ JDK 21 is required. If `java` isn't on PATH in your shell, set `JAVA_HOME=C:\Pro
 
 ```
 ./gradlew check                                           # all tests (no device needed); T345: with toolsTest (every tools/test_*.py, then the hook tests; needs Python and node)
+./gradlew :devtool:run --args="serve --live --port 8687"  # the viewer, live world mode (live-server.md)
+python -I tools/demo-check.py --url http://localhost:8687/ --views 12.5/46.853/-121.76   # headless browser check
+./gradlew :androidApp:assembleDebug                        # Android (SDK and emulators: android-emulator.md)
+python -I tools/android-check.py --port <p> --serial emulator-<n> --views-file tools/android-tour.txt   # device tour
+node .claude/hooks/test-hooks.js                           # hook tests
 python -I tools/run-tool-tests.py                         # T345: toolsTest alone: each tools/test_*.py in its own process, then node .claude/hooks/test-hooks.js; one JSON (per file ok, seconds, a failure's tail; skipped with a reason where powershell, java, node, bash or the playwright module is missing, and the hook tests off Windows), `failLines` naming the failed cases, exit 1 on any failure; --no-hooks, --out; up to date in check while tools/ and .claude/hooks/ are unchanged
 ./gradlew :devtool:run --args="areas"                     # list named areas
 ./gradlew :devtool:run --args="area-plan --around 46.786,-121.735 --radius 5km"   # T140: a disc (or --ring lat,lon;... repeatable for holes and parts): tiles and bytes per --ranges (T157: `min-max[/demMax]`, default the three details 8-13,8-14/13,8-15, each plan with `detail`, `demMaxZoom`, `id` and `manifestVersion`) as POST /area makes them, the outer rings' boxes' bound; T152: at any size (rows), with `rows`, `estimated`, `gib` and `pastHeapLimit` (past the phone's tile cache index on a 576 MB heap; said, never a refusal)
@@ -219,6 +224,39 @@ outline points outside the mask, `idFallbacks`, `twoParts`), `upToDate` (`--chec
 each measured state and each region across 180 (part by part), mask and outline, at both zooms to
 `out/footprints/regions/`; `--regions-file` moves the shipped file. Nothing in the app reads the regions yet (T447b).
 <!-- end T447 -->
+<!-- T435 -->
+## The joined route tour (T435)
+
+```
+./gradlew :devtool:run --args="route --tour"               # five drives across layer B; exit 1 unless tour.passed
+./gradlew :devtool:run --args="route --tour --no-render"   # the same without out/route-tour.png
+```
+
+`route --tour` plans five drives with `JoinedRouter` (`shared/.../routing/JoinedRouter.kt`, ADR 0073's join): Sea-Tac to
+Yakima, Spokane and Portland, and Paradise to Yakima and Sea-Tac. Each end lies on a detailed map (layer A) built from the
+public source's z14 tiles: Sea-Tac on the `sea-tac` area and Paradise on `rainier-park`, each held whole with the one tile
+of margin an area download takes; Yakima, Spokane and Portland on an end disc (`EndDiscs.plan`, 5 km, grown while it holds
+no primary-or-larger road). B is built in the coarse mode from the z7 tiles over the ends' box plus a degree. Tiles come
+through the disk cache, one request at a time with the devtool's User-Agent (`docs/reference/android-online.md`); a first
+run fetches about 640 tiles (about 16 MB), later runs none. References are the public OSRM demo server's car distances
+between the same points, read once on 2026-12-04 and kept in `RouteTour.kt` (it gave Seattle to Yakima 229.7 km against
+PLANNING › T77's GraphHopper 229.3).
+
+The report: `tour` (`passed`: every drive found, no B U-turn, no straight connector, every distance within 5% of its
+reference, or within 15% for a drive with an edge or straight connector, a straight line standing in for road the phone
+does not hold), `maps` (tiles, nodes, km of primary or larger, the disc's steps), `roads` (B's tiles, nodes, build), and per
+drive in `drives`: `distanceKm`, `refKm`, `offRefPercent`, `withinRef`, `tolerance` (0.05, or 0.15 with an approximate connector), `approximateM` (the
+edge and straight metres), `time` and `timeH` (reported, not judged: B and
+untagged roads drive at class speeds), `layersKm` (`a`, `b`, `connector`, `edge`, `straight`), `bUTurn`, `straight`, `edgeM` (the map-edge connectors' lengths),
+`join` (the handovers: side, kind, length, angle, the A and B classes and points; the transitions tried), `spans` (the layer per stretch of
+points), `kmByClass`, `ms`; `fetched`, `fetchedBytes`, `timingsMs`. The PNG draws B grey, the maps green, and each drive
+by layer (A red, B blue, connectors black, edge connectors orange, straight magenta).
+
+The map-edge transition (the coordinator's ruling on ADR 0073's 2a trigger): where a secondary-or-larger road leaves a
+map's held tiles, the join may cross to the nearest B within 5 km, the B direction within 90 degrees of the road's
+heading, at 50 km/h; it is the `edge` layer (approximate), not the named straight fallback, which `tour.passed` still
+refuses.
+<!-- end T435 -->
 <!-- T446b -->
 ## The order of `best` and the footprint gate (T446b)
 

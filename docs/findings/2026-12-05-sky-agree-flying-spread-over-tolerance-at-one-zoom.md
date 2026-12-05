@@ -1,0 +1,41 @@
+---
+date: 2026-12-05
+status: open
+area: android / the /agree cross-check, features-sky sky-agree
+---
+
+# sky-agree's Flying place: the readout differs from both sky views by 3.1 m at the same zoom
+
+## Question
+
+`features-sky`'s `sky-agree` step was red twice in wave 54's closing sweep on the second PC, the second time on a
+fresh emulator (`out/sweep-20261204-w54-rerunA`, main 329672e2): `Flying: /agree undocumented`, elevationM horizon
+246, panorama 246, readout 249.1, reason none. The tolerance is 3.0 m. Product or test?
+
+## What was tried
+
+A read-only reading of both runs' `features-sky.json` against `AgreeRoutes.kt` (about lines 58 and 107-155),
+`TerrainRead.kt` (`PointRead`, about lines 419-450) and T453's commits (0030cf1c, 2e3b3bba, 7a6dafd6, 4d3bba8b).
+
+## Result
+
+- The values were the same in both runs, so leftover packs don't explain it. The Flying place is outside both
+  Rainier packs and the step switches the debug build to the direct sources, so the PC's download cache is
+  probably not involved.
+- The horizon reads `TerrainRead.pointZoom` at z14, the panorama the same at z13 (both 246); the readout is
+  `PointRead.at(..., HELD)`, held cells only, to z15. `POINT_RECORD` attaches only when the readout's zoom differs
+  from the horizon's (`AgreeRoutes.kt` about line 155); it was not attached, so both read z14. A 3.1 m spread at the
+  same zoom means different underlying data, not sampling: a held tile kept past its source's stored depth is one
+  candidate, not confirmed.
+- The step's `_agree_brief` (`tools/android-ui.py` about line 7409) drops `unchecked.readoutZoom`,
+  `readoutHeldZoom`, `readout.source` and `terrain`, which would tell the cases apart.
+- T453 kept equal zooms at 3.0 m on purpose; its verifier saw the step green on the other PC (values not logged).
+  T430's 3.6 m note at Rainier with no pack (a Later line) is the same family. No other wave 54 commit touches
+  this code.
+- v0.1.54-alpha was released with this step red on the owner's word (2026-12-05).
+
+## Next
+
+Add those four fields to `_agree_brief` and the Flying error text, run `-Only features-sky` once, then either
+extend the record (a held zoom set, or different sources) or fix the read if source and zoom are the same. The
+tolerance is not widened without that evidence.

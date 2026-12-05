@@ -214,6 +214,7 @@ object NavSession {
         hookInjected()
         synchronized(this) {
             navigator = Navigator(path, options)
+            onRoadsSkipped.clear() // T448
             source = src
             this.planTimeS = planTimeS
             this.directions = directions
@@ -378,7 +379,8 @@ object NavSession {
 
     private fun startFrom(resolve: () -> NavSources.Resolved) {
         runCatching { resolve() }
-            .onSuccess { r -> start(r.path, r.source, NavOptions(mode = r.mode ?: io.github.jasondorjeshort.dystopo.routing.TravelMode.HIKE), planTimeS = r.planTimeS, directions = r.directions, tripKind = r.tripKind) }
+            // T448: a route across the major roads is off route at 150 m there (ADR 0073).
+            .onSuccess { r -> start(r.path, r.source, NavOptions(mode = r.mode ?: io.github.jasondorjeshort.dystopo.routing.TravelMode.HIKE, approximateAlongM = r.approximateAlongM), planTimeS = r.planTimeS, directions = r.directions, tripKind = r.tripKind) }
             .onFailure { Log.w(TAG, "cannot navigate", it) }
     }
 
@@ -543,11 +545,20 @@ object NavSession {
         if (origin != "last") NavShade.speak(s.progress, travel)
     }
 
+    /** T448: the shown directions already counted as skipped on B (once each). */
+    private val onRoadsSkipped = HashSet<Int>()
+
     /** T126: says the card's next direction once it is within its lead distance (the card's alert colour), when the setting is on. */
     private fun speak(s: NavState) {
         if (s.arrived) return
         val k = nextTurn(s.progress)
         val ins = shownDirections.getOrNull(k) ?: return
+        // T448 (ADR 0073): on the major-roads layer no turn is spoken, only a change of road class (NavSpeech.speaksOnRoads).
+        val opts = navigator?.options
+        if (opts != null && !NavSpeech.speaksOnRoads(ins, shownDirections.getOrNull(k - 1), opts.approximateAt(ins.alongM))) {
+            if (onRoadsSkipped.add(k)) NavSpeech.skippedOnRoads++
+            return
+        }
         NavSpeech.onNext(k, ins, (ins.alongM - s.progress).coerceAtLeast(0.0), travel, AppSettings.units)
     }
 
@@ -753,7 +764,11 @@ object NavSession {
                 "plannedS" to Math.round(planTime ?: nav.plannedTimeS),
             ) },
             "options" to nav.options.let { o ->
-                linkedMapOf("offRouteM" to o.offRouteM, "offRouteSeconds" to o.offRouteSeconds, "backOnRouteM" to o.backOnRouteM, "arriveM" to o.arriveM, "mode" to o.mode.label, "sound" to sound, "vibrate" to vibrate)
+                linkedMapOf("offRouteM" to o.offRouteM, "offRouteSeconds" to o.offRouteSeconds, "backOnRouteM" to o.backOnRouteM, "arriveM" to o.arriveM, "mode" to o.mode.label, "sound" to sound, "vibrate" to vibrate,
+                    // T448: the stretches on the major-roads layer and their thresholds; the threshold at the walker's place now.
+                    "approximateAlongM" to o.approximateAlongM.map { listOf(Math.round(it.first), Math.round(it.second)) },
+                    "approximateOffRouteM" to o.approximateOffRouteM, "approximateBackOnRouteM" to o.approximateBackOnRouteM,
+                    "offRouteMNow" to nav.state?.let { o.offRouteAt(it.progress) })
             },
             "state" to s?.let { stateJson(it) },
             "heading" to linkedMapOf("deg" to headingDeg?.let(::r1), "source" to headingSource, "simulated" to io.github.jasondorjeshort.dystopo.app.controls.Heading.simulated, "courseDeg" to courseDeg?.let(::r1)),
