@@ -220,7 +220,7 @@ data class Holding(val shape: AreaShape, val zooms: ZoomTriple, val deferred: Bo
 
 /**
  * T444 (ADR 0079 item 1 as amended; the want's specification §1 and §2, pass 1): what the user or the app asked for. Pure and
- * unused by the app until T444c swaps the store. Not `HeldHere.Want` (an ask of the chip and the card), which T445 renames.
+ * unused by the app until T444c swaps the store. Not `HeldHere.Ask` (what the chip and the card ask of a download).
  *
  * One stored want (`files/areas/wants.json`, [WantStore]; a key not listed is kept in [extra] and written back):
  * ```
