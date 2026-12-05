@@ -1,29 +1,28 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-05, after 8856cd3f, by the main session in the second PC's clone `dystopo 2` [no-check: a sibling folder]
+Updated: 2026-12-05, after 73ae7866, by the main session in the second PC's clone `dystopo 2` [no-check: a sibling folder]
 Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skill, the board `docs/TASKS.md` (wave 55, "The second half, re-planned 2026-12-05" and its two rounds), the last closed wave's record `docs/tasks/wave-54.md`.
 
 ## Now
 
-- **This clone's session coordinates wave 55** (the owner, 2026-12-05). A chores session in the main checkout also pushes the board and handoff, so run `main-news.sh` before every merge. Account: the owner's. The 7-day meter read 43% at planning; no 5-hour meter is shown.
-- **Merged today:** T450 (12c29e1b) and T446b (f7b3e458), both logged and cleaned up. Round 1 of the second half passed its critic as "launch after edits". All objections are answered in the entries and in the 2026-12-05 amendments to ADRs 0049, 0057, 0060 and 0079. Round 2 is written (5e367a89) and has not had its critic.
-- **In flight** (Opus implementers, pure lane; scratch in `out/wave55/` [no-check: gitignored]):
-  - T444h: worktree `dystopo-wt/T444h`; no branch pushed, no report yet.
-  - T443g: `origin/task/T443g` at 10e60450; running its Checks, no report yet.
-  - T454c: pushed at 24145994 (no Gradle; `test_sweep_parts.py` 27 OK). Waits for a Haiku verifier.
-- **Width on this PC** (the owner): at most two agents that use Gradle, and one of them always has no emulator. Verifiers and chores count. The live viewer on 8765 is not running.
+- **This clone's session coordinates wave 55** (the owner, 2026-12-05). A chores session in the main checkout also pushes the board and handoff, so run `main-news.sh` before every merge. Account: the owner's. The 7-day meter read 48% at 2026-12-05's resume; no 5-hour meter is shown.
+- **Merged today:** T450 (12c29e1b), T446b (f7b3e458), T454c (db5f18f9), T443g (b1fbb134). Round 2 passed its critic (`launch after edits`, answered in 73ae7866), so the whole second half is launchable in the board's order.
+- **In flight** (scratch in `out/wave55/` [no-check: gitignored]):
+  - T444h: pushed at 7d25e447, its own verify `ok`; a Haiku verifier (`-Checks`, no emulator) is running. Report in `out/wave55/T444h-report.txt` [no-check: gitignored].
+  - T455: Opus implementer, worktree `dystopo-wt/T455`; no report yet.
+  - T459: proposal 0081 drafted on `task/T459` (40c9d2c8); its critic is running.
+- **Width on this PC** (the owner): at most two agents that use Gradle, and one of them always has no emulator. Verifiers and chores count. The live viewer on 8765 is not running. The emulator lane (T454b first) has not started: both slots held pure work.
+- **Wave 56** (the other session, Dystopo 56, the owner's choice): a fixup wave in this order: the peak-mark tie (finding addendum d8d86694), the summit viewshed (finding 2026-11-29), the readout blinks (finding 2026-11-23), the routing OOM (finding 2026-10-26). No map-data changes in it.
 
 ## Next
 
-1. A Haiku verifier for T454c now (no Gradle). As T444h and T443g report, a Haiku verifier for each (`-Checks`, no emulator), then the merge sequence.
-2. The round-2 critic (the most capable model). It reads round 2's entries plus round 1's rewritten T443b, T443j, T443e, T444c, T454 and T454b. Then launch in the paragraph's order:
-   - Pure lane: T455; T443h after T444h; the v0.1.54 debug APK chore; T443i; T456.
-   - Emulator lane: T454b, T454, T443b, and the rest in order.
-   - T459's proposal runs beside both lanes.
-3. A Haiku chore starts the live server from the main checkout when a Gradle slot is free.
-4. Triage (the scan): the ADR predictions due since 2026-12-01 (ADR 0043, ADR 0048 twice, ADR 0052) and the two review points of the context trim (6338df01).
-5. On the first PC, when the owner is back there: the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6), and wave 54's per-task costs from `tools/agent-cost.py`, written into `docs/tasks/wave-54.md`.
+1. T444h's verifier, then the merge sequence. Then T443h (pure lane, after T444h) and the emulator lane's T454b in the freed slots.
+2. T455's verifier when it reports. T459's critic, then the revision and the coordinator's adoption; T457, T458, T460 are re-read against the adopted text before they launch.
+3. Then the board's order: pure lane T463, T443i, T461, T462, T456, T460, the v0.1.54 debug APK chore; emulator lane T454, T443b, T443j, T443e, T444c, then round 2's series to the cut line after T445.
+4. A Haiku chore starts the live server from the main checkout when a Gradle slot is free.
+5. Triage (the scan): the ADR predictions due since 2026-12-01 (ADR 0043, ADR 0048 twice, ADR 0052) and the two review points of the context trim (6338df01).
+6. Later: `TileCacheTest > awaitReadyDoesNotTimeOutWhileTheWalkIsHeld` fails under load on this PC (main too; T444h's report): a finding. On the first PC: the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
 
 ## Waiting on user
 
