@@ -2,6 +2,7 @@
 verified: 2026-12-02
 source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit); moved from android-app.md in T308
 ---
+[length: reference; one section per layer or mode of the Horizon view, each read on its own from the headings]
 
 # The Horizon view
 
