@@ -118,6 +118,7 @@ data class TilesItem(
  * (a `[y, x0, x1]` row of a [TilesItem]). The walk ([AreaManifest.walk]) visits a manifest's rows in one fixed order:
  * zoom ascending, then route by name (`dem` before `osm`), then [y] ascending, then [x0] ascending. A manifest's rows never
  * change once it is made, so neither does that order: (z, route, y, x0) names a row and everything before it.
+ * T443g: the walk by cell ([AreaManifest.walkCells], [Cells.ORDER]) visits the same tiles a cell at a time.
  */
 data class TileRow(val z: Int, val route: String, val y: Int, val x0: Int, val x1: Int) {
     val count: Int get() = x1 - x0 + 1
@@ -225,6 +226,21 @@ data class AreaManifest(
     /** T152: the number of rows [walk] visits. */
     val rowCount: Int get() = items.filterIsInstance<TilesItem>().sumOf { i -> i.tiles.values.sumOf { it.rowCount } }
 
+    /**
+     * T443g (ADR 0060, build step 3): the tiles of every [TilesItem] as cells of [source] (the tile source's cache key, as
+     * [CellKey.source] names it), each with the mask of the tiles this manifest wants of it. A part's manifest
+     * ([AreaParts.manifest]) gives its own cut of the cells its edge crosses. The same tiles as [walk] visits, so the counts
+     * the cap reads ([tileCount], [vectorTileCount]) are the masks' bits: cells change the order, never what is planned.
+     */
+    fun cells(source: String): CellSet = Cells.ofItems(source, items.filterIsInstance<TilesItem>())
+
+    /**
+     * T443g: the walk by cell, beside [walk]'s by row: every tile of the manifest once, in [Cells.ORDER] (zoom ascending,
+     * then route by name, `dem` before `osm`, then the cell's row and column). Below [Cells.MIN_CELL_ZOOM] (a z7 roads row,
+     * T434) each tile is its own cell. The download's progress over it is [CellProgress].
+     */
+    fun walkCells(source: String): Sequence<CellMask> = cells(source).walk()
+
     fun json(): Map<String, Any?> = json(withTiles = true)
 
     /** The manifest without the tile lists (for listings; [json] has them). */
@@ -276,6 +292,9 @@ data class AreaManifest(
         }
 
         fun parse(json: String): AreaManifest = parse(MiniJson.parseObject(json))
+
+        /** T443g: the cells of [items] from [source] in [Cells.ORDER] (see [AreaManifest.walkCells]). */
+        fun walkCells(source: String, items: List<TilesItem>): Sequence<CellMask> = Cells.ofItems(source, items).walk()
 
         /** T152: the rows of [items] in [TileRow]'s order (see [AreaManifest.walk]). */
         fun walk(items: List<TilesItem>): Sequence<TileRow> = sequence {
