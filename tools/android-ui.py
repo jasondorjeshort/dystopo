@@ -6455,6 +6455,9 @@ def _open_sky_at(srv, lat, lon, wait_ms=120000):
     return h
 
 
+PEAKS_TILES_RANGE_KM = 10  # T454b: the View range peaks-tiles pins (Viewshed.RANGES_KM), inside the seeded z8 to z10 tiles
+
+
 def peaks_tiles_step(dev, args):
     """T378: peak names inside an area kept as tiles. On the fixture (the Rainier pack off, the area at Paradise kept as
     tiles): `GET /horizon` at Paradise names peaks from the area (`maps` the area's name first, then optionally the map
@@ -6464,7 +6467,8 @@ def peaks_tiles_step(dev, args):
     (`peaks-tiles-list`); then the pack on beside the area: each peak named once, the pack's own count reported. The pack
     is on again after it (the fixture). The area is seeded with its elevation too (`dem=1`) and the reads run in airplane
     mode, so the terrain and the names come from the phone whatever the sweep's server mode; the step first asserts a
-    terrain horizon read from the area (`terrainPackOff`)."""
+    terrain horizon read from the area (`terrainPackOff`). T454b: the View range is pinned to PEAKS_TILES_RANGE_KM for the
+    step and put back after (`viewRange`: was, pinned, restored)."""
     lat, lon = SEARCH_TILES_AT
 
     def body(fx):
@@ -6489,6 +6493,14 @@ def peaks_tiles_step(dev, args):
         peaks_was = ((before or {}).get("layers") or {}).get("peaks")
         if peaks_was is not True:
             srv.call("POST", "/horizon?peaks=1")
+        # T454b: the View range pinned for the step and put back after, as peaks-online pins its own: at the default 30 km the
+        # coarse z10 window reaches past the seeded tiles (finding 2026-12-05-peaks-tiles-window-reaches-past-its-seeded-tiles:
+        # 11103 cells missing). 10 km, the View range's nearest choice under 20 (Viewshed.RANGES_KM: 10, 30, 100), keeps it inside.
+        _, st0 = srv.call("GET", "/settings")
+        out["viewRange"] = {"was": (st0 or {}).get("viewRange"), "pinned": PEAKS_TILES_RANGE_KM}
+        code_r, _ = srv.call("POST", f"/settings?viewRange={PEAKS_TILES_RANGE_KM}")
+        if code_r != 200:
+            errors.append(f"POST /settings?viewRange={PEAKS_TILES_RANGE_KM}: {code_r}")
         try:
             airplane(dev, True)
             # T391: waited for, not slept: the app's one network rule (`GET /online` `chip.network`) reads no network.
@@ -6605,6 +6617,13 @@ def peaks_tiles_step(dev, args):
             srv.call("POST", "/horizon/ui?open=0")
             if peaks_was is False:
                 srv.call("POST", "/horizon?peaks=0")
+            vr = out["viewRange"]  # T454b: put back and read back
+            if vr["was"] is not None:
+                srv.call("POST", f"/settings?viewRange={vr['was']}")
+            _, st1 = srv.call("GET", "/settings")
+            vr["restored"] = (st1 or {}).get("viewRange")
+            if vr["was"] is not None and vr["restored"] != vr["was"]:
+                errors.append(f"the View range was not put back: {vr}")
         return {"ok": not errors, **out, "png": out.get("horizonPng"), **({"error": "; ".join(errors)} if errors else {})}
 
     return tile_area_fixture(dev, args, body)
@@ -7407,9 +7426,24 @@ def _agree(srv, lat, lon, alt=None):
 
 
 def _agree_brief(a):
+    """The summary of a `GET /agree` answer. T454b: with what tells an elevation spread's cases apart (finding
+    2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom): the readout's zooms (`unchecked`), its source and zoom
+    (`readout`), the Horizon view's elevation zoom and the terrain read's answer (`terrain`: maps, online, complete, counts)."""
+    un = a.get("unchecked") or {}
+    ro = a.get("readout") or {}
     return {"ok": a.get("ok"), "aloft": a.get("aloft"), "undocumented": a.get("undocumented"), "ms": a.get("ms"),
             "disagreements": [{k: d.get(k) for k in ("field", "values", "reason")} for d in a.get("disagreements") or []],
-            "names": {v: {k: (n or {}).get(k) for k in ("count", "tiles", "sources")} for v, n in (a.get("names") or {}).items()}}
+            "names": {v: {k: (n or {}).get(k) for k in ("count", "tiles", "sources")} for v, n in (a.get("names") or {}).items()},
+            "readoutZoom": un.get("readoutZoom"), "readoutHeldZoom": un.get("readoutHeldZoom"),
+            "readout": {k: ro.get(k) for k in ("elevationM", "source", "zoom", "heldZoom")} if a.get("readout") else None,
+            "horizonZoom": ((a.get("readings") or {}).get("horizon") or {}).get("elevationZoom"),
+            "terrain": a.get("terrain")}
+
+
+def _agree_fields(b):
+    """T454b: the four fields of an `_agree_brief` a failure names (readoutZoom, readoutHeldZoom, readout.source, terrain)."""
+    return (f"readoutZoom {b.get('readoutZoom')}, readoutHeldZoom {b.get('readoutHeldZoom')}, "
+            f"readout.source {(b.get('readout') or {}).get('source')!r}, horizonZoom {b.get('horizonZoom')}, terrain {b.get('terrain')}")
 
 
 # T453: the Mont Blanc pair is the step's fixture at mont-blanc (T430's verifier had it on the debug build): without it the
@@ -7633,7 +7667,7 @@ def sky_agree_step(dev, args):
         if a.get("aloft") is not True:
             errors.append(f"Flying: /agree does not stand aloft at {alt} m: {out['agreeFlying']}")
         if bad or not a.get("ok"):
-            errors.append(f"Flying: /agree undocumented {bad}")
+            errors.append(f"Flying: /agree undocumented {bad} ({_agree_fields(out['agreeFlying'])})")  # T454b
     finally:
         try:
             airplane(dev, False)

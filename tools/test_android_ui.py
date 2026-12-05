@@ -895,3 +895,29 @@ with open(os.path.join(_app, "AgreeRoutes.kt"), encoding="utf-8") as _f:
 assert "const val POINT_RECORD" in _ar and 'readout.zoom != hZoom) POINT_RECORD else null' in _ar
 print("test_android_ui (T453): ok")
 # end T453
+# T454b: peaks-tiles pins the View range (a choice of Viewshed.RANGES_KM under the 20 km that keeps the coarse window inside
+# the seeded tiles) and puts it back in its finally; sky-agree's brief and its Flying failure name the four fields.
+with open(os.path.join(here, "..", "shared", "src", "commonMain", "kotlin", "io", "github", "jasondorjeshort", "dystopo", "dem",
+                       "Viewshed.kt"), encoding="utf-8") as _f:
+    _ranges = [int(x) for x in re.search(r"val RANGES_KM = listOf\(([^)]*)\)", _f.read()).group(1).split(",")]
+assert ui.PEAKS_TILES_RANGE_KM in _ranges and ui.PEAKS_TILES_RANGE_KM <= 20, (ui.PEAKS_TILES_RANGE_KM, _ranges)
+_pt = _inspect.getsource(ui.peaks_tiles_step)
+_fin = _pt.index("finally:")
+assert _pt.index('f"/settings?viewRange={PEAKS_TILES_RANGE_KM}"') < _pt.index("airplane(dev, True)") < _fin
+assert _fin < _pt.index("""f"/settings?viewRange={vr['was']}\"""") < _pt.index('vr["restored"]') and 'out["viewRange"]' in _pt
+_ag = {"ok": False, "aloft": True, "undocumented": 1, "ms": 900,
+       "disagreements": [{"field": "elevationM", "values": {"horizon": 246.0, "panorama": 246.0, "readout": 249.1}, "reason": None, "documented": False}],
+       "readings": {"horizon": {"elevationZoom": 14}}, "readout": {"elevationM": 249.1, "source": "online", "zoom": 14, "heldZoom": 14, "behind": None, "ms": 1.2},
+       "terrain": {"answered": {"text": "online", "maps": [], "online": True, "complete": True}},
+       "unchecked": {"readoutZoom": 14, "readoutHeldZoom": 14, "searchIndexes": []}}
+_b = ui._agree_brief(_ag)
+assert (_b["readoutZoom"], _b["readoutHeldZoom"], _b["readout"]["source"], _b["horizonZoom"]) == (14, 14, "online", 14), _b
+assert _b["terrain"] == _ag["terrain"] and _b["disagreements"][0]["values"]["readout"] == 249.1, _b
+_t = ui._agree_fields(_b)
+assert all(k in _t for k in ("readoutZoom 14", "readoutHeldZoom 14", "readout.source 'online'", "terrain {")), _t
+_b0 = ui._agree_brief({})
+assert _b0["readout"] is None and _b0["readoutZoom"] is None and _b0["terrain"] is None and "readout.source None" in ui._agree_fields(_b0)
+_sa = _inspect.getsource(ui.sky_agree_step)
+assert "Flying: /agree undocumented {bad} ({_agree_fields(out['agreeFlying'])})" in _sa
+print("test_android_ui (T454b): ok")
+# end T454b
