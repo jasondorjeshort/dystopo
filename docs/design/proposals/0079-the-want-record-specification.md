@@ -74,7 +74,10 @@ None new: ADR 0079's surveys settled the model; `research-edit-area.md` found no
 - **`pack`**: the archive that satisfies this want (section 5). **`bounds`** and **`maxZoom`** are always written, so
   a reader that understands nothing else can pin a box. **`progress`**: fetching state, none of it what was asked
   (`state`, `source`, sizes, `error`, `versions`, `cursor`, `cancelled`, `autoResume`, `parts`, and `holding`, section
-  6); every record key the migration does not map is carried here unchanged (objection 16).
+  6); every record key the migration does not map is carried here unchanged (objection 16). T443h: `cellVersions`, the
+  per-cell summary (per source and name the versions held, oldest first, each with its cells; `CellVersions.kt`), lives
+  here alone, never on a record; a want without it reads as one version over all its cells, and `versions` holds the
+  oldest still held.
 - **Reading**: `version`, `shape.kind`, the layer names, each ask's reason, then the fields; a failure keeps the record
   opaque (ADR 0041 §2). `HeldHere.Want` (an ask) is not this type; T445 renames it `HeldHere.Ask`.
 - Shows it built right: `WantTest` (a byte-equal round trip; each refusal in the reading order gives an opaque want

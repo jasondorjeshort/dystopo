@@ -161,8 +161,21 @@ class AreaRecordFiles(val records: List<AreaRecord>, val unreadable: List<Map<St
  * [fromRecord] over an existing want never removes an ask and adds only a trip ask whose trip is new.
  */
 object WantView {
-    /** The record keys that are fetching state, carried in the want's `progress` (with every record key nothing maps). */
-    val PROGRESS_KEYS = setOf("state", "source", "bytes", "estimateBytes", "tiles", "error", "downloadMs", "versions", "cursor", "cancelled", "autoResume", "parts")
+    /**
+     * The record keys that are fetching state, carried in the want's `progress` (with every record key nothing maps). T443h:
+     * and the want's own keys no record shows ([WANT_ONLY_KEYS]), so [toRecord] never puts them in a record's `extra`.
+     */
+    val PROGRESS_KEYS = setOf("state", "source", "bytes", "estimateBytes", "tiles", "error", "downloadMs", "versions", "cursor", "cancelled", "autoResume", "parts", CellVersionSummary.KEY)
+
+    /**
+     * T443h: `progress` keys of the want alone (the per-cell summary, [CellVersionSummary.KEY]): no record carries them, so a
+     * write of the record over its want ([fromRecord] with an existing want) keeps the want's (the critic's objection 6).
+     */
+    val WANT_ONLY_KEYS = setOf(CellVersionSummary.KEY)
+
+    /** [progress] with [from]'s [WANT_ONLY_KEYS] kept. */
+    private fun keepWantOnly(progress: Map<String, Any?>, from: Want): Map<String, Any?> =
+        from.progress.filterKeys { it in WANT_ONLY_KEYS }.let { if (it.isEmpty()) progress else progress + it }
 
     /** A kept peak read's view by its name's start (the app's `OnlinePeaks.View` titles); null for one named before T421. */
     fun viewKindOf(name: String): String? = when {
@@ -212,7 +225,8 @@ object WantView {
      * from `pinned`, `holding` from `raise`; an opaque record becomes an opaque record want holding its JSON. Over [existing]
      * (the want of the record's content, or of the pack it names): its asks kept and a trip ask added only for a new trip; the
      * fetching state, the name and the flags taken from [r]; a changed area an edit ([Want.edited]), except a record that
-     * shows the held shape of an edit (what [toRecord] gives), which updates the state alone.
+     * shows the held shape of an edit (what [toRecord] gives), which updates the state alone. T443h: the want's own `progress`
+     * keys ([WANT_ONLY_KEYS]) are kept, across an edit too (the held cells keep their versions while it fetches the difference).
      */
     fun fromRecord(r: AreaRecord, existing: Want? = null, newId: () -> String): Want {
         if (r.opaque != null) {
@@ -232,14 +246,14 @@ object WantView {
         val asks = r.tripId?.takeIf { t -> existing.asks.none { it.reason == AskReason.TRIP && it.tripId == t } }?.let { existing.asks + Ask.trip(it) } ?: existing.asks
         val flags = existing.flags.copy(keep = r.pinned, off = r.off, contours = r.contours)
         if (existing.pack != null) { // a pack's want: the record gives its shape and triple, no edit (spec §5)
-            return existing.copy(name = r.name, createdAt = r.createdAt, asks = asks, shape = r.area.shape, zooms = triple, storedDepths = null, flags = flags, progress = progressOf(r), holding = holdingOf(r), storedContentId = r.id)
+            return existing.copy(name = r.name, createdAt = r.createdAt, asks = asks, shape = r.area.shape, zooms = triple, storedDepths = null, flags = flags, progress = keepWantOnly(progressOf(r), existing), holding = holdingOf(r), storedContentId = r.id)
         }
         // By the stored ids, never recomputed (spec §2 as corrected by T444): the record's id is the content it shows.
         val heldView = existing.holding != null && existing.holding.id == r.id && existing.contentId != r.id
-        if (heldView) return existing.copy(name = r.name, asks = asks, flags = flags, progress = progressOf(r) + ("state" to (existing.progress["state"] ?: r.state)))
+        if (heldView) return existing.copy(name = r.name, asks = asks, flags = flags, progress = keepWantOnly(progressOf(r) + ("state" to (existing.progress["state"] ?: r.state)), existing))
         val base = if (existing.contentId != r.id) existing.edited(r.area, r.id) else existing
         val holding = holdingOf(r) ?: base.holding.takeIf { base !== existing }
-        return base.copy(name = r.name, asks = asks, flags = flags, progress = progressOf(r), holding = holding)
+        return base.copy(name = r.name, asks = asks, flags = flags, progress = keepWantOnly(progressOf(r), base), holding = holding)
     }
 
     /**
