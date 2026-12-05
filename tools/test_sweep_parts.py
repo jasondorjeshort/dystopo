@@ -7,7 +7,9 @@ the app's viewshed/ alone is a narrow set; a file no rule names answers every pa
 docs. Then: check is never in an answer and the gate after a fix adds it with the red parts; a set of every device part
 is a whole sweep; the most specific pattern wins; a bad map is refused; the map against sweep.ps1 -ListParts (the same
 parts, order, device, build and default; every part named by a rule) on a fake list and on the real one where
-PowerShell runs; a fake startup report with a stage over its ceiling is red (exit 1); a unified diff's files.
+PowerShell runs; a fake startup report with a stage over its ceiling is red (exit 1); a unified diff's files. T454c: each shipped
+footprint mask answers shared-footprints' parts (shared-sources' but server), not every part; RoutingGraphBuilder.kt and a
+devtool file reach roads-fitness; boundaries/regions.txt routes by shared-borders.
 
     python -I tools/test_sweep_parts.py
 """
@@ -30,6 +32,8 @@ spec.loader.exec_module(sp)
 APP = "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app"
 APP_TEST = "androidApp/src/test/kotlin/io/github/jasondorjeshort/dystopo/app"
 SHARED = "shared/src/commonMain/kotlin/io/github/jasondorjeshort/dystopo"
+DEVTOOL = "devtool/src/main/kotlin/io/github/jasondorjeshort/dystopo/devtool"
+FOOTPRINTS = "shared/src/commonMain/resources/footprints"
 
 # git diff --name-only <merge>^1 <merge>, read 2026-11-29.
 COMMITS = {
@@ -173,6 +177,62 @@ class Answers(unittest.TestCase):
         self.assertEqual(sp.files_of_diff(text), ["docs/added.md", "docs/new.md", "docs/old.md", "tools/android-check.py"])
         code, j = run_tool("--diff", "-", "--brief", stdin=text)
         self.assertEqual((code, j["parts"]), (0, ["device-tour"]))
+
+
+class Wave55Rules(unittest.TestCase):
+    """T454c: the rules for wave 55's resource folders and T436's roads-fitness."""
+
+    def setUp(self):
+        self.pm = real_map()
+
+    def rule(self, rid):
+        return next(r for r in self.pm.rules if r["id"] == rid)
+
+    def footprint_files(self):
+        names = sorted(n for n in os.listdir(os.path.join(REPO, FOOTPRINTS)) if n.endswith(".txt"))
+        self.assertTrue(names, "no shipped footprint mask to test")
+        return [f"{FOOTPRINTS}/{n}" for n in names] + [f"{FOOTPRINTS}/a-new-mask.txt"]
+
+    def test_a_footprint_mask_answers_its_rule_not_every_part(self):
+        want = [p for p in self.rule("shared-sources")["parts"] if p != "server"]  # the gate is in the sources; server only installs
+        self.assertEqual(self.rule("shared-footprints")["parts"], want)
+        for f in self.footprint_files():
+            with self.subTest(file=f):
+                self.assertEqual(self.pm.rule_for(f)["id"], "shared-footprints")
+                a = self.pm.answer([f])
+                self.assertEqual(a["parts"], want)
+                self.assertFalse(a["every"] or a["unmapped"] or a["launchPath"])
+                for p in ("two-maps", "features-sky", "apk-strings"):
+                    self.assertIn(p, a["parts"])
+                self.assertNotIn("roads-fitness", a["parts"])
+        code, j = run_tool(f"{FOOTPRINTS}/3dep.txt", "--brief")
+        self.assertEqual((code, j["parts"], j["every"]), (0, want, False))
+
+    def test_routing_graph_builder_reaches_roads_fitness(self):
+        f = f"{SHARED}/routing/RoutingGraphBuilder.kt"
+        self.assertTrue(os.path.isfile(os.path.join(REPO, f)), f)  # the path the rule assumes
+        self.assertEqual(self.pm.rule_for(f)["id"], "shared-routing")
+        a = self.pm.answer([f])
+        for p in ("roads-fitness", "routes", "route-sheet"):
+            self.assertIn(p, a["parts"])
+        self.assertFalse(a["every"])
+
+    def test_a_devtool_file_reaches_roads_fitness(self):
+        self.assertIn("roads-fitness", self.pm.expand(["@devtool"], "test"))
+        for f in (f"{DEVTOOL}/Main.kt", f"{DEVTOOL}/footprints/Catalogue.kt", "devtool/build.gradle.kts"):
+            with self.subTest(file=f):
+                self.assertEqual(self.pm.rule_for(f)["id"], "devtool")
+                a = self.pm.answer([f])
+                self.assertIn("roads-fitness", a["parts"])
+                self.assertFalse(a["every"])
+        self.assertEqual(self.pm.answer([f"{DEVTOOL}/RoadsSurvey.kt"])["parts"], ["roads-fitness"])  # T436's own rule stays narrow
+
+    def test_regions_route_by_shared_borders(self):
+        f = "shared/src/commonMain/resources/boundaries/regions.txt"
+        self.assertTrue(os.path.isfile(os.path.join(REPO, f)), f)
+        self.assertEqual(self.pm.rule_for(f)["id"], "shared-borders")
+        a = self.pm.answer([f])
+        self.assertEqual((a["parts"], a["every"]), (["search", "features", "apk-strings"], False))
 
 
 def tiny_map(rules, parts=None, groups=None):

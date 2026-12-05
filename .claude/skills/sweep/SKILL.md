@@ -20,7 +20,9 @@ After the last merge of a wave: one command, `powershell -ExecutionPolicy Bypass
 `out\sweep-<date>` by default, T154: an absolute path or one outside the checkout is refused).
 
 It runs `./gradlew check`, `:server:installDist`, `python -I tools/notices.py --check` (regenerate
-`NOTICES.md` when a wave added dependencies or data sources), `tour --zooms 9,12` over the public
+`NOTICES.md` when a wave added dependencies or data sources), `roads-fitness` (T436, no device, network:
+`tools/roads-fitness.py run` surveys layer B's z7 roads with devtool `roads-survey` and judges them against
+`tools/roads-b-baseline.json`), `tour --zooms 9,12` over the public
 areas, the demo tour (`tools/demo-tour.txt`) against `demo-server.py` and against `devtool serve` (the
 Android stand-in), one live view per elevation source through `serve --live` (`|src=pack`,
 `live-3dep`, `live-swissalti`, `live-kartverket`, `live-bev`, `live-linz`, `live-copernicus`, plus a
