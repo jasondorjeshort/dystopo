@@ -129,4 +129,59 @@ class StubTest {
         assertTrue(r.store.wants.none { it.name == dropped })
         assertEquals(migrated.store.wants.size - 1, r.store.wants.size)
     }
+
+    /**
+     * T444h (the coordinator's choice of 2026-12-05): a want asked only by roads rows writes no stub (a downgraded v0.1.54 build
+     * loses the row, about 28 MB a country to fetch again, instead of pinning the country's box at every depth); the user's "Main
+     * roads only" area and the area in parts write theirs, as every user area does.
+     */
+    @Test
+    fun aRoadsRowWritesNoStubAndTheUsersRoadsAreaDoes() {
+        val m = WantFixtures.migrate("v0.1.54")
+        val stubs54 = (MiniJson.parseObject(m.siblingText)["areas"] as List<*>).map { (it as Map<*, *>)["name"] }
+        val row = m.store.wants.single { it.name == WantFixtures.ROADS_ROW }
+        assertTrue(!WantStubs.stubbed(row) && WantStubs.of(row).isEmpty())
+        assertTrue(WantFixtures.ROADS_ROW !in stubs54)
+        assertTrue(WantFixtures.ROADS_AREA in stubs54 && WantFixtures.PARTS_RAISE in stubs54)
+        assertEquals(16, stubs54.size) // v0.1.53's 14 and wave 54's two that are the user's
+        // Asked by the user too (a country picked at "Main roads only" is its row), it writes one.
+        assertTrue(WantStubs.stubbed(row.withAsk(Ask.USER)))
+    }
+
+    /**
+     * T444h (the critic's objection 9 of 2026-12-05): the round trip through a downgrade. The import writes the stubs (none for the
+     * roads row); a v0.1.54 build reads them, the user removes one row there, and it rewrites `areas2.json` without the save count;
+     * the next import removes that want as the old build's Remove and keeps the roads row, whose stub was never written. Without the
+     * exemption (the same row asked by the user, so it writes a stub that the old build's file then lacks) it would be removed too.
+     */
+    @Test
+    fun aRoadsRowSurvivesTheImportAfterADowngradedBuildRewroteTheFile() {
+        val first = WantFixtures.migrate("v0.1.54")
+        val row = first.store.wants.single { it.name == WantFixtures.ROADS_ROW }
+        // The downgraded build: the stubs are its records (each opaque); one removed; written back as AreaFiles writes them.
+        val old = AreaRecordFiles.decode(first.mainText, first.siblingText).records
+        assertTrue(old.isNotEmpty() && old.all { it.opaque != null })
+        val removed = "Rainier region, finest"
+        val left = old.filter { it.name != removed }
+        val mainOld = MiniJson.encode(linkedMapOf("version" to 1, "areas" to emptyList<Any?>()))
+        val siblingOld = MiniJson.encode(linkedMapOf("version" to 2, "areas" to left.map { it.json() }))
+        assertEquals(null, AreaRecordFiles.decode(mainOld, siblingOld).saveCount)
+        val back = WantMigration.import(first.store.encode(), mainOld, siblingOld, Random(3), WantFixtures.packFiles, setOf("glacier-waterton"))
+        assertEquals(1, back.counters.stubsRemoved)
+        assertTrue(back.store.wants.none { it.name == removed })
+        val kept = back.store.wants.single { it.name == WantFixtures.ROADS_ROW }
+        assertEquals(row.id, kept.id)
+        assertEquals(listOf(Ask.roads()), kept.asks)
+        assertEquals(row.contentId, kept.contentId)
+        assertEquals(first.store.wants.size - 1, back.store.wants.size)
+        // And the store's next stubs again write none for it; a second import over them changes nothing.
+        val again = WantMigration.import(back.store.encode(), back.mainText, back.siblingText, Random(4), WantFixtures.packFiles, setOf("glacier-waterton"))
+        assertEquals(0, again.counters.stubsRemoved + again.counters.stubsAdopted + again.counters.stubsDropped)
+        assertEquals(back.store.wants.map { it.id }, again.store.wants.map { it.id })
+        // Without the exemption: the row asked by the user writes a stub, which the old build's file lacks, so that import removes it.
+        val asUser = first.store.copy(wants = first.store.wants.map { if (it.id == row.id) it.withAsk(Ask.USER) else it })
+        val lost = WantMigration.import(asUser.encode(), mainOld, siblingOld, Random(3), WantFixtures.packFiles, setOf("glacier-waterton"))
+        assertEquals(2, lost.counters.stubsRemoved)
+        assertTrue(lost.store.wants.none { it.id == row.id })
+    }
 }

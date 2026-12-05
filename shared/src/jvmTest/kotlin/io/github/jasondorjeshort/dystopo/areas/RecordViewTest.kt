@@ -29,14 +29,21 @@ class RecordViewTest {
             assertEquals(MiniJson.encode(e.json()), MiniJson.encode(WantView.toRecord(w)!!.json()), "${r.name} ($release), as the record writes it")
             seen++
         }
-        assertEquals(26, seen)
+        assertEquals(47, seen)
     }
 
     @Test
     fun theViewOfTheMigratedStoreListsEachRecordOnceAndEachFoldedPackOnce() {
-        val migrated = WantFixtures.migrate("v0.1.53")
+        for (release in WantFixtures.recent) theViewListsEachRecordOnce(release)
+        // T444h: the roads row comes back a row by the app's rule (`RoadsRows.countryOf` calls RoadsRow), so it stays in the list.
+        val view = WantView.recordView(WantFixtures.migrate("v0.1.54").store.wants)
+        assertEquals(listOf("CHE"), view.mapNotNull { r -> WantView.roadsCountryOf(r)?.code })
+    }
+
+    private fun theViewListsEachRecordOnce(release: String) {
+        val migrated = WantFixtures.migrate(release)
         val view = WantView.recordView(migrated.store.wants)
-        val records = WantFixtures.records("v0.1.53")
+        val records = WantFixtures.records(release)
         // Every record not naming a pack, unchanged.
         for (r in records.filter { it.pack == null }) {
             assertEquals(r, view.single { it.id == r.id }, r.name)

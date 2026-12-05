@@ -2,6 +2,8 @@ package io.github.jasondorjeshort.dystopo.areas
 
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
+import io.github.jasondorjeshort.dystopo.routing.RoadsRow
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,14 +13,17 @@ import kotlin.test.assertTrue
 
 /**
  * T444: the hand-written v0.1.53 store (`commonTest/resources/areas/areas-v0.1.53.json` and `areas2-v0.1.53.json`, public
- * places only) and the copies of the v0.1.10 and v0.1.13 fixtures of `androidApp/src/test/resources/areas/`. Read here
- * (JVM) because commonTest has no resource loading.
+ * places only) and the copies of the v0.1.10 and v0.1.13 fixtures of `androidApp/src/test/resources/areas/`. T444h: the
+ * hand-written v0.1.54 store (`areas-v0.1.54.json` and `areas2-v0.1.54.json`): v0.1.53's records, which v0.1.54 writes in the
+ * same form, and wave 54's three: Switzerland's roads row (T434), a "Main roads only" area at Rainier (T449) and an area in
+ * parts with a raise (T417, T386). Read here (JVM) because commonTest has no resource loading.
  */
 internal object WantFixtures {
     fun text(name: String): String = WantFixtures::class.java.getResourceAsStream("/areas/$name")!!.use { it.readBytes().decodeToString() }
 
     /** Each release's two files (`areas2.json` null where that release wrote none). */
     val releases: List<Triple<String, String, String?>> = listOf(
+        Triple("v0.1.54", "areas-v0.1.54.json", "areas2-v0.1.54.json"),
         Triple("v0.1.53", "areas-v0.1.53.json", "areas2-v0.1.53.json"),
         Triple("v0.1.13", "areas-v0.1.13.json", "areas2-v0.1.13.json"),
         Triple("v0.1.10", "areas-v0.1.10.json", null),
@@ -28,7 +33,10 @@ internal object WantFixtures {
 
     fun records(release: String): List<AreaRecord> = files(release).let { (m, s) -> AreaRecordFiles.decode(m, s).records }
 
-    /** The pack files on the v0.1.53 phone: `rainier-z13` and `mont-blanc` with records, three without (two of equal bounds). */
+    /** The two releases whose phones hold pack files and stubs: the last two. */
+    val recent = setOf("v0.1.54", "v0.1.53")
+
+    /** The pack files on the v0.1.53 and v0.1.54 phone: `rainier-z13` and `mont-blanc` with records, three without (two of equal bounds). */
     val packFiles = listOf(
         PackFile("rainier-z13", PackBounds(-121.86, 46.78, -121.66, 46.93), WantDepths(13, 0, 13)),
         PackFile("mont-blanc", PackBounds(6.78, 45.8, 6.95, 45.93), WantDepths(14, 0, 14)),
@@ -48,7 +56,12 @@ internal object WantFixtures {
         "Seen from the Horizon view, 30 km around Liberty Cap", "Seen from the Panorama, 100 km around Gibraltar Rock", "Peak names, 30 km around Camp Muir",
     )
 
-    fun migrate(release: String, seed: Int = 53, packs: List<PackFile> = if (release == "v0.1.53") packFiles else emptyList(), storedOff: Set<String> = if (release == "v0.1.53") setOf("glacier-waterton") else emptySet()): WantMigration.Result =
+    /** Wave 54's records of the v0.1.54 fixture, by name. */
+    const val ROADS_ROW = "Switzerland"
+    const val ROADS_AREA = "Rainier main roads"
+    const val PARTS_RAISE = "Rainier and the Tatoosh"
+
+    fun migrate(release: String, seed: Int = 53, packs: List<PackFile> = if (release in recent) packFiles else emptyList(), storedOff: Set<String> = if (release in recent) setOf("glacier-waterton") else emptySet()): WantMigration.Result =
         files(release).let { (m, s) -> WantMigration.import(null, m, s, Random(seed), packs, storedOff) }
 }
 
@@ -178,12 +191,73 @@ class WantMigrationTest {
 
     @Test
     fun theImportRunAgainOverItsOwnOutputChangesNothing() {
-        val first = WantFixtures.migrate("v0.1.53")
-        val second = WantMigration.import(first.store.encode(), first.mainText, first.siblingText, Random(2), WantFixtures.packFiles, setOf("glacier-waterton"))
-        assertEquals(0, second.counters.recordsRead)
-        assertEquals(0, second.counters.stubsAdopted + second.counters.stubsDropped + second.counters.stubsRemoved + second.counters.packWants)
-        assertEquals(first.store.wants.size - first.store.wants.count { it.pack != null }, second.counters.stubsRead)
-        assertEquals(first.store.wants.map { MiniJson.encode(it.json()) }, second.store.wants.map { MiniJson.encode(it.json()) })
-        assertEquals(2L, second.store.saveCount)
+        for (release in WantFixtures.recent) {
+            val first = WantFixtures.migrate(release)
+            val second = WantMigration.import(first.store.encode(), first.mainText, first.siblingText, Random(2), WantFixtures.packFiles, setOf("glacier-waterton"))
+            assertEquals(0, second.counters.recordsRead, release)
+            assertEquals(0, second.counters.stubsAdopted + second.counters.stubsDropped + second.counters.stubsRemoved + second.counters.packWants, release)
+            // Every want writes a stub but the packs' own and (T444h) a want asked only by roads rows.
+            assertEquals(first.store.wants.count { it.pack == null && !it.roadsAskedOnly }, second.counters.stubsRead, release)
+            assertEquals(first.store.wants.map { MiniJson.encode(it.json()) }, second.store.wants.map { MiniJson.encode(it.json()) }, release)
+            assertEquals(2L, second.store.saveCount, release)
+        }
+    }
+
+    /**
+     * T444h: the v0.1.54 store. v0.1.53's kinds import as before; Switzerland's roads row reads a `roads` ask (under "Downloaded by
+     * the app", where the app lists it) and stays a row in the record view; the "Main roads only" area at Rainier is the user's,
+     * with no elevation depth; both ask their manifest's tiles (margin 0, z7 alone); the area in parts holds its raise and carries
+     * its `parts` (with `passVersions`) in `progress`.
+     */
+    @Test
+    fun theV0154StoreImportsWave54sRows() {
+        val r = WantFixtures.migrate("v0.1.54")
+        val c = r.counters
+        assertEquals(21, c.recordsRead) // v0.1.53's 18 and wave 54's three
+        assertEquals(17, c.wantsMade)
+        assertEquals(1, c.opaqueRecords)
+        assertEquals(1, c.unreadable)
+        assertEquals(0, c.idMismatches)
+        assertEquals(23, r.store.wants.size)
+        assertEquals(6, c.packWants)
+        // The roads row.
+        val row = byName(r, WantFixtures.ROADS_ROW)
+        assertEquals(listOf(Ask.roads()), row.asks)
+        assertEquals(WantHeading.BY_THE_APP, row.heading)
+        assertTrue(row.roadsOnly && row.roadsAskedOnly)
+        assertEquals(WantDepths(null, 7, 7), row.depths)
+        val rowRecord = WantFixtures.records("v0.1.54").single { it.name == WantFixtures.ROADS_ROW }
+        assertEquals("CHE", WantView.roadsCountryOf(rowRecord)?.code)
+        assertEquals(rowRecord.id, row.contentId)
+        val shown = WantView.toRecord(row)!!
+        assertEquals("CHE", RoadsRow.countryOf(shown.id, shown.area, shown.name)?.code) // the app's rule still lists it as the row
+        // The "Main roads only" area: the user's, no elevation.
+        val roadsArea = byName(r, WantFixtures.ROADS_AREA)
+        assertEquals(listOf(Ask.USER), roadsArea.asks)
+        assertEquals(WantHeading.YOUR_AREAS, roadsArea.heading)
+        assertTrue(roadsArea.roadsOnly && !roadsArea.roadsAskedOnly)
+        assertNull(roadsArea.depths!!.elevationMax)
+        assertNull(WantView.roadsCountryOf(WantFixtures.records("v0.1.54").single { it.name == WantFixtures.ROADS_AREA }))
+        // Each asks its manifest's z7 tiles, margin 0, with no elevation, and keeps them beside every pack.
+        val u = WantUnion("10.0.2.2_8765", demMinZoom = 6)
+        for (w in listOf(row, roadsArea)) {
+            val cells = u.cellsOf(w)
+            assertEquals(RoadsLayer.estimate(w.area!!).first.toLong(), cells.tileCount, w.name)
+            assertEquals(listOf("10.0.2.2_8765" to AreaManifest.ROUTE_OSM), cells.routes, w.name)
+            assertEquals(cells, WantUnion.intersect(u.wanted(r.store.wants), cells), w.name)
+        }
+        assertEquals(4L, u.cellsOf(row).tileCount)
+        // The area in parts with a raise.
+        val parts = byName(r, WantFixtures.PARTS_RAISE)
+        assertEquals(ZoomTriple(8, 15), parts.zooms)
+        assertEquals(Holding(parts.shape!!, ZoomTriple(8, 14, 13), deferred = false), parts.holding)
+        val versions = mapOf("sources" to mapOf("dem" to "z15d15", "osm" to "20261128"))
+        assertEquals(mapOf("count" to 3L, "saved" to 1L, "started" to true, "updating" to false, "passVersions" to versions), parts.progress["parts"])
+        assertEquals(versions, parts.versions)
+        assertEquals("direct://sources", parts.progress["source"])
+        // v0.1.53's kinds as before.
+        assertEquals(listOf(Ask.trip("t5k1l1ne")), byName(r, "Skyline Trail loop").asks)
+        assertEquals(4, r.store.wants.count { it.viewOnly })
+        for (rec in WantFixtures.records("v0.1.54").filter { it.pack == null || it.opaque != null }) assertTrue(r.store.wants.any { it.contentId == rec.id }, rec.name)
     }
 }

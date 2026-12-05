@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.areas
 
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -12,10 +13,14 @@ import kotlin.math.floor
  *
  * A want's masks ([cellsOf]) come from [TileCover] per layer and zoom with the manifest's margin, exactly the tiles
  * [AreaManifest.tileItems] lists for its area: the elevation (route `dem`) at [AreaOfInterest.demZooms] from the source's
- * lowest zoom, none for the peak form ([WantDepths.of]); the map (route `osm`) at [AreaOfInterest.osmZooms]. While an edit
- * runs the held shape and triple ([Want.holding]) are wanted too. The wanted set ([wanted]) is the union over every want with
+ * lowest zoom, none for the peak form and the roads form ([WantDepths.of]); the map (route `osm`) at [AreaOfInterest.osmZooms].
+ * The margin is [margin] tiles, and none for the roads form (T444h: z7 alone, a roads row or a "Main roads only" area, whose
+ * manifest takes [RoadsLayer.MARGIN]: `AreaDownload.localManifest`). While an edit runs the held shape and triple
+ * ([Want.holding]) are wanted too, each form at its own margin. The wanted set ([wanted]) is the union over every want with
  * `keep` and no pack, an opaque want giving its box (every route, as the pins hold it), less the packs' coverage ([packCells]:
- * the tiles wholly inside a pack's header box at its zooms, an estimate at plan time; the fetch's own rule stays the truth).
+ * the tiles wholly inside a pack's header box at its zooms, an estimate at plan time; the fetch's own rule stays the truth),
+ * which is never subtracted from the roads form's cells (T444h: a roads row keeps every z7 tile of its country, a map's too,
+ * `AreaDownload.fetchTile`; B reads the rows' tiles alone).
  *
  * A want names no source: [source] is the fetch's, the cells' key. The source's lowest elevation zoom ([demMinZoom]) and the
  * route a want asked only by sky views is held under ([viewRoute], `peaks` since T403, until T444b files them under `osm`)
@@ -29,25 +34,38 @@ class WantUnion(
     val osmMaxZoom: Int = AreaManifest.OSM_MAX_ZOOM,
     val margin: Int = 1,
 ) {
-    /** The cells [area] asks: its elevation when [elevation], its map under [mapRoute]. */
+    /** The margin of [area]'s manifest: none for the roads form (T444h, [RoadsLayer.MARGIN]), else [margin]. */
+    fun marginOf(area: AreaOfInterest): Int = if (RoadsLayer.roadsOnly(area)) RoadsLayer.MARGIN else margin
+
+    /** The cells [area] asks: its elevation when [elevation], its map under [mapRoute], at its manifest's margin ([marginOf]). */
     fun cellsOf(area: AreaOfInterest, elevation: Boolean, mapRoute: String = AreaManifest.ROUTE_OSM): CellSet {
         val b = CellSet.Builder()
         val covers = HashMap<Int, TileSet>() // a zoom both layers need is filled once, as AreaManifest.tileItems does
-        fun cover(z: Int) = covers.getOrPut(z) { TileCover.of(area, z, margin) }
+        val m = marginOf(area)
+        fun cover(z: Int) = covers.getOrPut(z) { TileCover.of(area, z, m) }
         if (elevation) for (z in area.demZooms(demMinZoom, demMaxZoom)) b.add(source, AreaManifest.ROUTE_DEM, cover(z))
         area.osmZooms(osmMaxZoom)?.let { zs -> for (z in zs) b.add(source, mapRoute, cover(z)) }
         return b.build()
     }
 
     /** The cells [w] asks: none unless `keep`, none for a pack's own want (spec §5), an opaque want's box, else its area and what it holds. */
-    fun cellsOf(w: Want): CellSet {
-        if (!w.flags.keep || w.pack != null) return CellSet.EMPTY
-        if (w.isOpaque) return w.pinBox()?.let { cellsOf(it, elevation = true) } ?: CellSet.EMPTY
-        val area = w.area ?: return CellSet.EMPTY
+    fun cellsOf(w: Want): CellSet = Cells.union(split(w).toList())
+
+    /**
+     * [w]'s cells in two: those the packs' coverage is subtracted from, and those of the roads form it never is (T444h), the
+     * want's current form and its held one each by its own form.
+     */
+    private fun split(w: Want): Pair<CellSet, CellSet> {
+        if (!w.flags.keep || w.pack != null) return CellSet.EMPTY to CellSet.EMPTY
+        if (w.isOpaque) return (w.pinBox()?.let { cellsOf(it, elevation = true) } ?: CellSet.EMPTY) to CellSet.EMPTY
+        val area = w.area ?: return CellSet.EMPTY to CellSet.EMPTY
         val mapRoute = if (w.viewOnly) viewRoute else AreaManifest.ROUTE_OSM
-        val now = cellsOf(area, w.depths?.elevationMax != null, mapRoute)
-        val held = w.holding ?: return now
-        return Cells.union(now, cellsOf(held.area(w.name), !WantDepths.isPeakForm(held.zooms), mapRoute))
+        val maps = ArrayList<CellSet>(2)
+        val roads = ArrayList<CellSet>(2)
+        fun add(a: AreaOfInterest, t: ZoomTriple) = (if (WantDepths.isRoadsForm(t)) roads else maps).add(cellsOf(a, WantDepths.of(t).elevationMax != null, mapRoute))
+        add(area, w.zooms!!)
+        w.holding?.let { add(it.area(w.name), it.zooms) }
+        return Cells.union(maps) to Cells.union(roads)
     }
 
     /**
@@ -64,9 +82,13 @@ class WantUnion(
         return b.build()
     }
 
-    /** What the store wants: the union of every want's cells less the packs' coverage. */
-    fun wanted(wants: List<Want>): CellSet =
-        Cells.minus(Cells.union(wants.map { cellsOf(it) }), Cells.union(wants.filter { it.pack != null }.map { packCells(it) }))
+    /** What the store wants: the union of every want's cells less the packs' coverage, which the roads form keeps (T444h). */
+    fun wanted(wants: List<Want>): CellSet {
+        val parts = wants.map { split(it) }
+        val maps = Cells.minus(Cells.union(parts.map { it.first }), Cells.union(wants.filter { it.pack != null }.map { packCells(it) }))
+        val roads = parts.map { it.second }.filter { !it.isEmpty }
+        return if (roads.isEmpty()) maps else Cells.union(listOf(maps) + roads)
+    }
 
     /**
      * One act (spec §6, `WantUnion.diff(before, after, held)`): [Diff.fetch] is wanted after minus [held]; [Diff.release] is

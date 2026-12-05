@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.boundaries.Country
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
+import io.github.jasondorjeshort.dystopo.routing.RoadsRow
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -40,13 +41,10 @@ object RoadsRows {
     /** Country code to its row's (tiles, estimated bytes) (memo). */
     private val sizeByCode = ConcurrentHashMap<String, Pair<Int, Long>>()
 
-    /** [r]'s country when it is a roads row (a polygon at z7 alone whose id is its named country's row), else null. */
+    /** [r]'s country when it is a roads row (a polygon at z7 alone whose id is its named country's row, [RoadsRow]), else null. */
     fun countryOf(r: Areas.Record): Country? {
         if (r.pack != null || r.opaque != null || r.area.shape !is AreaShape.Polygon || !RoadsLayer.roadsOnly(r.area)) return null
-        val code = countryById.getOrPut(r.id) {
-            val names = setOfNotNull(r.area.name, r.name)
-            Countries.all.firstOrNull { c -> c.name in names && RoadsLayer.roadsArea(c)?.id == r.id }?.code ?: ""
-        }
+        val code = countryById.getOrPut(r.id) { RoadsRow.countryOf(r.id, r.area, r.name)?.code ?: "" } // T444h: the rule is shared's
         return code.takeIf { it.isNotEmpty() }?.let { Countries.byCode(it) }
     }
 

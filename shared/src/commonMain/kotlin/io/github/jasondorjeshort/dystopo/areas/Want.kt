@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.areas
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.Sha256
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import kotlin.random.Random
 
 /**
@@ -155,14 +156,21 @@ data class WantDepths(val elevationMax: Int?, val mapMin: Int?, val mapMax: Int?
         fun isPeakForm(t: ZoomTriple): Boolean = t.maxZoom == PEAK_MAX_ZOOM && t.demMaxZoom == 0
 
         /**
+         * T444h: the roads form, z7 alone ([RoadsLayer.roadsOnly]: a country's roads row, T434, and a "Main roads only" area,
+         * T449's [AreaDetail.ROADS]): its manifest holds the vector tiles alone, with no margin and nothing made from elevation
+         * (`AreaDownload.localManifest`), so its depths have no `elevation`.
+         */
+        fun isRoadsForm(t: ZoomTriple): Boolean = t.minZoom == RoadsLayer.ZOOM && t.maxZoom == RoadsLayer.ZOOM
+
+        /**
          * The table (spec §1): `map` is `minZoom` to the lesser of `maxZoom` and [osmMax], none when `minZoom` is past it;
          * `elevation.max` is `demMaxZoom`, or `maxZoom` without one (the source clamps it, [AreaOfInterest.demZooms]); the
-         * peak form has no `elevation`.
+         * peak form and the roads form (T444h, [isRoadsForm]) have no `elevation`.
          */
         fun of(t: ZoomTriple, osmMax: Int = AreaManifest.OSM_MAX_ZOOM): WantDepths {
             val mapOn = t.minZoom <= osmMax
             return WantDepths(
-                elevationMax = if (isPeakForm(t)) null else t.demMaxZoom ?: t.maxZoom,
+                elevationMax = if (isPeakForm(t) || isRoadsForm(t)) null else t.demMaxZoom ?: t.maxZoom,
                 mapMin = if (mapOn) t.minZoom else null,
                 mapMax = if (mapOn) minOf(t.maxZoom, osmMax) else null,
             )
@@ -311,6 +319,21 @@ data class Want(
     val strongest: Ask? get() = asks.minByOrNull { it.reason.ordinal }
 
     val heading: WantHeading? get() = strongest?.reason?.heading
+
+    /**
+     * T444h: of the roads form ([WantDepths.isRoadsForm], z7 alone: a roads row or a "Main roads only" area), not a pack's, not
+     * opaque. Its cells take no margin and no pack's coverage is subtracted from them ([WantUnion]): a roads row keeps every
+     * z7 tile of its country, a map's too (`AreaDownload.fetchTile`), as B reads the rows' tiles alone.
+     */
+    val roadsOnly: Boolean get() = pack == null && !isOpaque && zooms?.let { WantDepths.isRoadsForm(it) } == true
+
+    /**
+     * T444h: asked only by T434's roads rows ([AskReason.ROADS]). Such a want writes no stub ([WantStubs.stubbed]; the
+     * coordinator's choice of 2026-12-05: a stub would pin a whole country's box at every depth in a downgraded build, so that
+     * build loses the row instead, about 28 MB a country to fetch again), so the import's removal of a want whose stub a
+     * downgraded build dropped never removes it.
+     */
+    val roadsAskedOnly: Boolean get() = asks.isNotEmpty() && asks.all { it.reason == AskReason.ROADS }
 
     /** Asked only by sky views (its map tiles are filed under the view's route until T444b, spec §6). */
     val viewOnly: Boolean get() = asks.isNotEmpty() && asks.all { it.reason == AskReason.VIEW }
