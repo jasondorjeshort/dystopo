@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-05
 
+- T455: The range cache: a length check, a visible legacy drop (wave 54's closing sweep)
 - T459: Proposal: the partition is the cell; graph and search shared across wants (ADR 0079 item 6; for T457, T458, T460)
 - T444h: The want's pure code meets wave 54's rows; the v0.1.54 fixture (the specification's pass 1, corrected)
 - T443g: The walk by cell and resume as wanted minus present, pure (T443b's pure part; ADR 0060, build step 3)
