@@ -1,7 +1,7 @@
 # 0060. Downloads as a synchronisation in cells: the store out of the cache, cells with a ledger, listings, a consented helper
 
 Date: 2026-11-09
-Status: accepted (the technical decision after the critic; the owner answered 2026-11-11, below)
+Status: accepted (the technical decision after the critic; the owner answered 2026-11-11, below; amended 2026-12-05)
 
 Record: proposal `../proposals/0060-downloads-as-a-synchronisation-in-cells.md` (T244, wave 31; the specification:
 the procedure of the move, the cell sizes, the ledger, the stale tests, the routes, the settings table, the formats)
@@ -140,3 +140,14 @@ Predictions (the trigger scan reads these).
   by rename with no copy, and after Android's Clear cache the pinned bytes on the Storage screen are unchanged.
 - Prediction, check at build step 3's real-phone checks: after each of the three interruptions the area completes with
   no tap, and the bytes fetched twice are under 1 percent of the area's bytes.
+
+## Amendment 2026-12-05 (the owner, by multiple choice, planning wave 55's second half)
+
+- "Completes with no tap" (build step 3's prediction) means no tap on the download: after a kill or a reboot with the
+  screen off Android refuses the foreground (finding 2026-11-27), and the download finishes on the next opening; the
+  refusal is kept per area and the row says "Continues when Dystopo is open".
+- A background refresh larger than the daily limit goes ahead a day's allowance at a time, in the priority order,
+  instead of being announced and not started; Update now finishes it at once and never counts.
+- The order becomes a ranker over every want's cells, first downloads and refreshes alike (the owner: "an algorithm to
+  prioritize which part of the download to do first ... downloads slowly keep up over time"); its rules are the build
+  task's (T443i). Packs are not refreshed automatically yet.

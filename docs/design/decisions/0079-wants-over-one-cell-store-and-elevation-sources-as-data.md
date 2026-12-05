@@ -2,7 +2,7 @@
 
 Date: 2026-12-03
 Status: accepted (the technical decision after the critic; the owner chose "Promote parts 1 and 2", 2026-12-03, by
-multiple choice; what users see is built as written in alpha and adjusted afterwards, ADR 0031)
+multiple choice; what users see is built as written in alpha and adjusted afterwards, ADR 0031; amended 2026-12-05, below)
 
 Record: proposal `../proposals/0079-one-model-for-map-data-wants-a-cell-store-and-sources-as-data.md` (parts 1 and
 2; its part 3, bulk map data without a central server, is not decided here) and `../proposals/0079-critic-review.md`
@@ -134,3 +134,17 @@ Predictions (the trigger scan reads these).
   listed, and at most three entries carry `priority`.
 - Prediction, check by 2027-06-01: a phone that never saw a desktop holds the state around `rainier` after at most
   one tap. If not, part 3 failed and the phone-only user is where ADR 0074 left them.
+
+## Amendment 2026-12-05 (wave 55's second half; the owner's answers by multiple choice, the rest the coordinator's after the critic)
+
+- The specification's "v0.1.53" (the frozen reader, the downgrade, the old peer, the second fixture) means the last
+  release before pass 2 ships: v0.1.54-alpha. Pass 2 (T444c) comes before T443c, so the per-cell summary lives in the
+  want's progress and there is one migration.
+- A roads row (T434) writes no stub: a downgrade round trip loses the row in the old build and its tiles come back by
+  its own tap, a cost the downgrade run states; ADR 0033's "never drops silently" is met by this line and the report.
+- The owner: "Download this area" always opens the polygon editor once polygon downloads build routing and search, and
+  "Keep offline around here" opens it with the circle drawn; a shape that fills its box, where the box fits the server,
+  is downloaded as a pack of that box behind the want, so trail detail and the shipped graph are kept ("Pack behind the
+  want"); the outdoors style for tile areas is a later proposal.
+- Item 6's partition is the cell: a z14 vector cell is one z11 graph tile (ADR 0049's C), so the graph and the search
+  rows are rebuilt by changed cell (the owner: "Build it now").

@@ -1,7 +1,7 @@
 # 0057. One Gradle-using agent at a time
 
 Date: 2026-11-05
-Status: accepted; superseded in part by 0070 (the width on the 128 GB PC: four at once, the emulators queued at two)
+Status: accepted; superseded in part by 0070 (the width on the 128 GB PC: four at once, the emulators queued at two); amended 2026-12-05 (two on the second PC, below)
 
 Record: the owner's words during wave 28's launch; the board's record of the wave, `docs/tasks/wave-28.md`.
 
@@ -35,3 +35,10 @@ Hatchery's wave text carries the same numbers in spirit; this goes back as a car
   releases and two critics, about 2.5 a task against the 1.25 figured, and the `wave` skill's figure was revised at
   that close (finding `../../findings/2026-11-10-wave-cost-doubled-and-the-lane-width-does-not-explain-it.md`:
   wave 31's two lanes cost the same per task, so the serial lane is not the cause).
+
+## Amendment 2026-12-05: two on the second PC, one of them with no emulator
+
+The owner, asked by multiple choice while wave 55's second half was planned on the 48 GB PC: "Two, one pure". There
+at most two Gradle-using agents run at once, and one of them is always a task with no emulator; verifiers and chores
+count against the two (a verifier takes its lane's slot when its implementer reports); every Gradle run is
+`--no-daemon`. The 128 GB PC keeps ADR 0070's width.

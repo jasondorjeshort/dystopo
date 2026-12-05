@@ -1,7 +1,7 @@
 # 0049. The routing graph ships with a server-built pack; the phone builds by partitions when nothing ships
 
 Date: 2026-10-30
-Status: accepted (the technical decision after the critic; C's launch waits on the owner's answer below)
+Status: accepted (the technical decision after the critic; C launched by the owner's word, 2026-12-05, below)
 
 Record: proposal `../proposals/0049-routing-graph-in-packs.md` (T169, wave 22) and
 `../proposals/0049-critic-review.md` (0 blocking, 7 serious, 10 minor; all answered in the proposal).
@@ -93,3 +93,10 @@ Predictions (the trigger scan reads these):
   one-pass build's (2,953.3 m, +416.4 m, 223 points).
 - Prediction, check by 2027-01-31: the owner has answered the z10 question on the board, and C has
   either launched or a dated line here says why it still waits.
+
+## Amendment 2026-12-05: C launches
+
+The owner, asked by multiple choice whether wave 55 may build the graph by partitions: "Build it now". C is built in
+wave 55, first in `shared` and the devtool (the z11 read unit measured on the densest tile before it is final, as
+above), then on the phone after a short proposal and its critic, since keying the graph by cells replaces "one graph
+per area" (ADR 0073, ADR 0079's amendment of the same date). The prediction of 2027-01-31 is met by this line.
