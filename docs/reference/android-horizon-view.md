@@ -237,7 +237,8 @@ open). `GET /agree?lat=&lon=[&altM=]` (debug, `app/AgreeRoutes.kt`, `android-deb
 one point and lists every disagreement with its record or "no reason"; the sweep's `features-sky` step `sky-agree` runs it at
 `rainier` (Camp Muir) and `mont-blanc` (the Aiguille du Midi) online, in airplane mode with the cache warm and while Flying 10 km
 up, with the frames `sky-agree-<place>-horizon` and `sky-agree-<place>-panorama` (the Horizon view naming peaks beyond 30 km,
-the Panorama aimed at one of them).
+the Panorama aimed at one of them); each `/agree` it reports and its Flying failure carry the readout's zooms
+(`readoutZoom`, `readoutHeldZoom`), its `readout.source`, the Horizon view's elevation zoom and the terrain read (`terrain`), T454b.
 
 **Sun** (`HorizonData.sunFor`, `shared/.../horizon/SunPath.kt`): the day's path at the point (the date whose solar noon
 it is, `Sun.dayAt`, or a `date=` from the debug route), sampled every 5 minutes down to 1 degree below the horizon and

@@ -33,6 +33,18 @@ A read-only reading of both runs' `features-sky.json` against `AgreeRoutes.kt` (
   T430's 3.6 m note at Rainier with no pack (a Later line) is the same family. No other wave 54 commit touches
   this code.
 - v0.1.54-alpha was released with this step red on the owner's word (2026-12-05).
+- **T454b's counted run (2026-12-05;** `sweep.ps1 -Only features-sky`, a fresh API 35 emulator on the second PC,
+  `-DeviceServer direct`, main 3a2de532 plus the step changes; the part's first run was stopped by the emulator guard at
+  the RAM floor, the retry is the counted run): still red with the same values, `elevationM` horizon 246, panorama 246,
+  readout 249.1, reason none. The four fields: `readoutZoom` 14, `readoutHeldZoom` null, `readout.source` `default`,
+  the Horizon view's `elevationZoom` 14; `terrain.answered`: text "online source", `maps` [], `online` true, complete,
+  cells online 50, `onlineZooms` z13 1 and z14 1. So the zoom is the same and **the sources differ**: no held cell at
+  the point, so the point read took its top cell from `default`, the Rainier pair the emulator's boot pushes as the
+  unnamed pack (`android-push-pack.ps1`), while the sky views read the online source. The pack's DEM header bounds end at
+  -121.95 (z8 to z14) and the Flying place is at -122.29, so the readout's z14 is probably the pack's coarser tiles
+  overzoomed (not confirmed). The earlier claim that the place is outside both packs holds for their bounds, not for
+  what the point read takes from them. At rainier (Camp Muir) the readout read `default` at z14 too and agreed; at
+  mont-blanc it read `cache` z13 (held z13) against the Horizon view's z12, within tolerance. No tolerance change.
 
 ## Next
 
