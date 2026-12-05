@@ -31,6 +31,13 @@ A read-only reading of both runs' `features-sky.json` against `tools/android-ui.
   records the same step answering differently from run to run.
 - No wave 54 commit changes the windows, the range or the offline cache reads (T437 touched only the skyline march).
 - v0.1.54-alpha was released with this step red on the owner's word (2026-12-05).
+- **T454b (2026-12-05):** the step pins the View range to 10 km and puts it back in its `finally` (20 km is not a
+  choice: `Viewshed.RANGES_KM` is 10, 30, 100; at 20 km the z10 window's west edge, about 19.6 km from Paradise, would be
+  reached too). The counted `sweep.ps1 -Only features-sky` on a fresh API 35 emulator (second PC, `-DeviceServer direct`;
+  the part's first run was stopped by the emulator guard at the RAM floor, its retry is the counted run): `peaks-tiles`
+  ok, `viewRange` was 30, pinned 10, restored 30; terrain with the pack off and no network `complete: True`, cells 20083
+  from the area and 86847 from the cache, `readErrors` 0; 22 names from the area (Paradise tiles, then the map viewed
+  earlier), 21 with the pack beside it, 21 from the pack alone. The step's names now reach 6.2 mi (10 km), not 30 km.
 
 ## Next
 
