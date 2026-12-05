@@ -305,4 +305,28 @@ class CellProgressTest {
         CellLedgerFormat.read(ByteArrayLedgerSource(sink.toByteArray())) { read += it }
         assertEquals(2, CellLedgerView.of(read).record(k, "o2")!!.failures)
     }
+
+    @Test
+    fun nextWalksInTheOrderGivenAndAHeldBackCellOnceAnAutomaticRun() {
+        // T443i: the ranker's order (here: deepest first, the reverse of Cells' order) drives the walk; `after` names what is done.
+        val m = rainier(10, 12)
+        val all = m.walkCells(src).toList()
+        val p = CellProgress.of(m, src, HeldTiles.NONE, CellLedgerView.EMPTY, CellFreshness(current))
+        val reverse = Comparator<CellKey> { a, b -> Cells.ORDER.compare(b, a) }
+        val walked = generateSequence(p.next(order = reverse)) { p.next(it.key, reverse) }.map { it.key }.toList()
+        assertEquals(all.map { it.key }.reversed(), walked)
+        assertEquals(all.map { it.key }, generateSequence(p.next()) { p.next(it.key) }.map { it.key }.toList(), "Cells.ORDER by default")
+        // A held-back cell: skipped by a tap or a resume (null), walked once in an automatic run (the caller records it tried).
+        val bad = all[1].key
+        val ledger = CellLedgerView.of(listOf(CellRecord(bad, current.getValue(bad.route), 0L, CellProgress.HOLD_BACK_RUNS)))
+        val q = CellProgress.of(m, src, HeldTiles.NONE, ledger, CellFreshness(current))
+        assertEquals(all[2].key, q.next(all[0].key)?.key)
+        val tried = HashSet<CellKey>()
+        val auto = q.next(all[0].key, heldBackTried = tried)
+        assertEquals(bad, auto?.key)
+        assertEquals(CellState.HELD_BACK, auto?.state)
+        tried += bad
+        assertEquals(all[2].key, q.next(all[0].key, heldBackTried = tried)?.key, "once a run")
+        assertEquals(all.size - 1, generateSequence(q.next()) { q.next(it.key) }.count())
+    }
 }

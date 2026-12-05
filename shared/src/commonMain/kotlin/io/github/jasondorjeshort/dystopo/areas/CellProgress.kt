@@ -137,7 +137,8 @@ data class CellStatus(val key: CellKey, val wanted: Long, val held: Long, val st
  * the walk, never what is planned.
  *
  * **The walk** ([toFetch], [next]) is [Cells.ORDER] (shallow zooms first, `dem` before `osm`, then one stable spatial
- * position), so `(z, route, source, position)` of the last cell done names everything before it. A z7 roads row (T434) is
+ * position), so `(z, route, source, position)` of the last cell done names everything before it. [next] also takes the
+ * store-wide ranker's order ([RefreshPlan.order], T443i) and walks a held-back cell once in an automatic run. A z7 roads row (T434) is
  * below [Cells.MIN_CELL_ZOOM], so each of its tiles is its own cell.
  *
  * **Failures** (ADR 0060's Failures): a run that tried a cell and could not make its mask whole appends [failed] once for
@@ -179,10 +180,51 @@ class CellProgress(
     /** Wanted minus present, in the walk's order: the [CellState.ABSENT] and [CellState.STALE] cells (held back ones are not walked). */
     fun toFetch(): Sequence<CellStatus> = statuses().filter { it.state == CellState.ABSENT || it.state == CellState.STALE }
 
-    /** The next cell to walk after [after] ([Cells.ORDER]; null: from the start), or null when none is left. */
-    fun next(after: CellKey? = null): CellStatus? {
-        val cells = if (after == null) wanted.walk() else wanted.walk().dropWhile { Cells.ORDER.compare(it.key, after) <= 0 }
-        return cells.map { status(it) }.firstOrNull { it.state == CellState.ABSENT || it.state == CellState.STALE }
+    /**
+     * The next cell to walk after [after] in [order] (null: from the start), or null when none is left. [order] is [Cells.ORDER]
+     * by default, or the store-wide ranker's ([RefreshPlan.order], T443i), which must be a total order over keys (ties broken
+     * by [Cells.ORDER]) so that [after] names everything before it.
+     *
+     * A held-back cell is skipped unless [heldBackTried] is given (T443i, ADR 0060's Failures as amended 2026-12-05: "a
+     * held-back cell is retried once per automatic run"): in an automatic run the caller passes the held-back cells it has
+     * already tried in that run, and a held-back cell not among them is walked; the caller adds it once tried, so a re-walk in
+     * the same run passes it by. A tapped download, Update and a resume pass null (Retry, [retried], is how a tap clears it).
+     */
+    fun next(after: CellKey? = null, order: Comparator<CellKey> = Cells.ORDER, heldBackTried: Set<CellKey>? = null): CellStatus? {
+        val cells = walkIn(order)
+        // The first cell past [after] by binary search: a walk asks once a cell, so a scan from the start would be quadratic.
+        var lo = 0
+        var hi = cells.size
+        if (after != null) while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (order.compare(cells[mid].key, after) <= 0) lo = mid + 1 else hi = mid
+        }
+        for (i in lo until cells.size) {
+            val s = status(cells[i])
+            if (walked(s, heldBackTried)) return s
+        }
+        return null
+    }
+
+    /** [s] is walked: absent or stale, or held back in an automatic run that has not tried it yet ([next]). */
+    private fun walked(s: CellStatus, heldBackTried: Set<CellKey>?): Boolean = when (s.state) {
+        CellState.ABSENT, CellState.STALE -> true
+        CellState.HELD_BACK -> heldBackTried != null && s.key !in heldBackTried
+        CellState.PRESENT -> false
+    }
+
+    /**
+     * The wanted cells sorted by [order], kept for the last order asked (a walk asks [next] once a cell with the same order).
+     * One walker at a time: not safe for [next] from several threads.
+     */
+    private var sorted: Pair<Comparator<CellKey>, List<CellMask>>? = null
+
+    private fun walkIn(order: Comparator<CellKey>): List<CellMask> {
+        sorted?.let { (o, cells) -> if (o === order) return cells }
+        val cells = wanted.walk().toMutableList()
+        if (order !== Cells.ORDER) cells.sortWith { a, b -> order.compare(a.key, b.key) } // the set already walks in Cells.ORDER
+        sorted = order to cells
+        return cells
     }
 
     /** The tiles to fetch, as cells: [toFetch]'s missing masks (a cell with nothing missing is left out). */

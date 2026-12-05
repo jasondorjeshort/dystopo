@@ -9,11 +9,24 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.int
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.CellFreshness
+import io.github.jasondorjeshort.dystopo.areas.CellKey
+import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
+import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.CellSet
+import io.github.jasondorjeshort.dystopo.areas.HeldTiles
+import io.github.jasondorjeshort.dystopo.areas.PackUpdate
+import io.github.jasondorjeshort.dystopo.areas.RefreshAllowance
+import io.github.jasondorjeshort.dystopo.areas.RefreshInput
+import io.github.jasondorjeshort.dystopo.areas.RefreshMode
+import io.github.jasondorjeshort.dystopo.areas.RefreshPlan
+import io.github.jasondorjeshort.dystopo.areas.RefreshTrigger
 import io.github.jasondorjeshort.dystopo.areas.PackFile
 import io.github.jasondorjeshort.dystopo.areas.Want
 import io.github.jasondorjeshort.dystopo.areas.WantDepths
@@ -22,6 +35,7 @@ import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.areas.WantUnion
 import io.github.jasondorjeshort.dystopo.areas.WantView
 import io.github.jasondorjeshort.dystopo.areas.ZoomTriple
+import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
@@ -46,6 +60,9 @@ import kotlin.random.Random
  * - `--synthetic`: the union and both differences timed over a state-sized polygon (Washington's outline, coarse), an area
  *   across its border (Mount Hood) and a pack's box (`rainier`'s), planned and not fetched; and how often a shape's content id changes when its area is saved and
  *   read back (`idAfterSave`: random corridors and circles at full precision; why the want stores its content id).
+ * - `--plan --synthetic` (T443i): the store-wide download ranker ([RefreshPlan]) timed over a country (Switzerland's outline at
+ *   Full) and 50 random wants in it, with a synthetic ledger (cells stale, current, held back, absent), a pack's update, trips
+ *   and a focus want; `planMs` and `withinBudget` (under 1000 ms).
  *
  * ```
  * devtool wants --migrate shared/src/commonTest/resources/areas --tag v0.1.53 --pack glacier-waterton=-114.05,48.92,-113.8,49.08,0,14 --write-store out/wants/wants.json
@@ -67,14 +84,17 @@ class WantsCommand : CliktCommand(name = "wants") {
     private val shapes by option("--shapes", help = "with --synthetic: random shapes whose id is checked after a save").int().default(1000)
     private val demMinZoom by option("--dem-min-zoom", help = "the source's lowest elevation zoom").int().default(LiveTiles.LIVE_MIN_ZOOM)
     private val sourceKey by option("--source-key", help = "the source key the cells carry").default("10.0.2.2_8765")
+    private val plan by option("--plan", help = "with --synthetic: time the store-wide download ranker over a country and 50 wants (T443i)").flag()
     private val writeStore by option("--write-store", help = "with --migrate: write the imported store (wants.json) to this file, for --parse").file(canBeDir = false)
 
     override fun run() {
         val modes = listOfNotNull(parse?.let { "parse" }, migrate?.let { "migrate" }, "synthetic".takeIf { synthetic })
         if (modes.size != 1) throw UsageError("give exactly one of --parse <file>, --migrate <folder> or --synthetic")
+        if (plan && !synthetic) throw UsageError("--plan goes with --synthetic")
         val report = when {
             parse != null -> parseReport(parse!!)
             migrate != null -> migrateReport(migrate!!)
+            plan -> planSyntheticReport()
             else -> syntheticReport()
         }
         echo(reportJson.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(MiniJson.encode(report))))
@@ -217,5 +237,89 @@ class WantsCommand : CliktCommand(name = "wants") {
             check("box", AreaOfInterest(AreaShape.Box(-121.9 + rnd.nextDouble() * 0.1, 46.7 + rnd.nextDouble() * 0.1, -121.6 + rnd.nextDouble() * 0.1, 46.9 + rnd.nextDouble() * 0.1), 8, 14))
         }
         return kinds.mapValues { (_, v) -> linkedMapOf("shapes" to v.first, "idChanged" to v.second) }
+    }
+
+    // T443i: the store-wide download ranker timed over a country and 50 wants.
+    private fun planSyntheticReport(): Map<String, Any?> {
+        val rnd = Random(seed)
+        val che = Countries.byCode("CHE") ?: throw UsageError("the bundled countries have no CHE")
+        val now = 1_764_000_000_000L
+        val day = 24L * 3600 * 1000
+        val country = AreaOfInterest(AreaShape.Polygon(che.rings, che.toleranceM), 8, 15, che.name)
+        val wants = ArrayList<Want>()
+        wants += Want("w0000000000000000", che.name, 0L, listOf(Ask.USER), country.shape, ZoomTriple.of(country))
+        // 50 wants inside the country's box: circles, boxes and corridors, at the three map details; ten trips, a view, a roads ask.
+        fun lat() = che.south + rnd.nextDouble() * (che.north - che.south)
+        fun lon() = che.west + rnd.nextDouble() * (che.east - che.west)
+        val details = listOf(8 to 15, 8 to 14, 8 to 13)
+        for (i in 1..50) {
+            val (lo, hi) = details[rnd.nextInt(details.size)]
+            val shape = when (i % 3) {
+                0 -> AreaOfInterest.around(AreaPoint(lat(), lon()), 3_000.0 + rnd.nextDouble() * 15_000.0, lo, hi).shape
+                1 -> { val a = lat(); val o = lon(); AreaShape.Box(o, a, o + 0.05 + rnd.nextDouble() * 0.2, a + 0.05 + rnd.nextDouble() * 0.15) }
+                else -> AreaShape.Corridor(List(2 + rnd.nextInt(8)) { AreaPoint(lat(), lon()) }, 1_100.0)
+            }
+            val asks = when {
+                i <= 10 -> listOf(Ask.trip("t$i"))
+                i == 11 -> listOf(Ask.view(Ask.VIEW_HORIZON))
+                else -> listOf(Ask.USER)
+            }
+            val a = AreaOfInterest(shape, lo, hi, "want $i")
+            wants += Want("w%016d".format(i), "want $i", i.toLong(), asks, a.shape, ZoomTriple.of(a))
+        }
+        val packBox = PackBounds(7.0, 46.0, 7.5, 46.4)
+        wants += Want("w0000000000000051", "pack", 51L, listOf(Ask.USER), AreaShape.Box(packBox.minLon, packBox.minLat, packBox.maxLon, packBox.maxLat), storedDepths = WantDepths(13, 0, 13), pack = "synthetic-pack")
+        val u = WantUnion(sourceKey, demMinZoom)
+        val current = mapOf(AreaManifest.ROUTE_DEM to "d2", AreaManifest.ROUTE_OSM to "o2", WantUnion.ROUTE_PEAKS to "o2")
+        val old = current.mapValues { it.value.replace('2', '1') }
+        // A synthetic ledger over the wanted cells: 55% stale (made whole at the old versions 1 to 60 days ago; the current
+        // versions first seen a week ago), 25% current and held, 1% held back, the rest absent.
+        val wanted = u.wanted(wants)
+        val records = ArrayList<CellRecord>()
+        val held = CellSet.Builder()
+        val counts = linkedMapOf("stale" to 0, "current" to 0, "heldBack" to 0, "absent" to 0)
+        wanted.forEach { c ->
+            val r = rnd.nextDouble()
+            val v = current[c.key.route] ?: ""
+            when {
+                r < 0.55 -> { records += CellProgress.completed(c.key, old[c.key.route] ?: "", now - (1 + rnd.nextInt(60)) * day); counts["stale"] = counts["stale"]!! + 1 }
+                r < 0.80 -> { records += CellProgress.completed(c.key, v, now - rnd.nextInt(5) * day); held.add(c); counts["current"] = counts["current"]!! + 1 }
+                r < 0.81 -> { records += CellRecord(c.key, v, 0L, CellProgress.HOLD_BACK_RUNS); counts["heldBack"] = counts["heldBack"]!! + 1 }
+                else -> counts["absent"] = counts["absent"]!! + 1
+            }
+        }
+        val ledger = CellLedgerView.of(records)
+        val input = RefreshInput(
+            wants, u, ledger, HeldTiles.of(held.build()), CellFreshness(current), focus = setOf(wants[12].id),
+            trips = (1..10).associate { "t$it" to now + it * day }, trigger = RefreshTrigger.Open, mode = RefreshMode.SERVER,
+            allowance = RefreshAllowance(automatic = true, limitBytes = 1_000_000_000L, usedTodayBytes = 200_000_000L, localDay = now / day),
+            nowMs = now, packUpdates = listOf(PackUpdate("synthetic-pack", 400_000_000L, 50_000_000L, now - 3 * day)),
+            versionSeenMs = current.keys.associateWith { now - 7 * day }, // the versions moved a week ago: no want promoted
+        )
+        fun <T> timed(f: () -> T): Pair<T, Double> { val t0 = System.nanoTime(); val v = f(); return v to (System.nanoTime() - t0) / 1_000_000.0 }
+        val (p, planMs) = timed { RefreshPlan.plan(input) }
+        val (_, warmMs) = timed { RefreshPlan.plan(input) }
+        // The walk in the plan's order over the country want's cells (what T443b's writer does): every next() of one pass.
+        val countryCells = WantUnion.intersect(u.cellsOf(wants[0]), wanted)
+        val walk = CellProgress(countryCells, HeldTiles.of(held.build()), ledger, CellFreshness(current, now, byAge = true))
+        val order = p.order()
+        val (walked, walkMs) = timed {
+            var n = 0
+            var at: CellKey? = null
+            while (true) { val s = walk.next(at, order) ?: break; at = s.key; n++ }
+            n
+        }
+        return linkedMapOf(
+            "source" to sourceKey, "demMinZoom" to demMinZoom, "country" to che.name, "wants" to wants.size,
+            "wanted" to WantUnion.counts(wanted), "ledger" to counts,
+            "planMs" to planMs, "warmPlanMs" to warmMs, "budgetMs" to 1000, "withinBudget" to (planMs < 1000.0),
+            "walk" to linkedMapOf("cells" to countryCells.size, "walked" to walked, "ms" to walkMs),
+            "designFigures" to linkedMapOf(
+                "tiers" to linkedMapOf("T1" to "focus: the view's centre, a navigated route", "T2" to "trips (sooner first), saved routes, a want stale over the promotion", "T3" to "the rest"),
+                "promoteAfterDays" to RefreshPlan.PROMOTE_AFTER_MS / day, "heldBackRetriesPerAutomaticRun" to 1,
+            ),
+            "plan" to p.json(maxSteps = 10),
+            "note" to "planned, nothing fetched; a synthetic ledger; times on this JVM, cold (planMs) and warm",
+        )
     }
 }
