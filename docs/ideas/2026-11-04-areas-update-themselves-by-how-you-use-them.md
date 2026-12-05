@@ -61,6 +61,8 @@ The owner wants a fuller research pass on this later (more apps established from
 update cadence of the upstream data, battery and data cost of the polling, how use-weighting could be measured);
 this survey is the starting point, not the answer.
 
+Came up again: 2026-12-05, the owner (claude-opus-5-5 recording), planning wave 55: "ultimately we want an algorithm to prioritize which part of the download to do first. Nearly everything is going to be multi map at some point and we want downloads to slowly keep up over time"; taken by T443i (the store-wide ranker) and ADR 0060's amendment of 2026-12-05.
+
 Plan: build by ADR 0060's build order, step 3 (cells with S1 and the refresh settings, after the owner's defaults
 listed under its "Waiting on the owner"); the use-weighted priority is that step's refresh policy, and this file is
 deleted on that step's branch.
