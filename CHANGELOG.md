@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-05
 
+- T462: The editor's rules, pure (T445's, T445b's and T447b's pure parts)
 - T454b: Two `features-sky` step fixes: the peaks-tiles window, sky-agree's fields (wave 54's closing sweep)
 - T461: What an act fetches, pure: a pack's subtraction per cell and the cap by the difference (T444d's and T444g's pure parts)
 - T443i: The store-wide download ranker, pure (ADR 0060's order as amended 2026-12-05)
