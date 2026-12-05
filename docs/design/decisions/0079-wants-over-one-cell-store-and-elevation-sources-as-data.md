@@ -148,3 +148,8 @@ Predictions (the trigger scan reads these).
   want"); the outdoors style for tile areas is a later proposal.
 - Item 6's partition is the cell: a z14 vector cell is one z11 graph tile (ADR 0049's C), so the graph and the search
   rows are rebuilt by changed cell (the owner: "Build it now").
+- After round 2's critic: the countries' card, the radius chips and the typed radius go (the owner: "Remove both"). The
+  coordinator's: a state is a polygon with the tolerance as buffer, as a country is (no `region` kind yet); a pack
+  subtracts from a want per whole cell (item 5 read per tile); the vehicle rule takes drawn rectangles, polygons and
+  circles filling at least half their box (a starting figure, measured in T445's report), never a named region; a
+  circle stays the `around` kind; Edit shape on a pack-backed want fetches the added area as tiles and keeps the pack.

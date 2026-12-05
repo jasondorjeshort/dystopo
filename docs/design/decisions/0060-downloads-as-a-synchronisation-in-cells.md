@@ -150,4 +150,8 @@ Predictions (the trigger scan reads these).
   instead of being announced and not started; Update now finishes it at once and never counts.
 - The order becomes a ranker over every want's cells, first downloads and refreshes alike (the owner: "an algorithm to
   prioritize which part of the download to do first ... downloads slowly keep up over time"); its rules are the build
-  task's (T443i). Packs are not refreshed automatically yet.
+  task's (T443i), except two design figures the coordinator sets: a want stale over 14 days moves up a tier, and a
+  held-back cell is retried once per automatic run. The days-left line ("Updating over about N days") replaces the
+  earlier "Update waiting: daily limit reached".
+- Packs refresh automatically too (the owner, after the critic: "Lets just shortcut that and have packs auto update"):
+  a pack's update is one step of the ranker, downloaded by its resumable transfer and counted, a day at a time (T443k).
