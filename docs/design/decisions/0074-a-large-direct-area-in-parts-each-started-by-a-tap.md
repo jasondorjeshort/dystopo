@@ -51,3 +51,29 @@ a list of parts, one tap queuing all), the owner chose the next-part button (202
 
 - Prediction, check by 2027-01-15: the owner's large area is held whole in direct mode through parts, and no
   report says a part started without a tap.
+
+## Amendment 2026-12-05: a part is held to the cap by its real bytes
+
+The coordinator's technical choice, after T461's measurement and a read-only survey of published practice (no
+proposal: the cut's algorithm, not a format or an interface others read).
+
+- **Why.** T461 measured a dense part against the estimate the cut uses (constant bytes per tile per zoom, sampled
+  on sparse ground, `AreaManifest.estimate`): the Netherlands at z8 to z14 cut into 11 parts, the part holding central
+  Amsterdam about 107.5 MB against 33.8 MB estimated, 3.2 times over (z14 34 kB a tile against 10, z13 49 against
+  10, z12 72 against 25). The cut's 10% margin cannot absorb that, so a dense part would pass the source's 50 MB,
+  which the terms set per download. The survey found no published model that predicts tile bytes from density;
+  vendors cap by tile count and read the real size afterwards.
+- **The rule.** A part never passes the cap in real bytes. The download counts each fetched vector tile's bytes (the
+  same gunzipped bytes the estimate and the store use, which stays under the wire bytes the terms can count) and
+  ends the part at a tile boundary before the next tile could pass the cap. The tiles the part did not reach stay
+  lacking; the next tap's part is cut from the lacking tiles with a per-zoom correction (measured over estimated, from
+  the area's own fetched tiles, never below 1), which the area's record keeps, so the cut stays a pure function of
+  the plan, the held tiles and the stored correction and survives restarts. A part ended at the cap reads as saved;
+  the row's n may grow ("Part k of n" counts the parts the current cut gives).
+- **Not chosen.** A shipped density grid (no validated proxy for tile bytes, and the population grids carry
+  attribution terms); a lower part limit on dense ground (needs the same missing signal, wrong on sparse ground
+  the other way, no guard on a miss); raising the constants everywhere (over-splits sparse areas).
+- **Stability** (the Decision's "the same area always gives the same parts") now reads: the same plan, held tiles
+  and stored correction give the same parts. Progress is by tiles held (T461's `lacks`), not by part index.
+- Built by T464 (the pure correction and re-cut) and T444g (the phone counts bytes, ends the part and stores the
+  correction).
