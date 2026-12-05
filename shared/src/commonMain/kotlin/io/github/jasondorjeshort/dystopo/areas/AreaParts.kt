@@ -19,6 +19,12 @@ package io.github.jasondorjeshort.dystopo.areas
  * map and its terrain over its own ground, though elevation is not under the cap.
  *
  * Within the limits ([needed] false) the cut is one part holding everything.
+ *
+ * **The act** (T461; the want's specification §8). Whether a want is cut is asked of the act's fetch, the tiles wanted and not
+ * held ([WantUnion.diff], [WantUnion.fetchOf]), not of the whole area ([neededFor]): under the cap the act is one download
+ * ([ofAct] gives one part). Over it the parts are the area's own, the cut equal to [of]'s, each fetching what it lacks
+ * ([lacks]); a part that lacks nothing ([lackingTiles] zero) is saved with no tap ([firstLacking] passes it). A part's edge may
+ * cross a cell: its masks are cut. No part's fetch passes the cap, being a share of a part within it.
  */
 class AreaParts private constructor(
     /** The zoom of the grid: the manifest's deepest vector zoom. */
@@ -90,6 +96,24 @@ class AreaParts private constructor(
         return m.copy(items = m.items.map { if (it is TilesItem) filter(it, k) else it })
     }
 
+    /** T461: the tiles of [fetch] (an act's fetch, any route and zoom) in part [k]: what part [k] lacks. */
+    fun lacks(fetch: CellSet, k: Int): CellSet {
+        require(k in 0 until count) { "part $k of $count" }
+        if (count == 1) return fetch
+        val b = CellSet.Builder()
+        for ((source, route) in fetch.routes) for (z in fetch.zooms(source, route)) b.add(source, route, filter(fetch.tiles(source, route, z), k))
+        return b.build()
+    }
+
+    /** T461: the vector tiles of [fetch] in part [k] ([vectorTiles]); zero when the part lacks none, so it is saved with no tap. */
+    fun lackingTiles(fetch: CellSet, k: Int): Long = vectorTiles(lacks(fetch, k))
+
+    /** T461: the first part from [from] on whose share of [fetch] has vector tiles; [count] when none has. */
+    fun firstLacking(fetch: CellSet, from: Int = 0): Int {
+        for (k in maxOf(from, 0) until count) if (lackingTiles(fetch, k) > 0) return k
+        return count
+    }
+
     /** The rectangles of part [k] at [zoom], as `[x0, y0, x1, y1]` (inclusive, within the range). */
     fun rectangles(k: Int): List<List<Int>> {
         val out = ArrayList<List<Int>>()
@@ -142,6 +166,32 @@ class AreaParts private constructor(
 
         /** The parts of [m]: one part when it is within the cap ([needed] false), else the cut at [PART_TILES] and [PART_BYTES]. */
         fun of(m: AreaManifest): AreaParts = if (!needed(m)) whole(m.tiles(AreaManifest.ROUTE_OSM)) else cut(m, PART_TILES, PART_BYTES)
+
+        /**
+         * T461: the vector tiles of an act's [fetch]: every route but the elevation's (a view's tiles, under `peaks` until
+         * T444b, are the public vector source's too).
+         */
+        fun vectorTiles(fetch: CellSet): Long {
+            var n = 0L
+            fetch.forEach { c -> if (c.key.route != AreaManifest.ROUTE_DEM) n += c.tiles }
+            return n
+        }
+
+        /** T461: the estimated bytes of [fetch]'s vector tiles ([AreaManifest.estimate] of the vector route per zoom). */
+        fun vectorBytes(fetch: CellSet): Long {
+            var n = 0L
+            fetch.forEach { c -> if (c.key.route != AreaManifest.ROUTE_DEM) n += c.tiles * AreaManifest.estimate(AreaManifest.ROUTE_OSM, c.key.z) }
+            return n
+        }
+
+        /** T461: true when the act whose fetch is [fetch] needs parts in direct mode: over the cap by its own vector tiles or bytes. */
+        fun neededFor(fetch: CellSet): Boolean = AreaLimit.overDirectCap(vectorTiles(fetch)) || vectorBytes(fetch) > AreaLimit.DIRECT_MAX_BYTES
+
+        /**
+         * T461: the parts of the act over [m] (the whole area's manifest) whose fetch is [fetch]: one part when the fetch is
+         * within the cap ([neededFor] false), whatever the whole; else the area's own cut, equal to [of]'s.
+         */
+        fun ofAct(m: AreaManifest, fetch: CellSet): AreaParts = if (!neededFor(fetch)) whole(m.tiles(AreaManifest.ROUTE_OSM)) else cut(m, PART_TILES, PART_BYTES)
 
         /** The cut of [m] at [maxTiles] and [maxBytes] a part, needed or not (tests pass smaller figures). */
         fun cut(m: AreaManifest, maxTiles: Long, maxBytes: Long): AreaParts {
