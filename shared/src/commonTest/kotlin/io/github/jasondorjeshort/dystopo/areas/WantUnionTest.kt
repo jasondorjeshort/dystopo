@@ -10,9 +10,10 @@ import kotlin.test.assertTrue
 
 /**
  * T444 (the want's specification §6; ADR 0079 items 2 and 4): the union over T443's cells and the two differences. Two
- * overlapping wants at `rainier`: removing one fetches nothing and releases exactly the tiles outside the other; a pack's
- * box inside a want leaves the fetch; an edit holds before it releases (a cancel keeps both sets, a revert and a refused
- * budget release the new alone, a second edit keeps the first original).
+ * overlapping wants at `rainier`: removing one fetches nothing and releases exactly the tiles outside the other; a pack
+ * takes a want's cell whole or not at all (T461: a want half inside a pack fetches the cells outside it); an edit holds
+ * before it releases (a cancel keeps both sets, a revert and a refused budget release the new alone, a second edit keeps
+ * the first original).
  */
 class WantUnionTest {
     private val src = "10.0.2.2_8765"
@@ -44,29 +45,80 @@ class WantUnionTest {
         assertEquals(u.cellsOf(b), u.wanted(listOf(a.copy(flags = WantFlags(keep = false)), b)))
     }
 
+    private fun pack(id: String, name: String, box: PackBounds, depths: WantDepths) =
+        Want(id, name, 0L, listOf(Ask.USER), AreaShape.Box(box.minLon, box.minLat, box.maxLon, box.maxLat), storedDepths = depths, pack = name)
+
+    /**
+     * T461 (ADR 0079's amendment of 2026-12-05): a pack takes a want's cell whole or not at all. A pack's box smaller than any
+     * cell of the want around it covers tiles but no cell, so it takes nothing; a want wholly inside a pack fetches nothing.
+     */
     @Test
-    fun aPacksBoxInsideAWantLeavesTheFetch() {
+    fun aPackTakesAWantsCellWholeOrNotAtAll() {
         val a = want("w0000000000000001", west)
         val box = PackBounds(-121.82, 46.82, -121.76, 46.88)
-        val pack = Want("w0000000000000009", "rainier-z13", 0L, listOf(Ask.USER), AreaShape.Box(box.minLon, box.minLat, box.maxLon, box.maxLat), storedDepths = WantDepths(13, 0, 13), pack = "rainier-z13")
-        val d = u.diff(emptyList(), listOf(a, pack), CellSet.EMPTY)
-        assertEquals(Cells.minus(u.cellsOf(a), u.packCells(pack)), d.fetch)
-        assertTrue(d.fetch.tileCount < u.cellsOf(a).tileCount)
-        for (z in 8..13) {
-            val inside = WantUnion.inside(box, z)
-            assertTrue(inside.size > 0 || z < 13, "z$z: a box 0.06 degrees wide holds whole tiles from z13")
-            for ((x, y) in inside.tiles()) {
-                assertFalse(d.fetch.containsTile(src, AreaManifest.ROUTE_OSM, z, x, y), "osm z$z $x/$y lies inside the pack")
-                assertFalse(d.fetch.containsTile(src, AreaManifest.ROUTE_DEM, z, x, y), "dem z$z $x/$y lies inside the pack")
+        val small = pack("w0000000000000009", "rainier-z13", box, WantDepths(13, 0, 13))
+        assertTrue(u.packCells(small).tileCount > 0, "the box holds whole tiles (from z13)")
+        assertTrue(WantUnion.inside(box, 13).size > 0)
+        // A z13 cell is a z10 tile (0.35 degrees) and z8 and z9 tiles are wider still: no cell of the want is the pack's whole.
+        val d = u.diff(emptyList(), listOf(a, small), CellSet.EMPTY)
+        assertEquals(u.cellsOf(a), d.fetch)
+        assertEquals(u.cellsOf(a), u.fetchOf(a, listOf(a, small), CellSet.EMPTY))
+        // A want wholly inside a pack holding every zoom it asks fetches nothing.
+        val big = pack("w0000000000000010", "cascades", PackBounds(-135.0, 35.0, -105.0, 60.0), WantDepths(DetailChange.DEM_MAX_ZOOM, 0, AreaManifest.OSM_MAX_ZOOM))
+        assertTrue(u.fetchOf(a, listOf(a, big), CellSet.EMPTY).isEmpty)
+        assertEquals(0L, u.diff(emptyList(), listOf(a, big), CellSet.EMPTY).fetchBytes)
+        // A map switched off covers nothing.
+        assertEquals(u.cellsOf(a), u.wanted(listOf(a, big.copy(flags = WantFlags(off = true)))))
+    }
+
+    /** T461: a want half inside a pack fetches the cells outside it, and the cells its edge crosses whole, never split. */
+    @Test
+    fun aWantHalfInsideAPackFetchesOnlyTheCellsOutsideIt() {
+        val a = want("w0000000000000001", west) // -121.86 to -121.74
+        // The box's east edge at -121.80: the want's z14 cells (z11 tiles, 0.18 degrees) west of -121.816 lie inside it.
+        val half = pack("w0000000000000009", "west-half", PackBounds(-125.0, 44.0, -121.80, 49.0), WantDepths(13, 0, 14))
+        val own = u.cellsOf(a)
+        val cover = u.packCells(half)
+        val fetch = u.fetchOf(a, listOf(a, half), CellSet.EMPTY)
+        assertEquals(u.diff(emptyList(), listOf(a, half), CellSet.EMPTY).fetch, fetch)
+        assertEquals(u.wanted(listOf(a, half)), fetch)
+        var dropped = 0
+        var crossed = 0
+        own.forEach { c ->
+            val inside = c.mask and cover.mask(c.key)
+            if (inside == c.mask) {
+                assertEquals(0L, fetch.mask(c.key), "${c.key}: every tile the want asks is the pack's")
+                dropped++
+            } else {
+                assertEquals(c.mask, fetch.mask(c.key), "${c.key} is fetched whole")
+                if (inside != 0L) crossed++
             }
         }
-        // A tile the box only crosses is still fetched, and z14 (deeper than the pack) is fetched whole.
-        val z = 13
-        val corner = Pair(kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(box.minLon, z)).toInt(), kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(box.maxLat, z)).toInt())
-        assertTrue(d.fetch.containsTile(src, AreaManifest.ROUTE_OSM, z, corner.first, corner.second))
-        assertEquals(u.cellsOf(a).tiles(src, AreaManifest.ROUTE_OSM, 14).size, d.fetch.tiles(src, AreaManifest.ROUTE_OSM, 14).size)
-        // A map switched off covers nothing.
-        assertEquals(u.cellsOf(a), u.wanted(listOf(a, pack.copy(flags = WantFlags(off = true)))))
+        assertTrue(dropped > 0, "cells inside the pack")
+        assertTrue(crossed > 0, "cells the pack's edge crosses")
+        assertEquals(fetch, WantUnion.intersect(fetch, own))
+        assertTrue(fetch.tileCount < own.tileCount)
+        assertTrue(own.tiles(src, AreaManifest.ROUTE_OSM, 14).size > fetch.tiles(src, AreaManifest.ROUTE_OSM, 14).size, "z14 cells inside go")
+        // Deeper than the pack (elevation past z13) is fetched whole.
+        assertEquals(own.tiles(src, AreaManifest.ROUTE_DEM, 14).size, fetch.tiles(src, AreaManifest.ROUTE_DEM, 14).size)
+        // The east half (east of the box, and with a tile east of -121.80) is all fetched.
+        assertTrue(fetch.tiles(src, AreaManifest.ROUTE_OSM, 14).tiles().any { (x, _) -> io.github.jasondorjeshort.dystopo.geo.WebMercator.xToLon(x.toDouble(), 14) > -121.76 })
+    }
+
+    /** T461: a want's fetch leaves what the store already holds, for it or for another want. */
+    @Test
+    fun aWantsFetchLeavesWhatTheStoreHoldsForAnotherWant() {
+        val a = want("w0000000000000001", west)
+        val b = want("w0000000000000002", east)
+        val held = u.wanted(listOf(a))
+        val f = u.fetchOf(b, listOf(a, b), held)
+        assertEquals(Cells.minus(u.cellsOf(b), u.cellsOf(a)), f)
+        assertTrue(WantUnion.intersect(f, u.cellsOf(a)).isEmpty)
+        assertFalse(f.isEmpty)
+        val d = u.diff(listOf(a), listOf(a, b), held)
+        assertEquals(d.fetch, f)
+        assertFalse(d.overCap)
+        assertTrue(u.fetchOf(b, listOf(a, b), Cells.union(held, u.cellsOf(b))).isEmpty)
     }
 
     @Test
@@ -163,6 +215,12 @@ class WantUnionTest {
         val both = u.wanted(listOf(row, map, pack))
         assertTrue(WantUnion.intersect(both, cells) == cells, "the row's tiles stay wanted beside a map want the pack covers")
         assertTrue(u.wanted(listOf(map, pack)).tileCount < u.cellsOf(map).tileCount, "the map want's own tiles inside the pack are subtracted")
+        // T461, from the act's side: the row's fetch beside the pack is every tile it lacks, none taken by the pack.
+        assertEquals(cells, u.fetchOf(row, listOf(row, pack), CellSet.EMPTY))
+        assertEquals(cells, u.diff(emptyList(), listOf(row, pack), CellSet.EMPTY).fetch)
+        val heldTwo = CellSet.Builder().also { hb -> cells.tiles(src, AreaManifest.ROUTE_OSM, RoadsLayer.ZOOM).tiles().take(2).forEach { (x, y) -> hb.add(Cells.keyOf(src, AreaManifest.ROUTE_OSM, RoadsLayer.ZOOM, x, y), Cells.bit(Cells.keyOf(src, AreaManifest.ROUTE_OSM, RoadsLayer.ZOOM, x, y), x, y)) } }.build()
+        assertEquals(2L, u.fetchOf(row, listOf(row, map, pack), heldTwo).tileCount)
+        assertEquals(Cells.minus(cells, heldTwo), u.fetchOf(row, listOf(row, map, pack), heldTwo))
         // An edit from the roads form to a map detail holds the row's tiles, each form at its own margin.
         val raised = row.edited(rowArea.withZooms(7, 8))
         assertEquals(Cells.union(cells, u.cellsOf(rowArea.withZooms(7, 8), true)), u.cellsOf(raised))

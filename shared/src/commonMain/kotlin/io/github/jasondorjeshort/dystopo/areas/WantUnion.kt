@@ -17,10 +17,16 @@ import kotlin.math.floor
  * The margin is [margin] tiles, and none for the roads form (T444h: z7 alone, a roads row or a "Main roads only" area, whose
  * manifest takes [RoadsLayer.MARGIN]: `AreaDownload.localManifest`). While an edit runs the held shape and triple
  * ([Want.holding]) are wanted too, each form at its own margin. The wanted set ([wanted]) is the union over every want with
- * `keep` and no pack, an opaque want giving its box (every route, as the pins hold it), less the packs' coverage ([packCells]:
- * the tiles wholly inside a pack's header box at its zooms, an estimate at plan time; the fetch's own rule stays the truth),
- * which is never subtracted from the roads form's cells (T444h: a roads row keeps every z7 tile of its country, a map's too,
- * `AreaDownload.fetchTile`; B reads the rows' tiles alone).
+ * `keep` and no pack, an opaque want giving its box (every route, as the pins hold it), each want less the packs' coverage
+ * ([packCells]: the tiles wholly inside a pack's header box at its zooms, an estimate at plan time; the fetch's own rule stays
+ * the truth), which is never subtracted from the roads form's cells (T444h: a roads row keeps every z7 tile of its country,
+ * a map's too, `AreaDownload.fetchTile`; B reads the rows' tiles alone).
+ *
+ * T461 (ADR 0079's amendment of 2026-12-05: "a pack subtracts from a want per whole cell"): the coverage takes a want's cell
+ * whole or not at all ([lessWholeCells]). A cell drops out of a want when the packs cover every tile the want asks of it;
+ * a cell the pack's edge crosses is planned whole, its tiles inside the pack too, so no cell is half the pack's and half
+ * fetched. Below z10 a cell is one tile, so there the rule is per tile, as before. One want's act is [fetchOf]: its cells
+ * less the packs' whole cells, less what the store holds for it or any other want.
  *
  * A want names no source: [source] is the fetch's, the cells' key. The source's lowest elevation zoom ([demMinZoom]) and the
  * route a want asked only by sky views is held under ([viewRoute], `peaks` since T403, until T444b files them under `osm`)
@@ -82,12 +88,69 @@ class WantUnion(
         return b.build()
     }
 
-    /** What the store wants: the union of every want's cells less the packs' coverage, which the roads form keeps (T444h). */
+    /**
+     * T461: the packs' coverage among [wants] as tile rectangles per route and zoom (what [packCells] holds, never made into
+     * cells: a country's pack to z15 is millions of tiles, and a want asks of it only the cells it has).
+     */
+    private class PackCover(private val rects: Map<Pair<String, Int>, List<IntArray>>) {
+        val isEmpty: Boolean get() = rects.isEmpty()
+
+        /** The tiles of cell [key] the packs cover, as its mask. */
+        fun mask(key: CellKey): Long {
+            val rs = rects[key.route to key.z] ?: return 0L
+            val s = key.shift
+            val side = 1 shl s
+            val bx = key.cx shl s
+            val by = key.cy shl s
+            var m = 0L
+            for (r in rs) {
+                val x0 = maxOf(r[0], bx)
+                val x1 = minOf(r[2], bx + side - 1)
+                val y0 = maxOf(r[1], by)
+                val y1 = minOf(r[3], by + side - 1)
+                if (x0 > x1 || y0 > y1) continue
+                val run = ((1L shl (x1 - x0 + 1)) - 1) shl (x0 - bx)
+                for (y in y0..y1) m = m or (run shl ((y - by) * side))
+            }
+            return m
+        }
+    }
+
+    private fun packCover(wants: List<Want>): PackCover {
+        val rects = HashMap<Pair<String, Int>, MutableList<IntArray>>()
+        for (w in wants) {
+            if (w.pack == null || w.flags.off) continue
+            val d = w.depths ?: continue
+            val box = w.bounds
+            fun add(route: String, z: Int) { insideRange(box, z)?.let { rects.getOrPut(route to z) { ArrayList() } += it } }
+            d.elevationMax?.let { top -> for (z in demMinZoom..minOf(top, demMaxZoom)) add(AreaManifest.ROUTE_DEM, z) }
+            if (d.mapMin != null && d.mapMax != null) for (z in d.mapMin..minOf(d.mapMax, osmMaxZoom)) add(AreaManifest.ROUTE_OSM, z)
+        }
+        return PackCover(rects)
+    }
+
+    /**
+     * What the store wants: the union of every want's cells, each less the packs' whole cells ([lessWholeCells], T461), which
+     * the roads form keeps (T444h).
+     */
     fun wanted(wants: List<Want>): CellSet {
-        val parts = wants.map { split(it) }
-        val maps = Cells.minus(Cells.union(parts.map { it.first }), Cells.union(wants.filter { it.pack != null }.map { packCells(it) }))
-        val roads = parts.map { it.second }.filter { !it.isEmpty }
-        return if (roads.isEmpty()) maps else Cells.union(listOf(maps) + roads)
+        val cover = packCover(wants)
+        return Cells.union(wants.map { asked(it, cover) }.filter { !it.isEmpty })
+    }
+
+    /**
+     * T461: what [w]'s act fetches. Its cells ([cellsOf]) less the cells the packs among [wants] cover whole for it
+     * ([lessWholeCells]; never the roads form's, T444h), less [held]: what the store holds already, for [w] or for any other
+     * want (no cell belongs to a want, ADR 0079 item 2). A want half inside a pack fetches the cells outside it, and those its
+     * edge crosses, whole.
+     */
+    fun fetchOf(w: Want, wants: List<Want>, held: CellSet): CellSet = Cells.minus(asked(w, packCover(wants)), held)
+
+    /** [w]'s cells less the whole cells [cover] holds for it, the roads form's kept whole (T444h). */
+    private fun asked(w: Want, cover: PackCover): CellSet {
+        val (maps, roads) = split(w)
+        val kept = if (cover.isEmpty) maps else lessWholeCells(maps, cover::mask)
+        return if (roads.isEmpty) kept else Cells.union(kept, roads)
     }
 
     /**
@@ -111,12 +174,15 @@ class WantUnion(
 
     /** One act's sets and their estimates. */
     class Diff(val wantedBefore: CellSet, val wantedAfter: CellSet, val fetch: CellSet, val release: CellSet, val fetchBytes: Long, val releaseBytes: Long) {
-        /** The vector tiles of the fetch: what the public vector source's cap counts (ADR 0074, spec §8). */
-        val fetchVectorTiles: Long get() = fetch.routes.filter { it.second == AreaManifest.ROUTE_OSM }.sumOf { (s, r) -> fetch.zooms(s, r).sumOf { z -> fetch.tiles(s, r, z).size.toLong() } }
+        /** The vector tiles of the fetch: what the public vector source's cap counts (ADR 0074, spec §8; [AreaParts.vectorTiles]). */
+        val fetchVectorTiles: Long get() = AreaParts.vectorTiles(fetch)
+
+        /** T461: the act is over the direct-mode cap by its fetch, not by the whole want ([AreaParts.neededFor]). */
+        val overCap: Boolean get() = AreaParts.neededFor(fetch)
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "wantedBefore" to counts(wantedBefore), "wantedAfter" to counts(wantedAfter),
-            "fetch" to counts(fetch) + ("bytes" to fetchBytes) + ("vectorTiles" to fetchVectorTiles),
+            "fetch" to counts(fetch) + ("bytes" to fetchBytes) + ("vectorTiles" to fetchVectorTiles) + ("overCap" to overCap),
             "release" to counts(release) + ("bytes" to releaseBytes),
         )
     }
@@ -130,16 +196,36 @@ class WantUnion(
 
         fun counts(s: CellSet): Map<String, Any?> = linkedMapOf("cells" to s.size, "tiles" to s.tileCount)
 
+        /**
+         * T461: [cells] less every cell all of whose tiles [cover] holds; a cell with a tile outside it is kept with its whole
+         * mask (a pack takes a want's cell whole or not at all).
+         */
+        fun lessWholeCells(cells: CellSet, cover: CellSet): CellSet = if (cover.isEmpty) cells else lessWholeCells(cells, cover::mask)
+
+        /** [lessWholeCells] with the cover's mask of a cell given by [cover]. */
+        fun lessWholeCells(cells: CellSet, cover: (CellKey) -> Long): CellSet {
+            if (cells.isEmpty) return cells
+            val b = CellSet.Builder()
+            var dropped = false
+            cells.forEach { c -> if (c.mask and cover(c.key).inv() != 0L) b.add(c) else dropped = true }
+            return if (dropped) b.build() else cells
+        }
+
         /** The tiles of zoom [z] wholly inside [box] (none when it is narrower than a tile). */
         fun inside(box: PackBounds, z: Int): TileSet {
             val t = TileSet(z)
+            val r = insideRange(box, z) ?: return t
+            for (y in r[1]..r[3]) t.addRow(y, r[0], r[2])
+            return t
+        }
+
+        /** The range of [inside] as `[x0, y0, x1, y1]` (inclusive); null when empty. */
+        private fun insideRange(box: PackBounds, z: Int): IntArray? {
             val x0 = ceil(WebMercator.lonToX(box.minLon, z)).toInt()
             val x1 = floor(WebMercator.lonToX(box.maxLon, z)).toInt() - 1
             val y0 = ceil(WebMercator.latToY(box.maxLat, z)).toInt()
             val y1 = floor(WebMercator.latToY(box.minLat, z)).toInt() - 1
-            if (x0 > x1) return t
-            for (y in y0..y1) t.addRow(y, x0, x1)
-            return t
+            return if (x0 > x1 || y0 > y1) null else intArrayOf(x0, y0, x1, y1)
         }
     }
 }

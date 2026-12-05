@@ -5,7 +5,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** T417 (ADR 0074): a large area cut into parts for the public vector source's cap ([AreaParts]). */
+/**
+ * T417 (ADR 0074): a large area cut into parts for the public vector source's cap ([AreaParts]). T461 (the want's
+ * specification §8): the cap asked of the act's fetch, the parts the area's own, a held part lacking nothing.
+ */
 class AreaPartsTest {
     /** A ring around Rainier (public), [halfDeg] degrees each way, at [maxZoom] (elevation to [demMaxZoom]). */
     private fun manifest(halfDeg: Double, maxZoom: Int = 14, demMaxZoom: Int? = null, minZoom: Int = 8): AreaManifest {
@@ -94,5 +97,48 @@ class AreaPartsTest {
             val part = p.manifest(m, k)
             assertTrue(part.vectorBytes <= 2_000_000 || p.rectangles(k).all { it[0] == it[2] }, "part $k: ${part.vectorBytes}")
         }
+    }
+
+    private fun cells(m: AreaManifest) = Cells.ofItems("s", m.items.filterIsInstance<TilesItem>())
+
+    /**
+     * T461: over the cap by the difference, with two parts held, the act's parts are the area's own (equal to [AreaParts.of]'s);
+     * the held parts lack nothing (zero: saved with no tap), the next lacks all of its own, and the shares partition the fetch,
+     * none over the cap. Holding all but the last part brings the act under the cap: one part.
+     */
+    @Test
+    fun overTheCapByTheDifferenceThePartsAreTheAreasOwnAndAHeldPartLacksNothing() {
+        val m = manifest(0.9, demMaxZoom = 10)
+        val whole = cells(m)
+        val p = AreaParts.of(m)
+        assertTrue(p.count >= 4, "${m.vectorTileCount} vector tiles in ${p.count} parts")
+        val held = Cells.union(cells(p.manifest(m, 0)), cells(p.manifest(m, 1)))
+        val fetch = Cells.minus(whole, held)
+        assertTrue(AreaParts.neededFor(fetch), "${AreaParts.vectorTiles(fetch)} vector tiles")
+        val act = AreaParts.ofAct(m, fetch)
+        assertEquals(p.json(), act.json())
+        assertTrue(act.lacks(fetch, 0).isEmpty)
+        assertEquals(0L, act.lackingTiles(fetch, 0))
+        assertEquals(0L, act.lackingTiles(fetch, 1))
+        assertEquals(p.tiles(2).toLong(), act.lackingTiles(fetch, 2))
+        assertEquals(cells(p.manifest(m, 2)), act.lacks(fetch, 2))
+        assertEquals(2, act.firstLacking(fetch))
+        assertEquals(2, act.firstLacking(fetch, 1))
+        assertEquals(act.count, act.firstLacking(CellSet.EMPTY))
+        assertEquals(fetch, Cells.union((0 until act.count).map { act.lacks(fetch, it) }))
+        for (k in 0 until act.count) {
+            val share = act.lacks(fetch, k)
+            assertFalse(AreaParts.neededFor(share), "part $k: ${AreaParts.vectorTiles(share)} tiles")
+            assertTrue(AreaParts.vectorTiles(share) <= AreaParts.PART_TILES)
+        }
+        // A part's edge crosses cells: some cell of the whole is shared by two parts' shares, its mask cut.
+        val shares = (0 until act.count).map { act.lacks(whole, it) }
+        assertTrue(shares.indices.any { i -> (i + 1 until shares.size).any { j -> shares[i].walk().any { c -> shares[j].mask(c.key) != 0L } } })
+        // Under the cap by the difference: one part, all the fetch.
+        val rest = Cells.minus(whole, Cells.union((0 until p.count - 1).map { cells(p.manifest(m, it)) }))
+        assertFalse(AreaParts.neededFor(rest))
+        assertEquals(1, AreaParts.ofAct(m, rest).count)
+        assertEquals(rest, AreaParts.ofAct(m, rest).lacks(rest, 0))
+        assertEquals(p.tiles(p.count - 1).toLong(), AreaParts.vectorTiles(rest))
     }
 }
