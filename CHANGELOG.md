@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-05
+
+- T450: A pack's resume never sends a weak tag (ADR 0060, build step 6, first half)
+
 ## v0.1.54-alpha (2026-12-05)
 
 ### 2026-12-04
