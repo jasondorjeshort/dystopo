@@ -191,9 +191,19 @@ class CellProgress(
      * the same run passes it by. A tapped download, Update and a resume pass null (Retry, [retried], is how a tap clears it).
      */
     fun next(after: CellKey? = null, order: Comparator<CellKey> = Cells.ORDER, heldBackTried: Set<CellKey>? = null): CellStatus? {
-        val walk = if (order === Cells.ORDER) wanted.walk() else walkIn(order).asSequence()
-        val cells = if (after == null) walk else walk.dropWhile { order.compare(it.key, after) <= 0 }
-        return cells.map { status(it) }.firstOrNull { walked(it, heldBackTried) }
+        val cells = walkIn(order)
+        // The first cell past [after] by binary search: a walk asks once a cell, so a scan from the start would be quadratic.
+        var lo = 0
+        var hi = cells.size
+        if (after != null) while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (order.compare(cells[mid].key, after) <= 0) lo = mid + 1 else hi = mid
+        }
+        for (i in lo until cells.size) {
+            val s = status(cells[i])
+            if (walked(s, heldBackTried)) return s
+        }
+        return null
     }
 
     /** [s] is walked: absent or stale, or held back in an automatic run that has not tried it yet ([next]). */
@@ -203,12 +213,16 @@ class CellProgress(
         CellState.PRESENT -> false
     }
 
-    /** The wanted cells sorted by [order], kept for the last order asked (a walk asks [next] once a cell with the same order). */
+    /**
+     * The wanted cells sorted by [order], kept for the last order asked (a walk asks [next] once a cell with the same order).
+     * One walker at a time: not safe for [next] from several threads.
+     */
     private var sorted: Pair<Comparator<CellKey>, List<CellMask>>? = null
 
     private fun walkIn(order: Comparator<CellKey>): List<CellMask> {
         sorted?.let { (o, cells) -> if (o === order) return cells }
-        val cells = wanted.walk().toMutableList().apply { sortWith { a, b -> order.compare(a.key, b.key) } }
+        val cells = wanted.walk().toMutableList()
+        if (order !== Cells.ORDER) cells.sortWith { a, b -> order.compare(a.key, b.key) } // the set already walks in Cells.ORDER
         sorted = order to cells
         return cells
     }

@@ -274,3 +274,26 @@ gate's bypass; `render`'s `sourceCounters` gain `footprintGate.on` and `footprin
 and `best`'s own counters `rank.<layer>` (0 the top of the stack: `bev`, `swissalti3d`, `hrdem`, `3dep`, `kartverket`,
 `linz`, `copernicus`) and `<layer>.skippedFootprint`.
 <!-- end T446b -->
+<!-- T443i -->
+## The store-wide download ranker (T443i)
+
+```
+./gradlew -q :devtool:run --no-daemon --args="wants --plan --synthetic"   # T443i: RefreshPlan timed over Switzerland's outline at Full and 50 random wants in it (--seed, --source-key, --dem-min-zoom)
+```
+
+`shared/.../areas/RefreshPlan.kt` (pure, unused until T443d) plans one queue over every want's cells (ADR 0060's order as
+amended 2026-12-05): class 0 the tapped downloads and Updates in tap order, never counted (one ADR 0074 part a tap in
+direct mode); class 1 automatic, only with a server and "Automatically" on, by tier (T1 focus, T2 trips with the sooner
+first then saved routes and a want stale over 14 days, T3 the rest), a shared cell once at its best tier, a part-done want
+first, then the oldest cell to fetch, `Cells`' order within a want; a held-back cell once a new automatic run (Open,
+Daily); a pack's update one step at its wants' best tier; the day's limit less today's use, the cell in flight finished, a
+pack split mid-file, carried to the next local day. `CellProgress.next(after, order, heldBackTried)` walks in
+`RefreshPlan.order()`. The command builds a synthetic ledger (55% of the wanted cells stale, 25% current and held, 1% held
+back, the rest absent; the versions first seen a week ago), a pack's update of 400 MB (50 MB done), ten trips and one
+focus want, a 1 GB limit with 200 MB used, and prints `wanted`, `ledger`, `planMs` (the first, cold run) and `warmPlanMs`,
+`withinBudget` (`planMs` under `budgetMs`, 1000), `walk` (one pass of `next()` in the plan's order over the country want's
+cells: `walked`, `ms`), `designFigures` (the tiers, `promoteAfterDays` 14, `heldBackRetriesPerAutomaticRun` 1) and `plan`
+(`RefreshPlan.json`: `refused`, steps by class and tier, `heldBackRetried`, `todayCountedBytes`, `daysLeft`,
+`finishDay`, `byDay`, the first steps). Seed 1 on this PC: 6,826 cells wanted, 5,098 steps, `planMs` about 260 (warm
+160), `walk` 38 ms, 12 days at 1 GB.
+<!-- end T443i -->
