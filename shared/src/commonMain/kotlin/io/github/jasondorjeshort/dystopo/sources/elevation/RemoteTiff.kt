@@ -23,6 +23,9 @@ import kotlin.math.floor
  * a cell cached before T269 has no validator and is dropped when the file is newer than its oldest block. A check
  * never holds a read up, and a failed one (offline) changes nothing. [cellsChecked], [cellsDropped] and [ifMatch412]
  * count what this reader started or saw; [RangeValidation] has the process totals.
+ *
+ * T455: a block is kept only when it is whole ([wholeBlock]); a drop whose deletes fail leaves the cell refused
+ * ([RangeCell]), and the legacy drops, failed deletes and refusals are counted in [RangeValidation].
  */
 class CachedRangeSource(
     private val url: String,
@@ -68,7 +71,7 @@ class CachedRangeSource(
     fun read(offset: Long, length: Int, gen: Int): ByteArray {
         cell.maybeCheck(this)
         val path = "$cacheDir/$offset-$length.bin"
-        cell.cached(path)?.let { SourceTiming.diskHits.increment(); return cell.ensure(gen, it) }
+        cell.cached(path, offset, length)?.let { SourceTiming.diskHits.increment(); return cell.ensure(gen, it) }
         // T88: renders of neighbouring tiles start together and want the same blocks: one download, the others wait for it.
         val once = inFlightReads.getOrPut(path) { Once() }
         try {
@@ -79,7 +82,7 @@ class CachedRangeSource(
     }
 
     private fun download(path: String, offset: Long, length: Int): ByteArray {
-        cell.cached(path)?.let { SourceTiming.diskHits.increment(); return it }
+        cell.cached(path, offset, length)?.let { SourceTiming.diskHits.increment(); return it }
         val (gen, ifMatch) = cell.request()
         val t0 = nanoTime()
         val reply = fetchRange(url, offset, length, ifMatch)
@@ -94,7 +97,14 @@ class CachedRangeSource(
         val bytes = reply.body
         SourceTiming.onRead?.invoke(url, bytes.size, took)
         count(bytes.size)
-        cell.observe(gen, Validator.of(reply, currentTimeMillis()), this)
+        val seen = Validator.of(reply, currentTimeMillis())
+        cell.observe(gen, seen, this)
+        // T455: only a block of the length asked for is kept (fewer bytes only at the file's end, by a known length);
+        // anything else is served to this read and refused by the cache.
+        if (!wholeBlock(bytes.size, offset, length, seen.length.takeIf { it >= 0 } ?: cell.knownLength())) {
+            RangeValidation.blocksRefused.increment()
+            return bytes
+        }
         // Parallel tile renders can fetch the same cold range at once: each writes its own temp file, the first
         // to land wins, and the others return the winner's bytes so every caller agrees.
         return cell.store(gen, path, bytes)
@@ -107,6 +117,14 @@ class CachedRangeSource(
 
     internal fun rangeNow(offset: Long, length: Int): HttpReply = fetchRange(url, offset, length, null)
 }
+
+/**
+ * T455: whether [size] bytes are a whole block for a range read of [length] at [offset]: exactly [length], or what is
+ * left of a file of [fileLength] bytes; with the length unknown (-1, a client that reports no headers) any non-empty
+ * body up to [length], as before T455, since the file's end cannot be told from a short body there.
+ */
+internal fun wholeBlock(size: Int, offset: Long, length: Int, fileLength: Long): Boolean =
+    if (fileLength < 0) size in 1..length else size.toLong() == minOf(length.toLong(), maxOf(0L, fileLength - offset))
 
 /** T269: the cached blocks of [what] belonged to a version of the file the server no longer has; they were dropped. */
 class CellChanged(what: String) : RuntimeException("the cached blocks of $what were dropped: the file changed on the server")
@@ -190,8 +208,32 @@ object RangeValidation {
     val cellsDropped = Counter()
     val ifMatch412 = Counter()
     val checkFailures = Counter()
+
+    /** T455: drops of a cell cached before T269 (no validator) whose file was newer than its oldest block; also in [cellsDropped]. */
+    val legacyDrops = Counter()
+
+    /** T455: deletes that left the file in place, each attempt (a drop, a refused block, a leftover deleted on sight). */
+    val deleteFailures = Counter()
+
+    /** T455: drops that left blocks behind: the cell is refused (`refused.json`) and those blocks are never read. */
+    val cellsRefused = Counter()
+
+    /** T455: downloaded blocks not kept because their length was not the request's (nor the file's end). */
+    val blocksRefused = Counter()
+
     private val running = Counter()
     private val cells = SyncMap<String, RangeCell>()
+
+    /** T455: the cache's file delete; tests swap in one that fails, as Windows does for a file another process holds open. */
+    internal var deleteFile: (String) -> Unit = { SourceFiles.delete(it) }
+
+    /** Deletes [path] through [deleteFile]; false, counted in [deleteFailures], when the file is still there. */
+    internal fun delete(path: String): Boolean {
+        deleteFile(path)
+        if (!SourceFiles.exists(path)) return true
+        deleteFailures.increment()
+        return false
+    }
 
     internal fun cell(dir: String): RangeCell = cells.getOrPut(dir) { RangeCell(dir) }
 
@@ -218,7 +260,8 @@ object RangeValidation {
 
     fun json(): Map<String, Long> = linkedMapOf(
         "cellsChecked" to cellsChecked.get(), "cellsDropped" to cellsDropped.get(), "ifMatch412" to ifMatch412.get(),
-        "checkFailures" to checkFailures.get(),
+        "checkFailures" to checkFailures.get(), "legacyDrops" to legacyDrops.get(), "deleteFailures" to deleteFailures.get(),
+        "cellsRefused" to cellsRefused.get(), "blocksRefused" to blocksRefused.get(),
     )
 
     /** Tests: forgets every cell's in-memory state, as a new process would start. */
@@ -232,7 +275,16 @@ fun rangeValidationCounters(sources: Collection<CachedRangeSource>, prefix: Stri
     "${prefix}ifMatch412" to sources.sumOf { it.ifMatch412 },
 )
 
-/** T269: the validation state of one cache directory (one remote file); see [CachedRangeSource]. */
+/**
+ * T269: the validation state of one cache directory (one remote file); see [CachedRangeSource].
+ *
+ * T455: a drop whose deletes fail (Windows refuses to delete a file another process holds open) leaves blocks of the
+ * old file behind, under names the new file's reads will want. Such a cell is refused: `refused.json` records the drop
+ * time, every block older than it is never read (deleted on sight, and a new block whose name it holds is served but
+ * not stored), and it survives the process; the next process that deletes the last of them lifts the refusal.
+ * Before T455 the race path of [store] returned such a leftover as "the winner's bytes" and the in-memory mark was lost
+ * at exit (finding `2026-12-05-range-cache-kept-pre-republish-blocks-after-t269.md`).
+ */
 internal class RangeCell(private val dir: String) {
     @Volatile var generation = 0
         private set
@@ -243,6 +295,41 @@ internal class RangeCell(private val dir: String) {
     private var legacy = false
     private var forced = false
     private val validatorPath = "$dir/validator.json"
+    private val refusedPath = "$dir/refused.json"
+
+    init {
+        loadRefusal()
+    }
+
+    /** T455: a refusal left by an earlier drop: its leftovers are deleted now, and the refusal lifted once none remain. */
+    private fun loadRefusal() {
+        val text = SourceFiles.read(refusedPath) ?: return
+        val before = try {
+            (MiniJson.parseObject(text.decodeToString())["before"] as? Number)?.toLong()
+        } catch (e: IllegalArgumentException) {
+            null
+        } ?: SourceFiles.lastModifiedMs(refusedPath)
+        purgeBefore = before
+        if (deleteLeftovers()) {
+            SourceFiles.delete(refusedPath)
+            purgeBefore = 0L
+        }
+    }
+
+    /** Deletes the blocks older than [purgeBefore]; true when none is left. */
+    private fun deleteLeftovers(): Boolean {
+        var clear = true
+        for (name in SourceFiles.list(dir)) {
+            if (name.endsWith(".bin") && stale("$dir/$name") && !RangeValidation.delete("$dir/$name")) clear = false
+        }
+        return clear
+    }
+
+    /** T455: a block older than the last drop whose deletes failed: never read. */
+    private fun stale(path: String): Boolean {
+        val before = purgeBefore
+        return before > 0 && SourceFiles.lastModifiedMs(path) < before
+    }
 
     private fun load() {
         if (loaded) return
@@ -251,16 +338,31 @@ internal class RangeCell(private val dir: String) {
         legacy = validator == null && blocks().isNotEmpty()
     }
 
-    private fun blocks(): List<String> = SourceFiles.list(dir).filter { it.endsWith(".bin") }
+    /** The cell's blocks, without the leftovers of a refused drop. */
+    private fun blocks(): List<String> = SourceFiles.list(dir).filter { it.endsWith(".bin") && !stale("$dir/$it") }
 
     private fun oldestBlockMs(): Long = blocks().minOfOrNull { SourceFiles.lastModifiedMs("$dir/$it") } ?: Long.MAX_VALUE
 
-    /** A cached block's bytes, or null (a block a failed drop left behind is deleted on sight). */
-    fun cached(path: String): ByteArray? {
+    /** The file's length as the stored validator knows it, or -1. */
+    @Synchronized
+    fun knownLength(): Long {
+        load()
+        return validator?.length ?: -1L
+    }
+
+    /**
+     * The cached block of [length] at [offset], or null. A block a failed drop left behind is deleted on sight, never
+     * read; T455: so is one that is not a whole block ([wholeBlock]), counted in [RangeValidation.blocksRefused].
+     */
+    fun cached(path: String, offset: Long, length: Int): ByteArray? {
         val bytes = SourceFiles.read(path) ?: return null
-        val before = purgeBefore
-        if (before > 0 && SourceFiles.lastModifiedMs(path) < before) {
-            SourceFiles.delete(path)
+        if (stale(path)) {
+            RangeValidation.delete(path)
+            return null
+        }
+        if (bytes.size != length && !wholeBlock(bytes.size, offset, length, knownLength())) {
+            RangeValidation.blocksRefused.increment()
+            RangeValidation.delete(path)
             return null
         }
         return bytes
@@ -278,11 +380,19 @@ internal class RangeCell(private val dir: String) {
         return generation to validator?.etag?.takeUnless { it.startsWith("W/") }
     }
 
-    /** Writes a downloaded block unless the cell was dropped since its request started; the winner's bytes on a race. */
+    /**
+     * Writes a downloaded block unless the cell was dropped since its request started; the winner's bytes on a race.
+     * T455: a file already under the name that is a refused drop's leftover, or of another length, is no winner: it is
+     * deleted and the block written in its place, or, when the delete fails, these bytes are served and not stored.
+     */
     @Synchronized
     fun store(gen: Int, path: String, bytes: ByteArray): ByteArray {
         if (generation != gen) return bytes
-        return if (SourceFiles.write(path, bytes)) bytes else SourceFiles.read(path) ?: bytes
+        if (SourceFiles.write(path, bytes)) return bytes
+        val there = SourceFiles.read(path) ?: return bytes
+        if (there.size == bytes.size && !stale(path)) return there
+        if (RangeValidation.delete(path)) SourceFiles.write(path, bytes)
+        return bytes
     }
 
     /** Starts a background check when one is due: blocks without a validator, or a validator checked over a day ago. */
@@ -435,11 +545,24 @@ internal class RangeCell(private val dir: String) {
         if (generation != gen) return
         generation++
         val at = currentTimeMillis()
-        for (name in SourceFiles.list(dir)) if (name.endsWith(".bin") || name.endsWith(".part")) SourceFiles.delete("$dir/$name")
-        // A file a reader holds open cannot be deleted on Windows: what is left is skipped and deleted on sight.
-        if (blocks().isNotEmpty()) purgeBefore = at + 1
+        var left = false
+        for (name in SourceFiles.list(dir)) {
+            if ((name.endsWith(".bin") || name.endsWith(".part")) && !RangeValidation.delete("$dir/$name") && name.endsWith(".bin")) left = true
+        }
+        // T455: a file a reader holds open cannot be deleted on Windows: the cell is refused, for this process and the
+        // next ones, until what is left is gone; those blocks are never read and are deleted on sight.
+        if (left) {
+            purgeBefore = maxOf(purgeBefore, at + 1)
+            SourceFiles.replace(refusedPath, MiniJson.encode(linkedMapOf<String, Any?>("before" to purgeBefore)).encodeToByteArray())
+            RangeValidation.cellsRefused.increment()
+        } else if (purgeBefore > 0) {
+            // Every block went, an earlier drop's leftovers too: the refusal is over.
+            SourceFiles.delete(refusedPath)
+            purgeBefore = 0L
+        }
         source.dropped.increment()
         RangeValidation.cellsDropped.increment()
+        if (legacy) RangeValidation.legacyDrops.increment()
         legacy = false
         if (fresh != null && fresh.usable) {
             writeValidator(fresh.checkedNow(at))
