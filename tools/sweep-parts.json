@@ -49,7 +49,7 @@
  ],
  "groups": {
   "launch": ["startup", "device-tour", "first-run", "upgrade", "update", "background", "network"],
-  "devtool": ["tour", "demo-serve", "live", "sync-sim", "route-sheet"],
+  "devtool": ["roads-fitness", "tour", "demo-serve", "live", "sync-sim", "route-sheet"],
   "serve": ["demo-serve", "live", "@debug"],
   "standalone": ["server", "first-run", "features", "permissions", "bothunits", "network"],
   "release-apk": ["@release", "apk-strings"],
@@ -57,7 +57,7 @@
  },
  "groupsWhy": {
   "launch": "the parts whose first check follows a cold start and reads what a deferred launch stage starts: startup times the stages, device-tour's cold views, first-run's fresh install, upgrade's start over old data, update's updater stage (T392 deferred it and broke update: T393), background's recording and network's resumed downloads (the pending and downloads stages)",
-  "devtool": "the parts that run the devtool build",
+  "devtool": "the parts that run the devtool build (T454c: roads-fitness runs devtool roads-survey)",
   "serve": "devtool serve and serve --live: demo-serve, live, and the debug build's device parts, whose server in a sweep is the sweep's own serve --live (-DeviceServer live)",
   "standalone": "the standalone server (server/, serverlib/): installed by server, the peer of bothunits, the server of first-run, features, permissions and network",
   "release-apk": "every part that installs the release APK, and its strings"
@@ -129,8 +129,9 @@
   {"id": "shared-readout", "files": ["{shared}/readout/**"], "parts": ["features", "background", "device-tour", "a11y", "apk-strings"], "why": "the readout"},
   {"id": "shared-render", "files": ["{shared}/render/**"], "parts": ["device-tour", "first-run", "tour", "demo-serve", "live", "apk-strings"], "why": "rendering"},
   {"id": "shared-reports", "files": ["{shared}/reports/**"], "parts": ["diagnostics", "apk-strings"], "why": "the diagnostics report"},
-  {"id": "shared-routing", "files": ["{shared}/routing/**"], "parts": ["routes", "features", "route-sheet", "apk-strings"], "why": "routing"},
+  {"id": "shared-routing", "files": ["{shared}/routing/**"], "parts": ["routes", "features", "route-sheet", "roads-fitness", "apk-strings"], "why": "routing (T454c: roads-fitness surveys the coarse graph RoutingGraphBuilder builds)"},
   {"id": "shared-search", "files": ["{shared}/search/**"], "parts": ["search", "features", "two-maps", "apk-strings"], "why": "place search"},
+  {"id": "shared-footprints", "files": ["shared/src/commonMain/resources/footprints/**"], "parts": ["device-tour", "first-run", "two-maps", "features-sky", "network", "tour", "live", "demo-serve", "apk-strings"], "why": "T454c: the shipped footprint masks (Footprints, embedded by generateSourcesJson); read by SourceRank's footprint gate in BestSource (the phone's direct reads, serve --live, tour) and by GET /holdings' footprints (two-maps); shared-sources' parts but server, whose part only installs the build; devtool footprints --check and sources run in check's tests only"},
   {"id": "shared-sources", "files": ["{shared}/sources/**"], "parts": ["device-tour", "first-run", "two-maps", "features-sky", "network", "tour", "live", "demo-serve", "server", "apk-strings"], "why": "the elevation sources"},
   {"id": "shared-style", "files": ["{shared}/style/**"], "parts": ["device-tour", "first-run", "demo-serve", "live", "a11y", "apk-strings"], "why": "the map style"},
   {"id": "shared-sync", "files": ["{shared}/sync/**"], "parts": ["bothunits", "sync-sim", "features", "network", "server", "demo-serve", "live", "apk-strings"], "why": "sync"},
