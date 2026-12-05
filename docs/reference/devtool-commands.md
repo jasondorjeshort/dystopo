@@ -177,7 +177,7 @@ grid per tile) and `tilesOutside`, `edges` (public areas each mask must hold or 
 reader's). `--refresh` adds `requests` and `bytesRead` per source and `network` (`byHost`, the request `log`), one
 request at a time with the devtool's User-Agent. `--png` draws each mask over the bundled country outlines to
 `out/footprints/<id>.png` and a close view around each held edge area (`<id>-<area>.png`). `--source` limits the masks,
-`--resources` and `--out` move the folders. Nothing reads the masks for ranking or gating yet (T446b).
+`--resources` and `--out` move the folders. T446b reads the masks: `best` skips a `fixed` source whose masks miss the window (`render --no-footprint-gate`, the phone's `POST /online/footprint-gate?on=0`), and `GET /holdings`' `footprints` gives each mask's date.
 <!-- end T446 -->
 <!-- T446c -->
 ## Footprints of the growing sources (T446c)
@@ -257,3 +257,20 @@ map's held tiles, the join may cross to the nearest B within 5 km, the B directi
 heading, at 50 km/h; it is the `edge` layer (approximate), not the named straight fallback, which `tour.passed` still
 refuses.
 <!-- end T435 -->
+<!-- T446b -->
+## The order of `best` and the footprint gate (T446b)
+
+```
+./gradlew :devtool:run --args="compare --area piz-buin --zoom 13 --sources best-hand,best"   # T446b: the hand order against the computed one; diff.maxAbsMeters
+./gradlew :devtool:run --args="render --area rainier --no-footprint-gate"                   # read every fixed source even where its mask misses the area
+```
+
+`best` stacks its sources in the order `SourceRank` computes per output cell size from the registry, with the
+`priority` overrides of `sources.json` (ADR 0079 item 9; `docs/PLANNING.md` › Elevation compositing), and skips a
+`fixed` source whose shipped footprint masks (T446, T446c) miss the window (item 10). `best-hand`, a source id for one
+release, keeps the hand order of before T446b and no gate, so `compare --sources best-hand,best` shows what the rank
+changed (`diff.maxAbsMeters`; zero at z12 to z14 at every area of T446b's list). `render --no-footprint-gate` is the
+gate's bypass; `render`'s `sourceCounters` gain `footprintGate.on` and `footprintGate.skipped.<id>` (skips this run),
+and `best`'s own counters `rank.<layer>` (0 the top of the stack: `bev`, `swissalti3d`, `hrdem`, `3dep`, `kartverket`,
+`linz`, `copernicus`) and `<layer>.skippedFootprint`.
+<!-- end T446b -->

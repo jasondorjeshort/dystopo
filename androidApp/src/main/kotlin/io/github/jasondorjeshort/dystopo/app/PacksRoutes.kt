@@ -135,7 +135,7 @@ object PacksRoutes {
         val z = r.query["z"]?.toDoubleOrNull() ?: cam?.zoom ?: return bad("no camera; give z, lat and lon")
         val lat = r.query["lat"]?.toDoubleOrNull() ?: cam?.target?.latitude ?: return bad("no camera; give lat")
         val lon = r.query["lon"]?.toDoubleOrNull() ?: cam?.target?.longitude ?: return bad("no camera; give lon")
-        return Response.json(holdingsHere(app, z, lat, lon).json())
+        return Response.json(holdingsHere(app, z, lat, lon).json() + footprintsKey()) // T446b: `footprints`
     }
     // end T354
 
@@ -226,4 +226,15 @@ object PacksRoutes {
     }
 
     private fun bad(message: String) = Response.json(mapOf("error" to message), 400)
+
+    // ---- T446b ----
+
+    /**
+     * T446b (ADR 0079 item 10): `GET /holdings`' `footprints`, each shipped footprint mask's date (the day of the catalogue
+     * read it was built from) by mask id, so a holding can be told from the masks the gate reads; the gate's state and
+     * skips are `GET /online/footprint-gate`'s.
+     */
+    private fun footprintsKey(): Map<String, Any?> =
+        mapOf("footprints" to io.github.jasondorjeshort.dystopo.sources.elevation.SourceRank.footprintDates())
+    // end T446b
 }

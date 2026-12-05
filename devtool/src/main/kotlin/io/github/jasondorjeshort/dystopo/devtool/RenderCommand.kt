@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.server.*
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.file
@@ -12,6 +13,7 @@ import io.github.jasondorjeshort.dystopo.dem.ElevationGrid
 import io.github.jasondorjeshort.dystopo.geo.MercatorWindow
 import io.github.jasondorjeshort.dystopo.render.SlopeShading
 import io.github.jasondorjeshort.dystopo.sources.elevation.RangeValidation
+import io.github.jasondorjeshort.dystopo.sources.elevation.SourceRank
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
@@ -59,8 +61,10 @@ class RenderCommand : AreaCommand("render") {
     private val source by option("--source", help = "Elevation source").choice(*ElevationSource.ids.toTypedArray()).default("best")
     private val style by StyleOptions()
     private val out by option("--out", help = "Output PNG (default out/<area>-<source>-z<zoom>.png; -avalanche or -steepness before .png with --slope-shading)").file()
+    private val noFootprintGate by option("--no-footprint-gate", help = "Read every fixed source even where its shipped footprint misses the area (ADR 0079 item 10's bypass)").flag() // T446b
 
     override fun run() {
+        if (noFootprintGate) SourceRank.gateOn = false // T446b
         val (name, box) = Areas.resolve(area, bbox)
         val window = MercatorWindow.forBbox(box, zoom)
         val src = ElevationSource.byId(source)
@@ -90,7 +94,8 @@ class RenderCommand : AreaCommand("render") {
             elevationMinMeters = grid.finiteMin(),
             elevationMaxMeters = grid.finiteMax(),
             noData = grid.finiteMin() == null,
-            sourceCounters = fetched.counters + RangeValidation.json().mapKeys { "rangeCache.${it.key}" },
+            sourceCounters = fetched.counters + RangeValidation.json().mapKeys { "rangeCache.${it.key}" } +
+                SourceRank.skipCounts().mapKeys { "footprintGate.skipped.${it.key}" } + ("footprintGate.on" to (if (SourceRank.gateOn) 1L else 0L)), // T446b
             contourInterval = contours.interval,
             contourUnits = contours.units,
             contours = contours,

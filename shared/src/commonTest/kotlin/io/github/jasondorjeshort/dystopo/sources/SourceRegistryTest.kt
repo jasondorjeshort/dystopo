@@ -131,7 +131,7 @@ class SourceRegistryTest {
             assertTrue(d.type in DemFields.TYPES && d.access in DemFields.ACCESS && d.lifecycle in DemFields.LIFECYCLES, s.id)
             assertTrue(d.products.isNotEmpty() && d.products.all { it.resolutionM > 0 }, s.id)
             assertTrue(s.verticalDatum != null, "${s.id} keeps its free-text verticalDatum")
-            assertFalse("priority" in s.raw, "${s.id}: no priority before T446b")
+            assertEquals(s.id in setOf("bev-als-dtm", "hrdem"), "priority" in s.raw, "${s.id}: T446b's two overrides (SourceRankTest)")
         }
         for (s in registry.sources.filter { it.kind != SourceKind.DEM }) assertEquals(null, s.dem, s.id)
         val cop = registry.getValue("copernicus").dem!!
