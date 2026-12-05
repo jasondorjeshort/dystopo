@@ -18,6 +18,7 @@ should not be investigated twice.
 | `2026-10-10-emulator-share-direct-connect.md` | resolved | android / emulator networking | Direct connects work when both emulators have Wi-Fi; replies cut through the host were the sharer's early close (T90). |
 | `2026-10-10-emulator-software-gpu-draws-no-text.md` | resolved | android / emulator rendering | Under `swiftshader_indirect` MapLibre draws no text or dashes; use `-gpu host`. |
 | `2026-10-10-sqldelight-verify-empty-environment.md` | resolved | build / SQLDelight | SQLDelight's own migration check cannot run on Windows here; our own migration test replaces it. |
+| `2026-11-08-airport-gate-walking-routing.md` | open | routing / airports (research) | OSM maps gates, but only 5 of 14 measured hubs have most gates on one walkway network; gate labels and search are small tasks, a level-aware route needs an ADR. |
 | `2026-10-11-android-location-listener-lambda.md` | resolved | android / location | A `LocationListener` lambda crashes Android 8 to 10; use the helper, a test forbids lambdas. |
 | `2026-10-11-actions-billing-stopped-release.md` | resolved | release / Actions | Actions refused the release job while private; built locally, Actions runs again since public. |
 | `2026-10-11-reported-push-that-never-happened.md` | resolved | process / verification | A `cd` inside a Bash call did not take effect; prove a push from the remote, use `git -C`. |
