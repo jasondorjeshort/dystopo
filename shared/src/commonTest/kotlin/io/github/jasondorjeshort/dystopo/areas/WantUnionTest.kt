@@ -1,6 +1,8 @@
 package io.github.jasondorjeshort.dystopo.areas
 
+import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -125,5 +127,44 @@ class WantUnionTest {
         assertEquals(listOf(10, 11, 12), cells.zooms(src, WantUnion.ROUTE_PEAKS))
         // Asked by the user too, it is the map's.
         assertEquals(listOf(src to AreaManifest.ROUTE_OSM), u.cellsOf(v.withAsk(Ask.USER)).routes)
+    }
+
+    /**
+     * T444h: a roads-only want (z7 alone: a country's roads row, T434; a "Main roads only" area, T449) asks its manifest's tiles,
+     * with no margin (`RoadsLayer.MARGIN`) and no elevation, and no pack's coverage is taken from it: a roads row keeps every z7
+     * tile of its country, a map's too (`AreaDownload.fetchTile`). Switzerland is 4 tiles at z7, 16 with a margin of one.
+     */
+    @Test
+    fun aRoadsOnlyWantAsksItsManifestsTilesAndNoPackIsSubtracted() {
+        val ch = Countries.byCode("CHE")!!
+        val rowArea = RoadsLayer.roadsArea(ch)!!
+        val row = want("w0000000000000011", rowArea, Ask.roads())
+        assertTrue(row.roadsOnly)
+        val cells = u.cellsOf(row)
+        val (manifestTiles, _) = RoadsLayer.estimate(rowArea)
+        assertEquals(manifestTiles.toLong(), cells.tileCount)
+        assertEquals(4, manifestTiles)
+        assertEquals(listOf(src to AreaManifest.ROUTE_OSM), cells.routes) // no elevation
+        assertEquals(listOf(RoadsLayer.ZOOM), cells.zooms(src, AreaManifest.ROUTE_OSM))
+        assertEquals(Cells.ofItems(src, AreaManifest.tileItems(rowArea, null, rowArea.osmZooms(), margin = RoadsLayer.MARGIN)), cells)
+        assertEquals(16, TileCover.of(rowArea, RoadsLayer.ZOOM, 1).size) // what margin 1 asked before
+        // A "Main roads only" area at Rainier: the same rule over the user's shape.
+        val rainierRoads = want("w0000000000000012", west.at(AreaDetail.ROADS))
+        assertTrue(rainierRoads.roadsOnly)
+        assertEquals(TileCover.of(west, RoadsLayer.ZOOM, 0).size.toLong(), u.cellsOf(rainierRoads).tileCount)
+        assertEquals(null, rainierRoads.depths?.elevationMax)
+        // A pack over the Alps, to z14: the row keeps every tile; a map want over Switzerland at z5 to z7 loses its z7 tiles inside the box.
+        val alps = PackBounds(0.0, 40.0, 20.0, 52.0)
+        val pack = Want("w0000000000000013", "alps", 0L, listOf(Ask.USER), AreaShape.Box(alps.minLon, alps.minLat, alps.maxLon, alps.maxLat), storedDepths = WantDepths(13, 0, 14), pack = "alps")
+        assertTrue(WantUnion.intersect(u.packCells(pack), cells).tileCount == cells.tileCount, "the pack covers every tile of the row")
+        assertEquals(cells, u.wanted(listOf(row, pack)))
+        val map = want("w0000000000000014", AreaOfInterest(AreaShape.Box(5.97, 45.83, 10.49, 47.81), 5, 7, "Switzerland, overview", 0))
+        assertFalse(map.roadsOnly)
+        val both = u.wanted(listOf(row, map, pack))
+        assertTrue(WantUnion.intersect(both, cells) == cells, "the row's tiles stay wanted beside a map want the pack covers")
+        assertTrue(u.wanted(listOf(map, pack)).tileCount < u.cellsOf(map).tileCount, "the map want's own tiles inside the pack are subtracted")
+        // An edit from the roads form to a map detail holds the row's tiles, each form at its own margin.
+        val raised = row.edited(rowArea.withZooms(7, 8))
+        assertEquals(Cells.union(cells, u.cellsOf(rowArea.withZooms(7, 8), true)), u.cellsOf(raised))
     }
 }

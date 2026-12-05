@@ -1,11 +1,13 @@
 package io.github.jasondorjeshort.dystopo.areas
 
+import io.github.jasondorjeshort.dystopo.boundaries.Country
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.routing.RoadsRow
 import kotlin.random.Random
 
 /**
- * T444 (the want's specification §3 and §7): an area record as v0.1.53 writes it to `files/areas/areas.json` and
+ * T444 (the want's specification §3 and §7): an area record as v0.1.53 and v0.1.54 write it to `files/areas/areas.json` and
  * `areas2.json`, mirrored in pure code from the app's `Areas.Record` (`app/areas/Areas.kt`) so the import and the two-way
  * view can be built and tested in `shared` before T444c swaps the store. [parse] reads as `Record.parse` does: the
  * `version`, then the area's `kind`, then the fields; a record failing any is kept opaque ([opaqueOf]: its JSON in
@@ -129,7 +131,7 @@ data class AreaRecord(
 /**
  * T444: the two record files as the app's `AreaFiles.decode` reads them (`areas.json` first; an id in both is taken from
  * `areas2.json`), with the stub file's save count ([saveCount], the sibling's top-level `saveCount`; null when absent, which
- * means a v0.1.53 build rewrote it, or there is none).
+ * means an older build (v0.1.54) rewrote it, or there is none).
  */
 class AreaRecordFiles(val records: List<AreaRecord>, val unreadable: List<Map<String, Any?>>, val saveCount: Long?) {
     companion object {
@@ -170,12 +172,22 @@ object WantView {
         else -> null
     }
 
-    /** The asks of a new want made from [r] (spec §3): its trip, the peak form's view, otherwise the user. */
+    /**
+     * The asks of a new want made from [r] (spec §3 and §1): its trip, a country's roads row a `roads` ask (T444h: told by
+     * [roadsCountryOf], so it stays under "Downloaded by the app"), the peak form's view, otherwise the user.
+     */
     fun asksOf(r: AreaRecord): List<Ask> = when {
         r.tripId != null -> listOf(Ask.trip(r.tripId))
+        roadsCountryOf(r) != null -> listOf(Ask.roads())
         r.pack == null && WantDepths.isPeakForm(ZoomTriple.of(r.area)) -> listOf(Ask.view(viewKindOf(r.name)))
         else -> listOf(Ask.USER)
     }
+
+    /**
+     * T444h: the country whose roads row (T434) [r] is, by the app's own rule ([RoadsRow], which the app's `RoadsRows.countryOf`
+     * calls): a polygon at z7 alone whose id is its named country's row; null for a pack's record, an opaque one and any other.
+     */
+    fun roadsCountryOf(r: AreaRecord): Country? = if (r.pack != null || r.opaque != null) null else RoadsRow.countryOf(r.id, r.area, r.name)
 
     /** [r]'s fetching state as the want's `progress` (only what is set, as the record writes it, then the keys nothing maps). */
     fun progressOf(r: AreaRecord): Map<String, Any?> = linkedMapOf<String, Any?>("state" to r.state).also { m ->
@@ -278,10 +290,11 @@ object WantView {
 }
 
 /**
- * T444 (spec §3, D4): the stubs written under the old names after the store, so a downgraded v0.1.53 build lists each area
+ * T444 (spec §3, D4): the stubs written under the old names after the store, so a downgraded build (v0.1.54) lists each area
  * as a row needing a newer app, keeps its tiles, and never resumes or fetches it. `areas.json` is empty; `areas2.json` holds a
- * stub per want with a content id and no pack (a pack's own want writes none: the old build lists the file), and the store's
- * save count at top level. A stub has no `area` key, which makes the old `Record.parse` keep it opaque at any version, and
+ * stub per want with a content id and no pack (a pack's own want writes none: the old build lists the file; T444h: nor does a
+ * want asked only by roads rows, [Want.roadsAskedOnly], so the old build loses that row and fetches it again on a Get), and
+ * the store's save count at top level. A stub has no `area` key, which makes the old `Record.parse` keep it opaque at any version, and
  * every record-level key the old `opaqueOf` reads ([KEYS]); `versions` is what lets the old `dropUnheld` hold the tiles of an
  * area older than its source. A want holding several version maps (T443c) writes one stub per map, ids `<content id>.2`,
  * `.3`, with [STUB_OF].
@@ -294,8 +307,11 @@ object WantStubs {
     /** Every key a stub carries (the old `opaqueOf` reads all but [STUB]). */
     val KEYS = listOf("id", "name", "bounds", "zooms", "pinned", "state", "source", "versions", "bytes", "estimateBytes", "tiles", "createdAt", "downloadMs", STUB)
 
-    /** [w] writes stubs: a want with a content id and no pack, not an opaque want (a newer build's to stub). */
-    fun stubbed(w: Want): Boolean = w.pack == null && w.opaque == null && w.contentId != null
+    /**
+     * [w] writes stubs: a want with a content id and no pack, not an opaque want (a newer build's to stub), not a want asked only
+     * by roads rows (T444h, [Want.roadsAskedOnly]: the coordinator's choice of 2026-12-05).
+     */
+    fun stubbed(w: Want): Boolean = w.pack == null && w.opaque == null && w.contentId != null && !w.roadsAskedOnly
 
     /** The ids of [w]'s stubs for [versionMaps] maps. */
     fun ids(w: Want, versionMaps: Int = 1): List<String> {
@@ -342,8 +358,9 @@ data class PackFile(val name: String, val bounds: PackBounds, val depths: WantDe
  * ([fold]); a stub whose content no want has is adopted as an opaque want pinned by its box and versions (`stubsAdopted`)
  * only when the stub file's save count is not older than the store's, or the store is unreadable or absent; otherwise the
  * store wins (`stubsDropped`) and the stubs are rewritten, so a Remove followed by a crash does not bring the area back.
- * Only when the save count is gone (a v0.1.53 build rewrote the file) is a want with a stub missing, untouched by this
- * pass, removed as that build's Remove (`stubsRemoved`). An unreadable `wants.json` adopts every stub (`storeLost`).
+ * Only when the save count is gone (a v0.1.54 build rewrote the file) is a want with a stub missing, untouched by this
+ * pass, removed as that build's Remove (`stubsRemoved`); a want that writes no stub ([WantStubs.stubbed]: a pack's own, one
+ * asked only by roads rows, T444h) is never removed so. An unreadable `wants.json` adopts every stub (`storeLost`).
  */
 object WantMigration {
     /** What one import did. */

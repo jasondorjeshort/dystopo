@@ -128,6 +128,9 @@ class WantTest {
         assertEquals(WantDepths(16, 8, 14), d(8, 16))
         assertEquals(WantDepths(0, 5, 7), d(5, 7, 0)) // a demMaxZoom 0 area at zoom 7: elevation 0, the source clamps it
         assertEquals(WantDepths(null, 9, 12), d(9, 12, 0)) // the peak form: no elevation
+        assertEquals(WantDepths(null, 7, 7), d(7, 7)) // T444h: the roads form (a roads row, a "Main roads only" area): no elevation
+        assertEquals(WantDepths(null, 7, 7), WantDepths.of(ZoomTriple.of(AreaOfInterest(AreaShape.Box(-121.9, 46.7, -121.6, 47.0), 8, 15).at(AreaDetail.ROADS))))
+        assertEquals(WantDepths(7, 6, 7), d(6, 7)) // z6 to z7 is no roads form
         assertEquals(WantDepths(16, null, null), d(15, 16)) // minZoom past 14: no map
         // The triple wins over stored depths; a want with no triple reads its stored depths.
         @Suppress("UNCHECKED_CAST")
