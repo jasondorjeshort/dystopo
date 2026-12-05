@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-05
 
+- T444h: The want's pure code meets wave 54's rows; the v0.1.54 fixture (the specification's pass 1, corrected)
 - T443g: The walk by cell and resume as wanted minus present, pure (T443b's pure part; ADR 0060, build step 3)
 - T454c: The parts map's rules for wave 55's folders and `roads-fitness` (T436's follow-up)
 - T446b: The computed rank and the footprint gate (ADR 0079, items 9 and 10)
