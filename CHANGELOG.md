@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-05
 
+- T446b: The computed rank and the footprint gate (ADR 0079, items 9 and 10)
 - T450: A pack's resume never sends a weak tag (ADR 0060, build step 6, first half)
 
 ## v0.1.54-alpha (2026-12-05)
