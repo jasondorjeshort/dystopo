@@ -33,3 +33,15 @@ Prior art: PeakVisor aligns its summit positions to its elevation model (peakvis
 ## Next
 
 T437: snap each mark to the drawn skyline's local maximum near its bearing (the listed height kept for the text only), refine the march around each new best sample so summits are not stepped over, optionally stand the triangle on the mark; a unit test on a synthetic cone and a devtool gap check from three public viewpoints.
+
+## Addendum 2026-12-05: T437's tie gives a near summit to a hidden peak behind it
+
+The owner, 2026-12-05, with a Panorama frame about 5 km from a ridge (the place is private): the nearer, slightly lower summit is the skyline; a higher summit about 400 m behind it is just out of sight. The app drew the hidden peak's mark on the ridge's top and the near peak's mark floating above the ridge.
+
+Read in the code (not yet measured):
+
+1. Both peaks snap to the same skyline bin: `snapOne` accepts skyline ground within `SNAP_DEPTH_M` (600 m) of a peak's own distance, so the far peak counts as standing on the near ridge.
+2. The tie in `snapMarks` keeps the higher listed peak (T437's rule for the Grandes Jorasses' points), so the far peak takes the point and the near peak reverts to its own angle (listed height and node position), above the drawn line.
+3. Likely also: the far peak passes the sight test on its listed height plus `PEAK_TOLERANCE_M` (10 m) where the DEM would hide it.
+
+Next (the owner, 2026-12-05: a wave 56 task): the tie goes to the peak whose distance best matches the skyline ground's (`horizon.distanceM`) at that bin; a losing peak is hidden when it is behind the ridge, else drawn on the line at its own bearing, never above it; the sight test re-checked with the DEM height where the listed height alone makes a peak visible. Unit tests on a synthetic two-summit ridge at 5 km (near lower summit, far higher one 400 m behind) and on T437's Grandes Jorasses case.
