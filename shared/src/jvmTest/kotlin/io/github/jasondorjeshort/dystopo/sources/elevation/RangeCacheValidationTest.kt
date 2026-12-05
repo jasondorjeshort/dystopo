@@ -211,6 +211,115 @@ class RangeCacheValidationTest {
         assertEquals(101f, tiff.at(0, 0, 0))
     }
 
+    /** A cell cached before T269 (no validator) whose blocks predate the file's Last-Modified; the file then republished. */
+    private fun legacyCellThenRepublish() {
+        assertEquals(1f, RemoteTiff(url, cache).at(0, 0, 0)) // the header block and tile 0 of version 0; tile 1 never read
+        File(dir, "validator.json").delete()
+        dir.listFiles()!!.forEach { it.setLastModified(ms("Fri, 01 Mar 2024 00:00:00 GMT")) }
+        republish()
+        restart()
+    }
+
+    @Test
+    fun aStaleValidatorCellIsDroppedAndTheLegacyDropIsCounted() {
+        legacyCellThenRepublish()
+        val c0 = counters()
+        val tiff = RemoteTiff(url, cache)
+        // Tile 1 is not cached: its range GET answers with the new Last-Modified, newer than the oldest block.
+        assertEquals(103f, tiff.at(0, 2, 0))
+        assertTrue(RangeValidation.awaitChecks(5_000))
+        assertTrue(delta(c0, "legacyDrops") >= 1)
+        assertEquals(delta(c0, "legacyDrops"), delta(c0, "cellsDropped"))
+        assertEquals("\"b\"", validator()?.etag)
+        assertEquals(101f, tiff.at(0, 0, 0))
+        // On Windows the background drop can meet a block the read holds open: that cell is refused until the next
+        // process deletes what was left, so the blocks are judged after a restart.
+        restart()
+        assertEquals(101f, RemoteTiff(url, cache).at(0, 0, 0))
+        assertFalse(File(dir, "refused.json").exists())
+        assertOnlyBlocksOf(tiff(version = 1))
+    }
+
+    /**
+     * The finding of 2026-12-05: the legacy drop's deletes fail (Windows, a file held open elsewhere), the October blocks
+     * stay beside a fresh validator, and before T455 the reopened file read the old header back through [RangeCell.store]'s
+     * race path, so tile 1 was fetched at version 0's offset from version 1 and failed to decode. Now the cell is refused:
+     * its leftovers are never read, in this process or the next, until a delete succeeds.
+     */
+    @Test
+    fun aFailingDeleteLeavesTheCellRefusedNotRead() {
+        legacyCellThenRepublish()
+        val leftovers = blocks()
+        RangeValidation.deleteFile = { path -> if (!path.endsWith(".bin")) File(path).delete() } // every block is held open
+        try {
+            val c0 = counters()
+            val tiff = RemoteTiff(url, cache)
+            tiff.at(0, 0, 0) // from the cache while the check runs behind it (or, once it dropped the cell, reopened)
+            assertTrue(RangeValidation.awaitChecks(5_000))
+            assertEquals(1, delta(c0, "legacyDrops"))
+            assertEquals(1, delta(c0, "cellsRefused"))
+            assertTrue(delta(c0, "deleteFailures") >= leftovers.size) // the drop's, then each delete tried on sight
+            assertTrue(File(dir, "refused.json").isFile)
+            assertEquals("\"b\"", validator()?.etag)
+            assertTrue(blocks().containsAll(leftovers)) // the old blocks are still there...
+            assertEquals(103f, tiff.at(0, 2, 0)) // ...but never read: the file reopens from version 1's header
+            assertEquals(101f, tiff.at(0, 0, 0))
+
+            restart() // a new process, deletes still failing: the refusal is on disk
+            val c1 = counters()
+            val again = RemoteTiff(url, cache)
+            assertEquals(101f, again.at(0, 0, 0))
+            assertEquals(103f, again.at(0, 2, 0))
+            assertTrue(RangeValidation.awaitChecks(5_000))
+            assertEquals(0, delta(c1, "cellsDropped"))
+            assertTrue(File(dir, "refused.json").isFile)
+            for (name in leftovers) assertTrue(File(dir, name).isFile, name)
+        } finally {
+            RangeValidation.deleteFile = { SourceFiles.delete(it) }
+        }
+        restart() // deletes work again: the leftovers go and the refusal is lifted
+        assertEquals(101f, RemoteTiff(url, cache).at(0, 0, 0))
+        assertFalse(File(dir, "refused.json").exists())
+        assertOnlyBlocksOf(tiff(version = 1))
+    }
+
+    @Test
+    fun aShortOrLongBlockIsNotStored() {
+        val file = ByteArray(10_000) { it.toByte() }
+        var change = 0 // bytes added to (or, negative, cut from) every body
+        var total: String? = "${file.size}" // the file length a 206 reports in Content-Range, or none
+        val fetch = { _: String, offset: Long, length: Int, _: String? ->
+            val end = minOf(file.size.toLong(), offset + length).toInt() + change
+            HttpReply(206, file.copyOfRange(offset.toInt(), end), total?.let { mapOf("content-range" to "bytes $offset-${end - 1}/$it") } ?: emptyMap())
+        }
+        val source = CachedRangeSource(url, cache, fetch, { null })
+        val c0 = counters()
+        change = -10 // a body cut short mid-file
+        assertEquals(90, source.read(1000, 100).size)
+        change = 10 // a body longer than asked
+        assertEquals(110, source.read(2000, 100).size)
+        assertEquals(2, delta(c0, "blocksRefused"))
+        assertEquals(emptyList<String>(), blocks())
+        change = 0 // the legitimate exception: fewer bytes at the file's end, by the length the response gives
+        assertEquals(100, source.read(9900, 65536).size)
+        assertEquals(listOf("9900-65536.bin"), blocks())
+        total = null // a client that reports no length: a short body may be the file's end and is kept, a long one is not
+        File(dir, "validator.json").delete()
+        restart()
+        val unknown = CachedRangeSource(url, cache, fetch, { null })
+        assertEquals(50, unknown.read(9950, 100).size)
+        change = 10
+        assertEquals(110, unknown.read(4000, 100).size)
+        change = 0
+        assertEquals(listOf("9900-65536.bin", "9950-100.bin"), blocks())
+        assertEquals(3, delta(c0, "blocksRefused"))
+        // A block of another length already on disk (an older build kept it) is refused on sight, deleted and fetched again.
+        File(dir, "3000-100.bin").writeBytes(ByteArray(120))
+        assertEquals(100, unknown.read(3000, 100).size)
+        assertEquals(100L, File(dir, "3000-100.bin").length())
+        assertEquals(4, delta(c0, "blocksRefused"))
+    }
+
     @Test
     fun theValidatorRules() {
         val a = Validator("\"a\"", "Mon, 01 Jan 2024 00:00:00 GMT", 10, 0)
