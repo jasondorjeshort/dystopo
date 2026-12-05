@@ -31,6 +31,13 @@ class AreaPins(
      * routing data, and pinning every tile under or over them kept the whole country's browsing); false keeps the rule below.
      */
     shallow: List<Boolean> = emptyList(),
+    /**
+     * T443h (ADR 0060, S1: "the per-cell version is the truth for `AreaPins.holds`"): the versions each cell is held at (the
+     * phone's ledger, from T443c); a cell it knows replaces the covers' versions in [versionsAt] and [holds], a cell it does not
+     * know (none yet, or a ledger being built) keeps them. Which tiles are a cover's is unchanged ([shallow] and the elevation
+     * cap included): the view says at which versions, never whether.
+     */
+    private val cells: CellVersionView = CellVersionView.NONE,
 ) {
     private class Cover(val sets: Map<Int, TileSet>, val versions: Map<String, Map<String, String>>, val demTop: Int?, val shallow: Boolean = false) {
         val maxZoom = sets.keys.maxOrNull() ?: -1
@@ -79,8 +86,24 @@ class AreaPins(
     fun versions(source: String, name: String): Set<String> = held[source]?.get(name).orEmpty()
 
     /** T95: true when a cover fetched at [version] of content [name] from [source] holds tile z/x/y. */
-    fun holds(source: String, name: String, version: String, z: Int, x: Int, y: Int): Boolean =
-        covers.any { it.versions[source]?.get(name) == version && it.holdsRoute(name, z, x, y) } // T170: `dem` past a cap is not held
+    fun holds(source: String, name: String, version: String, z: Int, x: Int, y: Int): Boolean {
+        if (cells !== CellVersionView.NONE) cellVersions(source, name, z, x, y)?.let { return version in it } // T443h
+        return covers.any { it.versions[source]?.get(name) == version && it.holdsRoute(name, z, x, y) } // T170: `dem` past a cap is not held
+    }
+
+    /**
+     * T443h: the versions of content [name] from [source] at which pinned covers hold tile z/x/y: empty when no cover holds the
+     * tile (T434's [shallow] and T170's cap kept); the cell's versions where the per-cell view knows the cell (oldest first,
+     * so the last is the one served), else the versions of the covers holding it.
+     */
+    fun versionsAt(source: String, name: String, z: Int, x: Int, y: Int): List<String> =
+        cellVersions(source, name, z, x, y) ?: covers.filter { it.holdsRoute(name, z, x, y) }.mapNotNull { it.versions[source]?.get(name) }.distinct()
+
+    /** The per-cell view's versions of tile z/x/y: null when no cover holds the tile or the view does not know its cell. */
+    private fun cellVersions(source: String, name: String, z: Int, x: Int, y: Int): List<String>? {
+        if (covers.none { it.holdsRoute(name, z, x, y) }) return null
+        return cells.held(Cells.keyOf(source, name, z, x, y))?.versions?.takeIf { it.isNotEmpty() }
+    }
 
     companion object {
         val NONE = AreaPins(emptyList())
