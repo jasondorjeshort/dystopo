@@ -19,7 +19,7 @@ import kotlin.math.min
  * The box is cut into cells (the tiles of the request's deepest zoom, or a coarser zoom when that would pass [MAX_CELLS]); a
  * cell is held by a map when the lookup has the map answer the cell (or, at the map's edge, the part of the cell inside the
  * box lies inside the map's box), and by an area when its cells hold the tile (past its depth, the tile's ancestor there). A cell is held **at the detail** when a holding of that detail or finer holds it and, when the download
- * would bring routing and place search ([Want.routing]), that holding brings them too. [Verdict.ALL] (nothing new) is every
+ * would bring routing and place search ([Ask.routing]), that holding brings them too. [Verdict.ALL] (nothing new) is every
  * cell held at the detail; the card then offers no Download of that detail and the button reads "Already on this phone".
  *
  * Details compare as the app's three ([AreaDetail]) by their least depth ([wantOf]): full is elevation and map to z14 (the
@@ -59,7 +59,7 @@ object HeldHere {
     }
 
     /** What a download would take: a detail ([AreaDetail.key]) and whether it brings routing and place search. */
-    class Want(val detail: String, val routing: Boolean)
+    class Ask(val detail: String, val routing: Boolean)
 
     enum class Verdict {
         /** Nothing on the phone (that is on) holds any of the box. */
@@ -85,7 +85,7 @@ object HeldHere {
      * and would hold part of it; [cells] counted at [zoom].
      */
     class Held(
-        val want: Want, val verdict: Verdict, val shareAtDetail: Double, val share: Double, val holders: List<Holder>, val off: List<Holder>,
+        val ask: Ask, val verdict: Verdict, val shareAtDetail: Double, val share: Double, val holders: List<Holder>, val off: List<Holder>,
         val cells: Int, val zoom: Int,
     ) {
         /** The finest holder, the one the card's line names; null when nothing is held. */
@@ -95,7 +95,7 @@ object HeldHere {
         val wholeAtDetail: Holder? get() = holders.firstOrNull { it.atDetail && it.share >= WHOLE }
 
         fun json(): Map<String, Any?> = linkedMapOf(
-            "detail" to want.detail, "routing" to want.routing, "verdict" to verdict.name.lowercase(), "shareAtDetail" to round(shareAtDetail),
+            "detail" to ask.detail, "routing" to ask.routing, "verdict" to verdict.name.lowercase(), "shareAtDetail" to round(shareAtDetail),
             "share" to round(share), "holders" to holders.map { it.json() }, "off" to off.map { it.json() }, "cells" to cells, "zoom" to zoom,
         )
     }
@@ -132,10 +132,10 @@ object HeldHere {
         else -> AreaDetail.MEDIUM.maxZoom // full and medium: the pack path's z14 (the area path's z15 is the same detail)
     }
 
-    /** What the phone holds over [box] for a download of [want], from [holdings]. */
-    fun held(box: PackBounds, want: Want, holdings: List<Holding>, maxCells: Int = MAX_CELLS): Held {
-        val wantRank = rank(want.detail)
-        var z = zoomOf(want.detail)
+    /** What the phone holds over [box] for a download of [ask], from [holdings]. */
+    fun held(box: PackBounds, ask: Ask, holdings: List<Holding>, maxCells: Int = MAX_CELLS): Held {
+        val askRank = rank(ask.detail)
+        var z = zoomOf(ask.detail)
         while (z > 0 && cellCount(box, z) > maxCells) z--
         val n = (1 shl z) - 1
         val x0 = floor(WebMercator.lonToX(box.minLon, z)).toInt().coerceIn(0, n)
@@ -165,7 +165,7 @@ object HeldHere {
                     if (!holds(lookOn[i], z, x, y, west, south, east, north)) continue
                     onCount[i]++
                     held = true
-                    if (rank(h.detail) >= wantRank && (!want.routing || h.routing)) good = true
+                    if (rank(h.detail) >= askRank && (!ask.routing || h.routing)) good = true
                 }
                 for (i in off.indices) if (holds(lookOff[i], z, x, y, west, south, east, north)) offCount[i]++
                 if (held) any++
@@ -174,7 +174,7 @@ object HeldHere {
         }
         fun holders(list: List<Holding>, counts: IntArray) = list.indices.filter { counts[it] > 0 }.map { i ->
             val h = list[i]
-            Holder(h.name, h.kind, h.detail, h.routing, counts[i].toDouble() / cells, rank(h.detail) >= wantRank && (!want.routing || h.routing))
+            Holder(h.name, h.kind, h.detail, h.routing, counts[i].toDouble() / cells, rank(h.detail) >= askRank && (!ask.routing || h.routing))
         }.sortedWith(compareByDescending<Holder> { rank(it.detail) }.thenByDescending { it.share }.thenBy { it.name })
         val share = if (cells == 0) 0.0 else any.toDouble() / cells
         val shareAt = if (cells == 0) 0.0 else atDetail.toDouble() / cells
@@ -184,7 +184,7 @@ object HeldHere {
             atDetail > 0 -> Verdict.PART
             else -> Verdict.COARSER
         }
-        return Held(want, verdict, shareAt, share, holders(on, onCount), holders(off, offCount), cells, z)
+        return Held(ask, verdict, shareAt, share, holders(on, onCount), holders(off, offCount), cells, z)
     }
 
     /**

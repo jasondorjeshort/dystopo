@@ -203,7 +203,7 @@ class OnlineOverlaySnapshotTest {
         vector, dem, routing = vector != null, off = off,
     )
     private fun held(vararg h: io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding, detail: String = "full", routing: Boolean = true) =
-        io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.packs.HeldHere.Want(detail, routing), h.toList())
+        io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.packs.HeldHere.Ask(detail, routing), h.toList())
     private fun ui(source: String, held: io.github.jasondorjeshort.dystopo.packs.HeldHere.Held?, offAhead: Boolean = false) =
         OnlineUi("online", rainier(source, offAhead), mapOf("state" to "idle"), false, direct = true, held = held)
 
@@ -266,19 +266,19 @@ class OnlineOverlaySnapshotTest {
             io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding(name, io.github.jasondorjeshort.dystopo.packs.HeldHere.Kind.AREA, b, z, z, routing = false)
         val full = area("paradise-full", io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.82, 46.80, -121.70, 46.90), 15)
         val less = area("cascades-less", io.github.jasondorjeshort.dystopo.packs.PackBounds(-123.0, 46.0, -120.0, 48.0), 13)
-        val want = OnlineUi.buttonWant(io.github.jasondorjeshort.dystopo.app.areas.regionDetail(13.0))
-        assertFalse(want.routing)
-        val inside = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, want, listOf(full, less))
+        val ask = OnlineUi.buttonAsk(io.github.jasondorjeshort.dystopo.app.areas.regionDetail(13.0))
+        assertFalse(ask.routing)
+        val inside = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, ask, listOf(full, less))
         val u = ui(OnlineService.CACHED, inside)
         assertTrue(u.offerDownload)
         assertFalse(u.downloadEnabled, "nothing new at full detail")
         assertEquals("Already on this phone", u.downloadText)
         assertEquals(listOf("paradise-full"), u.alreadyIn)
-        // What T343's want (routing on the pack path) said there: the download offered, the owner's report.
-        val before = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.app.areas.regionWant(box, "full"), listOf(full, less))
+        // What T343's ask (routing on the pack path) said there: the download offered, the owner's report.
+        val before = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.app.areas.regionAsk(box, "full"), listOf(full, less))
         assertTrue(ui(OnlineService.CACHED, before).downloadEnabled)
         // Inside the less-detail area only: a finer download is still offered, and the card says what is held.
-        val lessOnly = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, want, listOf(less))
+        val lessOnly = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, ask, listOf(less))
         assertTrue(ui(OnlineService.CACHED, lessOnly).downloadEnabled)
         assertEquals("Download this area", ui(OnlineService.CACHED, lessOnly).downloadText)
         assertEquals("On this phone at less detail, map only", io.github.jasondorjeshort.dystopo.app.areas.heldLine(lessOnly))
@@ -286,12 +286,12 @@ class OnlineOverlaySnapshotTest {
 
     @Test
     fun aRegionWantsRoutingOnlyOnThePackPath() {
-        assertTrue(io.github.jasondorjeshort.dystopo.app.areas.regionWant(box, "full").routing)
-        assertFalse(io.github.jasondorjeshort.dystopo.app.areas.regionWant(box, "medium").routing)
-        assertFalse(io.github.jasondorjeshort.dystopo.app.areas.regionWant(io.github.jasondorjeshort.dystopo.packs.PackBounds(-125.0, 42.0, -117.0, 49.0), "full").routing)
+        assertTrue(io.github.jasondorjeshort.dystopo.app.areas.regionAsk(box, "full").routing)
+        assertFalse(io.github.jasondorjeshort.dystopo.app.areas.regionAsk(box, "medium").routing)
+        assertFalse(io.github.jasondorjeshort.dystopo.app.areas.regionAsk(io.github.jasondorjeshort.dystopo.packs.PackBounds(-125.0, 42.0, -117.0, 49.0), "full").routing)
         // Part held: the card says part, at the finest holding's detail.
         val part = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(
-            io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.72, 46.85, -121.64, 46.88), io.github.jasondorjeshort.dystopo.packs.HeldHere.Want("less", false),
+            io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.72, 46.85, -121.64, 46.88), io.github.jasondorjeshort.dystopo.packs.HeldHere.Ask("less", false),
             listOf(io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding("view-1", io.github.jasondorjeshort.dystopo.packs.HeldHere.Kind.AREA,
                 io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.82, 46.80, -121.68, 46.90), 13, 13, routing = false)),
         )

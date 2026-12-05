@@ -335,7 +335,7 @@ object AreaPicker {
                     is Mode.Region -> {
                         // T343: what the phone holds over the box, per detail, worked out before the plans so the card says it first.
                         val holdings = runCatching { Areas.holdings() }.onFailure { Log.w(TAG, "holdings", it) }.getOrNull()
-                        val held = holdings?.let { h -> DETAILS.associateWith { d -> HeldHere.held(m.box, regionWant(m.box, d), h) } }
+                        val held = holdings?.let { h -> DETAILS.associateWith { d -> HeldHere.held(m.box, regionAsk(m.box, d), h) } }
                         // T153: within the server's build limits, full detail is the pack (sized at its z8 to z14); else the area path's z8 to z15.
                         if (RegionDownload.packFits(m.box)) {
                             val less = AreaDownload.plan(regionArea(m.box, AreaDetail.LESS, label), withLessDetail = false)
@@ -555,8 +555,8 @@ internal fun regionPathLine(packFits: Boolean, detail: String): String = when {
  * T343: what "Download this area" over [box] at [detail] would take, for [HeldHere]: the detail, and routing and place search
  * where it takes the pack path (full detail within the server's build limits, [regionPathLine]). Pure, tested.
  */
-internal fun regionWant(box: PackBounds, detail: String): HeldHere.Want =
-    HeldHere.Want(detail, routing = detail == DETAIL_FULL && RegionDownload.packFits(box))
+internal fun regionAsk(box: PackBounds, detail: String): HeldHere.Ask =
+    HeldHere.Ask(detail, routing = detail == DETAIL_FULL && RegionDownload.packFits(box))
 
 /** T343: "full detail", "medium detail", "less detail", "low detail" ([HeldHere.LOW]). */
 internal fun detailWords(detail: String): String = "$detail detail"
