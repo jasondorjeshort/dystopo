@@ -39,6 +39,8 @@ Size limits guide, they do not block (Hatchery ADR 0030): crossing a limit on a 
 length, or on what loads, prints one `WARN` naming the file, its size against the guideline and
 what to do next; it changes no exit code, stops no push and blocks no edit, and the report that
 runs the check quotes it.
+One project check still refuses: the board's 300-line check in the move recipe of
+`docs/tasks/README.md` stops the wave-close chore (ADR 0050, Amendment 2026-12-05: the owner kept it).
 
 - Any `docs/**/*.md`: 300 lines is the threshold where the writer asks what the doc is made of
   (Hatchery ADR 0023). Cut an inventory the rule could generate, and the record of a settled

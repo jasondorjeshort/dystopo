@@ -64,3 +64,12 @@ Predictions (the trigger scan reads these):
   to the board section it came from.
 - Prediction, check when the dated log passes 1 MB: the deferred move of `docs/PLANNING.md`'s log
   has been done by the same recipe, or a finding says why not.
+
+## Amendment 2026-12-05: the board's check still refuses
+
+Hatchery ADR 0030 (taken in the update to 173bf9c, 2026-12-05) makes every size limit in a tree that
+takes the base a guideline that warns and refuses nothing. The board's 300-line check in the move
+recipe (`docs/tasks/README.md`) is this project's own and stays a refusal: the owner, 2026-12-05, by
+multiple choice ("Keep blocking"). The board is read at every coordinator resume, and the refusal is
+what makes the wave-close chore archive closed waves instead of letting the board grow. A departure
+from the base's principle, noted in `.claude/rules/docs.md` and ADR 0038's row for that file.
