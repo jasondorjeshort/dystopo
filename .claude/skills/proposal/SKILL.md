@@ -41,7 +41,7 @@ decides.
 
 - A proposal for something humans see or touch (front end, flows, wording, visuals) is still written,
   but the decision waits for the owner; say so in the recommendation.
-- Aim under 300 lines; depth goes into options, not prose. Proposals are exempt from the 300-line cap.
+- Aim under 300 lines; depth goes into options, not prose. Proposals are exempt from the 300-line guideline.
 - Skip the critic only for a reversal of an existing ADR that the owner has explicitly asked for;
   record it with the `adr` skill as a supersession.
 - A task whose Owns line is "decided in the task after the comparison" writes the proposal first and

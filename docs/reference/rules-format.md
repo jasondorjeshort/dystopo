@@ -9,11 +9,12 @@ A rule file here is loaded only when Claude reads, writes or edits a file matchi
 frontmatter (a YAML list of globs; see https://code.claude.com/docs/en/memory). That makes rules the
 right place for conventions that matter in one part of the tree and would be noise everywhere else.
 A rule file without `paths:` loads on every session like `CLAUDE.md`; do not do that here. From the
-Hatchery base (ADR 0020).
+Hatchery base (ADR 0020); the base's own copy, with its example rule and what is unverified, is
+`docs/hatchery/reference/claude-rules.md` (Hatchery ADR 0030 item 10). This file keeps the rules table.
 
 | File | Paths | What |
 |---|---|---|
-| `docs.md` | `docs/**`, `CLAUDE.md` | Where a piece of text goes, size caps and exemptions, indexes, frontmatter |
+| `docs.md` | `docs/**`, `CLAUDE.md` | Where a piece of text goes, size guidelines and exemptions, indexes, frontmatter |
 | `kotlin.md` | `**/*.kt`, `**/*.kts` | Platform boundaries, geodata conventions, tests and goldens, devtool and route conventions |
 | `trackdb.md` | the SQLDelight schema | Track database migrations, step by step |
 | `android.md` | `androidApp/**`, `tools/android[-_]*`, `tools/test_android_*`, `tools/sign-release.ps1`, `.github/workflows/release.yml` | Loopback token and debug routes, driving the app, no Wi-Fi gates, units, publishing |

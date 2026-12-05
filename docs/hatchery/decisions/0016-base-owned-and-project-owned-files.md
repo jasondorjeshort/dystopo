@@ -1,7 +1,11 @@
 # 0016. Base-owned and project-owned files: an update touches nothing the project wrote
 
 Date: 2026-10-17
-Status: accepted
+Status: accepted, superseded in part by 0030
+
+Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: `CLAUDE.md`'s 40 lines, the 190
+it loads and the agreement's 150 (`A1`) are guidelines that print a `WARN`; `--claude-check` still
+fails on its structure lines (item 4). Ownership, the import lines and the update stand.
 
 Record: proposal `../proposals/0016-base-owned-and-project-owned-files.md` (recommendation E with
 the agreement half of A; the three owner questions decided 2026-10-17), `../proposals/0016-critic-review.md`

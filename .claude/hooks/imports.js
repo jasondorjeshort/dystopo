@@ -19,6 +19,8 @@
 // a mismatch is a fix here.
 //
 // parse(text) -> [{ line, token }]  line 1-based, token without the @.
+// fenceOf(line) -> { ch, len, rest } for a fence opener or closer line, else null: the fence rule,
+//   which handoff-map.js and policy.js use to find the map marker line outside fences (ADR 0030).
 // resolve(root, file, opts) -> [{ file, line, token, target, outside, exists, isDir, hop }] for every
 //   import reached from file (repo-relative, forward slashes) within opts.hops (default 4), each file
 //   read once, breadth first. target is repo-relative with forward slashes; when outside is true it
@@ -143,4 +145,4 @@ function resolve(root, file, opts) {
   return out;
 }
 
-module.exports = { parse, resolve, absOf, HOPS };
+module.exports = { parse, resolve, absOf, fenceOf, HOPS };

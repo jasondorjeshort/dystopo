@@ -1,7 +1,12 @@
 # 0023. The 300-line doc cap becomes a threshold that demands a reason
 
 Date: 2026-11-03
-Status: accepted
+Status: accepted, superseded in part by 0030
+
+Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: a doc over 300 lines without
+the marker prints a `WARN` at pusher check 7 and no longer fails it (item 3), and the handoff caps
+and the `CLAUDE.md` caps do not stay hard: every size is a guideline. The threshold, the question
+it asks, the marker and `edit.capExempt` stand.
 
 Record: no proposal; the coordinator's research and the owner's wording, 2026-11-03. Supersedes ADR
 0002 in part: the 300-line cap on `docs/**/*.md` (Decision, "File shapes and caps"; Consequences, the

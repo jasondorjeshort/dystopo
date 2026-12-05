@@ -30,7 +30,7 @@
     "usage.fiveHour.finish": {"type":"percentOrNull","default":null},
     "usage.fiveHour.hold": {"type":"percentOrNull","default":null},
     "usage.hold": {"type":"percent","default":50},
-    "usage.holdAdvice": {"type":"text","default":"Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report."},
+    "usage.holdAdvice": {"type":"text","default":"Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report; what follows per meter: .claude/skills/handoff/hold.md."},
     "usage.overrideEnv": {"type":"envNameOrNull","default":null},
     "usage.pool": {"type":"pool","default":null},
     "usage.sevenDay.deny": {"type":"percentOrNull","default":null},

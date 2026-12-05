@@ -34,14 +34,17 @@
 // CLAUDE_CONFIG_DIR unless the case sets it to a scratch dir. Every case names
 // its policy file through HOOK_POLICY_FILE: the Hatchery fixture, an example, none, or a scratch
 // file. No file of the repository is read except to check that policy.json loads, in F1 the
-// files .claude/hooks/fitness.json names, in O1 the tracked paths against ownership.json and in A1
-// the files under .claude/agreement/ (both skipped where a hatchery remote exists, ADR 0016), in
+// files .claude/hooks/fitness.json names, in O1 the tracked paths against ownership.json, in A1
+// the files under .claude/agreement/, in A2 usage-gating.md and hold.md, and in A3 those under
+// .claude/rules/ (all skipped where a hatchery remote exists, ADR 0016), in
 // CB1 the authors and committers of main against policy.json (skipped likewise, and in a tree with
 // a Hatchery base line, ADR 0019 and this project's ADR 0037),
 // policy.js and imports.js, copied into the O cases' scratch repositories, and in groups H, HS and SL
 // .claude/settings.json, whose every command is run from a subfolder, and .claude/statusline.js;
 // ~/.claude is never touched. Group GI covers git.integrate (pull, merge and rebase apart from commit).
 // Groups IM (imports.js), CL (policy.js --claude-check) and O (ownership.js) cover ADR 0016's code;
+// group HM covers handoff-map.js (ADR 0030) on scratch trees, HM12 reading the constants of
+// handoff-map.js and policy.js themselves, and PH18 to PH29 the hook's side of the generated map;
 // group Q covers queue-list.js and post-edit's marker switch (ADR 0017), on scratch trees, with a
 // scratch copy of the hooks whose queue-list.js throws (Q13); group PV covers privacy-scan.js, rule
 // 20 and the pre-push hook (ADR 0018) on scratch repositories with bare remotes, every guard run
@@ -1191,7 +1194,7 @@ const write = (rel, text) => {
 const lines = (n, prefix) => Array.from({ length: n }, (_, i) => `${prefix || 'line'} ${i + 1}\n`).join('');
 
 // The post-edit warning for a docs/**/*.md over the 300 threshold without [length:] (ADR 0023).
-const overDoc = (rel, n) => `post-edit: ${rel} is ${n} lines, over the 300-line threshold without [length: <reason>] (ADR 0023, .claude/rules/docs.md). Ask what the doc is made of: cut an inventory or a settled deliberation, move rationale or a phase only some runs use one level deep; if it is one procedure read start to finish, or its length is the exact commands and checks a pass needs, put [length: <reason>] in its first 10 lines. Without it the pusher will refuse to push.`;
+const overDoc = (rel, n) => `post-edit: ${rel} is ${n} lines, over the 300-line threshold without [length: <reason>] (ADR 0023, .claude/rules/docs.md). Ask what the doc is made of: cut an inventory or a settled deliberation, move rationale or a phase only some runs use one level deep; if it is one procedure read start to finish, or its length is the exact commands and checks a pass needs, put [length: <reason>] in its first 10 lines. Nothing refuses it; the pusher reports it.`;
 // A 301-line reference doc whose line 7 (after frontmatter, title and a blank) is mark.
 const markedDoc = (mark) => `---\nverified: 2026-10-11\nsource: observed\n---\n# Long\n\n${mark}\n${lines(294)}`;
 write('docs/reference/README.md', '# Reference\n\n| `big.md` | `clean.md` | `noverified.md` | `marked.md` | `blankmark.md` | `latemark.md` |\n');
@@ -1235,7 +1238,7 @@ const P = [
   ['P01', '301-line docs/reference file', absOf('docs/reference/big.md'),
     overDoc('docs/reference/big.md', 301)],
   ['P02', '41-line docs/HANDOFF.md', absOf('docs/HANDOFF.md'),
-    'post-edit: docs/HANDOFF.md is 41 lines; cap is 40. Move detail to docs/ideas/ or a finding.'],
+    'post-edit: docs/HANDOFF.md is 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).'],
   ['P03', 'findings file without frontmatter', absOf('docs/findings/2026-01-01-nofm.md'),
     'post-edit: docs/findings/2026-01-01-nofm.md lacks finding frontmatter (date, status, area). See the finding skill.'],
   ['P04', 'clean reference file', absOf('docs/reference/clean.md'), null],
@@ -1255,8 +1258,8 @@ const P = [
   ['PX08', 'non-doc file, empty formatter table', absOf('src/app.txt'), null],
   ['PX09', 'malformed stdin', '(n/a)', null, 'not json'],
   ['PX10', 'formatter that succeeds', absOf('src/app.txt'), null, null, fmtOk],
-  ['PX12', '41-line CLAUDE.md (cap 40, ADR 0016)', absOf('CLAUDE.md'),
-    'FAIL CLAUDE.md: 41 lines, cap 40; lift: edit.capExempt naming CLAUDE.md'],
+  ['PX12', '41-line CLAUDE.md (guideline 40, ADR 0016, ADR 0030)', absOf('CLAUDE.md'),
+    'WARN CLAUDE.md: 41 lines; guideline 40. Move a rule to the agreement or project file it belongs in, a fact to docs/reference/; silence: edit.capExempt naming CLAUDE.md'],
   ['PX13', '40-line CLAUDE.md at another root', absOf('root40/CLAUDE.md'), null, null, null, null, absOf('root40')],
   ['PX14', '41-line CLAUDE.md below the root', absOf('src/CLAUDE.md'), null],
   // ADR 0023: the 300 threshold and its [length: <reason>] marker; the SKILL.md 500 warning.
@@ -1409,29 +1412,60 @@ if (process.platform !== 'win32') {
   }
 }
 
-// ---------- post-edit: the handoff paths (ADR 0014) ----------
+// ---------- the generated handoff map: shared fixtures (ADR 0030; 0030-handoff-map.md) ----------
+// The marker line as the sibling gives it (section 1); HM12 keeps it equal to handoff-map.js's.
+const MAP_MARKER = "Streams (generated by node .claude/hooks/handoff-map.js from each stream's Summary: line; edit the stream, not the lines below):";
+// A map head: title, a blank, the state line, extra (lines ending in \n), a blank, the marker.
+const genMapHead = (extra) => `# Handoff\n\nCoordinator state. Subagents follow their brief, not this file.\n${extra || ''}\n${MAP_MARKER}\n`;
+// A map whose block holds the given stream lines, as handoff-map.js writes it.
+const genMap = (...streamLines) => genMapHead() + (streamLines.length ? `\n${streamLines.join('\n\n')}\n` : '');
+// text padded with lines of filler to exactly n bytes (lines of at most 400 bytes).
+const sized = (n, text) => {
+  let out = text;
+  while (Buffer.byteLength(out) + 400 <= n) out += `${'f'.repeat(399)}\n`;
+  const r = n - Buffer.byteLength(out);
+  return r > 0 ? `${out}${'f'.repeat(r - 1)}\n` : out;
+};
+// A stream file whose Summary: is line 4, then extra, padded to size bytes when size is given.
+const streamOf = (summary, extra, size) => {
+  const t = `# S\n\nUpdated: 2026-12-04 by main session\nSummary: ${summary}\n\n## Now\n- work\n${extra || ''}`;
+  return size === undefined ? t : sized(size, t);
+};
+const REGEN = 'post-edit: docs/HANDOFF.md stream lines regenerated from the streams (handoff-map.js); Read it again before editing it.';
+const writeTree = (root, files) => {
+  for (const [rel, text] of Object.entries(files)) {
+    const f = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+  }
+};
+const readMap = (root) => { try { return fs.readFileSync(path.join(root, 'docs', 'HANDOFF.md'), 'utf8'); } catch (_) { return null; } };
+const mapIs = (want) => (root) => { const got = readMap(root); return got === want || `docs/HANDOFF.md is ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`; };
+
+// ---------- post-edit: the handoff paths (ADR 0014, ADR 0030) ----------
 // Each case builds its own scratch root (ph-<id>) so the P cases above keep their tree. A case is
-// [id, label, files { relative path: contents }, edited file, expected messages (joined with \n) or null].
+// [id, label, files { relative path: contents }, edited file, expected messages (joined with \n) or null,
+// optionally a check of the tree after the run (true or a reason)].
 // Messages are checked as a whole, so a stray extra warning fails the case.
 {
   const mapOf = (...imports) => `# Handoff\n\nCoordinator state.\n${imports.join('\n')}\n`;
   const PH = [
     ['PH01', '41-line docs/handoff stream warns with its path and 40',
       { 'docs/HANDOFF.md': mapOf('@handoff/x.md'), 'docs/handoff/x.md': lines(41) }, 'docs/handoff/x.md',
-      'post-edit: docs/handoff/x.md is 41 lines; cap is 40. Move detail to docs/ideas/ or a finding.'],
+      'post-edit: docs/handoff/x.md is 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).'],
     ['PH02', '40-line stream is silent',
       { 'docs/HANDOFF.md': mapOf('@handoff/x.md'), 'docs/handoff/x.md': lines(40) }, 'docs/handoff/x.md', null],
     ['PH03', 'map plus streams totalling 121 warns the total and 120',
       { 'docs/HANDOFF.md': mapOf('@handoff/a.md', '@handoff/b.md', '@handoff/c.md') + lines(34, 'm'), 'docs/handoff/a.md': lines(40), 'docs/handoff/b.md': lines(40), 'docs/handoff/c.md': lines(1) },
       'docs/HANDOFF.md',
-      'post-edit: the handoff loads 121 lines in total (docs/HANDOFF.md plus docs/handoff/*.md); cap is 120. Close a stream or trim.'],
+      'post-edit: the handoff loads 121 lines in total (docs/HANDOFF.md plus docs/handoff/*.md); guideline 120. Close a stream or trim.'],
     ['PH04', 'map plus streams totalling 120 is silent',
       { 'docs/HANDOFF.md': mapOf('@handoff/a.md', '@handoff/b.md') + lines(35, 'm'), 'docs/handoff/a.md': lines(40), 'docs/handoff/b.md': lines(40) },
       'docs/HANDOFF.md', null],
     ['PH05', 'editing a stream also checks the total',
       { 'docs/HANDOFF.md': mapOf('@handoff/a.md', '@handoff/b.md', '@handoff/c.md') + lines(34, 'm'), 'docs/handoff/a.md': lines(40), 'docs/handoff/b.md': lines(40), 'docs/handoff/c.md': lines(1) },
       'docs/handoff/a.md',
-      'post-edit: the handoff loads 121 lines in total (docs/HANDOFF.md plus docs/handoff/*.md); cap is 120. Close a stream or trim.'],
+      'post-edit: the handoff loads 121 lines in total (docs/HANDOFF.md plus docs/handoff/*.md); guideline 120. Close a stream or trim.'],
     ['PH06', 'a stream the map does not import warns',
       { 'docs/HANDOFF.md': mapOf('@handoff/y.md'), 'docs/handoff/x.md': lines(3), 'docs/handoff/y.md': lines(3) }, 'docs/handoff/x.md',
       'post-edit: docs/handoff/x.md is not imported by docs/HANDOFF.md. Add the line @handoff/x.md or delete the file.'],
@@ -1462,8 +1496,62 @@ if (process.platform !== 'win32') {
     ['PH16', 'a map line @handoff/x.md inside a fence does not list x.md',
       { 'docs/HANDOFF.md': '# Handoff\n\n```\n@handoff/x.md\n```\n', 'docs/handoff/x.md': lines(3) }, 'docs/handoff/x.md',
       'post-edit: docs/handoff/x.md is not imported by docs/HANDOFF.md. Add the line @handoff/x.md or delete the file.'],
+    // ADR 0030: the generated map (0030-handoff-map.md, sections 1 to 3).
+    ['PH18', 'a stream edit in a marker tree regenerates the block and says so',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/x.md': streamOf('active; the x work') }, 'docs/handoff/x.md', REGEN,
+      mapIs(genMap('- `docs/handoff/x.md`: active; the x work'))],
+    ['PH19', 'the block is sorted by name in byte order, a blank line between lines',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/b.md': streamOf('idle; b'), 'docs/handoff/a.md': streamOf('blocked; a waits on the fleet'), 'docs/handoff/Z.md': streamOf('active; capital Z') },
+      'docs/handoff/a.md', REGEN,
+      mapIs(genMap('- `docs/handoff/Z.md`: active; capital Z', '- `docs/handoff/a.md`: blocked; a waits on the fleet', '- `docs/handoff/b.md`: idle; b'))],
+    ['PH20', 'a Waiting: line adds the suffix; Waiting: none, None. and an empty one do not',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/a.md': streamOf('active; a', 'Waiting: may the freeze start?\n'), 'docs/handoff/b.md': streamOf('active; b', 'Waiting: none\n'),
+        'docs/handoff/c.md': streamOf('waiting on owner; c', 'Waiting: None.\n'), 'docs/handoff/d.md': streamOf('active; d', 'Waiting:   \n') },
+      'docs/handoff/a.md', REGEN,
+      mapIs(genMap('- `docs/handoff/a.md`: active; a [owner question]', '- `docs/handoff/b.md`: active; b', '- `docs/handoff/c.md`: waiting on owner; c', '- `docs/handoff/d.md`: active; d'))],
+    ['PH21', 'no Summary: in the first six lines shows ? and warns',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/x.md': '# X\n\nUpdated: 2026-12-04 by main session\n\n## Now\n- one\nSummary: active; too late\n' }, 'docs/handoff/x.md',
+      `WARN docs/handoff/x.md: no Summary: line in its first 6 lines; the map shows ?. Add: Summary: <state>; <what the stream is for or waits on>\n${REGEN}`,
+      mapIs(genMap('- `docs/handoff/x.md`: ?'))],
+    ['PH22', 'a fifth state shows ? and warns',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/x.md': streamOf('paused; x') }, 'docs/handoff/x.md',
+      `WARN docs/handoff/x.md: Summary state "paused" is not one of active, waiting on owner, blocked, idle; the map shows ?\n${REGEN}`,
+      mapIs(genMap('- `docs/handoff/x.md`: ?'))],
+    ['PH23', 'an @ in the summary (here in a code span) shows ? and warns',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/x.md': streamOf('active; see `@handoff/y.md`') }, 'docs/handoff/x.md',
+      `WARN docs/handoff/x.md: Summary holds an @, which the map would import; the map shows ?\n${REGEN}`,
+      mapIs(genMap('- `docs/handoff/x.md`: ?'))],
+    ['PH24', 'a summary of 121 characters warns; the line is still generated',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/x.md': streamOf(`active; ${'c'.repeat(113)}`) }, 'docs/handoff/x.md',
+      `WARN docs/handoff/x.md: Summary is 121 characters; guideline 120. Say what the stream is for or waits on; the rest belongs in Now.\n${REGEN}`,
+      mapIs(genMap(`- \`docs/handoff/x.md\`: active; ${'c'.repeat(113)}`))],
+    ['PH25', 'a map without the marker is never written, and its streams get no Summary: warning',
+      { 'docs/HANDOFF.md': mapOf('@handoff/x.md'), 'docs/handoff/x.md': streamOf('paused; x') }, 'docs/handoff/x.md', null,
+      mapIs(mapOf('@handoff/x.md'))],
+    ['PH26', 'a stream of 6,001 bytes warns the trim text',
+      { 'docs/HANDOFF.md': genMap('- `docs/handoff/x.md`: active; x'), 'docs/handoff/x.md': streamOf('active; x', '', 6001) }, 'docs/handoff/x.md',
+      'WARN docs/handoff/x.md: 6001 bytes; guideline 6000. Trim: done work out (git has it), evidence to a finding, standing facts to docs/reference/, later work to docs/ideas/ (.claude/skills/handoff/size.md).'],
+    ['PH26b', 'a stream of 12,001 bytes warns the split text',
+      { 'docs/HANDOFF.md': genMap('- `docs/handoff/x.md`: active; x'), 'docs/handoff/x.md': streamOf('active; x', '', 12001) }, 'docs/handoff/x.md',
+      'WARN docs/handoff/x.md: 12001 bytes; guideline 6000, split point 12000. Split it by workstream, or move its dated record to docs/reference/ and findings (.claude/skills/handoff/size.md).'],
+    ['PH26c', 'a stream of 6,000 bytes is silent',
+      { 'docs/HANDOFF.md': genMap('- `docs/handoff/x.md`: active; x'), 'docs/handoff/x.md': streamOf('active; x', '', 6000) }, 'docs/handoff/x.md', null],
+    ['PH27', 'a single-file map of 4,800 bytes warns what it loads (the hook speaks from four fifths)',
+      { 'docs/HANDOFF.md': sized(4800, '# Handoff\n\n') }, 'docs/HANDOFF.md',
+      'WARN docs/HANDOFF.md: loads 4800 bytes; guideline 6000. Close finished streams, shorten Summary: clauses, or trim the single file (.claude/skills/handoff/size.md).'],
+    ['PH27b', 'the same at 4,799 bytes is silent',
+      { 'docs/HANDOFF.md': sized(4799, '# Handoff\n\n') }, 'docs/HANDOFF.md', null],
+    ['PH27c', 'an @ map loading 4,800 bytes with its stream names the migration',
+      { 'docs/HANDOFF.md': mapOf('@handoff/x.md'), 'docs/handoff/x.md': sized(4800 - Buffer.byteLength(mapOf('@handoff/x.md')), '# X\n') }, 'docs/handoff/x.md',
+      'WARN docs/HANDOFF.md: loads 4800 bytes with the 1 files it imports; guideline 6000. Replace @handoff/ lines by the generated block (.claude/skills/handoff/split.md, Migrate).'],
+    ['PH28', 'a marker map listing 30 streams of 40 lines prints no 40 and no total',
+      Object.assign({ 'docs/HANDOFF.md': genMap() }, ...Array.from({ length: 30 }, (_, i) => ({ [`docs/handoff/s${String(i).padStart(2, '0')}.md`]: `# S\nSummary: active; stream ${i}\n${lines(38)}` }))),
+      'docs/HANDOFF.md', REGEN],
+    ['PH29', 'a marker map with 41 hand-written lines warns its 40',
+      { 'docs/HANDOFF.md': `${genMapHead(lines(36, 'm'))}\n- \`docs/handoff/x.md\`: active; x\n`, 'docs/handoff/x.md': streamOf('active; x') }, 'docs/HANDOFF.md',
+      'post-edit: docs/HANDOFF.md is 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).'],
   ];
-  for (const [id, label, files, edited, expect] of PH) {
+  for (const [id, label, files, edited, expect, after] of PH) {
     if (!selected(id)) continue;
     const root = path.join(scratch, `ph-${id}`);
     for (const [rel, text] of Object.entries(files)) {
@@ -1482,7 +1570,134 @@ if (process.platform !== 'win32') {
       ok = !!d && d.event === 'PostToolUse' && d.context === expect;
       detail = `expected additionalContext ${JSON.stringify(expect)}`;
     }
+    if (ok && after) {
+      const v = after(root);
+      ok = v === true;
+      if (!ok) detail = v;
+    }
     report(id, `${label} -> ${expect === null ? 'no output' : 'message'}`, ok, detail, r.stdout);
+  }
+  // A map the hook cannot write (read-only) stays stale; the hook says so and still exits 0. SKIPs
+  // where a read-only file stays writable (running as root).
+  if (selected('PH30')) {
+    const root = path.join(scratch, 'ph-PH30');
+    const map = genMap('- `docs/handoff/a.md`: active; a');
+    writeTree(root, { 'docs/HANDOFF.md': map, 'docs/handoff/a.md': streamOf('active; a'), 'docs/handoff/b.md': streamOf('active; b, new') });
+    const mapFile = path.join(root, 'docs', 'HANDOFF.md');
+    fs.chmodSync(mapFile, 0o444);
+    let writable = false;
+    try { fs.closeSync(fs.openSync(mapFile, 'r+')); writable = true; } catch (_) { /* read-only, as wanted */ }
+    if (writable) {
+      skipped++; noteGroup('PH30'); process.stdout.write('SKIP PH30 a read-only file stays writable here (root?)\n');
+    } else {
+      const stdin = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: path.join(root, 'docs', 'handoff', 'b.md') } });
+      const r = run('post-edit', stdin, envWith({ HOOK_POLICY_FILE: POLICIES.hatchery }));
+      const d = parseDecision(r.stdout);
+      const want = /^post-edit: handoff-map: cannot write docs\/HANDOFF\.md \(E[A-Z]+\); its stream lines were not regenerated\. Fix that, then run: node \.claude\/hooks\/handoff-map\.js$/;
+      const ok = r.code === 0 && !!d && want.test(d.context || '') && readMap(root) === map;
+      report('PH30', 'a read-only map: the hook prints why it could not regenerate, exit 0, map unchanged', ok,
+        `exit ${r.code}, context ${JSON.stringify(d && d.context)}`, r.stdout);
+    }
+    fs.chmodSync(mapFile, 0o644);
+  }
+}
+
+// ---------- handoff-map.js, the map generator (group HM; ADR 0030, 0030-handoff-map.md section 2) ----------
+// Each case runs the script as a child process on its own scratch root (hm-<id>), from that root
+// unless the case passes the root as an argument. [id, label, files, args, expected exit, expected
+// stdout, a check of the tree (true or a reason) or null]. Stdout is compared whole.
+{
+  const MAP_JS = path.join(HOOKS, 'handoff-map.js');
+  const runMap = (root, args, cwd) => spawnSync(NODE, [MAP_JS, ...args], { cwd: cwd || root, encoding: 'utf8', timeout: 30000, env: envWith({}) });
+  const two = { 'docs/handoff/a.md': streamOf('active; a', 'Waiting: which host?\n'), 'docs/handoff/b.md': streamOf('idle; b') };
+  const twoMap = genMap('- `docs/handoff/a.md`: active; a [owner question]', '- `docs/handoff/b.md`: idle; b');
+  const STALE = (f) => `WARN docs/HANDOFF.md: the line for docs/handoff/${f} is not what the stream generates; run: node .claude/hooks/handoff-map.js\n`;
+  const untouched = (want) => mapIs(want);
+  const crlf = (s) => s.replace(/\n/g, '\r\n');
+  // A head quoting the marker line in a fenced block, with hand-written text after the fence.
+  const FENCED_HEAD = `# Handoff\n\nThe map ends like this:\n\n\`\`\`\n${MAP_MARKER}\n\n- \`docs/handoff/x.md\`: active; x\n\`\`\`\n\nHand-written text after the fence that must survive.\n\n`;
+  const HM = [
+    ['HM01', 'write mode rewrites a stale block and prints the count', Object.assign({ 'docs/HANDOFF.md': genMap('- `docs/handoff/a.md`: old') }, two), [], 0,
+      'handoff-map: 2 streams, map rewritten\n', mapIs(twoMap)],
+    ['HM02', 'a second run prints unchanged', Object.assign({ 'docs/HANDOFF.md': twoMap }, two), [], 0,
+      'handoff-map: 2 streams, unchanged\n', mapIs(twoMap)],
+    ['HM03', 'no marker: nothing written, the Migrate pointer', Object.assign({ 'docs/HANDOFF.md': '# Handoff\n\n@handoff/a.md\n' }, two), [], 0,
+      'handoff-map: docs/HANDOFF.md has no "Streams (generated by" line; nothing written (.claude/skills/handoff/split.md, Migrate)\n', untouched('# Handoff\n\n@handoff/a.md\n')],
+    ['HM04', '--check on a stale line: the WARN, 1 stale, exit 0, nothing written',
+      Object.assign({ 'docs/HANDOFF.md': genMap('- `docs/handoff/a.md`: active; a [owner question]', '- `docs/handoff/b.md`: active; b') }, two), ['--check'], 0,
+      `${STALE('b.md')}handoff-map: 2 streams, 1 stale\n`, untouched(genMap('- `docs/handoff/a.md`: active; a [owner question]', '- `docs/handoff/b.md`: active; b'))],
+    ['HM05', '--check: a deleted stream still in the block is stale',
+      Object.assign({ 'docs/HANDOFF.md': genMap('- `docs/handoff/a.md`: active; a [owner question]', '- `docs/handoff/b.md`: idle; b', '- `docs/handoff/gone.md`: active; gone') }, two), ['--check'], 0,
+      `${STALE('gone.md')}handoff-map: 2 streams, 1 stale\n`, null],
+    ['HM06', 'a CRLF map stays CRLF', Object.assign({ 'docs/HANDOFF.md': crlf(genMap()) }, two), [], 0,
+      'handoff-map: 2 streams, map rewritten\n', mapIs(crlf(twoMap))],
+    // The last stream closed by git rm takes the directory with it: with the marker, zero streams.
+    ['HM07', 'marker, no docs/handoff/ (last stream closed): the leftover line goes', { 'docs/HANDOFF.md': genMap('- `docs/handoff/gone.md`: active; gone [owner question]') }, [], 0,
+      'handoff-map: 0 streams, map rewritten\n', mapIs(genMap())],
+    ['HM07b', '--check, marker, no docs/handoff/: the leftover line is stale', { 'docs/HANDOFF.md': genMap('- `docs/handoff/gone.md`: active; gone [owner question]') }, ['--check'], 0,
+      `${STALE('gone.md')}handoff-map: 0 streams, 1 stale\n`, null],
+    ['HM07c', 'no marker and no docs/handoff/: nothing to do', { 'docs/HANDOFF.md': '# Handoff\n\n## Now\n' }, [], 0,
+      'handoff-map: no docs/handoff/; nothing to do\n', mapIs('# Handoff\n\n## Now\n')],
+    ['HM08', 'docs/HANDOFF.md unreadable (a directory): exit 1, the reason on stderr, nothing on stdout but warnings',
+      Object.assign({ 'docs/HANDOFF.md/x': 'x\n' }, two), [], 1, '', null],
+    ['HM09', '--check: text below the marker that is not a stream line warns once, never stale',
+      Object.assign({ 'docs/HANDOFF.md': `${twoMap}\nA note someone typed here.\nAnd another.\n` }, two), ['--check'], 0,
+      'WARN docs/HANDOFF.md: text below the marker line is not a stream line; the next run overwrites it\nhandoff-map: 2 streams, 0 stale\n', null],
+    ['HM10', 'the root as an argument, run from elsewhere; the stream warnings print before the last line',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/x.md': streamOf('paused; x') }, ['<root>'], 0,
+      'WARN docs/handoff/x.md: Summary state "paused" is not one of active, waiting on owner, blocked, idle; the map shows ?\nhandoff-map: 1 streams, map rewritten\n',
+      mapIs(genMap('- `docs/handoff/x.md`: ?'))],
+    ['HM11', 'an unknown flag is a usage error, exit 2', Object.assign({ 'docs/HANDOFF.md': genMap() }, two), ['--chek'], 2, '', mapIs(genMap())],
+    ['HM13', '--check without the marker: no generated block, exit 0', Object.assign({ 'docs/HANDOFF.md': '# Handoff\n' }, two), ['--check'], 0,
+      'handoff-map: no generated block\n', null],
+    ['HM14', 'the marker as the last line without a newline gets one, then the block',
+      Object.assign({ 'docs/HANDOFF.md': genMap().slice(0, -1) }, two), [], 0, 'handoff-map: 2 streams, map rewritten\n', mapIs(twoMap)],
+    // A marker line inside a fenced block (a quoted example) is not the marker: the text after the
+    // fence is the owner's and must survive.
+    ['HM15', 'a marker line inside a fenced block above the real one is skipped; the text after the fence survives',
+      Object.assign({ 'docs/HANDOFF.md': `${FENCED_HEAD}${MAP_MARKER}\n` }, two), [], 0, 'handoff-map: 2 streams, map rewritten\n',
+      mapIs(`${FENCED_HEAD}${MAP_MARKER}\n\n- \`docs/handoff/a.md\`: active; a [owner question]\n\n- \`docs/handoff/b.md\`: idle; b\n`)],
+    ['HM16', 'Waiting: the bold and list-item spellings ask; the conventional empties do not; a bare Waiting: over bullets and a Waiting heading warn',
+      { 'docs/HANDOFF.md': genMap(),
+        'docs/handoff/a.md': streamOf('active; a', '**Waiting:** may we ship?\n'), 'docs/handoff/b.md': streamOf('active; b', '- Waiting: which host?\n'),
+        'docs/handoff/c.md': streamOf('active; c', '**Waiting**: the wording\n'),
+        'docs/handoff/d.md': streamOf('active; d', 'Waiting: (none)\n- Waiting: n/a.\nWaiting: -\n**Waiting:** Nothing\nWaiting: none yet\nWaiting: NONE.\nWaiting:\n'),
+        'docs/handoff/e.md': streamOf('active; e', 'Waiting:\n- may we ship?\n'), 'docs/handoff/f.md': streamOf('active; f', '\n## Waiting\n\nMay we ship?\n'),
+        'docs/handoff/g.md': streamOf('active; g', '```\nWaiting: an example in a fence\n```\n') },
+      [], 0,
+      'WARN docs/handoff/e.md: a bare Waiting: line is followed by indented or bulleted lines, which the map does not read; it shows no [owner question]. Put the question on the Waiting: line itself.\n' +
+        'WARN docs/handoff/f.md: a Waiting heading holds what the map does not read; it shows no [owner question]. Put the question on one Waiting: line instead.\n' +
+        'handoff-map: 7 streams, map rewritten\n',
+      mapIs(genMap('- `docs/handoff/a.md`: active; a [owner question]', '- `docs/handoff/b.md`: active; b [owner question]', '- `docs/handoff/c.md`: active; c [owner question]',
+        '- `docs/handoff/d.md`: active; d', '- `docs/handoff/e.md`: active; e', '- `docs/handoff/f.md`: active; f', '- `docs/handoff/g.md`: active; g'))],
+    ['HM17', 'Summary: spacing around the separator is normalised, not a missing clause',
+      { 'docs/HANDOFF.md': genMap(), 'docs/handoff/a.md': '# A\nSummary:  active; two spaces\n', 'docs/handoff/b.md': '# B\nSummary: blocked;no space\n', 'docs/handoff/c.md': '# C\nSummary: idle;\n' },
+      [], 0, 'WARN docs/handoff/c.md: Summary has no clause after "idle; "; the map shows ?. Add: Summary: <state>; <what the stream is for or waits on>\nhandoff-map: 3 streams, map rewritten\n',
+      mapIs(genMap('- `docs/handoff/a.md`: active; two spaces', '- `docs/handoff/b.md`: blocked; no space', '- `docs/handoff/c.md`: ?'))],
+  ];
+  for (const [id, label, files, args, code, expect, after] of HM) {
+    if (!selected(id)) continue;
+    const root = path.join(scratch, `hm-${id}`);
+    writeTree(root, files);
+    const elsewhere = args.includes('<root>');
+    const r = runMap(root, args.map((a) => (a === '<root>' ? root : a)), elsewhere ? scratch : root);
+    let ok = r.status === code && (r.stdout || '') === expect;
+    let detail = `exit ${r.status}, expected ${code}; stdout ${JSON.stringify(r.stdout)}, expected ${JSON.stringify(expect)}; stderr ${JSON.stringify(r.stderr)}`;
+    if (ok && code === 1) { ok = /^handoff-map: cannot read docs\/HANDOFF\.md \(E[A-Z]+\)\n$/.test(r.stderr || ''); detail = `stderr ${JSON.stringify(r.stderr)}`; }
+    if (ok && code === 2) { ok = /^handoff-map: unknown flag --chek\nusage: /.test(r.stderr || ''); detail = `stderr ${JSON.stringify(r.stderr)}`; }
+    if (ok && after) { const v = after(root); ok = v === true; if (!ok) detail = v; }
+    report(id, `handoff-map.js ${args.join(' ')}: ${label} -> exit ${code}`, ok, detail, r.stdout);
+  }
+  // The marker policy.js keeps as a fallback and the one the sibling gives are handoff-map.js's.
+  if (selected('HM12')) {
+    let hm = null;
+    try { hm = require(MAP_JS); } catch (e) { hm = { error: e.message }; }
+    const pol = fs.readFileSync(path.join(HOOKS, 'policy.js'), 'utf8');
+    const ok = !!hm && hm.MARKER === MAP_MARKER && MAP_MARKER.startsWith(hm.MARKER_PREFIX) &&
+      pol.includes(`const MAP_MARKER_PREFIX = '${hm.MARKER_PREFIX}';`) &&
+      JSON.stringify(hm.STATES) === JSON.stringify(['active', 'waiting on owner', 'blocked', 'idle']) && hm.SUFFIX === ' [owner question]';
+    report('HM12', 'the promised constants: the marker line, its prefix (and policy.js\'s copy), the four states, the suffix', ok,
+      `handoff-map.js exports ${JSON.stringify(hm && { MARKER: hm.MARKER, MARKER_PREFIX: hm.MARKER_PREFIX, STATES: hm.STATES, SUFFIX: hm.SUFFIX, error: hm.error })}`);
   }
 }
 
@@ -1490,8 +1705,10 @@ if (process.platform !== 'win32') {
 // One scratch root (cap/) with a list file per case, run from that root as the pusher runs it from
 // the repository's. A case is [id, label, listed paths, policy file, expected exit, expected stdout
 // (a string, or a function of stdout returning true or a reason)]. Every run ends its stdout with
-// the sentinel "cap-check: <N> files, <M> over cap" (N files checked against a cap, M FAIL lines);
-// check 7 treats a run without it as a FAIL, which is how an older policy.js or a crash shows.
+// the sentinel "cap-check: <N> files, <W> over guideline, <F> FAIL" (N files checked against a
+// guideline, W WARN lines, F FAIL lines); a size only warns and exits 0 (ADR 0030), exit 1 is kept
+// for a check that cannot run or read. Check 7 treats a run without the sentinel as a FAIL, which is
+// how an older policy.js or a crash shows.
 const PUSHER_CAP_LINE = 'l=$(mktemp); git -c core.quotePath=false ls-files -- \'docs/*.md\' > "$l"; node .claude/hooks/policy.js --cap-check "$l"; rm -f "$l"';
 {
   const root = path.join(scratch, 'cap');
@@ -1508,48 +1725,60 @@ const PUSHER_CAP_LINE = 'l=$(mktemp); git -c core.quotePath=false ls-files -- \'
     'docs/reference/nospace.md': `# Long\n\n[length:x]\n${lines(298)}`,
     'docs/reference/fenced.md': `# Long\n\`\`\`\n[length: one procedure read start to finish]\n\`\`\`\n${lines(297)}`,
     'docs/handoff/marked.md': `# Stream\n[length: one procedure read start to finish]\n${lines(39)}`,
+    'docs/handoff/b6001.md': streamOf('active; x', '', 6001),
+    'docs/handoff/b12001.md': streamOf('active; x', '', 12001),
   };
   for (const [rel, text] of Object.entries(files)) {
     const f = path.join(root, ...rel.split('/'));
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, text);
   }
-  const BIG = 'FAIL docs/reference/big.md: 301 lines, over 300 without [length: <reason>]\n';
+  const BIG = 'WARN docs/reference/big.md: 301 lines, over 300 without [length: <reason>]. Cut, move or split it, or state the reason (.claude/rules/docs.md).\n';
   const CAP = [
     ['CAP01', 'exempt doc over 300', ['docs/reference/big.md', 'docs/reference/small.md'],
-      scratchPolicy('cap-exempt', { edit: { capExempt: ['docs/reference/big.md'] } }), 0, 'cap-check: 1 files, 0 over cap\n'],
+      scratchPolicy('cap-exempt', { edit: { capExempt: ['docs/reference/big.md'] } }), 0, 'cap-check: 1 files, 0 over guideline, 0 FAIL\n'],
     ['CAP02', 'the same doc, not exempt', ['docs/reference/big.md', 'docs/reference/small.md'],
-      POLICIES.hatchery, 1, `${BIG}cap-check: 2 files, 1 over cap\n`],
-    ['CAP03', 'exempt by pattern, handoff files still capped at 40', ['docs/HANDOFF.md', 'docs/handoff/x.md', 'docs/reference/big.md'],
-      scratchPolicy('cap-all', { edit: { capExempt: ['docs/*'] } }), 1,
-      'FAIL docs/HANDOFF.md: 41 lines, cap 40\nFAIL docs/handoff/x.md: 41 lines, cap 40\ncap-check: 2 files, 2 over cap\n'],
+      POLICIES.hatchery, 0, `${BIG}cap-check: 2 files, 1 over guideline, 0 FAIL\n`],
+    ['CAP03', 'exempt by pattern, handoff files still warn at 40', ['docs/HANDOFF.md', 'docs/handoff/x.md', 'docs/reference/big.md'],
+      scratchPolicy('cap-all', { edit: { capExempt: ['docs/*'] } }), 0,
+      'WARN docs/HANDOFF.md: 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).\nWARN docs/handoff/x.md: 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).\ncap-check: 2 files, 2 over guideline, 0 FAIL\n'],
     ['CAP04', 'proposal over 300, absent policy', ['docs/design/proposals/0001-long.md'], POLICIES.none, 0,
-      'cap-check: 0 files, 0 over cap\n'],
-    ['CAP05', 'handoff over 300: one FAIL, the 40', ['docs/handoff/huge.md'], POLICIES.hatchery, 1,
-      'FAIL docs/handoff/huge.md: 301 lines, cap 40\ncap-check: 1 files, 1 over cap\n'],
+      'cap-check: 0 files, 0 over guideline, 0 FAIL\n'],
+    ['CAP05', 'handoff over 300: one WARN, the 40', ['docs/handoff/huge.md'], POLICIES.hatchery, 0,
+      'WARN docs/handoff/huge.md: 301 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n'],
     ['CAP06', 'malformed policy fails loudly', ['docs/reference/small.md'], scratchPolicy('cap-bad', '{ nope'), 1,
-      (out) => /^FAIL policy: .+\ncap-check: 0 files, 1 over cap\n$/.test(out) || 'expected one "FAIL policy: ..." line and the sentinel'],
+      (out) => /^FAIL policy: .+\ncap-check: 0 files, 0 over guideline, 1 FAIL\n$/.test(out) || 'expected one "FAIL policy: ..." line and the sentinel'],
     ['CAP07', 'unknown policy key fails loudly', ['docs/reference/small.md'],
       scratchPolicy('cap-key', { edit: { capExemt: ['docs/*'] } }), 1,
-      (out) => /^FAIL policy: .*unknown key edit\.capExemt\ncap-check: 0 files, 1 over cap\n$/.test(out) || 'expected a "FAIL policy: ... unknown key" line and the sentinel'],
+      (out) => /^FAIL policy: .*unknown key edit\.capExemt\ncap-check: 0 files, 0 over guideline, 1 FAIL\n$/.test(out) || 'expected a "FAIL policy: ... unknown key" line and the sentinel'],
     ['CAP08', 'listed file deleted in the working tree is skipped', ['docs/reference/gone.md', 'docs/reference/big.md'],
-      POLICIES.hatchery, 1, `${BIG}cap-check: 1 files, 1 over cap\n`],
+      POLICIES.hatchery, 0, `${BIG}cap-check: 1 files, 1 over guideline, 0 FAIL\n`],
     ['CAP12', 'listed path unreadable (a directory)', ['docs/reference'], POLICIES.hatchery, 1,
-      (out) => /^FAIL docs\/reference: cannot read \(E[A-Z]+\)\ncap-check: 0 files, 1 over cap\n$/.test(out) || 'expected one "FAIL docs/reference: cannot read" line and the sentinel'],
-    // ADR 0023: over 300 FAILs only without [length: <reason>] in the first 10 lines; a marked doc
-    // is checked (counted in N) and passes; the handoff 40 is hard, marker or not.
+      (out) => /^FAIL docs\/reference: cannot read \(E[A-Z]+\)\ncap-check: 0 files, 0 over guideline, 1 FAIL\n$/.test(out) || 'expected one "FAIL docs/reference: cannot read" line and the sentinel'],
+    // ADR 0023: over 300 warns only without [length: <reason>] in the first 10 lines; a marked doc
+    // is checked (counted in N) and prints nothing; the handoff 40 warns, marker or not (ADR 0030).
     ['CAP16', 'marked doc over 300 is checked and passes', ['docs/reference/marked.md', 'docs/reference/small.md'],
-      POLICIES.hatchery, 0, 'cap-check: 2 files, 0 over cap\n'],
-    ['CAP17', '[length: ] is no marker', ['docs/reference/blankmark.md'], POLICIES.hatchery, 1,
-      'FAIL docs/reference/blankmark.md: 301 lines, over 300 without [length: <reason>]\ncap-check: 1 files, 1 over cap\n'],
-    ['CAP18', 'the marker on line 11 is not read', ['docs/reference/latemark.md'], POLICIES.hatchery, 1,
-      'FAIL docs/reference/latemark.md: 301 lines, over 300 without [length: <reason>]\ncap-check: 1 files, 1 over cap\n'],
-    ['CAP21', '[length:x] without a space is a marker', ['docs/reference/nospace.md'], POLICIES.hatchery, 0, 'cap-check: 1 files, 0 over cap\n'],
-    ['CAP22', 'a marker inside a code fence in the first 10 lines counts', ['docs/reference/fenced.md'], POLICIES.hatchery, 0, 'cap-check: 1 files, 0 over cap\n'],
-    ['CAP19', 'a marked handoff stream still FAILs its 40', ['docs/handoff/marked.md'], POLICIES.hatchery, 1,
-      'FAIL docs/handoff/marked.md: 41 lines, cap 40\ncap-check: 1 files, 1 over cap\n'],
+      POLICIES.hatchery, 0, 'cap-check: 2 files, 0 over guideline, 0 FAIL\n'],
+    ['CAP17', '[length: ] is no marker', ['docs/reference/blankmark.md'], POLICIES.hatchery, 0,
+      'WARN docs/reference/blankmark.md: 301 lines, over 300 without [length: <reason>]. Cut, move or split it, or state the reason (.claude/rules/docs.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n'],
+    ['CAP18', 'the marker on line 11 is not read', ['docs/reference/latemark.md'], POLICIES.hatchery, 0,
+      'WARN docs/reference/latemark.md: 301 lines, over 300 without [length: <reason>]. Cut, move or split it, or state the reason (.claude/rules/docs.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n'],
+    ['CAP21', '[length:x] without a space is a marker', ['docs/reference/nospace.md'], POLICIES.hatchery, 0, 'cap-check: 1 files, 0 over guideline, 0 FAIL\n'],
+    ['CAP22', 'a marker inside a code fence in the first 10 lines counts', ['docs/reference/fenced.md'], POLICIES.hatchery, 0, 'cap-check: 1 files, 0 over guideline, 0 FAIL\n'],
+    ['CAP19', 'a marked handoff stream still warns its 40', ['docs/handoff/marked.md'], POLICIES.hatchery, 0,
+      'WARN docs/handoff/marked.md: 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n'],
     ['CAP20', 'exempt by pattern, an unmarked doc over 300 is not checked', ['docs/reference/latemark.md', 'docs/reference/big.md'],
-      scratchPolicy('cap-ref', { edit: { capExempt: ['docs/reference/*'] } }), 0, 'cap-check: 0 files, 0 over cap\n'],
+      scratchPolicy('cap-ref', { edit: { capExempt: ['docs/reference/*'] } }), 0, 'cap-check: 0 files, 0 over guideline, 0 FAIL\n'],
+    // ADR 0030 item 5: sizes guide and never refuse; a handoff over 40 and a doc over 300 together
+    // print two WARN lines and exit 0.
+    ['CAP26', 'a 41-line handoff and a 301-line doc warn, exit 0', ['docs/HANDOFF.md', 'docs/reference/big.md'], POLICIES.hatchery, 0,
+      `WARN docs/HANDOFF.md: 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).\n${BIG}cap-check: 2 files, 2 over guideline, 0 FAIL\n`],
+    // ADR 0030 item 6: a stream's bytes (0030-handoff-map.md, section 3).
+    ['CAP23', 'a stream of 6,001 bytes warns the trim text, exit 0', ['docs/handoff/b6001.md'], POLICIES.hatchery, 0,
+      'WARN docs/handoff/b6001.md: 6001 bytes; guideline 6000. Trim: done work out (git has it), evidence to a finding, standing facts to docs/reference/, later work to docs/ideas/ (.claude/skills/handoff/size.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n'],
+    ['CAP24', 'a stream of 12,001 bytes warns the split text, exit 0, whatever edit.capExempt says', ['docs/handoff/b12001.md'],
+      scratchPolicy('cap-all-24', { edit: { capExempt: ['docs/*'] } }), 0,
+      'WARN docs/handoff/b12001.md: 12001 bytes; guideline 6000, split point 12000. Split it by workstream, or move its dated record to docs/reference/ and findings (.claude/skills/handoff/size.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n'],
   ];
   for (const [id, label, listed, policy, code, expect] of CAP) {
     if (!selected(id)) continue;
@@ -1567,10 +1796,34 @@ const PUSHER_CAP_LINE = 'l=$(mktemp); git -c core.quotePath=false ls-files -- \'
     }
     report(id, `--cap-check: ${label} -> exit ${code}`, ok, detail, out);
   }
+  // ADR 0030 item 7: the map's 40 counts its hand-written lines, up to and including the marker.
+  if (selected('CAP25')) {
+    const root25 = path.join(scratch, 'cap-25');
+    const block = Array.from({ length: 26 }, (_, i) => `- \`docs/handoff/s${i}.md\`: active; s${i}`);
+    const map = `${genMapHead(lines(3, 'm'))}\n${block.join('\n\n')}\n`; // 8 lines to the marker, 60 in all
+    writeTree(root25, { 'docs/HANDOFF.md': map, 'list.txt': 'docs/HANDOFF.md\n' });
+    const r = spawnSync(NODE, [path.join(HOOKS, 'policy.js'), '--cap-check', 'list.txt'],
+      { cwd: root25, encoding: 'utf8', timeout: 30000, env: envWith({ HOOK_POLICY_FILE: POLICIES.hatchery }) });
+    const want = 'cap-check: 1 files, 0 over guideline, 0 FAIL\n';
+    const n = (map.match(/\n/g) || []).length;
+    report('CAP25', `--cap-check: a marker map of ${n} lines with 8 hand-written prints nothing -> exit 0`, r.status === 0 && r.stdout === want && n === 60,
+      `exit ${r.status}, stdout ${JSON.stringify(r.stdout)}, expected ${JSON.stringify(want)}; map lines ${n}`, r.stdout);
+  }
+  // A marker line quoted in a fenced block is not the marker: the 40 counts to the real one.
+  if (selected('CAP27')) {
+    const root27 = path.join(scratch, 'cap-27');
+    const map = `# Handoff\n\n\`\`\`\n${MAP_MARKER}\n\`\`\`\n${lines(36)}\n${MAP_MARKER}\n`; // 43 lines to the real marker
+    writeTree(root27, { 'docs/HANDOFF.md': map, 'list.txt': 'docs/HANDOFF.md\n' });
+    const r = spawnSync(NODE, [path.join(HOOKS, 'policy.js'), '--cap-check', 'list.txt'],
+      { cwd: root27, encoding: 'utf8', timeout: 30000, env: envWith({ HOOK_POLICY_FILE: POLICIES.hatchery }) });
+    const want = 'WARN docs/HANDOFF.md: 43 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n';
+    report('CAP27', '--cap-check: a marker line inside a fence is skipped; the map\'s 40 counts to the real marker -> exit 0', r.status === 0 && r.stdout === want,
+      `exit ${r.status}, stdout ${JSON.stringify(r.stdout)}, expected ${JSON.stringify(want)}`, r.stdout);
+  }
   if (selected('CAP09')) {
     const r = spawnSync(NODE, [path.join(HOOKS, 'policy.js'), '--cap-check'], { encoding: 'utf8', env: envWith({ HOOK_POLICY_FILE: POLICIES.hatchery }) });
     report('CAP09', '--cap-check without a list file -> exit 2, usage line, a FAIL line and the sentinel',
-      r.status === 2 && /^usage: /.test(r.stderr || '') && r.stdout === 'FAIL usage: --cap-check needs a list file\ncap-check: 0 files, 1 over cap\n',
+      r.status === 2 && /^usage: /.test(r.stderr || '') && r.stdout === 'FAIL usage: --cap-check needs a list file\ncap-check: 0 files, 0 over guideline, 1 FAIL\n',
       `exit ${r.status}, stderr ${JSON.stringify(r.stderr)}`, r.stdout);
   }
   // An older policy.js does not know the flag; an unknown flag stands in for it: it prints the
@@ -1583,7 +1836,7 @@ const PUSHER_CAP_LINE = 'l=$(mktemp); git -c core.quotePath=false ls-files -- \'
     report('CAP13', 'an unknown flag (an older policy.js) prints no cap-check line', !/^cap-check: /m.test(r.stdout || ''),
       'the sentinel appeared', r.stdout);
   }
-  // A non-ASCII file name over the cap, through the pusher's real line on a scratch git repository:
+  // A non-ASCII file name over the threshold, through the pusher's real line on a scratch git repository:
   // without core.quotePath=false git lists it quoted, as "docs/caf\303\251-big.md", and the file is skipped.
   if (selected('CAP14')) {
     const repo = path.join(scratch, 'capgit');
@@ -1593,8 +1846,8 @@ const PUSHER_CAP_LINE = 'l=$(mktemp); git -c core.quotePath=false ls-files -- \'
     git(repo, 'add', '--', 'docs/café-big.md');
     const line = PUSHER_CAP_LINE.replace('.claude/hooks/policy.js', `"${path.join(HOOKS, 'policy.js').replace(/\\/g, '/')}"`);
     const r = spawnSync('bash', ['-c', line], { cwd: repo, encoding: 'utf8', timeout: 30000, env: envWith({ HOOK_POLICY_FILE: POLICIES.hatchery }) });
-    const want = 'FAIL docs/café-big.md: 301 lines, over 300 without [length: <reason>]\ncap-check: 1 files, 1 over cap\n';
-    report('CAP14', 'a non-ASCII doc over 300 FAILs through the pusher line', r.stdout === want,
+    const want = 'WARN docs/café-big.md: 301 lines, over 300 without [length: <reason>]. Cut, move or split it, or state the reason (.claude/rules/docs.md).\ncap-check: 1 files, 1 over guideline, 0 FAIL\n';
+    report('CAP14', 'a non-ASCII doc over 300 warns through the pusher line', r.stdout === want,
       `expected ${JSON.stringify(want)}; stderr ${(r.stderr || '').trim()}`, r.stdout);
   }
   // CAP10 and CAP11 run PUSHER_CAP_LINE; this case keeps it equal to the backticked command of
@@ -1627,7 +1880,7 @@ const gateInput = (extra) => JSON.stringify(Object.assign({ hook_event_name: 'Pr
 // The scratch HOME, and no CLAUDE_CONFIG_DIR from the session running the suite, so the account
 // label is read from the scratch home (none there unless a case writes one).
 const gateEnv = (extra) => envWith(Object.assign({ HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: undefined, CLAUDE_CODE_SESSION_ID: undefined }, extra));
-const HOLD_MSG = 'Usage gate: 5h 55%, 7d 10%. 5h at or above 50%: Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report. Lifting this early is the user\'s decision (docs/hatchery/decisions/0006-hook-policy-file.md).';
+const HOLD_MSG = 'Usage gate: 5h 55%, 7d 10%. 5h at or above 50%: Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report; what follows per meter: .claude/skills/handoff/hold.md. Lifting this early is the user\'s decision (docs/hatchery/decisions/0006-hook-policy-file.md).';
 const STOP_MSG = 'Usage gate: 5h 85%, 7d 10%. 5h at or above 80%: Stop all work, run the handoff skill, commit WIP from the main session, end the turn.';
 const HOLD_85 = HOLD_MSG.replace('5h 55%', '5h 85%');
 // A HOLD deny names each grant that does not apply, one clause each, before "Lifting". The U and UO
@@ -1733,7 +1986,7 @@ const UO = [
   ['UO01', 'override with no meters lifts HOLD on both', fresh(60, 70), ov(), POLICIES.hatchery, {}, null, 'lifted on 5h and 7d'],
   ['UO02', 'override on 7d lifts a 7d HOLD', fresh(10, 70), ov(['7d']), POLICIES.hatchery, {}, null, 'lifted on 7d'],
   ['UO03', 'override on 7d keeps a 5h HOLD', fresh(60, 70), ov(['7d']), POLICIES.hatchery, {},
-    'Usage gate: 5h 60%, 7d 70%. 5h at or above 50%, 7d at or above 50%: Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report. The override in force lifts only 7d. Lifting this early'],
+    'Usage gate: 5h 60%, 7d 70%. 5h at or above 50%, 7d at or above 50%: Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report; what follows per meter: .claude/skills/handoff/hold.md. The override in force lifts only 7d. Lifting this early'],
   ['UO04', 'override on 5h keeps a 7d HOLD', fresh(10, 70), ov(['5h']), POLICIES.hatchery, {}, 'Usage gate: 5h 10%, 7d 70%. 7d at or above 50%'],
   ['UO05', 'an unknown meter name lifts nothing', fresh(10, 70), ov(['7d', 'weekly']), POLICIES.hatchery, {}, 'Usage gate: 5h 10%, 7d 70%. 7d at or above 50%'],
   ['UO06', 'meters not a list lifts nothing', fresh(10, 70), ov('7d'), POLICIES.hatchery, {}, 'Usage gate: 5h 10%, 7d 70%. 7d at or above 50%'],
@@ -1968,8 +2221,8 @@ fs.rmSync(ovFile, { force: true });
 // [id, label, tool, tool_input, extra payload, five-hour %, override, expected deny reason or null]
 {
   const SEND = ' No resuming or messaging agents (SendMessage).';
-  const sendHold = HOLD_MSG.replace('Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report.',
-    `Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report.${SEND}`);
+  const sendHold = HOLD_MSG.replace('Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report; what follows per meter: .claude/skills/handoff/hold.md.',
+    `Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report; what follows per meter: .claude/skills/handoff/hold.md.${SEND}`);
   const sendStop = STOP_MSG.replace('end the turn.', `end the turn.${SEND}`);
   const lift = { until: nowSec + 3600, reason: 'test: override lifts a send' };
   const SM = [
@@ -2202,7 +2455,7 @@ fs.writeFileSync(path.join(ufTree, '.claude', 'settings.json'), JSON.stringify({
   const SEND_IN = { tool_name: 'SendMessage', tool_input: { to: 'w7', message: 'Fix round 1: read the review file and write the response file.' } };
   const POOL_TEXT = ' No other account has room (no pool readings) (this session\'s account not excluded); an override grant is still the lift (ADR 0006).';
   const HOLD_F = HOLD_MSG + POOL_TEXT; // today's HOLD deny at 5h 55, 7d 10 under finish-75.json
-  const HOLD_ADVICE = 'Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report.';
+  const HOLD_ADVICE = 'Do not start new subagents. Let in-flight agents finish, run the handoff skill, commit from the main session, then report; what follows per meter: .claude/skills/handoff/hold.md.';
   const SEND = ' No resuming or messaging agents (SendMessage).';
   // One gate run. o: { five, seven, state, payload, policy }.
   function ufRun(o) {
@@ -2917,16 +3170,16 @@ function fitnessDeps(root) {
       POLICIES.hatchery, 1, `${FIX} a imported twice\nclaude-check: 3 files, 1 FAIL\n`],
     ['CL05', 'a replacement file with no agreement section', { 'CLAUDE.md': '# T\n@.claude/agreement/a.md\n', '.claude/agreement/a.md': AG('a'), '.claude/project/z.md': 'Replaces nothing.\n' },
       POLICIES.hatchery, 1, 'FAIL .claude/project/z.md replaces no agreement section\nclaude-check: 2 files, 1 FAIL\n'],
-    ['CL06', '41-line CLAUDE.md', { 'CLAUDE.md': lines(41) }, POLICIES.hatchery, 1,
-      'FAIL CLAUDE.md: 41 lines, cap 40; lift: edit.capExempt naming CLAUDE.md\nclaude-check: 1 files, 1 FAIL\n'],
-    ['CL07', 'the same, edit.capExempt naming CLAUDE.md lifts it', { 'CLAUDE.md': lines(41) },
+    ['CL06', '41-line CLAUDE.md warns, exit 0 (ADR 0030)', { 'CLAUDE.md': lines(41) }, POLICIES.hatchery, 0,
+      'WARN CLAUDE.md: 41 lines; guideline 40. Move a rule to the agreement or project file it belongs in, a fact to docs/reference/; silence: edit.capExempt naming CLAUDE.md\nclaude-check: 1 files, 0 FAIL\n'],
+    ['CL07', 'the same, edit.capExempt naming CLAUDE.md silences it', { 'CLAUDE.md': lines(41) },
       scratchPolicy('cl-lift', { edit: { capExempt: ['CLAUDE.md'] } }), 0, 'claude-check: 1 files, 0 FAIL\n'],
-    ['CL08', 'the same, a pattern matching CLAUDE.md does not lift it', { 'CLAUDE.md': lines(41) },
-      scratchPolicy('cl-glob', { edit: { capExempt: ['*'] } }), 1,
-      'FAIL CLAUDE.md: 41 lines, cap 40; lift: edit.capExempt naming CLAUDE.md\nclaude-check: 1 files, 1 FAIL\n'],
+    ['CL08', 'the same, a pattern matching CLAUDE.md does not silence it', { 'CLAUDE.md': lines(41) },
+      scratchPolicy('cl-glob', { edit: { capExempt: ['*'] } }), 0,
+      'WARN CLAUDE.md: 41 lines; guideline 40. Move a rule to the agreement or project file it belongs in, a fact to docs/reference/; silence: edit.capExempt naming CLAUDE.md\nclaude-check: 1 files, 0 FAIL\n'],
     ['CL09', 'loads 191 lines; the handoff chain does not count', {
       'CLAUDE.md': `@docs/HANDOFF.md\n@.claude/agreement/a.md\n${lines(8)}`, '.claude/agreement/a.md': lines(181), 'docs/HANDOFF.md': `@handoff/s.md\n${lines(39)}`, 'docs/handoff/s.md': lines(40) },
-      POLICIES.hatchery, 1, 'FAIL CLAUDE.md: loads 191 lines, cap 190; lift: edit.capExempt naming CLAUDE.md\nclaude-check: 4 files, 1 FAIL\n'],
+      POLICIES.hatchery, 0, 'WARN CLAUDE.md: loads 191 lines; guideline 190. Move a procedure to a skill, a mechanism to docs/reference/, one pointer each; silence: edit.capExempt naming CLAUDE.md\nclaude-check: 4 files, 0 FAIL\n'],
     ['CL10', 'loads 190 lines is silent', { 'CLAUDE.md': `@.claude/agreement/a.md\n${lines(9)}`, '.claude/agreement/a.md': lines(180) },
       POLICIES.hatchery, 0, 'claude-check: 2 files, 0 FAIL\n'],
     ['CL11', 'unresolved imports: mid-line in CLAUDE.md, at hop 2, and in a stream the map does not import', {
@@ -2939,6 +3192,31 @@ function fitnessDeps(root) {
       POLICIES.hatchery, 0, 'info: 2 imports outside the repository, not counted: ~/.claude/mine.md, ../sibling/x.md\nclaude-check: 2 files, 0 FAIL\n'],
     ['CL16', 'a directory target is a FAIL (it loads nothing)', { 'CLAUDE.md': '# T\n@docs\n', 'docs/x.md': 'x\n' },
       POLICIES.hatchery, 1, 'FAIL CLAUDE.md: @docs resolves to docs, which is a directory\nclaude-check: 1 files, 1 FAIL\n'],
+    // ADR 0030 item 7: structure still fails, a size only warns; the last line counts FAIL lines only.
+    ['CL20', 'an unimported section and a 41-line CLAUDE.md: one FAIL, one WARN', { 'CLAUDE.md': `@.claude/agreement/a.md\n${lines(40)}`, '.claude/agreement/a.md': AG('a'), '.claude/agreement/b.md': AG('b') },
+      POLICIES.hatchery, 1, `${FIX} b neither imported nor replaced\nWARN CLAUDE.md: 41 lines; guideline 40. Move a rule to the agreement or project file it belongs in, a fact to docs/reference/; silence: edit.capExempt naming CLAUDE.md\nclaude-check: 2 files, 1 FAIL\n`],
+    ['CL21', 'the handoff files over 120 lines together warn, exit 0', {
+      'CLAUDE.md': '# T\n@docs/HANDOFF.md\n', 'docs/HANDOFF.md': `@handoff/a.md\n@handoff/b.md\n${lines(39)}`, 'docs/handoff/a.md': lines(40), 'docs/handoff/b.md': lines(40) },
+      POLICIES.hatchery, 0, 'WARN handoff total: 121 lines; guideline 120. Close a stream or trim, or move to the generated map (.claude/skills/handoff/split.md, Migrate).\nclaude-check: 4 files, 0 FAIL\n'],
+    // ADR 0030 items 4, 6 and 7: what the map loads, its stale lines, and no total for a marker map.
+    ['CL17', 'an @ map loading 6,001 bytes with its stream warns the migration, 0 FAIL', {
+      'CLAUDE.md': '# T\n@docs/HANDOFF.md\n', 'docs/HANDOFF.md': '# H\n@handoff/a.md\n', 'docs/handoff/a.md': sized(6001 - Buffer.byteLength('# H\n@handoff/a.md\n'), '# A\n') },
+      POLICIES.hatchery, 0, 'WARN docs/HANDOFF.md: loads 6001 bytes with the 1 files it imports; guideline 6000. Replace @handoff/ lines by the generated block (.claude/skills/handoff/split.md, Migrate).\nclaude-check: 3 files, 0 FAIL\n'],
+    ['CL17b', 'a single-file map of 6,000 bytes is silent at push (the hook spoke from 4,800)', {
+      'CLAUDE.md': '# T\n@docs/HANDOFF.md\n', 'docs/HANDOFF.md': sized(6000, '# H\n') },
+      POLICIES.hatchery, 0, 'claude-check: 2 files, 0 FAIL\n'],
+    ['CL17c', 'a single-file map of 6,001 bytes warns the trim', {
+      'CLAUDE.md': '# T\n@docs/HANDOFF.md\n', 'docs/HANDOFF.md': sized(6001, '# H\n') },
+      POLICIES.hatchery, 0, 'WARN docs/HANDOFF.md: loads 6001 bytes; guideline 6000. Close finished streams, shorten Summary: clauses, or trim the single file (.claude/skills/handoff/size.md).\nclaude-check: 2 files, 0 FAIL\n'],
+    ['CL18', 'a stale map line and a malformed summary are WARN lines, 0 FAIL, exit 0', {
+      'CLAUDE.md': '# T\n@docs/HANDOFF.md\n', 'docs/HANDOFF.md': genMap('- `docs/handoff/a.md`: active; old words', '- `docs/handoff/b.md`: ?'),
+      'docs/handoff/a.md': streamOf('active; a'), 'docs/handoff/b.md': streamOf('paused; b') },
+      POLICIES.hatchery, 0, 'WARN docs/HANDOFF.md: the line for docs/handoff/a.md is not what the stream generates; run: node .claude/hooks/handoff-map.js\n' +
+        'WARN docs/handoff/b.md: Summary state "paused" is not one of active, waiting on owner, blocked, idle; the map shows ?\nclaude-check: 4 files, 0 FAIL\n'],
+    ['CL19', 'a marker map whose streams total over 120 lines prints no total', Object.assign({
+      'CLAUDE.md': '# T\n@docs/HANDOFF.md\n', 'docs/HANDOFF.md': genMap('- `docs/handoff/a.md`: active; a', '- `docs/handoff/b.md`: active; b', '- `docs/handoff/c.md`: active; c') },
+      ...['a', 'b', 'c'].map((s) => ({ [`docs/handoff/${s}.md`]: streamOf(`active; ${s}`, lines(32)) }))),
+      POLICIES.hatchery, 0, 'claude-check: 5 files, 0 FAIL\n'],
     ['CL12', 'a malformed policy fails loudly', { 'CLAUDE.md': '# T\n' }, scratchPolicy('cl-bad', '{ nope'), 1,
       (out) => /^FAIL policy: .+\nclaude-check: 0 files, 1 FAIL\n$/.test(out) || 'expected one "FAIL policy: ..." line and the sentinel'],
   ];
@@ -2979,7 +3257,7 @@ function fitnessDeps(root) {
   }
 }
 
-// ---------- ownership.js, the update helper (group O) and the agreement cap (group A; ADR 0016) ----------
+// ---------- ownership.js, the update helper (group O) and the agreement checks (group A; ADR 0016, ADR 0030) ----------
 // Lines follow the ADR 0013 contract for O1 and A1, which read this repository (like F1); O2 to O7
 // run on scratch repositories whose commits stand in for base commits. The helper reads the map at
 // --ref through git and the policy through the scratch tree's own copy of policy.js.
@@ -3006,13 +3284,45 @@ function fitnessDeps(root) {
     }
   }
   if (selected('A1')) {
-    if (hasHatcheryRemote) contract('A1', 'SKIP', 'agreement: a hatchery remote exists; the cap is Hatchery\'s');
+    if (hasHatcheryRemote) contract('A1', 'SKIP', 'agreement: a hatchery remote exists; the guideline is Hatchery\'s');
     else {
       const files = [];
       const walk = (d) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (_) { return; } for (const e of es) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); } };
       walk(path.join(ROOT, '.claude', 'agreement'));
       const n = files.reduce((t, f) => t + (fs.readFileSync(f, 'utf8').match(/\n/g) || []).length, 0);
-      if (n <= 150) contract('A1', 'PASS', 'agreement'); else contract('A1', 'FAIL', `agreement: ${n} lines, cap 150; lift: ADR amendment (architect)`);
+      if (n <= 150) contract('A1', 'PASS', 'agreement'); else contract('A1', 'WARN', `agreement: ${n} lines; guideline 150. Move a mechanism to docs/hatchery/reference/ or a procedure to a skill`);
+    }
+  }
+  // A2 (ADR 0030 item 11): the per-meter HOLD and STOP rows live in hold.md; the loaded gating rule
+  // and the default deny both point there, so the wait of ADR 0022 does not hang on one pointer.
+  if (selected('A2')) {
+    if (hasHatcheryRemote) contract('A2', 'SKIP', 'hold: a hatchery remote exists; the check is Hatchery\'s');
+    else {
+      const HOLD_FILE = '.claude/skills/handoff/hold.md';
+      let gating = '';
+      try { gating = fs.readFileSync(path.join(ROOT, '.claude', 'agreement', 'usage-gating.md'), 'utf8'); } catch (_) { /* reported below */ }
+      const missing = [];
+      if (!gating.includes(HOLD_FILE)) missing.push(`.claude/agreement/usage-gating.md does not name ${HOLD_FILE}`);
+      if (!fs.existsSync(path.join(ROOT, ...HOLD_FILE.split('/')))) missing.push(`${HOLD_FILE} does not exist`);
+      if (!require('./policy').DEFAULTS.usage.holdAdvice.includes(HOLD_FILE)) missing.push(`the default usage.holdAdvice does not name ${HOLD_FILE}`);
+      if (missing.length === 0) contract('A2', 'PASS', 'hold');
+      else contract('A2', 'FAIL', `hold: ${missing.join('; ')}; lift: ADR 0030 item 11`);
+    }
+  }
+  // A3 (ADR 0030 item 10): a file in .claude/rules/ without paths: loads in every session, so every
+  // .claude/rules/*.md opens with frontmatter holding a paths: key.
+  if (selected('A3')) {
+    if (hasHatcheryRemote) contract('A3', 'SKIP', 'rules: a hatchery remote exists; the check is Hatchery\'s');
+    else {
+      const dir = path.join(ROOT, '.claude', 'rules');
+      let names = [];
+      try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.md')).sort(); } catch (_) { /* no rules directory: nothing loads */ }
+      const bad = names.filter((n) => {
+        const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(fs.readFileSync(path.join(dir, n), 'utf8'));
+        return !m || !/^paths:/m.test(m[1]);
+      });
+      if (bad.length === 0) contract('A3', 'PASS', 'rules');
+      else contract('A3', 'FAIL', `rules: ${bad.map((n) => '.claude/rules/' + n).join(', ')} has no paths: frontmatter and loads in every session; lift: add paths:, or move it to docs/hatchery/reference/`);
     }
   }
 
@@ -3178,8 +3488,8 @@ function fitnessDeps(root) {
       const a = pe('CLAUDE.md');
       const b = pe('docs/HANDOFF.md');
       const d = parseDecision(b.out);
-      report('O14', 'post-edit exits 0 with imports.js deleted; the import checks drop, the handoff cap still warns',
-        a.code === 0 && a.out === '' && b.code === 0 && !!d && d.context === 'post-edit: docs/HANDOFF.md is 41 lines; cap is 40. Move detail to docs/ideas/ or a finding.',
+      report('O14', 'post-edit exits 0 with imports.js deleted; the import checks drop, the handoff 40 still warns',
+        a.code === 0 && a.out === '' && b.code === 0 && !!d && d.context === 'post-edit: docs/HANDOFF.md is 41 lines; guideline 40. Trim it, or split the stream (.claude/skills/handoff/size.md).',
         `CLAUDE.md: exit ${a.code} ${JSON.stringify(a.out)}; HANDOFF: exit ${b.code} ${JSON.stringify(b.out)}`);
     }
   }
@@ -4418,7 +4728,7 @@ if (selected('RS') || (opt.only && opt.only.startsWith('RS'))) {
     return rs.map((r) => Object.fromEntries(r.split('\t').map((v, i) => [cols[i], v])));
   };
   const SEND = ' No resuming or messaging agents (SendMessage).';
-  const sendHold = HOLD_MSG.replace('then report.', `then report.${SEND}`);
+  const sendHold = HOLD_MSG.replace('handoff/hold.md.', `handoff/hold.md.${SEND}`);
   const sendStop = STOP_MSG.replace('end the turn.', `end the turn.${SEND}`);
   // A SendMessage at 5h 55 %, 7d 10 % (HOLD under the fixture's 50) refused with today's text and no resume line.
   const refusedAtHold = (id, label, sid, payload, why) => {

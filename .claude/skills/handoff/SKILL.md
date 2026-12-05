@@ -6,7 +6,8 @@ description: Rewrite docs/HANDOFF.md so the next session can resume from it alon
 # Handoff
 
 `docs/HANDOFF.md` is not imported (since 2026-12-04, to keep it out of every other session's context): `CLAUDE.md` tells a coordinator session to read it on start and resume, so it is the one
-file a coordinator is guaranteed to read. It is rewritten, not appended. Hard cap 40 lines. From the Hatchery
+file a coordinator is guaranteed to read. It is rewritten, not appended. Guideline 40 lines (`size.md` beside this
+file); the post-edit hook warns above it, nothing refuses. From the Hatchery
 base (single-file shape; `split.md` beside this file is the base's split shape, unused here); the
 resume pointers are this project's.
 
@@ -19,7 +20,8 @@ resume pointers are this project's.
 
 ## Steps
 
-1. Gather: `git -C <main checkout> status -sb`, `git log --oneline -8`, `git branch -r --list 'origin/task/*'`, the open rows of
+1. When the usage gate denied a launch, read `hold.md` beside this file first (the `wave` skill,
+   Coordinator rules, wins where the two differ). Gather: `git -C <main checkout> status -sb`, `git log --oneline -8`, `git branch -r --list 'origin/task/*'`, the open rows of
    `docs/findings/README.md`, the tasks still in flight (task id, branch head, verdict so far), and what
    this session knows that is not yet in a file. Not PIDs, ports, emulator serials or agent ids: they
    die with the session and are one machine's; `out/coordinator-pids.txt` (gitignored) is their
@@ -62,7 +64,8 @@ resume pointers are this project's.
 3. Anything that does not fit: a task or follow-up to `docs/TASKS.md`; evidence to a finding
    (`finding` skill); durable facts to `docs/reference/`. The handoff links, it never explains. An
    idea nobody asked for goes through the `brainstorm` skill, never straight into `docs/ideas/`.
-4. Check `wc -l docs/HANDOFF.md` is 40 or less.
+4. Check `docs/HANDOFF.md` against `size.md` beside this file (`wc -l`, 40 lines; `wc -c`, 6,000
+   bytes); over a guideline, trim as it says. The hook warns; nothing refuses.
 5. If a triage, a wave close or a release happened this session and no brainstorm offer was made,
    make it now (`brainstorm` skill); and if an update from the base was committed this session and
    its own offer was not made, make that one too, whatever else was offered (Hatchery ADR 0028). Their

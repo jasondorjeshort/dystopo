@@ -11,7 +11,7 @@
     "deny": 90,
     "staleSeconds": 7200,
     "whenStale": "allow",
-    "holdAdvice": "Do not start new subagents. Let in-flight agents finish and commit, then report.",
+    "holdAdvice": "Do not start new subagents. Let in-flight agents finish and commit, then report; what follows per meter: .claude/skills/handoff/hold.md.",
     "denyAdvice": "Stop all work; commit what is green and end the turn."
   },
   "edit": { "capExempt": [], "formatters": {} }

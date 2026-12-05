@@ -1,12 +1,15 @@
 # 0022. A session-meter HOLD is waited out
 
 Date: 2026-10-29
-Status: accepted, superseded in part by 0025
+Status: accepted, superseded in part by 0025 and 0030
 Superseded in part by [0025](0025-wave-lead.md), 2026-11-23: the session-meter HOLD row gains a sentence. A
 `wave-lead` in flight goes on to its meter's finish line where the policy sets one; the handoff is still
 committed first, by pathspec, and while a led change is open the wrap-up commit takes none of that change's
 paths. Everything else stands.
 Withdrawn by [0027](0027-wave-lead-withdrawn.md), 2026-11-24: the HOLD row as before.
+Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: the rows no longer live in
+`.claude/agreement/usage-gating.md` but in `.claude/skills/handoff/hold.md`, named by the gating
+rule, the default deny and the handoff skill's first step. The behaviour stands.
 Supersedes in part ADR 0006 (the HOLD behaviour of the gating rule) and ADR 0011 (its HOLD row's
 report-and-hand-over).
 

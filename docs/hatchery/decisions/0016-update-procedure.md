@@ -7,6 +7,11 @@ skill carries the steps, this file is their specification. Paths are quoted from
 Corrected 2026-10-17 for the independent review (S1, S2, S5, S6, M2, M3, M5, M8) and the coder's
 findings (empty diff, binaries, O5).
 
+Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: the 40 and 190 lines below are
+`WARN` lines, not `FAIL`; `--claude-check` exits 1 only on a `FAIL` (its structure lines), and the
+last line counts `FAIL` lines only; check 7's handoff-total line is gone (the total is a `WARN` of
+`--claude-check`). The procedure, the structure lines and the parser stand.
+
 ## Preconditions (step 1)
 
 - A clean tree: `git status --porcelain` empty. `git apply --3way` refuses a base-owned file with
@@ -128,7 +133,7 @@ and the skill says so:
    project), only when every path the apply or a per-path line failed on has a disposition in the
    report (excluded, taken, already done, kept: row). A path without a disposition would drop out
    of every later diff and never be seen again.
-6. Pusher check 7's lines by hand: `--cap-check`, the handoff total, and `--claude-check`, which
+6. Pusher check 7's lines by hand: `--cap-check`, the handoff total (superseded in part by ADR 0030), and `--claude-check`, which
    replaces check 7's `^@` grep line; commit from the agent policy allows (the runner below HOLD;
    the main session at any level), subject `Update from Hatchery <FROM7>..<sha7>`, body the
    incoming list.
@@ -150,7 +155,8 @@ chain reaches at any of the four hops, not over `CLAUDE.md` alone. An import who
 outside the repository root (`../x`, `~/x`, an absolute path) is marked by the parser, never read,
 not counted toward the 190 and never a `FAIL`: a project may keep a personal home import, and the
 cap measures only what the repository ships; `--claude-check` lists such imports in one info line
-(`info: <n> imports outside the repository, not counted: <paths>`). Lines, exit 1 on any `FAIL`, a
+(`info: <n> imports outside the repository, not counted: <paths>`). Lines, exit 1 on any `FAIL`
+(superseded in part by ADR 0030), a
 summary line `claude-check: <n> files, <m> FAIL` last:
 
 - `FAIL CLAUDE.md: section <s> neither imported nor replaced` (an `.claude/agreement/<s>.md` exists
@@ -158,8 +164,9 @@ summary line `claude-check: <n> files, <m> FAIL` last:
 - `FAIL CLAUDE.md: section <s> imported twice` (two lines anywhere in the chain resolve to the
   same agreement file, or one to the agreement file and one to its replacement).
 - `FAIL .claude/project/<s>.md replaces no agreement section` (no `.claude/agreement/<s>.md`).
-- `FAIL CLAUDE.md: <n> lines, cap 40; lift: edit.capExempt naming CLAUDE.md`.
-- `FAIL CLAUDE.md: loads <n> lines, cap 190; lift: edit.capExempt naming CLAUDE.md` (the sum of
+- `FAIL CLAUDE.md: <n> lines, cap 40; lift: edit.capExempt naming CLAUDE.md` (superseded in part by ADR 0030: a `WARN`).
+- `FAIL CLAUDE.md: loads <n> lines, cap 190; lift: edit.capExempt naming CLAUDE.md` (superseded in part by ADR 0030: a
+  `WARN`) (the sum of
   `CLAUDE.md` and every file reached at any hop, each once, excluding `docs/HANDOFF.md` and
   everything reached through it, which keep ADR 0014's 120).
 - `FAIL <file>: @<p> resolves to <path>, which does not exist` (or `which is a directory`, for a target that is a directory and so loads nothing; check 7's `^@` grep line today,

@@ -1,7 +1,15 @@
 # 0014. Handoff layout: one file by default, a per-stream split the base accepts
 
 Date: 2026-10-16
-Status: accepted, superseded in part by 0015
+Status: accepted, superseded in part by 0015 and 0030
+
+Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: the map lists streams by a
+generated block of pointer lines under a marker line, not by `@handoff/<file>.md` lines (a map
+without the marker is still read by its `@` lines); the 40 and the 120 are guidelines that warn
+and refuse no push, the map's 40 counting its hand-written lines and the 120 only a map without
+the marker; items 4 to 7 where they describe these; the Deferred
+items on compaction and on a reader that does not inline imports are moot for pointer-listed
+streams. The single file, the Updated line without a hash and the work-commit rule stand.
 
 Superseded in part by 0015 (`0015-handoff-shape-at-decant.md`): the Deferred switch trigger (two
 stops or two conflicts) is replaced by the writer count asked at decant and the day a second
@@ -196,7 +204,7 @@ owner, and nothing in Hatchery edits the sibling.
 Predictions (the trigger scan reads these; an outcome is recorded on the line):
 - Prediction, check when the sibling's next update runs: it keeps none of its own copies of
   `post-edit.js`, `test-hooks.js`, `pusher.md`, `.claude/rules/docs.md` or the `handoff` skill,
-  and the update resolves no conflict under the "recorded reason to differ" exception.
+  and the update resolves no conflict under the "recorded reason to differ" exception. Outcome 2026-12-04: failed, the sibling holds departure rows on `pusher.md`, `.claude/rules/docs.md` and `split.md` that report the 120 total instead of refusing it.
 - Prediction, check by 2027-01-16: of Hatchery's commits touching `docs/HANDOFF.md` since
   2026-10-17, those touching nothing else are wrap-ups (subject starting `Handoff:` or `WIP:`)
   and fewer than half; the baseline was 10 of 24.
