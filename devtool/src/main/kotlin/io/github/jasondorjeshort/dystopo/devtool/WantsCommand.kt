@@ -20,9 +20,11 @@ import io.github.jasondorjeshort.dystopo.areas.WantDepths
 import io.github.jasondorjeshort.dystopo.areas.WantMigration
 import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.areas.WantUnion
+import io.github.jasondorjeshort.dystopo.areas.WantView
 import io.github.jasondorjeshort.dystopo.areas.ZoomTriple
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import io.github.jasondorjeshort.dystopo.server.LiveTiles
 import io.github.jasondorjeshort.dystopo.server.reportJson
 import kotlinx.serialization.json.Json
@@ -38,13 +40,16 @@ import kotlin.random.Random
  * - `--migrate <folder>`: the import of `areas.json` and `areas2.json` (or `areas-<tag>.json` and `areas2-<tag>.json`, the
  *   fixtures' names, with `--tag`), beside `wants.json` when the folder has one, with pack files from `--pack`: the counters,
  *   each want with its shape, and the stubs. It prints shapes: run it on the fixtures of public places only, never on a
- *   folder pulled from a phone; `--write-store <file>` writes the imported store for `--parse`;
+ *   folder pulled from a phone; `--write-store <file>` writes the imported store for `--parse`. T444h: each want's `cells` and
+ *   `wantedTiles` (its tiles, and those the union keeps after the packs' coverage), and `roadsOnly`, the wants of the roads
+ *   form (z7 alone: a roads row, a "Main roads only" area) with their country, asks, elevation, manifest tiles and stub;
  * - `--synthetic`: the union and both differences timed over a state-sized polygon (Washington's outline, coarse), an area
  *   across its border (Mount Hood) and a pack's box (`rainier`'s), planned and not fetched; and how often a shape's content id changes when its area is saved and
  *   read back (`idAfterSave`: random corridors and circles at full precision; why the want stores its content id).
  *
  * ```
  * devtool wants --migrate shared/src/commonTest/resources/areas --tag v0.1.53 --pack glacier-waterton=-114.05,48.92,-113.8,49.08,0,14 --write-store out/wants/wants.json
+ * devtool wants --migrate shared/src/commonTest/resources/areas --tag v0.1.54 --pack alps=0,40,20,52,0,14
  * devtool wants --parse out/wants/wants.json
  * devtool wants --synthetic
  * ```
@@ -87,7 +92,7 @@ class WantsCommand : CliktCommand(name = "wants") {
     private fun summary(w: Want, withShape: Boolean = false): Map<String, Any?> = linkedMapOf<String, Any?>(
         "id" to w.id, "contentId" to w.contentId, "kind" to kindOf(w), "name" to w.name, "asks" to w.asks.map { it.json() },
         "heading" to w.heading?.name, "depths" to w.depths?.json(), "flags" to w.flags.json(), "pack" to w.pack,
-        "bounds" to w.bounds.toList(), "maxZoom" to w.maxZoom, "holding" to (w.holding != null),
+        "bounds" to w.bounds.toList(), "maxZoom" to w.maxZoom, "holding" to (w.holding != null), "roadsOnly" to w.roadsOnly,
     ).also { m ->
         w.opaque?.let { m["opaqueReason"] = it.reason }
         if (withShape) m["shape"] = w.shape?.let { Want.shapeJson(it) } ?: w.pinBox()?.let { Want.shapeJson(it.shape) }
@@ -133,11 +138,29 @@ class WantsCommand : CliktCommand(name = "wants") {
         val r = WantMigration.import(read(store), read(main), read(sibling), Random(seed), packs.map { packOf(it) })
         val ms = (System.nanoTime() - t0) / 1_000_000.0
         writeStore?.let { f -> f.absoluteFile.parentFile?.mkdirs(); f.writeText(r.store.encode()) }
+        // T444h: what each want asks of the union, and what the union keeps of it after the packs' coverage.
+        val u = WantUnion(sourceKey, demMinZoom)
+        val wanted = u.wanted(r.store.wants)
+        val stubbed = (MiniJson.parseObject(r.siblingText)["areas"] as List<*>).mapNotNull { (it as? Map<*, *>)?.get("id") as? String }.toSet()
+        fun cells(w: Want): Map<String, Any?> {
+            val own = u.cellsOf(w)
+            return linkedMapOf("cells" to WantUnion.counts(own), "wantedTiles" to WantUnion.intersect(wanted, own).tileCount)
+        }
+        val roads = r.store.wants.filter { it.roadsOnly }.map { w ->
+            val own = u.cellsOf(w)
+            linkedMapOf<String, Any?>(
+                "name" to w.name, "contentId" to w.contentId, "country" to WantView.toRecord(w)?.let { WantView.roadsCountryOf(it) }?.code,
+                "asks" to w.asks.map { it.reason.key }, "heading" to w.heading?.name, "elevation" to (w.depths?.elevationMax != null),
+                "manifestTiles" to RoadsLayer.estimate(w.area!!).first, "tiles" to own.tileCount, "wantedTiles" to WantUnion.intersect(wanted, own).tileCount,
+                "stub" to (w.contentId in stubbed),
+            )
+        }
         return linkedMapOf(
             "storeWritten" to writeStore?.path,
             "folder" to dir.path, "files" to listOfNotNull(main, sibling, store).filter { it.isFile }.map { it.name },
             "counters" to r.counters.json(), "saveCount" to r.store.saveCount, "importMs" to ms,
-            "wants" to r.store.wants.map { summary(it, withShape = true) },
+            "wants" to r.store.wants.map { summary(it, withShape = true) + cells(it) },
+            "roadsOnly" to roads, "wanted" to WantUnion.counts(wanted),
             "stubs" to (MiniJson.parseObject(r.siblingText)["areas"] as List<*>).size, "storeBytes" to r.store.encode().length, "stubBytes" to r.siblingText.length,
         )
     }
