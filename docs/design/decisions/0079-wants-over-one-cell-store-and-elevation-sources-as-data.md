@@ -153,3 +153,9 @@ Predictions (the trigger scan reads these).
   subtracts from a want per whole cell (item 5 read per tile); the vehicle rule takes drawn rectangles, polygons and
   circles filling at least half their box (a starting figure, measured in T445's report), never a named region; a
   circle stays the `around` kind; Edit shape on a pack-backed want fetches the added area as tiles and keeps the pack.
+- After T459 (proposal `../proposals/0081-the-partition-is-the-cell.md`, its 19 objections answered; the coordinator's):
+  item 6's graph partition is the z11 tile, a z14 piece plus a z13 piece only where a Less want holds area no z14 tile
+  covers (rule (iii), monotone); search is a z8 shard split down to z10 by tile bytes with hysteresis, plus one overview
+  shard for z6 and z7; pieces are shared by every want, used stale and rebuilt on use at most once a calendar day or after
+  a tapped refresh; a partition builds from held data only, elevation at z13, and starts no fetch (so a Full want's climb
+  figures come from z13, shown in T457's report). Borders join by the tolerant twin (100% of 807 crossings within 1 m).
