@@ -1,6 +1,6 @@
 ---
 date: 2026-12-05
-status: open
+status: resolved (T454b, merged 86f55f6b)
 area: tools / android-ui.py features-sky, the peaks-tiles step
 ---
 
@@ -41,5 +41,4 @@ A read-only reading of both runs' `features-sky.json` against `tools/android-ui.
 
 ## Next
 
-A test fix in `peaks_tiles_step`: pin the View range to 20 km for the step and restore it, as `peaks-online` pins
-its own, or seed the point's z8 to z10 neighbours. Then a counted `-Only features-sky` run.
+Resolved by T454b (merged 86f55f6b): the step pins the View range to 10 km and restores it; its verifier's features-sky run had peaks-tiles green again (viewRange was 30, pinned 10, restored 30).

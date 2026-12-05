@@ -6,6 +6,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-05
 
+- T454b: Two `features-sky` step fixes: the peaks-tiles window, sky-agree's fields (wave 54's closing sweep)
+- T461: What an act fetches, pure: a pack's subtraction per cell and the cap by the difference (T444d's and T444g's pure parts)
 - T443i: The store-wide download ranker, pure (ADR 0060's order as amended 2026-12-05)
 - T463: `HeldHere.Want` becomes `Ask` (the specification's §1; a chore-sized task)
 - T443h: Versions per cell and the per-cell holding rule, pure (T443c's pure part; ADR 0060, S1)
