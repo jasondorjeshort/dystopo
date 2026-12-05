@@ -52,28 +52,29 @@ a list of parts, one tap queuing all), the owner chose the next-part button (202
 - Prediction, check by 2027-01-15: the owner's large area is held whole in direct mode through parts, and no
   report says a part started without a tap.
 
-## Amendment 2026-12-05: a part is held to the cap by its real bytes
+## Amendment 2026-12-05: a download stopped at the cap continues on its tap
 
-The coordinator's technical choice, after T461's measurement and a read-only survey of published practice (no
-proposal: the cut's algorithm, not a format or an interface others read).
+The coordinator's technical choice, after T461's measurement, a read-only survey of published practice and a critic
+(no proposal: the phone's download loop and its wording, not a format or an interface others read).
 
-- **Why.** T461 measured a dense part against the estimate the cut uses (constant bytes per tile per zoom, sampled
-  on sparse ground, `AreaManifest.estimate`): the Netherlands at z8 to z14 cut into 11 parts, the part holding central
-  Amsterdam about 107.5 MB against 33.8 MB estimated, 3.2 times over (z14 34 kB a tile against 10, z13 49 against
-  10, z12 72 against 25). The cut's 10% margin cannot absorb that, so a dense part would pass the source's 50 MB,
-  which the terms set per download. The survey found no published model that predicts tile bytes from density;
-  vendors cap by tile count and read the real size afterwards.
-- **The rule.** A part never passes the cap in real bytes. The download counts each fetched vector tile's bytes (the
-  same gunzipped bytes the estimate and the store use, which stays under the wire bytes the terms can count) and
-  ends the part at a tile boundary before the next tile could pass the cap. The tiles the part did not reach stay
-  lacking; the next tap's part is cut from the lacking tiles with a per-zoom correction (measured over estimated, from
-  the area's own fetched tiles, never below 1), which the area's record keeps, so the cut stays a pure function of
-  the plan, the held tiles and the stored correction and survives restarts. A part ended at the cap reads as saved;
-  the row's n may grow ("Part k of n" counts the parts the current cut gives).
-- **Not chosen.** A shipped density grid (no validated proxy for tile bytes, and the population grids carry
-  attribution terms); a lower part limit on dense ground (needs the same missing signal, wrong on sparse ground
-  the other way, no guard on a miss); raising the constants everywhere (over-splits sparse areas).
-- **Stability** (the Decision's "the same area always gives the same parts") now reads: the same plan, held tiles
-  and stored correction give the same parts. Progress is by tiles held (T461's `lacks`), not by part index.
-- Built by T464 (the pure correction and re-cut) and T444g (the phone counts bytes, ends the part and stores the
-  correction).
+- **Why.** T461 measured a dense part against the estimate the cut uses (constant bytes per tile per zoom, sampled on
+  sparse ground, `AreaManifest.estimate`): the part of the Netherlands holding central Amsterdam about 107.5 MB
+  against 33.8 MB estimated, 3.2 times over (z14 34 kB a tile against 10, z13 49 against 10, z12 72 against 25; the
+  figure's unit, wire or gunzipped, was not stated). The phone already stops a direct download at the cap by its
+  counted bytes (T369: `AreaLimit.directBytesReached` reserves the requests in flight times the largest tile seen),
+  so such a part ends partial at about half its tiles. The critic found the gap: the count lives in the job's memory
+  only, and a part that stalls, pauses or restarts goes on by itself with the count back at zero, so one tap could
+  fetch a dense part whole.
+- **The rule.** T369's stop stays the one rule. A download's counted bytes (and the largest tile seen) are kept with
+  its cursor, so a stall, pause or restart within one tap continues the count; a new tap starts a new count. A part,
+  or an area not cut into parts, that ends at the cap waits for its tap and never goes on by itself; the tap
+  continues it from its cursor as a new download, which the terms allow ("several separate downloads, each started
+  by the user"). The cut and its n are unchanged; on dense ground a part takes more than one tap, and the wording no
+  longer promises exactly n taps. The bytes counted are the gunzipped bytes the fetch hands over (the connection
+  undoes gzip itself), at or above the wire bytes, so the count is conservative.
+- **Not chosen.** Re-cutting the rest with a stored per-zoom correction (it breaks every reader that holds progress
+  by part index, a per-area average is wrong in space, and the stop already guards the cap); a shipped density grid
+  (no validated proxy for tile bytes; the population grids carry attribution terms); a lower part limit on dense
+  ground (the same missing signal); raising the constants everywhere (over-splits sparse areas). An honest n on
+  dense ground is given up; revisit with a local density signal (the held parent tile's bytes) if taps grow too many.
+- Built by T464.
