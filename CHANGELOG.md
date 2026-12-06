@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-06
 
+- T443b: The ledger on the phone: the walk by cell, failures, resume as wanted minus present (ADR 0060, build step 3)
 - T464: A download's byte count kept across a resume; a download stopped at the cap continues on its tap (ADR 0074's amendment of 2026-12-05)
 - T460: The search shard planner, pure (T458's pure part; ADR 0079 item 6 as T459 settles it)
 - T466: Whole cells: a want asks every cell its cover reaches whole, at the deepest depth asked (ADR 0079's amendment after T456)
