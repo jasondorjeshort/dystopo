@@ -26,7 +26,8 @@ import kotlin.math.floor
  * (a z14 cell is one z11 tile, about 15 km on a side at mid-latitudes). A cell asked at two depths is held at the deeper:
  * the union ORs the wants' cells per zoom, so a cell any want asks at z14 is held at z14 whole, and a z11 partition (one z14
  * cell) is never part z14 and part z13. A want's cells are no longer its manifest's tiles exactly: the phone's walk and store
- * (T443b, T444c) read these cells, not the manifest. A pack's coverage ([packCells]) is not rounded: it is what the pack
+ * (T443b, T444c) read these cells, not the manifest; the manifest's tiles, what a peer serves and a stub's box pins, are
+ * [coverOf]. A pack's coverage ([packCells]) is not rounded: it is what the pack
  * holds, and the subtraction per whole cell ([lessWholeCells], T461) is unchanged. The wanted set ([wanted]) is the union over every want with
  * `keep` and no pack, an opaque want giving its box (every route, as the pins hold it), each want less the packs' coverage
  * ([packCells]: the tiles wholly inside a pack's header box at its zooms, an estimate at plan time; the fetch's own rule stays
@@ -58,31 +59,41 @@ class WantUnion(
      * The cells [area] asks: its elevation when [elevation], its map under [mapRoute], the cover at its manifest's margin
      * ([marginOf]) rounded up to whole cells ([wholeCells], T466).
      */
-    fun cellsOf(area: AreaOfInterest, elevation: Boolean, mapRoute: String = AreaManifest.ROUTE_OSM): CellSet {
+    fun cellsOf(area: AreaOfInterest, elevation: Boolean, mapRoute: String = AreaManifest.ROUTE_OSM): CellSet = wholeCells(coverOf(area, elevation, mapRoute))
+
+    /**
+     * T466: the tiles [area]'s cover reaches before they are rounded to whole cells, its manifest's tiles exactly
+     * ([AreaManifest.tileItems]): what a peer serves for it and what a stub's box pins in a downgraded build. Not what is wanted.
+     */
+    fun coverOf(area: AreaOfInterest, elevation: Boolean, mapRoute: String = AreaManifest.ROUTE_OSM): CellSet {
         val b = CellSet.Builder()
         val covers = HashMap<Int, TileSet>() // a zoom both layers need is filled once, as AreaManifest.tileItems does
         val m = marginOf(area)
         fun cover(z: Int) = covers.getOrPut(z) { TileCover.of(area, z, m) }
         if (elevation) for (z in area.demZooms(demMinZoom, demMaxZoom)) b.add(source, AreaManifest.ROUTE_DEM, cover(z))
         area.osmZooms(osmMaxZoom)?.let { zs -> for (z in zs) b.add(source, mapRoute, cover(z)) }
-        return wholeCells(b.build())
+        return b.build()
     }
 
     /** The cells [w] asks: none unless `keep`, none for a pack's own want (spec §5), an opaque want's box, else its area and what it holds. */
     fun cellsOf(w: Want): CellSet = Cells.union(split(w).toList())
 
+    /** T466: the tiles [w]'s cover reaches before whole cells ([coverOf]; the same wants and forms as [cellsOf]). */
+    fun coverOf(w: Want): CellSet = Cells.union(split(w, whole = false).toList())
+
     /**
      * [w]'s cells in two: those the packs' coverage is subtracted from, and those of the roads form it never is (T444h), the
-     * want's current form and its held one each by its own form.
+     * want's current form and its held one each by its own form; whole cells unless not [whole] (T466).
      */
-    private fun split(w: Want): Pair<CellSet, CellSet> {
+    private fun split(w: Want, whole: Boolean = true): Pair<CellSet, CellSet> {
         if (!w.flags.keep || w.pack != null) return CellSet.EMPTY to CellSet.EMPTY
-        if (w.isOpaque) return (w.pinBox()?.let { cellsOf(it, elevation = true) } ?: CellSet.EMPTY) to CellSet.EMPTY
+        fun of(a: AreaOfInterest, elevation: Boolean, route: String) = if (whole) cellsOf(a, elevation, route) else coverOf(a, elevation, route)
+        if (w.isOpaque) return (w.pinBox()?.let { of(it, true, AreaManifest.ROUTE_OSM) } ?: CellSet.EMPTY) to CellSet.EMPTY
         val area = w.area ?: return CellSet.EMPTY to CellSet.EMPTY
         val mapRoute = if (w.viewOnly) viewRoute else AreaManifest.ROUTE_OSM
         val maps = ArrayList<CellSet>(2)
         val roads = ArrayList<CellSet>(2)
-        fun add(a: AreaOfInterest, t: ZoomTriple) = (if (WantDepths.isRoadsForm(t)) roads else maps).add(cellsOf(a, WantDepths.of(t).elevationMax != null, mapRoute))
+        fun add(a: AreaOfInterest, t: ZoomTriple) = (if (WantDepths.isRoadsForm(t)) roads else maps).add(of(a, WantDepths.of(t).elevationMax != null, mapRoute))
         add(area, w.zooms!!)
         w.holding?.let { add(it.area(w.name), it.zooms) }
         return Cells.union(maps) to Cells.union(roads)

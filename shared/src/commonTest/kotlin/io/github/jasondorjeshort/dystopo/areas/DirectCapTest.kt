@@ -64,7 +64,8 @@ class DirectCapTest {
         val w0 = Want("w0000000000000001", "rainier wide", 0L, listOf(Ask.USER), before.shape, ZoomTriple.of(before))
         val w1 = w0.edited(after)
         val m = manifest(after, 6)
-        assertEquals(Cells.ofItems(src, m.items.filterIsInstance<TilesItem>()), u.cellsOf(w1.completed()), "the want's cells are its manifest's tiles")
+        // T466: the want's cells are its manifest's tiles taken in whole cells.
+        assertEquals(WantUnion.wholeCells(Cells.ofItems(src, m.items.filterIsInstance<TilesItem>())), u.cellsOf(w1.completed()), "the want's cells are its manifest's whole cells")
         assertTrue(AreaParts.needed(m), "the whole: ${m.vectorTileCount} vector tiles")
         assertTrue(AreaParts.neededFor(u.cellsOf(w1.completed())))
         val d = u.diff(listOf(w0), listOf(w1), u.cellsOf(w0))
@@ -77,8 +78,10 @@ class DirectCapTest {
         // Nothing held: the act is the whole, over the cap, and its parts are the area's own.
         val fresh = u.diff(emptyList(), listOf(w1.completed()), CellSet.EMPTY)
         assertTrue(fresh.overCap)
-        assertEquals(m.vectorTileCount.toLong(), fresh.fetchVectorTiles)
-        assertEquals(m.vectorBytes, AreaParts.vectorBytes(fresh.fetch))
+        // T466: the act fetches the manifest's tiles' whole cells, more than the manifest counts.
+        assertEquals(AreaParts.vectorTiles(u.cellsOf(w1.completed())), fresh.fetchVectorTiles)
+        assertTrue(fresh.fetchVectorTiles > m.vectorTileCount.toLong())
+        assertTrue(AreaParts.vectorBytes(fresh.fetch) > m.vectorBytes)
         assertEquals(AreaParts.of(m).json(), AreaParts.ofAct(m, fresh.fetch).json())
         // The bytes alone also count: few tiles of 800 kB each (z5 and z6) pass 50 MB.
         val low = CellSet.Builder().add(src, AreaManifest.ROUTE_OSM, TileCover.of(before, 6, 8)).build()

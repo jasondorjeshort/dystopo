@@ -44,6 +44,7 @@ class WantUnionTest {
         // they reach taken whole (T466).
         val manifest = Cells.ofItems(src, AreaManifest.tileItems(west, west.demZooms(6, 15), west.osmZooms()))
         assertEquals(WantUnion.wholeCells(manifest), u.cellsOf(a))
+        assertEquals(manifest, u.coverOf(a))
         assertTrue(u.cellsOf(a).tileCount > manifest.tileCount)
         // `keep` false asks nothing.
         assertEquals(u.cellsOf(b), u.wanted(listOf(a.copy(flags = WantFlags(keep = false)), b)))
@@ -230,14 +231,8 @@ class WantUnionTest {
         assertEquals(Cells.union(cells, u.cellsOf(rowArea.withZooms(7, 8), true)), u.cellsOf(raised))
     }
 
-    /** The cells of [area]'s cover per zoom before T466: its manifest's tiles exactly, not rounded to whole cells. */
-    private fun tileCells(area: AreaOfInterest, elevation: Boolean): CellSet {
-        val b = CellSet.Builder()
-        val m = u.marginOf(area)
-        if (elevation) for (z in area.demZooms(6, DetailChange.DEM_MAX_ZOOM)) b.add(src, AreaManifest.ROUTE_DEM, TileCover.of(area, z, m))
-        area.osmZooms()?.let { zs -> for (z in zs) b.add(src, AreaManifest.ROUTE_OSM, TileCover.of(area, z, m)) }
-        return b.build()
-    }
+    /** The cells of [area]'s cover per zoom as before T466: its manifest's tiles exactly, not rounded to whole cells. */
+    private fun tileCells(area: AreaOfInterest, elevation: Boolean): CellSet = u.coverOf(area, elevation)
 
     /** A 20 m disc at the centre of tile [x], [y] at [z]. */
     private fun dot(z: Int, x: Int, y: Int, name: String) =
