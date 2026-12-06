@@ -962,22 +962,31 @@ internal object PartitionedRoute {
         return out
     }
 
-    /** Drives at each crow distance from five points of the box (its centre and the centres of its quarters), on the partitions built alone. */
+    /**
+     * Drives at each crow distance on the partitions built alone: from the points of a 7 by 7 grid over the box in eight
+     * bearings, taken round-robin (every origin's first bearing, then every origin's second), until [SETTLE_PAIRS] are found;
+     * an end in the sea or the backcountry (off the network) or on an island is counted by its failure and skipped.
+     */
     private fun settle(o: Options, src: Source, pieces: List<PartitionedGraphBuild.Piece>): Map<String, Any?> {
         val kms = o.settleKm.split(',').mapNotNull { it.trim().toDoubleOrNull() }
         val archives = pieces.filter { it.tile != null }.map { GraphTileFile.open(it.file) }
         if (archives.isEmpty()) return linkedMapOf("skipped" to "no partition with edges")
         val tiles = TiledGraph(archives, io.github.jasondorjeshort.dystopo.routing.GraphTileCache(256L shl 20))
         val b = src.box
-        val cx = (b.west + b.east) / 2; val cy = (b.south + b.north) / 2
-        val centres = listOf(cy to cx, (cy + b.north) / 2 to (cx + b.west) / 2, (cy + b.north) / 2 to (cx + b.east) / 2, (cy + b.south) / 2 to (cx + b.west) / 2, (cy + b.south) / 2 to (cx + b.east) / 2)
+        val centres = (0 until 7).flatMap { j -> (0 until 7).map { i -> (b.south + (j + 0.5) * (b.north - b.south) / 7) to (b.west + (i + 0.5) * (b.east - b.west) / 7) } }
+        val bearings = listOf(0.0, 90.0, 180.0, 270.0, 45.0, 135.0, 225.0, 315.0)
         val rows = ArrayList<Map<String, Any?>>()
         val table = linkedMapOf<String, Any?>()
         for (km in kms) {
             val nodeCounts = ArrayList<Int>(); val stateCounts = ArrayList<Int>()
             var pairs = 0; var found = 0
-            for ((la, lo) in centres) for (bearing in listOf(0.0, 90.0, 180.0, 270.0)) {
-                val (la2, lo2) = destination(la, lo, bearing, km * 1000)
+            val failures = sortedMapOf<String, Int>()
+            for ((bi, bearing) in bearings.withIndex()) for ((ci, c) in centres.withIndex()) {
+                if (found >= SETTLE_PAIRS) break
+                val (la, lo) = c
+                // Each origin's bearings in a turned order, so the round-robin does not take only north first.
+                val bearingHere = bearings[(bi + ci) % bearings.size]
+                val (la2, lo2) = destination(la, lo, bearingHere, km * 1000)
                 if (lo2 < b.west || lo2 > b.east || la2 < b.south || la2 > b.north) continue
                 pairs++
                 val row = linkedMapOf<String, Any?>("km" to km, "from" to listOf(r5(la), r5(lo)), "to" to listOf(r5(la2), r5(lo2)))
@@ -990,6 +999,7 @@ internal object PartitionedRoute {
                         is RouteResult.Found -> r.plan.expanded
                         is RouteResult.Failed -> (r.details["expanded"] as? Number)?.toInt()
                     }
+                    if (label == "node" && r is RouteResult.Failed) failures.merge(r.reason.code, 1, Int::plus)
                     row[label] = linkedMapOf("expanded" to expanded, "found" to (r is RouteResult.Found), "routeKm" to (r as? RouteResult.Found)?.plan?.distanceM?.let { Math.round(it / 100) / 10.0 }, "ms" to ms, "failure" to (r as? RouteResult.Failed)?.reason?.code)
                     if (r is RouteResult.Found) {
                         if (label == "node") { nodeCounts += r.plan.expanded; found++ } else stateCounts += r.plan.expanded
@@ -1001,7 +1011,7 @@ internal object PartitionedRoute {
             }
             fun stats(l: List<Int>): Map<String, Any?> { val s = l.sorted(); return if (s.isEmpty()) emptyMap() else linkedMapOf("n" to s.size, "min" to s.first(), "median" to s[s.size / 2], "max" to s.last()) }
             table["${km.toInt()}km"] = linkedMapOf(
-                "pairs" to pairs, "found" to found, "nodeSearchSettled" to stats(nodeCounts), "driveSearchStates" to stats(stateCounts),
+                "pairs" to pairs, "found" to found, "failures" to failures, "nodeSearchSettled" to stats(nodeCounts), "driveSearchStates" to stats(stateCounts),
                 "overPhoneBudget" to nodeCounts.count { it > PHONE_MAX_SETTLED }, "statesOverPhoneBudget" to stateCounts.count { it > PHONE_MAX_SETTLED * Router.DRIVE_STATES_PER_JUNCTION },
             )
         }
@@ -1013,6 +1023,7 @@ internal object PartitionedRoute {
     /** The phone's settle budget (`RoutePlanner.MAX_SETTLED`, proposal 0081). */
     private const val PHONE_MAX_SETTLED = 600_000
     private const val SETTLE_SNAP_M = 3000.0
+    private const val SETTLE_PAIRS = 20
 
     private fun r5(v: Double) = Math.round(v * 1e5) / 1e5
 

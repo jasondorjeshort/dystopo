@@ -299,3 +299,40 @@ cells: `walked`, `ms`), `designFigures` (the tiers, `promoteAfterDays` 14, `held
 `finishDay`, `byDay`, the first steps). Seed 1 on this PC: 6,826 cells wanted, 5,098 steps, `planMs` about 260 (warm
 160), `walk` 38 ms, 12 days at 1 GB.
 <!-- end T443i -->
+<!-- T456 -->
+## The graph built by partitions (T456)
+
+```
+devtool route --partitioned --pack out/rainier-outdoors.pmtiles --one-pass --from 46.7864,-121.7366 --to 46.8024,-121.7289   # T456: one z11 partition at a time, the bytes against the one pass, the route on each
+devtool route --partitioned --area greenwich --measure                                                                       # an area's z14 tiles from the public source (cache); --measure: twins, seam, approxBytes, settle counts
+```
+
+ADR 0049's C (`shared/.../routing/PartitionedGraphBuild.kt`): the graph of a pack (its deepest zoom, to z14) or of an
+area's z14 tiles (`--area`/`--bbox`, OpenFreeMap through the tile cache, fetched once where missing, at most four at a
+time; `input.fetchedZ14`, `fetchedTiles`) built one z11 partition at a time in the PMTiles id order (the Hilbert curve
+keeps a partition's tiles together, so the order is the one pass's: `build.onePassOrder`). A border table seeds each
+partition's snap with its built neighbours' vertices within two snap tolerances of their edge, so a twin across a border
+is the same point; one union over the partitions' components gives the one pass's labels and open flags. Each
+partition is a framed, CRC-checked record of `<label>.staging` in `--part-dir` (default `out/partitioned-<label>`);
+`--stop-after N` interrupts, the next run resumes after the last whole record (`resumedFrom`); the bodies are written
+as they come to `<label>-graph.idx` (DYSG version 6, no byte change). The file is the one pass's byte for byte except
+where a line ends inside one snap tolerance of a partition's edge (`interiorJoins`) or runs exactly on its east or south
+edge (`spilledEdges`): Rainier identical; the 3 degree box 77,676,796 bytes against 77,683,228 with the same Sea-Tac to
+Paradise drive (145,258.9 m, 3,002 points). JSON: `input`, `build` (`partitions`, `buildMs`, `joins`, `peakHeapBytes`
+max, median and p90: the JVM heap sampled every 20 ms through each partition; run the installed devtool with
+`DEVTOOL_OPTS=-Xmx576m` as the phone's proxy), `densest` (the partition of most input vertices: `inputVertices`,
+`nodes`, `edges`, `bodyBytes`, `approxBytes`, `estimateBytes`, `peakHeapBytes`, `box`), `partitions` (64 or fewer;
+else `<label>-partitions.json` and the ten of most heap), `onePass` with `--one-pass` (`identical`,
+`firstDifferenceAt`, its `peakHeapBytes`), `route` with `--from`/`--to` (`sameRoute`). `--measure` builds every partition
+alone (proposal 0081's B, `parts/<x>-<y>-graph.idx`) and adds `measure.twins` (every node on a border between two of
+them against the other's nodes of its level: `exact`, `within1m`, `within2m`, `noTwin`, `ambiguous` (two or more
+within 2 m), per 200), `measure.seam` (rule (iii): each partition's western half held at z14, its z13 tiles cut to the
+other z14 squares in the z14 frame, `--seam-sample N` the densest N; `noTwinZ14Side` is mostly ways z13 leaves out,
+`noTwinZ13Side` geometry), `measure.approxBytes` and `measure.settle` (drives at `--settle-km`, default 25,50,100,150,
+from a 7 by 7 grid over the box in eight bearings until 20 are found, the node search and the drive search, settles up
+to `--settle-max`; every drive in `out/partitioned-<label>-settle.json`). This PC, `-Xmx576m`: the 3 degree box (124 MB
+outdoors pack, 24,266 z14 tiles, 421 partitions) in 53 s, peak heap 303 MB (median 29 MB), the densest partition
+267,938 vertices, 3.77 MB of body, `approxBytes` 14.9 MB; a z10 London view (`--bbox=-0.2687,51.3117,0.0135,51.7027`,
+420 z14 tiles, 12 partitions) in 17 s, peak 313 MB, the densest 326,573 vertices, 4.46 MB, 17.7 MB. The one pass of the
+box needed 4.3 GB of heap.
+<!-- end T456 -->
