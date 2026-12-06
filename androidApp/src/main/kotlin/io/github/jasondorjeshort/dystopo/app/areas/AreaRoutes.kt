@@ -223,8 +223,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   "Continue"), nothing fetched.
  * - T443b (ADR 0060, the cell ledger and the walk by cell): `GET /areas/cells?id=<area>` gives `ledger` (`state` loading, ready,
  *   building or failed, `why`, the file's and the live records' bytes, `cells`, `records`, `heapBytes`, `head` {`follows`, `pending`}
- *   (the rule in `docs/reference/android-online.md`), `appends`, `flushes`, `syncs`, `compactions`, `removedByIndex`, `load`, `rebuild`,
- *   `smallStoreKeys`), the area's `cells` now (T443g's summary: `cells`, `present`, `absent`, `stale`, `heldBack`, `tiles`,
+ *   (the rule in `docs/reference/android-online.md`), `appends`, `flushes`, `syncs`, `compactions`, `removedByIndex`, `load`, `rebuild`
+ *   and `buildMs`, T443j's below), the area's `cells` now (T443g's summary: `cells`, `present`, `absent`, `stale`, `heldBack`, `tiles`,
  *   `tilesPresent`, `tilesMissing`, `complete`), `heldBack` (up to 20 cells with their failures), `lastRun` (the walk by cell now or
  *   last: `cells`, `wholeCells`, `atStart`, `atEnd`, `completed`, `failed`, `heldBackNow`, `retried`, `lastDone`, `cursorCompared`,
  *   `disagreements`), `fetched` (`fetchedBytes`, `fetchedTiles`, `refetchedBytes`, `refetchedTiles`: tiles this download fetched from
@@ -235,6 +235,18 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   counted whole that the ledger never had whole; empty when they agree) and `chain.refusals` (each record whose download Android
  *   refused the foreground: `id`, `name`, `state`, `refusedAt`; it finishes once the app is opened); a record's `autoResume` carries
  *   `foregroundRefusedAt` while set. `GET /areas/download` adds `cells` (the run's walk by cell) and `fetchedLog`.
+ * - T443j (ADR 0071, the ledger's first build on a large store): `ledger.state` reads `building` while the ledger is built from the
+ *   index, and `ledger.rebuild` is the build of this process (null when the ledger followed the index): `phase` scanning, writing,
+ *   paused (the screen left with no notified job: ADR 0071 §3) or done (failed), `why`, `keys`, `keysScanned`, `keysNotKept`, `cells`
+ *   (this run's scan), `written` (cells appended across the build, a run cut by a kill included), `position` (the last cell written and
+ *   journalled, in the build's order), `resumedFrom` (the journal's position this run went on from, null for a fresh build) with
+ *   `skippedAsWritten`, `resumes`, `batches`, `pauses`, `pausedMs`, `scanMs`, `scanLockedMs` (its time inside its chunks, holding the cache's
+ *   lock), `writeMs`, `buildMs` (active, the runs before a kill
+ *   included), `heapBytes` (the scan's arrays at their peak), `restarts` (a Clear started it over), `lateCells`, `fetchedAtFromAreas` and
+ *   `fetchedAtBuildTime` (cells dated by an area record, by the build's time), `startedAt`, `at`, `pace`; `ledger.buildMs` the same
+ *   figure at the top. `POST /areas/ledger/build?scanMs=<0..60000>&writeMs=<0..60000>[&forget=1]` sets the pace of the next builds
+ *   (a sleep after each chunk of the scan and each batch written, so Home or a kill can land midway; both 0 clears it) and with
+ *   `forget=1` deletes the ledger's header, so the next start builds it as after a v0.1.54 run; answers `pace` and `forgot`.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -254,6 +266,7 @@ object AreaRoutes {
 
     private fun route(app: DystopoApp, r: Request): Response {
         cellRoutes(r)?.let { return it } // T443b
+        ledgerRoutes(r)?.let { return it } // T443j
         picker(app, r)?.let { return it } // T142
         when (r.method to r.path) {
             "GET" to "/areas" -> return Response.json(Areas.json() + ("budget" to budgetJson(OfflineMapList.rows(offlineMapInputs())))) // T421
@@ -792,3 +805,15 @@ private fun holdBackCells(id: String, n: Int): Map<String, Any?> {
     return linkedMapOf("id" to rec.id, "cells" to chosen.map { it.key.toString() }, "summary" to after?.summary()?.json(), "heldBack" to after?.heldBack()?.map { it.json() })
 }
 // end T443b
+
+/** T443j: `POST /areas/ledger/build` ([AreaRoutes]' comment); null for any other path. */
+private fun ledgerRoutes(r: Request): Response? {
+    if (r.method != "POST" || r.path != "/areas/ledger/build") return null
+    fun ms(name: String): Long = r.query[name]?.let { it.toLongOrNull()?.takeIf { v -> v in 0..60_000 } ?: throw IllegalArgumentException("$name must be 0..60000") } ?: 0L
+    val pace = io.github.jasondorjeshort.dystopo.app.online.CellLedger.Pace(ms("scanMs"), ms("writeMs"))
+    val app = DystopoApp.instance
+    io.github.jasondorjeshort.dystopo.app.online.CellLedger.Pace.write(java.io.File(app.filesDir, io.github.jasondorjeshort.dystopo.app.online.CellLedger.PACE_FILE), pace)
+    val forgot = r.query["forget"] == "1" && OnlineService.get().cells.headFile.delete()
+    return Response.json(linkedMapOf("pace" to mapOf("scanMs" to pace.scanMs, "writeMs" to pace.writeMs), "forgot" to forgot))
+}
+// end T443j

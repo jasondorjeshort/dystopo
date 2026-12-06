@@ -1660,6 +1660,40 @@ class TileCache(
         }
     }
 
+    // T443j (ADR 0071): the cell ledger's build pass.
+    /** T443j: a packed tile key as [forEachTile] gives it: its group (the index's number for its prefix and extension), the prefix, z/x/y. */
+    fun interface TileVisitor {
+        fun tile(group: Int, prefix: String, z: Int, x: Int, y: Int)
+    }
+
+    /**
+     * T443j: the cell ledger's build pass (`CellLedger`): every key, [SCAN_CHUNK] slots at a time under the lock, a packed tile key
+     * as its group's prefix and z/x/y ([tile]: no string is made) and any other key as itself ([other]); [between] runs between
+     * chunks holding no lock (the build's gate and pause wait there). A key added or removed meanwhile may be seen or missed (the
+     * ledger follows the adds by [onIndex]).
+     */
+    fun forEachTile(between: () -> Unit, tile: TileVisitor, other: (String) -> Unit) {
+        awaitReady("forEachTile")
+        var from = 0
+        while (true) {
+            val more = synchronized(lock) {
+                val to = minOf(index.high, from + SCAN_CHUNK)
+                for (s in from until to) if (index.isUsed(s)) {
+                    val g = index.groupOf(s)
+                    if (g < 0) other(index.keyOf(s)) else {
+                        val k = index.packedKey(s)
+                        tile.tile(g, index.groupPrefixOf(g), ((k ushr 48) and 31).toInt(), ((k ushr 24) and 0xffffff).toInt(), (k and 0xffffff).toInt())
+                    }
+                }
+                from = to
+                to < index.high
+            }
+            if (!more) return
+            between()
+        }
+    }
+    // end T443j
+
     /** T91: re-asks [keep] for every entry (after the pins changed), then trims the unpinned ones to the cap. */
     fun recountPinned() {
         awaitReady("recountPinned")
@@ -2222,6 +2256,7 @@ class TileStoreMove(
         val SNAPSHOT_SUFFIXES = listOf(
             ".index", ".index.dirty", ".index.tmp", ".index.journal", ".index.journal.old", // T390: the journals
             ".cells", ".cells.tmp", ".cells.head", ".cells.head.tmp", // T443b: the cell ledger (`CellLedger`), its compaction and its header
+            ".cells.build", ".cells.build.tmp", // T443j: the ledger's build journal
         )
 
         const val S_ISGID = 0x400 // 02000

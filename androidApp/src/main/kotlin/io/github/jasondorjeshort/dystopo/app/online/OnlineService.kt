@@ -56,12 +56,16 @@ class OnlineService private constructor(private val app: DystopoApp) {
     /**
      * T443b (ADR 0060 as amended 2026-12-03): the cell ledger beside the index, `no_backup/tiles.cells` ([CellLedger]): its header
      * follows the index's snapshot writes, Clear empties it, a tile removed takes its cell's record off; read once the index is whole.
+     * T443j: built there when it does not follow (gated as the walk is, dated by the area records; a debug build's pace).
      */
-    val cells = CellLedger(File(cache.dir.absoluteFile.parentFile, "${cache.dir.name}.cells")).also { l ->
+    val cells = CellLedger(
+        File(cache.dir.absoluteFile.parentFile, "${cache.dir.name}.cells"), dater = CellLedger::areasDater,
+        pace = { if (io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG_ENDPOINTS) CellLedger.Pace.read(File(app.filesDir, CellLedger.PACE_FILE)) else CellLedger.Pace.NONE },
+    ).also { l ->
         cache.snapshotHooks += l
         cache.clearHooks += { l.cleared(cache.generation) }
         cache.onIndex += l::indexChanged
-        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { f -> cache.forEachKey(f) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
+        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
     }
 
     @Volatile var fetcher: OnlineFetcher? = null
