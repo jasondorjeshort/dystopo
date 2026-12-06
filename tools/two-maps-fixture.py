@@ -11,6 +11,8 @@ switches the emulator's network; tools/two-maps-part.py reads what the phone say
     python -I tools/two-maps-fixture.py install --serial emulator-5572 --port 8696   # build if needed, install, restart
     python -I tools/two-maps-fixture.py network --serial emulator-5572 off           # airplane mode on (on: off again)
     python -I tools/two-maps-fixture.py restore --serial emulator-5572 --port 8696   # the fixture out, the maps put back
+    python -I tools/two-maps-fixture.py restore --serial emulator-5572 --port 8696 --when after --part-exit timeout --out out/sweep-x/two-maps/restore.json
+                                                                    # T454: sweep.ps1's restore around its part (below)
 
 The maps (MAPS below; public Rainier only, never a personal place):
 - `rainier-wide`: the Rainier outdoors pack's box (machines.md's recipe), elevation z8 to z11 and the vector map z8 to z13:
@@ -26,7 +28,10 @@ finds every archive and the same recipe builds nothing (`built: []`). `--from <f
 `install` moves every other map on the phone aside (files/packs/*.pmtiles and the external files dir's packs to
 files/two-maps-aside/ and packs-aside/), pushes the pair, restarts the app and reads GET /packs and GET /debug/startup (the
 start trace's `head.packs`, the count of maps it found): ok when both maps are open and the count is 2. `restore` deletes the
-pair, moves the aside maps back, turns airplane mode off and restarts the app. Glyphs and sprites are the ones the boot
+pair, moves the aside maps back, turns airplane mode off and restarts the app; idempotent, and ok only when the network is
+back, no fixture file is left in files/packs (`fixtureLeft`), nothing is left aside (`asideLeft`) and the app lists neither
+map. T454: the sweep runs it before its two-maps part (a stopped run's aside) and after it whatever its exit, because a
+part killed by PID (a timeout, the emulator guard) never reaches its own restore: `--when`, `--part-exit` and `--out`. Glyphs and sprites are the ones the boot
 pushed (android-emu.ps1); nothing here needs Gradle on the device side.
 
 The network: `network off` is airplane mode on (`cmd connectivity airplane-mode enable`, read back from
@@ -360,10 +365,33 @@ def restore(dev):
     dev.runas(f"cd files/{ASIDE} 2>/dev/null && rm -f {names}; true")  # never put back as "other maps"
     dev.runas(f"[ -d files/{ASIDE} ] && mv files/{ASIDE}/*.pmtiles files/packs/ 2>/dev/null; rmdir files/{ASIDE} 2>/dev/null; true")
     dev.shell(f"[ -d {EXTERNAL}/{ASIDE} ] && mv {EXTERNAL}/{ASIDE}/*.pmtiles {EXTERNAL}/packs/ 2>/dev/null; rmdir {EXTERNAL}/{ASIDE} 2>/dev/null; true")
+    # T454: what the phone's disk holds after the moves, read by name (the app's answer below can be empty when it did
+    # not start): no fixture file in files/packs and nothing left aside in either root.
+    _, packs_ls = dev.runas("ls files/packs 2>/dev/null; true")
+    _, aside_ls = dev.runas(f"ls files/{ASIDE} 2>/dev/null; true")
+    _, aside_ext = dev.shell(f"ls {EXTERNAL}/{ASIDE} 2>/dev/null; true")
+    rep["fixtureLeft"] = sorted(x for x in (packs_ls or "").split() if x in names.split())
+    rep["asideLeft"] = sorted(x for x in ((aside_ls or "") + "\n" + (aside_ext or "")).split() if x.endswith(".pmtiles"))
     dev.restart()
     rep.update(read_maps(dev))
-    rep["ok"] = rep["network"]["ok"] and not (set(rep["packs"]) & {m["name"] for m in MAPS})
+    rep["ok"] = bool(rep["network"]["ok"] and not rep["fixtureLeft"] and not rep["asideLeft"]
+                     and not (set(rep["packs"]) & {m["name"] for m in MAPS}))
     rep["seconds"] = round(time.time() - t0, 1)
+    return rep
+
+
+def restore_report(dev, when="", part_exit=""):
+    """T454: the sweep's restore around its two-maps part (sweep.ps1 runs it before the part, for an aside a stopped run
+    left, and after it whatever its exit, a timeout or a guard stop included): `restore` with `when` and the part's exit
+    beside it, one JSON object whatever happens."""
+    try:
+        rep = restore(dev)
+    except Exception as e:
+        rep = {"ok": False, "serial": getattr(dev, "serial", None), "error": f"{type(e).__name__}: {e}"[:500]}
+    if when:
+        rep["when"] = when
+    if part_exit != "":
+        rep["partExit"] = part_exit
     return rep
 
 
@@ -375,6 +403,10 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8696, help="the host port forwarded to the debug server")
     ap.add_argument("--from", dest="from_dir", default="", help="build: a folder with a set built from the same recipe, copied instead")
     ap.add_argument("--out-dir", default=OUT_DIR, help="build: where the archives go, relative to the repo (default out/two-maps)")
+    # T454: the sweep's restore around the part
+    ap.add_argument("--when", default="", choices=["", "before", "after"], help="restore: before or after the sweep's part, recorded")
+    ap.add_argument("--part-exit", default="", help="restore: the part's exit (0, 1, timeout, guard-stop, ...), recorded")
+    ap.add_argument("--out", default="", help="restore: also write the JSON to this file")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "recipe":
@@ -394,9 +426,15 @@ def main(argv=None):
                 if rep.get("ok"):
                     rep = {"build": rep, **install(dev, a.out_dir)}
             else:
-                rep = restore(dev)
+                rep = restore_report(dev, a.when, a.part_exit)
     except Exception as e:  # one JSON object whatever happens
         rep = {"ok": False, "error": f"{type(e).__name__}: {e}"[:500]}
+    if a.cmd == "restore" and a.out:
+        if a.when and "when" not in rep:
+            rep.update(when=a.when, partExit=a.part_exit)
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(rep, fh, indent=1)
     print(json.dumps(rep))
     return 0 if rep.get("ok") else 1
 

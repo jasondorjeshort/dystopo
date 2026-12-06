@@ -202,4 +202,55 @@ pts = root.findall("g:trk/g:trkseg/g:trkpt", ns)
 assert len(pts) == 50 and all(so <= float(p.get("lat")) <= n and w <= float(p.get("lon")) <= e for p in pts)
 assert len(m.seed_gpx(0, 500)[1]) < 1024 * 1024, "under the loopback server's 1 MiB body limit"
 
+# T454: the budget per PC and the skip counter, from fixture files (a temporary budget folder and startup-judged.json).
+import shutil
+import tempfile
+bd = tempfile.mkdtemp(prefix="t454-budget-")
+try:
+    def judged(last_close, **waves):
+        return {"lastClose": last_close, "judged": waves}
+    with open(os.path.join(bd, "launch-budget.json"), "w", encoding="utf-8") as f:
+        f.write("{}")
+    # No label: the default budget, as before.
+    p = m.budget_plan("", bd, judged(55, default=54))
+    assert p["action"] == "run" and p["budget"].endswith("/launch-budget.json") and p["machine"] is None, p
+    # A label with no budget of its own: skip while fewer than two closes have passed since one judged startup.
+    p = m.budget_plan("second", bd, judged(54, default=54))
+    assert p["action"] == "skip" and p["skipsSoFar"] == 0 and "skip 1 of 2" in p["reason"] and "launch-budget-second.json" in p["reason"], p
+    p = m.budget_plan("second", bd, judged(55, default=54))
+    assert p["action"] == "skip" and p["skipsSoFar"] == 1 and "skip 2 of 2" in p["reason"], p
+    # The third close: red until the PC's budget exists; the newest judged wave of any PC counts.
+    p = m.budget_plan("second", bd, judged(56, default=54))
+    assert p["action"] == "no-budget" and p["skipsSoFar"] == 2 and "--set-budget" in p["reason"], p
+    assert m.budget_plan("second", bd, judged(56, default=54, first=55))["action"] == "skip"
+    # From the tracked counter file's own shape, read as the sweep reads it.
+    jf = os.path.join(bd, "startup-judged.json")
+    with open(jf, "w", encoding="utf-8") as f:
+        json.dump({"about": "x", "lastClose": 57, "judged": {"default": 54}, "notes": {"54": "y"}}, f)
+    assert m.budget_plan("second", bd, m.load_report(jf))["action"] == "no-budget"
+    with open(os.path.join(os.path.dirname(here), "tools", "startup-judged.json"), encoding="utf-8") as f:
+        tracked = json.load(f)
+    assert isinstance(tracked["lastClose"], int) and all(isinstance(v, int) for v in tracked["judged"].values()), tracked
+    # No counter, or one without a judged wave: red, never a silent skip.
+    assert m.budget_plan("second", bd, None)["action"] == "no-budget"
+    assert m.budget_plan("second", bd, {"lastClose": 55, "judged": {}})["action"] == "no-budget"
+    # Its own budget once set: run against it.
+    with open(os.path.join(bd, "launch-budget-second.json"), "w", encoding="utf-8") as f:
+        f.write("{}")
+    p = m.budget_plan("second", bd, judged(60, default=54))
+    assert p["action"] == "run" and p["budget"].endswith("/launch-budget-second.json"), p
+    # A label that is not a short lower-case word, or that is the host's name: red.
+    assert m.budget_plan("Second PC", bd, judged(54, default=54))["action"] == "no-budget"
+    assert m.budget_plan("box7", bd, judged(54, default=54), host="BOX7")["action"] == "no-budget"
+    # The label: the environment variable first, then machine.local.json in the first root that has one.
+    r1, r2 = os.path.join(bd, "r1"), os.path.join(bd, "r2")
+    os.makedirs(r1); os.makedirs(r2)
+    with open(os.path.join(r2, m.MACHINE_FILE), "w", encoding="utf-8") as f:
+        json.dump({"machine": "second"}, f)
+    assert m.machine_label({"DYSTOPO_MACHINE": "first"}, (r1, r2)) == ("first", "DYSTOPO_MACHINE")
+    assert m.machine_label({}, (r1, r2)) == ("second", m.MACHINE_FILE)
+    assert m.machine_label({}, (r1,)) == ("", None)
+finally:
+    shutil.rmtree(bd, ignore_errors=True)
+
 print("ok")

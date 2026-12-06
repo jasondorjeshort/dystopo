@@ -169,8 +169,9 @@ foreach ($s in $Skip + $Only) { if ($stepNames -notcontains $s) { Write-Output "
 $autoSkipped = @{}
 $sweepWhy = if ($SweepThrough) { '-SweepThrough' } else { '-Mapped/-SweepParts' }
 if ($SweepThrough -or $mappedRun) { foreach ($n in @('boot', 'tour', 'stop')) { if ($Skip -notcontains $n) { $Skip += $n; $autoSkipped[$n] = "${sweepWhy}: the sweep boots, tours and stops its own emulator" } } }
-# T401: a mapped sweep asks for the emulator's arguments only when its set holds a device part (the sweep step says so).
-$deviceSteps = @('boot', 'tour', 'stop') + @($Parts | ForEach-Object { "ui-$_" }) + @($(if ($SweepThrough) { 'sweep' }))
+# T401: a mapped sweep asks for the emulator's arguments only when its set holds a device part (the sweep step says so);
+# T454: so does -SweepThrough, whose range may boot none (through roads-fitness, say).
+$deviceSteps = @('boot', 'tour', 'stop') + @($Parts | ForEach-Object { "ui-$_" })
 function Selected([string]$name) { (-not $Only.Count -or $Only -contains $name) -and $Skip -notcontains $name }
 # T375: stop runs only after a boot (or by -Only stop), so a run with -Skip boot,tour (verifier.md's no-emulator line) needs
 # no emulator arguments; before, it exited 2 asking for them.
@@ -726,8 +727,8 @@ if ($SweepThrough -or ($mappedRun -and $script:steps['sweep'].status -ne 'skippe
         $plan = if ($mappedRun) { $script:mappedPlan } else { Get-SweepPlan }
         if (-not $plan) { Fail 'the map step did not run, so the parts are not known' }
         if ($plan.error) { Fail $plan.error }
-        if ($mappedRun -and $plan.emulators -and -not $Fixture -and (-not $EmuPort -or -not $Port -or -not $Avd)) { Fail "the set holds a device part ($($plan.run -join ', ')): give -Avd, -EmuPort and -Port from the brief" }
-        if ($mappedRun -and ($Port -eq 8765 -or $EmuPort -eq 5554)) { Fail '8765 and console 5554 are the coordinator''s' }
+        if ($plan.emulators -and -not $Fixture -and (-not $EmuPort -or -not $Port -or -not $Avd)) { Fail "the $(if ($mappedRun) { 'set' } else { 'range' }) holds a device part ($($plan.run -join ', ')): give -Avd, -EmuPort and -Port from the brief" } # T454: -SweepThrough too
+        if ($Port -eq 8765 -or $EmuPort -eq 5554) { Fail '8765 and console 5554 are the coordinator''s' }
         $rel = 'out\verify-sweep'
         $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $wt 'tools\sweep.ps1'), '-Out', $rel, '-NoDaemon')
         if ($mappedRun) { $argv += @('-Only', ($plan.run -join ',')) }

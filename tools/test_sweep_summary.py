@@ -365,4 +365,36 @@ try:
 finally:
     shutil.rmtree(d, ignore_errors=True)
 
+# T454: the two-maps part's restores and memory trace, and the startup part's plan from meta.json (a skip: no parts entry,
+# its reason in `skipped` and the plan beside it).
+d = tempfile.mkdtemp(prefix="t454-summary-")
+try:
+    os.makedirs(os.path.join(d, "two-maps"))
+    def put(rel, obj):
+        with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
+            json.dump(obj, f)
+    put("two-maps/restore.json", {"ok": True, "when": "after", "partExit": "timeout", "fixtureLeft": [], "asideLeft": [], "packs": ["rainier"], "network": {"ok": True}})
+    put("two-maps/restore-before.json", {"ok": True, "when": "before", "fixtureLeft": [], "asideLeft": []})
+    put("two-maps/table.json", {"rows": [], "memory": [{"after": "start", "seconds": 1, "privateGb": 4.6, "appPssMb": 180.0},
+                                                      {"after": "t354", "seconds": 90, "privateGb": 9.1, "appPssMb": 420.5},
+                                                      {"after": "t359", "seconds": 120, "privateGb": 8.8, "appPssMb": None}]})
+    tm = summary.two_maps(d, "two-maps")
+    assert tm["restore"]["ok"] and tm["restore"]["partExit"] == "timeout" and tm["restoreBefore"]["when"] == "before", tm
+    assert [x["after"] for x in tm["memory"]] == ["start", "t354", "t359"] and tm["memoryPeak"] == {"privateGb": 9.1, "after": "t354"}, tm
+    assert summary.PARTS["two-maps"] is summary.two_maps
+    plan = {"machine": "second", "action": "skip", "reason": "no startup budget for machine second (tools/launch-budget-second.json): skip 1 of 2"}
+    put("meta.json", {"host": "windows", "commit": "abc", "startupBudget": plan})
+    with open(os.path.join(d, "steps.tsv"), "w", encoding="utf-8") as f:
+        f.write(f"startup\tskip\t0\t{plan['reason']}\ntwo-maps\t0\t100.0\ttwo-maps restore before: ok; two-maps restore after: ok\n")
+    import subprocess, sys
+    r = subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-summary.py"), d, "--no-sheet"], capture_output=True, text=True, timeout=120)
+    with open(os.path.join(d, "summary.json"), encoding="utf-8") as f:
+        out = json.load(f)
+    assert out["startupBudget"]["action"] == "skip" and "startup" not in out["parts"], out
+    assert any(x.startswith("startup (no startup budget for machine second") for x in out["skipped"]), out["skipped"]
+    assert out["parts"]["two-maps"]["restore"]["ok"] and out["parts"]["two-maps"]["memoryPeak"]["privateGb"] == 9.1, out["parts"]["two-maps"]
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+# end T454
+
 print("test_sweep_summary: ok")

@@ -217,7 +217,9 @@ and the caches are regenerable; the only files on the machine that are not are t
    `python -I tools/sweep-parts.py --range <main before the fix>..<main after it> --red <the red parts> --rerun-of <the red sweep's folder>`
    (its `gate.parts`: the fix's answer, every red part and `check`; `gate.command` is the rerun); `wholeSweep` true (the
    set is every device part), a third fix, or a file the map cannot narrow means a whole sweep again. The log entry
-   names both folders and any set ruled by hand.
+   names both folders and any set ruled by hand. Once the summary is read, the coordinator writes `tools/startup-judged.json`
+   (T454; the sweep only reads it): `lastClose` is this wave, and `judged.<label>` too when `startup` ran against a budget
+   and was read (the label from `summary.json` `startupBudget`, `default` for none); a skipped `startup` leaves `judged` as it was.
 4. Rewrite the handoff (`handoff` skill) and commit it. Read each task's cost with
    `python -I tools/agent-cost.py <Tnn>` (`docs/reference/agent-cost.md`; agent descriptions must name
    the task id) and put its line in the wave record, and the fresh tokens of all the wave's agents in

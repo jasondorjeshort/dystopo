@@ -334,11 +334,98 @@ assert whats == sorted(["T359:network-test", "T359:on-phone-not-served", "T359:o
                         "T359:already-not-on-phone", "T359:map-message", "T359:search-inside", "T359:all-off-chip"]), whats
 # end T359
 
+# T454: the restore the sweep runs around the part, after a part that failed (exit 1) and one killed at its ceiling
+# (timeout): idempotent, ok only when the phone holds no fixture file and nothing aside, its JSON written with --out.
+class FakePhone:
+    """A phone's packs folder and aside folders in memory; runas/shell understand the restore's few commands."""
+    def __init__(self, packs, aside, gone=False):
+        self.serial, self.packs, self.aside, self.gone, self.restarts = "emulator-5999", set(packs), set(aside), gone, 0
+
+    def adb(self, *args, timeout=120):
+        if self.gone:
+            return 1, "error: device 'emulator-5999' not found"
+        if args[:2] == ("shell", "settings"):
+            return 0, "0"
+        return 0, ""
+
+    def shell(self, cmd, timeout=120):
+        if self.gone:
+            return 1, "error: device 'emulator-5999' not found"
+        if cmd.startswith("ip route"):
+            return 0, "up"
+        if cmd.startswith("ls "):
+            return 0, ""
+        return 0, ""
+
+    def runas(self, script, timeout=120):
+        if self.gone:
+            return 1, "error: device not found"
+        names = {n for mp in fx.MAPS for n in fx.files_of(mp).values()}
+        if script.startswith("cd files/packs && rm -f"):
+            self.packs -= names
+        elif script.startswith(f"cd files/{fx.ASIDE}"):
+            self.aside -= names
+        elif script.startswith(f"[ -d files/{fx.ASIDE} ] && mv"):
+            self.packs |= self.aside
+            self.aside = set()
+        elif script.startswith("ls files/packs"):
+            return 0, "\n".join(sorted(self.packs))
+        elif script.startswith(f"ls files/{fx.ASIDE}"):
+            return 0, "\n".join(sorted(self.aside))
+        return 0, ""
+
+    def restart(self, timeout=90.0):
+        self.restarts += 1
+
+    def call(self, path, method="GET", timeout=60, body=None):
+        if path == "/packs":
+            return 200, {"packs": [{"name": n[:-len("-dem.pmtiles")]} for n in sorted(self.packs) if n.endswith("-dem.pmtiles")]}, None
+        return 200, {"head": {"packs": str(len([n for n in self.packs if n.endswith("-dem.pmtiles")]))}}, None
+
+
+fixture_files = [n for mp in fx.MAPS for n in fx.files_of(mp).values()]
+for code in ("1", "timeout"):
+    ph = FakePhone(fixture_files, ["rainier-dem.pmtiles", "rainier-outdoors.pmtiles"])
+    r = fx.restore_report(ph, "after", code)
+    assert r["ok"] and r["when"] == "after" and r["partExit"] == code and r["fixtureLeft"] == [] and r["asideLeft"] == [], r
+    assert ph.packs == {"rainier-dem.pmtiles", "rainier-outdoors.pmtiles"} and r["packs"] == ["rainier"], (ph.packs, r)
+    again = fx.restore_report(ph, "before")
+    assert again["ok"] and ph.packs == {"rainier-dem.pmtiles", "rainier-outdoors.pmtiles"}, "idempotent: a second restore changes nothing"
+# A fixture file the restore could not remove, or the emulator gone (a guard stop): not ok, one JSON object still.
+class StuckPhone(FakePhone):
+    def runas(self, script, timeout=120):
+        if script.startswith("cd files/packs && rm -f"):
+            return 0, ""
+        return super().runas(script, timeout)
+stuck = fx.restore_report(StuckPhone(fixture_files, []), "after", "guard-stop")
+assert not stuck["ok"] and sorted(stuck["fixtureLeft"]) == sorted(fixture_files), stuck
+gone = fx.restore_report(FakePhone([], [], gone=True), "after", "guard-stop")
+assert not gone["ok"] and gone["partExit"] == "guard-stop", gone
+
+# T454: the memory trace: one line per collector, never an error out of it (a phone that answers nothing reads None).
+pt = part.memory_point(FakePhone([], [], gone=True), "t352", 0.0)
+assert pt["after"] == "t352" and pt["privateGb"] is None and pt["appPssMb"] is None and "seconds" in pt, pt
+class PssPhone(FakePhone):
+    def adb(self, *args, timeout=120):
+        return 0, "** MEMINFO in pid 1 [x] **\n  TOTAL PSS:   204800            TOTAL RSS:   300000\n"
+assert part.memory_point(PssPhone([], []), "rows-off", 0.0)["appPssMb"] == 200.0
+assert part.emu_lock("not-an-emulator") is None
+run_src = open(os.path.join(here, "two-maps-part.py"), encoding="utf-8").read()
+for c in ("rows-", "t352", "t342", "t343", "t341", "t354", "t356", "t368", "t359"):
+    assert f'mark("{c}' in run_src or f"mark(f\"{c}" in run_src, c
+# end T454
+
 # The part's place in the sweep: listed after a11y, a debug-build device part with its own ceiling.
 with open(os.path.join(here, "sweep.ps1"), encoding="utf-8") as fh:
     sweep = fh.read()
 assert "'a11y', 'two-maps'" in sweep, "two-maps runs right after a11y in $runOrder"
 assert "$ceilings['two-maps']" in sweep
 assert "tools/two-maps-part.py" in sweep
+# T454: the restore around the part: before it, and after it whatever its exit (Part's -After runs past a timeout and a
+# guard stop; -InjectHang replaces only the body), its JSON in two-maps/restore.json.
+assert "-Before { Restore-TwoMaps 'before' } -After { param($code) Restore-TwoMaps 'after' $code }" in sweep
+assert "'restore.json'" in sweep and "'tools/two-maps-fixture.py', 'restore'" in sweep
+body = sweep[sweep.index("function Part("):sweep.index("function Test-StaleCompile")]
+assert body.index("& $Before") < body.index("if ($InjectHang -eq $name)") < body.index("& $After"), "the hooks sit around the body the hang replaces"
 
 print(json.dumps({"ok": True, "test": "test_two_maps"}))

@@ -91,7 +91,10 @@ param(
     # Where AVDs live (created and booted from). Default: ANDROID_AVD_HOME, else <sdk>\avd. Each AVD takes
     # about 6 GB, so point this at a big disk when running several.
     [string]$AvdHome = '',
-    [string]$Apk = 'androidApp\build\outputs\apk\debug\androidApp-debug.apk',
+    # The APK to install. T454: by default the newest debug APK in androidApp\build\outputs\apk\debug\: androidApp-debug.apk,
+    # or the split androidApp-x86_64-debug.apk or androidApp-universal-debug.apk that a Gradle run asking for a release task
+    # too writes there (the ABI splits are on for any such run, androidApp/build.gradle.kts).
+    [string]$Apk = '',
     [switch]$Build,
     [string]$Dem = 'out\rainier-dem.pmtiles',
     [string]$Osm = 'out\rainier-outdoors.pmtiles',
@@ -783,6 +786,12 @@ if ($Build) {
         Pop-Location; $ErrorActionPreference = 'Stop'
     }
     Write-Host ("built in {0:n0} s" -f ((Get-Date) - $buildStarted).TotalSeconds)
+}
+if (-not $Apk) { # T454
+    $debugDir = Join-Path $repoRoot 'androidApp\build\outputs\apk\debug'
+    $found = @('androidApp-debug.apk', 'androidApp-x86_64-debug.apk', 'androidApp-universal-debug.apk' | ForEach-Object { Get-Item -LiteralPath (Join-Path $debugDir $_) -ErrorAction SilentlyContinue } |
+        Sort-Object LastWriteTimeUtc -Descending)
+    $Apk = if ($found.Count) { $found[0].FullName } else { Join-Path $debugDir 'androidApp-debug.apk' }
 }
 $apkPath = if ([IO.Path]::IsPathRooted($Apk)) { $Apk } else { Join-Path $repoRoot $Apk }
 if (-not $BootOnly -and -not (Test-Path $apkPath)) { throw "APK not found: $apkPath (use -Build)" }

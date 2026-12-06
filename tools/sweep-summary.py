@@ -405,6 +405,26 @@ def startup(d, part):
 # end T268
 
 
+# T454: the two-maps part's restores around it and its memory trace (sweep.ps1, two-maps-fixture.py restore, two-maps-part.py)
+def two_maps(d, part):
+    """`restore` (after the part, two-maps/restore.json) and `restoreBefore`: ok, the part's exit and what was left; `memory`:
+    the table's trace, each line's collector, private GB and app PSS MB, with the peak private bytes and where it was."""
+    out = {}
+    for key, name in (("restoreBefore", "restore-before.json"), ("restore", "restore.json")):
+        r = load_last_json(os.path.join(d, "two-maps", name))
+        if isinstance(r, dict):
+            out[key] = {k: r.get(k) for k in ("ok", "when", "partExit", "fixtureLeft", "asideLeft", "packs", "error") if k in r}
+    t = load_last_json(os.path.join(d, "two-maps", "table.json"))
+    mem = [m for m in ((t or {}).get("memory") or []) if isinstance(m, dict)] if isinstance(t, dict) else []
+    if mem:
+        out["memory"] = [{k: m.get(k) for k in ("after", "seconds", "privateGb", "appPssMb")} for m in mem]
+        peak = max((m for m in mem if isinstance(m.get("privateGb"), (int, float))), key=lambda m: m["privateGb"], default=None)
+        if peak:
+            out["memoryPeak"] = {"privateGb": peak["privateGb"], "after": peak.get("after")}
+    return out
+# end T454
+
+
 # T270: the accessibility part (sweep.ps1's a11y part, tools/android-a11y.py --baseline)
 def a11y(d, part):
     """Per screen (`<name>:<font scale>`) the counts by kind, or the reason it was skipped; the totals; the baseline's size,
@@ -497,6 +517,7 @@ def phone(d):
 PARTS = {
     "a11y": a11y,  # T270
     "startup": startup,  # T268
+    "two-maps": two_maps,  # T454
     "routes": tour_part,
     "search": tour_part,
     "apk-strings": apk_strings,
@@ -985,6 +1006,8 @@ def main():
     meta = load(os.path.join(d, "meta.json"))
     if isinstance(meta, dict):
         summary.update({k: meta[k] for k in ("host", "commit", "noDevice", "startedAt") if k in meta})
+        if isinstance(meta.get("startupBudget"), dict):  # T454: the startup part's plan on this PC (run, skip or no-budget)
+            summary["startupBudget"] = meta["startupBudget"]
     total = 0.0
     # T292: a part retried by the sweep has two lines; the last one decides, the earlier ones are kept under `earlier`.
     runs = {}
