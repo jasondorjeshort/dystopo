@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-05
 
+- T456: ADR 0049 C: the routing graph built one z11 partition at a time, in `shared` and the devtool
 - T462: The editor's rules, pure (T445's, T445b's and T447b's pure parts)
 - T454b: Two `features-sky` step fixes: the peaks-tiles window, sky-agree's fields (wave 54's closing sweep)
 - T461: What an act fetches, pure: a pack's subtraction per cell and the cap by the difference (T444d's and T444g's pure parts)
