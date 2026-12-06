@@ -51,7 +51,7 @@ decisions in [design/decisions/](design/decisions/README.md); one line per merge
 | MVT encoder/decoder | `shared/.../mvt/` | hand-written protobuf |
 | GPX 1.1 with `dystopo:id` | `shared/.../gpx/` | hand-written XML, extensions preserved |
 | The kept folder: one GPX file per track and route in a folder the user picks | `androidApp/.../tracks/KeptFolder.kt` | one way, a private ledger, a file removed only by a recorded delete (ADR 0072; layout in `docs/reference/android-tracks-and-sync.md`) |
-| Search index `*-search.idx` | `shared/.../search/` | versioned, checksummed, pack fingerprint |
+| Search index `*-search.idx` | `shared/.../search/` | `DYSI` v2 (an entry's box for a line or a polygon, so a search across shards lists a cut line once; reads v1), checksummed, pack fingerprint; the shard plan for tile areas (`SearchShards`, T460: z8 shards split down to z10 by tile bytes, one overview shard for z6 and z7) |
 | Routing graph `*-graph.idx` | `shared/.../routing/` | `DYSG` v6: tile directory, then one body per z11 graph tile (nodes, edges, trail names), both pack fingerprints; tiles load on demand. Built on the phone, or shipped by a server-built pack as derived data: a `derived` entry on the catalog outside `files` (ADR 0049, T189), fetched with the archives and verified by fingerprint, never part of the pack's hash |
 | Sync bundle `DSYNC` | `shared/.../sync/` | v1 whole, v2 paged; gzip; one exception type on bad input |
 | Encrypted frame `DSEAL`, relay reply `DRLY` | `shared/.../sync/EncryptedBundle.kt`, `sync/crypto/` | ChaCha20-Poly1305 under HKDF(share code, per-frame salt); LAN link and server relay (T72) |

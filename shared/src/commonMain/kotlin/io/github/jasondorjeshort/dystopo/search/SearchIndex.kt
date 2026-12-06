@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.ByteReader
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteWriter
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.log2
 import kotlin.math.min
@@ -24,11 +25,27 @@ data class SearchEntry(
     val minZoom: Int,
     /** Elevation in metres (peaks, huts), or null. */
     val ele: Int?,
+    /**
+     * T460 (index version 2): the box of a line's or a polygon's pieces the builder merged into this entry, or null for a
+     * point (and for every entry of a version 1 file). [MultiPackSearch] lists a line two shards each hold a part of once.
+     */
+    val box: EntryBox? = null,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "name" to name, "alt" to alt, "kind" to kind.label, "lat" to round6(lat), "lon" to round6(lon),
         "rank" to rank, "minZoom" to minZoom, "ele" to ele, "zoom" to kind.zoom,
     )
+}
+
+/** T460: a box in degrees (west, south, east, north), the extent of an entry's merged pieces. */
+data class EntryBox(val minLon: Double, val minLat: Double, val maxLon: Double, val maxLat: Double) {
+    /** The shortest distance between this box and [o] in km (0 when they touch or overlap; equirectangular, as [SearchIndex.distanceKm]). */
+    fun gapKm(o: EntryBox): Double {
+        val dLon = maxOf(0.0, maxOf(minLon, o.minLon) - minOf(maxLon, o.maxLon))
+        val dLat = maxOf(0.0, maxOf(minLat, o.minLat) - minOf(maxLat, o.maxLat))
+        val midLat = (minLat + maxLat + o.minLat + o.maxLat) / 4
+        return SearchIndex.distanceKm(midLat, 0.0, midLat + dLat, dLon)
+    }
 }
 
 /** What an index was built from, so a stale index (the pack changed) is rebuilt instead of used. */
@@ -62,15 +79,21 @@ data class SearchHit(
  * prefix. Pure Kotlin; the file format ([encode]/[decode]) is ours:
  *
  * ```
- * "DYSI" u8 version(=1)
+ * "DYSI" u8 version(=2)
  * str sourceFile, str fingerprint, u8 zoomCount, u8 zooms..., u64 builtAtMs
  * varint entryCount, entries: str name, str alt ("" = none), u8 kind code, i32 lonE7, i32 latE7,
- *                             u8 rank, u8 minZoom, varint ele (0 = none, else zigzag(ele) + 1)
+ *                             u8 rank, u8 minZoom, varint ele (0 = none, else zigzag(ele) + 1),
+ *                             u8 hasBox, and when 1: varint west, south, east, north (the box's distance from the
+ *                             entry's point in 1e-5 degrees, rounded outwards)
  * varint tokenCount, tokens in sorted order, front-coded: varint shared prefix length, str suffix,
  *                    varint postings count, varint entry-id deltas (ascending)
  * u32 FNV-1a of every byte before it
  * ```
  * Strings are varint byte length + UTF-8. Integers are little-endian.
+ *
+ * T460 (proposal 0081's border exactness, as adopted): version 2 adds the box ([SearchEntry.box]). The reader takes version 1
+ * too (no box field: every entry a point), so the indexes of packs and of the cache built before it stay readable until
+ * their own rebuild; a build before version 2 refuses a version 2 file by its version and rebuilds its own.
  */
 class SearchIndex private constructor(
     val entries: List<SearchEntry>,
@@ -83,19 +106,27 @@ class SearchIndex private constructor(
 
     /**
      * Places whose names match [query]: every query token must be a prefix of a token of the name (or
-     * the alternate name). When a token matches nothing, tokens one edit away (4+ letters) are tried.
-     * Ranked by match quality, [SearchEntry.rank] and distance to ([lat], [lon]) when given.
+     * the alternate name). When a token matches nothing, tokens one edit away (4+ letters) are tried, unless [fuzzy] is false
+     * (T460: [MultiPackSearch]'s first pass, exact and prefix matches only across every shard). Ranked by match quality,
+     * [SearchEntry.rank] and distance to ([lat], [lon]) when given.
      */
-    fun search(query: String, lat: Double? = null, lon: Double? = null, limit: Int = 20, kinds: Set<PlaceKind>? = null): List<SearchHit> {
+    fun search(
+        query: String,
+        lat: Double? = null,
+        lon: Double? = null,
+        limit: Int = 20,
+        kinds: Set<PlaceKind>? = null,
+        fuzzy: Boolean = true,
+    ): List<SearchHit> {
         val qTokens = TextFold.tokens(query).distinct()
         if (qTokens.isEmpty() || limit <= 0) return emptyList()
-        var fuzzy = false
+        var usedFuzzy = false
         var candidates: IntArray? = null
         for (t in qTokens) {
             var ids = prefixPostings(t)
-            if (ids.isEmpty() && t.length >= 4) {
+            if (ids.isEmpty() && fuzzy && t.length >= 4) {
                 ids = fuzzyPostings(t)
-                if (ids.isNotEmpty()) fuzzy = true
+                if (ids.isNotEmpty()) usedFuzzy = true
             }
             candidates = if (candidates == null) ids else intersect(candidates, ids)
             if (candidates.isEmpty()) return emptyList()
@@ -105,9 +136,10 @@ class SearchIndex private constructor(
         for (id in candidates!!) {
             val e = entries[id]
             if (kinds != null && e.kind !in kinds) continue
-            val (quality, match) = if (fuzzy) 25.0 to "fuzzy" else matchQuality(qNorm, qTokens, e)
+            val nameNorm = TextFold.normalized(e.name) // T460: folded once a candidate (a merge over many shards pays it per hit)
+            val (quality, match) = if (usedFuzzy) 25.0 to "fuzzy" else matchQuality(qNorm, qTokens, e, nameNorm)
             val dist = if (lat != null && lon != null) distanceKm(lat, lon, e.lat, e.lon) else null
-            val lengthPenalty = min(10.0, 0.25 * (TextFold.normalized(e.name).length - qNorm.length).coerceAtLeast(0))
+            val lengthPenalty = min(10.0, 0.25 * (nameNorm.length - qNorm.length).coerceAtLeast(0))
             val distPenalty = dist?.let { 10 * log2(1 + it / 5) } ?: 0.0
             hits += SearchHit(e, quality + e.rank - lengthPenalty - distPenalty, dist, match)
         }
@@ -115,10 +147,10 @@ class SearchIndex private constructor(
         return if (hits.size > limit) hits.subList(0, limit).toList() else hits
     }
 
-    private fun matchQuality(qNorm: String, qTokens: List<String>, e: SearchEntry): Pair<Double, String> {
+    private fun matchQuality(qNorm: String, qTokens: List<String>, e: SearchEntry, nameNorm: String): Pair<Double, String> {
         var best = 0.0 to "partial"
         for (name in listOfNotNull(e.name, e.alt)) {
-            val n = TextFold.normalized(name)
+            val n = if (name === e.name) nameNorm else TextFold.normalized(name)
             val q = when {
                 n == qNorm -> 100.0 to "exact"
                 n.startsWith(qNorm) -> 80.0 to "prefix"
@@ -168,10 +200,14 @@ class SearchIndex private constructor(
         return lo
     }
 
-    fun encode(): ByteArray {
+    fun encode(): ByteArray = encode(VERSION)
+
+    /** T460: the file at [version] ([MIN_VERSION] to [VERSION]; version 1 drops the boxes), for the reader's tests. */
+    internal fun encode(version: Int): ByteArray {
+        require(version in MIN_VERSION..VERSION) { "search index version $version" }
         val w = ByteWriter(64 + entries.size * 32 + tokens.size * 12)
         w.bytes(MAGIC)
-        w.u8(VERSION)
+        w.u8(version)
         w.str(source.file)
         w.str(source.fingerprint)
         w.u8(source.zooms.size)
@@ -187,6 +223,16 @@ class SearchIndex private constructor(
             w.u8(e.rank.coerceIn(0, 255))
             w.u8(e.minZoom.coerceIn(0, 255))
             w.varint(e.ele?.let { zigzag(it) + 1 } ?: 0L)
+            if (version >= 2) {
+                val b = e.box
+                if (b == null) w.u8(0) else {
+                    w.u8(1)
+                    w.varint(boxDelta(e.lon - b.minLon))
+                    w.varint(boxDelta(e.lat - b.minLat))
+                    w.varint(boxDelta(b.maxLon - e.lon))
+                    w.varint(boxDelta(b.maxLat - e.lat))
+                }
+            }
         }
         w.varint(tokens.size.toLong())
         var prev = ""
@@ -216,7 +262,11 @@ class SearchIndex private constructor(
 
     companion object {
         private val MAGIC = byteArrayOf(0x44, 0x59, 0x53, 0x49) // "DYSI"
-        const val VERSION = 1
+        /** The version [encode] writes; [decode] reads [MIN_VERSION] to it. */
+        const val VERSION = 2
+
+        /** T460: the oldest version [decode] reads (version 1 has no boxes). */
+        const val MIN_VERSION = 1
         const val SUFFIX = "-search.idx"
 
         /** The index file that sits next to a pack's vector archive: `<pack name>-search.idx`. */
@@ -251,7 +301,7 @@ class SearchIndex private constructor(
             val r = ByteReader(bytes.copyOfRange(0, bytes.size - 4), 4)
             try {
                 val version = r.u8()
-                require(version == VERSION) { "search index version $version, expected $VERSION" }
+                require(version in MIN_VERSION..VERSION) { "search index version $version, expected $MIN_VERSION to $VERSION" }
                 val file = r.str()
                 val fingerprint = r.str()
                 val zooms = List(r.u8()) { r.u8() }
@@ -268,7 +318,10 @@ class SearchIndex private constructor(
                     val rank = r.u8()
                     val minZoom = r.u8()
                     val ele = r.varint().let { if (it == 0L) null else unzigzag(it - 1) }
-                    entries += SearchEntry(name, alt, kind, lon, lat, rank, minZoom, ele)
+                    val box = if (version >= 2 && r.u8() != 0) {
+                        EntryBox(lon - r.varint() / BOX_SCALE, lat - r.varint() / BOX_SCALE, lon + r.varint() / BOX_SCALE, lat + r.varint() / BOX_SCALE)
+                    } else null
+                    entries += SearchEntry(name, alt, kind, lon, lat, rank, minZoom, ele, box)
                 }
                 val tn = r.count()
                 val tokens = arrayOfNulls<String>(tn)
@@ -310,6 +363,21 @@ class SearchIndex private constructor(
             val v = varint()
             require(v in 0..Int.MAX_VALUE.toLong()) { "bad count $v" }
             return v.toInt()
+        }
+
+        /** A box side is stored as its distance from the entry's point in 1e-5 degrees (about a metre). */
+        private const val BOX_SCALE = 1e5
+
+        private fun boxDelta(d: Double): Long = ceil(maxOf(0.0, d) * BOX_SCALE + 1e-6).toLong()
+
+        /**
+         * T460: the merge family of a kind: rivers and streams are one (OSM often tags pieces of one waterway differently), and
+         * so are trails and the hiking routes that share their name ([SearchIndexBuilder]'s merge, [MultiPackSearch]'s).
+         */
+        fun family(k: PlaceKind): Int = when (k) {
+            PlaceKind.STREAM -> PlaceKind.RIVER.code
+            PlaceKind.TRAIL -> PlaceKind.ROUTE.code
+            else -> k.code
         }
 
         private fun zigzag(v: Int): Long = ((v shl 1) xor (v shr 31)).toLong() and 0xFFFFFFFFL
