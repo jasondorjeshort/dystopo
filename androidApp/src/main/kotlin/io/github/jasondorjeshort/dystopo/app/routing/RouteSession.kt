@@ -490,6 +490,8 @@ object RouteSession {
                 // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
                 // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
                 // and bike routes are never joined and keep this sentence.
+                // T465: a walk, hike or bike route between maps apart, refused before any build: its line says to plan a drive.
+                if (result.details["reason"] == LongRoutes.DRIVE_ONLY_REASON) return failed(result)
                 val sel = AreaRouting.last
                 if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
                     sel.outcome = AreaRouting.DISCS_APART_REASON
@@ -712,14 +714,14 @@ object RouteSession {
         if (p != null && isEveryday(p.route.points)) return linkedMapOf<String, Any?>(
             "headline" to PaceSettings.headline(p), "drawnHeadline" to BottomPanels.routeCardHeadline,
             "basis" to PaceSettings.secondLine(p),
-            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p), canTryAgain()).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
+            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p), canTryAgain(), LongRoutes.offersDrive(mode, failure)).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
             "longRoute" to longRouteJson(p), // T448: a drive is everyday
             "lines" to linkedMapOf("water" to EVERYDAY_JSON, "exposure" to EVERYDAY_JSON, "bestStart" to EVERYDAY_JSON, "pastEffort" to EVERYDAY_JSON),
         ) + fuelJson
         return linkedMapOf(
             "headline" to p?.let { PaceSettings.headline(it) }, "drawnHeadline" to BottomPanels.routeCardHeadline,
             "basis" to p?.let { PaceSettings.secondLine(it) },
-            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p), canTryAgain()).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
+            "actions" to CardActions.of(phase, canTryCrow(), p != null && RouteSaveUiState.isOpen(p), canTryAgain(), LongRoutes.offersDrive(mode, failure)).map { it.json() }, "moreOpen" to moreOpen, "saveName" to RouteSaveUiState.json(), // T423
             "longRoute" to longRouteJson(p), // T448
             "lines" to linkedMapOf(
                 "water" to if (p == null) LineState.NONE_JSON else RouteWater.lineJson(p.route.points, units),

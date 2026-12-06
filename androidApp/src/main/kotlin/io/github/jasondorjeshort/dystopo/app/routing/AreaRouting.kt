@@ -31,7 +31,9 @@ import java.util.concurrent.TimeUnit
  *   Nothing is built until a route has an end in the area. Before a build its peak heap is estimated from an even sample of
  *   its tiles ([RoutingGraphBuilder.measureTiles]) and asked of the heap guard ([HeapGuard.admitBuild], one build at a time
  *   with the packs' and the search index's), as a pack's graph is (T149); a refused area is `refused` and its routes use discs;
- *   asked again after [RoutePlanner.REFUSED_RETRY_MS].
+ *   asked again after [RoutePlanner.REFUSED_RETRY_MS]. T465: an estimate over the heap's whole size less its reserve
+ *   ([cannotFit]) can never be admitted, so it is refused without the guard's wait and not asked again while the area is
+ *   unchanged (`neverFits`): on v0.1.54 each route into a large area waited 10 s for memory that could not come.
  * - **End discs.** Where the area's graph is refused, each end in it gets a disc of its tiles ([EndDiscs.plan]: 5 km, halved
  *   to 1 km while its estimate does not fit the heap free now, doubled to 40 km while it reaches no primary-or-larger road),
  *   built at route time; two discs in one area that touch are one graph when the union fits. The last [EndDiscs.KEEP] discs
@@ -57,6 +59,8 @@ object AreaRouting {
         @Volatile var heapStartBytes: Long? = null
         @Volatile var peakHeapBytes: Long? = null
         @Volatile var refusedAt = 0L
+        /** T465: refused because the estimate exceeds the whole heap ([cannotFit]): kept refused while the area is unchanged. */
+        @Volatile var neverFits = false
         @Volatile var error: String? = null
         @Volatile var rebuildReason: String? = null
         @Volatile var archive: GraphTileArchive? = null
@@ -75,7 +79,7 @@ object AreaRouting {
             "buildMs" to buildMs, "loadMs" to loadMs, "scanMs" to scanMs, "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes,
             "rebuildReason" to rebuildReason, "error" to error,
             "guard" to (guard?.json().orEmpty() + mapOf("size" to size?.json())).takeIf { size != null || guard != null },
-            "routes" to if (status == "refused") "discs" else "area",
+            "routes" to if (status == "refused") "discs" else "area", "neverFits" to neverFits, // T465
         )
     }
 
@@ -101,7 +105,7 @@ object AreaRouting {
     fun ensure(app: DystopoApp, r: Areas.Record, rebuild: Boolean = false, force: Boolean = false): AreaState {
         synchronized(states) {
             val cur = states[r.id]
-            val retry = cur?.status == "refused" && SystemClock.elapsedRealtime() - cur.refusedAt >= RoutePlanner.REFUSED_RETRY_MS
+            val retry = cur?.status == "refused" && !cur.neverFits && SystemClock.elapsedRealtime() - cur.refusedAt >= RoutePlanner.REFUSED_RETRY_MS // T465
             if (cur != null && cur.stamp == stampOf(r) && !retry && (!rebuild || cur.busy)) return cur
             cur?.let { close(it) }
             val s = AreaState(r, fileFor(app, r.id))
@@ -154,10 +158,13 @@ object AreaRouting {
             val size = RoutingGraphBuilder.measureTiles(z, ids) { tz, tx, ty -> AreaTiles.vectorTile(r, tz, tx, ty, pre) }
             s.size = size
             s.status = "waiting"
+            // T465: an area graph that can never fit the heap is refused at once (the disc is its fallback); no 10 s wait.
+            val never = RoutePlanner.guardMaxBytes == null && cannotFit(size.estimateBytes, Runtime.getRuntime().maxMemory())
             HeapGuard.buildTurn {
-                val admission = HeapGuard.admitBuild("area graph ${r.name}", size.estimateBytes, force, RoutePlanner.guardMaxBytes)
+                val admission = HeapGuard.admitBuild("area graph ${r.name}", size.estimateBytes, force, RoutePlanner.guardMaxBytes, if (never) 0L else HeapGuard.BUILD_WAIT_MS)
                 s.guard = admission
                 if (admission.refused) {
+                    s.neverFits = never
                     s.refusedAt = SystemClock.elapsedRealtime()
                     s.status = "refused"
                     Log.i(RoutePlanner.TAG, "area graph for ${r.name} refused (${size.tiles} tiles, estimate ${size.estimateBytes shr 20} MB): its routes use end discs")
@@ -295,8 +302,11 @@ object AreaRouting {
         )
     }
 
-    /** The layer per end and the graphs to add to the route's network. */
-    class Selection(val ends: List<End>, val archives: List<GraphTileArchive>) {
+    /**
+     * The layer per end and the graphs to add to the route's network. T465: [ms], where the selection's time went: `areas` (each
+     * end's area graph loaded, built, or measured and refused, waits included), `discs` (the discs planned and built), `total`.
+     */
+    class Selection(val ends: List<End>, val archives: List<GraphTileArchive>, val ms: Map<String, Long> = emptyMap()) {
         val boxes: List<DoubleArray> get() = ends.mapNotNull { e -> e.area?.area?.bounds?.let { b -> doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat) } }
         /** An end routed on a disc, and the two ends not on one disc: no path between them can be on this network. */
         val discsApart: Boolean get() = discsApart(ends.map { it.layer to it.disc?.key })
@@ -306,7 +316,7 @@ object AreaRouting {
         fun isFor(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): Boolean =
             ends.size >= 2 && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends.first().lat, ends.first().lon, fromLat, fromLon) < 1.0 &&
                 io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends.last().lat, ends.last().lon, toLat, toLon) < 1.0
-        fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size, "discsApart" to discsApart, "outcome" to outcome)
+        fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size, "discsApart" to discsApart, "outcome" to outcome, "ms" to ms)
     }
 
     /**
@@ -335,7 +345,8 @@ object AreaRouting {
      * its A (waiting up to [waitMs] for it to load or build), or, where A is refused, a disc. Off the routing worker; blocks.
      */
     fun select(app: DystopoApp, ends: List<Pair<Double, Double>>, waitMs: Long, inPack: (Double, Double) -> Boolean): Selection {
-        val deadline = SystemClock.elapsedRealtime() + waitMs
+        val t0 = SystemClock.elapsedRealtime()
+        val deadline = t0 + waitMs
         val out = ArrayList<End>()
         val needDisc = LinkedHashMap<String, MutableList<Int>>()
         val records = HashMap<String, Areas.Record>()
@@ -354,6 +365,7 @@ object AreaRouting {
                 else -> throw Building(s)
             }
         }
+        val t1 = SystemClock.elapsedRealtime()
         val built = ArrayList<GraphTileArchive>()
         for (s in out.mapNotNull { it.areaState?.archive }.distinct()) built += s
         for ((id, idx) in needDisc) {
@@ -365,8 +377,16 @@ object AreaRouting {
             }
             for (d in ds) if (d.archive !in built) built += d.archive
         }
-        return Selection(out, built).also { last = it }
+        val t2 = SystemClock.elapsedRealtime()
+        return Selection(out, built, linkedMapOf("areas" to t1 - t0, "discs" to t2 - t1, "total" to t2 - t0)).also { last = it }
     }
+
+    /**
+     * T465, pure (`LongRoutesTest`): whether a build estimated at [estimateBytes] can never be admitted on a heap of [heapMaxBytes]:
+     * it exceeds the heap less the guard's reserve ([HeapGuard.Heap.reserveBytes]'s rule), whatever a trim or a wait frees.
+     */
+    fun cannotFit(estimateBytes: Long, heapMaxBytes: Long): Boolean =
+        estimateBytes > heapMaxBytes - maxOf(HeapGuard.RESERVE_MIN_BYTES, heapMaxBytes / 8)
 
     /** Whether an end at [lat], [lon] lies in an area kept as tiles (routable on its graph or a disc). */
     fun routable(app: DystopoApp, lat: Double, lon: Double): Boolean = areaAt(app, lat, lon) != null
@@ -714,6 +734,8 @@ const val DISC_TOO_DENSE = "This end is in a part of the map too dense to route 
 
 /**
  * T432 (the verifier's FIX; ADR 0031, listed for the owner): the route card's line when the ends route on end discs that do
- * not join ([AreaRouting.discsApart]) and no path was found: the roads may exist; the phone planned only near each end.
+ * not join ([AreaRouting.discsApart]) and no path was found: the roads may exist; the phone planned only near each end. Since
+ * T448 only a walk, hike or bike route shows it (a drive joins on the major roads). T465: no "download a smaller area" (it
+ * does not help), and the card offers "Plan as a drive".
  */
-const val DISCS_APART = "This area is too large to route across on this phone; routes work near each end. Plan between closer points or download a smaller area"
+const val DISCS_APART = "This area is too large to route across on this phone on foot or by bike; routes work near each end. Plan between closer points, or plan it as a drive on the major roads"

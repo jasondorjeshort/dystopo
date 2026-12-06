@@ -6051,8 +6051,8 @@ AREA_ROUTES_PAIRS = (
     ("drive", (46.7399, -121.8263), (46.7703, -121.6846)),  # the edge pair
 )
 DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this phone now; move the end or try again"  # AreaRouting.DISC_TOO_DENSE
-DISCS_APART = ("This area is too large to route across on this phone; routes work near each end. Plan between closer points or "
-               "download a smaller area")  # AreaRouting.DISCS_APART (the verifier's FIX)
+DISCS_APART = ("This area is too large to route across on this phone on foot or by bike; routes work near each end. Plan between "
+               "closer points, or plan it as a drive on the major roads")  # AreaRouting.DISCS_APART (the verifier's FIX; T465's words)
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
 LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
 LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine

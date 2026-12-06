@@ -139,10 +139,48 @@ class JoinedRouterTest {
     }
 
     @Test
-    fun anEndOnNoMapIsOffTheNetwork() {
-        val r = JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.1, 0.1, 0.2, 0.8, TravelMode.DRIVE)
-        assertIs<RouteResult.Failed>(r)
-        assertEquals(RouteFailure.END_OFF_NETWORK, r.reason)
+    fun anEndOnNoMapJoinsBByANamedStraightLine() {
+        // T465 (ADR 0073 as amended 2026-12-05): the end at (0.25, 0.8) lies on no map, 5.6 km north of B: a straight line from B.
+        val plan = found(JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.1, 0.1, 0.25, 0.8, TravelMode.DRIVE))
+        val join = assertNotNull(plan.join)
+        assertEquals("start", join.startMap)
+        assertEquals(JoinedRouter.NO_MAP, join.endMap)
+        assertTrue(join.straight)
+        val `in` = join.handovers.single { it.side == "in" }
+        assertTrue(`in`.straight)
+        assertEquals(5.6, `in`.lengthM / 1000, 0.2)
+        assertEquals(0.25, `in`.aLat, 1e-6)
+        assertEquals(listOf(RouteLayer.DETAIL, RouteLayer.ROADS, RouteLayer.STRAIGHT), plan.layers.map { it.layer }.filter { it != RouteLayer.CONNECTOR })
+        val last = plan.route.points.last()
+        assertEquals(0.25, last.lat, 1e-5)
+        assertEquals(0.8, last.lon, 1e-5)
+        // The start on no map, the other way round.
+        val back = found(JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.25, 0.8, 0.1, 0.1, TravelMode.DRIVE))
+        assertEquals(JoinedRouter.NO_MAP, back.join!!.startMap)
+        assertEquals(RouteLayer.STRAIGHT, back.layers.first().layer)
+        // Both ends on no map: B alone between two straight lines.
+        val both = found(JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.25, 0.45, 0.25, 0.95, TravelMode.DRIVE))
+        assertEquals(listOf(RouteLayer.STRAIGHT, RouteLayer.ROADS, RouteLayer.STRAIGHT), both.layers.map { it.layer })
+    }
+
+    @Test
+    fun anEndOnNoMapIsOffTheNetworkWithoutBOrBeyondTheStraightReach() {
+        val none = JoinedRouter(listOf(startMap(), endMap()), null).route(0.1, 0.1, 0.25, 0.8, TravelMode.DRIVE)
+        assertIs<RouteResult.Failed>(none)
+        assertEquals(RouteFailure.END_OFF_NETWORK, none.reason, "with no B the card offers the roads")
+        // 0.7 degrees (78 km) north of B: past the 40 km reach.
+        val far = JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.1, 0.1, 0.9, 1.2, TravelMode.DRIVE)
+        assertIs<RouteResult.Failed>(far)
+        assertEquals(RouteFailure.END_OFF_NETWORK, far.reason)
+        assertTrue(far.message.contains("no downloaded map"), far.message)
+        // A hike never crosses on B.
+        val hike = JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.1, 0.1, 0.25, 0.8, TravelMode.HIKE)
+        assertIs<RouteResult.Failed>(hike)
+        assertEquals(RouteFailure.END_OFF_NETWORK, hike.reason)
+        // An end inside a map with no road near it stays off the network (the map holds it).
+        val inMap = JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.1, 0.1, 0.05, 1.1, TravelMode.DRIVE)
+        assertIs<RouteResult.Failed>(inMap)
+        assertEquals(RouteFailure.END_OFF_NETWORK, inMap.reason)
     }
 
     // ---- T435's ruling on ADR 0073's 2a trigger: the map-edge transition ----

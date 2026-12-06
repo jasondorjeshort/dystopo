@@ -64,6 +64,15 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   `longRoutes`: the last join (`how` `joined|joined-after-local|local`, `apart`, `maps`, `details`, `bOpenMs`, `prepMs`,
  *   `routeMs`, `result`, `layers`, `join`). `GET /nav` `options` has `approximateAlongM`, `approximateOffRouteM` (150),
  *   `approximateBackOnRouteM` (100) and `offRouteMNow`; `GET /nav/speech` has `skippedOnRoads`.
+ * - T465 (the owner's report on v0.1.54): a drive's end on no map joins B by a straight line (`join.endMap` or `startMap`
+ *   `no map`, the card's "No map is downloaded at the end; ..."). A walk, hike or bike route whose ends lie on maps apart (or one
+ *   on no map away from the other's) fails at once, before any graph is measured or built: 422 `not_connected` with `reason`
+ *   `drive-only`, `maps`, `apartM` and the card's "Walks, hikes and bike routes stay on one downloaded map, ..."; `card.actions`
+ *   then starts with `planAsDrive` ("Plan as a drive"; also on `discs-apart`), which `POST /route/planasdrive` taps (the Drive
+ *   chip's tap: the same ends planned as a drive; 409 when not offered). `GET /route/status` `longRoutes.footAcross` is the last
+ *   such refusal (`mode`, `maps`, `apartM`, `ms`); `areaRouting.last.ms` splits the last selection's time (`areas`: each end's area
+ *   graph loaded, built or measured and refused, `discs`, `total`); an area graph whose estimate exceeds the whole heap less the
+ *   reserve is refused without the guard's 10 s wait and kept refused while the area is unchanged (`areas[].neverFits`).
  * - `POST /route/build[?force=1]`: rebuild the graph (progress in `/route/status` and `/packs`); T149: answers once the
  *   build is admitted (the state, status `building`), or refused (409, `error` `graph_refused`, `message` the route
  *   card's sentence, `graph`), at most 30 s; `force=1` builds without asking the heap guard (for measurement).
@@ -507,6 +516,16 @@ private fun longRoutes(app: DystopoApp, r: Request): Response? = when (r.method 
         }
     }
     "POST" to "/route/roads/get" -> Response.json(RouteSession.getRoads() + ("card" to RouteSession.cardJson()))
+    "POST" to "/route/planasdrive" -> { // T465: the failure card's "Plan as a drive"
+        if (!io.github.jasondorjeshort.dystopo.app.routing.LongRoutes.offersDrive(RouteSession.mode, RouteSession.failure)) {
+            Response.json(mapOf("error" to "the card offers no Plan as a drive now", "card" to RouteSession.cardJson()), 409)
+        } else {
+            RouteSession.tapChip(RouteChip.DRIVE, wait = true)
+            app.map.onMain { }
+            Response.json(linkedMapOf("card" to RouteSession.cardJson(), "ui" to RouteSession.json(), "failure" to RouteSession.failure?.json(),
+                "route" to RouteSession.plan?.let { RouteSession.routeJson(it, false) }))
+        }
+    }
     else -> null
 }
 // end T448

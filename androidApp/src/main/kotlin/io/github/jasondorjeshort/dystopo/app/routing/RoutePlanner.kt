@@ -483,10 +483,35 @@ object RoutePlanner {
             val elevation = runCatching { io.github.jasondorjeshort.dystopo.app.trips.Trips.demSampler() }.getOrNull()
             return RouteResult.Found(io.github.jasondorjeshort.dystopo.routing.Crow.plan(fromLat, fromLon, toLat, toLon, elevation, name, units = AppSettings.units))
         }
+        // T465: a walk, hike or bike route between maps apart is refused before any graph is measured or built (only a drive
+        // crosses). With a server set, an end beyond the maps is the server's to plan (T77), as before.
+        if (mode != TravelMode.DRIVE && remote() == null) {
+            val t0 = SystemClock.elapsedRealtime()
+            val ends = listOf(fromLat to fromLon, toLat to toLon)
+            val keys = ends.map { (la, lo) -> endKey(DystopoApp.instance, la, lo) }
+            LongRoutes.footAcross(mode, ends, keys, AppSettings.units)?.let { f ->
+                LongRoutes.lastFootAcross = linkedMapOf("mode" to mode.label, "maps" to keys.map { it?.key }, "apartM" to f.details["apartM"], "ms" to SystemClock.elapsedRealtime() - t0)
+                return f
+            }
+        }
         val router = router(waitMs, listOf(fromLat to fromLon, toLat to toLon))
         val r = router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
         if (r !is RouteResult.Failed) return r
         return OffNetwork.explain(router, r, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
+    }
+
+    /**
+     * T465: the map an end lies on as the precedence reads it, before any graph is opened, measured or built: a pack whose box
+     * holds it, else the area kept as tiles there ([AreaRouting.areaAt]); null for none.
+     */
+    private fun endKey(app: DystopoApp, lat: Double, lon: Double): LongRoutes.EndKey? {
+        for (r in regions(app)) {
+            val h = r.osm!!.header
+            if (lon in h.minLon..h.maxLon && lat in h.minLat..h.maxLat) return LongRoutes.EndKey("pack:${r.name}", doubleArrayOf(h.minLon, h.minLat, h.maxLon, h.maxLat))
+        }
+        val a = AreaRouting.areaAt(app, lat, lon) ?: return null
+        val b = a.area.bounds
+        return LongRoutes.EndKey("area:${a.id}", doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat))
     }
 
     /**

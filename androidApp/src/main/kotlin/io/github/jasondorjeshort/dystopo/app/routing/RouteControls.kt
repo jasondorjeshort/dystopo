@@ -612,7 +612,7 @@ fun RouteControls() {
                 // ([CardActions]) for what is drawn here and what `GET /route` `card.actions` lists.
                 // T423: Save opens the name bar ([RouteSaveUiState], [RouteNameBar]), which holds the field's Save and Cancel.
                 val naming = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
-                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming, RouteSession.canTryAgain()).takeUnless { naming }.orEmpty()
+                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming, RouteSession.canTryAgain(), LongRoutes.offersDrive(RouteSession.mode, RouteSession.failure)).takeUnless { naming }.orEmpty()
                 val more = actions.firstOrNull { it.id == CardActions.MORE.id }
                 if (more != null && RouteSession.moreOpen) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -640,6 +640,7 @@ fun RouteControls() {
                         // T114: no path between the two ends: the straight line (its notice shows under the chips once chosen).
                         CardActions.TRY_CROW_ACTION.id -> CardAction(a, row) { RouteSession.changeMode(TravelMode.CROW) }
                         CardActions.TRY_AGAIN.id -> CardAction(a, row) { RouteSession.tryAgain() } // T448
+                        CardActions.PLAN_AS_DRIVE.id -> CardAction(a, row) { RouteSession.tapChip(io.github.jasondorjeshort.dystopo.routing.RouteChip.DRIVE) } // T465: the Drive chip's tap
                         // T265: Cancel drops a request that has made nothing yet; Clear removes a drawn route. One handler.
                         CardActions.CLEAR.id, CardActions.CANCEL.id -> CardAction(a, row) { RouteSession.clear() }
                         CardActions.FIT.id -> CardAction(a, row) { RouteSession.fit() } // T265: the whole route again
@@ -828,7 +829,7 @@ private val PaperOpaque = Color(0xFFFFFCF5)
  * T149: the card's line when the heap guard refused the trail network's build ([RoutePlanner]: the build's estimated
  * peak did not fit the heap free after a trim and a wait), and the progress line while the build waits for room.
  */
-internal const val GRAPH_TOO_LARGE = "This map is too large to route across on this phone; download a smaller area for routing"
+internal const val GRAPH_TOO_LARGE = "This map's route network needs more memory than this phone has free; close other apps and try again in a minute" // T465: no "download a smaller area"
 internal const val GRAPH_WAITING = "Waiting for memory to build the trail network"
 
 /**
@@ -897,11 +898,17 @@ internal object CardActions {
     /** T448 (ADR 0073, Refusals and their lifts): plans the same ends again (B refused, still building, or now held). */
     val TRY_AGAIN = Item("tryAgain", "Try again", OUTLINED)
 
-    /** T423: with [naming] (the name field open on a route) only the field's Save and Cancel. T448: [tryAgain] first on a failure B lifts. */
-    fun of(phase: String, canTryCrow: Boolean, naming: Boolean = false, tryAgain: Boolean = false): List<Item> = when (phase) {
+    /** T465: plans the same ends as a drive (a walk, hike or bike route that only a drive can make: [LongRoutes.offersDrive]). */
+    val PLAN_AS_DRIVE = Item("planAsDrive", LongRoutes.PLAN_AS_DRIVE, OUTLINED)
+
+    /**
+     * T423: with [naming] (the name field open on a route) only the field's Save and Cancel. T448: [tryAgain] first on a failure B
+     * lifts. T465: [asDrive] first on a failure only a drive lifts.
+     */
+    fun of(phase: String, canTryCrow: Boolean, naming: Boolean = false, tryAgain: Boolean = false, asDrive: Boolean = false): List<Item> = when (phase) {
         "idle" -> emptyList()
         "route" -> if (naming) listOf(SAVE_NAMED, CANCEL_NAME) else listOf(GO, SAVE, FIT, CLEAR, MORE)
-        else -> listOfNotNull(TRY_AGAIN.takeIf { tryAgain }, TURN_ON.takeIf { phase == "noLocation" }, TRY_CROW_ACTION.takeIf { canTryCrow }, CANCEL)
+        else -> listOfNotNull(PLAN_AS_DRIVE.takeIf { asDrive }, TRY_AGAIN.takeIf { tryAgain }, TURN_ON.takeIf { phase == "noLocation" }, TRY_CROW_ACTION.takeIf { canTryCrow }, CANCEL)
     }
 }
 

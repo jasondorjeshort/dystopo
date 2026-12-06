@@ -37,7 +37,14 @@ import java.util.concurrent.TimeUnit
  * - B is opened as one graph ([GraphTileArchive.whole]) once per B file and kept ([bGraph]).
  *
  * The card's sentences for a joined route are [approximateLines] (pure, `LongRoutesTest`). `GET /route/status` `longRoutes` is
- * [json]: the last join's maps, whether it went straight to the join, the B open and route times.
+ * [json]: the last join's maps, whether it went straight to the join, the B open and route times, and [lastFootAcross].
+ *
+ * T465 (the owner's report on v0.1.54: a route across the country "took about 20 seconds then failed" with the end-disc line):
+ * a new route opens in the activity's mode (T263; on foot by default, so Hike), and only a drive crosses between maps. A walk,
+ * hike or bike route whose ends lie on maps that do not touch, or with an end on no map away from the other's, is refused by
+ * [footAcross] before any graph is measured or built ([RoutePlanner.plan] reads each end's map from the packs' boxes and
+ * [AreaRouting.areaAt] alone), with [footAcrossSentence] and the card's "Plan as a drive" ([offersDrive]), which re-plans the
+ * same ends as a drive (the Drive chip's tap).
  */
 object LongRoutes {
     /** One end's detailed map: [key] tells two ends on one map apart; [box] (west, south, east, north); [layer] for the join. */
@@ -144,7 +151,62 @@ object LongRoutes {
         EndMap("pack:$pack", box) { detail(pack, a, a.tileZoom, a.entries.map { TileIds.fromZxy(a.tileZoom, it.x, it.y) }) }
 
     /** `GET /route/status` `longRoutes`. */
-    fun json(): Map<String, Any?> = linkedMapOf("last" to last, "bOpenMs" to bOpenMs, "bNodes" to bMemo?.second?.nodeCount, "nearM" to NEAR_M)
+    fun json(): Map<String, Any?> = linkedMapOf("last" to last, "bOpenMs" to bOpenMs, "bNodes" to bMemo?.second?.nodeCount, "nearM" to NEAR_M, "footAcross" to lastFootAcross)
+
+    // ---- T465: walks, hikes and bike routes between maps ----
+
+    /** One end's map as [RoutePlanner.plan] reads it before any build: its key (`pack:<name>`, `area:<id>`) and box. */
+    class EndKey(val key: String, val box: DoubleArray)
+
+    /** The failure's reason code for [footAcrossSentence] (`GET /route`, the card's "Plan as a drive"). */
+    const val DRIVE_ONLY_REASON = "drive-only"
+
+    /** The last refusal by [footAcross] (`GET /route/status` `longRoutes.footAcross`). */
+    @Volatile var lastFootAcross: Map<String, Any?>? = null
+
+    /**
+     * Pure (`LongRoutesTest`): the failure for a route in [mode] between [ends] whose maps are [keys] (one per end, null for
+     * none) that no router can plan, or null to plan it: never for a drive or a line; for a walk, hike or bike route when the
+     * two ends are on different maps whose boxes are more than [NEAR_M] apart, or one end is on no map more than [NEAR_M] from
+     * the other end's map (an end just past a map's edge may still snap onto its paths). Both on no map: null (the planner's
+     * own failure says there is no map).
+     */
+    fun footAcross(mode: TravelMode, ends: List<Pair<Double, Double>>, keys: List<EndKey?>, units: ContourUnits): RouteResult.Failed? {
+        if (mode == TravelMode.DRIVE || mode == TravelMode.CROW || ends.size != 2 || keys.size != 2) return null
+        val (a, b) = keys
+        if (a == null && b == null) return null
+        if (a != null && b != null && (a.key == b.key || near(a.box, b.box, NEAR_M))) return null
+        val (other, lone) = if (a == null) b!! to ends[0] else if (b == null) a to ends[1] else null to null
+        if (other != null && lone != null && near(other.box, doubleArrayOf(lone.second, lone.first, lone.second, lone.first), NEAR_M)) return null
+        val apartM = io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends[0].first, ends[0].second, ends[1].first, ends[1].second)
+        val noMap = when { a == null -> "start"; b == null -> "end"; else -> null }
+        return RouteResult.Failed(
+            RouteFailure.NOT_CONNECTED, footAcrossSentence(noMap, apartM, units),
+            linkedMapOf("reason" to DRIVE_ONLY_REASON, "maps" to keys.map { it?.key }, "apartM" to Math.round(apartM).toDouble()),
+        )
+    }
+
+    /**
+     * T465's line (a new string, ADR 0031): both ends on maps ([noMap] null) "Walks, hikes and bike routes stay on one downloaded
+     * map, and these ends are on two maps 1,180 km apart. Plan it as a drive to cross between them on the major roads."; an end
+     * on no map ("start" or "end") "Walks, hikes and bike routes stay on one downloaded map, and the end is on none, 610 km from
+     * the start. Plan it as a drive to reach it on the major roads."
+     */
+    fun footAcrossSentence(noMap: String?, apartM: Double, units: ContourUnits): String {
+        val km = UnitFormat.distance(apartM, units)
+        return "Walks, hikes and bike routes stay on one downloaded map, and " + if (noMap == null) {
+            "these ends are on two maps $km apart. Plan it as a drive to cross between them on the major roads."
+        } else {
+            "the $noMap is on none, $km from the ${if (noMap == "end") "start" else "end"}. Plan it as a drive to reach it on the major roads."
+        }
+    }
+
+    /** Pure: whether a failed route's card offers "Plan as a drive": not a drive, failed because only a drive crosses ([DRIVE_ONLY_REASON], end discs apart). */
+    fun offersDrive(mode: TravelMode, failure: RouteResult.Failed?): Boolean =
+        failure != null && mode != TravelMode.DRIVE && failure.details["reason"].let { it == DRIVE_ONLY_REASON || it == AreaRouting.DISCS_APART_REASON }
+
+    /** T465: the card's action (a new string, ADR 0031): the same ends planned as a drive, as the Drive chip's tap does. */
+    const val PLAN_AS_DRIVE = "Plan as a drive"
 
     // ---- The card's words (ADR 0073, What the user sees; ADR 0031: built in alpha, listed for the owner) ----
 
@@ -162,7 +224,12 @@ object LongRoutes {
         // From the spans (a restored or a kept route has no join report): a connector before B is the start's, after it the end's.
         val firstB = p.layers.indexOfFirst { it.layer == RouteLayer.ROADS }
         for ((i, sp) in p.layers.withIndex()) when (sp.layer) {
-            RouteLayer.STRAIGHT -> out += straightSentence(firstB < 0 || i < firstB, sp.distanceM, units)
+            RouteLayer.STRAIGHT -> {
+                val start = firstB < 0 || i < firstB
+                // T465: an end on no map (the join's report names it; a restored route has none and keeps the map's sentence).
+                val noMap = p.join?.let { j -> (if (start) j.startMap else j.endMap) == JoinedRouter.NO_MAP } == true
+                out += if (noMap) noMapSentence(start, sp.distanceM, units) else straightSentence(start, sp.distanceM, units)
+            }
             RouteLayer.EDGE -> out += edgeSentence(firstB < 0 || i < firstB, sp.distanceM, units)
             else -> {}
         }
@@ -180,6 +247,10 @@ object LongRoutes {
     /** ADR 0073's fallback sentence. */
     fun straightSentence(start: Boolean, m: Double, units: ContourUnits): String =
         "The ${if (start) "start" else "end"} is ${UnitFormat.distance(m, units)} from the nearest major road on this map; that stretch is a straight line."
+
+    /** T465's sentence for an end on no map (a new string, ADR 0031; ADR 0073 as amended 2026-12-05). */
+    fun noMapSentence(start: Boolean, m: Double, units: ContourUnits): String =
+        "No map is downloaded at the ${if (start) "start" else "end"}; the ${UnitFormat.distance(m, units)} from it to the nearest major road is a straight line."
 
     /** T448's sentence for a map-edge connector (a new string, ADR 0031): the road beyond the map is not held. */
     fun edgeSentence(start: Boolean, m: Double, units: ContourUnits): String =
