@@ -331,8 +331,8 @@ class WantUnionTest {
             AreaOfInterest.around(rainier, 5_000.0, name = "rainier-5km-circle"),
             AreaOfInterest(AreaShape.Box(-121.92, 46.74, -121.45, 47.00), 8, 15, "rainier-park"),
             AreaOfInterest(AreaShape.Box(-112.20, 36.03, -112.03, 36.15), 8, 15, "grand-canyon"),
-            // Colorado's public bounds as a polygon (a state-sized shape).
-            AreaOfInterest(AreaShape.Polygon(listOf(ring(36.993, -109.060, 41.003, -102.042))), 8, 15, "colorado"),
+            // Wyoming's public bounds as a polygon (a state-sized shape).
+            AreaOfInterest(AreaShape.Polygon(listOf(ring(40.995, -111.056, 45.006, -104.052))), 8, 15, "wyoming"),
         )
         for (a in shapes) for (d in AreaDetail.entries) row(a.name!!, d.key, a.at(d))
         val usa = RoadsLayer.roadsArea(Countries.byCode("USA")!!)!!
