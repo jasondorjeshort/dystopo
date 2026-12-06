@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-05
+verified: 2026-12-06
 source: observed on this machine; the wave 12 and 13 paragraphs in docs/TASKS.md
 ---
 
@@ -74,7 +74,7 @@ run of the local release path (fake tag, nothing published) passed here except t
 | Private terms | check for `devtool.local.json` before relying on the privacy hooks |
 | Task worktrees | `~\Documents\src\dystopo-wt\<task-id>` (wave 20, 2026-10-25); AVDs `dystopo35-<task>` under `~\Android\avd` |
 | Coordinator's servers | live viewer on 8765 from the installed `devtool` distribution; PID in `out\coordinator-pids.txt` (`live-8765 <pid>`) |
-| Machine label | `second` (T454): the sweep's `startup` part reads the budget `tools/launch-budget-second.json` [no-check: set by a later chore] and, until it exists, skips with its reason while `tools/startup-judged.json` allows. Set it as the user variable `DYSTOPO_MACHINE=second`, or in `machine.local.json` (`{"machine": "second"}`, gitignored by `*.local.*`) at the main checkout's root, which worktrees read too. Without it this PC reads the first PC's `tools/launch-budget.json` and goes red (finding `docs/findings/2026-12-05-closing-sweep-on-the-second-pc.md`) |
+| Machine label | `dorje-pc` (the owner, 2026-12-06; T454): the sweep's `startup` part reads the budget `tools/launch-budget-dorje-pc.json` [no-check: set by a later chore] and, until it exists, skips with its reason while `tools/startup-judged.json` allows. Set it as the user variable `DYSTOPO_MACHINE=dorje-pc`, or in `machine.local.json` (`{"machine": "dorje-pc"}`, gitignored by `*.local.*`) at the main checkout's root, which worktrees read too; written by a chore on 2026-12-06 in both clones' roots. Without it this PC reads the first PC's `tools/launch-budget.json` and goes red (finding `docs/findings/2026-12-05-closing-sweep-on-the-second-pc.md`) |
 | Home site | the owner's instance (ADR 0052, `home-site.md`): folder `~\.dystopo\site`, server on 127.0.0.1:8801, Caddy on 443; tasks `Dystopo site server` and `Dystopo site proxy`, installed by the owner. Test instances use `-Root <scratch> -Name " <id>"` and never the default folder or the unsuffixed names. Always-on cost about 0.5 GB (server about 425 MB working set after two live views, heap capped at 2 GB; Caddy about 37 MB) |
 | Port 80 | held machine-wide by a `java` in session 0 that is not the site's (2026-11-01; a bind of 127.0.0.1:80 is refused): the site's Caddy needs `DYSTOPO_SITE_AUTO_HTTPS=auto_https disable_redirects` here unless that program moves (`home-site.md`, Port 80) |
 | `tilebuild.bat` | the installed distribution's start script fails at once with "The input line is too long" (the classpath exceeds `cmd`'s line limit; from Git Bash and PowerShell alike); build packs with `./gradlew :tilebuild:run --no-daemon --args="..."` from the main checkout, or `java -cp "tilebuild/build/install/tilebuild/lib/*"` on the main class. The Rainier outdoors pack: `--extract <cache>/osm/north-america-us-washington-latest.osm.pbf --bbox -121.95,46.68,-121.45,46.98 --min-zoom 6 --max-zoom 14 --profile outdoors`, 33 s, 2.63 MB, the Paradise to Sunrise drive 82,069 m |
