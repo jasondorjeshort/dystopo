@@ -1282,6 +1282,8 @@ object AreaDownload {
     /** T443b: a cell of the walk being fetched: its tiles not finished yet. */
     private class CellInFlight(val key: CellKey, val version: String, tiles: Int) {
         val left = AtomicInteger(tiles)
+        /** A tile of it did not come (failed, or refused past the cap): the cell is not recorded whole. */
+        @Volatile var bad = false
     }
 
     /** T443b: how long a run waits for the ledger's load (a small store's rebuild) before it walks rows from the cursor instead. */
@@ -1388,7 +1390,7 @@ object AreaDownload {
         val open = ArrayDeque<CellInFlight>()
         val permits = Semaphore(IN_FLIGHT)
         fun finished(c: CellInFlight) {
-            if (!run.failedMasks.containsKey(c.key) && !j.cancelled) {
+            if (!c.bad && !run.failedMasks.containsKey(c.key) && !j.cancelled) {
                 ledger.append(CellProgress.completed(c.key, c.version, System.currentTimeMillis()))
                 run.completed.incrementAndGet()
             }
@@ -1425,6 +1427,7 @@ object AreaDownload {
                                 Log.w(Areas.TAG, "an area tile of ${s.key.route} failed", e)
                                 false
                             }
+                            if (!ok) c.bad = true
                             if (!ok && !j.capStopped && !j.cancelled) {
                                 j.failedNow.incrementAndGet()
                                 run.failedMasks.merge(s.key, Cells.bit(s.key, x, y)) { a, b -> a or b }
@@ -1455,14 +1458,15 @@ object AreaDownload {
                 val item = byRoute[key.route] ?: continue
                 val c = CellInFlight(key, freshness.version(key), mask.countOneBits())
                 Cells.forEachTile(key, mask) { x, y ->
-                    if (j.cancelled || j.capStopped) { c.left.decrementAndGet(); return@forEachTile }
+                    if (j.cancelled || j.capStopped) { c.bad = true; c.left.decrementAndGet(); return@forEachTile }
                     permits.acquire()
                     left.incrementAndGet()
                     pool.execute {
                         try {
                             val ok = runCatching { fetchTile(j, fetcher, item, key.z, x, y, counted = true) }.getOrDefault(false)
+                            if (!ok) c.bad = true
                             if (!ok && !j.capStopped && !j.cancelled) run.failedMasks.merge(key, Cells.bit(key, x, y)) { a, b -> a or b }
-                            if (c.left.decrementAndGet() == 0 && !run.failedMasks.containsKey(key) && !j.cancelled) {
+                            if (c.left.decrementAndGet() == 0 && !c.bad && !run.failedMasks.containsKey(key) && !j.cancelled) {
                                 ledger.append(CellProgress.completed(key, c.version, System.currentTimeMillis()))
                                 run.completed.incrementAndGet()
                             }
