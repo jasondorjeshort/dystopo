@@ -8247,6 +8247,11 @@ ROADS_GET = r"^Get \(about [\d.]+ (MB|GB)\)$"  # OfflineMapList.roadsGet
 ROADS_OFFER_SIZE = r"^About [\d.]+ (MB|GB) to get$"  # OfflineMapList.roadsOfferSize
 ROADS_LINE = "Major roads (motorways, trunk and primary roads) of the whole country"  # OfflineMapList.ROADS_LINE's start
 ROADS_PROBE = "around=46.7864,-121.7366&radiusM=800&detail=less&name=Roads%20probe"  # a disc at Paradise (areas.json rainier)
+# T464: a one-degree box around Rainier at z8 to z14, three parts in direct mode, recorded as its first part left it at the 50 MB
+PART_CAP_AREA = "ring=46.3,-122.3;46.3,-120.8;47.3,-120.8;47.3,-122.3&maxZoom=14&name=Rainier%20in%20parts"
+PART_CAP_ACTION = "^Continue part 1$"
+PART_CAP_STATE = "^Part 1 of [0-9]+ stopped at 50 MB$"
+# end T464
 
 
 def _roads_rows(srv):
@@ -8344,6 +8349,16 @@ def roads_row_step(dev, args):
             if not n:
                 errors.append(f"Offline maps shows no {ROADS_TITLE!r} (texts: {texts[:30]})")
             srv.call("POST", "/areas/ui?open=0")
+            # T464 (ADR 0074's amendment): an area in parts whose first part stopped at the 50 MB offers "Continue part 1" (frame part-cap)
+            code, capped = srv.call("POST", f"/areas/download?{PART_CAP_AREA}&parts=capped", timeout=120)
+            cap_id = (capped or {}).get("id")
+            n, out["partCapPng"], texts = _offline_frame(dev, srv, PART_CAP_ACTION, "part-cap", detail=f"area:{cap_id}" if cap_id else None)
+            if code not in (200, 202) or not n or not dev.find(PART_CAP_STATE, dev.nodes()):
+                errors.append(f"the part stopped at the 50 MB shows no {PART_CAP_STATE!r} with {PART_CAP_ACTION!r} (code {code}, texts: {texts[:30]})")
+            srv.call("POST", "/areas/ui?open=0")
+            if cap_id:
+                srv.call("DELETE", f"/areas/{cap_id}", timeout=120)
+            # end T464
             # (3) removed: B has no tiles left
             srv.call("DELETE", f"/areas/{out['seeded']['id']}", timeout=120)
             st = _roads_status(srv)
