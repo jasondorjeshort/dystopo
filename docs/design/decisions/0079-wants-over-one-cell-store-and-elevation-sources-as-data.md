@@ -159,3 +159,14 @@ Predictions (the trigger scan reads these).
   shard for z6 and z7; pieces are shared by every want, used stale and rebuilt on use at most once a calendar day or after
   a tapped refresh; a partition builds from held data only, elevation at z13, and starts no fetch (so a Full want's climb
   figures come from z13, shown in T457's report). Borders join by the tolerant twin (100% of 807 crossings within 1 m).
+- After T456's measurements (2026-12-05), the owner: the z13-to-z14 seam left 41 to 63 seam nodes in 200 with no twin,
+  past proposal 0081's 1 in 50 trigger; "Deepest needs to win", and, by multiple choice, whole cells ("my original idea
+  was we'd have this grid and if you downloaded an area if anything in it was requested it would go to that resolution").
+  Item 2 now reads: a want asks whole cells; any tile of a cell a want's cover reaches makes the whole cell wanted, in
+  every layer, and a cell is held at the deepest depth any want asks of it. A download grows to whole cells at its edges
+  (a z14 cell is one z11 tile, about 15 km on a side at mid-latitudes). Item 6 follows: a z11 partition is never mixed;
+  it is built from z14 when a z14 cell is held there and from z13 only when none is, so rule (iii)'s cut piece goes.
+  The seam between depths stays at partition borders, joined by the twin at a tolerance T457 measures. Built by T466
+  (pure) and read by T457. The coordinator's, after T456: the twin ambiguity over 1 in 200 (Greenwich 7.6, London 7.1)
+  is answered by building a cell's neighbours' border bands together when a partition is built (proposal 0081's
+  response; a changed cell dirties up to eight neighbours), in T457.
