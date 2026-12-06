@@ -129,18 +129,11 @@ class SearchIndexBuilder(
     }
 
     private fun merge(occurrences: List<Occurrence>, maxZ: Int, midLat: Double): List<SearchEntry> {
-        val tileKm = 40075.0 * cos(midLat * PI / 180) / (1 shl maxZ)
-        // Rivers and streams are one family (OSM often tags pieces of one waterway differently), and so
-        // are trails and the hiking routes that share their name.
-        fun family(k: PlaceKind) = when (k) {
-            PlaceKind.STREAM -> PlaceKind.RIVER.code
-            PlaceKind.TRAIL -> PlaceKind.ROUTE.code
-            else -> k.code
-        }
-        val groups = occurrences.groupBy { TextFold.normalized(it.name) + "\u0000" + family(it.kind) }
+        // Rivers and streams are one family, and so are trails and the hiking routes that share their name (SearchIndex.family).
+        val groups = occurrences.groupBy { TextFold.normalized(it.name) + "\u0000" + SearchIndex.family(it.kind) }
         val merged = ArrayList<SearchEntry>()
         for ((_, group) in groups) {
-            val limit = if (group.any { it.spread }) max(SPREAD_MIN_MERGE_KM, 2.5 * tileKm) else POINT_MERGE_KM
+            val limit = if (group.any { it.spread }) spreadLinkKm(maxZ, midLat) else POINT_MERGE_KM
             for (cluster in attachLowZoom(clusters(group, limit), maxZ)) merged += entry(cluster, maxZ)
         }
         // One place mapped twice as different point kinds (a summit that is also a viewpoint) keeps the stronger kind.
@@ -221,7 +214,9 @@ class SearchIndexBuilder(
         val zoomBonus = if (kind.line) 0 else min(20, 5 * (maxZ - minZoom))
         val eleBonus = if ((kind == PlaceKind.PEAK || kind == PlaceKind.VOLCANO) && ele != null) (ele / 250).coerceIn(0, 20) else 0
         val rank = (kind.weight + zoomBonus + eleBonus).coerceIn(0, 255)
-        return SearchEntry(rep.name, alt, kind, rep.lon, rep.lat, rank, minZoom, ele)
+        // T460: a line's or a polygon's pieces keep their box, so a search across shards lists a line two shards cut once.
+        val box = if (cluster.any { it.spread }) EntryBox(top.minOf { it.lon }, top.minOf { it.lat }, top.maxOf { it.lon }, top.maxOf { it.lat }) else null
+        return SearchEntry(rep.name, alt, kind, rep.lon, rep.lat, rank, minZoom, ele, box)
     }
 
     companion object {
@@ -234,6 +229,9 @@ class SearchIndexBuilder(
         /** Same name, different point kinds, this close: one place. */
         const val SAME_PLACE_KM = 0.5
         const val MAX_NAME = 120
+
+        /** The link distance of line and polygon pieces: 2.5 widths of a tile at [maxZ] at [lat], at least [SPREAD_MIN_MERGE_KM]. */
+        fun spreadLinkKm(maxZ: Int, lat: Double): Double = max(SPREAD_MIN_MERGE_KM, 2.5 * 40075.0 * cos(lat * PI / 180) / (1 shl maxZ))
 
         /** Max zoom scanned (z14 holds every feature in both schemas), plus two and four zooms lower for prominence. */
         fun zoomsFor(h: PmtilesHeader): List<Int> = zoomsFor(h.minZoom, h.maxZoom)

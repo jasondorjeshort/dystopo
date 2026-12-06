@@ -8,9 +8,19 @@ data class PackHit(val pack: String, val hit: SearchHit) {
 /**
  * Search across several packs' indexes at once (T41): each index is queried with the same centre, the
  * hits are merged by score, and a place two overlapping packs both hold (same folded name and kind,
- * within [DUPLICATE_KM]) is listed once, from the pack that scored it higher. The one-typo fallback
- * stays a fallback across packs too: when any pack matches the words as typed, fuzzy hits from other
- * packs are dropped (a pack where the query matches nothing must not flood the list with near misses).
+ * within [DUPLICATE_KM]) is listed once, from the pack that scored it higher.
+ *
+ * T460 (proposal 0081's merge, as adopted): the indexes may be a holding's search shards ([SearchShards]), a thousand of
+ * them, so the search runs in two passes. The first asks every index for exact and prefix matches only
+ * ([SearchIndex.search] with `fuzzy` false: one binary search a query token an index); the one-typo pass runs only when no
+ * index matched as typed, so an index that does not hold the name never walks its tokens on every keystroke. A pack where
+ * the query matches nothing still never floods the list with near misses when another matches as typed.
+ *
+ * T460 (border exactness): a line or a polygon a shard border cuts is one entry in each shard, each placed at its own
+ * part's middle. Two entries from different indexes with the same folded name and merge family ([SearchIndex.family]),
+ * both with a box ([SearchEntry.box], index version 2), are one place when their boxes lie within the builder's link
+ * distance of line pieces ([SearchIndexBuilder.spreadLinkKm] at the coarser of the two indexes' deepest zooms). This also
+ * lists once a river two adjacent areas both hold.
  */
 object MultiPackSearch {
     const val DUPLICATE_KM = 1.0
@@ -24,25 +34,43 @@ object MultiPackSearch {
         kinds: Set<PlaceKind>? = null,
     ): List<PackHit> {
         if (limit <= 0) return emptyList()
-        // Ask each index for the full limit: duplicates and dropped fuzzy hits may thin the merged list.
-        val all = indexes.flatMap { (pack, idx) -> idx.search(query, lat, lon, limit, kinds).map { PackHit(pack, it) } }
-        val exactSomewhere = all.any { it.hit.match != "fuzzy" }
-        val ranked = all.filter { !exactSomewhere || it.hit.match != "fuzzy" }
-            .sortedWith(compareByDescending<PackHit> { it.hit.score }.thenBy { it.hit.entry.name }.thenBy { it.pack })
+        // Ask each index for the full limit: duplicates may thin the merged list.
+        fun pass(fuzzy: Boolean) = indexes.flatMap { (pack, idx) -> idx.search(query, lat, lon, limit, kinds, fuzzy).map { PackHit(pack, it) } }
+        val all = pass(fuzzy = false).ifEmpty { pass(fuzzy = true) }
+        if (all.isEmpty()) return emptyList()
+        val deepest = HashMap<String, Int>()
+        for ((pack, idx) in indexes) deepest[pack] = minOf(deepest[pack] ?: Int.MAX_VALUE, idx.source.zooms.maxOrNull() ?: DEFAULT_ZOOM)
+        val ranked = all.sortedWith(compareByDescending<PackHit> { it.hit.score }.thenBy { it.hit.entry.name }.thenBy { it.pack })
         val kept = ArrayList<PackHit>()
+        val keptKeys = ArrayList<String>()
         for (h in ranked) {
             val e = h.hit.entry
             val key = TextFold.normalized(e.name)
-            val dup = kept.any { k ->
+            val dup = kept.indices.any { i ->
+                val k = kept[i]
                 val o = k.hit.entry
-                // T377: two maps of two schemas (a pack's outdoors tiles, an area's OpenMapTiles tiles) may class one place
-                // differently: across maps, the same name this close is one place when both are points or both lines.
-                (o.kind == e.kind || k.pack != h.pack && o.kind.line == e.kind.line) && TextFold.normalized(o.name) == key &&
-                    SearchIndex.distanceKm(o.lat, o.lon, e.lat, e.lon) <= DUPLICATE_KM
+                keptKeys[i] == key && (
+                    // T377: two maps of two schemas (a pack's outdoors tiles, an area's OpenMapTiles tiles) may class one place
+                    // differently: across maps, the same name this close is one place when both are points or both lines.
+                    (o.kind == e.kind || k.pack != h.pack && o.kind.line == e.kind.line) &&
+                        SearchIndex.distanceKm(o.lat, o.lon, e.lat, e.lon) <= DUPLICATE_KM ||
+                        k.pack != h.pack && sameSpread(o, e, minOf(deepest[k.pack] ?: DEFAULT_ZOOM, deepest[h.pack] ?: DEFAULT_ZOOM))
+                    )
             }
-            if (!dup) kept += h
+            if (!dup) { kept += h; keptKeys += key }
             if (kept.size >= limit) break
         }
         return kept
+    }
+
+    /** The deepest zoom assumed for an index that names none (the builder's cap). */
+    private const val DEFAULT_ZOOM = 14
+
+    /** T460: [a] and [b] are pieces of one line or polygon: both boxed, one family, boxes within the link distance at [zoom]. */
+    private fun sameSpread(a: SearchEntry, b: SearchEntry, zoom: Int): Boolean {
+        val ba = a.box ?: return false
+        val bb = b.box ?: return false
+        if (SearchIndex.family(a.kind) != SearchIndex.family(b.kind)) return false
+        return ba.gapKm(bb) <= SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
     }
 }
