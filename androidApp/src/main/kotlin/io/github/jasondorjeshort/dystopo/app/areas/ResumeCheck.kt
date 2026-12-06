@@ -198,9 +198,10 @@ object ResumeCheck {
  * T151: where an unfinished download got to. [row] is the last row of the walk ([TileRow.ORDER]) before which every row is
  * whole (null: none yet), [wholeRows] how many rows that is, and [failed] the tiles that failed in those rows, as rows per
  * route and zoom (walked again first on a resume). Only meaningful with the manifest it was made over (`files/areas/<id>.json`,
- * whose rows never change once made).
+ * whose rows never change once made). T464 (ADR 0074's amendment): [vectorBytes] and [largestTile], the run's count against the
+ * public map source's 50 MB, kept with it so a resume within one tap goes on counting ([AreaDownload]'s `carriedCount`).
  */
-data class DownloadCursor(val row: TileRow?, val wholeRows: Int = 0, val failed: Map<String, Map<Int, TileSet>> = emptyMap(), val savedAt: Long = 0L) {
+data class DownloadCursor(val row: TileRow?, val wholeRows: Int = 0, val failed: Map<String, Map<Int, TileSet>> = emptyMap(), val savedAt: Long = 0L, val vectorBytes: Long = 0L, val largestTile: Long = 0L) {
     /** The row as a short string (`z/route/y/x0`; "" when none): what [AutoResume.runFrom] compares. */
     val key: String get() = row?.let { "${it.z}/${it.route}/${it.y}/${it.x0}" } ?: ""
 
@@ -218,7 +219,7 @@ data class DownloadCursor(val row: TileRow?, val wholeRows: Int = 0, val failed:
         "failedTiles" to failedTiles,
         "failed" to failed.toSortedMap().mapValues { (_, zs) -> zs.toSortedMap().mapKeys { it.key.toString() }.mapValues { it.value.rows() } },
         "savedAt" to savedAt,
-    )
+    ).also { if (vectorBytes > 0 || largestTile > 0) { it["vectorBytes"] = vectorBytes; it["largestTile"] = largestTile } } // T464
 
     companion object {
         /** The cursor in [m] ([json]); null when it is not one. */
@@ -231,7 +232,8 @@ data class DownloadCursor(val row: TileRow?, val wholeRows: Int = 0, val failed:
                     zz to TileSet.fromRows(zz, (rows as List<*>).map { r -> (r as List<*>).map { (it as Number).toInt() } })
                 }.toMap()
             }.toMap()
-            DownloadCursor(row, (m["wholeRows"] as? Number)?.toInt() ?: 0, failed, (m["savedAt"] as? Number)?.toLong() ?: 0L)
+            DownloadCursor(row, (m["wholeRows"] as? Number)?.toInt() ?: 0, failed, (m["savedAt"] as? Number)?.toLong() ?: 0L,
+                (m["vectorBytes"] as? Number)?.toLong() ?: 0L, (m["largestTile"] as? Number)?.toLong() ?: 0L) // T464
         }.getOrNull()
     }
 }

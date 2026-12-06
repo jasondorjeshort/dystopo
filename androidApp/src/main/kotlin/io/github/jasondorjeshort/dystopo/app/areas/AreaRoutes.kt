@@ -216,6 +216,11 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   as downloaded from the pack's own z7 tiles inside it (copied into the cache under the keys a download writes; nothing fetched;
  *   409 with no online source), and B is made again as after a download: answers `id`, `country`, `copied`, `tilesOfRow`, `bytes`,
  *   `ms` and the record; `DELETE /areas/{id}` removes it.
+ * - T464 (ADR 0074's amendment): `GET /areas/download` `cap` adds `carriedBytes` (the count an earlier run of the same tap kept with
+ *   the cursor, 0 for a tap), `largestTile`, `savedBytes` (the count last written ahead of the bytes) and `trigger`; a record's
+ *   `cursor` carries `vectorBytes` and `largestTile`. The fixture `POST /areas/download?...&parts=capped` records an area as its
+ *   first download left it at the 50 MB (in parts: "Part 1 of n stopped at 50 MB", "Continue part 1"; else "Part saved",
+ *   "Continue"), nothing fetched.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -666,6 +671,7 @@ object AreaRoutes {
         when (r.query["parts"]) {
             "save" -> return AreaDownload.saveInParts(area, r.query["name"] ?: area.name ?: defaultName(area, java.time.LocalDate.now()))
             "before" -> return recordBefore(area, r.query)
+            "capped" -> return AreaDownload.recordCapped(area, r.query["name"] ?: area.name ?: "Stopped at the cap") // T464: the sweep's frame
         }
         return AreaDownload.start(area, r.query["name"], tripId, contours = r.query["contours"] == "1")
     }
