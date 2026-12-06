@@ -11,12 +11,23 @@ import kotlin.math.floor
  * differences, pure. "Extending, shrinking, changing a depth and removing a want are one act: recompute the union, fetch
  * wanted minus held, release held minus wanted."
  *
- * A want's masks ([cellsOf]) come from [TileCover] per layer and zoom with the manifest's margin, exactly the tiles
- * [AreaManifest.tileItems] lists for its area: the elevation (route `dem`) at [AreaOfInterest.demZooms] from the source's
- * lowest zoom, none for the peak form and the roads form ([WantDepths.of]); the map (route `osm`) at [AreaOfInterest.osmZooms].
- * The margin is [margin] tiles, and none for the roads form (T444h: z7 alone, a roads row or a "Main roads only" area, whose
- * manifest takes [RoadsLayer.MARGIN]: `AreaDownload.localManifest`). While an edit runs the held shape and triple
- * ([Want.holding]) are wanted too, each form at its own margin. The wanted set ([wanted]) is the union over every want with
+ * A want's masks ([cellsOf]) come from [TileCover] per layer and zoom with the manifest's margin, the tiles
+ * [AreaManifest.tileItems] lists for its area, each cell they reach then taken whole ([wholeCells]): the elevation (route
+ * `dem`) at [AreaOfInterest.demZooms] from the source's lowest zoom, none for the peak form and the roads form
+ * ([WantDepths.of]); the map (route `osm`) at [AreaOfInterest.osmZooms]. The margin is [margin] tiles, and none for the roads
+ * form (T444h: z7 alone, a roads row or a "Main roads only" area, whose manifest takes [RoadsLayer.MARGIN]:
+ * `AreaDownload.localManifest`). While an edit runs the held shape and triple ([Want.holding]) are wanted too, each form at
+ * its own margin.
+ *
+ * T466 (ADR 0079 item 2 as amended after T456, the owner: "Deepest needs to win", whole cells): a want asks whole cells. Any
+ * tile of a cell its cover reaches (margin included) makes the whole cell wanted, in every layer and route (elevation 4 by 4,
+ * the map and a view's route 8 by 8; below z10 a cell is one tile, so the roads form's z7 and a map's z8 and z9 are as
+ * before). So the union, [fetchOf], [diff] and [bytes] count whole cells, and a download grows to whole cells at its edges
+ * (a z14 cell is one z11 tile, about 15 km on a side at mid-latitudes). A cell asked at two depths is held at the deeper:
+ * the union ORs the wants' cells per zoom, so a cell any want asks at z14 is held at z14 whole, and a z11 partition (one z14
+ * cell) is never part z14 and part z13. A want's cells are no longer its manifest's tiles exactly: the phone's walk and store
+ * (T443b, T444c) read these cells, not the manifest. A pack's coverage ([packCells]) is not rounded: it is what the pack
+ * holds, and the subtraction per whole cell ([lessWholeCells], T461) is unchanged. The wanted set ([wanted]) is the union over every want with
  * `keep` and no pack, an opaque want giving its box (every route, as the pins hold it), each want less the packs' coverage
  * ([packCells]: the tiles wholly inside a pack's header box at its zooms, an estimate at plan time; the fetch's own rule stays
  * the truth), which is never subtracted from the roads form's cells (T444h: a roads row keeps every z7 tile of its country,
@@ -43,7 +54,10 @@ class WantUnion(
     /** The margin of [area]'s manifest: none for the roads form (T444h, [RoadsLayer.MARGIN]), else [margin]. */
     fun marginOf(area: AreaOfInterest): Int = if (RoadsLayer.roadsOnly(area)) RoadsLayer.MARGIN else margin
 
-    /** The cells [area] asks: its elevation when [elevation], its map under [mapRoute], at its manifest's margin ([marginOf]). */
+    /**
+     * The cells [area] asks: its elevation when [elevation], its map under [mapRoute], the cover at its manifest's margin
+     * ([marginOf]) rounded up to whole cells ([wholeCells], T466).
+     */
     fun cellsOf(area: AreaOfInterest, elevation: Boolean, mapRoute: String = AreaManifest.ROUTE_OSM): CellSet {
         val b = CellSet.Builder()
         val covers = HashMap<Int, TileSet>() // a zoom both layers need is filled once, as AreaManifest.tileItems does
@@ -51,7 +65,7 @@ class WantUnion(
         fun cover(z: Int) = covers.getOrPut(z) { TileCover.of(area, z, m) }
         if (elevation) for (z in area.demZooms(demMinZoom, demMaxZoom)) b.add(source, AreaManifest.ROUTE_DEM, cover(z))
         area.osmZooms(osmMaxZoom)?.let { zs -> for (z in zs) b.add(source, mapRoute, cover(z)) }
-        return b.build()
+        return wholeCells(b.build())
     }
 
     /** The cells [w] asks: none unless `keep`, none for a pack's own want (spec §5), an opaque want's box, else its area and what it holds. */
@@ -195,6 +209,20 @@ class WantUnion(
         fun intersect(a: CellSet, b: CellSet): CellSet = Cells.minus(a, Cells.minus(a, b))
 
         fun counts(s: CellSet): Map<String, Any?> = linkedMapOf("cells" to s.size, "tiles" to s.tileCount)
+
+        /**
+         * T466: [cells] with every cell held whole (its mask [CellKey.wholeMask]): a cell any tile of a cover reaches is asked
+         * whole (ADR 0079 item 2 as amended after T456). Below [Cells.MIN_CELL_ZOOM] a cell is one tile, so nothing changes.
+         */
+        fun wholeCells(cells: CellSet): CellSet {
+            var changed = false
+            val groups = cells.groupList().map { g ->
+                val whole = Cells.wholeMask(Cells.shift(g.route, g.z))
+                if (g.masks.all { it == whole }) g
+                else { changed = true; CellSet.Group(g.source, g.route, g.z, g.positions, LongArray(g.positions.size) { whole }) }
+            }
+            return if (changed) CellSet.of(groups) else cells
+        }
 
         /**
          * T461: [cells] less every cell all of whose tiles [cover] holds; a cell with a tile outside it is kept with its whole

@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.areas
 
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import kotlin.test.Test
@@ -13,7 +14,7 @@ import kotlin.test.assertTrue
  * overlapping wants at `rainier`: removing one fetches nothing and releases exactly the tiles outside the other; a pack
  * takes a want's cell whole or not at all (T461: a want half inside a pack fetches the cells outside it); an edit holds
  * before it releases (a cancel keeps both sets, a revert and a refused budget release the new alone, a second edit keeps
- * the first original).
+ * the first original). T466: a want asks whole cells, and a cell asked at two depths is held at the deeper.
  */
 class WantUnionTest {
     private val src = "10.0.2.2_8765"
@@ -39,8 +40,11 @@ class WantUnionTest {
         assertFalse(d.release.isEmpty)
         // A shared tile is neither fetched nor released, and nothing of the kept want is released.
         assertTrue(WantUnion.intersect(d.release, u.cellsOf(b)).isEmpty)
-        // The want's masks are its manifest's tiles exactly (the manifest's margin, the source's lowest elevation zoom).
-        assertEquals(Cells.ofItems(src, AreaManifest.tileItems(west, west.demZooms(6, 15), west.osmZooms())), u.cellsOf(a))
+        // The want's masks are its manifest's tiles (the manifest's margin, the source's lowest elevation zoom), each cell
+        // they reach taken whole (T466).
+        val manifest = Cells.ofItems(src, AreaManifest.tileItems(west, west.demZooms(6, 15), west.osmZooms()))
+        assertEquals(WantUnion.wholeCells(manifest), u.cellsOf(a))
+        assertTrue(u.cellsOf(a).tileCount > manifest.tileCount)
         // `keep` false asks nothing.
         assertEquals(u.cellsOf(b), u.wanted(listOf(a.copy(flags = WantFlags(keep = false)), b)))
     }
@@ -198,7 +202,7 @@ class WantUnionTest {
         assertEquals(4, manifestTiles)
         assertEquals(listOf(src to AreaManifest.ROUTE_OSM), cells.routes) // no elevation
         assertEquals(listOf(RoadsLayer.ZOOM), cells.zooms(src, AreaManifest.ROUTE_OSM))
-        assertEquals(Cells.ofItems(src, AreaManifest.tileItems(rowArea, null, rowArea.osmZooms(), margin = RoadsLayer.MARGIN)), cells)
+        assertEquals(Cells.ofItems(src, AreaManifest.tileItems(rowArea, null, rowArea.osmZooms(), margin = RoadsLayer.MARGIN)), cells) // z7: a tile is its own cell (T466)
         assertEquals(16, TileCover.of(rowArea, RoadsLayer.ZOOM, 1).size) // what margin 1 asked before
         // A "Main roads only" area at Rainier: the same rule over the user's shape.
         val rainierRoads = want("w0000000000000012", west.at(AreaDetail.ROADS))
@@ -224,5 +228,135 @@ class WantUnionTest {
         // An edit from the roads form to a map detail holds the row's tiles, each form at its own margin.
         val raised = row.edited(rowArea.withZooms(7, 8))
         assertEquals(Cells.union(cells, u.cellsOf(rowArea.withZooms(7, 8), true)), u.cellsOf(raised))
+    }
+
+    /** The cells of [area]'s cover per zoom before T466: its manifest's tiles exactly, not rounded to whole cells. */
+    private fun tileCells(area: AreaOfInterest, elevation: Boolean): CellSet {
+        val b = CellSet.Builder()
+        val m = u.marginOf(area)
+        if (elevation) for (z in area.demZooms(6, DetailChange.DEM_MAX_ZOOM)) b.add(src, AreaManifest.ROUTE_DEM, TileCover.of(area, z, m))
+        area.osmZooms()?.let { zs -> for (z in zs) b.add(src, AreaManifest.ROUTE_OSM, TileCover.of(area, z, m)) }
+        return b.build()
+    }
+
+    /** A 20 m disc at the centre of tile [x], [y] at [z]. */
+    private fun dot(z: Int, x: Int, y: Int, name: String) =
+        AreaOfInterest.around(AreaPoint(WebMercator.yToLat(y + 0.5, z), WebMercator.xToLon(x + 0.5, z)), 20.0, name = name)
+
+    /**
+     * T466 (ADR 0079 item 2 as amended after T456): a want whose cover reaches one tile of a cell asks the whole cell, in each
+     * layer: the elevation (4 by 4), the map (8 by 8), a view's route and the roads form (z7, a tile its own cell). A 20 m disc
+     * at the centre of the last tile of a z14 cell, with the manifest's margin of one tile, reaches four tiles of its own cell
+     * and one of the cell diagonally past it (and two of each other neighbour), so four cells are asked whole at z14.
+     */
+    @Test
+    fun aWantWhoseCoverReachesOneTileOfACellAsksTheWholeCell() {
+        val z = 14
+        val cell = Cells.keyOf(src, AreaManifest.ROUTE_OSM, z, (WebMercator.lonToX(-121.76, z)).toInt(), (WebMercator.latToY(46.85, z)).toInt())
+        val x = cell.cx * 8 + 7
+        val y = cell.cy * 8 + 7
+        val area = dot(z, x, y, "corner").at(AreaDetail.FULL)
+        val w = want("w0000000000000021", area)
+        val own = u.cellsOf(w)
+        // The cover reaches exactly one tile of the cell diagonally past it.
+        val diagonal = CellKey(src, AreaManifest.ROUTE_OSM, z, cell.cx + 1, cell.cy + 1)
+        val reached = tileCells(area, elevation = true)
+        assertEquals(1, reached.mask(diagonal).countOneBits())
+        assertEquals(diagonal.wholeMask, own.mask(diagonal), "the map's cell reached by one tile is asked whole")
+        assertEquals(4, own.tiles(src, AreaManifest.ROUTE_OSM, z).size / 64)
+        // The elevation: z14's 4 by 4 cell holding tile x + 1, y + 1 (the cover's one tile there) is whole too.
+        val demKey = Cells.keyOf(src, AreaManifest.ROUTE_DEM, z, x + 1, y + 1)
+        assertEquals(1, reached.mask(demKey).countOneBits())
+        assertEquals(0xFFFFL, own.mask(demKey))
+        // Every cell of every layer is whole, at every zoom, and holds every tile the cover reached.
+        own.forEach { c -> assertTrue(c.whole, "${c.key} whole") }
+        assertEquals(reached, WantUnion.intersect(own, reached))
+        assertEquals(WantUnion.wholeCells(reached), own)
+        // A view's route, the same rule.
+        val view = want("w0000000000000022", dot(12, x shr 2, y shr 2, "view").withZooms(10, 12, 0), Ask.view(Ask.VIEW_HORIZON))
+        val viewCells = u.cellsOf(view)
+        assertEquals(listOf(src to WantUnion.ROUTE_PEAKS), viewCells.routes)
+        viewCells.forEach { c -> assertTrue(c.whole && c.tiles == 64, "${c.key} whole") }
+        // The roads form: z7, a tile its own cell, so whole cells change nothing there.
+        val roads = want("w0000000000000023", area.at(AreaDetail.ROADS))
+        val roadCells = u.cellsOf(roads)
+        assertEquals(listOf(RoadsLayer.ZOOM), roadCells.zooms(src, AreaManifest.ROUTE_OSM))
+        roadCells.forEach { c -> assertTrue(c.whole && c.tiles == 1) }
+        assertEquals(tileCells(area.at(AreaDetail.ROADS), elevation = false), roadCells)
+        // Below z10 (the map's z8 and z9) a tile is its own cell: those zooms ask the cover's tiles.
+        for (zz in 8..9) assertEquals(reached.tiles(src, AreaManifest.ROUTE_OSM, zz).size, own.tiles(src, AreaManifest.ROUTE_OSM, zz).size)
+        // The act counts whole cells: a want's fetch from nothing is its whole cells, and its estimate is theirs.
+        val d = u.diff(emptyList(), listOf(w), CellSet.EMPTY)
+        assertEquals(own, d.fetch)
+        assertEquals(u.bytes(own), d.fetchBytes)
+        assertTrue(d.fetchBytes > u.bytes(reached))
+    }
+
+    /**
+     * T466 (the owner: "Deepest needs to win"): two wants over one cell at different depths hold it at the deeper. A "Less" want
+     * (map to z13) around a "Full" disc (map to z14, elevation to z15): the z14 cell under the disc is held whole at z14, the
+     * elevation to z15; removing the Full want releases every z14 and z15 cell whole and keeps the z13 ones; and a z11
+     * partition (one z14 map cell) is never half held.
+     */
+    @Test
+    fun twoWantsAtDifferentDepthsOverOneCellHoldItAtTheDeeper() {
+        val less = want("w0000000000000031", west.at(AreaDetail.LESS))
+        val full = want("w0000000000000032", AreaOfInterest.around(AreaPoint(46.85, -121.80), 500.0, name = "full").at(AreaDetail.FULL))
+        val both = u.wanted(listOf(less, full))
+        assertTrue(u.cellsOf(less).zooms(src, AreaManifest.ROUTE_OSM).max() == 13)
+        val z14 = Cells.keyOf(src, AreaManifest.ROUTE_OSM, 14, WebMercator.lonToX(-121.80, 14).toInt(), WebMercator.latToY(46.85, 14).toInt())
+        assertEquals(z14.wholeMask, both.mask(z14), "held at the deeper, whole")
+        assertEquals(0L, u.wanted(listOf(less)).mask(z14))
+        val dem15 = Cells.keyOf(src, AreaManifest.ROUTE_DEM, 15, WebMercator.lonToX(-121.80, 15).toInt(), WebMercator.latToY(46.85, 15).toInt())
+        assertEquals(0xFFFFL, both.mask(dem15))
+        // The z13 cell under both is held once, whole (the masks OR).
+        val z13 = Cells.keyOf(src, AreaManifest.ROUTE_OSM, 13, WebMercator.lonToX(-121.80, 13).toInt(), WebMercator.latToY(46.85, 13).toInt())
+        assertEquals(z13.wholeMask, both.mask(z13))
+        assertEquals(Cells.union(u.cellsOf(less), u.cellsOf(full)), both)
+        // Each z14 map cell wanted is whole: no z11 partition is part z14 and part z13.
+        both.forEach { c -> assertTrue(c.whole, "${c.key}") }
+        // Dropping the deeper want releases its deeper cells whole and keeps the shallower ones.
+        val d = u.diff(listOf(less, full), listOf(less), both)
+        assertTrue(d.fetch.isEmpty)
+        assertEquals(z14.wholeMask, d.release.mask(z14))
+        assertEquals(0L, d.release.mask(z13))
+        assertTrue(d.release.zooms(src, AreaManifest.ROUTE_OSM).all { it == 14 })
+        d.release.forEach { c -> assertTrue(c.whole) }
+    }
+
+    /**
+     * T466's growth table: tiles and estimated bytes ([WantUnion.bytes]) of public shapes at each detail before (the
+     * manifest's tiles) and after (whole cells). Printed as JSON lines (`growth {...}`) for the task's report; asserted only
+     * that the after set holds the before set, every cell whole, and that the roads form does not grow.
+     */
+    @Test
+    fun growthTable() {
+        val rainier = AreaPoint(46.8523, -121.7603)
+        val shapes = listOf(
+            AreaOfInterest.around(rainier, 5_000.0, name = "rainier-5km-circle"),
+            AreaOfInterest(AreaShape.Box(-121.92, 46.74, -121.45, 47.00), 8, 15, "rainier-park"),
+            AreaOfInterest(AreaShape.Box(-112.20, 36.03, -112.03, 36.15), 8, 15, "grand-canyon"),
+            // Colorado's public bounds as a polygon (a state-sized shape).
+            AreaOfInterest(AreaShape.Polygon(listOf(ring(36.993, -109.060, 41.003, -102.042))), 8, 15, "colorado"),
+        )
+        for (a in shapes) for (d in AreaDetail.entries) row(a.name!!, d.key, a.at(d))
+        val usa = RoadsLayer.roadsArea(Countries.byCode("USA")!!)!!
+        row("usa-main-roads", AreaDetail.ROADS.key, usa)
+    }
+
+    private fun row(shape: String, detail: String, area: AreaOfInterest) {
+        val w = want("w0000000000000041", area)
+        val elevation = WantDepths.of(w.zooms!!).elevationMax != null
+        val before = tileCells(area, elevation)
+        val after = u.cellsOf(w)
+        assertEquals(before, WantUnion.intersect(after, before), "$shape $detail holds its manifest's tiles")
+        after.forEach { c -> assertTrue(c.whole) }
+        if (detail == AreaDetail.ROADS.key) assertEquals(before, after)
+        val bb = u.bytes(before)
+        val ba = u.bytes(after)
+        println(
+            "growth {\"shape\":\"$shape\",\"detail\":\"$detail\",\"tilesBefore\":${before.tileCount},\"tilesAfter\":${after.tileCount}," +
+                "\"cells\":${after.size},\"bytesBefore\":$bb,\"bytesAfter\":$ba,\"growth\":${if (bb == 0L) 0.0 else (ba * 1000 / bb) / 1000.0}}",
+        )
     }
 }
