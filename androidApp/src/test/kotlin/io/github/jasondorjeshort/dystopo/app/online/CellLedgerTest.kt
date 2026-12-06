@@ -4,6 +4,8 @@ import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerFormat
 import io.github.jasondorjeshort.dystopo.areas.CellProgress
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
+import io.github.jasondorjeshort.dystopo.areas.AreaPins
+import io.github.jasondorjeshort.dystopo.areas.TileSet
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -16,8 +18,10 @@ import kotlin.test.assertTrue
 /**
  * T443b (ADR 0060 as amended 2026-12-03): the cell ledger on the phone beside the tile index: appended, flushed and read back; a
  * torn tail cut before the next append; compacted by a temporary file and a rename; the rule by which it follows the index (a kill
- * between the header's two writes keeps it, a snapshot another build wrote does not); the rebuild of a small store from the index's
- * keys and a large store left building; a tile removed from the index and Clear. Synthetic keys only.
+ * between the header's two writes keeps it, a snapshot another build wrote does not); a tile removed from the index and Clear.
+ * T443j: the build from the index's keys whatever the store's size: dated by the area records (never 0), in the build's order; paused
+ * while the gate is shut and going on from its position; a kill midway resumed from the journalled position; a Clear starting it over;
+ * a tile added meanwhile recorded at its end. Synthetic keys only.
  */
 class CellLedgerTest {
     private val src = "10.0.2.2_8730"
@@ -31,11 +35,30 @@ class CellLedgerTest {
      * A ledger loaded over an index at [gen] holding [keys] (its keys walked by the rebuild); the one open over [d] before is closed
      * first, as a process's end closes its files (Windows refuses a rename over a file another stream holds open).
      */
-    private fun loaded(d: File, gen: Long, keys: List<String> = emptyList(), small: Int = 1000, slack: Long = CellLedger.COMPACT_SLACK): CellLedger {
+    private fun loaded(d: File, gen: Long, keys: List<String> = emptyList(), slack: Long = CellLedger.COMPACT_SLACK): CellLedger {
         open.remove(d)?.close()
-        return CellLedger(File(d, "tiles.cells"), clock = { 1_000_000L }, smallStoreKeys = small, compactSlack = slack).also { l ->
-            l.load({ gen }, keys.size) { f -> keys.forEach(f) }
+        return CellLedger(File(d, "tiles.cells"), clock = { 1_000_000L }, compactSlack = slack).also { l ->
+            l.load({ gen }, keys.size, scanOf(keys))
             open[d] = l
+        }
+    }
+
+    /**
+     * T443j: [keys] as `TileCache.forEachTile` gives them: a key of the packed shape as its group's prefix and z/x/y (the group
+     * numbered by prefix and extension, as the index does), any other (or one marked `!`) as its string; [between] after every
+     * [chunk] keys. The list is read when the scan runs, so a test may change it between runs.
+     */
+    private fun scanOf(keys: List<String>, chunk: Int = 2): CellLedger.Scan = CellLedger.Scan { between, tile, other ->
+        val groups = HashMap<String, Int>()
+        keys.chunked(chunk).forEachIndexed { i, c ->
+            if (i > 0) between()
+            for (k in c) {
+                val m = PACKED.find(k)
+                if (m == null) other(k.removePrefix("!")) else { // a key marked `!` goes as a string
+                    val (prefix, z, x, y, ext) = m.destructured
+                    tile.tile(groups.getOrPut("$prefix $ext") { groups.size }, prefix, z.toInt(), x.toInt(), y.toInt())
+                }
+            }
         }
     }
 
@@ -126,15 +149,15 @@ class CellLedgerTest {
         assertEquals(1_000_000L, b.records(CellKey(src, "osm", 14, 1, 2)).single().fetchedAtMs, "the rebuild's time, never 0")
         assertEquals("", b.records(CellKey(src, "dem", 12, 1, 1)).single().version)
         assertEquals(9L to 9L, b.readHead())
-        // a large store that does not follow is left building: nothing appended, no records read
-        val c = loaded(d, 11, keys, small = 2)
-        assertEquals(CellLedger.STATE_BUILDING, c.state, "${c.json()}")
-        c.append(CellProgress.completed(key(1, 1), "v1", 10))
-        assertEquals(1L, c.droppedAppends.get())
-        assertEquals(0, c.view().records(key(1, 2)).size)
+        // T443j: a store that does not follow is built whatever its size (T443b left a large one building)
+        val c = loaded(d, 11, keys)
+        assertEquals(CellLedger.STATE_READY, c.state, "${c.json()}")
+        assertEquals(3, c.cells)
+        assertEquals(11L to 11L, c.readHead())
         // a header that does not follow is left alone by the hooks
+        File(d, "tiles.cells.head").writeText("DYCH 1 4 4")
         c.before(11, 12)
-        assertEquals(9L to 9L, c.readHead())
+        assertEquals(4L to 4L, c.readHead())
     }
 
     @Test
@@ -170,5 +193,197 @@ class CellLedgerTest {
         a.append(CellProgress.completed(key(1, 1), "v1", 20))
         a.flush(sync = true)
         assertEquals(1, loaded(d, 3).cells)
+    }
+
+    // --- T443j: the build ---
+
+    /** T443j: a gate the test opens and shuts (ADR 0071's, as `Foreground.walkGate` is on the phone). */
+    private class TestGate(@Volatile var isOpen: Boolean = true) : WalkGate {
+        private val o = Object()
+        override val open: Boolean get() = isOpen
+        override fun awaitOpen() = synchronized(o) { if (!isOpen) o.wait(20) }
+        override fun why() = if (isOpen) "open" else "shut"
+        fun set(v: Boolean) {
+            isOpen = v
+            synchronized(o) { o.notifyAll() }
+        }
+    }
+
+    /** T443j: a ledger over [d] with the build's knobs; the one open over [d] before is closed first. */
+    private fun ledger(d: File, gate: WalkGate = WalkGate.OPEN, batch: Int = 2, dater: CellLedger.Dater = CellLedger.Dater.NONE): CellLedger {
+        open.remove(d)?.close()
+        return CellLedger(File(d, "tiles.cells"), clock = { 1_000_000L }, gate = gate, dater = { dater }, batchCells = batch).also { open[d] = it }
+    }
+
+    /** T443j: [n] osm cells at v1, one z14 tile each: cell (i, i % 3). */
+    private fun osmKeys(n: Int) = (0 until n).map { "$src/osm@v1/14/${it * 8 + 1}/${(it % 3) * 8 + 2}.pbf" }
+
+    /** T443j: the keys of the ledger's records in the file's order. */
+    private fun fileOrder(d: File): List<String> {
+        val out = ArrayList<String>()
+        File(d, "tiles.cells").inputStream().use { input ->
+            CellLedgerFormat.read(io.github.jasondorjeshort.dystopo.areas.CellLedgerSource { b, o, n -> input.read(b, o, n) }) { out += "${it.key.route} z${it.key.z} ${it.key.cx},${it.key.cy}@${it.version}" }
+        }
+        return out
+    }
+
+    private fun waitFor(what: String, ms: Long = 5_000, ok: () -> Boolean) {
+        val until = System.currentTimeMillis() + ms
+        while (!ok()) {
+            check(System.currentTimeMillis() < until) { "timed out waiting for $what" }
+            Thread.sleep(5)
+        }
+    }
+
+    @Test
+    fun theBuildDatesEachCellByItsOldestAreaAndWritesTheBuildsOrder() {
+        val d = dir()
+        // two covers at z14: tiles 0..15 x 0..7 downloaded at 5,000, tiles 8..15 x 0..7 at 3,000 (the older of the two)
+        val wide = AreaPins(listOf(mapOf(14 to TileSet(14).apply { addRow(0, 0, 15); addRow(7, 0, 15) })))
+        val narrow = AreaPins(listOf(mapOf(14 to TileSet(14).apply { addRow(0, 8, 15) })))
+        val dater = CellLedger.areaDater(listOf(wide to 5_000L, narrow to 3_000L, AreaPins(emptyList()) to 1L))
+        val keys = listOf(
+            "$src/osm@v1/14/1/2.pbf", "$src/osm@v1/14/9/3.pbf", "$src/osm@v1/14/17/2.pbf", "$src/osm@v1/14/18/4.pbf",
+            "!$src/osm@v2/14/2/1.pbf", "$src/dem/13/400/400.png", "$src/osm/7/20/44.pbf", "$src/contours-10m/14/1/1.pbf", "!glyphs/x",
+        )
+        val l = ledger(d, dater = dater)
+        l.load({ 6 }, keys.size, scanOf(keys))
+        assertEquals(CellLedger.STATE_READY, l.state, "${l.json()}")
+        assertEquals(5, l.cells, "osm z14 cells 0,0 (v1 and v2), 1,0 and 2,0; dem 100,100; osm z7 20,44")
+        assertEquals(5_000L, l.records(key(0, 0)).first { it.version == "v1" }.fetchedAtMs, "the wide cover's time")
+        assertEquals(3_000L, l.records(key(1, 0)).single().fetchedAtMs, "the oldest of the covers holding it")
+        assertEquals(1_000_000L, l.records(key(2, 0)).single().fetchedAtMs, "no area holds it: the build's time, never 0")
+        assertEquals(setOf("v1", "v2"), l.records(key(0, 0)).map { it.version }.toSet(), "a string key read by its own path")
+        assertEquals(
+            listOf("osm z7 20,44@", "dem z13 100,100@", "osm z14 0,0@v1", "osm z14 1,0@v1", "osm z14 2,0@v1", "osm z14 0,0@v2"),
+            fileOrder(d), "zoom, route, source, version, then cell row and column",
+        )
+        assertEquals(6L to 6L, l.readHead())
+        assertFalse(l.buildFile.exists(), "the journal goes with the build's end")
+        val b = assertNotNull(l.lastRebuild)
+        assertEquals("done", b.phase)
+        assertEquals(6L, b.written)
+        assertEquals(9L, b.keysScanned)
+        assertEquals(2L, b.keysNotKept, "contours and a glyph range")
+        assertEquals(3L, b.fromAreas)
+        assertTrue(b.heapBytes > 0)
+        assertEquals("no ledger", b.why)
+        assertEquals(b.buildMs, l.json()["buildMs"])
+        val again = loaded(d, 6)
+        assertNull(again.lastRebuild, "it follows now")
+        assertEquals(5, again.cells)
+    }
+
+    @Test
+    fun aShutGatePausesTheBuildAndItGoesOnFromItsPosition() {
+        val d = dir()
+        val gate = TestGate(isOpen = false)
+        val l = ledger(d, gate = gate, batch = 2)
+        val keys = osmKeys(7)
+        val t = Thread { l.load({ 3 }, keys.size, scanOf(keys)) }.apply { start() }
+        waitFor("the first pause") { l.lastRebuild?.phase == "paused" }
+        assertEquals(CellLedger.STATE_BUILDING, l.state)
+        assertEquals(0L, l.lastRebuild!!.written, "nothing done without a screen")
+        l.append(CellProgress.completed(key(1, 1), "v1", 10))
+        assertEquals(1L, l.droppedAppends.get(), "appends drop while it builds")
+        assertEquals(0, l.view().records(key(0, 0)).size)
+        // on screen: it runs; Home after its first batch: it pauses there, synced and journalled
+        l.afterBatch = { n -> if (n == 1) gate.set(false) }
+        gate.set(true)
+        waitFor("the pause after a batch") { l.lastRebuild?.phase == "paused" && l.lastRebuild?.batches == 1 }
+        val b = l.lastRebuild!!
+        assertEquals(2L, b.written)
+        assertEquals("$src/osm@v1 z14 cell 3,0", b.position, "rows first: cells 0,0 and 3,0")
+        assertEquals(b.position, CellLedger.Journal.parse(l.buildFile.readText())!!.pos.toString())
+        assertEquals(CellLedger.STATE_BUILDING, l.state)
+        l.afterBatch = null
+        gate.set(true)
+        t.join(5_000)
+        assertEquals(CellLedger.STATE_READY, l.state, "${l.json()}")
+        assertEquals(7, l.cells)
+        assertEquals(2, b.pauses)
+        assertEquals(7L, b.written)
+        assertEquals(3L to 3L, l.readHead())
+    }
+
+    @Test
+    fun aKillMidwayResumesFromTheJournalledPosition() {
+        val d = dir()
+        val keys = osmKeys(7)
+        val a = ledger(d, batch = 2)
+        a.afterBatch = { n -> if (n == 2) throw IllegalStateException("killed") }
+        a.load({ 4 }, keys.size, scanOf(keys))
+        assertEquals(CellLedger.STATE_FAILED, a.state, "the test's kill")
+        assertNull(a.readHead(), "no header until the build ends")
+        val j = assertNotNull(CellLedger.Journal.parse(a.buildFile.readText()))
+        assertEquals(4L, j.written)
+        assertEquals(4, fileOrder(d).size, "two batches synced")
+        // the next start: the header does not follow, the journal names where it got to
+        val b = ledger(d, batch = 2)
+        b.load({ 4 }, keys.size, scanOf(keys))
+        assertEquals(CellLedger.STATE_READY, b.state, "${b.json()}")
+        val r = b.lastRebuild!!
+        assertEquals(j.pos.toString(), r.resumedFrom)
+        assertEquals(4L, r.skippedAsWritten, "the cells up to the journal's position are not written again")
+        assertEquals(7L, r.written)
+        assertEquals(1, r.resumes)
+        assertTrue(r.why.startsWith("a build cut short at"), r.why)
+        assertEquals(7, b.cells)
+        assertEquals(7, fileOrder(d).size, "each cell once")
+        assertEquals(4L to 4L, b.readHead())
+        assertFalse(b.buildFile.exists())
+        assertNull(loaded(d, 4).lastRebuild, "it follows from here on")
+    }
+
+    @Test
+    fun aClearStartsTheBuildOverAndATileAddedMeanwhileGetsARecord() {
+        val d = dir()
+        val keys = osmKeys(5).toMutableList()
+        val l = ledger(d, batch = 1)
+        val late = "$src/osm@v1/14/801/802.pbf"
+        l.afterBatch = { n ->
+            when (n) {
+                1 -> { keys.clear(); keys += "$src/osm@v1/14/400/400.pbf"; l.cleared(8) }
+                2 -> { l.indexChanged(late, present = true); l.before(8, 9) } // a snapshot's write in flight at the end
+            }
+        }
+        l.load({ 8 }, keys.size, scanOf(keys))
+        assertEquals(CellLedger.STATE_READY, l.state, "${l.json()}")
+        val b = l.lastRebuild!!
+        assertEquals(1, b.restarts)
+        assertEquals(1, b.lateCells)
+        assertEquals(2, l.cells, "the cell after the Clear and the tile added meanwhile")
+        assertEquals(1_000_000L, l.records(CellKey(src, "osm", 14, 100, 100)).single().fetchedAtMs)
+        assertEquals(8L to 9L, l.readHead(), "it follows the snapshot in flight")
+        l.after(9)
+        assertEquals(9L to 9L, l.readHead())
+    }
+
+    @Test
+    fun theJournalTheDatesAndAStorePastTheOldBound() {
+        val p = CellLedger.Pos(14, "osm", src, "v1", 3, 2)
+        val j = CellLedger.Journal(12, 345, 678, 2, p)
+        assertEquals(j, CellLedger.Journal.parse(j.text()))
+        assertEquals(j.copy(pos = null), CellLedger.Journal.parse(j.copy(pos = null).text()))
+        assertNull(CellLedger.Journal.parse("DYCB\t2\t0\t0\t0\t0\n\n"))
+        assertTrue(CellLedger.Pos(14, "osm", src, "v1", 2, 9) < p, "a row before")
+        assertTrue(CellLedger.Pos(13, "osm", src, "v1", 9, 9) < p, "a zoom before")
+        assertTrue(CellLedger.Pos(14, "dem", src, "", 9, 9) < p, "dem before osm")
+        assertEquals(1_500L, CellLedger.lastDownloadAt(1_000, 500, null))
+        assertEquals(9_000L, CellLedger.lastDownloadAt(1_000, 500, 9_000))
+        assertEquals(0L, CellLedger.lastDownloadAt(0, null, null))
+        assertEquals(CellLedger.Pace(10, 20), CellLedger.Pace.read(dir().resolve("p").apply { CellLedger.Pace.write(this, CellLedger.Pace(10, 20)) }))
+        // T443b's bound (200,000 keys) is gone: a store past it is built at once
+        val d = dir()
+        val keys = (0 until 250_000).map { i -> "$src/osm@v1/16/${i % 1000}/${i / 1000}.pbf" }
+        val l = ledger(d, batch = CellLedger.BUILD_BATCH)
+        l.load({ 1 }, keys.size, scanOf(keys, chunk = 4096))
+        assertEquals(CellLedger.STATE_READY, l.state, "${l.json()}")
+        assertEquals(125 * 32, l.cells, "1000 by 250 tiles in cells of 8 by 8")
+    }
+
+    companion object {
+        /** A key of the index's packed shape: prefix, z/x/y, extension. */
+        private val PACKED = Regex("""^([^/!]+/[^/]+)/(\d+)/(\d+)/(\d+)\.([a-z]+)$""")
     }
 }
