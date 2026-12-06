@@ -180,7 +180,7 @@ class RoutingGraphBuilder(
     ): RoutingGraph {
         val sorted = ids.sorted()
         val acc = Accumulator(z, midLat)
-        val (errors, features) = timed("readTiles") { readTiles(sorted, openMapTiles, acc, read) }
+        val (errors, features) = timed("readTiles") { readTiles(sorted, openMapTiles, acc, read = read) }
         val present = HashSet<Long>(sorted.size * 2)
         for (id in sorted) { val t = TileIds.toZxy(id); present += tileKey(t.x, t.y) }
         return assemble(acc, GraphSource(fileName, fingerprint, demFingerprint, z, builtAtMs, drive = true), sorted.size, errors, features, present)
@@ -192,8 +192,50 @@ class RoutingGraphBuilder(
         return build(z, source.tileIds(z), source.midLat, fileName, source.fingerprint, builtAtMs) { tz, tx, ty -> source.tile(tz, tx, ty) }
     }
 
-    /** Decodes tiles [ids] into [acc] (each line clipped to its tile's square), calling [progress]; returns (errors, features). */
-    private fun readTiles(ids: List<Long>, openMapTiles: Boolean, acc: Accumulator, read: (Int, Int, Int) -> ByteArray?): Pair<Int, Int> {
+    /** T456: vertices of other partitions put into the snap before this build's lines (frame units of the read zoom). */
+    internal class Seed(val x: DoubleArray, val y: DoubleArray, val level: ByteArray)
+
+    /**
+     * T456: what one seeded build left behind for its partitioned caller: every vertex (the seeds first, [seeded] of them;
+     * [snapVertices] before the crossings added theirs), its node in the graph (-1 when it is none) and the snap tolerance
+     * in frame units.
+     */
+    internal class Assembly(
+        val x: DoubleArray, val y: DoubleArray, val level: ByteArray, val nodeOf: IntArray,
+        val seeded: Int, val snapVertices: Int, val tol: Double,
+    )
+
+    /** T456: set by a build given a [Seed] ([buildPiece]). */
+    internal var assembly: Assembly? = null
+        private set
+
+    /**
+     * T456 (ADR 0049 C, proposal 0081): one partition's graph from the tiles [ids] alone (read in that order), in the frame of
+     * zoom [frameZoom] whose metres per unit are taken at [midLat]: each tile's lines clipped to its own square, or to the
+     * squares [squares] gives it (a shallower tile scaled into the frame). [present] (frame tile keys, [tileKey]) decides
+     * the component summary's open flag; [seed] puts other partitions' border vertices into the snap first, and the build
+     * then leaves its [assembly]. The graph is not split: the caller cuts it at [GraphTiler.ZOOM].
+     */
+    internal fun buildPiece(
+        frameZoom: Int, ids: List<Long>, midLat: Double, source: GraphSource, openMapTiles: Boolean, present: Set<Long>,
+        seed: Seed, squares: ((io.github.jasondorjeshort.dystopo.geo.TileId) -> List<IntArray>)? = null,
+        read: (Int, Int, Int) -> ByteArray?,
+    ): RoutingGraph {
+        val acc = Accumulator(frameZoom, midLat)
+        val (errors, features) = timed("readTiles") { readTiles(ids, openMapTiles, acc, squares, read) }
+        return assemble(acc, source, ids.size, errors, features, present, seed)
+    }
+
+    /**
+     * Decodes tiles [ids] into [acc] (each line clipped to its tile's square), calling [progress]; returns (errors, features).
+     * T456: with [squares], a tile of a zoom at or above the frame's ([Accumulator.z]) is scaled into the frame and its lines are
+     * clipped to each square [squares] gives it instead (frame tiles as x, y; rule (iii)'s z13 piece cut to z14 squares).
+     */
+    private fun readTiles(
+        ids: List<Long>, openMapTiles: Boolean, acc: Accumulator,
+        squares: ((io.github.jasondorjeshort.dystopo.geo.TileId) -> List<IntArray>)? = null,
+        read: (Int, Int, Int) -> ByteArray?,
+    ): Pair<Int, Int> {
         var errors = 0
         var features = 0
         ids.forEachIndexed { i, id ->
@@ -210,6 +252,13 @@ class RoutingGraphBuilder(
                             val attrs = readAttrs(f.properties, openMapTiles, coarse) ?: continue
                             features++
                             for (line in g.lines) {
+                                if (squares != null) {
+                                    val f = (1 shl (acc.z - t.z)).toDouble()
+                                    val xs = DoubleArray(line.size) { (t.x * UNITS + line[it].x * scale) * f }
+                                    val ys = DoubleArray(line.size) { (t.y * UNITS + line[it].y * scale) * f }
+                                    for (sq in squares(t)) acc.addClipped(xs, ys, attrs, sq[0] * UNITS.toDouble(), sq[1] * UNITS.toDouble(), (sq[0] + 1) * UNITS.toDouble(), (sq[1] + 1) * UNITS.toDouble())
+                                    continue
+                                }
                                 val xs = DoubleArray(line.size) { t.x * UNITS + line[it].x * scale }
                                 val ys = DoubleArray(line.size) { t.y * UNITS + line[it].y * scale }
                                 acc.addClipped(xs, ys, attrs, t.x * UNITS.toDouble(), t.y * UNITS.toDouble(), (t.x + 1) * UNITS.toDouble(), (t.y + 1) * UNITS.toDouble())
@@ -302,6 +351,13 @@ class RoutingGraphBuilder(
         private val cells = HashMap<Long, IntList>()
         private fun key(cx: Long, cy: Long) = (cx shl 32) xor (cy and 0xFFFFFFFFL)
 
+        /** T456: a vertex of a neighbouring partition's border band, added as it is (it was distinct there). */
+        fun seed(px: Double, py: Double, lv: Byte) {
+            val v = x.size
+            x.add(px); y.add(py); level += lv
+            cells.getOrPut(key(floor(px / tol).toLong(), floor(py / tol).toLong())) { IntList(2) }.add(v)
+        }
+
         /** The vertex within [tol] of (px, py) nearest to it, or a new one there. */
         fun id(px: Double, py: Double, lv: Byte = 0): Int {
             val cx = floor(px / tol).toLong()
@@ -331,9 +387,12 @@ class RoutingGraphBuilder(
      * component with a node on the border of a tile the archive does not have may go on in another pack);
      * null without an archive (every component counts as open).
      */
-    private fun assemble(acc: Accumulator, source: GraphSource, tiles: Int, errors: Int, features: Int, present: Set<Long>?): RoutingGraph {
+    private fun assemble(acc: Accumulator, source: GraphSource, tiles: Int, errors: Int, features: Int, present: Set<Long>?, seed: Seed? = null): RoutingGraph {
         val tol = if (coarse) COARSE_SNAP_UNITS else SNAP_M / acc.metersPerUnit
         val verts = Vertices(tol)
+        // T456: the border band of the partitions built before this one, so a line's end at the border lands on their vertex.
+        if (seed != null) for (i in seed.x.indices) verts.seed(seed.x[i], seed.y[i], seed.level[i])
+        val seeded = verts.x.size
         // 2. Snap.
         val lines = timed("snap") {
             val out = ArrayList<IntArray>(acc.xs.size)
@@ -547,9 +606,10 @@ class RoutingGraphBuilder(
                 plain.edgeSpeed, plain.nodeLevel, foot, drive,
             )
         }
+        if (seed != null) assembly = Assembly(verts.x.toArray(), verts.y.toArray(), verts.level.toByteArray(), nodeOf, seeded, vertexCountBeforeCrossings, tol)
         stats = GraphBuildStats(
             zoom = acc.z, tiles = tiles, tileErrors = errors, features = features, lines = acc.xs.size,
-            inputVertices = acc.inputVertices, vertices = verts.x.size, crossings = verts.x.size - vertexCountBeforeCrossings + crossingsOnExisting,
+            inputVertices = acc.inputVertices, vertices = verts.x.size - seeded, crossings = verts.x.size - vertexCountBeforeCrossings + crossingsOnExisting,
             nodes = n, edges = m, duplicateEdges = duplicates, elevationSamples = samples, timingsMs = LinkedHashMap(timings), healed = healed,
         )
         return graph
@@ -735,7 +795,8 @@ class RoutingGraphBuilder(
     }
 
     companion object {
-        private fun tileKey(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)
+        /** A tile's key in the open flag's set of tiles present (x high, y low). T456: internal for the partitioned build. */
+        internal fun tileKey(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)
 
         /** T73: the first outdoors profile version whose packs carry one-ways, motor access and speed limits. */
         const val DRIVE_PROFILE_VERSION = 2
