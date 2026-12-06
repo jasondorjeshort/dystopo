@@ -12,7 +12,9 @@ import kotlin.test.assertTrue
  * T444 (the want's specification §3, D4): the stubs under the old names. Each has no `area` (so v0.1.53's `Record.parse`
  * keeps it opaque) and every key of the list the old `opaqueOf` reads; the pins a v0.1.53 build makes of a stub's box and
  * `versions` answer `holds` (the question its `dropUnheld` asks before deleting a tile at a version the source no longer
- * serves) over every tile of the want's mask, which fails with `versions` left out. And the import's rules over stubs: an
+ * serves) over every tile of the want's cover, which fails with `versions` left out. T466: the cover's tiles, not the want's
+ * whole cells: the rest of a whole cell outside the stub's box is not pinned by a downgraded build (the coordinator's open
+ * choice, T466's report). And the import's rules over stubs: an
  * unreadable store adopts every stub; an orphan stub is adopted only when not older than the store; a file a v0.1.53 build
  * rewrote imports its new records and removes the wants whose stubs it dropped.
  */
@@ -45,13 +47,17 @@ class StubTest {
         assertEquals(w.contentId, two[1][WantStubs.STUB_OF])
     }
 
-    /** The pins v0.1.53 builds of [stub] (its `opaqueOf` box at its zooms, the record's versions) hold every tile of [w]'s mask at the stub's versions. */
+    /**
+     * The pins v0.1.53 builds of [stub] (its `opaqueOf` box at its zooms, the record's versions) hold every tile of [w]'s cover
+     * ([WantUnion.coverOf], its manifest's tiles; T466: not the whole cells, see [aStubsBoxDoesNotPinTheRestOfAWholeCell]) at
+     * the stub's versions.
+     */
     private fun assertStubHolds(w: Want, stub: Map<String, Any?>): Int {
         val old = AreaRecord.parse(stub)
         val pins = AreaPins(listOf(AreaPins.cover(old.area)), listOf(old.versions), listOf(null)) // an opaque record has no cap
         var tiles = 0
         for ((source, names) in w.versions) {
-            val mask = WantUnion(source, demMinZoom = 6).cellsOf(w)
+            val mask = WantUnion(source, demMinZoom = 6).coverOf(w)
             for (name in listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM)) {
                 val v = names[name]?.takeIf { it.isNotEmpty() } ?: continue // a source with no version is never dropped
                 for (z in mask.zooms(source, name)) for ((x, y) in mask.tiles(source, name, z).tiles()) {
@@ -77,6 +83,28 @@ class StubTest {
         }
         assertEquals(8, checked) // the areas fetched at a version: every user and trip area of the fixture but the cancelled one
         assertTrue(tiles > 1_000, "$tiles tiles")
+    }
+
+    /**
+     * T466, pinned so a change to the stub's box shows here: a want's whole cells reach past its stub's box (the box with a
+     * margin of one tile at each zoom), so a downgraded build does not pin those tiles and may drop them at a version its
+     * source has moved past; the newer build fetches them again. Growing the stub's box to the whole cells is the open choice.
+     */
+    @Test
+    fun aStubsBoxDoesNotPinTheRestOfAWholeCell() {
+        val w = migrated.store.wants.first { WantStubs.stubbed(it) && it.record == null && it.versions.values.any { n -> n.values.any { v -> v.isNotEmpty() } } }
+        val old = AreaRecord.parse(MiniJson.parseObject(MiniJson.encode(WantStubs.of(w).single())))
+        val pins = AreaPins(listOf(AreaPins.cover(old.area)), listOf(old.versions), listOf(null))
+        val (source, names) = w.versions.entries.first { it.value.values.any { v -> v.isNotEmpty() } }
+        val u = WantUnion(source, demMinZoom = 6)
+        val outside = Cells.minus(u.cellsOf(w), u.coverOf(w))
+        assertTrue(outside.tileCount > 0)
+        var unpinned = 0
+        for (name in listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM)) {
+            val v = names[name]?.takeIf { it.isNotEmpty() } ?: continue
+            for (z in outside.zooms(source, name)) for ((x, y) in outside.tiles(source, name, z).tiles()) if (!pins.holds(source, name, v, z, x, y)) unpinned++
+        }
+        assertTrue(unpinned > 0, "the whole cells' tiles past the stub's box")
     }
 
     @Test

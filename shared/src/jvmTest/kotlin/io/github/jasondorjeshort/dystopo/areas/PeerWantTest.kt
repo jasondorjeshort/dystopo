@@ -45,8 +45,12 @@ class PeerWantTest {
         assertEquals("Mont Blanc massif", w.name)
         assertEquals(WantDepths(13, 8, 14), w.depths)
         assertEquals(m.id, WantView.toRecord(w)!!.id)
-        // Its cells are the manifest's tiles: what the peer serves is what the want asks.
-        assertEquals(Cells.ofItems("peer", m.items.filterIsInstance<TilesItem>()), WantUnion("peer", demMinZoom = 6).cellsOf(w))
+        // Its cover is the manifest's tiles: what the peer serves. T466: the want asks those tiles' whole cells, more than the
+        // peer's manifest lists (the rest of each cell is the want's own fetch).
+        val served0 = Cells.ofItems("peer", m.items.filterIsInstance<TilesItem>())
+        val u = WantUnion("peer", demMinZoom = 6)
+        assertEquals(served0, u.coverOf(w))
+        assertEquals(WantUnion.wholeCells(served0), u.cellsOf(w))
         // Served back (P1): today's manifest under the content id, the `area` object byte for byte.
         val served = AreaManifest(w.contentId!!, w.name, w.area!!, AreaManifest.STATUS_READY, m.items, versions = m.versions)
         @Suppress("UNCHECKED_CAST")
