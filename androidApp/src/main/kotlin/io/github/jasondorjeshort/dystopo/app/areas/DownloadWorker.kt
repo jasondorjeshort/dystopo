@@ -88,6 +88,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val j = AreaDownload.job?.takeIf { it.running } ?: break
                 if (run.foreground == null) {
                     run.foreground = tryForeground(j, run)
+                    // T443b: the refusal kept per area (the row says the download continues when Dystopo is open), or cleared once granted
+                    if (run.foreground == true) clearRefusal(j.id) else markRefused(j.id, System.currentTimeMillis())
                     // T379 (ADR 0071): under the notification the tile index's walk may run (a download's plan waits for it).
                     if (run.foreground == true) Foreground.notifiedWork(notifiedName, true)
                 }
@@ -240,8 +242,27 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     )
                 },
                 "runs" to runs.get(), "runningHere" to running, "networkUsable" to networkUsable(), "last" to last?.json(), "lastStop" to lastStop, "notificationCancels" to cancels.get(),
+                "refusals" to refusals(), // T443b
             )
         }
+
+        // T443b (the owner, 2026-12-05: "On next open"; finding 2026-11-27)
+        /** T443b: Android refused the foreground to the chain's run of [id]'s download at [at]: kept in its record ([AutoResume.foregroundRefusedAt]). */
+        fun markRefused(id: String, at: Long) {
+            Areas.update(id) { r -> r.copy(autoResume = (r.autoResume ?: AutoResume()).copy(foregroundRefusedAt = at)) }
+        }
+
+        /** T443b: a run of [id]'s download got the foreground, or its walk goes on with the screen on: the refusal goes (no write when none). */
+        fun clearRefusal(id: String) {
+            if (Areas.get(id)?.autoResume?.foregroundRefusedAt == null) return
+            Areas.update(id) { r -> r.autoResume?.takeIf { it.foregroundRefusedAt != null }?.let { r.copy(autoResume = it.copy(foregroundRefusedAt = null)) } ?: r }
+        }
+
+        /** T443b: `GET /areas/resume` `chain.refusals`: each record whose download waits for the app to be opened (`runs` stays the count). */
+        fun refusals(): List<Map<String, Any?>> = Areas.all().mapNotNull { r ->
+            r.autoResume?.foregroundRefusedAt?.let { linkedMapOf("id" to r.id, "name" to r.name, "state" to r.state, "refusedAt" to it, "error" to last?.foregroundError) }
+        }
+        // end T443b
 
         private fun foregroundInfo(context: Context, j: AreaDownload.Job): ForegroundInfo {
             val n = notification(context, j)

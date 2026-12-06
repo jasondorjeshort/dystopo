@@ -177,6 +177,8 @@ object ResumeCheck {
             "unfinishedNow" to d.unfinished, "nowMs" to Math.round(ms * 1000) / 1000.0,
             "backoffMs" to BACKOFF_MS, "maxFailures" to MAX_FAILURES, "foreground" to Foreground.started,
             "chain" to runCatching { DownloadWorker.json() }.getOrElse { mapOf("error" to it.toString()) }, // T156
+            // T443b (ADR 0060): the cells an earlier run's cursor counted whole that the ledger never had whole (the ledger wins; empty when they agree)
+            "disagreements" to AreaDownload.disagreements(),
         )
     }
 
@@ -245,14 +247,18 @@ data class DownloadCursor(val row: TileRow?, val wholeRows: Int = 0, val failed:
  * ([STOP_FAILURES], or [STOP_REFUSED] with the [budgetMb] that refused it); [runFrom]: the cursor's [DownloadCursor.key]
  * when the run now going started (the repair at start compares it to tell an interrupted run that got somewhere from one
  * that did not, so a download that crashes the app at the same row stops after [ResumeCheck.MAX_FAILURES] starts).
+ * T443b (the owner, 2026-12-05: "On next open"): [foregroundRefusedAt], when Android last refused the chain's run the foreground
+ * for this download (a restart after a kill or a reboot with the screen off, [DownloadWorker]); it then finishes once the app is
+ * opened. Kept across runs, cleared when a run gets the foreground or the walk goes on with the screen on, and by a tap (a new
+ * [AutoResume]); written only when set.
  */
 data class AutoResume(
     val failures: Int = 0, val attempts: Int = 0, val nextAt: Long = 0L, val stopped: String? = null, val budgetMb: Long? = null,
-    val runFrom: String? = null, val trigger: String? = null,
+    val runFrom: String? = null, val trigger: String? = null, val foregroundRefusedAt: Long? = null,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "failures" to failures, "attempts" to attempts, "nextAt" to nextAt, "stopped" to stopped, "budgetMb" to budgetMb, "runFrom" to runFrom, "trigger" to trigger,
-    )
+    ).also { if (foregroundRefusedAt != null) it["foregroundRefusedAt"] = foregroundRefusedAt } // T443b
 
     companion object {
         const val STOP_FAILURES = "failures"
@@ -267,6 +273,7 @@ data class AutoResume(
             failures = (m["failures"] as? Number)?.toInt() ?: 0, attempts = (m["attempts"] as? Number)?.toInt() ?: 0,
             nextAt = (m["nextAt"] as? Number)?.toLong() ?: 0L, stopped = m["stopped"] as? String, budgetMb = (m["budgetMb"] as? Number)?.toLong(),
             runFrom = m["runFrom"] as? String, trigger = m["trigger"] as? String,
+            foregroundRefusedAt = (m["foregroundRefusedAt"] as? Number)?.toLong(), // T443b
         )
     }
 }

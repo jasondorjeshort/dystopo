@@ -17,6 +17,14 @@ import io.github.jasondorjeshort.dystopo.areas.AreaParts
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.AssetItem
+import io.github.jasondorjeshort.dystopo.areas.CellFreshness
+import io.github.jasondorjeshort.dystopo.areas.CellKey
+import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.CellSet
+import io.github.jasondorjeshort.dystopo.areas.CellStatus
+import io.github.jasondorjeshort.dystopo.areas.Cells
+import io.github.jasondorjeshort.dystopo.areas.HeldTiles
+import io.github.jasondorjeshort.dystopo.areas.WantUnion
 import io.github.jasondorjeshort.dystopo.areas.DetailChange
 import io.github.jasondorjeshort.dystopo.areas.LocalItem
 import io.github.jasondorjeshort.dystopo.areas.ManifestItem
@@ -228,6 +236,12 @@ object AreaDownload {
         }
         // end T464
         // end T369
+        // T443b
+        /** T443b: the walk by cell of this run ([walkCells]); null for a run that walked rows (the ledger not ready: the cursor is trusted). */
+        @Volatile var cells: CellRun? = null
+        /** T443b: the tiles this download fetched from the network, across its runs ([FetchedLog], `<id>.fetched.json`): `refetchedBytes`. */
+        @Volatile var fetchedLog: FetchedLog = FetchedLog()
+        // end T443b
 
         fun json(): Map<String, Any?> {
             val now = if (finishedAt != 0L) finishedAt else System.currentTimeMillis()
@@ -254,6 +268,7 @@ object AreaDownload {
                 "raise" to raise, // T386
                 "elevationOnly" to demOnly, // T407
                 "part" to part?.let { linkedMapOf("part" to it + 1, "of" to partsCount, "vectorTiles" to manifest?.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES) }, // T417
+                "cells" to cells?.json(), "fetchedLog" to fetchedLog.json(withTiles = false), // T443b
             )
         }
     }
@@ -600,6 +615,7 @@ object AreaDownload {
         // T170 (T151's follow-up): a download started with contours keeps them on its resume, Retry and Download again.
         val withContours = contours || old?.contours == true
         val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null || neverStarted(old), trigger = trigger, cursor0 = from, raise = raise, demOnly = demOnly).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct; it.carry(carried) } // T369: the manifest checked; T464: the tap's count
+        j.fetchedLog = fetchedLogFor(area.id, continuing = old != null && !neverStarted(old) && (unfinished(old) || old.state == "cancelled")) // T443b
         job = j
         // T106 (a T95 follow-up): an unpinned area stays unpinned until the budget lets its download go on ([run]); an
         // Update the budget refused used to leave it pinned, with its tiles counted against that budget.
@@ -679,7 +695,13 @@ object AreaDownload {
             val c = j.resumedFrom
             // T464: a run that carries its tap's count to the cap fetches nothing ([start] refuses one; this holds for any other way in)
             if (j.direct && AreaLimit.directBytesReached(j.vectorBytes.get(), j.largestTile.get(), POOL)) j.capStopped = true
-            if (c == null) {
+            // T443b (ADR 0060, build step 3): with the cell ledger ready the walk is by cell, resumed as wanted minus present (the ledger wins
+            // over the cursor, which is still written for a downgrade); else (none yet, or one building, T443j) rows from the cursor as before.
+            val ledger = OnlineService.get(app).cells
+            if (!ledger.ready) ledger.awaitLoaded(LEDGER_WAIT_MS)
+            if (ledger.ready) {
+                walkCells(j, fetcher, pool, items, ledger)
+            } else if (c == null) {
                 fetchRows(j, fetcher, pool, items, AreaManifest.walk(items), j.failedRows, countDone = true, moveCursor = true)
             } else {
                 // T151: from the cursor. The rows through it count as done (less the tiles that failed in them, walked again
@@ -699,7 +721,7 @@ object AreaDownload {
                 }
                 if (!j.cancelled && j.stalled == null && !j.capStopped) fetchRows(j, fetcher, pool, items, c.after(AreaManifest.walk(items)), j.failedRows, countDone = true, moveCursor = true, firstIndex = c.wholeRows)
             }
-            val retry = synchronized(j.failedRows) { failedItems(items, j.failedRows) }
+            val retry = if (j.cells != null) emptyList() else synchronized(j.failedRows) { failedItems(items, j.failedRows) } // T443b: a walk by cell tries its failed cells again itself
             if (retry.isNotEmpty() && !j.cancelled && j.stalled == null && !j.capStopped) { // T369: not past the cap
                 j.state = "retry"
                 fetcher.retryNow()
@@ -716,6 +738,7 @@ object AreaDownload {
             j.state = when {
                 j.cancelled -> "cancelled"
                 j.failed.get() > 0 || j.stalled != null || j.capStopped -> "partial" // T151: a walk stopped by a stall did not reach the end; T369: nor one stopped by the cap
+                (j.cells?.heldBackNow ?: 0) > 0 -> "partial" // T443b: cells held back (failing in three runs) are owed
                 else -> "done"
             }
             // T386: a raise's manifest is not the area's; T407: nor an elevation update's, whose area keeps its whole manifest
@@ -732,7 +755,11 @@ object AreaDownload {
         } finally {
             pool.shutdownNow()
             j.finishedAt = System.currentTimeMillis()
-            val resumed = j.resumedFrom != null
+            // T443b: the ledger's records reach the file before the record's cursor does; the fetched tiles are kept for the next run
+            if (j.cells != null) OnlineService.get(app).cells.flush(sync = true)
+            saveFetched(j)
+            val resumed = j.resumedFrom != null || j.cells?.continuing == true
+            val counted = if (j.cells != null && j.state == "done" && j.part == null && !j.raise && !j.demOnly) Areas.get(j.id)?.let { Areas.countBytes(it) } else null // T443b: held tiles are not visited
             if (j.state == "refused" && j.isNew) {
                 // T95: a new area the budget refused leaves nothing behind (an area already on the phone keeps its tiles).
                 runCatching { Areas.remove(j.id) }
@@ -751,7 +778,7 @@ object AreaDownload {
                     },
                     // T95: a whole run counts what the area holds now (fetched plus already cached; an Update's old tiles are gone).
                     // T151: a run resumed from a cursor adds what it fetched to what the earlier runs did (the tiles before the cursor were not looked at).
-                    bytes = when (j.state) { "refused" -> r.bytes; "done" -> if (resumed) j.bytes0 + j.bytes.get() else j.bytes.get() + j.cachedBytes.get(); else -> j.bytes0 + j.bytes.get() },
+                    bytes = when (j.state) { "refused" -> r.bytes; "done" -> counted ?: if (resumed) j.bytes0 + j.bytes.get() else j.bytes.get() + j.cachedBytes.get(); else -> j.bytes0 + j.bytes.get() },
                     estimateBytes = j.manifest?.bytes ?: r.estimateBytes,
                     tiles = if (j.state == "refused") r.tiles else j.planned.get(),
                     downloadMs = if (j.state == "refused") r.downloadMs else if (resumed) (r.downloadMs ?: 0L) + ms else ms,
@@ -761,7 +788,7 @@ object AreaDownload {
                         j.state == "refused" || j.manifest == null -> r.cursor
                         else -> cursorNow(j, keepEarlier = !j.againDone)
                     },
-                    autoResume = afterRun(r.autoResume, j.state, progressed = j.fetched.get() > 0, stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb)
+                    autoResume = afterRun(r.autoResume, j.state, progressed = progressed(j), stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb)
                         .let { a -> if (j.capStopped) (a ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, nextAt = 0L) else a }, // T369: not resumed by itself
                 )
             }
@@ -769,6 +796,7 @@ object AreaDownload {
             if (j.state == "done" && (j.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true)) {
                 runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }.onFailure { Log.w(Areas.TAG, "the roads graph's trigger failed", it) }
             }
+            j.cells?.let { run -> lastCellRuns[j.id] = run.json() + ("state" to j.state) } // T443b: `GET /areas/cells` after the run
             startQueued() // T406: a start the user queued behind this run goes first
             ResumeCheck.request(ResumeCheck.TRIGGER_DOWNLOAD_OVER) // T151: the next unfinished area, or this one after its backoff
             recent.addFirst(linkedMapOf("id" to j.id, "name" to j.name, "state" to j.state, "done" to j.done.get(), "planned" to j.planned.get(), "bytes" to j.bytes.get(), "finishedAt" to j.finishedAt, "ms" to j.finishedAt - j.startedAt))
@@ -792,7 +820,7 @@ object AreaDownload {
         j.versionsAfter = now
         now[fetcher.serverKey]?.filterValues { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }?.let { Areas.saveManifest(m.copy(versions = it)) }
         if (before.isEmpty() || before == now) return
-        val pins = AreaPins(listOf(AreaPins.cover(j.area)), shallow = listOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area))) // T434
+        val pins = AreaPins(listOf(Areas.pinCover(j.area)), shallow = listOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area))) // T434; T443b: whole cells
         val derived = if (now.any { (k, v) -> before[k]?.get("dem").let { b -> b != null && b != v["dem"] } }) fetcher.dropDerived { z, x, y -> pins.contains(z, x, y) } else 0
         j.refreshDropped = derived + Areas.dropUnheld() + dropOtherSources(j, before.keys - now.keys, pins)
         Log.i(Areas.TAG, "area ${j.name} refreshed from $before to $now: ${j.refreshDropped} old tiles deleted")
@@ -847,7 +875,7 @@ object AreaDownload {
                 estimateBytes = whole?.bytes ?: r.estimateBytes, tiles = whole?.tileCount ?: r.tiles,
                 downloadMs = (r.downloadMs ?: 0L) + ms,
                 cursor = if (partial && j.manifest != null) cursorNow(j, keepEarlier = !j.againDone) else null,
-                autoResume = if (!partial) null else afterRun(r.autoResume, j.state, progressed = j.fetched.get() > 0, stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb)
+                autoResume = if (!partial) null else afterRun(r.autoResume, j.state, progressed = progressed(j), stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb)
                     .let { a -> if (j.capStopped) (a ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, nextAt = 0L) else a },
             )
         }
@@ -887,7 +915,7 @@ object AreaDownload {
                     j.state == "refused" || j.manifest == null -> r.cursor
                     else -> cursorNow(j, keepEarlier = !j.againDone)
                 },
-                autoResume = if (dropped) null else afterRun(r.autoResume, j.state, progressed = j.fetched.get() > 0, stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb),
+                autoResume = if (dropped) null else afterRun(r.autoResume, j.state, progressed = progressed(j), stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb),
             )
         }
         if (dropped) updateManifestFile(j.id).delete()
@@ -934,6 +962,7 @@ object AreaDownload {
             area.id, label, area, fetcher.server, contours = false, planned0 = planned, isNew = false, trigger = trigger, cursor0 = from,
             part = k, partsCount = p.count, wholeBytes = whole.bytes,
         ).also { it.stateBefore = old.state; it.bytes0 = old.bytes; it.direct = true; it.carry(carried) } // T464
+        j.fetchedLog = fetchedLogFor(area.id, continuing = goingOn) // T443b
         job = j
         val resumeState = (if (user) AutoResume() else old.autoResume ?: AutoResume()).copy(runFrom = from?.key ?: "", trigger = trigger, nextAt = 0L)
         Areas.put(
@@ -1020,7 +1049,7 @@ object AreaDownload {
                     bytes = j.bytes0 + j.bytes.get(),
                     downloadMs = (r.downloadMs ?: 0L) + ms,
                     cursor = if (j.manifest == null) r.cursor else cursorNow(j, keepEarlier = !j.againDone),
-                    autoResume = afterRun(r.autoResume, j.state, progressed = j.fetched.get() > 0, stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb)
+                    autoResume = afterRun(r.autoResume, j.state, progressed = progressed(j), stalled = j.stalled != null && j.stalledByNetwork, now = j.finishedAt, budgetMb = AppSettings.pinnedCacheMb)
                         .let { a -> if (j.capStopped) (a ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, nextAt = 0L) else a },
                     parts = p,
                 )
@@ -1212,6 +1241,317 @@ object AreaDownload {
     }
     // end T386
 
+    // T443b
+    /**
+     * T443b (ADR 0060, build step 3): one run's walk by cell, over T443g's [CellProgress]. [wanted] is what the walk covers: the
+     * run's manifest's tiles taken in whole cells ([WantUnion.wholeCells], so for a whole area exactly [WantUnion.cellsOf], T466), or,
+     * in direct mode when whole cells would pass the public source's 3,000 tiles ([walkCellsOf]: a part, ADR 0074, or an area near the
+     * cap), the manifest's own cut of them, so the cap counts tiles as before. [continuing]: the record had earlier progress (its bytes add up).
+     */
+    class CellRun(val wanted: CellSet, val source: String, val freshness: CellFreshness, val whole: Boolean, val startedAt: Long, val continuing: Boolean) {
+        @Volatile var atStart: CellProgress.Summary? = null
+        @Volatile var atEnd: CellProgress.Summary? = null
+        /** Cells made whole in this run (fetched, or found held with no record), and of them recorded with nothing fetched. */
+        val completed = AtomicInteger()
+        val recorded = AtomicInteger()
+        /** Cells this run could not make whole (a failure appended, once a run), and held back now (failing in three runs). */
+        val failedCells = AtomicInteger()
+        @Volatile var heldBackAtStart = 0
+        @Volatile var heldBackNow = 0
+        /** Held-back cells a tap gave back to the walk (Retry, [CellProgress.retried]). */
+        @Volatile var retried = 0
+        /** The last cell of the finished prefix of the walk (the record's row cursor follows it, [syncRowCursor]), and the cell walked now. */
+        @Volatile var lastDone: CellKey? = null
+        @Volatile var current: CellKey? = null
+        /** Cells the record's cursor counted whole that the ledger never had whole ([disagreementsOf]), and how many cells it was ahead of the cursor. */
+        @Volatile var disagreements: List<Map<String, Any?>> = emptyList()
+        @Volatile var disagreementCount = 0
+        @Volatile var cursorCompared: String? = null
+        /** Tiles of this run's cells that failed (the cell's mask), tried once more at the end. */
+        val failedMasks = java.util.concurrent.ConcurrentHashMap<CellKey, Long>()
+
+        fun json(): Map<String, Any?> = linkedMapOf(
+            "cells" to wanted.size, "tiles" to wanted.tileCount, "wholeCells" to whole, "source" to source, "versions" to freshness.versions,
+            "atStart" to atStart?.json(), "atEnd" to atEnd?.json(), "completed" to completed.get(), "recordedWithoutFetch" to recorded.get(),
+            "failed" to failedCells.get(), "heldBackAtStart" to heldBackAtStart, "heldBackNow" to heldBackNow, "retried" to retried,
+            "lastDone" to lastDone?.toString(), "current" to current?.toString(), "continuing" to continuing, "startedAt" to startedAt,
+            "cursorCompared" to cursorCompared, "disagreements" to disagreements, "disagreementCount" to disagreementCount, "order" to "zoom, route, source, cell row, cell",
+        )
+    }
+
+    /** T443b: a cell of the walk being fetched: its tiles not finished yet. */
+    private class CellInFlight(val key: CellKey, val version: String, tiles: Int) {
+        val left = AtomicInteger(tiles)
+    }
+
+    /** T443b: how long a run waits for the ledger's load (a small store's rebuild) before it walks rows from the cursor instead. */
+    const val LEDGER_WAIT_MS = 30_000L
+
+    /** T443b: the last run by cell of each area (`GET /areas/cells` after it ended), in memory. */
+    private val lastCellRuns = java.util.concurrent.ConcurrentHashMap<String, Map<String, Any?>>()
+
+    /** T443b: `GET /areas/cells` `lastRun` of [id]: the running job's walk, else the last one this process ran. */
+    fun lastCellRun(id: String): Map<String, Any?>? = job?.takeIf { it.id == id && it.running }?.cells?.json() ?: lastCellRuns[id]
+
+    /** T443b: `GET /areas/resume` `disagreements`: every area's last run by cell that found its cursor ahead of the ledger. */
+    fun disagreements(): List<Map<String, Any?>> = (lastCellRuns.entries.map { it.key to it.value } + listOfNotNull(job?.takeIf { it.running && it.cells != null }?.let { it.id to it.cells!!.json() }))
+        .toMap().flatMap { (id, run) -> (run["disagreements"] as? List<*>).orEmpty().map { d -> linkedMapOf("id" to id) + (d as Map<*, *>).entries.associate { it.key.toString() to it.value } } }
+
+    /** T151's runs toward `MAX_FAILURES` ([afterRun]'s `progressed`): T443b, a walk by cell progressed when it completed a cell (ADR 0060's Failures). */
+    private fun progressed(j: Job): Boolean = j.cells?.let { it.completed.get() > 0 } ?: (j.fetched.get() > 0)
+
+    /** T356, T434: tile z/x/y of [route] is answered by a map on the phone at its own depth (a roads area keeps every z7 tile of its own). */
+    private fun inPack(area: AreaOfInterest, route: String, z: Int, x: Int, y: Int): Boolean {
+        if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)) return false
+        return when (route) {
+            AreaManifest.ROUTE_DEM -> runCatching { app.tiles.held }.getOrNull()?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y) == true
+            AreaManifest.ROUTE_OSM -> runCatching { app.tiles.packs }.getOrNull()?.osmFor(z, x, y) != null
+            else -> false
+        }
+    }
+
+    /**
+     * T443b: what the store holds of a cell at the version the walk fetches ([HeldTiles]): the tiles the cache's index holds under any
+     * source's current prefix ([Areas.cellMask]), and those a map on the phone answers ([inPack]; the walk skips them, as [fetchTile] does).
+     */
+    private fun heldTiles(area: AreaOfInterest, fetcher: OnlineFetcher, items: List<TilesItem>): HeldTiles {
+        val ext = items.associate { it.route to it.ext }
+        val prefixes = items.associate { i -> i.route to fetcher.sourceList.map { it.prefix(i.route) } }
+        val anyPack = runCatching { app.tiles.packs.regions.isNotEmpty() }.getOrDefault(true)
+        return HeldTiles { key ->
+            val e = ext[key.route] ?: return@HeldTiles 0L
+            var m = Areas.cellMask(prefixes.getValue(key.route), e, key)
+            if (anyPack && m != key.wholeMask) Cells.forEachTile(key, key.wholeMask and m.inv()) { x, y -> if (inPack(area, key.route, key.z, x, y)) m = m or Cells.bit(key, x, y) }
+            m
+        }
+    }
+
+    /** T443b: the walk's standing for record [r] now (its whole manifest's cells), or null without a manifest, a source or a ready ledger. */
+    fun cellProgressOf(r: Areas.Record): CellProgress? {
+        val ledger = OnlineService.get(app).cells
+        val fetcher = OnlineService.get(app).fetcher ?: return null
+        if (!ledger.ready || r.pack != null || r.opaque != null) return null
+        val m = Areas.manifest(r.id)?.takeIf { it.id == r.id } ?: return null
+        val items = m.items.filterIsInstance<TilesItem>()
+        val source = fetcher.serverKey
+        val (wanted, _) = walkCellsOf(items, source, fetcher.server == DirectSources.SERVER)
+        return CellProgress(wanted, heldTiles(r.area, fetcher, items), ledger.view(), CellFreshness(fetcher.currentVersions()[source].orEmpty().filterValues { it.isNotEmpty() }))
+    }
+
+    /**
+     * T443b (ADR 0060, build step 3): the run's walk by cell. Resume is wanted minus present at every start ([CellProgress.toFetch], in
+     * [Cells.ORDER]); the cursor of an earlier run is only compared ([disagreementsOf]). Each cell's missing tiles go through [fetchTile]
+     * as the rows' did ([IN_FLIGHT] queued at most); a cell whose tiles all came (a hit, a tile the source lacks, a map's) appends
+     * [CellProgress.completed], one with a failed tile is tried once more at the end and then appends [CellProgress.failed] once for the
+     * run (not after a stall the network caused, a pause or a cancel), so three such runs hold it back. A tap gives the held-back cells
+     * back ([CellProgress.retried]). The row cursor follows the finished prefix ([syncRowCursor]); held-back tiles stay owed in it.
+     */
+    private fun walkCells(j: Job, fetcher: OnlineFetcher, pool: java.util.concurrent.ExecutorService, items: List<TilesItem>, ledger: io.github.jasondorjeshort.dystopo.app.online.CellLedger) {
+        val source = fetcher.serverKey
+        val versions = fetcher.currentVersions()[source].orEmpty().filterValues { it.isNotEmpty() }
+        val freshness = CellFreshness(versions)
+        val (wanted, whole) = walkCellsOf(items, source, j.direct)
+        val held = heldTiles(j.area, fetcher, items)
+        val run = CellRun(wanted, source, freshness, whole, System.currentTimeMillis(), continuing = j.cursor0 != null || j.bytes0 > 0)
+        j.cells = run
+        if (io.github.jasondorjeshort.dystopo.app.Foreground.started) DownloadWorker.clearRefusal(j.id)
+        fun progress() = CellProgress(wanted, held, ledger.view(), freshness)
+        if (j.trigger == TRIGGER_USER) for (s in progress().heldBack()) s.record?.let { ledger.append(CellProgress.retried(it)); run.retried++ } // Retry
+        val p = progress()
+        var done0 = 0L
+        var heldBack = 0
+        val statuses = p.statuses().toList()
+        for (s in statuses) {
+            done0 += s.wantedTiles - s.missingTiles
+            if (s.state == io.github.jasondorjeshort.dystopo.areas.CellState.HELD_BACK) {
+                heldBack++
+                owe(j, s.key, s.missing)
+            }
+        }
+        run.atStart = p.summary()
+        run.heldBackAtStart = heldBack
+        // The ledger wins over the cursor: an earlier run's cursor is compared, not followed (for the one wave with both, ADR 0060).
+        j.cursor0?.takeIf { it.row != null }?.let { c ->
+            if (versionsMoved(j.versionsBefore.orEmpty(), fetcher.currentVersions())) run.cursorCompared = "versions moved: the cursor is void"
+            else {
+                val (list, n) = disagreementsOf(statuses, Cells.ofItems(source, items), c)
+                run.disagreements = list
+                run.disagreementCount = n
+                run.cursorCompared = c.key
+            }
+        }
+        j.planned.set(wanted.tileCount.toInt())
+        j.done.set(done0.toInt())
+        j.skipped.set(done0.toInt())
+        j.againDone = true
+        val byRoute = items.associateBy { it.route }
+        val open = ArrayDeque<CellInFlight>()
+        val permits = Semaphore(IN_FLIGHT)
+        fun finished(c: CellInFlight) {
+            if (!run.failedMasks.containsKey(c.key) && !j.cancelled) {
+                ledger.append(CellProgress.completed(c.key, c.version, System.currentTimeMillis()))
+                run.completed.incrementAndGet()
+            }
+            synchronized(open) { while (open.isNotEmpty() && open.first().left.get() <= 0) run.lastDone = open.removeFirst().key }
+        }
+        val xy = IntArray(128)
+        walk@ for (s in p.toFetch()) {
+            if (j.cancelled || stalledNow(j, moveCursor = true) || j.capStopped) break
+            if (System.currentTimeMillis() - j.lastCursorSave >= CURSOR_SAVE_MS) saveCursor(j)
+            val version = freshness.version(s.key)
+            val c = CellInFlight(s.key, version, maxOf(s.missingTiles, 1))
+            synchronized(open) { open.addLast(c) }
+            run.current = s.key
+            if (s.missing == 0L) { // held with no record: recorded, nothing fetched
+                run.recorded.incrementAndGet()
+                c.left.set(0)
+                finished(c)
+                continue
+            }
+            val item = byRoute[s.key.route] ?: continue
+            var n = 0
+            Cells.forEachTile(s.key, s.missing) { x, y -> xy[2 * n] = x; xy[2 * n + 1] = y; n++ }
+            for (i in 0 until n) {
+                if (j.cancelled || stalledNow(j, moveCursor = true) || j.capStopped) break@walk // the cell stays unfinished: the prefix stops before it
+                val x = xy[2 * i]
+                val y = xy[2 * i + 1]
+                permits.acquire()
+                try {
+                    pool.execute {
+                        try {
+                            val ok = try {
+                                fetchTile(j, fetcher, item, s.key.z, x, y, counted = false)
+                            } catch (e: Exception) {
+                                Log.w(Areas.TAG, "an area tile of ${s.key.route} failed", e)
+                                false
+                            }
+                            if (!ok && !j.capStopped && !j.cancelled) {
+                                j.failedNow.incrementAndGet()
+                                run.failedMasks.merge(s.key, Cells.bit(s.key, x, y)) { a, b -> a or b }
+                                synchronized(j.failedRows) { j.failedRows.getOrPut(s.key.route) { HashMap() }.getOrPut(s.key.z) { TileSet(s.key.z) }.add(x, y) }
+                            }
+                            if (c.left.decrementAndGet() == 0) finished(c)
+                        } finally {
+                            permits.release()
+                        }
+                    }
+                } catch (e: java.util.concurrent.RejectedExecutionException) {
+                    permits.release()
+                    throw e
+                }
+            }
+        }
+        permits.acquire(IN_FLIGHT) // every tile queued has finished
+        permits.release(IN_FLIGHT)
+        // The failed cells' tiles once more, as the rows' were (T151), when the walk was not cut short.
+        if (run.failedMasks.isNotEmpty() && !j.cancelled && j.stalled == null && !j.capStopped) {
+            j.state = "retry"
+            fetcher.retryNow()
+            j.failed.set(0)
+            val again = run.failedMasks.entries.sortedWith { a, b -> Cells.ORDER.compare(a.key, b.key) }.map { it.key to it.value }
+            run.failedMasks.clear()
+            val left = AtomicInteger(0)
+            for ((key, mask) in again) {
+                val item = byRoute[key.route] ?: continue
+                val c = CellInFlight(key, freshness.version(key), mask.countOneBits())
+                Cells.forEachTile(key, mask) { x, y ->
+                    if (j.cancelled || j.capStopped) { c.left.decrementAndGet(); return@forEachTile }
+                    permits.acquire()
+                    left.incrementAndGet()
+                    pool.execute {
+                        try {
+                            val ok = runCatching { fetchTile(j, fetcher, item, key.z, x, y, counted = true) }.getOrDefault(false)
+                            if (!ok && !j.capStopped && !j.cancelled) run.failedMasks.merge(key, Cells.bit(key, x, y)) { a, b -> a or b }
+                            if (c.left.decrementAndGet() == 0 && !run.failedMasks.containsKey(key) && !j.cancelled) {
+                                ledger.append(CellProgress.completed(key, c.version, System.currentTimeMillis()))
+                                run.completed.incrementAndGet()
+                            }
+                        } finally {
+                            permits.release()
+                        }
+                    }
+                }
+            }
+            permits.acquire(IN_FLIGHT)
+            permits.release(IN_FLIGHT)
+            // the cursor owes the tiles still failing, and the held-back ones (a second walk cut short keeps every tile of the first)
+            if (!j.cancelled && j.stalled == null && !j.capStopped) synchronized(j.failedRows) {
+                j.failedRows.clear()
+                for ((key, mask) in run.failedMasks) Cells.forEachTile(key, mask) { x, y -> j.failedRows.getOrPut(key.route) { HashMap() }.getOrPut(key.z) { TileSet(key.z) }.add(x, y) }
+                for (s in statuses) if (s.state == io.github.jasondorjeshort.dystopo.areas.CellState.HELD_BACK) owe(j, s.key, s.missing)
+            }
+        }
+        // ADR 0060's Failures: once a run for each cell it could not make whole, unless the run was cut off by the network, paused or cancelled.
+        val cutShort = j.cancelled || j.pausedBy != null || (j.stalled != null && j.stalledByNetwork) || j.capStopped
+        if (!cutShort) for ((key, _) in run.failedMasks) {
+            val v = freshness.version(key)
+            ledger.append(CellProgress.failed(ledger.view().record(key, v), key, v))
+            run.failedCells.incrementAndGet()
+        }
+        val end = progress().summary()
+        run.atEnd = end
+        run.heldBackNow = end.heldBack
+        run.current = null
+        Log.i(Areas.TAG, "area ${j.name}: by cell ${run.json().filterKeys { it in setOf("cells", "completed", "failed", "heldBackNow", "disagreementCount") }}, at start ${run.atStart?.json()}")
+    }
+
+    /** T443b: [mask]'s tiles of cell [key] owed in the record's cursor (a held-back cell's, for a downgrade that walks rows). */
+    private fun owe(j: Job, key: CellKey, mask: Long) {
+        if (mask == 0L) return
+        synchronized(j.failedRows) { Cells.forEachTile(key, mask) { x, y -> j.failedRows.getOrPut(key.route) { HashMap() }.getOrPut(key.z) { TileSet(key.z) }.add(x, y) } }
+    }
+
+    /**
+     * T443b: the row cursor of a walk by cell ([DownloadCursor], what a v0.1.54 build resumes from): the rows of the run's manifest whole
+     * up to the finished prefix's last cell ([CellRun.lastDone]): every row of an earlier zoom or route, and of its own the rows above its
+     * cell row ([cursorRowsBefore]). Failed and held-back tiles in them are owed in the cursor ([Job.failedRows]).
+     */
+    private fun syncRowCursor(j: Job) {
+        val run = j.cells ?: return
+        val last = run.lastDone ?: return
+        val items = j.manifest?.items?.filterIsInstance<TilesItem>() ?: return
+        val (row, n) = cursorRowsBefore(AreaManifest.walk(items), last)
+        if (n > j.wholePrefix || row != null && j.lastWhole == null) {
+            j.lastWhole = row
+            j.wholePrefix = n
+        }
+    }
+
+    /** T151's stall rule (shared by the rows' and the cells' walks): [STALL_TILES] tiles in a row unavailable, or [MAX_FAILED_TILES] failed in the walk. */
+    private fun stalledNow(j: Job, moveCursor: Boolean): Boolean {
+        if (j.unavailableRun.get() >= STALL_TILES) {
+            j.stalledByNetwork = j.lastUnavailable?.startsWith("server unreachable") == true
+            j.stalled = "$STALL_TILES tiles in a row could not be fetched: ${j.lastUnavailable}"
+        } else if (moveCursor && j.failedNow.get() >= MAX_FAILED_TILES) {
+            j.stalled = "$MAX_FAILED_TILES tiles could not be fetched in this run"
+        }
+        return j.stalled != null
+    }
+
+    /** T443b: where a download keeps the tiles it fetched from the network across its runs, beside its manifest. */
+    fun fetchedFile(id: String): java.io.File = java.io.File(Areas.manifestFile(id).parentFile, "$id.fetched.json")
+
+    /** T443b: [id]'s log, read back when the download goes on ([continuing]), else a new one (a tap's new download; the file goes). */
+    private fun fetchedLogFor(id: String, continuing: Boolean): FetchedLog {
+        val f = fetchedFile(id)
+        if (!continuing) { runCatching { f.delete() }; return FetchedLog() }
+        return runCatching { f.takeIf { it.isFile }?.let { FetchedLog.parse(MiniJson.parseObject(it.readText())) } }.getOrNull() ?: FetchedLog()
+    }
+
+    private fun saveFetched(j: Job) {
+        if (j.fetchedLog.isEmpty) return
+        runCatching {
+            val f = fetchedFile(j.id)
+            val tmp = java.io.File(f.parentFile, f.name + ".tmp")
+            tmp.writeText(MiniJson.encode(j.fetchedLog.json(withTiles = true)))
+            tmp.renameTo(f)
+        }.onFailure { Log.w(Areas.TAG, "saving the fetched tiles of ${j.id} failed", it) }
+    }
+
+    /** T443b: `GET /areas/cells`' fetched figures of [id]: the running job's log, else its file. */
+    fun fetchedJson(id: String): Map<String, Any?>? = (job?.takeIf { it.id == id }?.fetchedLog ?: runCatching { fetchedFile(id).takeIf { it.isFile }?.let { FetchedLog.parse(MiniJson.parseObject(it.readText())) } }.getOrNull())?.json(withTiles = false)
+    // end T443b
+
     /** T152: a row of the walk being fetched: its index in the walk and the tiles of it not finished yet. */
     private class RowInFlight(val index: Int, val row: TileRow) {
         val left = AtomicInteger(row.count)
@@ -1239,15 +1579,7 @@ object AreaDownload {
                 while (open.isNotEmpty() && open.first().left.get() == 0) open.removeFirst().let { w -> j.wholePrefix = w.index + 1; j.lastWhole = w.row }
             }
         }
-        fun stalled(): Boolean {
-            if (j.unavailableRun.get() >= STALL_TILES) {
-                j.stalledByNetwork = j.lastUnavailable?.startsWith("server unreachable") == true
-                j.stalled = "$STALL_TILES tiles in a row could not be fetched: ${j.lastUnavailable}"
-            } else if (moveCursor && j.failedNow.get() >= MAX_FAILED_TILES) {
-                j.stalled = "$MAX_FAILED_TILES tiles could not be fetched in this run"
-            }
-            return j.stalled != null
-        }
+        fun stalled(): Boolean = stalledNow(j, moveCursor)
         var index = firstIndex
         walk@ for (row in rows) {
             if (j.cancelled || stalled() || j.capStopped) break // T369: the cap's bytes
@@ -1297,6 +1629,7 @@ object AreaDownload {
      * as it ends (the run's end writes it).
      */
     private fun cursorNow(j: Job, keepEarlier: Boolean = false): DownloadCursor {
+        syncRowCursor(j) // T443b: a walk by cell writes the rows it has made whole, for a downgrade
         val row = j.lastWhole
         val failed = synchronized(j.failedRows) { failedThrough(j.failedRows, row) }
         val kept = if (keepEarlier) mergeFailed(failed, j.resumedFrom?.failed.orEmpty()) else failed
@@ -1309,6 +1642,8 @@ object AreaDownload {
      */
     private fun saveCursor(j: Job) {
         j.lastCursorSave = System.currentTimeMillis()
+        if (io.github.jasondorjeshort.dystopo.app.Foreground.started) DownloadWorker.clearRefusal(j.id) // T443b: the walk goes on with the screen on
+        if (j.cells != null) { OnlineService.get(app).cells.flush(); saveFetched(j) } // T443b: the ledger first, so the cursor never runs ahead of it
         val c = cursorNow(j, keepEarlier = !j.againDone)
         val stamp = "${c.key} ${c.failedTiles}"
         if (stamp == j.savedCursor) return
@@ -1386,13 +1721,7 @@ object AreaDownload {
         if (j.capStopped) return false // T369: a tile queued past the cap stays owed (its row is not whole) and is not fetched
         // T356 (ADR 0066): skipped only where a map stores the tile at its own depth; a map answers deeper elevation by
         // overzoom, so a z15 area inside a map to z11 skipped its elevation before.
-        val held = runCatching { app.tiles.held }.getOrNull()
-        // T434: a roads row keeps every z7 tile of its country, a map's too: B reads the rows' tiles alone (Holdings ROUTING).
-        val inPack = !io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area) && when (item.route) {
-            AreaManifest.ROUTE_DEM -> held?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y) == true
-            AreaManifest.ROUTE_OSM -> runCatching { app.tiles.packs }.getOrNull()?.osmFor(z, x, y) != null
-            else -> false
-        }
+        val inPack = inPack(j.area, item.route, z, x, y) // T443b: shared with the walk's held tiles
         // end T356
         if (inPack) {
             j.inPacks.incrementAndGet()
@@ -1418,6 +1747,7 @@ object AreaDownload {
                 } else {
                     j.fetched.incrementAndGet()
                     j.bytes.addAndGet(f.bytes.size.toLong())
+                    j.fetchedLog.add(item.route, z, x, y, f.bytes.size.toLong()) // T443b: a tile fetched twice in one download counts in refetchedBytes
                     // T369: the vector bytes fetched from the public source, against its 50 MB a download.
                     if (j.direct && item.route == AreaManifest.ROUTE_OSM) {
                         val n = f.bytes.size.toLong()
@@ -2046,3 +2376,125 @@ internal fun serverZoomCapsOf(doc: Map<String, Any?>): List<String> = (doc["zoom
 /** T140: the shapes a server's `GET /area` answer names; box and corridor when it names none (from before T140). Pure, tested. */
 internal fun serverShapesOf(doc: Map<String, Any?>): List<String> =
     (doc["shapes"] as? List<*>)?.mapNotNull { it as? String }?.takeIf { it.isNotEmpty() } ?: listOf(AreaShape.KIND_BOX, AreaShape.KIND_CORRIDOR)
+
+// T443b
+/**
+ * T443b (T466: the walk covers whole cells): the cells a run over [items] (a manifest's tile items from [source]) walks, and whether
+ * they are whole: the manifest's cells taken whole ([WantUnion.wholeCells]; for an area's own manifest exactly [WantUnion.cellsOf]),
+ * except in [direct] mode when whole cells would hold more than the public map source's 3,000 vector tiles a download (ADR 0060's
+ * owner paragraph; a part of an area in parts, ADR 0074, or an area near the cap): then the manifest's own cut of the cells, so the
+ * cap counts the tiles it planned, as before (T444c cuts parts from whole cells). Pure, tested.
+ */
+internal fun walkCellsOf(items: List<TilesItem>, source: String, direct: Boolean): Pair<CellSet, Boolean> {
+    val exact = Cells.ofItems(source, items)
+    val whole = WantUnion.wholeCells(exact)
+    return if (!direct || AreaParts.vectorTiles(whole) <= AreaLimit.DIRECT_MAX_TILES) whole to true else exact to false
+}
+
+/**
+ * T443b: the last row of [walk] (a manifest's rows in [TileRow.ORDER]) that lies wholly before cell [last]'s cell row, with the count
+ * of rows through it: every row of an earlier zoom or route, and of [last]'s own the rows above `cy << shift`. The cells walk in
+ * [Cells.ORDER], whose zoom and route come first as the rows' do, so every row before it is whole once the cells up to [last] are.
+ * Pure, tested.
+ */
+internal fun cursorRowsBefore(walk: Sequence<TileRow>, last: CellKey): Pair<TileRow?, Int> {
+    val y0 = last.cy shl last.shift
+    var row: TileRow? = null
+    var n = 0
+    for (r in walk) {
+        val before = r.z < last.z || (r.z == last.z && (r.route < last.route || (r.route == last.route && r.y < y0)))
+        if (!before) break
+        row = r
+        n++
+    }
+    return row to n
+}
+
+/** T443b: cell [key] lies wholly in the rows a cursor at [row] counts whole (an earlier zoom or route, or rows above it). Pure. */
+internal fun cellBeforeCursor(key: CellKey, row: TileRow): Boolean =
+    key.z < row.z || (key.z == row.z && (key.route < row.route || (key.route == row.route && ((key.cy + 1) shl key.shift) - 1 < row.y)))
+
+/** T443b: the tiles of cell [key] a cursor's [failed] rows owe, as the cell's mask. Pure. */
+internal fun cursorFailedMask(failed: Map<String, Map<Int, TileSet>>, key: CellKey): Long {
+    val t = failed[key.route]?.get(key.z) ?: return 0L
+    var m = 0L
+    Cells.forEachTile(key, key.wholeMask) { x, y -> if (t.contains(x, y)) m = m or Cells.bit(key, x, y) }
+    return m
+}
+
+/**
+ * T443b (ADR 0060: "for the one wave with both, the ledger wins over the cursor and `GET /areas/resume` reports disagreements"):
+ * the cells an earlier run's [cursor] counts whole (rows before it, less its failed tiles; of the manifest's own tiles,
+ * [manifestCells]) that miss tiles and that the ledger never had whole (no record at the version, or one never made whole): the
+ * cursor ahead of the ledger. At most 20 listed, with the count. A tile the source lacks never comes, so a cell the ledger has whole
+ * is no disagreement. Pure, tested.
+ */
+internal fun disagreementsOf(statuses: List<CellStatus>, manifestCells: CellSet, cursor: DownloadCursor): Pair<List<Map<String, Any?>>, Int> {
+    val row = cursor.row ?: return emptyList<Map<String, Any?>>() to 0
+    val out = ArrayList<Map<String, Any?>>()
+    var n = 0
+    for (s in statuses) {
+        if (!cellBeforeCursor(s.key, row)) continue
+        val claimed = manifestCells.mask(s.key) and cursorFailedMask(cursor.failed, s.key).inv()
+        val owed = claimed and s.missing
+        if (owed == 0L || (s.record?.fetchedAtMs ?: 0L) > 0) continue
+        n++
+        if (out.size < 20) out += linkedMapOf("cell" to s.key.toString(), "cursor" to cursor.key, "ledger" to (s.record?.let { "failures ${it.failures}" } ?: "no record"), "state" to s.state.key, "missingTiles" to owed.countOneBits())
+    }
+    return out to n
+}
+
+/**
+ * T443b (ADR 0060's prediction: "the bytes fetched twice are under 1 percent of the area's bytes"): the tiles one download fetched
+ * from the network across its runs, per route and zoom as rows, kept in `<id>.fetched.json` ([AreaDownload.fetchedFile]) with the
+ * cursor; a tile fetched again counts in [refetchedBytes]. A tap's new download starts a new log. Thread-safe.
+ */
+class FetchedLog {
+    private val sets = HashMap<String, HashMap<Int, TileSet>>()
+    var fetchedBytes = 0L
+        private set
+    var fetchedTiles = 0L
+        private set
+    var refetchedBytes = 0L
+        private set
+    var refetchedTiles = 0L
+        private set
+
+    val isEmpty: Boolean @Synchronized get() = fetchedTiles == 0L
+
+    /** Tile z/x/y of [route] fetched ([bytes]); true when this download had fetched it before. */
+    @Synchronized
+    fun add(route: String, z: Int, x: Int, y: Int, bytes: Long): Boolean {
+        val t = sets.getOrPut(route) { HashMap() }.getOrPut(z) { TileSet(z) }
+        val again = t.contains(x, y)
+        if (!again) t.add(x, y)
+        fetchedBytes += bytes
+        fetchedTiles++
+        if (again) {
+            refetchedBytes += bytes
+            refetchedTiles++
+        }
+        return again
+    }
+
+    @Synchronized
+    fun json(withTiles: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "fetchedBytes" to fetchedBytes, "fetchedTiles" to fetchedTiles, "refetchedBytes" to refetchedBytes, "refetchedTiles" to refetchedTiles,
+    ).also { m -> if (withTiles) m["tiles"] = sets.toSortedMap().mapValues { (_, zs) -> zs.toSortedMap().mapKeys { it.key.toString() }.mapValues { it.value.rows() } } }
+
+    companion object {
+        fun parse(m: Map<String, Any?>): FetchedLog = FetchedLog().also { l ->
+            l.fetchedBytes = (m["fetchedBytes"] as? Number)?.toLong() ?: 0L
+            l.fetchedTiles = (m["fetchedTiles"] as? Number)?.toLong() ?: 0L
+            l.refetchedBytes = (m["refetchedBytes"] as? Number)?.toLong() ?: 0L
+            l.refetchedTiles = (m["refetchedTiles"] as? Number)?.toLong() ?: 0L
+            (m["tiles"] as? Map<*, *>).orEmpty().forEach { (route, zs) ->
+                (zs as? Map<*, *>).orEmpty().forEach { (z, rows) ->
+                    val zi = z.toString().toIntOrNull() ?: return@forEach
+                    l.sets.getOrPut(route.toString()) { HashMap() }[zi] = TileSet.fromRows(zi, (rows as? List<*>).orEmpty().map { r -> (r as List<*>).map { (it as Number).toInt() } })
+                }
+            }
+        }
+    }
+}
+// end T443b

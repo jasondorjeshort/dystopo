@@ -120,4 +120,18 @@ class RoadsRowsTest {
         assertFalse(AreaDownload.neverStarted(pending.copy(bytes = 10)))
         assertFalse(AreaDownload.neverStarted(pending.copy(parts = Areas.Record.Parts(2))))
     }
+
+    // T443b
+    @Test
+    fun aZ7RowWalksByCellATileACell() {
+        val items = AreaDownload.localManifest(usRoads, "https://example.invalid").items.filterIsInstance<TilesItem>()
+        val (cells, whole) = walkCellsOf(items, "srv", direct = false)
+        assertTrue(whole)
+        val count = items.sumOf { it.count }
+        assertEquals(count.toLong(), cells.tileCount, "whole cells add nothing at z7")
+        assertEquals(count, cells.size, "each z7 tile its own cell")
+        assertTrue(cells.walk().all { it.key.z == RoadsLayer.ZOOM && it.whole && it.tiles == 1 })
+        assertEquals(cells, walkCellsOf(items, "srv", direct = true).first)
+    }
+    // end T443b
 }

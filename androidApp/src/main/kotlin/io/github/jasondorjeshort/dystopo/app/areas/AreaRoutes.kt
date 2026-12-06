@@ -221,6 +221,20 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `cursor` carries `vectorBytes` and `largestTile`. The fixture `POST /areas/download?...&parts=capped` records an area as its
  *   first download left it at the 50 MB (in parts: "Part 1 of n stopped at 50 MB", "Continue part 1"; else "Part saved",
  *   "Continue"), nothing fetched.
+ * - T443b (ADR 0060, the cell ledger and the walk by cell): `GET /areas/cells?id=<area>` gives `ledger` (`state` loading, ready,
+ *   building or failed, `why`, the file's and the live records' bytes, `cells`, `records`, `heapBytes`, `head` {`follows`, `pending`}
+ *   (the rule in `docs/reference/android-online.md`), `appends`, `flushes`, `syncs`, `compactions`, `removedByIndex`, `load`, `rebuild`,
+ *   `smallStoreKeys`), the area's `cells` now (T443g's summary: `cells`, `present`, `absent`, `stale`, `heldBack`, `tiles`,
+ *   `tilesPresent`, `tilesMissing`, `complete`), `heldBack` (up to 20 cells with their failures), `lastRun` (the walk by cell now or
+ *   last: `cells`, `wholeCells`, `atStart`, `atEnd`, `completed`, `failed`, `heldBackNow`, `retried`, `lastDone`, `cursorCompared`,
+ *   `disagreements`), `fetched` (`fetchedBytes`, `fetchedTiles`, `refetchedBytes`, `refetchedTiles`: tiles this download fetched from
+ *   the network twice, across its runs), `refetchedBytes`, `areaBytes` (the record's) and `refetchedShare`. Without `id`, the ledger
+ *   alone. `POST /areas/fixture/cells?id=<area>&fail=<n>` (debug builds) holds back n cells of the area's deepest map zoom: each gets a
+ *   record of three failed runs never made whole, so the walk passes it by and `heldBack` names it; answers the cells and the summary
+ *   (409 while the ledger is not ready). `GET /areas/resume` adds `disagreements` (each area's last run by cell: the cells its cursor
+ *   counted whole that the ledger never had whole; empty when they agree) and `chain.refusals` (each record whose download Android
+ *   refused the foreground: `id`, `name`, `state`, `refusedAt`; it finishes once the app is opened); a record's `autoResume` carries
+ *   `foregroundRefusedAt` while set. `GET /areas/download` adds `cells` (the run's walk by cell) and `fetchedLog`.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -239,6 +253,7 @@ object AreaRoutes {
     }
 
     private fun route(app: DystopoApp, r: Request): Response {
+        cellRoutes(r)?.let { return it } // T443b
         picker(app, r)?.let { return it } // T142
         when (r.method to r.path) {
             "GET" to "/areas" -> return Response.json(Areas.json() + ("budget" to budgetJson(OfflineMapList.rows(offlineMapInputs())))) // T421
@@ -735,3 +750,45 @@ object AreaRoutes {
  * z13 at most (z8 to z15 was 134 MB for an 84 km drive), a walk or ride wants the trail detail of z15.
  */
 internal fun corridorMaxZoom(type: String?): Int = TripCorridor.maxZoom(type) // T130: in shared
+
+// T443b
+/** T443b: `GET /areas/cells`, `POST /areas/fixture/cells` ([AreaRoutes]' comment); null for any other path. */
+private fun cellRoutes(r: Request): Response? = when (r.method to r.path) {
+    "GET" to "/areas/cells" -> Response.json(cellsJson(r.query["id"]))
+    "POST" to "/areas/fixture/cells" -> Response.json(holdBackCells(r.query["id"] ?: throw IllegalArgumentException("id=<area>"), r.query["fail"]?.toIntOrNull()?.takeIf { it in 1..64 } ?: throw IllegalArgumentException("fail=1..64")))
+    else -> null
+}
+
+private fun cellsJson(id: String?): Map<String, Any?> {
+    val ledger = OnlineService.get().cells
+    val out = linkedMapOf<String, Any?>("ledger" to ledger.json())
+    if (id == null) return out
+    val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
+    val p = runCatching { AreaDownload.cellProgressOf(rec) }.getOrNull()
+    val fetched = AreaDownload.fetchedJson(rec.id)
+    val refetched = (fetched?.get("refetchedBytes") as? Number)?.toLong() ?: 0L
+    val areaBytes = maxOf(rec.bytes, (fetched?.get("fetchedBytes") as? Number)?.toLong() ?: 0L)
+    out += linkedMapOf(
+        "id" to rec.id, "name" to rec.name, "state" to rec.state, "cells" to p?.summary()?.json(),
+        "heldBack" to p?.heldBack()?.take(20)?.map { it.json() }, "lastRun" to AreaDownload.lastCellRun(rec.id), "fetched" to fetched,
+        "refetchedBytes" to refetched, "areaBytes" to areaBytes, "refetchedShare" to if (areaBytes > 0) Math.round(refetched * 1e6 / areaBytes) / 1e6 else null,
+        "autoResume" to rec.autoResume?.json(),
+    )
+    return out
+}
+
+/** T443b's fixture: [n] cells of [id]'s deepest map zoom held back (three failed runs, never made whole). */
+private fun holdBackCells(id: String, n: Int): Map<String, Any?> {
+    val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
+    val ledger = OnlineService.get().cells
+    check(ledger.ready) { "the cell ledger is ${ledger.state}" }
+    val p = AreaDownload.cellProgressOf(rec) ?: throw IllegalStateException("area ${rec.name} has no manifest or no source")
+    val cells = p.statuses().toList()
+    val osm = cells.filter { it.key.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM }.ifEmpty { cells }
+    val deepest = osm.maxOfOrNull { it.key.z } ?: throw IllegalStateException("area ${rec.name} wants no cell")
+    val chosen = osm.filter { it.key.z == deepest }.take(n)
+    for (s in chosen) ledger.append(io.github.jasondorjeshort.dystopo.areas.CellRecord(s.key, p.freshness.version(s.key), 0L, io.github.jasondorjeshort.dystopo.areas.CellProgress.HOLD_BACK_RUNS))
+    val after = AreaDownload.cellProgressOf(rec)
+    return linkedMapOf("id" to rec.id, "cells" to chosen.map { it.key.toString() }, "summary" to after?.summary()?.json(), "heldBack" to after?.heldBack()?.map { it.json() })
+}
+// end T443b
