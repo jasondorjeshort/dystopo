@@ -324,9 +324,10 @@ object OfflineMapList {
     const val HOLDS_TILES = "With routing and place search"
     /**
      * T432 (ADR 0031): an area kept as tiles too large for one route network on this phone: routes plan near each end (ADR 0073's
-     * end discs), so a route between ends far apart in it may not be found.
+     * end discs), so a route between ends far apart in it may not be found. T465: since T448 a drive crosses it on the major
+     * roads, so the line no longer says it is too large to route across.
      */
-    const val HOLDS_TILES_NEAR_ENDS = "With place search; routes plan near their ends (too large to route across on this phone)"
+    const val HOLDS_TILES_NEAR_ENDS = "With place search; routes plan in full detail near their ends, and drives cross it on the major roads"
     /** T449 (ADR 0075, ADR 0031): a "Main roads only" area: its z7 major roads, for long routes (layer B); no map detail, no search. */
     const val HOLDS_MAIN_ROADS = "Main roads only, for long routes: no terrain, paths or places"
     const val NEVER_CLEARED = "Never cleared; outside the budget"

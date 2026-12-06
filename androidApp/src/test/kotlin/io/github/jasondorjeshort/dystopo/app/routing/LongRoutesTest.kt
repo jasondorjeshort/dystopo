@@ -13,11 +13,13 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.routing.WayClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** T448 (ADR 0073, What the user sees, Navigation on B, Refusals): the card's words, the dashes, speech on B, the session file. */
@@ -119,6 +121,89 @@ class LongRoutesTest {
         assertEquals(io.github.jasondorjeshort.dystopo.routing.TravelMode.DRIVE, r.plan.mode)
         assertEquals(1234.0, r.plan.timeS)
         assertEquals(RoutePath.VERSION_TIMES, io.github.jasondorjeshort.dystopo.model.Base64Url.decode(PATH_V2)[0].toInt())
+    }
+
+    // ---- T465: the owner's report on v0.1.54 (a route across the country, about 20 s, then the end-disc line) ----
+
+    /** Grand Canyon Village, inside a large area kept as tiles (its box), and Paradise in a small one (public places). */
+    private val canyon = 36.0544 to -112.1401
+    private val paradise = 46.7864 to -121.7366
+    private val canyonMap = LongRoutes.EndKey("area:canyon", doubleArrayOf(-112.30, 35.95, -111.95, 36.20))
+    private val paradiseMap = LongRoutes.EndKey("area:paradise", doubleArrayOf(-121.80, 46.74, -121.67, 46.83))
+
+    @Test
+    fun aHikeBetweenMapsApartIsRefusedBeforeAnyBuildAndNamesTheDrive() {
+        // v0.1.54 planned this hike (a new route opens on foot, T263): the large area's graph measured and refused, a disc built,
+        // the small area's graph built, then NOT_CONNECTED and the end-disc line. Now the decision needs only the two maps.
+        val ends = listOf(canyon, paradise)
+        val f = assertNotNull(LongRoutes.footAcross(TravelMode.HIKE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
+        assertEquals(RouteFailure.NOT_CONNECTED, f.reason)
+        assertEquals(LongRoutes.DRIVE_ONLY_REASON, f.details["reason"])
+        val km = UnitFormat.distance(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(canyon.first, canyon.second, paradise.first, paradise.second), ContourUnits.METERS)
+        assertEquals("Walks, hikes and bike routes stay on one downloaded map, and these ends are on two maps $km apart. Plan it as a drive to cross between them on the major roads.", f.message)
+        assertNotNull(LongRoutes.footAcross(TravelMode.BIKE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
+        // The end on no map (before the small area was downloaded).
+        val none = assertNotNull(LongRoutes.footAcross(TravelMode.HIKE, ends, listOf(canyonMap, null), ContourUnits.METERS))
+        assertEquals("Walks, hikes and bike routes stay on one downloaded map, and the end is on none, $km from the start. Plan it as a drive to reach it on the major roads.", none.message)
+        // A drive and a line are planned as before; so are two ends on one map, maps that touch, an end just past its map's edge.
+        assertNull(LongRoutes.footAcross(TravelMode.DRIVE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
+        assertNull(LongRoutes.footAcross(TravelMode.CROW, ends, listOf(canyonMap, null), ContourUnits.METERS))
+        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, 36.10 to -112.0), listOf(canyonMap, canyonMap), ContourUnits.METERS))
+        val beside = LongRoutes.EndKey("area:beside", doubleArrayOf(-111.95, 35.95, -111.70, 36.20))
+        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, 36.10 to -111.80), listOf(canyonMap, beside), ContourUnits.METERS))
+        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, 36.204 to -112.0), listOf(canyonMap, null), ContourUnits.METERS), "400 m past the edge")
+        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, paradise), listOf(null, null), ContourUnits.METERS), "no map at all: the planner says so")
+    }
+
+    @Test
+    fun theFailureCardOffersPlanAsADrive() {
+        val f = LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, paradise), listOf(canyonMap, paradiseMap), ContourUnits.METERS)
+        assertTrue(LongRoutes.offersDrive(TravelMode.HIKE, f))
+        val apart = RouteResult.Failed(RouteFailure.NOT_CONNECTED, DISCS_APART, mapOf("reason" to AreaRouting.DISCS_APART_REASON))
+        assertTrue(LongRoutes.offersDrive(TravelMode.BIKE, apart))
+        assertFalse(LongRoutes.offersDrive(TravelMode.DRIVE, apart))
+        assertFalse(LongRoutes.offersDrive(TravelMode.HIKE, RouteResult.Failed(RouteFailure.NOT_CONNECTED, "x")))
+        assertFalse(LongRoutes.offersDrive(TravelMode.HIKE, null))
+        assertEquals(listOf("planAsDrive", "tryCrow", "cancel"), CardActions.of("failed", canTryCrow = true, asDrive = true).map { it.id })
+        assertEquals("Plan as a drive", CardActions.PLAN_AS_DRIVE.label)
+        assertEquals(listOf("tryCrow", "cancel"), CardActions.of("failed", canTryCrow = true).map { it.id })
+    }
+
+    @Test
+    fun noRouteFailureAdvisesASmallerArea() {
+        // The owner: "how would download a smaller area help with routing across the country?"
+        val lines = listOf(
+            DISCS_APART, GRAPH_TOO_LARGE, io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.HOLDS_TILES_NEAR_ENDS,
+            LongRoutes.footAcrossSentence(null, 1_200_000.0, ContourUnits.METERS), LongRoutes.footAcrossSentence("end", 600_000.0, ContourUnits.FEET),
+            LongRoutes.noMapSentence(false, 3_200.0, ContourUnits.METERS), DISC_TOO_DENSE, LongRoutes.ROADS_MISSING_SENTENCE,
+        )
+        for (l in lines) assertFalse("smaller area" in l, l)
+        assertEquals("This area is too large to route across on this phone on foot or by bike; routes work near each end. Plan between closer points, or plan it as a drive on the major roads", DISCS_APART)
+        assertEquals("This map's route network needs more memory than this phone has free; close other apps and try again in a minute", GRAPH_TOO_LARGE)
+        assertEquals("With place search; routes plan in full detail near their ends, and drives cross it on the major roads", io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.HOLDS_TILES_NEAR_ENDS)
+    }
+
+    @Test
+    fun anAreaGraphThatCanNeverFitIsRefusedWithoutWaiting() {
+        // The emulator's heap (576 MiB): 72 MiB reserve; an estimate over the rest can never be admitted, whatever is freed.
+        val heap = 576L shl 20
+        assertTrue(AreaRouting.cannotFit(505L shl 20, heap))
+        assertFalse(AreaRouting.cannotFit(504L shl 20, heap))
+        assertFalse(AreaRouting.cannotFit(95_239_422, heap), "the Grand Canyon area's graph fits a free heap")
+        assertTrue(AreaRouting.cannotFit(100L shl 20, 96L shl 20), "a small heap's reserve is at least 24 MiB")
+    }
+
+    @Test
+    fun anEndOnNoMapIsNamedOnTheCard() {
+        // ADR 0073 as amended 2026-12-05 (T465): the end on no map joins B by a straight line, said so.
+        val layers = listOf(span(RouteLayer.DETAIL, 0, 2), span(RouteLayer.CONNECTOR, 2, 3), span(RouteLayer.ROADS, 3, n - 3), span(RouteLayer.STRAIGHT, n - 3, n - 1))
+        val join = io.github.jasondorjeshort.dystopo.routing.RouteJoin("Grand Canyon disc", io.github.jasondorjeshort.dystopo.routing.JoinedRouter.NO_MAP, emptyList(), 1, false, 1, 1, 1, false)
+        val lines = LongRoutes.approximateLines(crow.copy(layers = layers, join = join), ContourUnits.METERS)
+        assertEquals(2, lines.size)
+        assertEquals("Detailed for the first ${km(layers[0].distanceM)}. In between, major roads from a coarse map: distance and time are approximate.", lines[0])
+        assertEquals("No map is downloaded at the end; the ${km(layers[3].distanceM)} from it to the nearest major road is a straight line.", lines[1])
+        // A restored route has no join report: the map's sentence, as before.
+        assertTrue(LongRoutes.approximateLines(crow.copy(layers = layers), ContourUnits.METERS)[1].startsWith("The end is "))
     }
 
     companion object {
