@@ -9,7 +9,7 @@ Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skil
 - **This clone's session coordinates wave 55** (the owner, 2026-12-05) on the owner's account; the 7-day meter read 51% at the last /clear, no 5-hour meter shown. The wave 56 session (the main checkout) may also push `main`: run `main-news.sh` before every merge.
 - **Merged this session:** T444h, T459, T455, T443h, T463, T443i, T461 (51d1e4e1), T454b (86f55f6b), T462 (47f1d609); each logged and cleaned up. ADR 0074 amended (6fa30fef, after a survey and a critic): the cap's byte count kept across a resume, a download stopped at the cap continues on its tap; T464 builds it.
 - **In flight across the /clear** (their reports arrive in the new session as agent messages; when one arrives as "not delivered", read the agent's transcript under the project's `subagents/` folders; reports and briefs in `out/wave55/` [no-check: gitignored]):
-  - T454 (emulator lane, the sweep harness): an Opus implementer, worktree `dystopo-wt/T454`, one local commit 9bd322ba, not pushed at this handoff; AVD `dystopo35-T454`. Then a Sonnet verifier with `-SweepThrough two-maps -SweepArgs "-EmuLimitGB 14"`.
+  - T454 (emulator lane, the sweep harness): pushed, `origin/task/T454` at 3359428f; report `out/wave55/T454-report.txt` [no-check: gitignored]. A Sonnet verifier runs `-SweepThrough two-maps -SweepArgs "-EmuLimitGB 14"` with `DYSTOPO_MACHINE=second` in its own environment, on the AVD `dystopo35-T454` (one to two hours).
   - T456 (pure lane, the partitioned graph): an Opus implementer, worktree `dystopo-wt/T456`, packs under `out/wave55/T456/` [no-check: gitignored], no commit yet. The format stop may end it with a report (then the owner chooses rule (ii) or the deepest zoom per partition). Then a Sonnet verifier.
 - **Machine:** worktrees are registered to the sibling clone `dystopo`; a verify worktree belongs to the clone that ran `verify-task.ps1` (remove it with `-Main`). Width: two Gradle agents, one always without an emulator. Memory is tight (T454b's verifier sweep was guard-stopped at the 4 GB free-RAM floor). The live viewer on 8765 is not running.
 - **Wave 56** (the other session, the owner's choice): a fixup wave (the peak-mark tie, the summit viewshed, the readout blinks, the routing OOM). No map-data changes.
@@ -25,6 +25,7 @@ Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skil
 ## Waiting on user
 
 - **v0.1.54-alpha on your phone:** a long drive between two downloaded areas, Main roads only in the picker, and search in a place you browsed but never downloaded. Tell me what you see.
+- **This PC's machine label** (after T454 merges): the user variable `DYSTOPO_MACHINE=second`, or a chore writes the gitignored `machine.local.json` in the main checkout; without it this PC reads the first PC's startup budget. Say which.
 - **This PC's startup budget** (a chore after T454) needs the PC otherwise idle for about an hour, before the second skipped closing sweep: say when. Still open: the tile-host letter, the flight's diagnostic report, v0.1.48 to v0.1.53 on the phone, wireless adb.
 
 ## Open findings
