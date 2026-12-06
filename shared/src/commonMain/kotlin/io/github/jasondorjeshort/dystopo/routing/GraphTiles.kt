@@ -230,30 +230,45 @@ object GraphTileFile {
         require(tiles.all { it.z == zoom }) { "tiles at zoom $zoom only" }
         val sorted = tiles.sortedWith(compareBy({ it.y }, { it.x }))
         require(sorted.zipWithNext().none { (a, b) -> a.x == b.x && a.y == b.y }) { "two tiles at one position" }
-        val bodies = sorted.map { t ->
-            val w = ByteWriter(64 + t.graph.nodeCount * 6 + t.graph.edgeCount * 12 + t.graph.geomLon.size * 5)
-            t.graph.writeBody(w)
-            val b = w.toByteArray()
-            ByteWriter(b.size + 4).apply { bytes(b); u32(fnv1a(b, b.size).toLong() and 0xFFFFFFFFL) }.toByteArray()
-        }
-        val h = ByteWriter(256 + sorted.size * 12)
+        val bodies = sorted.map { body(it.graph) }
+        val headBytes = header(source, zoom, sorted.mapIndexed { i, t -> DirectoryEntry(t.x, t.y, bodies[i].size, t.graph.nodeCount, t.graph.edgeCount) })
+        val out = ByteWriter(headBytes.size + bodies.sumOf { it.size })
+        out.bytes(headBytes)
+        for (b in bodies) out.bytes(b)
+        return out.toByteArray()
+    }
+
+    /** T456: one directory entry of the header ([header]): a tile's position, its body's length (checksum included) and its counts. */
+    class DirectoryEntry(val x: Int, val y: Int, val bodyLength: Int, val nodes: Int, val edges: Int)
+
+    /**
+     * T456: one tile's body as the file stores it ([RoutingGraph.writeBody] and its FNV-1a), so a build can write each body as it
+     * goes; [encode] is [header] followed by these bodies in directory order (the same bytes).
+     */
+    fun body(graph: RoutingGraph): ByteArray {
+        val w = ByteWriter(64 + graph.nodeCount * 6 + graph.edgeCount * 12 + graph.geomLon.size * 5)
+        graph.writeBody(w)
+        val b = w.toByteArray()
+        return ByteWriter(b.size + 4).apply { bytes(b); u32(fnv1a(b, b.size).toLong() and 0xFFFFFFFFL) }.toByteArray()
+    }
+
+    /** T456: the header from the magic to its checksum, for [entries] already in directory order (rows north to south, west to east). */
+    fun header(source: GraphSource, zoom: Int, entries: List<DirectoryEntry>): ByteArray {
+        require(entries.zipWithNext().all { (a, b) -> a.y < b.y || (a.y == b.y && a.x < b.x) }) { "directory entries out of order" }
+        val h = ByteWriter(256 + entries.size * 12)
         h.str(source.file); h.str(source.fingerprint); h.str(source.demFingerprint); h.u8(source.zoom); h.u64(source.builtAtMs)
         h.u8(zoom)
         h.u8(if (source.drive) CAP_DRIVE else 0)
-        h.varint(sorted.size.toLong())
-        sorted.forEachIndexed { i, t ->
-            h.varint(t.x.toLong()); h.varint(t.y.toLong()); h.varint(bodies[i].size.toLong())
-            h.varint(t.graph.nodeCount.toLong()); h.varint(t.graph.edgeCount.toLong())
+        h.varint(entries.size.toLong())
+        for (e in entries) {
+            h.varint(e.x.toLong()); h.varint(e.y.toLong()); h.varint(e.bodyLength.toLong())
+            h.varint(e.nodes.toLong()); h.varint(e.edges.toLong())
         }
         val header = h.toByteArray()
         val head = ByteWriter(9 + header.size)
         head.bytes(MAGIC); head.u8(VERSION); head.u32(header.size.toLong() + 4); head.bytes(header)
         val headBytes = head.toByteArray()
-        val out = ByteWriter(headBytes.size + 4 + bodies.sumOf { it.size })
-        out.bytes(headBytes)
-        out.u32(fnv1a(headBytes, headBytes.size).toLong() and 0xFFFFFFFFL)
-        for (b in bodies) out.bytes(b)
-        return out.toByteArray()
+        return ByteWriter(headBytes.size + 4).apply { bytes(headBytes); u32(fnv1a(headBytes, headBytes.size).toLong() and 0xFFFFFFFFL) }.toByteArray()
     }
 
     /**

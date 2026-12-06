@@ -65,6 +65,7 @@ import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.Router
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraph
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
+import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.LinePrice
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RoutePrice
@@ -176,6 +177,18 @@ class RouteCommand : CliktCommand(name = "route") {
     // T435 (ADR 0073, the join)
     private val tour by option("--tour", help = "Five drives joined across the major roads between public places (Sea-Tac, Paradise, Yakima, Spokane, Portland), each against a reference distance; tour.passed (T435)").flag()
     // end T435
+    // T456 (ADR 0049 C, proposal 0081)
+    private val partitioned by option("--partitioned", help = "Build the graph one z11 partition at a time (--pack, or --area/--bbox over the public source's z14 tiles): per-partition heap, the densest partition; with --from/--to the route on it (T456)").flag()
+    private val measure by option("--measure", help = "With --partitioned: also build every partition alone (proposal 0081's B) and report the twins across their borders, the z13-to-z14 seam, approxBytes and the settle counts of drives (T456)").flag()
+    private val partArea by option("--area", help = "With --partitioned: an area of areas.json, its z14 tiles from the public source through the tile cache")
+    private val partBbox by option("--bbox", help = "With --partitioned: w,s,e,n in place of --area")
+    private val partDir by option("--part-dir", help = "With --partitioned: where the files go (default out/partitioned-<pack or area>)").file()
+    private val onePass by option("--one-pass", help = "With --partitioned: also build the one-pass graph and compare the two files byte for byte").flag()
+    private val stopAfter by option("--stop-after", help = "With --partitioned: stop after this many partitions (an interruption; the next run resumes)").int()
+    private val seamSample by option("--seam-sample", help = "With --measure: the seam statistics over this many partitions, densest first (default all)").int()
+    private val settleKm by option("--settle-km", help = "With --measure: the drives' crow distances, km (default 25,50,100,150)").default("25,50,100,150")
+    private val settleMax by option("--settle-max", help = "With --measure: the settle budget of each measured search (default 5,000,000)").int().default(5_000_000)
+    // end T456
 
     /** T290, T291: a plan keeps its steps when a table or a profile is asked for. */
     private val keepTrace: Boolean get() = breakdown || profile
@@ -184,6 +197,7 @@ class RouteCommand : CliktCommand(name = "route") {
         if (currentContext.invokedSubcommand != null) return
         if (coarse) return runCoarse() // T433
         if (tour) return runTour() // T435
+        if (partitioned) return PartitionedRoute.run(this, PartitionedRoute.Options(pack, dem, partArea, partBbox, partDir, onePass, stopAfter, measure, seamSample, settleKm, settleMax, from?.let { latLon(it, "--from") }, to?.let { latLon(it, "--to") }, TravelMode.of(mode) ?: TravelMode.HIKE, snap)) // T456
         if ((breakdown || priceGpx != null || profile) && mode != "drive" && fixture == null) throw UsageError("--breakdown, --price and --profile price drives: add --mode drive")
         if (against != null && !breakdown) throw UsageError("--against needs --breakdown")
         fixture?.let { return runFixture(it) }
@@ -507,6 +521,8 @@ class RouteCommand : CliktCommand(name = "route") {
         if (!passed) throw ProgramResult(1)
     }
 
+    internal fun say(text: String) = echo(text) // T456
+
     private fun latLon(s: String, opt: String): Pair<Double, Double> {
         val parts = s.split(',').map { it.trim().toDoubleOrNull() }
         val lat = parts.getOrNull(0)
@@ -713,3 +729,356 @@ internal object RouteFixture {
         return Fixture(graph, drives)
     }
 }
+
+// T456 (ADR 0049 C, proposal 0081): `route --partitioned`, the graph built one z11 partition at a time.
+/**
+ * `route --partitioned` builds the graph of a pack (`--pack`) or of an area's z14 tiles from the public source
+ * (`--area`/`--bbox`, through the tile cache, fetched once where missing) one z11 partition at a time with
+ * [io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild]: a staging file (`<label>.staging`, one record per
+ * partition, resumed after its last whole record; `--stop-after` interrupts) and the graph file `<label>-graph.idx` in
+ * `--part-dir`. The report: the input (tiles, fetched), the build (partitions, time, the one-pass order, joins), every
+ * partition's `peakHeapBytes` (the JVM heap sampled through its build; run the installed devtool with `-Xmx576m` as the
+ * phone's proxy) and the densest partition. `--one-pass` builds the one-pass file too and compares them byte for byte;
+ * `--from`/`--to` plan the route on each. `--measure` builds every partition alone (proposal 0081's B; `parts/<x>-<y>-graph.idx`)
+ * and reports `twins` (the borders between them), `seam` (rule (iii): each partition's western half held at z14, the rest
+ * from z13 cut to the z14 squares), `approxBytes` and `settle` (drives at `--settle-km` crow distances from five points of
+ * the box, each with the node search and the drive search, settles counted up to `--settle-max`).
+ */
+internal object PartitionedRoute {
+    class Options(
+        val pack: File?, val dem: File?, val area: String?, val bbox: String?, val dir: File?, val onePass: Boolean, val stopAfter: Int?,
+        val measure: Boolean, val seamSample: Int?, val settleKm: String, val settleMax: Int,
+        val from: Pair<Double, Double>?, val to: Pair<Double, Double>?, val mode: TravelMode, val snap: Double,
+    )
+
+    /** The tiles to build from: a pack's deepest zoom (to z14) or an area's z14 tiles from the public source. */
+    private class Source(
+        val label: String, val kind: String, val z: Int, val ids: List<Long>, val midLat: Double, val source: GraphSource,
+        val openMapTiles: Boolean, val read: (Int, Int, Int) -> ByteArray?, val idsAt: (Int) -> List<Long>, val info: Map<String, Any?>,
+        val box: io.github.jasondorjeshort.dystopo.geo.BoundingBox,
+        /** Tiles fetched from the public source so far (an area; a pack fetches nothing). */
+        val fetched: () -> Int = { 0 },
+    )
+
+    fun run(cmd: RouteCommand, o: Options) {
+        val t0 = System.nanoTime()
+        val demFile = o.dem ?: o.pack?.let { RouteGraphs.defaultDem(it) }
+        val demFp = RouteGraphs.demFingerprint(demFile)
+        val sampler = demFile?.let { DemElevation(RouteGraphs.pyramid(it, cacheTiles = 32)) }
+        val builtAt = System.currentTimeMillis()
+        val src = source(o, demFp, builtAt)
+        val dir = (o.dir ?: File("out/partitioned-${src.label}")).absoluteFile.also { it.mkdirs() }
+        val report = linkedMapOf<String, Any?>("input" to src.info + linkedMapOf("dem" to demFile?.path, "jvmMaxHeapBytes" to Runtime.getRuntime().maxMemory()))
+        val clock = { System.nanoTime() / 1_000_000 }
+        val around: (() -> Unit) -> Map<String, Any?> = { block ->
+            val (_, h) = HeapWatch.around(block)
+            linkedMapOf("peakHeapBytes" to h["peakBytes"], "heapGrowthBytes" to h["growthBytes"], "heapStartBytes" to h["startBytes"])
+        }
+        val stagingFile = File(dir, "${src.label}.staging")
+        val outFile = File(dir, "${src.label}-graph.idx")
+        val tmp = File(dir, "${src.label}-graph.idx.tmp")
+        val staging = FileGraphStaging(stagingFile)
+        val input = PartitionedGraphBuild.Input(src.z, src.ids, src.midLat, src.source, src.openMapTiles, src.read)
+        val tb = System.nanoTime()
+        val result = java.io.BufferedOutputStream(java.io.FileOutputStream(tmp)).use { os ->
+            PartitionedGraphBuild(sampler, demFp, clock, around).build(input, staging, io.github.jasondorjeshort.dystopo.pmtiles.ByteSink { os.write(it) }, o.stopAfter ?: Int.MAX_VALUE)
+        }
+        val buildMs = (System.nanoTime() - tb) / 1_000_000
+        if (result.complete) {
+            java.nio.file.Files.move(tmp.toPath(), outFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            staging.close(); stagingFile.delete()
+        } else { tmp.delete(); staging.close() }
+        val reps = result.reports
+        val peaks = reps.mapNotNull { (it.extra["peakHeapBytes"] as? Long) }.sorted()
+        val densest = reps.maxByOrNull { it.inputVertices }
+        fun partJson(r: PartitionedGraphBuild.PartReport) = r.json() + linkedMapOf(
+            "estimateBytes" to RoutingGraphBuilder.estimatePeakBytes(r.inputVertices.toLong()),
+            "box" to partBox(r.x, r.y),
+        )
+        report["build"] = result.json() + linkedMapOf(
+            "file" to outFile.path.takeIf { result.complete }, "buildMs" to buildMs, "stagingFile" to stagingFile.path,
+            "stagingKept" to !result.complete,
+            "peakHeapBytes" to if (peaks.isEmpty()) null else linkedMapOf("max" to peaks.last(), "median" to peaks[peaks.size / 2], "p90" to peaks[minOf(peaks.size - 1, peaks.size * 9 / 10)], "partitionsMeasured" to peaks.size),
+        )
+        report["densest"] = densest?.let { partJson(it) }
+        val listFile = File(dir, "${src.label}-partitions.json")
+        listFile.writeText(prettyJson(reps.map { partJson(it) }))
+        report["partitions"] = if (reps.size <= 64) reps.map { it.json() } else linkedMapOf("file" to listFile.path, "topByPeakHeap" to reps.sortedByDescending { (it.extra["peakHeapBytes"] as? Long) ?: 0L }.take(10).map { it.json() })
+        var onePassFile: File? = null
+        if (o.onePass && result.complete) {
+            val builder = RoutingGraphBuilder(sampler, demFp).withClock(clock)
+            val (g, heap) = HeapWatch.around {
+                if (src.kind == "pack") builder.build(RouteGraphs.reader(o.pack!!), o.pack.name, builtAt)
+                else builder.build(src.z, src.ids, src.midLat, src.source.file, src.source.fingerprint, builtAt, src.openMapTiles, src.read)
+            }
+            val enc = GraphTileFile.encode(g)
+            onePassFile = File(dir, "${src.label}-onepass-graph.idx").also { it.writeBytes(enc) }
+            val mine = outFile.readBytes()
+            val diff = (0 until minOf(mine.size, enc.size)).firstOrNull { mine[it] != enc[it] } ?: if (mine.size != enc.size) minOf(mine.size, enc.size) else null
+            report["onePass"] = linkedMapOf(
+                "file" to onePassFile.path, "bytes" to enc.size, "buildMs" to heap["ms"], "peakHeapBytes" to heap["peakBytes"], "heapGrowthBytes" to heap["growthBytes"],
+                "nodes" to g.nodeCount, "edges" to g.edgeCount, "identical" to (diff == null), "firstDifferenceAt" to diff,
+                "estimateBytes" to builder.stats?.inputVertices?.let { RoutingGraphBuilder.estimatePeakBytes(it.toLong()) },
+            )
+        }
+        if (o.from != null && o.to != null && result.complete) {
+            val routes = linkedMapOf<String, Any?>()
+            for ((name, f) in listOfNotNull("partitioned" to outFile, onePassFile?.let { "onePass" to it })) {
+                val r = TileRouter(TiledGraph(listOf(GraphTileFile.open(f.readBytes())))).route(o.from.first, o.from.second, o.to.first, o.to.second, o.mode, o.snap, "Route")
+                routes[name] = routeJson(r)
+            }
+            if (routes.size == 2) routes["sameRoute"] = (routes["partitioned"] as Map<*, *>)["pointsList"] == (routes["onePass"] as Map<*, *>)["pointsList"]
+            routes.values.forEach { (it as? MutableMap<*, *>)?.remove("pointsList") }
+            report["route"] = routes
+        }
+        if (o.measure && result.complete) report["measure"] = measure(o, src, sampler, demFp, builtAt, dir, reps)
+        if (src.kind == "area") report["fetchedTiles"] = src.fetched()
+        report["wallMs"] = (System.nanoTime() - t0) / 1_000_000
+        cmd.say(prettyJson(report))
+    }
+
+    private fun routeJson(r: RouteResult): MutableMap<String, Any?> = when (r) {
+        is RouteResult.Failed -> linkedMapOf("failure" to r.json())
+        is RouteResult.Found -> {
+            val p = r.plan
+            linkedMapOf(
+                "distanceM" to Math.round(p.distanceM * 10) / 10.0, "ascentM" to p.ascentM?.let { Math.round(it * 10) / 10.0 },
+                "timeS" to Math.round(p.timeS), "points" to p.route.points.size, "edges" to p.edges, "expanded" to p.expanded,
+                "via" to p.via.map { it.first }, "pointsList" to p.route.points.map { listOf(it.lat, it.lon) },
+            )
+        }
+    }
+
+    private fun partBox(x: Int, y: Int): List<Double> {
+        val z = PartitionedGraphBuild.ZOOM
+        fun r(v: Double) = Math.round(v * 1e5) / 1e5
+        return listOf(r(io.github.jasondorjeshort.dystopo.geo.WebMercator.xToLon(x.toDouble(), z)), r(io.github.jasondorjeshort.dystopo.geo.WebMercator.yToLat(y + 1.0, z)),
+            r(io.github.jasondorjeshort.dystopo.geo.WebMercator.xToLon(x + 1.0, z)), r(io.github.jasondorjeshort.dystopo.geo.WebMercator.yToLat(y.toDouble(), z)))
+    }
+
+    private fun source(o: Options, demFp: String, builtAt: Long): Source {
+        val pack = o.pack
+        if (pack != null) {
+            if (o.area != null || o.bbox != null) throw UsageError("--pack or --area/--bbox, not both")
+            val reader = RouteGraphs.reader(pack)
+            val h = reader.header
+            val z = minOf(h.maxZoom, RoutingGraphBuilder.MAX_ZOOM)
+            val metadata = runCatching { reader.metadata() }.getOrDefault(emptyMap())
+            val omt = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.vectorProfile(metadata) == io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES
+            val ids = RoutingGraphBuilder.tileIdsAt(reader, z)
+            val source = GraphSource(pack.name, RoutingGraphBuilder.fingerprint(h), demFp, z, builtAt, drive = RoutingGraphBuilder.driveCapable(metadata))
+            val label = PackNames.parse(pack.name)?.pack ?: pack.nameWithoutExtension
+            return Source(
+                label, "pack", z, ids, (h.minLat + h.maxLat) / 2, source, omt, { tz, tx, ty -> reader.tile(tz, tx, ty) },
+                { zz -> RoutingGraphBuilder.tileIdsAt(reader, zz) },
+                linkedMapOf("kind" to "pack", "file" to pack.path, "archiveBytes" to pack.length(), "zoom" to z, "tiles" to ids.size, "openMapTiles" to omt),
+                io.github.jasondorjeshort.dystopo.geo.BoundingBox(h.minLon, h.minLat, h.maxLon, h.maxLat),
+            )
+        }
+        val (name, box) = Areas.resolve(o.area, o.bbox)
+        val label = name ?: "bbox"
+        val live = LiveTiles(emptyList(), emptyList(), tileCacheRoot = LiveTiles.tileCacheFromEnv())
+        val fetched = java.util.concurrent.atomic.AtomicInteger()
+        fun read(tz: Int, tx: Int, ty: Int): ByteArray? = live.openFreeMap(tz, tx, ty).also { if (!it.cached) fetched.incrementAndGet() }.bytes.takeIf { it.isNotEmpty() }
+        fun boxIds(z: Int): List<Long> {
+            val out = ArrayList<Long>()
+            for (t in io.github.jasondorjeshort.dystopo.geo.WebMercator.tilesCovering(box, z)) out += io.github.jasondorjeshort.dystopo.pmtiles.TileIds.fromZxy(t.z, t.x, t.y)
+            return out
+        }
+        val z = 14
+        val all = boxIds(z)
+        val ids = all.filter { id -> val t = io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(id); read(t.z, t.x, t.y) != null }
+        val fetchedZ14 = fetched.get()
+        val bytes = ids.sumOf { id -> val t = io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(id); read(t.z, t.x, t.y)?.size?.toLong() ?: 0L }
+        val fp = "devtool-area:$label:${live.osmVersion()}"
+        return Source(
+            label, "area", z, ids, (box.south + box.north) / 2, GraphSource("area-$label", fp, demFp, z, builtAt, drive = true), true, ::read,
+            { zz -> boxIds(zz).filter { id -> val t = io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(id); read(t.z, t.x, t.y) != null } },
+            linkedMapOf(
+                "kind" to "area", "area" to label, "bbox" to listOf(box.west, box.south, box.east, box.north), "zoom" to z, "tilesInBox" to all.size,
+                "tiles" to ids.size, "tileBytes" to bytes, "fetchedZ14" to fetchedZ14, "openFreeMapBuild" to live.osmVersion(),
+            ),
+            box,
+            { fetched.get() },
+        )
+    }
+
+    /** `--measure`: the partitions built alone, their borders, the z13 seam, approxBytes and the settle counts. */
+    private fun measure(
+        o: Options, src: Source, sampler: io.github.jasondorjeshort.dystopo.routing.ElevationSampler?, demFp: String, builtAt: Long, dir: File,
+        oneBuild: List<PartitionedGraphBuild.PartReport>,
+    ): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        val parts = PartitionedGraphBuild.partitions(src.z, src.ids)
+        val partsDir = File(dir, "parts").also { it.mkdirs() }
+        val build = PartitionedGraphBuild(sampler, demFp, { System.nanoTime() / 1_000_000 })
+        val tb = System.nanoTime()
+        val pieces = parts.map { p ->
+            build.partition(src.z, p.x, p.y, p.ids, "part-${p.x}-${p.y}", "${src.source.fingerprint}:${p.x}/${p.y}", builtAt, src.openMapTiles, src.source.drive, src.read)
+                .also { File(partsDir, "${it.x}-${it.y}-graph.idx").writeBytes(it.file) }
+        }
+        val alone = pieces.mapNotNull { pc -> pc.tile?.let { pc to it.graph } }
+        val densestAlone = alone.maxByOrNull { it.second.nodeCount }?.let { (pc, g) -> g.adjStart; g.nearest(0.0, 0.0, 1.0); linkedMapOf("x" to pc.x, "y" to pc.y, "nodes" to g.nodeCount, "edges" to g.edgeCount, "fileBytes" to pc.file.size, "approxBytes" to g.approxBytes(), "buildMs" to pc.buildMs) }
+        out["alone"] = linkedMapOf(
+            "dir" to partsDir.path, "partitions" to pieces.size, "withEdges" to alone.size, "buildMs" to (System.nanoTime() - tb) / 1_000_000,
+            "fileBytes" to pieces.sumOf { it.file.size.toLong() }, "spilledEdges" to pieces.sumOf { it.spilledEdges }, "densest" to densestAlone,
+        )
+        out["twins"] = PartitionedGraphBuild.twinStats(alone.map { (pc, g) -> g to setOf(RoutingGraphBuilder.tileKey(pc.x, pc.y)) }, PartitionedGraphBuild.ZOOM).json() +
+            ("note" to "every node on a border between two partitions built alone, against the other partition's nodes of its level")
+        val densest = oneBuild.maxByOrNull { it.inputVertices }
+        out["approxBytes"] = linkedMapOf(
+            "densestPartition" to densest?.let { listOf(it.x, it.y) }, "densest" to densest?.approxBytes, "max" to oneBuild.maxOfOrNull { it.approxBytes },
+            "allPartitions" to oneBuild.sumOf { it.approxBytes }, "note" to "RoutingGraph.approxBytes with its adjacency and nearest-edge grid derived, as GraphTileCache counts a loaded piece",
+        )
+        // The seam: rule (iii) with each partition's western half held at z14 and the rest of it from z13.
+        val ids13 = src.idsAt(13)
+        val by13 = ids13.groupBy { val t = io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(it); (t.x shr 2).toLong() shl 32 or (t.y shr 2).toLong() }
+        val order = parts.sortedByDescending { p -> oneBuild.firstOrNull { it.x == p.x && it.y == p.y }?.inputVertices ?: 0 }
+        val seam = io.github.jasondorjeshort.dystopo.routing.TwinStats()
+        var seamParts = 0
+        var cutPieces = 0
+        for (p in order.take(o.seamSample ?: order.size)) {
+            val mid = p.x * 8 + 4
+            val held = p.ids.filter { io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(it).x < mid }
+            val z13 = by13[(p.x.toLong() shl 32) or p.y.toLong()].orEmpty()
+            if (held.isEmpty() || z13.isEmpty() || src.z != 14) continue
+            val full = build.partition(14, p.x, p.y, held, "seam-z14-${p.x}-${p.y}", "${src.source.fingerprint}:z14", builtAt, src.openMapTiles, src.source.drive, src.read)
+            val less = build.cutPiece(p.x, p.y, z13, held.toSet(), "seam-z13-${p.x}-${p.y}", "${src.source.fingerprint}:z13cut", builtAt, src.openMapTiles, src.source.drive, src.read)
+            val fg = full.tile?.graph ?: continue
+            val lg = less.tile?.graph ?: continue
+            val heldKeys = held.mapTo(HashSet()) { val t = io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(it); RoutingGraphBuilder.tileKey(t.x, t.y) }
+            val cut = HashSet<Long>()
+            for (id in z13) { val t = io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(id); for (j in 0..1) for (i in 0..1) { val k = RoutingGraphBuilder.tileKey(2 * t.x + i, 2 * t.y + j); if (k !in heldKeys) cut += k } }
+            seam += PartitionedGraphBuild.twinStats(listOf(fg to heldKeys, lg to cut), 14)
+            seamParts++
+            cutPieces++
+            if (seamParts == 1) out["seamFirstPartition"] = linkedMapOf("x" to p.x, "y" to p.y, "z14Tiles" to held.size, "z13Tiles" to z13.size, "cutPieceZoom" to GraphTileFile.open(less.file).source.zoom, "cutPieceBytes" to less.file.size)
+        }
+        out["seam"] = seam.json() + linkedMapOf(
+            "noTwinZ14Side" to seam.noneFromFirst, "noTwinZ13Side" to seam.none - seam.noneFromFirst,
+            "z13SideNoTwinPer200" to if (seam.borderNodes == 0) null else Math.round((seam.none - seam.noneFromFirst) * 200_000.0 / seam.borderNodes) / 1000.0,
+            "partitions" to seamParts, "note" to "each partition's western half held at z14, the rest from its z13 tiles cut to the z14 squares; nodes on the seam against the other piece's; a z14-side node with no twin is mostly a way the z13 tiles leave out, a z13-side one a geometry miss")
+        out["settle"] = settle(o, src, pieces)
+        return out
+    }
+
+    /**
+     * Drives at each crow distance on the partitions built alone: from the points of a 7 by 7 grid over the box in eight
+     * bearings, taken round-robin (every origin's first bearing, then every origin's second), until [SETTLE_PAIRS] are found;
+     * an end in the sea or the backcountry (off the network) or on an island is counted by its failure and skipped.
+     */
+    private fun settle(o: Options, src: Source, pieces: List<PartitionedGraphBuild.Piece>): Map<String, Any?> {
+        val kms = o.settleKm.split(',').mapNotNull { it.trim().toDoubleOrNull() }
+        val archives = pieces.filter { it.tile != null }.map { GraphTileFile.open(it.file) }
+        if (archives.isEmpty()) return linkedMapOf("skipped" to "no partition with edges")
+        val tiles = TiledGraph(archives, io.github.jasondorjeshort.dystopo.routing.GraphTileCache(256L shl 20))
+        val b = src.box
+        val centres = (0 until 7).flatMap { j -> (0 until 7).map { i -> (b.south + (j + 0.5) * (b.north - b.south) / 7) to (b.west + (i + 0.5) * (b.east - b.west) / 7) } }
+        val bearings = listOf(0.0, 90.0, 180.0, 270.0, 45.0, 135.0, 225.0, 315.0)
+        val rows = ArrayList<Map<String, Any?>>()
+        val table = linkedMapOf<String, Any?>()
+        for (km in kms) {
+            val nodeCounts = ArrayList<Int>(); val stateCounts = ArrayList<Int>()
+            var pairs = 0; var found = 0
+            val failures = sortedMapOf<String, Int>()
+            for ((bi, bearing) in bearings.withIndex()) for ((ci, c) in centres.withIndex()) {
+                if (found >= SETTLE_PAIRS) break
+                val (la, lo) = c
+                // Each origin's bearings in a turned order, so the round-robin does not take only north first.
+                val bearingHere = bearings[(bi + ci) % bearings.size]
+                val (la2, lo2) = destination(la, lo, bearingHere, km * 1000)
+                if (lo2 < b.west || lo2 > b.east || la2 < b.south || la2 > b.north) continue
+                pairs++
+                val row = linkedMapOf<String, Any?>("km" to km, "from" to listOf(r5(la), r5(lo)), "to" to listOf(r5(la2), r5(lo2)))
+                for ((label, turns) in listOf("node" to false, "drive" to true)) {
+                    val router = TileRouter(tiles, maxSettled = o.settleMax, driveTurns = turns)
+                    val t0 = System.nanoTime()
+                    val r = router.route(la, lo, la2, lo2, TravelMode.DRIVE, SETTLE_SNAP_M, "settle")
+                    val ms = (System.nanoTime() - t0) / 1_000_000
+                    val expanded = when (r) {
+                        is RouteResult.Found -> r.plan.expanded
+                        is RouteResult.Failed -> (r.details["expanded"] as? Number)?.toInt()
+                    }
+                    if (label == "node" && r is RouteResult.Failed) failures.merge(r.reason.code, 1, Int::plus)
+                    row[label] = linkedMapOf("expanded" to expanded, "found" to (r is RouteResult.Found), "routeKm" to (r as? RouteResult.Found)?.plan?.distanceM?.let { Math.round(it / 100) / 10.0 }, "ms" to ms, "failure" to (r as? RouteResult.Failed)?.reason?.code)
+                    if (r is RouteResult.Found) {
+                        if (label == "node") { nodeCounts += r.plan.expanded; found++ } else stateCounts += r.plan.expanded
+                    } else if (r is RouteResult.Failed && r.reason == io.github.jasondorjeshort.dystopo.routing.RouteFailure.SEARCH_LIMIT) {
+                        if (label == "node") nodeCounts += o.settleMax else stateCounts += (o.settleMax * Router.DRIVE_STATES_PER_JUNCTION).toInt()
+                    }
+                }
+                rows += row
+            }
+            fun stats(l: List<Int>): Map<String, Any?> { val s = l.sorted(); return if (s.isEmpty()) emptyMap() else linkedMapOf("n" to s.size, "min" to s.first(), "median" to s[s.size / 2], "max" to s.last()) }
+            table["${km.toInt()}km"] = linkedMapOf(
+                "pairs" to pairs, "found" to found, "failures" to failures, "nodeSearchSettled" to stats(nodeCounts), "driveSearchStates" to stats(stateCounts),
+                "overPhoneBudget" to nodeCounts.count { it > PHONE_MAX_SETTLED }, "statesOverPhoneBudget" to stateCounts.count { it > PHONE_MAX_SETTLED * Router.DRIVE_STATES_PER_JUNCTION },
+            )
+        }
+        val file = File("out/partitioned-${src.label}-settle.json").absoluteFile
+        file.parentFile.mkdirs(); file.writeText(prettyJson(rows))
+        return linkedMapOf("phoneMaxSettled" to PHONE_MAX_SETTLED, "phoneMaxStates" to (PHONE_MAX_SETTLED * Router.DRIVE_STATES_PER_JUNCTION).toInt(), "snapM" to SETTLE_SNAP_M, "byDistance" to table, "drivesFile" to file.path, "partitionFiles" to archives.size)
+    }
+
+    /** The phone's settle budget (`RoutePlanner.MAX_SETTLED`, proposal 0081). */
+    private const val PHONE_MAX_SETTLED = 600_000
+    private const val SETTLE_SNAP_M = 3000.0
+    private const val SETTLE_PAIRS = 20
+
+    private fun r5(v: Double) = Math.round(v * 1e5) / 1e5
+
+    private fun destination(lat: Double, lon: Double, bearingDeg: Double, m: Double): Pair<Double, Double> {
+        val d = m / 6_371_000.0
+        val b = Math.toRadians(bearingDeg); val p1 = Math.toRadians(lat); val l1 = Math.toRadians(lon)
+        val p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b))
+        val l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2))
+        return Math.toDegrees(p2) to Math.toDegrees(l2)
+    }
+
+    private fun prettyJson(value: Any?): String = reportJson.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(MiniJson.encode(value)))
+}
+
+/**
+ * T456: [GraphStaging] in a file: each record framed by its length and CRC-32; opening drops a torn last record (a build
+ * killed while writing it), so the build resumes after the last whole one.
+ */
+internal class FileGraphStaging(private val file: File) : io.github.jasondorjeshort.dystopo.routing.GraphStaging, AutoCloseable {
+    private val raf = java.io.RandomAccessFile(file.apply { absoluteFile.parentFile?.mkdirs() }, "rw")
+    private val offsets = ArrayList<Long>()
+    private val lengths = ArrayList<Int>()
+    /** Bytes dropped from a torn tail when it opened. */
+    var dropped = 0L
+        private set
+
+    init {
+        var pos = 0L
+        val end = raf.length()
+        while (pos + 8 <= end) {
+            raf.seek(pos)
+            val len = raf.readInt()
+            val crc = raf.readInt()
+            if (len < 0 || pos + 8 + len > end) break
+            val b = ByteArray(len).also { raf.readFully(it) }
+            if (crc32(b) != crc) break
+            offsets += pos + 8; lengths += len
+            pos += 8 + len
+        }
+        dropped = end - pos
+        if (dropped > 0) raf.setLength(pos)
+    }
+
+    override val size: Int get() = offsets.size
+    override fun record(index: Int): ByteArray { raf.seek(offsets[index]); return ByteArray(lengths[index]).also { raf.readFully(it) } }
+    override fun append(record: ByteArray) {
+        val pos = raf.length()
+        raf.seek(pos)
+        raf.writeInt(record.size); raf.writeInt(crc32(record)); raf.write(record)
+        raf.fd.sync()
+        offsets += pos + 8; lengths += record.size
+    }
+    override fun clear() { raf.setLength(0); offsets.clear(); lengths.clear() }
+    override fun close() = raf.close()
+
+    private fun crc32(b: ByteArray): Int = java.util.zip.CRC32().apply { update(b) }.value.toInt()
+}
+// end T456
