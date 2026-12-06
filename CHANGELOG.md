@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-06
+
+- T465: A long drive from inside a large area fails after about 20 s with the end-disc line (the owner's report on v0.1.54, 2026-12-05)
+
 ### 2026-12-05
 
 - T454: The closing sweep's harness: restore after a stop, the memory trace, per-PC startup budgets (wave 54's closing sweep)
