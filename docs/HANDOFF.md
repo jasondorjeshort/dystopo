@@ -1,22 +1,21 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-06, at commit bc310b6d, by the main session in the second PC's clone `dystopo 2`, before a /clear [no-check: a sibling folder]
+Updated: 2026-12-06, at commit 36d55fb6, by the main session in the second PC's clone `dystopo 2` [no-check: a sibling folder]
 Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skill, the board `docs/TASKS.md` (wave 55, "The second half, re-planned 2026-12-05" and its Round 2 paragraph), the last closed wave's record `docs/tasks/wave-54.md`.
 
 ## Now
 
 - **This clone's session coordinates wave 55** (the owner, 2026-12-05) on the owner's account; the 7-day meter read 72% (resets 2026-12-10), no 5-hour meter shown. The wave 56 session (the main checkout) may also push `main`: run `main-news.sh` before every merge.
-- **Merged this session:** T444h, T459, T455, T443h, T463, T443i, T461, T454b, T462, T456, T454 (the a11y red ruled unrelated), T465 (the owner's long-drive report: the route was a hike; "Plan as a drive"), T466 (whole cells); each logged and cleaned up. ADR 0079 amended after T456 (the owner: the deepest zoom wins, every download rounds out to whole cells); T457's entry rewritten to match; T466's follow-ups on T443b and T444c.
-- **In flight across the /clear** (reports arrive as agent messages; when one arrives as "not delivered", read the agent's transcript under the project's `subagents/` folders; reports in `out/wave55/` [no-check: gitignored]):
-  - T464 (emulator lane, the cap's count across a resume): an Opus implementer; `origin/task/T464` at da42d1e9, report due at `out/wave55/T464-report.txt` [no-check: gitignored]; AVD `dystopo35-T464`, kept for its verifier.
-  - T460 (pure lane, the search shard planner): an Opus implementer; `origin/task/T460` at 99f793ed, report due at `out/wave55/T460-report.txt` [no-check: gitignored].
+- **Merged this session:** T444h, T459, T455, T443h, T463, T443i, T461, T454b, T462, T456, T454 (the a11y red ruled unrelated), T465 (the owner's long-drive report: the route was a hike; "Plan as a drive"), T466 (whole cells), T460 (e5b08ecb; the whole-cell outer ring left unscanned, a T458 follow-up); each logged and cleaned up. ADR 0079 amended after T456 (the owner: the deepest zoom wins, every download rounds out to whole cells); T457's entry rewritten to match; T466's follow-ups on T443b and T444c.
+- **In flight:** T464 (emulator lane, the cap's count across a resume; `origin/task/T464` at da42d1e9, report `out/wave55/T464-report.txt` [no-check: gitignored]): a Sonnet verifier on AVD `dystopo35-T464`, console 5622, `-Mapped -SweepParts features`. The pure lane is empty: round 2's pure tasks are all merged.
+- **The v0.1.54 debug APK** (for T444c's downgrade): `out/v0.1.54-debug/` in the `dystopo` clone [no-check: gitignored], sha256 63b310f2...; a debug build reports versionName 0.1.0-dev, versionCode 1.
 - **Machine:** worktrees are registered to the sibling clone `dystopo`; a verify worktree belongs to the clone that ran `verify-task.ps1` (remove it with `-Main`). Width: two Gradle agents, one always without an emulator. Memory is tight. The live viewer on 8765 is not running. `origin/task/T402` and `T412` are older held branches, untouched this session.
 
 ## Next
 
-1. On each report: a verifier (T464 Sonnet with its emulator; T460 Haiku if its Done when is wholly in its Checks block, else Sonnet), then the merge sequence (replace a report's home paths before it becomes the message: the push scan refuses them), the log, a Haiku cleanup chore against the `dystopo` clone.
-2. Emulator lane after T464: T443b, T443j, T443e, T444c, then round 2's series to the cut line after T445. Pure lane after T460: the v0.1.54 debug APK chore, or a release (T465 and T466 are on `main`).
+1. On T464's MERGE: the merge sequence (replace a report's home paths before it becomes the message: the push scan refuses them), the log, a Haiku cleanup chore against the `dystopo` clone (its AVD and the verifier's too).
+2. Emulator lane after T464: T443b, T443j, T443e, T444c, then round 2's series to the cut line after T445. The second slot: a release (T460, T465, T466 on `main`), or a phone task's pure part.
 3. The wave's allowance: the meter rose 59 to 72 this session; read it before each launch against the hold of 97 and the round 2 figure in the board's Round 2 paragraph.
 4. Before the next closing sweep on this PC: a verify worktree's `upgrade` and `update` fail on the release APK's signing key (T454b's status line); the a11y moved offender (recording:2.0) re-baselined (T454's status line).
 5. Triage (the scan): the ADR predictions due since 2026-12-01 (ADR 0043, ADR 0048 twice, ADR 0052) and the two review points of the context trim (6338df01).
