@@ -187,6 +187,7 @@ object DebugRoutes {
         return linkedMapOf<String, Any?>() + (online.moveJson()?.filterKeys { it != "move" } ?: emptyMap()) + linkedMapOf( // T267: location, moveState, groupFixed
             "gate" to linkedMapOf("workAllowed" to fg.workAllowed, "why" to fg.workWhy(), "notifiedWork" to fg.notifiedNow), // T379
             "online" to online.json(),
+            "ledger" to io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).cells.json(), // T443b: the cell ledger beside the index
             "contours" to io.github.jasondorjeshort.dystopo.app.ContourCache.get(app).json(),
             "javaHeap" to linkedMapOf("usedBytes" to rt.totalMemory() - rt.freeMemory(), "maxBytes" to rt.maxMemory(), "gc" to gc),
             "fill" to fill,

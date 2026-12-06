@@ -350,7 +350,7 @@ object Areas : VersionPins {
         val pins = if (memo != null && memo.first === all) memo.second else {
             val tiles = all.filter { it.pack == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row
             AreaPins(
-                tiles.map { r -> AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) },
+                tiles.map { r -> if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) }, // T443b: whole cells
                 demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
             ).also { recordedPins = all to it }
         }
@@ -534,11 +534,31 @@ object Areas : VersionPins {
     private fun rowsOf(cache: io.github.jasondorjeshort.dystopo.app.online.TileCache): CachedRows = synchronized(rowsLock) {
         cacheRows?.takeIf { it.first === cache }?.second ?: CachedRows().also { rows ->
             // The hook first, then every key already there (under the cache's lock: a key added meanwhile is added twice, which is harmless).
-            cache.onIndex = { key, present -> if (present) rows.add(key) else rows.remove(key) }
+            cache.onIndex += { key, present -> if (present) rows.add(key) else rows.remove(key) } // T443b: one hook of the list
             cache.forEachKey { rows.add(it) }
             cacheRows = cache to rows
         }
     }
+
+    // T443b
+    /**
+     * T443b (ADR 0060, the walk by cell): the tiles of cell [key] the online cache holds under any of [prefixes] (`<source>/<route>[@<version>]`,
+     * [keyPrefixes]) with extension [ext], as the cell's mask ([io.github.jasondorjeshort.dystopo.areas.Cells.bit]), read from the index's
+     * rows ([CachedRows], built once the index is whole: call it off the main thread).
+     */
+    fun cellMask(prefixes: List<String>, ext: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey): Long {
+        val rows = rowsOf(OnlineService.get(app).cache)
+        var m = 0L
+        for (p in prefixes) m = m or rows.mask(p, ext, key.z, key.cx shl key.shift, key.cy shl key.shift, key.side)
+        return m
+    }
+
+    /**
+     * T443b (T466's follow-up: the walk fetches whole cells, so the pins hold them): [area]'s pinned cover ([AreaPins.cover]) with every
+     * cell it reaches taken whole from z10 ([wholeCellCover]); a roads row's z7 and a map's z8 and z9 are as before (a cell there is a tile).
+     */
+    fun pinCover(area: AreaOfInterest): Map<Int, TileSet> = wholeCellCover(AreaPins.cover(area))
+    // end T443b
 
     fun all(): List<Record> {
         load()
@@ -631,6 +651,7 @@ object Areas : VersionPins {
         try {
             val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
             manifestFile(r.id).delete()
+            AreaDownload.fetchedFile(r.id).delete() // T443b
             raiseManifestFile(r.id).delete() // T386
             AreaDownload.updateManifestFile(r.id).delete() // T407
             AreaDownload.partManifestFile(r.id).delete() // T417
@@ -924,7 +945,7 @@ object Areas : VersionPins {
         peakPins = AreaPins(peakCovers)
         peakEach = all.filter { it.pinned && peakNames(it) }.zip(peakCovers) { r, c -> r.id to AreaPins(listOf(c)) } // T421b: per row
         // T140: an opaque record pins its box at the zooms the heap allows ([opaquePinArea]): a newer kind may be far larger.
-        val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area) } } +
+        val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) } } + // T443b: whole cells
             transient.values.map { it.first }
         val same = covers + peakCovers == pinCovers // T403: the peak names rows' covers count too (the pinned bytes)
         pinCovers = covers + peakCovers
@@ -1095,8 +1116,11 @@ object Areas : VersionPins {
      * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
      * the manifest's tiles; a pack-backed area is complete while its pack is installed. T242: while the online cache's
      * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
+     * T443b: [withCells] adds `cells`, the area's standing by cell (T443g's summary: cells present, absent, stale, held back, and
+     * their tiles) when the cell ledger is ready, else its state (`GET /areas/cells`); the share stays counted in tiles by row.
      */
-    fun coverage(r: Record): Map<String, Any?> {
+    fun coverage(r: Record, withCells: Boolean = false): Map<String, Any?> {
+        if (withCells) return coverage(r) + ("cells" to cellsCoverage(r)) // T443b
         if (r.pack != null) {
             val p = PackManager.get(app).find(r.pack)
             return linkedMapOf("present" to (p != null), "share" to if (p != null) 1.0 else 0.0, "packBytes" to p?.files?.files?.sumOf { it.length() })
@@ -1150,6 +1174,15 @@ object Areas : VersionPins {
             "share" to if (total == 0L) null else Math.round(have * 1000.0 / total) / 1000.0, "have" to have, "tiles" to total, "inPacks" to inPacks,
             "atOlderVersion" to olderOnly, "routes" to perRoute, "rows" to rowCount, "ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0,
         )
+    }
+
+    /** T443b: [coverage]'s `cells`: the summary by cell, or the ledger's state while it is not ready. */
+    private fun cellsCoverage(r: Record): Map<String, Any?> {
+        val ledger = OnlineService.get(app).cells
+        if (!ledger.ready) return linkedMapOf("ledger" to ledger.state)
+        val t0 = System.nanoTime()
+        val p = runCatching { AreaDownload.cellProgressOf(r) }.getOrNull() ?: return linkedMapOf("ledger" to ledger.state, "why" to "no manifest or no source")
+        return linkedMapOf<String, Any?>("ledger" to ledger.state) + p.summary().json() + ("ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0)
     }
 
     fun json(withCoverage: Boolean = true): Map<String, Any?> {
@@ -1485,6 +1518,28 @@ internal class CachedRows {
         }
     }
 
+    /**
+     * T443b: the tiles of the [side] by [side] block whose top left tile is [x0], [y0] at zoom [z] held under [prefix] ([ext]), as a
+     * cell's mask: bit `(y - y0) * side + (x - x0)`, row by row.
+     */
+    @Synchronized
+    fun mask(prefix: String, ext: String, z: Int, x0: Int, y0: Int, side: Int): Long {
+        val rows = byKey[group(prefix, ext)] ?: return 0L
+        var m = 0L
+        val x1 = x0 + side - 1
+        for (r in 0 until side) {
+            val row = rows[(z.toLong() shl 32) or (y0 + r).toLong()] ?: continue
+            var i = row.firstEndingAtOrAfter(x0)
+            while (i < row.n && row.lo(i) <= x1) {
+                val lo = maxOf(row.lo(i), x0) - x0
+                val hi = minOf(row.hi(i), x1) - x0
+                m = m or ((((1L shl (hi - lo)) shl 1) - 1) shl (r * side + lo))
+                i++
+            }
+        }
+        return m
+    }
+
     /** Tiles and spans held (`GET /areas` reports them with the cache). */
     @get:Synchronized val size: Long get() = tiles
     @get:Synchronized val spanCount: Int get() = byKey.values.sumOf { rows -> rows.values.sumOf { it.n } }
@@ -1509,4 +1564,18 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
     n = 0
     while (hi >= lo && !ov(hi) && n++ < 3) hi--
     return if (lo <= hi && ov(lo) && ov(hi)) lo..hi else null
+}
+
+/**
+ * T443b (T466's follow-up): [cover] with every z10-and-deeper tile set rounded out to whole 8 by 8 blocks of tiles (a vector cell; it holds
+ * the DEM's 4 by 4 cells too), the shallower zooms as they are (a tile there is its own cell). Pure, tested.
+ */
+internal fun wholeCellCover(cover: Map<Int, TileSet>): Map<Int, TileSet> = cover.mapValues { (z, t) ->
+    if (z < io.github.jasondorjeshort.dystopo.areas.Cells.MIN_CELL_ZOOM) t else TileSet(z).also { out ->
+        val s = io.github.jasondorjeshort.dystopo.areas.Cells.VECTOR_SHIFT
+        t.forEachRow { y, x0, x1 ->
+            val by = (y shr s) shl s
+            for (yy in by until by + (1 shl s)) out.addRow(yy, (x0 shr s) shl s, (((x1 shr s) + 1) shl s) - 1)
+        }
+    }
 }

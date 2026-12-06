@@ -53,6 +53,17 @@ class OnlineService private constructor(private val app: DystopoApp) {
     )
     init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: after TileCache") } // T228
 
+    /**
+     * T443b (ADR 0060 as amended 2026-12-03): the cell ledger beside the index, `no_backup/tiles.cells` ([CellLedger]): its header
+     * follows the index's snapshot writes, Clear empties it, a tile removed takes its cell's record off; read once the index is whole.
+     */
+    val cells = CellLedger(File(cache.dir.absoluteFile.parentFile, "${cache.dir.name}.cells")).also { l ->
+        cache.snapshotHooks += l
+        cache.clearHooks += { l.cleared(cache.generation) }
+        cache.onIndex += l::indexChanged
+        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { f -> cache.forEachKey(f) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
+    }
+
     @Volatile var fetcher: OnlineFetcher? = null
         private set
 

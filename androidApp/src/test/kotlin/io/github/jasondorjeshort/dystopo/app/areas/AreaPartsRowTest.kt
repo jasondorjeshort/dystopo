@@ -1,5 +1,11 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.WantUnion
+import io.github.jasondorjeshort.dystopo.areas.Cells
+import io.github.jasondorjeshort.dystopo.areas.TilesItem
+import io.github.jasondorjeshort.dystopo.areas.AreaLimit
+import io.github.jasondorjeshort.dystopo.areas.AreaParts
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
@@ -110,4 +116,38 @@ class AreaPartsRowTest {
         )
         assertEquals("Save in 3 parts", savePartsLabel(3))
     }
+
+    // T443b
+    @Test
+    fun anAreaInPartsWalksItsPartsCellsAndTheCapCountsTilesAsBefore() {
+        val items = AreaManifest.tileItems(area, area.demZooms(8, 14), area.osmZooms(14))
+        val whole = AreaManifest(area.id, "Rainier parts", area, AreaManifest.STATUS_READY, items)
+        val cut = AreaParts.of(whole)
+        assertTrue(cut.count > 1, "over the cap: in parts (${cut.count})")
+        for (k in 0 until cut.count) {
+            val part = cut.manifest(whole, k).items.filterIsInstance<TilesItem>()
+            val vector = part.filter { it.route == AreaManifest.ROUTE_OSM }.sumOf { it.count }
+            assertTrue(vector <= AreaLimit.DIRECT_MAX_TILES, "part ${k + 1} within the cap ($vector)")
+            val (cells, wholeCells) = walkCellsOf(part, "direct", direct = true)
+            // direct mode: whole cells while they stay within the cap, else the part's own cut, whose vector tiles are the part's
+            if (wholeCells) assertTrue(AreaParts.vectorTiles(cells) <= AreaLimit.DIRECT_MAX_TILES)
+            else assertEquals(vector.toLong(), AreaParts.vectorTiles(cells), "part ${k + 1}: the cap counts the tiles it planned")
+            assertEquals(Cells.ofItems("direct", part).tileCount, Cells.ofItems("direct", part).walk().sumOf { it.tiles.toLong() })
+        }
+        // with a server set the walk takes whole cells always
+        val (serverCells, serverWhole) = walkCellsOf(items, "srv", direct = false)
+        assertTrue(serverWhole)
+        assertEquals(WantUnion.wholeCells(Cells.ofItems("srv", items)), serverCells)
+        assertTrue(serverCells.tileCount >= Cells.ofItems("srv", items).tileCount)
+    }
+
+    @Test
+    fun aWholeAreasWalkIsWantUnionsCells() {
+        val small = AreaOfInterest(AreaShape.Polygon(listOf(listOf(AreaPoint(46.78, -121.76), AreaPoint(46.78, -121.72), AreaPoint(46.80, -121.72), AreaPoint(46.80, -121.76)))), 8, 14, "Paradise", 8)
+        val items = AreaManifest.tileItems(small, small.demZooms(8, 14), small.osmZooms(14))
+        val (cells, whole) = walkCellsOf(items, "direct", direct = true)
+        assertTrue(whole, "a small area within the cap walks whole cells (${AreaParts.vectorTiles(cells)} vector tiles)")
+        assertEquals(WantUnion("direct", 8).cellsOf(small, elevation = true), cells, "T466: the walk covers WantUnion.cellsOf")
+    }
+    // end T443b
 }

@@ -738,8 +738,33 @@ class TileCache(
         return linkedMapOf("location" to location, "moveState" to m.stateName(), "groupFixed" to m.groupFixed, "move" to m.json(dir))
     }
 
-    /** T151: told under the lock of every key added (true) or removed (false); `areas/Areas.kt` keeps the keys as rows. */
-    @Volatile var onIndex: ((String, Boolean) -> Unit)? = null
+    /**
+     * T151: told under the lock of every key added (true) or removed (false); `areas/Areas.kt` keeps the keys as rows. T443b: a
+     * list (the rows and the cell ledger, `CellLedger`); each hook is quick and takes no lock of the cache's.
+     */
+    val onIndex: MutableList<(String, Boolean) -> Unit> = java.util.concurrent.CopyOnWriteArrayList()
+
+    /** T443b: tells every [onIndex] hook (under the lock). */
+    private fun tellIndex(key: String, present: Boolean) {
+        for (h in onIndex) h(key, present)
+    }
+
+    // T443b (ADR 0060): the hooks the cell ledger (`CellLedger`, beside the index) follows the index's writes and Clear by.
+    /**
+     * T443b: told around each write of the snapshot ([fold]): `before(generation, next)` once the next generation is known and
+     * before the journal turns over, `after(next)` once the snapshot is in place (never after a write that failed or a kill). A
+     * hook throws nothing (a failure is logged by the hook and costs the write nothing).
+     */
+    interface SnapshotHook {
+        fun before(generation: Long, next: Long)
+        fun after(generation: Long)
+    }
+
+    val snapshotHooks: MutableList<SnapshotHook> = java.util.concurrent.CopyOnWriteArrayList()
+
+    /** T443b: told after [clear] of every key (`prefix` ""), the cache's Clear with the pinned tiles: the cell ledger starts over. */
+    val clearHooks: MutableList<() -> Unit> = java.util.concurrent.CopyOnWriteArrayList()
+    // end T443b
 
     val hits = AtomicLong()
     val misses = AtomicLong()
@@ -778,7 +803,7 @@ class TileCache(
     private fun addEntry(key: String, bytes: Int, minute: Int, pinned: Boolean) {
         index.add(key, bytes, minute, pinned)
         counted(bytes, pinned)
-        onIndex?.invoke(key, true)
+        tellIndex(key, true)
         changed()
     }
 
@@ -801,7 +826,7 @@ class TileCache(
             pinnedCount--
         }
         index.remove(slot)
-        onIndex?.invoke(key, false)
+        tellIndex(key, false)
         changed()
     }
 
@@ -1205,7 +1230,7 @@ class TileCache(
             val to = minOf(e.count, i + SCAN_CHUNK)
             synchronized(lock) {
                 val gone = removed?.takeIf { it.isNotEmpty() }
-                val tell = onIndex
+                val tell: ((String, Boolean) -> Unit)? = if (onIndex.isEmpty()) null else ::tellIndex // T443b: the list
                 if (full) {
                     for (o in i until to) {
                         val j = order[o]
@@ -1238,7 +1263,7 @@ class TileCache(
                 if (gone?.contains(en.key) == true || index.find(en.key) != TileIndex.NONE) continue
                 index.add(en.key, en.bytes, en.minute, en.pinned)
                 counted(en.bytes, en.pinned)
-                onIndex?.invoke(en.key, true)
+                tellIndex(en.key, true)
             }
         }
         walked = e.total.toLong()
@@ -1279,6 +1304,7 @@ class TileCache(
                 openJournalLocked()
                 folded = journalRecords
                 newGen = maxOf(generation, journalBase) + 1
+                for (h in snapshotHooks) runCatching { h.before(generation, newGen) } // T443b: the ledger's header first
                 runCatching { journalOut?.close() }
                 journalOut = null
                 val jf = journalFile!!
@@ -1336,6 +1362,7 @@ class TileCache(
                 return "error"
             }
             generation = newGen
+            for (h in snapshotHooks) runCatching { h.after(newGen) } // T443b
             runCatching { journalOld?.delete() }
             synchronized(lock) {
                 if (changes == gen) savedChanges = gen // nothing changed while it was written
@@ -1789,6 +1816,7 @@ class TileCache(
         }
         gone.forEach { deleteFile(it) }
         journalRemoves(gone) // T390
+        if (prefix.isEmpty()) for (h in clearHooks) runCatching { h() } // T443b: the cell ledger goes with every tile
         return gone.size
     }
 
@@ -2191,7 +2219,10 @@ class TileStoreMove(
 
     companion object {
         /** The files named after the tree that move with it: T249's snapshot, its marker and an interrupted write of it. */
-        val SNAPSHOT_SUFFIXES = listOf(".index", ".index.dirty", ".index.tmp", ".index.journal", ".index.journal.old") // T390: the journals
+        val SNAPSHOT_SUFFIXES = listOf(
+            ".index", ".index.dirty", ".index.tmp", ".index.journal", ".index.journal.old", // T390: the journals
+            ".cells", ".cells.tmp", ".cells.head", ".cells.head.tmp", // T443b: the cell ledger (`CellLedger`), its compaction and its header
+        )
 
         const val S_ISGID = 0x400 // 02000
 

@@ -1,5 +1,11 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.HeldTiles
+import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
+import io.github.jasondorjeshort.dystopo.areas.CellRecord
+import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.Cells
+import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
@@ -289,4 +295,94 @@ class ResumeTest {
         assertNull(resumeLine(record("a", "downloading"), now))
         assertNull(resumeLine(record("a", "done"), now))
     }
+
+    // T443b
+    @Test
+    fun theRefusalIsKeptInTheRecordOnlyWhileSet() {
+        val plain = AutoResume(failures = 1)
+        assertFalse("foregroundRefusedAt" in plain.json(), "a record from before T443b is written as before")
+        val refused = plain.copy(foregroundRefusedAt = 1_700L)
+        assertEquals(1_700L, refused.json()["foregroundRefusedAt"])
+        assertEquals(refused, AutoResume.parse(refused.json()))
+        // a run's end keeps it (the next run is the chain's again); done and a tap's new AutoResume clear it
+        assertEquals(1_700L, afterRun(refused, "partial", progressed = true, stalled = false, now = 10, budgetMb = 100)!!.foregroundRefusedAt)
+        assertNull(afterRun(refused, "done", progressed = true, stalled = false, now = 10, budgetMb = 100))
+        val r = record("a", "downloading", auto = refused)
+        assertEquals(1_700L, repairedAtStart(r, null)!!.autoResume!!.foregroundRefusedAt, "a kill keeps it")
+    }
+
+    @Test
+    fun theRowCursorOfAWalkByCellCountsTheRowsAboveTheLastCellDone() {
+        val walk = AreaManifest.walk(items).toList()
+        val z = 14
+        val rows14 = walk.filter { it.z == z && it.route == AreaManifest.ROUTE_OSM }
+        val first = rows14.first()
+        val key = CellKey("s", AreaManifest.ROUTE_OSM, z, first.x0 shr 3, (first.y shr 3) + 1) // the second cell row of z14's map
+        val (row, n) = cursorRowsBefore(walk.asSequence(), key)
+        val y0 = key.cy shl 3
+        val expected = walk.filter { TileRow.ORDER.compare(it, TileRow(z, AreaManifest.ROUTE_OSM, y0, Int.MIN_VALUE, Int.MIN_VALUE)) < 0 }
+        assertEquals(expected.size, n)
+        assertEquals(expected.last(), row)
+        assertTrue(row!!.y < y0 && row.z == z)
+        // every cell wholly before that row lies before the cursor; the cell itself does not
+        assertTrue(cellBeforeCursor(CellKey("s", AreaManifest.ROUTE_OSM, z, 0, key.cy - 2), row))
+        assertFalse(cellBeforeCursor(key, row))
+        assertTrue(cellBeforeCursor(CellKey("s", AreaManifest.ROUTE_DEM, z, 99, 99), row), "dem walks before osm at a zoom")
+        assertFalse(cellBeforeCursor(CellKey("s", AreaManifest.ROUTE_DEM, z + 1, 0, 0), row))
+        assertEquals(null to 0, cursorRowsBefore(walk.asSequence(), CellKey("s", AreaManifest.ROUTE_DEM, 8, 0, 0)), "the first cell: no row whole yet")
+    }
+
+    @Test
+    fun aCursorAheadOfTheLedgerIsADisagreement() {
+        val src = "s"
+        val cells = Cells.ofItems(src, items)
+        val walk = AreaManifest.walk(items).toList()
+        val cursor = DownloadCursor(walk[walk.size / 2], walk.size / 2 + 1)
+        val before = cells.walk().filter { cellBeforeCursor(it.key, cursor.row!!) }.toList()
+        assertTrue(before.size > 10, "cells before the cursor (${before.size})")
+        val gone = before[3]
+        // every tile held but one cell's, every cell recorded whole but that one: one disagreement
+        val heldAll = HeldTiles { k -> if (k == gone.key) 0L else cells.mask(k) }
+        val ledger = CellLedgerView.of(before.filter { it.key != gone.key }.map { CellRecord(it.key, "", 5) })
+        val p = CellProgress(cells, heldAll, ledger)
+        val (list, n) = disagreementsOf(p.statuses().toList(), cells, cursor)
+        assertEquals(1, n, "$list")
+        assertEquals(gone.key.toString(), list.single()["cell"])
+        assertEquals("no record", list.single()["ledger"])
+        // the cursor owed those tiles (failed in its rows): no disagreement
+        val owed = HashMap<Int, TileSet>().also { m -> gone.forEachTile { x, y -> m.getOrPut(gone.key.z) { TileSet(gone.key.z) }.add(x, y) } }
+        assertEquals(0, disagreementsOf(p.statuses().toList(), cells, cursor.copy(failed = mapOf(gone.key.route to owed))).second)
+        // the ledger had it whole (a tile the source lacks never comes): no disagreement
+        val p2 = CellProgress(cells, heldAll, CellLedgerView.of(before.map { CellRecord(it.key, "", 5) }))
+        assertEquals(0, disagreementsOf(p2.statuses().toList(), cells, cursor).second)
+        assertEquals(0, disagreementsOf(p.statuses().toList(), cells, DownloadCursor(null)).second, "no row whole: nothing claimed")
+    }
+
+    @Test
+    fun aTileFetchedTwiceInOneDownloadIsCountedAndTheLogReadsBack() {
+        val log = FetchedLog()
+        assertTrue(log.isEmpty)
+        assertFalse(log.add("osm", 14, 10, 20, 1_000))
+        assertFalse(log.add("osm", 14, 11, 20, 2_000))
+        assertFalse(log.add("dem", 12, 3, 4, 500))
+        assertTrue(log.add("osm", 14, 10, 20, 1_100), "the same tile again")
+        assertEquals(1_100L, log.refetchedBytes)
+        assertEquals(1L, log.refetchedTiles)
+        val back = FetchedLog.parse(io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.parseObject(io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.encode(log.json(withTiles = true))))
+        assertEquals(log.json(withTiles = false), back.json(withTiles = false))
+        assertTrue(back.add("osm", 14, 11, 20, 2_000), "a run after a kill finds the tiles of the runs before")
+        assertFalse(back.add("osm", 14, 12, 20, 2_000))
+        assertFalse("tiles" in log.json(withTiles = false))
+    }
+
+    @Test
+    fun thePinsHoldWholeCellsFromZ10() {
+        val cover = mapOf(9 to TileSet(9).apply { add(5, 5) }, 14 to TileSet(14).apply { addRow(17, 10, 12) })
+        val whole = wholeCellCover(cover)
+        assertEquals(1, whole.getValue(9).size, "a tile below z10 is its own cell")
+        val t = whole.getValue(14)
+        assertEquals(64, t.size, "one 8 by 8 cell")
+        assertTrue(t.contains(8, 16) && t.contains(15, 23) && !t.contains(16, 16) && !t.contains(8, 24))
+    }
+    // end T443b
 }

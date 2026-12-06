@@ -3605,8 +3605,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
@@ -3898,6 +3898,7 @@ def part_features(args):
                      ("roads-row", lambda: roads_row_step(dev, args)),  # T434
                      ("long-route", lambda: long_route_step(dev, args)),  # T448
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
+                     ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
                      ("horizon-down", lambda: horizon_down_step(dev)),  # T408
@@ -8495,6 +8496,54 @@ def long_route_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T448
+
+# T443b
+def cells_resume_step(dev, args):
+    """T443b (ADR 0060, build step 3): the cell ledger and the walk by cell on the debug build, over T377's tile area fixture
+    (no network). `GET /areas/cells?id=` answers the ledger ready and the area's cells (T443g's summary, its tiles at least the
+    area's); `POST /areas/fixture/cells?fail=2` holds two cells back and the summary and `heldBack` name them; `GET /areas/resume`
+    carries `disagreements` (empty: no run's cursor is ahead of the ledger) and `chain.refusals`; `GET /debug/cache` has the
+    `ledger` block. Frame: Offline maps on the area (`cells-resume`)."""
+
+    def body(fx):
+        srv, aid = fx["srv"], fx["area"]["id"]
+        errors, out = [], {}
+        code, cells = srv.call("GET", f"/areas/cells?id={urllib.parse.quote(aid)}", timeout=120)
+        ledger = (cells or {}).get("ledger") or {}
+        summary = (cells or {}).get("cells") or {}
+        out["ledger"] = {k: ledger.get(k) for k in ("state", "why", "cells", "fileBytes", "head", "rebuild")}
+        out["before"] = summary
+        if code != 200 or ledger.get("state") != "ready":
+            return fail(f"GET /areas/cells: the ledger is not ready: {code} {out['ledger']}", **out)
+        if not summary.get("cells") or (summary.get("tiles") or 0) < (summary.get("tilesPresent") or 0):
+            errors.append(f"the area wants no cells, or its tiles do not add up: {summary}")
+        code, held = srv.call("POST", f"/areas/fixture/cells?id={urllib.parse.quote(aid)}&fail=2", timeout=120)
+        out["fixture"] = held
+        if code != 200 or len((held or {}).get("cells") or []) != 2:
+            errors.append(f"POST /areas/fixture/cells did not hold two cells back: {code} {held}")
+        code, after = srv.call("GET", f"/areas/cells?id={urllib.parse.quote(aid)}", timeout=120)
+        out["after"] = (after or {}).get("cells")
+        named = sorted(c.get("cell") or c.get("key") for c in ((after or {}).get("heldBack") or []))
+        out["heldBack"] = named
+        if ((after or {}).get("cells") or {}).get("heldBack") != 2 or named != sorted((held or {}).get("cells") or []):
+            errors.append(f"the summary does not hold the two cells back: {out['after']} {named}")
+        code, resume = srv.call("GET", "/areas/resume", timeout=60)
+        out["disagreements"] = (resume or {}).get("disagreements")
+        out["refusals"] = ((resume or {}).get("chain") or {}).get("refusals")
+        if out["disagreements"] != [] or not isinstance(out["refusals"], list):
+            errors.append(f"GET /areas/resume: disagreements {out['disagreements']}, chain.refusals {out['refusals']}")
+        code, cache = srv.call("GET", "/debug/cache", timeout=60)
+        if ((cache or {}).get("ledger") or {}).get("state") != "ready":
+            errors.append(f"GET /debug/cache has no ready ledger block: {(cache or {}).get('ledger')}")
+        srv.call("POST", f"/areas/ui?open=1&detail=area:{aid}")
+        n, nodes = dev.wait_for(re.escape(TILE_AREA_NAME), 15)
+        out["row"] = [t for t in dev.texts(nodes) if TILE_AREA_NAME in t][:4]
+        out["png"] = dev.screencap("cells-resume")[0]
+        srv.call("POST", "/areas/ui?open=0")
+        return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+    return tile_area_fixture(dev, args, body)
+# end T443b
 
 if __name__ == "__main__":
     main()
