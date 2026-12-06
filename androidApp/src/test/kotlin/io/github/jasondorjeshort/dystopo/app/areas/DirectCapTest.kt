@@ -106,7 +106,7 @@ class DirectCapTest {
         assertNull(decide(listOf(stopped), null, 0L, 2048, userPresent = true).start)
         assertTrue(failedThrough(emptyMap(), null).isEmpty())
         val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        assertTrue("j.capStopped -> CAP_STOPPED" in src, "the run's end says the sentence")
+        assertTrue("j.capStopped -> capContinueLine(OfflineMapList.CONTINUE)" in src, "the run's end says the sentence (T464: naming the row's Continue)")
         assertTrue("|| j.capStopped -> \"partial\"" in src, "a run stopped by the cap is partial, its tiles kept")
         assertTrue("if (j.capStopped) return false" in src, "a tile queued past the cap stays owed for the cursor")
     }

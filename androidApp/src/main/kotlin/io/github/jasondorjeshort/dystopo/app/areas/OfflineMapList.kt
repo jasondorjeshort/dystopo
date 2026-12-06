@@ -294,9 +294,34 @@ object OfflineMapList {
     const val UPDATE_PART = "Update part "
     /** The words of an area in parts (prefixes), before [AREA_WORDS]' for the rows they concern. */
     val PARTS_WORDS = listOf("Part ", "Downloading part ", "Updating part ")
-    /** The detail line of an area in parts. */
-    fun partsLine(count: Int): String = "In $count parts, each downloaded by a tap: the public map source allows 3,000 map tiles a download."
+    /**
+     * The detail line of an area in parts. T464 (ADR 0074's amendment): the 50 MB beside the 3,000 tiles, and no promise of one tap a
+     * part (a part dense with detail stops at the 50 MB and is continued by another tap).
+     */
+    fun partsLine(count: Int): String =
+        "In $count parts, each started by a tap: the public map source allows 3,000 map tiles and 50 MB a download, so a part dense with detail may need more than one tap."
     // end T417
+
+    // T464 (ADR 0074's amendment, ADR 0031): a download stopped at the cap's 50 MB waits for its tap, which continues it.
+    /** "Part 2 of 3 stopped at 50 MB": the part the user's tap started reached the 50 MB; the next tap continues it. */
+    fun partCapped(part: Int, count: Int): String = "Part $part of $count stopped at 50 MB"
+    /** The row's action that continues a part stopped at the 50 MB from where it stopped: "Continue part 2". */
+    fun continuePart(part: Int): String = "$CONTINUE_PART$part"
+    const val CONTINUE_PART = "Continue part "
+    /** The same for an area not cut into parts (dense, under the 3,000 tiles by the estimate): "Continue", in Retry's place. */
+    const val CONTINUE = "Continue"
+
+    /**
+     * T464: [r]'s download stopped at the cap's 50 MB and waits for its tap ([AreaDownload]'s run end: partial, the resumes stopped for
+     * the cap, its line one of the 50 MB's, never the plan's refusal over 3,000 tiles); not a raise of detail (its Start continues it).
+     * Pure, tested.
+     */
+    fun capWaits(r: Areas.Record): Boolean =
+        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && r.autoResume?.stopped == AutoResume.STOP_CAP && r.error?.startsWith(CAP_STOP_PREFIX) == true
+
+    /** T464: the button that continues [r] stopped at the 50 MB ([capWaits]): "Continue part k" for an area in parts, else "Continue". */
+    fun continueAction(r: Areas.Record): String = r.parts?.let { continuePart(it.saved + 1) } ?: CONTINUE
+    // end T464
 
     // The actions, by their labels.
     const val SHOW_ON_MAP = "Show on map"
@@ -493,10 +518,12 @@ object OfflineMapList {
             // T417: an area in parts: the part running, or the parts saved while the next waits for its tap
             job != null && parts != null -> partRunning(parts.updating, parts.saved + 1, parts.count, job.percent) to Tone.BUSY
             parts != null && !queued && partWaits(r) -> (if (parts.updating) partsUpdated(parts.saved, parts.count) else partsSaved(parts.saved, parts.count)) to Tone.PLAIN
+            parts != null && !queued && job == null && capWaits(r) -> partCapped(parts.saved + 1, parts.count) to Tone.PLAIN // T464: its tap continues it
             job != null -> percentWord(if (job.isNew) DOWNLOADING else UPDATING, job.percent) to Tone.BUSY
             queued -> (if (r.state == "done" || behind) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits; T413
             behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
             r.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) -> WAITING to Tone.BUSY
+            capWaits(r) -> PART_SAVED to Tone.PLAIN // T464: stopped at the 50 MB, not failed: its tap continues it
             r.state in FAILED_RECORD || r.error != null -> STOPPED to Tone.BAD
             r.state == "partial" -> PART_SAVED to Tone.BUSY
             r.state != "done" -> STOPPED to Tone.BAD // a state this build does not write
@@ -529,7 +556,7 @@ object OfflineMapList {
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
             // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
-            r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += it }
+            r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += if (capWaits(r)) capContinueLine(continueAction(r)) else it } // T464: the line names the row's button
             if (queued && i.indexing) detail += QUEUED_FOR_COUNT // T416: why a start waits that no other download holds up
             resumeLine(r, i.now)?.let { detail += it }
             if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
@@ -540,6 +567,7 @@ object OfflineMapList {
                 // T386: a raise that waits or stopped is started again by Start (Retry, Update and Download again are the whole area's)
                 if (raise != null) { if (state != WAITING) actions += START } // a raise just started reads Waiting until its job shows
                 else if (parts != null && partWaits(r)) actions += if (parts.updating) updatePart(parts.saved + 1) else downloadPart(parts.saved + 1) // T417: one part per tap
+                else if (capWaits(r) && !behind) actions += continueAction(r) // T464 (ADR 0074's amendment): the tap continues it from its cursor
                 else actions += if (failed) RETRY else if (olderFrom != null) UPDATE else DOWNLOAD_AGAIN
                 if (failed && raise == null && parts == null) actions += DISMISS // T417: an area in parts keeps its parts' state
                 if (detailOffered(r)) actions += DETAIL // T386
@@ -566,7 +594,7 @@ object OfflineMapList {
      */
     fun pastRunStop(r: Areas.Record): Boolean {
         val e = r.error ?: return false
-        return r.autoResume?.stopped == AutoResume.STOP_CAP || e in RUN_STOP_LINES || FAILED_TILES.matches(e)
+        return r.autoResume?.stopped == AutoResume.STOP_CAP || e in RUN_STOP_LINES || e.startsWith(CAP_STOP_PREFIX) || FAILED_TILES.matches(e) // T464: every 50 MB line
     }
 
     private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))

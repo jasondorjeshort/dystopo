@@ -208,11 +208,25 @@ object AreaDownload {
         @Volatile var capStopped = false
         /** T398: elevation tiles found cached as a map view's copy of z12 and rendered again to the download's depth. */
         val sharpened = AtomicInteger()
+        // T464 (ADR 0074's amendment): the count is the tap's, not the run's
+        /** T464: the bytes [vectorBytes] began at: the count an earlier run of the same tap kept with the cursor ([carriedCount]); 0 for a tap. */
+        @Volatile var carriedBytes = 0L
+        /** T464: the figure last written with the record's cursor while the run goes ([saveCount]): at or above the bytes counted. */
+        @Volatile var countSaved = 0L
 
         fun capJson(): Map<String, Any?> = linkedMapOf(
             "direct" to direct, "vectorBytes" to vectorBytes.get(), "maxBytes" to AreaLimit.DIRECT_MAX_BYTES, "maxTiles" to AreaLimit.DIRECT_MAX_TILES,
             "vectorTiles" to manifest?.vectorTileCount, "stopped" to capStopped,
+            "carriedBytes" to carriedBytes, "largestTile" to largestTile.get(), "savedBytes" to countSaved, "trigger" to trigger, // T464
         )
+
+        /** T464: starts the count at [count] ([carriedCount]: an earlier run's of the same tap, else nothing). */
+        fun carry(count: Pair<Long, Long>) {
+            carriedBytes = count.first
+            vectorBytes.set(count.first)
+            largestTile.set(count.second)
+        }
+        // end T464
         // end T369
 
         fun json(): Map<String, Any?> {
@@ -561,6 +575,10 @@ object AreaDownload {
             else -> null
         }
         val from = cursor?.takeIf { saved != null && planned === saved }
+        // T464 (ADR 0074's amendment): a run the resume check or the chain starts goes on with the count its tap's earlier runs kept
+        // with the cursor; at the cap already, it does not start (nothing is fetched) and waits for a tap as a run stopped there does.
+        val carried = carriedCount(old, trigger)
+        if (old != null && fetcher.server == DirectSources.SERVER) capAlreadyReached(old, carried, null)?.let { throw CapRefused(it) }
         // T407: an elevation update fetches the new version's tiles beside the old ones (dropped once it is done): nothing of its own
         // is counted off the budget.
         val own = if (raise || demOnly) 0L else pinnedOwn(old)
@@ -581,7 +599,7 @@ object AreaDownload {
         val label = name ?: area.name ?: defaultName(area, java.time.LocalDate.now())
         // T170 (T151's follow-up): a download started with contours keeps them on its resume, Retry and Download again.
         val withContours = contours || old?.contours == true
-        val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null || neverStarted(old), trigger = trigger, cursor0 = from, raise = raise, demOnly = demOnly).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct } // T369: the manifest checked
+        val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null || neverStarted(old), trigger = trigger, cursor0 = from, raise = raise, demOnly = demOnly).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct; it.carry(carried) } // T369: the manifest checked; T464: the tap's count
         job = j
         // T106 (a T95 follow-up): an unpinned area stays unpinned until the budget lets its download go on ([run]); an
         // Update the budget refused used to leave it pinned, with its tiles counted against that budget.
@@ -594,7 +612,7 @@ object AreaDownload {
                 id = area.id, name = label, area = area.withName(label), createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = pinNow,
                 state = "downloading", source = fetcher.server, tripId = tripId ?: old?.tripId, bytes = old?.bytes ?: 0L,
                 estimateBytes = old?.estimateBytes ?: 0L, tiles = old?.tiles ?: 0, versions = old?.versions.orEmpty(), // T95: held until it completes
-                downloadMs = old?.downloadMs, cursor = from, cancelled = false, autoResume = resumeState, // T151
+                downloadMs = old?.downloadMs, cursor = withCount(from, carried), cancelled = false, autoResume = resumeState, // T151; T464: the count with it
                 contours = withContours, // T170
                 off = old?.off ?: false, raise = old?.raise?.copy(deferred = false), // T386: started, so no longer deferred
             ),
@@ -659,6 +677,8 @@ object AreaDownload {
             j.rowsPlanned.set(m.rowCount)
             j.state = "tiles"
             val c = j.resumedFrom
+            // T464: a run that carries its tap's count to the cap fetches nothing ([start] refuses one; this holds for any other way in)
+            if (j.direct && AreaLimit.directBytesReached(j.vectorBytes.get(), j.largestTile.get(), POOL)) j.capStopped = true
             if (c == null) {
                 fetchRows(j, fetcher, pool, items, AreaManifest.walk(items), j.failedRows, countDone = true, moveCursor = true)
             } else {
@@ -723,8 +743,7 @@ object AreaDownload {
                 if (stoppedUpdate) r.copy(state = "done", error = null, cursor = null, autoResume = null) else r.copy(
                     state = when (j.state) { "done" -> "done"; "refused" -> j.stateBefore ?: "partial"; else -> j.state },
                     error = j.error ?: when {
-                        j.capStopped && !lessDetailHelps(j.area) -> capStoppedLine(lessHelps = false) // T386 (T369's follow-up): the remedy that fits
-                        j.capStopped -> CAP_STOPPED // T369
+                        j.capStopped -> capContinueLine(OfflineMapList.CONTINUE) // T369; T464 (ADR 0074's amendment): it waits for its tap, which continues it
                         j.pausedBy != null && j.state == "partial" -> RESUME_PAUSED // T156
                         j.stalled != null && j.state == "partial" -> RESUME_STALLED // T151
                         j.failed.get() > 0 -> failedTilesLine(j.failed.get()) // T151: it continues by itself (the card says when)
@@ -903,6 +922,9 @@ object AreaDownload {
         val saved = cursor?.let { partManifest(area.id) }?.takeIf { it.id == area.id }
         val planned = saved ?: cut.manifest(whole, k)
         val from = cursor?.takeIf { saved != null }
+        // T464: a part the resume check or the chain goes on with keeps its tap's count; one at the cap already waits for its tap
+        val carried = if (goingOn) carriedCount(old, trigger) else 0L to 0L
+        capAlreadyReached(old, carried, k)?.let { throw CapRefused(it) }
         budgetRefusal(area, Areas.budgetBytes(), whole.bytes, pinnedOwn(old), AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
         capRefusalLine(planned.vectorTileCount.toLong(), lessDetailHelps(area))?.let { why -> throw CapRefused(why) } // never: each part is cut within it
         if (Areas.manifest(area.id)?.id != area.id) Areas.saveManifest(whole)
@@ -911,12 +933,12 @@ object AreaDownload {
         val j = Job(
             area.id, label, area, fetcher.server, contours = false, planned0 = planned, isNew = false, trigger = trigger, cursor0 = from,
             part = k, partsCount = p.count, wholeBytes = whole.bytes,
-        ).also { it.stateBefore = old.state; it.bytes0 = old.bytes; it.direct = true }
+        ).also { it.stateBefore = old.state; it.bytes0 = old.bytes; it.direct = true; it.carry(carried) } // T464
         job = j
         val resumeState = (if (user) AutoResume() else old.autoResume ?: AutoResume()).copy(runFrom = from?.key ?: "", trigger = trigger, nextAt = 0L)
         Areas.put(
             old.copy(
-                name = label, area = area.withName(label), state = "downloading", source = fetcher.server, error = null, cursor = from, cancelled = false,
+                name = label, area = area.withName(label), state = "downloading", source = fetcher.server, error = null, cursor = withCount(from, carried), cancelled = false,
                 autoResume = resumeState, parts = p, estimateBytes = whole.bytes, tiles = whole.tileCount,
             ),
         )
@@ -959,8 +981,9 @@ object AreaDownload {
     /**
      * T417: the end of a part's run, written over the record. Done: one more part saved, nothing else starts (the next waits for
      * its tap); the last one leaves the area done whole ([refreshed] ran in the run when the versions held). Cut short (a stall, a
-     * pause, failures, the cap's 50 MB): the part stays started with its cursor, and goes on by itself as any download (a part a
-     * tap began). Cancelled: a first download's part keeps its cursor for Retry; an Update's part leaves the area whole, the part
+     * pause, failures): the part stays started with its cursor, and goes on by itself as any download (a part a tap began), its
+     * count carried with the cursor (T464). Stopped at the cap's 50 MB: started with its cursor too, but it waits for its tap
+     * ([AutoResume.STOP_CAP], the row's "Continue part k"), which continues it as a new download with a new count. Cancelled: a first download's part keeps its cursor for Retry; an Update's part leaves the area whole, the part
      * to its tap again. Refused or failed: as a whole run's. The area's bytes are counted from the cache when its index is whole.
      */
     private fun partEnded(j: Job) {
@@ -988,7 +1011,7 @@ object AreaDownload {
                     state = j.state,
                     error = j.error ?: when {
                         j.state == "cancelled" -> null
-                        j.capStopped -> CAP_STOPPED
+                        j.capStopped -> capContinueLine(OfflineMapList.continuePart((j.part ?: p.saved) + 1)) // T464: it waits for its tap
                         j.pausedBy != null && j.state == "partial" -> RESUME_PAUSED
                         j.stalled != null && j.state == "partial" -> RESUME_STALLED
                         j.failed.get() > 0 -> failedTilesLine(j.failed.get())
@@ -1270,25 +1293,87 @@ object AreaDownload {
     /**
      * T151: the cursor now: the last row of the whole prefix, with the failed tiles of the rows through it (a failure in a
      * later row is walked again after the cursor anyway). [keepEarlier]: the earlier failed tiles were not all walked again
-     * (the run was cut short first), so the cursor it resumed from keeps them too.
+     * (the run was cut short first), so the cursor it resumed from keeps them too. T464: with the run's count against the cap
+     * as it ends (the run's end writes it).
      */
     private fun cursorNow(j: Job, keepEarlier: Boolean = false): DownloadCursor {
         val row = j.lastWhole
         val failed = synchronized(j.failedRows) { failedThrough(j.failedRows, row) }
         val kept = if (keepEarlier) mergeFailed(failed, j.resumedFrom?.failed.orEmpty()) else failed
-        return DownloadCursor(row, j.wholePrefix, kept, System.currentTimeMillis())
+        return DownloadCursor(row, j.wholePrefix, kept, System.currentTimeMillis(), j.vectorBytes.get(), j.largestTile.get())
     }
 
-    /** T151: saves [cursorNow] in the record when it moved (every [CURSOR_SAVE_MS] while rows complete). */
+    /**
+     * T151: saves [cursorNow] in the record when it moved (every [CURSOR_SAVE_MS] while rows complete). T464: with the count ahead
+     * of the bytes ([countAhead]), as [saveCount] writes it, so a kill between two saves never leaves a count below the bytes fetched.
+     */
     private fun saveCursor(j: Job) {
         j.lastCursorSave = System.currentTimeMillis()
         val c = cursorNow(j, keepEarlier = !j.againDone)
         val stamp = "${c.key} ${c.failedTiles}"
         if (stamp == j.savedCursor) return
-        Areas.update(j.id) { it.copy(cursor = c, bytes = j.bytes0 + j.bytes.get()) } // the bytes with it, so a kill loses only the last seconds
+        Areas.update(j.id) { r -> c.copy(vectorBytes = aheadOf(j, r.cursor)).let { n -> r.copy(cursor = n, bytes = j.bytes0 + j.bytes.get()) } } // the bytes with it, so a kill loses only the last seconds
         j.savedCursor = stamp
         j.cursorSaves++
     }
+
+    // T464
+    /**
+     * T464 (ADR 0074's amendment): the count is written with the record's cursor ahead of the bytes: when the bytes counted plus room
+     * for the tiles in flight reach the figure last written ([Job.countSaved], [countSaveDue]), a new one [COUNT_SAVE_STEP] further on
+     * ([countAhead]). A kill (the app closed, the process stopped) then leaves a count at or above what was fetched, and the resume
+     * goes on from it ([carriedCount]); the run's end writes the count itself ([cursorNow]). About 50 writes a download at most.
+     */
+    private fun saveCount(j: Job) {
+        synchronized(j) {
+            if (!countSaveDue(j.vectorBytes.get(), j.largestTile.get(), POOL, j.countSaved)) return
+            Areas.update(j.id) { r -> r.copy(cursor = (r.cursor ?: DownloadCursor(null, savedAt = System.currentTimeMillis())).let { c -> c.copy(vectorBytes = aheadOf(j, c), largestTile = j.largestTile.get()) }) }
+        }
+    }
+
+    /** T464: the count to write now, never below what the record holds ([Job.countSaved] follows it); called under the records' lock. */
+    private fun aheadOf(j: Job, c: DownloadCursor?): Long =
+        maxOf(countAhead(j.vectorBytes.get(), j.largestTile.get(), POOL), c?.vectorBytes ?: 0L).also { j.countSaved = it }
+
+    /**
+     * T464: a run the resume check or the chain would start whose carried count ([carriedCount]) is at the cap already (a kill
+     * came between the stop and the run's end): nothing starts, the record says so and waits for its tap ([AutoResume.STOP_CAP]),
+     * as a run stopped there does. The line, or null when the count leaves room. [part]: 0-based, of an area in parts.
+     */
+    private fun capAlreadyReached(old: Areas.Record, carried: Pair<Long, Long>, part: Int?): String? {
+        if (!AreaLimit.directBytesReached(carried.first, carried.second, POOL)) return null
+        val why = capContinueLine(part?.let { OfflineMapList.continuePart(it + 1) } ?: OfflineMapList.CONTINUE)
+        Areas.update(old.id) { it.copy(error = why, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, nextAt = 0L)) }
+        Log.i(Areas.TAG, "area ${old.name}: at the cap with ${carried.first} bytes carried; waits for its tap")
+        return why
+    }
+
+    /**
+     * T464, the fixture (debug builds, `POST /areas/download?<area>&parts=capped`): [area] recorded as its first download left it
+     * at the cap's 50 MB, nothing fetched: over the cap, in parts with its first part started and stopped there ("Part 1 of n stopped
+     * at 50 MB", "Continue part 1"), else whole ("Part saved", "Continue"); its manifests kept, a cursor of no row with the count.
+     * Cut as direct mode cuts it, whatever source is set, so the sweep's frame needs no direct mode.
+     */
+    fun recordCapped(area: AreaOfInterest, name: String): Map<String, Any?> {
+        check(Areas.get(area.id) == null) { "area ${area.id} is on the phone already" }
+        val whole = localManifest(area, DirectSources.SERVER)
+        val cut = AreaParts.of(whole)
+        val parts = if (cut.count > 1) Areas.Record.Parts(cut.count, 0, started = true) else null
+        Areas.saveManifest(whole)
+        if (parts != null) savePartManifest(cut.manifest(whole, 0))
+        val count = AreaLimit.DIRECT_MAX_BYTES - POOL * 200_000L // as a run of 200 kB tiles stops (T369's stub)
+        Areas.put(
+            Areas.Record(
+                id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), pinned = true, state = "partial",
+                source = DirectSources.SERVER, estimateBytes = whole.bytes, tiles = whole.tileCount, parts = parts, bytes = count,
+                error = capContinueLine(parts?.let { OfflineMapList.continuePart(1) } ?: OfflineMapList.CONTINUE),
+                cursor = DownloadCursor(null, savedAt = System.currentTimeMillis(), vectorBytes = count, largestTile = 200_000L),
+                autoResume = AutoResume(stopped = AutoResume.STOP_CAP),
+            ),
+        )
+        return linkedMapOf("kind" to area.kind, "id" to area.id, "parts" to cut.json(), "record" to Areas.get(area.id)?.json())
+    }
+    // end T464
 
     /** T151: [failed] (route, zoom: rows) as tile items of [items]' routes, for a walk. */
     private fun failedItems(items: List<TilesItem>, failed: Map<String, Map<Int, TileSet>>): List<TilesItem> =
@@ -1337,6 +1422,7 @@ object AreaDownload {
                     if (j.direct && item.route == AreaManifest.ROUTE_OSM) {
                         val n = f.bytes.size.toLong()
                         if (AreaLimit.directBytesReached(j.vectorBytes.addAndGet(n), j.largestTile.accumulateAndGet(n, ::maxOf), POOL)) j.capStopped = true
+                        if (countSaveDue(j.vectorBytes.get(), j.largestTile.get(), POOL, j.countSaved)) saveCount(j) // T464: the count kept ahead of the bytes
                     }
                 }
                 j.unavailableRun.set(0)
@@ -1613,13 +1699,15 @@ internal fun capRefusalLine(vectorTiles: Long, lessHelps: Boolean): String? {
 /** T369: the remedies the cap's sentences offer: a smaller area, less detail (where it helps) or a server. Pure, tested. */
 /**
  * T417 (ADR 0074, ADR 0031): the Download card's sentence for an area over the public map source's cap with no server set, saved
- * in [parts] parts: "This area needs about 9,100 map tiles, and the public map source allows 3,000 a download, so it downloads in
- * 4 parts, each started by a tap on its row in Offline maps."
+ * in [parts] parts. T464 (ADR 0074's amendment): it names the 50 MB beside the 3,000 tiles and no longer promises one tap a part,
+ * since a part dense with detail stops at the 50 MB and is continued by another: "This area needs about 9,100 map tiles, and the
+ * public map source allows 3,000 map tiles and 50 MB a download, so it downloads in 4 parts, each started by a tap on its row in
+ * Offline maps; a part dense with detail, such as a city, may need more than one tap."
  */
 internal fun partsCardLine(vectorTiles: Long, parts: Int): String {
     fun n(v: Long) = String.format(java.util.Locale.US, "%,d", v)
-    return "This area needs about ${n(roundTiles(vectorTiles))} map tiles, and the public map source allows ${n(AreaLimit.DIRECT_MAX_TILES)} a download, " +
-        "so it downloads in $parts parts, each started by a tap on its row in Offline maps."
+    return "This area needs about ${n(roundTiles(vectorTiles))} map tiles, and the public map source allows ${n(AreaLimit.DIRECT_MAX_TILES)} map tiles and 50 MB a download, " +
+        "so it downloads in $parts parts, each started by a tap on its row in Offline maps; a part dense with detail, such as a city, may need more than one tap."
 }
 
 /** T417: the Download card's button for an area in parts: "Save in 4 parts". */
@@ -1640,6 +1728,49 @@ internal val CAP_SERVER_PLACE = "${io.github.jasondorjeshort.dystopo.app.firstru
 /** T369 (ADR 0031): the line of a download that reached the cap's 50 MB and stopped there, its tiles kept. */
 internal val CAP_STOPPED = "Stopped at 50 MB, the most the public map source allows a download; the tiles fetched so far are kept. " + capRemedies(true)
 // end T369
+
+// T464
+/**
+ * T464 (ADR 0074's amendment, ADR 0031): the line of an area, or a part of one, whose download stopped at the cap's 50 MB and waits
+ * for its tap, [action] the row's button: "Stopped at 50 MB, the most the public map source allows a download; the tiles fetched so
+ * far are kept. Continue part 2 fetches the rest as a new download." Every such line begins with [CAP_STOP_PREFIX]. Pure, tested.
+ */
+internal fun capContinueLine(action: String): String =
+    "$CAP_STOP_PREFIX, the most the public map source allows a download; the tiles fetched so far are kept. $action fetches the rest as a new download."
+
+/** T464: how every line of a download stopped at the 50 MB begins (T369's [CAP_STOPPED] and [capStoppedLine] too). */
+internal const val CAP_STOP_PREFIX = "Stopped at 50 MB"
+
+/**
+ * T464 (ADR 0074's amendment): the count (bytes, largest tile) a run of [old] starts from: an earlier run's of the same tap, kept with
+ * the record's cursor, when the resume check or the chain goes on with an unfinished download ([trigger] not the user's); nothing for
+ * a tap ([AreaDownload.TRIGGER_USER]: a new download, a new count), for a record not unfinished, or one with no cursor. Pure, tested.
+ */
+internal fun carriedCount(old: Areas.Record?, trigger: String): Pair<Long, Long> {
+    if (old == null || trigger == AreaDownload.TRIGGER_USER || !unfinished(old)) return 0L to 0L
+    val c = old.cursor ?: return 0L to 0L
+    return c.vectorBytes.coerceAtLeast(0L) to c.largestTile.coerceAtLeast(0L)
+}
+
+/**
+ * T464: the count written with the cursor while a run goes: the bytes counted, room for the tiles in flight ([inFlight] times the
+ * largest), and [COUNT_SAVE_STEP] beyond, so up to the next write the bytes stay under it. Pure, tested.
+ */
+internal fun countAhead(vectorBytes: Long, largestTile: Long, inFlight: Int): Long = vectorBytes + inFlight * largestTile + COUNT_SAVE_STEP
+
+/** T464: whether the count must be written again: the bytes plus the room for the tiles in flight reach the figure last written. Pure, tested. */
+internal fun countSaveDue(vectorBytes: Long, largestTile: Long, inFlight: Int, saved: Long): Boolean = vectorBytes + inFlight * largestTile >= saved
+
+/** T464: a write of the count every megabyte (a fiftieth of the cap): what a resume after a kill may count above the bytes fetched. */
+internal const val COUNT_SAVE_STEP = 1_000_000L
+
+/** T464: [cursor] with the count [carried] (bytes, largest tile); a cursor of no row when there is none and the count is not 0. Pure, tested. */
+internal fun withCount(cursor: DownloadCursor?, carried: Pair<Long, Long>): DownloadCursor? = when {
+    cursor != null -> cursor.copy(vectorBytes = carried.first, largestTile = carried.second)
+    carried.first > 0 || carried.second > 0 -> DownloadCursor(null, savedAt = System.currentTimeMillis(), vectorBytes = carried.first, largestTile = carried.second)
+    else -> null
+}
+// end T464
 
 // T386
 /**

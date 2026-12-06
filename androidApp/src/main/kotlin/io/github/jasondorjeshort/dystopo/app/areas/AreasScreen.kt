@@ -552,7 +552,8 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             out
         }
         // T417 (ADR 0074): an area in parts: the tap starts its next part, one download (queued behind another as Update is)
-        else -> if (action.startsWith(OfflineMapList.DOWNLOAD_PART) || action.startsWith(OfflineMapList.UPDATE_PART)) AreaDownload.startOrQueue(record())
+        // T464 (ADR 0074's amendment): Continue (Continue part k) goes on from where the 50 MB stopped it, as a new download
+        else -> if (action.startsWith(OfflineMapList.DOWNLOAD_PART) || action.startsWith(OfflineMapList.UPDATE_PART) || action.startsWith(OfflineMapList.CONTINUE)) AreaDownload.startOrQueue(record())
             // T434 (ADR 0073): a roads row offered: Get records it and starts it (queued behind a download running)
             else if (action.startsWith(OfflineMapList.ROADS_GET) && row.id.startsWith(OfflineMapList.ROADS_OFFER)) RoadsRows.get(row.id.removePrefix(OfflineMapList.ROADS_OFFER))
             else throw IllegalArgumentException("'$action' is the sheet's own (Rename: POST /areas/{id}/rename)")
