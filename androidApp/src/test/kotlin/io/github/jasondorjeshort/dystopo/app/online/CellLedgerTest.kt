@@ -295,6 +295,9 @@ class CellLedgerTest {
         assertEquals(2L, b.written)
         assertEquals("$src/osm@v1 z14 cell 3,0", b.position, "rows first: cells 0,0 and 3,0")
         assertEquals(b.position, CellLedger.Journal.parse(l.buildFile.readText())!!.pos.toString())
+        val ms = b.buildMs
+        Thread.sleep(60)
+        assertTrue(b.buildMs - ms < 30, "a pause is not counted in buildMs (${b.buildMs - ms} ms)")
         assertEquals(CellLedger.STATE_BUILDING, l.state)
         l.afterBatch = null
         gate.set(true)

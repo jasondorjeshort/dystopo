@@ -404,7 +404,11 @@ class CellLedger(
         @Volatile var batches = 0
         @Volatile var pauses = 0
         @Volatile var pausedNs = 0L
+        /** The pause going on now (its start, [System.nanoTime]), or 0. */
+        @Volatile var pausedSinceNs = 0L
         @Volatile var scanMs = 0L
+        /** The scan's time inside its chunks, holding the cache's lock (the rest of [scanMs] is waiting for the lock and the pace). */
+        @Volatile var scanLockedNs = 0L
         @Volatile var writeMs = 0L
         @Volatile var priorMs = 0L
         @Volatile var activeSinceNs = System.nanoTime()
@@ -417,12 +421,16 @@ class CellLedger(
         @Volatile var at = 0L
 
         /** Active ms across the whole build (the runs before a kill included), paused time not counted. */
-        val buildMs: Long get() = finishedMs ?: (priorMs + (System.nanoTime() - activeSinceNs - pausedNs) / 1_000_000)
+        val buildMs: Long get() = finishedMs ?: run {
+            val now = System.nanoTime()
+            val pausing = pausedSinceNs.let { if (it == 0L) 0L else now - it }
+            priorMs + (now - activeSinceNs - pausedNs - pausing) / 1_000_000
+        }
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "phase" to phase, "why" to why, "keys" to keys, "keysScanned" to keysScanned, "keysNotKept" to keysNotKept, "cells" to cellsFound,
             "written" to written, "position" to position, "resumedFrom" to resumedFrom, "skippedAsWritten" to skippedAsWritten, "resumes" to resumes,
-            "batches" to batches, "pauses" to pauses, "pausedMs" to pausedNs / 1_000_000, "scanMs" to scanMs, "writeMs" to writeMs, "buildMs" to buildMs,
+            "batches" to batches, "pauses" to pauses, "pausedMs" to pausedNs / 1_000_000, "scanMs" to scanMs, "scanLockedMs" to scanLockedNs / 1_000_000, "writeMs" to writeMs, "buildMs" to buildMs,
             "heapBytes" to heapBytes, "restarts" to restarts, "lateCells" to lateCells, "fetchedAtFromAreas" to fromAreas, "fetchedAtBuildTime" to atBuildTime,
             "startedAt" to startedAt, "at" to at, "pace" to if (pace.on) mapOf("scanMs" to pace.scanMs, "writeMs" to pace.writeMs) else null,
         )
@@ -529,6 +537,11 @@ class CellLedger(
         var last = Long.MIN_VALUE
         var scanned = 0L
         var notKept = 0L
+        var chunkNs = 0L // the current chunk's first key (0: none yet)
+        fun chunkEnd() {
+            if (chunkNs != 0L) b.scanLockedNs += System.nanoTime() - chunkNs
+            chunkNs = 0L
+        }
         fun groupOf(prefix: String): Int {
             byPrefix[prefix]?.let { return it }
             val g = parseGroup(prefix)
@@ -554,12 +567,14 @@ class CellLedger(
         val pace = b.pace.scanMs
         scan.run(
             {
+                chunkEnd()
                 b.keysScanned = scanned
                 b.keysNotKept = notKept
                 if (pace > 0) Thread.sleep(pace)
                 pauseIfShut(b, epoch)
             },
             { ig, prefix, z, x, y ->
+                if (chunkNs == 0L) chunkNs = System.nanoTime()
                 scanned++
                 var g = if (ig in fromIndex.indices) fromIndex[ig] else groupOf(prefix)
                 if (g == UNKNOWN) { g = groupOf(prefix); fromIndex[ig] = g }
@@ -569,12 +584,14 @@ class CellLedger(
                 }
             },
             { key ->
+                if (chunkNs == 0L) chunkNs = System.nanoTime()
                 scanned++
                 val c = cellOf(key)
                 val g = c?.let { groupOf(Group(it.first.source, it.first.route, it.second).prefix()) } ?: NOT_KEPT
                 if (g < 0) notKept++ else add(g, c!!.first.z, c.first.cy, c.first.cx)
             },
         )
+        chunkEnd()
         checkStop(epoch)
         n = sortUnique(arr, n)
         // the build's order: zoom (top bits), the group's rank (route, source, version), cell row, cell column; unsigned
@@ -686,6 +703,7 @@ class CellLedger(
         b.phase = "paused"
         b.pauses++
         val p0 = System.nanoTime()
+        b.pausedSinceNs = p0
         log("cell ledger: the build paused (${gate.why()}) at ${b.position ?: "its start"}, ${b.written} cells written")
         try {
             while (!gate.open && !stopping) gate.awaitOpen()
@@ -693,6 +711,7 @@ class CellLedger(
             throw Stopped()
         } finally {
             b.pausedNs += System.nanoTime() - p0
+            b.pausedSinceNs = 0L
             b.phase = was
         }
         log("cell ledger: the build goes on from ${b.position ?: "its start"}")
