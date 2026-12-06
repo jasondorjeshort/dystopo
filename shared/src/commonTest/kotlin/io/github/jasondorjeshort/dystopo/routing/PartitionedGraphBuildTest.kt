@@ -164,6 +164,7 @@ class PartitionedGraphBuildTest {
         val apart = paradiseToPanorama(TileRouter(TiledGraph(ab.map { GraphTileFile.open(it.file) })))
         val one = paradiseToPanorama(TileRouter(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(onePass(tiles)))))))
         assertTrue(abs(apart.distanceM - one.distanceM) <= 0.005 * one.distanceM, "${apart.distanceM} against ${one.distanceM}")
+        println("T456 apart: ${apart.distanceM} m, ${apart.edges} edges, ${apart.route.points.size} points; one pass: ${one.distanceM} m, ${one.edges} edges, ${one.route.points.size} points")
         assertEquals(one.edges, apart.edges, "the same edges")
         assertEquals(one.via.map { it.first }, apart.via.map { it.first })
         // A twin a few centimetres from its node adds that point to the line at each crossing joined by the tolerance.

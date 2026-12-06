@@ -321,7 +321,8 @@ class PartitionedGraphBuild(
 
         private fun buildKey(input: Input, parts: Int): ByteArray {
             val s = input.source
-            return "DYSP1|${s.file}|${s.fingerprint}|${s.demFingerprint}|${s.zoom}|${s.builtAtMs}|${s.drive}|${input.z}|${input.ids.size}|$parts|${input.midLat}|${input.openMapTiles}".encodeToByteArray()
+            // The build time is not part of the key: it is written only into the header, at the end.
+            return "DYSP1|${s.file}|${s.fingerprint}|${s.demFingerprint}|${s.zoom}|${s.drive}|${input.z}|${input.ids.size}|$parts|${input.midLat}|${input.openMapTiles}".encodeToByteArray()
         }
 
         /** [graph] cut at [ZOOM]: the tile ([px], [py]) and the edges the tiler filed anywhere else. */
@@ -412,7 +413,7 @@ class PartitionedGraphBuild(
                         exact -> st.exact++
                         best <= 1.0 -> st.within1m++
                         best <= GraphPieces.JOIN_M -> st.within2m++
-                        else -> st.none++
+                        else -> { st.none++; if (i == 0) st.noneFromFirst++ }
                     }
                     if (within > 1) st.ambiguous++
                     if (best <= GraphPieces.JOIN_M) st.maxJoinedM = max(st.maxJoinedM, best)
@@ -540,12 +541,14 @@ class TwinStats {
     var within1m = 0
     var within2m = 0
     var none = 0
+    /** Of [none], the nodes of the first piece (the seam: the z14 side, where a way z13 leaves out has no twin). */
+    var noneFromFirst = 0
     var ambiguous = 0
     var corners = 0
     var maxJoinedM = 0.0
 
     operator fun plusAssign(o: TwinStats) {
-        borderNodes += o.borderNodes; exact += o.exact; within1m += o.within1m; within2m += o.within2m; none += o.none
+        borderNodes += o.borderNodes; exact += o.exact; within1m += o.within1m; within2m += o.within2m; none += o.none; noneFromFirst += o.noneFromFirst
         ambiguous += o.ambiguous; corners += o.corners; maxJoinedM = max(maxJoinedM, o.maxJoinedM)
     }
 

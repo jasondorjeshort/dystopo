@@ -795,8 +795,8 @@ class RoutingGraphBuilder(
     }
 
     companion object {
-        /** A tile's key in the open flag's set of tiles present (x high, y low). T456: internal for the partitioned build. */
-        internal fun tileKey(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)
+        /** A tile's key in the open flag's set of tiles present (x high, y low). T456: public for the partitioned build and `route --partitioned`. */
+        fun tileKey(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)
 
         /** T73: the first outdoors profile version whose packs carry one-ways, motor access and speed limits. */
         const val DRIVE_PROFILE_VERSION = 2

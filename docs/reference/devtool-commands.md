@@ -5,6 +5,8 @@ source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in t
 
 # Devtool commands
 
+[length: reference; one line or end block per command, each read on its own from the command list, and its length is the exact commands and checks a pass needs]
+
 Every command prints one JSON object to stdout and writes PNGs to `out/` (view them). The commands for everyday use head the list below; `render --help` lists every render option.
 
 ## Requirements and command list
