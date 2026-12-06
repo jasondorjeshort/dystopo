@@ -27,11 +27,12 @@ import kotlin.math.floor
  * the union ORs the wants' cells per zoom, so a cell any want asks at z14 is held at z14 whole, and a z11 partition (one z14
  * cell) is never part z14 and part z13. A want's cells are no longer its manifest's tiles exactly: the phone's walk and store
  * (T443b, T444c) read these cells, not the manifest; the manifest's tiles, what a peer serves and a stub's box pins, are
- * [coverOf]. A pack's coverage ([packCells]) is not rounded: it is what the pack
- * holds, and the subtraction per whole cell ([lessWholeCells], T461) is unchanged. The wanted set ([wanted]) is the union over every want with
- * `keep` and no pack, an opaque want giving its box (every route, as the pins hold it), each want less the packs' coverage
- * ([packCells]: the tiles wholly inside a pack's header box at its zooms, an estimate at plan time; the fetch's own rule stays
- * the truth), which is never subtracted from the roads form's cells (T444h: a roads row keeps every z7 tile of its country,
+ * [coverOf]. A pack's coverage ([packCells]) is not rounded: it is what the pack holds, and the subtraction per whole cell
+ * ([lessWholeCells], T461) is unchanged.
+ *
+ * The wanted set ([wanted]) is the union over every want with `keep` and no pack, an opaque want giving its box (every
+ * route, as the pins hold it), each want less the packs' coverage ([packCells]: the tiles wholly inside a pack's header box
+ * at its zooms, an estimate at plan time; the fetch's own rule stays the truth), which is never subtracted from the roads form's cells (T444h: a roads row keeps every z7 tile of its country,
  * a map's too, `AreaDownload.fetchTile`; B reads the rows' tiles alone).
  *
  * T461 (ADR 0079's amendment of 2026-12-05: "a pack subtracts from a want per whole cell"): the coverage takes a want's cell
