@@ -1,14 +1,14 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-06, at commit ed6990e0, by the main session in the second PC's clone `dystopo 2`, before a /clear [no-check: a sibling folder]
+Updated: 2026-12-06, at commit ffe5d583, by the main session in the second PC's clone `dystopo 2`, T443j in verification [no-check: a sibling folder]
 Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skill, the board `docs/TASKS.md` (wave 55, "The second half, re-planned 2026-12-05" and its Round 2 paragraph), the last closed wave's record `docs/tasks/wave-54.md`.
 
 ## Now
 
 - **This clone's session coordinates wave 55** (the owner, 2026-12-05) on the owner's account; the 7-day meter read 77% (resets 2026-12-10), no 5-hour meter shown. The wave 56 session (the main checkout) may also push `main`: run `main-news.sh` before every merge.
 - **Merged this session:** T444h, T459, T455, T443h, T463, T443i, T461, T454b, T462, T456, T454, T465, T466, T460 (e5b08ecb; the whole-cell outer ring left unscanned, a T458 follow-up), T464 (4de6a9bf; follow-ups on T443d and T443f), T443b (b73d062d; whole cells grew the area 41% while the plan and budget count manifest tiles, for T443d, T444c, T444g; startup RED on the verifier's busy PC, re-read at the next sweep); each logged and cleaned up. ADR 0079 amended after T456 (the deepest zoom wins, whole cells).
-- **In flight across the /clear:** T443j (emulator lane, the ledger's first build on a large store): the Opus implementer runs (launched 13:50; at 14:08 two local commits in worktree `dystopo-wt/T443j`, the build and its docs, not yet pushed), AVD `dystopo35-T443j`; its report goes to `out/wave55/T443j-report.txt` [no-check: gitignored] and arrives as a message after the /clear. A /clear does not end running agents: before judging one lost, find its newest transcript (`agent-<id>.jsonl`) in every session folder of the project, and never launch a second agent onto its emulator (a duplicate verifier ran once that way).
+- **In flight:** T443j (emulator lane, the ledger's first build on a large store): the implementer reported (`origin/task/T443j` 5b6fd0b9, report `out/wave55/T443j-report.txt` [no-check: gitignored]); its Sonnet verifier runs (launched 14:25, agent a4bbb69980e5f4dda, AVD `dystopo35-T443j` on console 5632, brief in the session scratchpad `coord/`). T443e's implementer brief is drafted there too (fill in T443j's merge SHA). A /clear does not end running agents: before judging one lost, find its newest transcript (`agent-<id>.jsonl`) in every session folder of the project, and never launch a second agent onto its emulator (a duplicate verifier ran once that way).
 - **The v0.1.54 debug APK** (for T444c's downgrade): `out/v0.1.54-debug/` in the `dystopo` clone [no-check: gitignored], sha256 63b310f2...; it reports versionName 0.1.0-dev, versionCode 1.
 - **Machine:** worktrees are registered to the sibling clone `dystopo`; pass `-Out` to every `verify-task.ps1` run (the board's Later). Width: two Gradle agents, one always without an emulator; the second slot is empty (round 2's pure tasks all merged). The live viewer on 8765 is not running. `origin/task/T402` and `T412` are older held branches.
 
