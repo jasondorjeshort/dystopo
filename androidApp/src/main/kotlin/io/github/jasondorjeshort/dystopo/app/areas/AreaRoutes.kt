@@ -240,7 +240,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   paused (the screen left with no notified job: ADR 0071 §3) or done (failed), `why`, `keys`, `keysScanned`, `keysNotKept`, `cells`
  *   (this run's scan), `written` (cells appended across the build, a run cut by a kill included), `position` (the last cell written and
  *   journalled, in the build's order), `resumedFrom` (the journal's position this run went on from, null for a fresh build) with
- *   `skippedAsWritten`, `resumes`, `batches`, `pauses`, `pausedMs`, `scanMs`, `writeMs`, `buildMs` (active, the runs before a kill
+ *   `skippedAsWritten`, `resumes`, `batches`, `pauses`, `pausedMs`, `scanMs`, `scanLockedMs` (its time inside its chunks, holding the cache's
+ *   lock), `writeMs`, `buildMs` (active, the runs before a kill
  *   included), `heapBytes` (the scan's arrays at their peak), `restarts` (a Clear started it over), `lateCells`, `fetchedAtFromAreas` and
  *   `fetchedAtBuildTime` (cells dated by an area record, by the build's time), `startedAt`, `at`, `pace`; `ledger.buildMs` the same
  *   figure at the top. `POST /areas/ledger/build?scanMs=<0..60000>&writeMs=<0..60000>[&forget=1]` sets the pace of the next builds
