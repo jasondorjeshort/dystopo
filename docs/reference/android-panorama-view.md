@@ -1,6 +1,6 @@
 ---
-verified: 2026-11-23
-source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351)
+verified: 2026-12-07
+source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468)
 ---
 
 # The Panorama view
@@ -98,7 +98,9 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   on a plate along the top, the candidates' small triangles and the names placed by `HorizonLabels.place` through the
   lens (T437: each triangle's base on its mark, and a peak in sight marked on the drawn skyline as the Horizon view marks
   it, `Viewshed.snapMarks`, against the view range's skyline at the finest step swept; `android-horizon-view.md` › the
-  peaks; the skylines' march refines each crest it stepped over, `RayMarch.refine`) (the plot writes `HorizonUi.namedKeys`, so the list's rows bold the names drawn), each on a plate of the card's
+  peaks; the skylines' march refines each crest it stepped over, `RayMarch.refine`; T468: a shared top goes to the peak
+  standing at the ground's distance, a peak behind the ridge is hidden, no mark stands above the drawn line, and a leader
+  line starts at its triangle's tip) (the plot writes `HorizonUi.namedKeys`, so the list's rows bold the names drawn), each on a plate of the card's
   colour with a thin edge (a pale plate with no edge read as a blob lying over a ridge), a hollow triangle an outline
   only. A tap on a name picks its peak.
   While nothing is ready a line stands in the plot (the reason, "Reading the terrain..." while the terrain is read, then

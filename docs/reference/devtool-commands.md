@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-05
+verified: 2026-12-07
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
@@ -134,6 +134,13 @@ from the listed point on the sky) and `moveM` (across, at the peak's distance), 
 degree step): from Mount St. Helens' summit the worst sag 0.19 degrees before, 0.012 after; from Paradise 0.128 and 0.0;
 from the summit 1.4 km north-west of the Great St Bernard pass (`--from 45.87895,7.15768 --bearing 260`, toward the Mont
 Blanc group) 0.395 and 0.002.
+T468: `--peaks-online` reads the names from the public OpenMapTiles-schema source's `mountain_peak` layer (through
+`cache/openfreemap/<build>/`, one request at a time with the devtool's User-Agent) where no pack holds them, as the
+phone's online names do (`peaksOnline` in the JSON). `marks` adds, over every peak tested: `inSight`, `aboveLine` (marks
+standing above the drawn line at their bearing: 0 since T468) with `aboveLineNames`, `fallback` (marks on the line at the
+peak's own bearing) with `fallbackWhy` (`noBin`: the snap window holds no bin; `noTop`: no top of the drawn line in it;
+`topElsewhere`: a top whose ground is not the peak's, or a tie lost), and `stepDeg`. `--step-deg 1` is the Horizon
+view's bins.
 <!-- end T437 -->
 
 <!-- T436 -->

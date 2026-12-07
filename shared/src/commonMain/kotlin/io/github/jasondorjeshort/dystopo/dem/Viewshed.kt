@@ -207,9 +207,9 @@ data class Peak(val name: String, val kind: String, val lat: Double, val lon: Do
  * when [snapped] ([Viewshed.snapMarks]), else its own bearing and angle, never above the drawn line (T468). The text and
  * the card keep [eleM] and [angleDeg].
  *
- * T468: [demClearanceDeg] is the clearance of the DEM's top at the node (the highest of the DEM there and a cell around
- * it) where the listed height is used, else [clearanceDeg]: below zero the peak stands behind the ground in front of it,
- * whatever its tag says.
+ * T468: [demClearanceDeg] is the clearance of the DEM's top at the node (the highest ground within 300 m of it, the
+ * ground in front left out) where the listed height is used and the peak is in sight by it, else [clearanceDeg]: below
+ * zero the peak stands behind the ground in front of it, whatever its tag says.
  */
 data class PeakView(
     val peak: Peak,
@@ -618,9 +618,9 @@ object Viewshed {
             val marched = tb != Double.NEGATIVE_INFINITY
             var clearance = if (!marched) 90.0 else angle - atan(tb) / DEG
             var visible = tp + tolM / d >= tb
-            // T468 (finding 2026-12-02, Addendum): where the listed height is used, the DEM's top at the node is tested
-            // too; when the listed height alone makes the peak visible (a tag above a summit standing behind a nearer one),
-            // the DEM decides, as the drawn skyline is the DEM's.
+            // T468 (finding 2026-12-02, Addendum): where the listed height makes the peak visible, the DEM's top at the
+            // node ([demTopAt]) is tested too; when the listed height alone makes it visible (a tag above a summit standing
+            // behind a nearer one), the DEM decides, as the drawn skyline is the DEM's.
             val demTop = if (fromDem || !marched || !visible) null else demTopAt(terrain, terrain.gx(p.lon), terrain.gy(p.lat), d, refMpp, cellM, sin(b), cos(b), d - stopAt)
             val tpDem = demTop?.let { (it - drop - eye) / d }
             val demClearance = if (tpDem == null) clearance else atan(tpDem) / DEG - atan(tb) / DEG
