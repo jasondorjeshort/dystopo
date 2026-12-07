@@ -11,6 +11,8 @@ Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skil
 - **The wave 56 session works in the `dystopo` clone on this PC**: its local commits (a7c22421, e2198c07: the wave 56 plan, T468 to T470) can push now; never merge, rebase or reset that clone's `main`. Its worktree `dystopo-wt/w55-gate` (detached at 7bf0c8a0) holds the gate and draft sweep folders [no-check: gitignored].
 - Live task branches: the older held `T402` and `T412`; `task/T467` with its worktree `dystopo-wt/T467` awaits the cleanup chore.
 
+- **Wave 56 is planned, not launched** (the first PC's session, 2026-12-06): `docs/TASKS.md` › Wave 56 (T468, T469, T470); its critic after the reset; T470 waits for T443d.
+
 ## Next
 
 1. Wave 55's close, once agents can run (reset or a grant): the cleanup chore (Haiku): `task/T467` (merged), the worktrees `dystopo-wt/T467`, `dystopo-wt/w55-gate` and the stray `dystopo-wt/T442`; then Close steps 4 to 7 of the `wave` skill: costs by `agent-cost.py` into the allowance sentence, the wave record chore, the brainstorm offer, the base update check.

@@ -1,6 +1,6 @@
 ---
 date: 2026-11-23
-status: open
+status: resolved (T362, T363, T385)
 area: android / readout bar
 ---
 
@@ -88,3 +88,9 @@ Reproduce the owner's two cases on the emulator before the fix (the task's first
 and the 60 s hold on a recorded weak-GPS trace; check that keeping the height across a jump never leaves a wrong
 one (old filter and new GNSS height over 100 m apart: T204's gate and re-anchor should cover it). Which case the
 owner saw needs `GET /readout` on the phone while it shows.
+
+**Resolved 2026-12-06.** The rule above, items 1 to 5, is built with tests: T362 (the jump keeps the height, the
+clock going back holds it 60 s, the dim latched on elapsed time; `shared/.../readout/DimLatch.kt`, `ReadoutDimTest`),
+T363 (a reason for every dimmed elevation), T385 (the time base on elapsed realtime). The owner, asked whether the
+dash or blink came back since: "Not seen lately" (2026-12-06). The tuning on a recorded weak-GPS trace is a Later
+line on `docs/TASKS.md`.
