@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-07
+
+- T467: The closing sweep's two-maps red: a download's `inPacks` and the Panorama's sources (wave 55's closing sweep)
+
 ### 2026-12-06
 
 - T443j: The ledger's first build on a large store (ADR 0071; T443b's split, the critic's objection 4)
