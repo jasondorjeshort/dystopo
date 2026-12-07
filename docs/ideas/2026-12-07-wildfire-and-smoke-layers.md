@@ -29,10 +29,10 @@ sources with permissive terms, no or a free key, and courteous fetch limits. Can
   so weather and smoke share a source here; satellite fire and smoke products are separate.
 
 ## Open
-- Online only, or carried in a downloaded map? Fire data is hours old at best; a pack copy is stale by the trailhead.
 - Wording so an empty layer is never read as "no fire here" (a safety matter, as for the firefighting aircraft).
 - Coverage outside the US and Canada, and whether a US-only first version is acceptable.
 - A smoke forecast would be the project's first weather source, which is the trigger the contrail idea waits on.
-- A new online data flow, so the owner confirms it before building (CLAUDE.md, Decisions).
+- Licences to confirm before any `sources.json` entry (WFIGS, HMS, CWFIS) and whether one FIRMS key may be shared.
 
 New: 2026-12-07, survey agent (claude-sonnet-5-5), read by the coordinator (claude-opus-5-5): a US-first, online-only, server-fetched and cached first version is feasible with no GRIB decoding: perimeters from the WFIGS current-perimeters ArcGIS FeatureServer (bbox GeoJSON, no key; licence not stated on the service, probably US public domain, to confirm before a sources.json entry), hotspots from the NASA FIRMS area API (CSV, free key per user, so one project key kept on the server; whether a shared key is allowed is unclear; acknowledgement wording published), a 48-hour smoke forecast from the NWS ndgd surface-smoke ImageServer (WMS and exportImage, hourly steps, issued 6Z and 12Z, public domain, labelled not an official forecast), and smoke now from NOAA HMS daily smoke shapefiles (whole-continent file, converted on the server; terms page unreachable); wider: EFFIS for Europe (CC BY 4.0, WMS), CWFIS for Canada (WMS/WFS, licence unverified), CAMS for a global forecast (free account, GRIB/NetCDF, a render step; the first weather-source decision); gaps: no national Australian perimeter feed and no permissive smoke-now source outside North America; nothing suits a downloaded map beyond a timestamped snapshot.
+New: 2026-12-07, the owner: "This is similar to airplane tracking: online-only, live data. We need to be clear about that for both and on how it's different from downloaded maps. I think I want to do this for wave 57." So the layers are online only (no pack copy), the new data flow is confirmed, and the scope takes in the Flights layer too: both say plainly in the app that they are live online data, shown only with a connection and never part of a downloaded map; earmarked for wave 57.
