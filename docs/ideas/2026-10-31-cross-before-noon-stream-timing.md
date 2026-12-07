@@ -15,6 +15,8 @@ Open: the snow line as a setting or a seasonal default; what to say when the cat
 
 Recorded 2026-10-31 at the close of wave 23 from the coordinator's list, moonshots included at the owner's invitation.
 
+New: 2026-12-07, coordinator (claude-opus-5-5): live stream gauges at crossings, folded in at the owner's word ("Fold it in"); when online, a crossing on a gauged stream shows the latest USGS gauge reading and its trend (USGS water data, public domain; a `sources.json` entry first; other countries' agencies to be surveyed), cached with its time for offline use, a measured fact beside the sun-timing heuristic.
+
 Question: the app has no snow data offline, so "cross before 11:00" would be advice about a hazard computed from a
 heuristic; do you want that instruction, or only the facts behind it ("the catchment above is in sun from 08:10")?
 Recommendation: the facts first, as one task, and the instruction only on your word after the facts are seen on real
