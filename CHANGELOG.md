@@ -4,6 +4,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.55-alpha (2026-12-07)
+
 ### 2026-12-07
 
 - T467: The closing sweep's two-maps red: a download's `inPacks` and the Panorama's sources (wave 55's closing sweep)
