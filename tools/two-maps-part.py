@@ -1104,7 +1104,9 @@ def t368_behind(dev, max_s=60.0):
         _, on, _ = dev.call("/online")
         b = get(on, "behind") or {}
         d = b.get("dem") or {}
-        if not d.get("inFlight") and not d.get("waiting") and not b.get("refreshing") and time.time() - t0 > 8.0:
+        # T467: and none deferred (`deferred`: fetches waiting for the launch's map to be fully loaded); on a busy host the map took
+        # past 8 s (8 tiles pending at 8.3 s), so the read ended before any fetch started (started 0, deferred 39)
+        if not d.get("inFlight") and not d.get("waiting") and not b.get("refreshing") and not b.get("deferred") and time.time() - t0 > 8.0:
             break
         time.sleep(1.0)
     return b
