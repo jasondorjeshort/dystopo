@@ -1316,17 +1316,16 @@ object AreaDownload {
      * T443b: what the store holds of a cell at the version the walk fetches ([HeldTiles]): the tiles the cache's index holds under any
      * source's current prefix ([Areas.cellMask]), and those a map on the phone answers ([inPack]; the walk skips them, as [fetchTile] does).
      */
-    private fun heldTiles(area: AreaOfInterest, fetcher: OnlineFetcher, items: List<TilesItem>): HeldTiles {
+    private fun heldTiles(area: AreaOfInterest, fetcher: OnlineFetcher, items: List<TilesItem>, packs: MutableMap<CellKey, Long>? = null): HeldTiles {
         val ext = items.associate { it.route to it.ext }
         val prefixes = items.associate { i -> i.route to fetcher.sourceList.map { it.prefix(i.route) } }
         val anyPack = runCatching { app.tiles.packs.regions.isNotEmpty() }.getOrDefault(true)
-        return HeldTiles { key ->
-            val e = ext[key.route] ?: return@HeldTiles 0L
-            var m = Areas.cellMask(prefixes.getValue(key.route), e, key)
-            if (anyPack && m != key.wholeMask) Cells.forEachTile(key, key.wholeMask and m.inv()) { x, y -> if (inPack(area, key.route, key.z, x, y)) m = m or Cells.bit(key, x, y) }
-            m
-        }
+        return heldWithPacks(
+            cached = { key -> ext[key.route]?.let { e -> Areas.cellMask(prefixes.getValue(key.route), e, key) } },
+            inPack = { key, x, y -> inPack(area, key.route, key.z, x, y) }, anyPack = anyPack, packs = packs,
+        )
     }
+
 
     /** T443b: the walk's standing for record [r] now (its whole manifest's cells), or null without a manifest, a source or a ready ledger. */
     fun cellProgressOf(r: Areas.Record): CellProgress? {
@@ -1353,7 +1352,8 @@ object AreaDownload {
         val versions = fetcher.currentVersions()[source].orEmpty().filterValues { it.isNotEmpty() }
         val freshness = CellFreshness(versions)
         val (wanted, whole) = walkCellsOf(items, source, j.direct)
-        val held = heldTiles(j.area, fetcher, items)
+        val packs = java.util.concurrent.ConcurrentHashMap<CellKey, Long>() // T467: the maps' tiles by cell, for inPacks
+        val held = heldTiles(j.area, fetcher, items, packs)
         val run = CellRun(wanted, source, freshness, whole, System.currentTimeMillis(), continuing = j.cursor0 != null || j.bytes0 > 0)
         j.cells = run
         if (io.github.jasondorjeshort.dystopo.app.Foreground.started) DownloadWorker.clearRefusal(j.id)
@@ -1372,6 +1372,7 @@ object AreaDownload {
         }
         run.atStart = p.summary()
         run.heldBackAtStart = heldBack
+        j.inPacks.addAndGet(packTiles(statuses, packs)) // T467: held by a map, never fetched (not in any cell's missing tiles)
         // The ledger wins over the cursor: an earlier run's cursor is compared, not followed (for the one wave with both, ADR 0060).
         j.cursor0?.takeIf { it.row != null }?.let { c ->
             if (versionsMoved(j.versionsBefore.orEmpty(), fetcher.currentVersions())) run.cursorCompared = "versions moved: the cursor is void"
@@ -2502,3 +2503,23 @@ class FetchedLog {
     }
 }
 // end T443b
+
+// T467: the walk by cell skips a tile a map holds through its held mask, so it never reaches [fetchTile]'s count; the walk counts them.
+/**
+ * T467: the held mask of a cell for the walk: the tiles the cache holds ([cached], null for a route the walk does not fetch: nothing
+ * held), and of the rest those a map answers ([inPack], only when [anyPack]). The map's tiles of each cell asked are put in [packs]
+ * (by cell, so asking again counts nothing twice), for [packTiles].
+ */
+internal fun heldWithPacks(cached: (CellKey) -> Long?, inPack: (CellKey, Int, Int) -> Boolean, anyPack: Boolean, packs: MutableMap<CellKey, Long>? = null): HeldTiles =
+    HeldTiles { key ->
+        val m = cached(key) ?: return@HeldTiles 0L
+        if (!anyPack || m == key.wholeMask) return@HeldTiles m
+        var p = 0L
+        Cells.forEachTile(key, key.wholeMask and m.inv()) { x, y -> if (inPack(key, x, y)) p = p or Cells.bit(key, x, y) }
+        if (p != 0L) packs?.put(key, p) else packs?.remove(key)
+        m or p
+    }
+
+/** T467: the wanted tiles of [statuses] a map answers ([packs], from [heldWithPacks]): a download's `inPacks` for the walk by cell. */
+internal fun packTiles(statuses: List<CellStatus>, packs: Map<CellKey, Long>): Int = statuses.sumOf { s -> ((packs[s.key] ?: 0L) and s.wanted).countOneBits() }
+// end T467
