@@ -125,7 +125,7 @@ Migration (the policy schema; additions, so no tree must edit anything to keep i
 | Tree | Arrives by update | The project edits | When | Check |
 |---|---|---|---|---|
 | Hatchery | n/a | `.gitignore` (step 1); `policy.schema.json` generated (step 2); `fiveHour.finish: 75` (step 5) | with the build | `node .claude/hooks/policy.js` prints the finish; `PS1` passes; `lead.js status` exits 0 |
-| dystopo, broodforge, ER-Workspace (both), Exiled Reign, regenesis, droplet-management, any other tree with a base line | `lead.js`, the gate, `policy.js`, the schema file, the agent, the agreement and skill text; `.claude/settings.json` is mixed, so the hook entries are hand-merged | Nothing to keep HOLD stopping everyone. To use a lead: the `.gitignore` line `init` prints. To let it pass HOLD: a `finish`, its owner's spend decision, written only after the update (an older `policy.js` reads the key as malformed and the guard then denies every git command) and the hook entries (without them the gate gives no finish line) | its next update | `node .claude/hooks/policy.js` prints no error; the test command passes `PS` and `WL`; `lead.js init` refuses until the hook entries are merged |
+| [redacted: a migration row naming the trees it applied to; ADR 0031] | | | | |
 | A tree that never updates | nothing | nothing; it must not copy the keys by hand | n/a | its policy loads as before |
 
 Deferred, each with its trigger: a weekly `finish` above HOLD (the pilot finding gives the largest 7-day delta

@@ -27,6 +27,8 @@
 //       fitness contract); --verbose lists every file scanned and how each require was classed.
 //       --only F runs F1 and the cases that test the check on scratch trees. An --only that
 //       selects no case is a usage error (exit 2).
+//   node .claude/hooks/test-hooks.js --only TP
+//       run the template check on this repository (TP1; ADR 0031) and its scratch-tree cases.
 //
 // Isolation: post-edit cases run against a scratch tree in the OS temp dir (deleted at
 // the end); git-guard cases run in two scratch repositories (one on main, one on task/T1);
@@ -34,7 +36,8 @@
 // CLAUDE_CONFIG_DIR unless the case sets it to a scratch dir. Every case names
 // its policy file through HOOK_POLICY_FILE: the Hatchery fixture, an example, none, or a scratch
 // file. No file of the repository is read except to check that policy.json loads, in F1 the
-// files .claude/hooks/fitness.json names, in O1 the tracked paths against ownership.json, in A1
+// files .claude/hooks/fitness.json names, in TP1 the tracked paths under the directories its
+// template key names (skipped where a hatchery remote or a base line exists, ADR 0031), in O1 the tracked paths against ownership.json, in A1
 // the files under .claude/agreement/, in A2 usage-gating.md and hold.md, and in A3 those under
 // .claude/rules/ (all skipped where a hatchery remote exists, ADR 0016), in
 // CB1 the authors and committers of main against policy.json (skipped likewise, and in a tree with
@@ -51,7 +54,9 @@
 // with HOME at an empty scratch dir (or the case's own, for the never and allow files); group UF
 // and case S56 show that a set finish changes neither the gate nor the status line, whoever calls
 // (ADR 0027); group PS is the policy-schema
-// compatibility check (PS1 reads this repository's policy.schema.json, ADR 0013); the line
+// compatibility check (PS1 reads this repository's policy.schema.json, ADR 0013); group TP is the
+// template check (ADR 0031) and group WK the workshop skill's check.js and post-edit-nested.js, both
+// on scratch repositories past TP1; the line
 // above the totals lists the groups that ran. Group AM (Dystopo T298) covers the launch line usage-gate.js appends and
 // agent-meter.js at SubagentStop, under a scratch HOME; group RS (Dystopo T376) a SendMessage at HOLD that resumes an
 // agent launched below both holds, on a scratch copy of a real session's folder layout. Exit codes: 0 all pass (a
@@ -920,8 +925,9 @@ for (const [n, command, agent, cwd, want] of GP) {
     must(tagWord.dir, ['tag', '-a', 'v9', '-m', `release, questions to ${OTHER}`]);
     pv('PV36', 'git push origin tag v9', tagWord, 20, { extra: says('tag v9 message (email: ') });
     // PV37: a listed identity's address passes in an added line of .claude/hooks/policy.json, which
-    // declares it, and in no other file (PV28a is plain content).
-    const idLine = `{ "identities": [{ "name": "hooks-test", "email": "${OTHER}" }] }`;
+    // declares it, and in no other file (PV28a is plain content). The line is a whole privacy section:
+    // rule 20 scans the scratch repository, which is not the guard's, under that file's section alone.
+    const idLine = JSON.stringify({ privacy: { identities: [PV_ID, { name: 'hooks-test', email: OTHER }] } });
     pv('PV37a', PUSH, pvRepo('id-policy', [line('.claude/hooks/policy.json', idLine)]), 'allow', { policy: ids });
     pv('PV37b', PUSH, pvRepo('id-policy-other', [line('.claude/policy.json', idLine)]), 20,
       { policy: ids, extra: says('.claude/policy.json:1 (email: ') });
@@ -1064,17 +1070,78 @@ for (const [n, command, agent, cwd, want] of GP) {
     pv('PV47c', 'git push origin v2', ghTag, 20, { extra: says('tag v2 tagger (identity: ') });
     pv('PV47d', PUSH, pvRepo('gh-text', [{ msg: `change\n\nmerged by ${GH.email}`, files: { 'a.txt': `committer ${GH.email}\n` } }]), 'allow');
 
-    // PV48: a push in another repository than the guard's own is scanned with both policies: allow
-    // and identities the union of the lists the other file sets, that file malformed a refusal
-    // naming it. The guard runs from a copy of the hooks in a scratch workspace (its own policy.json,
-    // no HOOK_POLICY_FILE), so the workspace is the repository holding .claude/hooks/; the other
-    // repositories here sit inside it and are excluded there, as a workspace ignores the repos inside it.
+    // PV49: the never file of a clone (ADR 0031 section 4): privacy-never.txt in the git common dir of
+    // the repository scanned adds word literals; its literals alone pass on the name token of a
+    // full-grammar Carry-back:, Carry-back declined: or Base-idea: line, any line of the commit
+    // message, the subject included.
+    const CLONE_LIT = 'Quor' + 'vane';
+    const NEVER_FILE = 'privacy-never.txt';
+    const cloneNever = (repo, text) => { fs.writeFileSync(path.join(repo.dir, '.git', NEVER_FILE), text); return repo; };
+    const neverRepo = (name, commits) => cloneNever(pvRepo(`never-${name}`, commits), `# this clone\n${CLONE_LIT.toLowerCase()}\n`);
+    const SHA40 = '0123456789abcdef'.repeat(3).slice(0, 40);
+    const msgWith = (l) => ({ msg: `change\n\n${l}\n${COAUTH}` });
+    pv('PV49a', PUSH, neverRepo('added', [line('a.txt', `met ${CLONE_LIT} today`)]), 20, { extra: says(`a.txt:1 (word: ${CLONE_LIT})`) });
+    pv('PV49b', PUSH, pvRepo('never-none', [line('a.txt', `met ${CLONE_LIT} today`)]), 'allow', { label: 'no never file' });
+    const neverMain = neverRepo('wt-main');
+    const neverWt = path.join(scratch, 'pv-never-wt');
+    must(neverMain.dir, ['worktree', 'add', '-q', '-b', 'wtb', neverWt]);
+    pvCommit(neverWt, line('a.txt', `met ${CLONE_LIT} today`));
+    pv('PV49c', 'git push origin wtb', { dir: neverWt }, 20, { label: 'linked worktree', extra: says(`a.txt:1 (word: ${CLONE_LIT})`) });
+    pv('PV49d', PUSH, neverRepo('base-idea', [msgWith(`Base-idea: ${CLONE_LIT} docs/ideas/x.md`)]), 'allow');
+    pv('PV49e', PUSH, neverRepo('landing', [msgWith(`Carry-back: ${CLONE_LIT} carry-back/fix at ${SHA40}`)]), 'allow');
+    pv('PV49f', PUSH, neverRepo('decline', [msgWith(`Carry-back declined: ${CLONE_LIT} carry-back/fix at ${SHA40}: not needed`)]), 'allow');
+    const oneWord = (m) => says('1 hit: ', `message (word: ${m})`);
+    pv('PV49g', PUSH, neverRepo('slug', [msgWith(`Carry-back: ${CLONE_LIT} carry-back/${CLONE_LIT.toLowerCase()}-fix at ${SHA40}`)]), 20,
+      { extra: oneWord(CLONE_LIT.toLowerCase()) });
+    pv('PV49h', PUSH, neverRepo('reason', [msgWith(`Carry-back declined: ${CLONE_LIT} carry-back/fix at ${SHA40}: ${CLONE_LIT} asked`)]), 20,
+      { extra: oneWord(CLONE_LIT) });
+    // A send commit's subject, `Carry-back: <what changed>`, is not the landing grammar.
+    pv('PV49i', PUSH, neverRepo('subject', [{ msg: `Carry-back: ${CLONE_LIT} tightens the scan` }]), 20, { extra: oneWord(CLONE_LIT) });
+    pv('PV49j', PUSH, neverRepo('partial', [msgWith(`Base-idea: ${CLONE_LIT} docs/other/x.md`)]), 20, { extra: oneWord(CLONE_LIT) });
+    pv('PV49k', PUSH, neverRepo('short-sha', [msgWith(`Carry-back: ${CLONE_LIT} carry-back/fix at abc123`)]), 20, { extra: oneWord(CLONE_LIT) });
+    pv('PV49l', PUSH, neverRepo('body', [{ msg: `Base ideas filed\n\nBase-idea: ${CLONE_LIT} docs/ideas/x.md\n\n${COAUTH}` }]), 'allow');
+    // The shapes the carry-back skill writes: the landing line in the body paragraph above the
+    // trailers; the decline as the whole subject, its reason still scanned; a prefix-only body line hits.
+    pv('PV49s', PUSH, neverRepo('landing-real', [{ msg: `Tighten the scan\n\nWhy it changed.\nCarry-back: ${CLONE_LIT} carry-back/fix at ${SHA40}\n\n${COAUTH}` }]), 'allow');
+    pv('PV49t', PUSH, neverRepo('decline-real', [{ msg: `Carry-back declined: ${CLONE_LIT} carry-back/fix at ${SHA40}: not needed` }]), 'allow');
+    pv('PV49u', PUSH, neverRepo('decline-reason', [{ msg: `Carry-back declined: ${CLONE_LIT} carry-back/fix at ${SHA40}: ${CLONE_LIT} asked` }]), 20,
+      { extra: oneWord(CLONE_LIT) });
+    pv('PV49w', PUSH, neverRepo('decline-prefix', [{ msg: `Carry-back declined: ${CLONE_LIT} is a project we no longer track` }]), 20,
+      { extra: oneWord(CLONE_LIT) });
+    pv('PV49v', PUSH, neverRepo('prefix-body', [{ msg: `Tighten the scan\n\nCarry-back: ${CLONE_LIT} carry-back/fix\n\n${COAUTH}` }]), 20, { extra: oneWord(CLONE_LIT) });
+    // A literal of the machine's list (here ~/.claude/privacy-never.txt) is never lifted.
+    pv('PV49m', PUSH, pvRepo('never-machine', [msgWith('Base-idea: zorblax docs/ideas/x.md')]), 20, { home: never, extra: oneWord('zorblax') });
+    const neverBroken = pvRepo('never-broken');
+    fs.mkdirSync(path.join(neverBroken.dir, '.git', NEVER_FILE));
+    pv('PV49n', PUSH, neverBroken, 20, { extra: says('could not read what this push sends', NEVER_FILE) });
+    cliCase('PV49o', 'CLI, the clone never file unreadable: exit 2 and the cannot line', () => {
+      const cd = must(neverBroken.dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+      const r = cli(neverBroken, []);
+      return (r.code === 2 && r.err.includes(`privacy-scan: cannot read ${cd}/${NEVER_FILE} (EISDIR)`)) || `exit ${r.code}, ${r.err}`;
+    });
+    const neverText = cloneNever(pvRepo('never-text'), `${CLONE_LIT}\nab\n`);
+    fs.writeFileSync(path.join(neverText.dir, 'n.txt'), `met ${CLONE_LIT}\n`);
+    cliCase('PV49p', 'CLI --text in a clone with a never file: the word hit, the short line notice', () => {
+      const r = cli(neverText, ['--text', 'n.txt']);
+      return (r.code === 1 && r.out.includes(`HIT word n.txt:1: ${CLONE_LIT}`) &&
+        r.err.includes('privacy-scan: a privacy-never.txt line of this clone is shorter than 3 characters and is skipped')) || `exit ${r.code}, ${r.out} ${r.err}`;
+    });
+
+    // PV48: a push in another repository than the guard's own that holds a policy file is scanned
+    // under that file's privacy section alone (the base defaults with the keys it sets), that file
+    // malformed a refusal naming it; nothing of the workspace's lists reaches it. The guard runs from
+    // a copy of the hooks in a scratch workspace (its own policy.json, no HOOK_POLICY_FILE), so the
+    // workspace is the repository holding .claude/hooks/; the other repositories here sit inside it
+    // and are excluded there, as a workspace ignores the repos inside it. The workspace's allow is one
+    // literal, WS_LIT, used by no other case.
     const ws = pvRepo('ws');
     const wsHooks = path.join(ws.dir, '.claude', 'hooks');
     fs.mkdirSync(wsHooks, { recursive: true });
     for (const f of ['git-guard.js', 'shell-parse.js', 'policy.js', 'privacy-scan.js']) fs.copyFileSync(path.join(HOOKS, f), path.join(wsHooks, f));
-    fs.writeFileSync(path.join(wsHooks, 'policy.json'), JSON.stringify(Object.assign({}, HATCHERY_POLICY, { privacy: { allow: [], identities: [PV_ID] } })));
-    fs.appendFileSync(path.join(ws.dir, '.git', 'info', 'exclude'), '.claude/\nallow/\nnone/\nbad/\nids/\nids-other/\nhit/\nextra/\nsubkey/\nsubish/\nno-privacy/\nempty-privacy/\n');
+    const WS_LIT = `${'work' + 'bench'}${AT}corp.internal`;
+    fs.writeFileSync(path.join(wsHooks, 'policy.json'), JSON.stringify(Object.assign({}, HATCHERY_POLICY, { privacy: { allow: [WS_LIT], identities: [PV_ID] } })));
+    fs.appendFileSync(path.join(ws.dir, '.git', 'info', 'exclude'), '.claude/\nallow/\nnone/\nbad/\nids/\nids-other/\nhit/\nextra/\nsubkey/\nsubish/\nno-privacy/\nempty-privacy/\n' +
+      'ids-only/\nlit-none/\nids-omit/\nallow-only/\n');
     const OTHER2 = `${SEG}2${AT}corp.internal`;
     const nestedPolicy = (privacy) => `${JSON.stringify({ privacy }, null, 2)}\n`;
     // A nested repository with a bare origin; base: files in its pushed base commit; commits: outgoing.
@@ -1104,12 +1171,23 @@ for (const [n, command, agent, cwd, want] of GP) {
     nested('subkey', { [POLICY_REL]: nestedPolicy({ allow: [OTHER], futureSub: true }) }, [line('a.txt', `mail ${OTHER}`)]);
     // A policy file in a subdirectory of another repository, not at its top-level.
     nested('subish', { [`deep/${POLICY_REL}`]: nestedPolicy({ allow: [OTHER] }) }, [line('a.txt', `mail ${OTHER}`)]);
-    // No privacy key, and an empty privacy section: no list is set, so nothing is unioned (never the
-    // default allow ["user"]); the workspace's allow is empty, so a user path is a hit. The segment is
+    // No privacy key, and an empty privacy section: the base defaults, as a session there loads them,
+    // so the default allow ["user"] lifts a user path the workspace's list does not. The segment is
     // built at run time: a project whose own allow drops "user" would refuse a literal one here.
     const userPath = line('a.txt', `path /home/${'us' + 'er'}/y`);
     nested('no-privacy', { [POLICY_REL]: '{}\n' }, [userPath]);
     nested('empty-privacy', { [POLICY_REL]: nestedPolicy({}) }, [userPath]);
+    // The workspace's lists lift nothing in another repository with a policy file: its literal is a hit
+    // under a file that sets identities only (allow the default), and passes where no file is (the
+    // limit: the guard's section). Identities by that file alone: one omitting the workspace's
+    // identity refuses a commit by it; a file that sets allow only has the identity class off.
+    const litLine = line('a.txt', `mail ${WS_LIT}`);
+    nested('ids-only', { [POLICY_REL]: nestedPolicy({ identities: [PV_ID] }) }, [litLine]);
+    nested('lit-none', {}, [litLine]);
+    nested('ids-omit', { [POLICY_REL]: nestedPolicy({ identities: [{ name: 'nested-id', email: `nested${AT}example.invalid` }] }) },
+      [line('a.txt', 'nothing personal')]);
+    nested('allow-only', { [POLICY_REL]: nestedPolicy({ allow: [OTHER] }) },
+      [{ msg: 'change', who: { name: 'someone-else', email: `who${AT}example.invalid` }, files: { 'a.txt': 'nothing personal\n' } }]);
     pvCommit(ws.dir, line('a.txt', `mail ${OTHER}`));
     const inWs = { dir: ws.dir };
     const wsCase = (id, command, expect, label, extra) => pv(id, command, inWs, expect, { hooks: wsHooks, label, extra });
@@ -1135,29 +1213,52 @@ for (const [n, command, agent, cwd, want] of GP) {
     fs.writeFileSync(path.join(wt, '.claude', 'hooks', 'policy.json'),
       JSON.stringify(Object.assign({}, HATCHERY_POLICY, { privacy: { allow: [OTHER], identities: [PV_ID] } })));
     own('PV48l', 'git push origin wt', 'worktree of the workspace, its policy edited', wt);
-    // The hit advice names the other repository's file whose privacy section was unioned, and only then.
+    // The hit advice names the other repository's file whose privacy section alone was read, and only then.
     const sep = path.sep;
-    const UNIONED = 'privacy section and ';
+    const ALONE = 'privacy section alone, as a session in that repository scans';
     const both = (...checks) => (d) => { for (const c of checks) { const e = c(d); if (e !== true) return e; } return true; };
-    wsCase('PV48m', 'git -C hit push origin main', 20, 'nested hit names the unioned file',
-      says('a.txt:1 (email: ', UNIONED, `hit${sep}.claude${sep}hooks${sep}policy.json's, unioned`));
-    wsCase('PV48m2', PUSH, 20, 'workspace hit, nothing unioned', both(says('a.txt:1 (email: '), lacks(UNIONED)));
+    wsCase('PV48m', 'git -C hit push origin main', 20, 'nested hit names the file read alone',
+      says('a.txt:1 (email: ', ALONE, `hit${sep}.claude${sep}hooks${sep}policy.json's privacy section alone`,
+        `not this repository's: a lift for these commits goes in `, 'run inside that repository reads the same section.'));
+    wsCase('PV48m2', PUSH, 20, 'workspace hit, no other file read', both(says('a.txt:1 (email: '), lacks(ALONE)));
     wsCase('PV48n', 'git -C extra push origin main', 'allow', 'nested policy: unknown top-level key, valid privacy');
     wsCase('PV48o', 'git -C subkey push origin main', 20, 'nested policy: unknown key inside privacy',
       says('pushed repository\'s own policy', `subkey${sep}.claude${sep}hooks${sep}policy.json`, 'unknown key privacy.futureSub'));
-    // A repository-locating prefix: GIT_DIR as --git-dir does; GIT_COMMON_DIR, which the scan's git is
-    // not given, keeps the workspace's section (fail safe).
+    // A repository-locating prefix: GIT_DIR as --git-dir does. A variable the scan's git is not given
+    // (GIT_COMMON_DIR, GIT_INDEX_FILE, the rest of REPO_LOCATE) keeps the workspace's section on a push
+    // of the workspace itself, and refuses a push of another repository (fail closed: its own policy
+    // cannot be established), so it never carries the workspace's lists onto that push.
+    const LOCATING = says('could not read what this push sends', 'repository-locating variable', 'git -C <its top-level>');
     own('PV48p', 'GIT_DIR=../.git git push origin main', 'workspace commits by GIT_DIR, from the nested repo', path.join(ws.dir, 'allow'));
-    own('PV48q', `GIT_COMMON_DIR=${fwd(ws.dir)}/.git git -C allow push origin main`, 'GIT_COMMON_DIR prefix, nested -C');
-    // The other repository's work tree given by --work-tree as a subdirectory holding a policy file:
-    // not that repository's top-level, so its section is not read.
-    wsCase('PV48s', 'git -C subish --work-tree=deep push origin main', 20, 'policy in a --work-tree subdirectory',
-      both(says('a.txt:1 (email: '), lacks(UNIONED)));
-    wsCase('PV48t', 'git -C no-privacy push origin main', 20, 'other policy without a privacy key', says('a.txt:1 (home: '));
-    wsCase('PV48u', 'git -C empty-privacy push origin main', 20, 'other policy with an empty privacy section', says('a.txt:1 (home: '));
+    wsCase('PV48q', `GIT_COMMON_DIR=${fwd(ws.dir)}/.git git -C allow push origin main`, 20, 'GIT_COMMON_DIR prefix, nested -C', LOCATING);
+    wsCase('PV48z', 'GIT_INDEX_FILE=ids-only/.git/index git -C ids-only push origin main', 20, 'GIT_INDEX_FILE prefix, nested policy file', LOCATING);
+    own('PV48z2', 'GIT_INDEX_FILE=.git/index git push origin main', 'GIT_INDEX_FILE prefix, the workspace itself');
+    // The other repository's work tree given by --work-tree as a subdirectory holding a policy file, or
+    // as its parent: not that repository's top-level, so its own policy cannot be established and the
+    // push is refused rather than scanned under the workspace's section.
+    const NOT_OWN = says('could not read what this push sends', 'own top-level', 'no --work-tree');
+    wsCase('PV48s', 'git -C subish --work-tree=deep push origin main', 20, 'policy in a --work-tree subdirectory', NOT_OWN);
+    wsCase('PV48s2', 'git -C ids-only --work-tree=.. push origin main', 20, 'nested policy file, --work-tree its parent', NOT_OWN);
+    wsCase('PV48t', 'git -C no-privacy push origin main', 'allow', 'other policy without a privacy key');
+    wsCase('PV48u', 'git -C empty-privacy push origin main', 'allow', 'other policy with an empty privacy section');
+    wsCase('PV48w', 'git -C ids-only push origin main', 20, 'nested policy sets identities only, the workspace literal',
+      says('a.txt:1 (email: ', ALONE));
+    wsCase('PV48w2', 'git -C lit-none push origin main', 'allow', 'nested repository without a policy, the workspace literal');
+    wsCase('PV48x', 'git -C ids-omit push origin main', 20, 'nested identities omit the workspace identity',
+      says('author (identity: '));
+    wsCase('PV48y', 'git -C allow-only push origin main', 'allow', 'nested policy sets allow only, an author in neither list');
     // A repository variable set some way the reader does not follow refuses the push.
     wsCase('PV48v', `set -a; GIT_COMMON_DIR=${fwd(ws.dir)}/.git; git -C allow push origin main`, 20, 'GIT_COMMON_DIR under set -a',
       says('could not read what this push sends', 'another repository variable'));
+    // PV49q-r: a nested clone pushed from the workspace is judged by its own never file, never the
+    // workspace's.
+    fs.appendFileSync(path.join(ws.dir, '.git', 'info', 'exclude'), 'never-own/\nnever-outer/\n');
+    const OUTER_LIT = 'Plim' + 'vex';
+    cloneNever(nested('never-own', {}, [line('a.txt', `met ${CLONE_LIT}`)]), `${CLONE_LIT}\n`);
+    nested('never-outer', {}, [line('a.txt', `met ${OUTER_LIT}`)]);
+    fs.writeFileSync(path.join(ws.dir, '.git', NEVER_FILE), `${OUTER_LIT}\n`);
+    wsCase('PV49q', 'git -C never-own push origin main', 20, 'nested clone with its own never file', says(`a.txt:1 (word: ${CLONE_LIT})`));
+    wsCase('PV49r', 'git -C never-outer push origin main', 'allow', 'nested clone, the literal only in the workspace never file');
     // PV48r: a worktree of the workspace whose .git file names its gitdir through the UNC admin share
     // (//localhost/<d>$/...) is still the workspace: directories compare by dev and inode, not by
     // path. Windows only, where the share answers; git accepts the share's path only with
@@ -1180,7 +1281,7 @@ for (const [n, command, agent, cwd, want] of GP) {
       fs.mkdirSync(uncHome, { recursive: true });
       fs.writeFileSync(path.join(uncHome, '.gitconfig'), '[safe]\n\tdirectory = *\n');
       pv('PV48r', 'git push origin wtu', { dir: wtu }, 20,
-        { hooks: wsHooks, home: uncHome, label: 'worktree with a UNC gitdir, its policy edited', extra: both(says('a.txt:1 (email: '), lacks(UNIONED)) });
+        { hooks: wsHooks, home: uncHome, label: 'worktree with a UNC gitdir, its policy edited', extra: both(says('a.txt:1 (email: '), lacks(ALONE)) });
     }
   }
 }
@@ -2739,11 +2840,11 @@ if (selected('S09')) {
       return (a.five_hour.used_percentage === 55 && b.five_hour.used_percentage === 10 && c.out.includes('5h 55%') && c.out.includes('7d 20%')) ||
         `s1 ${JSON.stringify(a)}, s2 ${JSON.stringify(b)}, line ${c.out}`;
     }],
-    ['S30', 'label present: written to the file, account segment after ctx', (h) => fs.writeFileSync(path.join(h, '.claude.json'), login('uuid-a', 'jdorje@example.com')), (c) => {
+    ['S30', 'label present: written to the file, account segment after ctx', (h) => fs.writeFileSync(path.join(h, '.claude.json'), login('uuid-a', 'owner@example.com')), (c) => {
       c.render(pay('s1', 24, 72));
       const j = readJ(stFile(c.h, 's1'));
-      return (j.account && j.account.uuid === 'uuid-a' && j.account.organizationUuid === 'org-1' && j.account.email === 'jdorje@example.com' &&
-        c.out.startsWith('M | ctx n/a | jdorje | 5h 24% (hold 50) ->')) || `file ${JSON.stringify(j)}, line ${c.out}`;
+      return (j.account && j.account.uuid === 'uuid-a' && j.account.organizationUuid === 'org-1' && j.account.email === 'owner@example.com' &&
+        c.out.startsWith('M | ctx n/a | owner | 5h 24% (hold 50) ->')) || `file ${JSON.stringify(j)}, line ${c.out}`;
     }],
     ['S31', 'label from CLAUDE_CONFIG_DIR, not the home directory', (h, cfg) => {
       fs.writeFileSync(path.join(h, '.claude.json'), login('uuid-a', 'a@example.com'));
@@ -3101,6 +3202,244 @@ function fitnessDeps(root) {
     report(id, label, got === want && missing.length === 0,
       got !== want ? `expected ${JSON.stringify(want)}; got ${JSON.stringify(got)}` : `verbose log lacks ${JSON.stringify(missing)}`);
     if (opt.verbose) for (const l of [`check: ${got}`, ...r.log]) process.stdout.write(`     ${l}\n`);
+  }
+}
+
+// ---------- the template check (group TP; ADR 0031, 0031-template-edits.md section 2) ----------
+// TP1 reads this repository, like F1: in a tree that is Hatchery by the adr skill's test (no
+// hatchery remote, no "Hatchery base:" line under docs/design/decisions/) and whose fitness.json
+// has the key template, each directory of template.empty tracks its README.md and nothing else, and
+// docs/handoff/ tracks nothing (git ls-files, so the index is what is judged). Exempt: an idea file
+// a skip entry of the same config names in its idea field (the lift of ADR 0013). A project keeps
+// the key it received and skips. A config error fails in the same line and never exits 2. TP2 to
+// TP10 run the check on scratch repositories.
+const TP_LIFT = 'lift: move it to the base\'s workshop, a skip entry (coordinator, one push, named in the commit message), or, for a base developed in place, remove the template key';
+function templateCheck(root) {
+  const failed = (detail) => ({ status: 'FAIL', rest: `template: ${detail}; from ${FIT_CONFIG} template; ${TP_LIFT}` });
+  const g = (...args) => spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const remotes = g('remote');
+  let baseLine = false;
+  const walk = (d) => {
+    let es = [];
+    try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile() && /^Hatchery base: [0-9a-f]{7,40}/m.test(fs.readFileSync(p, 'utf8'))) baseLine = true;
+    }
+  };
+  walk(path.join(root, 'docs', 'design', 'decisions'));
+  if ((remotes.stdout || '').split(/\r?\n/).includes('hatchery') || baseLine) return { status: 'SKIP', rest: 'template: hatchery remote or base line' };
+  let cfg;
+  try {
+    cfg = JSON.parse(fs.readFileSync(path.join(root, ...FIT_CONFIG.split('/')), 'utf8').replace(/^﻿/, ''));
+  } catch (e) { return failed(`config unreadable (${e.code || e.message})`); }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return failed('config malformed (not an object)');
+  if (!Object.prototype.hasOwnProperty.call(cfg, 'template')) return { status: 'SKIP', rest: 'template: no template key' };
+  const t = cfg.template;
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return failed('config malformed (template is not an object)');
+  if (!Array.isArray(t.empty) || !t.empty.every((s) => typeof s === 'string' && s !== '')) return failed('config malformed (empty is not a list of strings)');
+  const dirs = t.empty.map((d) => d.replace(/\/+$/, ''));
+  for (const d of dirs) {
+    let isDir = false;
+    try { isDir = fs.statSync(path.join(root, ...d.split('/'))).isDirectory(); } catch (_) { /* absent */ }
+    if (!isDir) return failed(`config malformed (${d} does not exist)`);
+  }
+  const exempt = new Set((Array.isArray(cfg.skip) ? cfg.skip : [])
+    .map((e) => (e && typeof e === 'object' && typeof e.idea === 'string' ? e.idea : null))
+    .filter((p) => p !== null && /^docs\/ideas\/[^/]+$/.test(p)));
+  const listed = (d) => {
+    const r = g('ls-files', '-z', '--', d);
+    if (r.status !== 0) return null;
+    return (r.stdout || '').split('\0').filter((p) => p !== '');
+  };
+  const bad = [];
+  for (const d of dirs) {
+    const files = listed(d);
+    if (files === null) return failed(`git ls-files -- ${d} failed`);
+    if (!files.includes(`${d}/README.md`)) bad.push(`${d}/README.md (missing)`);
+    for (const p of files) if (p !== `${d}/README.md` && !exempt.has(p)) bad.push(p);
+  }
+  const handoff = listed('docs/handoff');
+  if (handoff === null) return failed('git ls-files -- docs/handoff failed');
+  bad.push(...handoff);
+  if (bad.length === 0) return { status: 'PASS', rest: 'template' };
+  const shown = bad.slice(0, 5).join(', ') + (bad.length > 5 ? ` and ${bad.length - 5} more` : '');
+  return failed(`${shown} ${bad.length === 1 ? 'is' : 'are'} development state`);
+}
+
+{
+  if (selected('TP1')) {
+    const r = templateCheck(path.resolve(HOOKS, '..', '..'));
+    noteGroup('TP1');
+    process.stdout.write(`${r.status} TP1 ${r.rest}\n`);
+    if (r.status === 'FAIL') fail++; else if (r.status === 'SKIP') skipped++; else pass++;
+  }
+  const EMPTY = ['docs/ideas', 'docs/operator', 'docs/findings', 'docs/reference', 'docs/design/proposals', 'docs/design/decisions'];
+  const FINDING = 'docs/findings/2026-01-01-x.md';
+  const IDEA = 'docs/ideas/2026-01-01-left-pad.md';
+  const SKIP = { check: 'deps', reason: 'left-pad until its copy lands', date: '2026-01-01', idea: IDEA };
+  const failLine = (detail) => `FAIL template: ${detail}; from ${FIT_CONFIG} template; ${TP_LIFT}`;
+  const tg = (dir, ...args) => {
+    const r = spawnSync('git', ['-C', dir, '-c', 'user.name=hooks-test', '-c', 'user.email=hooks-test@example.invalid', ...args], { encoding: 'utf8' });
+    if (r.status !== 0) { process.stderr.write(`test-hooks: git ${args.join(' ')} failed: ${r.stderr}\n`); process.exit(2); }
+  };
+  // [id, label, config (null: no fitness.json key template), extra files { rel: text }, remote?, expected line]
+  const withKey = (extra) => Object.assign({ deps: { budget: 0, paths: ['.claude/hooks/*.js'] }, skip: [], template: { empty: EMPTY } }, extra || {});
+  const TP = [
+    ['TP2', 'a scratch tree with one finding fails, the line carries the lift', withKey(), { [FINDING]: '# x\n' }, false,
+      failLine(`${FINDING} is development state`)],
+    ['TP3', 'the same with a hatchery remote skips', withKey(), { [FINDING]: '# x\n' }, true, 'SKIP template: hatchery remote or base line'],
+    ['TP4', 'the same with a base line under docs/design/decisions skips', withKey(),
+      { [FINDING]: '# x\n', 'docs/design/decisions/0001-decanted-from-hatchery.md': '# 0001\n\nHatchery base: 0123456789abcdef0123456789abcdef01234567\n' }, false,
+      'SKIP template: hatchery remote or base line'],
+    ['TP5', 'the same without the template key skips', { deps: { budget: 0, paths: ['.claude/hooks/*.js'] }, skip: [] }, { [FINDING]: '# x\n' }, false,
+      'SKIP template: no template key'],
+    ['TP6', 'an idea a skip entry names passes', withKey({ skip: [SKIP] }), { [IDEA]: '---\ndate: 2026-01-01\nkind: chore\n---\n# Left-pad\n' }, false,
+      'PASS template'],
+    ['TP7', 'a file under docs/handoff/ fails', withKey(), { 'docs/handoff/design.md': '# Design\n' }, false,
+      failLine('docs/handoff/design.md is development state')],
+    ['TP8', 'every directory at its README alone passes', withKey(), {}, false, 'PASS template'],
+    ['TP9', 'empty not a list of strings: fails as a config error', withKey({ template: { empty: 'docs/ideas' } }), {}, false,
+      failLine('config malformed (empty is not a list of strings)')],
+    ['TP10', 'a listed directory that does not exist: fails as a config error', withKey({ template: { empty: [...EMPTY, 'docs/nosuch'] } }), {}, false,
+      failLine('config malformed (docs/nosuch does not exist)')],
+  ];
+  for (const [id, label, cfg, files, remote, want] of TP) {
+    if (!selected(id)) continue;
+    const root = path.join(scratch, `tp-${id}`);
+    const all = Object.assign({ [FIT_CONFIG]: JSON.stringify(cfg) }, ...EMPTY.map((d) => ({ [`${d}/README.md`]: `# ${d}\n` })), files);
+    for (const [rel, text] of Object.entries(all)) {
+      const f = path.join(root, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, text);
+    }
+    tg(root, 'init', '-q');
+    tg(root, 'add', '-A');
+    if (remote) tg(root, 'remote', 'add', 'hatchery', 'https://example.invalid/hatchery.git');
+    const r = templateCheck(root);
+    const got = `${r.status} ${r.rest}`;
+    report(id, label, got === want, `expected ${JSON.stringify(want)}; got ${JSON.stringify(got)}`);
+  }
+}
+
+// ---------- the workshop skill's scripts (group WK; ADR 0031, 0031-template-edits.md section 3) ----------
+// check.js and post-edit-nested.js run in a scratch workshop: a repository whose first commit
+// stands in for the base line, its provenance ADR naming that commit, and an ignored hatchery/
+// clone whose post-edit.js is a stub that prints the cwd it was handed.
+{
+  const WK_IDS = ['WK01', 'WK02', 'WK03', 'WK04', 'WK05', 'WK06', 'WK07', 'WK08', 'WK09', 'WK10', 'WK11'];
+  if (WK_IDS.some(selected)) {
+    const SKILL = path.join(HOOKS, '..', 'skills', 'workshop');
+    const W = path.join(scratch, 'wk-workshop');
+    const wg = (dir, ...args) => {
+      const r = spawnSync('git', ['-C', dir, '-c', 'user.name=hooks-test', '-c', 'user.email=hooks-test@example.invalid',
+        '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
+      if (r.status !== 0) { process.stderr.write(`test-hooks: git ${args.join(' ')} failed: ${r.stderr}\n`); process.exit(2); }
+      return (r.stdout || '').trim();
+    };
+    const put = (root, files) => {
+      for (const [rel, text] of Object.entries(files)) {
+        const f = path.join(root, ...rel.split('/'));
+        if (text === null) { fs.rmSync(f, { force: true }); continue; }
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, text);
+      }
+    };
+    const copy = (rel) => fs.readFileSync(path.join(HOOKS, '..', '..', ...rel.split('/')), 'utf8');
+    const COPIED = ['.claude/hooks/ownership.js', '.claude/hooks/ownership.json', '.claude/hooks/policy.js', '.claude/hooks/imports.js',
+      '.claude/hooks/queue-list.js', '.claude/skills/workshop/check.js', '.claude/skills/workshop/post-edit-nested.js'];
+    fs.mkdirSync(W, { recursive: true });
+    wg(W, 'init', '-q');
+    put(W, Object.assign({ '.gitignore': '/hatchery/\n', '.claude/x.md': 'base text\n', 'docs/ideas/README.md': '# Ideas\n' },
+      ...COPIED.map((rel) => ({ [rel]: copy(rel) }))));
+    wg(W, 'add', '-A');
+    wg(W, 'commit', '-q', '-m', 'base');
+    const B = wg(W, 'rev-parse', 'HEAD');
+    const ADR = 'docs/design/decisions/0001-adopted-from-hatchery.md';
+    const adr = (rows) => `# 0001. Adopted from Hatchery\n\nHatchery base: ${B}\n\n## Departures\n\n| Path | Reason | Carry-back |\n|---|---|---|\n${rows}\n## Consequences\n\nNone.\n`;
+    put(W, { [ADR]: adr('') });
+    wg(W, 'add', '-A');
+    wg(W, 'commit', '-q', '-m', 'adopt');
+    const H = path.join(W, 'hatchery');
+    fs.mkdirSync(H, { recursive: true });
+    wg(H, 'init', '-q');
+    put(H, { '.claude/hooks/post-edit.js': 'let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => { const i = JSON.parse(s); process.stdout.write("stub cwd=" + i.cwd + " file=" + i.tool_input.file_path); });\n' });
+    const check = () => {
+      const r = spawnSync(NODE, [path.join(W, '.claude', 'skills', 'workshop', 'check.js')], { cwd: W, encoding: 'utf8', timeout: 60000 });
+      return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+    };
+    const nested = (payload, cwd) => {
+      const r = spawnSync(NODE, [path.join(SKILL, 'post-edit-nested.js')], { cwd: cwd || W, input: payload, encoding: 'utf8', timeout: 60000 });
+      return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+    };
+    const pay = (file, cwd) => JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Edit', cwd: cwd || W, tool_input: { file_path: file } });
+    const b7 = B.slice(0, 7);
+    const ALL_PASS = 'PASS drift\nPASS prefix\nPASS gate\nworkshop-check: 3 lines, 0 FAIL\n';
+    if (selected('WK01')) {
+      const r = check();
+      report('WK01', 'check.js in a clean workshop: drift, prefix and gate pass, exit 0', r.code === 0 && r.out === ALL_PASS, `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    put(W, { '.claude/x.md': 'edited in the installed copy\n' });
+    if (selected('WK02')) {
+      const r = check();
+      const want = `FAIL drift: .claude/x.md differs from the base line; lift: git checkout ${b7} -- .claude/x.md, or a departure row\nPASS prefix\nPASS gate\nworkshop-check: 3 lines, 1 FAIL\n`;
+      report('WK02', 'check.js: an edited installed copy of a base-owned file fails drift with the lift, exit 1', r.code === 1 && r.out === want, `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    if (selected('WK07')) {
+      const r = nested(pay(path.join(W, '.claude', 'x.md')));
+      const d = parseDecision(r.out);
+      report('WK07', 'post-edit-nested: an edit to the installed copy of a base file names the base\'s file',
+        r.code === 0 && !!d && d.context === 'workshop: installed copy; the base\'s file is hatchery/.claude/x.md', `exit ${r.code}`, r.out);
+    }
+    put(W, { [ADR]: adr('| `.claude/x.md` | the workshop\'s own wording | none: specific to a workshop |\n') });
+    if (selected('WK03')) {
+      const r = check();
+      report('WK03', 'check.js: the same path with a departure row passes drift', r.code === 0 && r.out === ALL_PASS, `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    if (selected('WK11')) {
+      // No row; update.exclude names the directory, which git's :(exclude) pathspec reads as covering it.
+      put(W, { [ADR]: adr(''), '.claude/hooks/policy.json': JSON.stringify({ update: { exclude: ['.claude'] } }) });
+      const r = check();
+      put(W, { [ADR]: adr('| `.claude/x.md` | the workshop\'s own wording | none: specific to a workshop |\n'), '.claude/hooks/policy.json': null });
+      report('WK11', 'check.js: an update.exclude naming a directory covers the paths under it', r.code === 0 && r.out === ALL_PASS, `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    if (selected('WK08')) {
+      const a = nested(pay(path.join(W, '.claude', 'x.md')));
+      const b = nested(pay(path.join(W, '.claude', 'new.md')));
+      const c = nested(pay(path.join(W, 'docs', 'ideas', 'README.md')));
+      report('WK08', 'post-edit-nested: a rowed path, a path absent at the base line and a project-owned path print nothing',
+        a.code === 0 && a.out === '' && b.code === 0 && b.out === '' && c.code === 0 && c.out === '', `outs ${JSON.stringify([a.out, b.out, c.out])}`);
+    }
+    put(W, { 'docs/ideas/2026-01-01-x.md': '---\ndate: 2026-01-01\nkind: chore\n---\n# For the base: a defect\n' });
+    if (selected('WK04')) {
+      const r = check();
+      const want = 'PASS drift\nFAIL prefix: 2026-01-01-x.md; lift: retitle it, an idea for the base is an ordinary idea here\nPASS gate\nworkshop-check: 3 lines, 1 FAIL\n';
+      report('WK04', 'check.js: an idea titled For the base: fails prefix', r.code === 1 && r.out === want, `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    put(W, { 'docs/ideas/2026-01-01-x.md': null });
+    if (selected('WK06')) {
+      const file = path.join(H, '.claude', 'hooks', 'post-edit.js');
+      const r = nested(pay(file));
+      report('WK06', 'post-edit-nested: an edit under hatchery/ is relayed to the base\'s post-edit.js with cwd set to hatchery/',
+        r.code === 0 && r.out === `stub cwd=${H} file=${file}`, `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    if (selected('WK09')) {
+      const r = nested('not json');
+      report('WK09', 'post-edit-nested: a payload it cannot parse prints nothing, exit 0', r.code === 0 && r.out === '', `exit ${r.code}`, r.out);
+    }
+    if (selected('WK10')) {
+      const other = path.join(scratch, 'wk-noclone');
+      fs.mkdirSync(other, { recursive: true });
+      const r = nested(pay(path.join(other, '.claude', 'x.md'), other));
+      report('WK10', 'post-edit-nested: no clone at hatchery/ prints nothing, exit 0', r.code === 0 && r.out === '', `exit ${r.code}`, r.out);
+    }
+    wg(H, 'remote', 'add', 'hatchery', 'https://example.invalid/hatchery.git');
+    if (selected('WK05')) {
+      const r = check();
+      const want = 'PASS drift\nPASS prefix\nFAIL gate: no base checkout at hatchery/\nworkshop-check: 3 lines, 1 FAIL\n';
+      report('WK05', 'check.js: a clone at hatchery/ with a hatchery remote fails the gate', r.code === 1 && r.out === want, `exit ${r.code}, err ${r.err}`, r.out);
+    }
   }
 }
 

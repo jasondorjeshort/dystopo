@@ -17,3 +17,6 @@ This project's own: `wave`, `release`, `sweep`.
 | `finding` | Record, resolve or supersede a finding in `docs/findings/` |
 | `triage` | Read the untriaged files in `docs/ideas/` and write one block each (`Plan:`, `Question:`, `Waits:`); the base's skill verbatim (ADR 0036) |
 | `update-from-hatchery` | Patch the base-owned set in from the `Hatchery base:` line of ADR 0038 by the ownership map and bump it (ADR 0038 holds the departure table) |
+
+`workshop` arrives with every base update (Hatchery ADR 0031, item 6) and is never run here: it
+runs only in the base's workshop, with a Hatchery clone at `hatchery/` under the session root.

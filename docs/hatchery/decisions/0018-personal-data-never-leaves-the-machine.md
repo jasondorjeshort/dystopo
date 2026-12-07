@@ -2,6 +2,8 @@
 
 Date: 2026-10-17
 Status: accepted, superseded in part by 0020 and 0021
+Amended by [0031](0031-template-and-workshop.md), 2026-12-05, by additions only: a never file per
+clone, `privacy-never.txt` in the repository's common git directory, read beside the machine's list.
 
 Item 10, item 6's trailer sentence, item 4's noreply recommendation: [ADR 0020](0020-attribution-trailers-and-the-web-committer.md).
 Item 4's identity rules (the list as the whole set, an empty list switching `identity` off, the

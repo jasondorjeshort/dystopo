@@ -1,7 +1,10 @@
 # 0002. Repository layout for agent-driven projects
 
 Date: 2026-10-11
-Status: accepted, superseded in part by 0014, 0016, 0017, 0023 and 0030
+Status: accepted, superseded in part by 0014, 0016, 0017, 0023, 0030 and 0031
+
+Superseded in part by 0031 (`0031-template-and-workshop.md`), 2026-12-05: a decanted project no
+longer empties `findings/` and `reference/` (Consequences); the template's own rest at their README.
 
 Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: the explanation of the rules
 slot is `docs/hatchery/reference/claude-rules.md`, no longer `.claude/rules/README.md`, which loaded

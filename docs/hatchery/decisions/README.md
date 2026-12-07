@@ -22,12 +22,13 @@ Decisions so far:
   rules, and hooks live; skills, permissions, and continuity by `@docs/HANDOFF.md` import, superseded
   in part by 0014 (handoff), 0016 (the Hatchery records subtree; `CLAUDE.md` as a 40-line
   importing file), 0017 (the three queue directories have no index), 0023 (the 300-line cap is a
-  threshold) and 0030 (the rules slot's explanation moves to the reference subtree). Companion [hook specifications](0002-hook-specs.md) for the
+  threshold), 0030 (the rules slot's explanation moves to the reference subtree) and 0031 (a
+  decanted project empties nothing). Companion [hook specifications](0002-hook-specs.md) for the
   hooks, and [section 3, the usage gate and status line](0002-hook-specs-usage.md).
 - [0004 Adopting the Hatchery practice](0004-adopt-hatchery.md): an existing project takes
   the practice as files from `hatchery/main`, records the base commit in its own ADR, and updates by
-  three-way patch; merging stays the path for decanted projects. (0003 and 0005 are proposals in
-  Hatchery not yet promoted; the numbers stay theirs.) Superseded in part by 0016 (the merging
+  three-way patch; merging stays the path for decanted projects. (0003 and 0005 are proposals
+  not yet promoted, kept in the base's workshop; the numbers stay theirs.) Superseded in part by 0016 (the merging
   sentence, the practice-set table, the fold, the two modes).
 - [0006 Hook policy file](0006-hook-policy-file.md): each project's choices for the hooks
   (who commits and pushes, deletable branches, usage lines, cap exemptions) live in
@@ -101,7 +102,8 @@ Decisions so far:
   Supersedes 0008; supersedes in part 0002, 0004, 0006, 0007, 0009, 0010, 0013. Amended by 0019
   (item 6 and the map sibling: the `Carry-back` column values) and 0028 (the update ends in an
   offer and checks the ideas left to the base). Superseded in part by 0030 (the 40, the 190 and the
-  agreement's 150 warn; the structure checks still fail).
+  agreement's 150 warn; the structure checks still fail) and 0031 (`decant` empties no decisions
+  directory; the migration sibling's per-tree rows may be redacted).
   [no-check: the map and the subtree exist once the ADR is implemented]
 - [0017 Queue directories list on demand](0017-queue-directories-list-on-demand.md):
   `docs/ideas/`, `docs/operator/` and `docs/findings/` keep no per-file index; `node
@@ -112,6 +114,7 @@ Decisions so far:
   edits its README; `docs/design/`, `proposals/` and `reference/` stay written indexes. Contract
   and briefs in [the sibling](0017-queue-list.md). Supersedes in part 0002, 0006, 0007,
   0013. Amended by 0026 (five `ideas` fields, two placement warnings, cases Q14 to Q18).
+  Superseded in part by 0031 (the `decant` steps that delete queue files go).
   [no-check: the script exists once the ADR is implemented]
 - [0018 Personal data never leaves the machine](0018-personal-data-never-leaves-the-machine.md):
   one scan, `.claude/hooks/privacy-scan.js`, read by guard rule 20 on every push from every
@@ -125,6 +128,7 @@ Decisions so far:
   briefs and migration in [the sibling](0018-privacy-scan.md). Amends 0006 (key table);
   adds rows to 0013. Amended by 0019 (the PR trigger fired); superseded in part by 0020
   (the trailer, the noreply recommendation) and by 0021 (item 4's identity rules; item 6's pusher).
+  Amended by 0031 (a never file per clone, read beside the machine's list).
   [no-check: the script exists once the ADR is implemented]
 - [0019 The carry-back channel](0019-carry-back-channel.md): a sibling sends a base
   change as a `carry-back/<slug>` branch cut from a named `hatchery/main` sha and pushed to its
@@ -136,7 +140,9 @@ Decisions so far:
   `git log --grep`; a `carry-back` skill (send and land), fitness check `CB1`; the issue flow
   deferred to the owner's `Waits:`. Amends 0016 (item 6, the column values) and 0018 ("Not
   covered"). Amended by 0028 (how Hatchery finds a request without a diff; the `Base-idea:` line).
-  Superseded in part by 0029 (item 4: a sibling list is kept, on the machine and never tracked).
+  Superseded in part by 0029 (item 4: a sibling list is kept, on the machine and never tracked)
+  and 0031 (the queue, the landing and the filing are the `workshop` skill's, run from the base's
+  workshop).
 - [0020 Attribution trailers and the web committer](0020-attribution-trailers-and-the-web-committer.md):
   the owner allows attribution trailers; a `Claude-Session:` line passes the scan only in a
   message's trailer block with one `claude.ai` link as its value, and stays a hit everywhere else;
@@ -195,7 +201,8 @@ Decisions so far:
   the carried `triage` text lands with seven edits. Formats, reader contract, build order and the
   migration per tree in [the sibling](0026-brainstorm-contract.md). Supersedes in part 0007 and
   0013; amends 0017. Amended by 0028 (the offer after an update, outside the one prompted offer;
-  the title `For the base: `). [no-check: the skill exists once the ADR is implemented]
+  the title `For the base: `). Superseded in part by 0031 (a Migration table's rows: one per kind
+  of tree). [no-check: the skill exists once the ADR is implemented]
 - [0027 The wave lead is withdrawn](0027-wave-lead-withdrawn.md): the pilot failed K1 on every reading and
   the owner withdrew the lead; the `wave-lead` agent, its two hook entries, its sentences, its script with
   group `WL`, the gate's finish-line branch and the status line's ` finish <n>` go, in two steps (text by a
@@ -215,7 +222,8 @@ Decisions so far:
   names it; four defaults the owner can reverse. The exact edits to five skills and the rule file,
   and the check, in [the sibling](0028-update-offer-edits.md). Amends 0026, 0019, 0016 and 0013 by
   additions. Superseded in part by 0029 (a sibling not beside Hatchery is read from the machine's
-  list, not on the owner's word each time; the closing line; the variable `X`).
+  list, not on the owner's word each time; the closing line; the variable `X`) and 0031 (the
+  listing and filing are the base's workshop's; the `Base-idea:` line rides on an empty commit).
 - [0029 The machine's sibling list](0029-machine-sibling-list.md): `~/.claude/hatchery-siblings.txt`,
   one file per machine outside every repository, one directory or clone URL per line, written once
   by a coordinator from the owner's sentence (Hatchery's for any sibling, a project's for its own
@@ -226,7 +234,8 @@ Decisions so far:
   `sibling-list:` line and counts as `not read` on both count lines; a missing file is an empty
   list; the project's closing line checks the list and offers "list this checkout"; the add blocks
   never rewrite a line; not a promised surface; four defaults the owner can reverse. The exact edits to three skills and the check in
-  [the sibling](0029-sibling-list-edits.md). Supersedes in part 0019 (item 4) and 0028.
+  [the sibling](0029-sibling-list-edits.md). Supersedes in part 0019 (item 4) and 0028. Superseded
+  in part by 0031 (the list's reader is the `workshop` skill's queue; "beside the workshop").
 - [0030 Startup context](0030-startup-context.md): in the split shape `docs/HANDOFF.md` points
   at its streams instead of importing them: a marker line, then one generated line per stream (the
   backticked path and the stream's own `Summary: <state>; <clause>` line, four state words, an
@@ -242,3 +251,31 @@ Decisions so far:
   loses its "Why" column to a reference entry. Contract, messages, the checks changed, skill text
   and migration in [the sibling](0030-handoff-map.md). Supersedes in part 0002, 0013, 0014, 0015,
   0016, 0022, 0023. [no-check: the script and the moved files exist once the ADR is built]
+- [0031 The template and its workshop](0031-template-and-workshop.md): Hatchery carries a file
+  only when a project receives it and reads or runs it (three tests: path, reader, subject); what
+  records, plans or performs the development of the base lives in the base's workshop, a repository
+  around the base's clone; the template's own queue, findings, reference, proposals and decisions
+  directories rest at their README alone and its handoff is a fixed text, kept so by the fitness
+  check `TP1 template` (a key in `fitness.json`, three lifts), so `decant` and `adopt-hatchery`
+  delete and reset nothing; no record path changes, so no tree migrates; Redact as a third kind of
+  edit to a record (a tree's name, an account or a machine fact leaves a shipped record under a
+  marker line, a migration row only once its tree has executed it), with the redactions it
+  authorises; the base's side (the change procedure, the sibling queue, landing, filing) ships as
+  one gated skill, `workshop`, and leaves `triage` and `carry-back`; the `Base-idea:` line rides on
+  an empty commit; a new Migration table has one row per kind of tree; a never file per clone,
+  `privacy-never.txt` in the common git directory, read beside the machine's list and silent on
+  the three commit-message lines a sibling reads, what is listed being the owner's action; the
+  template is pushed from a session started in its own clone until two deferred changes are
+  built. The edits and the three contracts in [the sibling](0031-template-edits.md). Supersedes
+  in part 0002, 0016, 0017, 0019, 0026, 0028 and 0029; amends 0018. Superseded in part by 0034
+  (where the base is pushed from).
+  [no-check: the skill, the check and the reference entry exist once the ADR is built]
+- [0034 The base is pushed from its workshop's sessions](0034-push-from-the-workshop.md): the two
+  changes ADR 0031 deferred are built (rule 20 scans a nested repository under its own privacy
+  section alone; the pusher follows another repository by its own rules), so the base is pushed
+  by a fresh pusher from a session rooted in its workshop, under the base's own check list, scan
+  and policy, and no session is started in its clone; the guard and the pusher's section that
+  judge the push are the workshop's installed copies, one update behind; a hook change is public
+  before its first live run; a lift for such a push is an entry in the base's own policy file;
+  the reviewer still reads every commit for names. Supersedes in part 0031. (0032 and 0033 are a
+  workshop's numbers.)

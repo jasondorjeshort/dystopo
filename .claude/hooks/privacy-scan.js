@@ -29,6 +29,11 @@
 // else USERPROFILE, one literal per line, "#" comments, absent is empty, unreadable is exit 2:
 // privacy-never.txt (more literals for the word class) and privacy-allow.txt (literals that lift
 // word, host and home hits without entering the tracked policy).
+// This clone's never file (ADR 0031 section 4): privacy-never.txt in `git rev-parse --git-common-dir`
+// of the repository scanned, same format, more word literals after the owner's; absent (or --text
+// outside any repository) is empty, unreadable is exit 2. Its literals alone are lifted on the name
+// token of a full-grammar Carry-back:, Carry-back declined: or Base-idea: line of a commit message,
+// any line, the subject included; the machine's literals never are.
 // Attribution (ADR 0020, superseding ADR 0018 item 10): a `Claude-Session:` line in a commit
 // message's trailer block passes when its value is one claude.ai link (the link stays a session hit
 // everywhere else); GitHub's web-flow committer passes as committer, never as author or tagger, and
@@ -192,23 +197,43 @@ const clip = (s) => (s.length > MATCH_CAP ? `${s.slice(0, MATCH_CAP - 3)}...` : 
 const veil = (s) => (s.length > 8 ? `${s.slice(0, 8)}...` : s);
 const liftKey = (s) => s.replace(/\.+$/, '').toLowerCase();
 
-// The owner's literal files under <home>/.claude/: [] when absent; throws when unreadable.
-function ownerList(name) {
-  const home = process.env.HOME || process.env.USERPROFILE;
-  if (!home) return [];
-  const file = path.join(home, '.claude', name);
+// A literal file: one per line, "#" comments, a leading byte-order mark dropped. [] when absent;
+// throws "read <shown> (<code>)" when unreadable.
+function literalFile(file, shownAs) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
     if (e.code === 'ENOENT') return [];
-    throw cannot(`read ~/.claude/${name} (${e.code || e.message})`);
+    throw cannot(`read ${shownAs} (${e.code || e.message})`);
   }
   return text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter((t) => t !== '' && !t.startsWith('#'));
+}
+// The owner's literal files under <home>/.claude/.
+function ownerList(name) {
+  const home = process.env.HOME || process.env.USERPROFILE;
+  if (!home) return [];
+  return literalFile(path.join(home, '.claude', name), `~/.claude/${name}`);
+}
+// This clone's never file: privacy-never.txt in the git common dir of the repository g names, so a
+// linked worktree reads its main checkout's file. [] with no g, and for text outside any repository
+// or without git (git's message read in the C locale).
+function cloneList(g, text) {
+  if (!g) return [];
+  const r = gitRead(g, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { env: { LC_ALL: 'C', LANGUAGE: '' } });
+  if (!r.ok) {
+    if (text && /not a git repository|\bENOENT\b/i.test(r.err)) return [];
+    throw cannot(`find the git common dir (${r.err})`);
+  }
+  const file = `${r.out.trim()}/privacy-never.txt`;
+  return literalFile(file, file);
 }
 
 // Everything a scan needs from the policy and the machine: { allow, userAllow, identities, words,
 // notices, said }. allow (privacy.allow) lifts a hit of any class; userAllow (privacy-allow.txt)
-// lifts word, host and home hits. Both hold lift keys (lower-cased, trailing dots dropped).
-function scanSetup(privacy) {
+// lifts word, host and home hits. Both hold lift keys (lower-cased, trailing dots dropped). words:
+// [{ re, clone }], clone true for a literal only this clone's never file holds. g: the repository
+// scanned (cloneList; text: g is the --text cwd).
+const CLONE_LINE = 'a privacy-never.txt line of this clone';
+function scanSetup(privacy, g, text) {
   const notices = [];
   const allow = new Set((privacy.allow || []).map(liftKey));
   const userAllow = new Set(ownerList('privacy-allow.txt').map(liftKey));
@@ -220,6 +245,7 @@ function scanSetup(privacy) {
   }
   literals.push(['the host name', os.hostname()]);
   for (const t of ownerList('privacy-never.txt')) literals.push(['a privacy-never.txt line', t]);
+  for (const t of cloneList(g, text)) literals.push([CLONE_LINE, t]);
   const seen = new Set();
   const words = [];
   for (const [from, lit] of literals) {
@@ -227,7 +253,7 @@ function scanSetup(privacy) {
     if (low === '' || seen.has(low)) continue;
     seen.add(low);
     if (lit.length < 3) { notices.push(`${from} is shorter than 3 characters and is skipped`); continue; }
-    words.push(new RegExp(`(?<!\\w)${escapeRe(lit)}(?!\\w)`, 'giu'));
+    words.push({ re: new RegExp(`(?<!\\w)${escapeRe(lit)}(?!\\w)`, 'giu'), clone: from === CLONE_LINE });
   }
   return { allow, userAllow, identities, words, notices, said: new Set() };
 }
@@ -286,6 +312,7 @@ function addresses(text) {
 // The hits in one line of text, appended to out. opts.transcript: run the transcript class.
 // opts.policyLine: an added line of POLICY_PATH, where a listed identity's address passes.
 // opts.trailer: a line of a commit message's trailer block, where SESSION_TRAILER is no session hit.
+// opts.exempt: [start, end) of a sibling's name token (siblingToken), where a clone literal passes.
 function lineHits(text, where, commit, c, out, opts) {
   const add = (cls, match, key) => push(out, c, cls, where, commit, match, key);
   for (const { addr, before } of addresses(text)) if (!emailOk(addr, before, c, opts.policyLine === true)) add('email', addr);
@@ -314,7 +341,12 @@ function lineHits(text, where, commit, c, out, opts) {
     const token = text.slice(a, b);
     add('host', token, (token.slice(0, m.index - a) + token.slice(m.index - a + m[0].length)).replace(/^-+|-+$/g, ''));
   }
-  for (const re of c.words) for (const m of text.matchAll(re)) add('word', m[0]);
+  const ex = opts.exempt;
+  for (const w of c.words) {
+    for (const m of text.matchAll(w.re)) {
+      if (!(w.clone && ex && m.index >= ex[0] && m.index + m[0].length <= ex[1])) add('word', m[0]);
+    }
+  }
   const sessionOk = opts.trailer === true && SESSION_TRAILER.test(text);
   if (TRAILER.test(text) && !sessionOk) add('session', text.trim());
   for (const m of sessionOk ? [] : text.matchAll(URL_RE)) {
@@ -353,6 +385,19 @@ function diffPath(l) {
   const q = /^"a\/((?:[^"\\]|\\.)*)" "b\/((?:[^"\\]|\\.)*)"$/.exec(rest);
   if (q) return unquotePath(`"${q[2]}"`);
   return rest.slice(rest.length - (rest.length - 5) / 2);
+}
+
+// The lines ADRs 0019 and 0028 promise to siblings, each naming a sibling's repository in group 1
+// (ADR 0031 section 4), anchored and in full; the decline's reason after the name stays scanned.
+const SIBLING_LINES = [
+  ['Carry-back: ', /^Carry-back: (\S+) carry-back\/\S+ at [0-9a-f]{40}$/],
+  ['Carry-back declined: ', /^Carry-back declined: (\S+) carry-back\/\S+ at [0-9a-f]{40}: /],
+  ['Base-idea: ', /^Base-idea: (\S+) docs\/ideas\/\S+$/],
+];
+// The name token of a sibling line as [start, end), or null.
+function siblingToken(l) {
+  for (const [pre, re] of SIBLING_LINES) { const m = re.exec(l); if (m) return [pre.length, pre.length + m[1].length]; }
+  return null;
 }
 
 // The indices of a message's trailer block: its last paragraph when that is not the first (the
@@ -586,7 +631,8 @@ function computePush(g, refs, remote, pre, c) {
     personHits(k.an, k.ae, `${s7} author`, k.sha, c, hits);
     personHits(k.cn, k.ce, `${s7} committer`, k.sha, c, hits, true);
     const trailers = new Set(trailerBlock(k.message));
-    k.message.forEach((l, i) => lineHits(l, `${s7} message`, k.sha, c, hits, { transcript: true, trailer: trailers.has(i) }));
+    k.message.forEach((l, i) => lineHits(l, `${s7} message`, k.sha, c, hits,
+      { transcript: true, trailer: trailers.has(i), exempt: siblingToken(l) }));
     for (const a of k.lines) lineHits(a.text, `${s7} ${a.file}:${a.n}`, k.sha, c, hits, { transcript: true, policyLine: a.file === POLICY_PATH });
     for (const p of k.files) {
       const where = `${s7} file ${p}`;
@@ -621,7 +667,7 @@ function scanPush(g, refs, remote, privacy, pre) {
   if (!cache.has(key)) {
     let r;
     try {
-      const c = scanSetup(privacy);
+      const c = scanSetup(privacy, g);
       r = Object.assign(computePush(g, refs, remote, pre, c), { notices: c.notices, error: null });
     } catch (e) {
       if (!(e instanceof ScanError)) throw e;
@@ -633,9 +679,10 @@ function scanPush(g, refs, remote, privacy, pre) {
 }
 
 // The --text scan: each line of text as an added line under <file>:<n>. { lines, hits, notices, error }.
-function scanText(text, file, privacy) {
+// g: the repository whose never file applies (the CLI's cwd); none without it.
+function scanText(text, file, privacy, g) {
   let c;
-  try { c = scanSetup(privacy); } catch (e) {
+  try { c = scanSetup(privacy, g, true); } catch (e) {
     if (!(e instanceof ScanError)) throw e;
     return { lines: 0, hits: [], notices: [], error: e.message };
   }
@@ -714,7 +761,7 @@ function main() {
     try { text = fs.readFileSync(o.text, 'utf8'); } catch (e) {
       return emit({ notices: [], hits: [], error: `read ${o.text} (${e.code || e.message})` }, o.json);
     }
-    const r = scanText(text, o.text, privacy);
+    const r = scanText(text, o.text, privacy, context(process.cwd()));
     return emit({ count: r.lines, unit: 'lines', hits: r.hits, notices: r.notices, error: r.error }, o.json);
   }
   const g = context(process.cwd());

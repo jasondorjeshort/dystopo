@@ -80,6 +80,8 @@ resume pointers are this project's.
 
 - Never write procedure, rationale or history here. The log in `docs/PLANNING.md` has the history;
   ADRs have the why; skills have the steps.
+- Once step 5 has committed, the session can end: a brainstorm does not need it kept open, and a
+  fresh session runs `/brainstorm` as well.
 - Public places only; local pack names are aliases (the `wave` skill, Coordinator rules, Privacy at the coordinator too).
 - A fresh session must be able to resume from this file and the files it names: if you needed to
   know something to continue, it is here or one pointer away.

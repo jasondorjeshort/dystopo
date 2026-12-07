@@ -1,7 +1,11 @@
 # 0026. The brainstorm offer: a skill of its own, entries on existing ideas, a rest pile
 
 Date: 2026-11-22
-Status: accepted
+Status: accepted, superseded in part by 0031
+Superseded in part by [0031](0031-template-and-workshop.md), 2026-12-05: the rows of a Migration
+table. A new record has one row per kind of tree; a row may name one tree by its role only where no
+such row can carry the instruction, and is redacted once that tree has executed it. The five
+columns stand, and so do the rows of this record's own table until each is executed.
 Amended by [0028](0028-brainstorm-after-update.md), 2026-11-25, by additions only: an offer after
 every update from the base, outside the one prompted offer of item 2, in two groups; the title
 `For the base: ` on an idea a project leaves to the base. Every item below stands.

@@ -24,7 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { parse, SUBST } = require('./shell-parse');
-const { load, loadSection, matches, integrateLimits } = require('./policy');
+const { load, loadSection, matches, integrateLimits, DEFAULTS } = require('./policy');
 
 // git options that come before the subcommand and take a separate value.
 const GLOBAL_OPTS_WITH_VALUE = new Set([
@@ -314,7 +314,8 @@ function deletable(names, dir, { policy }) {
 // to the scan's git.
 const REPO_ENV = /^(GIT_DIR|GIT_WORK_TREE|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+)$/;
 // Other variables that move where git finds a repository's parts. The scan's git is not given them,
-// so a push line that sets one keeps the guard's own privacy section (privacyFor).
+// so a push line that sets one is judged by privacyFor: the guard's own repository keeps its section,
+// another repository is refused.
 const REPO_LOCATE = /^GIT_(COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|INDEX_FILE|NAMESPACE|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/i;
 
 // The repository and config a push invocation acts on, as the scan's context { dir, pre, env, key,
@@ -361,6 +362,10 @@ function revParse(scan, g, ...args) {
   return t === '' ? null : t;
 }
 const commonDir = (scan, g) => revParse(scan, g, '--path-format=absolute', '--git-common-dir');
+// Two paths name one directory by spelling: resolved, slashes one way, case folded on Windows. Used
+// only where dirId has no answer.
+const normPath = (p) => { const r = path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? r.toLowerCase() : r; };
+const samePath = (a, b) => normPath(a) === normPath(b);
 // A context for dir alone: no global options, and none of git's repository variables.
 function plainContext(dir) {
   const env = Object.assign({}, process.env);
@@ -371,50 +376,53 @@ function plainContext(dir) {
 // git common dir (with the push's own --git-dir, --work-tree and environment), never its work tree,
 // compared by dirId, so a worktree of this guard's own repository however its gitdir is spelled, or
 // its commits pushed through another work tree, is this repository and takes the loaded policy's
-// section. A push in another repository takes its work tree's .claude/hooks/policy.json as well
-// (from: that file), only when a plain rev-parse at that top-level names the top-level itself and
-// the same common dir (the work tree is that repository's own, not a subdirectory or another
-// repository's tree), as a session there would add its own: allow the union of the lists,
-// identities the union of the { name, email } pairs (the email lower-cased; the guard's first).
-// Only the lists that file sets count (loadSection: never the defaults); a file without either is
-// the guard's section alone, and a privacy key other than these two is the guard's own. That
-// section malformed or the file unreadable is an error naming it. Any directory that cannot be
-// identified, and a line that sets a REPO_LOCATE variable (the scan's git would not see it), keep
-// the guard's own section.
+// section, a line that sets a REPO_LOCATE variable included. Every other push fails closed unless its
+// own policy can be established: when either common dir has no identity, their paths are compared
+// instead (normPath), equal paths being this repository and different ones an error (the push cannot
+// be shown to be this repository's); so is a push in another repository whose line sets a
+// REPO_LOCATE variable (the scan's git would not see it) or whose work tree is not its own (a plain
+// rev-parse at that top-level must name the top-level itself and the same common dir: not a
+// --work-tree subdirectory or parent, nor a repository without a work tree). That repository's
+// top-level holding .claude/hooks/policy.json: scanned under that file's privacy section alone
+// (from: that file), as a session started there loads it: the base defaults with the keys that
+// section sets (loadSection reads the section only, its other keys unread), so nothing of the
+// guard's allow or identities reaches that push. That section malformed or the file unreadable is an
+// error naming it; no file there keeps the guard's own section (the row's limit).
+const NOT_OWN_TOP = 'confirm the pushed repository\'s own top-level (a --work-tree, or a work tree, that is not its own); ' +
+  'push it with git -C <its top-level> and no --work-tree';
 function privacyFor(scan, g, policy) {
   const own = { privacy: policy.privacy, from: null };
-  if (g.locates) return own;
   const pushed = commonDir(scan, g);
   const mine = commonDir(scan, plainContext(path.resolve(__dirname, '..', '..')));
   const pushedId = pushed === null ? null : dirId(pushed);
   const mineId = mine === null ? null : dirId(mine);
-  if (pushedId === null || mineId === null || pushedId === mineId) return own;
+  if (pushedId === null || mineId === null) {
+    // No inode to compare (or unreadable): the paths decide, and only an equal pair is this repository.
+    if (pushed !== null && mine !== null && samePath(pushed, mine)) return own;
+    return { error: 'identify the pushed repository (its git common dir, or this repository\'s, has no readable identity and the paths differ), so its own policy cannot be established' };
+  }
+  if (pushedId === mineId) return own;
+  if (g.locates) {
+    return { error: 'establish the pushed repository\'s own policy: the line sets a repository-locating variable (GIT_INDEX_FILE, ' +
+      'GIT_COMMON_DIR and the like) on a push of another repository; push it with git -C <its top-level> and none of them' };
+  }
   const top = revParse(scan, g, '--show-toplevel');
   const topId = top === null ? null : dirId(top);
-  if (topId === null) return own;
+  if (topId === null) return { error: NOT_OWN_TOP };
   const plainTop = revParse(scan, plainContext(top), '--show-toplevel');
-  if (plainTop === null || dirId(plainTop) !== topId) return own;
+  if (plainTop === null || dirId(plainTop) !== topId) return { error: NOT_OWN_TOP };
   const plain = commonDir(scan, plainContext(top));
-  if (plain === null || dirId(plain) !== pushedId) return own;
+  if (plain === null || dirId(plain) !== pushedId) return { error: NOT_OWN_TOP };
   const file = path.join(top, '.claude', 'hooks', 'policy.json');
   const theirs = loadSection(file, 'privacy');
   if (theirs.error) return { error: `load the pushed repository's own policy (${theirs.error})` };
-  const p = theirs.section;
-  if (p === null || (p.allow === undefined && p.identities === undefined)) return own;
-  const ours = policy.privacy;
-  const allow = [...new Set([...(ours.allow || []), ...(p.allow || [])])];
-  const seen = new Set();
-  const identities = [];
-  for (const i of [...(ours.identities || []), ...(p.identities || [])]) {
-    const k = JSON.stringify([i.name.trim(), i.email.trim().toLowerCase()]);
-    if (!seen.has(k)) { seen.add(k); identities.push(i); }
-  }
-  return { privacy: Object.assign({}, ours, { allow, identities }), from: file };
+  if (theirs.source === null) return own;
+  return { privacy: Object.assign({}, DEFAULTS.privacy, theirs.section || {}), from: file };
 }
 
 // What the scan finds in what this push sends: { hits, from } or { error }; from is the pushed
-// repository's policy file when its privacy section was unioned (privacyFor), else null. scan is
-// the required module.
+// repository's policy file when the scan ran under that file's privacy section alone (privacyFor),
+// else null. scan is the required module.
 function privacyCheck(scan, inv, policy) {
   const g = gitContext(inv);
   if (g.error) return g;
@@ -431,9 +439,10 @@ function privacyCheck(scan, inv, policy) {
   }
   return Object.assign(scan.scanPush(g, src.refs, src.remote, pr.privacy), { from: pr.from });
 }
-// Rule 20's addition to the hit advice when the pushed repository's own privacy section was unioned.
-const unionedNote = (file) => `Scanned under this repository's privacy section and ${file}'s, unioned: a lift for ` +
-  `these commits goes in ${file}; privacy-scan.js run by hand reads only one of the two.`;
+// Rule 20's addition to the hit advice when the scan ran under the pushed repository's own section.
+const aloneNote = (file) => `Scanned under ${file}'s privacy section alone, as a session in that repository scans, ` +
+  `not this repository's: a lift for these commits goes in ${file}; node .claude/hooks/privacy-scan.js run inside ` +
+  'that repository reads the same section.';
 const SHARED_LINE = 'The push shares its line with another git command; the scan reads only commits that exist when it runs. ' +
   'Run the push on a line of its own.';
 const scanFailed = (reason) => `The scan could not read what this push sends (${reason}); no push leaves without it. ` +
@@ -534,7 +543,7 @@ const RULES = [
         'placeholder and fold the edit into the unpushed commit (amend, or reset --soft and one new commit). A false ' +
         'positive is the owner\'s: ask the user, then an entry in privacy.allow (a non-personal literal) or ' +
         '~/.claude/privacy-allow.txt (the owner\'s own value), from the main session. Nothing in a brief lifts this. ADR 0018.' +
-        (s.from ? ` ${unionedNote(s.from)}` : '');
+        (s.from ? ` ${aloneNote(s.from)}` : '');
     },
   },
   {

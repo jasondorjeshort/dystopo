@@ -26,8 +26,10 @@ proposal; major choices arrive here through the `proposal` skill. From the Hatch
    failure modes, and every deferred item with the trigger that revives it. Consequences include the
    costs, not only the benefits. Rejected alternatives stay, each with its reason. An incompatible
    change to a surface other trees or tools read (Hatchery's ADR 0013 lists the base's) carries a
-   Migration table, one row per tree: Tree, Arrives by update, The project edits, When, Check
-   (Hatchery's ADR 0026).
+   Migration table: Tree, Arrives by update, The project edits, When, Check (Hatchery's ADR 0026).
+   One row per kind of tree (decanted, adopted, on a base older than a named commit); where no such
+   row can carry an instruction one tree needs, a row may name that tree by its role, without its
+   internals, and is redacted once executed (Redact, below; Hatchery's ADR 0031).
 4. If anything exceeds 150 lines (specs, tables), put it in a sibling file `NNNN-<topic>.md` and link
    it from the ADR.
 5. Index: add a row to `docs/design/decisions/README.md`. If the decision came from a section of
@@ -49,3 +51,15 @@ proposal; major choices arrive here through the `proposal` skill. From the Hatch
 
 Only for tables the ADR itself says are living. Edit the table, nothing else, and say so in the
 commit message.
+
+## Redact
+
+A third kind of edit to a record, beside Supersede and Amend (Hatchery's ADR 0031, item 4): a
+tree's name, an account or a fact about a machine leaves the body of a shipped record; the line
+`[redacted: <what kind of text>; ADR NNNN]` replaces it; an ADR authorises each redaction by
+naming the file and the lines; nothing else in the body changes. A migration row is redacted only
+after the tree it names has executed it, shown by the row's own check or stated end state run in
+that tree's checkout; a pending row stays as it reads.
+
+In a table, the marker fills the row's first cell and the other cells stay empty, so the table
+holds: `| [redacted: <what kind of text>; ADR NNNN] | | |`.

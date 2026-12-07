@@ -1,7 +1,11 @@
 # 0016. Base-owned and project-owned files: an update touches nothing the project wrote
 
 Date: 2026-10-17
-Status: accepted, superseded in part by 0030
+Status: accepted, superseded in part by 0030 and 0031
+
+Superseded in part by 0031 (`0031-template-and-workshop.md`), 2026-12-05: `decant` no longer empties
+`docs/design/decisions/` to its README (the migration sibling's line on its step 9); the template's
+own rests there. That record also authorises the redaction of the migration sibling's per-tree rows.
 
 Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: `CLAUDE.md`'s 40 lines, the 190
 it loads and the agreement's 150 (`A1`) are guidelines that print a `WARN`; `--claude-check` still

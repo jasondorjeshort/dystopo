@@ -1,7 +1,12 @@
 # 0019. The carry-back channel: a sibling-hosted branch, landed as a fresh base commit
 
 Date: 2026-10-18
-Status: accepted, superseded in part by 0029
+Status: accepted, superseded in part by 0029 and 0031
+Superseded in part by [0031](0031-template-and-workshop.md), 2026-12-05: the base's side is run
+from the base's workshop by the `workshop` skill. In item 1 the idea file is written in the
+workshop's `docs/ideas/`; item 4's queue and item 5's Land leave `triage` and `carry-back` for that
+skill and read the checkouts beside the workshop. The commit forms, the send, the departure row and
+item 8 stand.
 Superseded in part by [0029](0029-machine-sibling-list.md), 2026-11-25: item 4's "No sibling list is
 kept anywhere; the base line is the test" becomes "no sibling list is tracked anywhere": the base
 line is still the test for a checkout beside Hatchery, and a list on the machine, outside every
