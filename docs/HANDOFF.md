@@ -1,19 +1,19 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-07, after wave 56's re-plan, by the main session in the main checkout (the planning session; wave 55 was closed from the second clone)
+Updated: 2026-12-07, wave 56 launched, by the main session in the main checkout
 Resume: this file, `docs/reference/machines.md`, the `wave` and `brief` skills, the board `docs/TASKS.md` (Wave 56, Queued for later waves, the carried map-data section), the last closed wave's record `docs/tasks/wave-55.md`.
 
 ## Now
 
-- **Wave 56 is planned, reviewed and not launched.** The owner, 2026-12-07: "Hold off implementation for next session." It is a second map-focused release: T468, T469, T471, T472 (long routes inside one held area, from the owner's v0.1.55 report), and the store lane T444c, T443c, T443d. Two Fable critics ran (`launch after edits` both); every objection is answered in the entries and the wave paragraph. About 15.5 of allowance.
+- **Wave 56 launched 2026-12-07** (the owner: "Lets execute wave 56"), one Gradle agent at a time on this 48 GB PC: the v0.1.55 debug APK is at `out/apk/dystopo-v0.1.55-alpha-debug.apk` (chore done; live viewer on 8765 restarted, PID in `out/coordinator-pids.txt`); T468's implementer runs in `dystopo-wt/T468`. It is a second map-focused release: T468, T469, T471, T472 (long routes inside one held area, from the owner's v0.1.55 report), and the store lane T444c, T443c, T443d. Two Fable critics ran (`launch after edits` both); every objection is answered in the entries and the wave paragraph. About 15.5 of allowance.
 - **Queued for later waves** (a new board section): T470, Settings as a screen (high); wildfire, smoke and weather, a first pass (medium-high, no longer earmarked for wave 57).
 - The 7-day meter read 13% (resets 2026-12-10); no 5-hour meter shown. Wave 55 is closed (v0.1.55-alpha published); the second clone's session needs nothing from this one.
 - Live task branches: the older held `T402` and `T412` (origin pruned 2026-12-07). Two worktrees still stuck (Next 4).
 
 ## Next
 
-1. Launch wave 56 by the board's order, one Gradle-using agent at a time: a chore builds the v0.1.55 debug APK from tag `v0.1.55-alpha` (T444c's downgrade run); T468 and T472 first (Opus implementers, `brief` skill); then T469, T471; the store lane T444c, T443c, T443d in series. Re-read each entry's line references against `main` in its brief.
+1. Run wave 56 in series, one Gradle-using agent at a time (implementer, verifier, merge, next): T468 (running), T472, T469, T471, then the store lane T444c, T443c, T443d. Re-read each entry's line references against `main` in its brief.
 2. At T472's merge: update `docs/findings/2026-10-26-routing-graph-build-runs-out-of-memory-on-the-phone.md`; ask the owner to retry the long bike route in their large area.
 3. Pre-wave chores done 2026-12-07: findings `docs/findings/2026-12-07-emulator-faults-at-the-wave-55-close-sweep.md` and `docs/findings/2026-12-07-tilecache-await-ready-test-times-out-under-load.md` (cfcd3331); triage of 79 ideas and the ADR scan (7f928677: 37 Plans, 42 owner Questions, six scan chores). The triage's nine brainstorm candidates were not filed.
 4. After the next restart of this PC: re-run `worktree-remove.ps1` on `dystopo-wt/T442` and `w55-gate` (exit 4, holder unnamed), then `branch -d task/T442`; the empty `dystopo-wt/T223` and the loose scratch files at `dystopo-wt/`'s top can go [no-check: sibling folders].
