@@ -79,7 +79,7 @@ total=$(wc -l < "$T/board0.md")
 for nn in $(seq "$first" "$last"); do
   r=$(awk -v nn="$nn" -v total="$total" '
     /^## / { if (a && !b) { if ($0 ~ ("after wave " nn "([^0-9]|$)")) next; b = NR - 1 }
-             if (!a && $0 ~ ("^## Wave " nn "( |$)")) a = NR }
+             if (!a && $0 ~ ("^## Wave " nn "( |:|$)")) a = NR }
     END { if (a) print a, (b ? b : total) }' "$T/board0.md")
   [ -n "$r" ] || { echo "note: no heading for wave $nn"; continue; }
   read -r a b <<< "$r"
