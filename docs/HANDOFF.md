@@ -1,19 +1,19 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-06, at commit 78792d19, by the main session in the second PC's clone `dystopo 2`, T467 running before the v0.1.55 release [no-check: a sibling folder]
+Updated: 2026-12-07, at commit 1c759121, by the main session in the second PC's clone `dystopo 2`, the gate rerun before the v0.1.55 release [no-check: a sibling folder]
 Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skill (A hold on main), the `sweep` and `release` skills, the board `docs/TASKS.md` (wave 55, T467, "The second half, re-planned 2026-12-05" and its Round 2 paragraph), the last closed wave's record `docs/tasks/wave-54.md`.
 
 ## Now
 
 - **This clone's session coordinates wave 55** on the owner's account; the 7-day meter read 89% (hold 97, resets 2026-12-10), no 5-hour meter shown. The wave 56 session (the first PC) may also push `main`: run `main-news.sh` before every merge.
 - **The closing sweep was red** (`out/sweep-20261206-w55` in the `dystopo` clone, main 951484cb, 210 min [no-check: gitignored]): `features-sky` `sky-agree` (the known Flying spread, the same values v0.1.54 shipped with; the owner: rule it known by hand again) and `two-maps`. The counted rerun (`-rerunA`, `-EmuLimitGB 16`, peak 12.2 GB, no guard stop) is red on two product checks: `T356:download-skip` (`inPacks` 0) and `T340:same-source` (the Panorama names the map viewed earlier). The owner chose "fix, then release" tonight.
-- **T467 runs** (an Opus implementer, brief `out/wave55/T467-implementer-brief.md` here [no-check: gitignored], worktree `dystopo-wt/T467` of the `dystopo` clone, emulator console 5650, sweep ports base 8970). **A hold on `main` stands** (`hold/main` cfba1ef2, set by this session for the release; clear, push, set again for this session's own pushes).
-- Merged this session: through T443j (ec09166a). Live task branches: the older held `T402` and `T412`, and `T467`.
+- **T467 merged** (a12c9d7a, logged 1c759121). **The gate's counted rerun runs** (a Sonnet agent, `out/sweep-20261207-w55-gate` in the `dystopo` clone, 9 parts, `-EmuLimitGB 16`, about 3 h [no-check: gitignored]). The 7-day meter reached 97; **a grant for the 7-day meter** (the owner, 2026-12-07: "Grant 7d until release") in `~/.claude/usage-gate-overrides/2026-12-07-dystopo-v0155-release.json`, until 2026-12-07 18:00 MST: delete it once the release is published. **A hold on `main` stands** (`hold/main` 91b8e7b0, set by this session for the release; clear, push, set again for this session's own pushes).
+- Live task branches: the older held `T402` and `T412`; `task/T467` and its worktree await the cleanup chore.
 
 ## Next
 
-1. On T467's report: a Sonnet verifier (`-Only two-maps` again on a fresh emulator, `check`), merge, then the gate's counted rerun per the `wave` skill (Close, step 3: `sweep-parts.py --range 951484cb..<main after T467> --red two-maps,features-sky --rerun-of out/sweep-20261206-w55`); green with sky-agree ruled known by hand: the `release` skill from the `dystopo` clone, tag `v0.1.55-alpha` (cut the CHANGELOG under `## Unreleased` as 0860fe64 did; `-Prev` for notes: this sweep). Clear the hold when published or abandoned, then `tools/startup-judged.json` `lastClose` 55 (startup skipped, `judged` unchanged).
+1. On the gate's report: green, with sky-agree ruled known by hand: the `release` skill from the `dystopo` clone, tag `v0.1.55-alpha` (cut the CHANGELOG under `## Unreleased` as 0860fe64 did; `-Prev` for notes: this sweep). Clear the hold when published or abandoned, then `tools/startup-judged.json` `lastClose` 55 (startup skipped, `judged` unchanged).
 2. Emulator lane after the release: T443e (brief to rebuild from the `brief` skill), T444c, then round 2's series to the cut line after T445. Two Gradle agents, one always without an emulator; `-Out` on every `verify-task.ps1` run.
 3. The allowance: 89 of 97 leaves about six tasks before the reset (1.0 a task); cut T458 first.
 4. Known on this PC, not yet fixed: a verify worktree's `upgrade` and `update` fail on the release APK's signing key; `features` on a kept AVD fails four steps when a second pack covers Paradise; two-maps' emulator peaked 14.1 GB in the closing sweep, 12.2 GB in the rerun; add to the closing-sweep finding.
