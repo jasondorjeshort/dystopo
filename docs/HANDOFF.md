@@ -22,7 +22,7 @@ Resume: this file, `docs/reference/machines.md`, the `wave` and `brief` skills, 
 ## Waiting on user
 
 - **v0.1.55-alpha on your phone:** an area download interrupted (kill the app, airplane mode) resumes with nothing fetched twice. Still open: v0.1.54's Main roads only, and search in a place browsed but not downloaded. (Long routes in a large area: answered, fails; T472.)
-- **42 idea Questions** from the 2026-12-07 triage: `node .claude/hooks/queue-list.js ideas --status question`; fill in `Answer:` when you like, none blocks wave 56.
+- **44 idea Questions** (42 from the 2026-12-07 triage): `node .claude/hooks/queue-list.js ideas`, rows marked `question`; fill in `Answer:` when you like, none blocks wave 56.
 - **For the base: 10 kept here.** The base's queue reads this checkout if it sits beside the base's workshop; if it does not, say "list this checkout" once.
 - **This PC's startup budget** (a chore, `dorje-pc`) needs the PC otherwise idle for about an hour before wave 56's close: say when. Still open: the tile-host letter, the flight's diagnostic report, wireless adb.
 
