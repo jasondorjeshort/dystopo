@@ -360,6 +360,10 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
                 _, du = dev.runas("du -sk cache/sources 2>/dev/null; rm -rf cache/sources; true")
                 table["sourceCacheClearedKb"] = int(du.split()[0]) if du.split() and du.split()[0].isdigit() else 0
             dev.restart()
+            if i == 0:  # T467: the tile cache again, now the network is off: the clear above runs while the app is online,
+                # and a tile it fetched meanwhile (a fresh emulator's map) answered the off rows as "the map viewed earlier"
+                _, cleared_off, err_off = dev.call("/online/cache/clear", "POST", timeout=120)
+                table["onlineCacheClearedOff"] = cleared_off if not err_off else {"error": err_off}
             for place in fx.PLACES:
                 table["rows"].append(read_row(dev, place, net, wait_ms, raw_dir))
             mark(f"rows-{net}")
@@ -1100,7 +1104,9 @@ def t368_behind(dev, max_s=60.0):
         _, on, _ = dev.call("/online")
         b = get(on, "behind") or {}
         d = b.get("dem") or {}
-        if not d.get("inFlight") and not d.get("waiting") and not b.get("refreshing") and time.time() - t0 > 8.0:
+        # T467: and none deferred (`deferred`: fetches waiting for the launch's map to be fully loaded); on a busy host the map took
+        # past 8 s (8 tiles pending at 8.3 s), so the read ended before any fetch started (started 0, deferred 39)
+        if not d.get("inFlight") and not d.get("waiting") and not b.get("refreshing") and not b.get("deferred") and time.time() - t0 > 8.0:
             break
         time.sleep(1.0)
     return b
