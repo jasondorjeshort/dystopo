@@ -37,17 +37,19 @@ should stand at the fix moved along the course by the fix's age, not at the fix.
 - The cone is one side of the aircraft: the user says which, or the mode shows both.
 - Names below need the base map at a coarse zoom under the aircraft, which T264's world overview supplies.
 
-New: 2026-12-01, coordinator (claude-opus-5-5): there is no flying detector in the code (wave 52's critic found none, though this file names one), so T408 flips only on an activity the user picked or the app remembered; a sustained speed over about 70 m/s at altitude could offer a one-tap "Looks like you're flying" rather than switching on its own; offered and accepted by the owner 2026-12-01.
-
-Plan: two passes, the lag first; this file stays for the second. Pass one: `shared` gains a pure extrapolation
-(the fix, its speed and course, its age from `elapsedRealtimeNanos`; capped at 10 s and used only above a speed
-floor) with a test; under the flying activity the puck stands at the moved position with the fix itself faint
-behind it, `GET /readout` reports `extrapolatedM` and the fix's age, and the diagnostic dump keeps the ages of the
-recent fixes by provider, so the next real flight says whether the lag is the receiver's or the fused provider's.
-Done when: `check` green; `devtool readout --gpx` on a replayed flight reports the lag and the moved position; on
-the emulator with a flight replay the two marks are seen apart in a screenshot. Pass two, after a dump from a real
-flight has been read: "what is below" from the moved position (the viewshed at a 100 km range, the names by side
-of the course, the side asked once). Out of scope in pass one: reading `GPS_PROVIDER` directly (the dump decides).
+Plan: two passes, the lag first; this file stays for the second. Pass one, one implementer (Opus-class): `shared` gains a
+pure extrapolation (the fix, its speed and course, its age from `elapsedRealtimeNanos`; capped at 10 s and used only above
+a speed floor) with a test; under the flying activity the puck stands at the moved position with the fix itself faint
+behind it, `GET /readout` reports `extrapolatedM` and the fix's age, and the diagnostic dump keeps the ages of the recent
+fixes by provider, so the next real flight says whether the lag is the receiver's or the fused provider's. Taking in the
+entry of 2026-12-01 (offered and accepted): there is no flying detector in the code, so the activity is the one the user
+picked; pass one adds a one-tap offer "Looks like you're flying" (a sustained ground speed over about 70 m/s, never
+switching on its own, dismissed for the trip when ignored; the rule a pure function in `shared` with a test, the strings
+listed). Done when: `check` green; `devtool readout --gpx` on a replayed flight reports the lag and the moved position; on
+the emulator with a flight replay the two marks are seen apart and the offer appears and is dismissed, in screenshots.
+Pass two, after a dump from a real flight has been read (see `2026-12-02-the-fix-drops-in-a-small-plane-while-climbing.md`):
+"what is below" from the moved position, as the flipped Horizon view (the owner, 2026-11-20, below). Out of scope in pass
+one: reading `GPS_PROVIDER` directly (the dump decides), the offline flight match. No board task overlaps.
 
 2026-11-20: the owner, "I suspect the pano or horizon views will supercede the window seat idea." Pass two ("what is
 below") would then be the Horizon and Panorama views seen from altitude: the names below the horizon need a downward

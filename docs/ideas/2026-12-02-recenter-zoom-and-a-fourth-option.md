@@ -17,3 +17,14 @@ Anchors: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/contr
 - The zoom-out losing focus may be its own bug; reproduce first.
 
 Came up again: 2026-12-02, the owner, after a flight: "With the recenter button. First recenters with no zoom change, second click takes you to default zoom. I think. A bit awkward for the 1 and 2 button forms. I still think there should be different 1 2 3 and 4 button forms." (the earlier discussion is in the bug-wave session's logs, which the owner will bring).
+
+Plan: one implementer (Opus-class), the decided half only ("Keep your zoom", the owner, 2026-12-02). Files:
+`androidApp/.../app/controls/Recenter.kt` (`closeZoom` returns the close zoom only when the map is zoomed out past it and
+the user is not Flying; while Flying it keeps the current zoom, and nothing zooms in past street level or out),
+`MapOrientation.kt` and `RecenterButton.kt` if the follow state is lost there, and the Recenter KDoc and the line in
+`docs/reference/` that describe the tap. First reproduce the second report: after a recenter, a pinch out must keep the
+camera on the fix (the follow in `MapOrientation.following`); the debug route's `recentered` JSON (`zoomAfter`, the
+follow flag) before and after a scripted pinch decides whether it is a bug, which is then fixed in the same pass. Verify:
+unit test on the zoom rule, emulator with a flight replay, tap at z8 and at z17, screenshots, the route's JSON in the
+report. Out of scope: the fourth option (waits, needs the `benchmark.md` survey), the one/two/three-button forms. No
+board task overlaps (T471 is the volume keys).

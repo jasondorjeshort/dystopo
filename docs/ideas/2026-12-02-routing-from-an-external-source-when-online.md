@@ -14,3 +14,7 @@ Anchors: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/routi
 
 ## Open
 - Licence of route geometry for storing; privacy of sending endpoints; whether it is wanted at all.
+
+Question: build routing from an outside service when online, and in which shape? (a) a proposal first (the `proposal` skill, a survey agent then a critic) that settles which service, its terms for storing route geometry, whether endpoints may be sent, and the data flow, before any code (recommended: this is a new data flow and a new external dependency the owner has to approve, the terms of a free hosted router decide whether it is possible at all, and the long-route failure that prompted it is already being fixed on the phone by T472 and ADR 0073's layers, so the proposal should first ask what is still missing after T472 and T457); (b) a narrower pass that only reuses the partition graph work: after T472 (one held area routes in full detail, its graph by partitions) and T457 (the routing graph by partitions on the phone) land, a long trip is routed from downloaded cells with no outside service, and this idea is left at rest; (c) not wanted, the app stays offline-first in routing (a no).
+
+Answer:

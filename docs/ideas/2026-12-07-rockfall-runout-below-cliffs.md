@@ -12,3 +12,12 @@ Rock that falls from a cliff runs down the gullies below it. Combine the cliff l
 flow directions in `shared/.../dem/FlowGrid.kt` to trace the steep gullies below each cliff, and shade them as a
 rough guide, with a "not a hazard assessment" line like the avalanche shading's. Open: how far a runout is drawn
 (a slope cutoff, a travel-angle rule); whether a route crossing one gets a note.
+
+Question: build the rockfall runout shading, and in which shape? (a) a proposal first (recommended: a moonshot whose
+rule (slope cutoff versus a travel-angle) and whose wording near a safety hazard need a decision and a critic, and the
+cliff layer and `dem/FlowGrid.kt` gullies have not been combined before); (b) one pass, a conservative shading of
+FlowGrid paths from cliff cells down to a fixed slope cutoff as one overlay (one data switch and one show key per view,
+ADR 0068), with "not a hazard assessment", no route notes; (c) not now, left at rest. No new data source; the related
+sun-warmed-slopes idea stays separate; no wave 56 or queued task overlaps.
+
+Answer:

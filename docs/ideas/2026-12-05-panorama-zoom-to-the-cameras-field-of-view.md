@@ -45,3 +45,12 @@ keys), `GET /panorama`'s field of view after the button.
 - Whether the opening's 60 becomes the camera's arc too, or stays and only the button uses it.
 - Whether 360 is wanted now, and the projection past the pinhole's range.
 - Front camera, or the back only (the back: the Panorama points away from the user).
+
+Plan: one implementer (Opus-class), one pass: the button only; 360 degrees is out of scope (it needs a cylindrical projection, its own idea or proposal).
+Files: a new reader of the back camera's arc (Camera2 `SENSOR_INFO_PHYSICAL_SIZE` and `LENS_INFO_AVAILABLE_FOCAL_LENGTHS`, the main camera at zoom 1.0,
+the axis matching how the phone is held; a pure function from sensor size and focal length to the arc in `shared`, with a fallback of 65 degrees when
+the keys are missing or need the permission), `androidApp/.../panorama/PanoramaLens.kt` (a "1x" style button beside the zoom buttons, with a spoken
+label), `shared/.../horizon/PanoramaAim.kt` (set the field of view, within `MIN_FOV_DEG` to `MAX_FOV_DEG`). The opening stays 60. Back camera only. Verify:
+unit tests on the arc function (4:3 and 16:9, both axes), a debug route reporting the arc per camera and axis with the source keys and `GET /panorama`'s
+field after the button, a screenshot; the emulator's values are made up, so the report says a phone measurement is still wanted. Interacts: the camera-mode
+idea (`2026-12-02-panorama-camera-mode-with-a-take-picture-button.md`) reuses the reader; T468/T469 do not touch these files, T470 touches the screen only for the gear.

@@ -25,18 +25,20 @@ somehow."
   and the offline track only confirms it.
 - The quota: polling during a flight counts against the 500-a-day allowance like any other.
 
-New: 2026-12-02, coordinator (claude-opus-5-5): once the app knows the flight, its live ADS-B position stands in for a dead GPS whenever the cabin has Wi-Fi (on 2026-12-02 the owner's GPS heard no satellites in an airliner for an hour), named as such under ADR 0077's one position.
+Question: the entry of 2026-12-02 adds that the matched flight's live ADS-B position could stand in for a dead GPS when
+the cabin has Wi-Fi, which is a new data flow into the own position (ADR 0077's one position); how much of this does the
+next pass build? (a) the match and its mark only, with the stand-in filed as its own idea afterwards (recommended: the match
+is settled and testable alone, and the stand-in needs it first plus your say on a position that is not the phone's own);
+(b) the match and the stand-in together, labelled as "from the flight's ADS-B" on the position; (c) not now, left at rest.
+The match pass, if (a) or (b): `shared/.../aircraft/` gains a pure matcher fed each second with the phone's fix (position,
+speed, course, GPS altitude, age) and `AircraftTracker`'s moved-up aircraft: a candidate must stay within a distance that
+grows with both positions' ages, its speed, course and (where the fix has one) altitude agreeing, over several polls
+spanning at least a minute, with no second aircraft as close; it lets go when the two part, and never starts from a fix
+slower than an aircraft taking off. Unit tests from `AircraftFixtures` (a matching track, two aircraft on one airway, a car
+under a low approach). `AircraftPoller` feeds it while Flight tracking is on, from the map's own polls (no request added);
+the card opens with "Your flight" first and its silhouette is marked on the map; `GET /aircraft` reports `ownFlight`.
+Verify on the emulator with `POST /aircraft/replay` and fixes injected along one track, at default text and font scale 2.0;
+the same replay with the phone on the ground matching nothing. Out of scope: a match with no connection, an itinerary, the
+view from the seat.
 
-Plan: one pass, the match and its mark (the owner said yes above). `shared/.../aircraft/` gains a pure matcher fed each
-second with the phone's fix (position, speed, course, GPS altitude, age) and `AircraftTracker`'s moved-up aircraft: a
-candidate must stay within a distance that grows with both positions' ages, its speed, course and (where the fix has
-one) altitude agreeing, over several polls spanning at least a minute, with no second aircraft as close; it lets go
-when the two part, and never starts from a fix slower than an aircraft taking off. Unit tests from `AircraftFixtures`
-(a matching track, two aircraft on one airway, a car under a low approach). `AircraftPoller` feeds it while Flight
-tracking is on, from the map's own polls (no request added); the matched flight's card opens with "Your flight" as
-its first line and its silhouette is marked on the map; `GET /aircraft` reports `ownFlight` (the hex, since when,
-the nearest rival). Verify: on the emulator a replay (`POST /aircraft/replay`) with fixes injected along one of its
-tracks, the card and the map viewed at the default text and at font scale 2.0; the same replay with the phone on the
-ground matching nothing. Strings in the report (ADR 0031). Out of scope: a match with no connection (the cached
-flights of `2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md`), an itinerary, and the view from the seat
-(`2026-11-20-the-view-from-that-plane.md`); both read `ownFlight` when they are built.
+Answer:

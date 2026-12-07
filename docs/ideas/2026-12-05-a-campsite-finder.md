@@ -14,3 +14,13 @@ shelter from the prevailing wind from the terrain, and optionally morning sun (`
 names "will this campsite get morning sun"). Where camping is allowed needs land status, which the app lacks today
 (PLANNING's overlay table lists PAD-US as a candidate; it needs a `sources.json` entry first), so a first version
 marks candidates without promising they are legal.
+
+Question: how do you want the campsite finder built? (a) a proposal first (recommended: it is a moonshot that mixes four
+inputs (flat ground, distance from water, wind shelter, sun) with a legal-status layer the app lacks, so the ranking
+rule and what it may promise should be decided and criticised before code); (b) one pass, flat ground plus distance
+from water only, using the slope the renderer computes and `routing/WaterAlong.kt`, shown as candidate markers near a
+route or point, labelled "not checked for camping rules"; PAD-US land status, wind and sun left for later; (c) not now,
+left at rest. Any land-status source needs its own `sources.json` entry first and your choice of source. No overlap with
+a wave 56 or queued task.
+
+Answer:

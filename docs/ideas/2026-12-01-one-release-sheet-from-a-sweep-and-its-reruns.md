@@ -14,3 +14,12 @@ v0.1.49-alpha's before-and-after sheet came from a folder an agent built by hand
 `sweep.ps1 -Combine <full> <rerun>...` would build that folder, record which commit each part's frames came from, and
 write a summary whose parts take their latest counted run. Anchor: `tools/sweep.ps1`, `tools/release-notes.py`.
 Outranks "The closing sweep finds its own -Prev", which finds the previous folder but not this one's reruns.
+
+Plan: one implementer (Opus-class). `tools/sweep.ps1` gets `-Combine <full> <rerun>...` (a mode like `-SummaryOnly`, no
+parts run): it copies the full folder to a new one, overlays each rerun's frames for the parts that rerun covers,
+records per part the commit its frames came from (`meta.json`, beside the existing `rerunOf`, T292), and writes
+`summary.json` with each part taking its latest counted run; `tools/sweep-summary.py` does the part merge and
+`tools/release-notes.py` reads the combined summary unchanged (so the hints stop naming the first run's red parts).
+Out of scope: finding the previous folder (the related `-Prev` idea), the frames-miss-the-sheet check. Verify: a unit
+test in `tools/test_sweep_summary.py` on synthetic folders (a red part green on rerun; a part in two reruns takes the
+later), then `-Combine` over two real sweep folders in `out/` and the summary and sheet read back.

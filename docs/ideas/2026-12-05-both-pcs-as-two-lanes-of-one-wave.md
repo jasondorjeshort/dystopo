@@ -14,3 +14,13 @@ coordinator launching on the far PC through a session there, with `main` guarded
 today. Needs: a way for the coordinator to launch and hear from agents on the other PC, the cache shared or each PC's
 own, timed parts judged per PC (T454's per-PC budgets), and the merge staying in one place. Long term, the owner's
 words: "Multi-pc waves is long term but a good idea."
+
+Question: pursue two PCs as lanes of one wave, and when? (a) leave it at rest (recommended: the owner called it "long
+term", it needs a channel to launch and hear from agents on another PC that Claude Code does not give a session today,
+and T454's per-PC budgets and the cache question are not settled; the smaller risk it carries, two sessions clashing on
+`main`, is what the holder line of idea 2026-11-24-one-line-says-which-session-holds-the-wave.md already covers); (b) a
+proposal first (`proposal` skill: the launch channel, the cache and the merge place), no code; (c) a small first step now:
+the second PC runs only a chores session whose work the coordinator hands over by a `task/*` branch, as the owner already
+does by hand, with the handoff line naming it.
+
+Answer:

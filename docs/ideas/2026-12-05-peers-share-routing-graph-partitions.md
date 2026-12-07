@@ -14,3 +14,7 @@ ADR 0060's cell transfer T2 is a Later line), so the receiver loads it instead o
 build on any mismatch of version or graph format, as a shipped pack graph does today (ADR 0049's B). The saving grows
 with every download: building is the cost a large area pays. Long term, the owner's words: "Same with part sharing
 across phones."
+
+Question: build sharing of routing-graph partitions between phones, and when? (a) not now, left at rest until T457 (the routing graph by partitions on the phone, which T472 starts) has landed and ADR 0060's cell transfer (a Later line) exists, since a partition is only shareable once it is keyed by cell and version and a peer link moves cells at all (recommended: both prerequisites are unbuilt, the saving is only measurable once T457 gives real build times, and building the transfer first would fix a graph format T457 may still change); (b) fold it into ADR 0060's cell-transfer design now, as a stated requirement that a cell's graph partition travels with its tiles, so the transfer's format has room for it; (c) not wanted: each phone builds its own partitions (a no).
+
+Answer:

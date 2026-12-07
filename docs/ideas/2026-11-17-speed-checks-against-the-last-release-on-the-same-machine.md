@@ -23,13 +23,16 @@ part's download of the previous release by `gh`.
 - Recorded from conversation, not triaged or checked against the code.
 
 Came up again: 2026-12-05, a finding (claude-opus-5-5), wave 54's closing sweep on the second PC: `startup` red in every stage at 1.4 to 1.65 times the first PC's ceilings, ruled machine by hand (`docs/findings/2026-12-05-closing-sweep-on-the-second-pc.md`).
-New: 2026-12-05, coordinator (claude-opus-5-5): the A/B mode also answers "which PC ran the sweep" (a ratio carries across machines, fixed ceilings do not), so the second PC could run a closing sweep's `startup` without its own budget; the plan's alternation should keep the emulator's private bytes under the guard's reboot line (6 GB) between rounds, since on the 48 GB PC the emulator reached 10.7 GB during the part.
 
-Plan: the `startup` part of `tools/sweep.ps1` and `tools/android-startup.py` get an A/B mode. The last published
+Plan: one implementer (Opus-class), taking in the 2026-12-05 New: line (the ratio carries across PCs, so the second PC
+needs no budget of its own; the alternation keeps the emulator under the guard's 6 GB reboot line between rounds, as it
+reached 10.7 GB on the 48 GB PC). The `startup` part of `tools/sweep.ps1` and `tools/android-startup.py` get an A/B mode. The last published
 release's APK is fetched as the `upgrade` part already does (`gh release download`); the part then alternates, five
 rounds: uninstall, install the old APK, push the pack, N cold launches; uninstall, install the new build, push the
 pack, N cold launches (uninstall each time, so no downgrade flag and no package rename). It reports both medians, the
 ratio per stage, and the run-to-run spread within each build, and fails when the new median is over the old by more
-than max(5 %, twice the larger spread); `tools/launch-budget.json`'s absolute ceilings stay as a backstop. Verify: one
+than max(5 %, twice the larger spread); `tools/launch-budget.json`'s absolute ceilings stay as a backstop on the first
+PC and are not applied on the second (the ratio is the verdict there). Before each round it reads the emulator's
+private bytes and restarts the emulator when over 6 GB, noting it in the JSON. Verify: one
 `-Only startup` run, its JSON and timings in the report (expect the part to take about twice as long). Out of scope:
 render times, memory and route planning (the same mode later), the margin's tuning beyond the first run.

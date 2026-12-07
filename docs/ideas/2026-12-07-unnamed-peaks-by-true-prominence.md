@@ -19,3 +19,7 @@ labelled by their height. The OSM `natural=peak` nodes give names where mapped; 
 hand-built list is not fetched unless its terms allow it (not yet checked). Open: the threshold (a setting with a
 researched default; 300 m was the owner's figure); the computation's cost at a range's scale (the key col can lie far
 away); how the Horizon view's name rule uses the true figure.
+
+Question: how to get unnamed prominent peaks, which is a data build (a prominence pass over the DEMs, a pack field, a threshold setting) and not one pass? (a) a proposal first (`proposal` skill, critic, ADR 0064-style) that settles the algorithm (key col search, cost at range scale, per-region build step), the pack field for computed peaks and how the Horizon name rule uses the true figure instead of `PeakRim.kt`'s local stand-in (recommended: a pack format and a tilebuild step are major choices, and the rule idea `2026-12-02-research-a-better-rule-for-which-names-the-sky-views-show.md` should be settled with it); (b) a cheap interim: a survey agent only, measuring how many 300 m peaks are unnamed in two public ranges (Mont Blanc, Glacier/Waterton) to see whether the work earns its cost; (c) not now. No new source: the DEMs are already in `sources.json`; the hand-built list is not fetched. Check against the Map-data rework tasks on the board before building, since they change the pack build.
+
+Answer:

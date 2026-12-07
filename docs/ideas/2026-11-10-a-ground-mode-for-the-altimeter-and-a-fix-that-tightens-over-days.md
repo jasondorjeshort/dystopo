@@ -37,16 +37,17 @@ distance off the ground."
 
 2026-11-17, from conversation: the barometer, GNSS and DEM read three heights at once on the emulator at Paradise (1,586.5, 1,647.5 and 1,654.2 m, `GET /readout` in T299's verification). Idea: the altimeter learns this phone's sensor offsets over many hikes, re-anchoring the barometer quietly where the height is known. The owner: "We don't need to just do this on summits; it should be related to the update-from-topo-data click we want to have": every ground-mode set (this file's first pass), not only a summit, is a calibration point the learned offset is built from. Recorded, not triaged.
 
-New: 2026-12-02, the owner: Flying might show height above the land as well as above sea level; the GNSS view has room for all three (the phone above sea level, the phone above the land, the land's height).
-
-Plan: two passes, the ground mode first; this file stays for the second. Pass one: "Set my height from the ground
-here" beside T197's pin (`ReadoutEstimator.pin`, `POST /readout/calibrate?ground=1`): the phone's height above the
-ground asked once and remembered (a plain setting in the phone's registry, not synced), a still test of its own on
-the accelerometer (variance under a threshold for 3 s; not the step detector, which is not built), the DEM read at
-the fix with its slope, and a sigma from the slope, the fix's accuracy and the DEM's own error; the mark reads "Set
-from the ground"; `devtool readout` with a still log reports the pin and its sigma. Done when: `check` green with a
-sigma test (a flat cell, a steep cell, a poor fix); on the emulator the action pins from the Rainier pack's DEM and
-`GET /readout` shows the mark; strings listed (ADR 0031). Before pass two, a read-only research agent (ADR 0044,
-`benchmark.md`'s technical variant) on static averaging of a phone's fixes: the error's correlation time, what
-`GnssMeasurement` adds, how a surveyed summit states its confidence; pass two builds the averaging as a pure
-function in `shared` from that report. Out of scope in pass one: the shrinking ellipse on the map.
+Plan: two passes, the ground mode first; this file stays for the second. Pass one, one implementer (Opus-class):
+"Set my height from the ground here" beside T197's pin (`ReadoutEstimator.pin`, `POST /readout/calibrate?ground=1`): the
+phone's height above the ground asked once and remembered (a plain setting in the phone's registry, not synced), a still
+test of its own on the accelerometer (variance under a threshold for 3 s; not the step detector, which is not built), the
+DEM read at the fix with its slope, and a sigma from the slope, the fix's accuracy and the DEM's own error; the mark reads
+"Set from the ground". Taking in the entry of 2026-12-02: the GNSS screen (`androidApp/.../app/gnss/GnssScreen.kt`) and
+the readout gain "Above the land" (the filtered height minus the DEM at the fix, both in EGM2008, `NaN` and a dash when
+either is missing) beside the phone's height and the land's height, shown while Flying and on request elsewhere; a pure
+function in `shared/.../readout/` with a test (a flat cell, a steep cell, no DEM). Done when: `check` green with the sigma
+and above-land tests; on the emulator the action pins from the Rainier pack's DEM, `GET /readout` shows the mark and the
+above-land value; strings listed (ADR 0031). Before pass two, a read-only research agent (ADR 0044, `benchmark.md`'s
+technical variant) on static averaging of a phone's fixes: the error's correlation time, what `GnssMeasurement` adds, how
+a surveyed summit states its confidence; pass two builds the averaging as a pure function in `shared` from that report.
+Out of scope in pass one: the shrinking ellipse on the map, the learned sensor offsets. No board task overlaps.

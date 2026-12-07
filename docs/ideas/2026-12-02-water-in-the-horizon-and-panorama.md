@@ -14,3 +14,7 @@ Anchors: the sky views' layers `shared/src/commonMain/kotlin/io/github/jasondorj
 
 ## Open
 - The visibility test for a flat surface; what an offline area holds at low detail.
+
+Question: how to start water in the sky views, where the visibility test and the offline detail are open? (a) a read-only survey first on the two unknowns, how to test that a flat water polygon is seen from the viewpoint against the layered skyline and what the water polygons hold in a tile-only area and in a pack at low detail, then a Plan (recommended: no water layer exists, `PanoramaScene` and `LayeredSkyline` have no flat-surface case, and the owner wanted it only where water is actually visible); (b) a first pass for lakes only, blue and shaded by distance, streams left out, found from the map's vector tiles as `HorizonData.kt` reads peaks; (c) not now. Streams as a separate option fit the density-settings idea (`2026-12-04-density-settings-for-everything-the-sky-views-draw.md`). The shading ramp is the distance-shading idea's; T469 and T468 do not touch it.
+
+Answer:

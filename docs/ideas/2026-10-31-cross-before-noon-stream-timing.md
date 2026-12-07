@@ -15,18 +15,15 @@ Open: the snow line as a setting or a seasonal default; what to say when the cat
 
 Recorded 2026-10-31 at the close of wave 23 from the coordinator's list, moonshots included at the owner's invitation.
 
-New: 2026-12-07, coordinator (claude-opus-5-5): live stream gauges at crossings, folded in at the owner's word ("Fold it in"); when online, a crossing on a gauged stream shows the latest USGS gauge reading and its trend (USGS water data, public domain; a `sources.json` entry first; other countries' agencies to be surveyed), cached with its time for offline use, a measured fact beside the sun-timing heuristic.
 
-Question: the app has no snow data offline, so "cross before 11:00" would be advice about a hazard computed from a
-heuristic; do you want that instruction, or only the facts behind it ("the catchment above is in sun from 08:10")?
-Recommendation: the facts first, as one task, and the instruction only on your word after the facts are seen on real
-trips. What exists: `routing/WaterAlong.kt` gives each crossing a `catchmentKm2` read from the `drainage` layer (a number
-at the line's downstream end, no outline), so the catchment's area on the ground must be traced: `dem/FlowGrid.kt`
-(T165's flow directions) upstream from the crossing over a DEM window, capped by area. Then the sun: the fraction of the
-traced cells in sun hour by hour from `render/CastShadow.kt` at a coarse zoom, giving "in sun from" and the hour half of
-it is lit. A snow line as a user setting (ADR 0044: no default is defensible without data, so off unless set) would
-add "60 percent above 2,500 m". The row in `app/routing/RouteWater.kt` and the spoken line in `WaterText.spoken` gain the
-clause for crossings over `WaterParams.flowingFromKm2`; small catchments say nothing, as the idea says. The rain-spike
-pairing with T178's trend is a separate question (a falling-pressure line already exists).
-
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: one implementer (Opus-class), the facts first as the owner answered ("as recommended", the owner, 2026-11-11: "use
+recommendations"): no "cross before 11:00" instruction yet, only the facts behind it. In `shared`, trace each crossing's
+catchment outline upstream with `dem/FlowGrid.kt` over a DEM window, capped by area, from the crossing that
+`routing/WaterAlong.kt` gives (it carries only `catchmentKm2`); then the fraction of traced cells in sun hour by hour from
+`render/CastShadow.kt` at a coarse zoom, giving "in sun from 08:10" and the hour half is lit. A snow-line user setting
+(off unless set, ADR 0044) adds "60 percent above 2,500 m". The row in `app/routing/RouteWater.kt` and the spoken line in
+`WaterText.spoken` gain the clause for crossings over `WaterParams.flowingFromKm2`; small catchments say nothing. Verify:
+`shared/src/commonTest` on a synthetic valley, a devtool or debug-route JSON for a public area (Rainier), screenshots of
+the row. Out of scope: the instruction wording, the rain-spike pairing with the pressure trend. The folded-in live
+stream gauges (latest USGS reading and trend at a gauged crossing, cached for offline) are a second pass that starts with
+a `sources.json` entry (USGS water data, public domain; other countries to be surveyed); do not start it in this pass.

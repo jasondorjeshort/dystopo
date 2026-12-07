@@ -13,3 +13,13 @@ slope the renderer already computes), no forest or building in the land cover, n
 cableway nearby. List the nearest one per stretch, with its distance and bearing, beside the position given for a
 rescue call. Labelled "not a surveyed landing zone". It needs no other phone nearby, unlike the mesh breadcrumbs.
 Open: the minimum clear area; whether the list also appears on the map.
+
+Question: build the landing-spot list, and in which shape? (a) a proposal first (recommended: it is read in an
+emergency, so what it may claim, the minimum clear area and what counts as an obstacle (power lines and cableways are
+patchy in OSM) are safety-sensitive choices worth a critic before code); (b) one pass, flat open ground only (slope
+from the DEM, no forest or building in land cover), nearest candidate per stretch with distance and bearing, labelled
+"not a surveyed landing zone", skipping the power-line check; (c) not now, left at rest. It reads data the app has (DEM
+slope, land cover), so no new source; no overlap with a wave 56 or queued task (the mesh-breadcrumb and escape-time
+ideas stay separate, as `related:` says).
+
+Answer:

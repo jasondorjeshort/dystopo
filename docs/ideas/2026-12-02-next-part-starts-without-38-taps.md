@@ -20,3 +20,15 @@ The owner chose, 2026-12-02, by multiple choice: "Notification tap": when a part
 - Whether the pack format allows zoom-ordered fill across parts (ADR 0074's parts are cut by area today).
 
 Came up again, 2026-12-02 (after the flight): the owner, with thousands of tile sets queued, wants priority: "anything without data before updates, longer interval updates before shorter, lower zoom before higher (this could trump update age)". The independent check: within an area rows already go low zoom first (`AreaManifest.ORDER`); across areas the oldest ready record starts (`ResumeCheck.kt`); missing data before updates and coarse zooms first across all work are sound, "longer interval first" weak (staleness is per source version).
+
+Question: when is the "Download part 5 of 38" notification built? The owner chose it, 2026-12-02, but the worker's
+notification has only a Cancel action today (`DownloadWorker.kt`, the `addAction` near `:294`), and the parts are cut
+by wave 56's and later tasks' files: T444c (the store swap, `AreaDownload.kt` and `Areas.kt`), T443d (the opening's
+refresh, `ResumeCheck.kt`, `DownloadWorker.kt`), and carried T444g (parts cut from the act's cells, by the difference),
+T464 (the byte count across a resume), T461's cap rule. Priority across areas (missing data before updates, coarse zooms
+first) is T443i's ranker, merged. (a) wait for T444g, then one pass for the notification action, the zoom-ordered
+fill across parts and a line in the docs on the terms and fair use (recommended: it edits the files three tasks own, and
+the zoom order depends on cutting parts from cells); (b) build only the notification action now after wave 56 merges,
+parts unchanged; (c) not now, left at rest.
+
+Answer:
