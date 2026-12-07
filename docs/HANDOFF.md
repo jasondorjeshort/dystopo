@@ -1,24 +1,24 @@
 # Handoff
 
 Coordinator state. Subagents follow their brief, not this file. Format from the Hatchery base.
-Updated: 2026-12-07, at commit 1c759121, by the main session in the second PC's clone `dystopo 2`, the gate rerun before the v0.1.55 release [no-check: a sibling folder]
+Updated: 2026-12-07, at commit 1c759121, by the main session in the second PC's clone `dystopo 2`, before a /clear, the gate rerun running [no-check: a sibling folder]
 Resume: this file, `docs/reference/machines.md` (The second PC), the `wave` skill (A hold on main), the `sweep` and `release` skills, the board `docs/TASKS.md` (wave 55, T467, "The second half, re-planned 2026-12-05" and its Round 2 paragraph), the last closed wave's record `docs/tasks/wave-54.md`.
 
 ## Now
 
-- **This clone's session coordinates wave 55** on the owner's account; the 7-day meter read 89% (hold 97, resets 2026-12-10), no 5-hour meter shown. The wave 56 session (the first PC) may also push `main`: run `main-news.sh` before every merge.
-- **The closing sweep was red** (`out/sweep-20261206-w55` in the `dystopo` clone, main 951484cb, 210 min [no-check: gitignored]): `features-sky` `sky-agree` (the known Flying spread, the same values v0.1.54 shipped with; the owner: rule it known by hand again) and `two-maps`. The counted rerun (`-rerunA`, `-EmuLimitGB 16`, peak 12.2 GB, no guard stop) is red on two product checks: `T356:download-skip` (`inPacks` 0) and `T340:same-source` (the Panorama names the map viewed earlier). The owner chose "fix, then release" tonight.
-- **T467 merged** (a12c9d7a, logged 1c759121). **The gate's counted rerun runs** (a Sonnet agent, `out/sweep-20261207-w55-gate` in the `dystopo` clone, 9 parts, `-EmuLimitGB 16`, about 3 h [no-check: gitignored]). The 7-day meter reached 97; **a grant for the 7-day meter** (the owner, 2026-12-07: "Grant 7d until release") in `~/.claude/usage-gate-overrides/2026-12-07-dystopo-v0155-release.json`, until 2026-12-07 18:00 MST: delete it once the release is published. **A hold on `main` stands** (`hold/main` 91b8e7b0, set by this session for the release; clear, push, set again for this session's own pushes).
-- Live task branches: the older held `T402` and `T412`; `task/T467` and its worktree await the cleanup chore.
+- **This clone's session coordinates wave 55** on the owner's account; the 7-day meter read 97% (the hold; resets 2026-12-10), no 5-hour meter shown. **A grant for the 7-day meter** (the owner, 2026-12-07: "Grant 7d until release"): `~/.claude/usage-gate-overrides/2026-12-07-dystopo-v0155-release.json`, until 2026-12-07 18:00 MST; delete it once the release is published.
+- **The closing sweep was red** (`out/sweep-20261206-w55` in the `dystopo` clone, main 951484cb [no-check: gitignored]) in `features-sky` `sky-agree` (the known Flying spread, the values v0.1.54 shipped with; the owner: rule it known by hand again) and `two-maps`; T467 fixed two-maps (merged a12c9d7a, logged 1c759121; the owner chose "fix, then release"). **The gate's counted rerun runs** (a Sonnet agent, started about 01:30; a detached worktree `dystopo-wt/w55-gate` at 1c759121 of the `dystopo` clone, folder `out/sweep-20261207-w55-gate` there, 9 parts by `sweep-parts.py --range 951484cb..a12c9d7a`, `-EmuLimitGB 16`, about 3 h [no-check: gitignored]). Its report arrives as a message after the /clear.
+- **A hold on `main` stands** (`hold/main` 91b8e7b0, set by this session for the release; clear, push, set again for this session's own pushes). **The wave 56 session works in the `dystopo` clone on this PC**: two local commits there (a7c22421, e2198c07: its wave 56 plan, T468 to T470) wait on the hold; never merge, rebase or reset that clone's `main`; agents work in worktrees.
+- Live task branches: the older held `T402` and `T412`; `task/T467` with its worktree `dystopo-wt/T467` awaits the cleanup chore.
 
 ## Next
 
-1. On the gate's report: green, with sky-agree ruled known by hand: the `release` skill from the `dystopo` clone, tag `v0.1.55-alpha` (cut the CHANGELOG under `## Unreleased` as 0860fe64 did; `-Prev` for notes: this sweep). Clear the hold when published or abandoned, then `tools/startup-judged.json` `lastClose` 55 (startup skipped, `judged` unchanged).
-2. Emulator lane after the release: T443e (brief to rebuild from the `brief` skill), T444c, then round 2's series to the cut line after T445. Two Gradle agents, one always without an emulator; `-Out` on every `verify-task.ps1` run.
-3. The allowance: 89 of 97 leaves about six tasks before the reset (1.0 a task); cut T458 first.
-4. Known on this PC, not yet fixed: a verify worktree's `upgrade` and `update` fail on the release APK's signing key; `features` on a kept AVD fails four steps when a second pack covers Paradise; two-maps' emulator peaked 14.1 GB in the closing sweep, 12.2 GB in the rerun; add to the closing-sweep finding.
+1. On the gate's report: green, or red only in `sky-agree` with the known values: the `release` skill, run by agents in a worktree at the tag (not the `dystopo` clone's `main`); cut the CHANGELOG under `## Unreleased` as 0860fe64 did, tag `v0.1.55-alpha`; the notes from the closing sweep (`changes.png`) and name T467, T465's long-drive fix, whole cells, the ledger and its first build, the cap's count across a resume, sky-agree as a known limit. Red elsewhere: ask the owner. Clear the hold and delete the grant when published or abandoned; then `tools/startup-judged.json` `lastClose` 55 (startup skipped, `judged` unchanged).
+2. Cleanup chore (Haiku): `task/T467` (merged), the worktrees `dystopo-wt/T467`, `dystopo-wt/w55-gate` and the stray `dystopo-wt/T442`.
+3. Emulator lane after the reset (2026-12-10; no allowance left): T443e, T444c, then round 2's series to the cut line after T445; cut T458 first. Wave 56's plan is the other session's.
+4. Known on this PC: two-maps peaks about 14 GB, so sweeps here pass `-EmuLimitGB 16`; `sweep.ps1` does not copy `rainier-dem-small.pmtiles` into a worktree; a verify worktree's `upgrade` and `update` fail on the release key; `features` on a kept AVD fails four steps when a second pack covers Paradise; add to the closing-sweep finding.
 5. Triage (the scan): ADR predictions due since 2026-12-01 (ADR 0043, ADR 0048 twice, ADR 0052) and the two review points of the context trim (6338df01).
-6. Later: a finding for `TileCacheTest > awaitReadyDoesNotTimeOutWhileTheWalkIsHeld`; on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs; the stray worktree `dystopo-wt/T442`.
+6. Later: a finding for `TileCacheTest > awaitReadyDoesNotTimeOutWhileTheWalkIsHeld`; on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
 
 ## Waiting on user
 
