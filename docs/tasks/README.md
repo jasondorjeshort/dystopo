@@ -71,7 +71,7 @@ B=docs/TASKS.md R=docs/tasks T=$(mktemp -d)
 fail() { echo "FAIL: $*"; exit 1; }
 [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean"
 git show "HEAD:$B" > "$T/board0.md"
-N0=$(cat "$B" "$R"/wave-*.md | grep -cE '^### T[0-9]+\.')
+N0=$(cat "$B" "$R"/wave-*.md | grep -cE '^### T[0-9]+[a-z]?\.')
 total=$(wc -l < "$T/board0.md")
 : > "$T/drop.txt"; : > "$T/later-old.txt"; : > "$T/lifted.txt"; : > "$T/ranges.txt"
 
@@ -98,13 +98,13 @@ records=$(cut -d' ' -f4 "$T/ranges.txt")
 
 # 2. The follow-ups of every moved task numbered at or above the lift start, one line per task.
 lastf=$(sed -n '$p' "$T/ranges.txt" | cut -d' ' -f4)
-lift=${3:-$({ grep -oE '^### T[0-9]+\.' "$lastf" || true; } | tr -dc '0-9\n' | sort -n | sed -n 1p)}
+lift=${3:-$({ grep -oE '^### T[0-9]+[a-z]?\.' "$lastf" || true; } | tr -dc '0-9\n' | sort -n | sed -n 1p)}
 [ -n "$lift" ] || fail "no task in $lastf to start the lift from"
 while read -r nn a b f; do
   awk -v from="$lift" -v nn="$nn" -v f="$f" '
-    /^### T[0-9]+\./ { t = substr($2, 2) + 0 }
+    /^### T[0-9]+[a-z]?\./ { id = substr($2, 2); sub(/\.$/, "", id); t = id + 0 }
     /^\*\*Status:/ && t >= from && (i = index($0, "Follow-up")) {
-      print "- T" t ", wave " nn " (`" f "`): " substr($0, i) }' "$f" >> "$T/lifted.txt"
+      print "- T" id ", wave " nn " (`" f "`): " substr($0, i) }' "$f" >> "$T/lifted.txt"
 done < "$T/ranges.txt"
 
 # 3. The board without the moved lines; ## Later gets the lifted blocks and follow-ups.
@@ -127,15 +127,15 @@ fi
 
 # 4. One index line per record, at the end of the README's table.
 while read -r nn a b f; do
-  ids=$({ grep -oE '^### T[0-9]+\.' "$f" || true; } | tr -dc '0-9\n' | sort -n)
+  ids=$({ grep -oE '^### T[0-9]+[a-z]?\.' "$f" || true; } | tr -dc '0-9\n' | sort -n)
   span="no tasks"; [ -z "$ids" ] || span="T$(echo "$ids" | sed -n 1p) to T$(echo "$ids" | sed -n '$p')"
   printf '| [%s](%s) | %s |\n' "${f#"$R"/}" "${f#"$R"/}" "$span" >> "$R/README.md"
 done < "$T/ranges.txt"
 
 # 5. The checks; the first failure stops the run.
-dups=$(cat "$B" "$R"/wave-*.md | grep -oE '^### T[0-9]+\.' | sort | uniq -d)
+dups=$(cat "$B" "$R"/wave-*.md | grep -oE '^### T[0-9]+[a-z]?\.' | sort | uniq -d)
 [ -z "$dups" ] || fail "task headings twice: $dups"
-N1=$(cat "$B" "$R"/wave-*.md | grep -cE '^### T[0-9]+\.')
+N1=$(cat "$B" "$R"/wave-*.md | grep -cE '^### T[0-9]+[a-z]?\.')
 [ "$N1" = "$N0" ] || fail "$N1 task headings, $N0 before"
 while read -r nn a b f; do
   [ "$(sed -n "${a}p" "$T/board0.md" | sed 's/^## /# /')" = "$(sed -n 1p "$f")" ] || fail "$f: title differs"
