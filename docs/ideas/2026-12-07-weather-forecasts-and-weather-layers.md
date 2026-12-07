@@ -27,3 +27,5 @@ weather source.
 - Phone-fetched or through the project server, and caching under the fair-use rule.
 - What is saved with a downloaded map, and how its age is shown.
 - GRIB2 decoding for global models: on the server, or avoided by a source that serves grids in another form.
+
+New: 2026-12-07, the owner: "Weather and smoke/fire can both fit - first pass, likely buggy - into wave 57 I think." Earmarked for wave 57 beside the wildfire and smoke layers, a first pass.
