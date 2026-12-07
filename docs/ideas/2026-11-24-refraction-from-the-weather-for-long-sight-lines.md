@@ -1,7 +1,7 @@
 ---
 date: 2026-11-24
 kind: feature
-related: [2026-11-22-the-view-range-may-be-too-short-for-peaks-80-miles-away.md, 2026-11-20-moonshot-contrail-forecast.md, 2026-11-24-i-can-see-it-reports-for-peaks.md]
+related: [2026-11-22-the-view-range-may-be-too-short-for-peaks-80-miles-away.md, 2026-11-20-moonshot-contrail-forecast.md, 2026-11-24-i-can-see-it-reports-for-peaks.md, 2026-12-07-weather-forecasts-and-weather-layers.md]
 ---
 
 # Refraction from the weather, for long sight lines (moonshot)
