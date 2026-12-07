@@ -42,7 +42,8 @@ candidates, one line and an anchor each, and the coordinator makes the offer.
    check per candidate: the anchor exists; the tree lacks it; no open idea matches (compare the
    listing's titles, then read the likely files with the Read tool); one primitive is not split into
    several features. A match becomes an entry on that file (`Came up again:`, `New:` or `Use:`),
-   not a new file.
+   not a new file. A long session is not needed for this: a fresh session that has read the handoff
+   and the ideas offers as well when both are current (tested 2026-12-05), so no session is kept open for a brainstorm.
 4. Make the offer: the header, then at most nine numbered lines, about three each near-term,
    intermediate and moonshot (formats below). One prompted offer per session; an offer the owner
    asks for in so many words, and the offer after an update from the base, are always made and do
@@ -163,8 +164,8 @@ before its commit makes no offer. The procedure above holds, with these differen
    `an update`. A file recorded from the base's group takes a title that starts `For the base: `
    (`# For the base: <the claim>`) and no block; the file of a line left unanswered takes the same
    title above its offer Question. A fold or an entry is written as ever.
-6. Closing line, whenever the tree holds a live file for the base (below). Hatchery's triage reads
-   this checkout when it sits beside Hatchery's or is on the machine's sibling list,
+6. Closing line, whenever the tree holds a live file for the base (below). The base's queue reads
+   this checkout when it sits beside the base's workshop or is on the machine's sibling list,
    `~/.claude/hatchery-siblings.txt` (ADR 0029). The coordinator checks, in Bash from the root:
 
    ```
@@ -173,8 +174,8 @@ before its commit makes no offer. The procedure above holds, with these differen
    ```
 
    Listed: `For the base: <n> kept here; this checkout is on the machine's sibling list.` Not
-   listed: `For the base: <n> kept here. Hatchery's triage reads this checkout if it sits beside
-   Hatchery's. If it does not, say "list this checkout" once; if Hatchery is on another machine,
+   listed: `For the base: <n> kept here. The base's queue reads this checkout if it sits beside
+   the base's workshop. If it does not, say "list this checkout" once; if the workshop is on another machine,
    give its session this repository's URL once.` On the owner's "list this checkout", and never
    without it, the coordinator (never a subagent) appends this checkout's line. The block ends the
    owner's last line first if it has no newline, never rewrites a line, and says `NOT added` when
@@ -194,8 +195,8 @@ base-owned or mixed path and the project will not build it. Any offer or filing 
 base line may write it; a defect seen in a base file and filed as before takes it too, unless the
 project is fixing it itself. Such a file is live while it has the prefix and no block (in the
 listing, `title` carries the prefix and `block` is `untriaged`). A live file is not triage's and no
-pass builds it. Hatchery's triage lists the live files and Hatchery's coordinator files each as its
-own idea (`carry-back` skill, opening paragraph); the next update here finds that commit and
+pass builds it. The base's queue lists the live files and the base's coordinator files each as its
+own idea (`carry-back` skill, "What the base does"); the next update here finds that commit and
 deletes the file, unless a decision record here still names it (`update-from-hatchery` skill, step
 8). A project that decides to build one itself
 removes the prefix: the file is then an ordinary idea, and the built change goes back by the

@@ -174,10 +174,10 @@ superseding 0001) becomes a citation line in the project's ADR.
 
 | Sibling | Relation and `FROM` | Specific to it |
 |---|---|---|
-| `../broodforge` | decanted; `git merge-base HEAD <sha>` once (2f98979 on 2026-10-17); writes `docs/design/decisions/0024-decanted-from-hatchery.md` in step 3, the line in step 5 | seven edited base-owned files under `.claude/` become departure rows or are given up to base; four edited record copies under `docs/` go to carry-back ideas before removal; `CLAUDE.md` 138 lines with about one project line, so the template fits; three citations (2 in `CLAUDE.md`, 1 in `README.md`); its own ADRs 0020 to 0023 keep their numbers |
-| `../regenesis` | adopted; base line in its adoption ADR; branch `master` | replaces `git.md` and `licensing.md` (`.claude/project/git.md`, `licensing.md`); its hooks paragraph to `docs/reference/`; two-machines and live-data rules stay in `## Project rules` (about 50 lines, then a trim or `edit.capExempt` naming `CLAUDE.md`); 13 edited base-owned files become rows; its own 0003 to 0018 and its citations of them are untouched; its copies of Hatchery's 0001, 0002 and the hook specs go |
+| [redacted: a migration row naming the tree it applied to; ADR 0031] | | |
+| [redacted: a migration row naming the tree it applied to; ADR 0031] | | |
 | `../droplet-management` | adopted at d64ead2, updated once to 2f98979; base line in its adoption ADR | two citations (`CLAUDE.md`, the adoption ADR, the latter a closed record and left); `CLAUDE.md` 150 lines with about 76 project lines: the rules go to `## Project rules`, `docs/reference/` or `.claude/rules/`, or the lift; its own 0003 keeps its number |
-| `../dystopo` | adopted; base line; patch mode already | carries none of the base's rule text, so most sections become replacement files and its Rules section stays; 11 edited base-owned files become rows; one citation in a closed record, left; its own 0020 to 0035 keep their numbers; updates cleanly only after the patch-update ideas in Hatchery's queue are fixed |
+| [redacted: a migration row naming the tree it applied to; ADR 0031] | | |
 
 Each sibling's update commit carries the migration; its report names the departure rows written,
 the excludes, every path dispositioned, and the `--report` sections. A sibling that refuses the

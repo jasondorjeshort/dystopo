@@ -1,7 +1,11 @@
 # 0029. The machine's sibling list: siblings Hatchery's triage reads that are not beside it
 
 Date: 2026-11-25
-Status: accepted
+Status: accepted, superseded in part by 0031
+Superseded in part by [0031](0031-template-and-workshop.md), 2026-12-05: the reader of the list is
+the `workshop` skill's queue, run from the base's workshop (items 1, 4 and 5: "`triage` step 2" and
+"in Hatchery"), and "beside Hatchery" reads "beside the workshop". The file, its format, who writes
+it, the project's closing line and the four defaults stand.
 
 Record: no proposal. The owner asked for the item ADR 0028 deferred; this record decides its shape.
 The exact edits, who applies them and the checks: [the sibling](0029-sibling-list-edits.md).

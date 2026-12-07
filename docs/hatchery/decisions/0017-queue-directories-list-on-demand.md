@@ -1,7 +1,10 @@
 # 0017. Queue directories list on demand: no hand-kept index in their READMEs
 
 Date: 2026-10-17
-Status: accepted
+Status: accepted, superseded in part by 0031
+Superseded in part by [0031](0031-template-and-workshop.md), 2026-12-05: the `decant` steps that
+delete the queue files (item 8) go, since the template's queues rest empty. That record also
+authorises the redaction of item 9's per-tree text.
 Amended by [0026](0026-brainstorm-offer-and-rest-pile.md), 2026-11-22, by additions only: five
 `ideas` fields in `--json`, two placement warnings on stderr and at the edit, cases Q14 to Q18.
 

@@ -1,6 +1,6 @@
 ---
-verified: 2026-11-25
-source: observed (Bash call moved to the background observed 2026-11-24 and 2026-11-25; machine user name in paths, ADR 0018 evidence 2026-10-17; PowerShell pipe and MSYS git show rewrite 2026-10-17; npm behaviour tested 2026-10-14; twelve waves of parallel agents on a downstream project; Windows 10 and 11, Claude Code 2.1.x, Git Bash and Windows PowerShell 5.1); hook and status line code read 2026-10-14, usage-gate grants 2026-10-15, per-session usage file 2026-10-16; robocopy and Remove-Item behaviour with junctions observed 2026-10-14
+verified: 2026-12-06
+source: observed (Bash call moved to the background observed 2026-11-24 and 2026-11-25; machine user name in paths, ADR 0018 evidence 2026-10-17; PowerShell pipe and MSYS git show rewrite 2026-10-17; twelve waves of parallel agents on a downstream project; Windows 10 and 11, Claude Code 2.1.x, Git Bash and Windows PowerShell 5.1); hook and status line code read 2026-10-14, usage-gate grants 2026-10-15, per-session usage file 2026-10-16; robocopy and Remove-Item behaviour with junctions observed 2026-10-14
 ---
 
 # Claude Code on Windows: what holds
@@ -67,7 +67,7 @@ source: observed (Bash call moved to the background observed 2026-11-24 and 2026
   (`.claude/hooks/ownership.js --command`) is run in the Bash tool only.
 - Git Bash (MSYS) rewrites the argument of `git show hatchery/main:<path>`, quoted or not, and it
   fails. `S=$(git rev-parse hatchery/main)` then `git show <sha>:<path>` works, as does
-  `MSYS_NO_PATHCONV=1`. Name the sha in a skill. Evidence: finding 2026-10-17-msys-rewrites-git-show-paths.
+  `MSYS_NO_PATHCONV=1`. Name the sha in a skill. Evidence: a finding kept in the base's workshop.
 - `gh ... --jq` with a backtick inside the expression breaks in PowerShell; run `gh` from bash.
 
 ## Working directory and git
@@ -87,15 +87,6 @@ source: observed (Bash call moved to the background observed 2026-11-24 and 2026
   path with separators turned into hyphens), and a grant file's `project` scope. None of these
   belongs in committed text; write `~`, `<repo>` or `<scratchpad>`. The push scan reads every
   spelling (ADR 0018, `.claude/rules/docs.md`, "Personal data").
-
-## npm on this PC
-
-- The owner's `~/.npmrc` has `location=global`, so a plain `npm install` is a global install and
-  `npm install --no-global` prunes the global folder. Never run a bare `npm install`, `npm ci` or
-  `npm install --no-global`; `--location=project` and `npm_config_location` do not override it.
-- Working form, tested: `npm_config_userconfig=<path to an empty file> npm --prefix <dir> install`.
-  The empty user config hides the setting; the global folder was unchanged and `node_modules`
-  appeared in `<dir>`. Evidence: observed 2026-10-14 in a downstream project.
 
 ## Shared state
 

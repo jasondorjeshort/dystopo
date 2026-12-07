@@ -109,8 +109,8 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    done
    ```
 
-   `git rm` each file whose line ends `filed <sha7> (untriaged)`, and no other: the base holds it
-   as its own idea, and the deletion rides in step 10's commit. `filed` is the whole `Base-idea:`
+   `git rm` each file whose line ends `filed <sha7> (untriaged)`, and no other: the base has filed
+   it, and the deletion rides in step 10's commit. `filed` is the whole `Base-idea:`
    line found as written in a commit of the base's history up to `<sha>`, compared as a string and
    never as a pattern. A line that ends `named in <path>)` is kept while that record names the file
    (a departure row's `Carry-back` cell, ADR 0019, would otherwise point at nothing); it goes at

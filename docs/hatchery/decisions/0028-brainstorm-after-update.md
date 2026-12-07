@@ -1,7 +1,11 @@
 # 0028. An update from the base ends in a brainstorm offer; ideas a project leaves to the base
 
 Date: 2026-11-25
-Status: accepted, superseded in part by 0029
+Status: accepted, superseded in part by 0029 and 0031
+Superseded in part by [0031](0031-template-and-workshop.md), 2026-12-05: in item 5 and default 7.4
+the listing and the filing are the base's workshop's (the `workshop` skill), the idea file is
+written there, and the `Base-idea:` line rides on one empty commit on `main` per filing pass. The
+line's form, the title prefix and what a project's update does with them stand.
 Superseded in part by [0029](0029-machine-sibling-list.md), 2026-11-25: the first Deferred item lands
 (a list on the machine, written once on the owner's word); item 5's last three sentences, the
 project's closing line and step 2's variable `X` change with it. Everything else stands.
