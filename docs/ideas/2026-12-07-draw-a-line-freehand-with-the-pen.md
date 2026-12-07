@@ -1,0 +1,17 @@
+---
+date: 2026-12-07
+kind: feature
+related: [2026-12-07-tap-a-point-to-read-its-slope.md, 2026-11-07-gross-elevation-gain-with-noise-handling.md, 2026-10-13-routing-modes-crow-bushwhack.md]
+---
+
+# Draw a bushwhack freehand with the pen, and see grade along its profile
+
+Status: **untriaged** (the owner, 2026-12-07: build a bushwhack by hand, "simply drawing it with dots, we'd use the samsung pen", and see its vertical profile, as old hillmap.com did).
+
+Most of it exists: the Line mode (`TravelMode.CROW`, `shared/.../routing/Crow.kt`, T108) takes a point per tap or long-press, drags a numbered point to move it, samples the DEM every 25 m and shows the profile on the route card (web: `tools/demo/trips.js`, hover marks the place). Missing:
+
+- A freehand stroke (finger or stylus) as a draw mode, simplified into the same editable numbered points so the drag editing still works. Android pointer events report the tool type, so a pen-only stroke (the finger still pans) is possible.
+- Grade along the profile: a colour band or a scrub readout of the grade at the cursor, the steepest stretch marked on the profile and the map, "steepest N° (P%)" on the card. Grade measured over a smoothed window, not per 25 m sample (the window is ours to choose; no source states one).
+- Gross gain and loss updating as each point is added (the gain idea's planning-card line).
+
+Survey, 2026-12-07 (read-only agent, ADR 0039; not committed elsewhere): most apps draw a point per tap with straight legs as a mode and show a profile whose cursor marks the map; grade is a scrub readout or line colouring, in degrees in some and percent in others; only two small iOS apps trace a freehand stroke (finger or pencil), and their reviews report stray loops and weak editing, so the simplified stroke needs a clean edit step. No app documented stylus specifics. The survey's suggestions: a "Grade units: degrees, percent, both" setting since practice splits (default both); neutral grade colours rather than bands at avalanche angles; one fixed caveat sentence on any slope reading, worded by the owner. Old hillmap's behaviour could not be confirmed from a public source.

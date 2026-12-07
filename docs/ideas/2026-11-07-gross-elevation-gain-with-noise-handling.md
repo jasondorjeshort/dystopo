@@ -29,6 +29,8 @@ whose follow-up already names "GPS height drift adding a few percent of gain".
 hysteresis, one 3 m threshold for every source), used by the planning card's summary (`model/RouteSummary.kt`),
 `nav/NavPath.kt` and `nav/TurnAround.kt`. What is missing is the per-source rule and saying it.
 
+Came up again: 2026-12-07, the owner, asking for a hand-drawn bushwhack with its vertical profile "as old hillmap did" (`2026-12-07-draw-a-line-freehand-with-the-pen.md`).
+
 Plan: one pass in `shared` plus the track card's line. `StatsOptions.elevationThresholdM` chosen by the source:
 from the track's stored profile (`model/ActivityProfile.kt`, `ElevationSource` FUSED or GNSS) for a recorded track,
 terrain for a planned path; the three thresholds in one place with their reasons (barometer-fused small, GNSS
