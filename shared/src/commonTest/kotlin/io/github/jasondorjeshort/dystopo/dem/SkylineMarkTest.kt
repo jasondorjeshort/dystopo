@@ -91,7 +91,11 @@ class SkylineMarkTest {
     @Test
     fun aConeAt80KmUnderTheCoarseFarLayer() = check(80_000.0)
 
-    /** Two peaks snapping to one maximum: the higher listed one keeps it, the other keeps its own angle and bearing. */
+    /**
+     * Two peaks snapping to one maximum (the Grandes Jorasses' points within 300 m): the higher listed one, standing on
+     * the top, keeps it (T468: the one whose distance matches the top's ground); the other, which peeks over beside it,
+     * is drawn on the line at its own bearing, never above it (before T468 it kept its own angle, above the line).
+     */
     @Test
     fun twoPeaksOnOneTopTheHigherListedKeepsIt() {
         val d = 40_000.0
@@ -104,9 +108,12 @@ class SkylineMarkTest {
         val main = views.single { it.peak.name == "Main Point" }
         val lower = views.single { it.peak.name == "Lower Point" }
         assertTrue(main.snapped)
-        assertFalse(lower.snapped, "the lower listed peak keeps its own angle")
-        assertEquals(lower.angleDeg, lower.markAngleDeg, 1e-12)
-        assertEquals(lower.bearingDeg, lower.markBearingDeg, 1e-12)
+        val window = (-(1.0 / step).toInt()..(1.0 / step).toInt()).map { (it + p.size) % p.size }
+        assertEquals(window.maxOf { p.angleDeg[it] }, main.markAngleDeg, 1e-9, "on the top")
+        assertTrue(lower.visible, "the lower point peeks over beside the top")
+        assertEquals(lower.bearingDeg, lower.markBearingDeg, 1e-12, "the lower listed point at its own bearing")
+        assertEquals(p.angleAt(lower.bearingDeg), lower.markAngleDeg, 1e-9, "on the line there")
+        assertTrue(lower.angleDeg > lower.markAngleDeg, "below its own (listed) angle, which stands above the line")
     }
 
     /** A peak in front of a higher far ridge (the skyline's highest ground far behind it) keeps its own angle. */

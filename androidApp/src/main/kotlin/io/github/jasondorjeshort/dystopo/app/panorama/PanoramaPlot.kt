@@ -404,8 +404,9 @@ private fun DrawScope.drawNames(scene: PanoramaScene, pal: GnssPalette, namePain
     // The candidates not named: small triangles.
     val s = 5f * dp
     for (m in scene.marks) if (!m.named) drawPath(triangle(m.x.toFloat(), m.y.toFloat(), s * 0.55f), pal.muted.copy(alpha = 0.7f))
+    // T468: each leader from its triangle's tip (the mark is the base's middle) to the name's box.
     for (n in scene.names) n.placed.leader?.let { l ->
-        drawLine(pal.ink.copy(alpha = 0.55f), Offset(l[0].x.toFloat(), l[0].y.toFloat()), Offset(l[1].x.toFloat(), l[1].y.toFloat()), 1f * dp)
+        drawLine(pal.ink.copy(alpha = 0.55f), Offset(n.markX.toFloat(), n.markY.toFloat() - s * 1.7f), Offset(l[1].x.toFloat(), l[1].y.toFloat()), 1f * dp)
     }
     for (n in scene.names) {
         val key = (n.label.ref as? PeakView)?.let { HorizonUi.keyOf(it) }

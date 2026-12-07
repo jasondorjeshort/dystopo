@@ -633,11 +633,9 @@ private fun DrawScope.drawNames(
     val keys = names.map { HorizonUi.keyOf(it.peak) }.toSet()
     if (keys != HorizonUi.namedKeys) HorizonUi.namedKeys = keys
     val s = 5.dp.toPx()
-    // The leader lines first, from just past the triangle to the name's box.
+    // The leader lines first, T468: from the triangle's tip (the mark, `a`, is the middle of its base) to the name's box.
     for (n in names) n.leader?.let { (a, b) ->
-        val len = kotlin.math.hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()).toFloat().coerceAtLeast(1f)
-        val from = Offset(a.x + (b.x - a.x) / len * s * 1.3f, a.y + (b.y - a.y) / len * s * 1.3f)
-        drawLine(pal.ink.copy(alpha = 0.55f), from, b, 1.dp.toPx())
+        drawLine(pal.ink.copy(alpha = 0.55f), Offset(a.x, a.y - s * 1.7f), b, 1.dp.toPx())
     }
     for (n in names) {
         val p = n.peak

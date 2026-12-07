@@ -96,6 +96,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
     private val target by option("--target", help = "elevation,bearing (degrees) of a picked thing: its edge arrow and line when it is off the view")
     private val targetName by option("--target-name", help = "The target's name in its line").default("Target")
     private val noRefine by option("--no-refine", help = "Sweep without the crest refinement (as before T437), to measure what it changes").flag()
+    private val peaksOnline by option("--peaks-online", help = "Read the peaks from the public online map's tiles (cached, one request at a time) instead of a pack, as the phone's online names do").flag()
     private val out by option("--out", help = "Output PNG (default out/<area>-panorama-b<bearing>-t<tilt>-f<fov>.png)").file()
 
     override fun run() {
@@ -155,8 +156,12 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         }
         val skyline = sweeps.last()
 
-        val packFile = pack ?: area?.let { File("out/$it-outdoors.pmtiles").takeIf { f -> f.isFile } }
-        val found: List<Peak> = if (packFile != null) {
+        val packFile = if (peaksOnline) null else pack ?: area?.let { File("out/$it-outdoors.pmtiles").takeIf { f -> f.isFile } }
+        val found: List<Peak> = if (peaksOnline) {
+            // T468: the public OpenMapTiles-schema source's mountain_peak layer, as the phone's online names read it.
+            val live = LiveTiles(emptyList(), emptyList(), tileCacheRoot = LiveTiles.tileCacheFromEnv())
+            timings.time("peaks.read") { Viewshed.readPeaks({ tz, tx, ty -> live.openFreeMap(tz, tx, ty).bytes.takeIf { it.isNotEmpty() } }, lat, lon, rangeM) }
+        } else if (packFile != null) {
             val reader = PmtilesReader.open(FileRangeSource(packFile), Gzip.decompressors)
             val z = minOf(Viewshed.peakZoom(lat, rangeM), reader.header.maxZoom)
             timings.time("peaks.read") { Viewshed.readPeaks({ tz, tx, ty -> synchronized(reader) { reader.tile(tz, tx, ty) } }, lat, lon, rangeM, z) }
@@ -207,7 +212,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                     "rings" to scene.layers.first { it.index == i }.rings.size, "outlinePoints" to scene.layers.first { it.index == i }.rings.sumOf { it.size / 2 },
                 )
             },
-            "pack" to packFile?.path, "peaksRead" to found.size, "candidates" to ranked.size,
+            "pack" to packFile?.path, "peaksOnline" to peaksOnline, "peaksRead" to found.size, "candidates" to ranked.size,
             "farthestPeakKm" to farthestPeak?.let { r1(it / 1000) },
             "named" to scene.names.map { n ->
                 val p = n.placed
@@ -215,7 +220,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                     "distanceKm" to r1(p.label.distanceM / 1000), "bearingDeg" to r1(p.label.bearingDeg), "angleDeg" to r2(p.label.angleDeg),
                     "score" to r2(p.scored.score), "dominant" to p.label.dominant, "leader" to (p.leader != null))
             },
-            "marks" to PanoramaMarks.json(marks),
+            "marks" to PanoramaMarks.json(marks, skyline.outer, views),
             "dominant" to ranked.firstOrNull { it.label.dominant }?.label?.name,
             "closest" to ranked.minByOrNull { it.label.distanceM }?.label?.name,
             "leftOut" to scene.leftOut.map { l ->
@@ -301,8 +306,10 @@ object PanoramaMarks {
         return views.filter { it.skyline }.map { v ->
             val w = Viewshed.snapWindowDeg(v.distanceM)
             val tol = maxOf(Viewshed.SNAP_DEPTH_M, Viewshed.SNAP_DEPTH_SHARE * v.distanceM)
+            // T468: a window narrower than the bins may hold none (1 degree bins past about 57 km): the nearest bin.
             val window = (kotlin.math.ceil((v.bearingDeg - w) / profile.stepDeg).toInt()..kotlin.math.floor((v.bearingDeg + w) / profile.stepDeg).toInt()).map { it.mod(n) }
-            val matched = window.filter { profile.distanceM[it] > 0 && abs(profile.distanceM[it] - v.distanceM) <= tol }
+                .ifEmpty { listOf(kotlin.math.round(v.bearingDeg / profile.stepDeg).toInt().mod(n)) }
+            val matched = window.filter { profile.distanceM[it] > 0 && abs(Viewshed.groundDistanceM(profile, profile.bearingDeg(it)) - v.distanceM) <= tol }
             val bins = matched.ifEmpty { window }
             val skyline = bins.maxOf { profile.angleDeg[it] }
             val reference = bins.maxOf { reference(it) }
@@ -312,8 +319,38 @@ object PanoramaMarks {
         }
     }
 
-    fun json(marks: List<Mark>): Map<String, Any?> = linkedMapOf(
+    /**
+     * T468: a mark drawn above the drawn line at its own bearing (more than a millionth of a degree; bearings with no
+     * data left out): none should be.
+     */
+    fun aboveLine(profile: HorizonProfile, v: PeakView): Boolean =
+        profile.distanceAt(v.markBearingDeg) > 0 && v.markAngleDeg > profile.angleAt(v.markBearingDeg) + 1e-6
+
+    /** T468: a peak drawn on the line at its own bearing (no top of the drawn line to snap to, or a tie lost). */
+    fun fellBack(v: PeakView): Boolean = v.snapped && v.markBearingDeg == ((v.bearingDeg % 360) + 360) % 360
+
+    /**
+     * T468: why a mark fell back: `noBin` (the snap window holds no bin: bins wider than it), `noTop` (bins, none a top of
+     * the drawn line), `topElsewhere` (a top, but its ground is not the peak's or it rises too far; or a tie lost).
+     */
+    fun why(profile: HorizonProfile, v: PeakView): String {
+        val n = profile.size
+        val w = Viewshed.snapWindowDeg(v.distanceM)
+        val bins = (kotlin.math.ceil((v.bearingDeg - w) / profile.stepDeg).toInt()..kotlin.math.floor((v.bearingDeg + w) / profile.stepDeg).toInt()).map { it.mod(n) }
+        if (bins.isEmpty()) return "noBin"
+        val a = profile.angleDeg
+        return if (bins.none { a[it] >= a[(it + 1) % n] && a[it] >= a[(it - 1 + n) % n] }) "noTop" else "topElsewhere"
+    }
+
+    fun json(marks: List<Mark>, profile: HorizonProfile, views: List<PeakView>): Map<String, Any?> = linkedMapOf(
         "peaks" to marks.size, "snapped" to marks.count { it.view.snapped },
+        // T468: of every peak tested: in sight, marks above the drawn line (none should be), and marks on the line at
+        // the peak's own bearing (no top of the drawn line to snap to, or a tie lost) with why ([why]).
+        "inSight" to views.count { it.visible }, "aboveLine" to views.count { aboveLine(profile, it) },
+        "aboveLineNames" to views.filter { aboveLine(profile, it) }.map { it.peak.name },
+        "fallback" to views.count(::fellBack),
+        "fallbackWhy" to views.filter(::fellBack).groupingBy { why(profile, it) }.eachCount(),
+        "stepDeg" to profile.stepDeg,
         "maxSagDeg" to marks.maxOfOrNull { it.sagDeg }?.let { (it * 1000).roundToLong() / 1000.0 },
         "maxGapDeg" to marks.maxOfOrNull { it.gapDeg }?.let { (it * 1000).roundToLong() / 1000.0 },
         "each" to marks.sortedBy { it.view.distanceM }.map { m ->
@@ -471,7 +508,8 @@ object PanoramaRender {
         for (m in scene.marks) if (!m.named) g.fill(triangle(m.x, m.y, s * 0.55))
         g.color = Color(30, 30, 30, 140)
         g.stroke = BasicStroke((1 * dp).toFloat())
-        for (nm in scene.names) nm.placed.leader?.let { (a, b) -> g.draw(Line2D.Double(a.x, a.y, b.x, b.y)) }
+        // T468: from the triangle's tip, as the phone draws it.
+        for (nm in scene.names) nm.placed.leader?.let { (_, b) -> g.draw(Line2D.Double(nm.markX, nm.markY - s * 1.7, b.x, b.y)) }
         g.font = nameFont
         val fm = g.fontMetrics
         for (nm in scene.names) {
