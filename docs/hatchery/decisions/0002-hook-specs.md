@@ -42,8 +42,22 @@ inside double quotes), a Bash brace expansion (`{-f,}`, `{1..3}`), or a PowerShe
 Data becomes commands only when a runner runs in the line: `sh`, `bash`, `zsh`, `dash`, `ksh`,
 `fish`, `pwsh`, `powershell`, `cmd`, `wsl`, `eval`, `iex`, `Invoke-Expression`, `Invoke-Command`,
 `Start-Process`, `xargs`, `source`, `.` or `[scriptblock]::Create`, as a command word or after a
-wrapper (`sudo`, `env`, `xargs`, `timeout`, `nohup`, `Start-Process`, ...); a runner's name as a
-plain argument runs nothing. Then every data string is parsed with both dialects, three levels
+wrapper (`sudo`, `env`, `xargs`, `timeout`, `nohup`, `Start-Process`, ...), and `env` with a split
+string (below); a runner's name as a plain argument runs nothing, except the script-block makers (`[scriptblock]::Create`, a word ending
+`.AddScript`, `.InvokeScript`, `.NewScriptBlock` or `.ExpandString`) and PowerShell's dot operator, which count wherever they stand in
+their command (ADR 0035). In PowerShell the reader marks a command that follows a call operator (a
+lone `&`, the third of `&&&`, a `.` where a command can start), one that starts after a parenthesis
+inside a statement, its statement's first word, and the command that opens a statement keyword's
+own parenthesis; right after a call operator a parenthesised group is the command word, read as if
+the parentheses were absent when it holds one variable, one quoted literal or one bare word. Every
+command keeps the text of its words' substitutions (one inside a Bash `${...}` included, whose
+commands are listed too), whether an output redirection writes a file (a
+target other than an fd, `/dev/null`, `$null` or `NUL`), and the command its output is piped
+into; a word with an escaped space or tab (`sh -c git\ reset`) is data. A process substitution
+that is a redirection's target (`done < <(cmd)`) completes that redirection. A runner that joins its
+arguments (`eval`, `cmd`, `iex`, `Invoke-Expression`) also has its dequoted arguments, after `cmd`'s
+`/x` and `iex`'s `-Command`, read joined by spaces as one data string (`eval "git reset" --hard` is
+`git reset --hard`). Then every data string is parsed with both dialects, three levels
 deep. So `git commit -m "fix git push -n"`, a heredoc commit message and `echo "git push --force"`
 allow, while `bash -c "git reset --hard"` and `echo "git push -f" | sh` are read as the git commands
 they run. `Start-Process git -ArgumentList "push --force"` (or `"push","--force"`) is reassembled
@@ -64,6 +78,53 @@ opaque. A reassembled `Start-Process` command is read the same way; its `-Argume
 at whitespace and commas, with double quotes grouping. The `--exec` of `push` and `send-pack` names a
 program on the remote and is not read.
 
+Commands env runs. `env` splits the text of `-S <text>`, `-S<text>` (also at the end of a short
+cluster, `-iS`), `--split-string <text>` or `--split-string=<text>` (any prefix from `--s`) into
+words, puts them in its argument list where the option stood and goes on reading its options there,
+so the command it runs is the split words and then every word that followed the text on the line
+(`env -S 'git reset' --hard` is `git reset --hard`). The reader does the same, for every `env` that
+runs as a command (the command word after `NAME=value` words and keywords, or after a wrapper:
+`sudo env -S`), whether or not a runner appears, and judges what results as one command by every
+rule, as a reassembled `Start-Process` command is; it is never parsed as a shell line, because env
+runs no shell: `;`, `|`, `>` and `&` in the text are words (`env -S 'git reset > --hard'` is a hard
+reset). The splitting is GNU env's: whitespace separates words, and so does `\_` outside double
+quotes (`env -S 'git\_push\_-f'` is a force push); `'...'` keeps every character but `\\` and `\'`;
+`"..."` keeps whitespace and makes `\_` a space; `\"`, `\#`, `\$`, `\'` and `\\` are the character
+and `\f`, `\n`, `\r`, `\t`, `\v` control characters; `\c` outside double quotes and a `#` that starts
+a word end the text, the words after it on the line still following; `${NAME}` is env's own
+expansion. Text env would refuse (an open quote, a bad escape) is read as far as it goes; reading
+too much only errs toward a deny. The split words' leading options are env's, so a `-S` among them
+splits again. Options end at `--` or at the first word that does not start with `-` (then a lone
+`-` and `NAME=value` words); `-u`, `-C`, `-a`, `--unset`, `--chdir` and `--argv0` take the next word, and a short one the
+rest of its cluster, so `-uS` unsets `S` and `-uXS` unsets `XS`, and neither has a split string.
+
+Fail closed. An expansion or a substitution anywhere in env's argument list before its command
+word, quoted or not, can make env run anything, so the reader does not guess what it holds: as an
+option (`env "$X"`, which may be `-S` itself: `X=-S; env "$X" 'git reset' --hard` is a hard
+reset), as an option's value (an unquoted one is split by the shell first and can carry `-S`:
+`X='Y -S'; env -u $X 'git reset' --hard`, `env -C $(echo . -S) ...`), as a split string (`env -S
+"$X"`, `--split-string="$X"`), as a word a split string makes there or its command word (`env -S
+'${X}'`, `env -S '${G} reset'`), or in a `NAME=value` word (split the same way, it can carry the
+command: `X='x git'; env A=$X reset --hard`). On a line that names git (rule 19's gate) such an
+`env` is refused under rule 19, whatever else the line holds, exactly as a command word that is an
+expansion. Only an expansion after env's command word, among the command's own arguments (`env -S
+'git status ${X}'`, `env -S 'git log' "$X"`), is an opaque word judged as any; past `--` the
+expansion is the command word, left to ADR 0035's tests as before. Over-deny by design, since the
+parser does not record quoting: `env "$X" -S 'git status'`, `env -u "$X" -C "$D" -S 'git status'`,
+`env -C "$D" git status` and `env GIT_DIR="$D" git status` are refused on a line that names git.
+More than 256 words read in env's options fails closed too: rule 19 refuses it as text nested
+deeper than the guard reads.
+
+What the command runs in turn is read as for a parsed command: its words as data when it runs text
+(`env -S 'sh -c "git push -f"'`), a joining runner's line, a rebase command, and an `env -S` inside
+it, as deep as the depth limit (past it, refused). env, not git, runs the text, so it is not
+hidden. A command whose text, written as a shell line, is one of the line's data strings is keyed
+as that string, so a git command in both counts once (rule 20's shared line); one that also takes
+words after the text is a second command (a pusher's `env -S 'git push' origin main` is a shared
+line). An `env` with a split string, or one refused above, is also a command that runs text: a
+runner for the line's data, because what it runs (`env -S 'sh -e'`) can read that text, and, as
+the command a pipe feeds, it makes the command before it write (rule 20's read-only test).
+
 Depth. Data and rebase commands are read three levels deep. Text still unread past the third level
 fails closed: it becomes one invocation with an unknown subcommand, which rule 19 denies with advice
 that the shells nest deeper than the guard reads. Known limit: commands read from data or a rebase
@@ -73,17 +134,24 @@ Locating git. In each command every word whose base name is `git` or `git.exe` (
 invocation; a word that is a path ending in it (`/usr/bin/git`, `<dir>/git`) does so only when the
 word after it is an option or a git subcommand, so `cat <dir>/git` and `<var>/.claude/hooks/git
 <arg>` are file names while `timeout 10 /usr/bin/git push -f` is git. Words after it that start with `-` are global options; `-C`, `-c`,
-`--git-dir`, `--work-tree`, `--namespace`, `--config-env` and `--super-prefix` take the next word,
-and `--opt=value` is split. The next word is the subcommand; a git word with nothing after it is not
-an invocation. Arguments are normalised: a short cluster becomes single flags (`-nm x` is `-n -m`);
-an abbreviated long option of four or more characters becomes every guarded option it starts
-(`--har` is `--hard`, `--forc` is each `--force*`), because git accepts any unambiguous prefix; and
+`--git-dir`, `--work-tree`, `--namespace`, `--config-env`, `--attr-source`, `--shallow-file` and
+`--super-prefix` take the next word, and `--opt=value` is split. An option in neither the
+value table nor the table of known flags (`GLOBAL_FLAGS` in the code) is read both ways, as a flag and
+as taking the next word, and each reading is an invocation judged on its own, so an option a newer
+git adds cannot hide the subcommand behind its value; past `MAX_READINGS` readings of one git word it is opaque
+(rule 19, with a sentence of its own). The next word is the subcommand; a git word with nothing after it is not
+an invocation, unless a word read as an option's value is an expansion (`git -C $V --hard`): the shell may
+split it into the subcommand, so that reading is opaque (rule 19). An unquoted expansion among the
+global options before a written subcommand (`git -C $V status`) is not caught: the parser does not
+say which expansions are unquoted. Arguments are normalised: a short cluster becomes single flags (`-nm x` is `-n -m`);
+an abbreviated long option, from one letter after the dashes, becomes every guarded option it starts
+(`--h` is `--hard`, `--f` is each `--force*` and `--follow-tags`, `--m` on a push `--mirror`),
+because git accepts any unambiguous prefix and refuses an ambiguous one; and
 each subcommand's value-taking options drop their value (`VALUE_OPTS` in the code), so `-m "-n"` and
 `-mnote` are a message, not `-n`, and `-m "add $f"` is not opaque. An invocation is opaque when a
 remaining argument is, when a `-c`/`--config-env` value is, or when `xargs` runs it (xargs appends
-arguments from stdin). A command whose command word is opaque, in a line that names git, is an
-invocation with an unknown subcommand, unless it is a PowerShell assignment (`$h = git ...`) or the
-word ends in a literal file name that is not git (`$(dirname "$0")/check.sh`).
+arguments from stdin). A command whose command word is an expansion, in a line that names git, is
+judged by rule 19's command-word tests (ADR 0035).
 
 An invocation is *first* when only `NAME=value`
 words or prefix words (`sudo`, `env`, `time`, `then`, `do`, ...) precede it and it did not come
@@ -105,7 +173,7 @@ unreadable branch match no pattern list but `*`.
 | 1 | `push` or `send-pack` with `--force`, `--force=...`, `-f` or `+<refspec>`; or `--force-with-lease`/`--force-if-includes` unless `git.push.forceWithLease` lists patterns matching every target of a `push` | `force push` |
 | 2 | `push` or `send-pack` with `--mirror` or `--prune`; or `--delete`, `-d` or `:<ref>`, unless every deleted branch matches `git.branchDelete.branches` and, when `requireMergedPr`, GitHub shows a merged PR from it | `remote branch deletion` |
 | 3 | `push` or `send-pack` from the main session when `git.push.mainSession` is false; from a subagent not allowed by `git.push.subagents`; from an allowed subagent when `git.push.branches` is not `["*"]` and some target matches none of them | `push not permitted for this caller` |
-| 4 | `commit`, `cherry-pick`, `revert` or `am` from a subagent not allowed by `git.commit.subagents`, or on a current branch matching `git.commit.protectedBranches`; `pull`, `merge` or `rebase` the same under `git.integrate`, each of whose keys left `null` (the default) takes `git.commit`'s value, so by default all seven are judged alike; none with `--abort` or `--quit`. The advice is the base's until a project sets the deciding `git.integrate` key apart; a commit refused on a branch the caller may integrate adds that a merge or rebase in progress there ends with `git merge --continue` or `git rebase --continue` | `commit not permitted for this caller` |
+| 4 | `commit`, `cherry-pick`, `revert`, `am` or `replay` from a subagent not allowed by `git.commit.subagents`, or on a current branch matching `git.commit.protectedBranches`; `pull`, `merge` or `rebase` the same under `git.integrate`, each of whose keys left `null` (the default) takes `git.commit`'s value, so by default all eight are judged alike (`replay` writes commits and is never judged by `git.integrate`; the refs it moves are rule 12's); none with `--abort` or `--quit`. The advice is the base's until a project sets the deciding `git.integrate` key apart; a commit refused on a branch the caller may integrate adds that a merge or rebase in progress there ends with `git merge --continue` or `git rebase --continue` | `commit not permitted for this caller` |
 | 5 | `reset` with `--hard` or `--merge` | `destructive reset` |
 | 6 | `clean` without `-n` or `--dry-run` | `git clean deletes untracked files` |
 | 7 | `checkout` whose pathspec (words after `--`, else the last argument) covers the whole tree: `.`, `./.`, `*`, `:/`, `:(top)`, or a path that `..` walks back to the start (`src/..`, `..`) | `whole-tree checkout discards edits` |
@@ -113,15 +181,15 @@ unreadable branch match no pattern list but `*`.
 | 9 | `branch` with `-D`, or a delete flag and a force flag, unless the branches pass the rule-2 test | `forced branch delete` |
 | 10 | `rebase` with `-i`, `--interactive` or `--interactive=...` | `interactive rebase is unsupported here` |
 | 11 | `stash` whose first positional is `drop` or `clear` | `stash drop/clear is unrecoverable` |
-| 12 | `filter-branch`, `filter-repo`, `update-ref`, `replace` unless it is `-l` or `--list` with at most one pattern and no opaque argument (a listing), or `reflog expire`/`delete` | `history rewrite` |
+| 12 | `filter-branch`, `filter-repo`, `update-ref`, `replace` unless it is `-l` or `--list` with at most one pattern and no opaque argument (a listing), `reflog expire`/`delete`, or `replay` unless its last `--ref-action` is `print` (it moves the branches its range, `--advance`, `--revert` or `--contained` name, which rule 4's current-branch test cannot see; printed lines reach a ref only through `update-ref`; on a git older than `--ref-action`, which printed by default and refuses the option, every replay is denied) | `history rewrite` |
 | 13 | `--no-verify` on `commit`, `push`, `merge`, `pull`, `rebase`, `am`, `cherry-pick` or `revert`; `commit -n` (`push -n` is `--dry-run` and allowed) | `hooks bypass` |
 | 14 | any `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_PARAMETERS` assignment in the line (prefix, `export` or `$env:`); `core.hooksPath`, `include.*` or `includeIf.*.path` set by `-c`, `--config-env` or `GIT_CONFIG_KEY_n`; `git config` writing `include.path`/`includeIf.*.path`, or unsetting `core.hooksPath` or setting it to anything but `git.hooksPath` (null: any value). A read allows. | `hooks path override` |
 | 15 | `alias.*` set by `-c`, `--config-env` or `GIT_CONFIG_KEY_n`, or `git config alias.<x> <value>` | `git alias definition` |
 | 16 | `checkout` with `-f`/`--force`; `switch` with `-f`, `--force` or `--discard-changes` | `forced checkout discards edits` |
 | 17 | `worktree remove` with `-f` or `--force` | `forced worktree removal` |
 | 18 | `checkout -B <b>`, `switch -C`/`--force-create <b>`, or `branch -f <b>` (not deleting, moving or copying) when `<b>` is the current branch or matches `git.commit.protectedBranches` | `forced branch reset` |
-| 19 | an invocation with an unknown subcommand; or an opaque invocation of `push`, `send-pack`, `reset`, `checkout`, `switch`, `restore`, `clean`, `branch`, `worktree`, `stash`, `config`, `reflog` or a rule-4 subcommand. Other subcommands (`log`, `diff`, `add`, ...) stay allowed. Text past the depth limit counts as an unknown subcommand. | `unexpanded argument` |
-| 20 | tried right after rule 3: `push` or `send-pack` from any caller, the main session and `--dry-run` included, when the push shares its line with another git invocation, or when `privacy-scan.js` reports a hit or an error for the commits the push sends (an opaque push is left to rule 19). The require and the scan sit in one try: any throw is this rule's deny, and no other rule is affected. Advice: shared line, run the push on a line of its own; hits, fix the text and fold the edit into the unpushed commit, a false positive is the owner's via `privacy.allow` or the user allow file; error, run the scan by hand and read its `cannot` line. Which privacy section (`privacyFor`, 2026-11-18; the other repository's section alone, and its fallbacks refusing, 2026-12-06): the pushed repository is told by its git common dir (`rev-parse --git-common-dir` with the push's own `-C`, `--git-dir`, `--work-tree` and `GIT_DIR`/`GIT_WORK_TREE`), never its work tree, and directories are compared by stat's device and inode, never by path, so a worktree of the guard's repository however its gitdir is spelled (a UNC share included), or its commits pushed through another work tree, keep the guard's section; when either common dir cannot be stat'ed (or reports no inode), the two paths are compared instead, resolved, slashes one way and case folded on Windows: equal keeps the guard's section, different is an error, since the push cannot be shown to be the guard's repository's. Once the push is shown to be in another repository, every path that cannot establish that repository's own policy is an error naming the fix, never the guard's section: a line that sets a repository-locating variable (below), or a top-level that is not its own (a `--work-tree` subdirectory or parent, no work tree; push it with `git -C <its top-level>` and no `--work-tree`). Another repository whose work-tree top-level is its own (a plain rev-parse at that top-level names the top-level itself and the same common dir, so not a `--work-tree` subdirectory) and holds `.claude/hooks/policy.json` is scanned under that file's privacy section alone, as a session started there loads it: the base defaults (`policy.js` `DEFAULTS.privacy`) with the keys that section sets (`loadSection`: only the privacy section is read, its other keys unread, an unknown key or wrong value inside `privacy` refused), so nothing of the guard's `allow` or `identities` reaches that push; a file that sets `identities` only has `allow` `["user"]`, and one that sets `allow` only, `{}` or no privacy key has the identity class off, so rule 20 agrees with that repository's own `privacy-scan.js` and pre-push hook when that file loads whole under both bases (its own scan refuses a file whose other keys its `policy.js` does not accept, and rule 20 a privacy key the guard's base does not know; the limit below). The never lists are read as before whatever section the scan is handed. That file unreadable or its section malformed is an error naming the file; no file, the guard's section as before. A line that sets a repository-locating variable the scan's git is not given (`GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_INDEX_FILE` and the rest of `REPO_LOCATE`) as a prefix or an export keeps the guard's section on a push of the guard's own repository (as told without it) and is an error on a push of another repository; one set some way the reader does not follow (`set -a`, `read`, `[Environment]::SetEnvironmentVariable`) is an error, as for `GIT_DIR`. When the scan ran under another repository's section, the hit advice adds: `Scanned under <file>'s privacy section alone, as a session in that repository scans, not this repository's: a lift for these commits goes in <file>; node .claude/hooks/privacy-scan.js run inside that repository reads the same section.` The limit: that policy is trusted as the other repository's own work tree has it, so a clone of the guard's repository with an edited `policy.json` can push the guard's commits to a shared remote, which is no stronger than editing the guard's own `policy.json`; a repository without a policy file is still scanned under the session's section, its `allow` included; and the scan's code is the guard's own whatever base that repository is on. Cases PV48. | `personal data in the outgoing commits` |
+| 19 | an invocation with an unknown subcommand; or an opaque invocation of `push`, `send-pack`, `reset`, `checkout`, `switch`, `restore`, `clean`, `branch`, `worktree`, `stash`, `config`, `reflog` or a rule-4 subcommand. Other subcommands (`log`, `diff`, `add`, ...) stay allowed. Text past the depth limit counts as an unknown subcommand, and so does a git word with no subcommand after a global option whose value is an expansion. A git word whose global options read more than `MAX_READINGS` ways (unknown options read both ways, above) is denied with its own advice: drop the options git does not have, write a value-taking one as `--option=value`, or ask the user. And, on a line that names git, a command word that is an expansion (ADR 0035, sibling 1). The word is found past `NAME=value` and prefix words, wrappers (`WRAPPERS`, `coproc`, `stdbuf`) with their options (a literal right after an option without `=` is read both ways: the command, and that option's value), `function NAME` in Bash, a runner, and in PowerShell a call operator. Not judged: a literal command word; a PowerShell assignment; a path whose last segment is a literal file name other than git, or is git with nothing after it that reads as git; a PowerShell expansion that starts a statement with no call operator (printed, or its method called). A runner's command word takes test (b), and (d) after a runner that joins its arguments (`eval`, `cmd`, `iex`, `Invoke-Expression`); a PowerShell expansion after a parenthesis inside a statement takes test (b) only, and the command that opens a statement keyword's own parenthesis (`if`, `elseif`, `while`, `until`, `for`, `foreach`, `switch`) is not judged, a group nested in it is. Refused when, in order: (a) git hands the text to a shell (`rebase -x`); (b) the line sets the variable from written-out text that names git (Bash `N=`, `N+=`, `for N in`; PowerShell `$N =`, `$N +=`, a scope, a multiple assignment, `foreach ($N in`; copies followed through at most eight names; a command's output is not text, except a lookup of git by `which`, `command -v`, `type -P`, `where`, `Get-Command` or `gcm`), or a called group, or a substitution in the word (`$(command -v git)`, a backtick `which git`, one inside `${...}`), looks git up, writes git (a command in it has git as an argument: `$(echo git)`, `& (Write-Output git)`; git's own output is not text), quotes text naming git or names such a variable; (c) the line's own command is the expansion and nothing else (not asked of a group, nor of a word reached only by an option's second reading); (d) read with `git` in its place, by `invocations` and every rule in `RULES` but 19 and 20 with the caller's context, a reading is refused or its subcommand is in `DESTRUCTIVE` (a reading whose subcommand cannot be seen refuses nothing); or, read as a shell (`$SHELL -c '...'`), an argument of its own that holds `git` or an expansion, read in both dialects exactly as a literal `bash -c`'s text is (every rule but 20, rule 19 and these tests included, the argument counted as one level of held text against the depth limit), is refused or holds a push. Also refused on such a line: an `env` with an expansion or substitution anywhere before its command word ("Commands env runs" above; `<why>`: env reads it as an option or splits it into the command it runs). The forms that pass by design: the sibling's 1.6. Advice: `The command word is an expansion on a line that names git, and <why>. If it runs git, write git by name with its arguments spelled out; if it runs another program, name the program, or give a path that ends in its file name; or ask the user.`, `<why>` naming the test. | `unexpanded argument` |
+| 20 | tried right after rule 3: `push` or `send-pack` from any caller, the main session and `--dry-run` included, when something else on its line can change what it sends, or when `privacy-scan.js` reports a hit or an error for the commits the push sends (an opaque push is left to rule 19). The shared line (ADR 0035, sibling 3): git words are counted, not readings (the readings of one git word are one command), and the push is refused for its company only when another git word has a reading that is not read-only, or the line holds a command word that is an expansion rule 19 counts (any it judges, a runner's included, and in PowerShell one after a parenthesis whose statement starts with a runner or a wrapper; not one the path exemption passes or one reached only by an option's second reading); order on the line is not read. Read-only: the subcommand is `status`, `log`, `show`, `diff`, `diff-tree`, `rev-parse`, `rev-list`, `ls-remote`, `ls-files`, `ls-tree`, `cat-file`, `describe`, `merge-base`, `for-each-ref`, `show-ref`, `name-rev`, `blame`, `shortlog`, `count-objects`, `version` or `var`, every argument is seen, and it has no `-c`, `--config-env` or `--exec-path` global option, no `GIT_*` or `PAGER` variable prefixed or exported earlier on the line, no option that is or abbreviates `--output`, `--ext-diff`, `--upload-pack` or `--exec`, no output redirected to a file and no pipe into a command that runs text, and for `ls-remote` no `-u` and no argument holding `::`. Two git words are two commands even when their text is the same (a command is keyed by its place in the line; held text by its source text, so its two dialect readings are one; what an `env -S` runs, by the data string it matches, "Commands env runs" above). A `push` that sends no commit (`--delete`, `-d`, or every refspec `:<ref>`, with none of `--tags`, `--follow-tags`, `--all`, `--branches`, `--mirror` in any abbreviation) is not put to that test; rule 2 still decides who deletes. A push on a line of its own always passes it. The require and the scan sit in one try: any throw is this rule's deny, and no other rule is affected. Advice: shared line, `The push shares its line with <the other command, clipped>, which can change what the push sends (<why>); the scan reads only commits that exist when it runs. Run the push on a line of its own.`; hits, fix the text and fold the edit into the unpushed commit, a false positive is the owner's via `privacy.allow` or the user allow file; fields only (ADR 0036 item 6: every hit is an author, committer or tagger field, as the scan marks it, never told by its `where`), the list of hits and, in place of its fix, `Every hit is an author, committer or tagger of what this push sends (<name> <email>; ...), not listed in the pushed repository's privacy.identities; nothing in the files or messages is flagged.` and the ask, the main session's edit of `privacy.identities` and the re-author path (the scan's spec, section 4), naming up to three distinct identities; error (the scan threw, reported an error, or the pushed repository's policy could not be established), run the scan by hand and read its `cannot` line, under the prefix `cannot scan the outgoing commits`. Which privacy section (`privacyFor`, 2026-11-18; the other repository's section alone, and its fallbacks refusing, 2026-12-06): the pushed repository is told by its git common dir (`rev-parse --git-common-dir` with the push's own `-C`, `--git-dir`, `--work-tree` and `GIT_DIR`/`GIT_WORK_TREE`), never its work tree, and directories are compared by stat's device and inode, never by path, so a worktree of the guard's repository however its gitdir is spelled (a UNC share included), or its commits pushed through another work tree, keep the guard's section; when either common dir cannot be stat'ed (or reports no inode), the two paths are compared instead, resolved, slashes one way and case folded on Windows: equal keeps the guard's section, different is an error, since the push cannot be shown to be the guard's repository's. Once the push is shown to be in another repository, every path that cannot establish that repository's own policy is an error naming the fix, never the guard's section: a line that sets a repository-locating variable (below), or a top-level that is not its own (a `--work-tree` subdirectory or parent, no work tree; push it with `git -C <its top-level>` and no `--work-tree`). Another repository whose work-tree top-level is its own (a plain rev-parse at that top-level names the top-level itself and the same common dir, so not a `--work-tree` subdirectory) and holds `.claude/hooks/policy.json` is scanned under that file's privacy section alone, as a session started there loads it: the base defaults (`policy.js` `DEFAULTS.privacy`) with the keys that section sets (`loadSection`: only the privacy section is read, its other keys unread, an unknown key or wrong value inside `privacy` refused), so nothing of the guard's `allow` or `identities` reaches that push; a file that sets `identities` only has `allow` `["user"]`, and one that sets `allow` only, `{}` or no privacy key has the identity class off, so rule 20 agrees with that repository's own `privacy-scan.js` and pre-push hook when that file loads whole under both bases (its own scan refuses a file whose other keys its `policy.js` does not accept, and rule 20 a privacy key the guard's base does not know; the limit below). The never lists are read as before whatever section the scan is handed. That file unreadable or its section malformed is an error naming the file; no file, the guard's section as before. A line that sets a repository-locating variable the scan's git is not given (`GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_INDEX_FILE` and the rest of `REPO_LOCATE`) as a prefix or an export keeps the guard's section on a push of the guard's own repository (as told without it) and is an error on a push of another repository; one set some way the reader does not follow (`set -a`, `read`, `[Environment]::SetEnvironmentVariable`) is an error, as for `GIT_DIR`. When the scan ran under another repository's section, the hit advice adds: `Scanned under <file>'s privacy section alone, as a session in that repository scans, not this repository's: a lift for these commits goes in <file>; node .claude/hooks/privacy-scan.js run inside that repository reads the same section.` The limit: that policy is trusted as the other repository's own work tree has it, so a clone of the guard's repository with an edited `policy.json` can push the guard's commits to a shared remote, which is no stronger than editing the guard's own `policy.json`; a repository without a policy file is still scanned under the session's section, its `allow` included; and the scan's code is the guard's own whatever base that repository is on. Cases PV48. | `personal data in the outgoing commits`; the error path `cannot scan the outgoing commits` |
 
 The merged-PR check runs `gh pr list --head <branch> --state merged --json number --limit 1` in the
 invocation's directory, once per branch; any failure counts as not merged. Test seam:
@@ -141,6 +209,24 @@ the invocation is not first: `git-guard reads the command line, not what runs: i
 word as a command because it is unquoted or sits in text handed to a shell. If nothing here runs
 git, tell the user it is a false positive.` Decision: the note asks for a report rather than a
 rewording, so a deny message never teaches the reader how to get past the guard.
+
+Deny log (ADR 0035 item 5, sibling 5; a diagnostic, not a promised surface). After the decision is
+on stdout, each deny appends one JSON line to `<home>/.claude/git-guard-denials.jsonl` (the home is
+`HOME`, then `USERPROFILE`; with neither, nothing is written), or to the file `HOOK_DENY_LOG` names:
+`t`, `hook`, `rule` (a number, or `policy` for a malformed policy), `test` (rule 19: `hidden`,
+`value`, `group`, `alone`, `as-if` with `as` (and `held`), `argument`, `subcommand`, `depth`, `readings`; rule
+20: `shared` with `why`; `hits` with `classes`; `error`), `sub` (the subcommand judged, where seen;
+for a shared line the company's, for git by name; `other` for a word that is no known git
+subcommand), `caller`, `dialect` and `hash` (16 hex digits of
+the SHA-256 of the command line, so repeats can be counted); never the command's text, a path or a
+match. The write sits in a try of its own: a failure is dropped and changes no decision or exit code.
+The scan's CLI appends a line of its own to the same file for a run that ends in hits or an error (ADR 0036 item 7; the scan's spec, section 3): `t`, `hook` (`privacy-scan`), `mode`, `test` (`hits` or `error`) and with `hits` `classes`; rule 20's use of the module appends none.
+`node .claude/hooks/git-guard.js --denials [--json] [--days <n>]` reads it (30 days by default: a
+count per rule and test, a scan line counted under `privacy-scan <mode> <test>` with its classes, then the lines, newest last; `--json` the lines as stored), and `--denials
+--prune <days>` rewrites it without its dated lines older than that, keeping lines it cannot read,
+by a temporary file and rename (a symbolic link followed, an absent file left absent, a failure
+reported in the CLI's own words with exit 1). With an argument
+the script is that CLI and reads no stdin; a bad argument exits 2 with the usage.
 
 Failure: any exception, unparseable stdin (empty included) or a missing module writes `git-guard:
 internal error (<message>); command not run. Fix the hook or ask the user to run it.` to stderr and
@@ -162,13 +248,22 @@ substitution inside, the depth limit at three and four levels, `Start-Process` w
 string); GA `git replace --list` (an audit false positive of 2026-10-17) and the shapes rule 19 keeps
 denying, text held by `echo`, `cat` or a message while a runner can reach it (pipes, loop and
 function bodies, groups, `tee >(sh)`, `| & iex`, a file written then run), which any exemption for
-held text must still deny; GF
+held text must still deny, then `env -S` and `--split-string` in their spellings (GA29 to GA102:
+the text judged by every rule, nested, inside `sh -c` and `powershell -Command`, as a runner,
+opaque, in PowerShell, split at `\_`, a pusher's push counted once, an expansion `env` expands,
+`-uS` and `-uXS`, which have none, the words after the text joining its command, `;` and `>` as
+words, `\c`, `#` and quotes, a long run of options, past the cap, and an expansion among the options, as
+`-S`, as its text, as an option's value or in an assignment, refused, with the over-deny it costs); GV the case list of ADR 0035 (its sibling's section 6 points here), each
+line with its verdict (`allow*` cases name the form that passes by design), the misread line
+reduced, and the reproductions of the build's review with an allow beside each; GW the refusal sentences of rule 19's tests and rule 20's shared line and error prefix; GL
+the deny log and its reader; GF
 malformed and absent policy files (GF07 and GF08 a malformed `git.integrate`); GI the
 `git.integrate` entry (a subagent's `pull`, `merge --ff-only`, `merge`, `rebase` and their
 `--continue` allowed on `main` under the task-branches example while `commit`, `cherry-pick`,
 `revert` and `am` stay denied there; the default's behaviour and wording with no key set; each key
-set apart); GP one command set under the Hatchery policy, no policy, and
-the two examples, in scratch repositories on `main` and on `task/T1`, which shows the absent file
+set apart; `git replay` judged by `git.commit`, never `git.integrate`, and as rule 12's for every
+caller unless it only prints); GP one command set under the Hatchery policy, no policy, and the
+two examples, in scratch repositories on `main` and on `task/T1`, which shows the absent file
 behaving as the
 Hatchery one. LIVE01 to LIVE04 check that the repository's own `policy.json` and the examples
 load and that the harness's Hatchery fixture equals the loader's defaults; LIVE05 and LIVE06 that
@@ -203,7 +298,9 @@ alone, F1),
 `--verbose`, `--keep`, `--input <file> <hook>` (reproduce one input from a file; `statusline` is
 accepted as a hook name), and with `usage-gate` or `statusline` `--home <dir>` (HOME and
 USERPROFILE set to it, `CLAUDE_CONFIG_DIR` removed) and `--config-dir <dir>` (`CLAUDE_CONFIG_DIR`
-set to it).
+set to it). Every hook the harness spawns logs its denials to a scratch file (`HOOK_DENY_LOG`;
+`--input` to the null device unless the caller sets it).
+`node .claude/hooks/git-guard.js --denials` reads the guard's deny log (above).
 `node .claude/hooks/policy.js [file]` prints the effective policy or the error;
 `node .claude/hooks/policy.js --cap-check <listfile>` is pusher check 7's per-file size line (ADR
 0030: sizes are guidelines; one WARN per file over its guideline: `WARN <path>: N lines; guideline

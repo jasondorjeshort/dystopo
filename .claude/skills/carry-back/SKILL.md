@@ -5,28 +5,28 @@ description: Send a project's built change to a base-owned path back to Hatchery
 
 # Carry-back
 
-How a sibling's change reaches the base (ADR 0019). The sibling pushes a `carry-back/<slug>` branch
-cut from a named `hatchery/main` sha to its own `origin`; the base fetches it by URL, applies the
-diff, reviews it and commits it fresh under its own identity, or declines it ("What the base does",
-below). No sibling pushes into Hatchery's repository. A request without a diff, a question, or a
-change to a rule, an agreement file, a decision or a promised surface (ADR 0013) is not a
-carry-back: in the sibling it is an idea titled `For the base: ` (`brainstorm` skill), which the
-base reads and files as its own idea.
+How a downstream project's change reaches the base (ADR 0019). The project pushes a
+`carry-back/<slug>` branch cut from a named `hatchery/main` sha to its own `origin`; the base
+fetches it by URL, applies the diff, reviews it and commits it fresh under its own identity, or
+declines it ("What the base does", below). No downstream project pushes into Hatchery's
+repository. A request without a diff, a question, or a change to a rule, an agreement file, a
+decision or a promised surface (ADR 0013) is not a carry-back: in the project it is an idea
+titled `For the base: ` (`brainstorm` skill), which the base reads and files as its own idea.
 
 One change per branch: one departure row or one bug, with the spec edits the docs rule requires.
-Living text never names the sibling; the landing message does. Run every command in the Bash tool,
+Living text never names the project; the landing message does. Run every command in the Bash tool,
 never PowerShell (its pipe re-encodes a patch). Write every sha literally in `git worktree`,
 `git commit` and `git push`: the guard denies a variable there (rule 19).
 
-## Send (in the sibling)
+## Send (in the project)
 
-The coder runs steps 1 to 3 and 5; the agent the sibling's `git.commit.subagents` allows runs 4
+The coder runs steps 1 to 3 and 5; the agent the project's `git.commit.subagents` allows runs 4
 and 7 (the `runner` under the base policy, since guard rule 4 denies a coder `git commit`); the
 pusher runs step 6.
 
 1. `git fetch hatchery`; `git rev-parse hatchery/main` prints `<B>`. Every later command names it.
 2. `git worktree add ../<repo>-wt/carry-back-<slug> -b carry-back/<slug> <B>`. `<repo>` is the
-   sibling's directory name; `<slug>` is kebab-case and names the path or the bug, never a person.
+   project's directory name; `<slug>` is kebab-case and names the path or the bug, never a person.
 3. Make the change in that worktree, with its spec edit and harness cases;
    `node .claude/hooks/test-hooks.js` passes there.
 4. One commit by the committing agent, from the coder's report: subject `Carry-back: <what
@@ -53,7 +53,8 @@ pusher runs step 6.
      base and are project-owned; a carry-back never touches them, and the base refuses them at
      landing ("What the base does").
      At least one entry must be (a). An entry that is neither, which includes any `A`, `D` or `R`
-     under the record directories (a sibling never adds, removes or renames a Hatchery record):
+     under the record directories (a downstream project never adds, removes or renames a Hatchery
+     record):
      `carry-back: <path> is project-owned; a base change touches only the base-owned set and the record it updates`.
      Every entry (b), none (a): `carry-back: <path> is a record; a record moves only with the base change it describes`.
      The command, run from the worktree root (it loads that tree's `ownership.js`):
@@ -80,39 +81,39 @@ pusher runs step 6.
 
      No output and exit 0 passes; each line printed is a refusal (an empty branch exits 1 silently).
 6. Pusher: `git push -u origin carry-back/<slug>` under its own checks. Rule 20 and check 5 scan
-   it under the sibling's lists; a hit stops the send. The lift is the sibling owner's
-   (`privacy.allow`, the never and user allow lists, edited from the sibling's main session after
+   it under the project's lists; a hit stops the send. The lift is the project owner's
+   (`privacy.allow`, `privacy.identities`, the never and user allow lists, edited from the project's main session after
    asking the user, ADR 0018), never this skill's. `git.push.branches` must match `carry-back/*`
    (the base default `["*"]` does; a project with a narrower list adds it).
 7. The departure row: its `Carry-back` cell becomes `carry-back/<slug> at <sha7>` (the step 4
-   commit), on the sibling's own `main`, in the commit that made the change there or in its next
+   commit), on the project's own `main`, in the commit that made the change there or in its next
    commit. A bug fixed only on the branch gets a row too (`Path` the fixed path, `Reason` the bug),
    so that the base's queue sees it.
 
 ## What the base does
 
-The base runs its side from its workshop (`workshop` skill); what a sibling sees of it is fixed
-here, and a sibling's tools read it exactly as written.
+The base runs its side from its workshop (`pull-from-downstream` skill); what a downstream project
+sees of it is fixed here, and the project's tools read it exactly as written.
 
 - A landing is one fresh commit on the base's `main`, under the base's identity, never the
-  sibling's author or commit. Its subject is the branch commit's subject; its body is the branch
+  project's author or commit. Its subject is the branch commit's subject; its body is the branch
   commit's body above its trailers, `Carry-back-base:` line included, then any `Dropped: <path>
   (<why>)` and `Changed at review: <what> (ADR NNNN)` lines, then the line
   `Carry-back: <repo> carry-back/<slug> at <sha40>`, then the `Co-Authored-By` lines.
 - A decline is one empty commit on the base's `main`, its subject
   `Carry-back declined: <repo> carry-back/<slug> at <sha40>: <reason>`.
-- Refusals, reported for the sibling with the decline: `carry-back: the range is not one
+- Refusals, reported for the project with the decline: `carry-back: the range is not one
   carry-back's own` (no `Carry-back-base:` line, a base the base's `main` does not hold, or a commit
   of the range without the line); `carry-back: the branch is not cut from its Carry-back-base <B>`;
   the two path-check texts of Send step 5. A change under `.claude/agreement/` or `.claude/rules/`,
   or a branch whose only entries are records under `docs/hatchery/`, is refused at review and filed
   as an idea instead (ADR 0019, item 1); an `M` on `docs/reference/README.md` or
   `docs/design/decisions/README.md` is refused at review too.
-- A sibling's idea titled `For the base: `, once filed, is named on one empty commit on the base's
-  `main`, subject `Base ideas filed`, by a body line of its own per file,
-  `Base-idea: <repo> docs/ideas/<file>` (ADR 0031, item 7). The base's queue and the sibling's next
+- A downstream project's idea titled `For the base: `, once filed, is named on one empty commit on
+  the base's `main`, subject `Base ideas filed`, by a body line of its own per file,
+  `Base-idea: <repo> docs/ideas/<file>` (ADR 0031, item 7). The base's queue and the project's next
   update compare that whole line as a string, so a changed character is a file never filed.
-- The sibling's next update (the `update-from-hatchery` skill, conflicts step and step 8) finds
+- The project's next update (the `update-from-hatchery` skill, conflicts step and step 8) finds
   these commits in its incoming log: on a landing it takes the base's version on the rowed path and
   deletes the row; on a decline it sets the cell to `none: <reason>`; on a `Base-idea:` line it
   deletes its copy of the idea. Nothing is relayed by hand.

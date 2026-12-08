@@ -33,6 +33,28 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    commit body. On a tree without `.claude/hooks/ownership.js`, write it to the scratchpad with
    `git show <sha>:.claude/hooks/ownership.js > <scratch>/ownership.js`; "the helper" is then
    `node <scratch>/ownership.js` from the project root until the apply brings the file.
+
+   A branch `hatchery-update` (`git branch --list hatchery-update`) is an update the base's
+   workshop prepared in a worktree of this checkout (`push-to-downstream` skill). This paragraph
+   applies in the project's own checkout and is skipped when the current branch is
+   `hatchery-update`: there a wave of the base's workshop is building that branch. No such branch:
+   nothing changes. Otherwise the first that applies, in the order the workshop's status pass reads
+   it, since a staged or stopped update also has a base line that is not ahead:
+   - Staged: the worktree's git directory (`git -C <worktree> rev-parse --git-dir`) holds
+     `hatchery-update-message.txt`. Commit the staged update there with that message, by the
+     project's own rule; then read the branch again.
+   - Stopped: its tip is a `WIP:` commit. Finish that update in its worktree from the conflicts
+     step, the finishing commit the ordinary one on top; then read the branch again.
+   - Prepared: its tip is an `Update from Hatchery` commit, its base line is ahead of the
+     checkout's in the base's history, and step 1 holds here: merge it, by the agent the project's
+     policy allows, `--ff-only` where `<Branch>` (the `Branch:` line) has not moved since. A merge
+     that conflicts is aborted (`git merge --abort`) and the update runs fresh in the checkout.
+     After a merge: print its `Left for` lines, run step 9's checks live, make step 11's offer, and
+     go on from the new base line. The merge brings what `origin` held when the worktree was cut,
+     as a pull would.
+   - Stale: its base line is not ahead of the checkout's. Print it, never merge it, go on.
+   - Anything else (commits by another hand on top): print it, never merge it, go on.
+   Never start a second prepared update beside a staged or stopped one.
 3. `the helper --command --ref <sha>` (add `--exclude '<pattern>'` for a path the project removed
    and has not yet put in `update.exclude`; single-quote a pattern that contains `*`). Run the one line it prints. Outcomes:
    - Nothing on stdout, `ownership: nothing to apply` on stderr: no path in the set changed. Go to

@@ -1,11 +1,14 @@
 # 0031. The template and its workshop: Hatchery carries only what a project receives
 
 Date: 2026-12-05
-Status: accepted, superseded in part by 0034
+Status: accepted, superseded in part by 0034 and 0037
 Superseded in part by [0034](0034-push-from-the-workshop.md), 2026-12-06: the two deferred changes
 are built and the base is pushed from its workshop's sessions (item 10's clause on where it is
 pushed from; the first Deferred entry, both changes with its "until then" clause). Everything
 else stands: the worktree and publishing deferrals, and the reviewer's reading for names.
+Superseded in part by [0037](0037-downstream-skills-by-direction.md), 2026-12-08: item
+6's one gated skill is three (workshop, pull-from-downstream, push-to-downstream). The gate, the
+set-up, the two copies and item 7 stand.
 
 Record: a proposal and its critic review (three blocking, nine serious and four minor objections,
 all answered; two accepted with a change), kept in the base's workshop, outside this repository,

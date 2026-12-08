@@ -1,13 +1,16 @@
 # 0018. Personal data never leaves the machine: one scan, three callers, roles in committed text
 
 Date: 2026-10-17
-Status: accepted, superseded in part by 0020 and 0021
+Status: accepted, superseded in part by 0020, 0021, 0035 and 0036
 Amended by [0031](0031-template-and-workshop.md), 2026-12-05, by additions only: a never file per
 clone, `privacy-never.txt` in the repository's common git directory, read beside the machine's list.
 
 Item 10, item 6's trailer sentence, item 4's noreply recommendation: [ADR 0020](0020-attribution-trailers-and-the-web-committer.md).
 Item 4's identity rules (the list as the whole set, an empty list switching `identity` off, the
 global identity never read) and item 6's pusher as the one who pushes: [ADR 0021](0021-guardrails-bound-damage.md).
+Item 5's sentence that a push sharing its line with any other git command is denied: [ADR 0035](0035-guard-refuses-what-runs-git.md).
+Item 3's `email`, `host` and `word` classes (what each matches, the domains that never hit, a list
+of generic account names), when a `home` hit passes, and the lift key of a `host` hit: [ADR 0036](0036-scan-refuses-what-is-personal.md).
 
 Record: no proposal (not a listed major choice); reviewed independently on 2026-10-17 with
 scratch-repository experiments, the nine findings and the identity claim folded in. Evidence:

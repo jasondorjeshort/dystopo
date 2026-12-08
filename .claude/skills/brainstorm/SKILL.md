@@ -165,27 +165,44 @@ before its commit makes no offer. The procedure above holds, with these differen
    (`# For the base: <the claim>`) and no block; the file of a line left unanswered takes the same
    title above its offer Question. A fold or an entry is written as ever.
 6. Closing line, whenever the tree holds a live file for the base (below). The base's queue reads
-   this checkout when it sits beside the base's workshop or is on the machine's sibling list,
-   `~/.claude/hatchery-siblings.txt` (ADR 0029). The coordinator checks, in Bash from the root:
+   this checkout when it sits beside the base's workshop or is on the machine's downstream list,
+   `~/.claude/hatchery-downstream.txt`, or its old file `~/.claude/hatchery-siblings.txt` (ADR 0029,
+   as ADR 0037 renamed it). The coordinator checks, in Bash from the root:
 
    ```
-   r=$(pwd -P); case "$r" in "$HOME"/*) e="~${r#"$HOME"}" ;; *) e=$r ;; esac; L="$HOME/.claude/hatchery-siblings.txt"
-   [ -f "$L" ] && tr -d '\r' < "$L" | grep -qxF -- "$e" && echo "sibling-list: $e: listed" || echo "sibling-list: $e: not listed"
+   r=$(pwd -P); case "$r" in "$HOME"/*) e="~${r#"$HOME"}" ;; *) e=$r ;; esac; h=""
+   for L in "$HOME/.claude/hatchery-downstream.txt" "$HOME/.claude/hatchery-siblings.txt"; do [ -f "$L" ] && tr -d '\r' < "$L" | grep -qxF -- "$e" && h=1; done
+   [ -n "$h" ] && echo "downstream-list: $e: listed" || echo "downstream-list: $e: not listed"
    ```
 
-   Listed: `For the base: <n> kept here; this checkout is on the machine's sibling list.` Not
+   Listed: `For the base: <n> kept here; this checkout is on the machine's downstream list.` Not
    listed: `For the base: <n> kept here. The base's queue reads this checkout if it sits beside
    the base's workshop. If it does not, say "list this checkout" once; if the workshop is on another machine,
    give its session this repository's URL once.` On the owner's "list this checkout", and never
-   without it, the coordinator (never a subagent) appends this checkout's line. The block ends the
-   owner's last line first if it has no newline, never rewrites a line, and says `NOT added` when
-   the write fails:
+   without it, the coordinator (never a subagent) appends this checkout's line to the new file. The
+   block's first lines move the old file's entries into the new one and remove the old file
+   (`.claude/skills/workshop/downstream.md`, "The move"; lines are copied, never printed); it ends
+   the owner's last line first if it has no newline, never rewrites a line, and says `NOT added`
+   when the write fails:
 
    ```
-   r=$(pwd -P); case "$r" in "$HOME"/*) e="~${r#"$HOME"}" ;; *) e=$r ;; esac; L="$HOME/.claude/hatchery-siblings.txt"
-   [ -f "$L" ] || printf '%s\n' "# Sibling checkouts the base's triage reads besides those beside its own. One directory or clone URL per line." > "$L"
-   [ -s "$L" ] && [ -n "$(tail -c1 "$L")" ] && printf '\n' >> "$L"
-   printf '%s\n' "$e" >> "$L" && echo "sibling-list: $e: added" || { echo "sibling-list: $e: NOT added: the list could not be written (the error is above)"; false; }
+   N="$HOME/.claude/hatchery-downstream.txt"; O="$HOME/.claude/hatchery-siblings.txt"; H="# Downstream checkouts the base's workshop reads besides those beside it. One directory or clone URL per line."
+   if [ -f "$O" ]; then n=0; ok=1
+     if ! X=$(awk '{ sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, "") } $0 != "" && $0 !~ /^#/' "$O"); then echo "downstream-list: NOT moved: hatchery-siblings.txt could not be read (the error is above)"; false
+     else
+       [ -f "$N" ] || printf '%s\n' "$H" > "$N" || ok=""
+       [ -n "$ok" ] && [ -s "$N" ] && [ -n "$(tail -c1 "$N")" ] && { printf '\n' >> "$N" || ok=""; }
+       while [ -n "$ok" ] && IFS= read -r x; do [ -n "$x" ] || continue; tr -d '\r' < "$N" | grep -qxF -- "$x" && continue; printf '%s\n' "$x" >> "$N" && n=$((n + 1)) || ok=""; done <<< "$X"
+       if [ -n "$ok" ]; then rm -f -- "$O" && echo "downstream-list: moved $n entries from hatchery-siblings.txt"; else echo "downstream-list: NOT moved: the list could not be written (the error is above)"; false; fi
+     fi
+   fi
+   r=$(pwd -P); case "$r" in "$HOME"/*) e="~${r#"$HOME"}" ;; *) e=$r ;; esac
+   if [ -f "$O" ]; then echo "downstream-list: NOT added: hatchery-siblings.txt is still there (the move above did not finish)"; false
+   else
+     [ -f "$N" ] || printf '%s\n' "$H" > "$N"
+     [ -s "$N" ] && [ -n "$(tail -c1 "$N")" ] && printf '\n' >> "$N"
+     printf '%s\n' "$e" >> "$N" && echo "downstream-list: $e: added" || { echo "downstream-list: $e: NOT added: the list could not be written (the error is above)"; false; }
+   fi
    ```
 
    The list is outside every repository; its lines are never copied into a tracked file.

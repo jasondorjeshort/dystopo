@@ -13,6 +13,10 @@
 //   node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json | --list] [<ref> ...]
 //   node .claude/hooks/privacy-scan.js --pre-push <remote-name> <remote-url>   (stdin: git's lines)
 //   node .claude/hooks/privacy-scan.js --text <file> [--json]
+//   node .claude/hooks/privacy-scan.js --message <file> [--json]
+// --message is for a commit message file (ADR 0036 item 5): the file is one message, so its trailer
+// block and a downstream line's name token pass as in a pushed commit; a tracked file, or text for gh,
+// takes --text. It takes no other mode, ref or remote option.
 // Refs default to HEAD; the remote to the one git would pick for a plain push (it must be a
 // configured remote; a URL or path is "no remote"). The repository is the current directory.
 // --pre-push scans each local sha git sends and excludes each remote sha that is not all zeros and
@@ -21,14 +25,15 @@
 // 2. --list prints the commits the scan would read, one sha per line, oldest first, and scans
 // nothing (exit 0, or 2 with the cannot line). stdout: one "HIT <class> <where>: <match>" line per
 // hit, then "privacy-scan: <n> hits in <c> commits" or "privacy-scan: clean, <c> commits" ("<c>
-// lines" with --text). Notices go to stderr, prefixed "privacy-scan:". Exit 0 clean, 1 hits, 2
+// lines" with --text or --message). Notices go to stderr, prefixed "privacy-scan:". Exit 0 clean, 1 hits, 2
 // cannot compute ("privacy-scan: cannot <reason>" on stderr and no last line). --json prints one object instead of the lines:
 // { "commits", "hits": [{ "class", "where", "match", "commit": <sha40> | null }], "error" }.
 // Policy: privacy.allow and privacy.identities through policy.js (HOOK_POLICY_FILE as the hooks);
 // a policy that does not load is exit 2. The owner's files, <home>/.claude/ with home being HOME,
 // else USERPROFILE, one literal per line, "#" comments, absent is empty, unreadable is exit 2:
 // privacy-never.txt (more literals for the word class) and privacy-allow.txt (literals that lift
-// word, host and home hits without entering the tracked policy).
+// word, host and home hits without entering the tracked policy). A word a never file holds is lifted
+// by neither allow list (ADR 0036 item 4).
 // This clone's never file (ADR 0031 section 4): privacy-never.txt in `git rev-parse --git-common-dir`
 // of the repository scanned, same format, more word literals after the owner's; absent (or --text
 // outside any repository) is empty, unreadable is exit 2. Its literals alone are lifted on the name
@@ -38,7 +43,11 @@
 // message's trailer block passes when its value is one claude.ai link (the link stays a session hit
 // everywhere else); GitHub's web-flow committer passes as committer, never as author or tagger, and
 // its noreply address passes in text like the Anthropic one.
-// Module: scanPush, scanText, pushSources, pushRemote, gitRead, context (git-guard uses them);
+// Deny log (ADR 0036 item 7): run as a CLI, a run of the default form, --pre-push, --text or
+// --message that exits 1 or 2 appends one line to git-guard's deny log (HOOK_DENY_LOG, else
+// <home>/.claude/git-guard-denials.jsonl): t, hook, mode, test and with hits a count per class;
+// never a match, a where, a path, a remote or a reason. The module's callers append nothing.
+// Module: scanPush, scanText, scanMessage, pushSources, pushRemote, gitRead, context (git-guard uses them);
 // listPush and shown.
 // Node built-ins only (ADR 0013). Harness: group PV in test-hooks.js.
 'use strict';
@@ -156,7 +165,31 @@ function pushSources(g, p) {
 
 // ---------- classes (section 2) ----------
 const EMAIL = /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-const PLACEHOLDER_DOMAIN = /^example\.(com|net|org)$|\.invalid$/;
+// A domain that names no one (ADR 0036 item 1): the example domains and their subdomains, and the
+// reserved top-level names.
+const PLACEHOLDER_DOMAIN = /(?:^|\.)example\.(?:com|net|org)$|\.(?:invalid|example|test|localhost)$/;
+const NOREPLY_USER = /^no-?reply$/;
+// A domain that begins with two numeric labels (an IP literal, a version): no address.
+const NUMERIC_START = /^\d+\.\d+(?:\.|$)/;
+// The top-level label of an address's domain must be this (topLabel reads it).
+const TOP_LABEL = /^(?:[a-z]{2,}|xn--[a-z0-9-]+)$/i;
+// The top-level label of a domain: its last label, or the one before it when the last is all digits
+// (an address followed by a dot and a number); cut at its first _ or -, unless it starts xn--, where
+// only the trailing hyphens go. So an address followed by _, - or -- and a word stays an address.
+function topLabel(domain) {
+  const labels = domain.split('.');
+  let label = labels[labels.length - 1];
+  if (/^\d+$/.test(label) && labels.length > 2) label = labels[labels.length - 2];
+  return /^xn--/i.test(label) ? label.split('_')[0].replace(/-+$/, '') : label.split(/[_-]/)[0];
+}
+// Names an operating system, an image or a CI service creates, naming no person (ADR 0036 item 4,
+// its sibling section 3). Changed only by a record.
+const GENERIC = new Set(['root', 'admin', 'administrator', 'user', 'username', 'guest', 'test', 'dev', 'developer', 'build',
+  'ci', 'runner', 'runneradmin', 'agent', 'deploy', 'ubuntu', 'debian', 'vagrant', 'docker', 'node', 'ec2-user', 'codespace',
+  'vscode', 'localhost', 'shared', 'you', 'me', 'pi', 'azureuser', 'opc', 'centos', 'fedora', 'alpine', 'cloud-user']);
+// In a slug spelling the segment ends at the first hyphen, so a listed name is read from the
+// segment's start up to a hyphen (the two listed names that hold one included).
+const GENERIC_SLUG = new RegExp(`^(?:${[...GENERIC].map((n) => n.replace(/-/g, '\\-')).join('|')})-`, 'i');
 const GITHUB_NOREPLY = /@users\.noreply\.github\.com$/;
 const URL_USERS = new Set(['git', 'x-access-token', 'oauth2']);
 const URL_SCHEME = /(?:https?|ssh|git):\/\/$/i;
@@ -170,7 +203,11 @@ const HOME_WSL = new RegExp(String.raw`[\\/]{2}wsl(?:\$|\.localhost)[\\/]+[^\\/\
 const HOME_SLUG = new RegExp(String.raw`(?:^|(?<=[\s"'\x60(=:/\\,>]))(?:[A-Za-z]--${USERS}|-home|-Users)-([A-Za-z0-9._]+)-`, 'g');
 const PROFILE = /^(?:public|default user|default|all users|\.\.\.)(?![A-Za-z0-9._])/i;
 const PROFILE_SLUG = /^(?:public|default-user|default|all-users|\.\.\.)-/i;
-const HOST = /(?<=\w)-desktop|desktop-(?=\w)/gi;
+// The host class (ADR 0036 item 2) reads tokens: maximal runs of letters, digits, _ and -.
+const TOKEN = /[A-Za-z0-9_-]+/g;
+const MARKER_HINT = /desktop|laptop|win/i;
+const GENERATED = { desktop: 7, laptop: 8, win: 11 };
+const LOGIN_CHAR = /[A-Za-z0-9._-]/;
 const TRAILER = /^Claude-Session:/i;
 // The attribution trailer that passes: the key and one claude.ai link, nothing else on the line.
 const SESSION_TRAILER = /^Claude-Session:[ 	]*https:\/\/claude\.ai\/[^\s"'`<>]+[ 	]*$/i;
@@ -239,21 +276,35 @@ function scanSetup(privacy, g, text) {
   const userAllow = new Set(ownerList('privacy-allow.txt').map(liftKey));
   const identities = (privacy.identities || []).map((i) => ({ name: i.name.trim(), email: i.email.trim().toLowerCase() }));
   if (identities.length === 0) notices.push('privacy.identities is empty: the identity class is off');
+  // [source, literal, read from the machine]. A machine literal on the generic list is not scanned
+  // for and is not recorded as seen, so a never-file line holding it still is (ADR 0036 item 4); a
+  // never-file line on the list is not skipped for being short. A word a never file holds is
+  // lifted by neither allow list (never: true), so the never-file line always wins.
   const literals = [];
-  try { literals.push(['the OS user name', os.userInfo().username]); } catch (e) {
+  try { literals.push(['the OS user name', os.userInfo().username, true]); } catch (e) {
     notices.push(`the OS user name cannot be read (${e.message}); the word class runs without it`);
   }
-  literals.push(['the host name', os.hostname()]);
-  for (const t of ownerList('privacy-never.txt')) literals.push(['a privacy-never.txt line', t]);
-  for (const t of cloneList(g, text)) literals.push([CLONE_LINE, t]);
-  const seen = new Set();
+  literals.push(['the host name', os.hostname(), true]);
+  for (const t of ownerList('privacy-never.txt')) literals.push(['a privacy-never.txt line', t, false]);
+  for (const t of cloneList(g, text)) literals.push([CLONE_LINE, t, false]);
+  const seen = new Map(); // lower-cased literal -> its word, or null when skipped
   const words = [];
-  for (const [from, lit] of literals) {
+  for (const [from, lit, machine] of literals) {
     const low = (lit || '').toLowerCase();
-    if (low === '' || seen.has(low)) continue;
-    seen.add(low);
-    if (lit.length < 3) { notices.push(`${from} is shorter than 3 characters and is skipped`); continue; }
-    words.push({ re: new RegExp(`(?<!\\w)${escapeRe(lit)}(?!\\w)`, 'giu'), clone: from === CLONE_LINE });
+    if (low === '') continue;
+    if (machine && GENERIC.has(low)) {
+      notices.push(`${from} is a generic name and is not scanned for; to scan for it, add it to ~/.claude/privacy-never.txt`);
+      continue;
+    }
+    if (seen.has(low)) {
+      if (!machine && seen.get(low)) seen.get(low).never = true;
+      continue;
+    }
+    seen.set(low, null);
+    if (lit.length < 3 && !(!machine && GENERIC.has(low))) { notices.push(`${from} is shorter than 3 characters and is skipped`); continue; }
+    const w = { re: new RegExp(`(?<!\\w)${escapeRe(lit)}(?!\\w)`, 'giu'), clone: from === CLONE_LINE, never: !machine };
+    seen.set(low, w);
+    words.push(w);
   }
   return { allow, userAllow, identities, words, notices, said: new Set() };
 }
@@ -266,7 +317,7 @@ function emailOk(addr, before, c, own) {
   const at = e.indexOf('@');
   const listed = c.identities.some((i) => i.email === e);
   return (listed && (own || GITHUB_NOREPLY.test(e))) || e === 'noreply@anthropic.com' || e.endsWith('@noreply.anthropic.com') ||
-    e === GITHUB_WEB.email ||
+    e === GITHUB_WEB.email || NOREPLY_USER.test(e.slice(0, at)) ||
     PLACEHOLDER_DOMAIN.test(e.slice(at + 1)) || URL_USERS.has(e.slice(0, at)) || URL_SCHEME.test(before);
 }
 function isTranscript(text) {
@@ -280,31 +331,82 @@ function isTranscript(text) {
 }
 
 // Adds a hit unless a lift applies. key is what the lifts compare (the match; for home the user
-// segment, for host the word without the marker). The user allow list lifts word, host and home
-// only; an entry it holds for another class's hit is ignored, with one notice per class.
-function push(out, c, cls, where, commit, match, key) {
+// segment; for host the whole token, ADR 0036 item 3). The user allow list lifts word, host and home
+// only; an entry it holds for another class's hit is ignored, with one notice per class. person: the
+// author, committer or tagger as its commit holds it, kept for rule 20's fields sentence (never in
+// the CLI's output). noLift: a word a never file holds, which no allow list lifts (ADR 0036 item 4).
+function push(out, c, cls, where, commit, match, key, person, noLift) {
   const k = liftKey(key === undefined ? match : key);
-  if (c.allow.has(k)) return;
-  if (c.userAllow.has(k)) {
+  if (!noLift && c.allow.has(k)) return;
+  if (!noLift && c.userAllow.has(k)) {
     if (USER_LIFTS.has(cls)) return;
     if (!c.said.has(cls)) {
       c.said.add(cls);
       c.notices.push(`privacy-allow.txt lifts only word, host and home hits; its entry is ignored for a ${cls} hit`);
     }
   }
-  out.push({ class: cls, where, match: clip(match), commit });
+  const hit = { class: cls, where, match: clip(match), commit };
+  if (person !== undefined) hit.person = person;
+  out.push(hit);
 }
 
-// The addresses in a line as [{ addr, before }]. A \n, \r or \t escape in source text is not part
-// of the user part after it (a string literal "\nname@host" holds the address name@host, and
-// "\n@x.md" holds none).
+// The addresses in a line as [{ addr, before }] (ADR 0036 item 1, its sibling section 1). A \n, \r
+// or \t escape in source text is not part of the user part after it (a string literal "\nname@host"
+// holds the address name@host, and "\n@x.md" holds none). A leading run of +, - and . is not part of
+// it either (a patch line's +; a diff marker before a decorator leaves no address). No address when
+// the domain begins with two numeric labels (<login>@<ip>, <package>@<version>), or when its last
+// label, cut at its first _ and without trailing hyphens, is not two or more letters or xn--.
 function addresses(text) {
   const out = [];
   for (const m of text.matchAll(EMAIL)) {
     let addr = m[0];
     let at = m.index;
     if (at > 0 && text[at - 1] === '\\' && /^[nrt]/.test(addr)) { addr = addr.slice(1); at++; }
-    if (!addr.startsWith('@')) out.push({ addr, before: text.slice(0, at) });
+    const lead = /^[+.-]*/.exec(addr)[0].length;
+    addr = addr.slice(lead);
+    at += lead;
+    if (addr.startsWith('@')) continue;
+    const domain = addr.slice(addr.lastIndexOf('@') + 1);
+    if (NUMERIC_START.test(domain)) continue;
+    if (!TOP_LABEL.test(topLabel(domain))) continue;
+    out.push({ addr, before: text.slice(0, at) });
+  }
+  return out;
+}
+
+// The host hits of a line as tokens (ADR 0036 item 2, its sibling section 2). A token holding a
+// hyphen is read by its parts; a marker is a part equal to desktop, laptop or win in any case.
+function hostTokens(text) {
+  const out = [];
+  if (!MARKER_HINT.test(text)) return out;
+  for (const m of text.matchAll(TOKEN)) {
+    const token = m[0];
+    if (!token.includes('-')) continue;
+    const parts = token.split('-');
+    const low = parts.map((p) => p.toLowerCase());
+    const marker = (k) => Object.prototype.hasOwnProperty.call(GENERATED, low[k]);
+    const repeated = (p) => p.length > 0 && p.split('').every((ch) => ch === p[0]);
+    // Placeholder: a two-part token whose part other than the marker is one character, repeated or not.
+    if (parts.length === 2 && ((marker(0) && repeated(parts[1])) || (marker(1) && repeated(parts[0])))) continue;
+    // (g) Generated, wherever it sits in the token: a marker part (the text after its last _) and the
+    // part right after it (cut at its first _), letters and digits only, of the marker's length,
+    // holding a digit or no lower-case letter; that part one character repeated is a placeholder.
+    let generated = false;
+    for (let k = 0; k + 1 < parts.length && !generated; k++) {
+      const mk = low[k].split('_').pop();
+      if (!Object.prototype.hasOwnProperty.call(GENERATED, mk)) continue;
+      const rest = parts[k + 1].split('_')[0];
+      generated = rest.length === GENERATED[mk] && /^[A-Za-z0-9]+$/.test(rest) && !repeated(rest) && (/\d/.test(rest) || !/[a-z]/.test(rest));
+    }
+    if (generated) { out.push(token); continue; }
+    // (n) Named: exactly two parts, desktop and a part holding an upper-case letter.
+    if (parts.length === 2 && ((low[0] === 'desktop' && /[A-Z]/.test(parts[1])) || (low[1] === 'desktop' && /[A-Z]/.test(parts[0])))) {
+      out.push(token);
+      continue;
+    }
+    // (l) After a login: desktop as a part, the token directly after an @ with a login character before it.
+    const a = m.index;
+    if (low.includes('desktop') && a >= 2 && text[a - 1] === '@' && LOGIN_CHAR.test(text[a - 2])) out.push(token);
   }
   return out;
 }
@@ -312,9 +414,9 @@ function addresses(text) {
 // The hits in one line of text, appended to out. opts.transcript: run the transcript class.
 // opts.policyLine: an added line of POLICY_PATH, where a listed identity's address passes.
 // opts.trailer: a line of a commit message's trailer block, where SESSION_TRAILER is no session hit.
-// opts.exempt: [start, end) of a sibling's name token (siblingToken), where a clone literal passes.
+// opts.exempt: [start, end) of a downstream line's name token (downstreamToken), where a clone literal passes.
 function lineHits(text, where, commit, c, out, opts) {
-  const add = (cls, match, key) => push(out, c, cls, where, commit, match, key);
+  const add = (cls, match, key, noLift) => push(out, c, cls, where, commit, match, key, undefined, noLift);
   for (const { addr, before } of addresses(text)) if (!emailOk(addr, before, c, opts.policyLine === true)) add('email', addr);
   const ends = new Set();
   for (const re of [HOME_DRIVE, HOME_ROOT, HOME_WSL]) {
@@ -322,29 +424,20 @@ function lineHits(text, where, commit, c, out, opts) {
       const end = m.index + m[0].length;
       if (ends.has(end)) continue; // a drive spelling read again from its root part
       ends.add(end);
-      if (PROFILE.test(text.slice(end - m[1].length))) continue;
+      if (PROFILE.test(text.slice(end - m[1].length)) || GENERIC.has(m[1].toLowerCase())) continue;
       add('home', m[0], m[1]);
     }
   }
   for (const m of text.matchAll(HOME_SLUG)) {
-    if (PROFILE_SLUG.test(text.slice(m.index + m[0].length - m[1].length - 1))) continue;
+    const seg = text.slice(m.index + m[0].length - m[1].length - 1);
+    if (PROFILE_SLUG.test(seg) || GENERIC_SLUG.test(seg)) continue;
     add('home', m[0], m[1]);
   }
-  const starts = new Set();
-  for (const m of text.matchAll(HOST)) {
-    let a = m.index;
-    let b = m.index + m[0].length;
-    while (a > 0 && /[\w-]/.test(text[a - 1])) a--;
-    while (b < text.length && /[\w-]/.test(text[b])) b++;
-    if (starts.has(a)) continue;
-    starts.add(a);
-    const token = text.slice(a, b);
-    add('host', token, (token.slice(0, m.index - a) + token.slice(m.index - a + m[0].length)).replace(/^-+|-+$/g, ''));
-  }
+  for (const token of hostTokens(text)) add('host', token);
   const ex = opts.exempt;
   for (const w of c.words) {
     for (const m of text.matchAll(w.re)) {
-      if (!(w.clone && ex && m.index >= ex[0] && m.index + m[0].length <= ex[1])) add('word', m[0]);
+      if (!(w.clone && ex && m.index >= ex[0] && m.index + m[0].length <= ex[1])) add('word', m[0], undefined, w.never);
     }
   }
   const sessionOk = opts.trailer === true && SESSION_TRAILER.test(text);
@@ -361,14 +454,15 @@ function lineHits(text, where, commit, c, out, opts) {
 // An author, committer or tagger: the email class on the name and the email (an identity's own
 // address passes here), and the identity class. committer: GitHub's web-flow identity passes.
 function personHits(name, email, where, commit, c, out, committer) {
+  const person = `${name} <${email}>`;
   for (const t of [name, email]) {
-    for (const { addr, before } of addresses(t)) if (!emailOk(addr, before, c, true)) push(out, c, 'email', where, commit, addr);
+    for (const { addr, before } of addresses(t)) if (!emailOk(addr, before, c, true)) push(out, c, 'email', where, commit, addr, undefined, person);
   }
   if (c.identities.length === 0) return;
   const n = name.trim();
   const e = email.trim().toLowerCase();
   if (committer === true && n === GITHUB_WEB.name && e === GITHUB_WEB.email) return;
-  if (!c.identities.some((i) => i.name === n && i.email === e)) push(out, c, 'identity', where, commit, `${name} <${email}>`);
+  if (!c.identities.some((i) => i.name === n && i.email === e)) push(out, c, 'identity', where, commit, person, undefined, person);
 }
 
 // A path as git writes it in a diff header: C-quoted when it holds a quote, a backslash or a
@@ -387,16 +481,16 @@ function diffPath(l) {
   return rest.slice(rest.length - (rest.length - 5) / 2);
 }
 
-// The lines ADRs 0019 and 0028 promise to siblings, each naming a sibling's repository in group 1
+// The lines ADRs 0019 and 0028 promise to downstream projects, each naming a downstream project's repository in group 1
 // (ADR 0031 section 4), anchored and in full; the decline's reason after the name stays scanned.
-const SIBLING_LINES = [
+const DOWNSTREAM_LINES = [
   ['Carry-back: ', /^Carry-back: (\S+) carry-back\/\S+ at [0-9a-f]{40}$/],
   ['Carry-back declined: ', /^Carry-back declined: (\S+) carry-back\/\S+ at [0-9a-f]{40}: /],
   ['Base-idea: ', /^Base-idea: (\S+) docs\/ideas\/\S+$/],
 ];
-// The name token of a sibling line as [start, end), or null.
-function siblingToken(l) {
-  for (const [pre, re] of SIBLING_LINES) { const m = re.exec(l); if (m) return [pre.length, pre.length + m[1].length]; }
+// The name token of a downstream line as [start, end), or null.
+function downstreamToken(l) {
+  for (const [pre, re] of DOWNSTREAM_LINES) { const m = re.exec(l); if (m) return [pre.length, pre.length + m[1].length]; }
   return null;
 }
 
@@ -632,7 +726,7 @@ function computePush(g, refs, remote, pre, c) {
     personHits(k.cn, k.ce, `${s7} committer`, k.sha, c, hits, true);
     const trailers = new Set(trailerBlock(k.message));
     k.message.forEach((l, i) => lineHits(l, `${s7} message`, k.sha, c, hits,
-      { transcript: true, trailer: trailers.has(i), exempt: siblingToken(l) }));
+      { transcript: true, trailer: trailers.has(i), exempt: downstreamToken(l) }));
     for (const a of k.lines) lineHits(a.text, `${s7} ${a.file}:${a.n}`, k.sha, c, hits, { transcript: true, policyLine: a.file === POLICY_PATH });
     for (const p of k.files) {
       const where = `${s7} file ${p}`;
@@ -686,21 +780,47 @@ function scanText(text, file, privacy, g) {
     if (!(e instanceof ScanError)) throw e;
     return { lines: 0, hits: [], notices: [], error: e.message };
   }
+  const all = textLines(text);
+  const hits = [];
+  all.forEach((l, i) => lineHits(l, `${file}:${i + 1}`, null, c, hits, { transcript: true }));
+  return { lines: all.length, hits, notices: c.notices, error: null };
+}
+// A file's lines as --text reads them: a byte-order mark and a final empty line dropped, \r stripped.
+function textLines(text) {
   const all = text.replace(/^\uFEFF/, '').split('\n');
   if (all.length && all[all.length - 1] === '') all.pop();
+  return all.map((l) => l.replace(/\r$/, ''));
+}
+
+// The --message scan (ADR 0036 item 5): the file as one commit message, each line scanned as --text
+// scans it, except that a line of the trailer block (looked for with trailing empty lines not
+// counted, as parseLog drops them) is given trailer, and a downstream line's name token is exempt.
+// Same result shape as scanText.
+function scanMessage(text, file, privacy, g) {
+  let c;
+  try { c = scanSetup(privacy, g, true); } catch (e) {
+    if (!(e instanceof ScanError)) throw e;
+    return { lines: 0, hits: [], notices: [], error: e.message };
+  }
+  const all = textLines(text);
+  const body = all.slice();
+  while (body.length && body[body.length - 1].trim() === '') body.pop();
+  const trailers = new Set(trailerBlock(body));
   const hits = [];
-  all.forEach((l, i) => lineHits(l.replace(/\r$/, ''), `${file}:${i + 1}`, null, c, hits, { transcript: true }));
+  all.forEach((l, i) => lineHits(l, `${file}:${i + 1}`, null, c, hits,
+    { transcript: true, trailer: trailers.has(i), exempt: downstreamToken(l) }));
   return { lines: all.length, hits, notices: c.notices, error: null };
 }
 
-module.exports = { scanPush, scanText, listPush, pushSources, pushRemote, gitRead, context, shown, ScanError };
+module.exports = { scanPush, scanText, scanMessage, listPush, pushSources, pushRemote, gitRead, context, shown, ScanError };
 
 // ---------- CLI ----------
 const USAGE = 'usage: node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json | --list] [<ref> ...] | ' +
-  '--pre-push <remote-name> <remote-url> | --text <file> [--json]';
+  '--pre-push <remote-name> <remote-url> | --text <file> [--json] | --message <file> [--json] ' +
+  '(--message for a commit message file; a tracked file, or text for gh, takes --text)';
 
 function parseArgs(argv) {
-  const o = { json: false, list: false, remote: undefined, noRemote: false, prePush: null, text: null, refs: [] };
+  const o = { json: false, list: false, remote: undefined, noRemote: false, prePush: null, text: null, message: null, refs: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
@@ -709,17 +829,43 @@ function parseArgs(argv) {
     else if (a === '--remote' && argv[i + 1] !== undefined) o.remote = argv[++i];
     else if (a === '--pre-push' && argv[i + 1] !== undefined && argv[i + 2] !== undefined) o.prePush = [argv[++i], argv[++i]];
     else if (a === '--text' && argv[i + 1] !== undefined) o.text = argv[++i];
+    else if (a === '--message' && argv[i + 1] !== undefined) o.message = argv[++i];
     else if (a.startsWith('-')) return null;
     else o.refs.push(a);
   }
-  const modes = [o.prePush !== null, o.text !== null, o.remote !== undefined || o.noRemote || o.refs.length > 0];
+  const modes = [o.prePush !== null, o.text !== null, o.message !== null, o.remote !== undefined || o.noRemote || o.refs.length > 0];
   if (modes.filter(Boolean).length > 1 || (o.remote !== undefined && o.noRemote) || (o.prePush && o.json)) return null;
-  if (o.list && (o.prePush || o.text !== null || o.json)) return null;
+  if (o.list && (o.prePush || o.text !== null || o.message !== null || o.json)) return null;
   return o;
 }
 
-// Prints a result and returns the exit code. r: { count, unit, hits, notices, error }.
-function emit(r, json) {
+// The scan's line in the deny log (ADR 0036 item 7). The file as git-guard's denyLogFile resolves
+// it, kept here so the guard's own log never depends on this module loading.
+function denyLogFile() {
+  if (process.env.HOOK_DENY_LOG) return process.env.HOOK_DENY_LOG;
+  const home = process.env.HOME || process.env.USERPROFILE;
+  return home ? path.join(home, '.claude', 'git-guard-denials.jsonl') : null;
+}
+// Appends one line for a run that ended in hits or an error: no match, where, path, remote or reason.
+// A failed write is dropped: it changes no output and no exit code.
+function logRun(mode, r) {
+  try {
+    const file = denyLogFile();
+    if (!file) return;
+    const entry = { t: new Date().toISOString(), hook: 'privacy-scan', mode, test: r.error ? 'error' : 'hits' };
+    if (!r.error) {
+      entry.classes = {};
+      for (const h of r.hits) entry.classes[h.class] = (entry.classes[h.class] || 0) + 1;
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  } catch (_) { /* dropped */ }
+}
+
+// Prints a result and returns the exit code. r: { count, unit, hits, notices, error }. mode: the
+// run's mode for the deny log (push, pre-push, text, message), written after the output on exit 1
+// or 2; undefined for arguments that could not be read.
+function emit(r, json, mode) {
   for (const n of r.notices) process.stderr.write(`privacy-scan: ${n}\n`);
   const code = r.error ? 2 : r.hits.length ? 1 : 0;
   if (json) {
@@ -731,6 +877,7 @@ function emit(r, json) {
     process.stdout.write(`${lines}${last}\n`);
   }
   if (r.error) process.stderr.write(`privacy-scan: cannot ${r.error}\n`);
+  if (mode !== undefined && code !== 0) logRun(mode, r);
   return code;
 }
 
@@ -753,16 +900,18 @@ function main() {
     process.stdout.write(r.shas.map((s) => `${s}\n`).join(''));
     return 0;
   }
+  const mode = o.prePush ? 'pre-push' : o.text !== null ? 'text' : o.message !== null ? 'message' : 'push';
   const loaded = require('./policy').load();
-  if (loaded.error) return emit({ notices: [], hits: [], error: `load the policy (${loaded.error})` }, o.json);
+  if (loaded.error) return emit({ notices: [], hits: [], error: `load the policy (${loaded.error})` }, o.json, mode);
   const privacy = loaded.policy.privacy;
-  if (o.text !== null) {
+  const file = o.text !== null ? o.text : o.message;
+  if (file !== null) {
     let text;
-    try { text = fs.readFileSync(o.text, 'utf8'); } catch (e) {
-      return emit({ notices: [], hits: [], error: `read ${o.text} (${e.code || e.message})` }, o.json);
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+      return emit({ notices: [], hits: [], error: `read ${file} (${e.code || e.message})` }, o.json, mode);
     }
-    const r = scanText(text, o.text, privacy, context(process.cwd()));
-    return emit({ count: r.lines, unit: 'lines', hits: r.hits, notices: r.notices, error: r.error }, o.json);
+    const r = (o.text !== null ? scanText : scanMessage)(text, file, privacy, context(process.cwd()));
+    return emit({ count: r.lines, unit: 'lines', hits: r.hits, notices: r.notices, error: r.error }, o.json, mode);
   }
   const g = context(process.cwd());
   let refs;
@@ -790,10 +939,10 @@ function main() {
     }
   } catch (e) {
     if (!(e instanceof ScanError)) throw e;
-    return emit({ notices: [], hits: [], error: e.message }, o.json);
+    return emit({ notices: [], hits: [], error: e.message }, o.json, mode);
   }
   const r = scanPush(g, refs, remote, privacy, pre);
-  return emit({ count: r.commits, unit: 'commits', hits: r.hits, notices: r.notices, error: r.error }, o.json);
+  return emit({ count: r.commits, unit: 'commits', hits: r.hits, notices: r.notices, error: r.error }, o.json, mode);
 }
 
 if (require.main === module) {

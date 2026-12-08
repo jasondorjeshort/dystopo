@@ -1,7 +1,7 @@
 # 0013. Hatchery's promised surfaces and its reference fitness check
 
 Date: 2026-10-16
-Status: proposed (the owner declined to confirm, 2026-10-18), superseded in part by 0016, 0017, 0018, 0021, 0026 and 0030
+Status: proposed (the owner declined to confirm, 2026-10-18), superseded in part by 0016, 0017, 0018, 0021, 0026, 0030 and 0036
 Superseded in part by [0016](0016-base-owned-and-project-owned-files.md), 2026-10-17 (this table
 is not living, so the rows are added by that record, item 7): the ownership map, the agreement
 files with their import lines, the `Branch:` line, the departure table, the record paths under
@@ -42,6 +42,11 @@ the `Summary:` line with four state words, the script `handoff-map.js`; the 40 a
 guidelines and no size figure is promised; in `--cap-check` and `--claude-check` a size prints
 `WARN` and only what is not a size prints `FAIL`; the default text of `usage.holdAdvice` gains a
 pointer. Every other row stands.
+Superseded in part by [0036](0036-scan-refuses-what-is-personal.md), 2026-12-07: an incompatible
+change to what an entry of `privacy.allow` or of the user allow list lifts for a `host` hit (the
+whole token, no longer the word without its marker), with its migration; the scan CLI row gains
+the `--message` mode, an addition. The meaning of `privacy.identities` is as 0021 left it. Every
+row below stands.
 
 Record: no proposal; this ADR applies ADR 0012 to the base itself, as its critic review asked
 (objection 6). `proposed` because three of the surfaces are files the owner writes by hand (the

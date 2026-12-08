@@ -1,11 +1,15 @@
 # 0029. The machine's sibling list: siblings Hatchery's triage reads that are not beside it
 
 Date: 2026-11-25
-Status: accepted, superseded in part by 0031
+Status: accepted, superseded in part by 0031 and 0037
 Superseded in part by [0031](0031-template-and-workshop.md), 2026-12-05: the reader of the list is
 the `workshop` skill's queue, run from the base's workshop (items 1, 4 and 5: "`triage` step 2" and
 "in Hatchery"), and "beside Hatchery" reads "beside the workshop". The file, its format, who writes
 it, the project's closing line and the four defaults stand.
+Superseded in part by [0037](0037-downstream-skills-by-direction.md), 2026-12-08: the file is
+~/.claude/hatchery-downstream.txt (items 1 and 7.1) and its lines print with the prefix
+downstream-list: (item 4); the old file is read until its entries are moved. The format, who
+writes an entry, the closing line's logic and the four defaults stand.
 
 Record: no proposal. The owner asked for the item ADR 0028 deferred; this record decides its shape.
 The exact edits, who applies them and the checks: [the sibling](0029-sibling-list-edits.md).

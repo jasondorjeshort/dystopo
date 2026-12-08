@@ -1,12 +1,13 @@
 ---
-verified: 2026-12-06
+verified: 2026-12-08
 source: observed
 ---
 
 # A base's workshop
 
 What a workshop is, so that a fork of Hatchery, or anyone developing it, can build one. The
-decision is ADR 0031; the procedure is the `workshop` skill.
+decision is ADR 0031, as ADR 0037 split its skill; the procedure is the `workshop` skill, with
+`pull-from-downstream` and `push-to-downstream`.
 
 ## What it is
 
@@ -31,14 +32,20 @@ decision is ADR 0031; the procedure is the `workshop` skill.
 
 ## What is read from there
 
-- A project's carry-back branches and the ideas it titles `For the base: ` are read from the
-  workshop: the sibling checkouts beside the workshop, and those on the machine's sibling list
-  (`~/.claude/hatchery-siblings.txt`, ADR 0029). A project changes nothing to be read: what it writes
-  and what it reads back (the landing, decline and `Base-idea:` lines on the base's `main`) are as
+- A downstream project is one that takes the base. Its carry-back branches and the ideas it titles
+  `For the base: ` are read from the workshop (`pull-from-downstream` skill): the downstream
+  checkouts beside the workshop, and those on the machine's downstream list
+  (`~/.claude/hatchery-downstream.txt`, ADR 0029 as ADR 0037 renamed it; the old file
+  `~/.claude/hatchery-siblings.txt` is read until its entries are moved). How they are found is
+  `.claude/skills/workshop/downstream.md`. A project changes nothing to be read: what it writes and
+  what it reads back (the landing, decline and `Base-idea:` lines on the base's `main`) are as
   before.
 - A change to the base is built under `hatchery/`, committed there, reviewed with the workshop's own
   commit and pushed by a fresh pusher from the workshop's session (ADR 0034); the workshop then
-  updates from the base like any project (`workshop` skill, `change.md`).
+  updates from the base like any project (`workshop` skill, `change.md`), and the status pass of
+  the `push-to-downstream` skill reports how far each downstream project is behind. On the owner's
+  word for that wave, the workshop's agents prepare the update on a branch `hatchery-update` in a
+  worktree of each project, which that project's own session merges (ADR 0037).
 
 ## Gotchas
 

@@ -1,14 +1,15 @@
 ---
 name: workshop
-description: Make a change to the Hatchery base from its workshop, read the sibling queue, land or decline a carry-back, or file a sibling's idea. Use only in a repository that holds the base's clone at hatchery/ (a base's workshop); anywhere else its first step stops.
+description: Base's workshop only: make a change to the Hatchery base from its workshop, from intake to the push and the update that follows. Use only in a repository that holds the base's clone at hatchery/; anywhere else its first step stops.
 ---
 
 # Workshop
 
-The base's side of the practice (ADR 0031, item 6). A workshop is a repository of one's own that
+The base's side of the practice (ADR 0031, item 6, as ADR 0037 split it). A workshop is a repository of one's own that
 holds the base's clone as an ignored `hatchery/` and has adopted the practice; what one is and what
 lives there: `docs/hatchery/reference/workshop.md`. This skill ships to every project and runs in a
-workshop only.
+workshop only, as do its two companions: `pull-from-downstream`, what the downstream projects send
+the base, and `push-to-downstream`, how far each is behind and the update prepared for it.
 
 ## The gate
 
@@ -65,7 +66,6 @@ record writes `hatchery/<path>` for a base file.
 ## Files
 
 - `change.md`: the steps of a base change, intake to push and the update that follows.
-- `queue.md`: the sibling queue: the carry-backs and the ideas the siblings leave to the base, and
-  the pending migration rows.
-- `land.md`: landing or declining a carry-back, and filing a sibling's idea.
+- `downstream.md`: the resolver that finds the downstream projects, the machine's list, its add
+  block and its move; the `pull-from-downstream` and `push-to-downstream` skills read its rows.
 - `post-edit-nested.js` and `check.js`: the set-up's hook and test command.
