@@ -99,6 +99,7 @@ class MainNews(unittest.TestCase):
         plain = self.commit(self.a, "src/x.txt", "x", "Code: no trailer")
         self.git(self.a, "checkout", "-q", "-b", "side")
         self.commit(self.a, "docs/HANDOFF.md", "handoff", "Handoff: rewritten")
+        self.commit(self.a, "docs/handoff/waves.md", "stream", "Handoff: a stream")
         self.git(self.a, "checkout", "-q", "main")
         self.git(self.a, "merge", "-q", "--no-ff", "side", "-m", "Merge side\n\nClaude-Session: session_side03")
         merge = self.git(self.a, "rev-parse", "--short", "HEAD")
@@ -117,7 +118,9 @@ class MainNews(unittest.TestCase):
         self.assertIn(f"{merge} Merge side  session=session_side03 HANDOFF", lines)
         # The side branch's own commit is in main's history too and touches the handoff.
         self.assertTrue(any(l.endswith("Handoff: rewritten  session=none HANDOFF") for l in lines), lines)
-        self.assertEqual(lines[-1], "main-news: 5 new (4 touch the board, handoff or ideas)")
+        # A stream of the split handoff (ADR 0082) counts as the handoff too.
+        self.assertTrue(any(l.endswith("Handoff: a stream  session=none HANDOFF") for l in lines), lines)
+        self.assertEqual(lines[-1], "main-news: 6 new (5 touch the board, handoff or ideas)")
         self.assertNotIn("https://", out)
         code, out, _ = self.bash(self.b, NEWS, "--exit-code")
         self.assertEqual(code, 3, out)
@@ -127,7 +130,7 @@ class MainNews(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("main-news: 0 new (0 touch the board, handoff or ideas)", out)
         code, out, _ = self.bash(self.b, NEWS, "HEAD~1")
-        self.assertIn("main-news: 2 new (2 touch the board, handoff or ideas)", out)  # the merge and its side commit
+        self.assertIn("main-news: 3 new (3 touch the board, handoff or ideas)", out)  # the merge and its two side commits
         code, out, err = self.bash(self.b, NEWS, "no-such-ref")
         self.assertEqual(code, 1, out)
 

@@ -21,7 +21,7 @@ measurements stay in its log entry in `docs/PLANNING.md`; a finding is for what 
    a one-line summary; otherwise the post-edit warning is the check (the file must list without `?`:
    `node .claude/hooks/queue-list.js findings`).
 4. If status is open and the coordinator should act, add the path under Open findings in
-   `docs/HANDOFF.md`; a defect for the next sweep task also goes to the board as a follow-up.
+   the handoff stream that acts on it (`docs/handoff/`, `handoff` skill); a defect for the next sweep task also goes to the board as a follow-up.
 
 ## Resolve
 
@@ -30,7 +30,7 @@ measurements stay in its log entry in `docs/PLANNING.md`; a finding is for what 
    `docs/reference/<topic>.md` (create or extend; set `verified:` to today); a decision goes through the
    `adr` skill; a rule goes to `CLAUDE.md` or `.claude/rules/`. Set `promoted_to: <path>`. The
    finding keeps the evidence; the reference keeps the fact.
-3. Update the index row where the README carries one, and remove the entry from `HANDOFF.md`.
+3. Update the index row where the README carries one, and remove the entry from the handoff stream that lists it.
 
 ## Supersede
 

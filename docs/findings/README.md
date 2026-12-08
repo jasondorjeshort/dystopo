@@ -5,7 +5,7 @@ Findings are evidence, not truth: read the `status` before trusting one. Files a
 `YYYY-MM-DD-<slug>.md`, carry frontmatter (`date`, `status: open | resolved | superseded`, `area`,
 optional `supersedes`, `promoted_to`), and have the sections Question, What was tried, Result, Next.
 Written with the `finding` skill. When a finding is resolved, its durable part goes to
-`../reference/` or an ADR and `promoted_to` says where. `../HANDOFF.md` links the open ones.
+`../reference/` or an ADR and `promoted_to` says where. The handoff streams in `../handoff/` link the open ones they act on.
 
 Measurements of a merged task stay in its dated log entry in `../PLANNING.md`; a finding is for what
 should not be investigated twice.

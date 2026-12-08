@@ -33,7 +33,7 @@ decides.
    state the resolution (accepted, accepted with change, rejected because). Correct factual errors in
    the body in place. Do not delete rejected options; they are the record.
 6. If a serious or blocking objection remains unresolved, put both positions to the owner in
-   `docs/HANDOFF.md` under Waiting on user. Otherwise set Status to `promoted to ADR NNNN` and run the
+   the handoff stream's Waiting: line (`handoff` skill). Otherwise set Status to `promoted to ADR NNNN` and run the
    `adr` skill. Only then does the building start (or, when the task already built a spike to measure,
    only then is the spike merged as the chosen design).
 

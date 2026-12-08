@@ -11,7 +11,7 @@ This project's own: `wave`, `release`, `sweep`.
 | `wave` | Resume a coordinator session, launch and verify tasks, run the merge sequence, close a wave |
 | `sweep` | Launch the post-wave sweep and read its summary |
 | `release` | Publish an alpha from main, verified from the draft; the local fallback build |
-| `handoff` | Rewrite `docs/HANDOFF.md` at the end of a session and before any stop |
+| `handoff` | Rewrite the handoff (the streams under the map `docs/HANDOFF.md`) at the end of a session and before any stop |
 | `proposal` | Proposal, critic and revision for a major choice (with `brief-critic.md`) |
 | `adr` | Write, promote or supersede an ADR in `docs/design/decisions/` |
 | `finding` | Record, resolve or supersede a finding in `docs/findings/` |

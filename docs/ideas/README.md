@@ -45,7 +45,7 @@ untriaged file against its anchor and writes one block. The owner may write a bl
 ## Before adding: look for overlap
 
 Duplicates are expected, so a new idea starts with a search, not a file: `grep -ril` the keywords
-across this directory, `../findings/` and `../HANDOFF.md`. Same idea as an existing file: add a
+across this directory, `../findings/` and `../handoff/`. Same idea as an existing file: add a
 `Came up again:` or `New:` entry to that file (below). One primitive offered as several features: a `Use:`
 line per use on the primitive's file, not a file each. Overlapping but distinct: create the file and link both
 ways with `related:`, saying in one line how they differ. A duplicate that slipped in is folded into

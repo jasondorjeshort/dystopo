@@ -3,7 +3,7 @@
 # session pushed (the owner's side session writing ideas or the board) is read before this session pushes.
 # Usage: bash tools/main-news.sh [--exit-code] [base] [remote]   (defaults: base the local main, remote origin)
 # Per commit one line: short SHA, subject, session=<id of its Claude-Session: trailer> (or "session=none"), and
-# BOARD, HANDOFF or IDEAS when it touches docs/TASKS.md, docs/HANDOFF.md or docs/ideas/ (a merge is read against
+# BOARD, HANDOFF or IDEAS when it touches docs/TASKS.md, docs/HANDOFF.md or docs/handoff/, or docs/ideas/ (a merge is read against
 # its first parent). Last line: "main-news: N new (M touch the board, handoff or ideas)".
 # Exit 0 after the list; with --exit-code, 3 when it lists any commit (tools/push-verified.sh uses that);
 # 1 when the fetch or a ref fails. Only the session id is printed, never the trailer's link: a report that quotes
@@ -29,7 +29,7 @@ for c in $commits; do
   files=$(git show --format= --name-only --diff-merges=first-parent "$c")
   tags=""
   if printf '%s\n' "$files" | grep -qx 'docs/TASKS.md'; then tags="$tags BOARD"; fi
-  if printf '%s\n' "$files" | grep -qx 'docs/HANDOFF.md'; then tags="$tags HANDOFF"; fi
+  if printf '%s\n' "$files" | grep -qE '^docs/(HANDOFF\.md|handoff/)'; then tags="$tags HANDOFF"; fi
   if printf '%s\n' "$files" | grep -q '^docs/ideas/'; then tags="$tags IDEAS"; fi
   [ -n "$tags" ] && m=$((m + 1))
   echo "$line  session=$sess$tags"

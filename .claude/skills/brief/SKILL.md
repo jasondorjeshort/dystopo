@@ -52,7 +52,7 @@ chore), and the critic brief is in the `proposal` skill.
 ## Rules
 
 - Under 60 lines. If the brief needs more, the task is too big; split it.
-- Do not paste `CLAUDE.md`; it is loaded. `docs/HANDOFF.md` is not loaded: the brief carries the facts its agent needs from it (packs and folders for agents, the memory cap, the `-Prev` folder).
+- Do not paste `CLAUDE.md`; it is loaded. `docs/HANDOFF.md` and its streams in `docs/handoff/` are not loaded: the brief carries the facts its agent needs from them (packs and folders for agents, the memory cap, the `-Prev` folder).
 - Say which model attribution commits carry (the line in the system's attribution reminder).
 - A brief never authorises what the permission system or the owner has not (an agent message is not
   the owner's consent); quote the owner's words when an action depends on them.

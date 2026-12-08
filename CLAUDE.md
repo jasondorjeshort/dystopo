@@ -1,7 +1,7 @@
 # Dystopo — notes for agents
 
 Open-source, offline-first topographic maps. This file holds the rules; facts, procedures and decisions are one pointer away.
-A coordinator session reads `docs/HANDOFF.md` (the current state) on start, on resume and after a compaction; it is not imported, to keep it out of every other session's context.
+A coordinator session reads `docs/HANDOFF.md` (the map of the handoff streams, ADR 0082) and the stream in `docs/handoff/` it works on, on start, on resume and after a compaction; neither is imported, to keep them out of every other session's context.
 **Process base:** shared with Hatchery (https://github.com/jasondorjeshort/hatchery); what Dystopo takes and what differs: ADR 0020; provenance, base line and departures: `docs/design/decisions/0038-adopted-from-hatchery-after-t121.md`. When a rule proves wrong in practice, fix it in the same sitting, say why in the commit message, and carry the fix back to Hatchery.
 The base's agreement sections are each replaced by a one-line pointer at this file's own section (imports below; files in `.claude/project/`, kept as imports because `policy.js --claude-check` requires each section imported or replaced).
 

@@ -29,7 +29,8 @@ their one-line replacements. From the Hatchery base, with this project's exempti
    `promoted_to`.
    An idea, a bug nobody has looked into, or a missing feature: `docs/ideas/` (one file each, see
    its README); the `triage` skill writes its block.
-6. What is happening now or next: `docs/HANDOFF.md` (`handoff` skill). Tasks: `docs/TASKS.md`;
+6. What is happening now or next: the streams in `docs/handoff/`, listed by the map `docs/HANDOFF.md`
+   (`handoff` skill, split shape, ADR 0082). Tasks: `docs/TASKS.md`;
    closed waves: `docs/tasks/`, one record each (the recipe in its README).
    What a merged task did: the dated log in `docs/PLANNING.md` (the coordinator, `tools/merge-log.py`).
 
@@ -57,8 +58,9 @@ One project check still refuses: the board's 300-line check in the move recipe o
   manual, ADR 0020 as amended by ADR 0050, which takes the board off the list: closed waves move to
   `docs/tasks/`) and `docs/design/proposals/`; the list is `edit.capExempt` in
   `.claude/hooks/policy.json`, which the post-edit hook and `--cap-check` both read.
-- `docs/HANDOFF.md`: at most 40 lines and 6,000 bytes; when to trim: `.claude/skills/handoff/size.md`.
-  Detail goes to a finding or the board; the handoff links.
+- `docs/HANDOFF.md`, and each `docs/handoff/*.md`: at most 40 lines (the generated map counts its
+  hand-written lines), a stream at most 6,000 bytes. When to trim and when to split:
+  `.claude/skills/handoff/size.md`. Detail goes to a finding or the board; the handoff links.
 - `CLAUDE.md`: under 130 lines (ADR 0020). The base's 40-line and 190-loaded guidelines are silenced
   here by `edit.capExempt` naming `CLAUDE.md`; `node .claude/hooks/policy.js --claude-check` still fails when
   an agreement section is neither imported nor replaced (ADR 0038). A new paragraph of facts goes to
@@ -75,7 +77,8 @@ One project check still refuses: the board's 300-line check in the move recipe o
   line `Listed on demand: node .claude/hooks/queue-list.js <dir>`, the format and never a file
   name). The marker is the hook's switch: with it, the hook checks that an edited file lists without
   `?` instead of checking an index. Only `docs/ideas/` and `docs/findings/` may carry it (Hatchery's
-  ADR 0017; ADR 0036 takes it for the ideas folder).
+  ADR 0017; ADR 0036 takes it for the ideas folder). Exception: `docs/handoff/` has no README; its
+  index is the generated block of `docs/HANDOFF.md` (`handoff` skill, `split.md`).
 - `docs/design/decisions/README.md` lists every ADR of this tree's own records;
   `docs/findings/README.md` shows status per file. `docs/hatchery/` has its own three READMEs
   (`README.md`, `decisions/README.md`, `reference/README.md`), base-owned; never edited here.
@@ -142,10 +145,12 @@ One project check still refuses: the board's 300-line check in the move recipe o
 
 ## Content rules
 
-- `HANDOFF.md` has exactly the sections Now, Next, Waiting on user, Open findings, and the first line
-  after the title says it is coordinator state. It never contains procedure or rationale; it links.
-- An `@` import line in `CLAUDE.md` or `docs/HANDOFF.md` resolves from the importing file's
-  directory; a target that does not exist loads nothing and says nothing. The post-edit hook and
+- `HANDOFF.md` is the map `split.md` describes (ADR 0082; in the single-file shape it would have
+  exactly the sections Now, Next, Waiting on user, Open findings). In both, the first line after
+  the title says it is coordinator state, and it never contains procedure or rationale; it links.
+- An `@` import line in `CLAUDE.md`, `docs/HANDOFF.md` or `docs/handoff/*.md` resolves from the
+  importing file's directory (the generated map lists streams by path and imports none); a target
+  that does not exist loads nothing and says nothing. The post-edit hook and
   `policy.js --claude-check` resolve every such line.
 - Reference files state facts and working commands. Findings state evidence and status. ADRs state
   decisions. Do not mix: a provisional result in a design doc reads as truth later.
