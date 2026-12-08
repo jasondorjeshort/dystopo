@@ -6070,10 +6070,13 @@ def area_routes_step(dev, args):
     """T432 (ADR 0073, layer A): routes in an area kept as tiles with no pack (the Rainier pack off, the area seeded from its
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
     own graph (`GET /route/status` `areaRouting.last.ends` layer `area`; the area's `buildMs`, `peakHeapBytes`, `tiles`,
-    `nodes`); then, with `POST /route/guard?maxBytes=` one byte under the area graph's estimate, the drive routes on end
-    discs (layer `disc` with their `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says DISCS_APART
+    `nodes`; T472: `build` `partitioned`, read on demand, `partitions`, `peakPartitionBytes`); T472: with `POST
+    /route/guard?maxBytes=` one byte under one pass's estimate (`guard.size.estimateBytes`) the graph is still built, by
+    partitions (the densest partition's estimate, `peakPartitionBytes`, is admitted) and the drive routes on it in full detail
+    (layer `area`); one byte under the densest partition's estimate the drive routes on end discs (layer `disc` with their
+    `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says DISCS_APART
     (reason `discs-apart`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
-    (`area-routes-drive`, `-hike`, `-edge`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
+    (`area-routes-drive`, `-hike`, `-edge`, `-partitioned`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
         srv, area = fx["srv"], fx["area"]
         out = {"pack": fx["pack"], "seeded": {k: area.get(k) for k in ("id", "copied", "outsidePack", "bytes", "ms", "network")}}
@@ -6096,13 +6099,38 @@ def area_routes_step(dev, args):
             routes.append(row)
             if code != 200 or [e[0] for e in ends] != ["area", "area"]:
                 errors.append(f"{shot}: {row}")
-            out["area"] = next(({k: x.get(k) for k in ("status", "tiles", "nodes", "edges", "buildMs", "loadMs", "scanMs", "peakHeapBytes", "heapStartBytes", "guard", "routes")}
+            out["area"] = next(({k: x.get(k) for k in ("status", "tiles", "nodes", "edges", "buildMs", "loadMs", "scanMs", "peakHeapBytes", "heapStartBytes", "guard", "routes",
+                                                    "build", "partitions", "peakPartitionBytes", "readsOnDemand")}
                                 for x in areas if x.get("area") == area.get("id")), None)
         out["routes"] = routes
         srv.call("POST", "/route/clear")
-        # The forced disc: a cap one byte under the area graph's estimate refuses it; the discs are smaller and fit.
-        est = (((out.get("area") or {}).get("guard") or {}).get("size") or {}).get("estimateBytes")
         mode, a, b = AREA_ROUTES_PAIRS[0]
+        # T472: one pass's estimate refused (a cap one byte under it): the area is built by partitions and still routes on A.
+        est = (((out.get("area") or {}).get("guard") or {}).get("size") or {}).get("estimateBytes")
+        part_est = (out.get("area") or {}).get("peakPartitionBytes")
+        if (out.get("area") or {}).get("build") != "partitioned" or not (out.get("area") or {}).get("readsOnDemand"):
+            errors.append(f"the area's graph is not built by partitions and read on demand: {out.get('area')}")
+        if est and part_est and part_est < est:
+            srv.call("POST", f"/route/guard?maxBytes={est - 1}")
+            srv.call("POST", "/route/areas/reset?files=1")
+            code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}", timeout=300)
+            _, st = srv.call("GET", "/route/status")
+            ends, areas = area_route_ends(st)
+            rt = (r or {}).get("route") or {}
+            ax = next((x for x in areas if x.get("area") == area.get("id")), {}) or {}
+            out["partitioned"] = {"capBytes": est - 1, "code": code, "distanceM": rt.get("distanceM"), "timeS": rt.get("timeS"), "ends": ends,
+                                  "areaStatus": ax.get("status"), "build": ax.get("build"), "partitions": ax.get("partitions"),
+                                  "peakPartitionBytes": ax.get("peakPartitionBytes"), "peakHeapBytes": ax.get("peakHeapBytes"), "buildMs": ax.get("buildMs"),
+                                  "error": (r or {}).get("error"), "message": (r or {}).get("message")}
+            time.sleep(1.5)
+            out["partitioned"]["png"] = dev.screencap("area-routes-partitioned")[0]
+            if code != 200 or [e[0] for e in ends] != ["area", "area"] or ax.get("build") != "partitioned":
+                errors.append(f"one pass refused, the build by partitions: {out['partitioned']}")
+            srv.call("POST", "/route/clear")
+        else:
+            errors.append(f"no one-pass estimate over the densest partition's: {est}, {part_est}")
+        # The forced disc: a cap one byte under the densest partition's estimate refuses the graph; the discs are smaller and fit.
+        est = part_est
         if not est:
             errors.append(f"no estimate for the area graph: {out.get('area')}")
         else:
