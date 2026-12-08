@@ -44,7 +44,8 @@ import java.time.LocalDate
  *   picks a candidate peak as a tap does; T312: `flight=<hex or call sign>|none` picks a listed flight as a tap on its dot
  *   or row does (its card opens), `skyRange=overhead|near|all` sets Sky range as its row does; `scroll=<px>`: scrolls the
  *   control area. Answers `GET /horizon` (with `wait`). T321: `viewFrom=<peak name>` is a picked peak's "View from here"
- *   on a candidate of the view as it stands (404 when none is named so): the view stands on the peak, named.
+ *   on a candidate of the view as it stands (404 when none is named so): the view stands on the peak, named; T469: with
+ *   the peak's tag (`point.tagM`), so `horizon.observer.chosenBy` may read `tag` (the summit rule's tag branch).
  *   T321: `horizonSweeps` (the sweeps since launch) and `horizonsKept` (`Gnss.HORIZON_KEEP` at most: the fix's beside the points').
  *   T415: `pacing` (`Gnss.pacingJson`, also in `GET /gnss`): `sweeps`, `lastSweepMs`, `intervalMs` (the least time between
  *   two sweeps' starts: 1.5 times the last sweep, at least 1 s, 5 s while Flying), `thresholdM` (the move the horizon

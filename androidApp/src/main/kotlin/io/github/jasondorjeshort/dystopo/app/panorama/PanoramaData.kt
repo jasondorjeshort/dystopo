@@ -10,6 +10,7 @@ import io.github.jasondorjeshort.dystopo.app.horizon.HorizonData
 import io.github.jasondorjeshort.dystopo.app.gnss.GnssText
 import io.github.jasondorjeshort.dystopo.app.terrain.TerrainRead
 import io.github.jasondorjeshort.dystopo.dem.Peak
+import io.github.jasondorjeshort.dystopo.dem.SummitRule
 import io.github.jasondorjeshort.dystopo.dem.Terrain
 import io.github.jasondorjeshort.dystopo.dem.Viewshed
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
@@ -42,6 +43,10 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * purpose): on the ground `NAMES`, the online read included (kept as an area named "Seen from the Panorama, ..."), before T430
  * none; at the fix aloft (Flying, or looking down, and 300 m or more above the ground: the Horizon view's test) `NAMES_ALOFT`,
  * no online read. The range and zoom are the Horizon view's ([HorizonData.namesZoom]).
+ *
+ * T469 (finding 2026-11-29): at a chosen point the skylines are swept under T397's summit rule ([Place.summit],
+ * `HorizonPlace.summitRule`, as the Horizon view's): the observer stands on the summit's top or its tag, not on the bilinear
+ * ground metres under it, and its own feature is no peak in view (`Viewshed.peaks`). At the fix, none.
  */
 object PanoramaData {
     /** Two requests within this of each other (metres) are the same place. */
@@ -68,9 +73,10 @@ object PanoramaData {
 
     /**
      * One place's work: the terrain (or why there is none), the tiles and bytes read for it and whether any came from the
-     * network (T340: the merged read's [answered]), the skylines by step, the peaks.
+     * network (T340: the merged read's [answered]), the skylines by step, the peaks. T469: [summit] the chosen point's
+     * summit rule its skylines stand under (null at the fix); a place answers only a request under the same rule.
      */
-    class Place(val lat: Double, val lon: Double, val rangeM: Double, val isFix: Boolean) {
+    class Place(val lat: Double, val lon: Double, val rangeM: Double, val isFix: Boolean, val summit: SummitRule? = null) {
         val createdMs = SystemClock.elapsedRealtime()
         @Volatile var usedMs = createdMs
         @Volatile var terrain: Terrain? = null
@@ -106,11 +112,13 @@ object PanoramaData {
         /** The finest skyline swept so far, or null. */
         val finest: LayeredSkyline? get() = skylines.keys.minOrNull()?.let { skylines[it] }
 
-        fun same(lat: Double, lon: Double, rangeM: Double): Boolean =
-            rangeM == this.rangeM && TrackStats.distanceM(this.lat, this.lon, lat, lon) <= SAME_PLACE_M
+        fun same(lat: Double, lon: Double, rangeM: Double, summit: SummitRule? = null): Boolean =
+            rangeM == this.rangeM && summit == this.summit && TrackStats.distanceM(this.lat, this.lon, lat, lon) <= SAME_PLACE_M
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "lat" to lat, "lon" to lon, "rangeKm" to rangeM / 1000, "fix" to isFix, "reason" to reason,
+            // T469: the observer's ground as the Horizon view's `horizon.observer` reports it (`groundM`, `chosenBy`, ...).
+            "observer" to finest?.outer?.let { it.observer.json() + ("summitRule" to (summit != null)) },
             "terrain" to (linkedMapOf<String, Any?>("ms" to terrainMs, "tiles" to tilesRead, "bytes" to bytesRead, "network" to (answered?.online == true), "demPacks" to demPacks,
                 "layers" to terrain?.layers?.map { l -> linkedMapOf("zoom" to l.window.zoom, "width" to l.window.width, "height" to l.window.height) }) + (answered?.json() ?: emptyMap()) + (if (terrain == null) mapOf("text" to null) else emptyMap())), // T340: no terrain horizon, no source named
             "sweeps" to sweeps.map { s -> linkedMapOf("stepDeg" to s.stepDeg, "samples" to s.samples, "ms" to s.ms, "atMs" to s.atMs) },
@@ -128,13 +136,14 @@ object PanoramaData {
     /**
      * The place at ([lat], [lon]) to [rangeM] ([isFix]: the view stands at the phone's fix), its missing [steps] queued in
      * order (the coarse first). Main thread; never blocks. A place of another range is dropped (the setting changed).
+     * T469: [summit] a chosen point's rule (`HorizonPlace.summitRule(point)`); ignored at the fix.
      */
-    fun request(lat: Double, lon: Double, rangeM: Double, steps: List<Double>, isFix: Boolean): Place {
+    fun request(lat: Double, lon: Double, rangeM: Double, steps: List<Double>, isFix: Boolean, summit: SummitRule? = null): Place {
         places.removeAll { it.rangeM != rangeM }
         val now = TerrainRead.epoch()
         places.removeAll { it.stale(now) } // T340
         if (isFix) return requestFix(lat, lon, rangeM, steps)
-        val p = places.firstOrNull { it.same(lat, lon, rangeM) } ?: add(Place(lat, lon, rangeM, isFix))
+        val p = places.firstOrNull { it.same(lat, lon, rangeM, summit) } ?: add(Place(lat, lon, rangeM, isFix, summit))
         p.usedMs = SystemClock.elapsedRealtime()
         queue(p, steps)
         return p
@@ -237,7 +246,7 @@ object PanoramaData {
             if (p.terrain == null && p.reason == null) readTerrain(p)
             val terrain = p.terrain ?: return
             val t0 = SystemClock.elapsedRealtime()
-            val sky = LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.rangeM), step, Viewshed.EYE_HEIGHT_M)
+            val sky = LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.rangeM), step, Viewshed.EYE_HEIGHT_M, p.summit) // T469
             sweepsRun.incrementAndGet()
             p.skylines[step] = sky
             p.sweeps += Sweep(step, sky.profiles.sumOf { it.samples }, SystemClock.elapsedRealtime() - t0, SystemClock.elapsedRealtime() - p.createdMs)
