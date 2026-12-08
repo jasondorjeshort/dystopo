@@ -535,20 +535,21 @@ object AreaRouting {
 
     /**
      * The settles a search on an area's graph may take before it falls back ([LongRoutes.SameArea]), against the phone's
-     * [RoutePlanner.MAX_SETTLED] for packs. Set from the Sea-Tac to Paradise drive and bike route measured on A (T472's report):
-     * the most settles seen there times [SETTLE_MARGIN], rounded up.
+     * [RoutePlanner.MAX_SETTLED] for packs. T472 measured, on T456's 3 degree box built on the 576 MB emulator: Sea-Tac to
+     * Paradise by bike 385,043 junctions settled, by car 70,104 (183,629 states, the drive overlay on); T456 counted 776,023 for
+     * a 100 km drive in the same box without the overlay. The most of these times [SETTLE_MARGIN], rounded up.
      */
-    const val AREA_MAX_SETTLED = 1_800_000
+    const val AREA_MAX_SETTLED = 1_200_000
 
     /** The margin over the most settles measured (T472). */
     const val SETTLE_MARGIN = 1.5
 
     /**
-     * Heap a search takes per settle, for the guard's hold on [AREA_MAX_SETTLED]: the drive search's states
-     * ([io.github.jasondorjeshort.dystopo.routing.Router.DRIVE_STATES_PER_JUNCTION] of 26 bytes per junction) and its nodes'
-     * [io.github.jasondorjeshort.dystopo.routing.TileRouter.SEARCH_BYTES_PER_NODE], about 107 bytes; T472 measured it.
+     * Heap a search takes per junction settled, for the guard's hold on [AREA_MAX_SETTLED]: T472 measured the search's own
+     * bytes (`memory.searchBytes`) at 149 a junction for the drive (10.4 MB for 70,104, its 2.5 states a junction) and 60 for
+     * the bike route (22.9 MB for 385,043); the drive's, the larger, rounded up. At the limit a search holds about 180 MB.
      */
-    const val SEARCH_BYTES_PER_SETTLE = 107L
+    const val SEARCH_BYTES_PER_SETTLE = 150L
 
     /**
      * T472, pure (`AreaGraphStagingTest`): the settle limit of a route on an area's graph with [spareBytes] free in the heap (the
