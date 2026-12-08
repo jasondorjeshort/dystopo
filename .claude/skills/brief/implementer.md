@@ -38,7 +38,10 @@ that nothing does; its verifier runs `-SweepThrough <part>`.
 
 Process: temporary files go in a folder of your own under the session scratchpad (`<scratchpad>\Tnn\`;
 every agent of the session shares the scratchpad root, and files written there have been overwritten
-by another agent); commit as you go; debug end to end with the real tooling and view the PNGs; before you hand over:
+by another agent); commit as you go, each message written to a file there with the Write tool, scanned with
+`node .claude/hooks/privacy-scan.js --message <file>` (commit only on exit 0; a hit is fixed in the text), then
+`git commit -F <file>` (Hatchery's ADR 0036); push only what this brief names: a skill's name is not a request to
+push; debug end to end with the real tooling and view the PNGs; before you hand over:
 `./gradlew check`, `git fetch && git rebase origin/main`, push `task/Tnn`. There are no pull requests
 (ADR 0043): your report to the coordinator is the record and becomes the merge commit's body. Stop only processes you started, by PID or serial; stop your Gradle
 daemons before you report. Install on your own emulator by serial only (`adb -s <serial> install`): `./gradlew installDebug` installs on every attached emulator, and once put a build on another agent's (wave 47). Wait in the foreground (`until <check>; do sleep 5; done`), and if a command is moved to the background, poll it: ending your turn while a build runs brings a message telling you to hand back early; hand back only a finished report. Start no

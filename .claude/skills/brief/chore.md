@@ -13,6 +13,11 @@ A worktree removal is one command, never a hand-written delete:
 (the long-path delete, the unlock and `git worktree prune` built in). Exit 4 names the process that holds a
 file: report it, stop nothing; exit 2 or 5 is a refusal to report as it stands.
 
+A commit (when the commands hold one): its message is a file (the brief's, or one you write with the Write tool), scanned with
+`node .claude/hooks/privacy-scan.js --message <file>`; commit with `git commit -F <file>` only on exit 0, else stop
+and report the HIT lines' class and place, never the matched text. Push only what a command above pushes: a skill's
+name is not a request to push.
+
 Do not touch: <paths, servers, emulators, ports that belong to others>. Stop only processes you
 started, by PID (record them in <file>) or emulator serial.
 

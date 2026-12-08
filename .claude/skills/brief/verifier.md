@@ -62,7 +62,9 @@ mechanism, the crossing scenario, or "none">.
    also read the report, the commit messages and every doc, finding and test the branch changes for coordinates
    (whole degrees too) and `view-<lat>n-<lon>w` pack names of any place that is not a major landmark or an
    `areas.json` area, including readings taken from a phone or an emulator's debug routes. A hit is a FIX: describe
-   the place generically.
+   the place generically. A change to `privacy.allow` in `.claude/hooks/policy.json` is a FIX until the entry is shown
+   non-personal; a change to `privacy.identities` is a FIX until the coordinator shows it is the owner's edit from the
+   main session (Hatchery's ADR 0036 item 6); the report names the class and file, never the value.
 
 You do not edit the code. A small fix-up may go to the implementer directly (<its agent id>);
 anything that changes scope goes to the coordinator. Temporary files go in a folder of your own under
