@@ -43,6 +43,19 @@ import java.util.concurrent.TimeUnit
  *   are kept (least recently used dropped; also past the routing tile cache's budget). An end whose disc does not fit even at
  *   1 km refuses the route with [DISC_TOO_DENSE].
  * - **Precedence** at an end ([select]): a pack's graph (the end inside a pack's box), then the area's A, then a disc.
+ * - **T472: by partitions, read on demand.** An area read at z11 or deeper (every area at Full, Medium or Less detail) builds A
+ *   one z11 partition at a time ([PartitionedGraphBuild] through [AreaGraphFiles.build]): each partition's size is measured
+ *   from a sample of its tiles ([AreaGraphFiles.measure]) and the heap guard admits the densest partition's estimate
+ *   (`peakPartitionBytes`; [cannotFit] and `neverFits` apply to it), not the whole area's (`guard.size`, one pass's, kept
+ *   for comparison); each partition is built in a build turn of its own, asked of the guard again only when the heap free
+ *   has fallen under its estimate (refused: the build stops, its staging kept). Partitions are staged in
+ *   `<id>-graph.<key>.staging` ([AreaGraphStaging], keyed by the area's fingerprint, [stampOf]; another key's staging is
+ *   deleted), so a build stopped by a kill or a refusal resumes where it stopped; the file is written body by body to
+ *   `.tmp` and renamed when whole. The file is opened for ranged reads ([AreaGraphFiles.open], as a pack's graph is), its
+ *   z11 tiles read through [RoutePlanner.tileCache] as routes reach them. While A builds, [select] waits up to the plan's
+ *   wait; past it an end takes a disc ([endLayer], `discBecause` `building`) and the build goes on. A route on A settles up
+ *   to [areaMaxSettled]; past it a drive joins discs on B and a walk, hike or bike route fails with its own line
+ *   ([LongRoutes.SameArea]). An area read above z11 builds in one pass as before.
  *
  * `GET /route/status` carries [json]: each area's state (`areas`), the kept discs, and the last selection's layer per end
  * (`ends`: `pack`, `area` or `disc`, the disc's radius and sizes, build time and peak heap).

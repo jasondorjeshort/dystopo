@@ -73,6 +73,21 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   such refusal (`mode`, `maps`, `apartM`, `ms`); `areaRouting.last.ms` splits the last selection's time (`areas`: each end's area
  *   graph loaded, built or measured and refused, `discs`, `total`); an area graph whose estimate exceeds the whole heap less the
  *   reserve is refused without the guard's 10 s wait and kept refused while the area is unchanged (`areas[].neverFits`).
+ * - T472 (an area's graph by partitions, read on demand): `areaRouting.areas[]` adds `build` (`partitioned`, or `one-pass` for
+ *   an area read above z11), `partitions` (`count`, `built`, `resumedFrom`: the partitions staged by an earlier run, and
+ *   `measure`: `partitions`, `sampledTiles`, `ms`, `densest` with its `x`, `y`, `tiles`, `vertices` and `estimateBytes`, and
+ *   `onePassEstimateBytes`), `peakPartitionBytes` (the densest partition's estimate: what the heap guard admitted, and what
+ *   `neverFits` reads; `guard.size` stays one pass's), `stagingFile` (`name`, `bytes`) while a build is staged,
+ *   `refusedPartition` (a partition refused mid-build: `index`, `x`, `y`, `estimateBytes`), `readsOnDemand` (the file opened
+ *   for ranged reads) and `progress` in partitions. `areaRouting.last.ends[].discBecause` says why an end is on a disc
+ *   (`refused`, `building`: past the plan's wait while its area's graph builds, `error`, `search-limit`) and `last.building`;
+ *   such a walk, hike or bike route that finds no path says "The route network for this area is still being built; try
+ *   again in a moment" (`reason` `area-building`), not the discs-apart line. `settleLimit` is the last search's limit (an
+ *   end on an area's graph: `AreaRouting.areaMaxSettled`, else 600,000); past it a drive joins discs on B and a walk, hike or
+ *   bike route fails 422 `search_limit` with `reason` `area-search-limit`, the card's "This route is too long to search on
+ *   foot or by bike on this phone. Plan between closer points, or plan it as a drive" and "Plan as a drive";
+ *   `longRoutes.areaFallback` is the last such fallback (`mode`, `maxSettled`, `fallback` `discs-and-roads|sentence`, `discs`,
+ *   `result`, `ms`).
  * - `POST /route/build[?force=1]`: rebuild the graph (progress in `/route/status` and `/packs`); T149: answers once the
  *   build is admitted (the state, status `building`), or refused (409, `error` `graph_refused`, `message` the route
  *   card's sentence, `graph`), at most 30 s; `force=1` builds without asking the heap guard (for measurement).

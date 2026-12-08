@@ -159,7 +159,11 @@ object OfflineMapList {
         val worldBytes: Long? = null,
         /** T421b: the bytes each kept peak read's pins hold, by record id ([Areas.peakBytes]); a read missing here shows its record's. */
         val peakBytes: Map<String, Long> = emptyMap(),
-        /** T432: the areas kept as tiles whose routes plan on end discs ([io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly]). */
+        /**
+         * T432: the areas kept as tiles whose routes plan on end discs ([io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly]).
+         * T472: since an area's graph is built by partitions, only an area whose densest partition the heap guard refused (or one read
+         * above z11 and too large for one pass), so a large area held at Full reads "With routing and place search".
+         */
         val routesNearEnds: Set<String> = emptySet(),
         /** T434: the records that are roads rows ([RoadsRows.countryOf]), by id, to their country's name. */
         val roads: Map<String, String> = emptyMap(),
