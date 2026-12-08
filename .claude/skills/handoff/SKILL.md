@@ -35,6 +35,16 @@ resume pointers are this project's.
    `grep -rh "^- Prediction, check by" docs/design/decisions/ | grep -v " Outcome " | grep -oE "[0-9]{4}-[0-9]{2}-[0-9]{2}" | sort | head -1`;
    a date on or before today, or a `FAIL` or `SKIP` fitness line in the last hook-test run, puts
    "triage (the scan)" in Next.
+   When `git branch --list hatchery-update --no-merged HEAD` prints the branch, or the branch's
+   worktree holds a staged update (a first wave's staged update adds no commit, so the branch is
+   not unmerged), Next carries one line: "an update from the base is prepared on
+   `hatchery-update`: run the update" (`update-from-hatchery` skill, step 2). The check, in Bash
+   from the root:
+
+   ```
+   w=$(git worktree list --porcelain | awk '/^worktree / { w = substr($0, 10) } $0 == "branch refs/heads/hatchery-update" { print w; exit }')
+   { [ -n "$(git branch --list hatchery-update --no-merged HEAD)" ] || { [ -n "$w" ] && [ -f "$(git -C "$w" rev-parse --absolute-git-dir)/hatchery-update-message.txt" ]; }; } && echo "hatchery-update: waiting" || echo "hatchery-update: none"
+   ```
 2. Rewrite the file with the Write tool, keeping exactly these sections:
 
    ```

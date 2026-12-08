@@ -150,9 +150,9 @@ One project check still refuses: the board's 300-line check in the move recipe o
 - Reference files state facts and working commands. Findings state evidence and status. ADRs state
   decisions. Do not mix: a provisional result in a design doc reads as truth later.
 - Living docs (skills, hooks, rules, READMEs, reference, the handoff) state the practice, not which
-  sibling project it came from; provenance belongs in closed records and commit messages. Hatchery
+  downstream project it came from; provenance belongs in closed records and commit messages. Hatchery
   itself may be named as the base. A record under `docs/hatchery/` ships to every project, so it
-  names no sibling, account or machine (Hatchery ADR 0031); it is taken whole here and never edited.
+  names no downstream project, account or machine (Hatchery ADR 0031); it is taken whole here and never edited.
 - Public places only: names from `areas.json` and well-known public places; never a personal area,
   its coordinates, nearby place names, lidar project or DEM cell names (`CLAUDE.md`, Rules).
 - The code wins. A doc explains intent; it does not define behaviour. Where a doc contradicts the

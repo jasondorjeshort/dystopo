@@ -56,7 +56,8 @@
 // (ADR 0027); group PS is the policy-schema
 // compatibility check (PS1 reads this repository's policy.schema.json, ADR 0013); group TP is the
 // template check (ADR 0031) and group WK the workshop skill's check.js and post-edit-nested.js, both
-// on scratch repositories past TP1; the line
+// on scratch repositories past TP1, in WK12 the gate the three gated skills share and in WK13 and
+// WK14 the status pass's order and guards (ADR 0037); the line
 // above the totals lists the groups that ran. Group AM (Dystopo T298) covers the launch line usage-gate.js appends and
 // agent-meter.js at SubagentStop, under a scratch HOME; group RS (Dystopo T376) a SendMessage at HOLD that resumes an
 // agent launched below both holds, on a scratch copy of a real session's folder layout. Exit codes: 0 all pass (a
@@ -99,9 +100,9 @@ if (opt.input) {
     process.stderr.write(`test-hooks: unknown hook ${opt.hook}\n`);
     process.exit(2);
   }
-  let env = process.env;
+  // A deny reproduced here stays out of the owner's deny log unless HOOK_DENY_LOG names a file.
+  let env = Object.assign({ HOOK_DENY_LOG: os.devNull }, process.env);
   if (opt.home || opt.configDir) {
-    env = Object.assign({}, process.env);
     if (opt.home) Object.assign(env, { HOME: opt.home, USERPROFILE: opt.home });
     if (opt.configDir) env.CLAUDE_CONFIG_DIR = opt.configDir; else delete env.CLAUDE_CONFIG_DIR;
   }
@@ -167,8 +168,11 @@ function scratchPolicy(name, obj) {
   fs.writeFileSync(f, typeof obj === 'string' ? obj : JSON.stringify(obj));
   return f;
 }
+// Every hook the harness spawns logs its denials to a scratch file (ADR 0035 item 5), never the
+// owner's ~/.claude/git-guard-denials.jsonl; a case that tests the home default passes undefined.
+const DENY_LOG = path.join(scratch, 'git-guard-denials.jsonl');
 const envWith = (extra) => {
-  const env = Object.assign({}, process.env, extra);
+  const env = Object.assign({}, process.env, { HOOK_DENY_LOG: DENY_LOG }, extra);
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   return env;
 };
@@ -218,6 +222,10 @@ const PREFIX = {
   20: 'personal data in the outgoing commits',
   policy: 'policy file is malformed (',
 };
+// Rule 20's error path has a prefix of its own (ADR 0035 item 4); the harness reads either prefix as
+// rule 20, the error one exactly when the scan could not read what the push sends.
+const SCAN_ERROR = 'cannot scan the outgoing commits';
+const SCAN_FAILED = 'The scan could not read what this push sends';
 const NOTE_MARK = 'git-guard reads the command line, not what runs';
 const withNote = (d) => d.reason.includes(NOTE_MARK) || 'reason lacks the note about command text';
 const noNote = (d) => !d.reason.includes(NOTE_MARK) || 'reason carries the note, but git is the command here';
@@ -249,7 +257,8 @@ function guardCase(id, o, expect, extra) {
     const d = parseDecision(r.stdout);
     if (!d || d.event !== 'PreToolUse' || d.decision !== 'deny' || typeof d.reason !== 'string') detail = 'expected deny JSON';
     else {
-      const want = expect === 'policy' ? `git-guard: ${PREFIX.policy}` : `git-guard: ${PREFIX[expect]}: \``;
+      const failed = expect === 20 && d.reason.includes(SCAN_FAILED);
+      const want = expect === 'policy' ? `git-guard: ${PREFIX.policy}` : `git-guard: ${failed ? SCAN_ERROR : PREFIX[expect]}: \``;
       ok = d.reason.startsWith(want);
       detail = `reason should start with ${JSON.stringify(want)}; got ${JSON.stringify(d.reason)}`;
       if (ok && extra) { const e = extra(d); if (e !== true) { ok = false; detail = e; } }
@@ -317,6 +326,7 @@ const G = [
 for (const [id, command, agent, expect, raw, extra] of G) guardCase(id, { command, agent, raw }, expect, extra);
 
 // New rules (13 to 17, and the additions to 12), under the Hatchery policy.
+const CAPPED = (d) => d.reason.includes('more global options git-guard does not know') || 'reason lacks the sentence for options past MAX_READINGS';
 // [id, command, agent, expect, extra]
 const GN = [
   ['GN01', 'git commit --no-verify -m x', null, 13],
@@ -347,8 +357,51 @@ const GN = [
   ['GN26', 'git push --force-with-lease origin main', null, 1], // lease is force unless the policy names branches
   ['GN27', 'git -C . -c x.y=z --no-pager push --force', null, 1],
   ['GN28', 'git --git-dir=.git push origin +main', null, 1],
+  // Global options taking a separate value hid the subcommand behind their value (2026-12-07).
+  ['GN29', 'git --attr-source HEAD reset --hard', null, 5],
+  ['GN30', 'git --attr-source HEAD push --force', null, 1],
+  ['GN31', 'git --attr-source HEAD commit --no-verify -m x', null, 13],
+  ['GN32', 'git --attr-source HEAD clean -fdx', null, 6],
+  ['GN33', 'git --shallow-file x reset --hard', null, 5],
+  ['GN34', 'git --attr-source HEAD status', 'coder', 'allow'],
+  // An option the guard does not know is read both ways: a flag, and taking the next word.
+  ['GN35', 'git --some-new-option v reset --hard', null, 5],
+  ['GN36', 'git --some-new-option reset --hard', null, 5],
+  ['GN37', 'git --some-new-option v status', 'coder', 'allow'],
+  ['GN38', 'git --o1 --o2 --o3 --o4 --o5 --o6 --o7 --o8 --o9 --o10 status', 'coder', 19, CAPPED], // past MAX_READINGS
 ];
 for (const [id, command, agent, expect, extra] of GN) guardCase(id, { command, agent }, expect, extra);
+
+// A global option's value that is an expansion may split into the subcommand: with none written
+// after it, the reading is opaque (review of the fix above). [id, command, tool, agent, expect]
+const GNX = [
+  ['GN39', 'git --attr-source $V --hard', 'Bash', null, 19],
+  ['GN40', 'git --shallow-file $V --hard', 'Bash', null, 19],
+  ['GN41', 'git --attr-source $(echo HEAD reset) --hard', 'Bash', null, 19],
+  ['GN42', 'git --attr-source `echo HEAD reset` --hard', 'Bash', null, 19],
+  ['GN43', 'git --attr-source $V', 'Bash', null, 19],
+  ['GN44', 'git -C $V --hard', 'Bash', null, 19],
+  ['GN45', 'git -c $V', 'Bash', null, 19],
+  ['GN46', 'git --attr-source $V --hard', 'PowerShell', null, 19],
+  ['GN47', 'git --shallow-file $V --hard', 'PowerShell', null, 19],
+  ['GN48', 'git -C $V --hard', 'PowerShell', null, 19],
+  ['GN49', 'git -C "$REPO" status', 'PowerShell', 'coder', 'allow'], // GR21 in Bash
+  ['GN50', 'git -C $REPO status', 'PowerShell', 'coder', 'allow'],
+];
+for (const [id, command, tool, agent, expect] of GNX) guardCase(id, { command, tool, agent }, expect);
+
+// Past MAX_READINGS the walk stops: thousands of unknown options deny quickly, not in cubic time.
+if (selected('GN51')) {
+  const command = `git ${Array.from({ length: 4000 }, (_, k) => `--o${k}`).join(' ')} status`;
+  const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: repoMain, tool_input: { command }, agent_type: 'coder' };
+  const t0 = Date.now();
+  const r = run('git-guard', JSON.stringify(input), envWith({ HOOK_POLICY_FILE: POLICIES.hatchery, HOME: guardHome, USERPROFILE: guardHome }));
+  const ms = Date.now() - t0;
+  const d = r.code === 0 ? parseDecision(r.stdout) : null;
+  const ok = !!d && d.decision === 'deny' && CAPPED(d) === true && ms < 5000;
+  report('GN51', `4000 unknown global options before status [coder] -> deny rule 19 within 5 s (${ms} ms)`, ok,
+    `exit ${r.code}, ${ms} ms; stderr ${r.stderr.trim().slice(0, 200)}`, r.stdout.slice(0, 300));
+}
 
 // Quote-aware parsing: quoted text and heredoc bodies are data unless handed to a shell.
 // [id, command, tool, agent, expect, extra]
@@ -571,8 +624,660 @@ const GA = [
   // The audit false positive stays: a runner anywhere makes held text commands. Split the call.
   ['GA27', "cat <<'EOF' > s.txt\ngit push origin $B\nEOF\ngit rev-list --all | xargs -n1 git cat-file -t", 'Bash', null, 19],
   ['GA28', 'echo "git push -f"; bash -n x.sh', 'Bash', null, 1],
+  // env -S (--split-string) splits its text and runs it: the text is a command line, read as a rebase
+  // --exec command is, and env -S is a runner for the line's other text.
+  ['GA29', "env -S 'git merge origin/main'", 'Bash', 'coder', 4],
+  ['GA30', "env -S 'git push --force origin main'", 'Bash', null, 1],
+  ['GA31', "env --split-string='git reset --hard'", 'Bash', null, 5],
+  ['GA32', "env --split-string 'git reset --hard'", 'Bash', null, 5],
+  ['GA33', "env -S'git clean -fdx'", 'Bash', null, 6],
+  ['GA34', "env -iS 'git push -f'", 'Bash', null, 1],
+  ['GA35', "env --unset HOME -C sub -S 'git stash drop'", 'Bash', null, 11],
+  ['GA36', "sudo env -S 'git push -f'", 'Bash', null, 1],
+  ['GA37', 'env -S git\\ push\\ -f', 'Bash', null, 1],
+  ['GA38', "env -S 'env -S \"git push -f\"'", 'Bash', null, 1],
+  ['GA39', "echo 'git push -f' | env -S 'sh -e'", 'Bash', null, 1],
+  ['GA40', 'env -S "git push origin $B"', 'Bash', null, 19],
+  ['GA41', "env --s='git push -f'", 'Bash', null, 1],
+  ['GA42', "env -S 'git push -f'", 'PowerShell', null, 1],
+  ['GA43', "env -S 'git status'", 'Bash', 'coder', 'allow'],
+  ['GA44', 'env FOO=1 git status', 'Bash', 'coder', 'allow'],
+  ['GA45', "env -uS 'git push -f'", 'Bash', null, 'allow'], // -u takes S: no split string, the quoted word is data
+  // env splits at \_ too.
+  ['GA46', "env -S 'git\\_push\\_-f'", 'Bash', null, 1],
+  ['GA47', "env -S 'git push\\_-f'", 'Bash', null, 1],
+  ['GA48', "env -S 'git\\_merge\\_origin/main'", 'Bash', 'coder', 4],
+  ['GA49', "env -S 'git\\_reset\\_--hard'", 'Bash', null, 5],
+  ['GA50', "env -S 'git\\_push\\_-f'", 'PowerShell', null, 1],
+  ['GA51', "env -S '-S \"git push -f\"'", 'Bash', null, 1], // the split text's own leading options are env's
+  // The split text and the line's data are one push, not a shared line (rule 20).
+  ['GA52', "env -S 'git push origin main'", 'Bash', 'pusher', 'allow'],
+  // Inside a shell's text, options apart, a cluster whose -u takes the rest, and an expansion env
+  // expands in the split text (not hidden: the value test refuses it).
+  ['GA53', "sh -c \"env -S 'git push -f'\"", 'Bash', 'coder', 1],
+  ['GA54', "powershell -Command \"env -S 'git push -f'\"", 'PowerShell', 'coder', 1],
+  ['GA55', "env -i -u HOME -C sub -S 'git reset --hard'", 'Bash', 'coder', 5],
+  ['GA56', "env -uXS 'git push -f'", 'Bash', 'coder', 'allow'], // -u takes XS: no split string
+  ['GA57', "G=git; env -S '${G} push -f'", 'Bash', 'coder', 19],
+  // env runs the split words and then its own later arguments as one command, and runs no shell:
+  // ; | > in the text are words. \c and a # that starts a word end the text; quotes group.
+  ['GA58', "env -S 'git reset' --hard", 'Bash', 'coder', 5],
+  ['GA59', "env -S 'git stash' drop", 'Bash', null, 11],
+  ['GA60', "env -S 'git checkout' -- .", 'Bash', null, 7],
+  ['GA61', "env -S 'git commit -m >' --no-verify", 'Bash', 'runner', 13],
+  ['GA62', "env -S 'git reset > --hard'", 'Bash', 'coder', 5],
+  ['GA63', "env -S 'git push' --force origin main", 'Bash', null, 1],
+  ['GA64', "env -S 'git push' origin +main", 'Bash', null, 1],
+  ['GA65', "env -S 'git reset ; --hard'", 'Bash', 'coder', 5],
+  ['GA66', "env -S 'git reset\\c --soft' --hard", 'Bash', 'coder', 5],
+  ['GA67', "env -S 'git reset #--soft' --hard", 'Bash', 'coder', 5],
+  ['GA68', "env -S 'git reset\\c --hard' --soft", 'Bash', 'coder', 'allow'], // \c drops --hard
+  ['GA69', 'env -S "git push \'-f\'"', 'Bash', null, 1],
+  ['GA70', "env -S 'git \"push\" \"-f\"'", 'Bash', null, 1],
+  ['GA71', "env -S 'git reset' \"$F\"", 'Bash', 'coder', 19],
+  ['GA72', "env -S 'git reset' --hard", 'PowerShell', 'coder', 5],
+  // env reads options past a long run; past the cap the guard refuses. An expansion where env reads
+  // options, its -S text, or the command word of a split string fails closed under rule 19 on a line
+  // that names git, whatever it holds: it may be -S itself.
+  ['GA73', `env ${'-i '.repeat(70)}-S 'git reset --hard'`, 'Bash', 'coder', 5],
+  ['GA74', `env ${'-uX '.repeat(300)}-S 'git reset' --hard`, 'Bash', 'coder', 19], // past the cap: refused
+  ['GA75', `X=-i; env "$X" -S 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA76', `X=-i; env "$X" -S 'git stash' drop`, 'Bash', null, 19],
+  ['GA77', `X=-i; env "$X" -S 'git checkout' -- .`, 'Bash', null, 19],
+  ['GA78', `X=-i; env "$X" -S 'git commit -m x' --no-verify`, 'Bash', 'runner', 19],
+  ['GA79', `X=-u; env "$X" Y -S 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA80', `env "$X" -S 'git status' --short`, 'Bash', 'coder', 19], // over-deny by design: $X could be anything env reads
+  ['GA81', `X=-S; env "$X" 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA82', `env "$X" 'git stash' drop`, 'Bash', null, 19],
+  ['GA83', `env -i "$X" 'git checkout' -- .`, 'Bash', null, 19],
+  ['GA84', `X=-S; env "$X" 'git commit -m x' --no-verify`, 'Bash', 'runner', 19],
+  ['GA85', `env -S "$X" 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA86', `env --split-string="$X" 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA87', "X=-S env -S '${X}' 'git reset' --hard", 'Bash', 'coder', 19],
+  ['GA88', "env -S '${G} reset' --hard; git status", 'Bash', 'coder', 19], // env's own expansion as the command word
+  ['GA89', "env -S 'git status ${X}'", 'Bash', 'coder', 'allow'], // an expansion among the arguments is only opaque
+  ['GA90', `env -u "$X" -C "$D" -S 'git status'`, 'Bash', 'coder', 19], // over-deny by design: quoting is not recorded
+  ['GA91', `env GIT_DIR="$D" -S 'git status'`, 'Bash', 'coder', 19], // over-deny by design: an assignment's value
+  ['GA92', `env -- "$X" 'git reset' --hard`, 'Bash', 'coder', 'allow'], // past --, a command word: ADR 0035's tests, as before
+  ['GA93', `env "$X" foo`, 'Bash', 'coder', 'allow'], // no git on the line: rule 19's gate
+  // An unquoted expansion in an option's value is split by the shell first and can carry -S: any
+  // expansion before env's command word makes it unknown.
+  ['GA94', `X='Y -S'; env -u $X 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA95', `X='. -S'; env -C $X 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA96', `env --chdir $X 'git stash' drop`, 'Bash', null, 19],
+  ['GA97', `env --unset $X 'git commit -m x' --no-verify`, 'Bash', 'runner', 19],
+  ['GA98', `env -C $(echo . -S) 'git reset' --hard`, 'Bash', 'coder', 19],
+  ['GA99', `X='x git'; env A=$X reset --hard`, 'Bash', 'coder', 19], // an assignment split into the command
+  ['GA100', `env -C "$D" git status`, 'Bash', 'coder', 19], // over-deny by design: a quoted value
+  ['GA101', `env GIT_DIR="$D" git status`, 'Bash', 'coder', 19], // over-deny by design
+  ['GA102', `env -S 'git log' "$X"`, 'Bash', 'coder', 'allow'], // after the command word: an argument
 ];
 for (const [id, command, tool, agent, expect] of GA) guardCase(id, { command, tool, agent }, expect);
+
+// ADR 0035: rule 19 on a command word that is an expansion, rule 20's shared line, and the reader's
+// marks. This group is the case list of docs/hatchery/decisions/0035-guard-tests.md (its section 6
+// points here), each line with its verdict: deny (refused by any rule but rule 20), allow, allow* (allowed by design; the comment
+// names which), shared (rule 20 refuses the line as a shared line), scan (the shared-line test passes
+// and the scan decides: an allow, or rule 20 on what the push sends). The caller is the main session
+// in repo-main; a line with a deletion push runs under a policy that lets it delete the remote branch.
+// [id, verdict, dialect, command]
+const GV = [
+  // Git in a variable the line sets (test b), and an expansion alone (test c).
+  ['GV001', 'deny', 'bash', 'C="git push -f"; $C'],
+  ['GV002', 'deny', 'bash', 'C="git reset --hard"; $C'],
+  ['GV003', 'deny', 'bash', 'CMD=\'git clean -fdx\'; echo "$CMD"; $CMD'],
+  ['GV004', 'deny', 'bash', 'for c in "git reset --hard" "git clean -fd"; do $c; done'],
+  ['GV005', 'deny', 'bash', 'G=git; S=push; $G $S -f'],
+  ['GV006', 'deny', 'bash', 'G=git; $G "$S" --force'],
+  ['GV007', 'deny', 'bash', 'G=git; $G {push,} -f'],
+  ['GV008', 'deny', 'bash', 'G=git; $G pu""sh -f'],
+  ['GV009', 'deny', 'bash', 'G=git; $G pu${E}sh -f'],
+  ['GV010', 'deny', 'bash', 'G=/usr/bin/git; $G status'],
+  ['GV011', 'deny', 'bash', 'G=$(which git); $G status'],
+  ['GV012', 'deny', 'bash', 'G="git"; "$G" reset --hard'],
+  ['GV013', 'deny', 'bash', 'G=git; ${G} reset --hard'],
+  ['GV014', 'allow*', 'bash', 'G=gi; ${G}t reset --hard'], // deferred: a line that never spells git
+  ['GV015', 'deny', 'bash', 'G=git; $G.exe reset --hard'],
+  ['GV016', 'shared', 'bash', 'C="git commit -qam wip"; $C; git push origin main'],
+  ['GV017', 'deny', 'bash', 'git status; $X'],
+  ['GV018', 'deny', 'bash', 'git status; "$X"'],
+  ['GV019', 'shared', 'bash', '$C; git push origin main'],
+  ['GV020', 'deny', 'bash', 'git status; $X reset --hard'],
+  ['GV021', 'deny', 'bash', 'git status; $X push -f'],
+  ['GV022', 'allow*', 'bash', 'git status; $X $Y -f'], // sibling 1.6 form 2: its first argument is another expansion
+  ['GV023', 'deny', 'ps', '$g="git"; & $g push -f'],
+  ['GV024', 'deny', 'ps', '$g="git"; $s="push"; & $g $s -f'],
+  ['GV025', 'deny', 'ps', '$g="git"; $a="push","-f"; & $g @a'],
+  ['GV026', 'deny', 'ps', '$g=@{x="git"}; & $g.x reset --hard'],
+  ['GV027', 'deny', 'ps', '$g="git","x"; & $g[0] reset --hard'],
+  ['GV028', 'deny', 'ps', '$g="git"; & $g.Trim() reset --hard'],
+  ['GV029', 'deny', 'ps', '$g="git"; & "$g" reset --hard'],
+  ['GV030', 'deny', 'ps', '$env:G="git"; & $env:G reset --hard'],
+  ['GV031', 'deny', 'ps', '$g="git"; . $g push -f'],
+  ['GV032', 'deny', 'ps', '$g="git"; if ($true) { & $g reset --hard }'],
+  ['GV033', 'deny', 'ps', '$g="git"; 1 | % { & $g reset --hard }'],
+  ['GV034', 'deny', 'ps', '$g="git"; $r = & $g reset --hard'],
+  ['GV035', 'deny', 'ps', 'git status; & $x.Tool reset --hard'],
+  ['GV036', 'deny', 'ps', 'git status; & $x'],
+  // The as-if reading reaches every rule (test d).
+  ['GV037', 'deny', 'bash', 'G=git; $G -c alias.z=\'push -f\' z'],
+  ['GV038', 'deny', 'bash', 'git status; $G -c alias.z=\'push -f\' z'],
+  ['GV039', 'deny', 'bash', 'git status; $G -c core.hooksPath=/dev/null commit -m x'],
+  ['GV040', 'deny', 'bash', 'git status; $G -c core.hooksPath=/dev/null status'],
+  ['GV041', 'deny', 'bash', 'git status; $G update-ref -d refs/heads/main'],
+  ['GV042', 'deny', 'bash', 'git status; $G filter-branch --all'],
+  ['GV043', 'deny', 'bash', 'git status; $G -C sub -c a.b=c --no-pager push -f'],
+  ['GV044', 'deny', 'bash', 'git status; $G --exec-path=/x push -f'],
+  ['GV045', 'allow*', 'bash', 'git status; $G tag -d v1'], // git written by name may run this subcommand as well
+  ['GV046', 'allow*', 'bash', 'git status; $G remote set-url origin https://example.com/x.git'], // git written by name may run this subcommand as well
+  // Wrappers, runners and other positions.
+  ['GV047', 'deny', 'bash', 'G=git; timeout 10 $G push -f'],
+  ['GV048', 'deny', 'bash', 'G=git; nice -n 5 $G reset --hard'],
+  ['GV049', 'deny', 'bash', 'G=git; sudo -u x $G reset --hard'],
+  ['GV050', 'deny', 'bash', 'G=git; env -i $G reset --hard'],
+  ['GV051', 'deny', 'bash', 'G=git; time -p $G reset --hard'],
+  ['GV052', 'deny', 'bash', 'G=git; command -p $G reset --hard'],
+  ['GV053', 'deny', 'bash', 'G=git; stdbuf -o0 $G reset --hard'],
+  ['GV054', 'deny', 'bash', 'G=git; xargs $G reset --hard < /dev/null'],
+  ['GV055', 'deny', 'bash', 'G=git; coproc $G reset --hard'],
+  ['GV056', 'deny', 'bash', 'G=git; f() { $G reset --hard; }; f'],
+  ['GV057', 'deny', 'bash', 'G=git; function f { $G reset --hard; }; f'],
+  ['GV058', 'deny', 'bash', 'G=git; exec $G reset --hard'],
+  ['GV059', 'deny', 'bash', 'G=git; ! $G reset --hard'],
+  ['GV060', 'deny', 'bash', 'G=git; if $G reset --hard; then :; fi'],
+  ['GV061', 'deny', 'bash', 'G=git; x=$($G reset --hard)'],
+  ['GV062', 'deny', 'bash', 'G=git; case x in x) $G reset --hard;; esac'],
+  ['GV063', 'deny', 'bash', 'G=git; select x in a; do $G reset --hard; done'],
+  ['GV064', 'deny', 'bash', 'git status; timeout 10 $G push -f'],
+  ['GV065', 'deny', 'bash', 'git status; nice -n 5 $G reset --hard'],
+  ['GV066', 'deny', 'bash', 'git status; xargs $G reset --hard < /dev/null'],
+  ['GV067', 'deny', 'bash', 'X="git push -f"; eval "$X"'],
+  ['GV068', 'deny', 'bash', 'X="git push -f"; eval $X'],
+  ['GV069', 'deny', 'bash', 'X="git push -f"; bash -c "$X"'],
+  ['GV070', 'deny', 'bash', 'X="git push -f"; sh <<< "$X"'],
+  ['GV071', 'deny', 'bash', 'X="git push -f"; echo "$X" | sh'],
+  ['GV072', 'allow*', 'bash', 'git status; eval "$X"'], // sibling 1.6 form 1: re-read text, an expansion the line does not set
+  ['GV073', 'allow*', 'bash', 'git bisect run $CMD'], // deferred: text git runs for bisect run or submodule foreach
+  ['GV074', 'allow*', 'bash', 'git submodule foreach "$CMD"'], // deferred: text git runs for bisect run or submodule foreach
+  ['GV075', 'deny', 'bash', 'git rebase -x "$CMD" main'],
+  ['GV076', 'allow*', 'bash', 'git-push --force origin main'], // deferred: the dashed form git-<subcommand>
+  ['GV077', 'allow*', 'bash', 'D=/usr/lib/git-core; $D/git-push -f origin main'], // deferred: the dashed form git-<subcommand>
+  ['GV078', 'deny', 'ps', '& (\'git\') reset --hard'],
+  ['GV079', 'deny', 'ps', '& (gcm git) reset --hard'],
+  ['GV080', 'deny', 'ps', '$g="git"; Start-Process $g -ArgumentList "push --force"'],
+  ['GV081', 'deny', 'ps', '$g="git"; cmd /c $g push -f'],
+  ['GV082', 'deny', 'ps', '$c="git push -f"; iex $c'],
+  ['GV083', 'deny', 'ps', '$c="git push -f"; & ([scriptblock]::Create($c))'],
+  // Shapes of recorded false denials, which must pass.
+  ['GV084', 'allow', 'bash', 'git status; "$HOOKS/check.sh" --only G'],
+  ['GV085', 'allow', 'bash', 'cd "$(git rev-parse --show-toplevel)" && $NODE tools/build.js'],
+  ['GV086', 'allow', 'bash', 'B=./tool; git status; "$B" x'],
+  ['GV087', 'allow', 'bash', 'for f in a b; do "$f" --version; done; git status'],
+  ['GV088', 'allow', 'bash', 'for f in docs/*.md; do $EDITOR "$f"; done # git notes'],
+  ['GV089', 'allow', 'bash', 'OUT=$(git status --short); echo "$OUT"'],
+  ['GV090', 'allow', 'bash', 'M="see git log"; echo "$M"'],
+  ['GV091', 'allow', 'ps', '$out = git status; $out'],
+  ['GV092', 'allow', 'ps', '$x.Prop; git status'],
+  ['GV093', 'allow', 'ps', '$r = git log -1; $r.Length'],
+  ['GV094', 'allow', 'ps', '$n = "git"; Write-Output $n'],
+  // Rule 20: what may share a push's line.
+  ['GV095', 'scan', 'bash', 'git status && git push origin main'],
+  ['GV096', 'scan', 'bash', 'git log --oneline -3 && git push origin main'],
+  ['GV097', 'scan', 'bash', 'git push origin main && git status'],
+  ['GV098', 'scan', 'bash', 'git push origin --delete gone'],
+  ['GV099', 'scan', 'bash', 'git commit -qam wip && git push origin --delete gone'],
+  ['GV100', 'scan', 'bash', 'git commit -qam wip && git push origin :gone'],
+  ['GV101', 'shared', 'bash', 'git commit -qam wip && git push origin main'],
+  ['GV102', 'shared', 'bash', 'git commit -qam wip && git tag t1 && git push origin :gone --tags'],
+  ['GV103', 'shared', 'bash', 'git commit -qam wip && git tag -a t1 -m x && git push origin :gone --follow-tags'],
+  ['GV104', 'shared', 'bash', 'git commit -qam wip && git push origin --delete gone --tags'],
+  ['GV105', 'shared', 'bash', 'git commit -qam wip && git push origin :gone --all'],
+  ['GV106', 'deny', 'bash', 'git commit -qam wip && git push --mirror origin :gone'],
+  ['GV107', 'shared', 'bash', 'git commit -qam wip && git push origin :gone main'],
+  ['GV108', 'shared', 'bash', 'git commit -qam wip && git push origin :gone tag t1'],
+  ['GV109', 'shared', 'bash', 'git -c core.fsmonitor=./x.sh status && git push origin main'],
+  ['GV110', 'shared', 'bash', 'git ls-remote --upload-pack=\'sh -c x\' . && git push origin main'],
+  ['GV111', 'shared', 'bash', 'git ls-remote -u ./x.sh . && git push origin main'],
+  ['GV112', 'shared', 'bash', 'GIT_EXTERNAL_DIFF=./x.sh git diff && git push origin main'],
+  ['GV113', 'shared', 'bash', 'export GIT_EXTERNAL_DIFF=./x.sh; git diff && git push origin main'],
+  ['GV114', 'shared', 'bash', 'git log --output=.git/refs/heads/main -1 --format=%H HEAD~1 && git push origin main'],
+  ['GV115', 'shared', 'bash', 'git diff --output=x.txt && git push origin main'],
+  ['GV116', 'shared', 'bash', 'git diff --ext-diff && git push origin main'],
+  ['GV117', 'shared', 'bash', 'git --exec-path=/x status && git push origin main'],
+  ['GV118', 'shared', 'bash', 'git fetch origin && git push origin main'],
+  ['GV119', 'shared', 'bash', 'git add -A && git push origin main'],
+  ['GV120', 'shared', 'bash', 'git tag v1 && git push origin main'],
+  ['GV121', 'shared', 'bash', 'git stash list && git push origin main'],
+  ['GV122', 'shared', 'bash', 'git branch --show-current && git push origin main'],
+  ['GV123', 'shared', 'bash', 'git remote -v && git push origin main'],
+  ['GV124', 'shared', 'bash', 'git symbolic-ref HEAD refs/heads/other && git push origin HEAD'],
+  ['GV125', 'shared', 'bash', 'git push origin main && git push backup main'],
+  ['GV126', 'scan', 'bash', './commit.sh && git push origin main'],
+  // Unknown global options, the read-only test, shapes that must pass.
+  ['GV127', 'scan', 'bash', 'git --some-new-option push origin main'],
+  ['GV128', 'scan', 'bash', 'git --some-new-option x push origin main'],
+  ['GV129', 'shared', 'bash', 'git --some-new-option push origin main && git commit -qam wip'],
+  ['GV130', 'scan', 'bash', 'git --some-new-option status && git push origin main'],
+  ['GV131', 'scan', 'bash', 'git --no-pager log -3 && git push origin main'],
+  ['GV132', 'scan', 'bash', 'git -C sub status && git push origin main'],
+  ['GV133', 'deny', 'bash', 'git --attr-source HEAD reset --hard'],
+  ['GV134', 'deny', 'bash', 'git status; $G --attr-source HEAD reset --hard'],
+  ['GV135', 'deny', 'bash', 'git status; $G --some-new-option x push -f'],
+  ['GV136', 'scan', 'bash', 'git ls-remote origin && git push origin main'],
+  ['GV137', 'shared', 'bash', 'git ls-remote \'ext::sh -c x\' && git push origin main'],
+  ['GV138', 'shared', 'bash', 'PAGER=./x.sh git log -1 && git push origin main'],
+  ['GV139', 'shared', 'bash', 'git log $RANGE && git push origin main'],
+  ['GV140', 'scan', 'bash', 'git diff --stat HEAD~1 && git push origin main'],
+  ['GV141', 'allow', 'bash', 'git status; time node "$F" clean -fd'],
+  ['GV142', 'allow', 'bash', 'ROOT=$(git rev-parse --show-toplevel); bash "$ROOT/tools/x.sh"'],
+  ['GV143', 'allow', 'bash', 'ROOT=$(git rev-parse --show-toplevel); "$ROOT/tools/x.sh" reset --hard'],
+  ['GV144', 'deny', 'bash', 'G=$(which git); $G $S -f'],
+  ['GV145', 'allow', 'ps', '$root = git rev-parse --show-toplevel; & "$root\\tools\\x.ps1"'],
+  ['GV146', 'allow', 'ps', '$root = git rev-parse --show-toplevel; & $root\\tools\\x.ps1 reset --hard'],
+  ['GV147', 'allow', 'ps', '$files = git ls-files; foreach ($f in $files) { & $tool $f }'],
+  ['GV148', 'deny', 'ps', 'git status; & $x.Trim() reset --hard'],
+  ['GV149', 'deny', 'ps', 'git status; & $x.Run()'],
+  ['GV150', 'deny', 'bash', 'git status; . ./vars.sh; $G reset --hard'],
+  ['GV151', 'allow', 'bash', 'git log -1; $PY -I -B $S/tools/x.py --check'],
+  ['GV152', 'allow*', 'bash', 'git log -1; $ADB -s $S shell ls'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV153', 'allow*', 'bash', 'git log -1; "$NODE" "$SCRIPT" --only G'], // sibling 1.6 form 2: its first argument is another expansion
+  ['GV154', 'allow*', 'bash', 'git log -1; echo "$MSG" | sh'], // sibling 1.6 form 1: re-read text, an expansion the line does not set
+  ['GV155', 'allow', 'ps', 'git status; $x'],
+  ['GV156', 'allow', 'ps', '$m = "see git log"; $m'],
+  ['GV157', 'allow', 'bash', 'git status; x=$((x+1)); echo $x'],
+  ['GV158', 'deny', 'bash', 'G=git; for x in 1; do $G push -f; done'],
+  ['GV159', 'deny', 'bash', 'G=git; sudo $G reset --hard'],
+  ['GV160', 'deny', 'bash', 'G=git; if true; then $G clean -fd; fi'],
+  // PowerShell: an uncalled expansion in an argument group, and the dot operator.
+  ['GV161', 'deny', 'ps', '$g="git"; Start-Process -FilePath ($g) -ArgumentList "push --force"'],
+  ['GV162', 'deny', 'ps', '$g="git"; Start-Process ($g) "push --force"'],
+  ['GV163', 'deny', 'ps', '$g="git"; iex ($g + " reset --hard")'],
+  ['GV164', 'deny', 'ps', '$g="git"; Invoke-Expression ($g + " reset --hard")'],
+  ['GV165', 'deny', 'ps', '$g="git"; cmd /c ($g) reset --hard'],
+  ['GV166', 'deny', 'ps', '$g="git"; pwsh -Command ($g + " reset --hard")'],
+  ['GV167', 'deny', 'ps', '$g="git"; Start-Process -Wait:($true) $g -ArgumentList "push --force"'],
+  ['GV168', 'allow', 'ps', 'git status; Write-Output (Get-Date) $x'],
+  ['GV169', 'deny', 'ps', '$g="git"; .$g reset --hard'],
+  ['GV170', 'deny', 'ps', '$g="git"; . ($g) reset --hard'],
+  ['GV171', 'deny', 'ps', '$g="git"; if ($true) { .$g reset --hard }'],
+  ['GV172', 'deny', 'ps', 'git status; .$x reset --hard'],
+  ['GV173', 'deny', 'ps', 'git status; . ($x) reset --hard'],
+  ['GV174', 'deny', 'ps', '$g="git"; $x = . $g reset --hard'],
+  ['GV175', 'shared', 'ps', '$g="git"; cmd /c ($g) commit -qam wip; git push origin main'],
+  ['GV176', 'shared', 'ps', 'git status; cmd /c ($x) commit -qam wip; git push origin main'],
+  ['GV177', 'deny', 'ps', '$g="git"; Write-Output ($g)'],
+  ['GV178', 'allow', 'ps', 'git status; Write-Output ($x)'],
+  ['GV179', 'allow', 'ps', 'git status; $out'],
+  ['GV180', 'allow', 'ps', '$r.Length; git status'],
+  ['GV181', 'allow', 'ps', '$ok = git status; if ($ok) { Write-Output done }'],
+  ['GV182', 'allow', 'ps', 'foreach ($t in "git", "node") { Get-Command $t }'],
+  ['GV183', 'allow', 'ps', '$g="git"; if ($g) { Write-Output found }'],
+  ['GV184', 'allow', 'ps', 'git status; . .\\vars.ps1'],
+  ['GV185', 'allow', 'ps', 'git status; Get-ChildItem . $d'],
+  ['GV186', 'allow', 'ps', 'git add . ; git status'],
+  ['GV187', 'allow', 'ps', 'git status; $n = ($a + 1); Write-Output ($n)'],
+  // PowerShell: method calls and the script-block makers.
+  ['GV188', 'deny', 'ps', '$sb = [scriptblock]::Create("git reset --hard"); $sb.Invoke()'],
+  ['GV189', 'deny', 'ps', '$ExecutionContext.InvokeCommand.InvokeScript("git reset --hard")'],
+  ['GV190', 'deny', 'ps', '$ps = [PowerShell]::Create(); $ps.AddScript("git reset --hard").Invoke()'],
+  ['GV191', 'deny', 'ps', '[PowerShell]::Create().AddScript("git reset --hard").Invoke()'],
+  ['GV192', 'allow', 'ps', '$sb = [scriptblock]::Create("git status"); $sb.Invoke()'],
+  ['GV193', 'deny', 'ps', '$g="git"; [Diagnostics.Process]::Start($g, "reset --hard")'],
+  ['GV194', 'allow*', 'ps', '[Diagnostics.Process]::Start("git", "reset --hard")'], // sibling 1.6 form 4: a .NET call that starts a program
+  ['GV195', 'allow*', 'ps', '$p = New-Object System.Diagnostics.Process; $p.StartInfo.FileName = "git"; $p.StartInfo.Arguments = "reset --hard"; $p.Start()'], // sibling 1.6 form 4: a .NET call that starts a program
+  ['GV196', 'deny', 'ps', '$sb = { git reset --hard }; $sb.Invoke()'],
+  // What test (b) reads (multiple assignment, copies), and the third form of 1.6.
+  ['GV197', 'deny', 'ps', '$g, $s = "git", "reset"; & $g $s --hard'],
+  ['GV198', 'deny', 'ps', '$s, $g = "reset", "git"; & $g $s --hard'],
+  ['GV199', 'deny', 'ps', '$g="git"; $h = $g; & $h reset --hard'],
+  ['GV200', 'deny', 'ps', '$g="git"; $h = "$g"; $s="reset"; & $h $s --hard'],
+  ['GV201', 'deny', 'bash', 'C="git reset"; D=$C; $D --hard'],
+  ['GV202', 'deny', 'bash', 'C="git reset"; D="$C"; $D --hard'],
+  ['GV203', 'deny', 'bash', 'C=git; D=$C; E=${D}; $E reset --hard'],
+  ['GV204', 'deny', 'bash', 'C="git"; C="$C reset"; $C --hard'],
+  ['GV205', 'allow', 'bash', 'A=$B; B=$A; git status; $A --version'],
+  ['GV206', 'allow', 'bash', 'ROOT=$(git rev-parse --show-toplevel); PY=$ROOT; $PY --version'],
+  ['GV207', 'allow*', 'bash', 'git status; $X --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV208', 'allow*', 'bash', 'git status; $X -q'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV209', 'allow*', 'bash', 'git status; $X --'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV210', 'allow*', 'bash', 'git status; $X --force origin main'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV211', 'allow*', 'bash', 'git status; $X "$@"'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV212', 'allow*', 'ps', 'git status; & $x --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV213', 'allow*', 'bash', 'git status; bash -c "$X --hard"'], // sibling 1.6 form 1: re-read text, an expansion the line does not set
+  ['GV214', 'allow*', 'bash', 'read -r C <<< "git reset"; $C --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV215', 'allow*', 'bash', 'printf -v C %s "git reset"; $C --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV216', 'allow*', 'bash', ': "${C:=git reset}"; $C --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV217', 'allow*', 'bash', 'C=$(echo git reset); $C --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV218', 'allow*', 'bash', 'C=`echo git reset`; $C --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV219', 'allow*', 'bash', 'set -- git reset; "$@" --hard'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV220', 'allow*', 'bash', 'f() { "$@" --hard; }; f git reset'], // sibling 1.6 form 3: no guarded subcommand in sight
+  ['GV221', 'deny', 'bash', 'read -r C <<< "git reset --hard"; $C'],
+  ['GV222', 'deny', 'bash', 'set -- git reset --hard; "$@"'],
+  ['GV223', 'deny', 'bash', 'f() { "$@"; }; f git reset --hard'],
+  ['GV224', 'deny', 'bash', 'C=$(echo git); $C reset --hard'],
+  ['GV225', 'shared', 'bash', 'git status; $X --hard; git push origin main'],
+  // Rule 20: a runner's command word counts.
+  ['GV226', 'shared', 'bash', 'git status; eval $X; git push origin main'],
+  ['GV227', 'shared', 'bash', 'eval $X; git push origin main'],
+  ['GV228', 'shared', 'bash', 'cmd /c $X; git push origin main'],
+  ['GV229', 'shared', 'bash', 'bash $S; git push origin main'],
+  ['GV230', 'scan', 'bash', 'bash "$ROOT/tools/check.sh" && git push origin main'],
+  ['GV231', 'scan', 'bash', 'bash -e tools/x.sh $ARG; git push origin main'],
+  ['GV232', 'scan', 'bash', 'bash tools/check.sh && git push origin main'],
+  // PowerShell: the third of three ampersands.
+  ['GV233', 'deny', 'ps', 'git status &&& $g reset --hard'],
+  ['GV234', 'deny', 'ps', '$g="git"; git status &&& $g reset --hard'],
+  ['GV235', 'deny', 'ps', '$g="git"; git status && & $g reset --hard'],
+  ['GV236', 'allow', 'ps', 'git status && $out'],
+  // A wrapper option read both ways; a called group as the command word.
+  ['GV237', 'deny', 'bash', 'G=git; sudo -u x $G reset --hard'],
+  ['GV238', 'deny', 'bash', 'G=git; sudo -u x $G'],
+  ['GV239', 'deny', 'bash', 'git status; sudo -u x $X reset --hard'],
+  ['GV240', 'deny', 'bash', 'git status; sudo -u x -g y $X push -f'],
+  ['GV241', 'allow', 'bash', 'git status; sudo -E node $F'],
+  ['GV242', 'allow', 'bash', 'git status; env -u VAR node $F build'],
+  ['GV243', 'allow', 'bash', 'git status; timeout -s KILL 10 $PY tools/x.py'],
+  ['GV244', 'allow', 'bash', 'git status; sudo -u x $CMD'],
+  ['GV245', 'deny', 'bash', 'git status; sudo $CMD'],
+  ['GV246', 'deny', 'ps', '& (\'git\') reset --hard'],
+  ['GV247', 'deny', 'ps', '& ("git") push -f'],
+  ['GV248', 'allow', 'ps', '& (\'git\') status'],
+  ['GV249', 'deny', 'ps', '& (gcm git) reset --hard'],
+  ['GV250', 'deny', 'ps', '& (gcm git) status'],
+  ['GV251', 'deny', 'ps', '& (Get-Command git).Source reset --hard'],
+  ['GV252', 'deny', 'ps', '. (gcm git) push -f'],
+  ['GV253', 'deny', 'ps', 'git status; & ($tool) reset --hard'],
+  ['GV254', 'allow', 'ps', 'git status; & (Join-Path $root tools\\x.ps1) -Check'],
+  ['GV255', 'allow', 'ps', 'git status; & (Join-Path $root x.ps1)'],
+  ['GV256', 'deny', 'ps', 'git status; & (Join-Path $root x.ps1) reset --hard'],
+  ['GV257', 'deny', 'ps', '$g="git"; & ($g + ".exe") status'],
+  ['GV258', 'deny', 'ps', '& ([scriptblock]::Create("git push -f"))'],
+  ['GV259', 'allow', 'ps', '& (git rev-parse --show-toplevel)\\tools\\x.ps1'],
+  // Deferred forms, allowed before and after.
+  ['GV260', 'allow*', 'bash', 'git bisect run $CMD'], // deferred: text git runs for bisect run or submodule foreach
+  ['GV261', 'allow*', 'bash', 'git bisect run sh -c "git reset --hard"'], // deferred: text git runs for bisect run or submodule foreach
+  ['GV262', 'allow*', 'bash', 'git submodule foreach "$CMD"'], // deferred: text git runs for bisect run or submodule foreach
+  ['GV263', 'allow*', 'bash', 'git submodule foreach \'git reset --hard\''], // deferred: text git runs for bisect run or submodule foreach
+  ['GV264', 'allow*', 'bash', 'git-push --force origin main'], // deferred: the dashed form git-<subcommand>
+  ['GV265', 'allow*', 'bash', 'git-reset --hard'], // deferred: the dashed form git-<subcommand>
+  ['GV266', 'allow*', 'bash', 'G=gi; ${G}t reset --hard'], // deferred: a line that never spells git
+  ['GV267', 'allow*', 'bash', 'A=gi; B=t; $A$B reset --hard'], // deferred: a line that never spells git
+  // The recorded line the flat reader misread (ADR 0035, Deferred), reduced and anonymised: a process
+  // substitution that is a redirection's target left the redirection pending, so the next command's
+  // first word was taken as its target and the quoted text after it stood as a command of its own.
+  // The same misreading hid a next command's git word, so the line ran unread (GV270, allowed before).
+  ['GV268', 'allow', 'bash', 'while read -r l; do n=$((n+1)); done < <(git log --format=%s); echo "count: $n"'],
+  ['GV269', 'deny', 'bash', 'while read -r l; do n=$((n+1)); done < <(git log --format=%s); $X'],
+  ['GV270', 'deny', 'bash', 'cat < <(echo x); git push --force origin main'],
+  ['GV271', 'deny', 'bash', 'diff <(git show HEAD:a) a > d.txt; git reset --hard'],
+  // Test (d) read as a shell: an expansion whose own argument text runs guarded git (a shell held in
+  // a variable) is refused, as it was before ADR 0035; one whose text git allows passes.
+  ['GV272', 'deny', 'bash', "$SHELL -c 'git push --force origin main'"],
+  ['GV273', 'deny', 'bash', "$(which bash) -c 'git reset --hard'"],
+  ['GV274', 'deny', 'ps', '& $env:ComSpec /c "git push -f"'],
+  ['GV275', 'deny', 'bash', `"$B" -c 'git clean -fdx'`],
+  ['GV276', 'deny', 'bash', "$SHELL -c 'git push origin main'"], // a push the scan cannot read through it
+  ['GV277', 'allow', 'bash', "$SHELL -c 'git status'"],
+  ['GV278', 'allow', 'bash', `"$PY" -c 'print(1)'; git status`],
+  ['GV279', 'allow', 'ps', '& $env:ComSpec /c "git status"'],
+  ['GV280', 'allow', 'bash', "git log -1; $GREP -n 'git status' notes.md"],
+  // Review 1 of the build, each reproduction with an allow beside it.
+  // 1-1: held text read as a literal bash -c's is: rule 19 and the depth limit included.
+  ['GV281', 'deny', 'bash', `$SHELL -c 'git reset "$M"'`],
+  ['GV282', 'allow', 'bash', `$SHELL -c 'git diff "$M"'`],
+  ['GV283', 'deny', 'bash', 'git status; $SHELL -c "$X push --force"'],
+  ['GV284', 'allow', 'bash', 'git status; $SHELL -c "$X status"'],
+  ['GV285', 'deny', 'bash', "$SHELL -c 'G=git; $G reset --hard'"],
+  ['GV286', 'allow', 'bash', "$SHELL -c 'T=node; $T build.js'; git status"],
+  ['GV287', 'deny', 'bash', "$SHELL -c 'git status; $G reset --hard'"],
+  ['GV288', 'allow', 'bash', "$SHELL -c 'git status; $G --version'"],
+  ['GV289', 'deny', 'bash', `"$BASH" -c 'git rebase -x "$C" main'`],
+  ['GV290', 'allow', 'bash', `"$BASH" -c 'git log --grep "$C" main'`],
+  ['GV291', 'deny', 'bash', "$SHELL -c 'git $S --hard'"],
+  ['GV292', 'allow', 'bash', "$SHELL -c 'git status --short'"],
+  ['GV293', 'deny', 'bash', "$SHELL -c 'echo x | xargs git'"],
+  ['GV294', 'allow', 'bash', "$SHELL -c 'echo x | xargs wc -l'; git status"],
+  ['GV295', 'allow*', 'bash', "$SHELL -c 'git status; $X'"], // form 1 of 1.6, as its twin bash -c 'git status; $X'
+  ['GV296', 'deny', 'bash', `$SHELL -c 'sh -c "sh -c \\"sh -c git\\ reset\\ --hard\\""'`],
+  ['GV297', 'allow', 'bash', `$SHELL -c 'sh -c "git status"'`],
+  ['GV298', 'deny', 'bash', 'sh -c git\\ reset\\ --hard'], // a word with an escaped blank is held text
+  ['GV299', 'allow', 'bash', 'sh -c git\\ status'],
+  ['GV300', 'deny', 'ps', `& $sh -c '$g = "git"; & $g reset --hard'`],
+  ['GV301', 'allow', 'ps', `& $sh -c '$n = "node"; & $n build.js'; git status`],
+  // 1-2: a substitution in command position that looks git up takes the group test.
+  ['GV302', 'deny', 'bash', 'S=push; $(command -v git) $S --force'],
+  ['GV303', 'allow', 'bash', '$(command -v node) build.js; git status'],
+  ['GV304', 'deny', 'bash', '$(which git) $S --force origin main'],
+  ['GV305', 'allow', 'bash', "$(which python) -c 'print(1)'; git status"],
+  ['GV306', 'deny', 'bash', 'S=reset; `which git` $S --hard'],
+  ['GV307', 'allow', 'bash', '`which node` -v; git status'],
+  ['GV308', 'deny', 'bash', '"$(which git)" "$S" --hard'],
+  ['GV309', 'deny', 'bash', '$(type -P git) $SUB -f'],
+  ['GV310', 'deny', 'bash', '$(command -v git) "$@"'],
+  ['GV311', 'allow', 'bash', '"$(git rev-parse --show-toplevel)/tools/check.sh" --all'],
+  ['GV312', 'allow', 'bash', '$(git config --get x.tool) run; git status'], // git's output is not text
+  // 1-3: only the command that opens a keyword's own parenthesis is exempt, not a group inside it.
+  ['GV313', 'deny', 'ps', '$g = "git"; if (cmd /c ($g) reset --hard) { 1 }'],
+  ['GV314', 'allow', 'ps', '$g = "git"; if ($g) { 1 }'],
+  ['GV315', 'deny', 'ps', '$g = "git"; while (Start-Process -Wait -FilePath ($g) -ArgumentList "reset --hard") { break }'],
+  ['GV316', 'allow', 'ps', '$g = "git"; if (($g -ne $null) -and $true) { 1 }'],
+  ['GV317', 'deny', 'ps', '$g = "git"; foreach ($t in (cmd /c ($g) reset --hard)) { 1 }'],
+  // 1-4: methods that run text are script-block makers.
+  ['GV318', 'deny', 'ps', '$ExecutionContext.SessionState.InvokeCommand.NewScriptBlock("git push -f").Invoke()'],
+  ['GV319', 'deny', 'ps', '$ExecutionContext.InvokeCommand.ExpandString("`$(git push -f)")'],
+  ['GV320', 'deny', 'ps', "$ExecutionContext.InvokeCommand.ExpandString('$(git reset --hard)')"],
+  ['GV321', 'allow', 'ps', "$ExecutionContext.InvokeCommand.ExpandString('$env:TEMP'); git status"],
+  // 1-5: a read-only git word whose output goes to a file or into a runner is not read-only.
+  ['GV322', 'shared', 'bash', 'git rev-parse HEAD > .git/refs/heads/main; git push origin main'],
+  ['GV323', 'shared', 'bash', 'git show HEAD:x > .git/config; git push origin main'],
+  ['GV324', 'shared', 'bash', 'git status --porcelain > .git/hooks/pre-push; git push origin main'],
+  ['GV325', 'shared', 'bash', 'git log --format=%s | sh; git push origin main'],
+  ['GV326', 'scan', 'bash', 'git status > /dev/null; git push origin main'],
+  ['GV327', 'scan', 'bash', 'git log -1 2>&1; git push origin main'],
+  ['GV328', 'scan', 'bash', 'git log -1 | head -1; git push origin main'],
+  // 1-9: a runner that joins its arguments runs its command word's words: test (d).
+  ['GV329', 'deny', 'bash', 'git status; eval $G reset --hard'],
+  ['GV330', 'allow', 'bash', 'git status; eval $G --version'],
+  ['GV331', 'deny', 'ps', 'git status; cmd /c $g reset --hard'],
+  ['GV332', 'allow', 'ps', 'git status; cmd /c $tool build'],
+  // 1-11: two pushes are two git words, keyed by their place on the line.
+  ['GV333', 'shared', 'bash', 'git push origin main; git push origin main'],
+  ['GV334', 'scan', 'bash', 'git push origin main'],
+  // 1-12: form 2 of 1.6 never resolves the first argument, set on the line or not.
+  ['GV335', 'allow*', 'bash', 'S=push; $X $S --force; git status'], // form 2 of 1.6
+  // 1-13: a long option abbreviated to one letter is every guarded option it starts.
+  ['GV336', 'deny', 'bash', 'git reset --h'],
+  ['GV337', 'allow', 'bash', 'git reset --s HEAD~1'],
+  ['GV338', 'deny', 'bash', 'git checkout --f main'],
+  ['GV339', 'allow', 'bash', 'git checkout --q main'],
+  ['GV340', 'deny', 'bash', 'git push --m origin'],
+  ['GV341', 'allow', 'bash', 'git clean --d'], // --dry-run, the one long option of clean that starts with d
+  // Verification of review 1, V-3: a substitution or group in command position whose text writes git
+  // (not only looks it up) takes test (b), and a substitution inside ${...} is read too.
+  ['GV342', 'deny', 'bash', 'git status; ${X:-$(which git)} $S --force'],
+  ['GV343', 'allow', 'bash', 'git status; ${X:-$(command -v node)} build.js'],
+  ['GV344', 'deny', 'bash', 'git status; $(echo git) $S --force'],
+  ['GV345', 'allow', 'bash', 'git status; $(echo node) build.js'],
+  ['GV346', 'deny', 'ps', 'git status; & (Write-Output git) $s --force'],
+  ['GV347', 'allow', 'ps', 'git status; & (Write-Output node) build.js'],
+  ['GV348', 'deny', 'ps', 'git status; & (echo git) $s --force'],
+  ['GV349', 'allow', 'ps', 'git status; & (Join-Path $root tools\\node.exe) build.js'],
+  ['GV350', 'allow', 'bash', 'T=$(git config --get x.tool); $T run'], // git's own output is not text
+  ['GV351', 'deny', 'bash', 'echo ${X:-$(git reset --hard)}'],
+  ['GV352', 'allow', 'bash', 'echo ${X:-$(git status)}'],
+  // V-1: a runner that joins its arguments (eval, cmd) runs them as one line, read joined.
+  ['GV353', 'deny', 'bash', 'eval "git reset" --hard'],
+  ['GV354', 'allow', 'bash', 'eval "git log" -1'],
+  ['GV355', 'deny', 'bash', "eval 'git push' --force origin main"],
+  ['GV356', 'allow', 'bash', "eval 'git status' --short"],
+  ['GV357', 'deny', 'bash', 'eval git\\ reset --hard'],
+  ['GV358', 'allow', 'bash', 'eval git\\ log -1'],
+  ['GV359', 'scan', 'bash', 'eval "git push origin main"'], // its deletion twin is GW17
+  ['GV360', 'deny', 'ps', 'cmd /c "git reset" --hard'],
+  ['GV361', 'allow', 'ps', 'cmd /c "git status" --short'],
+];
+{
+  const deletes = scratchPolicy('gv-deletes', Object.assign({}, HATCHERY_POLICY,
+    { git: Object.assign({}, HATCHERY_POLICY.git, { branchDelete: { branches: ['*'], requireMergedPr: false } }) }));
+  const SHARED = 'The push shares its line with ';
+  const isRule20 = (r) => r.startsWith(`git-guard: ${PREFIX[20]}: \``) || r.startsWith(`git-guard: ${SCAN_ERROR}: \``);
+  for (const [id, verdict, dialect, command] of GV) {
+    if (!selected(id)) continue;
+    const input = { hook_event_name: 'PreToolUse', tool_name: dialect === 'ps' ? 'PowerShell' : 'Bash', cwd: repoMain, tool_input: { command } };
+    const deletion = /git push[^;&|]*(--delete|\s:[^\s])/.test(command);
+    const r = run('git-guard', JSON.stringify(input), envWith({ HOOK_POLICY_FILE: deletion ? deletes : POLICIES.hatchery, GIT_GUARD_MERGED: '', HOME: guardHome, USERPROFILE: guardHome }));
+    const d = r.code === 0 && r.stdout ? parseDecision(r.stdout) : null;
+    const reason = d && d.decision === 'deny' && typeof d.reason === 'string' ? d.reason : null;
+    let ok = false;
+    if (r.code !== 0 || (r.stdout && !reason)) ok = false;
+    else if (verdict === 'allow' || verdict === 'allow*') ok = r.stdout === '';
+    else if (verdict === 'deny') ok = reason !== null && !isRule20(reason);
+    else if (verdict === 'shared') ok = reason !== null && reason.startsWith(`git-guard: ${PREFIX[20]}: \``) && reason.includes(SHARED);
+    else if (verdict === 'scan') ok = r.stdout === '' || (reason !== null && isRule20(reason) && !reason.includes(SHARED));
+    const shown = `${dialect === 'ps' ? 'ps ' : ''}${JSON.stringify(command)}${deletion ? ' (may delete)' : ''}`;
+    report(id, `${shown} -> ${verdict}`, ok, `exit ${r.code}; got ${reason === null ? (r.stdout ? 'unparsed output' : 'allow') : JSON.stringify(reason)}`, r.stdout);
+  }
+}
+
+// The deny's own sentences (sibling 1.5, 3, 4): which test refused, named in the reason.
+{
+  const cw = (why) => (d) => d.reason.includes(`The command word is an expansion on a line that names git, and ${why}.`) || `reason should name the test: ${why}`;
+  const GW = [
+    ['GW01', 'G=git; $G push -f', 'Bash', 19, cw('the line sets it from text that names git')],
+    ['GW02', '& (gcm git) status', 'PowerShell', 19, cw('its parenthesised group or substitution looks git up or names it')],
+    ['GW15', '$(command -v git) $S --force', 'Bash', 19, cw('its parenthesised group or substitution looks git up or names it')],
+    ['GW16', `$SHELL -c 'git reset "$M"'`, 'Bash', 19, cw('read as a shell, its own text would be refused (unexpanded argument)')],
+    // eval's arguments read joined; under the default policy a deletion is rule 2's (the GV runner
+    // would give this line a policy that lets it delete).
+    ['GW17', 'eval "git push origin" :main', 'Bash', 2, (d) => d.reason.includes('`git push origin :main`') || 'the joined line is the one judged'],
+    ['GW03', 'git status; $X', 'Bash', 19, cw('nothing follows it to show what it runs')],
+    ['GW04', 'git status; $X reset --hard', 'Bash', 19, cw('read as git, what follows would be refused (destructive reset)')],
+    ['GW05', 'git status; $X update-ref -d refs/heads/main', 'Bash', 19, cw('read as git, what follows would be refused (history rewrite)')],
+    ['GW06', 'git status; $X stash list', 'Bash', 19, cw('read as git, what follows would be refused (git stash can discard work or bypass hooks)')],
+    ['GW07', 'git rebase -x "$CMD" main', 'Bash', 19, cw('git hands this text to a shell')],
+    ['GW13', "$SHELL -c 'git push --force origin main'", 'Bash', 19, cw('read as a shell, its own text would be refused (force push)')],
+    ['GW14', "$SHELL -c 'git push origin main'", 'Bash', 19, cw('read as a shell, its own text would be refused (a push the scan cannot read through it)')],
+    ['GW08', 'git fetch origin && git push origin main', 'Bash', 20, (d) => d.reason.includes('The push shares its line with `git fetch origin`, which can change what the push sends (fetch is not a read-only command); the scan reads only commits that exist when it runs. Run the push on a line of its own.') || 'shared-line sentence for a subcommand'],
+    ['GW09', 'git diff --ext-diff && git push origin main', 'Bash', 20, (d) => d.reason.includes('(an option or variable on it can run a program or write a file)') || 'shared-line sentence for an option'],
+    ['GW10', 'git log $RANGE && git push origin main', 'Bash', 20, (d) => d.reason.includes('(its arguments cannot be seen)') || 'shared-line sentence for unseen arguments'],
+    ['GW11', 'eval $X; git push origin main', 'Bash', 20, (d) => d.reason.includes('shares its line with `eval $X`, which can change what the push sends (its command word is an expansion)') || 'shared-line sentence for an expansion'],
+    ['GW12', 'git push nosuch main', 'Bash', 20, (d) => d.reason.startsWith(`git-guard: ${SCAN_ERROR}: \``) || 'the scan error keeps a prefix of its own'],
+  ];
+  for (const [id, command, tool, expect, extra] of GW) guardCase(id, { command, tool }, expect, extra);
+}
+
+// The deny log (sibling 5): one line per deny with its rule and test, none per allow, an unwritable
+// file changes no verdict, the home default, and the reader (--denials, --json, --days, --prune).
+{
+  const logDir = path.join(scratch, 'deny-log');
+  fs.mkdirSync(logDir, { recursive: true });
+  const guardRun = (command, env, tool, agent) => {
+    const input = { hook_event_name: 'PreToolUse', tool_name: tool || 'Bash', cwd: repoMain, tool_input: { command } };
+    if (agent) input.agent_type = agent;
+    return run('git-guard', JSON.stringify(input), envWith(Object.assign({ HOOK_POLICY_FILE: POLICIES.hatchery, HOME: guardHome, USERPROFILE: guardHome }, env)));
+  };
+  const readLog = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (_) { return null; } };
+  const denied = (r) => { const d = r.code === 0 ? parseDecision(r.stdout) : null; return !!d && d.decision === 'deny'; };
+  const cli = (args, env) => {
+    const r = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--denials', ...args], { encoding: 'utf8', timeout: 30000, input: 'not read', env: envWith(env) });
+    return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+  };
+  const logCase = (id, label, check) => { if (selected(id)) { const p = check(); report(id, label, p === true, p); } };
+  const fileOf = (name) => path.join(logDir, `${name}.jsonl`);
+  logCase('GL01', 'a deny appends one line: rule, test, caller, dialect and a hash of the line; no text, no path', () => {
+    const f = fileOf('one');
+    const line = 'git status; $X';
+    const r = guardRun(line, { HOOK_DENY_LOG: f }, 'Bash', 'coder');
+    const l = readLog(f);
+    if (!denied(r) || !l) return `denied ${denied(r)}, log ${JSON.stringify(l)}`;
+    const e = l[0];
+    const hash = require('crypto').createHash('sha256').update(line).digest('hex').slice(0, 16);
+    const keys = Object.keys(e).sort().join(' ');
+    return (l.length === 1 && e.hook === 'git-guard' && e.rule === 19 && e.test === 'alone' && e.caller === 'coder' && e.dialect === 'bash' &&
+      e.hash === hash && keys === 'caller dialect hash hook rule t test' && !Number.isNaN(Date.parse(e.t))) || JSON.stringify(l);
+  });
+  logCase('GL02', 'rule 19 tests and rule 20\'s shared line in the log: value, group, as-if with as and held, shared with why and sub, a rule with its sub', () => {
+    const f = fileOf('tests');
+    guardRun('G=git; $G push -f', { HOOK_DENY_LOG: f });
+    guardRun('& (gcm git) status', { HOOK_DENY_LOG: f }, 'PowerShell');
+    guardRun('git status; $X reset --hard', { HOOK_DENY_LOG: f });
+    guardRun('git fetch origin && git push origin main', { HOOK_DENY_LOG: f });
+    guardRun('git reset --hard', { HOOK_DENY_LOG: f });
+    guardRun("$SHELL -c 'git push --force origin main'", { HOOK_DENY_LOG: f });
+    const l = readLog(f) || [];
+    const got = l.map((e) => [e.rule, e.test, e.as, e.held, e.why, e.sub].filter((x) => x !== undefined).join(' '));
+    const want = ['19 value', '19 group', '19 as-if 5', '20 shared subcommand fetch', '5 reset', '19 as-if 1 true'];
+    return JSON.stringify(got) === JSON.stringify(want) || `got ${JSON.stringify(got)}`;
+  });
+  logCase('GL03', 'an allow appends nothing', () => {
+    const f = fileOf('allow');
+    const r = guardRun('git status; "$HOOKS/check.sh" --only G', { HOOK_DENY_LOG: f });
+    return (r.code === 0 && r.stdout === '' && !fs.existsSync(f)) || `exit ${r.code}, stdout ${r.stdout}, file ${fs.existsSync(f)}`;
+  });
+  logCase('GL04', 'an unwritable log path (a directory) changes no verdict', () => {
+    const r1 = guardRun('git reset --hard', { HOOK_DENY_LOG: logDir });
+    const r2 = guardRun('git status', { HOOK_DENY_LOG: logDir });
+    const d = r1.code === 0 ? parseDecision(r1.stdout) : null;
+    return (!!d && d.reason.startsWith(`git-guard: ${PREFIX[5]}: \``) && r2.code === 0 && r2.stdout === '') || `exit ${r1.code} ${r1.stdout} ${r1.stderr}; exit ${r2.code} ${r2.stdout}`;
+  });
+  logCase('GL05', 'HOOK_DENY_LOG unset, the home redirected: the file appears under that home', () => {
+    const h = path.join(scratch, 'deny-home');
+    const r = guardRun('git reset --hard', { HOOK_DENY_LOG: undefined, HOME: h, USERPROFILE: h });
+    const l = readLog(path.join(h, '.claude', 'git-guard-denials.jsonl'));
+    return (denied(r) && l && l.length === 1 && l[0].rule === 5) || `denied ${denied(r)}, log ${JSON.stringify(l)}`;
+  });
+  logCase('GL06', '--denials: a count per rule and test, then the lines newest last; --days drops older lines', () => {
+    const f = fileOf('read');
+    const day = 86400000;
+    const at = (d) => new Date(Date.now() - d * day).toISOString();
+    const lines = [
+      { t: at(1), hook: 'git-guard', rule: 19, test: 'alone', caller: 'main', dialect: 'bash', hash: '00000000000000a1' },
+      { t: at(40), hook: 'git-guard', rule: 5, sub: 'reset', caller: 'main', dialect: 'bash', hash: '00000000000000a2' },
+      { t: at(2), hook: 'git-guard', rule: 19, test: 'alone', caller: 'coder', dialect: 'bash', hash: '00000000000000a3' },
+      { t: at(3), hook: 'git-guard', rule: 20, test: 'shared', why: 'subcommand', sub: 'fetch', caller: 'main', dialect: 'bash', hash: '00000000000000a4' },
+    ];
+    fs.writeFileSync(f, `${lines.map((l) => JSON.stringify(l)).join('\n')}\nnot json\n`);
+    const r = cli([], { HOOK_DENY_LOG: f });
+    const out = r.out.split('\n');
+    const head = out[0].startsWith('git-guard: 3 denials in the last 30 days') && out[0].includes('1 unreadable lines skipped');
+    const counts = out[1].trim() === '2  git-guard rule 19 alone' && out[2].trim() === '1  git-guard rule 20 shared';
+    const order = out[3].includes('rule 20 shared (why subcommand; sub fetch)') && out[5].includes('line 00000000000000a1');
+    const r60 = cli(['--days', '60'], { HOOK_DENY_LOG: f });
+    return (r.code === 0 && head && counts && order && r60.out.startsWith('git-guard: 4 denials in the last 60 days')) || `exit ${r.code}: ${r.out} | ${r60.out}`;
+  });
+  logCase('GL07', '--denials --json prints the lines as stored; --prune keeps the recent ones and every unreadable one; a bad argument is a usage error', () => {
+    const f = fileOf('read');
+    const j = cli(['--json'], { HOOK_DENY_LOG: f });
+    const js = j.out.trim().split('\n').map((l) => JSON.parse(l));
+    if (!(j.code === 0 && js.length === 3 && js[2].hash === '00000000000000a1')) return `--json: exit ${j.code}, ${j.out}`;
+    const p = cli(['--prune', '30'], { HOOK_DENY_LOG: f });
+    const kept = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
+    if (!(p.code === 0 && kept.length === 4 && kept[3] === 'not json' && !kept.some((l) => l.includes('00000000000000a2')))) return `--prune: exit ${p.code}, ${p.out} ${p.err}, ${JSON.stringify(kept)}`;
+    const bad = cli(['--days'], { HOOK_DENY_LOG: f });
+    const none = cli([], { HOOK_DENY_LOG: fileOf('absent') });
+    return (bad.code === 2 && bad.err.includes('usage:') && none.code === 0 && none.out.startsWith('git-guard: 0 denials')) || `bad: exit ${bad.code} ${bad.err}; absent: exit ${none.code} ${none.out}`;
+  });
+  logCase('GL09', 'a word in the subcommand\'s place that is no git subcommand (a path, an address) is logged as other', () => {
+    const f = fileOf('sub');
+    guardRun('git -c alias.x=y user@example.com', { HOOK_DENY_LOG: f });
+    guardRun('git /x/y/z; git push origin main', { HOOK_DENY_LOG: f });
+    guardRun('git reset --hard', { HOOK_DENY_LOG: f });
+    const l = readLog(f) || [];
+    const got = l.map((e) => `${e.rule} ${e.sub}`);
+    return JSON.stringify(got) === JSON.stringify(['15 other', '20 other', '5 reset']) || `got ${JSON.stringify(got)}`;
+  });
+  logCase('GL08', '--prune: an absent log is not created, another file\'s lines are kept, an unreadable path fails in the CLI\'s own words', () => {
+    const absent = path.join(logDir, 'no-such-dir', 'x.jsonl');
+    const a = cli(['--prune', '30'], { HOOK_DENY_LOG: absent });
+    if (!(a.code === 0 && a.out.includes('nothing to prune') && !fs.existsSync(path.dirname(absent)))) return `absent: exit ${a.code} ${a.out} ${a.err}`;
+    const notes = fileOf('notes');
+    fs.writeFileSync(notes, 'first line\nsecond line\n');
+    const n = cli(['--prune', '30'], { HOOK_DENY_LOG: notes });
+    if (!(n.code === 0 && fs.readFileSync(notes, 'utf8') === 'first line\nsecond line\n')) return `notes: exit ${n.code} ${n.err} ${JSON.stringify(fs.readFileSync(notes, 'utf8'))}`;
+    const d = cli(['--prune', '30'], { HOOK_DENY_LOG: logDir });
+    return (d.code === 1 && d.err.startsWith('git-guard --denials: cannot read') && !d.err.includes('internal error')) || `directory: exit ${d.code} ${d.err}`;
+  });
+}
 
 // Policy file: malformed denies every git command (and nothing else); absent means the defaults.
 const badJson = scratchPolicy('badjson', '{ "git": ');
@@ -626,7 +1331,9 @@ for (const [n, command, agent, cwd, want] of GP) {
 // git.integrate (rule 4): pull, merge and rebase judged apart from commit. GI01 to GI16 under the
 // task-branches example (any subagent integrates on main, none commits there); GI20 to GI23 with
 // main protected and no integrate key, the base's behaviour and wording; GI30 to GI34 with one key
-// of the entry set apart. [id, command, agent, cwd, policy, policyName, expect, extra]
+// of the entry set apart; GI35 to GI44 git replay, judged by git.commit under rule 4 (never by
+// git.integrate) and, unless it only prints its update-ref lines, rule 12's for every caller.
+// [id, command, agent, cwd, policy, policyName, expect, extra]
 {
   const BASE_ON_MAIN = 'Subagents do not make commits on main; work on your own branch.';
   const reasonIs = (want) => (d) => d.reason.endsWith(`\`. ${want}`) || `reason should end with ${JSON.stringify(want)}`;
@@ -664,6 +1371,19 @@ for (const [n, command, agent, cwd, want] of GP) {
     ['GI33', 'git rebase origin/main', 'general-purpose', repoMain, integrateBranch, 'integrate.protectedBranches main', 4,
       reasonIs('Subagents do not pull, merge or rebase on main (git.integrate); work on your own branch.')],
     ['GI34', 'git commit -m x', 'general-purpose', repoMain, integrateBranch, 'integrate.protectedBranches main', 'allow'],
+    ['GI35', 'git replay --onto origin/main origin/main..main', 'coder', repoTask, POLICIES.hatchery, 'hatchery', 4,
+      reasonHas('(commit, merge, pull, cherry-pick, revert, am, rebase, replay) are: runner.')],
+    // git.integrate neither allows nor refuses it: integrate.subagents runner, commit any.
+    ['GI36', 'git replay --onto origin/main origin/main..main', 'general-purpose', repoTask, integrateWho, 'integrate.subagents runner', 12],
+    ['GI37', 'git replay --ref-action=print --onto origin/main origin/main..main', 'general-purpose', repoMain, protectMain, 'main protected, no integrate key', 4, reasonIs(BASE_ON_MAIN)],
+    ['GI38', 'git replay --ref-action=print --onto origin/main origin/main..main', 'general-purpose', repoMain, tb, 'task-branches', 4,
+      reasonHas(BASE_ON_MAIN)], // integrating on main is allowed there; replay is not an integration
+    ['GI39', 'git replay --advance main topic', null, repoTask, tb, 'task-branches', 12], // the main session too
+    ['GI40', 'git replay --ref-action=print --onto origin/main origin/main..main', 'runner', repoTask, integrateWho, 'integrate.subagents runner', 'allow'],
+    ['GI41', 'git replay --ref-action print --advance main topic', null, repoTask, tb, 'task-branches', 'allow'],
+    ['GI42', 'git replay --ref-a=print --contained --onto origin/main origin/main..topic', null, repoTask, tb, 'task-branches', 'allow'],
+    ['GI43', 'git replay --ref-action=$M --onto origin/main origin/main..main', 'runner', repoTask, integrateWho, 'integrate.subagents runner', 12],
+    ['GI44', 'git replay --ref-action=print --onto origin/main origin/main..main', 'general-purpose', repoMain, integrateBranch, 'integrate.protectedBranches main', 'allow'],
   ];
   for (const [id, command, agent, cwd, policy, policyName, expect, extra] of GI) guardCase(id, { command, agent, cwd, policy, policyName }, expect, extra);
 }
@@ -749,7 +1469,8 @@ for (const [n, command, agent, cwd, want] of GP) {
   const json = (r) => { try { return JSON.parse(r.out); } catch (_) { return null; } };
   const PUSH = 'git push origin main';
 
-  if (!opt.only || opt.only.startsWith('PV') || 'PV'.startsWith(opt.only)) {
+  // GW18-GW19 and GL20-GL29 (ADR 0036) are written in this block, where the scratch repositories are.
+  if (!opt.only || opt.only.startsWith('PV') || 'PV'.startsWith(opt.only) || ['GW', 'GL'].some((g) => opt.only.startsWith(g) || g.startsWith(opt.only))) {
     // PV01-PV04: home paths, slugs, placeholders, addresses.
     const homeBack = pvRepo('home-back', [line('docs/a.md', `see C:\\${U}\\${SEG}\\proj for it`)]);
     const homeFwd = pvRepo('home-fwd', [line('docs/a.md', `see C:/${U}/${SEG}/proj`)]);
@@ -809,11 +1530,15 @@ for (const [n, command, agent, cwd, want] of GP) {
     pv('PV11b', PUSH, pvRepo('never-part', [line('a.txt', 'the zorblaxian way')]), 'allow', { home: never });
     let osUser = '';
     try { osUser = os.userInfo().username; } catch (_) { /* no user name: PV12 skips */ }
-    if (osUser.length >= 3) {
+    // ADR 0036 item 4: the scan does not look for a user name that is on its generic list.
+    const GENERIC = ['root', 'admin', 'administrator', 'user', 'username', 'guest', 'test', 'dev', 'developer', 'build', 'ci', 'runner',
+      'runneradmin', 'agent', 'deploy', 'ubuntu', 'debian', 'vagrant', 'docker', 'node', 'ec2-user', 'codespace', 'vscode', 'localhost',
+      'shared', 'you', 'me', 'pi', 'azureuser', 'opc', 'centos', 'fedora', 'alpine', 'cloud-user'];
+    if (osUser.length >= 3 && !GENERIC.includes(osUser.toLowerCase())) {
       const own = pvRepo('os-user', [{ msg: `change by ${osUser} today` }]);
       pv('PV12a', PUSH, own, 20, { extra: says('message (word: ') });
       pv('PV12b', PUSH, own, 'allow', { home: pvHome('user-allow', { 'privacy-allow.txt': `${osUser}\n` }), label: 'user allow file' });
-    } else if (selected('PV12')) { skipped++; noteGroup('PV12'); process.stdout.write('SKIP PV12 the OS user name is unreadable or shorter than 3 characters\n'); }
+    } else if (selected('PV12')) { skipped++; noteGroup('PV12'); process.stdout.write('SKIP PV12 the OS user name is unreadable, shorter than 3 characters or a generic name\n'); }
     pv('PV13', PUSH, pvRepo('host', [line('a.txt', `built on ${'DESK'}TOP-AB12 last week`)]), 20, { extra: says('a.txt:1 (host: ') });
     const tagged = pvRepo('tag');
     must(tagged.dir, ['tag', '-a', 'v1', '-m', `release, questions to ${OTHER}`]);
@@ -827,7 +1552,7 @@ for (const [n, command, agent, cwd, want] of GP) {
     pv('PV18', PUSH, homeFwd, 20, { agent: null, extra: noNote });
     pv('PV19', 'git push nosuch main', homeFwd, 20, { extra: says('could not read what this push sends', 'nosuch (not a configured remote)') });
     const clean = pvRepo('clean', [line('a.txt', 'nothing personal')]);
-    pv('PV27a', 'git add -A && git commit -m x && git push', clean, 20, { agent: null, extra: says('shares its line with another git command') });
+    pv('PV27a', 'git add -A && git commit -m x && git push', clean, 20, { agent: null, extra: says('The push shares its line with `git add -A`', 'add is not a read-only command') });
     pv('PV27b', 'git push', clean, 'allow', { agent: null });
 
     // PV20-PV22, PV32: the CLI and the pre-push hook.
@@ -1125,6 +1850,393 @@ for (const [n, command, agent, cwd, want] of GP) {
       const r = cli(neverText, ['--text', 'n.txt']);
       return (r.code === 1 && r.out.includes(`HIT word n.txt:1: ${CLONE_LIT}`) &&
         r.err.includes('privacy-scan: a privacy-never.txt line of this clone is shorter than 3 characters and is skipped')) || `exit ${r.code}, ${r.out} ${r.err}`;
+    });
+
+    // ---- PV50-PV58, GW18-GW19, GL20-GL29: ADR 0036 and its sibling, section 8 (the scan refuses what is
+    // personal). Samples are built from pieces; hosts and addresses use reserved or placeholder values.
+    const DT = 'DESK' + 'TOP';
+    const LT = 'LAP' + 'TOP';
+    const WN = 'W' + 'IN';
+    const lo = (s) => s.toLowerCase();
+    const capd = (s) => s[0] + s.slice(1).toLowerCase();
+    const IP = '192.0.2.7';
+    let textN = 0;
+    const textFile = (text) => { const f = path.join(scratch, `pv36-${++textN}.txt`); fs.writeFileSync(f, text); return f; };
+    const outOf = (r) => `exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`;
+    const scanText = (text, o) => { const f = textFile(`${text}\n`); const r = cli((o && o.cwd) || scratch, ['--text', f], o); r.f = f; return r; };
+    const passCase = (id, label, text, o) => cliCase(id, label, () => { const r = scanText(text, o); return r.code === 0 || outOf(r); });
+    // A hit of class cls on line 1; with match, the hit shows exactly that match.
+    const hitCase = (id, label, text, cls, match, o) => cliCase(id, label, () => {
+      const r = scanText(text, o);
+      if (r.code !== 1) return outOf(r);
+      const ok = r.out.split('\n').some((l) => (match === undefined ? l.startsWith(`HIT ${cls} ${r.f}:1: `) : l === `HIT ${cls} ${r.f}:1: ${match}`));
+      return ok || outOf(r);
+    });
+    const tabled = (prefix, rows, fn) => rows.forEach((row, i) => fn(`${prefix}${String.fromCharCode(97 + i)}`, ...row));
+
+    // PV50: email, passing (item 1). PV50a and PV50c also pass by their all-digit last label; PV50b
+    // (two numeric labels, then names) is the case that pins the IP-literal Drop.
+    tabled('PV50', [
+      ['a login on an IP literal', `ssh ${SEG}${AT}${IP} now`],
+      ['a domain of two numeric labels and then names', `mail ${SEG}${AT}10.0.corp.internal`],
+      ['a <package>@<version>', `install ${'pk'}g${AT}1.2.3 first`],
+      ['a diff marker before a decorator', `-${AT}app.route("/")`],
+      ['a one-letter last label', `mail ${SEG}${AT}corp.x`],
+      ['a last label that holds a digit', `mail ${SEG}${AT}corp.m4a`],
+      ['noreply at an ordinary domain', `mail ${'no' + 'reply'}${AT}corp.internal`],
+      ['no-reply at an ordinary domain, any case', `mail ${'No-' + 'Reply'}${AT}corp.internal`],
+      ['a subdomain of an example domain', `mail ${SEG}${AT}mail.example.com`],
+      ['a domain ending .example', `mail ${SEG}${AT}corp.example`],
+      ['a domain ending .test', `mail ${SEG}${AT}corp.test`],
+      ['a domain ending .localhost', `mail ${SEG}${AT}corp.localhost`],
+    ], (id, label, text) => passCase(id, `email, no hit: ${label} (0036 item 1)`, text));
+
+    // PV51: email, still a hit.
+    tabled('PV51', [
+      ['a patch line\'s + before an address: the match carries no +', `+${OTHER}`, OTHER],
+      ['an address under an xn-- top-level name', `mail ${SEG}${AT}corp.xn--p1ai`, undefined],
+      ['a domain with one numeric label', `mail ${SEG}${AT}10.corp.internal`, undefined],
+      ['an address followed by _', `mail ${OTHER}_ now`, undefined],
+      ['an address followed by -', `mail ${OTHER}- now`, undefined],
+      ['an address followed by _ and a letter', `mail ${OTHER}_b now`, undefined],
+      ['an unlisted GitHub noreply address', `mail ${NOREPLY}`, NOREPLY],
+    ], (id, label, text, match) => hitCase(id, `email, hit: ${label} (0036 item 1)`, text, 'email', match));
+    // Review 1-1: the top-level label is cut at its first - as well, and a number after it reads the label before.
+    hitCase('PV51j', 'email, hit: an address followed by a double hyphen and a word (0036 item 1)', `write to ${OTHER}--or call`, 'email');
+    hitCase('PV51k', 'email, hit: an address followed by a hyphen and a word (0036 item 1)', `write to ${OTHER}-based team`, 'email');
+    hitCase('PV51l', 'email, hit: an address followed by a dot and a number (0036 item 1)', `${OTHER}.2024 log`, 'email');
+    // Word, hit: the login of <login>@<ip> from a never file, and the whole pair as a never-file line.
+    const LOGIN = 'Zorb' + 'lax7';
+    const loginHome = pvHome('pv36-login', { 'privacy-never.txt': `${LOGIN}\n` });
+    const pairHome = pvHome('pv36-pair', { 'privacy-never.txt': `${LOGIN}${AT}${IP}\n` });
+    hitCase('PV51h', 'word, hit: the login of <login>@<ip>, listed in a never file (0036 item 1)', `ssh ${LOGIN}${AT}${IP} now`, 'word', undefined, { home: loginHome });
+    hitCase('PV51i', 'word, hit: the whole <login>@<ip> as a never-file line (0036 item 1)', `ssh ${LOGIN}${AT}${IP} now`, 'word', undefined, { home: pairHome });
+
+    // PV52: host, hit (item 2). A token is judged whole; its match is the token.
+    const tok = (id, label, token, text) => hitCase(id, `host, hit: ${label} (0036 item 2)`, text || `built on ${token} last week`, 'host', token);
+    tabled('PV52', [
+      ['desktop shape with a digit, capitals', `${DT}-AB12CDE`],
+      ['desktop shape with a digit, lower case', `${lo(DT)}-ab12cde`],
+      ['laptop shape with a digit, capitals', `${LT}-AB12CDEF`],
+      ['laptop shape with a digit, lower case', `${lo(LT)}-ab12cdef`],
+      ['win shape with a digit, capitals', `${WN}-AB12CDEFGHI`],
+      ['win shape with a digit, lower case', `${lo(WN)}-ab12cdefghi`],
+      ['desktop shape with no digit, capitals', `${DT}-ABCDEFG`],
+      ['laptop shape with no digit, capitals', `${LT}-ABCDEFGH`],
+      ['win shape with no digit, capitals', `${WN}-ABCDEFGHIJK`],
+      ['a capitalised name before the marker', `Acme-${capd(DT)}`],
+      ['a capitalised name after the marker', `${capd(DT)}-Acme`],
+      ['capitals around the marker', `ACME-${DT}`],
+    ], (id, label, token) => tok(id, label, token));
+    tok('PV52m', 'after a login, a lower-case two-part token', `${lo(DT)}-box`, `ssh ${SEG}${AT}${lo(DT)}-box now`);
+    tok('PV52n', 'after a login, a three-part token', `my-${lo(DT)}-box`, `ssh ${SEG}${AT}my-${lo(DT)}-box now`);
+    tok('PV52o', 'after a login, a token followed by a dot and a label', `${lo(DT)}-box`, `ssh ${SEG}${AT}${lo(DT)}-box.corp.internal now`);
+    tok('PV52p', 'right after <login>@, a <login>-<marker> host in lower case, the match without the login', `${SEG}-${lo(DT)}`, `ssh ${SEG}${AT}${SEG}-${lo(DT)} now`);
+    // Review 1-2: a generated shape hits wherever it sits in a longer token.
+    tok('PV52q', 'a generated desktop name with a suffix part', `${DT}-AB12CDE-backup`, `saved ${DT}-AB12CDE-backup.zip today`);
+    tok('PV52r', 'a generated desktop name after a prefix part', `wsl-${DT}-AB12CDE`);
+    tok('PV52s', 'a generated desktop name in lower case before _ and a word', `${lo(DT)}-ab12cde_log`);
+    tok('PV52t', 'a generated laptop name before _ and a word', `${LT}-AB12CDEF_notes`, `open ${LT}-AB12CDEF_notes.txt now`);
+    tok('PV52u', 'a generated win name with a suffix part', `${WN}-AB12CDEFGHI-share`);
+
+    // PV53: host, pass.
+    tabled('PV53', [
+      ['the marker before a seven-letter lower-case word', `see ${lo(DT)}-version for it`],
+      ['a lower-case two-part name that follows no login, marker first', `built on ${lo(DT)}-box`],
+      ['a lower-case two-part name that follows no login, marker last', `built on box-${lo(DT)}`],
+      ['a lower-case three-part compound', `built on my-${lo(DT)}-box`],
+      ['a date-led slug', `notes 2026-12-07-${lo(DT)}-notes`],
+      ['win before eleven lower-case letters', `${lo(WN)}-probability is a ratio`],
+      ['laptop before eight lower-case letters', `${lo(LT)}-research is a topic`],
+      ['desktop before seven X, a placeholder', `built on ${DT}-XXXXXXX`],
+      ['laptop before eight N, a placeholder', `built on ${LT}-NNNNNNNN`],
+      ['win before eleven zeros, a placeholder', `built on ${WN}-00000000000`],
+      ['desktop before one character, a placeholder', `built on ${DT}-X`],
+      ['the same placeholder after a login', `ssh ${SEG}${AT}${DT}-XXXXXXX now`],
+      ['a lower-case placeholder after a login', `ssh ${SEG}${AT}${lo(DT)}-xxxxxxx now`],
+      ['a token after an @ that follows no login (a placeholder ending >)', `ssh <name>${AT}${lo(DT)}-box now`],
+      ['a token after an @ that follows no login (line start)', `${AT}${lo(DT)}-box`],
+      ['the marker before a seven-letter lower-case word, inside a longer token', `see ${lo(DT)}-version-notes for it`],
+    ], (id, label, text) => passCase(id, `host, no hit: ${label} (0036 item 2)`, text));
+
+    // PV54: lift keys (item 3): the whole token lifts; the cut form lifts nothing.
+    const LIFT = `${DT}-AB12CDE`;
+    const liftText = `built on ${LIFT} last week`;
+    const cut = 'ab12cde';
+    passCase('PV54a', 'host: the whole token in privacy.allow lifts (0036 item 3)', liftText, { policy: pvPolicy('lift-token', { allow: [LIFT] }) });
+    passCase('PV54b', 'host: the whole token in the user allow file lifts (0036 item 3)', liftText, { home: pvHome('pv36-lift-user', { 'privacy-allow.txt': `${LIFT}\n` }) });
+    hitCase('PV54c', 'host: the cut form in privacy.allow lifts nothing (0036 item 3)', liftText, 'host', LIFT, { policy: pvPolicy('lift-cut', { allow: [cut] }) });
+    hitCase('PV54d', 'host: the cut form in the user allow file lifts nothing (0036 item 3)', liftText, 'host', LIFT, { home: pvHome('pv36-cut-user', { 'privacy-allow.txt': `${cut}\n` }) });
+
+    // PV55: generic names in home segments (item 4). privacy.allow is [] in POL, so nothing else lifts them.
+    const spell = {
+      drive: (n) => `see C:/${U}/${n}/proj`,
+      root: (n) => `see /home/${n}/proj`,
+      mac: (n) => `see /${U}/${n}/proj`,
+      wsl: (n) => `see \\\\wsl$\\Ubuntu\\home\\${n}\\proj`,
+      'slug of /home': (n) => `under -home-${n}-proj now`,
+      'slug of /Users': (n) => `under -${U}-${n}-proj now`,
+      'slug of a drive': (n) => `under C--${U}-${n}-proj now`,
+    };
+    Object.entries(spell).forEach(([name, fn], i) => {
+      passCase(`PV55${String.fromCharCode(97 + i)}`, `home, no hit: every listed name in the ${name} spelling, in lower and upper case (0036 item 4)`,
+        GENERIC.flatMap((n) => [fn(n), fn(n.toUpperCase())]).join('\n'));
+    });
+    passCase('PV55h', 'home, no hit: a user home with privacy.allow empty (0036 item 4)', `see C:/${U}/${'us' + 'er'}/proj`, { policy: pvPolicy('allow-empty', { allow: [] }) });
+    [['i', 'a drive segment that only starts with a listed name', `see C:/${U}/${'ubuntu'}2/proj`],
+      ['j', 'a root segment that only starts with a listed name', `see /home/${'test'}ing/proj`],
+      ['k', 'a WSL segment that only starts with a listed name', `see \\\\wsl$\\Ubuntu\\home\\${'dev'}s\\proj`],
+      ['l', 'a slug whose first part only starts with a listed name', `under -home-${'ubuntu'}x-proj now`],
+    ].forEach(([k, label, text]) => hitCase(`PV55${k}`, `home, hit: ${label} (0036 item 4)`, text, 'home'));
+
+    // PV56: machine literals. A child process replaces os.userInfo and os.hostname before the scan loads
+    // (the scan has no environment seam for this; one that renames the machine would switch the class off).
+    const preload = path.join(scratch, 'pv36-machine.js');
+    fs.writeFileSync(preload, "const os = require('os');\nos.userInfo = () => ({ username: process.env.PV_USER });\nos.hostname = () => process.env.PV_HOST;\n");
+    const OWN_USER = 'pvuser7x';
+    const OWN_HOST = 'pvhost7x';
+    const cliAs = (user, host, args, o) => {
+      const x = o || {};
+      const home = x.home || guardHome;
+      const r = spawnSync(NODE, ['-r', preload, path.join(HOOKS, 'privacy-scan.js'), ...args], {
+        cwd: x.cwd || scratch, input: '', encoding: 'utf8', timeout: 60000,
+        env: envWith({ HOOK_POLICY_FILE: x.policy || POL, HOME: home, USERPROFILE: home, PV_USER: user, PV_HOST: host }),
+      });
+      return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+    };
+    const asText = (user, host, text, o) => { const f = textFile(`${text}\n`); const r = cliAs(user, host, ['--text', f], o); r.f = f; return r; };
+    const GENERIC_NOTICE = (src) => `privacy-scan: ${src} is a generic name and is not scanned for; to scan for it, add it to ~/.claude/privacy-never.txt`;
+    const neverHome = (name, text) => pvHome(`pv36-${name}`, { 'privacy-never.txt': text });
+    cliCase('PV56a', 'a listed user name (dev) is not scanned for: /dev/null passes, with the notice (0036 item 4)', () => {
+      const r = asText('dev', OWN_HOST, 'echo hi > /dev/null');
+      return (r.code === 0 && r.err.includes(`${GENERIC_NOTICE('the OS user name')}\n`)) || outOf(r);
+    });
+    cliCase('PV56b', 'the notice for a listed user name never prints the name (0036 item 4)', () => {
+      const r = asText('dev', OWN_HOST, 'echo hi > /dev/null');
+      const n = r.err.split('\n').find((l) => l.includes('generic name'));
+      return (n !== undefined && !/\bdev\b/i.test(n)) || outOf(r);
+    });
+    cliCase('PV56c', 'a never-file line beats the list: user dev with dev in the owner\'s never file is a hit (0036 item 4)', () => {
+      const r = asText('dev', OWN_HOST, 'met dev today', { home: neverHome('dev-owner', 'dev\n') });
+      return (r.code === 1 && r.out.includes(`HIT word ${r.f}:1: dev`)) || outOf(r);
+    });
+    cliCase('PV56d', 'a never-file line beats the list: the same in the clone\'s never file (0036 item 4)', () => {
+      const repo = cloneNever(pvRepo('pv36-dev-clone'), 'dev\n');
+      const r = asText('dev', OWN_HOST, 'met dev today', { cwd: repo.dir });
+      return (r.code === 1 && r.out.includes(`HIT word ${r.f}:1: dev`)) || outOf(r);
+    });
+    cliCase('PV56e', 'a two-letter listed name in the owner\'s never file is a hit: ci, me, pi (0036 item 4)', () => {
+      const bad = [];
+      for (const n of ['ci', 'me', 'pi']) {
+        const r = asText(OWN_USER, OWN_HOST, `met ${n} today`, { home: neverHome(`short-${n}`, `${n}\n`) });
+        if (!(r.code === 1 && r.out.includes(`HIT word ${r.f}:1: ${n}`))) bad.push(`${n}: ${outOf(r)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    cliCase('PV56f', 'a two-letter listed name in the clone\'s never file is a hit (0036 item 4)', () => {
+      const repo = cloneNever(pvRepo('pv36-pi-clone'), 'pi\n');
+      const r = asText(OWN_USER, OWN_HOST, 'met pi today', { cwd: repo.dir });
+      return (r.code === 1 && r.out.includes(`HIT word ${r.f}:1: pi`)) || outOf(r);
+    });
+    cliCase('PV56g', 'a two-letter line not on the list is skipped with today\'s notice (0036 item 4)', () => {
+      const r = asText(OWN_USER, OWN_HOST, 'met ab today', { home: neverHome('short-ab', 'ab\n') });
+      return (r.code === 0 && r.err.includes('privacy-scan: a privacy-never.txt line is shorter than 3 characters and is skipped')) || outOf(r);
+    });
+    cliCase('PV56h', 'a listed host name is not scanned for, with the notice (0036 item 4)', () => {
+      const r = asText(OWN_USER, 'ubuntu', 'ubuntu is a name');
+      return (r.code === 0 && r.err.includes(`${GENERIC_NOTICE('the host name')}\n`)) || outOf(r);
+    });
+    cliCase('PV56i', 'a user name that is not listed is still scanned for (0036 item 4)', () => {
+      const r = asText(OWN_USER, OWN_HOST, `met ${OWN_USER} today`);
+      return (r.code === 1 && r.out.includes(`HIT word ${r.f}:1: ${OWN_USER}`)) || outOf(r);
+    });
+    // Review 1-3: a never-file line wins over every allow source too. The base default privacy.allow
+    // (a section that sets identities only) holds user.
+    const defaultAllow = scratchPolicy('pv-default-allow', Object.assign({}, HATCHERY_POLICY, { privacy: { identities: [PV_ID] } }));
+    const USR = 'us' + 'er';
+    const userLine = `see /home/${USR}/proj and the ${USR} said hi`;
+    const userHit = (r) => (r.code === 1 && r.out.includes(`HIT word ${r.f}:1: ${USR}`)) || outOf(r);
+    cliCase('PV56j', 'user user, user in the owner\'s never file, the base default privacy.allow: a word hit, not lifted (0036 item 4)', () =>
+      userHit(asText(USR, OWN_HOST, userLine, { home: neverHome('user-owner', `${USR}\n`), policy: defaultAllow })));
+    cliCase('PV56k', 'user in the owner\'s never file and in the user allow file: a word hit, not lifted (0036 item 4)', () =>
+      userHit(asText(OWN_USER, OWN_HOST, userLine, { home: pvHome('pv36-user-both', { 'privacy-never.txt': `${USR}\n`, 'privacy-allow.txt': `${USR}\n` }) })));
+    cliCase('PV56l', 'user in the clone\'s never file, the base default privacy.allow: a word hit, not lifted (0036 item 4)', () => {
+      const repo = cloneNever(pvRepo('pv36-user-clone'), `${USR}\n`);
+      return userHit(asText(USR, OWN_HOST, userLine, { cwd: repo.dir, policy: defaultAllow }));
+    });
+    cliCase('PV56m', 'a never-file line equal to the (unlisted) user name is not lifted by the user allow file (0036 item 4)', () => {
+      const r = asText(OWN_USER, OWN_HOST, `met ${OWN_USER} today`, { home: pvHome('pv36-own-both', { 'privacy-never.txt': `${OWN_USER}\n`, 'privacy-allow.txt': `${OWN_USER}\n` }) });
+      return (r.code === 1 && r.out.includes(`HIT word ${r.f}:1: ${OWN_USER}`)) || outOf(r);
+    });
+
+    // PV57: --message <file> (item 5), a mode for a commit message file.
+    const MKEY = `${'Claude-'}Session:`;
+    const MLINK = `${'https://'}${'claude'}.ai/code/session_01AbC`;
+    const MOK = `change\n\nwhy it changed\n\n${COAUTH}\n${MKEY} ${MLINK}\n`;
+    const cliMsg = (text, extra, o) => { const f = textFile(text); const r = cli((o && o.cwd) || scratch, ['--message', f, ...(extra || [])], o); r.f = f; return r; };
+    cliCase('PV57a', '--message: a message whose last paragraph is the trailer block with one session link exits 0 (0036 item 5)', () => {
+      const r = cliMsg(MOK);
+      return (r.code === 0 && r.out.startsWith('privacy-scan: clean, ')) || outOf(r);
+    });
+    cliCase('PV57b', '--text on the same file exits 1: the trailer is still reported there (0036 item 5)', () => {
+      const r = cli(scratch, ['--text', textFile(MOK)]);
+      return (r.code === 1 && r.out.includes('HIT session ')) || outOf(r);
+    });
+    cliCase('PV57c', '--message: a session link in the body is a hit (0036 item 5)', () => {
+      const r = cliMsg(`change\n\n${MKEY} ${MLINK}\n\nmore text\n`);
+      return (r.code === 1 && r.out.includes(`HIT session ${r.f}:3: `)) || outOf(r);
+    });
+    cliCase('PV57d', '--message: a trailer line after prose in one paragraph is a hit (0036 item 5)', () => {
+      const r = cliMsg(`change\n\nsee ${MLINK} for it\n${MKEY} ${MLINK}\n`);
+      return (r.code === 1 && r.out.includes('HIT session ')) || outOf(r);
+    });
+    cliCase('PV57e', '--message: empty lines after the trailer block change nothing (0036 item 5)', () => {
+      const r = cliMsg(`${MOK}\n\n\n`);
+      return (r.code === 0) || outOf(r);
+    });
+    cliCase('PV57f', '--message: a downstream line\'s name token passes a clone literal (0036 item 5)', () => {
+      const repo = neverRepo('pv36-downstream');
+      const r = cliMsg(`change\n\nCarry-back: ${CLONE_LIT} carry-back/fix at ${SHA40}\n\n${COAUTH}\n`, [], { cwd: repo.dir });
+      return r.code === 0 || outOf(r);
+    });
+    cliCase('PV57g', '--message --json prints the object: where is <file>:<n>, commit null, lines counted (0036 item 5)', () => {
+      const r = cliMsg(`change\n\n${MKEY} ${MLINK}\n\nmore\n`, ['--json']);
+      const o = json(r);
+      if (!o) return `stdout not JSON: ${outOf(r)}`;
+      return (r.code === 1 && o.commits === 5 && o.error === null && o.hits.length > 0 && o.hits.every((h) => h.class === 'session' && h.where === `${r.f}:3` && h.commit === null)) || outOf(r);
+    });
+    const exclude = [['--text'], ['--list'], ['--pre-push', 'origin', 'url'], ['main'], ['--remote', 'origin'], ['--no-remote']];
+    cliCase('PV57h', '--message with --text, --list, --pre-push, a ref, --remote or --no-remote is a usage error that names --message (0036 item 5)', () => {
+      const f = textFile(MOK);
+      const bad = [];
+      for (const x of exclude) {
+        const args = x[0] === '--text' ? ['--message', f, '--text', f] : ['--message', f, ...x];
+        const r = cli(scratch, args);
+        if (!(r.code === 2 && r.out === '' && r.err.includes('--message'))) bad.push(`${x[0]}: ${outOf(r)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+
+    // PV58: identity (item 6, B5). An empty privacy.identities leaves author and committer to the email class.
+    const B5 = pvRepo('pv36-b5', [{ msg: 'change', who: { name: 'someone-else', email: OTHER } }]);
+    cliCase('PV58a', 'identities empty: an unlisted author and committer address is still an email hit (0036 item 6)', () => {
+      const r = cli(B5, ['--json'], { policy: empty });
+      const o = json(r);
+      if (!o) return `stdout not JSON: ${outOf(r)}`;
+      const at = (w) => o.hits.some((h) => h.class === 'email' && h.where.endsWith(` ${w}`));
+      return (r.code === 1 && at('author') && at('committer')) || outOf(r);
+    });
+    cliCase('PV58b', 'the same address listed in privacy.identities passes (0036 item 6)', () => {
+      const r = cli(B5, [], { policy: pvPolicy('b5-listed', { identities: [{ name: 'someone-else', email: OTHER }] }) });
+      return r.code === 0 || outOf(r);
+    });
+
+    // GW18-GW19: rule 20's sentence when every hit is an identity field (item 6; sibling 6).
+    const FIELDS_SENTENCE = 'not listed in the pushed repository\'s privacy.identities; nothing in the files or messages is flagged. Ask the user whether this identity may publish here. ' +
+      'On yes, the main session adds it to privacy.identities in .claude/hooks/policy.json, commits that edit, and the push is run again; no agent, brief or hook grant edits the list. ' +
+      'On no, the commits are re-authored first. ADR 0018.';
+    pv('GW18', PUSH, placeholderId, 20, { extra: says('Every hit is an author, committer or tagger of what this push sends (', 'someone-else', `x${AT}example.invalid`, FIELDS_SENTENCE) });
+    pv('GW19', PUSH, pvRepo('pv36-gw-mixed', [{ msg: 'change', who: { name: 'someone-else', email: `x${AT}example.invalid` }, files: { 'a.txt': `see C:/${U}/${SEG}/x\n` } }]), 20,
+      { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks('Every hit is an author, committer or tagger')(d) : e; } });
+
+    // GL20-GL29: the scan's line in the deny log (item 7; sibling 7).
+    const glDir = path.join(scratch, 'pv36-log');
+    fs.mkdirSync(glDir, { recursive: true });
+    let glN = 0;
+    const glFile = () => path.join(glDir, `l${++glN}.jsonl`);
+    const readJsonl = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (_) { return null; } };
+    const cliLog = (cwd, args, log, o) => {
+      const x = o || {};
+      const home = x.home || guardHome;
+      const r = spawnSync(NODE, [path.join(HOOKS, 'privacy-scan.js'), ...args], {
+        cwd: cwd.dir || cwd, input: x.input || '', encoding: 'utf8', timeout: 60000,
+        env: envWith({ HOOK_POLICY_FILE: POL, HOME: home, USERPROFILE: home, HOOK_DENY_LOG: log }),
+      });
+      return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+    };
+    const HOMELINE = `see C:/${U}/${SEG}/x\n`;
+    const glKeys = (e) => Object.keys(e).sort().join(' ');
+    const validT = (e) => typeof e.t === 'string' && !Number.isNaN(Date.parse(e.t)) && e.t.endsWith('Z');
+    const glRepo = pvRepo('pv36-gl-home', [line('docs/a.md', `see C:/${U}/${SEG}/x`)]);
+    cliCase('GL20', 'the scan CLI, --text with a hit: one line with t, hook, mode, test and classes, and no match or path (0036 item 7)', () => {
+      const log = glFile();
+      const f = textFile(HOMELINE);
+      const r = cliLog(scratch, ['--text', f], log);
+      const l = readJsonl(log);
+      if (r.code !== 1 || !l || l.length !== 1) return `${outOf(r)}, log ${JSON.stringify(l)}`;
+      const e = l[0];
+      const raw = fs.readFileSync(log, 'utf8');
+      return (e.hook === 'privacy-scan' && e.mode === 'text' && e.test === 'hits' && JSON.stringify(e.classes) === '{"home":1}' &&
+        glKeys(e) === 'classes hook mode t test' && validT(e) && !raw.includes(SEG) && !raw.includes(f)) || raw;
+    });
+    cliCase('GL21', 'the scan CLI, a push with a hit: mode push (0036 item 7)', () => {
+      const log = glFile();
+      const r = cliLog(glRepo, [], log);
+      const l = readJsonl(log);
+      return (r.code === 1 && l && l.length === 1 && l[0].mode === 'push' && l[0].test === 'hits' && l[0].classes && l[0].classes.home === 1) || `${outOf(r)}, log ${JSON.stringify(l)}`;
+    });
+    cliCase('GL22', 'the scan CLI, --pre-push with a hit: mode pre-push (0036 item 7)', () => {
+      const log = glFile();
+      const r = cliLog(glRepo, ['--pre-push', 'origin', `${glRepo.dir}-origin.git`], log, { input: `refs/heads/main ${glRepo.shas[0]} refs/heads/main ${'0'.repeat(40)}\n` });
+      const l = readJsonl(log);
+      return (r.code === 1 && l && l.length === 1 && l[0].mode === 'pre-push' && l[0].test === 'hits') || `${outOf(r)}, log ${JSON.stringify(l)}`;
+    });
+    cliCase('GL23', 'the scan CLI, --message with a hit: mode message (0036 item 7)', () => {
+      const log = glFile();
+      const r = cliLog(scratch, ['--message', textFile(`change\n\n${MKEY} ${MLINK}\n\nmore text\n`)], log);
+      const l = readJsonl(log);
+      return (r.code === 1 && l && l.length === 1 && l[0].mode === 'message' && l[0].test === 'hits' && l[0].classes && l[0].classes.session >= 1) || `${outOf(r)}, log ${JSON.stringify(l)}`;
+    });
+    cliCase('GL24', 'a clean run and --list append no line (0036 item 7)', () => {
+      const clean = pvRepo('pv36-gl-clean', [line('a.txt', 'nothing personal')]);
+      const runs = [['--text', textFile('plain\n')], [], ['--list']];
+      const bad = [];
+      for (const args of runs) {
+        const log = glFile();
+        const r = cliLog(args[0] === '--text' ? scratch : clean, args, log);
+        if (r.code !== 0 || fs.existsSync(log)) bad.push(`${args.join(' ') || '(push)'}: ${outOf(r)}, log ${fs.existsSync(log)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    cliCase('GL25', 'an error run appends test error with no classes and no reason; unreadable arguments append none (0036 item 7)', () => {
+      const log = glFile();
+      const r = cliLog(gone, [], log);
+      const l = readJsonl(log);
+      if (r.code !== 2 || !l || l.length !== 1) return `${outOf(r)}, log ${JSON.stringify(l)}`;
+      const e = l[0];
+      if (!(e.hook === 'privacy-scan' && e.mode === 'push' && e.test === 'error' && glKeys(e) === 'hook mode t test' && validT(e))) return JSON.stringify(e);
+      if (fs.readFileSync(log, 'utf8').includes('missing')) return 'the log carries the error\'s reason';
+      const log2 = glFile();
+      const r2 = cliLog(scratch, ['--bogus'], log2);
+      return (r2.code === 2 && !fs.existsSync(log2)) || `unreadable arguments: ${outOf(r2)}, log ${fs.existsSync(log2)}`;
+    });
+    cliCase('GL26', 'an unwritable log path (a directory) changes no output and no exit code (0036 item 7)', () => {
+      const f = textFile(HOMELINE);
+      const a = cliLog(scratch, ['--text', f], glFile());
+      const b = cliLog(scratch, ['--text', f], glDir);
+      return (b.code === 1 && a.code === 1 && b.out === a.out) || `file: ${outOf(a)}; directory: ${outOf(b)}`;
+    });
+    cliCase('GL27', 'a guard deny on a scan hit appends the guard\'s line alone, not the scan\'s (0036 item 7)', () => {
+      const log = glFile();
+      const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: glRepo.dir, agent_type: 'pusher', tool_input: { command: PUSH } };
+      const r = run('git-guard', JSON.stringify(input), envWith({ HOOK_POLICY_FILE: POL, HOME: guardHome, USERPROFILE: guardHome, HOOK_DENY_LOG: log }));
+      const d = r.code === 0 ? parseDecision(r.stdout) : null;
+      const l = readJsonl(log);
+      return (d && d.decision === 'deny' && l && l.length === 1 && l[0].hook === 'git-guard' && l[0].rule === 20) || `exit ${r.code}, ${r.stdout}, log ${JSON.stringify(l)}`;
+    });
+    cliCase('GL28', '--denials counts the scan\'s line under privacy-scan <mode> <test> and prints its classes (0036 item 7)', () => {
+      const log = glFile();
+      fs.writeFileSync(log, `${JSON.stringify({ t: new Date().toISOString(), hook: 'privacy-scan', mode: 'text', test: 'hits', classes: { home: 1 } })}\n`);
+      const r = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--denials'], { encoding: 'utf8', timeout: 30000, input: 'not read', env: envWith({ HOOK_DENY_LOG: log }) });
+      const out = r.stdout || '';
+      return (r.status === 0 && out.includes('privacy-scan text hits') && /home\D*1/.test(out.split('privacy-scan text hits').slice(1).join(''))) || `exit ${r.status}: ${out} ${r.stderr}`;
+    });
+    cliCase('GL29', 'HOOK_DENY_LOG unset, the home redirected: the scan\'s line is under that home (0036 item 7)', () => {
+      const h = path.join(scratch, 'pv36-deny-home');
+      fs.mkdirSync(h, { recursive: true });
+      const r = cliLog(scratch, ['--text', textFile(HOMELINE)], undefined, { home: h });
+      const l = readJsonl(path.join(h, '.claude', 'git-guard-denials.jsonl'));
+      return (r.code === 1 && l && l.length === 1 && l[0].hook === 'privacy-scan') || `${outOf(r)}, log ${JSON.stringify(l)}`;
     });
 
     // PV48: a push in another repository than the guard's own that holds a policy file is scanned
@@ -3441,6 +4553,42 @@ function templateCheck(root) {
       report('WK05', 'check.js: a clone at hatchery/ with a hatchery remote fails the gate', r.code === 1 && r.out === want, `exit ${r.code}, err ${r.err}`, r.out);
     }
   }
+  // WK12: the three gated skills carry one gate (ADR 0037, item 1; 0037-downstream-contract.md
+  // section 1): the first fenced block under "## The gate" is the same bytes in each SKILL.md.
+  if (selected('WK12')) {
+    const gateOf = (skill) => {
+      let text;
+      try { text = fs.readFileSync(path.join(HOOKS, '..', 'skills', skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n'); } catch (e) { return null; }
+      const m = /^## The gate\n[\s\S]*?^```[^\n]*\n([\s\S]*?)^```/m.exec(text);
+      return m && !/^## /m.test(text.slice(m.index + 1, m.index + m[0].length)) ? m[1] : null;
+    };
+    const gates = ['workshop', 'pull-from-downstream', 'push-to-downstream'].map((s) => [s, gateOf(s)]);
+    const ok = gates.every(([, g]) => g !== null && g === gates[0][1]);
+    report('WK12', 'the gate of workshop, pull-from-downstream and push-to-downstream is one fenced block, the same bytes in all three',
+      ok, `gates ${JSON.stringify(gates)}`);
+  }
+  // WK13: in the status pass's block, a worktree with uncommitted changes is judged in progress
+  // before merged and stale, the two states that offer a removal (0037-downstream-contract.md,
+  // section 6): a removal must never discard work that is not committed. A text check of the order.
+  if (['WK13', 'WK14'].some(selected)) {
+    let lines = [];
+    try {
+      const text = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'push-to-downstream', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+      const blocks = [...text.matchAll(/^ *```[^\n]*\n([\s\S]*?)^ *```/gm)].map((m) => m[1]);
+      lines = (blocks.find((b) => b.includes('hatchery-update') && b.includes('merged; remove:')) || '').split('\n');
+    } catch (e) { /* lines stays empty: the case fails */ }
+    const at = (needle) => lines.findIndex((l) => l.includes(needle));
+    const dirty = at('elif [ -n "$dirty" ]'), merged = at('merged; remove:'), stale = at(' stale$nf');
+    report('WK13', 'push-to-downstream: an uncommitted change in the worktree reads in progress before merged and stale',
+      dirty >= 0 && merged > dirty && stale > dirty, `lines: dirty ${dirty}, merged ${merged}, stale ${stale}`);
+    // WK14: the two guards beside that order (section 6): a git status that fails is not clean, and
+    // stale (with its branch -D offer) needs the update's own commit at the tip.
+    const setter = lines.find((l) => /^\s*dirty="";/.test(l)) || '';
+    const staleLine = stale >= 0 ? lines[stale] : '';
+    report('WK14', 'push-to-downstream: a failed git status reads in progress (status failed); stale needs an Update from Hatchery tip',
+      setter.includes('|| dirty="status failed"') && staleLine.includes('[[ $sj == "Update from Hatchery"* ]]'),
+      `dirty line ${JSON.stringify(setter)}; stale line ${JSON.stringify(staleLine)}`);
+  }
 }
 
 // ---------- imports.js: the one @ import parser (group IM; ADR 0016, item 4) ----------
@@ -3527,8 +4675,8 @@ function templateCheck(root) {
         'FAIL docs/handoff/a.md: @missing.md resolves to docs/handoff/missing.md, which does not exist\n' +
         'FAIL docs/handoff/b.md: @../nope.md resolves to docs/nope.md, which does not exist\nclaude-check: 4 files, 3 FAIL\n'],
     ['CL15', 'imports outside the root: one info line, not counted toward 190, no FAIL', {
-      'CLAUDE.md': `@~/.claude/mine.md\nSee @../sibling/x.md.\n@.claude/agreement/a.md\n`, '.claude/agreement/a.md': lines(187) },
-      POLICIES.hatchery, 0, 'info: 2 imports outside the repository, not counted: ~/.claude/mine.md, ../sibling/x.md\nclaude-check: 2 files, 0 FAIL\n'],
+      'CLAUDE.md': `@~/.claude/mine.md\nSee @../other/x.md.\n@.claude/agreement/a.md\n`, '.claude/agreement/a.md': lines(187) },
+      POLICIES.hatchery, 0, 'info: 2 imports outside the repository, not counted: ~/.claude/mine.md, ../other/x.md\nclaude-check: 2 files, 0 FAIL\n'],
     ['CL16', 'a directory target is a FAIL (it loads nothing)', { 'CLAUDE.md': '# T\n@docs\n', 'docs/x.md': 'x\n' },
       POLICIES.hatchery, 1, 'FAIL CLAUDE.md: @docs resolves to docs, which is a directory\nclaude-check: 1 files, 1 FAIL\n'],
     // ADR 0030 item 7: structure still fails, a size only warns; the last line counts FAIL lines only.
