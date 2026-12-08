@@ -491,9 +491,12 @@ object RouteSession {
                 // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
                 // and bike routes are never joined and keep this sentence.
                 // T465: a walk, hike or bike route between maps apart, refused before any build: its line says to plan a drive.
-                if (result.details["reason"] == LongRoutes.DRIVE_ONLY_REASON) return failed(result)
+                // T472: a walk, hike or bike route on one area's graph past the search's limit: its own line, as the drive-only one.
+                if (result.details["reason"] == LongRoutes.DRIVE_ONLY_REASON || result.details["reason"] == LongRoutes.AREA_SEARCH_LIMIT_REASON) return failed(result)
                 val sel = AreaRouting.last
                 if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
+                    // T472: on discs only while the area's graph builds past the wait: the area routes once it is built, so say that.
+                    if (sel.building) return failed(result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building")))
                     sel.outcome = AreaRouting.DISCS_APART_REASON
                     return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
                 }

@@ -385,9 +385,11 @@ object RoutePlanner {
             if (server != null) return Measured(FallbackRouter(null, server) { _, _ -> false })
             throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary)
         }
+        // T472 (item 5): a search with an end on an area's graph settles up to the area's limit, held under the heap guard.
+        val settles = settleLimit(area)
         // T448 (ADR 0073): ends on different maps, or an end on none, route across the major roads ([LongRoutes]).
-        val local = if (ends.size != 2) localRouter(archives, AppSettings.drivePreference) else LongRoutes.of(
-            localRouter(archives, AppSettings.drivePreference), ends,
+        val local = if (ends.size != 2) localRouter(archives, AppSettings.drivePreference, settles) else LongRoutes.of(
+            localRouter(archives, AppSettings.drivePreference, settles), ends,
             ends.mapIndexed { i, (la, lo) ->
                 val e = area?.ends?.getOrNull(i)
                 if (e == null || e.layer == "pack") ready.firstOrNull { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }?.let { s -> s.archive?.let { LongRoutes.packMap(s.pack, it, s.bounds) } }
@@ -404,12 +406,20 @@ object RoutePlanner {
      * The packs' own router. T102: descriptions and messages in the units preference. T282: Plan drives for (least time on
      * the drive search; quicker planning on the node search). T285: least fuel on the drive search with the fuel metric.
      */
-    private fun localRouter(archives: List<GraphTileArchive>, preference: DrivePreference): TileRouter =
+    private fun localRouter(archives: List<GraphTileArchive>, preference: DrivePreference, maxSettled: Int = MAX_SETTLED): TileRouter =
         TileRouter(
-            TiledGraph(archives, tileCache), driveOverlay, maxSettled = MAX_SETTLED, units = AppSettings.units,
+            TiledGraph(archives, tileCache), driveOverlay, maxSettled = maxSettled, units = AppSettings.units,
             minDistanceM = overlayMinM, driveTurns = preference.turns, metric = preference.metric,
             keepTrace = io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG, // T290: `GET /route?breakdown=1`; a release build keeps none
         )
+
+    /** T472: the settle limit of a route whose selection [area] puts an end on an area's graph ([AreaRouting.areaMaxSettledNow]), else [MAX_SETTLED]. */
+    private fun settleLimit(area: AreaRouting.Selection?): Int =
+        if (area?.ends?.any { it.layer == "area" } == true) AreaRouting.areaMaxSettledNow().also { lastSettleLimit = it } else MAX_SETTLED.also { lastSettleLimit = it }
+
+    /** T472: the settle limit the last route's search had (`GET /route/status` `settleLimit`). */
+    @Volatile var lastSettleLimit: Int? = null
+        private set
 
     /**
      * T290, `GET /route?breakdown=1`: [plan]'s cost table ([TileRouter.price], `state` `ready`), or `state` `unavailable`
@@ -447,7 +457,7 @@ object RoutePlanner {
         }.getOrNull()
         val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
         if (archives.isEmpty()) throw NotReady(wanted.firstOrNull())
-        return localRouter(archives, DrivePreference.TIME).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
+        return localRouter(archives, DrivePreference.TIME, settleLimit(area)).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
     }
 
     /**
@@ -522,7 +532,7 @@ object RoutePlanner {
     fun json(app: DystopoApp = DystopoApp.instance): Map<String, Any?>? {
         val regions = regions(app)
         // T432: with no pack, the areas kept as tiles route (their graphs, end discs and the last route's layers).
-        if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app), "longRoutes" to LongRoutes.json()) // T448
+        if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app), "longRoutes" to LongRoutes.json(), "settleLimit" to lastSettleLimit) // T448; T472
         val each = regions.map { r ->
             states[r.osm!!.file.path]?.takeIf { it.matches(r.name, r.osm.file) }?.json() ?: run {
                 val f = File(r.osm.file.absoluteFile.parentFile, RoutingGraph.fileNameFor(r.osm.file.name))
@@ -535,6 +545,7 @@ object RoutePlanner {
             "guardNow" to guardJson(app), // T149
             "areaRouting" to AreaRouting.json(), // T432
             "longRoutes" to LongRoutes.json(), // T448: the last join
+            "settleLimit" to lastSettleLimit, // T472
         )
     }
 

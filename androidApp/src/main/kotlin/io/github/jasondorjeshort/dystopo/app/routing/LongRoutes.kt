@@ -80,7 +80,7 @@ object LongRoutes {
     fun of(local: Router, ends: List<Pair<Double, Double>>, maps: List<EndMap?>, waitUntil: Long): Router {
         if (ends.size != 2 || maps.size != 2) return local
         val (a, b) = maps
-        if (a != null && b != null && a.key == b.key) return local
+        if (a != null && b != null && a.key == b.key) return if (a.key.startsWith(AREA_KEY)) SameArea(local, ends, waitUntil) else local // T472
         val apart = a == null || b == null || !near(a.box, b.box, NEAR_M)
         return Joined(local, maps, apart, waitUntil)
     }
@@ -142,6 +142,56 @@ object LongRoutes {
         }
     }
 
+    // ---- T472 (item 5): a route on one area's graph past its settle limit ----
+
+    /** [EndMap.key]'s prefix of an area's graph ([AreaRouting.endMap]). */
+    const val AREA_KEY = "area:"
+
+    /** The failure's reason code for [AREA_SEARCH_LIMIT] (`GET /route`). */
+    const val AREA_SEARCH_LIMIT_REASON = "area-search-limit"
+
+    /** The last fallback ([SameArea]) for `GET /route/status` `longRoutes.areaFallback`. */
+    @Volatile var lastAreaFallback: Map<String, Any?>? = null
+        private set
+
+    /**
+     * T472: both ends on one area's graph (A, read on demand). The search runs on A with the area's settle limit
+     * ([AreaRouting.areaMaxSettledNow], set by [RoutePlanner.router]); only a search past it falls back: a drive to the join
+     * as before T472 for an area too large to build (a disc around each end, joined on B: [AreaRouting.fallbackEnds], [Joined]),
+     * a walk, hike or bike route to [AREA_SEARCH_LIMIT] (reason [AREA_SEARCH_LIMIT_REASON], with "Plan as a drive").
+     */
+    class SameArea(private val local: Router, private val ends: List<Pair<Double, Double>>, private val waitUntil: Long) : Router by local {
+        override fun route(
+            fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
+        ): RouteResult {
+            val t0 = SystemClock.elapsedRealtime()
+            val r = local.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+            if (r !is RouteResult.Failed || r.reason != RouteFailure.SEARCH_LIMIT) return r
+            val settled = r.details["maxSettled"]
+            if (mode != TravelMode.DRIVE) {
+                lastAreaFallback = linkedMapOf("mode" to mode.label, "maxSettled" to settled, "fallback" to "sentence", "ms" to SystemClock.elapsedRealtime() - t0)
+                return RouteResult.Failed(RouteFailure.SEARCH_LIMIT, AREA_SEARCH_LIMIT, r.details + ("reason" to AREA_SEARCH_LIMIT_REASON))
+            }
+            val app = DystopoApp.instance
+            val area = AreaRouting.sameArea(app, ends) ?: return r
+            val discEnds = AreaRouting.fallbackEnds(area, ends)
+            val maps = discEnds.map { AreaRouting.endMap(it) }
+            if (discEnds.size != 2 || maps.any { it == null }) return r
+            val out = Joined(local, maps, apart = true, waitUntil).route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+            lastAreaFallback = linkedMapOf(
+                "mode" to mode.label, "maxSettled" to settled, "fallback" to "discs-and-roads", "discs" to discEnds.map { it.disc?.key },
+                "result" to when (out) { is RouteResult.Found -> "found"; is RouteResult.Failed -> out.reason.code }, "ms" to SystemClock.elapsedRealtime() - t0,
+            )
+            return out
+        }
+    }
+
+    /**
+     * T472's line (a new string, ADR 0031): a walk, hike or bike route on one area's graph whose search passed the phone's
+     * limit. Only a drive falls back to the major roads.
+     */
+    const val AREA_SEARCH_LIMIT = "This route is too long to search on foot or by bike on this phone. Plan between closer points, or plan it as a drive"
+
     /** A map for the join from one graph file [a] whose detail is tiles [tiles] at [zoom]. */
     fun detail(name: String, a: GraphTileArchive, zoom: Int, tiles: Collection<Long>): DetailLayer =
         DetailLayer(name, TiledGraph(listOf(a), RoutePlanner.tileCache), zoom, tiles)
@@ -151,7 +201,7 @@ object LongRoutes {
         EndMap("pack:$pack", box) { detail(pack, a, a.tileZoom, a.entries.map { TileIds.fromZxy(a.tileZoom, it.x, it.y) }) }
 
     /** `GET /route/status` `longRoutes`. */
-    fun json(): Map<String, Any?> = linkedMapOf("last" to last, "bOpenMs" to bOpenMs, "bNodes" to bMemo?.second?.nodeCount, "nearM" to NEAR_M, "footAcross" to lastFootAcross)
+    fun json(): Map<String, Any?> = linkedMapOf("last" to last, "bOpenMs" to bOpenMs, "bNodes" to bMemo?.second?.nodeCount, "nearM" to NEAR_M, "footAcross" to lastFootAcross, "areaFallback" to lastAreaFallback) // T472
 
     // ---- T465: walks, hikes and bike routes between maps ----
 
@@ -203,7 +253,7 @@ object LongRoutes {
 
     /** Pure: whether a failed route's card offers "Plan as a drive": not a drive, failed because only a drive crosses ([DRIVE_ONLY_REASON], end discs apart). */
     fun offersDrive(mode: TravelMode, failure: RouteResult.Failed?): Boolean =
-        failure != null && mode != TravelMode.DRIVE && failure.details["reason"].let { it == DRIVE_ONLY_REASON || it == AreaRouting.DISCS_APART_REASON }
+        failure != null && mode != TravelMode.DRIVE && failure.details["reason"].let { it == DRIVE_ONLY_REASON || it == AreaRouting.DISCS_APART_REASON || it == AREA_SEARCH_LIMIT_REASON } // T472
 
     /** T465: the card's action (a new string, ADR 0031): the same ends planned as a drive, as the Drive chip's tap does. */
     const val PLAN_AS_DRIVE = "Plan as a drive"

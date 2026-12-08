@@ -102,9 +102,13 @@ class PartitionedGraphBuild(
     /**
      * Builds [input] partition by partition into [staging] (resuming after its last whole record when it holds this build's),
      * then, when every partition is staged, writes the graph file to [sink]. Stops after [stopAfter] partitions built in this
-     * call (a test's interruption) with [Result.complete] false. [onPartition] hears each partition's report as it is staged.
+     * call (a test's interruption) with [Result.complete] false. [onPartition] hears each partition's report as it is staged;
+     * T472: [onStart] hears each partition (its index and itself) before it is built (the phone admits it there, or stops).
      */
-    fun build(input: Input, staging: GraphStaging, sink: ByteSink, stopAfter: Int = Int.MAX_VALUE, onPartition: (PartReport) -> Unit = {}): Result {
+    fun build(
+        input: Input, staging: GraphStaging, sink: ByteSink, stopAfter: Int = Int.MAX_VALUE, onPartition: (PartReport) -> Unit = {},
+        onStart: (Int, Partition) -> Unit = { _, _ -> },
+    ): Result {
         require(input.z in ZOOM..RoutingGraphBuilder.MAX_ZOOM) { "partitions need tiles at z$ZOOM to z${RoutingGraphBuilder.MAX_ZOOM}" }
         val parts = partitions(input.z, input.ids)
         val onePass = onePassOrder(input.z, input.ids)
@@ -126,6 +130,7 @@ class PartitionedGraphBuild(
         for (i in records.size until parts.size) {
             if (built >= stopAfter) return Result(false, parts.size, resumed, built, onePass, null, null, 0, 0, null, null, reports)
             val p = parts[i]
+            onStart(i, p)
             // The seed: the band vertices of the neighbours already built, in their build order (the one pass's vertex order).
             val x0 = (p.x.toLong() shl shift) * RoutingGraphBuilder.UNITS.toDouble()
             val y0 = (p.y.toLong() shl shift) * RoutingGraphBuilder.UNITS.toDouble()
