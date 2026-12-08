@@ -59,6 +59,10 @@ launch, 81 to 93 s in, each with crashpad_handler faults, while 14 GB was free a
 up 17 days. `device-tour` also went red twice at 1198 s, which is the part's 1200 s ceiling. Whether a restart clears
 the crash is the first check after it.
 
+**After the restart, 2026-12-08 (a chore, wave 56):** a fresh API 35 AVD (`-BootOnly`, 3 GB) booted in 69 s
+("Boot completed in 68922 ms"), stayed up about ten minutes with private bytes at most 4.5 GB and 23 to 25 GB free, and
+shut down cleanly; no crash. The crash at launch went with the restart; its cause is still unknown.
+
 ## Next
 
 Task lines, none built:
