@@ -52,6 +52,13 @@ Rests on the coordinator's note alone (no folder on this clone shows it):
   names the dialog. The earlier close saw the same class: an Android system dialog over the map ("Messages isn't
   responding", `2026-12-05-closing-sweep-on-the-second-pc.md`, features in `-rerunA`).
 
+**Addendum, 2026-12-07 (T468's verifier, wave 56):** `two-maps` guard-stopped twice again at 12.1 GB private bytes
+(lowest free 7.4 GB), confirming item 3. After that, the sweep's reboot before `first-run` failed with emulator exit
+-1073741819 (an access violation) and the emulator sat offline for 20 minutes. Three fresh boots then crashed at
+launch, 81 to 93 s in, each with crashpad_handler faults, while 14 GB was free and nothing heavy ran. The PC had been
+up 17 days. `device-tour` also went red twice at 1198 s, which is the part's 1200 s ceiling. Whether a restart clears
+the crash is the first check after it.
+
 ## Next
 
 Task lines, none built:
