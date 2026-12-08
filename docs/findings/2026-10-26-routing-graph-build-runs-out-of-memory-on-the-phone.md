@@ -120,3 +120,11 @@ share, and what is the one with a stack?
   per-thread delta over 60 s (the process was killed first).
 - The unwritten trace of the crash in issues 23 and 26 may itself be an OOM that left the handler no memory to
   write with (a guess).
+
+**Addendum, 2026-12-08 (T472 merged, 5d36be5d):** the first item of Next is built for a held area. Its graph is now
+built by partitions (T456's `PartitionedGraphBuild`) into a staging file written body by body and renamed when whole,
+and it is read by ranges, not whole. The heap guard admits the densest partition's estimate, not the whole area's. On
+a 576 MB emulator heap, T456's 3 degree box (24,266 z14 tiles) had a one-pass estimate of 4.36 GB and was refused;
+partitioned, it built with a peak heap of 167 MB in 27 to 34 min. Sea-Tac to Paradise routes in full detail (bike
+145 km in 1.4 to 4.0 s; drive 146 km in 6 to 7 s warm), heap at most 183 MB. Still open here: the background CPU
+items above, the per-cell graphs of T457, and B's whole reads.
