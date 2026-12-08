@@ -1,6 +1,6 @@
 ---
-verified: 2026-12-02
-source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit); moved from android-app.md in T308
+verified: 2026-12-07
+source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit; T468); moved from android-app.md in T308
 ---
 [length: reference; one section per layer or mode of the Horizon view, each read on its own from the headings]
 
@@ -143,15 +143,21 @@ the candidates within 5 km), the elevation in the candidates' range), +10 for th
 ×0.9 out of sight (the closest candidate also always named, T309's fix round for Alta Vista), × the kind's weight; then, highest first, each name at the nearest of the places around its triangle (four steps
 inward along the radius, and beside it either side along the rim) where its box touches no name, leader line, ring
 label, hour label or the sun's arc, and only where no name already placed
-stands within the density gap in bearing (`4° × sqrt(nLocal / 5)`, at least 2°, nLocal the candidates within ±15°). A name set more than 10 dp from its triangle gets a thin leader line to it (the ink at reduced alpha, 1 dp), which
-crosses no other name. A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
+stands within the density gap in bearing (`4° × sqrt(nLocal / 5)`, at least 2°, nLocal the candidates within ±15°). A name set more than 10 dp from its triangle gets a thin leader line to it (the ink at reduced alpha, 1 dp; T468: from the
+triangle's tip), which crosses no other name. A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
 8.5 dp tall). T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline; the owner: "peak display should be lined
 up with the topo, ignoring their listed elevation"): the mark of a peak in sight is on the drawn skyline
 (`Viewshed.snapMarks`), at its highest local top within max(0.3°, the bearing 300 m subtends) of the peak, else on the line
-at the peak's own bearing; only where the skyline's ground there lies at the peak's distance (within 600 m or 5 %), at most
-150 m above the peak's height (any way below it) and no lower than the line at its bearing; two peaks on one top, the higher listed keeps it. A
-peak in front of a higher far ridge, or hidden, keeps its own apparent angle. The name, the list and the line keep the
-listed height (`PeakView.json` adds `markBearingDeg`, `markAngleDeg` and `snapped`).
+at the peak's own bearing; only where the skyline's ground there lies at the peak's distance (within 600 m or 5 %, the
+ground's distance taken on the great circle, `Viewshed.groundDistanceM`), at most 150 m above the peak's height (any way
+below it) and no lower than the line at its bearing. T468 (the finding's Addendum; the owner, 2026-12-05): two peaks on one
+top, the one whose distance best matches the ground's there keeps it (then the higher listed), so a near summit keeps the
+ridge's mark from a higher one 400 m behind it; every other peak in sight with no top of its own (a tie's loser, or one
+with nothing to snap to) is hidden when its DEM top stands behind the ground in front of it, else drawn at its own bearing
+on the line where the line's ground there is its own, else at its own angle; no mark stands above the drawn line. The
+sight test: where the tag alone makes a peak visible, the DEM's top within 300 m of the node (the ground in front left
+out) decides. A peak in front of a higher far ridge, or hidden, keeps its own apparent angle (below the line). The name,
+the list and the line keep the listed height (`PeakView.json` adds `markBearingDeg`, `markAngleDeg` and `snapped`).
 names are drawn over the satellites on a plate of the sky's colour (T308's stroke halo showed as a ghost "M" where
 "Mount Rainier" crossed the skyline band's edge). A tap on a name or a row picks the peak: its line ("Little Tahoma, 11138 ft, 4.5 mi, NNE 14°")
 under the heading and its name in the link colour; a second tap, the line's × or Back lets it go. At Paradise (T308): 149

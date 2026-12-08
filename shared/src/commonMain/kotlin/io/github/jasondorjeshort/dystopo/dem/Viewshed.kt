@@ -204,8 +204,12 @@ data class Peak(val name: String, val kind: String, val lat: Double, val lon: Do
  * on the horizon line (nothing farther out along its bearing rises above it).
  *
  * T437: where the views draw its mark, [markBearingDeg] and [markAngleDeg]: on the swept skyline's highest point near it
- * when [snapped] ([Viewshed.snapMarks]), else its own bearing and angle. The text and the card keep [eleM] and
- * [angleDeg].
+ * when [snapped] ([Viewshed.snapMarks]), else its own bearing and angle, never above the drawn line (T468). The text and
+ * the card keep [eleM] and [angleDeg].
+ *
+ * T468: [demClearanceDeg] is the clearance of the DEM's top at the node (the highest ground within 300 m of it, the
+ * ground in front left out) where the listed height is used and the peak is in sight by it, else [clearanceDeg]: below
+ * zero the peak stands behind the ground in front of it, whatever its tag says.
  */
 data class PeakView(
     val peak: Peak,
@@ -221,6 +225,7 @@ data class PeakView(
     val markBearingDeg: Double = bearingDeg,
     val markAngleDeg: Double = angleDeg,
     val snapped: Boolean = false,
+    val demClearanceDeg: Double = clearanceDeg,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "name" to peak.name, "kind" to peak.kind, "lat" to r6(peak.lat), "lon" to r6(peak.lon),
@@ -610,10 +615,21 @@ object Viewshed {
             val stopAt = d - max(d * PEAK_MARGIN, 2 * cellM)
             val tb = if (stopAt > refMpp) march.maxTangent(gx, gy, eye, sin(b), cos(b), 1 / refMpp, refMpp, rangeM = stopAt) else Double.NEGATIVE_INFINITY
             val angle = atan(tp) / DEG
-            val clearance = if (tb == Double.NEGATIVE_INFINITY) 90.0 else angle - atan(tb) / DEG
-            val visible = tp + tolM / d >= tb
+            val marched = tb != Double.NEGATIVE_INFINITY
+            var clearance = if (!marched) 90.0 else angle - atan(tb) / DEG
+            var visible = tp + tolM / d >= tb
+            // T468 (finding 2026-12-02, Addendum): where the listed height makes the peak visible, the DEM's top at the
+            // node ([demTopAt]) is tested too; when the listed height alone makes it visible (a tag above a summit standing
+            // behind a nearer one), the DEM decides, as the drawn skyline is the DEM's.
+            val demTop = if (fromDem || !marched || !visible) null else demTopAt(terrain, terrain.gx(p.lon), terrain.gy(p.lat), d, refMpp, cellM, sin(b), cos(b), d - stopAt)
+            val tpDem = demTop?.let { (it - drop - eye) / d }
+            val demClearance = if (tpDem == null) clearance else atan(tpDem) / DEG - atan(tb) / DEG
+            if (visible && tpDem != null && tpDem < tp && tpDem + tolM / d < tb) {
+                visible = false
+                clearance = demClearance
+            }
             val skyline = visible && angle + atan(tolM / d) / DEG >= horizon.angleAt(bearing)
-            out += PeakView(p, d, bearing, RejoinHint.compassWord(bearing), ele, fromDem, angle, visible, clearance, skyline)
+            out += PeakView(p, d, bearing, RejoinHint.compassWord(bearing), ele, fromDem, angle, visible, clearance, skyline, demClearanceDeg = demClearance)
         }
         return snapMarks(out, horizon).sortedBy { it.distanceM }
     }
@@ -644,36 +660,88 @@ object Viewshed {
      * skyline's highest ground there lies within [SNAP_DEPTH_M] (or [SNAP_DEPTH_SHARE] of the distance) of the peak's own
      * distance, so a peak in front of a higher far ridge keeps its own angle; no more than [SNAP_VERTICAL_M] above the
      * peak's own height at its distance, so a shoulder below a higher summit beside it is not lifted onto that summit;
-     * and no lower than the line at the peak's own bearing. A snapped peak stands on the skyline
-     * ([PeakView.skyline]). Two peaks snapping to one point (the Grandes Jorasses' points within 300 m): the higher listed
-     * one keeps it, the other keeps its own angle and bearing. The listed height stays the text's ([PeakView.eleM],
-     * [PeakView.angleDeg]).
+     * and no lower than the line at the peak's own bearing. A snapped peak stands on the skyline ([PeakView.skyline]).
+     *
+     * T468 (the finding's Addendum; the owner, 2026-12-05): two peaks snapping to one point (a near summit and a higher
+     * one 400 m behind it, or the Grandes Jorasses' points): the one whose distance best matches the skyline's ground
+     * there keeps it (then the higher listed, the nearer, the name). Every other peak in sight that keeps no snapped mark
+     * (a tie's loser, or a peak with no point to snap to) is hidden when it stands behind the ground in front of it (its
+     * DEM top below the line of sight, [PeakView.demClearanceDeg] under zero: in sight only by the tolerance or its tag),
+     * else drawn at its own bearing on the line where the line's ground there is its own, else at its own angle; and no
+     * mark, of any peak, stands above the drawn line at its bearing. The listed height stays the text's
+     * ([PeakView.eleM], [PeakView.angleDeg]).
      */
     fun snapMarks(views: List<PeakView>, horizon: HorizonProfile): List<PeakView> {
-        val snapped = views.map { v -> if (v.visible || v.clearanceDeg >= 90.0) snapOne(v, horizon) else v }
-        // The tie: one point, one peak (the higher listed; nearer, then by name, on equal heights).
+        val snapped = views.map { v -> if (inSight(v)) snapOne(v, horizon) else v }
+        // The tie: one point, one peak, the one standing where the skyline's ground there is.
         val byPoint = snapped.withIndex().filter { it.value.snapped }.groupBy { (it.value.markBearingDeg * 1e6).roundToLong() to (it.value.markAngleDeg * 1e6).roundToLong() }
-        val revert = HashSet<Int>()
+        val lost = HashSet<Int>()
         for (group in byPoint.values) {
             if (group.size < 2) continue
-            val keep = group.minWith(compareByDescending<IndexedValue<PeakView>> { it.value.peak.eleM ?: it.value.eleM }.thenBy { it.value.distanceM }.thenBy { it.value.peak.name })
-            for (g in group) if (g.index != keep.index) revert += g.index
+            val keep = group.minWith(
+                compareBy<IndexedValue<PeakView>> { kotlin.math.abs(groundDistanceM(horizon, it.value.markBearingDeg) - it.value.distanceM) }
+                    .thenByDescending { it.value.peak.eleM ?: it.value.eleM }.thenBy { it.value.distanceM }.thenBy { it.value.peak.name },
+            )
+            for (g in group) if (g.index != keep.index) lost += g.index
         }
-        return snapped.mapIndexed { i, v -> if (i in revert) views[i] else v }
+        return snapped.mapIndexed { i, v ->
+            val out = if (i in lost || (inSight(v) && !v.snapped)) lose(views[i], horizon) else v
+            capped(out, horizon)
+        }
     }
+
+    private fun inSight(v: PeakView) = v.visible || v.clearanceDeg >= 90.0
+
+    /** T468: a peak in sight that keeps no snapped mark: hidden behind the ground in front of it, else on the line at its own bearing. */
+    private fun lose(v: PeakView, horizon: HorizonProfile): PeakView {
+        if (v.demClearanceDeg < 0 && v.clearanceDeg < 90.0) {
+            return v.copy(visible = false, skyline = false, snapped = false, clearanceDeg = minOf(v.clearanceDeg, v.demClearanceDeg),
+                markBearingDeg = v.bearingDeg, markAngleDeg = v.angleDeg)
+        }
+        val own = horizon.angleAt(v.bearingDeg)
+        return if (groundIsOwn(v, groundDistanceM(horizon, v.bearingDeg)) && risesLittle(v, own)) {
+            v.copy(markBearingDeg = v.bearingDeg, markAngleDeg = own, snapped = true, skyline = true)
+        } else v.copy(markBearingDeg = v.bearingDeg, markAngleDeg = v.angleDeg, snapped = false)
+    }
+
+    /** T468: no mark above the drawn line at its bearing (where the line has data there). */
+    private fun capped(v: PeakView, horizon: HorizonProfile): PeakView {
+        if (horizon.size < 2 || horizon.distanceAt(v.markBearingDeg) <= 0) return v
+        val line = horizon.angleAt(v.markBearingDeg)
+        return if (v.markAngleDeg > line) v.copy(markAngleDeg = line) else v
+    }
+
+    /**
+     * T468: how far away (great circle, as a peak's [PeakView.distanceM]) the skyline's ground toward [bearingDeg] lies
+     * (the nearest bin's): the sweep measures along its ray at the observer's map scale, which reads long toward the
+     * pole and short toward the equator (about 130 m at 40 km due north at 46 degrees), so a distance match would favour
+     * the farther peak; 0 where the bearing has no data.
+     */
+    fun groundDistanceM(horizon: HorizonProfile, bearingDeg: Double): Double {
+        val sweepM = horizon.distanceAt(bearingDeg)
+        if (sweepM <= 0) return sweepM
+        val unit = WebMercator.metersPerPixel(horizon.lat, 0, 1)
+        val b = bearingDeg * DEG
+        val x = WebMercator.lonToX(horizon.lon, 0) + sweepM * sin(b) / unit
+        val y = WebMercator.latToY(horizon.lat, 0) - sweepM * cos(b) / unit
+        return TrackStats.distanceM(horizon.lat, horizon.lon, WebMercator.yToLat(y, 0), WebMercator.xToLon(x, 0))
+    }
+
+    /** T437: the skyline's ground [groundM] away lies at the peak's own distance (within [SNAP_DEPTH_M] or [SNAP_DEPTH_SHARE]). */
+    private fun groundIsOwn(v: PeakView, groundM: Double) = groundM > 0 && kotlin.math.abs(groundM - v.distanceM) <= max(SNAP_DEPTH_M, SNAP_DEPTH_SHARE * v.distanceM)
+
+    /** T437: a mark at [angle] rises at most [SNAP_VERTICAL_M] above the peak's own height at its distance. */
+    private fun risesLittle(v: PeakView, angle: Double) = angle - v.angleDeg <= atan(SNAP_VERTICAL_M / max(v.distanceM, 1.0)) / DEG
 
     private fun snapOne(v: PeakView, horizon: HorizonProfile): PeakView {
         val n = horizon.size
         if (n < 3) return v
         val w = snapWindowDeg(v.distanceM)
-        val tol = max(SNAP_DEPTH_M, SNAP_DEPTH_SHARE * v.distanceM)
-        fun near(dist: Double) = dist > 0 && kotlin.math.abs(dist - v.distanceM) <= tol
         // The mark rises by at most SNAP_VERTICAL_M at the peak's distance (higher is another summit beside it) and never
         // falls below the line at the peak's own bearing; it may fall any way onto the skyline (the owner: "ignoring their
         // listed elevation"; the coarse far layer alone shaves 100 m and more off a sharp top 80 km out).
-        val vertical = atan(SNAP_VERTICAL_M / max(v.distanceM, 1.0)) / DEG
         val own = horizon.angleAt(v.bearingDeg)
-        fun fits(angle: Double) = angle - v.angleDeg <= vertical && angle >= own - 1e-9
+        fun fits(angle: Double) = risesLittle(v, angle) && angle >= own - 1e-9
         var bestB = Double.NaN
         var bestA = Double.NEGATIVE_INFINITY
         val step = horizon.stepDeg
@@ -681,17 +749,39 @@ object Viewshed {
         for (k in ceil((v.bearingDeg - w) / step).toInt()..floor((v.bearingDeg + w) / step).toInt()) {
             val i = k.mod(n)
             // A local maximum of the line as drawn (straight between bins) is a bin at least as high as both neighbours.
-            if (a[i] < a[(i + 1) % n] || a[i] < a[(i - 1 + n) % n] || !near(horizon.distanceM[i]) || !fits(a[i])) continue
+            if (a[i] < a[(i + 1) % n] || a[i] < a[(i - 1 + n) % n] || !groundIsOwn(v, groundDistanceM(horizon, horizon.bearingDeg(i))) || !fits(a[i])) continue
             if (a[i] > bestA) { bestA = a[i]; bestB = horizon.bearingDeg(i) }
         }
         if (bestB.isNaN()) {
             // No top of the drawn line in the window (bins wider than it, or the line rising past it): the line at the
             // peak's own bearing, where the ground there is the peak's.
-            if (!near(horizon.distanceAt(v.bearingDeg)) || !fits(own)) return v
+            if (!groundIsOwn(v, groundDistanceM(horizon, v.bearingDeg)) || !fits(own)) return v
             bestB = v.bearingDeg
             bestA = own
         }
         return v.copy(markBearingDeg = ((bestB % 360) + 360) % 360, markAngleDeg = bestA, snapped = true, skyline = true)
+    }
+
+    /**
+     * T468: the DEM's top at a peak's node ([gx], [gy], [distanceM] out along the bearing whose sine and cosine are
+     * [east] and [north]): the highest of the terrain within [SNAP_LATERAL_M] of the node (T437's node error), sampled a
+     * cell ([cellM]) apart (at most 17 a side) at the layer the sight test reads there, leaving out the ground more than
+     * [frontM] (the sight test's own stop) in front of the node, which the ray tests as what hides it; null where the
+     * terrain has nothing.
+     */
+    private fun demTopAt(terrain: Terrain, gx: Double, gy: Double, distanceM: Double, refMpp: Double, cellM: Double, east: Double, north: Double, frontM: Double): Double? {
+        val r = SNAP_LATERAL_M
+        val k = minOf(8, ceil(r / cellM).toInt())
+        val stepM = r / k
+        var top = Double.NEGATIVE_INFINITY
+        for (iy in -k..k) for (ix in -k..k) {
+            val e = ix * stepM
+            val n = iy * stepM
+            if (e * e + n * n > r * r + 1e-6 || e * east + n * north < -frontM) continue
+            val h = terrain.sample(gx + e / refMpp, gy - n / refMpp, distanceM / refMpp)
+            if (h != Terrain.OUTSIDE && !h.isNaN() && h > top) top = h
+        }
+        return top.takeIf { it != Double.NEGATIVE_INFINITY }
     }
 
     /** A peak ray's step grows by this share of its distance (finer than the horizon's 2 percent: a ray to one target). */
