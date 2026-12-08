@@ -29,7 +29,8 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   `leftOut` (`name`, `reason`: `behind the viewer`, `off the view`, `no room`), `dominant` and `closest` (the candidates'),
  *   `tape` (`tickStepDeg`, `labelStepDeg`, `labels`), `work` (the place's terrain: `tiles`, `bytes`, `network` (T340: the
  *   online source gave cells), `ms`, `demPacks`, T340's merged read: `text`, `maps`, `online`, `complete`, `cells`,
- *   `missing`; `sweeps` done with `stepDeg`, `samples`, `ms`, `atMs`; `pending`; `peaks`), T340: `waiting` (the plot's
+ *   `missing`; `sweeps` done with `stepDeg`, `samples`, `ms`, `atMs`; `pending`; `peaks`; T469: `observer`, the observer's
+ *   ground as `GET /horizon`'s `horizon.observer`, under the summit rule at a chosen point), T340: `waiting` (the plot's
  *   line while it has no skyline) and `peaksLine` (the Peaks section's first line),
  *   `kept` (the places kept, at most two), T415: `pacing` (`fixPlaces` made for the moving fix, `held` (frames a new place
  *   waited out the interval), `standIns` (frames the place drawn stood in while the next was read and swept: the view never
