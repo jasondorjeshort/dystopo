@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-07
+
+- T468: The peak-mark tie: a near summit keeps its mark, a hidden peak behind it is hidden (the owner's report, 2026-12-05; finding 2026-12-02, Addendum)
+
 ## v0.1.55-alpha (2026-12-07)
 
 ### 2026-12-07
