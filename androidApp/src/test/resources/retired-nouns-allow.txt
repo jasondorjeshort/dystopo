@@ -23,3 +23,6 @@ app/settings/SettingsPages.kt | region of your first map or GPS fix | region as 
 tools/demo/index.html | reset to the region default | region as a place on Earth: the page's units seed (ADR 0022)
 tools/demo/index.html | By region: Letter in the US, A4 elsewhere | region as a place on Earth: the print sheet's paper follows the units' region
 tools/demo/index.html | by region | region as a place on Earth: the paper menu's default
+# T443d
+app/storage/StorageScreen.kt | Keep offline maps up to date | the refresh setting's name (ADR 0060, the owner 2026-11-11): offline maps, kept up to date; not the retired Keep offline around here
+# end T443d
