@@ -3,7 +3,7 @@
 Updated: 2026-12-09, at commit b24d5e76, by the main session (D56) in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (Wave 56, Queued for later waves, the carried map-data section), the last closed wave's record `docs/tasks/wave-55.md`.
-Waiting: whether a chore may delete the stray folder `survey-label-stability`; the long bike route and v0.1.55 on your phone; an idle hour for this PC's startup budget (For the owner, below)
+Waiting: the long bike route and v0.1.55 on your phone; an idle hour for this PC's startup budget (For the owner, below)
 
 ## Now
 
@@ -17,8 +17,7 @@ Waiting: whether a chore may delete the stray folder `survey-label-stability`; t
 1. The sweep's report: green, the release (`release` skill; README status there), keeping the hold through it; red, the gate after a fix (`wave` skill, Close step 3). Then write `tools/startup-judged.json` (`lastClose` 56; `startup` skips here, so `judged` stays), the wave's costs (`agent-cost.py`), the wave record chore and the brainstorm offer. A fresh session with no sweep agent running reads `out/sweep-20261209-w56/summary.json`, or relaunches the sweep if it never finished.
 2. Known on the sweep: `features-sky`'s sky-agree Flying spread; the a11y baseline's 1 moved and 14 gone entries (a prune, T443d's Status line).
 3. Triage (the scan): an ADR prediction dated 2026-12-01 has no Outcome line.
-4. On the owner's yes: a chore deletes the folder `dystopo-wt/survey-label-stability` (not a registered worktree; the classifier refused it unasked; branch `survey/label-stability` is the owner's) [no-check: sibling folder].
-5. Later: on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
+4. Later: on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
 
 ## For the owner
 
