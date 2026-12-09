@@ -2127,22 +2127,25 @@ def end_storage_refresh(c):
     c.srv.call("POST", "/storage/ui?open=0")
 
 
-# T443d: the Offline maps row of an area whose automatic refresh goes on over days: area-refreshing's fixture (an area around
-# Paradise kept as tiles from the Rainier pack's tiles, half its cells older), then the opening's refresh planned with nothing
+# T443d: the Offline maps row of an area whose automatic refresh goes on over days: T377's fixture (an area around Paradise kept
+# as tiles from the Rainier pack's tiles, its vector tiles at an older version, `older=osm`), then the opening's refresh planned with nothing
 # started (`POST /areas/refresh?now=1&start=0&asServer=1`) under a debug limit of about a third of its bytes, so the row reads
-# "Updating over about N days" with Update now; end_area_refresh_waiting puts the limit back and removes the area.
+# "Updating over about N days" with Update now. The pack is switched off for the screen (`POST /areas/rows/off`): a pack in use
+# covers the area, and the plan leaves what a pack covers to it; end_area_refresh_waiting puts the limit and the pack back and
+# removes the area.
 def scr_area_refresh_waiting(c):
     pack = paradise_pack(c)
     if not pack:
         raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
-    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, updating"), timeout=120.0) or {}
+    c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote("pack:" + pack), timeout=60.0)
+    c.waiting_pack = pack
+    seeded = c.srv.ok("POST", "/areas/fixture/tiles?older=osm&pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, updating"), timeout=120.0) or {}
     c.waiting_area = seeded.get("id")
     if not c.waiting_area:
         raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
     cells = ((c.srv.ok("GET", f"/areas/cells?id={c.waiting_area}", timeout=60.0) or {}).get("cells") or {}).get("cells") or 0
     if cells < 2:
         raise RuntimeError(f"the area has {cells} cells (is the cell ledger ready?)")
-    c.srv.ok("POST", f"/areas/fixture/older?id={c.waiting_area}&cells={cells // 2}", timeout=60.0)
     planned = c.srv.ok("POST", "/areas/refresh?now=1&start=0&asServer=1&limitBytes=0", timeout=60.0) or {}
     total = (((planned.get("check") or {}).get("plan") or {}).get("automatic") or {}).get("bytes") or 0
     if total < 3:
@@ -2164,6 +2167,10 @@ def scr_area_refresh_waiting(c):
 
 def end_area_refresh_waiting(c):
     c.srv.call("POST", "/areas/refresh?limitBytes=0")
+    pack = getattr(c, "waiting_pack", None)
+    if pack:
+        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote("pack:" + pack))
+    c.waiting_pack = None
     aid = getattr(c, "waiting_area", None)
     if aid:
         c.srv.call("DELETE", f"/areas/{aid}")

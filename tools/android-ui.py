@@ -8735,8 +8735,17 @@ REFRESH_ROW = "^Keep offline maps up to date$"  # StorageScreen.KEEP_UP_TO_DATE
 REFRESH_MODES = ("Automatically", "Only when I tap Update")
 LIMIT_ROW = "^Background updates up to$"
 LIMIT_CHOICES = ("250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "Unlimited")
-LIMIT_LINE = r"^\d+(\.\d)? (MB|GB) used today( of (\S+ (MB|GB)))?, resets at midnight$"
+LIMIT_LINE = r"^\d+(\.\d)? (MB|GB) used today( of (\S+ (MB|GB)))?, resets at midnight$"  # the section's last line: scrolled to
+# whole (a text line, so `full_px`: the chips' 48 dp targets overlap the row below and dump cut)
+SHEETS_OPEN = r"^Storage$|^‹ Settings$|^Help: (Keep offline maps up to date|Contours and shading)$"  # the title may be scrolled off
 REFRESH_HELPS = (("Keep offline maps up to date", "not refreshed yet"), ("Background updates up to", "never count"))
+
+
+def _below(dev, nodes, heading):
+    """The nodes under the row [heading] (the Storage screen's cache budget above has chips named alike: 1 GB, 2 GB)."""
+    h = dev.find(heading, nodes)
+    top = h["bounds"][3] if h and h.get("bounds") else 0
+    return [n for n in nodes if n.get("bounds") and n["bounds"][1] >= top]
 
 
 def _refresh_line(dev, nodes):
@@ -8780,14 +8789,14 @@ def refresh_limit_step(dev):
         _n, nodes = scroll_to(dev, "^Storage ›$")
         dev.tap(dev.find("^Storage ›$", nodes))
         dev.wait_for(r"^Storage$|^Cache budget|^Keep offline maps up to date$", 10)
-        _n, nodes = scroll_to(dev, REFRESH_ROW, "^Unlimited$")
+        _n, nodes = scroll_to(dev, REFRESH_ROW, LIMIT_LINE, full_px=30)
         texts = dev.texts(nodes)
         out["modes"] = [t for t in REFRESH_MODES if t in texts]
         out["choices"] = [t for t in LIMIT_CHOICES if t in texts]
         out["line"] = _refresh_line(dev, nodes)
         _, raster = dev.frame()
-        out["modeFilled"] = chosen(raster, nodes, REFRESH_MODES)
-        out["limitFilled"] = chosen(raster, nodes, LIMIT_CHOICES)
+        out["modeFilled"] = chosen(raster, _below(dev, nodes, REFRESH_ROW), REFRESH_MODES)
+        out["limitFilled"] = chosen(raster, _below(dev, nodes, LIMIT_ROW), LIMIT_CHOICES)
         before = next((c for c, on in out["limitFilled"].items() if on), None)
         out["frames"]["rows"] = dev.screencap("refresh-limit")[0]
         if out["modes"] != list(REFRESH_MODES) or not dev.find(LIMIT_ROW, nodes):
@@ -8796,29 +8805,36 @@ def refresh_limit_step(dev):
             errors.append(f"the choices {out['choices']}")
         if not out["line"]:
             errors.append(f"no line matching {LIMIT_LINE}")
+        if sum(1 for on in out["limitFilled"].values() if on) != 1 or not any(out["modeFilled"].values()):
+            errors.append(f"not one choice drawn filled: {out['modeFilled']} {out['limitFilled']}")
         # 250 MB: the line follows.
-        dev.tap(dev.find("^250 MB$", nodes))
+        dev.tap(dev.find("^250 MB$", _below(dev, nodes, LIMIT_ROW)))
         n, nodes = dev.wait_for(r"used today of 250 MB, resets at midnight$", 10)
         out["line250"] = n and n["text"]
         out["frames"]["limit250"] = dev.screencap("refresh-limit-250")[0]
         if not n:
             errors.append(f"after 250 MB the line reads {_refresh_line(dev, dev.nodes())!r}")
         for (label, needle), shot in zip(REFRESH_HELPS, ("refresh-limit-help-keep", "refresh-limit-help-limit")):
-            _n, nodes = scroll_to(dev, REFRESH_ROW, "^Unlimited$")
+            _n, nodes = scroll_to(dev, REFRESH_ROW, LIMIT_LINE, full_px=30)
             _help_popup(dev, nodes, label, needle, shot, out, errors)
     except Exception as e:  # reported like Run.step does, after the restore
         errors.append(f"{type(e).__name__}: {e}")
     finally:
         try:  # the limit as it was (the default 1 GB when it read none)
             back = before or "1 GB"
-            _n, nodes = scroll_to(dev, REFRESH_ROW, "^Unlimited$")
-            dev.tap(dev.find(f"^{re.escape(back)}$", nodes))
+            _n, nodes = scroll_to(dev, REFRESH_ROW, LIMIT_LINE, full_px=30)
+            dev.tap(dev.find(f"^{re.escape(back)}$", _below(dev, nodes, LIMIT_ROW)))
             time.sleep(1)
             out["restored"] = _refresh_line(dev, dev.nodes())
+            if back != "Unlimited" and f"of {back}," not in (out["restored"] or ""):
+                errors.append(f"the limit not put back to {back}: {out['restored']!r}")
         except Exception as e:
             errors.append(f"restore: {type(e).__name__}: {e}")
-        close_sheet(dev)
-        close_sheet(dev)
+        for _ in range(3):  # the Storage screen (its back closes it), then the settings sheet under it
+            if not dev.find(SHEETS_OPEN, dev.nodes()):
+                break
+            dev.shell("input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1)
     out["seconds"] = round(time.time() - t0, 1)
     png = out["frames"].get("rows")
     return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
