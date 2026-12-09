@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-08
 
+- T469: A chosen summit in the Panorama, and "View from here", stand on the top (finding 2026-11-29, Next 2's leftovers)
 - T472: One held area routes in full detail end to end: its graph built by partitions, read on demand (the owner's report on v0.1.55, 2026-12-07)
 
 ### 2026-12-07

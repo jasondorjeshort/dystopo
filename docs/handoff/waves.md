@@ -1,21 +1,21 @@
 # Waves
 
-Updated: 2026-12-08, at commit 4b8a074e, by the main session in the main checkout
+Updated: 2026-12-08, at commit 1430ab35, by the main session in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (Wave 56, Queued for later waves, the carried map-data section), the last closed wave's record `docs/tasks/wave-55.md`.
 Waiting: the long bike route and v0.1.55 on your phone, and an idle hour for this PC's startup budget (For the owner, below)
 
 ## Now
 
-- **Wave 56 is 2 of 7 merged:** T468, T472 (5d36be5d). **T469** (`task/T469` at e6ad470d, rebased on f65d0f8e) is with its Sonnet verifier, no verdict yet. The implementer's report, which becomes the merge body, is at `~/AppData/Local/Temp/w56/T469-verify/report.txt` (not tracked); the implementer's worktree `dystopo-wt/T469` stays until the merge. Account: the owner's, the second PC.
+- **Wave 56 is 3 of 7 merged:** T468, T472, T469 (1430ab35; cleaned, finding 2026-11-29 resolved). **T471** is with its Opus implementer in `dystopo-wt/T471` (AVD `dystopo35-T471`, console 5580, host 8706); its brief is `~/AppData/Local/Temp/w56/T471-brief.txt` and its report goes to `w56/T471/handover.txt` (not tracked). Account: the owner's, the second PC.
 - Emulators on this PC after the restart: boots are clean; pass a 12 GB guard on routing-heavy runs (`-PrivateLimitGB 12`, the sweep's `-EmuLimitGB 12`). After a guard stop, a stale `multiinstance.lock` in the AVD folder blocks the next boot (exit code 1) until deleted (T472's log entry).
-- Left, in series, one Gradle-using agent at a time: T471, then the store lane T444c, T443c, T443d. The v0.1.55 debug APK for T444c's downgrade run is built (`out/apk/`, gitignored). Allowance about 15.5 points; the 7-day meter read 18% at launch and 69% late on 2026-12-08, mostly other projects' agents (resets 2026-12-10, 21:00 Denver); no 5-hour meter is shown. A live viewer on 8765 is wanted.
-- **Queued for later waves** (board section): T470, Settings as a screen (high); wildfire, smoke and weather, a first pass (medium-high). Plan-ready, after T470: stable peak names with the Fewer / Normal / More setting (`docs/ideas/2026-12-02-research-a-better-rule-for-which-names-the-sky-views-show.md`). Live task branches besides T469: the older held `T402` and `T412`.
+- Left, in series, one Gradle-using agent at a time: T471 (running), then the store lane T444c, T443c, T443d. The v0.1.55 debug APK for T444c's downgrade run is built (`out/apk/`, gitignored). Allowance about 15.5 points; the 7-day meter read 18% at launch and 69% late on 2026-12-08, mostly other projects' agents (resets 2026-12-10, 21:00 Denver); no 5-hour meter is shown. The live viewer runs on 8765 (`out/coordinator-pids.txt`).
+- **Queued for later waves** (board section): T470, Settings as a screen (high); wildfire, smoke and weather, a first pass (medium-high). Plan-ready, after T470: stable peak names with the Fewer / Normal / More setting (`docs/ideas/2026-12-02-research-a-better-rule-for-which-names-the-sky-views-show.md`). Live task branches besides T471: the older held `T402` and `T412`.
 
 ## Next
 
-1. T469: on MERGE, the merge sequence, then resolve the finding of 2026-11-29 with its remainders as Later lines (Liberty Cap's 13.5% against 15%, the server path's credit list, the second "Mount Rainier" node still listed from Columbia Crest). A fresh session without the verifier's verdict launches a new Sonnet verifier on e6ad470d with that report. Then a Haiku chore cleans T469.
-2. T471's implementer (Opus), its verifier (Sonnet), the merge; then T444c, T443c, T443d the same way.
+1. T471: on its report, a Sonnet verifier (`-Mapped`, its ports apart from 5580 and 8706), then the merge sequence and a Haiku cleanup. A fresh session without the implementer's report reads `origin/task/T471` and the handover file, and relaunches from the brief if neither exists.
+2. Then T444c, T443c, T443d the same way (implementer Opus, verifier Sonnet), each after the last merges. The mapped `two-maps` part hit the 12 GB guard twice in T469's verify: watch it in the closing sweep.
 3. The closing sweep watches `area-routes` (T472's Status line) and confirms T468's `features-sky` on device.
 4. Triage (the scan): an ADR prediction dated 2026-12-01 has no Outcome line.
 5. A chore at the next cleanup: delete the folder `dystopo-wt/survey-label-stability` (not a registered worktree; branch `survey/label-stability` is the owner's to delete) [no-check: sibling folder].
