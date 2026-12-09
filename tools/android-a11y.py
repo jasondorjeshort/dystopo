@@ -2036,19 +2036,24 @@ SCREENS = SCREENS + [("recording-naming", scr_recording_naming, end_recording_na
 
 # T444c: the Offline maps row of a stub adopted after the want store was lost (`POST /wants/fixture/unreadable`: an area near
 # Paradise kept by its box, its details gone), opened (`POST /areas/ui?detail=`), so its line "This area's details could not be
-# read. Its tiles are kept." shows with its Show on map and Remove; end_area_unreadable removes it and closes the list.
+# read. Its tiles are kept." shows with its Show on map and Remove (at each font scale); end_area_unreadable removes it and closes
+# the list.
 def scr_area_unreadable(c):
     f = c.srv.ok("POST", "/wants/fixture/unreadable", timeout=60.0) or {}
     c.unreadable_area = f.get("id")
     if not c.unreadable_area or not f.get("detailsLost"):
         raise RuntimeError(f"no stub adopted: {json.dumps(f)[:200]}")
     c.srv.ok("POST", "/packs/ui?show=true")
-    c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(f.get("row") or ""))
+
+    def row():
+        rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
+        return next((r for r in rows if r.get("id") == f.get("row")), None) or {}
+    if not row().get("detailOpen"):  # `detail=` toggles: the row stays open from the screen's run at the other font scale
+        c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(f.get("row") or ""))
     time.sleep(2.0)
-    rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
-    row = next((r for r in rows if r.get("id") == f.get("row")), None)
-    if not row or "This area's details could not be read. Its tiles are kept." not in (row.get("detail") or []):
-        raise RuntimeError(f"the row does not read the lost line: {json.dumps(row)[:300]}")
+    r = row()
+    if "This area's details could not be read. Its tiles are kept." not in (r.get("detail") or []) or not r.get("detailOpen"):
+        raise RuntimeError(f"the row is not open on the lost line: {json.dumps(r)[:300]}")
 
 
 def end_area_unreadable(c):
