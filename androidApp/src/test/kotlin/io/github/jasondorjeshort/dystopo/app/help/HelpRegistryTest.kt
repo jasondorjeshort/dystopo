@@ -247,6 +247,9 @@ class HelpRegistryTest {
             // end T380
             // T419: the sky views' Towns and cities section.
             "horizon.towns",
+            // T471: Volume keys zoom the map.
+            "settings.volumeKeysZoom",
+            // end T471
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])

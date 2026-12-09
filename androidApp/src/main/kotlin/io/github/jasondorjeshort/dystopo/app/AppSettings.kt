@@ -756,6 +756,13 @@ object AppSettings {
     /** T388: [lat], [lon] as text in the user's [coordinateFormat] (every place that prints a position reads it here). */
     fun position(lat: Double, lon: Double): String = coordinateFormat.format(lat, lon)
     // end T388
+    // T471: "Volume keys zoom the map" (the owner, 2026-12-07; glove mode): with it on and the map in front, volume up zooms
+    // in one level and volume down one out (`map/VolumeKeyZoom.kt`). Off by default: an opt-in that takes over system keys
+    // (the coordinator's call under ADR 0031, the owner's to adjust). Synced (ADR 0033: one key added). Row: Settings › Map
+    // options, last. Android only: the web side has no such keys.
+    const val KEY_VOLUME_KEYS_ZOOM = "volumeKeysZoom"
+    val VOLUME_KEYS_ZOOM = flag(KEY_VOLUME_KEYS_ZOOM, false, synced = true)
+    // end T471
 }
 
 /**

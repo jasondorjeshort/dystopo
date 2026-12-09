@@ -533,6 +533,15 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             }
         }
         // end T314
+        // T471: the volume keys zoom the map (off by default: an opt-in that takes over system keys; ADR 0031).
+        SettingsRow.VOLUME_KEYS_ZOOM -> {
+            @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+            val on = AppSettings.VOLUME_KEYS_ZOOM.value
+            Setting(row.label, VOLUME_KEYS_ZOOM_LINE, help = "settings.volumeKeysZoom") {
+                OnOff(on) { change(SettingsRoutes.Parsed.Ok.of(AppSettings.VOLUME_KEYS_ZOOM, it)) }
+            }
+        }
+        // end T471
     }
 }
 
@@ -558,6 +567,13 @@ internal const val AIRCRAFT_AIRPORTS_LINE = "on the map's labels and the flight 
 // T314: the Route lines row's line (ADR 0031 string).
 internal const val AIRCRAFT_ROUTE_LINES_LINE = "the tapped flight only, or a faint line on every flight with a known route"
 // end T314
+// T471: the Volume keys zoom the map row's label, line and help (ADR 0031 strings, the owner's to adjust).
+internal const val VOLUME_KEYS_ZOOM_LABEL = "Volume keys zoom the map"
+internal const val VOLUME_KEYS_ZOOM_LINE = "volume up zooms in, volume down zooms out, while the map is in front"
+internal const val VOLUME_KEYS_ZOOM_HELP = "With this on and the map in front, volume up zooms in one level and volume down one out; hold " +
+    "to keep zooming. In Settings, another screen or the Horizon, Panorama or List view the keys set the volume. While you " +
+    "navigate with spoken directions they still zoom: set the volume from the phone's volume panel or another view."
+// end T471
 
 /** T203: the Estimate position row's line under its title (ADR 0031 string). */
 /** T250: the Barometer row's line under its title. */
@@ -1014,6 +1030,11 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             COORDINATE_FORMAT_HELP
         },
         // end T388
+        // T471
+        HelpText("settings.volumeKeysZoom", VOLUME_KEYS_ZOOM_LABEL, at(SettingsGroup.MAP, VOLUME_KEYS_ZOOM_LABEL), show = page(SettingsGroup.MAP)) {
+            VOLUME_KEYS_ZOOM_HELP
+        },
+        // end T471
     )
 }
 

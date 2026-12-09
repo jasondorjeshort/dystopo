@@ -241,6 +241,16 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    // T471
+    /**
+     * The volume keys zoom the map while "Volume keys zoom the map" is on and the map is in front
+     * ([io.github.jasondorjeshort.dystopo.app.map.VolumeKeyZoom], which consumes the key); every other key, and the volume
+     * keys otherwise, go on as before.
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        io.github.jasondorjeshort.dystopo.app.map.VolumeKeyZoom.onKey(event) || super.dispatchKeyEvent(event)
+    // end T471
+
     override fun onLowMemory() {
         super.onLowMemory()
         mapView.onLowMemory()

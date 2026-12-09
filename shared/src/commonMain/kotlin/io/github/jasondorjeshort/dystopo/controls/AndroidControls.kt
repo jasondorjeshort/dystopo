@@ -97,6 +97,10 @@ object AndroidControls {
         // this list, so no existing order or entry moves (T346's warning: an insert renumbers the map orders in three files)
         row("coordinateFormat", "display", 4),
         // end T388
+        // T471: Volume keys zoom the map, the Map page's last row after Show trail disagreements (22): the category's next free
+        // order after the map elements' (32), last in this list, so no existing order or entry moves
+        row("volumeKeysZoom", "map", 33),
+        // end T471
     )
 
     /**

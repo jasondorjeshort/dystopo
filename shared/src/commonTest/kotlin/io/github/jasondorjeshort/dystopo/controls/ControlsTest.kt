@@ -156,4 +156,19 @@ class ControlsTest {
         assertEquals("mapOptions", place["android"]!!["row"])
         assertTrue(ControlsDocument.text().endsWith("}\n"))
     }
+
+    // T471
+    /** T471: "Volume keys zoom the map" is one phone-only setting, on the Map page's settings after every other row there. */
+    @Test
+    fun theVolumeKeysRowIsThePhonesOnlyAndLastOnTheMapPage() {
+        val item = assertNotNull(Controls.item("volumeKeysZoom"))
+        assertEquals(listOf(Platform.ANDROID), item.platforms)
+        assertEquals(ControlKind.SETTING, item.kind)
+        val pl = item.placements.getValue(Platform.ANDROID)
+        assertEquals(listOf("map", "settings", "volumeKeysZoom"), listOf(pl.category, pl.zone, pl.row))
+        val mapRows = Controls.items.mapNotNull { it.placements[Platform.ANDROID]?.takeIf { p -> p.category == "map" && p.zone == "settings" } }
+        assertEquals(pl.order, mapRows.maxOf { it.order }, "the Map page's last row")
+        assertNull(item.syncKey, "a phone-only setting keeps its values (and its sync) in AppSettings")
+    }
+    // end T471
 }

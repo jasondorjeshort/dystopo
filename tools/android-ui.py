@@ -3605,8 +3605,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
@@ -3899,6 +3899,7 @@ def part_features(args):
                      ("long-route", lambda: long_route_step(dev, args)),  # T448
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
+                     ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
                      ("horizon-down", lambda: horizon_down_step(dev)),  # T408
@@ -8572,6 +8573,126 @@ def cells_resume_step(dev, args):
 
     return tile_area_fixture(dev, args, body)
 # end T443b
+
+# T471
+# --- features: the volume keys zoom the map (T471, the idea of 2026-12-07, glove mode) ------------------------------------
+VOLUME_ROW = "Volume keys zoom the map"  # SettingsPages.VOLUME_KEYS_ZOOM_LABEL
+VOLUME_SETTLE_S = 1.5  # the camera's ease is 300 ms (VolumeKeyZoom.EASE_MS); MapLibre's rest event a little later
+
+
+def _volume_levels(dev):
+    """The music and ring streams' volumes (`cmd media_session volume --stream N --get`), or None where unread."""
+    out = {}
+    for name, stream in (("music", 3), ("ring", 2)):
+        m = re.search(r"volume is (\d+)", dev.shell("cmd", "media_session", "volume", "--stream", str(stream), "--get", check_ok=False) or "")
+        out[name] = int(m.group(1)) if m else None
+    return out
+
+
+def volume_zoom_step(dev, args):
+    """T471: the volume keys zoom the map, on the debug build (beside the release one) at Paradise z13. Settings > Map
+    options: the row "Volume keys zoom the map" set On by a tap (frame `volume-zoom-row`), and a volume key with Settings
+    open leaves the zoom; with the map in front `adb shell input keyevent KEYCODE_VOLUME_UP` zooms in one level and
+    `KEYCODE_VOLUME_DOWN` one out (`GET /camera` > `zoom` before and after each, settled; frame `volume-zoom` after the
+    zoom in), a long press (a key down and its repeat) two, and the system's volumes stay; the setting off
+    (`POST /settings?volumeKeysZoom=0`): both keys leave the zoom; on again with the Panorama in front: both keys leave the
+    zoom. The setting put back as it was, the release build back at Paradise."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the zoom through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    uri = f"'dystopo://map?lat={lat}&lon={lon}&z=13'"
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {}
+    before = None
+
+    def zoom():
+        _, cam = srv.call("GET", "/camera")
+        z = (cam or {}).get("zoom")
+        return round(z, 3) if isinstance(z, (int, float)) else None
+
+    def press(key, longpress=False):
+        """The key sent by adb, then the zoom once the camera is at rest: (before, after)."""
+        z0 = zoom()
+        dev.shell("input", "keyevent", *(["--longpress"] if longpress else []), key)
+        time.sleep(VOLUME_SETTLE_S)
+        return z0, zoom()
+
+    def expect(name, key, delta, longpress=False):
+        z0, z1 = press(key, longpress)
+        out[name] = {"key": key, "before": z0, "after": z1, **({"longpress": True} if longpress else {})}
+        if z0 is None or z1 is None or abs((z1 - z0) - delta) > 0.05:
+            errors.append(f"{name}: {key}{' (long press)' if longpress else ''} took the zoom from {z0} to {z1}, not by {delta:+d}")
+
+    try:
+        time.sleep(3)
+        before = settings_now(srv).get("volumeKeysZoom")
+        out["defaultOrBefore"] = before
+        srv.call("POST", "/settings?volumeKeysZoom=0")
+        # 1. The row On by a tap in Settings > Map options; a key with Settings open is the system's.
+        open_group(srv, "map")
+        if not tap_row_choice(dev, srv, VOLUME_ROW, ON_OFF, "On"):
+            errors.append(f"Settings > Map options: the row {VOLUME_ROW!r} was not reached")
+        out["row"] = until(lambda: row_value(sem_nodes(srv)[0], VOLUME_ROW, ON_OFF), "On")
+        out["setting"] = until(lambda: settings_now(srv).get("volumeKeysZoom"), True)
+        time.sleep(0.6)
+        out["rowPng"] = dev.screencap("volume-zoom-row")[0]
+        out["rowTexts"] = [t for t in dev.texts(dev.nodes()) if VOLUME_ROW in t or "volume" in t.lower()][:4]
+        if out["row"] != "On" or out["setting"] is not True:
+            errors.append(f"the row reads {out['row']!r} and volumeKeysZoom {out['setting']!r} after a tap on On")
+        expect("settingsOpen", "KEYCODE_VOLUME_UP", 0)
+        close_settings(srv)
+        srv.call("POST", "/horizon/switch?to=map")
+        time.sleep(1)
+        # 2. On, the map in front: one level each way, a long press two; the volumes stay.
+        vol0 = _volume_levels(dev)
+        expect("upOn", "KEYCODE_VOLUME_UP", 1)
+        out["png"] = dev.screencap("volume-zoom")[0]
+        expect("downOn", "KEYCODE_VOLUME_DOWN", -1)
+        expect("upHeld", "KEYCODE_VOLUME_UP", 2, longpress=True)
+        expect("downHeld", "KEYCODE_VOLUME_DOWN", -2, longpress=True)
+        vol1 = _volume_levels(dev)
+        out["volumesOn"] = {"before": vol0, "after": vol1}
+        if any(vol0[k] is not None and vol0[k] != vol1[k] for k in vol0):
+            errors.append(f"the system's volume changed while the keys zoomed the map: {vol0} to {vol1}")
+        # 3. Off: the keys are the system's (up then down, so the volume ends where it was).
+        srv.call("POST", "/settings?volumeKeysZoom=0")
+        expect("upOff", "KEYCODE_VOLUME_UP", 0)
+        expect("downOff", "KEYCODE_VOLUME_DOWN", 0)
+        out["volumesOff"] = _volume_levels(dev)
+        # 4. On, the Panorama in front: the keys are the system's.
+        srv.call("POST", "/settings?volumeKeysZoom=1")
+        srv.call("POST", "/horizon/switch?to=panorama")
+        time.sleep(2.5)
+        _, h = srv.call("GET", "/horizon")
+        out["panoramaOpen"] = {k: (h or {}).get(k) for k in ("open", "view")}
+        expect("upPanorama", "KEYCODE_VOLUME_UP", 0)
+        expect("downPanorama", "KEYCODE_VOLUME_DOWN", 0)
+        out["panoramaPng"] = dev.screencap("volume-zoom-panorama")[0]
+        srv.call("POST", "/horizon/switch?to=map")
+        time.sleep(1.5)
+    finally:
+        try:
+            close_settings(srv)
+            srv.call("POST", "/horizon/switch?to=map")
+            if before is not None:
+                srv.call("POST", f"/settings?volumeKeysZoom={int(bool(before))}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] volume-zoom cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    return {"ok": not errors, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T471
 
 if __name__ == "__main__":
     main()
