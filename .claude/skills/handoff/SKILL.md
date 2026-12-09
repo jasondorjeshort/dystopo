@@ -23,21 +23,23 @@ resume pointers and the stream's extra sections are this project's.
 
 ## Steps
 
-1. When the usage gate denied a launch, read `hold.md` beside this file first (the `wave` skill,
-   Coordinator rules, wins where the two differ). Gather: `git -C <main checkout> status -sb`, `git log --oneline -8`, `git branch -r --list 'origin/task/*'`, the open rows of
-   `docs/findings/README.md`, the tasks still in flight (task id, branch head, verdict so far), and what
-   this session knows that is not yet in a file. Not PIDs, ports, emulator serials or agent ids: they
+1. When the usage gate denied a launch, read `hold.md` beside this file first: what follows the
+   handoff depends on the meter, and one row says to report before anything else (the `wave` skill,
+   Coordinator rules, wins where the two differ). Gather: `git -C <main checkout> status -sb`, `git log --oneline -8`,
+   `git log -1 --format='%h %cs' -- docs/HANDOFF.md docs/handoff/` (the last handoff change; its
+   distance from `HEAD` and from today is the staleness), the open findings
+   (`node .claude/hooks/queue-list.js findings --status open --json`), and what this session knows that is not yet in a file.
+   Also `git branch -r --list 'origin/task/*'` and the tasks still in flight (task id, branch head,
+   verdict so far). Not PIDs, ports, emulator serials or agent ids: they
    die with the session and are one machine's; `out/coordinator-pids.txt` (gitignored) is their
    only record, and the handoff says at most that a server is wanted (owner, 2026-10-17).
-   `git log -1 --format='%h %cs' -- docs/handoff/<stream>.md` gives the stream's last change; its distance
-   from `HEAD` and from today is the staleness. A claim about the state of another repository or
-   checkout (for example "<sha> in `../<dir>` is held, not pushed") is re-checked against that
-   repository in the same sitting before it is written: `git -C <path> ls-remote --heads origin`
-   compared with `git -C <path> merge-base --is-ancestor <sha> <remote-sha>`. The Updated line dates
-   the stream, not the claims it carries forward. The ADR scan:
-   `grep -rh "^- Prediction, check by" docs/design/decisions/ | grep -v " Outcome " | grep -oE "[0-9]{4}-[0-9]{2}-[0-9]{2}" | sort | head -1`;
-   a date on or before today, or a `FAIL` or `SKIP` fitness line in the last hook-test run, puts
-   "triage (the scan)" in Next.
+   With `D=docs/hatchery/decisions` where `! git remote | grep -qx hatchery && ! grep -rqE "^Hatchery base: [0-9a-f]{7,40}" docs/design/decisions/`, else `D=docs/design/decisions` (the `adr` skill's test):
+   `grep -rh "^- Prediction, check by" $D/ | grep -v " Outcome " | grep -oE "[0-9]{4}-[0-9]{2}-[0-9]{2}" | sort | head -1`;
+   a date on or before today, or a `FAIL` or `SKIP` fitness line in the last test run, puts
+   "triage (the scan)" in Next. A claim about the state of another repository or checkout (for
+   example "<sha> in `../<dir>` is held, not pushed") is re-checked against that repository in the
+   same sitting before it is written: `git -C <path> ls-remote --heads origin`
+   compared with `git -C <path> merge-base --is-ancestor <sha> <remote-sha>`. The Updated line dates the file, not the claims it carries forward.
    When the reader of a `hatchery-update` branch (`.claude/hooks/update-branch-state.js`, ADR
    0038) reads it `staged`, `in progress`, `prepared`, `stopped` or `unread` (a reader that fails
    while the branch exists counts as `unread`), the `base-updates` stream's Next carries one line: "an update from the base is
@@ -70,7 +72,7 @@ resume pointers and the stream's extra sections are this project's.
    conflict on a stream file, as one bullet: it is how a session learns a parallel session exists.
 
    ## Next
-   Ordered, 3-7 items, each one brief's worth. Name the kind of agent when it is obvious.
+   Ordered, 3-7 items, each actionable in a single brief. Name the agent when it is obvious.
 
    ## For the owner (optional)
    The detail behind the Waiting: line (anything humans see or touch, accounts, devices). Never a
@@ -98,8 +100,7 @@ resume pointers and the stream's extra sections are this project's.
 
 ## Rules
 
-- Never write procedure, rationale or history here. The log in `docs/PLANNING.md` has the history;
-  ADRs have the why; skills have the steps.
+- Never write procedure, rationale, or history here. Git log has the history; ADRs have the why.
 - Once step 5 has committed, the session can end: a brainstorm does not need it kept open, and a
   fresh session runs `/brainstorm` as well.
 - Public places only; local pack names are aliases (the `wave` skill, Coordinator rules, Privacy at the coordinator too).

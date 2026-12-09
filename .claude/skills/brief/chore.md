@@ -18,6 +18,13 @@ A commit (when the commands hold one): its message is a file (the brief's, or on
 and report the HIT lines' class and place, never the matched text. Push only what a command above pushes: a skill's
 name is not a request to push.
 
+An update from the base (the `update-from-hatchery` skill) runs in a worktree the coordinator cuts
+on branch `hatchery-update` (worktree paths: `docs/reference/machines.md`), never in the main
+checkout, since git-guard refuses a subagent's commit on `main` (`.claude/project/git.md`): the
+chore commits step 10 on that branch, pushes and merges nothing, and reports the branch tip; the
+coordinator takes it by the skill's step 2, state `prepared` (the `--ff-only` merge), then removes
+the worktree and the branch.
+
 Do not touch: <paths, servers, emulators, ports that belong to others>. Stop only processes you
 started, by PID (record them in <file>) or emulator serial.
 
