@@ -778,6 +778,7 @@ object AreaDownload {
             if (j.cells != null) OnlineService.get(app).cells.flush(sync = true)
             Areas.cellWalkEnded(j.id) // T443c: the summary written into the want
             if (j.auto != null) RefreshCount.flush() // T443d: the day's count with the run's end
+            if (j.state == "done") AutoRefresh.finished(j.id) // T443d: a whole area waits for no later day (Update now's end)
             saveFetched(j)
             val resumed = j.resumedFrom != null || j.cells?.continuing == true
             val counted = if (j.cells != null && j.state == "done" && j.part == null && !j.raise && !j.demOnly) Areas.get(j.id)?.let { Areas.countBytes(it) } else null // T443b: held tiles are not visited

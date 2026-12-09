@@ -450,8 +450,8 @@ internal class Coalescer(private val execute: (Runnable) -> Unit, private val ru
  *   not chosen here.
  * - **What it plans**: area wants held whole (state `done`), not a pack's, an opaque one's, a sky view's kept read, one in parts or
  *   with a raise of detail, nor one whose resumes stopped at the public source's cap (T464's follow-up: it waits for its tap). An
- *   unfinished download is a tap's and the resume check's. The packs' wants are passed so their coverage is subtracted (a pack's
- *   own update is T443k's step). The focus is the want under the map's centre.
+ *   unfinished download is a tap's and the resume check's. The packs' wants (those not switched off) are passed so their coverage
+ *   is subtracted (a pack's own update is T443k's step). The focus is the want under the map's centre.
  * - **A day at a time** (the owner): once today's bytes reach the limit the download stops after the cells in flight and the area
  *   stays whole at its versions; the run then waits for the next local day ([TRIGGER_MIDNIGHT] while the app stays open, else the
  *   next opening). [days] gives each area's "Updating over about N days" ([RefreshCount.daysLine]); its Update now is a tap, uncounted.
@@ -496,6 +496,11 @@ object AutoRefresh {
         private set
     @Volatile private var askedReady = false
 
+    /** [id]'s download ended whole (Update now, a tap, the run's own): it waits for no later day. */
+    fun finished(id: String) {
+        if (id in days) days = days - id
+    }
+
     /** The days-left line's areas: those whose refresh waits for a later day, to the days. */
     fun waiting(): Map<String, Int> = days.filterValues { it >= 2 }
 
@@ -535,14 +540,20 @@ object AutoRefresh {
             }
             return end("waiting for the map tiles to be counted", keepRun = true)
         }
+        // The server's versions not known yet (its first answer still to come, or it is unreachable): every cell would look
+        // absent and every fetch fail, so the run waits; asked again in a minute while the app is on screen, else at the next opening.
+        val source = fetcher.serverKey
+        if (mode == RefreshMode.SERVER && AppSettings.updateAutomatically && fetcher.currentVersions()[source].orEmpty().values.all { it.isEmpty() }) {
+            if (Foreground.started && !planOnly) ResumeCheck.scheduleRefresh(VERSIONS_RETRY_MS, TRIGGER_READY, now + VERSIONS_RETRY_MS)
+            return end("waiting for the server's versions", keepRun = true)
+        }
         val (all, byRecord) = Areas.wantsForRefresh()
         val records = Areas.all().filter { refreshable(it) && it.id !in AreaDownload.queued }
         val recordOf = HashMap<String, Areas.Record>()
         for (rec in records) byRecord[rec.id]?.let { recordOf[it.id] = rec }
-        val wants = all.filter { it.id in recordOf || it.pack != null }
+        val wants = all.filter { it.id in recordOf || (it.pack != null && !it.flags.off) } // a pack switched off covers nothing
         val limit = RefreshCount.limitBytes()
         val used = RefreshCount.usedToday(now)
-        val source = fetcher.serverKey
         val input = RefreshInput(
             wants = wants,
             union = WantUnion(source, AreaDownload.demLo(fetcher.server)),
@@ -612,6 +623,9 @@ object AutoRefresh {
             "job" to AreaDownload.job?.refreshJson(),
         )
     }
+
+    /** How soon a run waiting for the server's versions asks again while the app is on screen. */
+    const val VERSIONS_RETRY_MS = 60_000L
 
     private const val TAG = "DystopoRefresh"
 }
