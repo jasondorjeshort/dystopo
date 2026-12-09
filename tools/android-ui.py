@@ -8611,6 +8611,7 @@ def volume_zoom_step(dev, args):
     srv = DebugServer(port, args.serial)
     errors, out = [], {}
     before = None
+    vol0 = {}
 
     def zoom():
         _, cam = srv.call("GET", "/camera")
@@ -8665,13 +8666,15 @@ def volume_zoom_step(dev, args):
         srv.call("POST", "/settings?volumeKeysZoom=0")
         expect("upOff", "KEYCODE_VOLUME_UP", 0)
         expect("downOff", "KEYCODE_VOLUME_DOWN", 0)
-        out["volumesOff"] = _volume_levels(dev)
+        out["volumesOff"] = _volume_levels(dev)  # the system's to move (reported, not checked: its first press may only show the panel)
         # 4. On, the Panorama in front: the keys are the system's.
         srv.call("POST", "/settings?volumeKeysZoom=1")
         srv.call("POST", "/horizon/switch?to=panorama")
         time.sleep(2.5)
-        _, h = srv.call("GET", "/horizon")
-        out["panoramaOpen"] = {k: (h or {}).get(k) for k in ("open", "view")}
+        _, pano = srv.call("GET", "/panorama")
+        out["panorama"] = {k: (pano or {}).get(k) for k in ("open", "showing")}
+        if out["panorama"].get("open") is not True:
+            errors.append(f"the Panorama is not in front: {out['panorama']}")
         expect("upPanorama", "KEYCODE_VOLUME_UP", 0)
         expect("downPanorama", "KEYCODE_VOLUME_DOWN", 0)
         out["panoramaPng"] = dev.screencap("volume-zoom-panorama")[0]
@@ -8683,6 +8686,9 @@ def volume_zoom_step(dev, args):
             srv.call("POST", "/horizon/switch?to=map")
             if before is not None:
                 srv.call("POST", f"/settings?volumeKeysZoom={int(bool(before))}")
+            for name, stream in (("music", 3), ("ring", 2)):  # the keys the system took (off, the Panorama) moved them
+                if vol0.get(name) is not None:
+                    dev.shell("cmd", "media_session", "volume", "--stream", str(stream), "--set", str(vol0[name]), check_ok=False)
         except Exception as e:  # reported by the checks above; never raised over the result
             print(f"[ui] volume-zoom cleanup: {type(e).__name__}: {e}", file=sys.stderr)
         if not was_running:
