@@ -224,7 +224,11 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
             f.writeText(name + "\n")
         }
 
-        /** T342: the list beside [ACTIVE_FILE] of the maps that are off and named by no area record, one name a line. */
+        /**
+         * T342: the list beside [ACTIVE_FILE] of the maps that are off, one name a line. T444c (spec §3): every off map (its want's
+         * `off`, written by `PackManager.setOff` and at the import), so a build before the want store, which reads only this file
+         * and the records it cannot see under the stubs, keeps it off too.
+         */
         const val OFF_FILE = "off"
 
         /** T342: the names in [OFF_FILE]; empty when there is none. */
@@ -242,7 +246,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
             f.writeText(next.sorted().joinToString("\n", postfix = "\n"))
         }
 
-        /** T342: every map that is off: those in [OFF_FILE] and those an area record marks off. */
+        /** T342: every map that is off: those in [OFF_FILE] and those an area record marks off (T444c: a pack want in `wants.json`). */
         fun offNames(roots: List<File>): Set<String> =
             storedOff(roots) + roots.firstOrNull()?.let { io.github.jasondorjeshort.dystopo.app.areas.offPacksIn(File(it, io.github.jasondorjeshort.dystopo.app.areas.Areas.DIR)) }.orEmpty()
 

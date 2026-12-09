@@ -514,6 +514,7 @@ object OfflineMapList {
         // T413: only its elevation is behind (its vector tiles held), so an earlier whole-area run's stop and its reason are past
         val behind = r.id in i.elevationBehind && raise == null && r.opaque == null && olderFrom != null
         val (state, tone) = when {
+            r.opaque != null && Areas.detailsLost(r) -> SAVED to Tone.PLAIN // T444c: a stub adopted after the store was lost keeps its tiles
             r.opaque != null -> NEEDS_NEWER to Tone.BAD
             lowering != null -> LOWERING to Tone.BUSY // T386
             job != null && raise != null -> percentWord(ADDING_DETAIL, job.percent) to Tone.BUSY // T386
@@ -538,8 +539,8 @@ object OfflineMapList {
         val detail = ArrayList<String>()
         val actions = ArrayList<String>()
         if (r.opaque != null) {
-            detail += NeedsNewerApp.USER_SENTENCE
-            detail += r.opaque.reason
+            if (Areas.detailsLost(r)) detail += Areas.DETAILS_LOST // T444c
+            else { detail += NeedsNewerApp.USER_SENTENCE; detail += r.opaque.reason }
             detail += areaDetailLines(r.area)
             actions += SHOW_ON_MAP
             actions += REMOVE

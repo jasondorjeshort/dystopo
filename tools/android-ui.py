@@ -4043,7 +4043,34 @@ def part_upgrade(args):
         return {"ok": all(checks.values()), "checks": checks, "tracks": tracks, "states": states, "routes": rows, "png": r.get("png"), "store": store,
                 **({} if all(checks.values()) else {"error": "lost in the upgrade: " + ", ".join(k for k, v in checks.items() if not v)})}
 
-    for name, fn in (("install-previous", old), ("create-data", data), ("install-new", upgrade), ("survived", survived)):
+    # T444c: the want store's import at the upgrade. Offline maps read by taps (a release build has no debug routes) after the
+    # data is made and after the upgrade, frames `upgrade-offline-before` and `upgrade-offline-after`: every line the old build
+    # listed without a figure in it (the rows' names, words and lines; sizes and progress may move) is listed again.
+    def offline_rows(frame):
+        dev.tap_text(PACKS_CHIP, timeout=10)
+        time.sleep(2.5)
+        nodes = dev.nodes()
+        png = dev.screencap(frame)[0]
+        texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
+        close_sheet(dev)
+        return texts, png
+
+    def offline_before():
+        st["offline"], png = offline_rows("upgrade-offline-before")
+        ok = bool(re.search(r"Your areas|Offline maps", " ".join(st["offline"])))
+        return {"ok": ok, "rows": st["offline"][:40], "png": png, **({} if ok else {"error": "Offline maps did not open"})}
+
+    def offline_after():
+        texts, png = offline_rows("upgrade-offline-after")
+        moving = {"Downloading", "Waiting", "Paused", "Updating", "Building", "Saved", "Update queued"}
+        lost = [t for t in st.get("offline") or [] if t not in texts and not re.search(r"\d", t) and t not in moving]
+        ok = bool(texts) and not lost
+        return {"ok": ok, "rows": texts[:40], "lost": lost, "png": png,
+                **({} if ok else {"error": f"Offline maps lost lines at the upgrade: {lost[:5]}"})}
+    # end T444c
+
+    for name, fn in (("install-previous", old), ("create-data", data), ("offline-before", offline_before), ("install-new", upgrade),
+                     ("survived", survived), ("offline-after", offline_after)):
         if not run.step(name, fn):
             break
     run.step("alive", lambda: alive_and_clean(dev))

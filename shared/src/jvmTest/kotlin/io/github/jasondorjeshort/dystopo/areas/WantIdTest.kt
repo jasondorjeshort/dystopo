@@ -38,7 +38,7 @@ class WantIdTest {
             val folded = records.filter { it.opaque == null && it.pack != null }.groupBy { it.pack }.values.map { g -> g.maxBy { it.createdAt } }
             for (r in records.filter { it.opaque != null || it.pack == null } + folded) assertTrue(r.id in view, "${r.name} ($release), import")
         }
-        assertEquals(47, checked) // 21 of v0.1.54 and 18 of v0.1.53 (the opaque one by its own id), 5 of v0.1.13 and 3 of v0.1.10
+        assertEquals(51, checked) // 4 of v0.1.55 (T444c), 21 of v0.1.54 and 18 of v0.1.53 (the opaque one by its own id), 5 of v0.1.13 and 3 of v0.1.10
         // Kept although their stored shape computes another id: the three wide peak reads and the hand-written pack id.
         assertEquals(WantFixtures.idNotReproduced.size, WantFixtures.migrate("v0.1.53").counters.idsNotRecomputable)
         assertEquals(WantFixtures.idNotReproduced.size, WantFixtures.migrate("v0.1.54").counters.idsNotRecomputable) // wave 54's three recompute
