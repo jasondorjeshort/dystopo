@@ -233,8 +233,21 @@ object Storage {
             "freeBytes" to app.cacheDir.usableSpace,
             "stores" to stores,
             "lastClear" to lastClear,
+            "refresh" to refreshJson(), // T443d
         )
     }
+
+    // T443d
+    /**
+     * T443d: `GET /storage` `refresh`, the screen's "Keep offline maps up to date" and "Background updates up to": `keepMapsUpToDate`
+     * (`auto`, `tap`), `backgroundUpdatesMb` (0: Unlimited) with its `choicesMb`, and the day's count ([io.github.jasondorjeshort.dystopo.app.areas.RefreshCount.json]:
+     * `usedTodayBytes`, `limitBytes`, `resetsAt`, `line` as drawn).
+     */
+    fun refreshJson(): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "keepMapsUpToDate" to AppSettings.KEEP_MAPS_UP_TO_DATE.value, "backgroundUpdatesMb" to AppSettings.BACKGROUND_UPDATES_MB.value,
+        "choicesMb" to AppSettings.BACKGROUND_UPDATE_CHOICES_MB,
+    ) + io.github.jasondorjeshort.dystopo.app.areas.RefreshCount.json()
+    // end T443d
 
     @Volatile var lastClear: Map<String, Any?>? = null
         private set

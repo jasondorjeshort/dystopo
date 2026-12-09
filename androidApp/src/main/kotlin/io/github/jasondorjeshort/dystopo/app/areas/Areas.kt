@@ -927,6 +927,12 @@ object Areas : VersionPins {
     }
     // end T443c
 
+    // T443d
+    /** T443d: the wants of the store now and each record id to the want it shows (the opening's refresh plans over them); empty in a legacy read. */
+    fun wantsForRefresh(): Pair<List<io.github.jasondorjeshort.dystopo.areas.Want>, Map<String, io.github.jasondorjeshort.dystopo.areas.Want>> =
+        if (legacy) emptyList<io.github.jasondorjeshort.dystopo.areas.Want>() to emptyMap() else book.store.wants to wantMemo
+    // end T443d
+
     /** Pins or unpins [id]; unpinned tiles rejoin the cache's LRU order (and go first when it is over its cap). */
     fun pin(id: String, on: Boolean): Record {
         val r = get(id) ?: throw NoSuchElementException("no area '$id'")

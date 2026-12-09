@@ -763,6 +763,28 @@ object AppSettings {
     const val KEY_VOLUME_KEYS_ZOOM = "volumeKeysZoom"
     val VOLUME_KEYS_ZOOM = flag(KEY_VOLUME_KEYS_ZOOM, false, synced = true)
     // end T471
+    // T443d (ADR 0060's refresh settings; the owner, 2026-11-11): "Keep offline maps up to date", `auto` (Automatically, the
+    // owner's default) or `tap` (Only when I tap Update), and "Background updates up to", the day's limit of automatic work in MB
+    // (250, 500, 1024 the default, 2048, 5120, or 0 for Unlimited; `unlimited` reads as 0). Synced (ADR 0033: two keys added); a
+    // stored value this build does not know reads as the default. Rows: the Storage screen (`storage/StorageScreen.kt`); the
+    // opening's refresh reads them (`areas/ResumeCheck.kt`, AutoRefresh), the day's counter is `areas/RefreshCount.kt`.
+    const val KEY_KEEP_MAPS_UP_TO_DATE = "keepMapsUpToDate"
+    const val KEY_BACKGROUND_UPDATES_MB = "backgroundUpdatesMb"
+    const val UPDATE_AUTO = "auto"
+    const val UPDATE_TAP = "tap"
+    val UPDATE_MODES = listOf(UPDATE_AUTO, UPDATE_TAP)
+    /** The "Background updates up to" choices in MB, in the chips' order; 0 is Unlimited. */
+    val BACKGROUND_UPDATE_CHOICES_MB = listOf(250, 500, 1024, 2048, 5120, 0)
+    const val DEFAULT_BACKGROUND_UPDATES_MB = 1024
+    val KEEP_MAPS_UP_TO_DATE = add(Setting(KEY_KEEP_MAPS_UP_TO_DATE, UPDATE_AUTO, true, Setting.Type.STRING,
+        { v -> v.toString().trim().lowercase().takeIf { it in UPDATE_MODES } }, { "$KEY_KEEP_MAPS_UP_TO_DATE must be auto or tap (got $it)" }, { it.takeIf { m -> m in UPDATE_MODES } }))
+    val BACKGROUND_UPDATES_MB = add(Setting(KEY_BACKGROUND_UPDATES_MB, DEFAULT_BACKGROUND_UPDATES_MB, true, Setting.Type.INT,
+        { raw -> if (raw.toString().trim().lowercase() == "unlimited") 0 else ((raw as? Number)?.toDouble() ?: raw.toString().trim().toDoubleOrNull())?.takeIf { it.isFinite() && it.toInt().toDouble() == it && it.toInt() in BACKGROUND_UPDATE_CHOICES_MB }?.toInt() },
+        { "$KEY_BACKGROUND_UPDATES_MB must be one of ${BACKGROUND_UPDATE_CHOICES_MB.joinToString(", ")} MB, 0 or unlimited for no limit (got $it)" },
+        { it.takeIf { mb -> mb in BACKGROUND_UPDATE_CHOICES_MB } }))
+    /** "Keep offline maps up to date: Automatically". */
+    val updateAutomatically: Boolean get() = KEEP_MAPS_UP_TO_DATE.value == UPDATE_AUTO
+    // end T443d
 }
 
 /**

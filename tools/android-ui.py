@@ -3605,8 +3605,8 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
 
@@ -3900,6 +3900,7 @@ def part_features(args):
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
+                     ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
                      ("horizon-down", lambda: horizon_down_step(dev)),  # T408
@@ -8726,6 +8727,103 @@ def volume_zoom_step(dev, args):
             open_map(dev, *PARADISE, 13)
     return {"ok": not errors, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T471
+
+
+# T443d
+# --- features: the refresh settings on the Storage screen (T443d, ADR 0060's refresh settings) ----------------------------
+REFRESH_ROW = "^Keep offline maps up to date$"  # StorageScreen.KEEP_UP_TO_DATE
+REFRESH_MODES = ("Automatically", "Only when I tap Update")
+LIMIT_ROW = "^Background updates up to$"
+LIMIT_CHOICES = ("250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "Unlimited")
+LIMIT_LINE = r"^\d+(\.\d)? (MB|GB) used today( of (\S+ (MB|GB)))?, resets at midnight$"
+REFRESH_HELPS = (("Keep offline maps up to date", "not refreshed yet"), ("Background updates up to", "never count"))
+
+
+def _refresh_line(dev, nodes):
+    return next((t for t in dev.texts(nodes) if re.match(LIMIT_LINE, t)), None)
+
+
+def _help_popup(dev, nodes, label, needle, shot, out, errors):
+    """The row's help icon tapped: its pop-up's text with [needle], a frame, OK."""
+    icon = dev.find(f"^Help: {re.escape(label)}$", nodes)
+    if not icon:
+        errors.append(f"no help icon on {label}")
+        return
+    dev.tap(icon)
+    time.sleep(1)
+    hn = dev.nodes()
+    text = next((t for t in dev.texts(hn) if needle in t), None)
+    out["help"][label] = text
+    out["frames"][shot] = dev.screencap(shot)[0]
+    if not text:
+        errors.append(f"the {label} help pop-up does not say '{needle}'")
+    ok = dev.find("^OK$", hn)
+    if ok:
+        dev.tap(ok)
+    else:
+        dev.shell("input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+
+
+def refresh_limit_step(dev):
+    """T443d: the release build, by taps: Settings > Data and storage > Storage, scrolled to "Keep offline maps up to date"
+    (Automatically, Only when I tap Update) and "Background updates up to" (its six choices) with the day's line "N MB used
+    today of 1 GB, resets at midnight" (frame `refresh-limit`); 250 MB tapped, the line then "of 250 MB" (frame
+    `refresh-limit-250`); each row's help pop-up (the first says packs are not refreshed yet, the second that taps never
+    count; frames `refresh-limit-help-keep`, `refresh-limit-help-limit`); the limit put back as it was (1 GB by default)."""
+    t0 = time.time()
+    out, errors = {"frames": {}, "help": {}}, []
+    before = None
+    try:
+        close_sheet(dev)
+        nodes = open_settings(dev, "Data and storage", "^Sources$")
+        _n, nodes = scroll_to(dev, "^Storage ›$")
+        dev.tap(dev.find("^Storage ›$", nodes))
+        dev.wait_for(r"^Storage$|^Cache budget|^Keep offline maps up to date$", 10)
+        _n, nodes = scroll_to(dev, REFRESH_ROW, "^Unlimited$")
+        texts = dev.texts(nodes)
+        out["modes"] = [t for t in REFRESH_MODES if t in texts]
+        out["choices"] = [t for t in LIMIT_CHOICES if t in texts]
+        out["line"] = _refresh_line(dev, nodes)
+        _, raster = dev.frame()
+        out["modeFilled"] = chosen(raster, nodes, REFRESH_MODES)
+        out["limitFilled"] = chosen(raster, nodes, LIMIT_CHOICES)
+        before = next((c for c, on in out["limitFilled"].items() if on), None)
+        out["frames"]["rows"] = dev.screencap("refresh-limit")[0]
+        if out["modes"] != list(REFRESH_MODES) or not dev.find(LIMIT_ROW, nodes):
+            errors.append(f"the rows: {out['modes']} {texts[:30]}")
+        if out["choices"] != list(LIMIT_CHOICES):
+            errors.append(f"the choices {out['choices']}")
+        if not out["line"]:
+            errors.append(f"no line matching {LIMIT_LINE}")
+        # 250 MB: the line follows.
+        dev.tap(dev.find("^250 MB$", nodes))
+        n, nodes = dev.wait_for(r"used today of 250 MB, resets at midnight$", 10)
+        out["line250"] = n and n["text"]
+        out["frames"]["limit250"] = dev.screencap("refresh-limit-250")[0]
+        if not n:
+            errors.append(f"after 250 MB the line reads {_refresh_line(dev, dev.nodes())!r}")
+        for (label, needle), shot in zip(REFRESH_HELPS, ("refresh-limit-help-keep", "refresh-limit-help-limit")):
+            _n, nodes = scroll_to(dev, REFRESH_ROW, "^Unlimited$")
+            _help_popup(dev, nodes, label, needle, shot, out, errors)
+    except Exception as e:  # reported like Run.step does, after the restore
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:  # the limit as it was (the default 1 GB when it read none)
+            back = before or "1 GB"
+            _n, nodes = scroll_to(dev, REFRESH_ROW, "^Unlimited$")
+            dev.tap(dev.find(f"^{re.escape(back)}$", nodes))
+            time.sleep(1)
+            out["restored"] = _refresh_line(dev, dev.nodes())
+        except Exception as e:
+            errors.append(f"restore: {type(e).__name__}: {e}")
+        close_sheet(dev)
+        close_sheet(dev)
+    out["seconds"] = round(time.time() - t0, 1)
+    png = out["frames"].get("rows")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
+# end T443d
+
 
 if __name__ == "__main__":
     main()

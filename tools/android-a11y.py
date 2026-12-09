@@ -2112,6 +2112,70 @@ SCREENS = SCREENS + [("area-refreshing", scr_area_refreshing, end_area_refreshin
 # end T443c
 
 
+# T443d: the Storage screen scrolled to its two refresh rows ("Keep offline maps up to date", "Background updates up to" with its
+# six choices and the day's line); end_storage_refresh closes it.
+REFRESH_ROWS_TEXTS = ("Keep offline maps up to date", "Unlimited")
+
+
+def scr_storage_refresh(c):
+    c.srv.ok("POST", "/storage/ui?open=1")
+    time.sleep(1.5)
+    scroll_to_whole(c, REFRESH_ROWS_TEXTS)
+
+
+def end_storage_refresh(c):
+    c.srv.call("POST", "/storage/ui?open=0")
+
+
+# T443d: the Offline maps row of an area whose automatic refresh goes on over days: area-refreshing's fixture (an area around
+# Paradise kept as tiles from the Rainier pack's tiles, half its cells older), then the opening's refresh planned with nothing
+# started (`POST /areas/refresh?now=1&start=0&asServer=1`) under a debug limit of about a third of its bytes, so the row reads
+# "Updating over about N days" with Update now; end_area_refresh_waiting puts the limit back and removes the area.
+def scr_area_refresh_waiting(c):
+    pack = paradise_pack(c)
+    if not pack:
+        raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
+    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, updating"), timeout=120.0) or {}
+    c.waiting_area = seeded.get("id")
+    if not c.waiting_area:
+        raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
+    cells = ((c.srv.ok("GET", f"/areas/cells?id={c.waiting_area}", timeout=60.0) or {}).get("cells") or {}).get("cells") or 0
+    if cells < 2:
+        raise RuntimeError(f"the area has {cells} cells (is the cell ledger ready?)")
+    c.srv.ok("POST", f"/areas/fixture/older?id={c.waiting_area}&cells={cells // 2}", timeout=60.0)
+    planned = c.srv.ok("POST", "/areas/refresh?now=1&start=0&asServer=1&limitBytes=0", timeout=60.0) or {}
+    total = (((planned.get("check") or {}).get("plan") or {}).get("automatic") or {}).get("bytes") or 0
+    if total < 3:
+        raise RuntimeError(f"nothing planned for the area: {json.dumps(planned.get('check'))[:400]}")
+    planned = c.srv.ok("POST", f"/areas/refresh?now=1&start=0&asServer=1&limitBytes={max(1, total // 3)}", timeout=60.0) or {}
+    row_id = "area:" + c.waiting_area
+    c.srv.ok("POST", "/packs/ui?show=true")
+
+    def row():
+        rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
+        return next((r for r in rows if r.get("id") == row_id), None) or {}
+    if not row().get("detailOpen"):
+        c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(row_id))
+    time.sleep(2.0)
+    r = row()
+    if not any(str(t).startswith("Updating over about") for t in r.get("detail") or []) or "Update now" not in (r.get("actions") or []):
+        raise RuntimeError(f"the row does not read Updating over about N days with Update now: {json.dumps(r)[:400]} {json.dumps(planned.get('days'))[:200]}")
+
+
+def end_area_refresh_waiting(c):
+    c.srv.call("POST", "/areas/refresh?limitBytes=0")
+    aid = getattr(c, "waiting_area", None)
+    if aid:
+        c.srv.call("DELETE", f"/areas/{aid}")
+    c.waiting_area = None
+    c.srv.call("POST", "/packs/ui?show=false")
+
+
+SCREENS = SCREENS + [("storage-refresh", scr_storage_refresh, end_storage_refresh, "screen"),
+                     ("area-refresh-waiting", scr_area_refresh_waiting, end_area_refresh_waiting, "screen")]
+# end T443d
+
+
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
         for n in w.get("merged") or []:

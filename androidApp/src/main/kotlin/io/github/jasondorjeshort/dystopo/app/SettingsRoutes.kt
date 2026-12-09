@@ -111,6 +111,11 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   T471: `volumeKeysZoom=1|0` (default off: "Volume keys zoom the map", Settings › Map options), synced as
  *   `app.volumeKeysZoom` `on`/`off`: with it on and the map in front, volume up zooms in one level and down one out
  *   (`map/VolumeKeyZoom.kt`); the next key press reads it. `GET /camera` › `zoom` shows the effect.
+ *   T443d: `keepMapsUpToDate=auto|tap` (default auto: "Keep offline maps up to date", Automatically or Only when I tap
+ *   Update) and `backgroundUpdatesMb=250|500|1024|2048|5120|0` (default 1024; 0 or `unlimited`: Unlimited; "Background updates
+ *   up to"), both on the Storage screen, synced as `app.keepMapsUpToDate` and `app.backgroundUpdatesMb`: the opening's automatic
+ *   refresh of offline maps and its day's limit (`areas/ResumeCheck.kt`, AutoRefresh); read at the next opening or check.
+ *   `GET /areas/refresh` and `GET /storage` › `refresh` show them with the day's count. end T443d
  *   T248: the keys with one stored value each are the registry's ([AppSettings.PLAIN], one line per setting: parsed,
  *   refused, stored, reported and synced from that line); the others are [COMPOSITE_KEYS], each with its code here.
  * - `POST /settings/ui?open=1|0`: opens or closes the settings sheet ([SettingsSheet]); opening keeps the page shown.
