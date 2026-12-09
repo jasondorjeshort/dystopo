@@ -666,4 +666,63 @@ class OfflineMapListTest {
         assertEquals(378_472L, L.rows(L.Inputs(records = listOf(r))).first().bytes)
     }
     // end T421
+
+    // T443c
+    @Test
+    fun anAreaHalfRefreshedSaysHowManyPlacesAreCurrent() {
+        val r = rec("a0001", null, 1, "Paradise")
+        val half = io.github.jasondorjeshort.dystopo.areas.CurrentCells(12, 40)
+        // An Update cut short at half: Update available (it is older), and the places current.
+        val stopped = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = mapOf(r.id to half))).single()
+        assertEquals(L.UPDATE_AVAILABLE, stopped.state)
+        assertTrue("12 of 40 places current" in stopped.detail, stopped.detail.toString())
+        assertTrue(stopped.detail.indexOf(OLDER_NOTE) < stopped.detail.indexOf("12 of 40 places current"), "after the older line")
+        assertEquals(L.UPDATE, stopped.actions.firstOrNull { it == L.UPDATE })
+        // While it runs: the Update's word and the same line, from no place current on.
+        val running = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = mapOf(r.id to io.github.jasondorjeshort.dystopo.areas.CurrentCells(0, 40)), areaJob = L.AreaJob(r.id, true, 3.0, isNew = false))).single()
+        assertEquals("Updating 3%", running.state)
+        assertTrue("0 of 40 places current" in running.detail, running.detail.toString())
+        // No line when every place is current, when none is and nothing runs, for a first download, or without a summary.
+        for (c in listOf(io.github.jasondorjeshort.dystopo.areas.CurrentCells(40, 40), io.github.jasondorjeshort.dystopo.areas.CurrentCells(0, 40), null)) {
+            val row = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = listOfNotNull(c?.let { r.id to it }).toMap())).single()
+            assertTrue(row.detail.none { it.endsWith("places current") }, "$c: ${row.detail}")
+        }
+        assertNull(L.refreshingLine(io.github.jasondorjeshort.dystopo.areas.CurrentCells(0, 40), L.AreaJob(r.id, true, 3.0, isNew = true)), "a first download")
+        assertEquals("1 of 2 places current", L.placesCurrentLine(1, 2))
+    }
+
+    @Test
+    fun aWalksSummaryStartsFromTheWantAndMovesACellAtEachCellsEnd() {
+        val src = "10.0.2.2_8765"
+        val cells = io.github.jasondorjeshort.dystopo.areas.Cells.of(src, "osm", io.github.jasondorjeshort.dystopo.areas.TileCover.byZoom(box, 14..14, 0))
+        val m = cells.size
+        assertTrue(m > 4, "$m cells")
+        val now = mapOf("osm" to "o.2")
+        val held = { s: io.github.jasondorjeshort.dystopo.areas.CellVersionSummary -> s.sources.getValue(src).getValue("osm").map { it.version to it.cells } }
+        // A want with no summary (made from a v0.1.54 record): one version over its cells, given to fromProgress.
+        val keyless = mapOf<String, Any?>("versions" to mapOf(src to mapOf("osm" to "o.1")))
+        val start = Areas.cellSummaryAtStart(keyless, cells, src, mapOf("osm" to "o.1"), now, emptyMap())
+        assertEquals(listOf("o.1" to m), held(start))
+        // Cells another area made whole at the new version, present for this one too: counted current from the start.
+        val two = Areas.cellSummaryAtStart(keyless, cells, src, mapOf("osm" to "o.1"), now, mapOf("osm" to 2))
+        assertEquals(listOf("o.1" to m - 2, "o.2" to 2), held(two))
+        // Each cell's end moves one cell from its version before (or the oldest other one) to the new.
+        var s = two
+        s = Areas.cellMovedTo(s, src, "osm", "o.1", "o.2")
+        s = Areas.cellMovedTo(s, src, "osm", null, "o.2")
+        assertEquals(listOf("o.1" to m - 4, "o.2" to 4), held(s))
+        assertEquals(io.github.jasondorjeshort.dystopo.areas.CurrentCells(4, m), s.current(src, now))
+        assertEquals(listOf("osm"), s.older(src, now))
+        // A walk resumed: the summary kept (its counts add up) and the cells present now agree with it.
+        val kept = mapOf<String, Any?>(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to s.json())
+        assertEquals(held(s), held(Areas.cellSummaryAtStart(kept, cells, src, mapOf("osm" to "o.1"), now, mapOf("osm" to 4))))
+        // Every cell moved: one version, current; nothing more moves.
+        repeat(m) { s = Areas.cellMovedTo(s, src, "osm", null, "o.2") }
+        assertEquals(listOf("o.2" to m), held(s))
+        assertEquals(emptyList(), s.older(src, now))
+        // A shape changed under a summary (its counts no longer add up): one version again over the cells walked.
+        val wrong = mapOf<String, Any?>(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to io.github.jasondorjeshort.dystopo.areas.CellVersionSummary(mapOf(src to mapOf("osm" to listOf(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held("o.1", 3))))).json())
+        assertEquals(listOf("o.1" to m), held(Areas.cellSummaryAtStart(wrong, cells, src, mapOf("osm" to "o.1"), now, emptyMap())))
+    }
+    // end T443c
 }

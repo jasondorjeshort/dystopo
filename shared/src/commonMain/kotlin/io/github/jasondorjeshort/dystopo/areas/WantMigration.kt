@@ -165,13 +165,19 @@ object WantView {
      * The record keys that are fetching state, carried in the want's `progress` (with every record key nothing maps). T443h:
      * and the want's own keys no record shows ([WANT_ONLY_KEYS]), so [toRecord] never puts them in a record's `extra`.
      */
-    val PROGRESS_KEYS = setOf("state", "source", "bytes", "estimateBytes", "tiles", "error", "downloadMs", "versions", "cursor", "cancelled", "autoResume", "parts", CellVersionSummary.KEY)
+    val PROGRESS_KEYS = setOf("state", "source", "bytes", "estimateBytes", "tiles", "error", "downloadMs", "versions", "cursor", "cancelled", "autoResume", "parts", CellVersionSummary.KEY, LAST_FETCHED_AT)
+
+    /**
+     * T443c (T443j's follow-up): the want's real last download, the newest fetched-at the ledger was given for a cell of its own
+     * walk (milliseconds); absent until a walk by cell made one whole (the readers then take the record's estimate).
+     */
+    const val LAST_FETCHED_AT = "lastFetchedAt"
 
     /**
      * T443h: `progress` keys of the want alone (the per-cell summary, [CellVersionSummary.KEY]): no record carries them, so a
      * write of the record over its want ([fromRecord] with an existing want) keeps the want's (the critic's objection 6).
      */
-    val WANT_ONLY_KEYS = setOf(CellVersionSummary.KEY)
+    val WANT_ONLY_KEYS = setOf(CellVersionSummary.KEY, LAST_FETCHED_AT)
 
     /** [progress] with [from]'s [WANT_ONLY_KEYS] kept. */
     private fun keepWantOnly(progress: Map<String, Any?>, from: Want): Map<String, Any?> =
@@ -356,9 +362,9 @@ object WantStubs {
     /** `areas.json` under the stubs: no record. */
     fun mainText(): String = MiniJson.encode(linkedMapOf("version" to 1, "areas" to emptyList<Any?>()))
 
-    /** `areas2.json`: every want's stubs, with the store's save count. */
-    fun siblingText(store: WantStore): String =
-        MiniJson.encode(linkedMapOf("version" to 2, SAVE_COUNT to store.saveCount, "areas" to store.wants.flatMap { of(it) }))
+    /** `areas2.json`: every want's stubs, with the store's save count. T443c: [versionMaps] gives each want's maps (one stub each). */
+    fun siblingText(store: WantStore, versionMaps: (Want) -> List<Map<String, Map<String, String>>> = { listOf(it.versions) }): String =
+        MiniJson.encode(linkedMapOf("version" to 2, SAVE_COUNT to store.saveCount, "areas" to store.wants.flatMap { of(it, versionMaps(it)) }))
 }
 
 /** T444 (spec §5): a pack file on the phone as its header gives it: its box and its archives' zooms. */

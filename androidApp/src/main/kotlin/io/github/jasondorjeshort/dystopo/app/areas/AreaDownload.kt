@@ -757,6 +757,7 @@ object AreaDownload {
             j.finishedAt = System.currentTimeMillis()
             // T443b: the ledger's records reach the file before the record's cursor does; the fetched tiles are kept for the next run
             if (j.cells != null) OnlineService.get(app).cells.flush(sync = true)
+            Areas.cellWalkEnded(j.id) // T443c: the summary written into the want
             saveFetched(j)
             val resumed = j.resumedFrom != null || j.cells?.continuing == true
             val counted = if (j.cells != null && j.state == "done" && j.part == null && !j.raise && !j.demOnly) Areas.get(j.id)?.let { Areas.countBytes(it) } else null // T443b: held tiles are not visited
@@ -1372,6 +1373,8 @@ object AreaDownload {
         }
         run.atStart = p.summary()
         run.heldBackAtStart = heldBack
+        // T443c: the want's per-cell summary, moved at each cell's end below (an area's whole manifest only: a part's or a raise's cells are a share)
+        if (j.part == null && !j.raise) Areas.cellWalkStarted(j.id, source, wanted, statuses.filter { it.state == io.github.jasondorjeshort.dystopo.areas.CellState.PRESENT }.groupingBy { it.key.route }.eachCount(), versions)
         j.inPacks.addAndGet(packTiles(statuses, packs)) // T467: held by a map, never fetched (not in any cell's missing tiles)
         // The ledger wins over the cursor: an earlier run's cursor is compared, not followed (for the one wave with both, ADR 0060).
         j.cursor0?.takeIf { it.row != null }?.let { c ->
@@ -1392,7 +1395,9 @@ object AreaDownload {
         val permits = Semaphore(IN_FLIGHT)
         fun finished(c: CellInFlight) {
             if (!c.bad && !run.failedMasks.containsKey(c.key) && !j.cancelled) {
-                ledger.append(CellProgress.completed(c.key, c.version, System.currentTimeMillis()))
+                val at = System.currentTimeMillis()
+                ledger.append(CellProgress.completed(c.key, c.version, at))
+                Areas.cellEnded(j.id, c.key, c.version, at) // T443c: the cell-end call
                 run.completed.incrementAndGet()
             }
             synchronized(open) { while (open.isNotEmpty() && open.first().left.get() <= 0) run.lastDone = open.removeFirst().key }
@@ -1468,7 +1473,9 @@ object AreaDownload {
                             if (!ok) c.bad = true
                             if (!ok && !j.capStopped && !j.cancelled) run.failedMasks.merge(key, Cells.bit(key, x, y)) { a, b -> a or b }
                             if (c.left.decrementAndGet() == 0 && !c.bad && !run.failedMasks.containsKey(key) && !j.cancelled) {
-                                ledger.append(CellProgress.completed(key, c.version, System.currentTimeMillis()))
+                                val at = System.currentTimeMillis()
+                                ledger.append(CellProgress.completed(key, c.version, at))
+                                Areas.cellEnded(j.id, key, c.version, at) // T443c: the cell-end call
                                 run.completed.incrementAndGet()
                             }
                         } finally {

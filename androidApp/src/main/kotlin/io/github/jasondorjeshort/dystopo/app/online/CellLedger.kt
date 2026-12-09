@@ -996,11 +996,14 @@ class CellLedger(
             }
         }
 
-        /** T443j: the phone's [Dater]: every area record kept as tiles (not a map's), its pinned cover ([Areas.pinCover]) and [lastDownloadAt]. */
+        /**
+         * T443j: the phone's [Dater]: every area record kept as tiles (not a map's), its pinned cover ([Areas.pinCover]) and its last
+         * download (T443c: the want's real one, the ledger's fetched-at its walk wrote, `Areas.lastDownloadAt`; else [lastDownloadAt]).
+         */
         fun areasDater(): Dater {
             val areas = io.github.jasondorjeshort.dystopo.app.areas.Areas
             return areaDater(areas.all().filter { it.pack == null }.map { r ->
-                AreaPins(listOf(areas.pinCover(r.heldArea))) to lastDownloadAt(r.createdAt, r.downloadMs, r.cursor?.savedAt)
+                AreaPins(listOf(areas.pinCover(r.heldArea))) to areas.lastDownloadAt(r)
             })
         }
     }
