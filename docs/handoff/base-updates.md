@@ -1,15 +1,15 @@
 # Base updates
 
-Updated: 2026-12-08, after the follow-ups of the update dc4c638..da09e2a merged, by the main session in the main checkout
-Summary: active; updates from the Hatchery base (`update-from-hatchery` skill) and what each leaves for this project
-Resume: ADR 0038 (the base line, the excludes, the departure table), the `update-from-hatchery` and `carry-back` skills.
+Updated: 2026-12-09, at commit 270674cc, by the main session in the main checkout
+Summary: idle; updates from the Hatchery base (`update-from-hatchery` skill) and what each leaves for this project
+Resume: ADR 0038 (the base line, the excludes, the departure table), the `update-from-hatchery`, `carry-back` and `brief` skills (`chore.md` for how an update runs).
 Waiting: the ideas titled `For the base:` kept here; if the base's workshop does not sit beside this checkout, say "list this checkout" once
 
 ## Now
 
-- The base line is da09e2a (update 1a910bb2, the fold bdc34e30). Its follow-ups are merged: the split handoff shape (ADR 0082), `.claude/project/git.md` naming the owner's lists, and the excluded files' rules in the `brief` templates. Nothing of it is left open.
-- Two ideas for the base were filed from this update (`docs/ideas/2026-12-08-for-the-base-*.md`).
+- The base line is 389844a (update 4966e20f, pushed). Its offer is done: two ideas for the base filed (`docs/ideas/2026-12-09-for-the-base-*.md`), and 1851d52e built the two project lines (an update runs on `hatchery-update` in a worktree; the handoff departure shrunk to its real differences).
+- No `hatchery-update` branch exists. The full `test-hooks.js` run was not finished for this update (PV is slow here; UB and WK passed).
 
 ## Next
 
-1. The next update from the base runs at the wave close (`wave` skill, Close step 7).
+1. The next update from the base runs at the wave close (`wave` skill, Close step 7), as a chore in a worktree on `hatchery-update` (`brief` skill, `chore.md`); the coordinator reviews the tip and merges it `--ff-only`.
