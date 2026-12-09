@@ -462,7 +462,7 @@ internal val STORAGE_HELP: List<HelpText> = run {
         HelpText("storage.keepUpToDate", KEEP_UP_TO_DATE, at(KEEP_UP_TO_DATE), show = show) {
             "Automatically: when the app opens, offline maps kept as tiles fetch what your server has changed, up to the " +
                 "day's limit below. Only when I tap Update: nothing is fetched until you tap Update. Maps downloaded " +
-                "whole, such as a country or a region, are not refreshed yet, and with no server set nothing updates by itself."
+                "whole, such as a country, are not refreshed yet, and with no server set nothing updates by itself."
         },
         HelpText("storage.backgroundUpdates", BACKGROUND_UPDATES, at(BACKGROUND_UPDATES), show = show) {
             "The most automatic updates download in a day, on any network. A larger update goes on the next day where " +
