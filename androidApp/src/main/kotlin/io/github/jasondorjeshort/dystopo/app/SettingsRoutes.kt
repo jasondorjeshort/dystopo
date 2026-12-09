@@ -108,6 +108,9 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   T388: `coordinateFormat=dd|dm|dms|utm` (default dd, decimal degrees, never seeded by region), synced as
  *   `app.coordinateFormat`: how every position the app prints reads (the glance view, the long-press card, a waypoint's
  *   panel, `GET /route`'s end `label`); `GET /readout/glance` › `position.text` shows it. Debug JSON stays numeric.
+ *   T471: `volumeKeysZoom=1|0` (default off: "Volume keys zoom the map", Settings › Map options), synced as
+ *   `app.volumeKeysZoom` `on`/`off`: with it on and the map in front, volume up zooms in one level and down one out
+ *   (`map/VolumeKeyZoom.kt`); the next key press reads it. `GET /camera` › `zoom` shows the effect.
  *   T248: the keys with one stored value each are the registry's ([AppSettings.PLAIN], one line per setting: parsed,
  *   refused, stored, reported and synced from that line); the others are [COMPOSITE_KEYS], each with its code here.
  * - `POST /settings/ui?open=1|0`: opens or closes the settings sheet ([SettingsSheet]); opening keeps the page shown.
