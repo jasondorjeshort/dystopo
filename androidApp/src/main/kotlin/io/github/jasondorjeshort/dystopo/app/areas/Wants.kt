@@ -106,7 +106,7 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
         if (frozen) return
         val t0 = System.nanoTime()
         write(store, s.encode(), STEP_STORE)
-        write(sibling, WantStubs.siblingText(s), STEP_STUBS)
+        write(sibling, WantStubs.siblingText(s) { WantBook.stubMaps(it) }, STEP_STUBS) // T443c: one stub per version map
         write(main, WantStubs.mainText(), STEP_MAIN)
         val ms = (System.nanoTime() - t0) / 1_000_000
         saves++
@@ -286,6 +286,24 @@ internal class WantBook(private val random: Random = Random.Default) {
     /** The maps whose want is off (`PackSet.storeOff` lists each, so a downgraded build keeps it off). */
     fun offPacks(): Set<String> = offPacksOf(store)
 
+    // T443c
+    /**
+     * T443c: [values] put in the `progress` of the want [localId] (its own keys no record shows, `WantView.WANT_ONLY_KEYS`: the
+     * per-cell summary and the last fetched-at, which the walk writes at a cell's end); whether it changed (the save count then one more).
+     */
+    fun setWantOnly(localId: String, values: Map<String, Any?>): Boolean {
+        var changed = false
+        val out = store.wants.map { w ->
+            if (w.id != localId || w.opaque != null) w else {
+                val p = w.progress + values
+                if (p == w.progress) w else { changed = true; w.copy(progress = p) }
+            }
+        }
+        if (changed) store = store.copy(wants = out, saveCount = store.saveCount + 1)
+        return changed
+    }
+    // end T443c
+
     companion object {
         /** Spec §7's view as pairs: one record per want that has one; of two pack wants with one content id, the newer. */
         fun view(wants: List<Want>): List<Pair<Want, AreaRecord>> {
@@ -304,6 +322,19 @@ internal class WantBook(private val random: Random = Random.Default) {
         /** The pure record of the app's [r], the same way. */
         fun areaRecordOf(r: Areas.Record): AreaRecord = AreaRecord.parse(MiniJson.parseObject(MiniJson.encode(r.json())))
 
+        /**
+         * T443c (spec §3, "a want holding two versions of one name writes one stub per version map"): [w]'s stubs' version maps:
+         * with a per-cell summary holding a name at two versions or more, one map per version (`CellVersionSummary.versionMaps`: the
+         * first each name's oldest, the record's `versions`; the next the newer ones), each over the want's own `versions` for the
+         * sources the summary does not name; otherwise the want's `versions` alone.
+         */
+        fun stubMaps(w: Want): List<Map<String, Map<String, String>>> {
+            val summary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(w.progress[io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY])
+            if (summary == null || summary.sources.values.none { names -> names.values.any { it.size > 1 } }) return listOf(w.versions)
+            val base = w.versions
+            return summary.versionMaps().map { m -> (base.keys + m.keys).associateWith { src -> base[src].orEmpty() + m[src].orEmpty() } }
+        }
+
         /** The maps whose want in [s] is off. */
         fun offPacksOf(s: WantStore): Set<String> = s.wants.filter { it.flags.off && it.pack != null && it.opaque == null }.mapNotNull { it.pack }.toSet()
 
@@ -319,7 +350,7 @@ internal class WantBook(private val random: Random = Random.Default) {
             },
             "asks" to w.asks.filter { it.reason.stored }.map(Ask::json), "heading" to w.heading?.name?.lowercase(), "flags" to w.flags.json(),
             "state" to (w.progress["state"] ?: w.record?.get("state")), "bounds" to w.bounds.toList(), "maxZoom" to w.maxZoom,
-            "stubs" to WantStubs.of(w).size, "holding" to (w.holding != null), "opaque" to w.opaque?.reason,
+            "stubs" to WantStubs.of(w, stubMaps(w)).size, "holding" to (w.holding != null), "opaque" to w.opaque?.reason, // T443c: per version map
         )
     }
 }

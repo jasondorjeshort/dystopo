@@ -174,4 +174,114 @@ class PinnedVersionsTest {
         assertEquals(0, f.dropUnheld())
         assertTrue(file("h_1/dem/12/$x/$y.png").isFile)
     }
+
+    // T443c
+    /** T443c: the ledger's records the pins read (the phone's per-cell view, [OnlineFetcher.newestHeld]). */
+    private class Ledger {
+        val records = HashMap<io.github.jasondorjeshort.dystopo.areas.CellKey, MutableList<io.github.jasondorjeshort.dystopo.areas.CellRecord>>()
+        fun whole(key: io.github.jasondorjeshort.dystopo.areas.CellKey, version: String, at: Long) {
+            records.getOrPut(key) { ArrayList() }.apply { removeAll { it.version == version }; add(io.github.jasondorjeshort.dystopo.areas.CellRecord(key, version, at)) }
+        }
+        val view = io.github.jasondorjeshort.dystopo.areas.CellVersionView { key -> OnlineFetcher.newestHeld(key, records[key].orEmpty()) }
+    }
+
+    /** Two covers of one area, held at two versions (an area and the corridor over it), read through the ledger's view. */
+    private class TwoPins(val cover: Map<Int, io.github.jasondorjeshort.dystopo.areas.TileSet>, val ledger: Ledger) : VersionPins {
+        var versions = listOf<Map<String, Map<String, String>>>(emptyMap(), emptyMap())
+        override fun pins() = AreaPins(listOf(cover, cover), versions, cells = ledger.view)
+        override fun adopt(source: String, name: String, old: String) {}
+    }
+
+    @Test
+    fun aTileIsServedAtTheNewestVersionItsCellWasMadeWholeAt() {
+        val server = Server(mapOf("dem" to "v.1"))
+        val cache = TileCache(dir, 1L shl 24) { now }.apply { keep = { false } }
+        val f = OnlineFetcher("http://h:1", cache, server::get, clock = { now })
+        val ledger = Ledger()
+        val pins = TwoPins(AreaPins.cover(area), ledger)
+        f.pins = pins
+        val src = f.serverKey
+        val (x, y) = inArea
+        val cell = io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(src, "dem", 12, x, y)
+        f.get("dem", "12/$x/$y.png", fresh = true)
+        pins.versions = listOf(f.currentVersions(), f.currentVersions())
+        ledger.whole(cell, "v.1", 100)
+        server.versions = mapOf("dem" to "v.2")
+        now += OnlineFetcher.VERSION_CHECK_MS
+        f.checkVersions()
+        f.get("dem", "12/$x/$y.png", fresh = true) // one cover refreshed it: its cell made whole at v.2 later
+        pins.versions = listOf(mapOf(src to mapOf("dem" to "v.1")), f.currentVersions())
+        ledger.whole(cell, "v.2", 200)
+        server.versions = mapOf("dem" to "v.3") // the source moves on again: both kept by the covers
+        now += OnlineFetcher.VERSION_CHECK_MS
+        f.checkVersions()
+        assertTrue(file("$src/dem@v.1/12/$x/$y.png").isFile)
+        assertTrue(file("$src/dem@v.2/12/$x/$y.png").isFile)
+        val offline = OnlineFetcher("http://h:1", cache, { throw ConnectFailed("offline") }, clock = { now })
+        offline.pins = pins
+        // The ledger's newer version first (the covers alone list v.1 first).
+        assertTrue(assertIs<Fetch.Hit>(offline.get("dem", "12/$x/$y.png")).bytes.decodeToString().endsWith("@v.2"))
+        assertTrue(offline.cachedOnly("dem", "12/$x/$y.png")!!.decodeToString().endsWith("@v.2"))
+        assertEquals("v.2", offline.servedAt("dem", "12/$x/$y.png")?.get("version"))
+        // The cell made whole at v.1 after v.2 (a pack's area fetched again from an older copy): v.1 is the newest.
+        ledger.whole(cell, "v.1", 300)
+        assertTrue(assertIs<Fetch.Hit>(offline.get("dem", "12/$x/$y.png")).bytes.decodeToString().endsWith("@v.1"))
+    }
+
+    @Test
+    fun dropUnheldFreesACellsOlderVersionOnlyOnceTheCellIsWholeAtANewerOne() {
+        val server = Server(mapOf("osm" to "o.1"))
+        val cache = TileCache(dir, 1L shl 24) { now }.apply { keep = { false } }
+        val f = OnlineFetcher("http://h:1", cache, server::get, clock = { now })
+        val ledger = Ledger()
+        val pins = TwoPins(AreaPins.cover(area), ledger)
+        f.pins = pins
+        val src = f.serverKey
+        val tiles = TileCover.of(area, 14).tiles().map { it.first to it.second }
+        val (ax, ay) = tiles.first()
+        val (bx, by) = tiles.first { (x, y) -> io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(src, "osm", 14, x, y) != io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(src, "osm", 14, ax, ay) }
+        val a = io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(src, "osm", 14, ax, ay)
+        val b = io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(src, "osm", 14, bx, by)
+        for ((x, y) in listOf(ax to ay, bx to by)) f.get("osm", "14/$x/$y.pbf", fresh = true)
+        ledger.whole(a, "o.1", 100)
+        ledger.whole(b, "o.1", 100)
+        pins.versions = listOf(f.currentVersions(), f.currentVersions())
+        server.versions = mapOf("osm" to "o.2")
+        now += OnlineFetcher.VERSION_CHECK_MS
+        f.checkVersions()
+        // An Update cut short at half: cell a refreshed (made whole at o.2), cell b not; the area still records o.1.
+        f.get("osm", "14/$ax/$ay.pbf", fresh = true)
+        ledger.whole(a, "o.2", 200)
+        assertEquals("o.2", f.servedAt("osm", "14/$ax/$ay.pbf")?.get("version"))
+        assertEquals("o.1", f.servedAt("osm", "14/$bx/$by.pbf")?.get("version"))
+        assertEquals(true, f.servedAt("osm", "14/$ax/$ay.pbf")?.get("current"))
+        assertEquals(1, f.dropUnheld(), "cell a's o.1 tile goes, cell b's stays")
+        assertFalse(file("$src/osm@o.1/14/$ax/$ay.pbf").exists())
+        assertTrue(file("$src/osm@o.1/14/$bx/$by.pbf").isFile)
+        assertTrue(assertIs<Fetch.Hit>(f.get("osm", "14/$bx/$by.pbf")).bytes.decodeToString().endsWith("@o.1"), "the unrefreshed cell is served at its version")
+        // A tie (the ledger's first build dates both versions by the area): both kept.
+        f.get("osm", "14/$bx/$by.pbf", fresh = true)
+        ledger.whole(b, "o.2", 100)
+        assertEquals(0, f.dropUnheld())
+        assertTrue(file("$src/osm@o.1/14/$bx/$by.pbf").isFile)
+        // The Update completes: b made whole at o.2 later, the area records o.2; b's o.1 tile goes.
+        ledger.whole(b, "o.2", 300)
+        pins.versions = listOf(f.currentVersions(), f.currentVersions())
+        assertEquals(1, f.dropUnheld())
+        assertFalse(file("$src/osm@o.1/14/$bx/$by.pbf").exists())
+    }
+
+    @Test
+    fun theNewestHeldKeepsTheNewestAndItsTiesAndNothingRemovedOrNeverWhole() {
+        val k = io.github.jasondorjeshort.dystopo.areas.CellKey("s", "osm", 14, 1, 2)
+        fun r(v: String, at: Long, removed: Boolean = false) = io.github.jasondorjeshort.dystopo.areas.CellRecord(k, v, at, removed = removed)
+        assertEquals(null, OnlineFetcher.newestHeld(k, emptyList()))
+        assertEquals(null, OnlineFetcher.newestHeld(k, listOf(r("a", 0))), "never made whole (a held-back cell)")
+        assertEquals(listOf("b"), OnlineFetcher.newestHeld(k, listOf(r("a", 1), r("b", 2)))?.versions)
+        assertEquals(listOf("a", "b"), OnlineFetcher.newestHeld(k, listOf(r("b", 2), r("a", 2)))?.versions)
+        assertEquals(listOf("a"), OnlineFetcher.newestHeld(k, listOf(r("a", 1), r("b", 2, removed = true)))?.versions)
+        assertEquals(Triple(14, 3, 4), OnlineFetcher.tileOfPath("14/3/4.pbf"))
+        assertEquals(null, OnlineFetcher.tileOfPath("glyphs/0-255.pbf"))
+    }
+    // end T443c
 }

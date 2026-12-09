@@ -144,4 +144,63 @@ class FrozenV055ReaderTest {
             }
         }
     }
+
+    // T443c
+    /**
+     * T443c (spec §3: "a want holding two versions of one name writes one stub per version map"): a want mid-refresh, its vector tiles
+     * at two versions cell by cell (an Update cut short at half), writes two stubs, the second `<content id>.2` with `stubOf`; the old
+     * reader keeps both opaque, and its `dropUnheld` keeps every tile of the cover at either version once the source has moved past
+     * both (without the `.2` stub it drops the newer ones); the import reads them back into the one want, adopting and removing nothing.
+     */
+    @Test
+    fun aWantMidRefreshWritesTwoStubsAndTheOldReaderKeepsBothVersions() {
+        for (release in WantsFixtures.releases) {
+            val m = migrate(release)
+            val w0 = m.store.wants.first { WantStubs.stubbed(it) && it.record == null && it.flags.keep && it.versions.values.any { n -> !n["osm"].isNullOrEmpty() } }
+            val source = w0.versions.entries.first { !it.value["osm"].isNullOrEmpty() }.key
+            val oldV = w0.versions.getValue(source).getValue("osm")
+            val newV = "$oldV-refreshed"
+            val summary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary(mapOf(source to mapOf("osm" to listOf(
+                io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held(oldV, 20), io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held(newV, 20),
+            ))))
+            val w = w0.copy(progress = w0.progress + (io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to summary.json()))
+            val store = m.store.copy(wants = m.store.wants.map { if (it.id == w.id) w else it })
+            val sibling = WantStubs.siblingText(store) { WantBook.stubMaps(it) }
+            val old = V055.AreaFiles.decode(WantStubs.mainText(), sibling)
+            val mine = old.records.filter { it.id == w.contentId || it.id == "${w.contentId}.2" }
+            assertEquals(listOf(w.contentId, "${w.contentId}.2"), mine.map { it.id }, release)
+            assertTrue(mine.all { it.opaque != null && !V055.unfinished(it) }, release)
+            assertEquals(oldV, mine[0].versions[source]?.get("osm"), release)
+            assertEquals(newV, mine[1].versions[source]?.get("osm"), release)
+            assertEquals(w.contentId, mine[1].opaque!!.raw[WantStubs.STUB_OF], release)
+            assertEquals(w0.versions.getValue(source) - "osm", mine[1].versions.getValue(source) - "osm", "$release: the other names as the want holds them")
+            // The old build's dropUnheld with the source moved past both versions: every tile of the cover kept at each.
+            val pins = V055.pins(old.records, heapTiles)
+            val withoutTwo = V055.pins(old.records.filter { it.id != "${w.contentId}.2" }, heapTiles)
+            val cover = WantUnion(source, demMinZoom = 6).coverOf(w)
+            val current = mapOf("dem" to "moved-dem", "osm" to "moved-osm")
+            var checked = 0
+            var droppedWithoutTwo = 0
+            for (z in cover.zooms(source, "osm")) for ((x, y) in cover.tiles(source, "osm", z).tiles()) {
+                for (v in listOf(oldV, newV)) {
+                    assertFalse(V055.dropUnheld("$source/osm@$v/$z/$x/$y.pbf", source, current, pins), "$release: osm@$v $z/$x/$y")
+                    checked++
+                }
+                if (V055.dropUnheld("$source/osm@$newV/$z/$x/$y.pbf", source, current, withoutTwo)) droppedWithoutTwo++
+            }
+            assertTrue(checked > 0, release)
+            assertTrue(droppedWithoutTwo > 0, "$release: the newer version needs its own stub")
+            // Read back: the two stubs are the one want's; nothing adopted, dropped or removed; a want of one version writes one stub.
+            val back = WantMigration.import(store.encode(), WantStubs.mainText(), sibling, Random(3), WantsFixtures.packs(release), WantsFixtures.storedOff(release))
+            assertEquals(0, back.counters.stubsAdopted + back.counters.stubsDropped + back.counters.stubsRemoved, release)
+            assertEquals(store.wants.map { it.id }, back.store.wants.map { it.id }, release)
+            assertEquals(summary, io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(back.store.wants.single { it.id == w.id }.progress[io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY]), "$release: the summary kept")
+            assertEquals(listOf(w0.versions), WantBook.stubMaps(w0), release)
+            // The old build's Remove of the newer row alone leaves the want (its first stub still there; the save count read back).
+            val files = V055.AreaFiles(old.records.filter { it.id != "${w.contentId}.2" })
+            val removedTwo = WantMigration.import(store.encode(), files.mainText(), files.siblingText(), Random(4), WantsFixtures.packs(release), WantsFixtures.storedOff(release))
+            assertNotNull(removedTwo.store.wants.singleOrNull { it.id == w.id }, release)
+        }
+    }
+    // end T443c
 }

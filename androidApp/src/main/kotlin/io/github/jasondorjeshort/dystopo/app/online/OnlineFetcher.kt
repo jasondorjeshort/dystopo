@@ -296,7 +296,7 @@ class OnlineFetcher(
         val name = VERSION_OF[route] ?: return null
         val p = pins.pins()
         if (p.isEmpty) return null
-        for (s in sourceList) for (v in p.versions(s.key, name)) {
+        for (s in sourceList) for (v in heldOrder(p, s.key, name, path)) { // T443c: newest first
             if (v == (s.versions[name] ?: "")) continue
             val bytes = cache.get("${s.prefixAt(route, v)}/$path") ?: continue
             if (bytes.isNotEmpty()) return bytes
@@ -400,12 +400,12 @@ class OnlineFetcher(
         }
     }
 
-    /** T95: tile [path] of [route] under a version a pinned area holds (not the current one), or null. */
+    /** T95: tile [path] of [route] under a version a pinned area holds (not the current one), or null. T443c: the newest first ([heldOrder]). */
     private fun pinnedVersion(route: String, path: String): Fetch.Hit? {
         val name = VERSION_OF[route] ?: return null
         val p = pins.pins()
         if (p.isEmpty) return null
-        for (s in sourceList) for (v in p.versions(s.key, name)) {
+        for (s in sourceList) for (v in heldOrder(p, s.key, name, path)) {
             if (v == (s.versions[name] ?: "")) continue
             val key = "${s.prefixAt(route, v)}/$path"
             if (!cache.contains(key)) continue
@@ -419,6 +419,42 @@ class OnlineFetcher(
         return null
     }
 
+    // T443c
+    /**
+     * T443c (ADR 0060, Consistency: "a tile is served at the newest version present for its cell"): the versions pins hold for
+     * tile [path] (`z/x/y.ext`) of content [name] from [source], newest first: those of its cell ([AreaPins.versionsAt]: the
+     * ledger's, ordered by fetched-at, [newestHeld]; else the covers' holding the tile), then every other version a pin holds,
+     * as before T443c. So a refreshed tile is served before an older one a pack's area or a corridor holds over it.
+     */
+    private fun heldOrder(p: AreaPins, source: String, name: String, path: String): List<String> {
+        val all = p.versions(source, name)
+        val t = tileOfPath(path) ?: return all.toList()
+        val at = p.versionsAt(source, name, t.first, t.second, t.third).asReversed()
+        return if (at.isEmpty()) all.toList() else at + all.filter { it !in at }
+    }
+
+    /**
+     * T443c (`GET /areas/cells` `servedAt`): where [get] reads tile [path] of [route] now with no network: the source, the version
+     * (`current` when it is the source's current one) and the cache key; null when the phone holds it at no version.
+     */
+    fun servedAt(route: String, path: String): Map<String, Any?>? {
+        val name = VERSION_OF[route]
+        for (s in sourceList) {
+            val k = "${s.prefix(route)}/$path"
+            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to (name?.let { s.versions[it] } ?: ""), "current" to true, "key" to k)
+        }
+        if (name == null) return null
+        val p = pins.pins()
+        if (p.isEmpty) return null
+        for (s in sourceList) for (v in heldOrder(p, s.key, name, path)) {
+            if (v == (s.versions[name] ?: "")) continue
+            val k = "${s.prefixAt(route, v)}/$path"
+            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to v, "current" to false, "key" to k)
+        }
+        return null
+    }
+    // end T443c
+
     /** T95: every source's content versions of the tile routes (`dem`, `osm`) now, "" where it has none: what a pinned area records. */
     fun currentVersions(): Map<String, Map<String, String>> =
         sourceList.associate { s -> s.key to PINNED_NAMES.associateWith { s.versions[it] ?: "" } }
@@ -427,7 +463,9 @@ class OnlineFetcher(
      * T95: deletes the cached tiles no lookup reaches any more: a source's `dem` and `osm` tiles of a version that is
      * neither its current one nor one a pin holds for the tile (an area refreshed, unpinned or removed), and tiles
      * made on the phone from a DEM version that is not current. Sources without versions are left alone. Returns how
-     * many went.
+     * many went. T443c (ADR 0060, S1): per cell where the ledger knows it: the pins' per-cell view ([newestHeld], which `Areas`
+     * gives its pins) holds a cell at its newest version alone, so a cell made whole at a newer version lets its older tiles go,
+     * while a cell not refreshed yet keeps its version (an Update cut short holds both, cell by cell).
      */
     fun dropUnheld(): Int {
         val p = pins.pins()
@@ -721,6 +759,35 @@ class OnlineFetcher(
         private val EMPTY_IS_MISS = setOf("glyphs")
 
         private val SAFE_VERSION = Regex("[A-Za-z0-9._-]{1,64}")
+
+        // T443c
+        /**
+         * T443c (ADR 0060, S1: "`dropUnheld` per cell, when its mask is whole at the new version"): the versions cell [key] is held
+         * at for the pins ([io.github.jasondorjeshort.dystopo.areas.CellVersionView]), from its live [records]: the newest made whole
+         * ([io.github.jasondorjeshort.dystopo.areas.CellVersions.held]'s order, by fetched-at), with any other made whole at the same
+         * moment (the ledger's first build dates every version of a cell by its area, so there it cannot tell which is newer and keeps
+         * both). A version made whole earlier than the newest is no longer held: its tiles are not served and `dropUnheld` frees them.
+         * Null when no record of the cell was made whole (the covers' versions apply).
+         */
+        fun newestHeld(key: io.github.jasondorjeshort.dystopo.areas.CellKey, records: List<io.github.jasondorjeshort.dystopo.areas.CellRecord>): io.github.jasondorjeshort.dystopo.areas.CellVersionsHeld? {
+            val held = io.github.jasondorjeshort.dystopo.areas.CellVersions.held(key, records) ?: return null
+            if (held.versions.size == 1) return held
+            val at = HashMap<String, Long>()
+            for (r in records) if (r.key == key && !r.removed && r.fetchedAtMs > 0) at[r.version] = maxOf(at[r.version] ?: 0L, r.fetchedAtMs)
+            val top = at[held.newest] ?: return held
+            return io.github.jasondorjeshort.dystopo.areas.CellVersionsHeld(key, held.versions.filter { at[it] == top })
+        }
+
+        /** T443c: tile z/x/y of a tile path `z/x/y.ext`, or null. */
+        fun tileOfPath(path: String): Triple<Int, Int, Int>? {
+            val p = path.split('/')
+            if (p.size != 3) return null
+            val z = p[0].toIntOrNull() ?: return null
+            val x = p[1].toIntOrNull() ?: return null
+            val y = p[2].substringBefore('.').toIntOrNull() ?: return null
+            return if (z in 0..30 && x >= 0 && y >= 0) Triple(z, x, y) else null
+        }
+        // end T443c
 
         /** T78: a peer phone's source URL (`peer://<host:port>`, [io.github.jasondorjeshort.dystopo.app.share.PeerSources]). */
         fun isPeer(url: String) = url.startsWith("peer://")

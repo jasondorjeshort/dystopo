@@ -2068,6 +2068,50 @@ SCREENS = SCREENS + [("area-unreadable", scr_area_unreadable, end_area_unreadabl
 # end T444c
 
 
+# T443c: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise kept
+# as tiles from the Rainier pack's own vector tiles (T377's fixture, no network), then half its cells marked older (`POST
+# /areas/fixture/older?cells=`, the ledger's records and the want's summary), opened, so it reads Update available with the line
+# "N of M places current" (at each font scale); end_area_refreshing removes it and closes the list.
+def scr_area_refreshing(c):
+    pack = paradise_pack(c)
+    if not pack:
+        raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
+    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, refreshing"), timeout=120.0) or {}
+    c.refreshing_area = seeded.get("id")
+    if not c.refreshing_area:
+        raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
+    cells = ((c.srv.ok("GET", f"/areas/cells?id={c.refreshing_area}", timeout=60.0) or {}).get("cells") or {}).get("cells") or 0
+    if cells < 2:
+        raise RuntimeError(f"the area has {cells} cells (is the cell ledger ready?)")
+    marked = c.srv.ok("POST", f"/areas/fixture/older?id={c.refreshing_area}&cells={cells // 2}", timeout=60.0) or {}
+    cur = marked.get("current") or {}
+    line = f"{cur.get('current')} of {cur.get('cells')} places current"
+    c.srv.ok("POST", "/packs/ui?show=true")
+    row_id = "area:" + c.refreshing_area
+
+    def row():
+        rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
+        return next((r for r in rows if r.get("id") == row_id), None) or {}
+    if not row().get("detailOpen"):  # `detail=` toggles: the row stays open from the screen's run at the other font scale
+        c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(row_id))
+    time.sleep(2.0)
+    r = row()
+    if line not in (r.get("detail") or []) or r.get("state") != "Update available" or not r.get("detailOpen"):
+        raise RuntimeError(f"the row does not read Update available with '{line}': {json.dumps(r)[:400]}")
+
+
+def end_area_refreshing(c):
+    aid = getattr(c, "refreshing_area", None)
+    if aid:
+        c.srv.call("DELETE", f"/areas/{aid}")
+    c.refreshing_area = None
+    c.srv.call("POST", "/packs/ui?show=false")
+
+
+SCREENS = SCREENS + [("area-refreshing", scr_area_refreshing, end_area_refreshing, "screen")]
+# end T443c
+
+
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
         for n in w.get("merged") or []:
