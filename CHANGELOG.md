@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-09
+
+- T444c: The store swap: wants on the phone, the area-shaped view (the specification's pass 2)
+
 ### 2026-12-08
 
 - T471: The volume keys zoom the map, as a setting (the owner, 2026-12-07; idea 2026-12-07, glove mode)
