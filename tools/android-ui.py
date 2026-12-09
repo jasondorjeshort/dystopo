@@ -8688,7 +8688,7 @@ def volume_zoom_step(dev, args):
                 srv.call("POST", f"/settings?volumeKeysZoom={int(bool(before))}")
             for name, stream in (("music", 3), ("ring", 2)):  # the keys the system took (off, the Panorama) moved them
                 if vol0.get(name) is not None:
-                    dev.shell("cmd", "media_session", "volume", "--stream", str(stream), "--set", str(vol0[name]), check_ok=False)
+                    dev.shell("cmd", "audio", "set-volume", str(stream), str(vol0[name]), check_ok=False)  # media_session's --set does not take
         except Exception as e:  # reported by the checks above; never raised over the result
             print(f"[ui] volume-zoom cleanup: {type(e).__name__}: {e}", file=sys.stderr)
         if not was_running:

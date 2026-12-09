@@ -17,7 +17,7 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  * Cards on the map (the route, trip, navigation and long-press cards, the flight card, the track bar and the track's
  * profile) leave the map in front, so the keys zoom under them.
  *
- * [decide] and [target] are pure (`VolumeKeyZoomTest`); [onKey] (MainActivity's key dispatch, main thread) reads the
+ * [decide] and [target] are pure (`VolumeKeyZoomTest`); [onKey] (MainActivity's onKeyDown and onKeyUp, main thread) reads the
  * setting and what is in front ([front]) and moves the camera.
  */
 object VolumeKeyZoom {
@@ -87,7 +87,7 @@ object VolumeKeyZoom {
     )
 
     /**
-     * MainActivity's key dispatch (main thread): true when the key is ours and consumed. A volume key down that [decide]
+     * MainActivity's onKeyDown and onKeyUp (main thread): true when the key is ours and consumed. A volume key down that [decide]
      * gives a step zooms; its up (and repeats) are consumed with it, so nothing reaches the system's volume.
      */
     fun onKey(event: android.view.KeyEvent): Boolean {

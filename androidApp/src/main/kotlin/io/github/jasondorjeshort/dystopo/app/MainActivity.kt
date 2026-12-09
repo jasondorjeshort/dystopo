@@ -245,10 +245,14 @@ class MainActivity : ComponentActivity() {
     /**
      * The volume keys zoom the map while "Volume keys zoom the map" is on and the map is in front
      * ([io.github.jasondorjeshort.dystopo.app.map.VolumeKeyZoom], which consumes the key); every other key, and the volume
-     * keys otherwise, go on as before.
+     * keys otherwise, go on as before. Here rather than in `dispatchKeyEvent` (androidx restricts ComponentActivity's): the
+     * views pass a key nobody takes to the activity first, then to the window, which changes the volume (each repeat too).
      */
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
-        io.github.jasondorjeshort.dystopo.app.map.VolumeKeyZoom.onKey(event) || super.dispatchKeyEvent(event)
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        io.github.jasondorjeshort.dystopo.app.map.VolumeKeyZoom.onKey(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        io.github.jasondorjeshort.dystopo.app.map.VolumeKeyZoom.onKey(event) || super.onKeyUp(keyCode, event)
     // end T471
 
     override fun onLowMemory() {
