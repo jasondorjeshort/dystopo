@@ -56,14 +56,18 @@ class LayeredSkyline(val rangesM: List<Double>, val profiles: List<HorizonProfil
 
         /**
          * The skylines from ([lat], [lon]) at [observerHeightM] over [terrain] (read out to the largest of [rangesM]),
-         * one [Horizon.sweep] per range at [stepDeg].
+         * one [Horizon.sweep] per range at [stepDeg]. T469: [summit] a chosen point's rule ([io.github.jasondorjeshort.dystopo.dem.SummitRule],
+         * `HorizonPlace.summitRule`; null, the default, at the fix), passed to every sweep: all layers stand on one ground.
          */
-        fun sweep(terrain: Terrain, lat: Double, lon: Double, rangesM: List<Double>, stepDeg: Double, observerHeightM: Double): LayeredSkyline {
+        fun sweep(
+            terrain: Terrain, lat: Double, lon: Double, rangesM: List<Double>, stepDeg: Double, observerHeightM: Double,
+            summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null,
+        ): LayeredSkyline {
             require(rangesM.isNotEmpty() && rangesM.zipWithNext().all { (a, b) -> a < b }) { "rangesM must be ascending" }
             val ms = ArrayList<Long>()
             val profiles = rangesM.map { r ->
                 val t0 = TimeSource.Monotonic.markNow()
-                Horizon.sweep(terrain, lat, lon, stepDeg, r, observerHeightM).also { ms += t0.elapsedNow().inWholeMilliseconds }
+                Horizon.sweep(terrain, lat, lon, stepDeg, r, observerHeightM, summit = summit).also { ms += t0.elapsedNow().inWholeMilliseconds }
             }
             return LayeredSkyline(rangesM, profiles, ms)
         }

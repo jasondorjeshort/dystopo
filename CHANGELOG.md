@@ -4,8 +4,15 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-09
+
+- T443c: Staleness per cell, on the phone (ADR 0060, S1; T443h's phone half)
+- T444c: The store swap: wants on the phone, the area-shaped view (the specification's pass 2)
+
 ### 2026-12-08
 
+- T471: The volume keys zoom the map, as a setting (the owner, 2026-12-07; idea 2026-12-07, glove mode)
+- T469: A chosen summit in the Panorama, and "View from here", stand on the top (finding 2026-11-29, Next 2's leftovers)
 - T472: One held area routes in full detail end to end: its graph built by partitions, read on demand (the owner's report on v0.1.55, 2026-12-07)
 
 ### 2026-12-07

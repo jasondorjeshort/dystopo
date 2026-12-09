@@ -169,6 +169,11 @@ object OfflineMapList {
         val roads: Map<String, String> = emptyMap(),
         /** T434: the countries an area touches with no roads row on the phone ([RoadsRows.offers]): each a row offering Get. */
         val roadsOffers: List<io.github.jasondorjeshort.dystopo.routing.RoadsLayer.Offer> = emptyList(),
+        /**
+         * T443c (ADR 0060, Consistency): per record id, its places (cells) and those at the version its source serves now, from the
+         * want's per-cell summary ([Areas.placesCurrent], never the ledger); a record without a summary is absent.
+         */
+        val current: Map<String, io.github.jasondorjeshort.dystopo.areas.CurrentCells> = emptyMap(),
     )
 
     /**
@@ -514,6 +519,7 @@ object OfflineMapList {
         // T413: only its elevation is behind (its vector tiles held), so an earlier whole-area run's stop and its reason are past
         val behind = r.id in i.elevationBehind && raise == null && r.opaque == null && olderFrom != null
         val (state, tone) = when {
+            r.opaque != null && Areas.detailsLost(r) -> SAVED to Tone.PLAIN // T444c: a stub adopted after the store was lost keeps its tiles
             r.opaque != null -> NEEDS_NEWER to Tone.BAD
             lowering != null -> LOWERING to Tone.BUSY // T386
             job != null && raise != null -> percentWord(ADDING_DETAIL, job.percent) to Tone.BUSY // T386
@@ -538,8 +544,8 @@ object OfflineMapList {
         val detail = ArrayList<String>()
         val actions = ArrayList<String>()
         if (r.opaque != null) {
-            detail += NeedsNewerApp.USER_SENTENCE
-            detail += r.opaque.reason
+            if (Areas.detailsLost(r)) detail += Areas.DETAILS_LOST // T444c
+            else { detail += NeedsNewerApp.USER_SENTENCE; detail += r.opaque.reason }
             detail += areaDetailLines(r.area)
             actions += SHOW_ON_MAP
             actions += REMOVE
@@ -558,6 +564,7 @@ object OfflineMapList {
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing) " · $INDEXING_LINE" else "") // T242
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
+            refreshingLine(i.current[r.id], job)?.let { detail += it } // T443c
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
             // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
             r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += if (capWaits(r)) capContinueLine(continueAction(r)) else it } // T464: the line names the row's button
@@ -581,6 +588,21 @@ object OfflineMapList {
         }
         return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r).takeUnless { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.heldArea) }) // T449: no map level, as a roads row
     }
+
+    // T443c
+    /** T443c (ADR 0060: "an area may hold two versions while it refreshes and its card says"): "12 of 40 places current". */
+    fun placesCurrentLine(current: Int, cells: Int): String = "$current of $cells places current"
+
+    /**
+     * T443c: the line of an area that holds two versions while it refreshes ([placesCurrentLine]): some places current and some not,
+     * or an Update running (not a first download); none when every place is current or none is with nothing running. Pure.
+     */
+    fun refreshingLine(c: io.github.jasondorjeshort.dystopo.areas.CurrentCells?, job: AreaJob?): String? {
+        if (c == null || c.cells <= 0 || c.current >= c.cells) return null
+        if (c.current == 0 && (job == null || job.isNew)) return null
+        return placesCurrentLine(c.current, c.cells)
+    }
+    // end T443c
 
     /**
      * T417: [r] is an area in parts whose next part waits for its tap: some still to download (or, during an Update, to update),

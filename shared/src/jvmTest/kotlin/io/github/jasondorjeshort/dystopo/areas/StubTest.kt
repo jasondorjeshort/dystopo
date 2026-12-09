@@ -177,6 +177,21 @@ class StubTest {
     }
 
     /**
+     * T444c: v0.1.55's store (a drawn area at Rainier, an area kept as tiles at Paradise, the USA's roads row, an area in nine
+     * parts stopped at the cap): one stub a want but the roads row's, and each stub's pins hold its want's cover at its versions.
+     */
+    @Test
+    fun theV055StoreWritesAStubForEachAreaButTheRoadsRowAndEachHoldsItsTiles() {
+        val m = WantFixtures.migrate("v0.1.55", packs = emptyList(), storedOff = emptySet())
+        val names = (MiniJson.parseObject(m.siblingText)["areas"] as List<*>).map { (it as Map<*, *>)["name"] }
+        assertEquals(listOf("Rainier summit", "Paradise tiles", "Around Rainier in parts"), names)
+        assertTrue(m.store.wants.single { it.name == "United States of America" }.let { !WantStubs.stubbed(it) })
+        var tiles = 0
+        for (w in m.store.wants.filter { WantStubs.stubbed(it) }) tiles += assertStubHolds(w, MiniJson.parseObject(MiniJson.encode(WantStubs.of(w).single())))
+        assertTrue(tiles > 0)
+    }
+
+    /**
      * T444h (the critic's objection 9 of 2026-12-05): the round trip through a downgrade. The import writes the stubs (none for the
      * roads row); a v0.1.54 build reads them, the user removes one row there, and it rewrites `areas2.json` without the save count;
      * the next import removes that want as the old build's Remove and keeps the roads row, whose stub was never written. Without the

@@ -117,8 +117,11 @@ object HorizonPlace {
 
     // ---- T321: two more ways in ----
 
-    /** T321: "View from here" on a picked peak: the view stands on the peak, named ("At <peak>, ..."). */
-    fun pointOf(peak: io.github.jasondorjeshort.dystopo.dem.Peak): HorizonPoint = HorizonPoint(peak.lat, peak.lon, peak.name)
+    /**
+     * T321: "View from here" on a picked peak: the view stands on the peak, named ("At <peak>, ..."). T469: with its tagged
+     * height ([HorizonPoint.tagM], the feature's `ele`), so the summit rule's tag branch applies ([summitRule]).
+     */
+    fun pointOf(peak: io.github.jasondorjeshort.dystopo.dem.Peak): HorizonPoint = HorizonPoint(peak.lat, peak.lon, peak.name, peak.eleM)
 
     /**
      * T321 (the owner, 2026-11-21: "If we select a different location on the map and switch to horizon view we want the

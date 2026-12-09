@@ -74,6 +74,7 @@ class SettingsRegistryTest {
         "mapFlights" to false, // T364
         "coordinateFormat" to "utm", // T388
         "horizonTowns" to false, // T419
+        "volumeKeysZoom" to true, // T471
     )
 
     /** Maps sorted at every depth, so the text does not depend on insertion order. */
@@ -133,6 +134,9 @@ class SettingsRegistryTest {
     // end T388
     // T419 (ADR 0033: one key added, synced): the sky views' Towns and cities toggle.
     private val t419Keys = listOf("horizonTowns")
+    // T471 (ADR 0033: one key added, synced): Volume keys zoom the map.
+    private val t471Keys = listOf("volumeKeysZoom")
+    // end T471
     private val laterKeys = setOf("tripDetailsOpen", "recordAskActivity", "app.recordAskActivity", "drivePreference", "app.drivePreference", "skyPlot", "app.skyPlot") +
         t308Keys + t308Keys.map { "app.$it" } +
         // T311 (ADR 0033: three keys added, synced): Flight tracking, its refresh and airport names.
@@ -159,7 +163,10 @@ class SettingsRegistryTest {
         // T388
         t388Keys + t388Keys.map { "app.$it" } +
         // end T388
-        t419Keys + t419Keys.map { "app.$it" }
+        t419Keys + t419Keys.map { "app.$it" } +
+        // T471
+        t471Keys + t471Keys.map { "app.$it" }
+        // end T471
     private fun beforeT257(m: Map<String, Any?>): Map<String, Any?> =
         m.filterKeys { k -> !(k.startsWith("app.readout.") && t257Entries.any { k.endsWith(".$it") }) && k !in laterKeys }
             .mapValues { (k, v) -> if (k == "readout" && v is Map<*, *>) v.filterKeys { it !in t257Entries } else v }
@@ -170,13 +177,13 @@ class SettingsRegistryTest {
     fun aSeededStoreSyncsAndReportsAsBefore() {
         AppSettings.load(FakePrefs(seed))
         assertEquals(SEEDED_SYNCED, canon(beforeT257(SettingsSync.current())))
-        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two (T431: one, its flights key folded into mapFlights), T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one")
-        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, t257Synced().size)
+        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two (T431: one, its flights key folded into mapFlights), T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one, T471 one")
+        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, t257Synced().size)
         assertEquals("off", SettingsSync.current()["app.horizonTowns"], "T419: the seeded off syncs as off")
         assertEquals("utm", SettingsSync.current()["app.coordinateFormat"], "T388: the seeded utm syncs as utm")
         assertEquals("off", SettingsSync.current()["app.mapFlights"], "T364: the seeded off syncs as off")
         assertEquals("on", SettingsSync.current()["app.scaleBar.zoom"], "T346: nothing stored, the default (on)")
-        assertTrue(t257Synced().filterKeys { it != "app.scaleBar.zoom" && it != "app.recordAskActivity" && it != "app.drivePreference" && it != "app.skyPlot" && it.removePrefix("app.") !in t308Keys && it.removePrefix("app.") !in t311Keys && it.removePrefix("app.") !in t312Keys && it.removePrefix("app.") !in t314Keys && it.removePrefix("app.") !in t330Keys && it.removePrefix("app.") !in t337Keys && it.removePrefix("app.") !in t364Keys && it.removePrefix("app.") !in t388Keys && it.removePrefix("app.") !in t419Keys }.values.all { it == null }, "nothing stored for the new entries: their defaults")
+        assertTrue(t257Synced().filterKeys { it != "app.scaleBar.zoom" && it != "app.recordAskActivity" && it != "app.drivePreference" && it != "app.skyPlot" && it.removePrefix("app.") !in t308Keys && it.removePrefix("app.") !in t311Keys && it.removePrefix("app.") !in t312Keys && it.removePrefix("app.") !in t314Keys && it.removePrefix("app.") !in t330Keys && it.removePrefix("app.") !in t337Keys && it.removePrefix("app.") !in t364Keys && it.removePrefix("app.") !in t388Keys && it.removePrefix("app.") !in t419Keys && it.removePrefix("app.") !in t471Keys }.values.all { it == null }, "nothing stored for the new entries: their defaults")
         assertEquals("all", SettingsSync.current()["app.aircraftRouteLines"], "T314: the seeded all syncs as all")
         assertEquals("follow", SettingsSync.current()["app.panoramaSteering"], "T330: the seeded follow syncs as follow")
         assertEquals("inhg", SettingsSync.current()["app.pressureUnit"], "T337: the seeded inhg syncs as inhg")
@@ -607,7 +614,7 @@ class SettingsRegistryTest {
             "T431: the row is drawn in Map options whether or not Flight tracking is on, reading On only while flights show")
         assertEquals("Show flights", io.github.jasondorjeshort.dystopo.app.options.SHOW_FLIGHTS)
         val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.MAP)
-        assertEquals(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SHOW_DIVERGENCE, rows.last(), "T370: the Flight tracking rows moved to Data and storage; Show flights stays in Map options")
+        assertEquals(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SHOW_DIVERGENCE, rows.last { it.since != "T471" }, "T370: the Flight tracking rows moved to Data and storage; Show flights stays in Map options (T471: Volume keys zoom the map after it)")
     }
     // end T364
 

@@ -1,6 +1,7 @@
 ---
 date: 2026-11-29
-status: open
+status: resolved
+promoted_to: docs/reference/android-horizon-view.md
 area: android / viewshed, Horizon view, online elevation (direct sources)
 ---
 
@@ -91,38 +92,17 @@ offset above the surface (`OFFSETA`) and an optional observer surface height (`S
 `r.viewshed` takes `observer_elevation` above the ground (default 1.75 m). Snapping to a local maximum is not claimed
 for any tool.
 
+**Resolution (2026-12-08).** The four fixes this finding proposed (its Next until this date, in git history) are built: 1 by T396 and T403 (the viewshed reads names where the
+Horizon view does, and both read the online map); 2 by T397 (the summit rule, `HorizonPlace.summitRule`, shared
+`SummitRule`) and T469 (the Panorama and the List view at a chosen point stand under it, and a picked peak's "View
+from here" passes its tag: at Gibraltar Rock the Panorama's ground 3863 m against the Horizon view's 3863.5 m, and
+Gibraltar Rock not listed as a peak); 3 by T398 and T404 (direct mode views at z12 sharpening to z14, downloads at
+z14); 4 by T398 for the phone's credit (it reads the tiles on disk). The rule is documented in
+`docs/reference/android-horizon-view.md` and `android-panorama-view.md`.
+
 ## Next
 
-Each a task of its own; the first two can go in one wave (different files), the third needs the owner's word on cost.
-
-1. **The viewshed reads names where the Horizon view does, and both read the online map.** Owns:
-   `androidApp/.../viewshed/ViewshedSession.kt`, `ViewshedSheet.kt`, `ViewshedText.kt`, `ViewshedRoutes.kt` (KDoc),
-   `androidApp/.../horizon/HorizonData.kt` (`sourcesOf`: a `PeakSource` for the online vector tiles, cache first, the
-   network under the fetcher's rules, last in the lookup order), `docs/reference/android-debug-routes.md`,
-   `android-app.md`. The viewshed calls `HorizonData.readPeaksAt(lat, lon, rangeM, peakZoom)` and reports `peakMaps`;
-   the "no names" sentence names what was read. Done when: on the emulator with the pack off and a tile area (case B)
-   `POST /viewshed` at Liberty Cap lists peaks (`peakTiles` > 0, Columbia Crest in view); with direct sources, no pack
-   and no area, the Horizon view at Liberty Cap names peaks from the online tiles and is "At Liberty Cap". Question
-   for the owner first: should the viewshed also read the online DEM (T340's open question), or keep "download first"
-   with no pack and no area? (a) read online, capped like the Horizon view (recommended); (b) keep offline only. Answered (the owner,
-   2026-11-29): "Read online".
-2. **The viewpoint stands on the summit.** Owns: `shared/.../dem/Horizon.kt`, `shared/.../dem/Viewshed.kt`, a test
-   in `shared/src/commonTest/.../dem/`, `androidApp/.../gnss/Gnss.kt` (`sweep`), `androidApp/.../horizon/HorizonData.kt`
-   (`pointFor` carries the feature's tag), `androidApp/.../viewshed/ViewshedSession.kt` (the long press on a named
-   feature as the Horizon view does), `devtool/.../ViewshedCommand.kt` and `ShadeCommand.kt` (`--point`) for the
-   check, `docs/reference/devtool-commands.md`. Rule to build: the ground is the highest of the bilinear value, the DEM's
-   highest cell within one fine cell (at least 20 m) and, on a named summit, its tag when within 50 m of the DEM; the
-   observer's own feature (same name, or within two fine cells) is not a peak in view. Done when: over direct-mode
-   data at Gibraltar Rock the bearings whose highest lies within two cells go from 51 to 0 and Gibraltar Rock is not
-   listed at 85°; the Liberty Cap viewshed (pack) sees at least 15 % of the ground within 300 m (1 % now); the unit test
-   holds a synthetic cone with the point one cell off its top.
-3. **Direct-mode elevation deeper than z12.** Owns: `androidApp/.../online/DirectSources.kt`,
-   `androidApp/.../areas/AreaDownload.kt` (the plan's DEM rows), `docs/reference/android-online.md`, `docs/PLANNING.md`
-   (design). At least: an area download in direct mode renders its z13-14 DEM rows from the sources rather than storing
-   z12 upsampled (or stops at z12 and says so); the view's own cap is the owner's choice of cost: (a) z13 for views,
-   z14 for downloads (recommended); (b) z14 for both; (c) keep z12. Answered (the owner, 2026-11-29): "z14 for both". Done when: a full-detail area downloaded in direct
-   mode at Rainier gives the Horizon view ground at Gibraltar Rock within 1 m of 3861.5 (3847.7 now), with the bytes
-   and the render time per view and per area in the report.
-4. Small, any wave: the elevation credit names the tiles' provenance (3DEP at Rainier, no Copernicus) instead of the
-   default list; "from the offline map" says "downloaded area" for an `area:` source (`TerrainText.from`,
-   `HorizonData.namesFrom`).
+What remains, carried to the board's Later (2026-12-08): Liberty Cap's viewshed sees 13.5 % of the ground within 300 m against the
+15 % the summit fix aimed for; the server path's elevation credit still lists the default sources, not the tiles' provenance; from
+Columbia Crest the separate "Mount Rainier" node 231 m east is still listed (the own-feature rule matches the same
+name or two fine cells only).

@@ -10,7 +10,7 @@ import io.github.jasondorjeshort.dystopo.app.firstrun.Screens
  */
 enum class SettingsGroup(val id: String, val title: String, val summary: String) {
     DATA("data", Screens.DATA_AND_STORAGE, "Sources (server, mobile data), offline maps, storage, flight tracking"), // T115: titles from Screens; T370: flight tracking
-    MAP("map", Screens.MAP_OPTIONS, "Hillshade, slope, shade, contours, labels, layers, drainage, night, scale bar, flights, position button, north up, view range, print, trail disagreements"), // T223: names what the page holds; T370: Flight tracking's rows moved to DATA, "flights" is Show flights (T364)
+    MAP("map", Screens.MAP_OPTIONS, "Hillshade, slope, shade, contours, labels, layers, drainage, night, scale bar, flights, position button, north up, view range, print, trail disagreements, volume keys"), // T471: volume keys; T223: names what the page holds; T370: Flight tracking's rows moved to DATA, "flights" is Show flights (T364)
     DISPLAY("display", Screens.UNITS_AND_DISPLAY, "Feet or metres, pressure units, text size, coordinate format"), // T337: pressure units; T388: coordinate format
     NAVIGATION("navigation", Screens.NAVIGATION_AND_TRACKING, "Route snap, spoken directions, GPS fix, off-route snooze, route times, turn-back time, recording, readout, pressure warning, water, shade, position estimate, drive planning, Horizon view, sky range, Panorama steering"), // T223: names what the page holds; T308: Horizon view; T312: sky range; T330: Panorama steering
     SYNC("sync", Screens.SYNC_AND_SHARING, "Sync status, sharing with a nearby phone"),
@@ -129,6 +129,9 @@ enum class SettingsRow(val id: String, val group: SettingsGroup, val label: Stri
     // T314: which flights show route lines (after the Flights rows; T370: on the Data and storage page with them)
     AIRCRAFT_ROUTE_LINES(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_AIRCRAFT_ROUTE_LINES, SettingsGroup.DATA, "Flight tracking: Route lines", "SettingsPages", "T314"),
     // end T314
+    // T471: the volume keys zoom the map (the Map page, last: the controls manifest's next free order)
+    VOLUME_KEYS_ZOOM(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_VOLUME_KEYS_ZOOM, SettingsGroup.MAP, VOLUME_KEYS_ZOOM_LABEL, "SettingsPages", "T471"),
+    // end T471
 }
 
 /** T103: the layout as data, for the sheet and `GET /settings/layout` (pure, unit-tested). */

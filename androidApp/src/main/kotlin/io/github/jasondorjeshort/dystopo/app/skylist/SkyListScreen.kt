@@ -185,7 +185,7 @@ fun SkyListScreen() {
             // The Panorama's place and steps: those its plot last asked for, else the opening's for this window's width.
             val wPx = with(density) { maxWidth.toPx() }.toDouble()
             val steps = PanoramaUi.wanted.ifEmpty { PanoramaSweep.steps(PanoramaAim.OPENING_FOV_DEG, wPx) }
-            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null) }
+            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point)) } // T469: the summit rule at a chosen point
             val h = work?.state
             val peaks = if (layers.peaks) work?.peaks else null
             val towns = if (layers.towns) work?.peaks else null // T419

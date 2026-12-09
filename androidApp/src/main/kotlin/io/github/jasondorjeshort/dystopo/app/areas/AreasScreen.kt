@@ -493,6 +493,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         // T434: the roads rows (those being removed too) and the countries an area touches without one
         roads = RoadsRows.rows(records + Areas.removals.map { it.record }).associate { (r, c) -> r.id to c.name },
         roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
+        current = records.mapNotNull { r -> Areas.placesCurrent(r)?.let { r.id to it } }.toMap(), // T443c: "N of M places current"
     )
 }
 

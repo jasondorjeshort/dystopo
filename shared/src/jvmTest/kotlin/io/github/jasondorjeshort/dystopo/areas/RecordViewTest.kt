@@ -29,7 +29,7 @@ class RecordViewTest {
             assertEquals(MiniJson.encode(e.json()), MiniJson.encode(WantView.toRecord(w)!!.json()), "${r.name} ($release), as the record writes it")
             seen++
         }
-        assertEquals(47, seen)
+        assertEquals(51, seen) // T444c: v0.1.55's four
     }
 
     @Test

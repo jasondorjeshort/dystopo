@@ -137,7 +137,9 @@ class HorizonPlaceTest {
         // Little Tahoma, a peak the Horizon view lists from Paradise (coordinates rounded): the view stands on it, named.
         val peak = io.github.jasondorjeshort.dystopo.dem.Peak("Little Tahoma", "peak", 46.8496, -121.7123, 3394.0)
         val p = HorizonPlace.pointOf(peak)
-        assertEquals(HorizonPoint(46.8496, -121.7123, "Little Tahoma"), p)
+        // T469: with its tag, so the summit rule's tag branch applies.
+        assertEquals(HorizonPoint(46.8496, -121.7123, "Little Tahoma", 3394.0), p)
+        assertEquals(io.github.jasondorjeshort.dystopo.dem.SummitRule(3394.0, "Little Tahoma"), HorizonPlace.summitRule(p))
         val l = HorizonPlace.line(p, lat, lon, ContourUnits.METERS)
         assertEquals("named", l.kind)
         assertTrue(l.moved)

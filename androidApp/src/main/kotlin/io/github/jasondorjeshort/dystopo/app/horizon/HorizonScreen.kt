@@ -277,7 +277,8 @@ object HorizonUi {
 
     /**
      * T321: "View from here" on a picked peak: the view moves to stand on it, named (the place line reads "At <peak>, ...").
-     * The same as [openAt]: the pick is let go, the scroll goes to the top. Main thread.
+     * The same as [openAt]: the pick is let go, the scroll goes to the top. Main thread. T469: the point carries the peak's
+     * tag (`HorizonPlace.pointOf`), so the summit rule may stand the view on it (`chosenBy` `tag`), as "Sky from here" does.
      */
     fun viewFrom(p: PeakView) {
         openAt(HorizonPlace.pointOf(p.peak))

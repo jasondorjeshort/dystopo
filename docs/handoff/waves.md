@@ -1,31 +1,31 @@
 # Waves
 
-Updated: 2026-12-08, after T472's merge (5d36be5d), by the main session in the main checkout
+Updated: 2026-12-09, at commit f7211772, by the main session in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (Wave 56, Queued for later waves, the carried map-data section), the last closed wave's record `docs/tasks/wave-55.md`.
-Waiting: the long bike route and v0.1.55 on your phone, and an idle hour for this PC's startup budget (For the owner, below)
+Waiting: whether a chore may delete the stray folder `survey-label-stability`; the long bike route and v0.1.55 on your phone; an idle hour for this PC's startup budget (For the owner, below)
 
 ## Now
 
-- **Wave 56 is 2 of 7 merged:** T468, T472 (5d36be5d; the emulator's stale `multiinstance.lock` after a guard stop blocked boots until deleted; box routing needs `-PrivateLimitGB 12`). Next is T469.
-- Left, in series, one Gradle-using agent at a time on this PC: T469, T471, then the store lane T444c, T443c, T443d. The v0.1.55 debug APK for T444c's downgrade run is built (`out/apk/`, gitignored). The allowance is about 15.5 points; the 7-day meter read 18% at launch and 30% on 2026-12-08 (resets 2026-12-10); no 5-hour meter is shown.
-- **Queued for later waves** (board section): T470, Settings as a screen (high); wildfire, smoke and weather, a first pass (medium-high). Plan-ready, after T470: stable peak names with the Fewer / Normal / More setting (`docs/ideas/2026-12-02-research-a-better-rule-for-which-names-the-sky-views-show.md`).
-- Live task branches: the older held `T402` and `T412` only.
+- **Wave 56 is 6 of 7 merged:** T468, T472, T469 (1430ab35), T471 (4d3330da), T444c (2368ff4f), T443c (24bbc455; its age rule for unversioned direct-mode vector is a follow-up in its Status line, not T443d's). T443c and T444c fully cleaned (branches, worktrees, AVDs). Account: the owner's, the second PC.
+- **T443d** is pushed (`task/T443d`, head 0ab800e4 on ca89f673) and with its Sonnet verifier (AVD `dystopo35-T443dv`; brief `~/AppData/Local/Temp/w56/T443d-verify-brief.txt`, report to `w56/T443d-verify/report.txt`). It judges three things: whether every opening after a process kill posts an "Updating" notification for a walk that fetches nothing (FIX if a small in-Owns change hides it); the report's `check` counts against main's 8080; four behaviour changes the implementer made from its device run. Implementer's report, with every new string: `w56/T443d/handover.txt` (not tracked).
+- This PC: emulators pass a 12 GB guard (`-PrivateLimitGB 12`); after a guard stop or a reboot, stale `multiinstance.lock` / `hardware-qemu.ini.lock` in the AVD folder block the next boot until deleted. `verify-task.ps1`: pass `-Out` explicitly; its worktree is always `<root>/<Task>-verify`. A debug build defaults to the live server on 8765: verifiers point the app at their own server first (one pulled about 800 tiles from 8765 by accident). `test-hooks.js` can hit its 900 s ceiling inside `check` under load: rerun it alone once.
+- Meter: the 7-day read 83% at T443d's verify against the hold of 97 (resets 2026-12-10, 21:00 Denver), mostly other projects' agents; allowance about 15.5 points; no 5-hour meter shown. The live viewer is wanted on 8765 (`out/coordinator-pids.txt`; it runs inside a Gradle daemon). Live held branches: `T402`, `T412`.
 
 ## Next
 
-1. A Haiku chore cleans T472 (remote and local branch, worktree `dystopo-wt/T472` with its box pack). T469's implementer (Opus), its verifier (Sonnet), the merge, then T471, T444c, T443c, T443d the same way (Opus implementer, Sonnet verifier).
-2. The closing sweep watches `area-routes` (T472's Status line).
-3. The closing sweep confirms T468's `features-sky` on device (its verifier lost the emulator; the implementer's run was green but for the known Flying spread).
-4. Triage (the scan): an ADR prediction dated 2026-12-01 has no Outcome line.
-5. A chore at the next cleanup: the survey's scratch worktree `dystopo-wt/survey-label-stability` by `worktree-remove.ps1` (branch `survey/label-stability`, never pushed, nothing to keep; `git-guard` deletes only `task/*`, so the branch is the owner's to delete) [no-check: sibling folder].
-6. Later: on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
+1. T443d: on the verifier's MERGE, the merge sequence (the entry from `w56/T443d/handover.txt` and the verifier's report), then a Haiku cleanup (worktree `T443d`, and `T443d-verify` if left; AVDs `dystopo35-T443d`, `dystopo35-T443dv`). On FIX, a Sonnet fix-up on the branch, then a delta verifier. A fresh session with no verifier running and no report relaunches the verifier from its brief.
+2. Close (`wave` skill, Close the wave): README status, the closing sweep (watch `area-routes` for T472, `two-maps` for the 12 GB guard, T468's `features-sky` on device, the "On foot ›" contrast on `activity-picker` seen once in T444c's first verify), then the release.
+3. Triage (the scan): an ADR prediction dated 2026-12-01 has no Outcome line.
+4. On the owner's yes: a chore deletes the folder `dystopo-wt/survey-label-stability` (not a registered worktree; the classifier refused it unasked; branch `survey/label-stability` is the owner's) [no-check: sibling folder].
+5. Later: on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
 
 ## For the owner
 
 - **The long bike route in your large area**, on the wave's release (T472).
 - **v0.1.55-alpha on your phone:** an area download interrupted (kill the app, airplane mode) resumes with nothing fetched twice. Still open: v0.1.54's Main roads only, and search in a place browsed but not downloaded.
-- **44 idea Questions** (42 from the 2026-12-07 triage): `node .claude/hooks/queue-list.js ideas`, rows marked `question`; none blocks wave 56.
+- **Strings to adjust:** T471's ("Volume keys zoom the map", off by default) in its log entry; T443d's two Storage rows, the days-left line, the notification and two help texts, in its log entry once merged.
+- **44 idea Questions**: `node .claude/hooks/queue-list.js ideas`, rows marked `question`; none blocks wave 56.
 - **This PC's startup budget** (a chore, `dorje-pc`) needs the PC otherwise idle for about an hour before wave 56's close: say when. Still open: the tile-host letter, the flight's diagnostic report, wireless adb.
 
 ## Open findings
