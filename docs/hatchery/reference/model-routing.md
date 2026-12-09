@@ -1,6 +1,6 @@
 ---
-verified: 2026-12-04
-source: observed (the `model:` and `effort:` lines of `.claude/agents/*.md`); the routing table of `.claude/agreement/model-routing.md` as it stood on 2026-12-04
+verified: 2026-12-09
+source: observed (the `model:` and `effort:` lines of `.claude/agents/*.md`); the routing table of `.claude/agreement/model-routing.md` as it stood on 2026-12-04; how an unpinned subagent's effort resolves: code.claude.com/docs/en/sub-agents and code.claude.com/docs/en/model-config, read 2026-12-09
 ---
 
 # Model routing: why each agent has its model
@@ -31,6 +31,10 @@ skills or hooks.
 ## The effort pin
 
 Each agent file pins its model in frontmatter (`model:`), and some pin `effort:` too. The
-`architect`, `critic`, `coder` and `reviewer` carry `effort: high`; Opus's default effort is
-medium, so without the pin the `coder` and `reviewer` would run below what their rows assume. The
-`tester`, `runner` and `pusher` carry no effort line and run at their model's default.
+`architect`, `critic`, `coder` and `reviewer` carry `effort: high`. Without the pin the `coder` and
+`reviewer` would run at the session's level under an Opus session, which may be medium or lower, and
+at Opus's default (medium) under a session on another model: either way possibly below what their
+rows assume. The `tester`, `runner` and `pusher` carry no effort line. An agent without one runs at
+the session's level (`/effort`, `--effort`) when it is on the session's model, and at its own
+model's default (medium for the 5.5 models) when it is on another; `CLAUDE_CODE_SUBAGENT_EFFORT`,
+when set, applies to every unpinned agent, and `CLAUDE_CODE_EFFORT_LEVEL` overrides everything, pins included.

@@ -57,8 +57,10 @@
 // compatibility check (PS1 reads this repository's policy.schema.json, ADR 0013); group TP is the
 // template check (ADR 0031) and group WK the workshop skill's check.js and post-edit-nested.js, both
 // on scratch repositories past TP1, in WK12 the gate the three gated skills share and in WK13 and
-// WK14 the status pass's order and guards (ADR 0037); the line
-// above the totals lists the groups that ran. Group AM (Dystopo T298) covers the launch line usage-gate.js appends and
+// WK14 that the three skills reading a hatchery-update branch call one reader (ADR 0037, 0038);
+// group UB covers that reader, update-branch-state.js (ADR 0038), on a scratch workshop with one
+// downstream checkout per state, and runs the status pass's and the handoff check's blocks from
+// their skills there; the line above the totals lists the groups that ran. Group AM (Dystopo T298) covers the launch line usage-gate.js appends and
 // agent-meter.js at SubagentStop, under a scratch HOME; group RS (Dystopo T376) a SendMessage at HOLD that resumes an
 // agent launched below both holds, on a scratch copy of a real session's folder layout. Exit codes: 0 all pass (a
 // SKIP is not a failure), 1 any failure, 2 usage error.
@@ -3799,6 +3801,18 @@ const S = [
     (r) => (r.stdout.split('\n')[0] === 'C:/old | a b [31mc' && r.stdout.split('\n').length === 2 && !r.stdout.includes('\u001b')) || r.stdout],
   ['S50', 'session_name of only control characters counts as no name', JSON.stringify({ model: { display_name: 'M' }, cwd: 'C:/old', session_name: '\n\u001b ' }), null,
     (r) => r.stdout === 'C:/old\n' + statusline(JSON.stringify({ model: { display_name: 'M' } })).stdout || r.stdout],
+  ['S57', 'effort.level follows the model name: "Opus 5.5 high | ctx"', JSON.stringify({ model: { display_name: 'Opus 5.5' }, effort: { level: 'high' } }), null,
+    (r) => r.stdout.startsWith('Opus 5.5 high | ctx ') || r.stdout],
+  ['S58', 'no effort key: the model name alone, the line otherwise the same', JSON.stringify({ model: { display_name: 'Opus 5.5' } }), null,
+    (r) => (r.stdout.startsWith('Opus 5.5 | ctx ') &&
+      r.stdout === statusline(JSON.stringify({ model: { display_name: 'Opus 5.5' }, effort: { level: 'xhigh' } })).stdout.replace('Opus 5.5 xhigh', 'Opus 5.5')) || r.stdout],
+  ['S59', 'effort.level not a plain lowercase word (number, empty, control characters, upper case, null effort): omitted', JSON.stringify({ model: { display_name: 'Opus 5.5' }, effort: { level: 3 } }), null,
+    (r) => {
+      const bad = [{ level: '' }, { level: 'hi\u001b[31m' }, { level: 'a\nb' }, { level: 'HIGH' }, { level: 'high max' }, null, 'high', {}];
+      const outs = [r.stdout, ...bad.map((e) => statusline(JSON.stringify({ model: { display_name: 'Opus 5.5' }, effort: e })).stdout)];
+      const wrong = outs.filter((o) => !o.startsWith('Opus 5.5 | ctx ') || o.includes('\n'));
+      return !wrong.length || wrong.join(' / ');
+    }],
 ];
 fs.rmSync(slFile, { force: true });
 for (const [id, label, stdin, policy, check] of S) {
@@ -4567,27 +4581,296 @@ function templateCheck(root) {
     report('WK12', 'the gate of workshop, pull-from-downstream and push-to-downstream is one fenced block, the same bytes in all three',
       ok, `gates ${JSON.stringify(gates)}`);
   }
-  // WK13: in the status pass's block, a worktree with uncommitted changes is judged in progress
-  // before merged and stale, the two states that offer a removal (0037-downstream-contract.md,
-  // section 6): a removal must never discard work that is not committed. A text check of the order.
+  // WK13, WK14: the three skills that read a hatchery-update branch read it through the one reader,
+  // update-branch-state.js (ADR 0038), whose order group UB drives: no skill's block judges the
+  // branch's state by itself. A text check of the blocks.
   if (['WK13', 'WK14'].some(selected)) {
-    let lines = [];
-    try {
-      const text = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'push-to-downstream', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
-      const blocks = [...text.matchAll(/^ *```[^\n]*\n([\s\S]*?)^ *```/gm)].map((m) => m[1]);
-      lines = (blocks.find((b) => b.includes('hatchery-update') && b.includes('merged; remove:')) || '').split('\n');
-    } catch (e) { /* lines stays empty: the case fails */ }
-    const at = (needle) => lines.findIndex((l) => l.includes(needle));
-    const dirty = at('elif [ -n "$dirty" ]'), merged = at('merged; remove:'), stale = at(' stale$nf');
-    report('WK13', 'push-to-downstream: an uncommitted change in the worktree reads in progress before merged and stale',
-      dirty >= 0 && merged > dirty && stale > dirty, `lines: dirty ${dirty}, merged ${merged}, stale ${stale}`);
-    // WK14: the two guards beside that order (section 6): a git status that fails is not clean, and
-    // stale (with its branch -D offer) needs the update's own commit at the tip.
-    const setter = lines.find((l) => /^\s*dirty="";/.test(l)) || '';
-    const staleLine = stale >= 0 ? lines[stale] : '';
-    report('WK14', 'push-to-downstream: a failed git status reads in progress (status failed); stale needs an Update from Hatchery tip',
-      setter.includes('|| dirty="status failed"') && staleLine.includes('[[ $sj == "Update from Hatchery"* ]]'),
-      `dirty line ${JSON.stringify(setter)}; stale line ${JSON.stringify(staleLine)}`);
+    const blocksOf = (skill) => {
+      try {
+        const text = fs.readFileSync(path.join(HOOKS, '..', 'skills', skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+        return [...text.matchAll(/^ *```[^\n]*\n([\s\S]*?)^ *```/gm)].map((m) => m[1]);
+      } catch (e) { return []; }
+    };
+    const pass = blocksOf('push-to-downstream').find((b) => b.includes('merged; remove:')) || '';
+    report('WK13', 'push-to-downstream: the status pass reads hatchery-update through update-branch-state.js and judges no state itself',
+      pass.includes('node hatchery/.claude/hooks/update-branch-state.js "$d"') && !pass.includes('merge-base --is-ancestor "$hu"') && !pass.includes('status --porcelain'),
+      `block found: ${pass.length > 0}`);
+    const hand = blocksOf('handoff').find((b) => b.includes('hatchery-update: waiting')) || '';
+    let upd = '';
+    try { upd = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'update-from-hatchery', 'SKILL.md'), 'utf8'); } catch (e) { /* the case fails */ }
+    report('WK14', 'handoff and update-from-hatchery read hatchery-update through update-branch-state.js; handoff judges no state itself',
+      hand.includes('node .claude/hooks/update-branch-state.js') && !hand.includes('--no-merged') && upd.includes('node .claude/hooks/update-branch-state.js'),
+      `handoff block found: ${hand.length > 0}`);
+  }
+}
+
+// ---------- update-branch-state.js: the hatchery-update reader (group UB; ADR 0038) ----------
+// One scratch workshop: a base clone at hatchery/ (three commits on main) and one downstream
+// checkout per state, each with a bare origin and the base fetched as its hatchery remote, its
+// worktree beside it. UB01-UB10 drive the script on each state, including the orders where they
+// decide (staged before a dirty worktree; a dirty worktree before a prepared tip and before
+// merged; merged before stale); UB11-UB14 its default base, --json, line and usage forms; UB15 runs
+// the status pass's block from push-to-downstream/SKILL.md over every checkout and checks each
+// printed line, status.tsv row and the count line as written before the reader existed; UB16 runs
+// the handoff skill's check in each checkout; UB17 checks where the update skill reads the branch;
+// UB18 the checkout-side unread; UB19 the handoff check with no reader (none without the branch,
+// waiting with it); UB20 the owner's prune for a worktree whose directory is gone.
+{
+  const UB_IDS = Array.from({ length: 20 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
+  if (UB_IDS.some(selected)) {
+    const R = fwd(path.join(scratch, 'ub'));
+    const DATE = '2026-01-02T12:00:00+00:00';
+    const ENV = Object.assign({}, process.env, { GIT_AUTHOR_DATE: DATE, GIT_COMMITTER_DATE: DATE });
+    const ug = (dir, ...args) => {
+      const r = spawnSync('git', ['-C', dir, '-c', 'user.name=hooks-test', '-c', 'user.email=hooks-test@example.invalid',
+        '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8', env: ENV });
+      if (r.status !== 0) { process.stderr.write(`test-hooks: git ${args.join(' ')} failed: ${r.stderr}\n`); process.exit(2); }
+      return (r.stdout || '').trim();
+    };
+    const put = (root, files) => {
+      for (const [rel, text] of Object.entries(files)) {
+        const f = path.join(root, ...rel.split('/'));
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, text);
+      }
+    };
+    const SCRIPT_TEXT = fs.readFileSync(path.join(HOOKS, 'update-branch-state.js'), 'utf8');
+    const H = `${R}/hatchery`;
+    fs.mkdirSync(H, { recursive: true });
+    ug(H, 'init', '-q', '-b', 'main');
+    const c = [];
+    for (let i = 0; i < 3; i++) {
+      put(H, { 'base.txt': `base ${i}\n` });
+      ug(H, 'add', '-A');
+      ug(H, 'commit', '-q', '-m', `base ${i}`);
+      c.push(ug(H, 'rev-parse', 'HEAD'));
+    }
+    put(H, { '.claude/hooks/update-branch-state.js': SCRIPT_TEXT });
+    const s7 = (x) => x.slice(0, 7);
+    const ADR = 'docs/design/decisions/0001-adopted-from-hatchery.md';
+    const adr = (sha) => `# 0001. Adopted from Hatchery\n\nHatchery base: ${sha}\n`;
+    const UPD = `Update from Hatchery ${s7(c[1])}..${s7(c[2])}`;
+    const P = {};
+    // A checkout at base line c[1] with an origin and the base fetched; its branch, if any, from main
+    // in a worktree beside it, one commit per [files, subject].
+    const mk = (name, commits) => {
+      const d = `${R}/${name}`;
+      fs.mkdirSync(d, { recursive: true });
+      ug(d, 'init', '-q', '-b', 'main');
+      put(d, { 'CLAUDE.md': '# P\n\nBranch: main\n', [ADR]: adr(c[1]), '.claude/hooks/ownership.js': '// stub\n',
+        '.claude/hooks/update-branch-state.js': SCRIPT_TEXT });
+      ug(d, 'add', '-A');
+      ug(d, 'commit', '-q', '-m', 'init');
+      ug(R, 'clone', '-q', '--bare', d, `${d}.git`);
+      ug(d, 'remote', 'add', 'origin', `${d}.git`);
+      ug(d, 'fetch', '-q', 'origin');
+      ug(d, 'remote', 'add', 'hatchery', H);
+      ug(d, 'fetch', '-q', 'hatchery');
+      const p = { d, wt: null };
+      if (commits) {
+        const wt = `${d}-wt`;
+        ug(d, 'worktree', 'add', '-q', wt, '-b', 'hatchery-update', 'main');
+        for (const [files, subject] of commits) { put(wt, files); ug(wt, 'add', '-A'); ug(wt, 'commit', '-q', '-m', subject); }
+        const wl = ug(d, 'worktree', 'list', '--porcelain').split('\n');
+        let w = '';
+        for (const l of wl) { if (l.startsWith('worktree ')) w = l.slice(9); if (l === 'branch refs/heads/hatchery-update') { p.wt = w; break; } }
+      }
+      P[name] = p;
+      return p;
+    };
+    const line = (sha) => ({ [ADR]: adr(sha) });
+    mk('ub-none', null);
+    const staged = mk('ub-staged', []);
+    put(staged.wt, line(c[2]));
+    ug(staged.wt, 'add', '-A');
+    const mf = `${ug(staged.wt, 'rev-parse', '--absolute-git-dir')}/hatchery-update-message.txt`;
+    fs.writeFileSync(mf, `${UPD}\n`);
+    const STAGED_AT = new Date(2026, 0, 3, 12, 0, 0);
+    fs.utimesSync(mf, STAGED_AT, STAGED_AT);
+    const dirty = mk('ub-dirty', [[line(c[2]), UPD]]);
+    put(dirty.wt, { 'x.txt': 'not committed\n' });
+    const failed = mk('ub-failed', [[line(c[2]), UPD]]);
+    ug(failed.d, 'merge', '-q', '--ff-only', 'hatchery-update');
+    fs.rmSync(failed.wt, { recursive: true, force: true });
+    const merged = mk('ub-merged', [[line(c[2]), UPD]]);
+    ug(merged.d, 'merge', '-q', '--ff-only', 'hatchery-update');
+    mk('ub-prepared', [[line(c[2]), UPD]]);
+    mk('ub-stopped', [[{ 'partial.txt': 'half\n' }, `WIP: update from Hatchery ${s7(c[1])}..${s7(c[2])}, stopped at step 4`]]);
+    mk('ub-stale', [[line(c[0]), `Update from Hatchery ${s7(c[0])}..${s7(c[0])}`]]);
+    mk('ub-ontop', [[line(c[2]), UPD], [{ 'local.txt': 'mine\n' }, 'A tweak of our own']]);
+    mk('ub-unread', [[line('d'.repeat(40)), UPD]]);
+    // The checkout's own base line moved to a sha the base does not hold, after the branch was cut.
+    const unreadCo = mk('ub-unread-co', [[line(c[2]), UPD]]);
+    put(unreadCo.d, line('e'.repeat(40)));
+    ug(unreadCo.d, 'add', '-A');
+    ug(unreadCo.d, 'commit', '-q', '-m', 'a base line of our own');
+
+    const reader = (args, cwd) => {
+      const r = spawnSync(NODE, [path.join(HOOKS, 'update-branch-state.js'), ...args], { cwd: cwd || R, encoding: 'utf8', timeout: 60000 });
+      return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+    };
+    const fields = (name, extra) => {
+      const r = reader([P[name].d, ...(extra || ['--base', H]), '--fields']);
+      const [state, wt, date, bl, from, step, files] = r.out.split('\n');
+      return { code: r.code, err: r.err, raw: r.out, state, wt, date, bl, from, step, files };
+    };
+    const want = (id, label, name, exp) => {
+      if (!selected(id)) return;
+      const f = fields(name);
+      const bad = Object.entries(exp).filter(([k, v]) => f[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(f[k])} (want ${JSON.stringify(v)})`);
+      report(id, `update-branch-state: ${label}`, f.code === 0 && bad.length === 0, `exit ${f.code}, ${bad.join(', ')} ${f.err}`, f.raw);
+    };
+    want('UB01', 'no branch reads none', 'ub-none', { state: 'none', wt: '', files: '' });
+    want('UB02', 'a message file reads staged, before the dirty worktree it leaves; the date is the file\'s',
+      'ub-staged', { state: 'staged', wt: staged.wt, date: '2026-01-03' });
+    want('UB03', 'an uncommitted file over a prepared tip reads in progress with the file', 'ub-dirty',
+      { state: 'in progress', wt: dirty.wt, files: 'x.txt', bl: c[2], from: c[1] });
+    want('UB04', 'a worktree git cannot read reads in progress (status failed), before merged', 'ub-failed',
+      { state: 'in progress', files: 'status failed' });
+    want('UB05', 'a branch merged into the checkout reads merged, not stale', 'ub-merged', { state: 'merged', wt: merged.wt, bl: c[2], from: c[2] });
+    want('UB06', 'an Update from Hatchery tip ahead of the checkout\'s base line reads prepared, the tip\'s date and line', 'ub-prepared',
+      { state: 'prepared', date: '2026-01-02', bl: c[2], from: c[1], files: '' });
+    want('UB07', 'a WIP tip reads stopped with its step', 'ub-stopped', { state: 'stopped', step: '4', date: '2026-01-02' });
+    want('UB08', 'an Update from Hatchery tip behind the checkout\'s base line reads stale', 'ub-stale', { state: 'stale', bl: c[0], from: c[1] });
+    want('UB09', 'an Update from Hatchery tip whose base line is not a commit of the base reads unread', 'ub-unread', { state: 'unread', bl: 'd'.repeat(40) });
+    want('UB10', 'commits by another hand on top read in progress with no file', 'ub-ontop', { state: 'in progress', files: '' });
+    if (selected('UB11')) {
+      const got = [['ub-merged', 'merged'], ['ub-prepared', 'prepared'], ['ub-stale', 'stale'], ['ub-unread', 'unread']].map(([n, s]) => [n, fields(n, []).state, s]);
+      report('UB11', 'update-branch-state: with no --base the checkout\'s own history (the base fetched) reads merged, prepared, stale and unread as with it',
+        got.every(([, a, b]) => a === b && a), JSON.stringify(got));
+    }
+    if (selected('UB12')) {
+      const r = reader([P['ub-prepared'].d, '--base', H, '--json']);
+      let o = null;
+      try { o = JSON.parse(r.out); } catch (e) { o = null; }
+      report('UB12', 'update-branch-state --json: one object with the state, worktree, date, tip, lines and no removal for prepared',
+        r.code === 0 && !!o && o.state === 'prepared' && o.worktree === P['ub-prepared'].wt && o.date === '2026-01-02' && o.line === c[2] && o.from === c[1]
+          && o.tip === ug(P['ub-prepared'].d, 'rev-parse', 'hatchery-update') && o.subject === UPD && o.remove === null && o.files === null,
+        `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    if (selected('UB13')) {
+      const p = P['ub-stale'];
+      const r = reader([p.d, '--base', H]);
+      const top = ug(p.d, 'rev-parse', '--show-toplevel');
+      const exp = `hatchery-update: stale; worktree ${p.wt}\nhatchery-update: for the owner: git -C ${top} worktree remove ${p.wt} && git -C ${top} branch -D hatchery-update (its base line ${s7(c[0])} is not ahead of the checkout's ${s7(c[1])})\n`;
+      const safe = /^[A-Za-z0-9_./:@%+=,-]+$/.test(top) && /^[A-Za-z0-9_./:@%+=,-]+$/.test(p.wt);
+      report('UB13', 'update-branch-state: the line form prints the state, the worktree, and for stale the owner\'s removal with branch -D',
+        r.code === 0 && (safe ? r.out === exp : r.out.includes('for the owner:') && r.out.includes('branch -D hatchery-update')), `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    if (selected('UB14')) {
+      const a = reader(['--nosuch']);
+      const b = reader([`${R}/not-a-checkout`]);
+      const h = reader(['--help']);
+      report('UB14', 'update-branch-state: an unknown option or a directory that is no checkout exits 2 with one stderr line; --help exits 0',
+        a.code === 2 && /^update-branch-state: unknown option --nosuch/.test(a.err) && b.code === 2 && /is not a git checkout\n$/.test(b.err)
+          && h.code === 0 && h.out.startsWith('usage: '), `exits ${a.code} ${b.code} ${h.code}; ${a.err} ${b.err}`);
+    }
+    // Bash for the skills' blocks: Git Bash on Windows (as group SL finds it), bash elsewhere.
+    const bash = process.platform === 'win32'
+      ? [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe'].find((x) => x && fs.existsSync(x))
+      : 'bash';
+    const blockOf = (skill, needle) => {
+      const text = fs.readFileSync(path.join(HOOKS, '..', 'skills', skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+      const b = [...text.matchAll(/^( *)```[^\n]*\n([\s\S]*?)^ *```/gm)].find((m) => m[2].includes(needle));
+      return b ? b[2].split('\n').map((l) => l.slice(Math.min(b[1].length, l.length - l.trimStart().length))).join('\n') : '';
+    };
+    const runBash = (script, cwd) => {
+      const r = spawnSync(bash, ['-c', script], { cwd, encoding: 'utf8', timeout: 120000, env: ENV });
+      return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+    };
+    if (selected('UB15')) {
+      if (!bash) { skipped++; noteGroup('UB15'); process.stdout.write('SKIP UB15 no bash found\n'); }
+      else {
+        const SP = `${R}/sp`;
+        fs.mkdirSync(SP, { recursive: true });
+        const order = ['ub-none', 'ub-staged', 'ub-dirty', 'ub-failed', 'ub-merged', 'ub-prepared', 'ub-stopped', 'ub-stale', 'ub-ontop', 'ub-unread'];
+        fs.writeFileSync(`${SP}/downstream-rows.tsv`, order.map((n) => `ok\t../${n}\t${P[n].d}\t${P[n].d}\n`).join(''));
+        const block = blockOf('push-to-downstream', 'update-branch-state.js').split('<scratchpad>').join(SP);
+        const r = runBash(block, R);
+        const q = (s) => spawnSync(bash, ['-c', 'printf %q "$1"', '_', s], { encoding: 'utf8' }).stdout;
+        const L = (n) => `push-to-downstream: ${n}:`;
+        const T = (n) => ug(P[n].d, 'rev-parse', 'main');
+        const exp = [
+          `${L('ub-none')} behind ${s7(c[1])}..${s7(c[2])} (1 commits)`,
+          `${L('ub-staged')} staged since 2026-01-03`,
+          `${L('ub-dirty')} in progress (x.txt)`,
+          `${L('ub-failed')} in progress (status failed)`,
+          `${L('ub-merged')} merged; remove: git -C ${q(merged.d)} worktree remove ${q(merged.wt)} && git -C ${q(merged.d)} branch -d hatchery-update`,
+          `${L('ub-prepared')} prepared since 2026-01-02, at ${s7(c[2])}`,
+          `${L('ub-stopped')} stopped at step 4 since 2026-01-02`,
+          `${L('ub-stale')} stale`,
+          `${L('ub-stale')} remove: git -C ${q(P['ub-stale'].d)} worktree remove ${q(P['ub-stale'].wt)}`,
+          `${L('ub-stale')} for the owner: git -C ${q(P['ub-stale'].d)} branch -D hatchery-update (its base line ${s7(c[0])} is not ahead of the checkout's ${s7(c[1])})`,
+          `${L('ub-ontop')} in progress (no uncommitted file; commits on top of the update)`,
+          `${L('ub-unread')} in progress (no uncommitted file; commits on top of the update)`,
+          'push-to-downstream: 0 level, 1 behind, 1 prepared, 6 waiting, 0 not prepared, 0 not read',
+        ].join('\n') + '\n';
+        let tsv = '';
+        try { tsv = fs.readFileSync(`${SP}/push-to-downstream/status.tsv`, 'utf8'); } catch (e) { tsv = '(none)'; }
+        const expTsv = `ub-none\t${P['ub-none'].d}\tmain\t${T('ub-none')}\t${P['ub-none'].d}-wt/hatchery-update\t${c[2]}\t${c[1]}\n`
+          + `ub-prepared\t${P['ub-prepared'].d}\tmain\t${T('ub-prepared')}\t${P['ub-prepared'].wt}\t${c[2]}\t${c[1]}\n`;
+        report('UB15', 'push-to-downstream status pass: every state\'s line, the status.tsv rows and the count line read as before the reader',
+          r.code === 0 && r.out === exp && tsv === expTsv,
+          `exit ${r.code}, stderr ${r.err.slice(0, 400)}\n     want ${JSON.stringify(exp)}\n     tsv ${JSON.stringify(tsv)}\n     want ${JSON.stringify(expTsv)}`, r.out);
+      }
+    }
+    if (selected('UB16')) {
+      if (!bash) { skipped++; noteGroup('UB16'); process.stdout.write('SKIP UB16 no bash found\n'); }
+      else {
+        const block = blockOf('handoff', 'hatchery-update: waiting');
+        const exp = { 'ub-none': 'none', 'ub-staged': 'waiting', 'ub-dirty': 'waiting', 'ub-failed': 'waiting', 'ub-merged': 'none',
+          'ub-prepared': 'waiting', 'ub-stopped': 'waiting', 'ub-stale': 'none', 'ub-ontop': 'waiting', 'ub-unread': 'waiting' };
+        const got = Object.keys(exp).map((n) => [n, runBash(block, P[n].d).out]);
+        const bad = got.filter(([n, out]) => out !== `hatchery-update: ${exp[n]}\n`);
+        report('UB16', 'handoff step 1: staged, in progress, prepared, stopped and unread print waiting; none, merged and stale print none',
+          block.length > 0 && bad.length === 0, `block found: ${block.length > 0}; wrong: ${JSON.stringify(bad)}`);
+      }
+    }
+    if (selected('UB17')) {
+      let text = '';
+      try { text = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'update-from-hatchery', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n'); } catch (e) { /* fails */ }
+      const at = (needle) => text.indexOf(needle);
+      const first = at('git branch --list hatchery-update'), clean = at('`git status --porcelain` is empty'), fetch = at('2. `git remote add hatchery');
+      const reread = at('Read `git show <sha>:.claude/skills/update-from-hatchery/SKILL.md`'), run = at('node .claude/hooks/update-branch-state.js');
+      const list = at('The incoming list is'), apply = at('3. `the helper --command');
+      report('UB17', 'update-from-hatchery: step 1 looks for the branch before the clean-tree check; step 2 runs the reader after the fetch and the re-read, before the apply',
+        first >= 0 && clean > first && fetch > clean && reread > fetch && run > reread && list > run && apply > list,
+        `offsets: branch ${first}, clean ${clean}, fetch ${fetch}, re-read ${reread}, reader ${run}, list ${list}, apply ${apply}`);
+    }
+    if (selected('UB18')) {
+      const f = fields('ub-unread-co');
+      const j = reader([P['ub-unread-co'].d, '--base', H, '--json']);
+      let o = null;
+      try { o = JSON.parse(j.out); } catch (e) { o = null; }
+      report('UB18', 'update-branch-state: an Update from Hatchery tip over a checkout whose own base line is not a commit of the base reads unread (checkout line)',
+        f.code === 0 && f.state === 'unread' && f.bl === c[2] && f.from === 'e'.repeat(40) && !!o && o.why === 'checkout line', `exit ${f.code}, ${f.err}`, f.raw + j.out);
+    }
+    if (selected('UB19')) {
+      if (!bash) { skipped++; noteGroup('UB19'); process.stdout.write('SKIP UB19 no bash found\n'); }
+      else {
+        const d = `${R}/ub-noreader`;
+        fs.mkdirSync(d, { recursive: true });
+        ug(d, 'init', '-q', '-b', 'main');
+        put(d, { 'CLAUDE.md': '# P\n' });
+        ug(d, 'add', '-A');
+        ug(d, 'commit', '-q', '-m', 'init');
+        const block = blockOf('handoff', 'hatchery-update: waiting');
+        const a = runBash(block, d);
+        ug(d, 'branch', 'hatchery-update');
+        const b = runBash(block, d);
+        report('UB19', 'handoff step 1 with no reader in the tree: no branch prints none; a branch the reader cannot read prints waiting',
+          a.out === 'hatchery-update: none\n' && b.out === 'hatchery-update: waiting\n', `outs ${JSON.stringify([a.out, b.out])}`);
+      }
+    }
+    if (selected('UB20')) {
+      const p = P['ub-failed'];
+      const r = reader([p.d, '--base', H]);
+      const top = ug(p.d, 'rev-parse', '--show-toplevel');
+      const exp = `hatchery-update: in progress (status failed); worktree ${p.wt}\nhatchery-update: for the owner: git -C ${top} worktree prune (the worktree ${p.wt} is gone)\n`;
+      const safe = /^[A-Za-z0-9_./:@%+=,-]+$/.test(top) && /^[A-Za-z0-9_./:@%+=,-]+$/.test(p.wt);
+      report('UB20', 'update-branch-state: a worktree whose directory is gone reads in progress (status failed) and names the owner\'s git worktree prune',
+        r.code === 0 && (safe ? r.out === exp : r.out.includes('worktree prune')), `exit ${r.code}, err ${r.err}`, r.out);
+    }
   }
 }
 

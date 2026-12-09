@@ -38,15 +38,16 @@ resume pointers and the stream's extra sections are this project's.
    `grep -rh "^- Prediction, check by" docs/design/decisions/ | grep -v " Outcome " | grep -oE "[0-9]{4}-[0-9]{2}-[0-9]{2}" | sort | head -1`;
    a date on or before today, or a `FAIL` or `SKIP` fitness line in the last hook-test run, puts
    "triage (the scan)" in Next.
-   When `git branch --list hatchery-update --no-merged HEAD` prints the branch, or the branch's
-   worktree holds a staged update (a first wave's staged update adds no commit, so the branch is
-   not unmerged), the `base-updates` stream's Next carries one line: "an update from the base is prepared on
-   `hatchery-update`: run the update" (`update-from-hatchery` skill, step 2). The check, in Bash
-   from the root:
+   When the reader of a `hatchery-update` branch (`.claude/hooks/update-branch-state.js`, ADR
+   0038) reads it `staged`, `in progress`, `prepared`, `stopped` or `unread` (a reader that fails
+   while the branch exists counts as `unread`), the `base-updates` stream's Next carries one line: "an update from the base is
+   prepared on `hatchery-update`: run the update" (`update-from-hatchery` skill, step 2). No branch
+   is `none` whatever the reader does; a `merged` or `stale` branch is the owner's to remove and
+   adds no line. The check, in Bash from the root:
 
    ```
-   w=$(git worktree list --porcelain | awk '/^worktree / { w = substr($0, 10) } $0 == "branch refs/heads/hatchery-update" { print w; exit }')
-   { [ -n "$(git branch --list hatchery-update --no-merged HEAD)" ] || { [ -n "$w" ] && [ -f "$(git -C "$w" rev-parse --absolute-git-dir)/hatchery-update-message.txt" ]; }; } && echo "hatchery-update: waiting" || echo "hatchery-update: none"
+   s=none; [ -n "$(git branch --list hatchery-update)" ] && { s=$(node .claude/hooks/update-branch-state.js --fields) && s=${s%%$'\n'*} || s=unread; }
+   case $s in staged|"in progress"|prepared|stopped|unread) echo "hatchery-update: waiting" ;; *) echo "hatchery-update: none" ;; esac
    ```
 2. Rewrite each stream this session touched with the Write tool (`split.md`, Procedure; open or
    close a stream there too), in this shape, then run `node .claude/hooks/handoff-map.js` and stage

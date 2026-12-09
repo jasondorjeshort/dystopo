@@ -291,4 +291,8 @@ Decisions so far:
 - [0037 Skills named by direction, and "downstream"](0037-downstream-skills-by-direction.md):
   `pull-from-downstream` (the queue), `push-to-downstream` (a status pass; a wave on the owner's word, one `hatchery-update`
   branch per project), "a downstream project" for "sibling", the list renamed; [sibling](0037-downstream-contract.md).
-  Supersedes in part 0029 and 0031.
+  Supersedes in part 0029 and 0031. Superseded in part by 0038 (item 9 and its sections 6 and 7: one reader of the branch).
+- [0038 One reader for the `hatchery-update` branch](0038-one-reader-for-the-update-branch.md):
+  `update-branch-state.js` judges the branch for the status pass, the update and the handoff, in
+  one order with an `unread` state; the update looks for the branch in step 1, reads it right after
+  the fetch, and reviews a prepared tip before the merge. Supersedes in part 0037.

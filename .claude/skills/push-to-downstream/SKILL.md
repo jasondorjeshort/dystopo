@@ -31,7 +31,8 @@ What it writes in a downstream repository, the whole list: the remote refs of `o
 per checkout), and the removals of "A branch already there" that need no force. It adds no
 worktree, no branch and no file there. In the scratchpad it writes the resolver's rows and
 `<scratchpad>/push-to-downstream/status.tsv`, one row per project printed `behind` or `prepared`
-(project, directory, `<Branch>`, `<T>`, worktree path, `<sha>`, its base line).
+(project, directory, `<Branch>`, `<T>`, worktree path, `<sha>`, its base line), and beside it
+`reader.err`, the last stderr of the branch's reader.
 
 1. Preconditions, in Bash from the root; the block prints nothing when all hold, else the first
    that fails, and the pass stops there:
@@ -56,7 +57,7 @@ ROWS='<scratchpad>/downstream-rows.tsv'; ST='<scratchpad>/push-to-downstream/sta
 B='^Hatchery base: [0-9a-f]{7,40}'; S=$(git -C hatchery rev-parse main); X='push-to-downstream:'; mkdir -p "${ST%/*}"; : > "$ST"
 SEEN=""; a=0; b=0; c=0; w=0; x=0; m=$(grep -c '^bad' "$ROWS")
 PH=$(awk -F'\t' '$1 == "ok" { print $4 }' "$ROWS")
-RS='^[A-Za-z][A-Za-z0-9+.-]*://(.*)$'; RU='^[^@/]*@(.*)$'; RC='^([^@/:]*@)?([^/:]{2,}):(.+)$'; RW='^WIP: update from Hatchery [0-9a-f]+[.][.][0-9a-f]+, stopped at step ([0-9]+)'
+RS='^[A-Za-z][A-Za-z0-9+.-]*://(.*)$'; RU='^[^@/]*@(.*)$'; RC='^([^@/:]*@)?([^/:]{2,}):(.+)$'
 norm() { local v=$1 h; if [[ $v =~ $RS ]]; then v=${BASH_REMATCH[1]}; [[ $v =~ $RU ]] && v=${BASH_REMATCH[1]}
   elif [[ $v =~ $RC ]]; then v="${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"; fi
   v=${v%/}; v=${v%.git}; v=${v%/}; h=${v%%/*}; printf '%s' "${h,,}${v:${#h}}"; }
@@ -83,23 +84,20 @@ while IFS=$'\t' read -r -u 3 k e d r; do
   if [ -z "$FS" ] || ! git -C hatchery merge-base --is-ancestor "$FS" "$S"; then echo "$L not prepared: its base line is not a commit of the base; its own session$nf"; x=$((x + 1)); continue; fi
   git -C "$d" cat-file -e "$T:.claude/hooks/ownership.js" 2>/dev/null || { echo "$L not prepared: a first update under ADR 0016; its own session$nf"; x=$((x + 1)); continue; }
   [ -n "$same" ] && { echo "$L not prepared: the same repository as $same; it pulls$nf"; x=$((x + 1)); continue; }
-  if hu=$(git -C "$d" rev-parse -q --verify refs/heads/hatchery-update); then
-    wt=$(git -C "$d" worktree list --porcelain | awk '/^worktree / { w = substr($0, 10) } $0 == "branch refs/heads/hatchery-update" { print w; exit }')
-    dirty=""; [ -n "$wt" ] && { dirty=$(git -C "$wt" status --porcelain 2>/dev/null) && dirty=$(printf '%s\n' "$dirty" | cut -c4- | paste -sd ' ' -) || dirty="status failed"; }
-    mf=""; [ -n "$wt" ] && mf="$(git -C "$wt" rev-parse --absolute-git-dir)/hatchery-update-message.txt"
-    dt=$(git -C "$d" log -1 --format=%cs "$hu"); sj=$(git -C "$d" log -1 --format=%s "$hu")
-    BL=$(bl "$d" "$hu"); BS=$(git -C hatchery rev-parse -q --verify "${BL:-none}^{commit}" 2>/dev/null)
+  U=$(node hatchery/.claude/hooks/update-branch-state.js "$d" --merged-into "${lh:-$T}" --line-at "$T" --base hatchery --fields 2>"${ST%/*}/reader.err") ||
+    { echo "$L not prepared: hatchery-update could not be read: $(head -1 "${ST%/*}/reader.err")$nf"; x=$((x + 1)); continue; }
+  { IFS= read -r us; IFS= read -r wt; IFS= read -r dt; IFS= read -r BL; IFS= read -r bf; IFS= read -r sn; IFS= read -r dirty; } <<< "$U"
+  if [ "$us" != none ]; then
     rm1="git -C $(printf '%q' "$d") worktree remove $(printf '%q' "$wt") && "; [ -n "$wt" ] || rm1=""
-    if [ -n "$mf" ] && [ -f "$mf" ]; then echo "$L staged since $(date -r "$mf" +%F)$nf"; w=$((w + 1))
-    elif [ -n "$dirty" ]; then echo "$L in progress ($dirty)$nf"; w=$((w + 1))
-    elif git -C "$d" merge-base --is-ancestor "$hu" "${lh:-$T}"; then echo "$L merged; remove: ${rm1}git -C $(printf '%q' "$d") branch -d hatchery-update"
-    elif [[ $sj == "Update from Hatchery"* ]] && [ -n "$BS" ] && [ "$BS" != "$FS" ] && git -C hatchery merge-base --is-ancestor "$FS" "$BS"; then
-      echo "$L prepared since $dt, at ${BL:0:7}$nf"; c=$((c + 1)); printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$d" "$Br" "$T" "$wt" "$S" "$FROM" >> "$ST"
-    elif [[ $sj =~ $RW ]]; then echo "$L stopped at step ${BASH_REMATCH[1]} since $dt$nf"; w=$((w + 1))
-    elif [[ $sj == "Update from Hatchery"* ]] && [ -n "$BS" ] && git -C hatchery merge-base --is-ancestor "$BS" "$FS"; then echo "$L stale$nf"
-      [ -n "$rm1" ] && echo "$L remove: ${rm1% && }"
-      echo "$L for the owner: git -C $(printf '%q' "$d") branch -D hatchery-update (its base line ${BL:0:7} is not ahead of the checkout's ${FROM:0:7})"
-    else echo "$L in progress (no uncommitted file; commits on top of the update)$nf"; w=$((w + 1)); fi
+    case $us in
+      staged) echo "$L staged since $dt$nf"; w=$((w + 1)) ;;
+      merged) echo "$L merged; remove: ${rm1}git -C $(printf '%q' "$d") branch -d hatchery-update" ;;
+      prepared) echo "$L prepared since $dt, at ${BL:0:7}$nf"; c=$((c + 1)); printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$d" "$Br" "$T" "$wt" "$S" "$FROM" >> "$ST" ;;
+      stopped) echo "$L stopped at step $sn since $dt$nf"; w=$((w + 1)) ;;
+      stale) echo "$L stale$nf"; [ -n "$rm1" ] && echo "$L remove: ${rm1% && }"
+        echo "$L for the owner: git -C $(printf '%q' "$d") branch -D hatchery-update (its base line ${BL:0:7} is not ahead of the checkout's ${FROM:0:7})" ;;
+      *) echo "$L in progress (${dirty:-no uncommitted file; commits on top of the update})$nf"; w=$((w + 1)) ;;
+    esac
     continue
   fi
   if [ "$FS" = "$S" ]; then echo "$L level$nf"; a=$((a + 1)); continue; fi
@@ -125,6 +123,7 @@ The report carries every line. Per project, the first that applies:
 | `not prepared: its base line is not a commit of the base; its own session` | its base line, read at `<T>`, is not in the history of `<sha>` | that project's session |
 | `not prepared: a first update under ADR 0016; its own session` | `<T>` holds no `.claude/hooks/ownership.js` | that project's session |
 | `not prepared: the same repository as <project>; it pulls` | an earlier row is the same repository | nobody |
+| `not prepared: hatchery-update could not be read: <the reader's error>` | the reader (section "A branch already there") exited non-zero | the coordinator |
 | a line of "A branch already there" | a branch `hatchery-update` exists | that section |
 | `level` | its base line at `<T>` is `<sha>` | nobody |
 | `behind <FROM7>..<sha7> (<n> commits)` | a place for a worktree exists (section "A wave") | a wave |
@@ -167,8 +166,11 @@ read`, the resolver's `bad` rows; a `merged` or `stale` line is in none of them.
 
 ## A branch already there
 
-One branch per project is the fan-out's, `hatchery-update`, with no sha in its name. The pass
-prints its state, the first row that applies:
+One branch per project is the fan-out's, `hatchery-update`, with no sha in its name. Its state
+comes from `hatchery/.claude/hooks/update-branch-state.js`, the reader the project's update and
+handoff skills run too (ADR 0038), judged merged against `<Branch>`'s local tip (else `<T>`), the
+checkout's base line read at `<T>`, base lines looked up in `hatchery`. The pass prints the state,
+the first row that applies:
 
 | State | Line | What happens |
 |---|---|---|
@@ -178,6 +180,7 @@ prints its state, the first row that applies:
 | unmerged, tip an `Update from Hatchery` commit, its base line ahead of the checkout's | `prepared since <date>, at <line7>` | a later wave adds one more commit in the same worktree |
 | tip a `WIP:` commit of "A wave" | `stopped at step <n> since <date>` | skipped by every wave until the project's session finishes it; the worktree stays |
 | tip an `Update from Hatchery` commit, and the checkout's base line is at or past the branch's | `stale`, then `remove: <command>` when there is a worktree, and `for the owner: git -C <dir> branch -D hatchery-update (<why>)` | the coordinator runs the `remove:` command as above; the owner runs the deletion |
+| tip an `Update from Hatchery` commit whose base line, or the checkout's, is not a commit of the base (the reader's `unread`) | `in progress (no uncommitted file; commits on top of the update)`, the line the pass printed before the reader named the state | skipped; no deletion is offered |
 | anything else: commits by another hand on top, whatever the base lines | `in progress (no uncommitted file; commits on top of the update)` | skipped; no deletion is offered |
 
 The uncommitted-changes row comes before `merged` and `stale` because a removal must never discard
@@ -270,5 +273,6 @@ fetches; never the checkout's files, index, HEAD, stash or `Branch:` branch. It 
 
 ## In the downstream project
 
-The project's own session merges: the `update-from-hatchery` skill, step 2, reads a
-`hatchery-update` branch, and the `handoff` skill names one that is not merged.
+The project's own session merges: the `update-from-hatchery` skill looks for a `hatchery-update`
+branch in step 1 and reads it with the same reader in step 2, right after the fetch, reviewing a
+prepared tip before the merge; the `handoff` skill names one that waits on the project.

@@ -39,7 +39,9 @@ agents run. Line 1 is the working directory exactly as received
 `session_name` is a non-empty string (control characters become a space; the name alone when there is no
 directory); line 1 is omitted only when both are missing, so the output is then the meters line alone,
 with no blank first line. The meters line, after line 1's newline
-when there is one, shows model, context, `<email local part>` (the current label's, else the
+when there is one, shows the model (`model.display_name`, followed by ` <effort.level>` when that is a
+plain lowercase word such as `high`, the session's reasoning effort; omitted when absent, as on a
+model without effort, or anything else), context, `<email local part>` (the current label's, else the
 file's; omitted when neither carries an email), the `7d` window and, except as below, the `5h` window, each with its reset time, and ` HOLD` or ` STOP` by the same per-meter judgement as the gate (the
 helper in `policy.js`; ` STOP` only on a meter with a deny line). A reading is live when present, not past its
 `resets_at`, and the file's label and the current one are not both known and different; a window that is not live shows `n/a`.
@@ -47,7 +49,7 @@ The one exception: when the `7d` reading is live and the `5h` one is not, the `5
 thresholds and all, since an account without a 5-hour limit sends `seven_day` alone, and a `5h` window past its reset looks the same and
 binds nothing. So `5h n/a` shows only beside `7d n/a`, as before the first response. Each window shown carries its thresholds from `meterThresholds`, `(hold 50)` or
 `(hold 50 stop 90)`, also when it reads `n/a`, so a line reads
-`Opus 5.5 | ctx 25% | jdorje | 5h 24% (hold 50) ->12:20 | 7d 72% (hold 50) ->Mon 06:00 HOLD`; a missing or malformed `policy.json`
+`Opus 5.5 high | ctx 25% | jdorje | 5h 24% (hold 50) ->12:20 | 7d 72% (hold 50) ->Mon 06:00 HOLD`; a missing or malformed `policy.json`
 falls back to the base values, as the gate does (ADR 0006), and only a `policy.js` that cannot be required drops
 the parentheses and the flag. At HOLD the flag reads ` HOLD lifted` when the gate's grant rules would let a launch
 through, judged on the readings the line shows; the status line does not judge staleness, the gate does, so on stale

@@ -17,6 +17,11 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
 ## Steps
 
 1. Preconditions, stop at the first failure and say which:
+   - A prepared update first: when `git branch --list hatchery-update` prints the branch and the
+     current branch (`git branch --show-current`) is not `hatchery-update`, the base's workshop has
+     prepared an update in a worktree of this checkout. Say so; step 2 reads it right after the
+     fetch, before anything is applied, and the update never starts fresh beside it except where
+     that paragraph says. On `hatchery-update` itself a wave is building the branch: skip this.
    - `git status --porcelain` is empty (commit first; `git apply --3way` refuses a dirty base file).
    - The relation to Hatchery: a base line,
      `FROM=$(grep -rhE "^Hatchery base: [0-9a-f]{7,40}" docs/design/decisions/ | head -1 | cut -d' ' -f3)`,
@@ -29,32 +34,55 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    $S)`; if that prints nothing, stop as step 1 says. From here name the sha literally in every
    command: `git show <sha>:<path>`, never the branch name before the colon, which MSYS rewrites in
    Git Bash. Read `git show <sha>:.claude/skills/update-from-hatchery/SKILL.md` and follow that
-   copy if it differs. The incoming list is `git log --oneline <FROM>..<sha>`; it goes in the
-   commit body. On a tree without `.claude/hooks/ownership.js`, write it to the scratchpad with
+   copy if it differs.
+
+   Then, before anything is applied, the branch `hatchery-update` (an update the base's workshop
+   prepared in a worktree of this checkout, `push-to-downstream` skill), skipped on that branch
+   itself. Its state comes from one reader, the one the workshop's status pass runs (ADR 0038):
+   `node .claude/hooks/update-branch-state.js` from the root, or, on a tree without that file,
+   `git show <sha>:.claude/hooks/update-branch-state.js > <scratch>/update-branch-state.js` and
+   `node <scratch>/update-branch-state.js`. It judges against `HEAD` in this checkout's own
+   history, which holds the base's after the fetch, and prints one line, `hatchery-update:
+   <state>`, then a `for the owner:` line where a removal is the owner's. By its state:
+   - The reader exits non-zero (no state line): stop and report its stderr line; it is never
+     `none`.
+   - `none`: nothing changes.
+   - `staged`: the worktree's git directory holds `hatchery-update-message.txt`. Commit the
+     staged update there with that message, by the project's own rule; then read the branch again.
+   - `in progress`, uncommitted files (or `status failed`) or commits by another hand on top:
+     stop and report the line. Someone is working on that branch; nothing is applied beside it.
+     Where the worktree's directory is gone, the second line is the owner's `git worktree
+     prune`; print it, run it never, and stop.
+   - `merged` whose tip is the commit this run merged, or the one its brief names as just merged:
+     print its `Left for` lines (`git log -1 --format=%b <tip>`), run step 9's checks live, make
+     step 11's offer, and go on from the new base line. The merge brought what `origin` held when
+     the worktree was cut, as a pull would.
+   - Any other `merged`, or `stale`: print both lines and go on; no agent runs the `for the
+     owner:` command, and a stale branch is never merged.
+   - `prepared`: its tip is an `Update from Hatchery` commit whose base line is ahead of the
+     checkout's. First the one independent review (`.claude/agreement/one-review.md`): a
+     `reviewer` reads what the branch adds over this checkout and its origin, `git log --oneline
+     hatchery-update --not HEAD --remotes=origin` (the tip, and any earlier wave's commit under
+     it). A run whose brief names that tip's sha as reviewed with no blocking finding goes straight
+     to the merge; otherwise a subagent running this update stops here and reports the tip's sha
+     for its coordinator to brief the review. A blocking finding stops the update, the branch
+     unmerged. Then, step 1 holding here, the merge, `--ff-only` where `<Branch>` (the `Branch:`
+     line) has not moved since, by the agent the project's policy lets merge (`git.integrate`;
+     under the base's policy the `runner`, from a brief naming the tip's sha, and the main
+     session). An updater the policy does not let merge stops and reports the reviewed sha; the
+     run after the merge is briefed with that sha as just merged. A merge that conflicts is
+     aborted (`git merge --abort`) and the update runs fresh in the checkout. After a merge, read
+     the branch again: it reads `merged`, the commit just merged.
+   - `stopped`: its tip is a `WIP:` commit. Finish that update in its worktree from the conflicts
+     step, the finishing commit the ordinary one on top; then read the branch again.
+   - `unread`: its base line, or this checkout's, is not a commit in this history. Stop and report
+     the line; the owner says which line is wrong.
+   Never start a second prepared update beside a staged or stopped one.
+
+   The incoming list is `git log --oneline <FROM>..<sha>`; it goes in the commit body. On a tree
+   without `.claude/hooks/ownership.js`, write it to the scratchpad with
    `git show <sha>:.claude/hooks/ownership.js > <scratch>/ownership.js`; "the helper" is then
    `node <scratch>/ownership.js` from the project root until the apply brings the file.
-
-   A branch `hatchery-update` (`git branch --list hatchery-update`) is an update the base's
-   workshop prepared in a worktree of this checkout (`push-to-downstream` skill). This paragraph
-   applies in the project's own checkout and is skipped when the current branch is
-   `hatchery-update`: there a wave of the base's workshop is building that branch. No such branch:
-   nothing changes. Otherwise the first that applies, in the order the workshop's status pass reads
-   it, since a staged or stopped update also has a base line that is not ahead:
-   - Staged: the worktree's git directory (`git -C <worktree> rev-parse --git-dir`) holds
-     `hatchery-update-message.txt`. Commit the staged update there with that message, by the
-     project's own rule; then read the branch again.
-   - Stopped: its tip is a `WIP:` commit. Finish that update in its worktree from the conflicts
-     step, the finishing commit the ordinary one on top; then read the branch again.
-   - Prepared: its tip is an `Update from Hatchery` commit, its base line is ahead of the
-     checkout's in the base's history, and step 1 holds here: merge it, by the agent the project's
-     policy allows, `--ff-only` where `<Branch>` (the `Branch:` line) has not moved since. A merge
-     that conflicts is aborted (`git merge --abort`) and the update runs fresh in the checkout.
-     After a merge: print its `Left for` lines, run step 9's checks live, make step 11's offer, and
-     go on from the new base line. The merge brings what `origin` held when the worktree was cut,
-     as a pull would.
-   - Stale: its base line is not ahead of the checkout's. Print it, never merge it, go on.
-   - Anything else (commits by another hand on top): print it, never merge it, go on.
-   Never start a second prepared update beside a staged or stopped one.
 3. `the helper --command --ref <sha>` (add `--exclude '<pattern>'` for a path the project removed
    and has not yet put in `update.exclude`; single-quote a pattern that contains `*`). Run the one line it prints. Outcomes:
    - Nothing on stdout, `ownership: nothing to apply` on stderr: no path in the set changed. Go to

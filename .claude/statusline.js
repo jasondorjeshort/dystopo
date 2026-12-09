@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Status line for Claude Code. Reads the JSON Claude pipes on stdin, prints the working directory (when known)
-// and the session name (when set), then the meters line, and keeps this session's usage file,
-// ~/.claude/usage-state/<session_id>.json, current for the usage-gate hook (.claude/hooks/usage-gate.js).
+// and the session name (when set), then the meters line, led by the model name and the session's
+// effort.level ("Opus 5.5 high"; the level omitted when absent or not a plain lowercase word), and
+// keeps this session's usage file, ~/.claude/usage-state/<session_id>.json, current for the usage-gate hook (.claude/hooks/usage-gate.js).
 // Thresholds for the HOLD and STOP flags come from .claude/hooks/policy.json (usage block) and are
 // shown per meter, "(hold 50)" or "(hold 50 stop 90)"; STOP shows only on a meter with a deny line,
 // which the base does not set. "HOLD lifted" replaces HOLD when an override lifts it for this session.
@@ -165,8 +166,11 @@ process.stdin.on('end', () => {
   // same and binds nothing either. With neither live (before the first response, another account)
   // both read n/a.
   const showFive = !!fiveH || !sevenD;
+  // effort.level is the session's reasoning effort (low, medium, high, xhigh, max), absent when the
+  // model takes none; only a plain lowercase word is shown, so nothing else can reach the terminal.
+  const effort = d.effort && typeof d.effort.level === 'string' && /^[a-z]+$/.test(d.effort.level) ? ` ${d.effort.level}` : '';
   const parts = [
-    (d.model && d.model.display_name) || '?',
+    ((d.model && d.model.display_name) || '?') + effort,
     `ctx ${pct(d.context_window && d.context_window.used_percentage)}`,
     ...(local ? [local] : []),
     ...(showFive ? [`5h ${pct(fiveH && fiveH.used_percentage)}${limits('5h')}${resetAt(fiveH)}`] : []),

@@ -1,7 +1,8 @@
 # 0037. The base's skills are named by direction, and a project that takes the base is downstream
 
 Date: 2026-12-08
-Status: accepted
+Status: accepted, superseded in part by 0038
+Superseded in part by [0038](0038-one-reader-for-the-update-branch.md), 2026-12-08: item 9 and its companion's sections 6 and 7 (one reader of the branch, run first by the update, a prepared tip reviewed before the merge). Everything else stands.
 
 Record: proposal `0037-sibling-skills-by-direction.md` and its critic review
 `0037-critic-review.md` (seven serious and five minor objections, all answered, six accepted with
