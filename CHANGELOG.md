@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-09
 
+- T443c: Staleness per cell, on the phone (ADR 0060, S1; T443h's phone half)
 - T444c: The store swap: wants on the phone, the area-shaped view (the specification's pass 2)
 
 ### 2026-12-08
