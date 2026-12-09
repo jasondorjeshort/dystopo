@@ -242,6 +242,23 @@ object AreaDownload {
         /** T443b: the tiles this download fetched from the network, across its runs ([FetchedLog], `<id>.fetched.json`): `refetchedBytes`. */
         @Volatile var fetchedLog: FetchedLog = FetchedLog()
         // end T443b
+        // T443d
+        /** T443d: the opening's automatic refresh ([TRIGGER_REFRESH]): the plan's order and the run's held-back cells tried; null for any other run. */
+        @Volatile var auto: AutoWalk? = null
+        /** T443d: the day's limit of automatic work was reached: the walk stopped after the cells in flight ([RefreshCount]). */
+        @Volatile var limitStopped = false
+        /** T443d: the payload bytes this run counted against the day ([RefreshCount.add]; automatic runs only). */
+        val countedBytes = AtomicLong()
+        /** T443d: the held-back cells this run walked once (an automatic run's retry, ADR 0060's Failures). */
+        val heldBackWalked = AtomicInteger()
+
+        /** T443d: an automatic refresh of an area held whole that ended short of done: the area stays whole at its versions (Saved, Update available). */
+        val autoCutShort: Boolean get() = auto != null && stateBefore == "done" && (state == "partial" || state == "failed")
+
+        fun refreshJson(): Map<String, Any?>? = auto?.let { a ->
+            linkedMapOf("run" to a.run, "countedBytes" to countedBytes.get(), "limitStopped" to limitStopped, "heldBackWalked" to heldBackWalked.get(), "heldBackTried" to a.heldBackTried.size)
+        }
+        // end T443d
 
         fun json(): Map<String, Any?> {
             val now = if (finishedAt != 0L) finishedAt else System.currentTimeMillis()
@@ -269,6 +286,7 @@ object AreaDownload {
                 "elevationOnly" to demOnly, // T407
                 "part" to part?.let { linkedMapOf("part" to it + 1, "of" to partsCount, "vectorTiles" to manifest?.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES) }, // T417
                 "cells" to cells?.json(), "fetchedLog" to fetchedLog.json(withTiles = false), // T443b
+                "refresh" to refreshJson(), // T443d
             )
         }
     }
@@ -550,7 +568,7 @@ object AreaDownload {
      * checked here, before anything is recorded, and an IllegalStateException says why it does not fit).
      */
     @Synchronized
-    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, manifest: AreaManifest? = null, trigger: String = TRIGGER_USER): Map<String, Any?> {
+    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, manifest: AreaManifest? = null, trigger: String = TRIGGER_USER, auto: AutoWalk? = null): Map<String, Any?> {
         val service = OnlineService.get(app)
         if (area.shape is AreaShape.Box) {
             require(area.demMaxZoom == null) { "a box is a region pack, which holds one zoom range: leave out demMaxZoom, or draw an area for the medium detail" } // T157
@@ -616,6 +634,7 @@ object AreaDownload {
         val withContours = contours || old?.contours == true
         val j = Job(area.id, label, area, fetcher.server, withContours, checked, isNew = old == null || neverStarted(old), trigger = trigger, cursor0 = from, raise = raise, demOnly = demOnly).also { it.stateBefore = old?.state; it.bytes0 = old?.bytes ?: 0L; it.direct = direct; it.carry(carried) } // T369: the manifest checked; T464: the tap's count
         j.fetchedLog = fetchedLogFor(area.id, continuing = old != null && !neverStarted(old) && (unfinished(old) || old.state == "cancelled")) // T443b
+        if (trigger == TRIGGER_REFRESH) j.auto = auto ?: AutoWalk(0, null, java.util.concurrent.ConcurrentHashMap.newKeySet()) // T443d: counted, stopped at the day's limit
         job = j
         // T106 (a T95 follow-up): an unpinned area stays unpinned until the budget lets its download go on ([run]); an
         // Update the budget refused used to leave it pinned, with its tiles counted against that budget.
@@ -737,7 +756,7 @@ object AreaDownload {
             }
             j.state = when {
                 j.cancelled -> "cancelled"
-                j.failed.get() > 0 || j.stalled != null || j.capStopped -> "partial" // T151: a walk stopped by a stall did not reach the end; T369: nor one stopped by the cap
+                j.failed.get() > 0 || j.stalled != null || j.capStopped || j.limitStopped -> "partial" // T151: a walk stopped by a stall did not reach the end; T369: nor one stopped by the cap; T443d: nor by the day's limit
                 (j.cells?.heldBackNow ?: 0) > 0 -> "partial" // T443b: cells held back (failing in three runs) are owed
                 else -> "done"
             }
@@ -758,6 +777,8 @@ object AreaDownload {
             // T443b: the ledger's records reach the file before the record's cursor does; the fetched tiles are kept for the next run
             if (j.cells != null) OnlineService.get(app).cells.flush(sync = true)
             Areas.cellWalkEnded(j.id) // T443c: the summary written into the want
+            if (j.auto != null) RefreshCount.flush() // T443d: the day's count with the run's end
+            if (j.state == "done") AutoRefresh.finished(j.id) // T443d: a whole area waits for no later day (Update now's end)
             saveFetched(j)
             val resumed = j.resumedFrom != null || j.cells?.continuing == true
             val counted = if (j.cells != null && j.state == "done" && j.part == null && !j.raise && !j.demOnly) Areas.get(j.id)?.let { Areas.countBytes(it) } else null // T443b: held tiles are not visited
@@ -767,7 +788,8 @@ object AreaDownload {
             } else if (j.part != null) partEnded(j) else if (j.raise) raiseEnded(j) else if (j.demOnly) elevationEnded(j) else Areas.update(j.id) { r ->
                 val ms = j.finishedAt - j.startedAt
                 // T406: an update of a whole area that the user stopped leaves it whole at its old versions: Saved, Update available.
-                val stoppedUpdate = j.state == "cancelled" && j.stateBefore == "done"
+                // T443d: so does an automatic refresh cut short (the day's limit, a stall, failed tiles): the next automatic run, or Update now, goes on.
+                val stoppedUpdate = (j.state == "cancelled" && j.stateBefore == "done") || j.autoCutShort
                 if (stoppedUpdate) r.copy(state = "done", error = null, cursor = null, autoResume = null) else r.copy(
                     state = when (j.state) { "done" -> "done"; "refused" -> j.stateBefore ?: "partial"; else -> j.state },
                     error = j.error ?: when {
@@ -895,15 +917,15 @@ object AreaDownload {
      */
     private fun elevationEnded(j: Job) {
         val done = j.state == "done"
-        val dropped = done || j.state == "cancelled"
+        val dropped = done || j.state == "cancelled" || j.autoCutShort // T443d: an automatic refresh cut short, as a cancel
         val counted = if (done && OnlineService.get(app).cache.ready) Areas.get(j.id)?.let { Areas.countBytes(it) } else null
         val ms = j.finishedAt - j.startedAt
         Areas.update(j.id) { r ->
             r.copy(
-                state = when (j.state) { "refused" -> j.stateBefore ?: "done"; "cancelled" -> "done"; else -> j.state },
+                state = when { j.state == "refused" -> j.stateBefore ?: "done"; j.state == "cancelled" || (dropped && !done) -> "done"; else -> j.state }, // T443d: a limit's stop as a cancel
                 cancelled = false,
                 error = j.error ?: when {
-                    j.state == "cancelled" -> null
+                    j.state == "cancelled" || dropped -> null // T443d: and a limit's stop
                     j.pausedBy != null && j.state == "partial" -> RESUME_PAUSED
                     j.stalled != null && j.state == "partial" -> RESUME_STALLED
                     j.failed.get() > 0 -> failedTilesLine(j.failed.get())
@@ -1306,6 +1328,11 @@ object AreaDownload {
     /** T356, T434: tile z/x/y of [route] is answered by a map on the phone at its own depth (a roads area keeps every z7 tile of its own). */
     private fun inPack(area: AreaOfInterest, route: String, z: Int, x: Int, y: Int): Boolean {
         if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)) return false
+        return inAnyPack(route, z, x, y) // T443d: shared with the opening's plan
+    }
+
+    /** T356: tile z/x/y of [route] is answered by a map on the phone at its own depth. */
+    private fun inAnyPack(route: String, z: Int, x: Int, y: Int): Boolean {
         return when (route) {
             AreaManifest.ROUTE_DEM -> runCatching { app.tiles.held }.getOrNull()?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y) == true
             AreaManifest.ROUTE_OSM -> runCatching { app.tiles.packs }.getOrNull()?.osmFor(z, x, y) != null
@@ -1403,8 +1430,11 @@ object AreaDownload {
             synchronized(open) { while (open.isNotEmpty() && open.first().left.get() <= 0) run.lastDone = open.removeFirst().key }
         }
         val xy = IntArray(128)
-        walk@ for (s in p.toFetch()) {
+        // T443d: an automatic refresh walks in the plan's order, its held-back cells once a run, and stops after the cells in flight at the day's limit
+        val toWalk = j.auto?.let { a -> autoWalk(statuses, a, j).asSequence() } ?: p.toFetch()
+        walk@ for (s in toWalk) {
             if (j.cancelled || stalledNow(j, moveCursor = true) || j.capStopped) break
+            if (j.auto != null && RefreshCount.reached()) { j.limitStopped = true; break } // T443d: no new cell past the day's limit
             if (System.currentTimeMillis() - j.lastCursorSave >= CURSOR_SAVE_MS) saveCursor(j)
             val version = freshness.version(s.key)
             val c = CellInFlight(s.key, version, maxOf(s.missingTiles, 1))
@@ -1453,7 +1483,7 @@ object AreaDownload {
         permits.acquire(IN_FLIGHT) // every tile queued has finished
         permits.release(IN_FLIGHT)
         // The failed cells' tiles once more, as the rows' were (T151), when the walk was not cut short.
-        if (run.failedMasks.isNotEmpty() && !j.cancelled && j.stalled == null && !j.capStopped) {
+        if (run.failedMasks.isNotEmpty() && !j.cancelled && j.stalled == null && !j.capStopped && !j.limitStopped) { // T443d: nor at the day's limit
             j.state = "retry"
             fetcher.retryNow()
             j.failed.set(0)
@@ -1506,6 +1536,44 @@ object AreaDownload {
         run.current = null
         Log.i(Areas.TAG, "area ${j.name}: by cell ${run.json().filterKeys { it in setOf("cells", "completed", "failed", "heldBackNow", "disagreementCount") }}, at start ${run.atStart?.json()}")
     }
+
+    // T443d
+    /**
+     * T443d (ADR 0060 as amended 2026-12-05): what an automatic refresh hands the walk: the plan's [order] over cell keys
+     * ([io.github.jasondorjeshort.dystopo.areas.RefreshPlan.order]; null: [Cells.ORDER]), the automatic [run] it belongs to, and the
+     * held-back cells already tried in that run ([heldBackTried], in memory: a held-back cell is retried once per automatic run).
+     */
+    class AutoWalk(val run: Int, val order: Comparator<CellKey>?, val heldBackTried: MutableSet<CellKey>)
+
+    /**
+     * T443d: the cells an automatic refresh walks, from the walk's [statuses]: the absent and stale ones, and each held-back one not
+     * yet tried in [a]'s run (added to it now), in the plan's order.
+     */
+    private fun autoWalk(statuses: List<CellStatus>, a: AutoWalk, j: Job): List<CellStatus> {
+        val out = ArrayList<CellStatus>()
+        for (s in statuses) when (s.state) {
+            io.github.jasondorjeshort.dystopo.areas.CellState.ABSENT, io.github.jasondorjeshort.dystopo.areas.CellState.STALE -> out += s
+            io.github.jasondorjeshort.dystopo.areas.CellState.HELD_BACK -> if (a.heldBackTried.add(s.key)) { out += s; j.heldBackWalked.incrementAndGet() }
+            else -> Unit
+        }
+        a.order?.let { o -> out.sortWith { x, y -> o.compare(x.key, y.key) } }
+        return out
+    }
+
+    /**
+     * T443d: what the store holds of any cell, for the opening's plan ([AutoRefresh]): the tiles the cache's index holds under every
+     * source's current prefix ([Areas.cellMask]), and those a map on the phone answers (as [heldTiles], without one area's roads rule).
+     */
+    internal fun storeHeld(fetcher: OnlineFetcher): HeldTiles {
+        val ext = mapOf(AreaManifest.ROUTE_DEM to "png", AreaManifest.ROUTE_OSM to "pbf")
+        val prefixes = ext.keys.associateWith { route -> fetcher.sourceList.map { it.prefix(route) } }
+        val anyPack = runCatching { app.tiles.packs.regions.isNotEmpty() }.getOrDefault(true)
+        return heldWithPacks(
+            cached = { key -> ext[key.route]?.let { e -> Areas.cellMask(prefixes.getValue(key.route), e, key) } },
+            inPack = { key, x, y -> inAnyPack(key.route, key.z, x, y) }, anyPack = anyPack,
+        )
+    }
+    // end T443d
 
     /** T443b: [mask]'s tiles of cell [key] owed in the record's cursor (a held-back cell's, for a downgrade that walks rows). */
     private fun owe(j: Job, key: CellKey, mask: Long) {
@@ -1760,6 +1828,7 @@ object AreaDownload {
                     j.fetched.incrementAndGet()
                     j.bytes.addAndGet(f.bytes.size.toLong())
                     j.fetchedLog.add(item.route, z, x, y, f.bytes.size.toLong()) // T443b: a tile fetched twice in one download counts in refetchedBytes
+                    if (j.auto != null) { RefreshCount.add(f.bytes.size.toLong()); j.countedBytes.addAndGet(f.bytes.size.toLong()) } // T443d: automatic work counts, a tap never
                     // T369: the vector bytes fetched from the public source, against its 50 MB a download.
                     if (j.direct && item.route == AreaManifest.ROUTE_OSM) {
                         val n = f.bytes.size.toLong()
@@ -1915,6 +1984,9 @@ object AreaDownload {
 
     /** T151: the trigger of a download the user started (a tap, a route, a trip's corridor). */
     const val TRIGGER_USER = "user"
+
+    /** T443d: the opening's automatic refresh ([AutoRefresh]): counted against the day's limit ([RefreshCount]), never a tap. */
+    const val TRIGGER_REFRESH = "refresh"
 
     /** T151: the cursor is saved at most this often while rows complete (and when the run ends): a kill loses a few seconds. */
     const val CURSOR_SAVE_MS = 2_000L

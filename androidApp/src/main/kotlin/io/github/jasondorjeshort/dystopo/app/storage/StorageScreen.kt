@@ -134,6 +134,8 @@ fun StorageScreen() {
                 val choices = (i["budgetChoicesMb"] as List<Long>)
                 val totalBytes = ((budget?.get("totalMb") as? Number)?.toLong() ?: 0L) * BudgetPlan.MB
                 for ((key, s) in stores) StoreRow(key, s, choices, totalBytes, (i["freeBytes"] as? Number)?.toLong() ?: 0L, ::act)
+                @Suppress("UNCHECKED_CAST")
+                (i["refresh"] as? Map<String, Any?>)?.let { RefreshSection(it, ::act) } // T443d
             }
             StorageUi.message?.let { BasicText(it, style = TextStyle(color = Accent, fontSize = 12.sp)) }
         }
@@ -341,6 +343,58 @@ private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, tot
     }
 }
 
+// T443d
+/** T443d: the Storage screen's first refresh row, its two choices and the second row's heading (ADR 0060's refresh settings). */
+internal const val KEEP_UP_TO_DATE = "Keep offline maps up to date"
+internal const val UPDATE_AUTOMATICALLY = "Automatically"
+internal const val UPDATE_ON_TAP = "Only when I tap Update"
+internal const val BACKGROUND_UPDATES = "Background updates up to"
+internal const val UNLIMITED = "Unlimited"
+
+/** T443d: a "Background updates up to" choice's chip: its size, or [UNLIMITED] for 0. */
+internal fun backgroundChoiceLabel(mb: Int): String = if (mb <= 0) UNLIMITED else Storage.sizeLabel(mb.toLong())
+
+/**
+ * T443d (ADR 0060's refresh settings; the owner's defaults of 2026-11-11): "Keep offline maps up to date" (Automatically, Only when I
+ * tap Update) and "Background updates up to" (250 MB to 5 GB, Unlimited) with the day's line ("N MB used today of 1 GB, resets at
+ * midnight"). A chip sets the synced setting as a Settings row does ([SettingsRoutes.apply]); `GET /storage` `refresh` is [r].
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RefreshSection(r: Map<String, Any?>, act: (String, () -> String) -> Unit) {
+    val auto = r["keepMapsUpToDate"] == io.github.jasondorjeshort.dystopo.app.AppSettings.UPDATE_AUTO
+    val limitMb = (r["backgroundUpdatesMb"] as? Number)?.toInt()
+    fun <T : Any> set(s: io.github.jasondorjeshort.dystopo.app.Setting<T>, v: T, done: String) = act("Setting") {
+        io.github.jasondorjeshort.dystopo.app.SettingsRoutes(DystopoApp.instance).apply(io.github.jasondorjeshort.dystopo.app.SettingsRoutes.Parsed.Ok.of(s, v))
+        done
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HeadingRow {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(KEEP_UP_TO_DATE, Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium))
+                HelpIcon("storage.keepUpToDate")
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip(UPDATE_AUTOMATICALLY, auto) { set(io.github.jasondorjeshort.dystopo.app.AppSettings.KEEP_MAPS_UP_TO_DATE, io.github.jasondorjeshort.dystopo.app.AppSettings.UPDATE_AUTO, "$KEEP_UP_TO_DATE: $UPDATE_AUTOMATICALLY") }
+            Chip(UPDATE_ON_TAP, !auto) { set(io.github.jasondorjeshort.dystopo.app.AppSettings.KEEP_MAPS_UP_TO_DATE, io.github.jasondorjeshort.dystopo.app.AppSettings.UPDATE_TAP, "$KEEP_UP_TO_DATE: $UPDATE_ON_TAP") }
+        }
+        HeadingRow {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(BACKGROUND_UPDATES, Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium))
+                HelpIcon("storage.backgroundUpdates")
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (mb in io.github.jasondorjeshort.dystopo.app.AppSettings.BACKGROUND_UPDATE_CHOICES_MB) {
+                Chip(backgroundChoiceLabel(mb), mb == limitMb) { set(io.github.jasondorjeshort.dystopo.app.AppSettings.BACKGROUND_UPDATES_MB, mb, "$BACKGROUND_UPDATES ${backgroundChoiceLabel(mb)}") }
+            }
+        }
+        (r["line"] as? String)?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 12.sp)) }
+    }
+}
+// end T443d
+
 /**
  * T115: a heading line: the label with its help icon on the left, the numbers on the right, and the numbers on a line of
  * their own when both do not fit (at font scale 2.0 a heading squeezed beside them broke into a column of short lines).
@@ -404,6 +458,18 @@ internal val STORAGE_HELP: List<HelpText> = run {
                 "contours. It is kept so the same places draw faster, and cleared like the other caches when the " +
                 "budget needs the room."
         },
+        // T443d: the refresh settings' two texts (the first says packs are not refreshed yet: T443k)
+        HelpText("storage.keepUpToDate", KEEP_UP_TO_DATE, at(KEEP_UP_TO_DATE), show = show) {
+            "Automatically: when the app opens, offline maps kept as tiles fetch what your server has changed, up to the " +
+                "day's limit below. Only when I tap Update: nothing is fetched until you tap Update. Maps downloaded " +
+                "whole, such as a country, are not refreshed yet, and with no server set nothing updates by itself."
+        },
+        HelpText("storage.backgroundUpdates", BACKGROUND_UPDATES, at(BACKGROUND_UPDATES), show = show) {
+            "The most automatic updates download in a day, on any network. A larger update goes on the next day where " +
+                "it stopped; Update now in ${Screens.OFFLINE_MAPS} finishes it at once. Downloads and updates you tap " +
+                "never count. The count starts again at midnight."
+        },
+        // end T443d
     )
 }
 

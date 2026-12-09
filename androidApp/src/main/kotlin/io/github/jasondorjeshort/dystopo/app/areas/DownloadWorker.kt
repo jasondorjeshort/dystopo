@@ -196,7 +196,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         /** T156: hands a started download to the chain ([handOverPolicy]). */
         fun handOver(context: Context, trigger: String) {
-            val policy = handOverPolicy(trigger)
+            val policy = handOverPolicy(trigger, Foreground.started) // T443d
             if (policy == ExistingWorkPolicy.REPLACE) lastReplaceAt = System.currentTimeMillis()
             WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, policy, request(0L))
         }
@@ -285,8 +285,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val done = j.done.get()
             val b = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(notificationTitle(j.name))
-                .setContentText(notificationText(planned, done))
+                .setContentTitle(if (j.auto != null) refreshTitle(j.name) else notificationTitle(j.name)) // T443d: an automatic refresh's own title
+                .setContentText(notificationText(planned, done) + (if (j.auto != null) " · " + RefreshCount.notificationLine(RefreshCount.usedToday(), RefreshCount.limitBytes()) else ""))
                 .setProgress(planned.coerceAtLeast(0), done.coerceIn(0, planned.coerceAtLeast(0)), planned <= 0)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -332,6 +332,9 @@ internal const val RESUME_PAUSED = "The download paused in the background."
 /** T156: the notification's title. Pure, tested. */
 internal fun notificationTitle(name: String): String = "Downloading $name"
 
+/** T443d: the notification's title while the opening's automatic refresh updates [name] (its text adds the day's count). Pure, tested. */
+internal fun refreshTitle(name: String): String = "Updating $name"
+
 /** T156: the notification's text, "1,234 of 5,678 tiles", or "Getting the tile list" before the manifest. Pure, tested. */
 internal fun notificationText(planned: Int, done: Int): String =
     if (planned <= 0) "Getting the tile list" else String.format(java.util.Locale.US, "%,d of %,d tiles", done.coerceIn(0, planned), planned)
@@ -341,8 +344,8 @@ internal fun notificationText(planned: Int, done: Int): String =
  * now (not after a backoff the chain was waiting out) and shows the notification while the app is on screen; any other
  * start (the resume check, the worker's own) keeps the chain there is. Pure, tested.
  */
-internal fun handOverPolicy(trigger: String): ExistingWorkPolicy =
-    if (trigger == AreaDownload.TRIGGER_USER) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+internal fun handOverPolicy(trigger: String, appOnScreen: Boolean = false): ExistingWorkPolicy =
+    if (trigger == AreaDownload.TRIGGER_USER || (trigger == AreaDownload.TRIGGER_REFRESH && appOnScreen)) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP // T443d: the opening's refresh on screen shows its notification at once
 
 /**
  * T156: whether a check may start a download in this process: while the app is on screen, or while the process has the

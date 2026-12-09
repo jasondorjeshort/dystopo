@@ -269,6 +269,17 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   version they must carry taken off and one at "0" appended, the want's summary moved; answers `cells`, `summary`, `current`,
  *   `olderThanSource`. T377's fixture writes the ledger's records of the tiles it copies (`cellRecords`), each cell at its keys'
  *   version; with `older=osm` (a source with a vector version) its vector tiles are kept under version "0", so an Update fetches them.
+ * - T443d (ADR 0060's refresh settings, as amended): `GET /areas/refresh` gives the two settings (`keepMapsUpToDate`,
+ *   `backgroundUpdatesMb`), `usedTodayBytes` (what automatic work received today, by local day), `count` (`usedTodayBytes`,
+ *   `limitBytes`, `localDay`, `resetsAt`, `reached`, `line` as the Storage screen draws it, `notification` as the download's
+ *   notification adds it), `run` (the automatic run under way or the last: `started` areas, `heldBackTried`, `outcome`), `last` (its
+ *   last step: the plan's `json`, `days` per area, `started`, `outcome`), `days` (each area's days with its "Updating over about N
+ *   days" line), `timerAt` (the next local day's check) and `job` (the running job's `refresh`: `countedBytes`, `limitStopped`,
+ *   `heldBackWalked`). `POST /areas/refresh?now=1[&clockMs=<epoch ms>][&limitBytes=<n>][&start=0][&asServer=1]` (debug builds) sets
+ *   the counter's clock (`clockMs=0` puts it back) and a limit below the smallest setting (`limitBytes=0` puts the setting's back),
+ *   then runs the opening's refresh now as a new run (`now=1`; `start=0` plans and records the days, nothing started; `asServer=1`
+ *   with it plans as with a server set); answers the resume check's result and the refresh as `GET`. `GET /areas/download`
+ *   `refresh` is the job's block.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -287,6 +298,7 @@ object AreaRoutes {
     }
 
     private fun route(app: DystopoApp, r: Request): Response {
+        refreshRoutes(r)?.let { return it } // T443d
         staleRoutes(r)?.let { return it } // T443c: before T443b's (it adds to `GET /areas/cells`)
         cellRoutes(r)?.let { return it } // T443b
         ledgerRoutes(r)?.let { return it } // T443j
@@ -951,3 +963,27 @@ private fun fixtureCellRecords(
     return n
 }
 // end T443c
+
+// T443d
+/** T443d: `GET /areas/refresh`, `POST /areas/refresh` ([AreaRoutes]' comment); null for any other path. */
+private fun refreshRoutes(r: Request): Response? = when (r.method to r.path) {
+    "GET" to "/areas/refresh" -> Response.json(AutoRefresh.json())
+    "POST" to "/areas/refresh" -> {
+        r.query["clockMs"]?.let { v ->
+            val ms = v.toLongOrNull() ?: throw IllegalArgumentException("clockMs=<epoch ms>, 0 for the system's clock")
+            RefreshCount.clockOffsetMs = if (ms == 0L) 0L else ms - System.currentTimeMillis()
+        }
+        r.query["limitBytes"]?.let { v ->
+            val n = v.toLongOrNull()?.takeIf { it >= 0 } ?: throw IllegalArgumentException("limitBytes=<bytes>, 0 for the setting's limit")
+            RefreshCount.limitOverride = n.takeIf { it > 0 }
+        }
+        val check = when {
+            r.query["now"] != "1" -> null
+            r.query["start"] == "0" -> AutoRefresh.step(listOf(ResumeCheck.TRIGGER_DEBUG), mayStart = false, planOnly = true, asServer = r.query["asServer"] == "1")
+            else -> ResumeCheck.runNow(ResumeCheck.TRIGGER_DEBUG)
+        }
+        Response.json(linkedMapOf("check" to check) + AutoRefresh.json())
+    }
+    else -> null
+}
+// end T443d

@@ -174,6 +174,11 @@ object OfflineMapList {
          * want's per-cell summary ([Areas.placesCurrent], never the ledger); a record without a summary is absent.
          */
         val current: Map<String, io.github.jasondorjeshort.dystopo.areas.CurrentCells> = emptyMap(),
+        /**
+         * T443d (the owner's "A day at a time"): per record id, the local days its automatic refresh needs, today counted, when some of
+         * it waits for a later day ([AutoRefresh.waiting]): the row says [RefreshCount.daysLine] and offers [UPDATE_NOW].
+         */
+        val refreshDays: Map<String, Int> = emptyMap(),
     )
 
     /**
@@ -337,6 +342,8 @@ object OfflineMapList {
     /** T361 (ADR 0066, the owner's name): makes the map the one the app opens on and the tie between two maps of equal depth. */
     const val START_HERE = "Start here"
     const val UPDATE = "Update"
+    /** T443d: an area whose automatic refresh goes on over several days: a tap finishes it now, uncounted. */
+    const val UPDATE_NOW = "Update now"
     const val DOWNLOAD_AGAIN = "Download again"
     const val RETRY = "Retry"
     const val RESUME_NOW = "Resume now"
@@ -565,6 +572,8 @@ object OfflineMapList {
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
             refreshingLine(i.current[r.id], job)?.let { detail += it } // T443c
+            val days = refreshDaysOf(r, i, olderFrom, job, queued) // T443d
+            days?.let { detail += RefreshCount.daysLine(it) }
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
             // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
             r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += if (capWaits(r)) capContinueLine(continueAction(r)) else it } // T464: the line names the row's button
@@ -579,7 +588,7 @@ object OfflineMapList {
                 if (raise != null) { if (state != WAITING) actions += START } // a raise just started reads Waiting until its job shows
                 else if (parts != null && partWaits(r)) actions += if (parts.updating) updatePart(parts.saved + 1) else downloadPart(parts.saved + 1) // T417: one part per tap
                 else if (capWaits(r) && !behind) actions += continueAction(r) // T464 (ADR 0074's amendment): the tap continues it from its cursor
-                else actions += if (failed) RETRY else if (olderFrom != null) UPDATE else DOWNLOAD_AGAIN
+                else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (olderFrom != null) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
                 if (failed && raise == null && parts == null) actions += DISMISS // T417: an area in parts keeps its parts' state
                 if (detailOffered(r)) actions += DETAIL // T386
                 actions += RENAME
@@ -603,6 +612,18 @@ object OfflineMapList {
         return placesCurrentLine(c.current, c.cells)
     }
     // end T443c
+
+    // T443d
+    /**
+     * T443d: the days [r]'s automatic refresh still needs when some of it waits for a later day ([Inputs.refreshDays], 2 or more), while
+     * the row is behind its source or its refresh runs; null otherwise (no line, no Update now). Pure.
+     */
+    fun refreshDaysOf(r: Areas.Record, i: Inputs, olderFrom: Boolean?, job: AreaJob?, queued: Boolean): Int? {
+        val n = i.refreshDays[r.id]?.takeIf { it >= 2 } ?: return null
+        if (r.opaque != null || queued || (job == null && (r.state != "done" || olderFrom == null))) return null
+        return n
+    }
+    // end T443d
 
     /**
      * T417: [r] is an area in parts whose next part waits for its tap: some still to download (or, during an Update, to update),

@@ -107,7 +107,8 @@ class DirectCapTest {
         assertTrue(failedThrough(emptyMap(), null).isEmpty())
         val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
         assertTrue("j.capStopped -> capContinueLine(OfflineMapList.CONTINUE)" in src, "the run's end says the sentence (T464: naming the row's Continue)")
-        assertTrue("|| j.capStopped -> \"partial\"" in src, "a run stopped by the cap is partial, its tiles kept")
+        assertTrue("|| j.capStopped || j.limitStopped -> \"partial\"" in src, // T443d: and the day's limit
+            "a run stopped by the cap is partial, its tiles kept")
         assertTrue("if (j.capStopped) return false" in src, "a tile queued past the cap stays owed for the cursor")
     }
 
@@ -118,8 +119,8 @@ class DirectCapTest {
         val d = decide(listOf(over, within), null, 0L, 2048, userPresent = true, direct = true)
         assertEquals(listOf("cap", "ready"), d.unfinished.map { it["why"] })
         assertEquals("a0003", d.start)
-        // With a server set the cap is not the server's: the record goes on.
-        assertEquals("a0002", decide(listOf(over), null, 0L, 2048, userPresent = true, direct = false).start)
+        // T443d (T464's follow-up): with a server set too it waits for its Continue (a phone moved off direct mode never resumes it untapped).
+        assertNull(decide(listOf(over), null, 0L, 2048, userPresent = true, direct = false).start)
         // A start of a record from before the cap (no stop recorded) is refused by AreaDownload.start, which records the stop.
         val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
         val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))

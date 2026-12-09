@@ -725,4 +725,33 @@ class OfflineMapListTest {
         assertEquals(listOf("o.1" to m), held(Areas.cellSummaryAtStart(wrong, cells, src, mapOf("osm" to "o.1"), now, emptyMap())))
     }
     // end T443c
+
+    // T443d
+    @Test
+    fun anAreaWhoseAutomaticRefreshGoesOnOverDaysSaysSoAndOffersUpdateNow() {
+        val r = rec("a0001", null, 1, "Paradise")
+        val half = io.github.jasondorjeshort.dystopo.areas.CurrentCells(12, 40)
+        // Stopped at the day's limit: Update available, the places current, the days-left line, and Update now in place of Update.
+        val waiting = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = mapOf(r.id to half), refreshDays = mapOf(r.id to 3))).single()
+        assertEquals(L.UPDATE_AVAILABLE, waiting.state)
+        assertTrue("Updating over about 3 days" in waiting.detail, waiting.detail.toString())
+        assertTrue(waiting.detail.indexOf("12 of 40 places current") < waiting.detail.indexOf("Updating over about 3 days"), "after the places line")
+        assertTrue(L.UPDATE_NOW in waiting.actions && L.UPDATE !in waiting.actions, waiting.actions.toString())
+        // While its automatic run goes on (the record downloading): the Update's word and the line; no button while it runs.
+        val running = L.rows(L.Inputs(records = listOf(r.copy(state = "downloading")), older = mapOf(r.id to false), refreshDays = mapOf(r.id to 2), areaJob = L.AreaJob(r.id, true, 40.0, isNew = false))).single()
+        assertEquals("Updating 40%", running.state)
+        assertTrue("Updating over about 2 days" in running.detail, running.detail.toString())
+        // No line: all of it today (1 day), current again (not older), queued behind another download, or no plan for it.
+        for (i in listOf(
+            L.Inputs(records = listOf(r), older = mapOf(r.id to false), refreshDays = mapOf(r.id to 1)),
+            L.Inputs(records = listOf(r), refreshDays = mapOf(r.id to 3)),
+            L.Inputs(records = listOf(r), older = mapOf(r.id to false), refreshDays = mapOf(r.id to 3), areaQueued = setOf(r.id)),
+            L.Inputs(records = listOf(r), older = mapOf(r.id to false)),
+        )) {
+            val row = L.rows(i).single()
+            assertTrue(row.detail.none { it.startsWith("Updating over") } && L.UPDATE_NOW !in row.actions, "${row.detail} ${row.actions}")
+        }
+        assertEquals("Updating over about 1 day", RefreshCount.daysLine(1))
+    }
+    // end T443d
 }

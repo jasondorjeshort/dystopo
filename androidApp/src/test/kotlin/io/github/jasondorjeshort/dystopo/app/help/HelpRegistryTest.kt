@@ -250,6 +250,9 @@ class HelpRegistryTest {
             // T471: Volume keys zoom the map.
             "settings.volumeKeysZoom",
             // end T471
+            // T443d: the Storage screen's two refresh rows.
+            "storage.keepUpToDate", "storage.backgroundUpdates",
+            // end T443d
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])

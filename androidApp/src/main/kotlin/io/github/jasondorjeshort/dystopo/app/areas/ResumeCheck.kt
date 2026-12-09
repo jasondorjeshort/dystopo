@@ -2,7 +2,17 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
+import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
+import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.areas.CellFreshness
+import io.github.jasondorjeshort.dystopo.areas.RefreshAllowance
+import io.github.jasondorjeshort.dystopo.areas.RefreshInput
+import io.github.jasondorjeshort.dystopo.areas.RefreshMode
+import io.github.jasondorjeshort.dystopo.areas.RefreshPlan
+import io.github.jasondorjeshort.dystopo.areas.RefreshTrigger
+import io.github.jasondorjeshort.dystopo.areas.WantUnion
 import io.github.jasondorjeshort.dystopo.areas.TileRow
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import kotlinx.coroutines.CoroutineScope
@@ -144,6 +154,9 @@ object ResumeCheck {
             }
             d = decide(Areas.all(), null, now, AppSettings.pinnedCacheMb, triggers.any { it in SKIP_WAIT }, direct = AreaDownload.direct(), refusedNow = triedNow)
         }
+        // T443d: the opening's automatic refresh (ADR 0060 as amended), once nothing a tap began goes on and no download runs
+        val busy = started != null || AreaDownload.job?.running == true
+        val refresh = runCatching { AutoRefresh.step(triggers, here, busy = busy) }.getOrElse { mapOf("error" to (it.message ?: it.javaClass.simpleName)) }
         val note = notes.joinToString("; ").ifEmpty { null }
         d.nextAt?.let { schedule(it, now) }
         // T156: an unfinished record that may resume keeps the chain enqueued (a start hands over by itself).
@@ -152,11 +165,25 @@ object ResumeCheck {
             "run" to runs.incrementAndGet(), "at" to now, "triggers" to triggers, "checkMs" to Math.round(checkMs * 1000) / 1000.0,
             "records" to records.size, "unfinished" to d.unfinished, "started" to started, "waitingFor" to d.waitingFor, "note" to note,
             "nextAt" to d.nextAt, "chain" to chain, "ms" to Math.round((System.nanoTime() - t0) / 1e3) / 1000.0,
+            "refresh" to refresh, // T443d
         ).also {
             last = it
             if (d.unfinished.isNotEmpty() || started != null) Log.i(TAG, "resume check: $it")
         }
     }
+
+    // T443d
+    @Volatile private var refreshTimer: ScheduledFuture<*>? = null
+    @Volatile var refreshTimerAt = 0L
+        private set
+
+    /** T443d: one check with [trigger] in [delayMs] (the next local day, or the index's count): a later ask replaces an earlier one. */
+    internal fun scheduleRefresh(delayMs: Long, trigger: String, at: Long) {
+        refreshTimer?.cancel(false)
+        refreshTimerAt = at
+        refreshTimer = worker.schedule({ request(trigger) }, delayMs.coerceAtLeast(0) + 50, TimeUnit.MILLISECONDS)
+    }
+    // end T443d
 
     /** The backoff's timer: one check at [at] (the earliest one asked for wins). */
     private fun schedule(at: Long, now: Long) {
@@ -296,6 +323,8 @@ internal fun repairedAtStart(r: Areas.Record, live: String?): Areas.Record? {
     if (r.state != "downloading" || r.pack != null || r.opaque != null || r.id == live) return null
     if (r.cancelled) return r.copy(state = "cancelled", error = null)
     val prev = r.autoResume ?: AutoResume()
+    // T443d: an automatic refresh of an area held whole, cut by the process's end: the area stays whole at its versions (the next run goes on)
+    if (prev.trigger == AreaDownload.TRIGGER_REFRESH) return r.copy(state = "done", error = null, cursor = null, autoResume = null)
     val progressed = prev.runFrom == null || prev.runFrom != (r.cursor?.key ?: "")
     val failures = if (progressed) 0 else prev.failures + 1
     val stopped = if (failures >= ResumeCheck.MAX_FAILURES) AutoResume.STOP_FAILURES else null
@@ -317,7 +346,8 @@ internal fun unfinished(r: Areas.Record): Boolean = r.pack == null && r.opaque =
  * this check and refused, so the next goes), `backoff`, `ready`), the oldest `ready` one to start when no job runs ([live] null), the
  * earliest backoff's end, and the running job when something waits for it. [userPresent] (app start, foreground) skips the
  * backoff's wait; a budget refusal waits for another [budgetMb]. T369: one over the public vector source's cap waits
- * (`cap`) while [direct] (no server set); with a server set it is ready again. Pure, tested.
+ * (`cap`); T443d (T464's follow-up): with a server set too ([direct] no longer matters), so a phone moved from direct mode to a
+ * server never resumes it untapped: its Continue does. Pure, tested.
  */
 internal fun decide(records: List<Areas.Record>, live: String?, now: Long, budgetMb: Long, userPresent: Boolean, direct: Boolean = true, refusedNow: Set<String> = emptySet()): ResumeDecision {
     val out = ArrayList<Map<String, Any?>>()
@@ -334,7 +364,7 @@ internal fun decide(records: List<Areas.Record>, live: String?, now: Long, budge
             r.raise?.deferred == true -> "deferred" // T386: a raise the user left for later starts only by its Start
             a?.stopped == AutoResume.STOP_FAILURES -> "stopped"
             a?.stopped == AutoResume.STOP_REFUSED && a.budgetMb == budgetMb -> "refused"
-            a?.stopped == AutoResume.STOP_CAP && direct -> "cap" // T369
+            a?.stopped == AutoResume.STOP_CAP -> "cap" // T369; T443d (T464's follow-up): with a server set too, so a phone moved off direct mode never resumes it untapped
             r.state == "downloading" -> "ending" // its job just ended and the record is being written
             !userPresent && a != null && a.nextAt > now -> "backoff".also { nextAt = minOf(nextAt ?: Long.MAX_VALUE, a.nextAt) }
             else -> "ready".also { ready += r }
@@ -402,3 +432,201 @@ internal class Coalescer(private val execute: (Runnable) -> Unit, private val ru
         return true
     }
 }
+
+// T443d
+/**
+ * T443d (ADR 0060's refresh settings and order as amended 2026-12-03 and 2026-12-05; T443i's [RefreshPlan] on the phone): the app's
+ * opening keeps offline maps up to date. Each opening ([NEW_RUN]: the resume check's `start` and `foreground`, a debug run, and the
+ * next local day while the app stays open) begins one automatic run; a run plans the store's wants ([RefreshInput] from the wants,
+ * the cell ledger and the cache's index) and starts the first want with cells to fetch today as an area download of its own
+ * ([AreaDownload.TRIGGER_REFRESH]: the plan's order, the run's held-back cells, counted by [RefreshCount]); when that download ends
+ * (the resume check's `download over`) the run plans again and starts the next, so the refresh goes cell by cell across wants, one
+ * area download at a time, each want at most once a run. Its work runs under the download's notification ("Map downloads",
+ * [DownloadWorker]: "Updating <name>" and "N MB of today's 1 GB"); no new channel (ADR 0071 §5).
+ *
+ * - **Not run** with "Only when I tap Update" ([RefreshPlan.REFUSED_OFF]), in direct mode ([RefreshPlan.REFUSED_DIRECT], ADR 0074,
+ *   ADR 0060: the public sources' terms), with no source, or while the cache's index or the ledger is not ready (asked again when
+ *   it is). Never a Wi-Fi gate (ADR 0023). The phone has no mark of the public instance (ADR 0052) yet, so [RefreshMode.PUBLIC] is
+ *   not chosen here.
+ * - **What it plans**: area wants held whole (state `done`), not a pack's, an opaque one's, a sky view's kept read, one in parts or
+ *   with a raise of detail, nor one whose resumes stopped at the public source's cap (T464's follow-up: it waits for its tap). An
+ *   unfinished download is a tap's and the resume check's. The packs' wants (those not switched off) are passed so their coverage
+ *   is subtracted (a pack's own update is T443k's step). The focus is the want under the map's centre.
+ * - **A day at a time** (the owner): once today's bytes reach the limit the download stops after the cells in flight and the area
+ *   stays whole at its versions; the run then waits for the next local day ([TRIGGER_MIDNIGHT] while the app stays open, else the
+ *   next opening). [days] gives each area's "Updating over about N days" ([RefreshCount.daysLine]); its Update now is a tap, uncounted.
+ * - **Held back**: a cell held back (failing in three runs) is walked once a run ([AreaDownload.AutoWalk.heldBackTried], in memory).
+ *
+ * `GET /areas/refresh`, `POST /areas/refresh?now=1&clockMs=&limitBytes=` ([AreaRoutes]).
+ */
+object AutoRefresh {
+    /** The next local day while the app stays open. */
+    const val TRIGGER_MIDNIGHT = "midnight"
+
+    /** The cache's index or the ledger became ready after an opening found them building. */
+    const val TRIGGER_READY = "refresh ready"
+
+    /** The triggers that begin a new automatic run. */
+    val NEW_RUN = setOf(ResumeCheck.TRIGGER_START, ResumeCheck.TRIGGER_FOREGROUND, ResumeCheck.TRIGGER_DEBUG, TRIGGER_MIDNIGHT)
+
+    /** The triggers that go on with the run under way (its download ended, the chain's run, the index ready). */
+    val GO_ON = setOf(ResumeCheck.TRIGGER_DOWNLOAD_OVER, ResumeCheck.TRIGGER_WORKER, TRIGGER_READY)
+
+    /** One automatic run: the held-back cells it tried, the areas it started (each once), how it ended. */
+    class Run(val n: Int, val startedAt: Long, val trigger: String) {
+        val heldBackTried: MutableSet<io.github.jasondorjeshort.dystopo.areas.CellKey> = ConcurrentHashMap.newKeySet()
+        val started: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
+        @Volatile var endedAt: Long? = null
+        @Volatile var outcome: String? = null
+
+        fun json(): Map<String, Any?> = linkedMapOf(
+            "run" to n, "startedAt" to startedAt, "trigger" to trigger, "started" to started.toList(), "heldBackTried" to heldBackTried.size,
+            "endedAt" to endedAt, "outcome" to outcome,
+        )
+    }
+
+    private val runs = AtomicInteger()
+    @Volatile var run: Run? = null
+        private set
+    @Volatile var last: Map<String, Any?>? = null
+        private set
+
+    /** Per record id, the local days its automatic refresh needs, today counted (2 or more: some of it waits for a later day). */
+    @Volatile var days: Map<String, Int> = emptyMap()
+        private set
+    @Volatile private var askedReady = false
+
+    /** [id]'s download ended whole (Update now, a tap, the run's own): it waits for no later day. */
+    fun finished(id: String) {
+        if (id in days) days = days - id
+    }
+
+    /** The days-left line's areas: those whose refresh waits for a later day, to the days. */
+    fun waiting(): Map<String, Int> = days.filterValues { it >= 2 }
+
+    /**
+     * One step for the resume check's [triggers] with no other download running: a new run at an opening, the next want of the run
+     * under way at a download's end. [mayStart]: the app is on screen or the network is usable ([mayStartHere]). [planOnly] (debug):
+     * the plan and its days, nothing started; [asServer] (debug, with [planOnly]) plans as with a server set. [busy]: another
+     * download runs or was resumed by this check: an opening's run begins and waits for its end.
+     */
+    fun step(triggers: List<String>, mayStart: Boolean, planOnly: Boolean = false, asServer: Boolean = false, busy: Boolean = false): Map<String, Any?> {
+        val t0 = System.nanoTime()
+        val now = RefreshCount.now()
+        val fresh = triggers.any { it in NEW_RUN }
+        var cur = run?.takeIf { it.endedAt == null }
+        if (fresh) cur = Run(runs.incrementAndGet(), now, triggers.first { it in NEW_RUN }).also { run = it }
+        else if (cur == null || triggers.none { it in GO_ON }) return linkedMapOf("run" to null, "note" to "no automatic run under way")
+        val r = cur!!
+        // Another download runs (a tap's, a resume, this run's own): the run waits for its end (`download over`).
+        if (busy) return linkedMapOf("run" to r.n, "note" to "waiting for the download under way")
+        val out = linkedMapOf<String, Any?>("run" to r.n, "triggers" to triggers)
+        fun end(outcome: String, keepRun: Boolean = false): Map<String, Any?> {
+            r.outcome = outcome
+            if (!keepRun) r.endedAt = now
+            out["outcome"] = outcome
+            out["ms"] = Math.round((System.nanoTime() - t0) / 1e3) / 1000.0
+            last = out
+            Log.i(TAG, "automatic refresh: ${out.filterKeys { it != "plan" }}")
+            return out
+        }
+        val service = OnlineService.get(DystopoApp.instance)
+        val fetcher = service.fetcher ?: return end("no online source").also { days = emptyMap() }
+        val mode = if (fetcher.server == DirectSources.SERVER && !(asServer && planOnly)) RefreshMode.DIRECT else RefreshMode.SERVER
+        if (!service.cache.ready || !service.cells.ready) {
+            if (!askedReady) {
+                askedReady = true
+                service.cache.whenReady("auto-refresh") { askedReady = false; ResumeCheck.scheduleRefresh(if (service.cells.ready) 0L else 30_000L, TRIGGER_READY, now) }
+            }
+            return end("waiting for the map tiles to be counted", keepRun = true)
+        }
+        // The server's versions not known yet (its first answer still to come, or it is unreachable): every cell would look
+        // absent and every fetch fail, so the run waits; asked again in a minute while the app is on screen, else at the next opening.
+        val source = fetcher.serverKey
+        if (mode == RefreshMode.SERVER && AppSettings.updateAutomatically && fetcher.currentVersions()[source].orEmpty().values.all { it.isEmpty() }) {
+            if (Foreground.started && !planOnly) ResumeCheck.scheduleRefresh(VERSIONS_RETRY_MS, TRIGGER_READY, now + VERSIONS_RETRY_MS)
+            return end("waiting for the server's versions", keepRun = true)
+        }
+        val (all, byRecord) = Areas.wantsForRefresh()
+        val records = Areas.all().filter { refreshable(it) && it.id !in AreaDownload.queued }
+        val recordOf = HashMap<String, Areas.Record>()
+        for (rec in records) byRecord[rec.id]?.let { recordOf[it.id] = rec }
+        val wants = all.filter { it.id in recordOf || (it.pack != null && !it.flags.off) } // a pack switched off covers nothing
+        val limit = RefreshCount.limitBytes()
+        val used = RefreshCount.usedToday(now)
+        val input = RefreshInput(
+            wants = wants,
+            union = WantUnion(source, AreaDownload.demLo(fetcher.server)),
+            ledger = service.cells.view(),
+            held = AreaDownload.storeHeld(fetcher),
+            freshness = CellFreshness(fetcher.currentVersions()[source].orEmpty().filterValues { it.isNotEmpty() }),
+            focus = focus(recordOf),
+            trigger = RefreshTrigger.Open,
+            mode = mode,
+            allowance = RefreshAllowance(automatic = AppSettings.updateAutomatically, limitBytes = limit, usedTodayBytes = used, localDay = RefreshCount.localDay(now)),
+            nowMs = now,
+            heldBackTried = r.heldBackTried.toSet(),
+        )
+        val plan = RefreshPlan.plan(input)
+        val perRecord = HashMap<String, Int>()
+        for (st in plan.automatic) for (w in st.wantIds) recordOf[w]?.let { rec -> perRecord[rec.id] = maxOf(perRecord[rec.id] ?: 0, st.lastDay + 1) }
+        days = perRecord
+        out["plan"] = plan.json(maxSteps = 12)
+        out["usedTodayBytes"] = used
+        out["limitBytes"] = limit
+        out["days"] = recordOf.values.filter { it.id in perRecord }.associate { it.name to perRecord[it.id] }
+        plan.refused?.let { return end("refused: $it").also { days = emptyMap() } }
+        if (plan.automatic.isEmpty()) return end("nothing to refresh")
+        val today = plan.automatic.filter { it.firstDay == 0 }
+        val next = today.asSequence().flatMap { it.wantIds.asSequence() }.mapNotNull { recordOf[it] }.firstOrNull { it.id !in r.started }
+        if (next == null) {
+            val tomorrow = RefreshCount.nextMidnight(now)
+            if (!planOnly) ResumeCheck.scheduleRefresh(tomorrow - now, TRIGGER_MIDNIGHT, tomorrow)
+            return end(if (today.isEmpty()) "the day's limit is reached: goes on the next local day" else "every area with work today was started in this run; the rest goes on the next local day")
+        }
+        if (planOnly) return end("planned only (debug): ${next.name} first", keepRun = true)
+        if (!mayStart) return end("left for the app's opening: the app is in the background without the network", keepRun = true)
+        r.started += next.id
+        out["started"] = next.id
+        out["name"] = next.name
+        return try {
+            AreaDownload.start(next.area, next.name, next.tripId, trigger = AreaDownload.TRIGGER_REFRESH, auto = AreaDownload.AutoWalk(r.n, plan.order(), r.heldBackTried))
+            end("started ${next.name}", keepRun = true)
+        } catch (e: IllegalStateException) {
+            // a budget refusal or another download: nothing written to the record (the run's next step goes to the next want)
+            out["refused"] = e.message
+            end("not started: ${e.message}", keepRun = true)
+        }
+    }
+
+    /** An area record the automatic refresh plans (see the object comment). */
+    internal fun refreshable(rec: Areas.Record): Boolean =
+        rec.pack == null && rec.opaque == null && rec.state == "done" && rec.raise == null && rec.parts == null && !rec.cancelled &&
+            rec.autoResume?.stopped != AutoResume.STOP_CAP && !io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(rec)
+
+    /** The wants under the map's centre (T443i's focus tier), by want id; none while the map is not ready. */
+    private fun focus(recordOf: Map<String, Areas.Record>): Set<String> {
+        val cam = runCatching { DystopoApp.instance.map.camera() }.getOrNull() ?: return emptySet()
+        val lat = (cam["lat"] as? Number)?.toDouble() ?: return emptySet()
+        val lon = (cam["lon"] as? Number)?.toDouble() ?: return emptySet()
+        return recordOf.filterValues { val b = it.area.bounds; lon >= b.minLon && lon <= b.maxLon && lat >= b.minLat && lat <= b.maxLat }.keys
+    }
+
+    /** `GET /areas/refresh`: the settings, the day's count, the run under way or the last, the last step and each area's days. */
+    fun json(): Map<String, Any?> {
+        val names = Areas.all().associate { it.id to it.name }
+        return linkedMapOf(
+            "keepMapsUpToDate" to AppSettings.KEEP_MAPS_UP_TO_DATE.value, "backgroundUpdatesMb" to AppSettings.BACKGROUND_UPDATES_MB.value,
+            "usedTodayBytes" to RefreshCount.usedToday(), "count" to RefreshCount.json(), "run" to run?.json(), "last" to last,
+            "days" to days.map { (id, n) -> linkedMapOf("id" to id, "name" to names[id], "days" to n, "line" to if (n >= 2) RefreshCount.daysLine(n) else null) },
+            "timerAt" to ResumeCheck.refreshTimerAt.takeIf { it > 0 },
+            "job" to AreaDownload.job?.refreshJson(),
+        )
+    }
+
+    /** How soon a run waiting for the server's versions asks again while the app is on screen. */
+    const val VERSIONS_RETRY_MS = 60_000L
+
+    private const val TAG = "DystopoRefresh"
+}
+// end T443d

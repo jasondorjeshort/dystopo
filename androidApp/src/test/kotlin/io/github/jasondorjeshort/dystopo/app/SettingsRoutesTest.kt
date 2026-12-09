@@ -237,4 +237,21 @@ class SettingsRoutesTest {
         assertEquals("app.showDivergence", io.github.jasondorjeshort.dystopo.app.sync.SettingsSync.syncedKey(io.github.jasondorjeshort.dystopo.app.sync.SettingsSync.SHOW_DIVERGENCE))
     }
     // end T213
+
+    // T443d
+    @Test
+    fun theRefreshSettings() {
+        assertEquals("tap", ok("keepMapsUpToDate" to "tap")[AppSettings.KEEP_MAPS_UP_TO_DATE])
+        assertEquals("auto", ok("keepMapsUpToDate" to " Auto ")[AppSettings.KEEP_MAPS_UP_TO_DATE])
+        bad("keepMapsUpToDate" to "wifi")
+        for (mb in listOf(250, 500, 1024, 2048, 5120, 0)) assertEquals(mb, ok("backgroundUpdatesMb" to mb.toString())[AppSettings.BACKGROUND_UPDATES_MB])
+        assertEquals(0, ok("backgroundUpdatesMb" to "unlimited")[AppSettings.BACKGROUND_UPDATES_MB])
+        bad("backgroundUpdatesMb" to "300")
+        bad("backgroundUpdatesMb" to "1024.5")
+        bad("backgroundUpdatesMb" to "-1")
+        assertTrue(AppSettings.KEY_KEEP_MAPS_UP_TO_DATE in SettingsRoutes.KEYS && AppSettings.KEY_BACKGROUND_UPDATES_MB in SettingsRoutes.KEYS)
+        assertEquals("auto", AppSettings.KEEP_MAPS_UP_TO_DATE.default)
+        assertEquals(1024, AppSettings.BACKGROUND_UPDATES_MB.default)
+    }
+    // end T443d
 }
