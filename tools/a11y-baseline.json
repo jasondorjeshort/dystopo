@@ -12,6 +12,8 @@
 {"screen": "activity-picker:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 142, 88]},
 {"screen": "area-detail:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "area-detail:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "area-refreshing:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "area-refreshing:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "area-unreadable:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "area-unreadable:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "coordinate-format:1.0", "kind": "contrast", "label": "OK", "boundsDp": [341, 672, 383, 701]},

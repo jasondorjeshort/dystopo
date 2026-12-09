@@ -259,6 +259,16 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   near Paradise at zooms 8 to 12 by default): its row reads "This area's details could not be read. Its tiles are kept."; answers
  *   the record and its row id. `?lose=1` instead cuts `wants.json` in half and stops this process's saves, so the next start loses
  *   the store and adopts every stub (`storeLost` true, the old file kept as `wants.json.bad`).
+ * - T443c (ADR 0060, S1, staleness per cell): `GET /areas/cells?id=<area>[&tile=<route>/<z>/<x>/<y>]` adds `stale` (cells the ledger
+ *   has whole at another version), `current` (the want's "N of M places current" from its summary alone: `current`, `cells`, `all`,
+ *   `line`), `summary` (the want's `cellVersions`), `lastFetchedAt` (its real last download, else the record's estimate),
+ *   `olderThanSource` and `servedAt` (where a tile is read from now, as a lookup with no network: `source`, `version`, `current`,
+ *   `key`, its `cell` and the cell's ledger `cellVersions`; with `tile=` that tile's, else `refreshed` and `unrefreshed`: a held tile
+ *   of the deepest vector cell at the current version and of the deepest not). `POST /areas/fixture/older?id=<area>
+ *   &cells=<n>` (debug builds; T457 and T458) marks the first n of the area's cells (the walk's order) older: their records at the
+ *   version they must carry taken off and one at "0" appended, the want's summary moved; answers `cells`, `summary`, `current`,
+ *   `olderThanSource`. T377's fixture writes the ledger's records of the tiles it copies (`cellRecords`), each cell at its keys'
+ *   version; with `older=osm` (a source with a vector version) its vector tiles are kept under version "0", so an Update fetches them.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -859,8 +869,8 @@ private fun unreadableFixture(q: Map<String, String>): Map<String, Any?> {
  * T443c: `GET /areas/cells` with T443b's figures and, for an area, `stale` (its cells stale now: the ledger has them whole at another
  * version), `current` (its want's "N of M places current": `current`, `cells`, `all`, `line`, from the summary alone), `summary` (the
  * want's `cellVersions`), `lastFetchedAt` (its real last download, else the record's estimate) and `servedAt` (where a tile is read
- * from now: `source`, `version`, `current`, `key`): with `tile=<route>/<z>/<x>/<y>` that tile's, else one tile of the first cell at the
- * current version (`refreshed`) and one of the first cell not (`unrefreshed`), each with its `cell` and the cell's ledger versions.
+ * from now: `source`, `version`, `current`, `key`): with `tile=<route>/<z>/<x>/<y>` that tile's, else one tile of the deepest vector cell
+ * at the current version (`refreshed`) and one of the deepest not (`unrefreshed`), each with its `cell` and the cell's ledger versions.
  * `POST /areas/fixture/older?id=<area>&cells=<n>` (debug builds) marks the first n of the area's cells (the walk's order) older.
  */
 private fun staleRoutes(r: Request): Response? = when (r.method to r.path) {
@@ -885,22 +895,22 @@ private fun staleJson(id: String, tile: String?): Map<String, Any?> {
             "tile" to "$route/$z/$x/$y", "cell" to key.toString(), "cellVersions" to io.github.jasondorjeshort.dystopo.areas.CellVersions.held(key, ledger.records(key))?.versions,
         ) + (fetcher?.servedAt(route, "$z/$x/$y.$ext") ?: mapOf("version" to null))
     }
-    fun firstTile(s: io.github.jasondorjeshort.dystopo.areas.CellStatus): Map<String, Any?>? {
-        var out: Map<String, Any?>? = null
-        io.github.jasondorjeshort.dystopo.areas.Cells.forEachTile(s.key, s.wanted) { x, y -> if (out == null) out = served(s.key.route, s.key.z, x, y) }
-        return out
+    fun firstTile(s: io.github.jasondorjeshort.dystopo.areas.CellStatus): Map<String, Any?>? { // the first the phone holds, else the first
+        var first: Map<String, Any?>? = null
+        var held: Map<String, Any?>? = null
+        io.github.jasondorjeshort.dystopo.areas.Cells.forEachTile(s.key, s.wanted) { x, y ->
+            if (held == null) served(s.key.route, s.key.z, x, y).let { if (first == null) first = it; if (it["version"] != null) held = it }
+        }
+        return held ?: first
     }
     val servedAt: Any? = if (tile != null) {
         val t = tile.split('/')
         require(t.size == 4 && t.drop(1).all { it.toIntOrNull() != null }) { "tile=<route>/<z>/<x>/<y>" }
         served(t[0], t[1].toInt(), t[2].toInt(), t[3].toInt())
     } else {
-        val deepest = statuses.filter { it.key.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM }.maxOfOrNull { it.key.z }
-        val atDeepest = statuses.filter { it.key.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM && it.key.z == deepest }
-        linkedMapOf(
-            "refreshed" to atDeepest.firstOrNull { it.state == io.github.jasondorjeshort.dystopo.areas.CellState.PRESENT }?.let(::firstTile),
-            "unrefreshed" to atDeepest.firstOrNull { it.state != io.github.jasondorjeshort.dystopo.areas.CellState.PRESENT }?.let(::firstTile),
-        )
+        val osm = statuses.filter { it.key.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM }
+        fun deepest(present: Boolean) = osm.filter { (it.state == io.github.jasondorjeshort.dystopo.areas.CellState.PRESENT) == present }.maxByOrNull { it.key.z }
+        linkedMapOf("refreshed" to deepest(true)?.let(::firstTile), "unrefreshed" to deepest(false)?.let(::firstTile))
     }
     val current = Areas.placesCurrent(rec)
     return linkedMapOf(
