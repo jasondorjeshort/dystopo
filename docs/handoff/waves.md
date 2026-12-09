@@ -1,20 +1,20 @@
 # Waves
 
-Updated: 2026-12-08, at commit c31d467f, by the main session in the main checkout
+Updated: 2026-12-08, at commit 9b8970c6, by the main session in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (Wave 56, Queued for later waves, the carried map-data section), the last closed wave's record `docs/tasks/wave-55.md`.
 Waiting: the long bike route and v0.1.55 on your phone, and an idle hour for this PC's startup budget (For the owner, below)
 
 ## Now
 
-- **Wave 56 is 4 of 7 merged:** T468, T472, T469 (1430ab35), T471 (4d3330da); all four cleaned (branches, worktrees, AVDs), finding 2026-11-29 resolved. **T444c** (the store swap) is with its Opus implementer in `dystopo-wt/T444c` (AVD `dystopo35-T444c`), not yet pushed; brief `~/AppData/Local/Temp/w56/T444c-brief.txt`, its report to `w56/T444c/handover.txt` (not tracked). Account: the owner's, the second PC.
+- **Wave 56 is 4 of 7 merged:** T468, T472, T469 (1430ab35), T471 (4d3330da); all four cleaned (branches, worktrees, AVDs), finding 2026-11-29 resolved. **T444c** (the store swap) is pushed (`task/T444c`, head d2ed367c, rebased on 9b8970c6; `check` green, 8068 tests) and with its Sonnet verifier (AVD `dystopo35-T444cv`, ports 5582 and 8708; brief `~/AppData/Local/Temp/w56/T444c-verify-brief.txt`, report to `w56/T444c-verify/report.txt`); the downgrade run is the verifier's. Implementer's report: `w56/T444c/handover.txt` (not tracked). Account: the owner's, the second PC.
 - Emulators on this PC: pass a 12 GB guard (`-PrivateLimitGB 12`; `verify-task.ps1` takes no `-EmuLimitGB`). After a guard stop, a stale `multiinstance.lock` in the AVD folder blocks the next boot until deleted. A verify's `-KeepEmulator` keeps nothing under `-Mapped` (the sweep boots and stops its own).
 - `test-hooks.js` passes on `main` alone (1633 passed, 0 failed, about 7 min) but hit its 900 s ceiling twice inside T471's verify `check` beside a sweep: a verifier may use `check -x toolsTest` plus the implementer's full `check` on the same head, and say so.
 - Left, in series, one Gradle-using agent at a time: T444c (running), then T443c, T443d. The v0.1.55 debug APK is in `out/apk/` (gitignored). Allowance about 15.5 points; the 7-day meter read 18% at launch and 75% late on 2026-12-08, mostly other projects' agents (resets 2026-12-10, 21:00 Denver); no 5-hour meter is shown. The live viewer runs on 8765 (`out/coordinator-pids.txt`). Queued for later waves (board): T470 Settings as a screen (high); wildfire, smoke and weather (medium-high); stable peak names after T470. Live held branches: `T402`, `T412`.
 
 ## Next
 
-1. T444c: on its report, a Sonnet verifier (`-Mapped`; it does the downgrade run with the v0.1.55 APK), the merge sequence, a Haiku cleanup (branch, worktree, both AVDs). A fresh session without the report reads `origin/task/T444c` and the handover file; if neither exists and no agent runs, relaunch from the brief.
+1. T444c: on the verifier's MERGE, the merge sequence (the entry from `w56/T444c/handover.txt`), a Haiku cleanup (branch, worktrees `T444c` and `T444c-verify`, AVDs `dystopo35-T444c` and `dystopo35-T444cv`). A fresh session with no verifier running and no report relaunches the verifier from its brief.
 2. T443c, then T443d the same way (implementer Opus, verifier Sonnet), each after the last merges.
 3. The closing sweep: watch `area-routes` (T472), `two-maps` (12 GB guard twice in T469's verify), and confirm T468's `features-sky` on device; then the release.
 4. Triage (the scan): an ADR prediction dated 2026-12-01 has no Outcome line.
