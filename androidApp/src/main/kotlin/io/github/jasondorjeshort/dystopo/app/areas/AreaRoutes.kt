@@ -247,12 +247,24 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   figure at the top. `POST /areas/ledger/build?scanMs=<0..60000>&writeMs=<0..60000>[&forget=1]` sets the pace of the next builds
  *   (a sleep after each chunk of the scan and each batch written, so Home or a kill can land midway; both 0 clears it) and with
  *   `forget=1` deletes the ledger's header, so the next start builds it as after a v0.1.54 run; answers `pace` and `forgot`.
+ * - T444c (the want's specification §3, pass 2; `files/areas/wants.json`): `GET /wants` lists every want (`id` the local id, `name`,
+ *   `contentId`, `recordId` the `GET /areas` id it is shown as, or null for a pack found by its file, `pack`, `kind` `area`, `pack`,
+ *   `pack-file`, `record` (a record kept opaque), `stub` (a stub adopted) or `opaque` (a want this build cannot read), `asks`,
+ *   `heading`, `flags`, `state`, `bounds`, `maxZoom`, `stubs` written for it, `holding`, `opaque`), with `count`, `counts` by kind,
+ *   `asks` by reason, `records`, `packFiles` (the reconcile's last list), `stubsAdopted` and `storeLost` (this start's import), `import`
+ *   (`first`, `ms`, `copied`, `copiesDeleted` and every counter of the import), `saveCount`, `saves`, `lastSaveMs`, `maxSaveMs`,
+ *   `fileBytes`, `stubs`, `copies` (each `*.pre-wants` copy with `importedAt` and `deleteAt`, 30 days on), `unreadable`, `offPacks`,
+ *   `frozen`; it reads the pack files first, which runs the reconcile, so a pack pushed by adb has its want at once.
+ *   `POST /wants/fixture/unreadable[?name=&bbox=w,s,e,n&maxZoom=]` (debug builds) adds a stub adopted as after a lost store (a box
+ *   near Paradise at zooms 8 to 12 by default): its row reads "This area's details could not be read. Its tiles are kept."; answers
+ *   the record and its row id. `?lose=1` instead cuts `wants.json` in half and stops this process's saves, so the next start loses
+ *   the store and adopts every stub (`storeLost` true, the old file kept as `wants.json.bad`).
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
 
     fun handle(app: DystopoApp, r: Request): Response? {
-        if (r.path != "/areas" && !r.path.startsWith("/areas/")) return null
+        if (r.path != "/areas" && !r.path.startsWith("/areas/") && r.path != "/wants" && !r.path.startsWith("/wants/")) return null // T444c: /wants
         return try {
             route(app, r)
         } catch (e: NoSuchElementException) {
@@ -267,6 +279,7 @@ object AreaRoutes {
     private fun route(app: DystopoApp, r: Request): Response {
         cellRoutes(r)?.let { return it } // T443b
         ledgerRoutes(r)?.let { return it } // T443j
+        wantRoutes(r)?.let { return it } // T444c
         picker(app, r)?.let { return it } // T142
         when (r.method to r.path) {
             "GET" to "/areas" -> return Response.json(Areas.json() + ("budget" to budgetJson(OfflineMapList.rows(offlineMapInputs())))) // T421
@@ -817,3 +830,24 @@ private fun ledgerRoutes(r: Request): Response? {
     return Response.json(linkedMapOf("pace" to mapOf("scanMs" to pace.scanMs, "writeMs" to pace.writeMs), "forgot" to forgot))
 }
 // end T443j
+
+// T444c
+/** T444c: `GET /wants`, `POST /wants/fixture/unreadable` ([AreaRoutes]' comment); null for any other path. */
+private fun wantRoutes(r: Request): Response? = when (r.method to r.path) {
+    "GET" to "/wants" -> {
+        runCatching { io.github.jasondorjeshort.dystopo.app.packs.PackManager.get().list() } // the pack files read anew: the reconcile
+        Response.json(Areas.wantsJson())
+    }
+    "POST" to "/wants/fixture/unreadable" -> Response.json(unreadableFixture(r.query))
+    else -> if (r.path == "/wants" || r.path.startsWith("/wants/")) Response.json(mapOf("error" to "no route ${r.method} ${r.path}"), 404) else null
+}
+
+private fun unreadableFixture(q: Map<String, String>): Map<String, Any?> {
+    if (q["lose"] == "1") return Areas.breakStoreFixture()
+    val b = (q["bbox"] ?: "-121.76,46.77,-121.70,46.81").split(',').map { it.trim().toDoubleOrNull() ?: throw IllegalArgumentException("bbox=w,s,e,n") }
+    require(b.size == 4 && b[0] < b[2] && b[1] < b[3]) { "bbox=w,s,e,n" }
+    val maxZoom = q["maxZoom"]?.toIntOrNull()?.takeIf { it in 8..15 } ?: 12
+    val rec = Areas.adoptStubFixture(q["name"]?.takeIf { it.isNotBlank() } ?: "Paradise, Mount Rainier", io.github.jasondorjeshort.dystopo.packs.PackBounds(b[0], b[1], b[2], b[3]), maxZoom)
+    return linkedMapOf("id" to rec.id, "row" to OfflineMapList.AREA + rec.id, "name" to rec.name, "detailsLost" to Areas.detailsLost(rec), "line" to Areas.DETAILS_LOST, "record" to rec.json())
+}
+// end T444c

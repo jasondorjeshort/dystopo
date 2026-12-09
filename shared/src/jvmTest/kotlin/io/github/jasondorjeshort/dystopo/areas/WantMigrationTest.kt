@@ -23,6 +23,7 @@ internal object WantFixtures {
 
     /** Each release's two files (`areas2.json` null where that release wrote none). */
     val releases: List<Triple<String, String, String?>> = listOf(
+        Triple("v0.1.55", "areas-v0.1.55.json", "areas2-v0.1.55.json"), // T444c: written by a v0.1.55 debug build on an emulator
         Triple("v0.1.54", "areas-v0.1.54.json", "areas2-v0.1.54.json"),
         Triple("v0.1.53", "areas-v0.1.53.json", "areas2-v0.1.53.json"),
         Triple("v0.1.13", "areas-v0.1.13.json", "areas2-v0.1.13.json"),

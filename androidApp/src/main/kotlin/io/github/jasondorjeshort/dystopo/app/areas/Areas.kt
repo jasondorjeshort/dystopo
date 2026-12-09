@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.VersionPins
@@ -16,6 +17,7 @@ import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
+import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
@@ -258,6 +260,17 @@ object Areas : VersionPins {
     private val records = LinkedHashMap<String, Record>()
     /** T140: records without even an id or bounds, kept as they were in the sibling file. */
     private val unreadable = ArrayList<Map<String, Any?>>()
+
+    // T444c
+    /** T444c: the want store's files ([WantFiles]: `wants.json`, the stubs under the old names, the copies aside). */
+    private val wantFiles: WantFiles by lazy { WantFiles(dir) }
+    /** T444c: the wants behind [records] ([WantBook]: the two-way view); written at every [changed] that saves. */
+    private val book = WantBook()
+    /** T444c: what the import at this start did (`GET /wants`); null before it or when it failed ([legacy]). */
+    @Volatile private var lastImport: WantFiles.Loaded? = null
+    /** T444c: the import failed, so the records were read from and are saved to the old files as before (logged). */
+    @Volatile private var legacy = false
+    // end T444c
     private val coverMemo = HashMap<String, Map<Int, TileSet>>()
     private var loaded = false
     /**
@@ -493,12 +506,29 @@ object Areas : VersionPins {
     }
 
     private fun loadRecords() {
-        // T140: both files (the sibling holds what a version-1 reader cannot parse), each record by version, kind, fields.
-        fun text(f: File) = runCatching { f.takeIf { it.isFile }?.readText() }.onFailure { Log.w(TAG, "${f.name} unreadable", it) }.getOrNull()
-        val files = AreaFiles.decode(text(file), text(sibling)) { what, e -> Log.w(TAG, what, e) }
-        for (r in files.records) records[r.id] = r
-        unreadable += files.unreadable
-        files.records.count { it.opaque != null }.takeIf { it > 0 }?.let { Log.i(TAG, "$it areas need a newer app; kept as they are") }
+        // T444c (the want's specification §3): the want store, imported at every start over the old files and the pack files on the
+        // phone, then written in its order; the records are its area-shaped view. T140's two files are read as they were only when
+        // the import itself fails ([legacy]), so the app still opens.
+        val imported = runCatching {
+            val roots = app.packRoots()
+            wantFiles.load(WantFiles.packFilesIn(roots), PackSet.storedOff(roots), kotlin.random.Random.Default).also { l ->
+                for (name in WantBook.offPacksOf(l.store)) PackSet.storeOff(roots, name, true) // spec §3: an off map stays off in an old build
+            }
+        }.onFailure { Log.w(TAG, "the want store could not be imported; the area files are read as they are", it) }.getOrNull()
+        lastImport = imported
+        if (imported != null) {
+            for (r in book.adopt(imported.store)) records[r.id] = r
+            unreadable += imported.store.unreadable
+            Log.i(TAG, "wants: ${imported.store.wants.size} (first import ${imported.first}, ${imported.ms} ms): ${MiniJson.encode(imported.counters.json())}")
+        } else {
+            legacy = true
+            // T140: both files (the sibling holds what a version-1 reader cannot parse), each record by version, kind, fields.
+            fun text(f: File) = runCatching { f.takeIf { it.isFile }?.readText() }.onFailure { Log.w(TAG, "${f.name} unreadable", it) }.getOrNull()
+            val files = AreaFiles.decode(text(file), text(sibling)) { what, e -> Log.w(TAG, what, e) }
+            for (r in files.records) records[r.id] = r
+            unreadable += files.unreadable
+        }
+        records.values.count { it.opaque != null }.takeIf { it > 0 }?.let { Log.i(TAG, "$it areas need a newer app; kept as they are") }
         // T151: the repair at start. A record left "downloading" by a process that ended has no live job: it becomes partial
         // (Retry shows at once, and the resume check picks it up) or cancelled when the user had cancelled it.
         val live = AreaDownload.job?.takeIf { it.running }?.id
@@ -593,9 +623,91 @@ object Areas : VersionPins {
         load()
         val ids = records.values.filter { it.pack == pack && it.opaque == null }.map { it.id }
         for (id in ids) records[id] = records[id]!!.copy(off = off)
-        if (ids.isNotEmpty()) changed()
+        val fileOnly = !legacy && book.setFileOnlyOff(pack, off) // T444c: a map no record names has a want of its own
+        if (ids.isNotEmpty()) changed() else if (fileOnly) saveWants()
         return ids.size
     }
+
+    // T444c
+    /** T444c: the want store saved as it is (a change no record shows: a pack's want found by its file). */
+    private fun saveWants() {
+        if (!legacy && loaded) runCatching { wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
+    }
+
+    /** T444c: the names of the pack files the last reconcile saw ([packsListed]). */
+    @Volatile private var reconciledPacks: Set<String>? = null
+
+    /**
+     * T444c (spec §5, the reconcile): `PackManager.list` read the pack files anew ([listed]); a file without a want gets its own
+     * and a pack's want found by its file whose file is gone goes. Only when the names changed since the last time; never before
+     * the import at start (which folds the files itself).
+     */
+    fun packsListed(listed: List<PackManager.Listed>) {
+        if (!ready || legacy) return
+        val names = listed.map { it.info.name }.toSet()
+        if (names == reconciledPacks) return
+        val files = listed.mapNotNull { l -> WantFiles.packFileOf(l.info, l.files.files.maxOfOrNull { it.lastModified() } ?: 0L) }
+        synchronized(this) {
+            if (book.reconcilePacks(files, PackSet.storedOff(app.packRoots()))) saveWants()
+            reconciledPacks = names
+        }
+    }
+
+    /** T444c: the row of a stub adopted after the store was lost (spec §3 and its table of strings). */
+    const val DETAILS_LOST = "This area's details could not be read. Its tiles are kept."
+
+    /** T444c: [r] is a stub adopted as an opaque record (its details lost, its box and versions kept): its row says [DETAILS_LOST]. */
+    fun detailsLost(r: Record): Boolean = r.opaque?.raw?.containsKey(io.github.jasondorjeshort.dystopo.areas.WantStubs.STUB) == true
+
+    /**
+     * T444c: `GET /wants` (`AreaRoutes`' comment): every want with its local and content ids, asks and kind; the counts; what the
+     * import at this start did (`stubsAdopted`, `storeLost` and the rest of its counters); the save count, the saves' times, the
+     * copies aside and the stubs written. [packs] is the pack list just read (which runs the reconcile).
+     */
+    fun wantsJson(): Map<String, Any?> {
+        load()
+        val (s, shown) = synchronized(this) { book.store to records.keys.associateBy { book.localIdOf(it) } }
+        val imp = lastImport
+        val wants = s.wants.map { WantBook.wantJson(it, shown[it.id]) }
+        val stubs = s.wants.sumOf { io.github.jasondorjeshort.dystopo.areas.WantStubs.of(it).size }
+        return linkedMapOf(
+            "store" to if (legacy) "legacy" else WantStore.FILE, "count" to wants.size,
+            "counts" to wants.groupingBy { it["kind"] as String }.eachCount(),
+            "asks" to s.wants.flatMap { w -> w.asks.filter { it.reason.stored }.map { it.reason.key } }.groupingBy { it }.eachCount(),
+            "records" to records.size, "packFiles" to reconciledPacks?.size,
+            "stubsAdopted" to imp?.counters?.stubsAdopted, "storeLost" to imp?.counters?.storeLost,
+            "import" to imp?.let { linkedMapOf("first" to it.first, "ms" to it.ms, "copied" to it.copied, "copiesDeleted" to it.copiesDeleted) + it.counters.json() },
+            "saveCount" to s.saveCount, "saves" to wantFiles.saves, "lastSaveMs" to wantFiles.lastSaveMs, "maxSaveMs" to wantFiles.maxSaveMs,
+            "fileBytes" to wantFiles.store.length(), "stubs" to stubs, "copies" to wantFiles.copiesJson(), "unreadable" to s.unreadable.size,
+            "offPacks" to book.offPacks().sorted(), "frozen" to wantFiles.frozen,
+            "wants" to wants,
+        )
+    }
+
+    /**
+     * T444c's fixture (`POST /wants/fixture/unreadable`, debug builds): a stub adopted as after a lost store, an area named [name]
+     * over [box] at zooms 8 to [maxZoom] (its row reads [DETAILS_LOST]); the record. Through [put], as the import adopts one.
+     */
+    fun adoptStubFixture(name: String, box: io.github.jasondorjeshort.dystopo.packs.PackBounds, maxZoom: Int): Record {
+        check(!legacy) { "the want store is not in use (the import failed)" }
+        val area = AreaOfInterest(AreaShape.Box(box.minLon, box.minLat, box.maxLon, box.maxLat), 8, maxZoom, name)
+        val stub = linkedMapOf<String, Any?>(
+            "id" to area.id, "name" to name, "bounds" to box.toList(), "zooms" to listOf(8, maxZoom), "pinned" to true, "state" to "done",
+            "source" to null, "versions" to emptyMap<String, Any?>(), "bytes" to 0L, "estimateBytes" to 0L, "tiles" to 0, "createdAt" to System.currentTimeMillis(),
+            "downloadMs" to null, io.github.jasondorjeshort.dystopo.areas.WantStubs.STUB to 1,
+        )
+        val r = Record.parse(MiniJson.parseObject(MiniJson.encode(stub)))
+        put(r)
+        return r
+    }
+
+    /** T444c's fixture with `lose=1`: the store cut in half and no save after it in this process, so the next start loses it. */
+    fun breakStoreFixture(): Map<String, Any?> {
+        check(!legacy) { "the want store is not in use (the import failed)" }
+        synchronized(this) { wantFiles.breakStore() }
+        return linkedMapOf("broken" to wantFiles.store.name, "bytes" to wantFiles.store.length(), "frozen" to true, "next" to "restart the app: every stub is adopted")
+    }
+    // end T444c
 
     /** Pins or unpins [id]; unpinned tiles rejoin the cache's LRU order (and go first when it is over its cap). */
     fun pin(id: String, on: Boolean): Record {
@@ -794,6 +906,7 @@ object Areas : VersionPins {
             val kept = LinkedHashMap(records)
             records.clear()
             for ((k, v) in kept) if (k == old.id) records[id] = n else records[k] = v
+            book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
             coverMemo.remove(old.id)
             saveManifest(manifest)
             if (old.id in detailOpen) detailOpen = detailOpen - old.id + id
@@ -961,12 +1074,14 @@ object Areas : VersionPins {
         transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all
-        if (save) runCatching {
+        if (save && legacy) runCatching {
             // T140 (ADR 0041 §2): the sibling first, so a record moving into it is never in neither file; each written whole.
             val files = AreaFiles(all, unreadable.toList())
             files.siblingText()?.let { writeAtomically(sibling, it) } ?: sibling.delete()
             writeAtomically(file, files.mainText())
         }.onFailure { Log.w(TAG, "saving areas failed", it) }
+        // T444c: the records written into the want store, then the store and the stubs in their order ([WantFiles.save]).
+        if (save && !legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
     }
 
     private fun writeAtomically(f: File, text: String) {
@@ -1314,12 +1429,14 @@ internal class AreaFiles(val records: List<Areas.Record>, val unreadable: List<M
 }
 
 /**
- * T342: the maps the records in [dir] (the app's `areas/`) turn off: those a readable record names with `off`. Read from the
- * files, so [io.github.jasondorjeshort.dystopo.app.PackSet.open] has it at start before the records are loaded, and each
+ * T342: the maps the records in [dir] (the app's `areas/`) turn off: those a readable record names with `off`; T444c: the pack
+ * wants with `off` in `wants.json` once it exists (an unreadable store falls back to the old files). Read from the files, so [io.github.jasondorjeshort.dystopo.app.PackSet.open] has it at start before the records are loaded, and each
  * reload sees the last save ([Areas] writes on every change). Pure on files, tested.
  */
 internal fun offPacksIn(dir: File): Set<String> {
     fun text(name: String) = runCatching { File(dir, name).takeIf { it.isFile }?.readText() }.getOrNull()
+    // T444c (spec §3): the want store once it exists (its pack wants with `off`); the old files before the first import.
+    text(WantStore.FILE)?.let { t -> runCatching { return WantBook.offPacksOf(WantStore.decode(t)) } }
     val main = text("areas.json")
     val sibling = text("areas2.json")
     if (main == null && sibling == null) return emptySet()

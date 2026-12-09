@@ -50,15 +50,15 @@ class PackManager private constructor(private val app: DystopoApp) {
     fun offNames(): Set<String> = PackSet.offNames(roots())
 
     /**
-     * T342: turns map [name] on or off for this phone, without a restart: the state goes on every area record naming it, else
-     * in the list beside the primary ([PackSet.storeOff]); turning on clears both. The packs are opened again ([DystopoApp.reload]),
+     * T342: turns map [name] on or off for this phone, without a restart: the state goes on every area record naming it (T444c: and
+     * on its want) and in the list beside the primary ([PackSet.storeOff]); turning on clears both. The packs are opened again ([DystopoApp.reload]),
      * so the tile server, the terrain reads, search and routing stop or start reading it. The stored primary is left alone.
      */
     @Synchronized
     fun setOff(name: String, off: Boolean): Map<String, Any?> {
         find(name) ?: throw NoSuchElementException("no map '$name'")
         val records = io.github.jasondorjeshort.dystopo.app.areas.Areas.setPackOff(name, off)
-        PackSet.storeOff(roots(), name, off && records == 0)
+        PackSet.storeOff(roots(), name, off) // T444c (spec §3): every off map listed, so it stays off in an older build too
         val was = name in inUse()
         if (was == off) app.reload()
         Log.i(TAG, "map $name ${if (off) "off" else "on"} (records $records)")
@@ -92,7 +92,7 @@ class PackManager private constructor(private val app: DystopoApp) {
         val d = archive(files.dem)
         val v = archive(files.vector)
         Listed(PackInfo(files.name, d?.info, v?.info), files, listOfNotNull(d?.error, v?.error))
-    }
+    }.also { listed -> runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.packsListed(listed) } } // T444c: the reconcile (a file gets a want)
 
     fun find(name: String): Listed? = list().firstOrNull { it.info.name == name }
 
