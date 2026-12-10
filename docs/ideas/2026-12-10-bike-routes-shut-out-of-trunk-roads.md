@@ -15,7 +15,15 @@ bits only), so a road tagged as open to bikes and a road tagged closed to them a
 access defaults allow bicycles on trunk roads, and many mountain highways are tagged trunk; where a primary is the
 only road through, 2.5x of its length can outweigh thousands of metres of climb on minor roads and tracks.
 
-To build (one implementer): (1) carry bicycle access into the graph where the tiles have it (check what the
+The owner, the same day: "I'm not sure the fix on this one. Bike routing isn't easy. But if I were to bike to [the
+town] ... I'd definitely take the road ... unless there's something a little better. But this route is at least twice
+as long." So: research before a Plan (one read-only survey agent, `brief` skill, `benchmark.md`): how established
+bike routers weigh a highway's shoulder and traffic against distance and climb, which access defaults they assume per
+country, and whether they bound a detour against the shortest rideable route (a quieter road wins only when "a little
+better", not at twice the length or several times the climb). The owner's case is the test: a route twice the
+highway's length with about 10,000 ft of climb must lose to the highway.
+
+A first sketch, to be checked against the survey (one implementer): (1) carry bicycle access into the graph where the tiles have it (check what the
 transportation layer of the packs and of `tilebuild/PROFILE.md` carries; a profile change is a data format change,
 ADR 0033), a `BIKE_NO` bit and, for motorways, a `BIKE_YES` bit; (2) trunk open to bikes unless tagged no, motorways
 closed unless tagged yes; (3) primary near 1.3x, secondary near 1.2x, so a quiet parallel road of similar length still
