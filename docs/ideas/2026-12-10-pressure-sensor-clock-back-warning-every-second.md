@@ -12,7 +12,21 @@ Seen over wireless adb on the owner's phone, v0.1.56-alpha, 2026-12-10: `Dystopo
 The owner, 2026-12-10: the warning "was reported a few releases ago, and has not gone away. This is the first time
 we've tied it to the pressure sensor". So the fix recorded in
 `docs/findings/2026-11-26-gps-time-fault-restarts-the-readout-over-and-over.md` (resolved by T385) did not hold on
-the phone: that finding blamed a GPS fix with a wrong time; this source is the pressure sensor, whose event timestamps the readout appears to compare
-against wall-clock time from another source. To read: how the pressure source converts `SensorEvent.timestamp`
-(elapsed-realtime nanoseconds) to the readout's time, whether the readout restarts its window each time (as the GPS
-case did) or only logs, and whether the warning should be rate-limited once the offset is steady.
+the phone: that finding blamed a GPS fix with a wrong time; this source is the pressure sensor, and the pressure values themselves are fine (the readout showed a plausible
+pressure). Read by the coordinator, 2026-12-10: in the logged pairs the latest time is the phone's wall clock at the
+log line and the pressure input is 1,289 s before it, so the sensor's `SensorEvent.timestamp` runs about 21.5 minutes
+behind `SystemClock.elapsedRealtimeNanos()` on this phone (the phone up 6.7 days; uptime against realtime differs by
+4.7 days, so it is not an uptime base). `Barometer.kt:71` turns the timestamp into wall time trusting it, so every
+sample looks stale beside the next fix, and `Readout.clockCheck` restarts the readout (windows, filter, climb) about
+once a second, and the user sees "Phone clock went back". T385 learned an offset for fixes (`fixClockOffsetMs`); the
+pressure source has none.
+
+The owner, the same day: where the software knows the source of such an error it should say so, and recurring issues
+of this kind want a general fix. Suggested scope: (1) each input source's timestamps are checked against their arrival
+time at the boundary (`Barometer.kt` for pressure, beside T385's fix check), a steady offset is learned and corrected,
+and a sample stamped far from its arrival is stamped at arrival; (2) the fault names its source: the clock-back reason
+and its help line (`help/ReasonText.kt` `CAUSE_CLOCK`, today always "Phone clock went back") say which clock is off and
+by how much, e.g. "Pressure sensor's clock is 21 min behind; corrected" (ADR 0031: wording shown in the report);
+(3) a restart from a source whose offset is already known does not repeat; (4) a JVM test replays a pressure stream
+stamped 1,289 s behind with fixes on time and expects no restart, and the diagnostics dump carries each source's
+learned offset.
