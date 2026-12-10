@@ -1,6 +1,6 @@
 {
  "about": "T454: the startup skip counter. Written by the coordinator at each wave close (the wave skill, Close), read by tools/sweep.ps1 through tools/android-startup.py --which-budget, never written by the sweep. lastClose: the wave of the last closing sweep. judged: per machine label (default for a PC with no label, which uses tools/launch-budget.json), the wave of the last closing sweep whose startup part ran on that PC against a budget and was read (green, or red and ruled on). A PC with no budget of its own (tools/launch-budget-<label>.json) skips startup while lastClose minus the newest judged wave is under 2, and is red from the third close.",
- "lastClose": 55,
+ "lastClose": 56,
  "judged": {"default": 54},
  "notes": {"54": "wave 54's close ran on the second PC, unlabelled, against the first PC's budget: red, ruled machine by hand at the v0.1.54 close (docs/findings/2026-12-05-closing-sweep-on-the-second-pc.md); counted as judged, so wave 55's and 56's closes on the second PC may skip and wave 57's is red until its budget exists"}
 }
