@@ -224,3 +224,4 @@ cat "$T/lifted.txt"
 | [wave-54.md](wave-54.md) | T420 to T453 |
 | [later-t350-to-t399.md](later-t350-to-t399.md) | the board's Later lines naming only tasks below T400, archived 2026-12-07 |
 | [wave-55.md](wave-55.md) | T442 to T467 |
+| [wave-56.md](wave-56.md) | T443 to T472 |
