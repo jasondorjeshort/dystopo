@@ -32,6 +32,8 @@ default the card opens on. The owner, 2026-11-15: do it, definitely.
   `docs/findings/2026-11-15-a-drive-as-a-speed-profile.md`: by the profile least fuel adds about -3 to 3 % of time
   on the two town drives, so many trades will read as next to nothing).
 
+Use: 2026-12-10, the owner (claude-opus-5-5): a long bike route given at twice the highway's length and about 10,000 ft of climb (`2026-12-10-bike-routes-shut-out-of-trunk-roads.md`) wants the card to offer the other route for bikes too; the owner: "our 'weighting' isn't actually cheapness", so each route is named by a measure the rider reads (shortest, least climb, quieter roads), never as the cheaper one.
+
 Plan: one implementer, phone only, after the speed-profile pass has settled what the fuel percentages are (a card
 that offers "47 % less fuel" must be right first). The survey of 2026-11-15 found this shape in the mainstream
 app that plans for fuel: both routes shown when they differ, the saving and the time difference on each, a global
