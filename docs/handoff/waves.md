@@ -1,6 +1,6 @@
 # Waves
 
-Updated: 2026-12-10, at commit 4935d679, by the main session (D56) in the main checkout
+Updated: 2026-12-10, after the phone session, by the main session (D56 review) in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill; between waves (56 closed, 57 not planned)
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (Queued for later waves, the carried map-data section, Later), the last closed wave's record `docs/tasks/wave-56.md`.
 Waiting: v0.1.56-alpha and the long bike route on your phone; an idle hour for this PC's startup budget (For the owner, below)
@@ -8,6 +8,7 @@ Waiting: v0.1.56-alpha and the long bike route on your phone; an idle hour for t
 ## Now
 
 - **Wave 56 is closed:** 7 of 7 merged; v0.1.56-alpha published 2026-12-10 07:03 UTC (tag on 1c542dc3; log entry and README in e2a3540d; record `docs/tasks/wave-56.md`, its follow-ups lifted into Later in 4935d679). The closing sweep `out/sweep-20261209-w56` was red in `device-tour` (timing), `features-sky` (the known sky-agree spread) and `diff` (`-First` missed a renumbered frame): the owner ruled all three by hand and released. The draft check (`-FromDraft`) was green but for the known sky-agree. No hold on `main`; no task branches but the held `T402` and `T412`.
+- **The owner's phone, 2026-12-10, over wireless adb** (address from the phone's screen, never written): a long bike route failed because the area's route network builds on the first route request, with no notification and no progress (1,179 s on the phone, ran on off screen; ADR 0071 broken by T472). Board: a high wave 57 entry (build under the download's notification) and a tentative one (the route screen too full); ideas filed the same night: the pressure sensor's clock 21.5 min behind, bike routes shut out of trunk roads (survey later, the owner's word), the card naming the avoided road, a home for Check my GPS (question), what a release build is doing, the build sized to the memory there is.
 - **Lighter verification, on the owner's leave (2026-12-09):** the draft check by one Haiku agent with a single background wait took 83.9k fresh tokens against 137k and 204k for the Sonnet checks before it. The owner holds verification overkill; the board's undecided wave 57 entry (Queued for later waves) carries the three changes and the sweep-mechanics complaint; research it before planning wave 57. `tools/sweep.ps1` already has a `-Known` parameter: read it first.
 - Meter: the 7-day read 95 at the close against the hold of 97 (resets 2026-12-10, 21:00 Denver), mostly other projects' agents; no 5-hour meter shown. Wave 56 cost 12.3M fresh tokens, 1.75M a task (the per-task figure assumes 1.26M; revise at the next close with two readings). Account: the owner's, the second PC.
 - Every wave 56 worktree, branch and AVD is cleaned (`avdmanager` is not on PATH here: `~\Android\sdk\cmdline-tools\latest\bin`, with `ANDROID_AVD_HOME` set to `~\Android\avd`). The base has no commits past ADR 0038's base line. The live viewer is wanted on 8765 (`out/coordinator-pids.txt`).
