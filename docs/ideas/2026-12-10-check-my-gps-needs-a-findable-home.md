@@ -17,3 +17,6 @@ Navigation; a "Sensors" page holding the GPS check, the compass check
 (`2026-11-19-check-my-compass-beside-check-my-gps.md`) and each input's clock offset
 (`2026-12-10-pressure-sensor-clock-back-warning-every-second.md`); the help line of a readout fault linking straight to
 the check. T470 (Settings as a screen) is the moment to place it.
+
+Question: where does "Check my GPS" live, so a user can find it without the Satellites layer? Recommendation: a "Sensors" page in Settings holding the GPS check, the compass check and each input's clock offset, with the help line of a readout fault linking straight to it, placed by T470 (Settings as a screen) rather than before it. Reason: the check is a diagnostic, not a navigation setting, three related checks want one page, and T470 is rebuilding Settings now; the alternative (one row in Settings > Navigation) leaves the compass check homeless. If you want it surveyed first, say so and one read-only survey agent compares where other apps put their GPS and sensor tests (ADR 0039).
+Answer:
