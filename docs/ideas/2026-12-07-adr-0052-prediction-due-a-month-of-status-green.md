@@ -26,3 +26,4 @@ and the owner's setup action is still listed as pending; no per-client limit was
 (if yes, the owner's `status.ps1` runs are the evidence and the prediction's date moves one month from
 the first green run; if no, the date moves to the day the owner confirms the install). Out of scope:
 running `status.ps1` or any server.
+Scan 2026-12-11: still due, still no Outcome. The evidence lives outside the repo: the owner's `tools/site/status.ps1` runs on the home site after the install, and the live site's history (its `/stats` upstream counts and uptime since the owner's first run). The chore writes the Outcome only from that evidence; until the coordinator brings it, the line stays open and the `Question:` of this Plan goes to the owner with the next report.
