@@ -26,3 +26,10 @@ dozen lookups per route with no graph change. (b) looks cheaper; (a) also helps 
 the "same name" merging that `Directions` already does (names would also collapse steps like "Turn left to stay on
 the road", which are artefacts of unnamed segments). Check on `rainier` and `montblanc` with an OpenFreeMap pack,
 long and short drives, and on the coarse middle.
+
+Plan: way (b) now, one Opus-class implementer, about one task; way (a) waits for T457 (it bumps `GraphTileFile.VERSION`, 6 today, which rebuilds every held area's graph, sane only once wave 57's build-under-a-notification task runs rebuilds in the open, and it sits in T457's build files). The coordinator's choice after the 2026-12-10 code read: the graph already has a per-edge name table (`GraphTiles.kt`), so (a) is only the join, but (b) needs no format change and no rebuild.
+- `shared/.../routing/Directions.kt`: `label` takes a name lookup (a function from a maneuver's point and bearing to name and ref, or null) and uses it before `classWord`; the "same name" merging reads the looked-up names, so "to stay on the road" steps merge.
+- A new lookup in `shared/.../routing/`: the nearest `transportation_name` line within a small tolerance whose bearing agrees with the outgoing edge, from the held vector tile at the maneuver's point; the app side passes tiles from `AreaTiles` and the cache; the coarse middle reads the low-zoom refs where the tile has them.
+- Call site in `RoutePlanner.kt` or `RouteSession.kt`, on the planning thread, with the tile reads bounded per route.
+- Verify: commonTest on a fixture tile with a named line beside an unnamed `transportation` edge; `route` on `rainier` and `montblanc` with an OpenFreeMap-schema pack, long and short drives, printing the directions as JSON with names or refs and no "the road" where the tile names the road; an emulator screenshot of the directions list; `./gradlew check`.
+- Out of scope: names in the graph (way a), rerouting's and the route-ahead line's names, foot and bike wording.
