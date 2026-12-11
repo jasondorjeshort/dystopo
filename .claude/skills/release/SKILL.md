@@ -18,8 +18,9 @@ Beta (decided 2026-10-11): Google Play, starting with closed testing, under one 
 the owner makes once (a Play Console account; its identity check also covers Google's developer
 verification for sideloaded installs), with our own key kept under Play App Signing; sideloading is a
 short-lived alpha arrangement. The coordinator publishes at the end of every wave once the sweep on
-main is green, without asking again. Leaving beta (the first post-beta release): set the scale bar's
-zoom label off by default (`ScaleBarSettings.ZOOM_LABEL_DEFAULT = false`, T346; the owner, 2026-11-22).
+main is green, without asking again. Green is the summary's `verdict` (T481, ADR 0024's amendment of 2026-12-11): exit 0,
+known-red and flaked parts included; exit 3 (tool reds alone) waits for the counted rerun of those parts; exit 1 needs a fix.
+Leaving beta (the first post-beta release): set the scale bar's zoom label off by default (`ScaleBarSettings.ZOOM_LABEL_DEFAULT = false`, T346; the owner, 2026-11-22).
 
 ## Steps
 
@@ -55,7 +56,9 @@ for the CHANGELOG push of step 1 and sets it again on that commit before tagging
      items for a phone user; `hint:` comments name the sweep's red, retried and left-out parts) and `known-limits`
      (the previous notes' limits carried with "Still from <prev>:": strike what landed, add this build's, fill in
      the draft-check line; only the last five releases' "Still from" lines are carried, older ones sit in an `older-limits` block
-     after the end marker: move each back or delete it). Delete the marker and hint lines, and that block.
+     after the end marker: move each back or delete it). Every entry of `tools/sweep-known.json` the release sweep read as
+     `known-red` (`summary.json` `knownRed`, each part's `known`) is a known limit, named with its finding (T481).
+     Delete the marker and hint lines, and that block.
    - Scan again: the same command with `--check <notes.md>` in place of `--out` must exit 0 (the notes equal the
      script's outside the blocks, no marker left, `PrivacyCheck` clean; 4 names the first line that differs).
 5. **Install from the draft before publishing** (T81; one sweep run since T400): one agent runs, from a

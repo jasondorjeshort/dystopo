@@ -78,7 +78,7 @@ the foreground with a ceiling over 40 minutes.
 | `boot` | `android-emu.ps1 -Build -WaitForSlot <SlotWaitMinutes>` with the brief's AVD and ports, from the worktree: at the cap it waits for a slot, the oldest waiter first | exit not 0 (its last lines named; the cap's refusal after the wait among them) |
 | `tour` | `android-check.py --views-file tools/android-tour.txt --server <Server>` into `tour\` | the tour's `ok` false (failed views listed) |
 | `ui-<part>` | each `-Parts` entry | the part's `ok` false |
-| `sweep` | `tools\sweep.ps1` through `-SweepThrough`'s part into the worktree's `outerify-sweep` (its `summary.json`, `steps.tsv`, sheet) | exit not 0 or the summary's `ok` false (failed parts named), a part not in `-ListParts`, a `sweep.ps1` without `-ListParts` |
+| `sweep` | `tools\sweep.ps1` through `-SweepThrough`'s part into the worktree's `outerify-sweep` (its `summary.json`, `steps.tsv`, sheet) | exit not 0 or the summary's `ok` false (failed parts named; T481: exit 1 a product red, 3 tool reds alone, and a part read `known-red` or `flaked` is not failed), a part not in `-ListParts`, a `sweep.ps1` without `-ListParts` |
 | `startup` | (T401) the sweep's `startup.json` against the branch's `tools/launch-budget.json`, when startup ran alone; `skipped` with "startup not in the set" or "startup not judged: PC busy (...)" | a median over its ceiling or an undeclared StrictMode kind (runs after a red sweep too) |
 | `chk-<name>` | each check of `-Checks`, in the file's order | its exit code, test count or value not as expected |
 | `scenario` | (T474, `-Scenario`) the brief's script, its output in `logs\scenario.*.log` | its exit code not 0 |
@@ -144,7 +144,9 @@ python -I tools/sweep-parts.py --unnamed                   # tracked files no ru
   "startup not judged: PC busy (...)". An empty set (a docs-only change) runs no sweep and wants no emulator.
 - **The gate after a fix** (ADR 0024's amendment of 2026-11-29): `--red <the red parts>` gives `gate.parts` (the fix's
   answer, the red parts and `check`), `gate.command` (`sweep.ps1 -Only ... -RerunOf <folder>`) and `wholeSweep`, true
-  when the fix's set is every device part.
+  when the fix's set is every device part. T481 (its amendment of 2026-12-11): a sweep that exits 3 (tool reds alone,
+  `summary.json` `toolRed`) needs no fix: the counted rerun is `-Only <the toolRed parts> -RerunOf <folder>`; known-red
+  and flaked parts are green and are not rerun.
 
 **A Checks file** (T296) holds the Done-when items a script can judge, so the agent keeps only what needs an eye:
 ```
@@ -215,7 +217,9 @@ the RESULT line; the summary's text verbatim; each step's verdict with its figur
 name, status, seconds, note and error, as compact JSON); the first red step's error and the last 40 lines of its
 `logs\<step>.out.log` and `.err.log`; when a sweep ran, each part of its `summary.json` (ok or red, its seconds, its
 red steps, a red part's note) with the fields `kind`, `known` and `flaked` copied as they are when the part carries
-them, and the sweep's `retried`; the scenario's output (300 lines of stdout, 60 of stderr); every PNG (the summary's
+them (T481's, `tools/sweep-summary.py`: `kind` product or tool on a red part, `known` the matched entry of
+`tools/sweep-known.json` with its finding, `until` and the figure measured on a known-red part, `flaked` the timing rule,
+the views and their ratios on a flaked one), and the sweep's `retried`; the scenario's output (300 lines of stdout, 60 of stderr); every PNG (the summary's
 screenshots and any under `-Out` and the sweep's folder, sheets first) and every JSON file there.
 
 ## Its test

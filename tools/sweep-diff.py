@@ -66,12 +66,13 @@ Writes into <this sweep folder>:
   side unknown, and those `sides`), `leaveOutMissing` (a --leave-out name that matched no frame) and `places` (this
   sweep's device frames counted by area and by basis), and T288's --first outcome, each name matched against every
   frame of both folders: `firstMissing` (matches no frame at all), `firstUnchanged` (matches frames, none changed or
-  new), `firstAdded` (the new shots a name matches);
+  new), `firstAdded` (the new shots a name matches), T481's `firstLeftOut` (matches only frames T295 left out: a note);
 and, when summary.json is there, its `changes` entry (sweep-summary.py's `changes()` reads the same file, so a
 rerun of the summary keeps it, `leftOut` and `unknown` among its lists; the three --first lists are added to it here) and the diff's own part `diff` there.
 T288, the red: a --first name that matches no frame is printed and, after changes.json and the sheet are written,
 the exit is 1; summary.json then lists `diff` under `failed` with `ok` false (tools/sweep.ps1 appends the diff's line
-to steps.tsv and takes its exit code into its own). A rerun with corrected names clears both: the summary's entry,
+to steps.tsv; T481: summary.json's verdict then reads the diff as a tool red, so the sweep exits 3, not 1, and a release
+waits for the diff's rerun, never for a product fix). A rerun with corrected names clears both: the summary's entry,
 and the `diff` line of steps.tsv when there is one. The image work runs in Playwright's Chromium canvas (the machine
 has no Pillow; Playwright is already needed by the sheet). Prints changes.json's summary; exit 0 whatever changed,
 1 on a --first name that matched nothing, 2 on an error (also written into summary.json as a failed `diff`).
@@ -228,21 +229,27 @@ def matches_first(rel, names):
     return [n for n in names if n and n.lower().replace(" ", "-") in key]
 
 
-def first_outcome(first, a_shots, b_shots, changed, added):
+def first_outcome(first, a_shots, b_shots, changed, added, left_out=()):
     """T288: what each --first name met, matched against every frame of both sweeps (not only the changed pairs):
     `missing`, the names that match no frame at all (the sweep turns red: the name is wrong or no step opens the screen);
     `unchanged`, the names that match frames but none changed or new (a pair alike, a timing pair, a removed shot);
-    `added`, the new shots a name matches (the case of a wave's own new step: they go first among the added)."""
+    `added`, the new shots a name matches (the case of a wave's own new step: they go first among the added).
+    T481: `a_shots` and `b_shots` are every frame, T295's left-out ones included (`left_out`, its entries): a name whose only
+    frames were left out (a place outside the public areas, say) is in `leftOut`, a note, never missing."""
+    gone = {e.get("was", e["path"]) for e in left_out} | {e["path"] for e in left_out}
     every = set(a_shots) | set(b_shots)
     shown = {c["path"] for c in changed} | set(added)
-    missing, unchanged = [], []
+    missing, unchanged, left = [], [], []
     for n in first:
         hits = [r for r in every if matches_first(r, [n])]
         if not hits:
             missing.append(n)
+        elif all(r in gone for r in hits):
+            left.append(n)
         elif not any(r in shown for r in hits):
             unchanged.append(n)
-    return {"missing": missing, "unchanged": unchanged, "added": [r for r in added if matches_first(r, first)]}
+    return {"missing": missing, "unchanged": unchanged, "added": [r for r in added if matches_first(r, first)],
+            "leftOut": left}
 
 
 def first_order(first):
@@ -393,13 +400,10 @@ def run(prev, this, first, width, pixel, frac, channel, leave_out=(), leave_unkn
     a_all, b_all = shots(prev), shots(this)
     paired, added, removed = pair_up(a_all, b_all)
     # T295: the pairs left out (a side outside the public areas, a --leave-out name, an unknown side with --leave-unknown)
-    # are in none of the lists below and not on the sheet; --first is matched against what is left.
+    # are in none of the lists below and not on the sheet; T481: --first is matched against every frame, the left-out
+    # ones included (a name met only there is `firstLeftOut`, a note; before, T295's filter left it `firstMissing`, red).
     (paired, added, removed), left_out, unknown, leave_missing = place_filter(prev, this, paired, added, removed,
                                                                                leave_out, leave_unknown)
-    gone_a = {e.get("was", e["path"]) for e in left_out}
-    gone_b = {e["path"] for e in left_out}
-    a_shots = [r for r in a_all if r not in gone_a]
-    b_shots = [r for r in b_all if r not in gone_b]
     pages = {"/index.html": "<!doctype html><title>diff</title>"}
 
     def serve(route):
@@ -460,7 +464,7 @@ def run(prev, this, first, width, pixel, frac, channel, leave_out=(), leave_unkn
             key = first_order(first)
             changed.sort(key=lambda c: key(c.get("first", [])))
             added = sorted(added, key=lambda r: key(matches_first(r, first)))
-            outcome = first_outcome(first, a_shots, b_shots, changed, added)
+            outcome = first_outcome(first, a_all, b_all, changed, added, left_out)  # T481: left-out frames count
             png = os.path.join(this, "changes.png")
             # T295: the last word before the sheet: no frame on it may read outside the public areas.
             on_sheet = ([(prev, c.get("was", c["path"])) for c in changed] + [(this, c["path"]) for c in changed]
@@ -481,7 +485,8 @@ def run(prev, this, first, width, pixel, frac, channel, leave_out=(), leave_unkn
                                                         "statusBar": STATUS_BAR, "timingByName": "-first"},
             "paired": len(paired), "renumbered": [{"was": a, "now": b} for a, b in paired if a != b], "count": len(changed), "changed": changed, "timing": timing,
             "added": added, "removed": removed, "first": first, "firstMissing": outcome["missing"],
-            "firstUnchanged": outcome["unchanged"], "firstAdded": outcome["added"], "sheet": sheet, "fractions": fractions,
+            "firstUnchanged": outcome["unchanged"], "firstAdded": outcome["added"], "firstLeftOut": outcome["leftOut"],
+            "sheet": sheet, "fractions": fractions,
             "leftOut": left_out, "unknown": unknown, "leaveOut": list(leave_out), "leaveUnknown": leave_unknown,
             "leaveOutMissing": leave_missing, "places": place_counts(this, b_all)}
 
@@ -896,6 +901,8 @@ def main_diff():
     note = f"--first matched no frame: {', '.join(missing)}" if missing else ""
     if missing:
         print(f"[sweep-diff] {note}", file=sys.stderr)
+    if report.get("firstLeftOut"):  # T481: a note, never red
+        print(f"[sweep-diff] --first met only left-out frames: {', '.join(report['firstLeftOut'])}", file=sys.stderr)
     entry = fold_into_summary(this, code, time.time() - t0, note)
     print(json.dumps(entry or {k: report[k] for k in ("paired", "count", "added", "removed", "firstMissing", "firstUnchanged",
                                                       "leftOut", "unknown")}, indent=2))
@@ -960,7 +967,7 @@ def fold_into_summary(this, code=0, seconds=0.0, note="", changes=True):
     entry = mod.changes(this) if changes else None
     if entry:
         r = mod.load(os.path.join(this, "changes.json")) or {}
-        entry.update({k: r.get(k) or [] for k in ("firstMissing", "firstUnchanged", "firstAdded")})
+        entry.update({k: r.get(k) or [] for k in ("firstMissing", "firstUnchanged", "firstAdded", "firstLeftOut")})
     rewrite_step_line(this, code, seconds, note)
     s = mod.load(path)
     if isinstance(s, dict):
@@ -974,6 +981,8 @@ def fold_into_summary(this, code=0, seconds=0.0, note="", changes=True):
                        **({"note": note} if note else {})}
         s["failed"] = failed
         s["ok"] = not failed
+        if hasattr(mod, "rejudge"):  # T481: the diff's red is the tool's; the verdict and the exit are judged again
+            mod.rejudge(this, s)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(s, f, indent=2)
     return entry

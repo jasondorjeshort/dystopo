@@ -41,7 +41,19 @@ the 2026-10-14 sheet was 17,383 px and lost the last demo-tour section), so a pa
 more thumbnail columns (6, then 7, 8, 10, 12; the big world and device tour sheets 2, then 3) and, if that is not
 enough, is rendered at a device scale factor below 1 (fewer pixels for the same layout); `sheetSize` in the summary has the PNG's width and height (read from the file),
 the page height before fitting, the columns and the scale, and `cut` true if the PNG still reached the limit.
-Prints the summary JSON; exit 1 when any part failed, 0 otherwise.
+T481, the gate (ADR 0024's amendment of 2026-12-11): every red part gets `kind` `product` or `tool` (tool: a part's ceiling,
+a guard stop, an emulator gone, a refused boot, an error outside the part's program, a failed restore after it, a missing
+budget, a DEVICE_LINES line, the diff, the sweep's own error; `toolReason` says which). A product red whose one failed step's
+error matches an entry of tools/sweep-known.json (`--known-file`; {id, part, step, signature: {error: a regex, bounds:
+[{group, measure: value|spread, min, max}]}, finding, until: a wave}) with its finding in the checkout and `until` not
+before this sweep's wave (`--wave`, else the folder's `-w<n>`, else meta.json `wave`, else tools/startup-judged.json's
+lastClose + 1) reads `state` `known-red` with `known` (the entry, the figures measured); another signature, a missing
+finding or an expired entry stays red with `knownMiss` saying why. The device tour's timing flake (FLAKES): an earlier run
+failed only on timing checks (settled, idle, contours) with each failed view's slowest contour tile at most FLAKE_RATIO
+(1.5) times the budget, and the last run clean: `ok` true with `flaked` (the rule, the views, the ratios), recorded once in
+retries.json. `failed` holds the reds left, `knownRed`, `flaked`, `productRed` and `toolRed` the rest; `verdict` is green,
+product-red or tool-red, and the sheet's first line says which.
+Prints the summary JSON; exit 1 on a product red, 3 on tool reds alone, 0 otherwise (known-red and flaked parts included).
 """
 import argparse
 import glob
@@ -653,11 +665,22 @@ def write_sheet(d, summary, channel, render):
     # T292: a part that passed on its retry is marked (amber) in the head and in its row, with the retry's reason.
     reasons = {r["part"]: r.get("reason") for r in summary.get("retried") or []}
     flaky = [k for k, v in summary["parts"].items() if v.get("passedOnRetry")]
+    # T481: the first line says which gate the sweep met (green, product red, tool red only), known-red and flaked named.
+    colour = {"green": "#1a7f37", "tool-red": "#b26a00"}.get(summary.get("verdict"), "#c62828")
     head = (f"<h1>Dystopo sweep {html.escape(summary['sweep'])}: "
-            f"<span style='color:{'#1a7f37' if ok else '#c62828'}'>{'all green' if ok else 'FAILED: ' + html.escape(', '.join(summary['failed']))}</span>"
+            f"<span style='color:{colour}'>{html.escape(head_line(summary))}</span>"
             + (f" <span style='color:#b26a00'>(passed on retry: {html.escape(', '.join(flaky))})</span>" if flaky else "") + "</h1>")
 
     def state(k, v):
+        if v.get("state") == "known-red":  # T481
+            kn = v.get("known") or {}
+            return f"<td style='color:#b26a00'>known-red: {html.escape(str(kn.get('id')))} ({html.escape(str(kn.get('finding')))}, until wave {kn.get('until')})</td>"
+        if v.get("flaked"):  # T481
+            return f"<td style='color:#b26a00'>flaked: {html.escape(v['flaked'].get('rule', ''))}</td>"
+        if not v["ok"] and v.get("kind"):  # T481
+            why = f" ({v['toolReason']})" if v.get("toolReason") else ""
+            runs = f" ({v['runs']} runs)" if v.get("runs") else ""
+            return f"<td>FAIL{runs}, {html.escape(v['kind'])}{html.escape(why)}</td>"
         if v.get("passedOnRetry"):
             why = f": {reasons[k]}" if reasons.get(k) else ""
             return f"<td style='color:#b26a00'>ok on retry{html.escape(why)}</td>"
@@ -772,7 +795,7 @@ def changes(d):
            "changed": [c.get("path") for c in r.get("changed") or []][:40],
            "first": [c.get("path") for c in r.get("changed") or [] if c.get("first")],
            "firstMissing": r.get("firstMissing") or [], "firstUnchanged": r.get("firstUnchanged") or [],
-           "firstAdded": r.get("firstAdded") or [],
+           "firstAdded": r.get("firstAdded") or [], "firstLeftOut": r.get("firstLeftOut") or [],  # T481
            "png": rel("changes.png"), "json": rel("changes.json")}
     # T292 (T289's rerun bug, for T295's left-out and unknown lists): every other list in changes.json is kept as it is.
     for k, v in r.items():
@@ -976,11 +999,293 @@ def reruns(d, depth=0):
     return out
 
 
+# T481: a sweep that is red only for a new product fault (the owner, 2026-12-09). Every red part gets a `kind`: `tool` when
+# the machine or the harness failed it (a part's ceiling, a guard stop, an emulator gone, a refused boot, an error outside
+# the part's own program, a failed restore after it, a missing budget, a device-class line of DEVICE_LINES, the diff, the
+# sweep's own error line), else `product`. A failed step whose error matches an entry of tools/sweep-known.json (the
+# coordinator's alone; each names its finding and an `until` wave) reads `known-red`; a timing failure inside FLAKE_RATIO of
+# its budget whose next run was clean reads `flaked` (FLAKES). Neither is in `failed`. The exit: 0 when nothing else is red,
+# 1 on any product red, 3 on tool reds alone (ADR 0024's amendment of 2026-12-11).
+KNOWN_FILE = os.path.join(REPO, "tools", "sweep-known.json")
+TOOL_CODES = ("timeout", "guard-stop", "emulator-gone", "cap-refused", "error", "after-failed", "no-budget", "running")
+TOOL_PARTS = ("diff", "sweep")
+FLAKE_RATIO = 1.5
+EXIT_PRODUCT, EXIT_TOOL = 1, 3
+
+
+def sweep_wave(d, given=None):
+    """The wave a sweep belongs to, for the known entries' `until`: --wave, else the folder's `-w<n>` (sweep-20261209-w56),
+    else meta.json `wave`, else the wave after tools/startup-judged.json's lastClose (the close in progress). None when
+    nothing says."""
+    if given:
+        return int(given)
+    m = re.search(r"-w(\d+)(?:\D|$)", os.path.basename(os.path.normpath(d)))
+    if m:
+        return int(m.group(1))
+    meta = load(os.path.join(d, "meta.json"))
+    if isinstance(meta, dict) and isinstance(meta.get("wave"), int):
+        return meta["wave"]
+    judged = load(os.path.join(REPO, "tools", "startup-judged.json"))
+    if isinstance(judged, dict) and isinstance(judged.get("lastClose"), int):
+        return judged["lastClose"] + 1
+    return None
+
+
+def load_known(path):
+    """(entries, error): tools/sweep-known.json's `entries`; a missing file is no entries, an unreadable one an error
+    (every known-red then reads red)."""
+    if not os.path.exists(path):
+        return [], None
+    r = load(path)
+    if not isinstance(r, dict) or not isinstance(r.get("entries"), list):
+        return [], f"{os.path.basename(path)} is not a JSON object with `entries`"
+    return [e for e in r["entries"] if isinstance(e, dict)], None
+
+
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def measure(kind, text):
+    """A signature bound's figure from a regex group: `value` (its first number) or `spread` (the largest of its numbers
+    less the smallest). None when the group holds no number."""
+    nums = [float(x) for x in NUMBER.findall(text or "")]
+    if not nums:
+        return None
+    return round(max(nums) - min(nums), 3) if kind == "spread" else nums[0]
+
+
+def signature_match(sig, error):
+    """(matched, figures or the reason it did not): `sig` is {"error": a regex searched in the step's error, "bounds":
+    [{"group", "measure": value|spread, "min", "max"}]}; every bound must hold."""
+    try:
+        m = re.search(sig.get("error") or "", error or "", re.S)
+    except re.error as e:
+        return False, f"bad regex: {e}"
+    if not m:
+        return False, "the error does not match the signature"
+    figures = {}
+    for b in sig.get("bounds") or []:
+        try:
+            text = m.group(b.get("group") or 0)
+        except IndexError:  # an unknown group name
+            return False, f"no group {b.get('group')!r} in the signature"
+        v = measure(b.get("measure") or "value", text)
+        name = f"{b.get('group') or 'match'}.{b.get('measure') or 'value'}"
+        figures[name] = v
+        if v is None:
+            return False, f"{name}: no number"
+        if b.get("max") is not None and v > b["max"]:
+            return False, f"{name} {v:g} over its bound {b['max']:g}"
+        if b.get("min") is not None and v < b["min"]:
+            return False, f"{name} {v:g} under its bound {b['min']:g}"
+    return True, figures
+
+
+def known_red(part, entry, entries, wave, repo=REPO):
+    """(the `known` record, None) when the part's one failed step matches an unexpired entry with its finding on disk;
+    (None, why not) otherwise. Only a part whose program failed by its own exit code (a number) can be known-red."""
+    cands = [e for e in entries if e.get("part") == part]
+    if not cands:
+        return None, None
+    failed = [s for s, ok in (entry.get("steps") or {}).items() if ok is False]
+    if len(failed) != 1:
+        return None, f"{len(failed)} steps failed; a known entry covers one" if failed else "no failed step named"
+    step = failed[0]
+    error = entry.get("error") or ""
+    if not error.startswith(step + ":"):
+        return None, f"the error is not step {step}'s"
+    why = f"no entry for step {step}"
+    for e in cands:
+        if e.get("step") != step:
+            continue
+        ok, figures = signature_match(e.get("signature") or {}, error)
+        if not ok:
+            why = f"{e.get('id')}: {figures}"
+            continue
+        finding = e.get("finding") or ""
+        if not finding or not os.path.isfile(os.path.join(repo, finding)):
+            why = f"{e.get('id')}: its finding {finding or '(none)'} is not in the checkout"
+            continue
+        until = e.get("until")
+        if not isinstance(until, int):
+            why = f"{e.get('id')}: no `until` wave"
+            continue
+        if wave is None or wave > until:
+            why = f"{e.get('id')}: expired (until wave {until}, this sweep's wave {wave if wave is not None else 'unknown'})"
+            continue
+        return {"id": e.get("id"), "step": step, "finding": finding, "until": until, "wave": wave, "measured": figures}, None
+    return None, why
+
+
+# T481: the timing checks of a device tour view (tools/android-check.py): a half-loaded screenshot, a map not idle, a contour
+# tile over its budget. Any other failed check (an assertion, a golden, a count) is never a flake.
+TIMING_CHECKS = ("settled", "idle", "contours")
+
+
+def device_tour_flake(d, entry):
+    """The `flaked` record when the device tour's earlier runs failed only on timing within FLAKE_RATIO of the contour budget
+    (the view's slowest contour tile against contourBudgetMs) and its last run was clean; else None."""
+    dev = os.path.join(d, "device")
+    nums = sorted(int(m.group(1)) for p in glob.glob(os.path.join(dev, "tour*.json"))
+                  if (m := re.match(r"^tour(\d+)\.json$", os.path.basename(p))))
+    if len(nums) < 2:
+        return None
+    reports = {n: load(os.path.join(dev, f"tour{n}.json")) for n in nums}
+    last = reports[nums[-1]]
+    if not isinstance(last, dict) or last.get("ok") is not True:
+        return None
+    views = []
+    for n in nums[:-1]:
+        r = reports[n]
+        if not isinstance(r, dict):
+            return None
+        if r.get("ok") is True:
+            continue
+        if not (r.get("glyphs") or {}).get("ok") or any((r.get(k) or {}).get("ok", True) is False
+                                                       for k in ("backgroundStep", "directStep", "cardsStep", "offlineStep")):
+            return None
+        budget = r.get("contourBudgetMs")
+        bad = [v for v in r.get("views") or [] if isinstance(v, dict) and not v.get("ok")]
+        if not bad or not isinstance(budget, (int, float)) or budget <= 0:
+            return None
+        for v in bad:
+            failed = [k for k, ok in (v.get("checks") or {}).items() if ok is False]
+            worst = (v.get("contours") or {}).get("maxMs")
+            if not failed or any(k not in TIMING_CHECKS for k in failed) or not isinstance(worst, (int, float)):
+                return None
+            ratio = round(worst / budget, 3)
+            if ratio > FLAKE_RATIO:
+                return None
+            views.append({"run": n, "view": v.get("label"), "failed": failed, "maxMs": worst, "budgetMs": budget, "ratio": ratio})
+    if not views:
+        return None
+    return {"rule": f"run 1 over by at most {FLAKE_RATIO:g}x its budget and run {nums[-1]} clean", "views": views,
+            "cleanRun": nums[-1]}
+
+
+FLAKES = {"device-tour": device_tour_flake}
+
+
+def tool_reason(d, name, code, note, entry):
+    """Why a red part is the tool's (a short reason), or None for a product red."""
+    if name in TOOL_PARTS:
+        return f"the {name} step"
+    if code in TOOL_CODES:
+        return code
+    if entry.get("summaryError"):
+        return "the summary could not read its report"
+    texts = [("error", str(entry.get("error") or ""))]
+    for rel in (name + ".err.log", name + ".json"):
+        if os.path.exists(os.path.join(d, rel)):
+            texts += part_texts(d, [rel])
+    why = retry_reason(code, note, texts)
+    return f"{why['reason']}: {why['line'][:160]}" if why else None
+
+
+def judge(d, summary, entries, known_error, wave, repo=REPO):
+    """T481: per red part its `kind`, `known` or `flaked`; then `failed` (the reds left), `knownRed`, `flaked`, `productRed`,
+    `toolRed`, `verdict` and `exit`. Idempotent, so sweep-diff.py calls it again after it folds the diff's part in."""
+    parts = summary["parts"]
+    failed, known, flaked, product, tool = [], [], [], [], []
+    for name, entry in parts.items():
+        if entry.get("flaked"):  # judged flaked earlier (this runs again after the diff)
+            flaked.append(name)
+            continue
+        if entry.get("ok"):
+            entry.pop("kind", None)
+            continue
+        code = str(entry.get("exit", ""))
+        reason = tool_reason(d, name, code, entry.get("note") or "", entry)
+        if reason:
+            entry["kind"], entry["toolReason"] = "tool", reason
+        else:
+            entry["kind"] = "product"
+            entry.pop("toolReason", None)
+        if entry["kind"] == "product" and name in FLAKES:
+            f = FLAKES[name](d, entry)
+            if f:
+                entry.update(ok=True, flaked=f, state="flaked")
+                entry.pop("kind", None)
+                flaked.append(name)
+                continue
+        if entry["kind"] == "product" and NUMBER.fullmatch(code or ""):
+            k, why = known_red(name, entry, entries, wave, repo) if not known_error else (None, known_error)
+            if k:
+                entry.update(known=k, state="known-red")
+                known.append(name)
+                continue
+            if why:
+                entry["knownMiss"] = why
+        entry["state"] = "red"
+        failed.append(name)
+        (product if entry["kind"] == "product" else tool).append(name)
+    for extra in summary.get("failed") or []:  # a line with no part of its own ("no steps.tsv")
+        if extra not in parts and extra not in failed:
+            failed.append(extra)
+            tool.append(extra)
+    # The known-red parts first, in the summary and on the sheet.
+    summary["parts"] = {**{k: parts[k] for k in known}, **{k: v for k, v in parts.items() if k not in known}}
+    summary.update(failed=failed, knownRed=known, flaked=flaked, productRed=product, toolRed=tool, ok=not failed,
+                   verdict="product-red" if product else ("tool-red" if tool else "green"),
+                   exit=EXIT_PRODUCT if product else (EXIT_TOOL if tool else 0), wave=wave)
+    if known_error:
+        summary["knownFileError"] = known_error
+    return summary
+
+
+def rejudge(d, summary):
+    """T481: the verdict again over a summary already written (sweep-diff.py after it folds the diff's part in), with the
+    known file and the wave the summary recorded."""
+    path = summary.get("knownFile") or KNOWN_FILE
+    entries, known_error = load_known(path if os.path.isabs(path) else os.path.join(REPO, path))
+    return judge(d, summary, entries, known_error, summary.get("wave") if summary.get("wave") is not None else sweep_wave(d))
+
+
+def record_flakes(d, summary):
+    """T481: every flake in retries.json (once per part), as a retry the sweep did not have to make."""
+    path = os.path.join(d, "retries.json")
+    done = load(path)
+    done = done if isinstance(done, list) else []
+    have = {r.get("part") for r in done if isinstance(r, dict) and r.get("reason") == "timing-flake"}
+    new = []
+    for name in summary.get("flaked") or []:
+        if name in have:
+            continue
+        f = summary["parts"][name]["flaked"]
+        v = (f.get("views") or [{}])[0]
+        new.append({"part": name, "reason": "timing-flake", "flaked": True,
+                    "line": f"{v.get('view')}: {', '.join(v.get('failed') or [])} at {v.get('maxMs')} ms against {v.get('budgetMs')} ms "
+                            f"({v.get('ratio')}x); run {f.get('cleanRun')} clean",
+                    "file": f"device/tour{v.get('run')}.json", "code": summary["parts"][name].get("exit"),
+                    "seconds": summary["parts"][name].get("seconds"), "logs": "device"})
+    if new:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(done + new, fh, indent=2)
+
+
+def head_line(summary):
+    """The sheet's first line: which gate the sweep met."""
+    extra = "; ".join(x for x in (
+        f"known-red: {', '.join(summary.get('knownRed') or [])}" if summary.get("knownRed") else "",
+        f"flaked: {', '.join(summary.get('flaked') or [])}" if summary.get("flaked") else "") if x)
+    v = summary.get("verdict")
+    if v == "product-red":
+        return f"PRODUCT RED (exit 1): {', '.join(summary.get('productRed') or [])}" + (
+            f"; tool red: {', '.join(summary['toolRed'])}" if summary.get("toolRed") else "") + (f"; {extra}" if extra else "")
+    if v == "tool-red":
+        return f"TOOL RED only (exit 3, rerun these parts): {', '.join(summary.get('toolRed') or [])}" + (f"; {extra}" if extra else "")
+    return "GREEN (exit 0)" + (f": {extra}" if extra else "")
+# end T481
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("dir")
     ap.add_argument("--channel", default="chrome", help="playwright browser channel for the sheet; '' for bundled chromium")
     ap.add_argument("--no-sheet", action="store_true", help="write sheet.html only, no PNG")
+    # T481: the known entries (tools/sweep.ps1 -KnownFile) and the sweep's wave for their `until` (else from the folder's name).
+    ap.add_argument("--known-file", default=KNOWN_FILE, help="the known-red entries (default tools/sweep-known.json)")
+    ap.add_argument("--wave", type=int, default=None, help="this sweep's wave, for the known entries' until")
     # T292: sweep.ps1's retry question (no summary is written): the part, its outcome code, when its run started (epoch s),
     # its seconds and a file holding its steps.tsv note. Prints {"retry": true|false, "reason", "line", "file"}.
     ap.add_argument("--retry-check", metavar="PART", help=argparse.SUPPRESS)
@@ -1001,8 +1306,9 @@ def main():
         print(json.dumps(retry_check(d, a.retry_check, a.code, a.since, a.seconds, note)))
         return 0
     steps = read_steps(d)
-    summary = {"sweep": os.path.basename(os.path.normpath(d)).removeprefix("sweep-"), "ok": True, "failed": [],
-               "skipped": [], "parts": {}}
+    # T481: the verdict and its lists first, so the summary's first lines say which gate the sweep met.
+    summary = {"sweep": os.path.basename(os.path.normpath(d)).removeprefix("sweep-"), "verdict": None, "exit": None, "ok": True,
+               "knownRed": [], "flaked": [], "failed": [], "productRed": [], "toolRed": [], "wave": None, "skipped": [], "parts": {}}
     meta = load(os.path.join(d, "meta.json"))
     if isinstance(meta, dict):
         summary.update({k: meta[k] for k in ("host", "commit", "noDevice", "startedAt") if k in meta})
@@ -1045,7 +1351,12 @@ def main():
         summary["parts"][name] = entry
     if not steps:
         summary["failed"].append("no steps.tsv")
-    summary["ok"] = not summary["failed"]
+    # T481: kinds, known-red and flaked parts, the verdict and the exit; each flake goes into retries.json.
+    known_path = os.path.abspath(a.known_file)
+    entries, known_error = load_known(known_path)
+    summary["knownFile"] = rel_path(known_path)
+    judge(d, summary, entries, known_error, sweep_wave(d, a.wave))
+    record_flakes(d, summary)
     summary["totalSeconds"] = round(total, 1)
     # T292: each retry the sweep made (retries.json) with its first run, and the reruns per part whatever the cause.
     retried = []
@@ -1054,7 +1365,7 @@ def main():
             p = summary["parts"].get(r["part"]) or {}
             retried.append({"part": r["part"], "reason": r.get("reason"), "line": r.get("line"), "file": r.get("file"),
                             "firstRun": {"exit": r.get("code"), "seconds": r.get("seconds")}, "logs": r.get("logs"),
-                            "passedOnRetry": bool(p.get("passedOnRetry"))})
+                            "passedOnRetry": bool(p.get("passedOnRetry")), **({"flaked": True} if r.get("flaked") else {})})
     summary["retried"] = retried
     summary["reruns"] = reruns(d)
     if isinstance(meta, dict) and meta.get("rerunOf"):
@@ -1078,7 +1389,7 @@ def main():
     with open(os.path.join(d, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     print(json.dumps(summary, indent=2))
-    return 0 if summary["ok"] else 1
+    return summary["exit"]
 
 
 if __name__ == "__main__":

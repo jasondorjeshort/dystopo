@@ -367,8 +367,31 @@ class SweepDiff(unittest.TestCase):
         changed = [{"path": "ui/x/02-moved.png"}]
         out = diff.first_outcome(["moved", "same", "new", "none"], ["ui/x/01-same.png", "ui/x/02-moved.png"],
                                  ["ui/x/01-same.png", "ui/x/02-moved.png", "ui/x/03-new.png"], changed, ["ui/x/03-new.png"])
-        self.assertEqual(out, {"missing": ["none"], "unchanged": ["same"], "added": ["ui/x/03-new.png"]})
-        self.assertEqual(diff.first_outcome([], [], [], [], []), {"missing": [], "unchanged": [], "added": []})
+        self.assertEqual(out, {"missing": ["none"], "unchanged": ["same"], "added": ["ui/x/03-new.png"], "leftOut": []})
+        self.assertEqual(diff.first_outcome([], [], [], [], []), {"missing": [], "unchanged": [], "added": [], "leftOut": []})
+        # T481: a name met only in a left-out frame (renumbered between the sweeps) is a note, never missing.
+        left = [{"path": "ui/x/04-row.png", "was": "ui/x/03-row.png", "why": "outside", "sides": ["before", "after"]}]
+        out = diff.first_outcome(["row", "same"], ["ui/x/01-same.png", "ui/x/03-row.png"], ["ui/x/01-same.png", "ui/x/04-row.png"],
+                                 [], [], left)
+        self.assertEqual((out["missing"], out["leftOut"], out["unchanged"]), ([], ["row"], ["same"]))
+
+    def test_first_matches_a_left_out_frame(self):
+        # T481 (wave 56's red diff): -First names a screen whose frames T295 left out (a place outside the public areas). Before,
+        # the name was matched only against what was left and the sweep went red; now it is `firstLeftOut`, a note, exit 0.
+        self.plant_places()
+        r = run_diff(self.a, self.b, "moved,new-screen,nosuchscreen")
+        self.assertEqual(r.returncode, 1, (r.stdout, r.stderr))  # nosuchscreen still matches no frame of either sweep
+        rep = self.changes()
+        self.assertEqual((rep["firstMissing"], rep["firstLeftOut"]), (["nosuchscreen"], ["moved", "new-screen"]))
+        self.assertIn("--first met only left-out frames: moved, new-screen", r.stderr)
+        s = self.summary()
+        self.assertEqual(s["changes"]["firstLeftOut"], ["moved", "new-screen"])
+        # The diff's red is the tool's: the summary is judged again, `diff` kind tool, the verdict tool-red, exit 3.
+        self.assertEqual((s["parts"]["diff"]["kind"], s["verdict"], s["exit"], s["toolRed"]), ("tool", "tool-red", 3, ["diff"]))
+        r = run_diff(self.a, self.b, "moved,new-screen")
+        self.assertEqual(r.returncode, 0, (r.stdout, r.stderr))
+        s = self.summary()
+        self.assertEqual((s["changes"]["firstMissing"], s["parts"]["diff"]["ok"], s["verdict"], s["exit"]), ([], True, "green", 0))
 
     # T335: the diff step cannot be silent. A part that crashed leaves a whole folder of frames missing from this sweep
     # (the 2026-11-19 case: 44 a11y frames); the run still writes changes.json, lists them removed, and exits 0.
@@ -434,7 +457,10 @@ class SweepDiff(unittest.TestCase):
         self.assertEqual(r.returncode, 0, (r.stdout, r.stderr))
         s = self.summary()
         self.assertFalse(s["ok"])
-        self.assertEqual(s["parts"]["diff"], {"ok": False, "seconds": 4.2, "exit": "2", "note": note})
+        # T481: judged again, the diff's red is a tool red (exit 3, never a product red).
+        self.assertEqual(s["parts"]["diff"], {"ok": False, "seconds": 4.2, "exit": "2", "note": note, "kind": "tool",
+                                              "toolReason": "the diff step", "state": "red"})
+        self.assertEqual((s["verdict"], s["exit"]), ("tool-red", 3))
         with open(os.path.join(self.b, "steps.tsv"), encoding="utf-8") as f:
             self.assertEqual([l for l in f.read().splitlines() if l.startswith("diff\t")], [f"diff\t2\t4.2\t{note}"])
         # The summary written again from steps.tsv keeps the red; a passing run clears it.
