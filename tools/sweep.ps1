@@ -69,7 +69,10 @@
 #                values on the montblanc pair (this checkout's out\, else -DataDir's by path; rainier without it); no crash
 #                T353: install-map to drive (android-ui.py features --features-half map), screenshots in ui\features\.
 #   features-sky T353: the rest of the features steps, after its own install-map: the Horizon view, the Panorama, the
-#                List view, Flight tracking's rows and the Horizon view's Flights (--features-half sky; ui\features-sky\)
+#                List view, Flight tracking's rows and the Horizon view's Flights (--features-half sky; ui\features-sky\);
+#                T473: last, the route network built under the download's notification (route-build-notified, about
+#                620 s, on the debug build against the UI parts' server, --server; moved here from features, which it
+#                took past its 2100 s ceiling)
 #   recenter    T105 (T93's follow-up): pan away from the fix, one tap on Recenter, the puck back where it was
 #   diagnostics  T154 (T143's follow-up): Settings > About and advanced > Diagnostics on the sweep's release build (the
 #                release key, Gradle's in the main checkout, tools\sign-release.ps1's from a worktree, T293): every line, the max heap equal to dalvik.vm.heapsize,
@@ -392,7 +395,8 @@ $ceilings['two-maps'] = 1500
 # T353 (the owner, 2026-11-23: "Raise and split now"): the steps added since took the part to 1170 s (wave 42), 1404 s
 # (wave 46) and past 1500 s (wave 47, killed after its last step, twice). Split in two: features (install-map to drive,
 # about 820 s in wave 46's timings) and features-sky (install-map, then the sky views, about 760 s); each keeps 2100 s,
-# the stopgap the owner chose, well over twice either half.
+# the stopgap the owner chose, well over twice either half. T473: features had grown to about 1550 s and its route build
+# (about 620 s) took it past 2100 s; the route build runs last in features-sky instead (about 1380 s).
 $ceilings['features'] = 2100
 $ceilings['features-sky'] = 2100
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
@@ -1709,10 +1713,12 @@ try {
                 Run $py (@('-I', 'tools/android-ui.py', 'features', '--features-half', 'map', '--serial', $serial, '--apk', (Release-Apk $serial), '--server', $uiServer,
                         '--dem', $dem, '--osm', $osm, '--out', (Join-Path $ui 'features')) + $driveArgs + $knownArgs) (Join-Path $Out 'features.json') (Join-Path $Out 'features.err.log')
             }
-            # T353: the features part's second half, the sky views (no server: none of its steps syncs).
+            # T353: the features part's second half, the sky views (none of them syncs); T473: and the route build last, which
+            # downloads the rainier area from the UI parts' server (the step fails alone, naming it, when that server did not start).
             $null = Part 'features-sky' {
+                $skyServer = if ($uiServer) { @('--server', $uiServer) } else { @() }
                 Run $py (@('-I', 'tools/android-ui.py', 'features', '--features-half', 'sky', '--serial', $serial, '--apk', (Release-Apk $serial),
-                        '--dem', $dem, '--osm', $osm, '--out', (Join-Path $ui 'features-sky')) + $knownArgs) (Join-Path $Out 'features-sky.json') (Join-Path $Out 'features-sky.err.log')
+                        '--dem', $dem, '--osm', $osm, '--out', (Join-Path $ui 'features-sky')) + $skyServer + $knownArgs) (Join-Path $Out 'features-sky.json') (Join-Path $Out 'features-sky.err.log')
             }
             # T105 (T93's follow-up): the recentre button by taps on the release build.
             $null = Part 'recenter' {

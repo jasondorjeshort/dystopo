@@ -51,7 +51,7 @@
   "launch": ["startup", "device-tour", "first-run", "upgrade", "update", "background", "network"],
   "devtool": ["roads-fitness", "tour", "demo-serve", "live", "sync-sim", "route-sheet"],
   "serve": ["demo-serve", "live", "@debug"],
-  "standalone": ["server", "first-run", "features", "permissions", "bothunits", "network"],
+  "standalone": ["server", "first-run", "features", "features-sky", "permissions", "bothunits", "network"],
   "release-apk": ["@release", "apk-strings"],
   "phone": ["phone-attach", "phone-install", "phone-tour", "phone-startup", "phone-diagnostics", "phone-release"]
  },
@@ -59,7 +59,7 @@
   "launch": "the parts whose first check follows a cold start and reads what a deferred launch stage starts: startup times the stages, device-tour's cold views, first-run's fresh install, upgrade's start over old data, update's updater stage (T392 deferred it and broke update: T393), background's recording and network's resumed downloads (the pending and downloads stages)",
   "devtool": "the parts that run the devtool build (T454c: roads-fitness runs devtool roads-survey)",
   "serve": "devtool serve and serve --live: demo-serve, live, and the debug build's device parts, whose server in a sweep is the sweep's own serve --live (-DeviceServer live)",
-  "standalone": "the standalone server (server/, serverlib/): installed by server, the peer of bothunits, the server of first-run, features, permissions and network",
+  "standalone": "the standalone server (server/, serverlib/): installed by server, the peer of bothunits, the server of first-run, features, features-sky (T473: its route build), permissions and network",
   "release-apk": "every part that installs the release APK, and its strings"
  },
  "rules": [
@@ -193,7 +193,7 @@
   {"id": "app-print", "files": ["{app}/print/**"], "parts": ["a11y", "apk-strings"], "why": "the printed sheet (no part prints)"},
   {"id": "app-readout", "files": ["{app}/readout/**"], "parts": ["features", "background", "device-tour", "a11y", "apk-strings"], "why": "the readout"},
   {"id": "app-reports", "files": ["{app}/reports/**"], "parts": ["diagnostics", "startup", "apk-strings"], "why": "Diagnostics and the sampler stage"},
-  {"id": "app-routing", "files": ["{app}/routing/**"], "parts": ["routes", "features", "a11y", "apk-strings"], "why": "routing on the phone (T432: features' area-routes, routes in an area kept as tiles)"},
+  {"id": "app-routing", "files": ["{app}/routing/**"], "parts": ["routes", "features", "features-sky", "a11y", "apk-strings"], "why": "routing on the phone (T432: features' area-routes, routes in an area kept as tiles; T473: features-sky's route-build-notified)"},
   {"id": "app-search", "files": ["{app}/search/**"], "parts": ["search", "features", "two-maps", "a11y", "apk-strings"], "why": "search"},
   {"id": "app-settings-pages", "files": ["{app}/settings/**"], "parts": ["features", "features-sky", "bothunits", "first-run", "upgrade", "a11y", "apk-strings"], "why": "Settings pages (T431: features-sky's settings-mirrors)"},
   {"id": "app-share", "files": ["{app}/share/**"], "parts": ["features", "probe", "a11y", "apk-strings"], "why": "share, GPX and the kept folder"},

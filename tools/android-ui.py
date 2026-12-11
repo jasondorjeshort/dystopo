@@ -58,7 +58,8 @@ Parts:
                (frames `sky-agree-<place>-horizon`, `sky-agree-<place>-panorama`); GET /agree at each place online, in
                airplane mode with the cache warm, and while Flying 10 km up reads no undocumented disagreement.
                --feature-steps runs only the steps named. T353: --features-half map runs install-map to drive, sky
-               install-map then horizon to horizonflights (the sweep's parts `features` and `features-sky`).
+               install-map then horizon to horizonflights and, last, route-build-notified (T473; with --server) (the sweep's parts
+               `features` and `features-sky`).
   flights      (T311, debug build: --serial, --port) the Flights layer on the replay fixture
                (shared/src/commonTest/resources/aircraft/rainier-replay.json, POST /aircraft/replay with an undulation
                for the emulator's fix): the map at Rainier z9 with silhouettes, trails and labels (frame `flights-map`),
@@ -3602,12 +3603,15 @@ def part_horizonflights(args):
 # --- features (a) -----------------------------------------------------------------------------------------------
 
 # T353: the features part's steps in order, and its two halves (the owner, 2026-11-23: the part had outgrown its 1500 s
-# ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
-# install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
+# ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on and, last, the route build
+# under the download's notification (T473: route-build-notified, about 620 s, moved here when the map half reached its
+# ceiling; it needs --server, which the sweep passes to this half too); each half starts with install-map, and every other
+# step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "route-build-notified", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified")  # T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree",
+                "route-build-notified")  # T473: the route build last, in this half (the map half had no room under its 2100 s ceiling)
 
 
 def feature_half(half):
@@ -3901,7 +3905,6 @@ def part_features(args):
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
                      ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
-                     ("route-build-notified", lambda: route_build_notified_step(dev, args)),  # T473
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
                      ("horizon-down", lambda: horizon_down_step(dev)),  # T408
@@ -3915,7 +3918,8 @@ def part_features(args):
                      ("peaks-viewed", lambda: peaks_viewed_step(dev, args)),  # T425
                      ("position-agree", lambda: position_agree_step(dev, args)),  # T429
                      ("settings-mirrors", lambda: settings_mirrors_step(dev, args)),  # T431
-                     ("sky-agree", lambda: sky_agree_step(dev, args))):  # T430
+                     ("sky-agree", lambda: sky_agree_step(dev, args)),  # T430
+                     ("route-build-notified", lambda: route_build_notified_step(dev, args))):  # T473: last of the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
