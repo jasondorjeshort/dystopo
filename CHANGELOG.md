@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-11
 
+- T482: The release notes' known limits kept short (idea 2026-12-10; a chore)
 - T483: The a11y baseline's gone entries struck (T443d's follow-up; a chore)
 
 ## v0.1.56-alpha (2026-12-09)

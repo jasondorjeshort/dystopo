@@ -97,6 +97,7 @@ The owner, 2026-12-10, choosing "Verifier split + T470": the route-network build
 **Owns:** `tools/release-notes.py`, `tools/test_release_notes.py`, `.claude/skills/release/SKILL.md` (step 4's sentence; T481 rebases on it), `docs/ideas/2026-12-10-release-notes-known-limits-kept-short.md` (deleted on merge).
 **Done when:** a new test: previous notes with limits from six releases carry five and list the sixth below the marker; `python -I tools/release-notes.py` on the last tag's data shows the shorter block (counts quoted).
 **Checks:** `{"checks":[{"name":"release-notes","run":["python","-I","tools/test_release_notes.py"],"exit":0,"timeout":300}]}`
+**Status:** merged 2026-12-11 (8ae2f5f1). Follow-ups: none; T481 rebases on the release skill's step 4 sentence.
 
 ### T483. The a11y baseline's gone entries struck (T443d's follow-up; a chore)
 **Goal:** wave 56's closing sweep reported 15 baseline entries no longer seen (`baseline.gone` in `out/sweep-20261209-w56/a11y.json`). Strike them: `python -I tools/android-a11y.py --replay out/sweep-20261209-w56/a11y.json --baseline tools/a11y-baseline.json` lists them; remove exactly those from `tools/a11y-baseline.json`, then the replay reads `gone` 0 and `new` unchanged. The replay's one `moved` entry takes its new position from the replay (re-recorded, not struck). Lands before T470, the first task by the Order that re-records the baseline.
