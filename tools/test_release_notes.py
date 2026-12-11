@@ -123,6 +123,26 @@ class ReleaseNotes(unittest.TestCase):
         self.assertLess(notes.index("## Known limits"), notes.index("## Files"))
         self.assertLess(notes.index("## Files"), notes.index("## Checksums and licences"))
 
+    def test_old_limits_listed_below_the_marker(self):
+        """T482: limits from six releases: the last five stay in the block, the sixth goes to older-limits."""
+        body = "## Known limits in this build\n\n" + "".join(
+            f"- Still from 0.9.{n}: limit {n}.\n" for n in (9, 8, 7, 6, 5, 4)) + \
+            "- Tested on emulators.\n\n## Files\n"
+        prev = self.write("prev6.md", body)
+        code, notes, err = self.run_script("--changes", self.changes, "--prev", "v0.9.9-alpha", "--prev-notes", prev)
+        self.assertEqual(code, 0, err)
+        block = notes[notes.index("<!-- BEGIN known-limits"):notes.index("<!-- END known-limits -->")]
+        for n in (9, 8, 7, 6, 5):
+            self.assertIn(f"- Still from 0.9.{n}: limit {n}.", block)
+        self.assertNotIn("0.9.4", block)
+        older = notes[notes.index("<!-- BEGIN older-limits"):notes.index("<!-- END older-limits -->")]
+        self.assertIn("- Still from 0.9.4: limit 4.", older)
+        self.assertEqual(older.count("- Still from"), 1)
+        self.assertGreater(notes.index("<!-- BEGIN older-limits"), notes.index("<!-- END known-limits -->"))
+        self.assertIn('"carriedLimits": 5', err)
+        self.assertIn('"olderLimits": 1', err)
+        self.assertNotIn("older-limits", self.run_script("--changes", self.changes)[1])
+
     def test_summary_counts_and_absent_fields(self):
         self.summary({"ok": True, "changes": {"count": 9, "paired": 100, "timing": 0, "added": 0}})
         code, notes, err = self.run_script()
