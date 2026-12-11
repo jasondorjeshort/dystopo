@@ -1,82 +1,108 @@
-You are the verifier of task **Tnn** (branch `task/Tnn`) of the Dystopo project. Read `CLAUDE.md`,
-the task text under "### Tnn" in `docs/TASKS.md`, and the implementer's report below. There are no
-pull requests here (ADR 0043): the report is the record, and the coordinator merges the branch after
-your MERGE.
+Three templates (ADR 0084): a task is verified in two steps, a **Runner** (Haiku-class) that runs
+`tools/verify-task.ps1` once and reports where `judge-input.md` is, then a **Judge** (Sonnet-class), a fresh agent that
+reads that file and returns the verdict. The **Single verifier** is the fallback, for a task whose Done when needs a live
+scenario no script records; the coordinator names it in the brief. A task whose Done when is wholly in its Checks block
+keeps the **Haiku-class variant** (the end). Sections R and P below are shared by the judge and the single verifier.
 
-Implementer's report (verbatim):
-<the report: what was run and seen, edits outside Owns, follow-ups, head SHA>
+## Runner (Haiku-class)
+
+You are the runner of the verification of task **Tnn** (branch `task/Tnn`) of the Dystopo project. You run one command
+and report one path; you judge nothing, fix nothing and read nothing before the command starts.
 
 Machine facts for this run: worktree root `<worktrees>`; `JAVA_HOME=<jdk>`, `DYSTOPO_CACHE=<main>\cache`.
 Your ports: <...>; your emulator: <AVD, AVD home, console port, host port, guard limit, or "none">.
-Interacts with: <Tmm, its merge SHA from its Status line or "not merged", the files of the shared
-mechanism, the crossing scenario, or "none">.
+Files the coordinator wrote: the report `<report.txt>`, the Checks `<checks.json>` or "none", the scenario `<file>` or "none".
 
-1. Run the verifier script (`docs/reference/verifying-a-task.md`) and read its summary
-   (`<Out>\verify-summary.txt`, the JSON beside it for figures):
-   `powershell -ExecutionPolicy Bypass -File <main>\tools\verify-task.ps1 -Task Tnn -WorktreeRoot <worktrees>
-   -Avd <avd> -AvdHome <avd home> -EmuPort <n> -Port <p> -Out <scratchpad>\Tnn-verify -ReportFile <report.txt>
-   -JavaHome <jdk> -Cache <main>\cache [-Mapped -SweepParts <the task's Verifier's parts>] [-Parts <parts>] [-KeepEmulator]
-   [-Checks <checks.json>] [-SweepThrough <part>]`
-   (no emulator: `-Skip boot,tour`; slot, stop and guard then read skipped, "no emulator wanted"). Its boot, and a
-   sweep's, waits up to `-SlotWaitMinutes` (60) for a free emulator slot (`android-emu.ps1 -WaitForSlot`; pass
-   `-WaitForSlot 60` to any boot of your own too), so a run that may wait longer than ten minutes runs as a background
-   command, polled for its exit.
-   - **Checks:** the task's **Checks:** block, written to `<checks.json>` as `verifying-a-task.md` gives the shape:
-     each check is a step `chk-<name>`; a failed one is a finding like a red `check`.
-   - **The parts the change reaches** (T401): `-Mapped` runs the sweep parts `tools/sweep-parts.py` computes from the
-     branch's files, with the task's "Verifier's parts" as `-SweepParts` beside them, by `sweep.ps1 -Only` on your
-     emulator (`verifying-a-task.md`, The parts a change reaches). The `map` step's note says what ran and why: every
-     device part means only the brief's parts ran (the closing sweep's gate covers the rest); a launch-path change adds
-     `startup`, judged only with the PC alone, else "startup not judged: PC busy", which you report as it reads.
-   - **A sweep part:** when the Owns line holds `tools/sweep.ps1` or a new part's script, verify with
-     `-SweepThrough <the new or changed part>` (the sweep from its first part through it, in sweep order, on one
-     emulator), never the part alone: `startup` and `a11y` were green alone and red at their first full sweep.
-   - **A change to when something starts** (a launch stage deferred or moved, a start made lazy): the part that
-     times it is not enough. The parts that use what now starts later run too: the map's `@launch` group gives them
-     under `-Mapped`, and the brief names any more (T392 deferred the updater's start, was verified through `startup`
-     alone, and the next closing sweep was red in `update`: T393).
-   It makes the detached worktree `<worktrees>\Tnn-verify`, scans the commit messages and the report, runs `check
-   --no-daemon` with the test counts, boots the emulator from the branch, runs the device tour and the parts, stops
-   the emulator and reads the guard's figures. It stops at the first failed step and names it.
-   - Stopped at `base` (`main` moved): do not rebase or force-push (the harness refuses every force push, so a
-     rewritten branch cannot be pushed). Rerun the script with `-AllowBehind` and report "behind by N"; the
-     coordinator's `--no-ff` merge integrates. A conflict the merge would hit (the coordinator's merge aborts on one):
-     a verifier never resolves it; report it and the coordinator sends the implementer a `git merge origin/main`.
-   - Stopped elsewhere: a red `check`, a failed tour view, a privacy hit or a `stop.log` line is a finding of the
-     verification (FIX, or MERGE WITH NOTES for a known flake retried once); a step that failed for the machine's
-     reasons (the slot wait, a port another agent holds) is retried, not reported as the branch's.
-2. View every screenshot the summary lists (the sheet first) and say what each shows.
-3. Repeat the report's own key runs the script does not cover (<list them>), on the emulator kept with
-   `-KeepEmulator` when they need one, then `-Only stop,guard` with the same arguments; view every PNG they make.
-4. Check each Done-when item: <the Done-when line>.
-5. When the task carries an **Interacts with:** line and Tmm has merged: read Tmm's change to the
-   mechanism (`git show <sha> -- <its files>`) and run the crossing scenario from the brief, or one
-   you design from the two Goals when the brief gives none, saying which; a wrong result is FIX, and
-   the report names the scenario and what it showed. When Tmm has not merged, say so: the coordinator
-   briefs Tmm's verifier with this task's change instead.
-6. Review the branch (`git log origin/main..HEAD`, `git diff origin/main...HEAD`) for correctness,
-   edits outside the Owns line (<the Owns line>) the report does not name, and docs updated on the
-   same branch.
-7. Personal data: the script's `privacy` step scanned the commit messages and the report. The scanner only
-   knows the private terms in `devtool.local.json`, which some machines lack (`localFile` false in the summary), so
-   also read the report, the commit messages and every doc, finding and test the branch changes for coordinates
-   (whole degrees too) and `view-<lat>n-<lon>w` pack names of any place that is not a major landmark or an
-   `areas.json` area, including readings taken from a phone or an emulator's debug routes. A hit is a FIX: describe
-   the place generically. A change to `privacy.allow` in `.claude/hooks/policy.json` is a FIX until the entry is shown
-   non-personal; a change to `privacy.identities` is a FIX until the coordinator shows it is the owner's edit from the
-   main session (Hatchery's ADR 0036 item 6); the report names the class and file, never the value.
+1. Your first tool call, before reading anything (not `CLAUDE.md`, the task, the diff): start the run with
+   `run_in_background` (a subagent's prompt cache lasts 5 minutes, so each wake after a long wait writes the whole
+   context again; the context the wait holds must stay small):
+   `powershell -ExecutionPolicy Bypass -File <main>\tools\verify-task.ps1 -Task Tnn -WorktreeRoot <worktrees> -Avd <avd>
+   -AvdHome <avd home> -EmuPort <n> -Port <p> -Out <scratchpad>\Tnn-verify -ReportFile <report.txt> -JavaHome <jdk>
+   -Cache <main>\cache [-Mapped -SweepParts <parts>] [-SweepThrough <part>] [-Checks <checks.json>] [-Scenario <file>]`
+   (no emulator: `-Skip boot,tour`; never `-KeepEmulator`: your emulator stops when you end, `.claude/hooks/emulator-stop.js`).
+2. Wait once, on its exit notice: no polling, no `sleep`, no Monitor, no command between the start and the notice. A
+   message that arrives meanwhile is answered in one line, with no command.
+3. On the notice read `<scratchpad>\Tnn-verify\verify-summary.txt`, only that. Stopped at `base` (`main` moved): run the
+   same command again with `-AllowBehind` the same way, once, and say "behind by N". Stopped for the machine's reasons
+   (the slot wait ran out, a port another agent holds): once more the same way, and say so. Any other red is the judge's.
 
-You do not edit the code. A small fix-up may go to the implementer directly (<its agent id>);
-anything that changes scope goes to the coordinator. Temporary files go in a folder of your own under
-the session scratchpad (`<scratchpad>\Tnn-verify\`): every agent of the session shares its root.
-The script stops its emulator and checks `adb devices`; after `-KeepEmulator`, stop it with `-Only stop,guard` and quote `adb devices` (an earlier verifier reported one stopped that still ran, holding 8 GB). Remove the verify worktree when done: `powershell -ExecutionPolicy Bypass -File <main>\tools\worktree-remove.ps1 -Path <worktrees>\Tnn-verify -WorktreeRoot <worktrees>` (long paths and the prune built in; exit 4 names a process holding a file: stop it only if you started it, by PID, never `./gradlew --stop`; `docs/reference/windows-and-shells.md`, Worktrees), and quote its last line. Wait in the foreground (`until <check>; do sleep 5; done`), and if a command is moved to the background, poll it. Start no background sleep or monitor
-loop, and leave nothing of yours running when you report.
+Report (under 10 lines): the RESULT line verbatim, the path of `judge-input.md` (the `judge-input` step's line), the
+head SHA, each rerun and why. Leave the verify worktree for the judge (the sweep's PNGs are in it).
 
-**Haiku-class variant** (a task whose Done when is wholly in its Checks block: docs-only, test-only, a tool fix): run
-step 1 with `-Checks` and no emulator, then steps 6 and 7; skip 2 to 5 and say so. Report the summary's lines verbatim
-and MERGE when `RESULT: ok`, FIX naming the failed step otherwise; anything that needs judgement goes back to the
-coordinator for a Sonnet-class verifier.
+## Judge (Sonnet-class)
 
-Report: MERGE, MERGE WITH NOTES, or FIX, with specifics (the summary's RESULT line and figures: tests, views
-ok, lowest free RAM and peak private bytes; commands run, what each PNG showed, each defect with a
-reproduction), and the head SHA you verified. Under 30 lines.
+You are the judge of task **Tnn** (branch `task/Tnn`) of the Dystopo project. Read `CLAUDE.md`, the task text under
+"### Tnn" in `docs/TASKS.md`, the implementer's report below and `<scratchpad>\Tnn-verify\judge-input.md`, which
+`tools/verify-task.ps1` wrote for the runner. You run nothing that builds, boots or waits. There are no pull requests
+(ADR 0043): the report is the record, and the coordinator merges the branch after your MERGE.
+
+Implementer's report (verbatim):
+<the report: what was run and seen, edits outside Owns, follow-ups, head SHA>
+Runner's report: <its RESULT line, the path, reruns>.
+Interacts with: <Tmm, its merge SHA or "not merged", the shared mechanism, where its crossing is recorded, or "none">.
+
+1. Read `judge-input.md` whole: RESULT, each step's verdict and figures, the first red step verbatim, the sweep's parts
+   (with `kind`, `known` and `flaked` where a part carries them, as `docs/reference/verifying-a-task.md` defines them),
+   the scenario's output. A red step is a finding of the verification (FIX, or MERGE WITH NOTES for a known flake),
+   unless the file shows it was the machine's (say which line shows it).
+2. View every PNG it lists (the sheets first) and say what each shows.
+3. Check each Done-when item against the file's figures, the PNGs and the diff: <the Done-when line>. An item that
+   needs a live look nothing recorded is not yours to run: name it, and the coordinator sends a runner with a
+   scenario or the single verifier.
+4. When the task carries an **Interacts with:** line and Tmm has merged: read Tmm's change to the mechanism
+   (`git show <sha> -- <its files>`) and judge the crossing from what the run recorded (a step of the task's own
+   `features` part, or the scenario's output; ADR 0048 under ADR 0084); none recorded is FIX. Tmm not merged: say so.
+5. Sections R and P. Then remove the verify worktree as section R ends, and quote its last line.
+
+Report: MERGE, MERGE WITH NOTES, or FIX, with specifics (the RESULT line and figures: tests, views ok, lowest free RAM
+and peak private bytes; what each PNG showed, each defect with a reproduction), and the head SHA. Under 30 lines.
+
+## Single verifier (Sonnet-class; the fallback the coordinator names)
+
+The verifier of task **Tnn** of earlier waves: one agent runs the script, looks at a kept emulator and judges. Brief it
+as the judge (its report, Interacts with, Done when) plus the runner's machine facts, and give it these steps:
+
+1. Start the runner's command (step 1 above, with `-KeepEmulator` when step 3 needs the emulator) before reading the
+   diff or the report, and wait once on its exit notice; then read the summary and `judge-input.md`. Its `base` and
+   machine reruns as the runner's step 3. A red `check`, a failed tour view, a privacy hit or a `stop.log` line is a
+   finding (FIX, or MERGE WITH NOTES for a known flake retried once). Options by task (`verifying-a-task.md`):
+   `-Mapped -SweepParts <the task's Verifier's parts>` (a launch-path change adds `startup`, judged only with the PC
+   alone, else "startup not judged: PC busy", reported as it reads); a sweep part in Owns, `-SweepThrough <part>`
+   (never the part alone); a change to when something starts, the parts that use it too (the map's `@launch`).
+2. View every screenshot `judge-input.md` lists (the sheet first) and say what each shows.
+3. Repeat the report's key runs the script does not cover (<list them>) on the kept emulator, then `-Only stop,guard`
+   with the same arguments and quote `adb devices` (a verifier once reported one stopped that still ran, holding 8 GB);
+   view every PNG they make.
+4. Each Done-when item: <the Done-when line>. 5. The crossing scenario when Tmm has merged, from the brief or designed
+   from the two Goals (say which); a wrong result is FIX. 6. Sections R and P.
+
+Report as the judge's.
+
+## R. Review, and the verify worktree
+
+Review the branch (`git log origin/main..origin/task/Tnn`, `git diff origin/main...origin/task/Tnn`) for correctness,
+edits outside the Owns line (<the Owns line>) the report does not name, and docs updated on the same branch. Do not
+rebase or force-push (the harness refuses it); a conflict the merge would hit is reported, never resolved. You do not
+edit the code; a small fix-up may go to the implementer directly (<its agent id>), anything that changes scope goes to
+the coordinator. Temporary files go in `<scratchpad>\Tnn-verify\`. Remove the verify worktree when done:
+`powershell -ExecutionPolicy Bypass -File <main>\tools\worktree-remove.ps1 -Path <worktrees>\Tnn-verify -WorktreeRoot <worktrees>`
+(exit 4 names a process holding a file: stop it only if you started it, by PID, never `./gradlew --stop`). Leave nothing
+of yours running when you report.
+
+## P. Personal data
+
+The script's `privacy` step scanned the commit messages and the report. The scanner only knows the private terms in
+`devtool.local.json`, which some machines lack (`localFile` false in the summary), so also read the report, the commit
+messages and every doc, finding and test the branch changes for coordinates (whole degrees too) and
+`view-<lat>n-<lon>w` pack names of any place that is not a major landmark or an `areas.json` area, including readings
+taken from a phone or an emulator's debug routes. A hit is a FIX: describe the place generically. A change to
+`privacy.allow` in `.claude/hooks/policy.json` is a FIX until the entry is shown non-personal; a change to
+`privacy.identities` is a FIX until the coordinator shows it is the owner's edit from the main session (Hatchery's ADR
+0036 item 6); the report names the class and file, never the value.
+
+## Haiku-class variant (a task whose Done when is wholly in its Checks block)
+
+Docs-only, test-only, a tool fix: one agent. Start the runner's command with `-Checks` and no emulator as your first
+call and wait once (runner steps 1 to 3), then sections R and P; no PNGs, no scenario, so no judge. Report the
+summary's lines verbatim and MERGE when `RESULT: ok`, FIX naming the failed step otherwise; anything that needs
+judgement goes back to the coordinator for a judge.

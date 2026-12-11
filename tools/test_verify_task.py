@@ -15,6 +15,11 @@ skipped, -NoBothUnits unless the part is bothunits, the emulator steps left to t
 for a range with no device part, a list of plain names, a part not in the list, a red sweep, a dry run naming the parts);
 a Checks file's three kinds (a JSON path and value, an exit code, a test count) passing and failing, and a bad Checks
 file; a task with no emulator reads slot, stop and guard as skipped; -Commit.
+T474's cases: every run ends in judge-input.md (RESULT, the summary verbatim, each step's figures, the PNGs sheets first,
+the JSON files); a failed step's error and its log tails under "The first red step"; -Scenario after the checks and
+before the stop, its output quoted, a red scenario, a missing or wrong-kind file; and the writer on a recorded summary
+(T467's verify folder of 2026-12-07, paths replaced, the commands left out) by -Only judge-input, with a sweep summary
+whose part carries T481's kind, known and flaked, copied as they are.
 
     python -I -m unittest discover -s tools -p test_verify_task.py
 """
@@ -28,7 +33,7 @@ import unittest
 here = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(here, "verify-task.ps1")
 AVD = "dystopo35-T999v"
-STEPS = ["fetch", "worktree", "base", "privacy", "data", "check", "slot", "boot", "tour", "ui-routes", "stop", "guard"]
+STEPS = ["fetch", "worktree", "base", "privacy", "data", "check", "slot", "boot", "tour", "ui-routes", "stop", "guard", "judge-input"]
 CLEAN_SCAN = {"lines": 12, "privateTerms": 3, "privateBoxes": 1, "termHits": 0, "coordinateValueHits": 0, "coordinatePairHits": 0,
               "commitsWithHits": 0, "publicAreas": 33, "pairsOutsidePublicAreas": 0, "localFile": True}
 # The shape assumed for T292's tools/sweep.ps1 -ListParts (the parts in the order the script runs them; startup and a11y
@@ -250,7 +255,7 @@ class T246Steps(Base):
                             "-Avd", AVD, "-EmuPort", "5570", "-Port", "8694", "-DryRun"], capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr[-500:])
         for needle in ("worktree add --detach", "gradlew.bat check --no-daemon", "android-emu.ps1 -Avd " + AVD, "-Build", "android-check.py",
-                       "PrivacyCheck.java scan", "-Stop -Delete", "commands listed, nothing run"):
+                       "PrivacyCheck.java scan", "-Stop -Delete", "judge-input.md from", "commands listed, nothing run"):
             self.assertIn(needle, p.stdout)
         self.assertFalse(os.path.exists(os.path.join(out, "T999-verify")))
 
@@ -341,7 +346,7 @@ class T296SweepThrough(Base):
         self.assertEqual(p.returncode, 0, p.stdout[-1500:])
         st = steps(s)
         self.assertEqual([x["name"] for x in s["steps"]], ["fetch", "worktree", "base", "privacy", "data", "check", "slot", "boot", "tour",
-                                                          "sweep", "stop", "guard"])
+                                                          "sweep", "stop", "guard", "judge-input"])
         cmd = self.sweep_cmd(s)
         after = ORDER[ORDER.index("a11y") + 1:]
         self.assertIn("tools\\sweep.ps1 -Out out\\verify-sweep -NoDaemon -Skip " + ",".join(["check"] + after) + " -NoBothUnits", cmd)
@@ -467,7 +472,7 @@ class T296Checks(Base):
         st = steps(s)
         names = [x["name"] for x in s["steps"]]
         self.assertEqual(names[names.index("tour") + 1:], ["chk-route-diff-tests", "chk-summary-exit", "chk-sheet-none-failed",
-                                                           "chk-first-view-ok", "chk-stdout-json", "stop", "guard"])
+                                                           "chk-first-view-ok", "chk-stdout-json", "stop", "guard", "judge-input"])
         self.assertEqual((st["chk-route-diff-tests"]["tests"], st["chk-route-diff-tests"]["status"]), (7, "ok"))
         self.assertEqual(st["chk-summary-exit"]["exitCode"], 0)
         self.assertEqual((st["chk-sheet-none-failed"]["value"], st["chk-sheet-none-failed"]["note"]), (0, "routeSheet.failed = 0"))
@@ -558,7 +563,7 @@ class T401Mapped(Base):
         self.assertEqual(p.returncode, 0, p.stdout[-1500:])
         st = steps(s)
         self.assertEqual([x["name"] for x in s["steps"]], ["fetch", "worktree", "base", "privacy", "data", "check", "map", "slot", "boot", "tour",
-                                                          "sweep", "startup", "stop", "guard"])
+                                                          "sweep", "startup", "stop", "guard", "judge-input"])
         self.assertEqual((st["map"]["computed"], st["map"]["run"], st["map"]["emulators"]), (["device-tour"], ["device-tour"], 1))
         self.assertIn("-Out out\\verify-sweep -NoDaemon -Only device-tour -NoBothUnits -Avd", self.sweep_cmd(s))
         self.assertEqual((st["startup"]["status"], st["startup"]["note"]), ("skipped", "startup not in the set"))
@@ -657,6 +662,191 @@ class T401Mapped(Base):
         self.assertIn("sweep of the mapped parts: -Only ", p.stdout)
         self.assertIn("two-maps", p.stdout.split("sweep of the mapped parts: -Only ")[1].split(";")[0])
         self.assertFalse(os.path.exists(os.path.join(out, "T395-verify")))
+
+
+# T474: a recorded run, T467's verify folder of 2026-12-07 (the last one kept on the second PC; a mapped two-maps sweep
+# with a guard-stop retry), its summary as it was but for the home path (now C:\verify) and the commands (left out).
+RECORDED_TXT = r"""verify T467 at 38519d985f0d197083564caf4ab6d7ab00344b9e (origin/task/T467), worktree C:\verify\dystopo-wt\T467-verify
+RESULT: ok (10 steps ok)
+fetch      ok             1 s
+worktree   ok           0.3 s
+base       ok           0.6 s  origin/main has not moved since the fork
+privacy    ok           2.1 s  clean (43 lines; no devtool.local.json, so no private terms: read the text yourself)
+data       ok             0 s
+check      ok         806.7 s  7984 tests, 0 failures, 0 errors, 0 skipped in 1228 files
+map        ok           0.9 s  the brief's: two-maps; runs: two-maps
+slot       ok           0.1 s  0 of 4 slots taken by others
+boot       skipped        - s  -Mapped/-SweepParts: the sweep boots, tours and stops its own emulator
+tour       skipped        - s  -Mapped/-SweepParts: the sweep boots, tours and stops its own emulator
+sweep      ok        1240.2 s  2 parts ran (two-maps); failed: none
+startup    skipped        - s  startup not in the set
+stop       skipped        - s  -Mapped/-SweepParts: the sweep boots, tours and stops its own emulator
+guard      ok           0.1 s  lowest free 7.6 GB, peak private 13.8 GB, 0 stop.log lines
+summary: C:\verify\dystopo\out\T467-verify\verify-summary.json
+"""
+RECORDED_STEPS = [json.loads(x) for x in (
+    r'{"name": "fetch", "status": "ok", "ok": true, "head": "38519d985f0d197083564caf4ab6d7ab00344b9e", "seconds": 1}',
+    r'{"name": "worktree", "status": "ok", "ok": true, "reused": true, "path": "C:\\verify\\dystopo-wt\\T467-verify", "seconds": 0.3}',
+    r'{"name": "base", "status": "ok", "ok": true, "note": "origin/main has not moved since the fork", "mainMovedBy": 0, "mergeBase": "78792d193aff9f610333a8b4fb826affc736acc7", "branchCommits": 3, "mainHead": "78792d193aff9f610333a8b4fb826affc736acc7", "seconds": 0.6}',
+    r'{"name": "privacy", "status": "ok", "ok": true, "coordinateValueHits": 0, "localFile": false, "termHits": 0, "lines": 43, "coordinatePairHits": 0, "reportScanned": false, "pairsOutsidePublicAreas": 0, "note": "clean (43 lines; no devtool.local.json, so no private terms: read the text yourself)", "seconds": 2.1}',
+    r'{"name": "data", "status": "ok", "ok": true, "copied": [], "seconds": 0}',
+    r'{"name": "check", "status": "ok", "ok": true, "failures": 0, "log": "C:\\verify\\dystopo\\out\\T467-verify\\logs\\check.out.log", "modules": {"androidApp": {"tests": 2584, "failures": 0, "errors": 0, "skipped": 0}, "devtool": {"tests": 170, "failures": 0, "errors": 0, "skipped": 0}, "server": {"tests": 22, "failures": 0, "errors": 0, "skipped": 0}, "serverlib": {"tests": 49, "failures": 0, "errors": 0, "skipped": 0}, "shared": {"tests": 5114, "failures": 0, "errors": 0, "skipped": 0}, "tilebuild": {"tests": 45, "failures": 0, "errors": 0, "skipped": 0}}, "errors": 0, "skipped": 0, "tests": 7984, "testFiles": 1228, "note": "7984 tests, 0 failures, 0 errors, 0 skipped in 1228 files", "seconds": 806.7, "from": "2026-12-07T00:51:21.8256154-07:00"}',
+    r'{"name": "map", "status": "ok", "ok": true, "mapped": false, "brief": ["two-maps"], "computed": [], "run": ["two-maps"], "emulators": 1, "launchPath": false, "everyDevice": false, "startup": "", "busy": [], "note": "the brief\u0027s: two-maps; runs: two-maps", "seconds": 0.9}',
+    r'{"name": "slot", "status": "ok", "ok": true, "waitForSlotMinutes": 60, "cap": 4, "others": [], "note": "0 of 4 slots taken by others", "need": 1, "seconds": 0.1}',
+    r'{"name": "boot", "status": "skipped", "ok": null, "note": "-Mapped/-SweepParts: the sweep boots, tours and stops its own emulator"}',
+    r'{"name": "tour", "status": "skipped", "ok": null, "note": "-Mapped/-SweepParts: the sweep boots, tours and stops its own emulator"}',
+    r'{"name": "sweep", "status": "ok", "ok": true, "through": null, "run": ["two-maps"], "skippedParts": null, "emulators": 1, "summary": "C:\\verify\\dystopo-wt\\T467-verify\\out\\verify-sweep\\summary.json", "sweepOk": true, "failed": [], "ran": ["device-boot", "two-maps"], "retried": [{"part": "two-maps", "reason": "guard-stop", "line": "the emulator\u0027s guard stopped emulator-5660 while the part ran: guard pid 13804: emulator-5660 (dystopo35-T467v, owner sweep-20261207-0104, pid 36608): private bytes 12.1 GB over the limit 12 GB (free RAM 11.2 GB, floor 4 GB)", "file": "steps.tsv", "firstRun": {"exit": "guard-stop", "seconds": 860.7}, "logs": "retry/two-maps", "passedOnRetry": false}], "note": "2 parts ran (two-maps); failed: none", "seconds": 1240.2}',
+    r'{"name": "startup", "status": "skipped", "ok": null, "note": "startup not in the set"}',
+    r'{"name": "stop", "status": "skipped", "ok": null, "note": "-Mapped/-SweepParts: the sweep boots, tours and stops its own emulator"}',
+    r'{"name": "guard", "status": "ok", "ok": true, "log": "C:\\verify\\dystopo-wt\\T467-verify\\out\\emulator-guard-dystopo35-T467v.log", "lines": 13, "lowestFreeGB": 7.6, "peakPrivateGB": 13.8, "stops": [], "note": "lowest free 7.6 GB, peak private 13.8 GB, 0 stop.log lines", "seconds": 0.1}',
+)]
+RECORDED = {"task": "T467", "branch": "task/T467", "commit": None, "head": "38519d985f0d197083564caf4ab6d7ab00344b9e",
+            "worktree": "C:\\verify\\dystopo-wt\\T467-verify", "out": "C:\\verify\\dystopo\\out\\T467-verify",
+            "started": "2026-12-07T01:35:36.7586393-07:00", "seconds": 1246.3, "ok": True, "failedStep": None, "dryRun": False,
+            "steps": RECORDED_STEPS, "screenshots": [], "commands": []}
+# The sweep's summary beside it (the recorded one went with its worktree), its two-maps part carrying the fields T481 adds.
+T481_FIELDS = {"kind": "tool", "known": {"finding": "docs/findings/2026-12-05-example.md", "until": "wave-58"},
+               "flaked": {"retries": 1, "firstRun": "guard-stop"}}
+RECORDED_SWEEP = {"ok": True, "failed": [], "skipped": [], "retried": [],
+                  "parts": {"device-boot": {"ok": True, "seconds": 120.5},
+                            "two-maps": {"ok": True, "seconds": 985.9, "note": "two-maps restore after: ok", **T481_FIELDS}}}
+
+
+class T474JudgeInput(Base):
+    def judge(self, root):
+        with open(os.path.join(root, "judge-input.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_every_run_writes_judge_input(self):
+        p, s, text = self.case()
+        self.assertEqual(p.returncode, 0, p.stdout[-800:])
+        root = os.path.dirname(steps(s)["judge-input"]["file"])
+        self.assertEqual(steps(s)["judge-input"]["status"], "ok")
+        self.assertIn("judge-input.md", text)
+        md = self.judge(root)
+        self.assertIn("RESULT: ok (12 steps ok)", md)
+        self.assertIn("## The summary (verify-summary.txt, verbatim)", md)
+        self.assertIn("- `check` ok", md)
+        self.assertIn('"tests":15', md)
+        self.assertIn("none: every step that ran passed", md)
+        pngs = md.split("## PNGs (")[1].split("## JSON")[0]
+        self.assertTrue(pngs.startswith("4; view each"), pngs[:80])
+        listed = [x[2:] for x in pngs.splitlines() if x.startswith("- ")]
+        self.assertTrue(listed[0].endswith("tour-sheet.png"), listed)
+        self.assertTrue(any(x.endswith("route-1.png") for x in listed))
+        self.assertIn(os.path.join(root, "tour", "tour.json"), md)
+
+    def test_a_failed_step_verbatim(self):
+        p, s, text = self.case(codes={"boot": 1})
+        self.assertEqual(steps(s)["judge-input"]["status"], "ok")
+        md = self.judge(os.path.dirname(steps(s)["judge-input"]["file"]))
+        self.assertIn("RESULT: FAILED at step boot", md)
+        red = md.split("## The first red step, verbatim")[1].split("## PNGs")[0]
+        self.assertIn("`boot`: android-emu.ps1 -Build exit 1", red)
+        self.assertIn("built in 95 s", red)  # the out log's tail
+        self.assertIn("-EmuPort must be even", red)  # the err log's tail
+
+    def scenario_file(self, name="scenario.py"):
+        d = self.tmp("verify-task-scenario-")
+        f = os.path.join(d, name)
+        write(f, "import os\nprint('scenario on', os.environ.get('VERIFY_SERIAL', 'none'))\n")
+        return f
+
+    def test_scenario_after_the_checks_and_its_output_quoted(self):
+        checks = self.checks_file({"checks": [{"name": "one", "run": ["python", "-c", "pass"]}]})
+        f = self.scenario_file()
+        p, s, text = self.case(args=("-Checks", checks, "-Scenario", f),
+                               logs_extra={"scenario.out.log": "scenario on emulator-5570\nheld: 3 areas\n", "scenario.err.log": ""})
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        names = [x["name"] for x in s["steps"]]
+        self.assertEqual(names[names.index("ui-routes") + 1:], ["chk-one", "scenario", "stop", "guard", "judge-input"])
+        sc = steps(s)["scenario"]
+        self.assertEqual((sc["exitCode"], sc["serial"], sc["lines"]), (0, "emulator-5570", 2))
+        cmd = [c["command"] for c in s["commands"] if c["id"] == "scenario"][0]
+        self.assertIn("python -I " + f, cmd)
+        md = self.judge(os.path.dirname(steps(s)["judge-input"]["file"]))
+        out = md.split("## The scenario's output (")[1].split("## PNGs")[0]
+        self.assertIn("ok, exit 0", out)
+        self.assertIn("held: 3 areas", out)
+        # With no emulator the scenario runs after the checks with none; a .ps1 goes to powershell -File.
+        f2 = self.scenario_file("scenario.ps1")
+        p, s, text = self.case(args=("-Checks", checks, "-Scenario", f2, "-Skip", "boot,tour"), parts=False, emu=False)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        sc = steps(s)["scenario"]
+        self.assertEqual((sc["status"], sc["serial"], steps(s)["stop"]["status"]), ("ok", "", "skipped"))
+        self.assertIn("no emulator of this run", sc["note"])
+        cmd = [c["command"] for c in s["commands"] if c["id"] == "scenario"][0]
+        self.assertIn("-ExecutionPolicy Bypass -File " + f2, cmd)
+
+    def test_a_red_scenario_and_bad_files(self):
+        p, s, text = self.case(args=("-Scenario", self.scenario_file()), codes={"scenario": 3},
+                               logs_extra={"scenario.out.log": "the row still downloads\n"})
+        self.assertEqual(p.returncode, 1)
+        st = steps(s)
+        self.assertEqual((s["failedStep"], st["stop"]["status"], st["judge-input"]["status"]), ("scenario", "ok", "ok"))
+        self.assertIn("the scenario exit 3", st["scenario"]["error"])
+        md = self.judge(os.path.dirname(st["judge-input"]["file"]))
+        self.assertIn("RESULT: FAILED at step scenario", md)
+        self.assertIn("the row still downloads", md.split("## The first red step, verbatim")[1])
+        root = self.tmp()
+        fixture(root)
+        p, s, text = run(root, "-Scenario", os.path.join(root, "nope.py"))
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("no -Scenario file", p.stdout)
+        write(os.path.join(root, "scenario.txt"), "x")
+        p, s, text = run(root, "-Scenario", os.path.join(root, "scenario.txt"))
+        self.assertEqual(p.returncode, 2)
+        self.assertIn(".py or .ps1", p.stdout)
+
+    def recorded(self):
+        root = self.tmp("verify-task-recorded-")
+        sweep = os.path.join(root, "verify-sweep", "summary.json")
+        rec = json.loads(json.dumps(RECORDED))
+        for st in rec["steps"]:
+            if st["name"] == "sweep":
+                st["summary"] = sweep
+        write(os.path.join(root, "verify-summary.json"), json.dumps(rec, indent=2))
+        write(os.path.join(root, "verify-summary.txt"), RECORDED_TXT)
+        write(sweep, json.dumps(RECORDED_SWEEP))
+        write(os.path.join(root, "verify-sweep", "two-maps", "two-maps-restored.png"), "png")
+        write(os.path.join(root, "answers.json"), "{}")
+        return root
+
+    def test_the_writer_on_a_recorded_summary(self):
+        root = self.recorded()
+        with open(os.path.join(root, "verify-summary.json"), encoding="utf-8") as f:
+            before = f.read()
+        p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Task", "T467", "-Fixture", root,
+                            "-Only", "judge-input"], capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-800:])
+        self.assertIn("judge input: " + os.path.join(root, "judge-input.md"), p.stdout)
+        with open(os.path.join(root, "verify-summary.json"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)  # nothing else is run or rewritten
+        md = self.judge(root)
+        self.assertIn("# Judge input: T467 at 38519d985f0d197083564caf4ab6d7ab00344b9e", md)
+        self.assertIn("RESULT: ok (10 steps ok)", md)
+        verbatim = md.split("```")[1]
+        for line in RECORDED_TXT.splitlines():
+            self.assertIn(line, verbatim)
+        self.assertIn("- `sweep` ok, 1240.2 s: 2 parts ran (two-maps); failed: none", md)
+        self.assertIn('"reason":"guard-stop"', md)
+        self.assertEqual([x for x in md.splitlines() if x.startswith("- `device-boot`")], ["- `device-boot`: ok; 120.5 s"])  # no fields, none made up
+        self.assertIn('- `two-maps`: ok; 985.9 s; kind: "tool"; known: {"finding":"docs/findings/2026-12-05-example.md","until":"wave-58"}; '
+                      'flaked: {"retries":1,"firstRun":"guard-stop"}', md)
+        self.assertIn("## PNGs (1; view each", md)
+        self.assertIn(os.path.join(root, "verify-sweep", "two-maps", "two-maps-restored.png"), md)
+        self.assertIn(os.path.join(root, "verify-sweep", "summary.json"), md.split("## JSON files")[1])
+        # Another task's folder, or none, is refused.
+        p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Task", "T999", "-Fixture", root,
+                            "-Only", "judge-input"], capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("T467's summary, not T999's", p.stdout)
+        empty = self.tmp()
+        write(os.path.join(empty, "answers.json"), "{}")
+        p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Task", "T467", "-Fixture", empty,
+                            "-Only", "judge-input"], capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("which is not there", p.stdout)
 
 
 if __name__ == "__main__":

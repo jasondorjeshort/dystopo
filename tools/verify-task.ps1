@@ -35,13 +35,23 @@
 #   startup   (T401, when the set held startup) the sweep's startup.json judged against the branch's launch budget
 #             (sweep-parts.py --judge-startup: android-startup.py's own check), and the PC read alone again at the end
 #   chk-<n>   (T296, -Checks <file>) each check of a Checks file: a command's exit code, a test count, a JSON path's value
+#   scenario  (T474, -Scenario <file>) the brief's scenario script (.py by python -I, .ps1 by powershell -File) in the
+#             worktree, after the checks and before the stop: on this run's emulator when it booted (VERIFY_SERIAL and
+#             VERIFY_PORT set), else with none; VERIFY_OUT (<Out>\scenario, for its PNGs), VERIFY_WT and VERIFY_TASK
+#             always; its output captured for judge-input.md; a non-zero exit fails it
 #   stop      android-emu.ps1 -Stop -Delete of the same emulator (runs whenever boot ran, also after a failure;
 #             -KeepEmulator leaves it running for the agent's own scenario and prints the stop command)
 #   guard     the guard log's lowest free RAM and peak private bytes since the boot (out\emulator-guard-<Avd>.log in the
 #             worktree) and any stop.log line naming this emulator (emulators.lockDir); a stop.log line fails it
+#   judge-input (T474) <Out>\judge-input.md, the judge's one input (.claude/skills/brief/verifier.md, Judge): RESULT, the
+#             summary verbatim, each step's figures, the first red step with its log tails, the sweep's parts (T481's
+#             kind, known and flaked copied when a part carries them), the scenario's output, every PNG and JSON path;
+#             runs last, after a failure too, and under any -Only; -Only judge-input alone rewrites it from the summary
+#             already in -Out (a recorded run) and runs nothing else
 # Everything goes to -Out (default <worktree>\out\verify): verify-summary.json (each step's ok, timing, counts, the
-# screenshot paths), verify-summary.txt (the same in lines an agent reads in one go), logs\<id>.out.log and .err.log per
-# program, tour\ and ui\<part>\ with the screenshots. Exit 0 when every step that ran passed, 1 when one failed.
+# screenshot paths), verify-summary.txt (the same in lines an agent reads in one go), judge-input.md, logs\<id>.out.log
+# and .err.log per program, tour\, ui\<part>\ and scenario\ with the screenshots. Exit 0 when every step that ran
+# passed, 1 when one failed.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\verify-task.ps1 -Task T246 -WorktreeRoot C:\...\dystopo-wt `
 #       -Avd dystopo35-T246v -AvdHome E:\dystopo-avd -EmuPort 5570 -Port 8694
@@ -54,6 +64,8 @@
 #   ... -Checks <file>                # T296: the Done-when's machine-readable items (docs/reference/verifying-a-task.md)
 #   ... -Commit 944294c1              # T296: a past commit instead of origin/task/<Task> (base then only notes main's lead)
 #   ... -Mapped -SweepParts features-sky,a11y   # T401: the parts the branch's files reach, and the brief's, by sweep.ps1 -Only
+#   ... -Scenario <file.py>           # T474: the brief's scripted scenario, its output in judge-input.md
+#   ... -Only judge-input -Out <dir>  # T474: judge-input.md again from the summary in <dir>, nothing run
 #
 # Every Gradle run is --no-daemon (and GRADLE_OPTS gains -Dorg.gradle.daemon=false for the builds of the scripts it runs,
 # and T375 -Dorg.gradle.jvmargs=-Xmx5g -Dkotlin.compiler.execution.strategy=in-process: the Kotlin daemon ran out of
@@ -106,6 +118,9 @@ param(
     # parts (-SweepParts; either alone works), through tools\sweep.ps1 -Only on the brief's emulator.
     [switch]$Mapped,
     [string[]]$SweepParts = @(),
+    # T474: a scenario script the brief names (.py or .ps1), run after the checks (step scenario); its ceiling in seconds.
+    [string]$Scenario = '',
+    [int]$ScenarioTimeout = 1800,
     [string]$Fixture = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -161,8 +176,15 @@ if ($Checks) {
         $script:checkList += $c
     }
 }
+# T474: the scenario script, resolved against the caller's directory.
+if ($Scenario) {
+    $Scenario = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Scenario)
+    if (-not (Test-Path -LiteralPath $Scenario -PathType Leaf)) { Write-Output "verify-task: no -Scenario file $Scenario"; exit 2 }
+    if ($Scenario -notmatch '\.(py|ps1)$') { Write-Output "verify-task: -Scenario is a .py or .ps1 file (got $Scenario)"; exit 2 }
+}
 $stepNames = @('fetch', 'worktree', 'base', 'privacy', 'data', 'check') + @($(if ($mappedRun) { 'map' })) + @('slot', 'boot', 'tour') + @($Parts | ForEach-Object { "ui-$_" }) +
-    @($(if ($SweepThrough -or $mappedRun) { 'sweep' })) + @($(if ($mappedRun) { 'startup' })) + @($script:checkList | ForEach-Object { "chk-$($_.name)" }) + @('stop', 'guard')
+    @($(if ($SweepThrough -or $mappedRun) { 'sweep' })) + @($(if ($mappedRun) { 'startup' })) + @($script:checkList | ForEach-Object { "chk-$($_.name)" }) +
+    @($(if ($Scenario) { 'scenario' })) + @('stop', 'guard', 'judge-input')
 foreach ($s in $Skip + $Only) { if ($stepNames -notcontains $s) { Write-Output "verify-task: unknown step '$s' (steps: $($stepNames -join ', '))"; exit 2 } }
 # T296: under -SweepThrough the sweep boots, tours and stops its own emulator on the brief's AVD and ports; T401: and under
 # -Mapped or -SweepParts.
@@ -180,6 +202,111 @@ if (@($deviceSteps | Where-Object { (Selected $_) -and ($_ -ne 'stop' -or $Only 
     if ($Port -eq 8765 -or $EmuPort -eq 5554) { Write-Output 'verify-task: 8765 and console 5554 are the coordinator''s'; exit 2 }
 }
 if ($Server -match ':8765\b') { Write-Output 'verify-task: -Server must not be the coordinator''s live viewer (8765)'; exit 2 }
+
+# --- the judge's input (T474) ----------------------------------------------------------------------------------------
+# judge-input.md, the one file the judge reads first (.claude/skills/brief/verifier.md, Judge): RESULT, the summary's
+# lines verbatim, each step's verdict and figures, the first red step with its log tails, the sweep's parts (T481's kind,
+# known and flaked copied as they are when a part carries them), the scenario's output, every PNG and JSON path. It reads
+# the summary from disk, so a recorded run's folder works the same (-Only judge-input); logs\ is read beside the summary.
+function Write-JudgeInput([string]$summaryFile, [string]$dest) {
+    $j = Get-Content -Raw -LiteralPath $summaryFile | ConvertFrom-Json
+    $dir = Split-Path -Parent $summaryFile
+    $L = New-Object System.Collections.Generic.List[string]
+    function J($v, [int]$max = 2000) {
+        $t = ConvertTo-Json -InputObject $v -Compress -Depth 12
+        if ($t.Length -gt $max) { $t.Substring(0, $max) + ' ... (cut; the JSON has the rest)' } else { $t }
+    }
+    function Block([string]$file, [int]$n) {
+        if (-not $file -or -not (Test-Path -LiteralPath $file)) { return }
+        $all = @(Get-Content -LiteralPath $file)
+        $L.Add("``$file``$(if ($all.Count -gt $n) { " (its last $n of $($all.Count) lines)" } elseif (-not $all.Count) { ' (empty)' }):")
+        if ($all.Count) { $L.Add('```'); foreach ($x in @($all | Select-Object -Last $n)) { $L.Add("$x") }; $L.Add('```') }
+    }
+    $steps = @($j.steps)
+    $byName = @{}; foreach ($s in $steps) { $byName["$($s.name)"] = $s }
+    $first = if ($j.failedStep) { $byName["$($j.failedStep)"] } else { $null }
+    $okCount = @($steps | Where-Object { $_.status -eq 'ok' }).Count
+    $plain = @('name', 'status', 'ok', 'seconds', 'note', 'error')
+
+    $L.Add("# Judge input: $($j.task) at $($j.head)")
+    $L.Add('')
+    $L.Add("Written by tools/verify-task.ps1 (step judge-input) from ``$summaryFile``. The judge reads this file, views every PNG listed below, then reads the diff, the report and the Done when (.claude/skills/brief/verifier.md, Judge).")
+    $L.Add('')
+    $L.Add($(if ($j.ok) { "RESULT: ok ($okCount steps ok)" } else { "RESULT: FAILED at step $($j.failedStep)" }))
+    $L.Add("ref $(if ($j.commit) { $j.commit } else { "origin/$($j.branch)" }); worktree ``$($j.worktree)``; started $($j.started); $($j.seconds) s")
+
+    $L.Add(''); $L.Add('## The summary (verify-summary.txt, verbatim)'); $L.Add('')
+    $txt = Join-Path $dir 'verify-summary.txt'
+    if (Test-Path -LiteralPath $txt) { $L.Add('```'); foreach ($x in @(Get-Content -LiteralPath $txt)) { $L.Add("$x") }; $L.Add('```') } else { $L.Add("(no $txt)") }
+
+    $L.Add(''); $L.Add("## Each step's verdict and figures"); $L.Add('')
+    foreach ($s in $steps) {
+        $said = if ($s.error) { ": $($s.error)" } elseif ($s.note) { ": $($s.note)" } else { '' }
+        $L.Add("- ``$($s.name)`` $($s.status)$(if ($null -ne $s.seconds) { ", $($s.seconds) s" })$said")
+        $figs = [ordered]@{}
+        foreach ($p in @($s.PSObject.Properties)) { if ($plain -notcontains $p.Name) { $figs[$p.Name] = $p.Value } }
+        if ($figs.Count) { $L.Add("  figures: $(J $figs)") }
+    }
+
+    $L.Add(''); $L.Add('## The first red step, verbatim'); $L.Add('')
+    if ($first) {
+        $L.Add("``$($first.name)``: $($first.error)")
+        foreach ($w in @('out', 'err')) { Block (Join-Path $dir "logs\$($first.name).$w.log") 40 }
+    } else { $L.Add('none: every step that ran passed') }
+
+    $sw = $byName['sweep']
+    $sweepDir = ''
+    if ($sw -and $sw.summary) {
+        $L.Add(''); $L.Add("## The sweep's parts (``$($sw.summary)``)"); $L.Add('')
+        if (Test-Path -LiteralPath $sw.summary) {
+            $sweepDir = Split-Path -Parent $sw.summary
+            $sj = $null
+            try { $sj = Get-Content -Raw -LiteralPath $sw.summary | ConvertFrom-Json } catch { }
+            if ($sj -and $sj.parts) {
+                foreach ($p in @($sj.parts.PSObject.Properties)) {
+                    $v = $p.Value
+                    $bits = @($(if ($v.ok -eq $true) { 'ok' } elseif ($v.ok -eq $false) { 'red' } else { 'no verdict' }))
+                    if ($null -ne $v.seconds) { $bits += "$($v.seconds) s" }
+                    foreach ($k in @('kind', 'known', 'flaked')) { if ($v.PSObject.Properties[$k]) { $bits += "${k}: $(J $v.$k 500)" } } # T481's fields, as they are
+                    if ($v.steps) { $red = @($v.steps.PSObject.Properties | Where-Object { $_.Value -eq $false } | ForEach-Object { $_.Name }); if ($red.Count) { $bits += "red steps: $($red -join ', ')" } }
+                    $L.Add("- ``$($p.Name)``: $($bits -join '; ')")
+                    if ($v.ok -ne $true -and $v.note) { $L.Add("  note: $($v.note)") }
+                }
+                if (@($sj.retried).Count) { $L.Add("retried: $(J $sj.retried)") }
+            } else { $L.Add('(no parts in it)') }
+        } else { $L.Add('(that file is gone)') }
+    }
+
+    $sc = $byName['scenario']
+    if ($sc) {
+        $L.Add(''); $L.Add("## The scenario's output (``$($sc.script)``, $($sc.status)$(if ($null -ne $sc.exitCode) { ", exit $($sc.exitCode)" }))"); $L.Add('')
+        $outLog = if ($sc.outLog) { "$($sc.outLog)" } else { Join-Path $dir 'logs\scenario.out.log' }
+        $errLog = if ($sc.errLog) { "$($sc.errLog)" } else { Join-Path $dir 'logs\scenario.err.log' }
+        if (-not (Test-Path -LiteralPath $outLog)) { $outLog = Join-Path $dir 'logs\scenario.out.log' } # a recorded run read elsewhere
+        if (-not (Test-Path -LiteralPath $errLog)) { $errLog = Join-Path $dir 'logs\scenario.err.log' }
+        Block $outLog 300
+        Block $errLog 60
+        if (-not (Test-Path -LiteralPath $outLog) -and -not (Test-Path -LiteralPath $errLog)) { $L.Add('(no output captured)') }
+    }
+
+    $pngs = New-Object System.Collections.Generic.List[string]
+    $jsons = New-Object System.Collections.Generic.List[string]
+    foreach ($x in @($j.screenshots)) { if ($x) { $pngs.Add("$x") } }
+    foreach ($root in @($dir, $sweepDir)) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue)) {
+            if ($f.Extension -eq '.png') { $pngs.Add($f.FullName) } elseif ($f.Extension -eq '.json') { $jsons.Add($f.FullName) }
+        }
+    }
+    $pngList = @($pngs | Select-Object -Unique | Sort-Object @{ Expression = { $_ -notmatch 'sheet' } }, @{ Expression = { $_ } })
+    $jsonList = @($jsons | Select-Object -Unique | Sort-Object)
+    $L.Add(''); $L.Add("## PNGs ($($pngList.Count); view each, the sheets first)"); $L.Add('')
+    if ($pngList.Count) { foreach ($x in $pngList) { $L.Add("- $x") } } else { $L.Add('none') }
+    $L.Add(''); $L.Add("## JSON files ($($jsonList.Count))"); $L.Add('')
+    if ($jsonList.Count) { foreach ($x in $jsonList) { $L.Add("- $x") } } else { $L.Add('none') }
+    [IO.File]::WriteAllText($dest, (($L -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
+    @{ pngs = $pngList.Count; jsons = $jsonList.Count }
+}
 
 # --- where things are ----------------------------------------------------------------------------------------------
 $here = Split-Path -Parent $PSScriptRoot
@@ -204,6 +331,20 @@ if ($Fixture) {
     if (-not $Out) { $Out = Join-Path $wt 'out\verify' }
 }
 $Out = [IO.Path]::GetFullPath($Out)
+# T474: -Only judge-input alone writes judge-input.md from the summary already in -Out (a recorded run) and nothing else;
+# any other -Only keeps judge-input, so the file follows every rerun.
+if ($Only.Count -eq 1 -and $Only[0] -eq 'judge-input') {
+    $sf = Join-Path $Out 'verify-summary.json'
+    if (-not (Test-Path -LiteralPath $sf)) { Write-Output "verify-task: -Only judge-input reads $sf, which is not there (give -Out the run's folder)"; exit 2 }
+    $was = (Get-Content -Raw -LiteralPath $sf | ConvertFrom-Json).task
+    if ($was -ne $Task) { Write-Output "verify-task: $sf is $was's summary, not ${Task}'s"; exit 2 }
+    $dest = Join-Path $Out 'judge-input.md'
+    if ($DryRun) { Put "  write $dest from $sf"; exit 0 }
+    $r = Write-JudgeInput $sf $dest
+    Write-Output "judge input: $dest ($($r.pngs) PNGs, $($r.jsons) JSON files listed)"
+    exit 0
+}
+if ($Only.Count -and $Only -notcontains 'judge-input') { $Only += 'judge-input' }
 if (-not $Branch) { $Branch = "task/$Task" }
 $remoteRef = if ($Commit) { $Commit } else { "origin/$Branch" }
 if (-not $Owner) { $Owner = "$Task-verify" }
@@ -877,6 +1018,31 @@ foreach ($chk in $script:checkList) {
     }
 }
 
+# T474: the brief's scenario script, after the checks and before the stop: on this run's emulator when it booted, else
+# with none (a run with no boot, or a sweep that stopped its own). Its output is quoted in judge-input.md.
+if ($Scenario) {
+    Run-Step 'scenario' {
+        $dir = Join-Path $Out 'scenario'
+        if (-not $DryRun) { New-Item -ItemType Directory -Force $dir | Out-Null }
+        if ($Scenario -like '*.py') { $exe = 'python'; $argv = @('-I', $Scenario) }
+        else { $exe = 'powershell.exe'; $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Scenario) }
+        $vars = [ordered]@{ VERIFY_TASK = $Task; VERIFY_SERIAL = $(if ($script:bootRan) { $serial } else { '' }); VERIFY_PORT = $(if ($script:bootRan) { "$Port" } else { '' })
+            VERIFY_OUT = $dir; VERIFY_WT = $wt }
+        foreach ($k in $vars.Keys) { if ($vars[$k]) { Set-Item "env:$k" $vars[$k] } }
+        try { $c = Invoke-Program 'scenario' $exe $argv $(if (Test-Path $wt) { $wt } else { $main }) $ScenarioTimeout }
+        finally { foreach ($k in $vars.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } }
+        if ($DryRun) { return @{} }
+        $shots = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.png' -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object { $_.FullName })
+        foreach ($s in $shots) { $script:screens.Add($s) }
+        $n = @((Log-Text 'scenario' 'out') -split "`r?`n" | Where-Object { $_.Trim() }).Count
+        $f = [ordered]@{ script = $Scenario; exitCode = $c; serial = $vars.VERIFY_SERIAL; lines = $n; screenshots = $shots.Count
+            outLog = (Join-Path $logs 'scenario.out.log'); errLog = (Join-Path $logs 'scenario.err.log') }
+        if ($c -ne 0) { foreach ($k in @($f.Keys)) { $script:steps['scenario'][$k] = $f[$k] }; Fail "the scenario exit ${c}: $(Log-Tail 'scenario')" }
+        $f.note = "exit 0, $n lines of output$(if ($shots.Count) { ", $($shots.Count) PNGs" }), $(if ($f.serial) { "on $serial" } else { 'no emulator of this run' }) (judge-input.md quotes it)"
+        $f
+    }
+}
+
 $stopCommand ='powershell -ExecutionPolicy Bypass -File ' + ((EmuArgs @('-Stop', '-Delete') | Select-Object -Skip 4 | ForEach-Object { Quote $_ }) -join ' ')
 if ($KeepEmulator -and (Selected 'stop')) {
     $script:steps['stop'].status = 'kept'
@@ -942,6 +1108,14 @@ if ($script:bootRan -or $script:sweepRan -or $DryRun -or $Only -contains 'guard'
     } -Cleanup
 }
 
+# T474: the judge's input, last and after a failure too: the summary is written first, then read back into judge-input.md.
+Run-Step 'judge-input' {
+    $dest = Join-Path $Out 'judge-input.md'
+    if ($DryRun) { Put "  write $dest from $(Join-Path $Out 'verify-summary.json')"; return @{} }
+    Write-Summary
+    $r = Write-JudgeInput (Join-Path $Out 'verify-summary.json') $dest
+    @{ file = $dest; pngs = $r.pngs; jsons = $r.jsons; note = "$dest ($($r.pngs) PNGs, $($r.jsons) JSON files listed): the runner reports this path" }
+} -Cleanup
 
 if ($DryRun) {
     Say "dry run: $($script:commands.Count) commands listed, nothing run$(if ($script:failed) { "; step $($script:failed) cannot run as given" })"

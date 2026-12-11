@@ -17,7 +17,7 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
 
 - **The coordinator's own hands** (ADR 0026). The coordinator reads, decides, talks to the owner, writes `docs/TASKS.md`, the briefs, the handoff (its stream in `docs/handoff/`, the map `docs/HANDOFF.md`) and the log (`merge-log.py`), merges a verified task branch, commits and pushes its own doc edits to `main` (`push-verified.sh`), and decides and announces a release; nothing else. Everything that runs the project is delegated, even one command: pulls and rebases, installs, any `./gradlew` task, pack builds, servers (8765 included), emulators, sweeps, release builds and draft checks, worktree and branch cleanup, every fix. When no agent can be launched, it writes the handoff and stops.
 - **Unit of work is a task, not a folder.** Owns lines partition the files so agents never collide (a feature usually spans `shared`, `devtool` and tests, so a folder-owner would need a handoff for every feature); two tasks that must touch the same file go in different waves, or one owns it and the other records a follow-up.
-- **Roles.** Coordinator (most capable model); implementer per task (Opus-class): builds, tests, debugs end to end, pushes its branch and reports; verifier per branch (Sonnet-class): rebases if `main` moved, runs `check`, repeats the key runs, views the PNGs, returns MERGE / MERGE WITH NOTES / FIX; chores (Haiku-class), escalated to Sonnet on a failure or when a sheet must be viewed.
+- **Roles.** Coordinator (most capable model); implementer per task (Opus-class): builds, tests, debugs end to end, pushes its branch and reports; verification per branch in two steps (ADR 0084): a runner (Haiku-class) runs `tools/verify-task.ps1` once, waiting once, and reports the path of `judge-input.md`; a judge (Sonnet-class, a fresh agent) reads it, views the PNGs, reads the diff and returns MERGE / MERGE WITH NOTES / FIX; the single verifier (Sonnet-class) where the coordinator names the fallback; chores (Haiku-class), escalated to Sonnet on a failure or when a sheet must be viewed.
 - **Hub and spoke.** Agents report to the coordinator; a verifier may message its implementer for a small fix-up, but scope or ownership changes go through the coordinator. Nobody edits another task's files.
 - **Wave size and the usage gate.** One Gradle-using agent at a time unless the owner says wider (owner, 2026-11-04, ADR 0057: eight at once left the PC 2 GB free); on the 128 GB PC four at once from wave 49, timed runs alone (owner, 2026-11-25, ADR 0070), with four emulators again from 2026-12-04, about 80 GB (the owner, the memory guard in place; two from 2026-12-02 after the PC ran out of memory; four from 2026-11-30; ADR 0070 amended), sized by the whole-cost rule of the `wave` skill (Plan and launch, step 3; ADR 0048). Stop launching new implementers at 75% of the 5-hour budget (owner, 2026-11-25; 50% before) or at the 7-day hold `policy.json` sets (75 by default, owner 2026-10-17; 97 while this project is the owner's priority, commit 576fd444 (100 from 05456a6 before it); this session's file under `~/.claude/usage-state/`, written by `.claude/statusline.js`; the `usage-gate` hook enforces it, numbers in `.claude/hooks/policy.json`); past the line, merges go on and a fix round may resume an agent that was launched below it (by its id; T376, ADR 0035's amendment), while a new agent, a verifier included, waits for the reset or a grant (owner, 2026-11-26: "Resumes pass, new agents wait"; before that verifiers too, 2026-10-10, which the gate never allowed). Only the owner lifts the line: a grant file in `~/.claude/usage-gate-overrides/` (one meter or both, until a time, for a session, a project or the user; ADR 0035), or a session started with `DYSTOPO_GATE_OVERRIDE=1`. Say the reading when crossing it.
   At HOLD the gate also refuses a `SendMessage` that resumes or messages an agent, except a report to `main` and a resume, addressed by the agent's id, of an agent this session launched with both readings under their holds (T376, ADR 0035's amendment); the deny line refuses every resume (it names none that passes); the numbers are in `.claude/hooks/policy.json`.
@@ -27,7 +27,7 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
 - **Handoff.** Rewrite its handoff stream (`handoff` skill) at the end of every coordinator session and before any stop, so a fresh session resumes from it alone.
 - **Brainstorm after a triage or a wave** (owner, 2026-11-22; ADR 0065 and ADR 0069): the `brainstorm` skill; a line answered no writes nothing, a line left unanswered is kept as an offer Question; the `triage` skill's step 8 and the `wave` skill's Close step 6.
 - **Questions to the owner are multiple choice** (owner, 2026-11-22): every question goes through the `AskUserQuestion` tool, two to four concrete options with the recommended one first, not open prose; a written `Question:` block still lists its options.
-- Model per kind of work: the most capable model for planning, docs, review decisions and merges; Opus-class for implementing a task and its tests; Sonnet-class for verifying a task branch and small fix-ups (Haiku-class when its Done when is wholly in its Checks block: it runs `tools/verify-task.ps1 -Checks` and reports the summary, T296); Haiku-class for mechanical git work, server starts and sweeps whose JSON summary suffices. Set the model explicitly on every launch; the default inherits the launcher's, usually the most expensive.
+- Model per kind of work: the most capable model for planning, docs, review decisions and merges; Opus-class for implementing a task and its tests; Haiku-class for a verification's runner and Sonnet-class for its judge, the single verifier and small fix-ups (ADR 0084; one Haiku-class verifier when the Done when is wholly in the Checks block: it runs `tools/verify-task.ps1 -Checks` and reports the summary, T296); Haiku-class for mechanical git work, server starts and sweeps whose JSON summary suffices. Set the model explicitly on every launch; the default inherits the launcher's, usually the most expensive.
 
 ## Resume a session
 
@@ -92,7 +92,9 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
 and settings added or missing against ADR 0044. Answer every objection by editing the plan or by writing
    why not in the wave paragraph; launch after the edits, re-plan on a blocking one.
 3. Size the wave by its whole cost, not by whether its launch fits (ADR 0048): per task an
-   implementer, a verifier, one fix round with its re-verify and the merge, plus the wave's fixed cost
+   implementer, a verification (a runner and a judge since ADR 0084, whose target is under 0.5M fresh tokens
+   a task; the measured figure, `tools/agent-cost.py` on T475 and T476 against T472's 2.1M and T443d's 2.5M, is
+   written here once read), one fix round with its re-verify and the merge, plus the wave's fixed cost
    of research agents, the critic, the post-wave sweep and the release. Figures: 1.0 point of the
    7-day meter per task, 2 per wave and 0.5 per release (revised 2026-12-03 from the close of waves 51 to 53: the agents took
    50.2M fresh tokens over 40 tasks, 1.26M a task against wave 49's 2.1M; the meter ran across a reset and three waves at once, so
@@ -133,21 +135,35 @@ and settings added or missing against ADR 0044. Answer every objection by editin
 
 ## Verify
 
-1. As each implementer reports, launch a verifier (Sonnet-class, `brief` skill, `verifier.md`) with
-   the report in its brief; Haiku-class when the task's Done when is wholly in its Checks block
-   (docs-only, test-only, a tool fix): it runs the script with `-Checks` and reports the summary
-   (`verifier.md`, its Haiku-class variant); Sonnet-class wherever a screenshot needs an eye. A task whose
-   Owns line holds `tools/sweep.ps1` or a new part's script is verified with `-SweepThrough <part>`, never
-   with the part alone (T296: the order comes from `sweep.ps1 -ListParts`). Every other verifier with an emulator runs
-   `-Mapped -SweepParts <the task's Verifier's parts>` (T401): the parts the branch's files reach, by
-   `tools/sweep-parts.py`, beside the brief's; a launch-path change adds `startup`, judged only when the PC is alone, so
-   hold launches for it or accept "startup not judged: PC busy" (ADR 0070). It rebases onto `main` if `main` moved, runs `check`, repeats the report's
-   key runs, views the PNGs and returns
-   MERGE, MERGE WITH NOTES or FIX with specifics. Its mechanical half is `tools/verify-task.ps1` (T246,
-   `docs/reference/verifying-a-task.md`): the brief gives it the machine facts, the agent reads the summary.
-2. FIX goes back to the implementer (the verifier may message it directly for a small fix-up; scope
-   changes go through the coordinator), then a verifier again on the delta.
-3. Read the report, not the diff. Spot-check the delta after a fix round.
+1. As each implementer reports, verify in two steps (ADR 0084; `brief` skill, `verifier.md`): first
+   launch a **runner** (Haiku-class) whose brief carries machine facts only and the paths of the files you
+   wrote for it (the report as text, the Checks file, a scenario script); it starts `tools/verify-task.ps1`
+   in the background as its first call, waits once on the exit notice (no polling, no sleep: a subagent's
+   prompt cache lasts 5 minutes, and each wake after a long wait writes its whole context again), fixes
+   nothing and reports the path of `judge-input.md`, which the script writes. Then launch a **judge**
+   (Sonnet-class, a fresh agent) with the report, the runner's report and the Done when: it reads
+   `judge-input.md`, views the PNGs, reads the diff, judges the Interacts-with crossing and privacy, and
+   returns MERGE, MERGE WITH NOTES or FIX with specifics. The runner's options, by task
+   (`docs/reference/verifying-a-task.md`): a task whose Owns line holds `tools/sweep.ps1` or a new part's
+   script, `-SweepThrough <part>`, never the part alone (T296: the order comes from `sweep.ps1 -ListParts`);
+   any other task with an emulator, `-Mapped -SweepParts <the task's Verifier's parts>` (T401: the parts the
+   branch's files reach, by `tools/sweep-parts.py`, beside the brief's; a launch-path change adds `startup`,
+   judged only when the PC is alone, so hold launches for it or accept "startup not judged: PC busy", ADR 0070);
+   the Checks block as `-Checks`; a scripted scenario as `-Scenario <file>`. A crossing an Interacts-with line
+   names is a step of that task's own `features` part or a scenario script, so the run records it (ADR 0048
+   under ADR 0084).
+   **The fallback:** a task whose Done when needs a live scenario no script records (a look at a screen
+   mid-run, a restart watched) gets the single verifier (Sonnet-class, `verifier.md`); name it in the wave
+   paragraph or the brief. A judge never looks at a kept emulator: the runner's is stopped when the runner
+   ends (`.claude/hooks/emulator-stop.js`). A task whose Done when is wholly in its Checks block (docs-only,
+   test-only, a tool fix) keeps one Haiku-class verifier (`verifier.md`, its variant): one wait, the summary,
+   the review.
+2. FIX goes back to the implementer (the judge may message it directly for a small fix-up; scope
+   changes go through the coordinator); the delta is a runner rerun on the new head plus a small judge
+   (the FIX, the delta's diff, the new `judge-input.md`).
+3. Read the report, not the diff. Spot-check the delta after a fix round. A judge that missed a defect
+   the single verifier would have found sends the wave back to the single verifier (ADR 0084): record it
+   in the merge entry and the handoff.
 
 ## Merge sequence (coordinator, main checkout; no pull requests, ADR 0043)
 
