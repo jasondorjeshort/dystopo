@@ -9125,15 +9125,18 @@ def route_build_notified_step(dev, args):
 
         def bg_read():
             # the device's side (no app needed): the process, its notifications, its pending work jobs; then the app's own if it runs
+            # (a process left in the background with nothing to run may be frozen by the system: its reads time out, short, and
+            # the device's side stands alone)
             x = {"pid": debug.app_pid(exe, args.serial, pkg), "notes": [t for _x, t in _rb_notes(dev)], "jobs": work_jobs()}
             if x["pid"]:
                 try:
                     s2 = DebugServer(port, args.serial)
-                    _, rsm = s2.call("GET", "/areas/resume")
+                    _, rsm = s2.call("GET", "/areas/resume", timeout=20)
                     chain = (rsm or {}).get("chain") or {}
                     bw = chain.get("build") or {}
-                    b = _rb_build(s2)
-                    _, cpu = s2.call("GET", "/debug/cpu")
+                    _, st = s2.call("GET", "/route/status", timeout=20)
+                    b = (st or {}).get("build") or {}
+                    _, cpu = s2.call("GET", "/debug/cpu", timeout=20)
                     x.update({"buildState": b.get("state"), "owed": [o.get("area") for o in b.get("owed") or []],
                               "chainEnqueued": chain.get("enqueued"), "buildEnqueued": bw.get("enqueued"), "buildRunning": bw.get("running"),
                               "buildRuns": bw.get("runs"), "lastOutcome": (bw.get("last") or {}).get("outcome"),
@@ -9145,7 +9148,8 @@ def route_build_notified_step(dev, args):
         until = time.time() + 90  # WorkManager runs the unfinished work some seconds after the process starts
         while True:
             dead["first"] = bg_read()
-            if dead["first"].get("lastOutcome") or time.time() > until or not dead["first"].get("pid"):
+            # the outcome is written by the run that refuses, still RUNNING for WorkManager a moment after: wait for it to end
+            if (dead["first"].get("lastOutcome") and not dead["first"].get("buildRunning")) or time.time() > until or not dead["first"].get("pid"):
                 break
             time.sleep(5)
         time.sleep(60)
