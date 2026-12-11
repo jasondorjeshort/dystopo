@@ -30,3 +30,10 @@ by how much, e.g. "Pressure sensor's clock is 21 min behind; corrected" (ADR 003
 (3) a restart from a source whose offset is already known does not repeat; (4) a JVM test replays a pressure stream
 stamped 1,289 s behind with fixes on time and expects no restart, and the diagnostics dump carries each source's
 learned offset.
+
+Plan: one Opus-class implementer, no emulator needed for the core, one phone read after.
+- `androidApp/.../readout/Barometer.kt` (line 71): compare each sample's wall time with its arrival time; learn a steady offset (median of the first few, as T385 does for fixes in `ClockLog.kt` and the fix path of `shared/.../readout/Readout.kt`), apply it, and stamp a sample far from arrival at arrival. The offset logic is pure and lives in `shared/.../readout/` so commonTest covers it.
+- `Readout.clockCheck` (`Readout.kt:1200`): a source whose offset is already known does not restart the readout again; the restart reason carries the source and the offset.
+- `androidApp/.../help/ReasonText.kt` (`CAUSE_CLOCK`, line 169) names the source and the size: "Pressure sensor's clock is 21 min behind; corrected" (ADR 0031; the strings in the report); the diagnostics dump (`docs/reference/diagnostic-dump.md`, `ClockLog.kt`) carries each source's learned offset.
+- Verify: a commonTest replaying a pressure stream stamped 1,289 s behind with fixes on time expects no restart and a learned offset; a stream with genuinely backward fixes still restarts; `./gradlew check`; update the dump doc and the `docs/findings/2026-11-26-gps-time-fault-restarts-the-readout-over-and-over.md` Next line (the fix did not hold for the pressure source).
+- Out of scope: the GPS fix path beyond reuse, the compass and other sources (the stamp check is written so a second source can call it), the Check my GPS home.
