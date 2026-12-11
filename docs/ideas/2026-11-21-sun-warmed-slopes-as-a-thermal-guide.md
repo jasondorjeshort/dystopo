@@ -1,7 +1,7 @@
 ---
 date: 2026-11-21
 kind: feature
-related: [2026-11-01-shade-aware-routing.md]
+related: [2026-10-30-season-aware-routing.md]
 ---
 
 # Sun-warmed slopes: where the sun strikes steep ground hardest at an hour, as a rough guide to thermals

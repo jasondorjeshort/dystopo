@@ -1,7 +1,7 @@
 ---
 date: 2026-12-02
 kind: feature
-related: [2026-11-07-search-and-routes-find-nothing-outside-a-pack.md, 2026-10-13-external-integrations.md]
+related: [2026-11-07-search-and-routes-find-nothing-outside-a-pack.md]
 ---
 
 # Moonshot: routing from an external high-quality source when online, and the roads kept for offline

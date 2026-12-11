@@ -1,12 +1,12 @@
 ---
 date: 2026-10-23
 kind: feature
-related: [2026-10-13-external-integrations.md, 2026-10-29-trail-corrections-from-tracks.md, 2026-10-29-trail-conditions-phone-to-phone.md]
+related: [2026-10-29-trail-corrections-from-tracks.md, 2026-10-29-trail-conditions-phone-to-phone.md]
 ---
 
 # Upload a recorded track to OpenStreetMap as a GPS trace
 
-Split from `2026-10-13-external-integrations.md` on the owner's answer (2026-10-23): the first outside
+Split from the external-integrations idea (2026-10-13) on the owner's answer (2026-10-23): the first outside
 service the app talks to, on its own because it is the only one whose data is a public contribution
 rather than a backup. One press on a recorded track sends it to the project's public GPS traces, so
 mappers can fix the trails the app draws. The track model, GPX 1.1 export and the tracks bar are the

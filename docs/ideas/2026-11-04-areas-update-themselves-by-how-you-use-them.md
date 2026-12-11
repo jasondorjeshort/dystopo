@@ -1,7 +1,7 @@
 ---
 date: 2026-11-04
 kind: feature
-related: [2026-11-02-pack-updates-as-deltas.md, 2026-10-13-auto-download-when-zoomed-in.md]
+related: [2026-10-13-auto-download-when-zoomed-in.md]
 ---
 
 # Downloaded areas refresh themselves, soonest where you actually go
@@ -62,6 +62,10 @@ update cadence of the upstream data, battery and data cost of the polling, how u
 this survey is the starting point, not the answer.
 
 Came up again: 2026-12-05, the owner (claude-opus-5-5 recording), planning wave 55: "ultimately we want an algorithm to prioritize which part of the download to do first. Nearly everything is going to be multi map at some point and we want downloads to slowly keep up over time"; taken by T443i (the store-wide ranker) and ADR 0060's amendment of 2026-12-05.
+Use: 2026-12-11, folded from the idea "downloads as a synchronisation in cells" (2026-11-07) (claude-opus-5-5): the owner's sync in cells over one content-addressed store (tile cache, packs and the phone-to-phone transport, ADR 0051, speaking one model; a delta update is the cells whose hash changed; an always-on helper on an instance the user chose or a peer, never a built-in address, ADR 0059), resumable across a kill or a reboot without the network; decided in ADR 0060 (T244, 2026-11-09), built one task per step of its build order from step 2 to H2 (after the owner allows it); still owed from T151 and T156: real-phone checks of a long download with the app closed and the screen off, one over a service loss, one over a reboot without the network.
+Use: 2026-12-11, folded from the idea "stored tiles checked against their hash" (2026-11-14) (claude-opus-5-5): ADR 0060's step 4 (hashing on `put`, the ledger `tiles/cells.bin`) takes into its Done-when a debug route that flips a byte in a stored tile, which is then dropped, counted and fetched again (`androidApp/.../app/online/TileCache.kt`), by a low-priority pass over the kept areas reporting "N tiles repaired" unless that task measures a hash on every read as cheap; a tile found damaged offline is drawn from a wider zoom and counted on the area's card; no server work beyond ADR 0060's S2 listing.
+Use: 2026-12-11, folded from the idea "distance-aware detail near you and coarse far away" (2026-11-22) (claude-opus-5-5): a held map thins by distance from home, tracks and saved routes, fine near where the owner goes and coarse far away, so the storage budget follows use; the owner's deferral: ADR 0060's cell downloads in a release (2026-11-22, multiple choice at triage).
+Use: 2026-12-11, folded from the idea "maps as a subscription to cells near your routes" (2026-11-22) (claude-opus-5-5): moonshot, a standing rule in place of "download this region": all map within a distance (50 km) of the owner's routes and tracks at a chosen detail, kept current when online and charging; the owner's deferral: ADR 0060's cell downloads in a release (2026-11-22, multiple choice at triage).
 
 Plan: build by ADR 0060's build order, step 3 (cells with S1 and the refresh settings, after the owner's defaults
 listed under its "Waiting on the owner"); the use-weighted priority is that step's refresh policy, and this file is

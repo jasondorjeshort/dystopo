@@ -1,7 +1,7 @@
 ---
 date: 2026-12-07
 kind: feature
-related: [2026-10-30-mesh-breadcrumbs-for-search-and-rescue.md, 2026-11-01-escape-time-overlay-for-a-whole-area.md]
+related: [2026-10-30-mesh-breadcrumbs-for-search-and-rescue.md]
 ---
 
 # Helicopter landing spots near a route, for a rescue call

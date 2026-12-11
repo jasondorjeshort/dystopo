@@ -1,7 +1,7 @@
 ---
 date: 2026-11-07
 kind: bug
-related: [2026-11-07-downloads-as-a-synchronisation-in-cells.md]
+related: [2026-11-04-areas-update-themselves-by-how-you-use-them.md]
 ---
 
 # Search and routing find nothing where the map draws plenty: both index packs only, never the downloaded tiles

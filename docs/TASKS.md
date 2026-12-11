@@ -119,7 +119,7 @@ The owner, 2026-12-10, choosing "Verifier split + T470": the route-network build
 The owner, 2026-12-07, when wave 56 became a second map-focused release: "Pushing back the settings redesign is fine but it remains high priority"; the fire map plan "we can just have it as an unnumbered future medium-high priority for a wave". Each entry is re-read against `main` before its wave launches.
 
 - **High (the owner, 2026-12-10: "Also high priority: the camera-behind-the-pano-mode first pass"):** the Panorama's camera mode, a proposal first (the owner chose option (a) of the idea's Question): proposal, critic and ADR cut it into passes, the first being the live camera preview under the overlay with the camera permission, then the take-picture button, then the compass wave (`docs/ideas/2026-12-02-panorama-camera-mode-with-a-take-picture-button.md`; ADR 0064 item 3; the zoom-to-camera-arc Plan reads the same lens field of view, `docs/ideas/2026-12-05-panorama-zoom-to-the-cameras-field-of-view.md`). Its proposal is written in parallel with wave 57 (a Fable critic), the passes queued here after its ADR.
-- **Medium-high:** wildfire and smoke layers with weather, a first pass, online only like Flights (`docs/ideas/2026-12-07-wildfire-and-smoke-layers.md`, `docs/ideas/2026-12-07-weather-forecasts-and-weather-layers.md`); earmarked for wave 57 until 2026-12-07.
+- **Medium-high:** wildfire and smoke layers with weather, a first pass, online only like Flights (`docs/ideas/2026-12-07-weather-forecasts-and-weather-layers.md`, which holds the wildfire and smoke idea since 2026-12-11); earmarked for wave 57 until 2026-12-07.
 
 ## Map-data rework, carried from wave 55 (not launched)
 

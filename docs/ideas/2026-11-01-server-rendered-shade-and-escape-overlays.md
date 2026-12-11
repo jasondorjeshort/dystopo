@@ -1,7 +1,7 @@
 ---
 date: 2026-11-01
 kind: feature
-related: [2026-11-01-escape-time-overlay-for-a-whole-area.md, 2026-10-31-horizon-and-shade-shipped-as-derived-data.md, 2026-11-01-shade-aware-routing.md]
+related: [2026-10-31-horizon-and-shade-shipped-as-derived-data.md, 2026-10-30-season-aware-routing.md]
 ---
 
 # Server-rendered overlays: sun and shade at a chosen time, escape time, as tile routes on the site

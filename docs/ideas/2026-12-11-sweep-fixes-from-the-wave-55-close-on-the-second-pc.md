@@ -1,7 +1,7 @@
 ---
 date: 2026-12-11
 kind: chore
-related: [../findings/2026-12-07-emulator-faults-at-the-wave-55-close-sweep.md]
+related: [../findings/2026-12-07-emulator-faults-at-the-wave-55-close-sweep.md, 2026-12-03-sweep-fixtures-fail-loud.md]
 ---
 
 # The sweep's six fixes from wave 55's close on the second PC

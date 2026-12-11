@@ -1,7 +1,7 @@
 ---
 date: 2026-12-02
 kind: feature
-related: [2026-11-22-fix-the-compass-and-position-from-the-camera-on-the-panorama.md, 2026-11-22-the-panorama-fills-the-screen-and-the-list-becomes-a-fourth-view.md, 2026-11-02-horizon-match-fix-from-the-camera.md]
+related: [2026-11-02-horizon-match-fix-from-the-camera.md, 2026-11-22-the-panorama-fills-the-screen-and-the-list-becomes-a-fourth-view.md]
 ---
 
 # The Panorama's camera mode: live camera under the overlay, a take-picture button, a wiggle to calibrate

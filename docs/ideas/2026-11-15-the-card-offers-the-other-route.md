@@ -1,7 +1,7 @@
 ---
 date: 2026-11-15
 kind: feature
-related: [2026-11-14-drive-preference-fastest-or-shortest.md, 2026-11-15-a-drive-is-a-speed-profile.md]
+related: [2026-11-15-a-drive-is-a-speed-profile.md]
 ---
 
 # The card offers the other route: pick the trade on the card, not in Settings

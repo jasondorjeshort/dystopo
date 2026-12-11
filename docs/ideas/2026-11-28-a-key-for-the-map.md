@@ -1,7 +1,7 @@
 ---
 date: 2026-11-28
 kind: feature
-related: [2026-11-20-fewer-or-more-peak-names.md, 2026-11-22-every-value-that-can-dash-or-dim-gets-a-question-mark-and-a-reason.md]
+related: [2026-12-02-research-a-better-rule-for-which-names-the-sky-views-show.md, 2026-11-22-every-value-that-can-dash-or-dim-gets-a-question-mark-and-a-reason.md]
 ---
 
 # A key for the map

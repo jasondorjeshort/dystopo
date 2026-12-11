@@ -1,7 +1,7 @@
 ---
 date: 2026-11-24
 kind: feature
-related: [2026-11-24-refraction-from-the-weather-for-long-sight-lines.md, 2026-11-22-star-cutoff-as-a-shared-sky-quality-reading.md]
+related: [2026-11-24-refraction-from-the-weather-for-long-sight-lines.md, 2026-11-21-stars-and-planets-over-the-named-skyline.md]
 ---
 
 # "I can see it" reports for peaks (moonshot)

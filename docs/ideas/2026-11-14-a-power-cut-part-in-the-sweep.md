@@ -1,7 +1,7 @@
 ---
 date: 2026-11-14
 kind: feature
-related: [2026-11-07-downloads-as-a-synchronisation-in-cells.md]
+related: [2026-11-04-areas-update-themselves-by-how-you-use-them.md]
 ---
 
 # A power-cut part in the sweep: the emulator stopped hard in mid-write, then the app must recover

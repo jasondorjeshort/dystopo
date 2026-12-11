@@ -1,7 +1,7 @@
 ---
 date: 2026-12-07
 kind: bug
-related: [2026-12-01-a-recorded-flight-replayed-through-the-look-down-view.md, 2026-11-20-horizon-view-from-another-place-and-saying-where-it-is.md, 2026-12-01-towns-below-named-in-the-look-down-view.md]
+related: [2026-12-01-a-recorded-flight-replayed-through-the-look-down-view.md, 2026-11-20-horizon-view-from-another-place-and-saying-where-it-is.md]
 ---
 
 # Flights and the sun below you in the look-down view, and a grayed button says why

@@ -1,7 +1,7 @@
 ---
 date: 2026-12-03
 kind: chore
-related: []
+related: [2026-12-11-sweep-fixes-from-the-wave-55-close-on-the-second-pc.md]
 ---
 
 # A sweep step declares the packs it needs and fails at setup without them

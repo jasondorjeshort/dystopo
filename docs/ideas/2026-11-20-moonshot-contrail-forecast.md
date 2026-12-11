@@ -1,7 +1,7 @@
 ---
 date: 2026-11-20
 kind: feature
-related: [2026-11-20-aircraft-paths-on-the-map-and-dots-in-the-sky.md, ../findings/2026-11-20-aircraft-layer-sources-and-display.md, 2026-12-07-wildfire-and-smoke-layers.md, 2026-12-07-weather-forecasts-and-weather-layers.md]
+related: [2026-11-20-aircraft-paths-on-the-map-and-dots-in-the-sky.md, ../findings/2026-11-20-aircraft-layer-sources-and-display.md, 2026-12-07-weather-forecasts-and-weather-layers.md]
 ---
 
 # Moonshot: a contrail forecast

@@ -41,6 +41,7 @@ detection, no scoring and no pitch reading exist. The viewshed idea's stage 3 is
 different output (peak names), and waits on its own proposal on your word.
 
 Came up again: 2026-11-22, coordinator brainstorm (Opus 5.5), offered after the 2026-11-22 triage as "find where a photo was taken from its skyline alone" and folded here by the owner at the triage of the same day. New: candidates narrowed by the user ("somewhere around here"), searched with the best-view ranking's skyline-per-candidate machinery run backwards; gives place and heading.
+New: 2026-12-11, folded from the idea "fix the compass and position from the camera on the Panorama" (2026-11-22) (claude-opus-5-5): deliver the match on the full-screen Panorama, the owner marking the camera's skyline against the drawn one and the app offsetting the heading (T331's manual correction made automatic); the owner's deferral there (2026-11-22, multiple choice at triage) was T331 merged (done, 2026-11-22) and the full-screen Panorama question (`2026-11-22-the-panorama-fills-the-screen-and-the-list-becomes-a-fourth-view.md`) answered, then one proposal folding both.
 
 Question: do you want a measurement pass first, before any camera flow: a devtool command that scores
 synthetic skyline frames and a handful of photos you take at a known public summit against the DEM's

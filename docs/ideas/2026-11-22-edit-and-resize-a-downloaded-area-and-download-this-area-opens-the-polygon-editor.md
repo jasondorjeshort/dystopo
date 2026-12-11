@@ -1,7 +1,7 @@
 ---
 date: 2026-11-22
 kind: feature
-related: [2026-11-22-download-this-area-is-offered-where-a-finer-map-already-covers-the-view.md, 2026-11-07-downloads-as-a-synchronisation-in-cells.md, 2026-11-01-pack-builder-draws-a-polygon-on-the-site.md]
+related: [2026-11-22-download-this-area-is-offered-where-a-finer-map-already-covers-the-view.md, 2026-11-04-areas-update-themselves-by-how-you-use-them.md, 2026-11-01-pack-builder-draws-a-polygon-on-the-site.md]
 ---
 
 # Edit and resize a downloaded area; "Download this area" opens the polygon editor
@@ -31,7 +31,7 @@ the user."
 
 **What touches it.** The tiles are rows keyed by the manifest, "a rectangle polygon through the area download", so a
 shape change is a **diff of two manifests**: the cursor (T151) and the chain (T156) already walk a manifest; a second
-walk over the removed tiles is new. The owner's cells idea (`2026-11-07-downloads-as-a-synchronisation-in-cells.md`) is
+walk over the removed tiles is new. The owner's cells idea (now a `Use:` line on `2026-11-04-areas-update-themselves-by-how-you-use-them.md`) is
 the general form of the diff and would make a resize cheap and exact; without cells the diff is by tile rows. A
 **pack** (the owner's US and Colorado maps, "Map only" or with routing) is a different object: its edges are the
 build's, and resizing a pack is a rebuild, not an edit, so the first stage is **areas only**, and the editor on a pack

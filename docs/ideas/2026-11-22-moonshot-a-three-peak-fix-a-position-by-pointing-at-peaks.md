@@ -1,7 +1,7 @@
 ---
 date: 2026-11-22
 kind: feature
-related: [2026-11-02-horizon-match-fix-from-the-camera.md, 2026-11-22-fix-the-compass-and-position-from-the-camera-on-the-panorama.md, 2026-11-19-a-weak-gps-note-while-recording.md]
+related: [2026-11-02-horizon-match-fix-from-the-camera.md, 2026-11-19-a-weak-gps-note-while-recording.md]
 ---
 
 # Moonshot: a three-peak fix, a position from pointing the phone at named peaks
@@ -24,7 +24,7 @@ Recommendation: yes; the arithmetic is pure and testable on synthetic peaks, and
 Options:
 a) The simulation pass first, the phone flow on its numbers (recommended).
 b) The simulation and the phone flow together as a proposal now.
-c) Fold into the camera fix idea (`2026-11-22-fix-the-compass-and-position-from-the-camera-on-the-panorama.md`).
+c) Fold into the camera fix idea (`2026-11-02-horizon-match-fix-from-the-camera.md`).
 d) Not worth building.
 
 Answer: A, a simulation pass first; the phone flow decided on its numbers (the owner, 2026-11-22, multiple choice).

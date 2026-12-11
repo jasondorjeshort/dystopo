@@ -1,7 +1,7 @@
 ---
 date: 2026-11-22
 kind: feature
-related: [2026-11-07-downloads-as-a-synchronisation-in-cells.md, 2026-10-29-group-positions-without-signal.md]
+related: [2026-11-04-areas-update-themselves-by-how-you-use-them.md, 2026-10-29-group-positions-without-signal.md]
 ---
 
 # Split a download between phones by cells
