@@ -1,6 +1,7 @@
 ---
 date: 2026-11-23
-status: open
+status: resolved
+promoted_to: docs/reference/android-app.md
 area: android / user-visible states
 ---
 
@@ -20,6 +21,9 @@ One read-only agent (Opus-class) on `main` at 48bf56fe, every file opened, nothi
 Settings help text, **N** nowhere.
 
 ## Result
+
+**Resolved 2026-12-11.** The owner's answer of 2026-11-23 is built: T362 and T363 (merge d8c9e38a) made the reasons a closed set (`ReadoutReason` in `readout/Readout.kt`, each with a kind, a sentence in `app/help/ReasonText.kt`, a "?" on the bar and the reason in the glance view), and T384 did the glance view's GPS-searching state; the fact lives in `docs/reference/android-app.md` (Why a value is not a plain figure). Leftover, filed as a `Came up again:` entry on `docs/ideas/2026-11-08-a-touch-target-and-accessibility-sweep.md`: a TalkBack walk of the glance view and the pressure card (their a11y screens now exist).
+
 
 **Readout bar.**
 
@@ -85,11 +89,3 @@ down's `state`, `Recenter.state`): make them closed sets and test that every (en
 `HelpRegistryTest` finds only literal keys and wants 60 to 330 characters ending in a full stop, so one-line
 reasons need their own table and test. A source lint beside `tools/user-text-check.py` could flag a placeholder
 or a dim with no reason key on its line.
-
-## Next
-
-The owner's answer of 2026-11-23: the reason shows in the glance view, under the value, with a small "?" on the
-bar's value while it is not normal; the bar's tap is unchanged. Not determined: which state the owner saw; whether
-the emulator reports a barometer; a fixture for the climb's "contradiction"; a route that opens Storage; there
-is no a11y screen for the glance view, the GPS view, Storage or the pressure card, so the click-through needs
-them added.

@@ -35,6 +35,8 @@ whose bounds do not match its drawing because the layout does not hold still. T3
 frame tries and marks one that never settles `unsteady` without failing it; T381 (wave 49) fixed the flip, made
 `unsteady` a line of the sweep's summary and added the held-state screen `recording-stale-unfolded`.
 
+Came up again: 2026-12-11, a finding (`../findings/2026-11-23-audit-of-values-that-dash-dim-or-hide.md`, resolved by T362, T363 and T384): the glance view and the pressure card now have a11y screens (`glance`, `readout-states`), but neither has had the TalkBack walk this idea asks of one screen, with the reason lines read in order.
+
 Plan: one pass, after the baseline's screen-reader findings are fixed (the map's controls reachable under a full
 screen or a sheet, the search field's label) and after the layout-flip pass (both edit `tools/android-a11y.py`).
 `tools/android-a11y.py` gains the traversal order of each screen from `GET /semantics` and lists: a control the order

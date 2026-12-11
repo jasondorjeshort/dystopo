@@ -1,6 +1,7 @@
 ---
 date: 2026-12-02
-status: open
+status: resolved
+promoted_to: docs/reference/android-horizon-view.md
 area: horizon
 ---
 
@@ -16,6 +17,9 @@ A read-only investigation on the `copernicus` source (30 m) with jshell scripts 
 
 ## Result
 
+**Resolved 2026-12-11.** Built and merged in wave 56: T437 (142c909f, 763374dc) snaps each mark to the drawn skyline, and T468 (b65e4f46, 9db1706c) is the 2026-12-05 addendum's tie by distance with the hidden loser; the rule lives in `docs/reference/android-horizon-view.md` and `android-panorama-view.md`. No leftover.
+
+
 The marks are right; the drawn skyline sags below summits. Mount Rainier from the rim of Mount St. Helens (79.6 km): listed elevation 1.332 degrees, finest DEM summit 1.346, drawn skyline 1.185 to 1.194; the mark is 0.147 degrees (204 m) above the skyline. Mount St. Helens from south of Adams (54 km): 0.110 degrees (103 m).
 
 1. **The ray's step grows to 2% of the distance** (`Horizon.STEP_GROWTH = 0.02`, `shared/.../dem/Horizon.kt`, used by `sweep`): 1.6 km at 80 km, so the ray rarely lands on a top and the skyline takes the highest sample. The angle lost is about slope times step, so it does not shrink with distance and is worst at steep near summits. Whole skylines: median 0.03 degrees, 90th percentile 0.10 to 0.26, worst 0.37. About 130 m of the 204 m above.
@@ -30,7 +34,7 @@ The marks are right; the drawn skyline sags below summits. Mount Rainier from th
 
 Prior art: PeakVisor aligns its summit positions to its elevation model (peakvisor.com/en/news/most-precise-mountains.html); USGS published automated location correction of named summits to the DEM (usgs.gov, "Automated location correction and spot height generation for named summits").
 
-## Next
+## Next (done)
 
 T437: snap each mark to the drawn skyline's local maximum near its bearing (the listed height kept for the text only), refine the march around each new best sample so summits are not stepped over, optionally stand the triangle on the mark; a unit test on a synthetic cone and a devtool gap check from three public viewpoints.
 

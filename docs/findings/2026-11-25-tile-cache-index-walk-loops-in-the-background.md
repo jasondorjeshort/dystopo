@@ -1,6 +1,7 @@
 ---
 date: 2026-11-25
-status: open
+status: resolved
+promoted_to: docs/design/decisions/0071-no-silent-work-in-the-background.md
 area: android / online tile cache, background CPU and battery
 ---
 
@@ -30,6 +31,9 @@ What does the app cost in the background on a real phone? Asked in the owner's p
 - `dumpsys diskstats`: the app's data 74.4 GB, its cache 27.0 GB (the owner keeps large areas).
 
 ## Result
+
+**Resolved 2026-12-11.** T379 (no walk without a screen), T390 (the resumable walk and the journal) and T387 (no other launch stage works at a start without a screen) are merged; the rule is ADR 0071, the facts are in `docs/reference/android-battery.md` and `android-app.md`. Leftover: the day-long exit-info and batterystats check on a real phone, already on `docs/TASKS.md` (the entry "After the release that carries wave 49 (T379, T390 and T387; ADR 0071's first prediction)"); no idea written.
+
 
 The cause is `TileCache`'s index (`androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/online/TileCache.kt`,
 `index`, `indexOrRead` and `walk`; T242, T249, T267). At every process start the index's thread either reads the
@@ -76,6 +80,6 @@ without a screen runs only the settings, the tracker, the packs, the online and 
    background (`docs/ideas/2026-11-25-no-silent-background-work.md`, deleted by T387; ADR 0071) [no-check: the idea is deleted]: no walk at a start without a screen (wait for
    an activity, or run it under an ongoing notification); a walk that writes its progress so a kill resumes it; a
    kill after a change that does not cost a whole walk (record the changes since the snapshot instead of discarding it).
-2. A test on the phone after the fix: exit-info and batterystats over a day with the app left in the background.
+2. A test on the phone after the fix: exit-info and batterystats over a day with the app left in the background. Carried to `docs/TASKS.md` (the wave 49 phone check).
 3. Done (T387). Whether other launch stages (downloads' resume, the updater, the memory sampler, the cache budget) do work at a
    start without a screen, by the same reads.

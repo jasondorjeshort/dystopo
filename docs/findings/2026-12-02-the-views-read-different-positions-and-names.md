@@ -1,6 +1,7 @@
 ---
 date: 2026-12-02
-status: open
+status: resolved
+promoted_to: docs/design/decisions/0077-every-view-reads-the-same-inputs.md
 area: android / position, Horizon view, Panorama, names and elevation sources
 ---
 
@@ -33,6 +34,6 @@ Elevation is one rule (ADR 0066: `TileService`, `TerrainRead`, `PointRead`). Nam
 9. **Updating.** The owner, 2026-12-02, after a flight: "Pano view updating seems very different from horizon view. Slower and the poi's still disappear." Likely the range and zoom plan of item 8 (the Panorama reads farther, at a coarser plan); measure both views' read time and names kept across a move once item 8 is fixed.
 10. **Compass.** The owner, 2026-12-02: "Odd but even the compass seems different in pano vs horizon view. Horizon view actually points the right direction but pano can be way off. This may be an issue with accuracy at different phone orientations." The two views may read the heading from different sensors or with different handling of the phone held upright versus flat; unaudited.
 
-## Next
+## Next (done)
 
 ADR 0077: one position holder, one source resolver (`Holdings`), the `/agree` cross-check; two tasks, one wave each. Search's part is a Question for the owner.

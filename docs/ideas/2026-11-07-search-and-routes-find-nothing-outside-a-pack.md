@@ -57,6 +57,8 @@ server.
 
 Came up again: 2026-12-01, the owner (v0.1.48-alpha, after search was confirmed fixed on the phone): "Long routing (across the country) still doesn't work. Even with limited roads from a low res map it feels like it should." New: the owner chose, by multiple choice, "Both layers": the bounded pass above for full detail near a route's ends, plus a major-roads graph built from an area's coarse zooms (small enough for a phone at continental scale) for a long route's middle; a short proposal and critic settle how the two layers join before the build; after wave 52's release, task numbers from T412.
 
+Came up again: 2026-12-11, a finding (`../findings/2026-12-02-the-views-read-different-positions-and-names.md`, resolved by T429 and T430, ADR 0077): whether place search reads online names or only packs, areas and the cache was left out of ADR 0077 as the owner's choice, and no Question for it stands yet; it is the one item of that finding still open.
+
 Question: which way do routes inside an area kept as tiles go, now that one pass cannot build a city's graph on the
 phone?
 Options: (1) a bounded pass now, and the larger build as a proposal after it (recommended: the builder the app has

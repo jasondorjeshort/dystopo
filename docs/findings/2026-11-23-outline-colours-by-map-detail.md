@@ -1,6 +1,7 @@
 ---
 date: 2026-11-23
-status: open
+status: resolved
+promoted_to: docs/reference/android-app.md
 area: android / offline maps, the downloader
 ---
 
@@ -19,6 +20,9 @@ more answered 403 or 404 and carry no weight), contrast ratios and colour-vision
 its own. Nothing was viewed on a device. Product names stay here; none goes into user-visible text.
 
 ## Result
+
+**Resolved 2026-12-11.** T366 (merge b8b5b0ff, wave 49) built the finding's palette, widths, labels and key as written; the fact lives in `docs/reference/android-app.md` (Offline maps, T366). Leftover, the owner's eye-check of the colours on a phone (ADR 0031): `docs/ideas/2026-12-11-eye-check-the-offline-outline-colours-on-a-phone.md`.
+
 
 **The code today.** Every outline is one teal: `AreaOutlines.COLOR = "#00796b"` in
 `androidApp/.../app/areas/AreasScreen.kt`, width 2 with a dash of 2 and 1.5, the box fill at 0.10 and the corridor
@@ -65,7 +69,4 @@ accessibility rule, no split in practice).
 
 ## Next
 
-The build is the idea's Plan. For the owner's eye (ADR 0031): indigo against another hue and whether four steps
-read apart outdoors; the casing's weight; the widths and dashes on a real screen; the draft's teal and the Off
-grey at night; the label's place and whether the key sits on the card; the level names ("Less detail", "Medium
-detail", "Full detail", "Not used", "Area being drawn").
+Done: the build is T366. The owner's eye-check is `docs/ideas/2026-12-11-eye-check-the-offline-outline-colours-on-a-phone.md`.
