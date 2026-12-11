@@ -34,7 +34,9 @@ Settings row or a card line also names the sweep step that opens it (`tools/andr
 A task with a **Checks:** block runs it before handing over (`tools/verify-task.ps1 -Checks`, on the pushed branch)
 and quotes the summary. A task that adds or changes a sweep part (`tools/sweep.ps1` or a part's script in Owns) names
 in its report what in the part depends on the clock or on state an earlier part leaves, and how it is pinned, or says
-that nothing does; its verifier runs `-SweepThrough <part>`.
+that nothing does; its verification runs `-SweepThrough <part>`. The verification (ADR 0084) reads what the run
+records: a scenario the Done when asks for is a step of a sweep part (`features`) or a script the brief can pass as
+`-Scenario`; one that needs an eye on a live screen says so in the report, and the coordinator names the single verifier.
 
 Process: temporary files go in a folder of your own under the session scratchpad (`<scratchpad>\Tnn\`;
 every agent of the session shares the scratchpad root, and files written there have been overwritten

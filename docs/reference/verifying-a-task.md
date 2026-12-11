@@ -1,15 +1,17 @@
 ---
-verified: 2026-11-29
-source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC), T296 (a Checks file run on T289's merge commit) and T401 (tools/sweep-parts.py on past merges, -Mapped -DryRun on T395's merge); idea 2026-11-08, cheaper verification
+verified: 2026-12-11
+source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC), T296 (a Checks file run on T289's merge commit), T401 (tools/sweep-parts.py on past merges, -Mapped -DryRun on T395's merge) and T474 (judge-input.md from T467's recorded run, -Checks with -Scenario on its own branch); idea 2026-11-08, cheaper verification
 ---
 
 # Verifying a task with tools/verify-task.ps1
 
 The verifier's mechanical half as one command (T246): the worktree, the base check, the privacy scan, `check`, the
-emulator, the device tour, any `android-ui.py` parts, the stop and the guard's figures. The verifier agent runs it,
-reads its summary, and keeps for itself what needs judgement: the report's own scenario, every screenshot, the review
-of the diff and the verdict (`.claude/skills/brief/verifier.md`). The measurement of what it saves is the wave's
-close against 2.5 points of the 7-day meter a task (the `wave` skill).
+emulator, the device tour, any `android-ui.py` parts, a scripted scenario, the stop and the guard's figures, and last
+`judge-input.md`. Since ADR 0084 a runner agent (Haiku-class) starts it in the background, waits once on its exit and
+reports the path of `judge-input.md`; a judge agent (Sonnet-class) reads that file and keeps what needs judgement:
+every screenshot, the Done when, the crossing, the review of the diff and the verdict
+(`.claude/skills/brief/verifier.md`; the single verifier, which also runs the report's live scenario on a kept
+emulator, is the fallback). The measurement of what it saves is the wave's close (the `wave` skill).
 
 ## Running it
 
@@ -41,12 +43,20 @@ powershell -ExecutionPolicy Bypass -File tools\verify-task.ps1 -Task T247 -Workt
   through a part); `-SweepArgs "<args>"` adds `tools\sweep.ps1` arguments (one string, split on spaces: `-BasePort`,
   `-DataDir`, `-Prev`), `-SweepCeilingMinutes` (300) is the whole sweep's ceiling.
 - `-Checks <file>` (T296): a Checks file, each check a step `chk-<name>` (below, A Checks file).
+- `-Scenario <file>` (T474): a `.py` (run by `python -I`) or `.ps1` (by `powershell -File`) the brief names, run in the
+  verify worktree after the checks and before the stop, so on this run's emulator when it booted; `-ScenarioTimeout`
+  (1800 s) its ceiling. Its environment: `VERIFY_SERIAL` and `VERIFY_PORT` (only when this run booted: a run with no
+  boot, or a sweep that boots and stops its own emulator, has none), `VERIFY_OUT` (`<Out>\scenario`, for its PNGs,
+  which join the screenshots), `VERIFY_WT`, `VERIFY_TASK`. Its output is quoted in `judge-input.md`; a non-zero exit
+  fails the step.
 - `-Mapped` and `-SweepParts <parts>` (T401): the sweep parts the branch's files reach, by `tools/sweep-parts.py`,
   beside the brief's named parts, run by `tools\sweep.ps1 -Only` on the brief's emulator (below, The parts a change
   reaches); either alone works, and neither goes with `-SweepThrough` or `-Parts`.
 - `-Commit <sha>` (T296): verify that commit instead of `origin/task/<Task>` (a merged task's merge commit, to try a
   Checks file); `base` then only notes how far `main` has moved on, and `privacy` scans no commit messages.
-- `-DryRun` prints every command and runs nothing (exit 1 when a step cannot run as given); `-Skip a,b` and `-Only a,b` choose steps; `-Continue` runs on past
+- `-DryRun` prints every command and runs nothing (exit 1 when a step cannot run as given); `-Skip a,b` and `-Only a,b` choose steps
+  (`judge-input` runs under any `-Only`; `-Only judge-input` alone rewrites `judge-input.md` from the summary already in
+  `-Out`, a recorded run's folder, and runs nothing else); `-Continue` runs on past
   a failure; `-AllowBehind` goes on when `origin/main` moved; `-KeepEmulator` leaves the emulator running.
 
 Exit 0 when every step that ran passed, 1 when one failed, 2 for bad arguments. A run takes as long as `check` (minutes
@@ -71,11 +81,13 @@ the foreground with a ceiling over 40 minutes.
 | `sweep` | `tools\sweep.ps1` through `-SweepThrough`'s part into the worktree's `outerify-sweep` (its `summary.json`, `steps.tsv`, sheet) | exit not 0 or the summary's `ok` false (failed parts named), a part not in `-ListParts`, a `sweep.ps1` without `-ListParts` |
 | `startup` | (T401) the sweep's `startup.json` against the branch's `tools/launch-budget.json`, when startup ran alone; `skipped` with "startup not in the set" or "startup not judged: PC busy (...)" | a median over its ceiling or an undeclared StrictMode kind (runs after a red sweep too) |
 | `chk-<name>` | each check of `-Checks`, in the file's order | its exit code, test count or value not as expected |
+| `scenario` | (T474, `-Scenario`) the brief's script, its output in `logs\scenario.*.log` | its exit code not 0 |
 | `stop` | `android-emu.ps1 -Stop -Delete`, then `adb devices` must not list the serial | either |
 | `guard` | the guard log's lowest free RAM and peak private bytes since the boot; `stop.log` lines naming this emulator | a `stop.log` line |
+| `judge-input` | (T474) `<Out>\judge-input.md` from the summary just written (below, The judge's input); runs after a failure too | the summary unreadable |
 
 The run stops at the first failed step and names it; `stop` and `guard` still run when `boot` ran, so no emulator is
-left behind. Each program's wait has a ceiling (`check` 2400 s, `boot` 1500 plus the slot wait, `tour` 1500, a part
+left behind, and `judge-input` runs last whatever failed. Each program's wait has a ceiling (`check` 2400 s, `boot` 1500 plus the slot wait, `tour` 1500, a part
 900, `stop` 300, the sweep `-SweepCeilingMinutes` plus a slot wait per emulator and one for a reboot; each command in
 the summary carries its `ceilingS`); at it the program's process tree is killed by its PID, as `tools\sweep.ps1` does,
 and the step fails saying so.
@@ -159,7 +171,8 @@ discover, the summary test as a script, the list's 24 lines, the closing sweep's
 check,boot,tour,stop,guard`: `RESULT: ok (11 steps ok)` in about 25 s, `slot`, `stop` and `guard` skipped, "no
 emulator wanted".
 
-**The emulator for the scenario.** With `-KeepEmulator` the `stop` step is `kept` and its note gives the stop command;
+**The emulator for the scenario** (the single verifier's way; under ADR 0084 a scripted scenario is `-Scenario`, and a
+judge never sees a kept emulator: `.claude/hooks/emulator-stop.js` stops the runner's when the runner ends). With `-KeepEmulator` the `stop` step is `kept` and its note gives the stop command;
 run the report's scenario on that emulator, then `-Only stop,guard` with the same arguments: the summary keeps the
 earlier steps (each marked `from`) and adds the stop and the guard's figures for the last day.
 
@@ -194,6 +207,17 @@ The guard writes a line per new GB of private bytes, so the lowest free RAM is t
 continuous minimum. Without `devtool.local.json` the scanner knows no private terms (`localFile` false, said in the
 note): the agent reads the text itself (verifier step 7).
 
+## The judge's input
+
+`<Out>\judge-input.md` is the one file the runner reports and the judge reads first. It is written from
+`verify-summary.json` and the files beside it, so `-Only judge-input -Out <folder>` gives the same from a recorded run:
+the RESULT line; the summary's text verbatim; each step's verdict with its figures (every key of the step but the
+name, status, seconds, note and error, as compact JSON); the first red step's error and the last 40 lines of its
+`logs\<step>.out.log` and `.err.log`; when a sweep ran, each part of its `summary.json` (ok or red, its seconds, its
+red steps, a red part's note) with the fields `kind`, `known` and `flaked` copied as they are when the part carries
+them, and the sweep's `retried`; the scenario's output (300 lines of stdout, 60 of stderr); every PNG (the summary's
+screenshots and any under `-Out` and the sweep's folder, sheets first) and every JSON file there.
+
 ## Its test
 
 `python -I tools/test_verify_task.py` (or the discover line below) runs the script with `-Fixture <dir>`, which runs no program: exit codes come
@@ -208,7 +232,11 @@ emulator reading `skipped`, and `-Commit`; T375's: the boot's `-WaitForSlot` and
 ceiling, and other emulators at the cap as the slot step's note; T401's: `-Mapped` on the tour tool's files runs
 `-Only device-tour`, the brief's parts beside the map, every device part running the brief's alone, an unmapped file,
 a launch-path change judged alone (green, and red on a stage over its ceiling), busy before and after the sweep, a
-docs-only change with no sweep and no emulator, bad `-SweepParts` and combinations, and `-DryRun` on T395's merge. In
+docs-only change with no sweep and no emulator, bad `-SweepParts` and combinations, and `-DryRun` on T395's merge; T474's:
+`judge-input.md` after every run (RESULT, the summary, figures, PNGs sheets first), a failed step's log tails, `-Scenario`
+after the checks and before the stop (with an emulator and without, `.py` and `.ps1`), a red scenario, a missing or
+wrong-kind file, and `-Only judge-input` on T467's recorded summary with a sweep part carrying `kind`, `known` and
+`flaked`. In
 fixture mode two read-only Python calls still run: `sweep-parts.py` on `answers.json`'s `changedFiles`, and its startup
 judge on the fixture's `startup.json`; `busy` and `busyAfter` stand for the PC's other emulators and builds. It is a
 unittest module: `python -I -m unittest discover -s tools -p test_verify_task.py`. The map's own test:
