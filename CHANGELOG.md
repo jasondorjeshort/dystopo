@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-11
+
+- T483: The a11y baseline's gone entries struck (T443d's follow-up; a chore)
+
 ## v0.1.56-alpha (2026-12-09)
 
 ### 2026-12-09
