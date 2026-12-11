@@ -73,3 +73,5 @@ Measure on a phone before it ships: `GET /panorama` `work` at 100 and 200 km fro
 ms, tiles, bytes, network bytes, first skyline, scene ms in a drag, peak ms), the heap's peak with the far ring
 on and off, `viewshed/bench` at 100 km as the regression check, and a range that runs past a map's edge.
 `Terrain.read` was not read by the agent.
+
+Built so far (2026-12-11): nothing (`Viewshed.RANGES_KM` is still 10, 30 and 100); still unbuilt: the longer range and its phone measurements.

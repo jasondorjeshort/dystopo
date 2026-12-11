@@ -63,3 +63,5 @@ returns to it (T327's behaviour); no new setting, except hiding the system bars 
 - Before the horizon smoothing pass: measure on a phone the near and far sweep times (cold and warm), the cost of reading
   the elevation for each new window, and the error of moving the far layer against a fresh sweep at 50 to 500 m.
 - The full-screen Panorama's first step takes the layout above and flags the second list entry for the owner.
+
+Built so far (2026-12-11): T415 (never blank while moving), and the full-screen Panorama proposal prepared for wave 57; still unbuilt: clock and moving-horizon smoothing; the full-screen Panorama is at proposal stage.

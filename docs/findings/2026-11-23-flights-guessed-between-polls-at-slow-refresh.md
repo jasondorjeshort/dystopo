@@ -85,3 +85,5 @@ the day's 500 requests), then a devtool report that applies `moveUp` from each f
 compares with the real fix, bins by phase and gives the median, p90 and p99 and the angle from an observer at 10
 and 50 km; and the same tracker fed every k-th poll to show what 60, 120 and 300 s polling would have drawn. Also
 how often the feed's turn-rate and roll fields are present. Battery and radio cost are unmeasured.
+
+Built so far (2026-12-11): T365 (the 2026-11-26 measurement), ADR 0068:48; still unbuilt: the guessed state itself (the measurement is done).

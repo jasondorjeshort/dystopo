@@ -229,3 +229,5 @@ AirNav Radar blog). Where only a search snippet of such a page was seen, the row
 - Display: the common practice (heading-turned silhouette, trail coloured by altitude, flown track solid and the
   remaining route dashed on tap, "SEA > DEN" labels, a card on tap, stale positions hollow then dropped).
 - Altitude: `alt_geom` is above the WGS84 ellipsoid; convert to EGM2008 before the elevation angle.
+
+Built so far (2026-12-11): T364, T370, ADR 0068, ADR 0078 (the flights layer and its survey); still unbuilt: the route lines and the hollow dots in sky views, not all verified built.

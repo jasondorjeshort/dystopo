@@ -123,3 +123,5 @@ perimeter bias cuts to 2%. By ADR 0079's wording (a step the feather leaves) the
   data) and the decoded changed share over all 1,314 cells with `planet-cut` reading tile data.
 - Footprint mask sizes from T446's report.
 - The seam at z14 and z15 in the owner's eye, at garibaldi's forested edge, before deciding on the bias.
+
+Built so far (2026-12-11): T446 and T446b (footprint measurements); still unbuilt: the host's answer and the timed cut are still pending; waits on proposal 0079 part 3.

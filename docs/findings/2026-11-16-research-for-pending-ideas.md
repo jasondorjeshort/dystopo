@@ -148,3 +148,5 @@ Four read-only reviewers read the idea files against the code; five Sonnet-class
   own statement. These are a short read for the pass that builds the drive cluster.
 - On the OSM dev server, at ADR 0042's build: a custom-scheme redirect, and whether `private` visibility still works.
 - Promote: the hook fields to `docs/reference/` with the cost hook; BLE and LoRa facts to ADR 0051's next amendment.
+
+Built so far (2026-12-11): nothing recorded; still unbuilt: the Next items (PDF reads, the OSM dev server check, the promote hook fields).

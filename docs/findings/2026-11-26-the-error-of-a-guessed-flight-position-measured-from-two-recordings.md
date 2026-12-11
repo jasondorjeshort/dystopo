@@ -81,3 +81,5 @@ included (7 % of airborne entries at Rainier, 1 % at Mont Blanc).
 2. A daytime recording around `rainier` if the table must stand on two full samples (240 requests of one UTC day;
    no flights step on an emulator during it).
 3. A turning guess cannot rely on `track_rate` and `roll`: they are absent in one of the two regions.
+
+Built so far (2026-12-11): T365, commit 657fd4fa (the two-recording measurement); still unbuilt: its figures are for the unbuilt guessed state; a daytime Rainier recording is optional.
