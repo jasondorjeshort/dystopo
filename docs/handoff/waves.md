@@ -1,13 +1,13 @@
 # Waves
 
-Updated: 2026-12-11, wave 57 launched, by the main session in the main checkout
+Updated: 2026-12-11, wave 57 launched and T483 merged, by the main session in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill; wave 57 running
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (## Wave 57: its paragraph holds the Order, Files in series and Verification), the last closed wave's record `docs/tasks/wave-56.md`.
 Waiting: v0.1.56-alpha on your phone; an idle hour for this PC's startup budget (For the owner, below)
 
 ## Now
 
-- **Wave 57 is planned and launched** (2026-12-11; the owner: "Sounds good. Let's plan and do the wave."): T473 to T485 with T470, fourteen tasks, about 18.6 points on a 7-day meter at 0 (hold 97). The critic (Fable) said `launch after edits`, 0 blocking, 9 serious, 8 minor, all answered in the entries (c5b5383c). Running: T473 (Opus, the Gradle lane's first, emulator `dystopo35-T473`, console 5570, host 8696), T474 (Opus, no Gradle), T483 (Haiku chore), T482 (Sonnet chore). Worktrees under `~/Documents/src/dystopo-wt/`; scratch under `out/w57/<Tnn>/`.
+- **Wave 57 is planned and launched** (2026-12-11; the owner: "Sounds good. Let's plan and do the wave."): T473 to T485 with T470, fourteen tasks, about 18.6 points on a 7-day meter at 0 (hold 97). The critic (Fable) said `launch after edits`, 0 blocking, 9 serious, 8 minor, all answered in the entries (c5b5383c). **Merged: T483** (ad0da827, log 75e4aeef; Haiku chore, Haiku verifier on Checks); its cleanup chore was deleting the remote branch and the worktree at the handoff (check `git worktree list` for a leftover `T483` line). **Launched, no report yet** (worktrees at c5b5383c under `~/Documents/src/dystopo-wt/`, nothing pushed at the handoff): T473 (Opus, the Gradle lane's first, emulator `dystopo35-T473`, console 5570, host 8696), T474 (Opus, no Gradle), T482 (Sonnet chore). Scratch under `out/w57/<Tnn>/`; merge messages under `out/w57/merge/`.
 - **T473 is verified by the single verifier**; from T475 the two-step way once T474 merges; measure on T475 and T476 with `tools/agent-cost.py`, then remove this PC's stopgap `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h` from the untracked `.claude/settings.local.json`.
 - **Panorama camera:** proposal 0083 written (bad0cca7, Fable, from a Sonnet prior-art survey in `out/w57/pano-survey-1.md`); its critic's review (Fable): `docs/design/proposals/0083-critic-review.md`, `revise before an ADR`. Then revise, and the ADR; what humans see waits on the owner (the proposal lists the open items).
 - **Bike weights:** the survey is the finding `docs/findings/2026-12-11-bike-weights-survey.md` (a836cca7); the idea's Plan waits for the owner to wake the weights (setting and profile change are theirs).
