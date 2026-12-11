@@ -16,3 +16,9 @@ the before and after: a line or small page (Settings › Data, or the area's row
 background work with its progress (route network, search index, downloads, the tile cache's upkeep) and what is ready
 for each held area ("Routes: ready", "Routes: building 40 %", "Routes: not built"). The same figures go into the
 diagnostics dump so a report from a release build carries them.
+
+Plan: one Opus-class implementer, after the wave 57 notification task for the route-network build lands (it adds the progress state this reads; rebase on it, `AreaRouting.kt:105` and its `progress` map are the source).
+- A "Background work" status for each held area, shown on the area's row in Offline maps (`androidApp/.../areas/AreasScreen.kt`) and as a short list on Settings > Data: Routes (ready, building N %, not built), Search index, Downloads, the tile cache's upkeep, each a line of text from existing state (no new polling; read what `AreaRouting`, the download worker and the index already keep). Strings built and shown in the report (ADR 0031).
+- The same figures go into the diagnostics dump (`docs/reference/diagnostic-dump.md`) so a report from a release build carries them, and a short non-debug read for the owner's adb use stays out of scope (no debug routes in release).
+- Verify: `./gradlew check`; a debug emulator with a route network mid-build shows "Routes: building N %" and then "ready"; a held area without a graph shows "not built"; screenshots of the row and the list, public area only; the dump carries the fields.
+- Out of scope: the notification itself (its own task), cancelling work from this list, a log screen, and any new background work.
