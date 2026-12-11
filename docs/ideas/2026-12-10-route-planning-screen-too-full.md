@@ -26,3 +26,10 @@ info tap holding the caveats, the mode chips, Go and Save; the drive caveat para
 up shows the rest; (3) the readout hides while planning unless moving; (4) Fit frames the route in the map area the
 overlays leave free, so neither end sits under a chip. Interacts with T470 (the Settings chip leaves the map's top
 row) and with the "Download around" idea (the duplicate offer). Check at phone width, at large text and at 720 dp.
+
+Plan: one Opus-class implementer, about two tasks' size, after wave 57's route-build task (both edit the card in `RouteControls.kt`: that task its build line, this one the layout) and after the download-around idea's pass (both edit the left column in `SearchOverlay.kt`); it may split at launch into (1)+(2) and (3)+(4).
+- `androidApp/.../search/SearchOverlay.kt`: with a route card open the left column folds to the search box; offers and status lines come back when the card closes.
+- `androidApp/.../routing/RouteControls.kt`: the compact card of item (2), the caveats behind one info tap and the card's ?, a drag up for the rest; Fit (item 4) frames the route inside the map area the overlays leave free (their measured insets, not fixed margins).
+- The readout's composable (item 3): hidden while a card is open and the phone is not moving.
+- Verify: `./gradlew check`; emulator frames of a long drive and a short walk on public areas (Rainier, Mont Blanc) at phone width, large text and 720 dp, before and after, with the share of the map left visible and both route ends clear of every chip; new `tools/android-ui.py` frames and the a11y baseline updated; strings and screenshots in the report (ADR 0031).
+- Out of scope: the directions list itself, the mode chips' set, the Settings chip (T470), the download offer's wording (its own idea).
