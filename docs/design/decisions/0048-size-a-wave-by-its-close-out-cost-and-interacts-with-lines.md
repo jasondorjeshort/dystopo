@@ -83,6 +83,13 @@ Hatchery-rooted session (`docs/HANDOFF.md` › Next), where the 0003 critic's ob
 - Prediction, check by 2026-12-01: no wave since this ADR has had its launches denied by the 7-day
   gate mid-wave, and every wave paragraph from wave 22 on carries an allowance sentence with both
   readings.
+  Outcome 2026-12-11 (judged from the closed wave records and the log by the chore of 2026-12-11): partly. Waves 22 to 56
+  carry an allowance sentence except wave 53, a hotfix section that grew into 24 tasks and records only the 7-day
+  reading at its close (2026-12-03); from wave 25 the sentences give the meter at planning and the task arithmetic, and
+  whether each names both readings was not checked wave by wave. No finding or log entry records a launch denied by
+  the 7-day gate inside a wave. The nearest case is wave 55, whose meter reached the hold (97, 2026-12-07) before its
+  close: the close and the gate rerun ran under an owner grant (733b13b0, a4ead5bc), so the gate bound the wave but no
+  record shows a launch refused.
 - Prediction, check when wave 24 closes: the per-task figure has been revised at least once from the
   recorded closes, and no closed wave missed its figure by more than five points twice in a row.
   Outcome 2026-11-02 (checked by the triage scan of 2026-11-02, after waves 24 to 26 closed): failed on
