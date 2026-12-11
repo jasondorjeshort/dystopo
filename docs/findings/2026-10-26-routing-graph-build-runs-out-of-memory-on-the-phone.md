@@ -73,6 +73,21 @@ share, and what is the one with a stack?
 
 ## Next
 
+Done: T149 (dbe6e699) and T150 (98c9a9d0), 2026-10-27: no graph or search build behind a download or at launch, a
+heap guard before each build, the location listener and polling loops at rest in the background, one `MainActivity`
+(`launchMode="singleTask"`, `AndroidManifest.xml`); T472 (5d36be5d), 2026-12-08: a held area's graph is built by
+partitions and read by ranges (addendum below). A plain leak across leave-and-return was not shown. What remains open:
+
+- A whole-pack (not area) graph is still built in one pass, which caps routing at about a 1 degree rural box on a
+  phone (T149's measurements). Build it in tiles or strips and write as it goes, or refuse with a sentence past a size
+  (`shared/.../areas/AreaLimit.kt`), or ship the graph from the server.
+- The real-phone check: `GET /debug/cpu` twice, 60 s apart after HOME, on a build with T150, to see the main thread and
+  `HeapTaskDaemon` near 0 and no `EXCESSIVE CPU USAGE` kill in `dumpsys activity exit-info`; the phone's earlier 50%
+  main thread was never reproduced.
+- Not covered by any run: a whole-pack graph build, and a cold start after a background kill.
+- The per-cell graphs of T457 and the area graph's whole reads (the addendum's remainder).
+
+Evidence recorded here earlier (the items above are what is left of it):
 - Bound the build by the heap: build in tiles or strips and write as it goes, or refuse with a sentence past a
   size, as the area guard does (`shared/.../areas/AreaLimit.kt`).
 - Reproduce on an emulator with a 512 MB heap: "Download this region" over a wide view, then watch

@@ -50,7 +50,14 @@ Decision (T273): `android-emu.ps1` gains `-SnapshotSave` and `-SnapshotLoad` for
 
 ## Next
 
-- Done in T231: every boot by `tools/android-emu.ps1` runs a guard that stops that emulator past `emulators.privateLimitGB` (8 GB) of private bytes or under `freeFloorGB` (4 GB) of free RAM, and a boot waits or refuses without the RAM it needs (`docs/reference/android-emulator.md`, The guard and admission by RAM). A brief no longer needs to cap cold launches by hand; an emulator booted before T231 has no guard until the script adopts it.
-- The cause: repeat the growth table with `-gpu swiftshader_indirect`, then with a build from before T228. If software rendering does not grow, the fix may be a mode for launch loops.
-- Whether the sweep's parts are exposed: they are, and tours grow it too, not only cold launches. The release sweep of 2026-11-06 lost its emulator to the guard at 8.2 GB, 3.6 GB over its boot, after 11 minutes of the first device tour run. T233 measured every device part: a device tour run adds 3.1 to 3.7 GB, first-run's `--direct` run (the phone's own download from the public sources) 3.9 to over 4.0 GB in about two minutes, every other part 0 to 1.5 GB; private bytes can also fall back (a tour run's peak of 8.3 GB ended at 6.0 GB). The sweep now reboots its emulator past 6 GB and runs it under a 12 GB guard limit (`.claude/skills/sweep/SKILL.md`).
-- A snapshot for measurement loops (the owner, 2026-11-07): done in T273 (above): a load returns most of the growth, not a reboot's level; `tools/android-emu.ps1 -SnapshotSave`/`-SnapshotLoad` (`docs/reference/android-emulator.md`, Snapshots). Not tried: `-gpu swiftshader_indirect` as the control, and loads past ten in one process.
+Done: T231 (6f8162ee, 2496dcdc): every boot by `tools/android-emu.ps1` runs a guard that stops that emulator past
+`emulators.privateLimitGB` (8 GB) of private bytes or under `freeFloorGB` (4 GB) of free RAM, and a boot waits or
+refuses without the RAM it needs (`docs/reference/android-emulator.md`). T233 (232f9c99): the sweep reboots past 6 GB and
+runs under a 12 GB limit; every part measured. T273 (4f9b0c58): snapshots (`-SnapshotSave`/`-SnapshotLoad`) give back
+most of a loop's growth. The growth is mitigated, not explained. What remains open:
+
+- The cause: repeat the growth table with `-gpu swiftshader_indirect` (never run), then with a build from before T228.
+  If software rendering does not grow, the fix may be a mode for launch loops.
+- Loads past ten in one process (not tried), where a load's own level creeps up by about 0.1 GB each.
+- The sweeps of waves 55 and 56 still reached 12 to 14 GB, so the guard's limit is hit in practice (see
+  `2026-12-05-closing-sweep-on-the-second-pc.md`).

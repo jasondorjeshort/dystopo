@@ -43,10 +43,12 @@ with no sweep running (`GET https://api.github.com/rate_limit`, which does not s
 
 ## Next
 
-- An app choice, not a tooling one: whether a rate-limited check gets its own sentence and kind (say "GitHub is
-  busy; the app will try again tomorrow") and a later retry, or whether the check moves off the API's
-  unauthenticated quota (the releases' Atom feed or the `latest` redirect on github.com, which are believed not to count against it:
-  unverified here, a question for the research agent).
-  An idea for triage.
-- On this network the sweep's `real-api` step will mostly read as a skip; a sweep on another network (or the
-  nightly runner, which is authenticated only for `gh`) still exercises it.
+Done: T305 (89d888af, 3ee87dc7; log e969043d): the diagnostics script's fold bug is fixed, and the update part's `real-api`
+step ends its wait on the failure sentences and is a skip with its reason when the quota read is 0 or the app's log names
+the rate limit. The tooling half is closed. What remains open (no commit after T305 touches it):
+
+- An app choice: whether a rate-limited check (403 or 429, `UpdateFailure.of`, still classed `other` and not retried)
+  gets its own sentence and kind ("GitHub is busy; the app will try again later") and a later retry, or whether the
+  check moves off the API's unauthenticated quota (the releases' Atom feed or the `latest` redirect on github.com,
+  believed not to count against it; unverified, a question for a research agent). An idea for triage.
+- On this network the sweep's `real-api` step will mostly read as a skip; a sweep on another network still exercises it.

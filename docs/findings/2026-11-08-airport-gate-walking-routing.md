@@ -109,19 +109,17 @@ the table at borderline airports.
 
 ## Next
 
-Open: no decision made. For the owner and coordinator, smallest first (the report's list):
+Done: item 1 and item 2 below were built in T230 (cad88485, merged 2026-11-06; the log entry in `docs/PLANNING.md`):
+`aeroway=gate` nodes are a z14 `aeroway` layer with the gate's number, drawn under the map option Airport gates, and
+found by search as a gate kind ranked by distance; T232 starts the label rule at z15. Status stays open because no
+decision was made on the rest. What remains open:
 
-1. **Gate labels on the map.** Small to medium, one task: `aeroway=gate` nodes (ref, name, level) at
-   z14 as a new class or layer, optionally `aeroway=terminal` outlines; style rule, goldens,
-   `StyleParityTest`, schema bump, `PROFILE.md`, pack rebuilds. No registry change (credited as `osm`).
-2. **Gate search.** Small after 1: a gate `PlaceKind`, classifier mapping, a ref-aware display name
-   ("Gate B12, <airport>"); new strings shown in the task report (alpha rule).
-3. **Labelled straight-line estimate.** Small, after 1 and 2: crow mode with gates as endpoints, flat
-   pace, "straight line, lower bound" label, optionally a range. No published terminal detour factor
-   exists, so a factor needs research, possibly a setting under ADR 0044. Matches FlightQueue and
-   LoungePair, works offline.
-4. **Level-aware terminal route.** Large: proposal, critic and ADR; profile keeps `level`, elevators
-   and steps; a signed floor field replaces the bridge/tunnel bits, no crossings between levels,
-   vertical edges, a `DYSG` v7 bump (ADR 0049 fallback handles it), elevator and stair costs, level
-   snapping, a level selector. Useful at few airports; no security, immigration or airside trains.
-   A per-airport readiness check (gate share in one component, with levels) should come first.
+1. **Labelled straight-line estimate.** Small: crow mode with gates as endpoints, flat pace, "straight line, lower
+   bound" label, optionally a range. No published terminal detour factor exists, so a factor needs research, possibly
+   a setting under ADR 0044. Matches FlightQueue and LoungePair, works offline.
+2. **Level-aware terminal route.** Large: proposal, critic and ADR; profile keeps `level`, elevators and steps; a
+   signed floor field replaces the bridge/tunnel bits, no crossings between levels, vertical edges, a `DYSG` v7 bump
+   (ADR 0049 fallback handles it), elevator and stair costs, level snapping, a level selector. Useful at few airports;
+   no security, immigration or airside trains. A per-airport readiness check (gate share in one component, with
+   levels) should come first.
+3. The 1.3 m/s pace is from a figure quoted by a later paper; confirm it before it becomes a constant.

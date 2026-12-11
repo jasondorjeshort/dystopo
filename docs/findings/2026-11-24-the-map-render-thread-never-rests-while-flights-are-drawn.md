@@ -30,6 +30,9 @@ and the map with "Show flights" off).
 
 ## Next
 
+Done: T364 (577d0fd2, 2026-11-24 log bc01ce46): the render thread's cost is gone when flights are hidden (Show flights off) and
+under a sky view over the map. What remains open, the cost while flights are shown:
+
 1. On a phone: the same four states by `tools/android-battery.py` with a flights scenario, and the render thread's
    CPU by `GET /debug/cpu`. If the shown state is within noise of hidden there, close this as an emulator's
    artefact.

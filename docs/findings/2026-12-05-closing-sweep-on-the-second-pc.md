@@ -44,7 +44,14 @@ The full sweep, a read-only classification of every red part, then counted rerun
 
 ## Next
 
-- `sweep.ps1` (or `two-maps-part.py`) restores the two-maps fixture after a stop or a timeout, before the next part.
-- The second PC either gets its own startup budget, or skips `startup` with a reason in `summary.json`; the owner
-  decides whether this PC runs closing sweeps at all.
-- Where two-maps' memory goes (a per-step private-bytes line in the part).
+Done: T454 (a9fe45d4, 2026-12-05): the sweep restores the two-maps fixture before the part and after it whatever its
+exit (`two-maps/restore.json`), `table.json` `memory` traces the emulator per collector, and `startup` reads a budget per
+PC by a machine label, skipping with its reason for at most two closes (`tools/startup-judged.json`). T467 (a12c9d7a):
+the two-maps red from a download's `inPacks` and the Panorama's sources. What remains open:
+
+- This PC's own startup budget is unset: `tools/startup-judged.json` notes that wave 57's close is red here until it
+  exists; the owner decides whether this PC runs closing sweeps at all.
+- Two-maps still stops at the guard's 12 GB limit on this PC; the memory trace now exists but no run has used it to name
+  the step that grows (a per-step private-bytes line in the part, or a decision to raise this PC's limit).
+- The system ANR dialog ("Messages isn't responding") that cost two features steps once: dismiss it in the part or note
+  it as noise.
