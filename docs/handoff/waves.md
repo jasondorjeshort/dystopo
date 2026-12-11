@@ -1,7 +1,7 @@
 # Waves
 
-Updated: 2026-12-10, after the phone session, by the main session (D56 review) in the main checkout
-Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill; between waves (56 closed, 57 not planned)
+Updated: 2026-12-10, after the wave 57 research and triage, by the main session in the main checkout
+Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill; wave 57 shaped, entries after the reset
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (Queued for later waves, the carried map-data section, Later), the last closed wave's record `docs/tasks/wave-56.md`.
 Waiting: v0.1.56-alpha and the long bike route on your phone; an idle hour for this PC's startup budget (For the owner, below)
 
@@ -15,8 +15,8 @@ Waiting: v0.1.56-alpha and the long bike route on your phone; an idle hour for t
 
 ## Next
 
-1. After the 7-day reset (2026-12-10, 21:00 Denver): one read-only research agent on the verification entry (subagent cache lifetime, what a watching verifier catches, `-Known` and a timing retry in the sweep, the saving on one task), then plan wave 57 with T470 (high) and the verification change; fire, smoke and weather stay medium-high.
-2. Triage (the scan): an ADR prediction dated 2026-12-01 has no Outcome line.
+1. After the 7-day reset (2026-12-10, 21:00 Denver): write wave 57 as numbered entries from the board's "Wave 57's shape" paragraph (the owner's choice), a Fable critic, then launch; the Panorama camera proposal in parallel. The research it rests on is in this PC's `out/research-w57/` (`routebuild-1.md`, `verify-1.md`; untracked, regenerable): read both before writing the entries. The subagent cache stopgap is set in `.claude/settings.local.json` (new sessions only).
+2. Triage done 2026-12-10 (13 ideas blocked, `daad5a31`); the 2026-12-01 predictions already had scan files. Four new idea Questions wait for the owner (slope window, live-world routing, bike weights, Check my GPS) plus S Pen's.
 3. The a11y baseline's 15 gone entries: a prune (T443d's follow-up in Later).
 4. Later: on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
 
