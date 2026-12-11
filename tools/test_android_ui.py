@@ -149,11 +149,12 @@ assert abs(ui.zoom_step(ui.scale_mpp(bar_z("Scale 1 km", 84, "13.0"), d2), ui.sc
 assert ui.zoom_label(bar_z("Scale 1 km", 84, "13.0")) == 13.0 and ui.zoom_label(bar("Scale 1 km", 100)) is None
 # T353: the features part's two halves: each starts with install-map, every other step in exactly one, the order kept
 # (part_features checks at run time that its step list is FEATURE_STEPS).
-_m, _s = ui.feature_half("map"), ui.feature_half("sky")
-assert _m[0] == _s[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
-assert sorted(_m[1:] + _s[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:])
-assert list(_m) == [x for x in ui.FEATURE_STEPS if x in _m] and list(_s) == [x for x in ui.FEATURE_STEPS if x in _s]
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified")  # T378, T396, T403, T408, T425, T429, T431, T430, T473
+_m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("routes")  # T473: the routes half
+assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
+assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
+assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T378, T396, T403, T408, T425, T429, T431, T430
+assert _r[1:] == ("route-build-notified",)  # T473
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")

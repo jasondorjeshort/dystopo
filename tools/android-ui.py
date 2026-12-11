@@ -58,8 +58,8 @@ Parts:
                (frames `sky-agree-<place>-horizon`, `sky-agree-<place>-panorama`); GET /agree at each place online, in
                airplane mode with the cache warm, and while Flying 10 km up reads no undocumented disagreement.
                --feature-steps runs only the steps named. T353: --features-half map runs install-map to drive, sky
-               install-map then horizon to horizonflights and, last, route-build-notified (T473; with --server) (the sweep's parts
-               `features` and `features-sky`).
+               install-map then horizon to horizonflights (the sweep's parts `features` and `features-sky`); T473: routes
+               install-map then route-build-notified, with --server (the sweep's part `features-routes`).
   flights      (T311, debug build: --serial, --port) the Flights layer on the replay fixture
                (shared/src/commonTest/resources/aircraft/rainier-replay.json, POST /aircraft/replay with an undulation
                for the emulator's fix): the map at Rainier z9 with silhouettes, trails and labels (frame `flights-map`),
@@ -3603,26 +3603,29 @@ def part_horizonflights(args):
 # --- features (a) -----------------------------------------------------------------------------------------------
 
 # T353: the features part's steps in order, and its two halves (the owner, 2026-11-23: the part had outgrown its 1500 s
-# ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on and, last, the route build
-# under the download's notification (T473: route-build-notified, about 620 s, moved here when the map half reached its
-# ceiling; it needs --server, which the sweep passes to this half too); each half starts with install-map, and every other
-# step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
+# ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; T473: routes the route build
+# under the download's notification (route-build-notified, about 620 s, the sweep's part features-routes: the map half had no
+# room under its 2100 s ceiling, and at the sky half's end the emulator's growth over both reached the guard's 12 GB); each
+# half starts with install-map, and every other step is in exactly one half (a new step named in neither FEATURES_SKY nor
+# FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
                  "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified")  # T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree",
-                "route-build-notified")  # T473: the route build last, in this half (the map half had no room under its 2100 s ceiling)
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
+FEATURES_ROUTES = ("route-build-notified",)  # T473
 
 
 def feature_half(half):
-    """T353: the step names a --features-half runs, in order: all ("" or "all"), "map" or "sky"."""
+    """T353: the step names a --features-half runs, in order: all ("" or "all"), "map", "sky" or (T473) "routes"."""
     if half in ("", "all"):
         return FEATURE_STEPS
     if half == "sky":
         return ("install-map",) + FEATURES_SKY
+    if half == "routes":
+        return ("install-map",) + FEATURES_ROUTES
     if half == "map":
-        return tuple(s for s in FEATURE_STEPS if s not in FEATURES_SKY)
-    raise ValueError(f"--features-half is all, map or sky, not {half!r}")
+        return tuple(s for s in FEATURE_STEPS if s not in FEATURES_SKY and s not in FEATURES_ROUTES)
+    raise ValueError(f"--features-half is all, map, sky or routes, not {half!r}")
 
 
 def part_features(args):
@@ -3919,7 +3922,7 @@ def part_features(args):
                      ("position-agree", lambda: position_agree_step(dev, args)),  # T429
                      ("settings-mirrors", lambda: settings_mirrors_step(dev, args)),  # T431
                      ("sky-agree", lambda: sky_agree_step(dev, args)),  # T430
-                     ("route-build-notified", lambda: route_build_notified_step(dev, args))):  # T473: last of the sky half
+                     ("route-build-notified", lambda: route_build_notified_step(dev, args))):  # T473: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -5769,8 +5772,9 @@ def main():
     ap.add_argument("--drive-osm", default=os.path.join(REPO, "out", "montblanc-outdoors.pmtiles"),
                     help="features: the drive step's vector pack; when it is missing the step drives on the rainier pack (T288)")
     ap.add_argument("--feature-steps", default="", help="features: only these steps (comma-separated; install-map always runs), for a rerun of one")
-    ap.add_argument("--features-half", default="all", choices=("all", "map", "sky"),
-                    help="features (T353): map runs install-map to drive, sky install-map and the sky views from horizon on")
+    ap.add_argument("--features-half", default="all", choices=("all", "map", "sky", "routes"),
+                    help="features (T353): map runs install-map to drive, sky install-map and the sky views from horizon on, "
+                         "routes (T473) install-map and route-build-notified")
     ap.add_argument("--server", default="", help="a Dystopo server URL the emulator reaches (the host's LAN address)")
     ap.add_argument("--server-cmd", default="", help="network: JSON list, the command that starts that server")
     ap.add_argument("--server-config", default="", help="network: config file of the standalone server (./gradlew :server:installDist) to start, kill and restart")
@@ -8957,6 +8961,12 @@ def route_build_notified_step(dev, args):
         found, pinned = _pin_server(srv, args.server)
         if not pinned:
             return fail(f"the debug build did not take the server {args.server}")
+        # an area of this name left by an earlier run stopped before its cleanup (a guard stop, a ceiling) would add its names,
+        # elevation and graph to every later step's reads: remove it first
+        _, held = srv.call("GET", "/areas", timeout=60)
+        out["leftovers"] = [a.get("id") for a in (held or {}).get("areas") or [] if a.get("name") == RB_NAME]
+        for old in out["leftovers"]:
+            srv.call("DELETE", f"/areas/{old}", timeout=120)
         pack = _paradise_pack(srv)
         if pack:
             srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
