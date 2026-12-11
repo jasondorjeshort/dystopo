@@ -15,10 +15,11 @@ Waiting: the Panorama proposal's critic; v0.1.56-alpha on your phone; an idle ho
 
 ## Next
 
-1. As each implementer reports: a verifier (T473 single, Sonnet; T482, T483 Haiku on their Checks; T474 Haiku on its Checks plus a read of the ADR), then the merge sequence. Gradle lane after T473: T475, T476, T484, T477, T470, T478, T479, T485, T480 (one at a time); T481 after T474 merges.
-2. The proposal 0083 critic's review: answer it in the proposal, then the `adr` skill.
-3. The wave's close: sweep (T481's known-red file in force if merged), release, brainstorm offer.
-4. Later: the a11y baseline is pruned by T483; on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
+1. **First in a fresh session:** the agents of the session of 2026-12-11 may have been stopped with it. Read `git ls-remote origin 'task/T47*' 'task/T48*'`, `git worktree list` and each worktree's `git status` and log (`~/Documents/src/dystopo-wt/T473`, `T474`, `T482`, `T483`), and `ls docs/design/proposals/` for the 0083 critic's review. A pushed branch with its report missing gets a verifier that also writes the report from the branch's commits; an unpushed worktree gets a fresh implementer briefed to continue from its commits (never delete it unread); a missing review means relaunching the critic. Stop any leftover emulator only by serial (`dystopo35-T473`, console 5570).
+2. As each implementer reports: a verifier (T473 single, Sonnet; T482, T483 Haiku on their Checks; T474 Haiku on its Checks plus a read of the ADR), then the merge sequence. Gradle lane after T473: T475, T476, T484, T477, T470, T478, T479, T485, T480 (one at a time); T481 after T474 merges.
+3. The proposal 0083 critic's review: answer it in the proposal, then the `adr` skill.
+4. The wave's close: sweep (T481's known-red file in force if merged), release, brainstorm offer.
+5. Later: the a11y baseline is pruned by T483; on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
 
 ## For the owner
 
