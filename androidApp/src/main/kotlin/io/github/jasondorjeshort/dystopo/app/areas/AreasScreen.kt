@@ -495,6 +495,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
         current = records.mapNotNull { r -> Areas.placesCurrent(r)?.let { r.id to it } }.toMap(), // T443c: "N of M places current"
         refreshDays = AutoRefresh.waiting(), // T443d: "Updating over about N days" with Update now
+        routeBuilds = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.rowBuilds(app, records), // T473
     )
 }
 
@@ -530,6 +531,7 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             else -> region.retry()
         }
         OfflineMapList.DISMISS -> linkedMapOf("area" to Areas.dismiss(record().id)?.json())
+        OfflineMapList.BUILD_ROUTES -> DownloadWorker.buildFromRow(record()) // T473
         OfflineMapList.KEEP, OfflineMapList.ALLOW_CLEARING -> TripCorridors.userPin(record().id, action == OfflineMapList.KEEP).json()
         OfflineMapList.STORAGE -> {
             app.map.onMain { Areas.screenOpen = false; io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible = true }

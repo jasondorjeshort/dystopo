@@ -62,6 +62,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * what brings it back. The worker's own check ([TRIGGER_WORKER]) skips the backoff's wait like the user's triggers: the
  * chain's delay and its network constraint are the wait when it runs.
  *
+ * T473 (ADR 0071): an opening ([TRIGGER_FOREGROUND], a start with the screen on, a debug check) also asks for the route networks
+ * owed by the areas held ([graphTrigger], [DownloadWorker.askBuild]: the build-only work, under the download's notification);
+ * a start without a screen asks nothing (ADR 0071 rule 2).
+ *
  * No user setting (the wave 21 research found no app that resumes by itself to take a default from; the owner's
  * requirement is resume without a toggle; data use stays steered by the visible size and budget, ADR 0023).
  * `GET /areas/resume`, `POST /areas/resume` ([AreaRoutes]).
@@ -157,6 +161,8 @@ object ResumeCheck {
         // T443d: the opening's automatic refresh (ADR 0060 as amended), once nothing a tap began goes on and no download runs
         val busy = started != null || AreaDownload.job?.running == true
         val refresh = runCatching { AutoRefresh.step(triggers, here, busy = busy) }.getOrElse { mapOf("error" to (it.message ?: it.javaClass.simpleName)) }
+        // T473: an opening asks for the route networks owed (the build-only work, under the notification); never a start without a screen
+        val graphs = if (graphTrigger(triggers, Foreground.started)) runCatching { DownloadWorker.askBuild(triggers.joinToString(", ")) }.getOrElse { "not asked: ${it.message}" } else null
         val note = notes.joinToString("; ").ifEmpty { null }
         d.nextAt?.let { schedule(it, now) }
         // T156: an unfinished record that may resume keeps the chain enqueued (a start hands over by itself).
@@ -166,6 +172,7 @@ object ResumeCheck {
             "records" to records.size, "unfinished" to d.unfinished, "started" to started, "waitingFor" to d.waitingFor, "note" to note,
             "nextAt" to d.nextAt, "chain" to chain, "ms" to Math.round((System.nanoTime() - t0) / 1e3) / 1000.0,
             "refresh" to refresh, // T443d
+            "graphs" to graphs, // T473
         ).also {
             last = it
             if (d.unfinished.isNotEmpty() || started != null) Log.i(TAG, "resume check: $it")
@@ -395,6 +402,14 @@ internal fun afterRun(prev: AutoResume?, state: String, progressed: Boolean, sta
         else -> p // failed (not resumed) or cancelled (the record's flag)
     }
 }
+
+/**
+ * T473 (ADR 0071 rule 2): whether a check with [triggers] asks for the route networks owed: an opening (the app come to the
+ * foreground, a debug check), or the start trigger with the screen on ([appOnScreen]); never a start without a screen, a
+ * download's end or the chain's run. Pure, tested.
+ */
+internal fun graphTrigger(triggers: List<String>, appOnScreen: Boolean): Boolean =
+    triggers.any { it == ResumeCheck.TRIGGER_FOREGROUND || it == ResumeCheck.TRIGGER_DEBUG || (it == ResumeCheck.TRIGGER_START && appOnScreen) }
 
 /**
  * T151: the card's line for an unfinished download that continues by itself, "Continues by itself" or "... in about N min"

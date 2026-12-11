@@ -477,7 +477,9 @@ object RouteSession {
                 val compare = FuelComparison.of(result.plan, AppSettings.drivePreference)
                 val sessionFuel = compare?.let { SessionFuel(result.plan.route.id, it) }
                 persist(result.plan, kind, compare) // T108: outlives the process
-                uiq.publish(PUBLISH_MS) { phase = "route"; plan = result.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = null } // T119: before the caller answers
+                // T473: found on the roads near the ends because the area's graph is still being built past the wait: the card says so
+                val stillBuilding = AreaRouting.last?.takeIf { it.isFor(fromLat, fromLon, toLat, toLon) && it.building }?.ends?.firstOrNull { it.why == "building" }?.area?.name?.let { stillBuildingLine(it) }
+                uiq.publish(PUBLISH_MS) { phase = "route"; plan = result.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = stillBuilding } // T119: before the caller answers
                 if (compare?.wantsLeastTime == true) compareLater(result.plan, compare, fromLat, fromLon, toLat, toLon)
                 overlay.show(result.plan.route.points, null, null, result.plan.layers) // T448: B dashed
                 // T49: show the whole route. T114: once the finished card has been measured (it grows by the numbers, the
@@ -892,6 +894,19 @@ const val ROUTE_TILES_ONLY = "Routes need an offline map here; this area has map
 
 /** T432 (ADR 0031: listed for the owner): the route card's line while an area's route network is still being built past the wait. */
 const val AREA_BUILDING = "The route network for this area is still being built; try again in a moment"
+
+/** T473 (ADR 0031, listed for the owner): the card's line while a route waits for an area's graph, in place of "Planning...". Pure, tested. */
+fun buildingRoutesLine(area: String, done: Int, total: Int): String =
+    if (total <= 0) "Building routes for $area" else String.format(java.util.Locale.US, "Building routes for %s: %,d of %,d", area, done.coerceIn(0, total), total)
+
+/**
+ * T473 (ADR 0031, listed for the owner): the card's line under a route found past the wait on the roads near each end while
+ * [area]'s graph is still being built (a walk, hike or bike route that finds no path keeps [AREA_BUILDING]). Pure, tested.
+ */
+fun stillBuildingLine(area: String): String = "Routes in $area are still being built; this route uses the roads near each end"
+
+/** T473: the card's line while it plans: [buildingRoutesLine] while the plan waits for an area's graph ([AreaRouting.waiting]), else null. */
+fun waitingLine(): String? = AreaRouting.waiting?.let { buildingRoutesLine(it.record.name, it.done, it.total) }
 
 /** T448: a failure's reason while B is still being built past the plan's wait. */
 const val ROADS_BUILDING_REASON = "roads-building"

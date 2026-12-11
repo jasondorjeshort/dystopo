@@ -820,8 +820,11 @@ object AreaDownload {
                 runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }.onFailure { Log.w(Areas.TAG, "the roads graph's trigger failed", it) }
             }
             j.cells?.let { run -> lastCellRuns[j.id] = run.json() + ("state" to j.state) } // T443b: `GET /areas/cells` after the run
-            startQueued() // T406: a start the user queued behind this run goes first
-            ResumeCheck.request(ResumeCheck.TRIGGER_DOWNLOAD_OVER) // T151: the next unfinished area, or this one after its backoff
+            // T473: an area held whole builds its routes under the worker's notification before the next download starts
+            DownloadWorker.afterDownload(j.id, j.state == "done") {
+                startQueued() // T406: a start the user queued behind this run goes first
+                ResumeCheck.request(ResumeCheck.TRIGGER_DOWNLOAD_OVER) // T151: the next unfinished area, or this one after its backoff
+            }
             recent.addFirst(linkedMapOf("id" to j.id, "name" to j.name, "state" to j.state, "done" to j.done.get(), "planned" to j.planned.get(), "bytes" to j.bytes.get(), "finishedAt" to j.finishedAt, "ms" to j.finishedAt - j.startedAt))
             while (recent.size > 5) recent.pollLast()
             Log.i(Areas.TAG, "area ${j.name}: ${j.state}, ${j.fetched.get()} fetched, ${j.cached.get()} cached, ${j.inPacks.get()} in packs, ${j.bytes.get()} bytes, ${j.finishedAt - j.startedAt} ms")
