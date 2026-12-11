@@ -34,7 +34,9 @@ waiting or has not been read yet:
 - `Plan:` — the work is settled and fits one pass; the block is the brief it will be built from.
 - `Question:` with a blank `Answer:` — a choice only the owner can make (whether they want it, which
   of two shapes, whether it is big enough to become a design doc). The owner fills in `Answer:`
-  whenever they get to it; nothing waits on them.
+  whenever they get to it; nothing waits on them. At the next triage the coordinator replaces an
+  answered Question with the block the answer settles: a `Plan:`, a `Waits:` quoting the owner, or
+  the file's deletion on a no, quoted in the commit message (`triage` skill, step 10).
 - `Waits:` — the owner's deferral: to a trigger it names, or, as `Waits: at rest`, until the owner
   wakes it. Only the owner decides one; the session the owner answered writes it from their quoted
   words. No pass takes it before then, and triage never rewrites one.
@@ -74,7 +76,8 @@ they are kept exact. In short:
 
 ## What drains it, and on what terms
 
-A pass builds a `Plan:` or an answered `Question:`, oldest first, only when no `New:` line stands
+A wave takes its passes by the `wave` skill's selection step (Plan and launch, step 1), not by age.
+A pass builds a `Plan:` or an answered `Question:` not yet converted, only when no `New:` line stands
 above it and the Question is not an offer (`Question: offered`, which the coordinator acts on), and
 deletes the file only when no `Use:` line remains; otherwise it removes the block and the file is
 untriaged again. A file is deleted for one other reason only: the code already has what it asks

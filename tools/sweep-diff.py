@@ -14,7 +14,7 @@ tree this file sits in, for frames new since that sweep: tools/android-ui.py's `
 --font-scales default (`<screen>-<scale>`). Nothing is run on a device. Prints one JSON object: `ok`, `missingCount`,
 `missing`, and per name `part`, `step`, `inSweep`, `sweepFrames` and the static `writers`; exit 1 when a name is saved by
 no part the sweep runs (a debug part such as `flights` is named, and still missing), 2 on an error. A frame a task adds
-exists only on its branch, so it is checked there; the uses are in the wave skill (Plan and launch, step 1).
+exists only on its branch, so it is checked there; the uses are in the wave skill (Plan and launch, step 2).
 
 Pairs each PNG of the two folders by its path relative to the folder (the device tour's views, the ui/<part>/ sets of
 the release parts, first-run and its direct run, the release smoke views, the world tour's renders, the demo and live

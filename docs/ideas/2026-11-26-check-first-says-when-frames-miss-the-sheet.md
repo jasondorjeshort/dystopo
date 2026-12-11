@@ -36,5 +36,5 @@ on the branch has no sidecar, so its `onSheet` is null and the line says to run 
 `--sweep`. Verify: tests over a temporary sweep folder (two frames reading `outside`: exit 1 and the reason; one of
 two: a warning and exit 0; a `route-sheet/` frame: left out by path), and the wave-48 case (`download-card-over`,
 log entry of 2026-11-26) from its sweep folder if it is still on disk, else as a fixture. Docs: the script's header,
-the sweep reference page's line on `--check-first`, one sentence in the `wave` skill's Plan and launch, step 1. Out
+the sweep reference page's line on `--check-first`, one sentence in the `wave` skill's Plan and launch, step 2. Out
 of scope: what the sheet leaves out (T295's rules stay), the ledger of what each part leaves behind (related).

@@ -19,7 +19,7 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
 - **Unit of work is a task, not a folder.** Owns lines partition the files so agents never collide (a feature usually spans `shared`, `devtool` and tests, so a folder-owner would need a handoff for every feature); two tasks that must touch the same file go in different waves, or one owns it and the other records a follow-up.
 - **Roles.** Coordinator (most capable model); implementer per task (Opus-class): builds, tests, debugs end to end, pushes its branch and reports; verification per branch in two steps (ADR 0084): a runner (Haiku-class) runs `tools/verify-task.ps1` once, waiting once, and reports the path of `judge-input.md`; a judge (Sonnet-class, a fresh agent) reads it, views the PNGs, reads the diff and returns MERGE / MERGE WITH NOTES / FIX; the single verifier (Sonnet-class) where the coordinator names the fallback; chores (Haiku-class), escalated to Sonnet on a failure or when a sheet must be viewed.
 - **Hub and spoke.** Agents report to the coordinator; a verifier may message its implementer for a small fix-up, but scope or ownership changes go through the coordinator. Nobody edits another task's files.
-- **Wave size and the usage gate.** One Gradle-using agent at a time unless the owner says wider (owner, 2026-11-04, ADR 0057: eight at once left the PC 2 GB free); on the 128 GB PC four at once from wave 49, timed runs alone (owner, 2026-11-25, ADR 0070), with four emulators again from 2026-12-04, about 80 GB (the owner, the memory guard in place; two from 2026-12-02 after the PC ran out of memory; four from 2026-11-30; ADR 0070 amended), sized by the whole-cost rule of the `wave` skill (Plan and launch, step 3; ADR 0048). Stop launching new implementers at 75% of the 5-hour budget (owner, 2026-11-25; 50% before) or at the 7-day hold `policy.json` sets (75 by default, owner 2026-10-17; 97 while this project is the owner's priority, commit 576fd444 (100 from 05456a6 before it); this session's file under `~/.claude/usage-state/`, written by `.claude/statusline.js`; the `usage-gate` hook enforces it, numbers in `.claude/hooks/policy.json`); past the line, merges go on and a fix round may resume an agent that was launched below it (by its id; T376, ADR 0035's amendment), while a new agent, a verifier included, waits for the reset or a grant (owner, 2026-11-26: "Resumes pass, new agents wait"; before that verifiers too, 2026-10-10, which the gate never allowed). Only the owner lifts the line: a grant file in `~/.claude/usage-gate-overrides/` (one meter or both, until a time, for a session, a project or the user; ADR 0035), or a session started with `DYSTOPO_GATE_OVERRIDE=1`. Say the reading when crossing it.
+- **Wave size and the usage gate.** One Gradle-using agent at a time unless the owner says wider (owner, 2026-11-04, ADR 0057: eight at once left the PC 2 GB free); on the 128 GB PC four at once from wave 49, timed runs alone (owner, 2026-11-25, ADR 0070), with four emulators again from 2026-12-04, about 80 GB (the owner, the memory guard in place; two from 2026-12-02 after the PC ran out of memory; four from 2026-11-30; ADR 0070 amended), sized by the whole-cost rule of the `wave` skill (Plan and launch, step 4; ADR 0048). Stop launching new implementers at 75% of the 5-hour budget (owner, 2026-11-25; 50% before) or at the 7-day hold `policy.json` sets (75 by default, owner 2026-10-17; 97 while this project is the owner's priority, commit 576fd444 (100 from 05456a6 before it); this session's file under `~/.claude/usage-state/`, written by `.claude/statusline.js`; the `usage-gate` hook enforces it, numbers in `.claude/hooks/policy.json`); past the line, merges go on and a fix round may resume an agent that was launched below it (by its id; T376, ADR 0035's amendment), while a new agent, a verifier included, waits for the reset or a grant (owner, 2026-11-26: "Resumes pass, new agents wait"; before that verifiers too, 2026-10-10, which the gate never allowed). Only the owner lifts the line: a grant file in `~/.claude/usage-gate-overrides/` (one meter or both, until a time, for a session, a project or the user; ADR 0035), or a session started with `DYSTOPO_GATE_OVERRIDE=1`. Say the reading when crossing it.
   At HOLD the gate also refuses a `SendMessage` that resumes or messages an agent, except a report to `main` and a resume, addressed by the agent's id, of an agent this session launched with both readings under their holds (T376, ADR 0035's amendment); the deny line refuses every resume (it names none that passes); the numbers are in `.claude/hooks/policy.json`.
 - **Merge only after a verifier's MERGE**, by the `wave` skill's merge sequence: a `--no-ff` merge into `main` whose body is the scanned report, pushed with `push-verified.sh` (ADR 0043); delete a task branch only after `origin/main` contains it (`git branch -d`, never `-D` for a merged task). **Publish after a green post-wave sweep** without asking again (ADR 0024).
 - **Report outcomes from the remote, never from the command.** A push, merge, tag or release is reported only after an independent read shows it (`bash tools/push-verified.sh`, `gh release view`, the artifact downloaded from the draft); agents' reports are checked the same way before they are relayed. A command meant for another repository uses `git -C <path>` and prints `git rev-parse --show-toplevel` first (finding `docs/findings/2026-10-11-reported-push-that-never-happened.md`).
@@ -58,7 +58,19 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
 
 ## Plan and launch
 
-1. Write the wave in `docs/TASKS.md`: per task a Goal, an **Owns:** line, a **Done when:** line
+1. Choose what goes in. **Theme and seeds:** the owner's named items (a bug fix, a feature,
+   "maintenance") are seeds and fix the theme. With none, the coordinator picks the theme, after one
+   read-only researcher (Sonnet-class) has proposed two or three themes with a candidate list each
+   when the choice is not plain; a technical decision, reported, not asked. **Candidates:** what fits
+   the theme (keywords, `related:`, files shared with the seeds) among the ideas with a `Plan:` or an
+   answered Question (not a `Waits:`, an offer Question or a file with a `New:` line;
+   `docs/ideas/README.md`; `node .claude/hooks/queue-list.js ideas` lists the blocks), the board's
+   Later and the open findings; one line each: value, readiness, rough cost. **Fill to size:** seeds
+   first, then the best-ranked candidates until the wave reaches what step 4 (ADR 0048) and the
+   usage gate allow; a candidate sharing files or a mechanism with a seed is favoured only when the
+   Owns lines stay disjoint. **Record:** the wave paragraph names the theme and why, the seeds, and
+   the two or three strongest candidates left out, with one reason each.
+2. Write the wave in `docs/TASKS.md`: per task a Goal, an **Owns:** line, a **Done when:** line
    and, where two tasks share a mechanism behind disjoint Owns lines (a hook, a cache, a format, an
    index, a join), an **Interacts with:** line on each naming the other task and the mechanism
    (ADR 0048), and a **Checks:** block after Done when for the items a script can judge (a JSON path and
@@ -82,16 +94,18 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
    and launch one read-only research agent per choice (`brief` skill, `benchmark.md`; ADR 0039 and
    ADR 0044, owner's standing order of 2026-10-25); write each answer into its task, with the
    behaviours that become user settings and their defaults.
-2. Run the written plan past a critic before launching anything (the most capable model, read-only;
+3. Run the written plan past a critic before launching anything (the most capable model, read-only;
    owner, 2026-10-16: standard for every wave). Its brief names the wave section, the previous wave's
-   record (`docs/tasks/wave-NN.md`, its Status lines) and the board's Later, the ideas and ADRs the
-   plan draws on, and asks for numbered objections with severity and evidence on: disjoint Owns lines over files that exist, task size, every Done-when a command or
+   record (`docs/tasks/wave-NN.md`, its Status lines) and the board's Later, the candidate list of
+   step 1, the ideas and ADRs the plan draws on, and asks for numbered objections with severity and
+   evidence on: whether the selection is the best set for the theme and which left-out candidate is
+   stronger than a chosen one, any task that commits the project to a direction it should not take, disjoint Owns lines over files that exist, task size, every Done-when a command or
    observable, a sweep step named for every new screen, row or card line, premises checked against the code, major choices that need a proposal, follow-ups
    dropped silently, cross-task sequencing, behaviour shared across tasks that no Interacts with
    line names, choices left to an implementer's taste without research,
 and settings added or missing against ADR 0044. Answer every objection by editing the plan or by writing
    why not in the wave paragraph; launch after the edits, re-plan on a blocking one.
-3. Size the wave by its whole cost, not by whether its launch fits (ADR 0048): per task an
+4. Size the wave by its whole cost, not by whether its launch fits (ADR 0048): per task an
    implementer, a verification (a runner and a judge since ADR 0084, whose target is under 0.5M fresh tokens
    a task; the measured figure, `tools/agent-cost.py` on T475 and T476 against T472's 2.1M and T443d's 2.5M, is
    written here once read), one fix round with its re-verify and the merge, plus the wave's fixed cost
@@ -129,9 +143,9 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    count, the cost assumed, the figure it adds up to. One Gradle-using agent at a time unless the owner says wider (ADR 0057; four on the 128 GB PC from wave 49, the emulators queued at four, ADR 0070), so a wave
    states its order; agents with no Gradle or emulator may run alongside; a wave
    larger than the budget is not launched in halves on the same meter.
-4. Brief each implementer with the `brief` skill (`implementer.md`), its own worktree, ports and
+5. Brief each implementer with the `brief` skill (`implementer.md`), its own worktree, ports and
    emulator; set the model explicitly (Opus-class).
-5. A task that faces a major choice writes a proposal first (`proposal` skill).
+6. A task that faces a major choice writes a proposal first (`proposal` skill).
 
 ## Verify
 
@@ -243,7 +257,7 @@ and the caches are regenerable; the only files on the machine that are not are t
    the allowance sentence beside the meter reading; revise the per-task figure from the token sums,
    not from the difference of readings, which other work on the account also moves (T298). Add the
    meter at the close to the wave paragraph's allowance sentence; when it is more than five points off the figure in either direction,
-   revise the per-task figure in step 3 of Plan and launch in the same commit and say so in the handoff
+   revise the per-task figure in step 4 of Plan and launch in the same commit and say so in the handoff
    (finding 2026-11-02: three closes went unrevised while this said "over" and named no owner step).
 5. A Haiku chore moves the closed wave to `docs/tasks/wave-NN.md` by the recipe in that README and
    adds its index line (`brief` skill, `chore.md`; the chore works in the main checkout and commits

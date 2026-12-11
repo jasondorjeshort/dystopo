@@ -40,7 +40,7 @@ row is due.
 
 ## Decision
 
-1. **Whole-cost sizing** (`wave` skill, Plan and launch step 3 and Close the wave step 4; `CLAUDE.md`
+1. **Whole-cost sizing** (`wave` skill, Plan and launch step 4 and Close the wave step 4; `CLAUDE.md`
    › Wave size and the usage gate). A wave's cost is, per task, an implementer, a verifier, one fix
    round with its re-verify and the merge, plus a fixed cost per wave for research agents, the critic,
    the post-wave sweep and the release. A wave of N tasks launches only when the 7-day meter at

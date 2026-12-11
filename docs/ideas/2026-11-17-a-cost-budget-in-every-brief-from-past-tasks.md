@@ -11,7 +11,7 @@ four agents and T297 at 30k, and the wave cost 38 points of the 7-day meter agai
 records, a task's brief could carry a budget taken from past tasks of its kind (a device part, a script, an app
 screen) and its Owns line, and the agent reports at the budget instead of running on; the coordinator decides
 whether to extend. Summed over a wave's tasks, the same table predicts the wave's cost before it is launched (the
-`wave` skill's Plan and launch, step 3). Anchors: `tools/agent-cost.py`, `~/.claude/usage-state/<session>.agents.tsv`,
+`wave` skill's Plan and launch, step 4). Anchors: `tools/agent-cost.py`, `~/.claude/usage-state/<session>.agents.tsv`,
 the `brief` skill's `implementer.md`.
 
 ## Open
