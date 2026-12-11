@@ -7,6 +7,9 @@ Record: the owner's words of 2026-11-25 in the phone session, written down in
 `docs/ideas/2026-11-25-no-silent-background-work.md` [no-check: deleted when T387 lands] and the finding
 `docs/findings/2026-11-25-tile-cache-index-walk-loops-in-the-background.md`; made a record here at the word of wave 49's
 critic (2026-11-26), because four tasks of that wave build to the rule and the idea that holds it is deleted when they land.
+T473 (2026-12-11): the owner's words of 2026-12-10, "We want background work, but with some note that it's ongoing.",
+choose the notification rule 5 left to them for the route network's build: it runs under the area download's notification
+("Building routes: N of M pieces", `areas/DownloadWorker.kt`; ADR 0046's amendment), never at a start without a screen.
 
 ## Context
 

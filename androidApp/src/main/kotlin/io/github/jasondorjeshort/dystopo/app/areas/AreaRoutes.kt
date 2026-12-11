@@ -282,7 +282,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `refresh` is the job's block.
  * - T473 (the route network built under the download's notification): `POST /areas/fixture/graph-stale?id=<area>[&ask=1]` (debug
  *   builds) drops a held area's graph as if never built (its state, file, staging and mark: `AreaRouting.dropGraph`), so a
- *   restart or an opening builds it again; `ask=1` asks the build-only work now. Answers `deleted`, `owed` and `ask`.
+ *   restart or an opening builds it again; `ask=1` asks the build-only work now; `holdMs=<ms>` (with or without `id`) holds the
+ *   build that long before each partition, so a test sees one under way (0 ends it). Answers `deleted`, `holdMs`, `owed` and `ask`.
  *   `GET /areas/resume` `chain.build` is the build-only work (`enqueued`, `running`, `work`, `runs`, `last`, `lastAsk`,
  *   `building`, `pendingBuild`); `last.graphs` the check's ask on an opening.
  */
@@ -999,10 +1000,12 @@ private fun refreshRoutes(r: Request): Response? = when (r.method to r.path) {
 private fun graphStaleRoutes(app: DystopoApp, r: Request): Response? {
     if (r.method != "POST" || r.path != "/areas/fixture/graph-stale") return null
     if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) return Response.json(mapOf("error" to "debug builds only"), 403)
-    val id = r.query["id"] ?: throw IllegalArgumentException("id=<area> (GET /areas)")
-    val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
-    val deleted = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.dropGraph(app, rec.id)
+    val routing = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
+    r.query["holdMs"]?.let { v -> routing.holdMs = v.toLongOrNull()?.coerceIn(0, 60_000) ?: throw IllegalArgumentException("holdMs=0..60000 (a hold before each partition)") }
+    val rec = r.query["id"]?.let { id -> Areas.get(id) ?: throw NoSuchElementException("no area '$id'") }
+    if (rec == null && r.query["holdMs"] == null) throw IllegalArgumentException("id=<area> (GET /areas) and/or holdMs=<ms>")
+    val deleted = rec?.let { routing.dropGraph(app, it.id) }
     val ask = if (r.query["ask"] == "1") DownloadWorker.askBuild("graph-stale fixture") else null
-    return Response.json(linkedMapOf("id" to rec.id, "deleted" to deleted, "owed" to io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.owed(app).map { it.first.id }, "ask" to ask))
+    return Response.json(linkedMapOf("id" to rec?.id, "deleted" to deleted, "holdMs" to routing.holdMs, "owed" to routing.owed(app).map { it.first.id }, "ask" to ask))
 }
 // end T473

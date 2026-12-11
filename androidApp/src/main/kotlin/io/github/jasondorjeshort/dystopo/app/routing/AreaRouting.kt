@@ -31,7 +31,9 @@ import java.util.concurrent.TimeUnit
  * - **The area's graph (A).** Per area, built from its vector tiles at their deepest zoom (capped at 14) in the online cache
  *   ([AreaTiles.source], the tiles present) by [RoutingGraphBuilder], kept beside its manifest as `files/areas/<id>-graph.idx`
  *   and rebuilt when its fingerprint (the area's id, versions and tiles present; elevation versions as the DEM's) changes.
- *   Nothing is built until a route has an end in the area. Before a build its peak heap is estimated from an even sample of
+ *   T473: built under the download's notification ([io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker]'s last stage: after
+ *   the area's download, at an opening for an area whose graph is owed ([owed]), or asked by a route), never at a start without a
+ *   screen, and only on screen or under that notification ([pauseFor]). Before a build its peak heap is estimated from an even sample of
  *   its tiles ([RoutingGraphBuilder.measureTiles]) and asked of the heap guard ([HeapGuard.admitBuild], one build at a time
  *   with the packs' and the search index's), as a pack's graph is (T149); a refused area is `refused` and its routes use discs;
  *   asked again after [RoutePlanner.REFUSED_RETRY_MS]. T465: an estimate over the heap's whole size less its reserve
@@ -324,6 +326,7 @@ object AreaRouting {
         val result = AreaGraphFiles.build(builder, input, s.file, staging,
             onStart = { i, p ->
                 pauseFor(s) // T473: a pause at a partition, off the screen with no notified job
+                if (holdMs > 0) Thread.sleep(holdMs) // T473: the test's hold (`POST /areas/fixture/graph-stale?holdMs=`)
                 if (s.cancelled) throw Cancelled()
                 if (first) { s.resumedFrom = i; s.done = i; first = false }
                 val est = sizes.estimateOf(p.x, p.y)
@@ -452,6 +455,9 @@ object AreaRouting {
 
     /** T473: [r]'s state now (this process), or null. */
     fun stateOf(r: Areas.Record): AreaState? = states[r.id]?.takeIf { it.stamp == stampOf(r) }
+
+    /** T473 (debug builds, `POST /areas/fixture/graph-stale?holdMs=`): a hold before each partition, so a test sees a build under way. */
+    @Volatile var holdMs = 0L
 
     /** T473: the build a route waits for now ([select]'s wait), for the card's line; null when none. */
     @Volatile var waiting: AreaState? = null

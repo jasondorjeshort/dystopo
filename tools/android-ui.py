@@ -3605,7 +3605,7 @@ def part_horizonflights(args):
 # ceiling): --features-half map runs install-map to drive, sky the sky views from horizon on; each half starts with
 # install-map, and every other step is in exactly one half (a new step not named in FEATURES_SKY goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "route-build-notified", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
                  "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 
@@ -3901,6 +3901,7 @@ def part_features(args):
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
                      ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
+                     ("route-build-notified", lambda: route_build_notified_step(dev, args)),  # T473
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
                      ("horizon-down", lambda: horizon_down_step(dev)),  # T408
@@ -8839,6 +8840,351 @@ def refresh_limit_step(dev):
     png = out["frames"].get("rows")
     return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
 # end T443d
+
+
+# T473
+# --- features: the route network built under the download's notification (T473, ADR 0071; the owner, 2026-12-10) -----------
+# On the debug build against the sweep's server (--server), the Paradise pack off so routes in the area use its own graph:
+# (1) the public `rainier` box downloaded as a drawn area at Full detail ends with the notification's "Building routes: N of M
+# pieces" rising to done (`dumpsys notification` read each second; frame `route-build-notification`, the shade open) and `GET
+# /route/status` `build` going running to done; the row reads Building with the line (frame `route-build-row`); logcat has the
+# start line and the 5 % lines; (2) the graph dropped (`POST /areas/fixture/graph-stale`), a restart builds it again with no
+# route request; (3) Cancel in the shade mid-build leaves `state: cancelled`, a restart does not restart it (frame
+# `route-build-cancelled`, the row's "Build routes"), whose tap builds it; (4) a route asked mid-build shows "Building routes
+# for <area>: N of M" on the card (frame `route-build-card`) and, past a short `wait=`, the still-being-built line (frame
+# `route-build-card-wait`); (5) sent to the background mid-build, the notification stays and the build finishes (frame
+# `route-build-background`); (6) a start without a screen: the process killed with a graph owed and the work run by
+# JobScheduler with no activity starts no build, posts no notification and leaves nothing enqueued (`GET /areas/resume`
+# `chain`, read again a minute later), and opening the app builds it; (7) with the network off the build-only work builds it,
+# and the network dropped during a download's own build hands it to the build-only work, which finishes it. A hold before each
+# partition (`holdMs`) keeps each build long enough to watch.
+RB_RING = "46.78,-121.86;46.78,-121.66;46.93,-121.66;46.93,-121.86"  # areas.json `rainier`'s box, drawn (a box is a region pack)
+RB_NAME = "Rainier routes"
+RB_HOLD_MS = 2500
+RB_LINE = re.compile(r"^Building routes: (\d[\d,]*) of (\d[\d,]*) pieces$")  # DownloadWorker.buildText
+RB_CARD = r"^Building routes for Rainier routes(: \d+ of \d+)?$"  # RouteSession.buildingRoutesLine
+RB_STILL = r"still being built"  # RouteSession.stillBuildingLine, AREA_BUILDING
+RB_FROM, RB_TO = (46.7864, -121.7366), (46.8007, -121.7302)  # Paradise to Panorama Point, inside the box
+
+
+def _rb_notes(dev):
+    """T473: the app's notification lines now: [(title, text)] from `dumpsys notification` for the debug package."""
+    out, pkg, cur = [], None, None
+    for line in (dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or "").splitlines():
+        s = line.strip()
+        m = re.match(r"^NotificationRecord\(.*pkg=(\S+)", s)
+        if m:
+            pkg = m.group(1)
+            cur = None
+        elif pkg == debug.DEBUG_PACKAGE and s.startswith("android.title="):
+            cur = re.sub(r"^android\.title=\w+ \((.*)\)$", r"\1", s)
+        elif pkg == debug.DEBUG_PACKAGE and s.startswith("android.text="):
+            out.append((cur, re.sub(r"^android\.text=\w+ \((.*)\)$", r"\1", s)))
+    return out
+
+
+def _rb_build(srv):
+    _, st = srv.call("GET", "/route/status", timeout=60)
+    return (st or {}).get("build") or {}
+
+
+def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_running=None, stop_after=False):
+    """T473: reads `build` and the notification each second until `build.state` is in [until_states] for this area; the
+    states seen, the notification's counts, and the frame [shot] (the shade open once the count passes 1). [on_running] is
+    called once with the build under way (past its first piece); [stop_after]: the watch ends after it (it killed the app)."""
+    seen, counts, frames = [], [], {}
+    deadline = time.time() + timeout
+    b = {}
+    while time.time() < deadline:
+        b = _rb_build(srv)
+        if not seen or seen[-1] != b.get("state"):
+            seen.append(b.get("state"))
+        for _t, text in _rb_notes(dev):
+            m = RB_LINE.match(text or "")
+            if m:
+                n = int(m.group(1).replace(",", ""))
+                if not counts or counts[-1] != n:
+                    counts.append(n)
+        if on_running and b.get("state") == "running" and (b.get("done") or 0) >= 1:
+            on_running(b)
+            on_running = None
+            if stop_after:
+                break
+        if shot and b.get("state") == "running" and (b.get("done") or 0) >= 1:
+            dev.shell("cmd", "statusbar", "expand-notifications", check_ok=False)
+            time.sleep(1.5)
+            frames[shot] = dev.screencap("route-build-notification") if shot == "route-build-notification" else dev.screencap("route-build-background")
+            dev.shell("cmd", "statusbar", "collapse", check_ok=False)
+            shot = None
+        if b.get("state") in until_states:
+            break
+        time.sleep(1)
+    return {"states": seen, "counts": counts, "last": {k: b.get(k) for k in ("area", "done", "of", "state")}, "frames": {k: v[0] for k, v in frames.items()}}
+
+
+def route_build_notified_step(dev, args):
+    """T473: the route network built under the download's notification (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the build through debug routes")
+    if not args.server:
+        return fail("no --server: the step downloads the rainier area from the sweep's server")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    port = args.port or _free_port()
+    lat, lon = PARADISE
+    uri = f"'dystopo://map?lat={lat}&lon={lon}&z=12'"
+
+    def launch():
+        dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+        time.sleep(3)
+        return DebugServer(port, args.serial)
+
+    def restart():
+        dev.shell("am", "force-stop", pkg, check_ok=False)
+        time.sleep(1)
+        return launch()
+
+    errors, out = [], {"frames": {}}
+    srv = restart()
+    found, pack, area = None, None, None
+    try:
+        found, pinned = _pin_server(srv, args.server)
+        if not pinned:
+            return fail(f"the debug build did not take the server {args.server}")
+        pack = _paradise_pack(srv)
+        if pack:
+            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
+        srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+        dev.shell("logcat", "-c", check_ok=False)
+
+        # (1) the download, then its own build under its notification
+        code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
+        area = ((started or {}).get("download") or {}).get("id")
+        if code not in (200, 202) or not area:
+            return fail(f"POST /areas/download: {code} {started}")
+        deadline = time.time() + 600
+        while time.time() < deadline:
+            _, dl = srv.call("GET", "/areas/download")
+            if (dl or {}).get("id") == area and (dl or {}).get("state") in ("done", "partial", "failed", "refused", "cancelled"):
+                break
+            time.sleep(2)
+        out["download"] = {k: (dl or {}).get(k) for k in ("state", "planned", "done", "error")}
+        if (dl or {}).get("state") != "done":
+            return fail(f"the rainier download did not end done: {out['download']}", **out)
+
+        def row_frame(_b):
+            srv.call("POST", f"/areas/ui?open=1&detail=area:{area}")
+            dev.wait_for(r"^Building routes: \d+ of \d+ pieces$", 10)
+            out["frames"]["row"] = dev.screencap("route-build-row")[0]
+            out["rowTexts"] = [t for t in dev.texts(dev.nodes()) if "routes" in t.lower() or t == "Building"][:6]
+            srv.call("POST", "/areas/ui?open=0")
+
+        w = _rb_watch(dev, srv, shot="route-build-notification", on_running=row_frame)
+        out["afterDownload"] = w
+        out["frames"].update(w.pop("frames"))
+        c = w["counts"]
+        if w["last"].get("state") != "done" or w["last"].get("area") != area or "running" not in w["states"]:
+            errors.append(f"(1) build after the download: {w['states']} {w['last']}")
+        if not c or c != sorted(c) or c[-1] < 1:
+            errors.append(f"(1) the notification's 'Building routes: N of M pieces' did not rise: {c}")
+        if "Building routes" not in " ".join(out.get("rowTexts") or []):
+            errors.append(f"(1) the row shows no build line: {out.get('rowTexts')}")
+        log = dev.shell("logcat", "-d", "-s", "DystopoRouting:I", check_ok=False) or ""
+        out["log"] = {"start": len(re.findall(r"routes for .*: build started", log)), "steps": len(re.findall(r"routes for .*: \d+ of \d+ partitions \(\d+ %\)", log))}
+        if not out["log"]["start"] or out["log"]["steps"] < 2:
+            errors.append(f"(1) logcat lacks the start line or the 5 % lines: {out['log']}")
+
+        # (2) the graph dropped: a restart builds it again with no route request
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}")
+        srv = restart()
+        srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+        w = _rb_watch(dev, srv)
+        out["restart"] = w
+        _, rs = srv.call("GET", "/route/status")
+        if w["last"].get("state") != "done" or not w["counts"] or ((rs or {}).get("areaRouting") or {}).get("last"):
+            errors.append(f"(2) a restart with the graph dropped: {w['states']} {w['counts']} (a route asked: {bool(((rs or {}).get('areaRouting') or {}).get('last'))})")
+
+        # (3) Cancel mid-build in the shade: cancelled, not restarted, the row's Build builds it
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
+        cancelled = {}
+
+        def cancel(_b):
+            cancelled["tapped"] = shade_tap(dev, "Cancel")
+
+        w = _rb_watch(dev, srv, until_states=("cancelled", "done"), on_running=cancel)
+        out["cancel"] = {**w, **cancelled}
+        if w["last"].get("state") != "cancelled":
+            errors.append(f"(3) Cancel did not leave the build cancelled: {cancelled} {w['last']}")
+        srv = restart()
+        time.sleep(15)
+        b = _rb_build(srv)
+        out["cancelAfterRestart"] = {k: b.get(k) for k in ("state", "owed", "marks")}
+        if b.get("state") != "cancelled" or b.get("owed"):
+            errors.append(f"(3) a restart restarted the cancelled build: {out['cancelAfterRestart']}")
+        srv.call("POST", f"/areas/ui?open=1&detail=area:{area}")
+        dev.wait_for("^Build routes$", 10)
+        out["frames"]["cancelled"] = dev.screencap("route-build-cancelled")[0]
+        srv.call("POST", "/areas/ui?open=0")
+        srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+        code, act = srv.call("POST", f"/areas/rows/action?id=area:{area}&action={urllib.parse.quote('Build routes')}")
+        w = _rb_watch(dev, srv)
+        out["buildTap"] = {"code": code, "result": (act or {}).get("result"), **w}
+        if w["last"].get("state") != "done":
+            errors.append(f"(3) the row's Build routes did not build it: {code} {w['last']}")
+
+        # (4) a route asked mid-build: the card's build line, then past a short wait the still-being-built line
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
+        card = {}
+
+        def route(_b):
+            import threading
+            res = {}
+            th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=12000", timeout=120)))
+            th.start()
+            n, _nodes = dev.wait_for(RB_CARD, 10)
+            card["line"] = n and n["text"]
+            card["png"] = dev.screencap("route-build-card")[0]
+            th.join(150)
+            code, body = res.get("r") or (None, None)
+            card["route"] = {"code": code, "error": (body or {}).get("error"), "message": ((body or {}).get("ui") or {}).get("message")}
+            n, _nodes = dev.wait_for(RB_STILL, 10)
+            card["still"] = n and n["text"]
+            card["pngWait"] = dev.screencap("route-build-card-wait")[0]
+            srv.call("POST", "/route/clear")
+
+        w = _rb_watch(dev, srv, on_running=route)
+        out["card"] = {**{k: v for k, v in card.items() if not k.startswith("png")}, "states": w["states"]}
+        out["frames"]["card"], out["frames"]["cardWait"] = card.get("png"), card.get("pngWait")
+        if not card.get("line") or not card.get("still"):
+            errors.append(f"(4) the card: {card}")
+
+        # (5) sent to the background mid-build: the notification stays and the build finishes
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
+        home = {}
+
+        def go_home(_b):
+            dev.shell("input", "keyevent", "KEYCODE_HOME")
+            time.sleep(2)
+            _, cpu = srv.call("GET", "/debug/cpu")
+            home["foreground"] = {k: ((cpu or {}).get("foreground") or {}).get(k) for k in ("started", "workAllowed", "notifiedWork")}
+
+        w = _rb_watch(dev, srv, on_running=go_home, shot="route-build-background")
+        out["background"] = {**w, **home}
+        out["frames"].update(w.pop("frames"))
+        if w["last"].get("state") != "done" or (home.get("foreground") or {}).get("started") is not False or len(w["counts"]) < 2:
+            errors.append(f"(5) in the background: {home} {w['states']} {w['counts']}")
+
+        # (6) a start without a screen: killed with a graph owed, the work run by JobScheduler, no activity
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
+        dead = {}
+
+        def kill(_b):
+            dev.shell("input", "keyevent", "KEYCODE_HOME")
+            time.sleep(1)
+            pid = debug.app_pid(exe, args.serial, pkg)
+            dev.shell("run-as", pkg, "kill", "-9", str(pid), check_ok=False)
+            time.sleep(3)
+            dead["pidBefore"], dead["pidAfterKill"] = pid, debug.app_pid(exe, args.serial, pkg)
+
+        _rb_watch(dev, srv, on_running=kill, stop_after=True, timeout=120)
+        time.sleep(2)
+        jobs = dev.shell("dumpsys", "jobscheduler", check_ok=False) or ""
+        ids = sorted(set(re.findall(r"JOB #u\d+a\d+/(\d+): \S+ " + re.escape(pkg) + r"/androidx\.work", jobs)))
+        dead["jobs"] = ids
+        for j in ids:
+            dev.shell("cmd", "jobscheduler", "run", "-f", pkg, j, check_ok=False)
+        time.sleep(12)
+        dead["pidAfterJob"] = debug.app_pid(exe, args.serial, pkg)
+        try:
+            srv = DebugServer(port, args.serial)
+
+            def bg_read():
+                _, rsm = srv.call("GET", "/areas/resume")
+                chain = (rsm or {}).get("chain") or {}
+                bw = chain.get("build") or {}
+                b = _rb_build(srv)
+                _, cpu = srv.call("GET", "/debug/cpu")
+                return {"buildState": b.get("state"), "buildArea": b.get("area"), "owed": [o.get("area") for o in b.get("owed") or []],
+                        "chainEnqueued": chain.get("enqueued"), "buildEnqueued": bw.get("enqueued"), "buildRunning": bw.get("running"),
+                        "buildRuns": bw.get("runs"), "lastOutcome": (bw.get("last") or {}).get("outcome"),
+                        "started": ((cpu or {}).get("foreground") or {}).get("started"), "notes": [t for _x, t in _rb_notes(dev)]}
+
+            dead["first"] = bg_read()
+            time.sleep(60)
+            dead["minuteLater"] = bg_read()
+        except Exception as e:
+            dead["read"] = f"{type(e).__name__}: {e}"
+        out["noScreen"] = dead
+        f, m = dead.get("first") or {}, dead.get("minuteLater") or {}
+        quiet = lambda x: x.get("buildState") in (None, "paused") and x.get("started") is False and not x.get("buildEnqueued") and not x.get("buildRunning") \
+            and not x.get("chainEnqueued") and not any(RB_LINE.match(t or "") for t in x.get("notes") or [])
+        if not dead.get("pidAfterJob") or not quiet(f) or not quiet(m) or f.get("buildRuns") != m.get("buildRuns"):
+            errors.append(f"(6) a start without a screen: {dead}")
+        srv = launch()
+        w = _rb_watch(dev, srv)
+        out["noScreenOpened"] = w
+        if w["last"].get("state") != "done":
+            errors.append(f"(6) opening the app did not build it: {w['last']}")
+
+        # (7) the network off: the build-only work builds; dropped during a download's build: handed over and finished
+        net = lambda on: [dev.shell("svc", k, "enable" if on else "disable", check_ok=False) for k in ("wifi", "data")]
+        try:
+            net(False)
+            time.sleep(3)
+            srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
+            w = _rb_watch(dev, srv)
+            out["offline"] = w
+            if w["last"].get("state") != "done":
+                errors.append(f"(7) offline: {w['last']}")
+            net(True)
+            time.sleep(5)
+            srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS * 2}")
+            code, again = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
+            drop = {}
+
+            def drop_net(_b):
+                net(False)
+                drop["at"] = _b.get("done")
+
+            w = _rb_watch(dev, srv, on_running=drop_net, timeout=600)
+            _, rsm = srv.call("GET", "/areas/resume")
+            chain = (rsm or {}).get("chain") or {}
+            out["networkDropped"] = {**w, **drop, "downloadRun": ((chain.get("last") or {}).get("outcome")),
+                                     "buildRun": (((chain.get("build") or {}).get("last") or {}).get("outcome"))}
+            if w["last"].get("state") != "done" or "handed" not in (out["networkDropped"]["downloadRun"] or ""):
+                errors.append(f"(7) the network dropped during the download's build: {out['networkDropped']}")
+        finally:
+            net(True)
+    except Exception as e:
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv = DebugServer(port, args.serial) if debug.app_pid(exe, args.serial, pkg) else launch()
+            srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+            srv.call("POST", "/route/clear")
+            if area:
+                srv.call("DELETE", f"/areas/{area}", timeout=120)
+            for row in _roads_rows(srv).get("rows") or []:  # the country's roads row a new area's tap queues (T434)
+                srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
+            if pack:
+                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
+            if found:
+                _restore_server(srv, found)
+        except Exception as e:
+            print(f"[ui] route-build-notified cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        dev.shell("svc", "wifi", "enable", check_ok=False)
+        dev.shell("svc", "data", "enable", check_ok=False)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    png = out["frames"].get("route-build-notification")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T473
 
 
 if __name__ == "__main__":
