@@ -92,7 +92,7 @@ and any missing or broken file are today's refusal. An allowed resume writes a n
 a `resume` line to `agents.tsv` (`docs/reference/agent-cost.md`). A new `Agent` call at HOLD, a
 verifier included, and a `Workflow` call are refused as before; a grant file is the owner's way.
 No policy key: a key needs the base's schema, so the rule is ADR 0038's departure row and the base
-gets a report (`docs/ideas/2026-11-26-for-the-base-a-resume-of-launched-work-passes-the-hold.md`).
+gets a report (`docs/ideas/2026-11-26-for-the-base-a-resume-of-launched-work-passes-the-hold.md`, filed by the base in Hatchery ef12e62 on 2026-12-08 and removed here).
 
 ### Updating
 
