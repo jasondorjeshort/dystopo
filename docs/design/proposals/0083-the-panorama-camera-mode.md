@@ -130,6 +130,15 @@ First step: step 0a (CameraX 1.5.3). Then pass 1 after T470, carrying the lens r
 
 Multiple choice, for the coordinator to ask; the first option of each is the proposed one, and none is decided here. Items 1 to 3 and 5 to 7 are needed before pass 1; 4 and 8 before pass 2; 9 before pass 3.
 
+**The owner's answers (2026-12-11)**, asked by multiple choice:
+- Item 1: (a), names and crest lines, no setting; pass 1b stays an offer.
+- Item 2: neither option as asked; the owner's words: "We want this to show just as the zoomed-out camera would, covering the whole screen (no cropped) but at whatever zoom that enforces." The coordinator's reading: the camera's whole frame at its widest zoom, as the phone's own camera shows it at 1x, not cropped to the plot's box; the drawing's field of view is set by the camera's, not by the zoom controls. That is (b)'s framing, sized to the screen; where the frame's shape and the screen's differ, the strips are item 3's.
+- Item 3: not asked; (a), black, built in alpha (ADR 0031), the owner adjusts.
+- Item 5: (b), the Camera button shown only while following.
+- Item 6: not asked; (a), the zoom buttons leave and the pinch does nothing while the camera is on, which the owner's "at whatever zoom that enforces" also reads as.
+- Item 7: (a), "Dystopo uses the camera to show the view behind the names. The view stays on this phone unless you save or share a picture."
+- Items 4, 8 and 9: asked before passes 2 and 3.
+
 1. **The look over the camera.** (a) Names and crest lines, no fills, no setting; a three-way setting offered as pass 1b once pass 1 has been seen. (b) The three-way synced setting in pass 1 (Names only, Names and crest lines as the default, Names and shaded land). (c) Names only at first; lines added if they are missed.
 2. **The live view's framing.** (a) Fill the plot's box, cropped: about 35 degrees across upright, 70 on its side. (b) Fit the whole frame in the box, a smaller image with the drawing running on past its edges: about 55 degrees across upright. (c) Fill, with a control that switches to fit.
 3. **The strips outside the plot's box** (under the bars, beside a cutout). (a) Black. (b) The frame's edge blurred into them. (c) The camera runs under the bars and the lens takes a centre offset (more code; the same registration if done right).
