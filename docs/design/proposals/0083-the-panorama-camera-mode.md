@@ -1,7 +1,7 @@
 # 0083. The Panorama's camera mode, cut into passes
 
 Date: 2026-12-11
-Status: revised after the critic's review (`0083-critic-review.md`: 1 blocking, 6 serious, 5 minor; every objection answered under "Critic's objections and responses", none left unresolved), awaiting the ADR; what humans see and touch waits on the owner ("Open items for the owner")
+Status: promoted to ADR 0083 (2026-12-11, `../decisions/0083-the-panoramas-camera-mode-in-passes.md`; revised on the critic's 12 objections, `0083-critic-review.md`; the owner answered items 1 to 3 and 5 to 7, and the answer to item 2, the camera's whole frame fitted and not filled, replaces this text's fill, its 35 degrees and the picture's shared crop as the ADR says; items 4, 8 and 9 are asked before passes 2 and 3)
 
 ## Question
 
