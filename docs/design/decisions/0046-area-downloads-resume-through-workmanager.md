@@ -123,8 +123,9 @@ it's ongoing."; ADR 0071's record line). Item 1's one unique work gains a second
   builds the held areas' graphs still owed.
 - Any stop of that run (the constraint, a tap's `REPLACE`, the system) hands the build to `area-graph-build`: no network
   constraint (the build needs none), `KEEP`, its own notification id. Asked at an opening and by a route request too.
-- Refused the foreground (started off the screen) it ends with success and no follow-up: no retry, no chain, so no process
-  is woken again for it; the next opening or route asks again. While a download's run is active in the process it ends at
+- In a process the system started for it with no screen (after a kill or a reboot), or refused the foreground (started off
+  the screen), it ends with success and no follow-up: no retry, no chain, so no process is woken again for it; the next
+  opening or route asks again. While a download's run is active in the process it ends at
   once (that run builds after its downloads).
 - The build runs only on screen or under the notification (`Foreground.blockForWork()`, ADR 0071 rules 1 and 3).
   `GET /areas/resume` `chain.build` is its state.

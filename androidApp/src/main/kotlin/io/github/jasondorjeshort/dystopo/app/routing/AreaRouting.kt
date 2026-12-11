@@ -353,10 +353,18 @@ object AreaRouting {
      * T473: the small file beside an area's graph staging, `<id>-graph.mark` ([MARK_SUFFIX]): the area's [stamp] ([stampOf]) and
      * what happened at it, [BUILT] (the graph is current: the next start needs no scan), [CANCELLED] (the user's Cancel: no start
      * restarts it until a route asks or the row's Build) or [REFUSED] (the heap guard can never fit it, or refused a partition
-     * mid-build: no start runs it again). A mark at another stamp says nothing ([graphNeeded]). Derived data, not a record format.
+     * mid-build: no start runs it again). A mark at another stamp says nothing ([graphNeeded]); a cancel or refusal holds while the
+     * area's content is the same ([holds]). Derived data, not a record format.
      */
     data class BuildMark(val stamp: String, val word: String) {
         fun text(): String = "$stamp\n$word\n"
+
+        /**
+         * Whether this mark keeps [r]'s build from running: a [CANCELLED] or [REFUSED] mark at [r]'s content ([contentOf]: its id,
+         * versions and tiles), so an automatic refresh that only re-times or re-counts the area keeps the user's Cancel; new
+         * versions or tiles clear it. Pure.
+         */
+        fun holds(r: Areas.Record): Boolean = (word == CANCELLED || word == REFUSED) && contentOf(stamp) == contentOf(stampOf(r))
 
         companion object {
             const val BUILT = "built"
@@ -374,6 +382,9 @@ object AreaRouting {
 
     const val MARK_SUFFIX = "-graph.mark"
 
+    /** T473, pure: a [stampOf] stamp without its bytes and download time (`<id>|<versions>|<tiles>`): what a [BuildMark] that holds compares. */
+    fun contentOf(stamp: String): String = stamp.substringBeforeLast(':').substringBeforeLast(':')
+
     /** T473: what is on storage for one area's graph: the file, and its mark ([BuildMark]) if any. */
     data class GraphFiles(val graph: Boolean, val mark: BuildMark?)
 
@@ -383,13 +394,14 @@ object AreaRouting {
     /**
      * T473, pure (`GraphNeededTest`): of [records] (the areas kept as tiles), those whose graph is owed, in order: the file
      * absent (`missing`), or no [BuildMark.BUILT] at the area's stamp ([stampOf]; `stale`). None for an area marked
-     * [BuildMark.CANCELLED] or [BuildMark.REFUSED] at its stamp; a mark at another stamp is as none (cleared by the new stamp).
+     * [BuildMark.CANCELLED] or [BuildMark.REFUSED] at its content ([BuildMark.holds]: the stamp less its bytes and time, so an
+     * automatic refresh that changes neither versions nor tiles keeps it); any other mark at another stamp is as none.
      */
     fun graphNeeded(records: List<Areas.Record>, files: Map<String, GraphFiles>): List<Owed> = records.mapNotNull { r ->
         val f = files[r.id] ?: GraphFiles(false, null)
         val mark = f.mark?.takeIf { it.stamp == stampOf(r) }
         when {
-            mark?.word == BuildMark.CANCELLED || mark?.word == BuildMark.REFUSED -> null
+            f.mark?.holds(r) == true -> null
             !f.graph -> Owed(r.id, "missing")
             mark?.word != BuildMark.BUILT -> Owed(r.id, "stale")
             else -> null
@@ -519,7 +531,7 @@ object AreaRouting {
     fun buildJson(app: DystopoApp): Map<String, Any?> {
         val s = lastBuild
         val records = runCatching { AreaTiles.areas() }.getOrDefault(emptyList())
-        val marks = records.mapNotNull { r -> readMark(app, r.id)?.let { m -> linkedMapOf("area" to r.id, "name" to r.name, "mark" to m.word, "current" to (m.stamp == stampOf(r))) } }
+        val marks = records.mapNotNull { r -> readMark(app, r.id)?.let { m -> linkedMapOf("area" to r.id, "name" to r.name, "mark" to m.word, "current" to (m.stamp == stampOf(r) || m.holds(r))) } }
         val base: Map<String, Any?> = if (s != null) linkedMapOf("area" to s.record.id, "name" to s.record.name, "done" to s.done, "of" to s.total, "state" to buildWord(s))
         else marks.firstOrNull { it["current"] == true && it["mark"] != BuildMark.BUILT }?.let { linkedMapOf("area" to it["area"], "name" to it["name"], "done" to null, "of" to null, "state" to it["mark"]) }
             ?: linkedMapOf("area" to null, "state" to null)
@@ -537,7 +549,7 @@ object AreaRouting {
             val word = when {
                 s != null && s.busy && s.status != "loading" -> if (s.status == "paused") "paused" else "running"
                 s != null && s.status == "cancelled" -> "cancelled"
-                s == null || !s.busy -> readMark(app, r.id)?.takeIf { it.word == BuildMark.CANCELLED && it.stamp == stampOf(r) }?.let { "cancelled" }
+                s == null || !s.busy -> readMark(app, r.id)?.takeIf { it.word == BuildMark.CANCELLED && it.holds(r) }?.let { "cancelled" }
                 else -> null
             } ?: continue
             out[r.id] = io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.RouteBuild(word, s?.done ?: 0, s?.total ?: 0)

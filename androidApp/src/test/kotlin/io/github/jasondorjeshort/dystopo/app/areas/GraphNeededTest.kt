@@ -79,6 +79,19 @@ class GraphNeededTest {
     }
 
     @Test
+    fun aRefreshThatOnlyRetimesTheAreaKeepsTheCancel() {
+        // The opening's automatic refresh re-runs a whole area: its time and bytes change, its versions and tiles do not.
+        val before = record("a0001")
+        val refreshed = before.copy(bytes = before.bytes + 4096, downloadMs = 7_500L)
+        for (word in listOf(BuildMark.CANCELLED, BuildMark.REFUSED)) {
+            assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(refreshed), mapOf("a0001" to GraphFiles(false, BuildMark(stamp(before), word)))), word)
+        }
+        // A graph marked built at the old time is still checked again (its header's fingerprint decides, cheaply).
+        assertEquals(listOf(AreaRouting.Owed("a0001", "stale")), AreaRouting.graphNeeded(listOf(refreshed), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(before), BuildMark.BUILT)))))
+        assertEquals("a0001|" + AreaRouting.contentOf(stamp(before)).substringAfter('|'), AreaRouting.contentOf(stamp(refreshed)))
+    }
+
+    @Test
     fun eachAreaIsJudgedOnItsOwnInOrder() {
         val a = record("a0001")
         val b = record("a0002")

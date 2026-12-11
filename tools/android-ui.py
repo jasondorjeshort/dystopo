@@ -8964,6 +8964,8 @@ def route_build_notified_step(dev, args):
         area = ((started or {}).get("download") or {}).get("id")
         if code not in (200, 202) or not area:
             return fail(f"POST /areas/download: {code} {started}")
+        # a graph left by an earlier run's area of the same id (removed areas' graphs are swept lazily) would be current: drop it
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}")
         deadline = time.time() + 600
         while time.time() < deadline:
             _, dl = srv.call("GET", "/areas/download")
@@ -9077,6 +9079,7 @@ def route_build_notified_step(dev, args):
             errors.append(f"(5) in the background: {home} {w['states']} {w['counts']}")
 
         # (6) a start without a screen: killed with a graph owed, the work run by JobScheduler, no activity
+        srv = launch()  # on screen, so the build runs under its notification until the kill (off the screen the ask is refused)
         srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
         dead = {}
 
@@ -9086,41 +9089,62 @@ def route_build_notified_step(dev, args):
             pid = debug.app_pid(exe, args.serial, pkg)
             dev.shell("run-as", pkg, "kill", "-9", str(pid), check_ok=False)
             time.sleep(3)
-            dead["pidBefore"], dead["pidAfterKill"] = pid, debug.app_pid(exe, args.serial, pkg)
+            dead["pidBefore"] = pid
 
         _rb_watch(dev, srv, on_running=kill, stop_after=True, timeout=120)
         time.sleep(2)
-        jobs = dev.shell("dumpsys", "jobscheduler", check_ok=False) or ""
-        ids = sorted(set(re.findall(r"JOB #u\d+a\d+/(\d+): \S+ " + re.escape(pkg) + r"/androidx\.work", jobs)))
-        dead["jobs"] = ids
-        for j in ids:
-            dev.shell("cmd", "jobscheduler", "run", "-f", pkg, j, check_ok=False)
+        # `JOB androidx.work.systemjobscheduler:u0a209/73: 2aeabb8 @...@<pkg>/androidx.work...` (API 35; the namespace before the uid)
+        work_jobs = lambda: sorted(set(re.findall(r"JOB (?:(\S+):)?u\d+a\d+/(\d+): \S+ \S*" + re.escape(pkg) + r"/androidx\.work", dev.shell("dumpsys", "jobscheduler", check_ok=False) or "")))
+        dead["pidAfterKill"] = debug.app_pid(exe, args.serial, pkg)
+        dead["jobs"] = work_jobs()
+        for ns, j in dead["jobs"]:  # the work's job run with no activity (the system may already have restarted the process for it)
+            dev.shell("cmd", "jobscheduler", "run", "-f", *(["-n", ns] if ns else []), pkg, j, check_ok=False)
+        if dead["jobs"]:
+            dead["startedBy"] = "the work's job"
+        elif dead["pidAfterKill"]:
+            dead["startedBy"] = "the system (the killed run's services restarted)"
+        else:  # no job left to run: WorkManager's diagnostics receiver starts the process with no activity; its start runs the unfinished work
+            dev.shell("am", "broadcast", "-a", "androidx.work.diagnostics.REQUEST_DIAGNOSTICS", "-p", pkg, check_ok=False)
+            dead["startedBy"] = "a broadcast (no job left)"
         time.sleep(12)
         dead["pidAfterJob"] = debug.app_pid(exe, args.serial, pkg)
-        try:
-            srv = DebugServer(port, args.serial)
 
-            def bg_read():
-                _, rsm = srv.call("GET", "/areas/resume")
-                chain = (rsm or {}).get("chain") or {}
-                bw = chain.get("build") or {}
-                b = _rb_build(srv)
-                _, cpu = srv.call("GET", "/debug/cpu")
-                return {"buildState": b.get("state"), "buildArea": b.get("area"), "owed": [o.get("area") for o in b.get("owed") or []],
-                        "chainEnqueued": chain.get("enqueued"), "buildEnqueued": bw.get("enqueued"), "buildRunning": bw.get("running"),
-                        "buildRuns": bw.get("runs"), "lastOutcome": (bw.get("last") or {}).get("outcome"),
-                        "started": ((cpu or {}).get("foreground") or {}).get("started"), "notes": [t for _x, t in _rb_notes(dev)]}
+        def bg_read():
+            # the device's side (no app needed): the process, its notifications, its pending work jobs; then the app's own if it runs
+            x = {"pid": debug.app_pid(exe, args.serial, pkg), "notes": [t for _x, t in _rb_notes(dev)], "jobs": work_jobs()}
+            if x["pid"]:
+                try:
+                    s2 = DebugServer(port, args.serial)
+                    _, rsm = s2.call("GET", "/areas/resume")
+                    chain = (rsm or {}).get("chain") or {}
+                    bw = chain.get("build") or {}
+                    b = _rb_build(s2)
+                    _, cpu = s2.call("GET", "/debug/cpu")
+                    x.update({"buildState": b.get("state"), "owed": [o.get("area") for o in b.get("owed") or []],
+                              "chainEnqueued": chain.get("enqueued"), "buildEnqueued": bw.get("enqueued"), "buildRunning": bw.get("running"),
+                              "buildRuns": bw.get("runs"), "lastOutcome": (bw.get("last") or {}).get("outcome"),
+                              "started": ((cpu or {}).get("foreground") or {}).get("started")})
+                except Exception as e:
+                    x["read"] = f"{type(e).__name__}: {e}"
+            return x
 
+        until = time.time() + 90  # WorkManager runs the unfinished work some seconds after the process starts
+        while True:
             dead["first"] = bg_read()
-            time.sleep(60)
-            dead["minuteLater"] = bg_read()
-        except Exception as e:
-            dead["read"] = f"{type(e).__name__}: {e}"
+            if dead["first"].get("lastOutcome") or time.time() > until or not dead["first"].get("pid"):
+                break
+            time.sleep(5)
+        time.sleep(60)
+        dead["minuteLater"] = bg_read()
         out["noScreen"] = dead
-        f, m = dead.get("first") or {}, dead.get("minuteLater") or {}
-        quiet = lambda x: x.get("buildState") in (None, "paused") and x.get("started") is False and not x.get("buildEnqueued") and not x.get("buildRunning") \
-            and not x.get("chainEnqueued") and not any(RB_LINE.match(t or "") for t in x.get("notes") or [])
-        if not dead.get("pidAfterJob") or not quiet(f) or not quiet(m) or f.get("buildRuns") != m.get("buildRuns"):
+        f, m = dead["first"], dead["minuteLater"]
+        quiet = lambda x: x.get("buildState") in (None, "paused") and x.get("started") in (None, False) and not x.get("buildRunning") \
+            and not x.get("chainEnqueued") and not any((t or "").startswith("Building routes") for t in x.get("notes") or [])
+        refused = "start without a screen" in (f.get("lastOutcome") or "") or not f.get("buildRuns")
+        # a minute later nothing is left to run: no work job, nothing enqueued (the first read may still see WorkManager's own job settle)
+        settled = not m.get("jobs") and not m.get("buildEnqueued")
+        if not dead.get("pidBefore") or not dead["pidAfterJob"] or not refused or not quiet(f) or not quiet(m) or not settled \
+                or (f.get("buildRuns") is not None and m.get("buildRuns") is not None and f.get("buildRuns") != m.get("buildRuns")):
             errors.append(f"(6) a start without a screen: {dead}")
         srv = launch()
         w = _rb_watch(dev, srv)
@@ -9140,7 +9164,7 @@ def route_build_notified_step(dev, args):
                 errors.append(f"(7) offline: {w['last']}")
             net(True)
             time.sleep(5)
-            srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS * 2}")
+            srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS * 2}")  # owed again, not asked: the download's run builds it
             code, again = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
             drop = {}
 

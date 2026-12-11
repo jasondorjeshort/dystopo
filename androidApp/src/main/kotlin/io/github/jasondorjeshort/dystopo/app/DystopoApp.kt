@@ -57,6 +57,7 @@ class DystopoApp : Application() {
         StartupTrace.mark("DystopoApp.onCreate")
         super.onCreate()
         instance = this
+        io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker.clearStaleForeground(this) // T473 (ADR 0071 rule 7): a start with no screen leaves no ended run's notification up
         AppLaunch.install(this, SystemClock.elapsedRealtimeNanos())
         StartupRoutes.stallPoint("appOnCreate")
         val launch = AppLaunch.runner
