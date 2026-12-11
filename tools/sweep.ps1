@@ -125,11 +125,17 @@
 # second build overwrites androidApp\build\outputs\apk\release.
 # and writes out\sweep-<date>\: steps.tsv, each part's log and JSON, summary.json and sheet.png (a contact
 # sheet of the contact sheets) through tools/sweep-summary.py. Exit 1 when any part failed.
+# T481 (ADR 0024's amendment of 2026-12-11): exit 0 when the only reds are known-red parts (tools/sweep-known.json, -KnownFile)
+# and flaked ones (the device tour's timing flake: run 1 at most 1.5x its budget, run 2 clean), 1 on a product red, 3 on tool
+# reds alone (a part's ceiling, a guard stop, an emulator gone, a device-class line, a harness error, the diff); summary.json's
+# `verdict`, `kind` per red part and the sheet's first line say which. A tool-red sweep does not publish: its tool-red parts
+# are rerun as the counted rerun (-Only <parts> -RerunOf <this folder>).
 # T259: with -Prev <previous sweep folder>, then tools/sweep-diff.py: changes.png (the changed screenshots before and
 # after, with the differing pixels in red; -First <screen names> puts the owner's first) and changes.json, and the
 # count in summary.json's `changes`. -SummaryOnly -Out <existing sweep folder> -Prev <folder> redoes just those steps.
 # T288: the diff is the step `diff` in steps.tsv; a -First name that matches no frame of either sweep turns the sweep red
-# (changes.firstMissing, `diff` failed in summary.json, exit 1) until the name is corrected or a step opens that screen.
+# (changes.firstMissing, `diff` failed in summary.json; T481: a tool red, exit 3) until the name is corrected or a step opens
+# that screen; T481: a name met only in frames T295 left out is changes.firstLeftOut, a note.
 # T289: with -Prev and a route-sheet folder, tools/route-diff.py diff runs before the summary: route-changes.png (each
 # changed route's old and new picture side by side with the figures and their differences, then the new routes) and
 # route-changes.json; summary.json's routeSheet has the counts (changed, new, skipped, removed). A changed route only shows.
@@ -269,6 +275,9 @@ param(
     [string]$InjectHang = '',
     # T81: known defects (filed follow-ups) the android-ui.py parts report without failing; '' for none.
     [string]$Known = '', # T91: overlap:search/Settings fixed (the map chips cap their font scale at 1.3)
+    # T481: the known reds sweep-summary.py reads (a failed step whose error matches an entry reads known-red, not red);
+    # relative to the checkout or absolute. -Known above stays as it was, android-ui.py's per-step keys, beside it.
+    [string]$KnownFile = 'tools\sweep-known.json',
     # T259: the previous sweep's folder (relative to the checkout, or absolute: it is only read). After the summary,
     # tools/sweep-diff.py pairs every screenshot with its namesake there and writes changes.png and changes.json into
     # -Out; summary.json gets `changes` (the count and the paths). -First names the screens the merge bodies flag for
@@ -357,6 +366,21 @@ $ceilings['a11y'] = 1200
 # screens at 6 to 18 s), and the part timed out at 1200 s on its last screen: 1800 s.
 $ceilings['a11y'] = 1800
 # end T360
+# T481: the a11y part's ceiling per machine (the label DYSTOPO_MACHINE or machine.local.json gives, as the startup part's
+# budget): wave 55's a11y took 1538 s against 1800 on dorje-pc and timed out once, so 2400 s there; any other PC keeps 1800.
+$a11yCeilingByMachine = @{ 'dorje-pc' = 2400 }
+$machineLabel = "$env:DYSTOPO_MACHINE".Trim()
+if (-not $machineLabel) {
+    $labelRoots = @($repo)
+    $cd = (& git -C $repo rev-parse --path-format=absolute --git-common-dir 2>$null)
+    if ($cd) { $labelRoots += (Split-Path -Parent ($cd.Trim() -replace '/', '\')) }
+    foreach ($root in $labelRoots) {
+        $mf = Join-Path $root 'machine.local.json'
+        if (-not $machineLabel -and (Test-Path -LiteralPath $mf)) { try { $machineLabel = "$((Get-Content -Raw -LiteralPath $mf | ConvertFrom-Json).machine)".Trim() } catch { } }
+    }
+}
+if ($machineLabel -and $a11yCeilingByMachine.ContainsKey($machineLabel)) { $ceilings['a11y'] = $a11yCeilingByMachine[$machineLabel] }
+# end T481
 # T339: two-maps took 86 to 154 s in six runs on the implementer's emulator with the fixture already built (each view
 # waits up to 30 s; the online horizon outside both maps took 15 to 47 s), and a build of the four archives adds about
 # 140 s; 1500 s leaves room for a first build in a fresh checkout and a loaded emulator.
@@ -498,7 +522,9 @@ function Write-Summary {
         & python -I (Join-Path $repo 'tools\route-diff.py') diff $Prev $Out --channel $Channel | Out-Host
         if ($LASTEXITCODE -ne 0) { Write-Host "[sweep] route-diff.py failed (exit $LASTEXITCODE); see route-changes.json" }
     }
-    & python -I (Join-Path $repo 'tools\sweep-summary.py') $Out --channel $Channel | Out-Host
+    # T481: the known file (-KnownFile) for the known-red parts; the summary's exit is 0, 1 on a product red, 3 on tool reds alone.
+    $knownPath = if ([IO.Path]::IsPathRooted($KnownFile)) { $KnownFile } else { Join-Path $repo $KnownFile }
+    & python -I (Join-Path $repo 'tools\sweep-summary.py') $Out --channel $Channel --known-file $knownPath | Out-Host
     $code = $LASTEXITCODE
     if ($Prev) {
         $diffArgs = @('-I', (Join-Path $repo 'tools\sweep-diff.py'), $Prev, $Out, '--channel', $Channel)
@@ -553,7 +579,12 @@ function Write-Summary {
         }
         if ($diffCode -ne 0) { Write-Host "[sweep] sweep-diff.py failed (exit $diffCode): $diffNote" }
         Set-DiffLine "$diffCode" ((Get-Date) - $d0).TotalSeconds $diffNote
-        if ($diffCode -ne 0 -and "$code" -eq '0') { $code = $diffCode }
+        # T481: the diff never turns a sweep product-red: sweep-diff.py judged the summary again with its part in (a red
+        # diff is a tool red), so the summary's own exit is the sweep's; unread, a red diff alone gives 3.
+        $judged = $null
+        try { $judged = (Get-Content -Raw -LiteralPath (Join-Path $Out 'summary.json') | ConvertFrom-Json).exit } catch { }
+        if ($null -ne $judged -and "$judged" -match '^\d+$') { $code = [int]$judged }
+        elseif ($diffCode -ne 0 -and "$code" -eq '0') { $code = 3 }
     }
     $code
 }

@@ -1,0 +1,16 @@
+{
+  "about": "T481: the known reds tools/sweep-summary.py reads (tools/sweep.ps1 -KnownFile). A failed step whose error matches an entry's signature (a regex searched in the step's error, and every bound on a named group's figure: `value`, its first number, or `spread`, its largest number less its smallest) reads known-red, not red, while its finding is in the checkout and this sweep's wave is at most `until`. Entries are the coordinator's alone (ADR 0024's amendment of 2026-12-11); each is named in the release notes' known limits, and is struck when its fix lands or renewed with a later `until` by the coordinator.",
+  "entries": [
+    {
+      "id": "sky-agree-flying-spread",
+      "part": "features-sky",
+      "step": "sky-agree",
+      "signature": {
+        "error": "^sky-agree: Flying: /agree undocumented .*elevationM: \\{(?P<elevations>[^}]*)\\}",
+        "bounds": [{"group": "elevations", "measure": "spread", "max": 3.5}]
+      },
+      "finding": "docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md",
+      "until": 58
+    }
+  ]
+}

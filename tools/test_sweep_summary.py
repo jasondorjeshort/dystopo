@@ -397,4 +397,123 @@ finally:
     shutil.rmtree(d, ignore_errors=True)
 # end T454
 
+# T481: the gate. A known signature matched reads known-red (exit 0); another signature, a missing finding and an expired
+# entry stay red; the device tour's 1.3x timing flake passes with `flaked` (in retries.json once) and a 1.6x one, or an
+# assertion, stays red; tool reds alone exit 3, a product red 1; the sheet's first line says which.
+d = tempfile.mkdtemp(prefix="t481-summary-")
+try:
+    import subprocess, sys
+    repo = os.path.join(d, "repo")
+    os.makedirs(os.path.join(repo, "docs", "findings"))
+    with open(os.path.join(repo, "docs", "findings", "2026-12-05-sky.md"), "w", encoding="utf-8") as f:
+        f.write("finding\n")
+    entry = {"id": "sky-spread", "part": "features-sky", "step": "sky-agree", "finding": "docs/findings/2026-12-05-sky.md", "until": 58,
+             "signature": {"error": r"^sky-agree: Flying: /agree undocumented .*elevationM: \{(?P<elevations>[^}]*)\}",
+                           "bounds": [{"group": "elevations", "measure": "spread", "max": 3.5}]}}
+    known_file = os.path.join(d, "sweep-known.json")
+    with open(known_file, "w", encoding="utf-8") as f:
+        json.dump({"entries": [entry]}, f)
+
+    def sky(readout):
+        return {"ok": False, "exit": "1", "steps": {"install-map": True, "sky-agree": False, "alive": True},
+                "error": f"sky-agree: Flying: /agree undocumented [\"elevationM: {{'horizon': 246, 'panorama': 246, 'readout': {readout}}}\"] (readoutZoom 14)"}
+
+    def judged(parts, wave=56, entries=(entry,), err=None):
+        out = {"parts": json.loads(json.dumps(parts)), "failed": []}
+        return summary.judge(d, out, list(entries), err, wave, repo)
+
+    # The real repo's file holds the sky-agree entry with its finding (the first entry, by the task).
+    real, err = summary.load_known(summary.KNOWN_FILE)
+    assert err is None and real[0]["part"] == "features-sky" and real[0]["step"] == "sky-agree", (real, err)
+    assert os.path.isfile(os.path.join(summary.REPO, real[0]["finding"])), real[0]
+
+    # Matched: spread 3.1 m within 3.5.
+    s = judged({"features-sky": sky(249.1), "check": {"ok": True}})
+    p = s["parts"]["features-sky"]
+    assert (s["verdict"], s["exit"], s["ok"], s["knownRed"], s["failed"]) == ("green", 0, True, ["features-sky"], []), s
+    assert p["state"] == "known-red" and p["kind"] == "product" and p["known"]["finding"] == entry["finding"], p
+    assert p["known"]["measured"] == {"elevations.spread": 3.1} and list(s["parts"])[0] == "features-sky", p
+    assert summary.head_line(s) == "GREEN (exit 0): known-red: features-sky", summary.head_line(s)
+    # A different signature: the spread over its bound, or another error in the same step: red, with the reason.
+    for bad, why in ((sky(250.0), "over its bound 3.5"),
+                     ({**sky(249.1), "error": "sky-agree: Rainier: /agree undocumented (none)"}, "does not match")):
+        s = judged({"features-sky": bad})
+        p = s["parts"]["features-sky"]
+        assert (s["verdict"], s["exit"], s["productRed"], p["state"]) == ("product-red", 1, ["features-sky"], "red"), s
+        assert why in p["knownMiss"], p
+    # Another step red beside the known one: red (a known entry covers one step).
+    two = sky(249.1)
+    two["steps"]["alive"] = False
+    assert judged({"features-sky": two})["exit"] == 1
+    # Expired (the sweep's wave past `until`), an unknown wave, a finding not in the checkout: red.
+    s = judged({"features-sky": sky(249.1)}, wave=59)
+    assert s["exit"] == 1 and "expired (until wave 58" in s["parts"]["features-sky"]["knownMiss"], s
+    assert judged({"features-sky": sky(249.1)}, wave=None)["exit"] == 1
+    assert "not in the checkout" in judged({"features-sky": sky(249.1)}, entries=({**entry, "finding": "docs/findings/none.md"},))["parts"]["features-sky"]["knownMiss"]
+    # An unreadable known file: every known-red reads red.
+    assert summary.judge(d, {"parts": {"features-sky": sky(249.1)}, "failed": []}, [], "bad file", 56, repo)["exit"] == 1
+    # The wave: --wave, else the folder's -w<n>.
+    assert summary.sweep_wave("x/sweep-20261209-w56") == 56 and summary.sweep_wave("x/sweep-20261209-w56-rerunA") == 56
+    assert summary.sweep_wave("x/whatever", 57) == 57
+
+    # The device tour: run 1 failed on timing only, run 2 clean.
+    sw = os.path.join(d, "sweep-flake")
+    os.makedirs(os.path.join(sw, "device"))
+    open(os.path.join(sw, "device", "tour1-sheet.png"), "wb").close()  # a picture, so the sheet is written
+
+    def tours(max_ms, checks=("settled",), run2_ok=True):
+        view = {"label": "mowich-lake-z14", "ok": False, "checks": {"style": True, **{c: False for c in checks}},
+                "contours": {"maxMs": max_ms}}
+        r1 = {"ok": False, "contourBudgetMs": 1000.0, "glyphs": {"ok": True}, "cardsStep": {"ok": True}, "viewsOk": 9, "viewsTotal": 10,
+              "views": [{"label": "a", "ok": True, "checks": {}}, view]}
+        r2 = {"ok": run2_ok, "contourBudgetMs": 1000.0, "glyphs": {"ok": True}, "viewsOk": 10 if run2_ok else 9, "viewsTotal": 10, "views": []}
+        for n, r in ((1, r1), (2, r2)):
+            with open(os.path.join(sw, "device", f"tour{n}.json"), "w", encoding="utf-8") as f:
+                json.dump(r, f)
+
+    def tour_steps(extra=""):
+        with open(os.path.join(sw, "steps.tsv"), "w", encoding="utf-8") as f:
+            f.write("check\t0\t10\t\ndevice-tour\t1\t1463.2\trun 1; run 2\n" + extra)
+        for name in ("retries.json", "summary.json"):
+            if os.path.exists(os.path.join(sw, name)):
+                os.remove(os.path.join(sw, name))
+        r = subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-summary.py"), sw, "--no-sheet", "--known-file", known_file,
+                            "--wave", "56"], capture_output=True, text=True, timeout=120)
+        with open(os.path.join(sw, "summary.json"), encoding="utf-8") as f:
+            return r.returncode, json.load(f)
+
+    tours(1300.0)  # 1.3x
+    code, s = tour_steps()
+    p = s["parts"]["device-tour"]
+    assert (code, s["verdict"], s["flaked"], s["failed"], p["ok"], p["state"]) == (0, "green", ["device-tour"], [], True, "flaked"), (code, s)
+    assert p["flaked"]["views"][0]["ratio"] == 1.3 and p["flaked"]["cleanRun"] == 2 and "kind" not in p, p
+    assert [r["reason"] for r in s["retried"]] == ["timing-flake"] and s["retried"][0]["flaked"], s["retried"]
+    subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-summary.py"), sw, "--no-sheet", "--known-file", known_file], capture_output=True)
+    with open(os.path.join(sw, "retries.json"), encoding="utf-8") as f:
+        assert len(json.load(f)) == 1, "a flake is recorded once, however often the summary is written"
+    with open(os.path.join(sw, "sheet.html"), encoding="utf-8") as f:
+        html_text = f.read()
+    assert "GREEN (exit 0): flaked: device-tour" in html_text and "flaked: run 1 over by at most 1.5x" in html_text, html_text[:600]
+    # 1.6x, an assertion beside the timing, or run 2 not clean: red, a product red, exit 1, no retries.json line.
+    for args in ((1600.0,), (1300.0, ("settled", "labels")), (1300.0, ("settled",), False)):
+        tours(*args)
+        code, s = tour_steps()
+        assert (code, s["verdict"], s["failed"], s["parts"]["device-tour"]["kind"]) == (1, "product-red", ["device-tour"], "product"), (args, s)
+        assert not os.path.exists(os.path.join(sw, "retries.json")), args
+
+    # Tool reds alone exit 3: a part's ceiling, a guard stop, a device-class line, the diff; with a product red, 1.
+    tours(1300.0)
+    code, s = tour_steps("a11y\ttimeout\t1800\tthe part's ceiling\nupgrade\tguard-stop\t50\temulator-5640 guard stopped it\n"
+                         "network\t1\t20\tadb: device offline\ndiff\t2\t5\terror: x\n")
+    assert (code, s["verdict"], s["exit"], sorted(s["toolRed"]), s["productRed"]) == (3, "tool-red", 3, ["a11y", "diff", "network", "upgrade"], []), (code, s)
+    assert s["parts"]["a11y"]["toolReason"] == "timeout" and s["parts"]["network"]["toolReason"].startswith("device-offline"), s["parts"]
+    with open(os.path.join(sw, "sheet.html"), encoding="utf-8") as f:
+        assert "TOOL RED only (exit 3, rerun these parts)" in f.read()
+    code, s = tour_steps("a11y\ttimeout\t1800\t\nroutes\t1\t20\t\n")
+    assert (code, s["verdict"], s["productRed"], s["toolRed"]) == (1, "product-red", ["routes"], ["a11y"]), (code, s)
+    assert summary.head_line(s).startswith("PRODUCT RED (exit 1): routes; tool red: a11y"), summary.head_line(s)
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+# end T481
+
 print("test_sweep_summary: ok")

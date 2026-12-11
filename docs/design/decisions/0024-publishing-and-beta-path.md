@@ -1,7 +1,7 @@
 # 0024. Publishing: an alpha after every green sweep on GitHub Releases; beta on Google Play
 
 Date: 2026-10-10 (publishing), 2026-10-11 (universal APK only, beta path)
-Status: accepted (owner's policy; amended 2026-11-29: the gate after a fix)
+Status: accepted (owner's policy; amended 2026-11-29: the gate after a fix; 2026-12-11: known reds, flakes and tool reds)
 
 Record: the "Publishing (owner's policy, 2026-10-10)" paragraph that was in `CLAUDE.md` (now the
 `release` skill, `.claude/skills/release/SKILL.md`); `docs/TASKS.md` › Owner actions (releases, beta
@@ -78,3 +78,29 @@ hours each), except where the coordinator ruled by hand (T394). From wave 51 (T4
 - The release's record is the red sweep's folder and the rerun's (or reruns'), each named in the log entry; the
   before-and-after sheet comes from the rerun's summary with `-Prev` when the app changed, else from the first sweep's.
 - The coordinator still rules on a set by hand when the tool is wrong, and says so in the log entry.
+
+## Amendment 2026-12-11: a sweep is red only for a new product fault
+
+The owner, 2026-12-09, releasing over wave 56's red: "Running a 4 hour sweep only to fail on a minor detail or crashed
+tool isn't sustainable." Wave 56's 202-minute close was red on a timing flake (one contour tile at 1152 ms against
+1000, the second device tour run 10/10), the known sky-agree spread (finding
+`docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`) and a `-First` name whose frames
+the diff had left out; wave 55's on the same known red, a timed-out `a11y` and an emulator network fault. Decided in
+T481 (the critic's objection 8 of wave 57's review, from the owner's words):
+
+- **Known reds.** `tools/sweep-known.json` lists known faults: a part, a step, a signature (a regex on the step's error
+  and numeric bounds, such as the sky-agree spread at most 3.5 m), the finding and an `until` wave. A failed step whose
+  error matches an entry with its finding in the checkout and `until` not passed reads `known-red`; another signature,
+  a missing finding or an expired entry stays red. The entries are the coordinator's alone, each named in the release
+  notes' known limits; an entry is struck when its fix lands, or renewed with a later `until` and a line in the log.
+- **Timing flakes.** The device tour's first run failing only on timing (settled, idle, a contour tile) at most 1.5
+  times its budget, with its second run clean, passes as `flaked`, recorded in `retries.json` and named in the log
+  entry. An assertion, a golden, a count or a budget over 1.5 times is never a flake.
+- **Product and tool.** Every other red part is `kind: product` or `kind: tool` (a part's ceiling, a guard stop, an
+  emulator gone, a refused boot, a harness error, a device-class line, the diff). The sweep exits 1 on a product red, 3
+  on tool reds alone, 0 otherwise; the sheet's first line says which. A red diff is a tool red, and a `-First` name
+  met only in frames left out for privacy is a note.
+- **The gate.** A sweep whose only reds are `known-red` entries with a finding and an unexpired `until`, and `flaked`
+  parts, is green and publishes. Exit 3 (tool reds alone) does not publish: the tool-red parts are rerun as the counted
+  rerun of the amendment above (`sweep.ps1 -Only <the tool-red parts> -RerunOf <the folder>`), and the release follows
+  when that rerun is green by the same rule. Exit 1 needs a fix, as before.
