@@ -85,3 +85,9 @@ trigger is the first merge of wave 19.
   `main` all ran from the session; the guard asked only that each push be a call of its own.
 - Prediction, check by 2026-12-01: no task branch is deleted before its merge is on `origin/main`
   (`git branch -d` and the `--merged` listing hold without GitHub's check).
+  Outcome 2026-12-11 (checked by the triage scan of 2026-12-11): held, as far as the record shows. No finding,
+  log entry or fix commit since 2026-10-24 records a task branch deleted before its merge reached
+  `origin/main` (the only such case, `docs/findings/2026-10-09-branch-deleted-before-merge.md`, is the one
+  that led to this ADR); `git branch -d` itself refuses a branch not merged, `git-guard` limits deletion
+  to `task/*` and `hold/main` (rule 9, with `requireMergedPr` off in `policy.json`), and the unmerged
+  `origin/task/T402` is still present. The check rests on the absence of a record, not on the remote's reflog.
