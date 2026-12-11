@@ -19,4 +19,4 @@ The want: press a point and read the elevation and the slope there, as an angle 
 - Agent-testable: a devtool command and a phone debug route returning elevation, slope and aspect for a lat/lon.
 
 Question: over what ground distance is a point's slope measured, and does the reading carry a caveat line? Recommendation: one fixed window of about 20 m on every DEM (a plane or 3x3 gradient over 20 m, so a 1 m lidar grid does not read steps), shown as "32° · 62%" plus aspect and elevation, with the shading's "not an avalanche forecast" sentence beside it; you pick the window and word the caveat, the rest is mechanical. Reason: the number differs by a factor on the same hill with the window, and no source states one; the survey found practice splits on degrees against percent, so showing both needs no setting.
-Answer:
+Answer: 20 m default, a config setting in the app; both units and the caveat as recommended (the owner, 2026-12-10).

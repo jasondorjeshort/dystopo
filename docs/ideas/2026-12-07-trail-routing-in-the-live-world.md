@@ -18,4 +18,4 @@ The live web page draws trails and roads anywhere from live tiles, but the serve
 - Until then, the card could say what to do ("build a map here to route on trails") instead of "Outside every map".
 
 Question: is a routing data-source change for the live world (a graph built on demand for a corridor, or a region graph on the server) wanted, as a major choice through a proposal, a critic and an ADR? Recommendation: yes, start with a proposal and its ADR 0044 survey, and let a small pass change the "Outside every map" card now to say what to do (build a map here, or the operator's token). Reason: the owner's own words call it a major redesign, it changes the routing data source and OSM fair-use terms (a corridor fetch per route), and the phone's routes beyond its own maps would gain too.
-Answer:
+Answer: as recommended: a proposal with its survey, critic and ADR, and the small card fix now (the owner, 2026-12-10).

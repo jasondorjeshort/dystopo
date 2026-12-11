@@ -32,4 +32,4 @@ A bike setting "Avoid busy roads" is a separate choice: practice is split, so a 
 deciding).
 
 Question: does the fix wait for the survey the owner deferred ("survey later", 2026-12-10), and should the owner's case be pinned as a failing test meanwhile? Recommendation: keep the weights as they are, run one read-only survey agent (how established bike routers weigh shoulder, traffic and class against distance and climb, their per-country access defaults, and whether they bound a detour) when you wake it, and then write the Plan from the sketch; no pass takes it before. Reason: the sketch's numbers (1.3x, 1.2x) and the closing of motorways are choices the survey should inform, and a profile change to carry bicycle access is a data format change (ADR 0033) best made once. The test case (a valley highway about half the length against a 10,000 ft pass on tracks must pick the highway) is worth writing first as the survey's acceptance check, a public-area or synthetic graph only.
-Answer:
+Answer: as recommended: write the test now, the weights wait for the survey when the owner wakes it (the owner, 2026-12-10).
