@@ -3,13 +3,13 @@
 Updated: 2026-12-11, wave 57 launched, by the main session in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill; wave 57 running
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (## Wave 57: its paragraph holds the Order, Files in series and Verification), the last closed wave's record `docs/tasks/wave-56.md`.
-Waiting: the Panorama proposal's critic; v0.1.56-alpha on your phone; an idle hour for this PC's startup budget (For the owner, below)
+Waiting: v0.1.56-alpha on your phone; an idle hour for this PC's startup budget (For the owner, below)
 
 ## Now
 
 - **Wave 57 is planned and launched** (2026-12-11; the owner: "Sounds good. Let's plan and do the wave."): T473 to T485 with T470, fourteen tasks, about 18.6 points on a 7-day meter at 0 (hold 97). The critic (Fable) said `launch after edits`, 0 blocking, 9 serious, 8 minor, all answered in the entries (c5b5383c). Running: T473 (Opus, the Gradle lane's first, emulator `dystopo35-T473`, console 5570, host 8696), T474 (Opus, no Gradle), T483 (Haiku chore), T482 (Sonnet chore). Worktrees under `~/Documents/src/dystopo-wt/`; scratch under `out/w57/<Tnn>/`.
 - **T473 is verified by the single verifier**; from T475 the two-step way once T474 merges; measure on T475 and T476 with `tools/agent-cost.py`, then remove this PC's stopgap `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h` from the untracked `.claude/settings.local.json`.
-- **Panorama camera:** proposal 0083 written (bad0cca7, Fable, from a Sonnet prior-art survey in `out/w57/pano-survey-1.md`); its critic (Fable) is running and writes its review beside the proposal [no-check: written by the running critic]. Then revise, and the ADR; what humans see waits on the owner (the proposal lists the open items).
+- **Panorama camera:** proposal 0083 written (bad0cca7, Fable, from a Sonnet prior-art survey in `out/w57/pano-survey-1.md`); its critic's review (Fable): `docs/design/proposals/0083-critic-review.md`, `revise before an ADR`. Then revise, and the ADR; what humans see waits on the owner (the proposal lists the open items).
 - **Bike weights:** the survey is the finding `docs/findings/2026-12-11-bike-weights-survey.md` (a836cca7); the idea's Plan waits for the owner to wake the weights (setting and profile change are theirs).
 - The live viewer runs on 8765 (PID in `out/coordinator-pids.txt`). Wave 56 is closed (v0.1.56-alpha, record `docs/tasks/wave-56.md`); no hold on `main`; held branches `T402`, `T412`.
 
@@ -17,7 +17,7 @@ Waiting: the Panorama proposal's critic; v0.1.56-alpha on your phone; an idle ho
 
 1. **First in a fresh session:** the agents of the session of 2026-12-11 may have been stopped with it. Read `git ls-remote origin 'task/T47*' 'task/T48*'`, `git worktree list` and each worktree's `git status` and log (`~/Documents/src/dystopo-wt/T473`, `T474`, `T482`, `T483`), and `ls docs/design/proposals/` for the 0083 critic's review. A pushed branch with its report missing gets a verifier that also writes the report from the branch's commits; an unpushed worktree gets a fresh implementer briefed to continue from its commits (never delete it unread); a missing review means relaunching the critic. Stop any leftover emulator only by serial (`dystopo35-T473`, console 5570).
 2. As each implementer reports: a verifier (T473 single, Sonnet; T482, T483 Haiku on their Checks; T474 Haiku on its Checks plus a read of the ADR), then the merge sequence. Gradle lane after T473: T475, T476, T484, T477, T470, T478, T479, T485, T480 (one at a time); T481 after T474 merges.
-3. The proposal 0083 critic's review: answer it in the proposal, then the `adr` skill.
+3. Proposal 0083: its critic's review is in (1 blocking: the CameraX version ground; 6 serious); revise the proposal for every objection (an Opus or Fable writer, the review's path in its brief), then the `adr` skill; the owner's open items (the look over the camera, fill or fit, the button) go to the owner by multiple choice.
 4. The wave's close: sweep (T481's known-red file in force if merged), release, brainstorm offer.
 5. Later: the a11y baseline is pruned by T483; on the first PC the chores in `git show d0d3487a:docs/HANDOFF.md` (Next 6) and wave 54's costs.
 
