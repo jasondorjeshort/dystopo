@@ -54,7 +54,8 @@ for the CHANGELOG push of step 1 and sets it again on that commit before tagging
      sheet's line with its link and counts, or the no-sheet line, add what the sheet shows, rewrite the CHANGELOG
      items for a phone user; `hint:` comments name the sweep's red, retried and left-out parts) and `known-limits`
      (the previous notes' limits carried with "Still from <prev>:": strike what landed, add this build's, fill in
-     the draft-check line). Delete the marker and hint lines.
+     the draft-check line; only the last five releases' "Still from" lines are carried, older ones sit in an `older-limits` block
+     after the end marker: move each back or delete it). Delete the marker and hint lines, and that block.
    - Scan again: the same command with `--check <notes.md>` in place of `--out` must exit 0 (the notes equal the
      script's outside the blocks, no marker left, `PrivacyCheck` clean; 4 names the first line that differs).
 5. **Install from the draft before publishing** (T81; one sweep run since T400): one agent runs, from a

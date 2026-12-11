@@ -14,6 +14,13 @@ published tag below this one, or `--prev`). It prints the notes as the published
     <!-- END what-changed -->         prefilled with the sheet's line and the CHANGELOG items
     <!-- BEGIN known-limits ... -->   the previous notes' limits carried forward with a "Still from <prev>:" prefix,
     <!-- END known-limits -->         and the draft-check line
+    <!-- BEGIN older-limits ... -->   (only when there are any) the limits whose first release is more than five
+    <!-- END older-limits -->         releases back, each with its release: "Older limits, re-confirm or drop"
+
+Known limits stay short (T482): a "Still from <release>:" line is carried into the block only when <release> is
+within the last five releases of the previous one (same major.minor, patch at most four below the previous patch).
+Older ones, and any whose release cannot be read, go into the `older-limits` block after the end marker, for the
+coordinator to move back or delete; the block is removed before publishing like the other markers.
 
 Everything else (the opening's fixed sentences, Install on a phone, Files, Checksums and licences, the certificate
 line) is written whole. The checksums are the draft's `SHA256SUMS.txt` verbatim, checked against the assets' digests.
@@ -38,11 +45,14 @@ import tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(here)
 DEFAULT_REPO = "jasondorjeshort/dystopo"
-BLOCKS = ("what-changed", "known-limits")
+BLOCKS = ("what-changed", "known-limits")  # always present; older-limits only when a limit is old
+KEEP_RELEASES = 5  # a limit is carried when its first release is within this many releases of the previous one
 HINT = {
     "what-changed": "the opening's last sentences, then the section; keep the sheet's line, rewrite the items for a "
                     "phone user, delete these two marker lines",
     "known-limits": "strike what landed, add what this build leaves, delete these two marker lines",
+    "older-limits": "draft only, never published: move a line back into Known limits or drop it, then delete this "
+                    "block with both marker lines",
 }
 
 
@@ -129,8 +139,27 @@ def section(body, heading):
     return out
 
 
+def limit_release(item):
+    """The version key of the release a "Still from <release>:" line names, else None."""
+    m = re.match(r"Still from ([^:]+):", item)
+    return version_key(m.group(1).strip()) if m else None
+
+
+def split_limits(prev_body, prev_num):
+    """(kept, older): the carried limits within the last five releases of the previous one, and the rest."""
+    prev = version_key(prev_num)
+    kept, older = [], []
+    for it in carried_limits(prev_body, prev_num):
+        k = limit_release(it)
+        if prev and k and k[:2] == prev[:2] and 0 <= prev[2] - k[2] < KEEP_RELEASES:
+            kept.append(it)
+        else:
+            older.append(it)
+    return kept, older
+
+
 def carried_limits(prev_body, prev_num):
-    """The previous notes' Known limits, each with a "Still from" prefix, the draft-check line left out."""
+    """All of the previous notes' Known limits, each with a "Still from" prefix, the draft-check line left out."""
     items = []
     for l in section(prev_body or "", "Known limits"):
         if l.startswith("- "):
@@ -306,11 +335,19 @@ def build(tag, prev_tag, asset_names, sums_text, changes, hints, items, prev_bod
     L.append("## Known limits in this build")
     L.append("")
     L.append(f"<!-- BEGIN known-limits: {HINT['known-limits']} -->")
-    for it in carried_limits(prev_body, prev_num):
+    kept, older = split_limits(prev_body, prev_num)
+    for it in kept:
         L.append(f"- {it}")
     L.append(f"- Tested on emulators and verified from this draft on an emulator (the upgrade from {prev_num} keeping "
              f"its data, the feature checks, the strings scan); the real-phone checks of this build are still to come.")
     L.append("<!-- END known-limits -->")
+    if older:
+        L.append(f"<!-- BEGIN older-limits: {HINT['older-limits']} -->")
+        L.append("Older limits, re-confirm or drop:")
+        L.append("")
+        for it in older:
+            L.append(f"- {it}")
+        L.append("<!-- END older-limits -->")
     L.append("")
     L.append("## Files")
     L.append("")
@@ -345,7 +382,7 @@ def template_regex(template):
 
 def check(notes, template):
     notes = notes.replace("\r\n", "\n")
-    result = {"markersLeft": bool(re.search(r"<!-- (BEGIN|END) (what-changed|known-limits)|<!-- hint:", notes))}
+    result = {"markersLeft": bool(re.search(r"<!-- (BEGIN|END) (what-changed|known-limits|older-limits)|<!-- hint:", notes))}
     m = template_regex(template).match(notes)
     result["matchesOutsideBlocks"] = bool(m)
     if m:
@@ -460,7 +497,8 @@ def main(argv=None):
             sys.stdout.write(notes)
         scan = privacy(notes, a.privacy_local)
         print(json.dumps({"tag": a.tag, "prev": prev, "assets": len(names), "checksums": len(parse_sums(sums)),
-                          "changelogItems": len(items), "carriedLimits": len(carried_limits(prev_body, plain(prev)[0])),
+                          "changelogItems": len(items), "carriedLimits": len(split_limits(prev_body, plain(prev)[0])[0]),
+                          "olderLimits": len(split_limits(prev_body, plain(prev)[0])[1]),
                           "hints": len(hints), "warnings": len(warnings), "privacy": scan}), file=sys.stderr)
         if scan["hits"]:
             print("PRIVACY: the notes hold a private term or coordinate; fix the source (CHANGELOG, previous notes) "
