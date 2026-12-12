@@ -17,14 +17,4 @@ comes first: how far real routes stray from the great circle between two airport
 procedures, winds), what corridor width covers most flights, and whether typical routes can be recovered from public
 flight data (the flights layer's sources, docs/findings/2026-11-20-aircraft-layer-sources-and-display.md).
 
-Question: how far should the flight corridor go, and in which shape? (a) a research pass first (recommended: the owner
-asked for it and the width is unknown; one read-only agent, no code, writes a finding on how far real routes stray from
-the great circle, what width at low detail covers most flights, and which public flight data may be read under its terms,
-which is a new data flow and so yours after that finding); (b) build a fixed-width corridor between two airports now at
-low detail, reusing the trip corridor code (`app/areas/TripCorridors.kt`, `CorridorOutline.kt`; T444f rewrites its asks
-and T445 makes the polygon editor the one entrance, so a corridor drawn there is the natural shape), with the width a
-guess and itinerary import left for later (the owner's "low res" and itinerary note, 2026-12-01, are taken in: ends and
-dates from an imported itinerary, low detail, not medium); (c) not now, left at rest (the owner called the itinerary
-part not a priority).
-
-Answer: as recommended: a research pass first on the route width and the flight-data terms (the owner, 2026-12-11).
+Plan: one read-only research agent (the owner, 2026-12-11: "a research pass first on the route width and the flight-data terms"). A finding: how far real routes stray from the great circle, what width at low detail covers most flights, and which public flight data may be read under its terms (a new data flow, the owner's after the finding). No code.
