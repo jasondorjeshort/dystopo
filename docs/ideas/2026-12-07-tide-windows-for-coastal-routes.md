@@ -16,12 +16,4 @@ the route card for the chosen date, with the tide height the window assumes. Ope
 is known (an OSM tag where mapped, the DEM's beach height otherwise, or a value the user sets). The owner,
 2026-12-07: "Oh coastal tides! Definitely."
 
-Question: build the tide windows, and from which source? You said "Definitely", so the choice left is the source and shape.
-(a) a proposal first with a survey of sources (recommended: a new data flow and licence choice is yours, NOAA harmonic
-constants are public domain but cover the US only, and how a stretch's critical height is known is open); (b) one pass
-for US coasts only: NOAA constants as a `sources.json` entry first, offline harmonic prediction in `shared`, shoreline
-stretches from the OSM coastline, "passable 09:10 to 13:40" on the route card with the assumed height, the critical
-height a user-set value defaulting to the DEM beach height; other countries later; (c) not now, left at rest. No wave 56
-or queued task overlaps.
-
-Answer: as recommended: a proposal with a source survey first (the owner, 2026-12-11).
+Plan: a proposal with a source survey first (the owner, 2026-12-11, as recommended; earlier "Definitely"): NOAA harmonic constants (public domain, US only) and sources elsewhere, offline harmonic prediction in `shared`, how a stretch's critical height is known, and the route card's "passable 09:10 to 13:40" line.
