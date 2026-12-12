@@ -36,12 +36,4 @@ ideas stay separate, as `related:` says).
 
 Was Answer: "This is the same thing as campsite search (just a different scale and openness requirement). Merge them. Proposal first though." (the owner, 2026-12-11).
 
-Question: how do you want the campsite finder built? (a) a proposal first (recommended: it is a moonshot that mixes four
-inputs (flat ground, distance from water, wind shelter, sun) with a legal-status layer the app lacks, so the ranking
-rule and what it may promise should be decided and criticised before code); (b) one pass, flat ground plus distance
-from water only, using the slope the renderer computes and `routing/WaterAlong.kt`, shown as candidate markers near a
-route or point, labelled "not checked for camping rules"; PAD-US land status, wind and sun left for later; (c) not now,
-left at rest. Any land-status source needs its own `sources.json` entry first and your choice of source. No overlap with
-a wave 56 or queued task.
-
-Answer: as recommended: a proposal first (the owner, 2026-12-11).
+Plan: a proposal first (the owner, 2026-12-11, as recommended; helicopter landing spots folded in): the ranking rule over flat ground, distance from water, wind shelter and sun, the land-status source (a `sources.json` entry and the owner's choice of source), and what the finder may promise ("not checked for camping rules").
