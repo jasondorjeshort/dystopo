@@ -13,6 +13,8 @@ for people who use the app for fitness as well as navigation. Open: whether the 
 row per entry or a separate "training" page; nothing in the hiking apps surveyed does this, so the
 benchmark pass would look at running and cycling apps instead.
 
+Use: 2026-12-11, coordinator brainstorm (claude-fable-5-2), accepted by the owner at medium-high priority: an altitude line, the same target and tone on the elevation entry, sounding when you cross a height you set (a traverse, a turn-back height in cloud).
+
 Question: do you want training features in a map and navigation app? A target band that beeps is the first feature whose
 purpose is fitness rather than finding the way: a question about the app's identity, not just a row. Recommendation: yes,
 small, and after the readout bar. Build it as one more option in the existing per-activity, per-entry readout values
