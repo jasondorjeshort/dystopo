@@ -3609,8 +3609,8 @@ def part_horizonflights(args):
 # half starts with install-map, and every other step is in exactly one half (a new step named in neither FEATURES_SKY nor
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified")  # T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified")  # T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 FEATURES_ROUTES = ("route-build-notified",)  # T473
 
@@ -3908,6 +3908,7 @@ def part_features(args):
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
                      ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
+                     ("around-held", lambda: around_held_step(dev, args)),  # T475
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
                      ("horizon-down", lambda: horizon_down_step(dev)),  # T408
@@ -9227,6 +9228,107 @@ def route_build_notified_step(dev, args):
     png = out["frames"].get("route-build-notification")
     return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T473
+
+
+# T475
+# --- features: "Download around" hidden for a place the phone already holds (T475, the idea of 2026-12-07) -----------------
+AROUND_HELD_TEXT = "Already on this phone"  # search/SearchOverlay.kt AROUND_HELD
+AROUND_SETTLE_S = 3.0
+AROUND_INSIDE_Q = "Paradise"  # a place well inside the Rainier pack (full detail: vector and elevation to z14)
+AROUND_OUTSIDE_Q = "Packwood"  # a village south of the pack's box (its archive's coarser tiles reach it): its circle outside
+
+
+def _around_select(srv, q, wait_s=90):
+    """`POST /search/select?q=` (the box's choice, a tap's camera move and marker), retried while the index loads (503)."""
+    t_end = time.time() + wait_s
+    while True:
+        code, r = srv.call("POST", f"/search/select?q={urllib.parse.quote(q)}", timeout=120)
+        if code != 503 or time.time() > t_end:
+            return code, r
+        time.sleep(2)
+
+
+def _around_case(dev, srv, q, want_held, shot, out, errors):
+    """One chosen result: the line under the box on the screen, `GET /search/status` `ui.offer`, `ui.aroundHeld` and
+    `ui.around`, and `GET /search` the hit's own `aroundHeld`; a frame [shot]."""
+    code, sel = _around_select(srv, q)
+    name = (((sel or {}).get("selected") or {}).get("name")) if code == 200 else None
+    case = {"query": q, "selectCode": code, "name": name}
+    out[shot] = case
+    if not name:
+        errors.append(f"{shot}: POST /search/select?q={q}: {code} {str(sel)[:200]}")
+        return
+    want = AROUND_HELD_TEXT if want_held else f"Download around {name}"
+    n, nodes = dev.wait_for("^" + re.escape(want) + "$", 15)
+    time.sleep(AROUND_SETTLE_S)  # the map's tiles drawn under the box (a cold start draws them a few seconds late)
+    nodes = dev.nodes()
+    case["line"] = n and n["text"]
+    # Over a held view the map's own button (T343) reads "Already on this phone" too: counted, not the search line's test.
+    case["aroundLines"] = [t for t in dev.texts(nodes) if t.startswith("Download around")]
+    case["alreadyLines"] = sum(1 for t in dev.texts(nodes) if t == AROUND_HELD_TEXT)
+    _, st = srv.call("GET", "/search/status")
+    ui = (st or {}).get("ui") or {}
+    case.update(offer=ui.get("offer"), offerText=ui.get("offerText"), aroundHeld=ui.get("aroundHeld"), around=ui.get("around"))
+    sel_lat, sel_lon = ((sel or {}).get("selected") or {}).get("lat"), ((sel or {}).get("selected") or {}).get("lon")
+    _, hits = srv.call("GET", f"/search?q={urllib.parse.quote(q)}&limit=3" + (f"&lat={sel_lat}&lon={sel_lon}" if sel_lat is not None else ""))
+    hit = next((h for h in (hits or {}).get("hits") or [] if h.get("name") == name), None)
+    case["hitAroundHeld"] = hit and hit.get("aroundHeld")
+    case["png"] = dev.screencap(shot)[0]
+    if not n or case["aroundLines"] != ([] if want_held else [want]):
+        errors.append(f"{shot}: the line under the box is not {want!r}: 'Download around' lines {case['aroundLines']}, {case['alreadyLines']} 'Already on this phone'")
+    if case["offer"] != ("held" if want_held else "around") or case["aroundHeld"] is not want_held or case["hitAroundHeld"] is not want_held:
+        errors.append(f"{shot}: offer {case['offer']!r}, ui.aroundHeld {case['aroundHeld']!r}, the hit's aroundHeld {case['hitAroundHeld']!r} (want held {want_held})")
+
+
+def around_held_step(dev, args):
+    """T475: on the debug build at Paradise with the Rainier pack on (full detail: vector and elevation to z14), a chosen
+    result whose "Download around" circle the pack holds shows the muted "Already on this phone" in the offer's place (frame
+    `around-held`), and one outside the pack's box (found in its coarser tiles) shows "Download around <name>" (frame
+    `around-held-offer`); `GET /search/status` `ui.offer` held then around, `ui.aroundHeld` and each hit's `GET /search`
+    `aroundHeld` true then false. It adds no area; a pack left off by a killed run of another step is turned on first. The
+    search box cleared before and after, the debug build stopped if it was not running, the release build back at Paradise."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the offer through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {}
+    try:
+        srv.call("POST", "/search/clear")
+        pack = _paradise_pack(srv)
+        out["pack"] = pack
+        if not pack:
+            return fail("no pack on the debug build covers Paradise (GET /areas/rows)")
+        _, rows = srv.call("GET", "/areas/rows")
+        out["packWasOff"] = any(x.get("pack") == pack and x.get("off") is True for x in (rows or {}).get("rows") or [])
+        if out["packWasOff"]:
+            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
+        _around_case(dev, srv, AROUND_INSIDE_Q, True, "around-held", out, errors)
+        srv.call("POST", "/search/clear")
+        _around_case(dev, srv, AROUND_OUTSIDE_Q, False, "around-held-offer", out, errors)
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/search/clear")
+        except Exception as e:
+            print(f"[ui] around-held cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    png = (out.get("around-held") or {}).get("png")
+    return {"ok": not errors, **out, "seconds": round(time.time() - t0, 1), **({"png": png} if png else {}),
+            **({"error": "; ".join(errors)} if errors else {})}
+# end T475
 
 
 if __name__ == "__main__":

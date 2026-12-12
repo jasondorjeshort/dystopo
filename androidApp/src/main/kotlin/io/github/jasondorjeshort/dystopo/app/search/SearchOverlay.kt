@@ -75,6 +75,28 @@ object SearchUi {
     /** T414: the chosen result is in or near the view (its download offer), else far from it (where it is, Show and Clear). */
     val selectedNear: Boolean get() = selected?.hit?.entry?.let { pointNear(viewBox, it.lat, it.lon) } ?: false
 
+    /**
+     * T475: what the phone holds of the circle "Download around" would open for [selected], asked once as it is chosen ([select],
+     * off the main thread, [aroundHeld]); null before, or when the ask failed (the offer then shows, as before T475).
+     */
+    var around by objectStateOf<io.github.jasondorjeshort.dystopo.packs.HeldAround.Result?>(null)
+
+    /** T414, T475: what shows under the box for the chosen result. */
+    enum class Offer(val code: String) {
+        /** "Download around <name>" ([aroundLine]): the result in or near the view, its circle not wholly held. */
+        AROUND("around"),
+        /** T475: the muted [AROUND_HELD] in the offer's place: the phone holds every cell the circle would fetch. */
+        HELD("held"),
+        /** Its name, "<distance> away", Show and Clear: the result far from the view. */
+        FAR("far"),
+    }
+
+    /**
+     * T475: the one decision of the offer under the box (the overlay draws it, `GET /search/status` `ui.offer` reports it): null
+     * with no chosen result or while the result list is open.
+     */
+    val offer: Offer? get() = offerOf(selected != null, open, selectedNear, around?.held)
+
     /** T149: the indexes are wanted: the box is open (focused, or its result list open) or holds text. */
     val wanted: Boolean get() = focused || open || query.isNotBlank()
 
@@ -125,9 +147,11 @@ object SearchUi {
         val e = hit.hit.entry
         val zoom = maxOf(e.kind.zoom, app.map.map?.let { m -> app.map.onMain { m.cameraPosition.zoom } } ?: 0.0).coerceAtMost(16.0)
         val camera = app.map.setCamera(e.lat, e.lon, zoom, null, null)
+        val held = runCatching { aroundHeld(e.lat, e.lon) }.onFailure { android.util.Log.w("dystopo-search", "the around offer's held check", it) }.getOrNull() // T475
         app.map.onMain {
             app.map.map?.style?.let { SearchMarker.show(it, e.lat, e.lon, e.name) } // T41: with its name
             selected = hit
+            around = held
             open = false
         }
         return linkedMapOf("selected" to hit.json(), "camera" to camera)
@@ -152,6 +176,7 @@ object SearchUi {
         hits = emptyList()
         open = false
         selected = null
+        around = null // T475
         DystopoApp.instance.map.map?.style?.let { SearchMarker.clear(it) }
     }
 }
@@ -172,10 +197,44 @@ internal fun pointNear(box: io.github.jasondorjeshort.dystopo.packs.PackBounds?,
 }
 
 /**
+ * T475: [SearchUi.offer] from its inputs: a result [chosen], the result list [open], the result [near] the view, its circle
+ * [held] (null: not known, so offered). Pure, tested.
+ */
+internal fun offerOf(chosen: Boolean, open: Boolean, near: Boolean, held: Boolean?): SearchUi.Offer? = when {
+    !chosen || open -> null
+    !near -> SearchUi.Offer.FAR
+    held == true -> SearchUi.Offer.HELD
+    else -> SearchUi.Offer.AROUND
+}
+
+/**
  * T414 (ADR 0031: listed for the owner): the offer under a chosen result near the view, naming it: "Download around Paradise".
  * It opens the area picker's circle around the result, as "Download around here" did. Pure, tested.
  */
 internal fun aroundLine(name: String): String = "Download around $name"
+
+/**
+ * T475 (ADR 0031: listed for the owner): the muted line in the offer's place when the phone already holds every cell the circle
+ * would fetch at the detail it would fetch ([SearchUi.Offer.HELD]); the words of T343's map button in the same case.
+ */
+internal const val AROUND_HELD = "Already on this phone"
+
+/**
+ * T475: what the phone holds of the circle [aroundLine]'s offer opens around [lat], [lon]: the circle and detail
+ * `AreaPicker.startAround` uses (the default radius for the units, z8 to z15, a disc's default detail, full), asked of
+ * [io.github.jasondorjeshort.dystopo.packs.HeldAround] against [holdings] (the offline maps and finished areas, T343's).
+ * Any thread but the UI one (the holdings read the maps' headers).
+ */
+internal fun aroundHeld(
+    lat: Double, lon: Double,
+    holdings: List<io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding> = io.github.jasondorjeshort.dystopo.app.areas.Areas.holdings(),
+): io.github.jasondorjeshort.dystopo.packs.HeldAround.Result {
+    val picker = io.github.jasondorjeshort.dystopo.app.areas.AreaPicker
+    val r = io.github.jasondorjeshort.dystopo.app.areas.defaultRadius(AppSettings.units)
+        .coerceIn(io.github.jasondorjeshort.dystopo.areas.AreaOfInterest.MIN_BUFFER_M, picker.MAX_RADIUS_M)
+    val circle = io.github.jasondorjeshort.dystopo.areas.AreaOfInterest.around(io.github.jasondorjeshort.dystopo.areas.AreaPoint(lat, lon), r, picker.MIN_ZOOM, picker.FULL_MAX_ZOOM)
+    return io.github.jasondorjeshort.dystopo.packs.HeldAround.held(circle, io.github.jasondorjeshort.dystopo.app.areas.defaultDetail(country = false, fullFits = null), holdings)
+}
 
 /**
  * T414 (ADR 0031): the row under the search box while the chosen result is far from the view, so its marker is off the screen:
@@ -308,9 +367,16 @@ fun SearchOverlay() {
                 }
             }
             // T142 (ADR 0041 §5): a chosen result offers its surroundings offline, named after it. T414: only while it is in or
-            // near the view, its name on the offer; far from it, a row says where it is, with Show and Clear.
+            // near the view, its name on the offer; far from it, a row says where it is, with Show and Clear. T475: where the phone
+            // already holds the circle the offer would open, a muted line in its place ([SearchUi.offer] decides).
+            val offer = ui.offer
             ui.selected?.takeIf { !ui.open }?.hit?.entry?.let { e ->
-                if (ui.selectedNear) BasicText(
+                if (offer == SearchUi.Offer.HELD) BasicText(
+                    AROUND_HELD,
+                    Modifier.background(Paper, RoundedCornerShape(8.dp)).padding(8.dp, 5.dp),
+                    style = TextStyle(color = Muted, fontSize = 13.sp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                ) else if (offer == SearchUi.Offer.AROUND) BasicText(
                     aroundLine(e.name),
                     Modifier.background(Paper, RoundedCornerShape(8.dp)).clickable { io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.startAround(e.lat, e.lon, e.name) }
                         .padding(8.dp, 5.dp),
