@@ -1,15 +1,15 @@
 # Waves
 
-Updated: 2026-12-12, at commit f58d7bb2, by the main session in the main checkout
+Updated: 2026-12-12, at commit 8ff23bca, by the main session in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill; wave 57 running
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (## Wave 57: its paragraph holds the Order, Files in series and Verification), the last closed wave's record `docs/tasks/wave-56.md`.
-Waiting: "bed" (the startup budget chore runs first, then T476) or "later" (T476 first); v0.1.56-alpha on your phone (For the owner, below)
+Waiting: v0.1.56-alpha on your phone (For the owner, below)
 
 ## Now
 
 - **Wave 57** (sixteen tasks with T486 and T487, about 20 points; the 7-day meter read 18 at 20:30 on 2026-12-11 against the hold of 97). **Merged:** T475, T483, T482, T474 (ADR 0084), T481, T473, T487 (eb0e0970), T486 (6f44c1f1). Nothing running.
 - **T486** verified the lighter way as a trial: a Sonnet judge on the implementer's own `verify-task.ps1` run at the merged head, no runner (the owner's memory: verification costs more than it finds). Keep it for a task whose implementer ran verify-task at its pushed head; a task with an emulator scenario still gets a runner.
-- **The startup budget chore** (Sonnet, `dorje-pc`): waits on the owner's "bed"; then it runs before T476, the PC otherwise idle. Eight `-Only startup` runs on a fresh emulator each, waiting out other emulators, Gradle JVMs and host load before each, a run under load dropped; `--set-budget` into `tools/launch-budget-dorje-pc.json` [no-check: the chore writes it] (now with each stage's mean and deviation, T487), `tools/startup-judged.json` updated; a task branch, verified, merged. Then decide a ceiling rule from the spread (T487's Status line).
+- **The startup budget chore** (Sonnet, `dorje-pc`, agent `budget-dorje-pc`): launched 2026-12-12 on the owner's "bed", branch `task/budget-dorje-pc`, runs in `out/budget-dorje-pc/` [no-check: the chore writes them]; when it reports: a Haiku verifier on the file, merge, then T476. A fresh session finding the branch pushed without a report gives it a verifier. Eight `-Only startup` runs on a fresh emulator each, waiting out other emulators, Gradle JVMs and host load before each, a run under load dropped; `--set-budget` into `tools/launch-budget-dorje-pc.json` [no-check: the chore writes it] (now with each stage's mean and deviation, T487), `tools/startup-judged.json` updated; a task branch, verified, merged. Then decide a ceiling rule from the spread (T487's Status line).
 - **Verifying on this PC:** `verify-task.ps1`'s checks need Git's `bash` on PATH. Tool tests ran 611 to 900 s here: give them 1800 s. Measure T475 and T476 with `tools/agent-cost.py`, then remove the stopgap `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h` from the untracked `.claude/settings.local.json`. The live viewer on 8765 (PID in `out/coordinator-pids.txt`). No hold on `main`; held branches `T402`, `T412`. Panorama camera: ADR 0083 accepted (5ac3b110); passes 0a and 1 not on the board yet.
 
 ## Next
