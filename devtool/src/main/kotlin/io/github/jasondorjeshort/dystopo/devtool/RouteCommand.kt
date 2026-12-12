@@ -63,6 +63,9 @@ import io.github.jasondorjeshort.dystopo.routing.WholeGraph
 import io.github.jasondorjeshort.dystopo.routing.DirectionsText
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.Router
+import io.github.jasondorjeshort.dystopo.routing.RoadNameLookup
+import io.github.jasondorjeshort.dystopo.routing.RoadNameTiles
+import io.github.jasondorjeshort.dystopo.routing.RoadNames
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraph
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
 import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
@@ -130,6 +133,11 @@ import kotlin.math.cos
  *   T435 (ADR 0073, the join): `--tour` plans five drives joined across layer B between public places and judges each
  *   against its reference ([RouteTour]): `tour.passed`, per drive the distance, reference, time and km per layer; exit 1
  *   when it does not pass. PNG `out/route-tour.png` unless `--no-render`.
+ *   T476: the directions name the ways the graph leaves unnamed from the pack's `transportation_name` layer ([RoadNames]:
+ *   an OpenMapTiles pack's names and numbers); `directions.unnamed` counts the instructions still saying a class word
+ *   ("the road") and `directions.names` the look-up's counters (lookups, named, tile reads); `--no-names` turns it off.
+ * - T476: `route omt-pack --area <name> [--out ...]`: an OpenMapTiles-schema vector pack of the area (z0 to 14) from the
+ *   public source's tiles through the tile cache (fetched one at a time where missing), for drives whose graph has no names.
  * - `route build --pack ... [--dem ...]`: (re)builds the graph and reports size, timings and counters; T281:
  *   `driveStates`, the drive search's states per junction on this graph.
  *
@@ -137,7 +145,7 @@ import kotlin.math.cos
  */
 class RouteCommand : CliktCommand(name = "route") {
     init {
-        subcommands(RouteBuildCommand(), RouteAreaCommand())
+        subcommands(RouteBuildCommand(), RouteAreaCommand(), RouteOmtPackCommand())
     }
 
     override val invokeWithoutSubcommand = true
@@ -189,6 +197,9 @@ class RouteCommand : CliktCommand(name = "route") {
     private val settleKm by option("--settle-km", help = "With --measure: the drives' crow distances, km (default 25,50,100,150)").default("25,50,100,150")
     private val settleMax by option("--settle-max", help = "With --measure: the settle budget of each measured search (default 5,000,000)").int().default(5_000_000)
     // end T456
+    // T476
+    private val noNames by option("--no-names", help = "Directions from the graph's names alone: no look-up of unnamed roads in the pack's transportation_name layer (T476, the before of a comparison)").flag()
+    // end T476
 
     /** T290, T291: a plan keeps its steps when a table or a profile is asked for. */
     private val keepTrace: Boolean get() = breakdown || profile
@@ -231,8 +242,10 @@ class RouteCommand : CliktCommand(name = "route") {
                 tiled = TiledGraph(listOf(archive))
                 if (overlayWarm) warmed = timings.time("overlayWarm") { warm(overlay, archive, tiled, preference.metric, graphFile, packFile) }
             }
-            fun router(p: DrivePreference): TileRouter = if (tiled == null || minKm == null) TileRouter(WholeGraph(graph), driveTurns = p.turns, metric = p.metric, keepTrace = keepTrace)
-                else TileRouter(tiled, overlay, driveTurns = p.turns, minDistanceM = minKm * 1000, metric = p.metric, keepTrace = keepTrace)
+            // T476: the turn directions' names from the pack's label layer, one lookup per plan (the last one's counters reported).
+            val roadNames = if (noNames) null else namesFrom(packFile)
+            fun router(p: DrivePreference): TileRouter = if (tiled == null || minKm == null) TileRouter(WholeGraph(graph), driveTurns = p.turns, metric = p.metric, keepTrace = keepTrace, roadNames = roadNames)
+                else TileRouter(tiled, overlay, driveTurns = p.turns, minDistanceM = minKm * 1000, metric = p.metric, keepTrace = keepTrace, roadNames = roadNames)
             val router = router(preference)
             timings.time("derive") { graph.adjStart; graph.component; graph.nearest(fromLat, fromLon, 1.0) }
             report["graph"] = info + ("summary" to graph.json())
@@ -264,6 +277,9 @@ class RouteCommand : CliktCommand(name = "route") {
                     "count" to plan.instructions.size, "shown" to Directions.shown(plan.instructions).size,
                     "byPriority" to plan.instructions.groupingBy { "P${it.priority}" }.eachCount().toSortedMap(),
                     "thenCues" to cued.count { it.then != null },
+                    // T476: instructions naming no way (the class word: "the road"), and the look-up's counters (null with --no-names).
+                    "unnamed" to plan.instructions.count { it.name == null && it.wayClass != null },
+                    "names" to lastNames?.json(),
                     "text" to cued.map { "P${it.priority} ${DirectionsText.of(it, plan.mode)}" + if (it.stretchM > 0) " (${UnitFormat.distance(it.stretchM, u)})" else "" },
                 )
                 report["trip"] = timings.time("trip") { TripCheck.run(plan, u) } // T108
@@ -280,6 +296,20 @@ class RouteCommand : CliktCommand(name = "route") {
                 echo(pretty(report))
             }
         }
+    }
+
+    /** T476: the last plan's road-name lookup ([RoadNames]), for the report's `directions.names`. */
+    private var lastNames: RoadNames? = null
+
+    /**
+     * T476: a lookup per plan over [packFile]'s own tiles at its deepest zoom (capped at 14) and below: an OpenMapTiles pack
+     * names its roads in `transportation_name`; an outdoors pack has no such layer, so every lookup finds nothing.
+     */
+    private fun namesFrom(packFile: File): () -> RoadNameLookup? {
+        val reader = RouteGraphs.reader(packFile)
+        val maxZoom = minOf(14, reader.header.maxZoom)
+        val tiles = RoadNameTiles { z, x, y -> if (z > maxZoom || z < reader.header.minZoom) null else synchronized(reader) { reader.tile(z, x, y) } }
+        return { RoadNames(tiles, maxZoom = maxZoom).also { lastNames = it } }
     }
 
     /** T281 to T284: the `search` object: how the route was planned. */
@@ -563,6 +593,51 @@ internal object TripCheck {
             "bundleBytes" to wire.size, "directionsFieldChars" to field?.length,
             "text" to list?.let { text(it) },
         )
+    }
+}
+
+/**
+ * T476: an OpenMapTiles-schema vector pack (`<name>-outdoors.pmtiles`, `dystopo:profile` openmaptiles) of an area of
+ * areas.json or a box, z0 to 14, from the public source's tiles ([LiveTiles.openFreeMap]: the tile cache first, a missing
+ * tile fetched one request at a time with the devtool's User-Agent), as the server's `POST /build` writes one without its
+ * DEM: the drives `route` plans on it name their roads from its `transportation_name` layer, not from the graph.
+ */
+class RouteOmtPackCommand : CliktCommand(name = "omt-pack") {
+    override fun help(context: Context) = "Write an OpenMapTiles-schema vector pack of an area from the public source's tiles through the tile cache (T476)."
+
+    private val area by option("--area", help = "Area name from areas.json")
+    private val bbox by option("--bbox", help = "west,south,east,north (instead of --area)")
+    private val maxZoom by option("--max-zoom", help = "Deepest zoom (at most 14)").int().restrictTo(0..14).default(14)
+    private val out by option("--out", help = "The pack (default out/<area>omt-outdoors.pmtiles)").file()
+
+    override fun run() {
+        val (name, box) = Areas.resolve(area, bbox)
+        val label = (name ?: "bbox").replace("-", "")
+        val file = out ?: File("out", "${label}omt-outdoors.pmtiles")
+        val live = LiveTiles(emptyList(), emptyList(), tileCacheRoot = LiveTiles.tileCacheFromEnv())
+        val t0 = System.nanoTime()
+        val (build, tileJson) = live.openFreeMapTileJson()
+        val writer = io.github.jasondorjeshort.dystopo.packs.OsmPackWriter(Gzip.compress)
+        var fetched = 0
+        var tiles = 0
+        for (z in 0..maxZoom) for (t in io.github.jasondorjeshort.dystopo.geo.WebMercator.tilesCovering(box, z)) {
+            val tile = live.openFreeMap(t.z, t.x, t.y)
+            if (!tile.cached) fetched++
+            tiles++
+            writer.add(t.z, t.x, t.y, tile.bytes)
+        }
+        val registry = io.github.jasondorjeshort.dystopo.sources.SourceRegistry.builtIn
+        val ids = registry.ordered(LiveTiles.OSM_REGISTRY_IDS)
+        val meta = io.github.jasondorjeshort.dystopo.packs.OsmPackMetadata(
+            name = file.name.removeSuffix(".pmtiles"), bounds = TileSets.geoJsonBounds(box), minZoom = 0, maxZoom = maxZoom,
+            vectorLayers = io.github.jasondorjeshort.dystopo.packs.OsmPackWriter.vectorLayers(tileJson),
+            attribution = registry.attribution(ids), attributionHtml = registry.attributionHtml(ids), provenance = ids,
+            license = registry.getValue("osm").license, sourceBuild = build,
+        )
+        file.absoluteFile.parentFile?.mkdirs()
+        java.io.BufferedOutputStream(file.outputStream(), 1 shl 16).use { os -> writer.finish(io.github.jasondorjeshort.dystopo.pmtiles.ByteSink { os.write(it) }, meta) }
+        echo(pretty(linkedMapOf("pack" to file.path, "area" to name, "build" to build, "tiles" to tiles, "written" to writer.tiles, "fetched" to fetched,
+            "bytes" to file.length(), "ms" to (System.nanoTime() - t0) / 1_000_000)))
     }
 }
 
