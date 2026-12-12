@@ -21,4 +21,4 @@ courteous-use limits, scan size and format per quadrangle, whether a tiled or ge
 coverage at `rainier` and `glacier`; a finding with a draft `sources.json` entry; no code); (b) not now, left at rest;
 (c) a proposal now for the overlay and storage shape, before any survey.
 
-Answer:
+Answer: as recommended: a read-only survey agent first (the owner, 2026-12-11).

@@ -23,4 +23,4 @@ reports counts, how many already have a path nearby and a hand-checked sample, n
 decides whether an overlay is worth a proposal); (b) a proposal first covering detection, display and the upload; (c) not
 now, left at rest.
 
-Answer:
+Answer: as recommended: a devtool experiment on a public 1 m area first (the owner, 2026-12-11).
