@@ -65,18 +65,4 @@ rule of the switch in one place: a new ADR with a proposal and a critic (a navig
 `app/panorama/` and the help text; the Panorama's full screen (the idea of this date) and these tabs should be designed
 together so the lens's overlays and the switch's place are settled once.
 
-Question: should the views be equal tabs with Settings a view, built as one navigation change after a survey and a
-proposal, with Back's behaviour left to its own research project? Recommended: yes in principle, built in stages: first
-the List view and the full-screen Panorama on the present switch (nothing lost), then the tab structure with a survey
-and a proposal for the bar (Back unchanged), then Settings as a view; the Back and navigation research runs on its own
-and lands before or with the tab structure's ADR, since the two share the stack.
-
-Answer: In stages, yes (the owner, 2026-11-22). No priority: "we've got a lot to do and we'll get there eventually".
-Settings as a screen, not a tab: "I agree with you - screen, not tab" (the owner, 2026-12-06), to the coordinator's
-recommendation: Settings leaves the sheet over the map for a full screen opened from a gear on every view, and is not
-an item of the switch (it is visited rarely, a tab's kept state gives it nothing, and a fifth item costs every view
-room); Back from it returns to the view it was opened from, so it needs nothing from the Back research; a view's gear
-may open that view's own options first (ADR 0068's show key per view), with the general settings one level down. This
-stage no longer waits for the tab structure and is built first, as a front-end change under ADR 0031 (no proposal; the
-tab structure still gets one). Earmarked for wave 56: "I also want to earmark this change for the next wave (56)" (the
-owner, 2026-12-06). Its planner checks wave 55's settings rows first (T443d adds two to Data and storage).
+Waits: the owner, 2026-11-22: "In stages, yes", no priority: "we've got a lot to do and we'll get there eventually"; 2026-12-06: Settings a screen, not a tab ("I agree with you - screen, not tab"), on the board as T470. Trigger for the rest (the tab structure's survey and proposal, with the Back research landing before or with it): the owner wakes it.
