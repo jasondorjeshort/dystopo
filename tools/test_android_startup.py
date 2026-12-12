@@ -101,7 +101,7 @@ s = m.summary(ls, "cold")
 assert s["medians"]["firstFrameMs"] == 3700 and s["medians"]["fullyLoadedMs"] == 5200, s["medians"]
 sm = {r["name"]: r for r in s["stageMedians"]}
 assert [r["name"] for r in s["stageMedians"]] == ["prepare", "tracking", "style"], "the list's order, not the slowest first"
-assert sm["prepare"] == {"name": "prepare", "medianMs": 50, "maxMs": 60, "launches": 3, "thread": "main"}, sm
+assert sm["prepare"] == {"name": "prepare", "medianMs": 50, "maxMs": 60, "launches": 3, "thread": "main", "sdMs": 10.0}, sm
 assert sm["style"]["medianMs"] == 800.0 and sm["style"]["launches"] == 2, sm
 assert s["undeclared"] == [{"stage": "prepare", "kind": "DiskReadViolation", "launches": [3]}], s["undeclared"]
 
@@ -113,40 +113,94 @@ assert {r["name"]: r["medianMs"] for r in s["stageMedians"]} == {"prepare": 50, 
 assert len(s["launches"]) == 3 and s["warmup"] == {"launches": 1, "measured": 3, "lines": wu}, s["warmup"]
 assert s["undeclared"] == [{"stage": "prepare", "kind": "DiskReadViolation", "launches": [1, 4]}], s["undeclared"]
 assert m.summary(ls, "cold")["warmup"] == {"launches": 0, "measured": 3, "lines": []}
+# T487: the within-run spread (n-1, 0.1 ms) beside each median, the warm-up's 9500 and 900 left out as for the median.
+assert s["sds"] == {"amTotalMs": None, "firstFrameMs": 550.8, "fullyLoadedMs": 585.9, "longestStallMs": None, "launchOverheadMs": None}, s["sds"]
+assert {r["name"]: r["sdMs"] for r in s["stageMedians"]} == {"prepare": 10.0, "tracking": 50.0, "style": 141.4}, s["stageMedians"]
+assert s["sds"] == m.summary(ls, "cold")["sds"] and s["stageMedians"] == m.summary(ls, "cold")["stageMedians"]
+one = m.summary(ls[:1], "cold", wu)
+assert one["sds"]["firstFrameMs"] is None and one["stageMedians"][0]["sdMs"] is None, "one measured launch has no spread"
 
 # The ceiling: the larger median times 1.25, up to a whole ms, and never under the median plus 16 ms.
 assert m.ceiling([3700, 3600]) == 4625 and m.ceiling([3600, None]) == 4500 and m.ceiling([None]) is None
 assert m.ceiling([0]) == 16 and m.ceiling([0.4]) == 17 and m.ceiling([8]) == 24 and m.ceiling([64]) == 80 and m.ceiling([68]) == 85
 assert m.ceiling([8], floor=0) == 10 and m.ceiling([100], factor=1.5) == 150
 
+# T487: the mean and the sample standard deviation (n-1, not n: 11.2 here) of known medians, 0.1 ms, a missing one skipped.
+assert m.mean([100, 110, None, 120, 130]) == 115.0 and m.sd([100, 110, None, 120, 130]) == 12.9
+assert m.mean([None]) is None and m.sd([42]) is None and m.sd([42, None]) is None and m.sd([5, 5]) == 0.0
+
 # make_budget from two reports, then the check: green on its own medians.
 r1 = {"medians": {"firstFrameMs": 3600, "fullyLoadedMs": 5000}, "stageMedians": [{"name": "prepare", "medianMs": 40}, {"name": "tracking", "medianMs": 300}]}
 r2 = {"medians": {"firstFrameMs": 3700, "fullyLoadedMs": None}, "stageMedians": [{"name": "prepare", "medianMs": 48}, {"name": "style", "medianMs": 800}]}
 b = m.make_budget([r1, r2], ["a/startup.json", "b/startup.json"], "2026-11-13")
-assert b["frames"] == {"firstFrameMs": {"ceilingMs": 4625, "medianMs": [3600, 3700]}, "fullyLoadedMs": {"ceilingMs": 6250, "medianMs": [5000, None]}}, b["frames"]
-assert b["stages"] == {"prepare": {"ceilingMs": 64, "medianMs": [40, 48]}, "tracking": {"ceilingMs": 375, "medianMs": [300, None]},
-                       "style": {"ceilingMs": 1000, "medianMs": [None, 800]}}, b["stages"]
+# T487: each entry's mean, n-1 deviation and count of its medians; withinSdMs None, as these reports carry no `sds`.
+def stats(mean, sd, runs, within=None):
+    return {"meanMs": mean, "sdMs": sd, "runs": runs, "withinSdMs": within}
+
+
+assert b["frames"] == {"firstFrameMs": {"ceilingMs": 4625, "medianMs": [3600, 3700], **stats(3650.0, 70.7, 2)},
+                       "fullyLoadedMs": {"ceilingMs": 6250, "medianMs": [5000, None], **stats(5000.0, None, 1)}}, b["frames"]
+assert b["stages"] == {"prepare": {"ceilingMs": 64, "medianMs": [40, 48], **stats(44.0, 5.7, 2)},
+                       "tracking": {"ceilingMs": 375, "medianMs": [300, None], **stats(300.0, None, 1)},
+                       "style": {"ceilingMs": 1000, "medianMs": [None, 800], **stats(800.0, None, 1)}}, b["stages"]
 assert b["factor"] == 1.25 and b["floorMs"] == 16 and b["set"] == {"date": "2026-11-13", "from": ["a/startup.json", "b/startup.json"]} and b["aliases"] == {}
 assert m.make_budget([r1], ["a"], "d", old={"aliases": {"old": "new"}, "rule": "R"})["aliases"] == {"old": "new"}
 # T306: --set-budget never lowers a ceiling: a higher old one is kept (with the new medians, `kept` its set date), a lower
 # one gives way; a `raised` note stays, and T347's `lowered` note.
 was = {"set": {"date": "2026-11-13"}, "frames": {"firstFrameMs": {"ceilingMs": 4000, "medianMs": [3200]}},
-       "stages": {"prepare": {"ceilingMs": 90, "medianMs": [70], "raised": "why"}, "tracking": {"ceilingMs": 200, "medianMs": [150], "raised": "why", "lowered": "less"},
+       "stages": {"prepare": {"ceilingMs": 90, "medianMs": [70], "raised": "why", **stats(70.0, 3.0, 9, 8.0)},
+                  "tracking": {"ceilingMs": 200, "medianMs": [150], "raised": "why", "lowered": "less"},
                   "style": {"ceilingMs": 1200, "medianMs": [900], "kept": "2026-10-01"}}}
 nb = m.make_budget([r1, r2], ["a", "b"], "d", old=was)
-assert nb["stages"]["prepare"] == {"ceilingMs": 90, "medianMs": [40, 48], "raised": "why", "kept": "2026-11-13"}, nb["stages"]
-assert nb["stages"]["tracking"] == {"ceilingMs": 375, "medianMs": [300, None], "lowered": "less", "raised": "why"}, nb["stages"]
-assert nb["stages"]["style"] == {"ceilingMs": 1200, "medianMs": [None, 800], "kept": "2026-10-01"}, nb["stages"]
-assert nb["frames"]["firstFrameMs"] == {"ceilingMs": 4625, "medianMs": [3600, 3700]}, nb["frames"]
+# T487: a kept ceiling takes the new reports' statistics, not the old file's.
+assert nb["stages"]["prepare"] == {"ceilingMs": 90, "medianMs": [40, 48], **stats(44.0, 5.7, 2), "raised": "why", "kept": "2026-11-13"}, nb["stages"]
+assert nb["stages"]["tracking"] == {"ceilingMs": 375, "medianMs": [300, None], **stats(300.0, None, 1), "lowered": "less", "raised": "why"}, nb["stages"]
+assert nb["stages"]["style"] == {"ceilingMs": 1200, "medianMs": [None, 800], **stats(800.0, None, 1), "kept": "2026-10-01"}, nb["stages"]
+assert nb["frames"]["firstFrameMs"] == {"ceilingMs": 4625, "medianMs": [3600, 3700], **stats(3650.0, 70.7, 2)}, nb["frames"]
 assert json.loads(m.format_budget(b)) == b, "the file's text reads back as the budget"
-assert '\n  "prepare": {"ceilingMs": 64, "medianMs": [40, 48]},\n' in m.format_budget(b), "one line per stage"
+assert ('\n  "prepare": {"ceilingMs": 64, "medianMs": [40, 48], "meanMs": 44.0, "sdMs": 5.7, "runs": 2, "withinSdMs": null},\n'
+        in m.format_budget(b)), "one line per stage"
+
+# T487: withinSdMs is the mean of the reports' own deviations (`sds`, a stage row's `sdMs`); a report without them is skipped.
+w1 = dict(r1, sds={"firstFrameMs": 100.0}, stageMedians=[{"name": "prepare", "medianMs": 40, "sdMs": 4.0}, {"name": "tracking", "medianMs": 300}])
+w2 = dict(r2, sds={"firstFrameMs": 150.0}, stageMedians=[{"name": "prepare", "medianMs": 48, "sdMs": 7.0}, {"name": "style", "medianMs": 800}])
+wb = m.make_budget([w1, w2, r1], ["a", "b", "c"], "d")
+assert wb["frames"]["firstFrameMs"] == {"ceilingMs": 4625, "medianMs": [3600, 3700, 3600], **stats(3633.3, 57.7, 3, 125.0)}, wb["frames"]
+assert wb["stages"]["prepare"] == {"ceilingMs": 64, "medianMs": [40, 48, 40], **stats(42.7, 4.6, 3, 5.5)}, wb["stages"]
+assert wb["stages"]["tracking"]["withinSdMs"] is None and wb["frames"]["fullyLoadedMs"]["withinSdMs"] is None
+
+# T487: from a single report every deviation is null, and a check against it has no sigma.
+sb = m.make_budget([w1], ["a"], "d")
+assert sb["frames"]["firstFrameMs"] == {"ceilingMs": 4500, "medianMs": [3600], **stats(3600.0, None, 1, 100.0)}, sb["frames"]
+assert all(e["sdMs"] is None and e["runs"] == 1 for e in list(sb["frames"].values()) + list(sb["stages"].values())), sb
+assert not any("sigma" in x for x in m.check_budget(w1, sb)["rows"]), m.check_budget(w1, sb)["rows"]
 
 rep_ok = {"medians": {"firstFrameMs": 3700, "fullyLoadedMs": 5200},
           "stageMedians": [{"name": "prepare", "medianMs": 50}, {"name": "tracking", "medianMs": 300}, {"name": "style", "medianMs": 800}], "undeclared": []}
 c = m.check_budget(rep_ok, b)
 assert not c["red"] and c["reasons"] == [], c
 assert [(x["name"], x["status"]) for x in c["rows"]] == [("firstFrameMs", "ok"), ("fullyLoadedMs", "ok"), ("prepare", "ok"), ("tracking", "ok"), ("style", "ok")], c["rows"]
-assert c["rows"][0] == {"name": "firstFrameMs", "kind": "frame", "medianMs": 3700, "ceilingMs": 4625, "status": "ok"}
+# T487: the row carries the entry's mean and deviation, and sigma, (3700 - 3650) / 70.7, information only.
+assert c["rows"][0] == {"name": "firstFrameMs", "kind": "frame", "medianMs": 3700, "ceilingMs": 4625, "meanMs": 3650.0, "sdMs": 70.7,
+                        "status": "ok", "sigma": 0.71}, c["rows"][0]
+rows = {x["name"]: x for x in c["rows"]}
+assert "sigma" not in rows["tracking"] and rows["tracking"]["sdMs"] is None, "one run: no deviation, no sigma"
+assert m.check_budget(dict(rep_ok, medians={"firstFrameMs": 3579.3}), b)["rows"][0]["sigma"] == -1.0, "below the mean reads negative"
+zero = json.loads(json.dumps(b))
+zero["frames"]["firstFrameMs"]["sdMs"] = 0.0
+assert "sigma" not in m.check_budget(rep_ok, zero)["rows"][0], "a deviation of zero gives no sigma"
+far = json.loads(json.dumps(b))
+far["frames"]["firstFrameMs"]["sdMs"] = 1.0
+assert m.check_budget(rep_ok, far)["rows"][0]["sigma"] == 50.0 and not m.check_budget(rep_ok, far)["red"], "sigma is never red"
+
+# T487: a budget file set before the statistics still reads: its rows carry None for them and no sigma.
+bare = {"frames": {k: {"ceilingMs": v["ceilingMs"], "medianMs": v["medianMs"]} for k, v in b["frames"].items()},
+        "stages": {k: {"ceilingMs": v["ceilingMs"], "medianMs": v["medianMs"]} for k, v in b["stages"].items()}}
+c0 = m.check_budget(rep_ok, bare)
+assert not c0["red"] and [x["status"] for x in c0["rows"]] == ["ok"] * 5, c0
+assert all(x["meanMs"] is None and x["sdMs"] is None and "sigma" not in x for x in c0["rows"]), c0["rows"]
+nb0 = m.make_budget([r1, r2], ["a", "b"], "d", old=bare)
+assert nb0["stages"]["prepare"] == b["stages"]["prepare"], nb0["stages"]
 
 # A ceiling lowered under its median turns it red, and only that row is over (the Done-when check).
 low = json.loads(json.dumps(b))
