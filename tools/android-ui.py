@@ -9382,16 +9382,19 @@ def drive_names_step(dev, args):
         rainier = _paradise_pack(srv)
         out["rainierPack"] = rainier
         if osm and os.path.isfile(osm):
-            if not (pack_state(srv, DRIVE_NAMES_PACK) or {}).get("usable"):
+            def ready():  # a vector-only pack is in use, never "usable" (that needs its DEM)
+                p = pack_state(srv, DRIVE_NAMES_PACK) or {}
+                return bool(p.get("usable") or p.get("inUse"))
+            if not ready():
                 dev.shell("mkdir", "-p", ext, check_ok=False)
                 dev.adb("push", osm, f"{ext}/{DRIVE_NAMES_FILE}", timeout=600)
                 dev.shell(f"chmod a+rw {ext}/*", check_ok=False)
                 pushed = True
                 srv.call("POST", "/reload")
             deadline = time.time() + 120
-            while not (pack_state(srv, DRIVE_NAMES_PACK) or {}).get("usable") and time.time() < deadline:
+            while not ready() and time.time() < deadline:
                 time.sleep(2)
-            out["omt"] = bool((pack_state(srv, DRIVE_NAMES_PACK) or {}).get("usable"))
+            out["omt"] = ready()
             if not out["omt"]:
                 errors.append(f"{DRIVE_NAMES_FILE} pushed but not usable: {pack_state(srv, DRIVE_NAMES_PACK)}")
             elif rainier and rainier != DRIVE_NAMES_PACK:
