@@ -27,10 +27,4 @@ settings hold the same server and token. The phone's Share screen scans a QR (`s
 its link carries a relay address and share code only and deliberately syncs nothing; the page has no QR
 renderer. What is missing is exactly the pairing: a link or QR carrying the server, the token and the user.
 
-Question: do you want a pairing flow in which the site hands a phone its sync credentials, and should the
-site act as a second device of your user? Recommendation: yes, as a proposal with a critic, because the
-link carries a bearer token (a credential in a QR is a new data flow and a security choice), the page needs
-a QR encoder (a new dependency or a hand-written one), and the site-as-second-device question fixes how
-the browser's replica and the phone's share a user. The corridor pack pulled in the same pairing comes
-after.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: a proposal with a critic (the owner, 2026-11-11: as recommended): a pairing flow in which the site hands a phone its sync credentials (a bearer token in a QR, a security choice), the page's QR encoder (a dependency or hand-written), and the site as a second device of the user (how the browser's replica and the phone's share a user). The corridor pack pulled in the same pairing comes after.
