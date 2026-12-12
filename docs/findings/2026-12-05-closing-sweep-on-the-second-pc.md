@@ -41,6 +41,14 @@ The full sweep, a read-only classification of every red part, then counted rerun
   (`two-maps/restore.json`), `table.json` `memory` traces the emulator per collector, and `startup` reads a budget per
   PC by a machine label (this PC: `second`), skipping with its reason for at most two closes (`tools/startup-judged.json`);
   this PC's budget itself is still to be set.
+- **two-maps, step by step (T486, 2026-12-11):** traced on this PC from a fresh boot under each GPU mode (the table in
+  `2026-11-05-emulator-private-bytes-grow-per-cold-launch.md`). No one step grows it: every collector does, under
+  `host` 0.3 to 1.3 GB each, from 4.70 to a peak of 13.38 GB (+8.7) in 1076 s, so the sweep's 12 GB limit stops a
+  fresh-boot run near `t368`; under `angle_indirect` and `swiftshader_indirect` 0.24 to 0.99 GB each, to 10.8 GB (+6.1).
+  The part starts the app's process 18 times; the growth follows the starts, and two collectors with no start still
+  grew (`rows-off` +0.46, `t354` +0.89 under `host`), so drawing new places adds to it. The largest under `host`:
+  `rows-on` +1.31, `t341` +1.07 (three starts), `t342` +0.92, `t354` +0.89; `t359` (about 400 s) peaked at 13.38 GB
+  and gave 1 GB back. The PC kept over 11.5 GB of RAM free in every mode (13.4 GB under `host`).
 
 ## Next
 
@@ -51,7 +59,8 @@ the two-maps red from a download's `inPacks` and the Panorama's sources. What re
 
 - This PC's own startup budget is unset: `tools/startup-judged.json` notes that wave 57's close is red here until it
   exists; the owner decides whether this PC runs closing sweeps at all.
-- Two-maps still stops at the guard's 12 GB limit on this PC; the memory trace now exists but no run has used it to name
-  the step that grows (a per-step private-bytes line in the part, or a decision to raise this PC's limit).
+- Two-maps still outgrows the sweep's 12 GB limit on this PC from a fresh boot (T486: every collector grows; above).
+  How it is kept under the limit (a reboot between collectors, a split, or a stop on the PC's free RAM instead) is the
+  board's entry "After T486" (Queued for later waves).
 - The system ANR dialog ("Messages isn't responding") that cost two features steps once: dismiss it in the part or note
   it as noise.
