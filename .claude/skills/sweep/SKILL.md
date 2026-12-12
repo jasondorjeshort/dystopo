@@ -52,7 +52,9 @@ line shows; the pair is the checkout's `out\montblanc-*.pmtiles` (in a worktree 
 T441); without it the step drives on `rainier` and reports `fuelLine: absent`, and `meta.json` lists `driveFixtureMissing`;
 T441: the step places both ends above the readout bar, which a long-press would open as the figures full screen), `features-sky` (T353: the same tool's steps from `horizon` on, the
 sky views and Flight tracking, after its own install of the map; the part was split from `features` when it passed its
-ceiling), `recenter` (T105), `diagnostics` (T154: the Diagnostics row by taps,
+ceiling), `features-routes` (T473: the route network's build under the download's notification, `route-build-notified`,
+after its own install of the map and with the UI parts' server; split off when neither `features` nor `features-sky`
+held it), `recenter` (T105), `diagnostics` (T154: the Diagnostics row by taps,
 T143's checks), `permissions`, `upgrade` (from `-PrevRelease`,
 default the latest published release, its APK for the emulator's ABI downloaded with `gh`),
 `background`, `network` and `update` (T83: the in-app update by taps against a mock releases API on
