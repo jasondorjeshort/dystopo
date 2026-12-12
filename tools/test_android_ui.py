@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T378, T396, T403, T408, T425, T429, T431, T430
-assert _r[1:] == ("route-build-notified",)  # T473
+assert _r[1:] == ("route-build-notified", "drive-names")  # T473; T476: drive-names
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -922,3 +922,12 @@ _sa = _inspect.getsource(ui.sky_agree_step)
 assert "Flying: /agree undocumented {bad} ({_agree_fields(out['agreeFlying'])})" in _sa
 print("test_android_ui (T454b): ok")
 # end T454b
+
+# T476: the drive-names step: in the routes half, and the class-word check of its texts.
+assert "drive-names" in ui.feature_half("routes") and "drive-names" not in ui.feature_half("map")
+_dt, _dc = ui.drive_names_texts({"instructions": [{"text": "Head west on Forest Road 012, then turn right"}, {"text": "Turn right onto the road"},
+                                                  {"text": "Bear right to stay on the highway"}, {"text": "Turn left onto the service road"}, {"text": "Arrive at the end of the route"}]})
+assert len(_dt) == 5 and _dc == ["Turn right onto the road", "Bear right to stay on the highway"], _dc
+assert ui.drive_names_texts(None) == ([], [])
+print("test_android_ui (T476): ok")
+# end T476
