@@ -13,11 +13,4 @@ flow directions in `shared/.../dem/FlowGrid.kt` to trace the steep gullies below
 rough guide, with a "not a hazard assessment" line like the avalanche shading's. Open: how far a runout is drawn
 (a slope cutoff, a travel-angle rule); whether a route crossing one gets a note.
 
-Question: build the rockfall runout shading, and in which shape? (a) a proposal first (recommended: a moonshot whose
-rule (slope cutoff versus a travel-angle) and whose wording near a safety hazard need a decision and a critic, and the
-cliff layer and `dem/FlowGrid.kt` gullies have not been combined before); (b) one pass, a conservative shading of
-FlowGrid paths from cliff cells down to a fixed slope cutoff as one overlay (one data switch and one show key per view,
-ADR 0068), with "not a hazard assessment", no route notes; (c) not now, left at rest. No new data source; the related
-sun-warmed-slopes idea stays separate; no wave 56 or queued task overlaps.
-
-Answer: "Rockfall runout and avalanche risk seem related. Avalanche risk areas is 100% a priority and something we cannot fuck up. Proposal first though." (the owner, 2026-12-11). So: one proposal covering rockfall runout and avalanche terrain together (start zones, runouts), avalanche at top priority, held to the highest bar for correctness and wording.
+Plan: one proposal covering rockfall runout and avalanche terrain together, avalanche at top priority (the owner, 2026-12-11: "Avalanche risk areas is 100% a priority and something we cannot fuck up. Proposal first though."): start zones, runouts, the rule (slope cutoff against a travel angle), `dem/FlowGrid.kt` gullies with the cliff layer, and the wording near a hazard, held to the highest bar with a critic. It is the trigger of `2026-12-11-avalanche-terrain-along-a-route-on-the-route-card.md`.
