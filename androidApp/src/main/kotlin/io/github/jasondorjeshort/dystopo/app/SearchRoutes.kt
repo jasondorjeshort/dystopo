@@ -43,6 +43,10 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  * - T414: `ui.offer` in `GET /search/status`: what shows under the box for the chosen result: `around` ("Download around
  *   <name>", the result in or near the view), `far` (its name, "<distance> away", Show and Clear) or null; `ui.offerText`
  *   its words. `POST /search/show`: the far row's Show (the camera back to the result).
+ * - T475: `ui.offer` is `held` ("Already on this phone" in the offer's place) when the phone holds every cell the circle the
+ *   offer would open covers, at the detail it would fetch (`packs/HeldAround.kt`; asked once as the result is chosen);
+ *   `ui.aroundHeld` (true, false, null with no result chosen) and `ui.around` (`held`, `detail`, `zoom`, `cells`, `heldCells`).
+ *   `GET /search` gives each hit's `aroundHeld`, asked now of the same rule.
  * - T439 (ADR 0077): search also reads the map viewed earlier (the tile cache's vector tiles, `search/CacheTiles.kt`): each hit
  *   of `GET /search` has `source` (`map`, `area`, `cache`; a cache hit's `pack` is "map viewed earlier"), and `coverage` is
  *   unchanged by a cache hit. `GET /search/status` `index.members` (the resolver's `SEARCH` members) and `index.cache` (the
@@ -64,6 +68,7 @@ object SearchRoutes {
                 val hits = PlaceSearch.search(q, lat, lon, limit, kinds)
                     ?: return Response.json(mapOf("error" to "search index not ready", "index" to PlaceSearch.json(app)), 503)
                 val queryMs = (System.nanoTime() - t0) / 10_000 / 100.0
+                val holdings = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.holdings() }.getOrNull() // T475: read once for every hit
                 val sources = PlaceSearch.states.associate { it.pack to it.source } // T439
                 // T255: why, at the centre (the view's source read now, at the camera's zoom).
                 val zoom = runCatching { app.map.onMain { app.map.map?.cameraPosition?.zoom } }.getOrNull() ?: 12.0
@@ -74,7 +79,7 @@ object SearchRoutes {
                 val indexing = area != null && route != MapCoverage.VECTOR && area.index == null
                 Response.json(linkedMapOf(
                     "query" to q, "center" to listOf(lat, lon), "queryMs" to queryMs,
-                    "count" to hits.size, "hits" to hits.map { h -> h.json() + ("source" to sources[h.pack]) }, // T439: map, area or cache
+                    "count" to hits.size, "hits" to hits.map { h -> h.json() + ("source" to sources[h.pack]) + ("aroundHeld" to aroundHeld(h, holdings)) }, // T439: map, area or cache; T475
                     "reason" to cov?.let { MapCoverage.searchReason(it, hits.size, indexing) }, "coverage" to cov?.code,
                     "routeCoverage" to route?.let { MapCoverage.forRoute(it, area != null) }?.code, "searchFrom" to when { route == MapCoverage.VECTOR -> "map"; area != null -> "area"; else -> null },
                     "area" to area?.let { mapOf("name" to it.pack, "id" to it.area?.id, "status" to it.status) },
@@ -135,16 +140,24 @@ object SearchRoutes {
                 "labelInstalled" to SearchMarker.labelInstalled(app.map.map?.style), // T41
             ).also { m -> // T414: the chosen result's offer, as the box shows it
                 val e = SearchUi.selected?.takeIf { !SearchUi.open }?.hit?.entry
-                m["offer"] = e?.let { if (SearchUi.selectedNear) "around" else "far" }
+                val offer = SearchUi.offer // T475: the overlay's own decision
+                m["offer"] = offer?.code
                 m["offerText"] = e?.let {
-                    if (SearchUi.selectedNear) io.github.jasondorjeshort.dystopo.app.search.aroundLine(it.name)
+                    if (offer == SearchUi.Offer.HELD) io.github.jasondorjeshort.dystopo.app.search.AROUND_HELD
+                    else if (offer == SearchUi.Offer.AROUND) io.github.jasondorjeshort.dystopo.app.search.aroundLine(it.name)
                     else listOfNotNull(it.name, io.github.jasondorjeshort.dystopo.app.search.distanceFromView(SearchUi.viewBox, it.lat, it.lon)
                         ?.let { d -> io.github.jasondorjeshort.dystopo.app.search.awayLine(d, io.github.jasondorjeshort.dystopo.app.AppSettings.units) }).joinToString(" · ")
                 }
+                m["aroundHeld"] = SearchUi.selected?.let { SearchUi.around?.held } // T475
+                m["around"] = SearchUi.selected?.let { SearchUi.around?.json() }
             }
         }
         return linkedMapOf("index" to PlaceSearch.json(app), "ui" to ui)
     }
+
+    /** T475: whether the phone holds the circle "Download around" would open at [h] (null when the holdings could not be read). */
+    private fun aroundHeld(h: io.github.jasondorjeshort.dystopo.search.PackHit, holdings: List<io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding>?): Boolean? =
+        holdings?.let { runCatching { io.github.jasondorjeshort.dystopo.app.search.aroundHeld(h.hit.entry.lat, h.hit.entry.lon, it).held }.getOrNull() }
 
     /** lat/lon from the query, else the camera centre; null when given but not numbers. */
     private fun center(app: DystopoApp, r: Request): Pair<Double?, Double?>? {

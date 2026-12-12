@@ -45,4 +45,15 @@ class SearchPointOfferTest {
         assertEquals("Show", SHOW)
         assertEquals("Clear", CLEAR)
     }
+
+    @Test
+    fun aHeldCircleShowsTheMutedLineInTheOffersPlace() { // T475
+        assertEquals(SearchUi.Offer.HELD, offerOf(chosen = true, open = false, near = true, held = true))
+        assertEquals(SearchUi.Offer.AROUND, offerOf(chosen = true, open = false, near = true, held = false))
+        assertEquals(SearchUi.Offer.AROUND, offerOf(chosen = true, open = false, near = true, held = null))
+        assertEquals(SearchUi.Offer.FAR, offerOf(chosen = true, open = false, near = false, held = true))
+        assertEquals(null, offerOf(chosen = true, open = true, near = true, held = true))
+        assertEquals(null, offerOf(chosen = false, open = false, near = true, held = true))
+        assertEquals("Already on this phone", AROUND_HELD)
+    }
 }
