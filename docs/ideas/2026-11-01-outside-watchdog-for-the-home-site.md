@@ -25,10 +25,4 @@ Recorded 2026-11-01 at the close of wave 25 from the coordinator's list at the o
 proxy); `status.ps1` checks it from the PC only. The updater's daily check (`update/Updater.kt`) goes to
 the GitHub releases API once a day and refuses other hosts, so it is not a probe.
 
-Question: where should the check run and how should it reach you? The choices are an outside service
-with an account (a free-tier uptime monitor that fetches `/healthz` every few minutes and mails or
-pushes on two failures), your own phone, or the sweep host, which is the same PC. Recommendation: the
-uptime monitor, which needs no code: you sign up and point it at the URL; a task then adds the setup
-lines to `docs/reference/home-site.md` and `docs/SERVER.md` › What to monitor without naming the host.
-Nothing from every user's phone (a new data flow for no gain).
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: the owner signs up for a free-tier uptime monitor and points it at `/healthz` (the owner, 2026-11-11: as recommended); a Haiku-class chore adds the setup lines to `docs/reference/home-site.md` and `docs/SERVER.md` › What to monitor, without naming the host. No code; nothing from users' phones.
