@@ -15,4 +15,4 @@ is the owner's ask and cheap, one more `HorizonLayer` entry and a show key per v
 because the horizon sweep still runs for the peaks, sun and satellites); (b) leave it at rest until a measured need (the cost the owner suspected
 is the sweep, not the drawing); (c) a different shape: skip hidden checks for a sky-only mode, which is a design change to the sweep.
 
-Answer:
+Answer: build it, as recommended: a Terrain show key in the sky views for a pure-sky display (the owner, 2026-12-11).

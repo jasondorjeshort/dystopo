@@ -17,4 +17,4 @@ trip is a trip (the "Download each trip's map" string becomes "route's map"), th
 the GPX terms, so import, export and the help agree); (b) trip for the planned path, route only for GPX's rte on
 import and export; (c) write the glossary of today's words and leave the overlap, noting it as known.
 
-Answer:
+Answer: as recommended: "route" for a planned path, "trip" only where it is a trip, plus a glossary page (the owner, 2026-12-11).

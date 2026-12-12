@@ -12,4 +12,4 @@ An independent read-only check (2026-12-02, after the owner asked for one) read 
 
 Question: offer the highest point nearby from "View from here"? (a) one pass: a suggestion, "Highest within 1 km", with its distance and climb, taken only by a tap, never a silent move; no "lowest" (recommended: the owner asked for it and the check found it unbuilt; the suggestion form answers the check's objection that the highest point is often not where one would stand); (b) fold it into the viewpoint-finder idea (`2026-11-21-a-viewpoint-finder-where-a-peak-can-be-seen-from.md`) and build one thing; (c) leave it at rest. If built, it comes after T469, which moves "View from here" (`HorizonScreen.kt` `viewFrom`, `HorizonRoutes.kt`) to stand on a chosen summit: the two share that code and the sky goldens, and T469's rule can be reused to pick the top.
 
-Answer:
+Answer: as recommended: a "Highest within 1 km" suggestion in View from here, moved only on a tap (the owner, 2026-12-11).
