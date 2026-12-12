@@ -19,4 +19,4 @@ Worth carrying: drive mode keeps growing (names, speed profiles, avoided roads),
 - The library's licence (CLAUDE.md, dependencies) and its templates' limits on what a map app may draw.
 
 Question: should this rest until the app has a store channel? Recommendation: yes, `Waits:` until the app is published in a store a car accepts, because the app ships as a GitHub release APK (no store plan on the board; the nearest is the reproducible-builds idea, waiting), a car shows a sideloaded app only with its developer setting on, and building now would serve only a tester who turns that on. Checked at triage: no car library in the build yet (`androidApp/build.gradle.kts`, `gradle/libs.versions.toml`); `app/nav/NavSession.kt` holds the card's state and cues a car screen would read. If you would rather have it now for your own car in developer mode, a read-only survey (ADR 0044) first confirms the library's licence and what its navigation template lets a map app draw.
-Answer:
+Answer: as recommended: wait until the app is in a store (the owner, 2026-12-11).
