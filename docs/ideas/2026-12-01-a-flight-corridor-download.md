@@ -27,4 +27,4 @@ guess and itinerary import left for later (the owner's "low res" and itinerary n
 dates from an imported itinerary, low detail, not medium); (c) not now, left at rest (the owner called the itinerary
 part not a priority).
 
-Answer:
+Answer: as recommended: a research pass first on the route width and the flight-data terms (the owner, 2026-12-11).

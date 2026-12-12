@@ -41,3 +41,5 @@ and the triage skill give the owner, and your own word puts design of the projec
 - (c) Rest it: the multiple-choice questions are quick enough as they are.
 
 Answer: (a), a confidence line only (the owner, 2026-11-24, by multiple choice).
+
+Came up again: 2026-12-11, the owner (claude-opus-5-5), during a triage of 41 open Questions: "FWIW I think we should do something like have multiple agents review and give recommendations and come to a consensus on them. But for this batch I'll go through them all." Several agents each recommend independently on an open Question and the owner sees the consensus (and any dissent), beyond the single confidence line answered on 2026-11-24.

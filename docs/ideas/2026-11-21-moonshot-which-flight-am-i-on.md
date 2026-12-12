@@ -41,4 +41,4 @@ Verify on the emulator with `POST /aircraft/replay` and fixes injected along one
 the same replay with the phone on the ground matching nothing. Out of scope: a match with no connection, an itinerary, the
 view from the seat.
 
-Answer:
+Answer: "I'll take your recommendation. But note (1) we are likely not to have internet on flights so the match won't be that great and (2) having this half-built is probably useless. But if we DID have internet, we could easily have a more accurate GPS fix, likely, from the flight data than we do from the gps itself (inside larger planes). That'd be useful for seen-from-here data." (the owner, 2026-12-11). So: match and mark as recommended, but the pass is only worth building with the stand-in close behind; the flight's position as the better fix (for seen-from-here) is the point when online.

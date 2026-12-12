@@ -17,4 +17,4 @@ unsettled and the owner asked for research); (b) skip the survey and have one im
 for the owner to pick from; (c) not now. Note: the same layers carry the ridge-line fix (`2026-12-04-ridge-lines-vanish-where-two-ridges-share-a-shade.md`,
 a Plan) and the water idea shades by distance too, so a changed shading ramp should land after or with them; no wave 56 task touches it.
 
-Answer:
+Answer: as recommended: a survey agent first, then a Plan, landing with or after the ridge-line fix (the owner, 2026-12-11).
