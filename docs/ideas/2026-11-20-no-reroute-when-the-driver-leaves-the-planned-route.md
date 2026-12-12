@@ -1,7 +1,7 @@
 ---
 date: 2026-11-20
 kind: bug
-related: [2026-11-15-a-drive-as-a-speed-profile.md]
+related: [2026-10-13-route-waypoints-and-reroute.md]
 ---
 
 # Nothing reroutes when the driver leaves the planned route
@@ -48,6 +48,8 @@ reverse drive, and the remaining distance can only shrink as the car nears the t
 implicit track is the same thing as a recorded track (it may be able to be saved at the end, as a trip), how it is
 kept while the app is backgrounded or killed, the two colours (and the colour-blind check the overlays already get),
 and how a walking or hiking route that must be followed closely (the line is the point) differs from a drive.
+
+2026-12-11: this file now holds the reroute policy for `2026-10-13-route-waypoints-and-reroute.md` too (that file keeps the stops UI); its reroute open points (how long off route, rejoining the old line, offline behaviour, a replan when a fresh fix lands far from a stale one) are settled here, with the amendment to ADR 0040.
 
 Question: ADR 0040 decided "plans replan, frozen routes lead back" and its reroute build task was never run; your
 shape of 2026-11-20 (a past track kept implicitly and a future route always planned from the car) replaces the

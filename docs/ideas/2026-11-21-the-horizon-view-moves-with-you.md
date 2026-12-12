@@ -1,7 +1,7 @@
 ---
 date: 2026-11-21
 kind: feature
-related: [2026-11-20-horizon-view-from-another-place-and-saying-where-it-is.md, 2026-11-21-the-view-from-a-routes-high-point.md]
+related: [2026-11-22-skylines-along-a-planned-route-worked-out-at-the-start.md, 2026-11-20-horizon-view-from-another-place-and-saying-where-it-is.md, 2026-11-21-the-view-from-a-routes-high-point.md]
 ---
 
 # The Horizon view moves with you along a route, refreshed as cost allows
@@ -36,6 +36,8 @@ at a time with the latest position winning, the interval adapting to about 1.5 t
 optionally sweep ahead at the position 2 to 3 s ahead from GNSS speed and bearing.
 Measure on a phone first: the near and far sweep times, cold and warm; the cost of reading the elevation for each new
 window (likely the real limit); the error of moving the far layer against a fresh sweep at 50 to 500 m.
+
+2026-12-11: part (b) below, skylines worked out ahead along a planned route, is built by `2026-11-22-skylines-along-a-planned-route-worked-out-at-the-start.md` (after part (a) lands); part (a), the smoothing, stays here.
 
 Question: the view already follows the fix: while it is open, `Gnss.horizonAt` sweeps again once the phone is 100 m
 from every kept horizon (`Gnss.HORIZON_MOVE_M`, T307), so "stays put" above is not what the code does. What is left is

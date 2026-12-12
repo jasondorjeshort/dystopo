@@ -1,6 +1,7 @@
 ---
 date: 2026-11-19
 kind: feature
+related: [2026-12-10-check-my-gps-needs-a-findable-home.md]
 ---
 
 # "Check my compass" beside "Check my GPS"
@@ -15,6 +16,8 @@ figure-eight prompt when it is unreliable. Agent-testable through a debug route 
 ## Open
 
 - Where the warning shows outside the GPS view (the heading mode's button, the plot's north mark).
+
+2026-12-11: where the compass check is reached from is decided in `2026-12-10-check-my-gps-needs-a-findable-home.md`, which places the GPS check and this one together (its recommendation: a Sensors page in Settings, placed by T470); the Plan below, the check itself, stays buildable on its own and says only "beside Check my GPS".
 
 Plan: a shared `nav/CompassHealth.kt` (pure Kotlin): from the magnetometer's accuracy status, the measured field
 strength against `Wmm.field(...).totalNt` at the fix (outside 0.75 to 1.25 of the model reads "disturbed"), and, when

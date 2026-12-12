@@ -1,7 +1,7 @@
 ---
 date: 2026-10-13
 kind: feature
-related: [2026-10-13-routing-modes-crow-bushwhack.md, 2026-10-13-spoken-directions-and-detail-levels.md, 2026-10-29-turn-around-clock.md]
+related: [2026-11-20-no-reroute-when-the-driver-leaves-the-planned-route.md, 2026-10-13-routing-modes-crow-bushwhack.md, 2026-10-13-spoken-directions-and-detail-levels.md, 2026-10-29-turn-around-clock.md]
 ---
 
 # "Route to": a destination, waypoints, reroute, in every mode
@@ -52,6 +52,8 @@ apps (finding `docs/findings/2026-10-17-route-to-flows-in-other-apps.md`). What 
   and what to do offline (graph tiles on the phone: ADR 0028 covers long distances).
 - Passed-waypoint rule (distance and direction), and skipped ones.
 - Shares the router and nav session with turn directions; the two should be planned together.
+
+2026-12-11: the reroute open points (how long off route before replanning, when to rejoin the old line, offline, the "Go" rule and the replan on a far fresh fix) now live in `2026-11-20-no-reroute-when-the-driver-leaves-the-planned-route.md`, where the owner's 2026-11-20 shape (a past track and a future route always planned from the car) and his answer (an amendment to ADR 0040, perhaps a route-time option) are recorded. This file keeps the stops UI: the list of stops, a mode per leg, the passed- and skipped-waypoint rule, a stop added mid-trip, and route to from search.
 
 Question: T114 built the route-to part in wave 16 (destination first, the origin the phone's fix,
 the two-point flow kept as a secondary action) and deferred by name what this file keeps open: the

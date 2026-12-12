@@ -1,7 +1,7 @@
 ---
 date: 2026-11-16
 kind: feature
-related: [2026-11-01-pre-trip-briefing-for-a-route-and-a-date.md, 2026-11-15-a-drive-is-a-speed-profile.md]
+related: [2026-11-01-pre-trip-briefing-for-a-route-and-a-date.md, 2026-11-15-the-card-offers-the-other-route.md]
 ---
 
 # The clock time at each point of a route, and the sun there: for a drive as well as a hike

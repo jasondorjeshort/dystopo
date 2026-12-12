@@ -1,7 +1,7 @@
 ---
 date: 2026-12-02
 kind: feature
-related: [2026-11-24-a-large-area-as-several-downloads-each-by-a-tap.md, 2026-11-23-the-prefetch-ahead-as-a-setting.md]
+related: [2026-11-23-the-prefetch-ahead-as-a-setting.md]
 ---
 
 # A large area's next part: not 38 taps; a notification; lowest zoom first
@@ -20,6 +20,9 @@ The owner chose, 2026-12-02, by multiple choice: "Notification tap": when a part
 - Whether the pack format allows zoom-ordered fill across parts (ADR 0074's parts are cut by area today).
 
 Came up again, 2026-12-02 (after the flight): the owner, with thousands of tile sets queued, wants priority: "anything without data before updates, longer interval updates before shorter, lower zoom before higher (this could trump update age)". The independent check: within an area rows already go low zoom first (`AreaManifest.ORDER`); across areas the oldest ready record starts (`ResumeCheck.kt`); missing data before updates and coarse zooms first across all work are sound, "longer interval first" weak (staleness is per source version).
+
+2026-12-11: merged from 2026-11-24-a-large-area-as-several-downloads-each-by-a-tap.md (the coordinator's read of the public vector source's terms, 2026-11-24; ADR 0060's owner paragraph ruled out "a split that only evades a per-area limit"). The terms as fetched on 2026-11-24 (the source's terms of service page, Offline Downloads, by a read-only agent): "Larger areas or long routes can be saved as several separate downloads, each started by the user and each within these limits." The limits are "at most 3,000 tiles and at most 50 MB" a download, "at most 4 parallel requests" and "a unique User-Agent identifying your app". Wave 48's cap task refuses a direct-mode download over the cap with a sentence offering a smaller area, less detail or a server; a 1 degree box at 47 degrees N is about 4,600 vector tiles, so nearly every country row is over. The parts offer: over the cap, the Download card shows the area cut into parts that each fit and the user starts each by its own tap ("Part 2 of 4"); the parts work together for search and routing as separate downloads already must (ADR 0060); a long route's corridor the same way. Open there: whether a tap per part is within the terms' spirit when the app drew the parts (the owner's email to the source's operator could ask it outright); how many parts are still reasonable to tap, and what the card says beyond that (a server); whether the cap's sentence should name the parts as its first offer.
+2026-11-24, the owner, on that file's Question (a: build the parts offer, each part by its own tap, up to about six parts, a server offered beyond): "Answer: (a), yes, after wave 48's cap has merged (the owner, 2026-11-24, by multiple choice)." The later 2026-12-02 words above (38 taps for a country-sized area) show the six-part bound is the case this file now eases.
 
 Question: when is the "Download part 5 of 38" notification built? The owner chose it, 2026-12-02, but the worker's
 notification has only a Cancel action today (`DownloadWorker.kt`, the `addAction` near `:294`), and the parts are cut

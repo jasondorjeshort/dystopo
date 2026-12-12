@@ -1,7 +1,7 @@
 ---
 date: 2026-10-31
 kind: feature
-related: [2026-10-29-viewshed-and-peak-labels.md]
+related: [2026-10-29-viewshed-and-peak-labels.md, 2026-11-21-the-horizon-view-moves-with-you.md, 2026-11-22-skylines-along-a-planned-route-worked-out-at-the-start.md]
 ---
 
 # Horizon profiles and day-shade shipped with a server-built pack
@@ -16,6 +16,9 @@ the bytes (the horizon at 1 km cells for a 0.5 degree pack is a few MB); whether
 fallback with no server, as the graph builder did.
 
 Recorded 2026-10-31 at the close of wave 23 from the coordinator's list, moonshots included at the owner's invitation.
+
+2026-12-11: merged from 2026-11-22-horizon-skylines-shipped-inside-packs.md (a moonshot of the coordinator's, 2026-11-22): a second candidate form for the same measurement, a 360-degree far-layer skyline (`LayeredSkyline`) worked out every 250 to 500 m at pack build time and shipped in the pack, so the horizon is instant offline and costs the phone only the near layer; `tilebuild` writes no skylines today, they are swept on the phone only. Its first measure is the size: skylines per km2 times bytes per skyline against the pack's size, plus build time, over a public area such as Rainier; the figures decide whether it beats sweeping on the phone or the route pre-sweep (`2026-11-22-skylines-along-a-planned-route-worked-out-at-the-start.md`), which would read the same kept-skyline store. Like the horizon grid it is a pack format change and wants a proposal on the numbers.
+2026-11-22, the owner, on that file's Question (measure first, a proposal on the numbers): "Answer: A, measure first, then a proposal on the numbers (the owner, 2026-11-22, multiple choice)." The one measurement pass can report both forms (the horizon grid and the skyline per grid point) side by side.
 
 Question: a horizon or sun-hours grid shipped with a pack is a new file format phones read, so under CLAUDE.md ›
 Decisions it needs a proposal, a critic and an ADR before building; do you want that proposal started, after a

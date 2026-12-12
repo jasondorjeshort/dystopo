@@ -41,7 +41,7 @@ carries the bank, and that sits inside the spread of `a`. A posted advisory spee
 (`maxspeed:advisory`, seldom), would beat the geometry. The related warning:
 `2026-11-16-a-warning-before-a-sharp-bend-while-driving.md`.
 
-Plan: after the pass of `2026-11-15-a-drive-is-a-speed-profile.md`, whose finding gives the size of the error on
+Plan: after the pass of `2026-11-15-the-card-offers-the-other-route.md`, whose finding gives the size of the error on
 the public mountain drives; if no public drive moves by 5 percent this pass records that here as a dated line and
 builds nothing. The survey of 2026-11-15: the car profiles of the published routers do not lower speed for
 curvature (class, tagged limit, surface and turn penalties only; curvature is a motorcycle preference), so this

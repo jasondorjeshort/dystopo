@@ -25,6 +25,8 @@ views disagreeing) gets a check that runs every sweep.
 - A route of its own, or a step reading the existing routes.
 - Which disagreements are faults and which are allowed (a coarser map ends sooner than the online source).
 
+2026-12-11: merged from 2026-12-03-agree-as-a-sweep-fitness-line.md (the coordinator's, claude-opus-5-5, a wave close, offered 2026-12-03 and not answered by the owner): T430 added `GET /agree` (`app/AgreeRoutes.kt`), listing every disagreement between the Horizon view's and the Panorama's readers with its reason. An extension of this verdict: the sweep also counts `GET /agree` per public area (rainier, montblanc; online, offline, aloft) and flags a rise against `-Prev`, so the two views cannot drift apart again unnoticed. Its unanswered offer, kept: "Question: offered 2026-12-03 and not answered: record, record at rest, fold into a named file, or no?" (folded into this file).
+
 Plan: one pass, tools only, reading the existing routes (no new route). Checked at triage: `tools/two-maps-part.py`
 already reads, at each of the fixture's rows with the network off and on, `GET /packs`, `GET /horizon`,
 `GET /panorama` and the rest, and says of itself that "the rows are the reports' evidence, not a verdict". The pass

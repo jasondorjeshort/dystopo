@@ -1,7 +1,7 @@
 ---
 date: 2026-12-01
 kind: feature
-related: [2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-04-areas-update-themselves-by-how-you-use-them.md, 2026-11-24-a-large-area-as-several-downloads-each-by-a-tap.md]
+related: [2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-04-areas-update-themselves-by-how-you-use-them.md, 2026-12-02-next-part-starts-without-38-taps.md]
 ---
 
 # A flight's corridor as one download

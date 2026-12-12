@@ -1,7 +1,7 @@
 ---
 date: 2026-11-15
 kind: feature
-related: [2026-11-14-drive-stops-and-signals-cost-time.md, 2026-11-15-a-drive-is-a-speed-profile.md, 2026-11-15-bike-routes-avoid-turns-across-big-roads.md]
+related: [2026-11-14-drive-stops-and-signals-cost-time.md, 2026-11-15-the-card-offers-the-other-route.md, 2026-11-15-bike-routes-avoid-turns-across-big-roads.md]
 ---
 
 # A turn across traffic costs more where the road crossed is busy, in time and in fuel

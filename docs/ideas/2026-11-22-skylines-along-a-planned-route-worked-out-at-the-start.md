@@ -14,6 +14,8 @@ See also: `../findings/2026-11-22-research-for-the-clock-the-moving-horizon-and-
 
 **What exists already (to be checked):** The Horizon view keeps horizons within 100 m (`Gnss.HORIZON_MOVE_M`); routes and navigation exist; no pre-sweep.
 
+2026-12-11: this is the build of part (b) of `2026-11-21-the-horizon-view-moves-with-you.md` (the scrub along a planned route from skylines worked out ahead); part (a), the smoothing, stays in that file.
+
 Plan: after the moving horizon's tiered smoothing (answer (a) of `2026-11-21-the-horizon-view-moves-with-you.md`, with
 the far layer stored as range and height per azimuth) lands, one pass. When navigation starts (`app/nav/NavSession.kt`),
 a background job sweeps the far layer every 2 km along the route (low priority, one sweep at a time, stopped with the

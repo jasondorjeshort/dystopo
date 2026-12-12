@@ -25,7 +25,7 @@ charge, since the elevation model is what the project has that a road atlas has 
 to check against) still stands.
 
 Question: do you have an electric car or an e-bike to check this against, and is it worth a proposal now?
-Recommended: at rest until the speed profile (`2026-11-15-a-drive-is-a-speed-profile.md`) has landed, then a
+Recommended: at rest until the speed profile (`2026-11-15-the-card-offers-the-other-route.md`) has landed, then a
 proposal, car first. The survey of 2026-11-15: the search side is known (Eisner, Funke and Storandt, 2011: a
 potential from elevation makes regeneration's negative edges non-negative, and the battery's full and empty limits
 become a simulation along the found path), so `routing/FuelModel.kt`'s clamp is replaceable. The doubt is the

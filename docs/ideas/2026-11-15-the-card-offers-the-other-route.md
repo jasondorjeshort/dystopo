@@ -1,7 +1,7 @@
 ---
 date: 2026-11-15
 kind: feature
-related: [2026-11-15-a-drive-is-a-speed-profile.md]
+related: [2026-11-14-drive-speed-falls-on-winding-roads.md, 2026-11-14-drive-stops-and-signals-cost-time.md, 2026-11-16-the-clock-time-at-each-point-of-a-route-and-the-sun-there.md]
 ---
 
 # The card offers the other route: pick the trade on the card, not in Settings
@@ -33,6 +33,8 @@ default the card opens on. The owner, 2026-11-15: do it, definitely.
   on the two town drives, so many trades will read as next to nothing).
 
 Use: 2026-12-10, the owner (claude-opus-5-5): a long bike route given at twice the highway's length and about 10,000 ft of climb (`2026-12-10-bike-routes-shut-out-of-trunk-roads.md`) wants the card to offer the other route for bikes too; the owner: "our 'weighting' isn't actually cheapness", so each route is named by a measure the rider reads (shortest, least climb, quieter roads), never as the cheaper one.
+
+2026-12-11: merged from 2026-11-15-a-drive-is-a-speed-profile.md, whose Plan is spent (pass one built as T291: `routing/SpeedProfile.kt`, devtool `route --profile`; finding `docs/findings/2026-11-15-a-drive-as-a-speed-profile.md`). Its remainder: the amendment of ADR 0063 (fuel charged from the profile, not the full regain from 20 km/h at every priced turn) and the card's line from the two routes' profiles (the board's Later, T291's line), after the build-process wave the owner picked for next; the card's percentages must be the profile's. The owner, 2026-11-15, on the profile (a moonshot): "Sure?". Ideas standing on the profile: `2026-11-16-the-clock-time-at-each-point-of-a-route-and-the-sun-there.md`, `2026-11-16-a-warning-before-a-sharp-bend-while-driving.md`, and how the limits could be fitted to a driver in `2026-11-15-drive-and-hike-pace-learn-from-your-own-tracks.md`; the winding-roads and stops-and-signals ideas feed the profile as inputs.
 
 Plan: one implementer, phone only, after the speed-profile pass has settled what the fuel percentages are (a card
 that offers "47 % less fuel" must be right first). The survey of 2026-11-15 found this shape in the mainstream
