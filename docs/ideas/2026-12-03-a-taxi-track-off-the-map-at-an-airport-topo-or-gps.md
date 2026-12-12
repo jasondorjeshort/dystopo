@@ -16,4 +16,4 @@ tiles, and writes a generic finding (offset constant or wandering, size against 
 (recommended: the only way to answer it, and it costs one read-only pass); (b) record a ground track at a public airport
 on a later trip and compare that, with a public area in any committed test; (c) not now, left at rest.
 
-Answer: rest (the owner, 2026-12-11, against the recommendation).
+Answer: "rest pending a second report." (the owner, 2026-12-11, against the recommendation): at rest until a second case of a track off the map at an airport is reported.

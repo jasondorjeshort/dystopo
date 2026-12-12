@@ -23,4 +23,4 @@ proposal first (`proposal` skill: the launch channel, the cache and the merge pl
 the second PC runs only a chores session whose work the coordinator hands over by a `task/*` branch, as the owner already
 does by hand, with the handoff line naming it.
 
-Answer:
+Answer: as recommended: leave at rest (the owner, 2026-12-11).

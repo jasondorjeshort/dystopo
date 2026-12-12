@@ -21,4 +21,4 @@ reading when online, reasoning shown, short gaps left out, rows in `app/routing/
 needs a survey agent first (ADR 0044); (c) fold it into the cross-before-noon task as a second water row. No wave 56 or
 queued task overlaps.
 
-Answer:
+Answer: as recommended: rest until the water-watching wave (the owner, 2026-12-11).
