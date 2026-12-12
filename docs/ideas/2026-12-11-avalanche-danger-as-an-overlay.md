@@ -16,3 +16,5 @@ The public avalanche forecast zones with today's danger level drawn over the map
 
 - The owner's note links it to the slope shading another app shows; whether the slope shading as built already covers what they mean, or the forecast zones are the gap, is worth one look at the phone.
 - Coverage outside the US (European and Canadian services) and their terms.
+
+2026-12-11, the owner, on learning the slope shading and the daily forecast are two things: "The daily forecast is part of the weather pass, no? But yes we should do that as well eventually." So the forecast zones ride with the weather and smoke proposal (`2026-12-07-weather-forecasts-and-weather-layers.md`); the slope shading is already built (T104).

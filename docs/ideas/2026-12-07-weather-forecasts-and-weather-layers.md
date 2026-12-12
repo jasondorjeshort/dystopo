@@ -1,7 +1,7 @@
 ---
 date: 2026-12-07
 kind: feature
-related: [2026-11-20-firefighting-and-rescue-aircraft-picked-out.md, 2026-11-20-moonshot-contrail-forecast.md, 2026-11-01-pre-trip-briefing-for-a-route-and-a-date.md, 2026-11-24-refraction-from-the-weather-for-long-sight-lines.md]
+related: [2026-11-20-firefighting-and-rescue-aircraft-picked-out.md, 2026-11-20-moonshot-contrail-forecast.md, 2026-11-01-pre-trip-briefing-for-a-route-and-a-date.md, 2026-11-24-refraction-from-the-weather-for-long-sight-lines.md, 2026-12-11-avalanche-danger-as-an-overlay.md]
 ---
 
 # Weather forecasts and weather layers, with wildfire and smoke
@@ -48,6 +48,8 @@ outside the US NASA GIBS, EFFIS (CC BY 4.0), Digital Earth Australia Hotspots, C
 forbid automated use, a reference only. Licences to confirm before any `sources.json` entry: WFIGS, HMS, CWFIS, the
 FIRMS key.
 
+
+Use: 2026-12-11, the owner (claude-opus-5-5): the daily avalanche danger forecast is part of the weather pass (`2026-12-11-avalanche-danger-as-an-overlay.md`): "The daily forecast is part of the weather pass, no? But yes we should do that as well eventually."
 
 Question: how does weather join the first pass? The owner, 2026-12-07, put the fire map plan back to an unnumbered future wave at medium-high priority (`docs/TASKS.md` › Queued for later waves), with weather and smoke as one first pass, no longer earmarked for wave 57; earlier that day weather and smoke/fire were to fit one pass together. A source survey is recorded above (smoke forecast from the NWS surface-smoke grid; CAMS as the global model, the first weather-source decision). (a) one proposal covering both ideas (recommended: the smoke forecast is the project's first weather source and the grid reader and overlay pipeline are shared, so a source, a fetch path and a grid format chosen separately would be chosen twice; the proposal also settles what the downloaded map saves of a forecast and how its age is shown, the open lines above, and whether point forecasts come before grids); (b) a smaller first step: point forecasts only (hourly temperature, wind, rain for a place), phone-fetched with the existing live-source pattern (`awc-metar`), with grid overlays and radar left until the smoke grid exists; (c) leave at rest until the wildfire and smoke pass has landed. (a) is a major choice (a new data source family, a new overlay format and a server fetch), so the proposal (`proposal` skill: a critic, then an ADR) also settles the fire half: the server fetch and cache against the fair-use rule, the licences above, the raw-grid format and its decode, the online-only labelling, then the build as tasks on the Flights layer's shape. (d) skip the proposal for fire only: build WFIGS perimeters and incident points, FIRMS hotspots and the online-only label now, leaving smoke and weather for a later proposal, if the owner wants something shippable sooner. (c) here also covers leaving fire at rest until the map-data rework (T443e to T447b) has landed.
 
