@@ -1,6 +1,6 @@
 # Waves
 
-Updated: 2026-12-11, at commit 5a93d9f1, by the main session in the main checkout
+Updated: 2026-12-11, at commit c8449bed, by the main session in the main checkout
 Summary: active; the waves of the board, `docs/TASKS.md`, run by the wave skill; wave 57 running
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), the `wave` and `brief` skills, the board `docs/TASKS.md` (## Wave 57: its paragraph holds the Order, Files in series and Verification), the last closed wave's record `docs/tasks/wave-56.md`.
 Waiting: v0.1.56-alpha on your phone; an idle hour for this PC's startup budget (For the owner, below)
@@ -15,7 +15,7 @@ Waiting: v0.1.56-alpha on your phone; an idle hour for this PC's startup budget 
 ## Next
 
 1. **First in a fresh session:** read `git ls-remote origin 'task/T47*' 'task/T48*'`, `git worktree list`, the T475 worktree's status and log. A pushed branch without a report gets a judge on its verify folder (or a verifier that writes the report from its commits); an unpushed worktree gets a fresh implementer continuing from it (never delete it unread).
-2. T475 on its report: a Sonnet judge on its run; the merge; the cleanup. T473's follow-ups (in its Status line): `$draftDefaultParts` against `sweep-parts.json`'s default for `features-routes`, a `sweep-known.json` entry or not; the release skill's step 5 part list follows whichever.
+2. T475 on its report: a Sonnet judge on its run; the merge; the cleanup. The same chore retries T473's leftovers: the worktree `dystopo-wt/T473` (refused, exit 4: held by a process the Restart Manager does not name, likely an idle Gradle daemon an earlier T473 agent started; ask the owner before stopping it) and then the local branch `task/T473` (`-f` to aad8a046, upstream origin/main, `-d`). Remote branch, `T473-verify` and the AVD are gone. T473's follow-ups (in its Status line): `$draftDefaultParts` against `sweep-parts.json`'s default for `features-routes`, a `sweep-known.json` entry or not; the release skill's step 5 part list follows whichever.
 3. The Gradle lane one at a time: T486, T476, T484, T477, T470, T478, T479, T485, T480.
 4. Triage (the scan): an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome (held) and a pointer to 0083.
 5. The wave's close: sweep (`tools/sweep-known.json` in force; exit 3 means tool reds only, a counted rerun), release, brainstorm offer; ADR 0083's passes 0a and 1 and T486's follow-up entry into the next wave's plan.
