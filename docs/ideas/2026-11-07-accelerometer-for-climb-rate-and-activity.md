@@ -41,9 +41,4 @@ tripwire, which are the cheaper paths to the same end.
 (`2026-11-15-drive-and-hike-pace-learn-from-your-own-tracks.md`, the drive half, wanted) has to know which recorded
 tracks are drives.
 
-Question: Should a read-only research pass (ADR 0044, technical variant) settle whether a phone's accelerometer can
-tell the vehicle from the carrier's handling, before anything else, or is this idea dropped after your second
-thought? Recommended: the research pass only, one no-Gradle agent writing a finding; build nothing unless it shows a
-published method that survives a phone in a pocket or cup holder, since T250's flying rule already covers the case
-that prompted it.
-Answer: the research pass, as recommended, widened: a phone handled in a vehicle is a case the method must survive, not a reason to drop it, and the research also asks whether the accelerometer can tell the activity (walking, cycling, driving, flying) for the app's mode (owner, 2026-11-11).
+Plan: one read-only research agent (Sonnet-class, no Gradle), per the owner's answer of 2026-11-11 (the research pass, widened). It writes a finding in `docs/findings/`: whether a published method tells the vehicle's motion from the carrier's handling with a phone in a pocket, a hand or a cup holder (a vehicle is a case the method must survive, not a reason to drop it), and whether the accelerometer can tell the activity (walking, cycling, driving, flying) for the app's mode (`app/activity/`). Build nothing; T250's flying rule stays. Out of scope: any code.
