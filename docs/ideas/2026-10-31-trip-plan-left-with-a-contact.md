@@ -17,15 +17,4 @@ overdue card so that it is advice, not an alarm; how a late "back" cancels an al
 
 Recorded 2026-10-31 at the close of wave 23 from the coordinator's list, moonshots included at the owner's invitation.
 
-Question: sending a trip plan to a contact and raising an overdue card on the contact's phone is a new data flow and a
-safety message; do you want it, and must the contact run the app? Recommendation: yes, but not before ADR 0051's stage
-1b (groups and transport) is built, and through a proposal, because ADR 0051 does not carry it: its relay keeps a
-`GROUP` frame 30 minutes (`serverlib/.../RelayRoutes.kt`, the planned lifetime) while a plan must wait hours for a
-contact who is offline, and its groups are share codes among walkers, not a one-way contact. The proposal settles the
-mailbox lifetime, the contact's pairing (a share code with a "watcher" role), the overdue rule (the range's slow end
-from `routing/PastEffort.kt` and `routing/PaceFit.kt` plus the margin of `nav/TurnAround.kt`), how a late "back"
-withdraws a card, and the wording (advice, never an alarm). A no-app fallback (a plain text the user sends from the
-share sheet with the route link and the expected return, no automatic messages) needs no new flow and could ship
-first as one task in `app/share/`; that is the piece to approve separately if wanted.
-
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Waits: the owner, 2026-11-11: "use recommendations": yes, after ADR 0051's stage 1b, through a proposal. Trigger: stage 1b (groups and transport) built; then a proposal for the mailbox lifetime, the watcher pairing, the overdue rule and its wording (advice, never an alarm).
