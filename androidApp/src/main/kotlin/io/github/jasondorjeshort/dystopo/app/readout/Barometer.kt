@@ -30,6 +30,13 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
  * sensor's choice: the wake-up one is still taken with the trend among the reasons (a recording holds it, so an
  * estimate with the screen off is fed from the wake-up sensor), the plain one otherwise. The readout's and the trend's
  * samples and their [want] are as before.
+ *
+ * T477: each event's own stamp is checked against its arrival ([SourceClock], [clock]): a sensor whose
+ * `SensorEvent.timestamp` runs on another base than `elapsedRealtimeNanos()` (21 min behind on the owner's phone,
+ * 2026-12-10) has its steady offset learned from the first samples and corrected, and a sample far from its arrival is
+ * stamped at arrival, before the readout, the trend or the terrain source see it. A new offset is told to the readout
+ * ([LiveReadout.onSourceClock]) and the clock log ([ClockLog.onSourceOffset]). [debugSkew] moves the stamps for a test
+ * (`POST /readout/skew?pressureMs=`).
  */
 object Barometer {
     private const val SAMPLE_US = 1_000_000
@@ -64,11 +71,45 @@ object Barometer {
     @Volatile var lastAtWallMs = 0L
         private set
 
+    /** T477: the sensor's clock against the samples' arrival (the barometer's thread; [clockJson] reads it under its lock). */
+    private val clock = io.github.jasondorjeshort.dystopo.readout.SourceClock(SOURCE)
+    private var clockVersion = 0
+    /** T477: the debug skew of the sensor's stamps (`POST /readout/skew?pressureMs=`), ms; 0 for none. */
+    @Volatile private var skewMs = 0L
+
+    /** T477: the readout's name for this source, as its clock check says it. */
+    const val SOURCE = "pressure:sensor"
+
+    /** T477: moves every later sample's own stamp by [ms] (negative: the sensor's clock behind), for a test; 0 ends it. */
+    fun debugSkew(ms: Long): Map<String, Any?> {
+        skewMs = ms
+        return clockJson()
+    }
+
+    /** T477: the sensor clock's state (`GET /readout` › `inputs.clockLog.sources`, the dump's `clocks`). */
+    fun clockJson(): Map<String, Any?> = synchronized(clock) { clock.json() } + ("skewMs" to skewMs)
+
+    /** T477: the dump's line for the sensor's clock. */
+    fun clockLine(): String = synchronized(clock) { clock.dumpLine() }
+
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val hPa = event.values.firstOrNull()?.toDouble() ?: return
             // The event's time is on the elapsed-realtime clock; a batched sample is older than now by as much.
-            val wallMs = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - event.timestamp) / 1_000_000
+            // T477: checked against its arrival first; a steady offset learned and corrected, a far stamp taken at arrival.
+            val arrivalMs = SystemClock.elapsedRealtimeNanos() / 1_000_000
+            val wallNow = System.currentTimeMillis()
+            val (atMs, changed) = synchronized(clock) {
+                val t = clock.stamp(event.timestamp / 1_000_000 + skewMs, arrivalMs)
+                val c = clock.version != clockVersion
+                clockVersion = clock.version
+                t to (if (c) clock.behindMs else null)
+            }
+            if (changed != null) {
+                ClockLog.onSourceOffset(SOURCE, changed, arrivalMs)
+                LiveReadout.onSourceClock(SOURCE, changed, arrivalMs)
+            }
+            val wallMs = wallNow - (arrivalMs - atMs)
             samples++
             lastHPa = hPa
             lastAtWallMs = wallMs

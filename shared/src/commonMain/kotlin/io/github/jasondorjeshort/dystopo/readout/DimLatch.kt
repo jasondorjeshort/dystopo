@@ -55,6 +55,10 @@ class DimLatch {
  * afresh, [cause] `jump`, `clock` or `activity`), [BAROMETER_SILENT] (no pressure sample for [lengthMs] at the time of a
  * fix), [LATE_FIX] (a fix not newer than the last, skipped). [ongoing]: still going at the read (a gap only). [detail]:
  * the jump's distance (m) or how far the clock went back (s).
+ *
+ * T477: [source] is the input a clock fault came from (`fix`, `pressure:sensor`, `pressure:replay`) and [offsetMs] that
+ * source's learned clock offset ([SourceClock.behindMs]: how far its clock runs behind the time its samples arrive), when
+ * one is known. [SOURCE_CLOCK] is the note that a source's offset was learned and is corrected from now on (no restart).
  */
 data class ReadoutFault(
     val kind: String,
@@ -63,10 +67,13 @@ data class ReadoutFault(
     val cause: String? = null,
     val detail: Double? = null,
     val ongoing: Boolean = false,
+    val source: String? = null,
+    val offsetMs: Long? = null,
 ) {
     fun json(elapsedNowMs: Long): Map<String, Any?> = linkedMapOf(
         "kind" to kind, "cause" to cause, "agoS" to r3((elapsedNowMs - atElapsedMs) / 1000.0),
         "lengthS" to lengthMs?.let { r3(it / 1000.0) }, "detail" to detail?.let { r3(it) }, "ongoing" to ongoing,
+        "source" to source, "offsetMs" to offsetMs, // T477
     )
 
     companion object {
@@ -74,6 +81,8 @@ data class ReadoutFault(
         const val RESTART = "restart"
         const val BAROMETER_SILENT = "barometer silent"
         const val LATE_FIX = "late fix"
+        /** T477: a source's clock offset learned; its samples are corrected from now on. */
+        const val SOURCE_CLOCK = "source clock"
 
         const val CAUSE_JUMP = "jump"
         const val CAUSE_CLOCK = "clock"

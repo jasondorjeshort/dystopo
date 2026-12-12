@@ -82,6 +82,7 @@ object DiagnosticDump {
             DumpFormat.S_DIAGNOSTICS to clean(diagnostics),
             "fixes" to clean(runCatching { io.github.jasondorjeshort.dystopo.app.FixAges.dumpLines() }.getOrElse { listOf("fixes unavailable: ${it.javaClass.simpleName}") }), // T409: fix ages by provider
             DumpFormat.S_GNSS to clean(runCatching { io.github.jasondorjeshort.dystopo.app.gnss.GnssCheck.dumpLines() }.getOrElse { listOf("gnss unavailable: ${it.javaClass.simpleName}") }), // T307
+            S_CLOCKS to clean(clockLines()), // T477
             DumpFormat.S_LOGCAT to clean(log),
         )
         val text = DumpFormat.format(header.mapValues { maskToken(Scrub.text(it.value, prepared)) }, sections)
@@ -301,3 +302,14 @@ const val NO_BROWSER_DUMP = "No browser to open the issue in; use Share to send 
 fun dumpShareFailed(why: String): String = "Could not share the file: $why"
 /** The issue body's last line. */
 fun dragLine(name: String): String = "Drag the saved file onto this box: $name"
+
+// T477: each input source's clock checked at arrival (`readout/ClockLog.kt`, `shared/.../readout/SourceClock.kt`): the
+// dump's `clocks` section, one line per source, whole numbers only (`source=pressure:sensor behindMs=1289000 samples=...`;
+// `behindMs=-` while learning). After `gnss`, before `logcat`.
+/** The section's name. */
+const val S_CLOCKS = "clocks"
+
+/** The `clocks` section's lines, or one line saying why there are none. */
+fun clockLines(): List<String> =
+    runCatching { io.github.jasondorjeshort.dystopo.app.readout.ClockLog.dumpLines() }.getOrElse { listOf("clocks unavailable: ${it.javaClass.simpleName}") }
+// end T477

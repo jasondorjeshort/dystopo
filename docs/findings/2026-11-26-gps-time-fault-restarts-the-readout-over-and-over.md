@@ -56,5 +56,12 @@ read as the neutral line with no restart; a phone clock set 10 min back with the
   `chipVsPhoneMs`, the `source` of each `readoutClockBack`): `chipClockOff` lines mean the chip's and the phone's clocks disagree (`kind` `unreliable`: the chip's);
   restarts from `pressure:sensor` without them mean our offset logic is.
   With T385, `fault.kind` says which line the glance view shows, and `readoutClockBacks` should stay 0 for device inputs.
+- **It did not hold for the pressure source** (the owner's phone, 2026-12-10): `readoutClockBack source=pressure:sensor`
+  about once a second, the sensor's own event stamps about 1,289 s behind elapsed realtime, so every sample looked stale
+  beside the next fix. T477 checks each barometer sample's stamp against its arrival (`shared/.../readout/SourceClock.kt`,
+  `Barometer.kt`), learns and corrects the steady offset, holds a known-offset source to one restart at most, and names the
+  source in the line ("Pressure sensor's clock is 21 min behind; corrected"); `GET /readout` › `inputs.clockLog.sources`
+  and the dump's `clocks` section carry the offset. Left: the owner's read on that phone after a release
+  (`sourceClockOffset` in `adb logcat -s DystopoClock`, `readoutClockBacks` staying 0).
 - Built by T385 (above): flagged, never dropped; the assistance reset is offered, not run by itself (an automatic reset
   is the owner's to ask for). Left: the receiver's raw time kept beside a recorded point (a track database migration).

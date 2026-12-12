@@ -164,9 +164,10 @@ object ReasonText {
             ReadoutFault.GAP -> "GPS lost for ${span(f.lengthMs ?: 0L)}, $ago ago"
             ReadoutFault.BAROMETER_SILENT -> "Barometer silent for ${span(f.lengthMs ?: 0L)}, $ago ago"
             ReadoutFault.LATE_FIX -> "1 late GPS fix skipped, $ago ago"
+            ReadoutFault.SOURCE_CLOCK -> f.offsetMs?.let { clockOff(f.source, it) + ", $ago ago" } // T477
             ReadoutFault.RESTART -> when (f.cause) {
                 ReadoutFault.CAUSE_JUMP -> "Position jumped" + (f.detail?.let { " " + UnitFormat.distance(it, units) } ?: "") + ", $ago ago"
-                ReadoutFault.CAUSE_CLOCK -> "Phone clock went back" + (f.detail?.let { " " + ReadoutText.age(it).let { a -> "${a.text} ${a.unit}" } } ?: "") + ", $ago ago"
+                ReadoutFault.CAUSE_CLOCK -> clockBack(f) + ", $ago ago" // T477: names the source and its offset
                 ReadoutFault.CAUSE_ACTIVITY -> "Activity changed, $ago ago"
                 else -> null
             }
@@ -174,8 +175,32 @@ object ReasonText {
         }
     }
 
+    /**
+     * T477: an input source's name as the lines say it (`pressure:sensor` "Pressure sensor"), or null for a fix and an
+     * unknown source: the phone's clock is the one named then.
+     */
+    fun sourceName(source: String?): String? = when (source) {
+        "pressure:sensor" -> "Pressure sensor"
+        "pressure:replay" -> "Replay"
+        else -> null
+    }
+
+    /** T477: "Pressure sensor's clock is 21 min behind; corrected" ([offsetMs] negative: "ahead"). */
+    fun clockOff(source: String?, offsetMs: Long): String =
+        "${sourceName(source) ?: "Phone"}'s clock is ${span(kotlin.math.abs(offsetMs))} ${if (offsetMs < 0) "ahead" else "behind"}; corrected"
+
+    /**
+     * T477: a clock-back restart's words: the source's offset when it is known ([clockOff]), else the source's clock (or
+     * the phone's, for a fix) that went back by the restart's [ReadoutFault.detail] seconds.
+     */
+    fun clockBack(f: ReadoutFault): String {
+        f.offsetMs?.let { return clockOff(f.source, it) }
+        val by = f.detail?.let { " " + ReadoutText.age(it).let { a -> "${a.text} ${a.unit}" } } ?: ""
+        return (sourceName(f.source)?.let { "$it's clock" } ?: "Phone clock") + " went back" + by
+    }
+
     /** The fault kinds and restart causes [fault] gives words to (`ReasonTextTest` checks each). */
-    val FAULT_KINDS = listOf(ReadoutFault.GAP, ReadoutFault.RESTART, ReadoutFault.BAROMETER_SILENT, ReadoutFault.LATE_FIX)
+    val FAULT_KINDS = listOf(ReadoutFault.GAP, ReadoutFault.RESTART, ReadoutFault.BAROMETER_SILENT, ReadoutFault.LATE_FIX, ReadoutFault.SOURCE_CLOCK)
     val RESTART_CAUSES = listOf(ReadoutFault.CAUSE_JUMP, ReadoutFault.CAUSE_CLOCK, ReadoutFault.CAUSE_ACTIVITY)
 
     /**

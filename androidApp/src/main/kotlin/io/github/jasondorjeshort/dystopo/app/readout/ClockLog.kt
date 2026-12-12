@@ -21,6 +21,11 @@ import kotlin.math.abs
  * is logged once as it begins (`chipClockOff`, with its kind), rate-limited while it lasts, and once as it ends
  * (`chipClockBack`); [fault] and [ended] are what the glance view words. A fix whose elapsed stamp is missing, zero or in
  * the future is counted (`fixesElapsedMissing`) and taken at its receipt.
+ *
+ * T477: each input source's clock offset learned at its arrival ([onSourceOffset], from [Barometer]'s
+ * [io.github.jasondorjeshort.dystopo.readout.SourceClock]) is logged once per change (`sourceClockOffset`, counted
+ * `sourceOffsets`), kept per source (`offsets`), and named on a later clock-back from that source (`sourceBehindMs`);
+ * `sources` is each source clock's state now ([Barometer.clockJson]).
  */
 object ClockLog {
     const val TAG = "DystopoClock"
@@ -32,8 +37,10 @@ object ClockLog {
     private val ring = ArrayDeque<Map<String, Any?>>()
     private val counts = linkedMapOf(
         "fixes" to 0L, "fixesOff" to 0L, "fixesImplausible" to 0L, "fixesElapsedMissing" to 0L, "fixesBackwards" to 0L,
-        "faults" to 0L, "readoutClockBacks" to 0L,
+        "faults" to 0L, "readoutClockBacks" to 0L, "sourceOffsets" to 0L,
     )
+    /** T477: each source's learned clock offset (ms behind its arrival). */
+    private val offsets = linkedMapOf<String, Long>()
     private val check = GpsClockCheck()
     private var lastFixTime = Long.MIN_VALUE
     private var lastLoggedAt = 0L
@@ -94,8 +101,19 @@ object ClockLog {
     @Synchronized fun onClockBack(source: String, tMs: Long, latestMs: Long, elapsedMs: Long, offsetMs: Long) {
         bump("readoutClockBacks")
         add(linkedMapOf("event" to "readoutClockBack", "atElapsedMs" to elapsedMs, "source" to source, "inputTimeMs" to tMs,
-            "latestTimeMs" to latestMs, "backS" to (latestMs - tMs) / 1000.0, "fixClockOffsetMs" to offsetMs))
+            "latestTimeMs" to latestMs, "backS" to (latestMs - tMs) / 1000.0, "fixClockOffsetMs" to offsetMs,
+            "sourceBehindMs" to offsets[source])) // T477
     }
+
+    /** T477: [source]'s clock offset learned (or learned again) at its arrival: [behindMs] behind (negative: ahead). */
+    @Synchronized fun onSourceOffset(source: String, behindMs: Long, elapsedMs: Long) {
+        bump("sourceOffsets")
+        offsets[source] = behindMs
+        add(linkedMapOf("event" to "sourceClockOffset", "atElapsedMs" to elapsedMs, "source" to source, "behindMs" to behindMs))
+    }
+
+    /** T477: the dump's lines: each source clock's state ([Barometer.clockLine]). */
+    fun dumpLines(): List<String> = listOf(runCatching { Barometer.clockLine() }.getOrElse { "source=${Barometer.SOURCE} unavailable" })
 
     private fun add(e: Map<String, Any?>) {
         Log.w(TAG, e.entries.joinToString(" ") { "${it.key}=${it.value}" })
@@ -109,6 +127,7 @@ object ClockLog {
         "ended" to check.ended.map { faultJson(it, nowElapsedMs) },
         "lastChipVsPhoneMs" to lastDeltaMs, "maxAbsChipVsPhoneMs" to maxAbsDeltaMs,
         "offThresholdMs" to OFF_MS, "run" to GpsClockCheck.RUN, "lastedS" to GpsClockCheck.LASTED_MS / 1000,
+        "offsets" to LinkedHashMap(offsets), "sources" to listOf(Barometer.clockJson()), // T477
         "recent" to ring.toList(),
     )
 
@@ -118,7 +137,7 @@ object ClockLog {
     )
 
     @Synchronized fun reset() {
-        ring.clear(); counts.keys.forEach { counts[it] = 0L }; check.reset()
+        ring.clear(); counts.keys.forEach { counts[it] = 0L }; check.reset(); offsets.clear()
         lastFixTime = Long.MIN_VALUE; lastDeltaMs = null; maxAbsDeltaMs = 0L
     }
 }

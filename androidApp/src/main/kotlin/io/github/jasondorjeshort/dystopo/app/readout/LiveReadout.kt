@@ -244,6 +244,14 @@ object LiveReadout {
         }
     }
 
+    /**
+     * T477: a source's clock offset learned at its arrival boundary ([Barometer]'s [io.github.jasondorjeshort.dystopo.readout.SourceClock]),
+     * [behindMs] how far its clock runs behind; the estimator notes it once and holds that source's later clock-backs.
+     */
+    fun onSourceClock(source: String, behindMs: Long?, nowElapsedMs: Long) {
+        post { ensure().onSourceClock(source, behindMs, nowElapsedMs) }
+    }
+
     /** The strip entered ([on]) or left the composition; starts listening to injected fixes and the foreground once. */
     fun setComposed(on: Boolean) {
         composed = on

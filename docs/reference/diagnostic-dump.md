@@ -1,5 +1,5 @@
 ---
-verified: 2026-11-19
+verified: 2026-12-12
 source: observed (T258, on an API 35 emulator); the code in `shared/.../reports/DumpFormat.kt` and `androidApp/.../app/reports/`
 ---
 
@@ -26,7 +26,11 @@ On this side `devtool dump-scan` reads one dump or a folder of them.
   last "Check my GPS", whole numbers and words, no position: `state`, `status`, `check`, `reset` lines), T409's fix ages
   (`fixes`, before `gnss`: per provider a `provider=` summary line, `ageMedianMs`, `ageP90Ms`, `ageMaxMs` of the fixes' age
   on arrival and `wallAgeMedianMs`, `wallAgeP90Ms` against the wall clock, then a `fix` line for each of its newest 60
-  fixes, `atS`, `ageMs`, `wallAgeMs`, `speedMps`, `accM`; no position; `none` before any fix) and this process's own log, `logcat -d -v threadtime --pid=<pid> -t 4000`, the
+  fixes, `atS`, `ageMs`, `wallAgeMs`, `speedMps`, `accM`; no position; `none` before any fix), T477's input clocks
+  (`clocks`, after `gnss`: one line per input source whose stamps are checked at arrival, `shared/.../readout/SourceClock.kt`,
+  today the barometer: `source=pressure:sensor`, `behindMs` the learned offset of the sensor's clock behind the samples'
+  arrival, `-` while learning, 0 on the right clock; `samples`, `atArrival` the samples stamped at arrival, `relearns`,
+  `lastLagMs`; whole numbers only) and this process's own log, `logcat -d -v threadtime --pid=<pid> -t 4000`, the
   newest lines within 768 kB (`logcat`). The file name is `dystopo-diagnostics-<yyyyMMdd-HHmm>.txt` (local time).
 - **The scrub**: every header value and every line of every section goes through the report scrubber
   (`shared/.../reports/Scrub.kt`, prepared once per dump with `Scrub.prepare`) with the phone's pack, area and search
@@ -63,6 +67,7 @@ s t=1794293551166 up=17 pid=3979 heapKb=70784 nativeKb=31567 pssKb=166374 thread
 == starts                       `0.1.25-alpha cold, first frame 1.20 s, longest stall 0.40 s, finished`
                                 (T302: a cold start adds ` | firstFrameMs=1200 prepare=196 ...`, `dump-scan --recent-stats`)
 == diagnostics                  the Technical details lines
+== fixes, == gnss, == clocks    T409's fix ages, T307's GPS lines, T477's input clocks (above)
 == logcat                       logcat -v threadtime lines
 ```
 
