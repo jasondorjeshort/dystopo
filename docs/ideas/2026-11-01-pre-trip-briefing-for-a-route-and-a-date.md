@@ -21,9 +21,4 @@ that date). `WayDown` is per ridge point along a line, so a route's way-down tim
 ridge step of `ExposureAlong`. The hot-day temperature is the live station reading plus a lapse rate and
 has no future-date form offline. `TripReport` and `PageLayout` are built for a recorded track.
 
-Question: a phone sheet (a page beside the trip report, a "Plan for this day" action with a date picker
-on the route card, printed through the sheet dialog), a web page, or both? Recommendation: the phone sheet
-and the devtool option first, two passes after the best-start-time idea lands (its sweep gives the start
-the briefing assumes), without the hot-day line for a future date; the web page when the site has
-`/print` (the print-from-the-site idea).
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: two passes, the phone sheet and the devtool option (the owner, 2026-11-11: as recommended; the best start time it waited on landed as T209): a "Plan for this day" action with a date picker on the route card opening a sheet beside the trip report (sun, shade, best start, turn-back times for that date), printed through the sheet dialog, and the same as a `devtool` option. No hot-day line for a future date; the web page when the site has `/print`.
