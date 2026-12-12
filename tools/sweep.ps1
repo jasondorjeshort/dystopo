@@ -70,6 +70,10 @@
 #                T353: install-map to drive (android-ui.py features --features-half map), screenshots in ui\features\.
 #   features-sky T353: the rest of the features steps, after its own install-map: the Horizon view, the Panorama, the
 #                List view, Flight tracking's rows and the Horizon view's Flights (--features-half sky; ui\features-sky\)
+#   features-routes T473: after its own install-map, the route network built under the download's notification
+#                (route-build-notified, about 620 s, on the debug build: the rainier area downloaded from the UI parts'
+#                server, --server; --features-half routes; ui\features-routes\). A part of its own: it took features
+#                past its 2100 s ceiling, and at features-sky's end the emulator grew past the guard's 12 GB.
 #   recenter    T105 (T93's follow-up): pan away from the fix, one tap on Recenter, the puck back where it was
 #   diagnostics  T154 (T143's follow-up): Settings > About and advanced > Diagnostics on the sweep's release build (the
 #                release key, Gradle's in the main checkout, tools\sign-release.ps1's from a worktree, T293): every line, the max heap equal to dalvik.vm.heapsize,
@@ -318,9 +322,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 
 $allParts = @('check', 'server', 'notices', 'tour', 'demo-static', 'demo-serve', 'live', 'sync-sim', 'route-sheet', 'device-boot', 'device-tour',
-    'routes', 'search', 'probe', 'bothunits', 'release', 'apk-strings', 'first-run', 'features', 'features-sky', 'recenter', 'diagnostics', 'upgrade', 'permissions', 'background', 'network',
+    'routes', 'search', 'probe', 'bothunits', 'release', 'apk-strings', 'first-run', 'features', 'features-sky', 'features-routes', 'recenter', 'diagnostics', 'upgrade', 'permissions', 'background', 'network',
     'update', 'matrix')
-$deviceParts = @('device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'release', 'first-run', 'features', 'features-sky', 'recenter', 'diagnostics', 'upgrade', 'permissions',
+$deviceParts = @('device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'release', 'first-run', 'features', 'features-sky', 'features-routes', 'recenter', 'diagnostics', 'upgrade', 'permissions',
     'background', 'network', 'update', 'matrix')
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
@@ -392,9 +396,12 @@ $ceilings['two-maps'] = 1500
 # T353 (the owner, 2026-11-23: "Raise and split now"): the steps added since took the part to 1170 s (wave 42), 1404 s
 # (wave 46) and past 1500 s (wave 47, killed after its last step, twice). Split in two: features (install-map to drive,
 # about 820 s in wave 46's timings) and features-sky (install-map, then the sky views, about 760 s); each keeps 2100 s,
-# the stopgap the owner chose, well over twice either half.
+# the stopgap the owner chose, well over twice either half. T473: features had grown to about 1550 s and its route build
+# (about 620 s) took it past 2100 s; at features-sky's end the emulator reached the guard's 12 GB in it. The route build is
+# the part features-routes (install-map and the step, about 700 s): 1500 s, twice that.
 $ceilings['features'] = 2100
 $ceilings['features-sky'] = 2100
+$ceilings['features-routes'] = 1500
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
 # the JVM's start and the picture); a graph file built anew adds about a minute a pack, so 600 s.
 $ceilings['route-sheet'] = 600
@@ -417,7 +424,7 @@ $outsideTimeoutS = 1800
 
 # T292: the order the Part calls below run in (not $allParts: startup and a11y run after bothunits, apk-strings last);
 # tools/test_sweep_summary.py checks it against the calls. -ListParts prints it (the header gives the shape) and exits.
-$runOrder = @('check', 'server', 'notices', 'roads-fitness', 'tour', 'demo-static', 'demo-serve', 'live', 'sync-sim', 'route-sheet', 'device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'release', 'first-run', 'features', 'features-sky', 'recenter', 'permissions', 'diagnostics', 'upgrade', 'background', 'network', 'update', 'matrix', 'phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release', 'apk-strings')
+$runOrder = @('check', 'server', 'notices', 'roads-fitness', 'tour', 'demo-static', 'demo-serve', 'live', 'sync-sim', 'route-sheet', 'device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'release', 'first-run', 'features', 'features-sky', 'features-routes', 'recenter', 'permissions', 'diagnostics', 'upgrade', 'background', 'network', 'update', 'matrix', 'phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release', 'apk-strings')
 if ($ListParts) {
     $debugBuild = @('device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics')
     $i = 0
@@ -659,7 +666,7 @@ function Want([string]$part) {
 # no selected part uses (-BasePort 8760 puts the network part's server on 8765, the coordinator's viewer).
 $portParts = @{ 'demo-server' = @('demo-static'); 'serve' = @('demo-serve'); 'firstrun-server' = @('first-run', 'bothunits')
     'serve-live' = @('live') + $(if ($DeviceServer -eq 'live') { $deviceParts } else { @() })
-    'ui-server' = @('features', 'permissions'); 'network-server' = @('network'); 'network-proxy' = @('network'); 'update-mock' = @('update')
+    'ui-server' = @('features', 'features-routes', 'permissions'); 'network-server' = @('network'); 'network-proxy' = @('network'); 'update-mock' = @('update')
     'debug-forward' = $deviceParts; 'release-probe' = $deviceParts; 'bothunits-forward' = @('bothunits'); 'phone-forward' = $phoneParts }
 # T191: whether a TCP port is taken. The listener table first; then a bind of the wildcard address with exclusive use,
 # which fails while any socket holds the port: inside the agents' sandbox the table leaves out listeners (a listener
@@ -1686,7 +1693,7 @@ try {
         # --- T81: release realism (tools/android-ui.py) ---------------------------------------------------------
         $ui = Join-Path $Out 'ui'
         $knownArgs = if ($Known) { @('--known', $Known) } else { @() }
-        $uiNeedsServer = @('features', 'permissions') | Where-Object { Want $_ }
+        $uiNeedsServer = @('features', 'features-routes', 'permissions') | Where-Object { Want $_ }  # T473: features-routes
         if ($uiNeedsServer) {
             try {
                 Build-Release
@@ -1713,6 +1720,13 @@ try {
             $null = Part 'features-sky' {
                 Run $py (@('-I', 'tools/android-ui.py', 'features', '--features-half', 'sky', '--serial', $serial, '--apk', (Release-Apk $serial),
                         '--dem', $dem, '--osm', $osm, '--out', (Join-Path $ui 'features-sky')) + $knownArgs) (Join-Path $Out 'features-sky.json') (Join-Path $Out 'features-sky.err.log')
+            }
+            # T473: the route network built under the download's notification, on the debug build, the rainier area downloaded
+            # from the UI parts' server; a part of its own (the emulator rebooted before it when it has grown, as before any part).
+            $null = Part 'features-routes' {
+                if (-not $uiServer) { throw 'the sweep server for the UI parts did not start' }
+                Run $py (@('-I', 'tools/android-ui.py', 'features', '--features-half', 'routes', '--serial', $serial, '--apk', (Release-Apk $serial), '--server', $uiServer,
+                        '--dem', $dem, '--osm', $osm, '--out', (Join-Path $ui 'features-routes')) + $knownArgs) (Join-Path $Out 'features-routes.json') (Join-Path $Out 'features-routes.err.log')
             }
             # T105 (T93's follow-up): the recentre button by taps on the release build.
             $null = Part 'recenter' {

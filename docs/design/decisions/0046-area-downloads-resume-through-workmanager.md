@@ -1,7 +1,7 @@
 # 0046. Area downloads survive the background and the process through one WorkManager chain
 
 Date: 2026-10-27
-Status: accepted (T156; auto-resume without a toggle is the owner's requirement of 2026-10-26)
+Status: accepted (T156; auto-resume without a toggle is the owner's requirement of 2026-10-26; amended 2026-12-11, T473)
 
 Record: task T156 (`docs/TASKS.md`, wave 21), the idea of 2026-10-26 on interrupted area downloads (deleted on
 the T156 branch; its in-process half is T151), the wave 21 research on long resumable downloads on Android 12 to
@@ -111,6 +111,24 @@ while a record is unfinished) is not built; it comes if a device ever shows the 
   trigger.
 - A background-started run is a slice of about ten minutes, so a phone left alone for days advances in slices
   (Doze and the standby buckets set how often); a foreground run has up to six hours a day.
+
+## Amendment 2026-12-11: a second unique work, the build-only work (T473)
+
+The owner, 2026-12-10, on the route network built with no notification ("We want background work, but with some note that
+it's ongoing."; ADR 0071's record line). Item 1's one unique work gains a second beside it, `area-graph-build` (the same
+`DownloadWorker` class, an input flag), for the area graphs alone:
+
+- The download's run keeps its `CONNECTED` constraint (ADR 0023) and goes on, still in the foreground and under the same
+  notification id, into the build of the area it just finished, before the next queued download starts; at its end it
+  builds the held areas' graphs still owed.
+- Any stop of that run (the constraint, a tap's `REPLACE`, the system) hands the build to `area-graph-build`: no network
+  constraint (the build needs none), `KEEP`, its own notification id. Asked at an opening and by a route request too.
+- In a process the system started for it with no screen (after a kill or a reboot), or refused the foreground (started off
+  the screen), it ends with success and no follow-up: no retry, no chain, so no process is woken again for it; the next
+  opening or route asks again. While a download's run is active in the process it ends at
+  once (that run builds after its downloads).
+- The build runs only on screen or under the notification (`Foreground.blockForWork()`, ADR 0071 rules 1 and 3).
+  `GET /areas/resume` `chain.build` is its state.
 
 Predictions (the trigger scan reads these).
 - Prediction, check when the owner's phone next runs a large area download over a day with the app closed: the

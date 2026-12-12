@@ -179,7 +179,33 @@ object OfflineMapList {
          * it waits for a later day ([AutoRefresh.waiting]): the row says [RefreshCount.daysLine] and offers [UPDATE_NOW].
          */
         val refreshDays: Map<String, Int> = emptyMap(),
+        /** T473: per record id, its route network's build ([RouteBuild]) while it runs, pauses, or was cancelled; absent otherwise. */
+        val routeBuilds: Map<String, RouteBuild> = emptyMap(),
     )
+
+    // T473
+    /** T473: an area's route network build for its row: [state] `running`, `paused` or `cancelled`; [done] of [total] pieces (0: not counted yet). */
+    data class RouteBuild(val state: String, val done: Int = 0, val total: Int = 0)
+
+    /** T473 (ADR 0031, listed for the owner): the row's Build, which starts a cancelled build again (under the notification). */
+    const val BUILD_ROUTES = "Build routes"
+
+    /** T473: the words of a route network build, after [AREA_WORDS]' download words for the rows they concern (an area held whole). */
+    val ROUTE_BUILD_WORDS = listOf(BUILDING)
+
+    /**
+     * T473 (ADR 0031, listed for the owner; T478's status line replaces it): the row's build line, "Building routes: 3 of 12 pieces"
+     * ([buildText], the notification's), "... (paused until Dystopo is open)" off the screen, "Routes not built: the build was
+     * cancelled" with [BUILD_ROUTES]. Pure, tested.
+     */
+    fun routeBuildLine(b: RouteBuild): String = when (b.state) {
+        "cancelled" -> ROUTES_CANCELLED
+        "paused" -> buildText(b.done, b.total) + " (paused until Dystopo is open)"
+        else -> buildText(b.done, b.total)
+    }
+
+    const val ROUTES_CANCELLED = "Routes not built: the build was cancelled"
+    // end T473
 
     /**
      * T421: the trip's stretch: [bytes] only its pins hold (null while the cache's index is built), the route's [name], the box of
@@ -544,6 +570,7 @@ object OfflineMapList {
             r.state in FAILED_RECORD || r.error != null -> STOPPED to Tone.BAD
             r.state == "partial" -> PART_SAVED to Tone.BUSY
             r.state != "done" -> STOPPED to Tone.BAD // a state this build does not write
+            i.routeBuilds[r.id]?.state.let { it == "running" || it == "paused" } -> BUILDING to Tone.BUSY // T473: its route network builds
             olderFrom != null -> UPDATE_AVAILABLE to Tone.PLAIN
             r.pinned -> SAVED to Tone.GOOD
             else -> MAY_BE_CLEARED to Tone.PLAIN
@@ -558,6 +585,8 @@ object OfflineMapList {
             actions += REMOVE
         } else {
             detail += if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) HOLDS_MAIN_ROADS else if (r.id in i.routesNearEnds) HOLDS_TILES_NEAR_ENDS else HOLDS_TILES // T432; T449
+            val build = i.routeBuilds[r.id]?.takeIf { job == null && r.state == "done" } // T473
+            build?.let { detail += routeBuildLine(it) }
             detail += if (r.pinned) IN_BUDGET else CLEARED_FIRST
             shapeLine(r, i.units)?.let { detail += it }
             detail += areaDetailLines(r.heldArea) // T386: the zooms it holds whole
@@ -591,6 +620,7 @@ object OfflineMapList {
                 else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (olderFrom != null) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
                 if (failed && raise == null && parts == null) actions += DISMISS // T417: an area in parts keeps its parts' state
                 if (detailOffered(r)) actions += DETAIL // T386
+                if (build?.state == "cancelled") actions += BUILD_ROUTES // T473
                 actions += RENAME
             }
             actions += REMOVE

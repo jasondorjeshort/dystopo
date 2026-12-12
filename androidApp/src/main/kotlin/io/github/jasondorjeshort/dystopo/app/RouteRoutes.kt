@@ -88,6 +88,13 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   foot or by bike on this phone. Plan between closer points, or plan it as a drive" and "Plan as a drive";
  *   `longRoutes.areaFallback` is the last such fallback (`mode`, `maxSettled`, `fallback` `discs-and-roads|sentence`, `discs`,
  *   `result`, `ms`).
+ * - T473 (ADR 0071; the build under the download's notification): `GET /route/status` `build` is the last area build this
+ *   process (`area`, `name`, `done`, `of` in pieces, `state` `running|paused|done|cancelled|refused|error`), or with none an
+ *   area marked cancelled or refused at its stamp (`state` the mark, `done` and `of` null); `owed` (each area whose graph is
+ *   missing or stale: `area`, `name`, `why`) and `marks` (each area's mark: `mark` `built|cancelled|refused`, `current` at its
+ *   stamp). `areaRouting.areas[].userCancelled` marks a build the user cancelled. While a route waits for an area's graph the
+ *   card reads "Building routes for <area>: N of M" in place of "Planning..."; a route found past the wait on discs while the
+ *   graph builds reads "Routes in <area> are still being built; this route uses the roads near each end".
  * - `POST /route/build[?force=1]`: rebuild the graph (progress in `/route/status` and `/packs`); T149: answers once the
  *   build is admitted (the state, status `building`), or refused (409, `error` `graph_refused`, `message` the route
  *   card's sentence, `graph`), at most 30 s; `force=1` builds without asking the heap guard (for measurement).
@@ -503,6 +510,7 @@ object TimedTrack {
 // T434 (ADR 0073, layer B): `GET /route/status` `roads` and `POST /route/build?roads=1` (the object comment).
 private fun roadsStatus(app: DystopoApp, status: Map<String, Any?>): Map<String, Any?> =
     LinkedHashMap(status).apply {
+        this["build"] = runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.buildJson(app) }.getOrElse { mapOf("error" to it.message) } // T473
         this["roads"] = runCatching {
             io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.status(app).json() + io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.json()
         }.getOrElse { mapOf("error" to it.message) }

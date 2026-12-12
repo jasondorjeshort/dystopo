@@ -581,8 +581,10 @@ fun RouteControls() {
                     // override, with nothing computed until it is opened ([TripKinds.hasDetails], [TripDetails]).
                     if (io.github.jasondorjeshort.dystopo.routing.TripKinds.hasDetails(plan.mode, RouteSession.tripKind)) TripDetailsRow(plan)
                 }
+                // T473: while the plan waits for an area's graph, "Building routes for <area>: N of M" in place of "Planning..."
+                val areaBuild = if (phase == "planning") rememberAreaBuildLine() else null
                 if (phase == "planning") BuildProgress()
-                RouteSession.message?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
+                (areaBuild ?: RouteSession.message)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
                 if (RouteSession.needsOfflineMap) io.github.jasondorjeshort.dystopo.app.search.OfflineMapsLink() // T255: an end with map tiles only
                 if (phase == "failed") RoadsOffer() // T448: the route card's Get for the roads (T434's state)
                 // T73: the mode chips (hike, bike, drive; T108: crow) on a row of their own; T108: they wrap rather than
@@ -1305,6 +1307,19 @@ private fun PastEffortLine(plan: io.github.jasondorjeshort.dystopo.routing.Plann
 @Composable
 private fun ModeChips(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
+}
+
+/** T473: [waitingLine] polled while the card plans (paused in the background), null when the plan waits for no area's graph. */
+@Composable
+private fun rememberAreaBuildLine(): String? {
+    var text by remember { mutableStateOf(waitingLine()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            text = waitingLine()
+            io.github.jasondorjeshort.dystopo.app.Foreground.delay(400) // T150
+        }
+    }
+    return text
 }
 
 /** The graph build progress while a route waits for it (polled; the build runs on its own thread). */

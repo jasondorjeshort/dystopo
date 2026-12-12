@@ -535,6 +535,7 @@ PARTS = {
     "apk-strings": apk_strings,
     "features": ui_part,
     "features-sky": ui_part,  # T353: the features part's second half
+    "features-routes": ui_part,  # T473: the route build under the download's notification
     "recenter": ui_part,
     "diagnostics": ui_part,  # T154
     "upgrade": ui_part,
@@ -630,6 +631,7 @@ def sheet_images(d):
     add("First run (release, by taps)", os.path.join("first-run", "*.png"))
     add("First run, no server (release, by taps)", os.path.join("first-run", "direct", "*.png"))  # T105
     for part, title in (("features", "Release features (by taps)"), ("features-sky", "Release features, the sky views (by taps)"),
+                        ("features-routes", "The route network built under the download's notification"),
                         ("recenter", "Recenter (by taps)"),
                         ("diagnostics", "Diagnostics row (by taps)"), ("upgrade", "Upgrade in place"),
                         ("permissions", "Permissions"),
