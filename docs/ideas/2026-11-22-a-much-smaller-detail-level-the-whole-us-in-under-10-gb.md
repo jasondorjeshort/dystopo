@@ -66,8 +66,4 @@ whole-country level would use, so the measure that matters is its own, not this 
 3. The use the level is for: a whole-country backstop for planning and a failing network, with a fine pack on top where
    one hikes. If so, the ordered lookup above is the requirement, and 10 GB is the budget.
 
-Question: is the new level "Lowest" under the same three-level row (a fourth), or does it replace Less, which is almost
-Medium? Recommended: replace Less's range with the new smaller one only if the measurement shows nobody gains from Less
-as it is; otherwise add a fourth, named for what it holds ("Overview"), after the size of the whole US at it is known.
-
-Answer: decide after measuring; the owner leans to three levels being right, with Less and Medium today far too close together, so the measurement should show a Less that is much smaller than Medium (the owner, 2026-11-22, by multiple choice at triage).
+Plan: one measurement pass first (the owner, 2026-11-22: decide after measuring; three levels are probably right, Less and Medium today far too close). Measure the bytes of the whole US at Less, at Medium and at a candidate much smaller range, with a contact sheet of what each holds at `rainier`; a finding with the table. The owner then picks between replacing Less's range and a fourth level; the report puts that as a Question.
