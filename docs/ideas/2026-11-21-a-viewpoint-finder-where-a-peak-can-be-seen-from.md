@@ -39,8 +39,4 @@ first). The same holds for "where to stand" in `2026-11-21-when-the-sun-or-moon-
 `2026-11-21-a-mountains-shadow-forecast.md`: line of sight with a bearing and elevation filter from the sun or moon at a
 time. Only the second half (ranking many candidate viewpoints by their skylines) is a different cost.
 
-Question: with that correction, is the one new piece wanted: the viewshed's result (from your position, a long-pressed
-point or a picked peak) also listed as places to go, nearest first, each routable? Recommended: yes, as a small pass on
-the existing viewshed when you want it; the "best view" ranking waits for the sweep's time on a real phone.
-
-Answer: yes, on the wave planner's timeline (the owner, 2026-11-22, by multiple choice at triage).
+Plan: one small Opus-class pass on the existing viewshed (the owner, 2026-11-22: yes, on the wave planner's timeline). The viewshed's result, from the position, a long-pressed point or a picked peak, is also listed as places to go, nearest first, each with a route action; a debug route returns the list as JSON, a devtool line the same at `rainier`. Out of scope: a "best view" ranking, which waits for the sweep's time on a real phone.
