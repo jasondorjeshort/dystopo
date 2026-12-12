@@ -26,9 +26,4 @@ on the board, the relay accepts `RELAY` frames only and no `GROUP` purpose or `D
 page has no crypto, and WebCrypto lacks ChaCha20-Poly1305, so the browser would need its own sealing and
 signature code. The page lifetime the idea wants belongs to the trip-plan idea, also unanswered.
 
-Question: does a browser at home count as "between copies of the signed app" (your condition of
-2026-10-29)? A browser cannot attest itself; the page would hold the share code and decrypt locally, which
-keeps the server blind but lets anyone with the code watch. Recommendation: hold until stage 1b is built;
-then, if you say a contact's browser may watch, a proposal that amends ADR 0051 (a `GROUP` frame the
-page can read, the page's lifetime tied to the plan's end). Not before.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Waits: the owner, 2026-11-11: "use recommendations": hold until stage 1b is built. Trigger: ADR 0051 stage 1b built; then the owner says whether a contact's browser may watch, and if so a proposal amending ADR 0051.
