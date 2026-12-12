@@ -17,12 +17,4 @@ vague (the benchmark pass, ADR 0039); matching a route to a past track needs the
 
 2026-11-16, for drives (the coordinator, not asked of the owner): `routing/SpeedProfile.kt` (T291) prices a drive under a low, a first and a high set of limits (`ProfileLimits`), and the public mountain drives' times move by 2 to 18 % of the table's time across them (finding `docs/findings/2026-11-15-a-drive-as-a-speed-profile.md`). That is a range for a drive's time with no tracks at all, and one a fit to the driver's own drives would narrow (`2026-11-15-drive-and-hike-pace-learn-from-your-own-tracks.md`, the drive half).
 
-Question: should the turn-around clock (`nav/TurnAround.kt`) take the slow end of the range, giving an earlier turn-back than
-today? That is a safety behaviour you sign off. Recommendation: split the work. First pass: the route card's range and the
-"you did this trail in" line, with the clock unchanged; its margin (`turnMarginMin`, default 30) already plays the pessimistic part.
-Two findings from the code shape that pass. `PaceFit.spread` is the scatter of short pieces about the curve, which averages
-out over a route's many pieces, so the range needs a whole-track statistic: each recorded track's real time against the fit's
-prediction, measured with `devtool pace-fit` before the survey (ADR 0039) sets the width. And `NavPath` has projection, not an
-overlap measure; the match goes through T164's `routing/TrackMatch.kt`. Second pass, on your answer: the clock reads the
-slow end, and the margin's default drops to match.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: two passes (the owner, 2026-11-11: as recommended). Pass one (Opus-class): the route card's arrival as a range for hikes and the "you did this trail in" line, the turn-around clock unchanged; the range's width from a whole-track statistic (each recorded track's real time against `PaceFit`'s prediction, measured with `devtool pace-fit`, then an ADR 0039 survey sets the width), the match through `routing/TrackMatch.kt`. Drives already have T291's `ProfileLimits` low and high. Pass two: the turn-around clock (`nav/TurnAround.kt`) reads the slow end.
