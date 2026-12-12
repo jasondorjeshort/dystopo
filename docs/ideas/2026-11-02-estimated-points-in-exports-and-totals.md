@@ -24,11 +24,4 @@ extension it does not know. The totals, the profile and the trip report count no
 flagged point and nothing fills the gap after a confirming fix (`gpx/TrackStats.kt`, `TrackSmoothing`).
 Any upload sits in ADR 0042, which waits on you.
 
-Question: in a GPX export, should estimated points be kept as they are (ordinary points, the flag only
-in our extension), dropped, or kept with a marker other tools show (a `<type>` or a comment per point)?
-And should your own totals fill the gap once a good fix confirms the path? Recommendation: drop them from
-the export by default with an "Include estimated points" switch on the export, since a mapper must never
-take one for a measured point and no outside tool reads our flag; fill the totals and the profile (the
-walk happened), with the filled part drawn dashed. Each is one pass once answered; the export rule is an
-ADR 0033 line, not a format change.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: two Opus-class passes (the owner, 2026-11-11: as recommended; T203 flags the points). 1. The GPX export drops estimated points by default with an "Include estimated points" switch on the export; the rule an ADR 0033 line. 2. The totals and the profile fill the gap once a good fix confirms the path, the filled part drawn dashed.
