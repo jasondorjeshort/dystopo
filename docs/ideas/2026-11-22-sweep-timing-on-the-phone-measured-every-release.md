@@ -12,17 +12,4 @@ At least four ideas wait on "the sweep's time per point on a real phone" (the ho
 
 **What exists already (to be checked):** The Panorama counts sweeps and times per place (`PanoramaData`, `Sweep`); T317's report has one time per point; no standing measurement or diagnostics field.
 
-Question: Which reach should the measurement have: a debug route plus a sweep part only, or also a field in Send
-diagnostics and the startup history (which a user's report carries)?
-Recommendation: A, because checked: `GET /panorama` already reports each sweep's total `ms` per place (not per
-layer), so the missing piece is a fixed public point (Paradise, Rainier) timed cold and warm per layer
-(`LayeredSkyline.sweep` timed per range), read by a sweep part on the emulator and on the phone when one is
-plugged in; a diagnostics field should only copy sweeps the user already ran, never run one, and that is a change
-to a report the user sends, so it is the owner's.
-Options:
-A. Debug route `POST /panorama/bench` (per-layer, cold and warm, at a fixed public point) and a sweep part recording it.
-B. As A, plus the last real sweeps' per-layer times in Send diagnostics (copied, never run for the report).
-C. As B, plus a bench run at startup into the startup history (costs launch time; not recommended).
-D. Not worth building: time it by hand when an idea needs it.
-
-Answer: all of it (the bench route and sweep part, the times in diagnostics, a bench at startup), but measured at a release at most once a week: "We should do everything, but probably not EVERY release. I do like one release a day. Every release but at most once a week?" (the owner, 2026-11-22, multiple choice).
+Plan: one Opus-class pass, all of it (the owner, 2026-11-22: "We should do everything, but probably not EVERY release... Every release but at most once a week?"). A debug route `POST /panorama/bench` timing `LayeredSkyline.sweep` per layer, cold and warm, at Paradise; a sweep part recording it, run at a release at most once a week; the last real sweeps' per-layer times copied into Send diagnostics (never run for the report); a bench at startup into the startup history, at most once a week. Verify on the emulator and report the times.

@@ -34,14 +34,4 @@ already knows offline.
   the app reads the messages into a dot on its map.
 - The sentence's wording and which features it may name.
 
-Question: how far should the position go by text message: handed to the messaging app, sent by the app itself, or
-repeated on a timer?
-Options: (1) the screen now, with Copy, Share and "Send as a message", which opens the phone's messaging app with the
-text filled in; the repeat rests (recommended: it serves the rescue moment offline with no new permission, and
-nothing leaves the phone until the user presses Send; the screen's sentence and layout are built and shown, ADR
-0031); (2) as (1), and the app also sends one message itself on a tap: the permission to send SMS asked at first use,
-with a line saying what is sent and to whom (a new permission and a new data flow, yours to allow); (3) as (2), and
-the repeat while a recording runs, to one chosen number, under the recording's notification with a count and a stop:
-a proposal first, for the interval, the battery and message cost, and what the other phone shows.
-
-Answer: "Screen + 'Send as a message'" (the owner, 2026-11-29, by multiple choice: option 1; the timed repeat rests).
+Plan: one Opus-class pass (the owner, 2026-11-29: "Screen + 'Send as a message'"; the timed repeat rests). A "Where am I" screen: the position in the formats a rescue service asks for, its accuracy and age, with Copy, Share and Send as a message (opens the messaging app with the text filled in; no SMS permission, nothing sent without the user's Send). Works offline. A debug route returns the text; screenshots and strings in the report (ADR 0031).

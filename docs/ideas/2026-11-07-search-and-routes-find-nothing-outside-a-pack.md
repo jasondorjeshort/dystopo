@@ -59,13 +59,4 @@ Came up again: 2026-12-01, the owner (v0.1.48-alpha, after search was confirmed 
 
 Came up again: 2026-12-11, a finding (`../findings/2026-12-02-the-views-read-different-positions-and-names.md`, resolved by T429 and T430, ADR 0077): whether place search reads online names or only packs, areas and the cache was left out of ADR 0077 as the owner's choice, and no Question for it stands yet; it is the one item of that finding still open.
 
-Question: which way do routes inside an area kept as tiles go, now that one pass cannot build a city's graph on the
-phone?
-Options: (1) a bounded pass now, and the larger build as a proposal after it (recommended: the builder the app has
-makes the graph from an area's tiles wherever its estimate fits the heap, which covers a backcountry area and part of
-a town, and a larger area's row and the route card then say it is too large for routes on this phone; the two large
-areas of 2026-11-24 are probably past that limit, which is why the proposal follows); (2) the proposal first and no
-bounded pass: a graph built by partitions from an area's tiles (ADR 0049's step C carried to areas), one build for
-every size; (3) wait: routes stay with offline maps, and an area's row keeps reading "no routes".
-
-Answer: "Bounded pass now" (the owner, 2026-11-29, by multiple choice: option 1).
+Plan: the owner's "Bounded pass now" (2026-11-29) has been overtaken by the build: T377 and T378 search inside tile areas, T472 builds one held area's graph by partitions in full detail (ADR 0073). What is left is on the board as T457 (the routing graph by partitions on the phone) and T458 (search by shards); this file goes when both merge. Open beside them: whether search reads online names (the 2026-12-11 note above), for the T458 implementer to report on.

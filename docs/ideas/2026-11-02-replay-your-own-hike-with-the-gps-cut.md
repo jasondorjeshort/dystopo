@@ -30,8 +30,4 @@ the track's geometry (a barometer from the elevation plus drift and noise, a com
 would measure the filter against your trails and the trail graph, not your phone's sensors; the phone
 also needs the graph and DEM for the track's area.
 
-Question: still wanted knowing it tests the trails, not the sensors, until pressure is recorded with
-tracks (the physical-limits idea's first pass)? Recommendation: yes, after that pass: a Tracks-list action
-with its own result screen (one line per cut, the aggregate over recent tracks), recomputed on demand
-and not stored, run as a foreground job with progress since a track takes about a minute; two passes.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Waits: the owner, 2026-11-11: "use recommendations": yes, after pressure is recorded with tracks. Trigger: `2026-12-02-record-the-pressure.md`'s pass one has landed; then two passes (a Tracks-list action with its own result screen, run as a foreground job with progress).

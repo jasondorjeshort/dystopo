@@ -29,9 +29,4 @@ bike 5, road 10, air 100 m/s). So a climb-rate percentile from the store would m
 not the barometric rate the cap guards; the speed bound could be fitted from the stored speed today, but
 the stored points are already filtered by the current bounds (points over them are flagged).
 
-Question: should the recorder store the barometer's pressure with each point (a format change phones
-sync, ADR 0033, a few bytes a point), which is what a fitted climb cap needs? Recommendation: yes, as the
-first pass of this idea and the prerequisite of the self-test idea's honesty too; the fitting (the 99th
-percentile per activity with the constants as the floor, shown in Diagnostics with the track count) as the
-second pass, always on, no setting: a limit from your own data has no wrong default to escape.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Waits: the owner, 2026-11-11: "use recommendations": the pressure stored with each point is the first pass. Trigger: `2026-12-02-record-the-pressure.md`'s pass one has landed; then the fitting (the 99th percentile per activity with the constants as the floor, shown in Diagnostics with the track count), always on, no setting.

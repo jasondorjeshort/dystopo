@@ -25,20 +25,4 @@ somehow."
   and the offline track only confirms it.
 - The quota: polling during a flight counts against the 500-a-day allowance like any other.
 
-Question: the entry of 2026-12-02 adds that the matched flight's live ADS-B position could stand in for a dead GPS when
-the cabin has Wi-Fi, which is a new data flow into the own position (ADR 0077's one position); how much of this does the
-next pass build? (a) the match and its mark only, with the stand-in filed as its own idea afterwards (recommended: the match
-is settled and testable alone, and the stand-in needs it first plus your say on a position that is not the phone's own);
-(b) the match and the stand-in together, labelled as "from the flight's ADS-B" on the position; (c) not now, left at rest.
-The match pass, if (a) or (b): `shared/.../aircraft/` gains a pure matcher fed each second with the phone's fix (position,
-speed, course, GPS altitude, age) and `AircraftTracker`'s moved-up aircraft: a candidate must stay within a distance that
-grows with both positions' ages, its speed, course and (where the fix has one) altitude agreeing, over several polls
-spanning at least a minute, with no second aircraft as close; it lets go when the two part, and never starts from a fix
-slower than an aircraft taking off. Unit tests from `AircraftFixtures` (a matching track, two aircraft on one airway, a car
-under a low approach). `AircraftPoller` feeds it while Flight tracking is on, from the map's own polls (no request added);
-the card opens with "Your flight" first and its silhouette is marked on the map; `GET /aircraft` reports `ownFlight`.
-Verify on the emulator with `POST /aircraft/replay` and fixes injected along one track, at default text and font scale 2.0;
-the same replay with the phone on the ground matching nothing. Out of scope: a match with no connection, an itinerary, the
-view from the seat.
-
-Answer: "I'll take your recommendation. But note (1) we are likely not to have internet on flights so the match won't be that great and (2) having this half-built is probably useless. But if we DID have internet, we could easily have a more accurate GPS fix, likely, from the flight data than we do from the gps itself (inside larger planes). That'd be useful for seen-from-here data." (the owner, 2026-12-11). So: match and mark as recommended, but the pass is only worth building with the stand-in close behind; the flight's position as the better fix (for seen-from-here) is the point when online.
+Plan: the match and its mark as recommended, with the stand-in filed as its own idea in the same sitting and built right after (the owner, 2026-12-11: "having this half-built is probably useless. But if we DID have internet, we could easily have a more accurate GPS fix, likely, from the flight data"). The pass: a pure matcher in `shared/.../aircraft/` fed each second with the phone's fix and `AircraftTracker`'s aircraft, a candidate held over several polls spanning a minute, the matched flight marked in the views, tested on a replayed recorded flight. Schedule it only with the stand-in (the flight's ADS-B position as a better fix when online, ADR 0077's one position) queued behind it.

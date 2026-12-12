@@ -17,11 +17,4 @@ overlay later. Before building: reading two editions doubles the fetch for that 
 courteous-use limits are read first (`.claude/rules/dependencies-and-sources.md`), and the edition dates come from the
 registry, not from memory.
 
-Question: build the change-between-surveys map, and in what shape? It doubles the fetch for an area and uses a source's
-older editions, which `SwissAltiSource` discards today, so the terms and courteous-use limits are yours to accept
-first; no board task touches it. (a) one devtool pass on one public area (recommended: a `compare` mode that differences
-two editions of the same source on one `MercatorWindow` grid in EGM2008, PNG and JSON out; the area chosen where editions
-are known to exist after reading the registry and the terms, a few tiles only; no overlay, no app change); (b) a survey
-agent first for which registered sources list more than one edition and the terms; (c) not now, left at rest.
-
-Answer: as recommended: one devtool compare pass on one public area (the owner, 2026-12-11).
+Plan: one Opus-class devtool pass on one public area (the owner, 2026-12-11, as recommended): a `compare` mode that differences two editions of the same source on one `MercatorWindow` grid in EGM2008, PNG and JSON out, a few tiles only, the area chosen where editions are known to exist after reading the registry and the terms (`SwissAltiSource` discards older editions today). No overlay, no app change.

@@ -51,15 +51,4 @@ and how a walking or hiking route that must be followed closely (the line is the
 
 2026-12-11: this file now holds the reroute policy for `2026-10-13-route-waypoints-and-reroute.md` too (that file keeps the stops UI); its reroute open points (how long off route, rejoining the old line, offline behaviour, a replan when a fresh fix lands far from a stale one) are settled here, with the amendment to ADR 0040.
 
-Question: ADR 0040 decided "plans replan, frozen routes lead back" and its reroute build task was never run; your
-shape of 2026-11-20 (a past track kept implicitly and a future route always planned from the car) replaces the
-"lead back" half for drives, so should it go in as an amendment to ADR 0040 with a short research pass (how long off
-route before a replan, using the heading to avoid a U-turn, announced or silent) and then one build task for drives,
-or as a new proposal covering hikes too? Recommended: the amendment and one drive task, leaving a walking route that
-must be followed closely as today; the drive graph is on the phone, the change sits in `nav/Navigator.kt` and the nav
-session, and the implicit track (kept through a kill, saved as a trip at the end or not) is the one design point the
-research should settle.
-
-Answer: (the owner, 2026-11-20) "Yeah, rerouting changes the adr. This could also be a route-time option." So an
-amendment to ADR 0040, and the replan-or-lead-back choice may be offered when the route is made (per route), not
-only fixed by mode.
+Plan: an amendment to ADR 0040 (`adr` skill) after a short read-only research pass (how long off route before a replan, the heading to avoid a U-turn, announced or silent), then one Opus-class drive task in `nav/Navigator.kt` and the nav session. The owner, 2026-11-20: "Yeah, rerouting changes the adr. This could also be a route-time option." So the amendment makes replan-or-lead-back a per-route choice offered when the route is made, and settles the implicit past track (kept through a kill, saved as a trip at the end or not). Out of scope: walking routes, which stay as today.

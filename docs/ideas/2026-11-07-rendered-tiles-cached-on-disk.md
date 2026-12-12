@@ -30,9 +30,4 @@ would be keyed by the style's version and the options, and emptied by the cache 
 read in MapLibre Native's source) found no disk cache of drawn tiles and no public setting for the in-memory tile
 cache; the levers are the prefetch delta (kept at 4 by T254), the parent-overscale cap and the source's tile size.
 
-Question: Do you want a disk cache of drawn map pieces even though it can only be a raster cache made by the
-loopback server (losing rotation and tilt, and label placement per view), or a measurement pass first that times
-the redraw at the cutoff on the emulator and your phone and tries the renderer's own levers? Recommended: the
-measurement pass, one agent, a finding with frame times before and after; a raster cache only if the redraw is
-shown to cost what you saw and the levers do not move it.
-Answer: the measurement pass first, as recommended (owner, 2026-11-11).
+Plan: one measurement agent (the owner, 2026-11-11: the measurement pass first). Time the map's redraw at the zoom cutoff the owner saw on the emulator and on the owner's phone when plugged in, then try the renderer's own levers (tile cache size, prefetch delta, source minzoom) and time again; a finding with frame times before and after. A raster disk cache through the loopback server comes back as a Question only if the redraw is shown to cost what was seen and no lever moves it.

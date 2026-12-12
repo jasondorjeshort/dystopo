@@ -516,4 +516,84 @@ finally:
     shutil.rmtree(d, ignore_errors=True)
 # end T481
 
+# T486: each part's time against the previous sweep (--prev). A part over 1.25 times its figure and 30 s more warns, after
+# the JSON, with both figures; the exit is unchanged. Excluded, each by its reason: a part red, retried, not run before, a
+# -RerunOf folder on either side, a part marked shared; the whole comparison for another machine label or none recorded.
+d = tempfile.mkdtemp(prefix="t486-durations-")
+try:
+    import subprocess, sys
+
+    def sweep(name, steps, meta, parts=None):
+        p = os.path.join(d, name)
+        os.makedirs(p, exist_ok=True)
+        with open(os.path.join(p, "steps.tsv"), "w", encoding="utf-8") as f:
+            f.write("".join("\t".join(map(str, s)) + "\n" for s in steps))
+        with open(os.path.join(p, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+        if parts is not None:
+            with open(os.path.join(p, "summary.json"), "w", encoding="utf-8") as f:
+                json.dump({"parts": parts}, f)
+        return p
+
+    def run(cur, prev):
+        r = subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-summary.py"), cur, "--no-sheet", "--prev", prev],
+                           capture_output=True, text=True, timeout=120)
+        with open(os.path.join(cur, "summary.json"), encoding="utf-8") as f:
+            return r.returncode, r.stdout, json.load(f)
+
+    m = {"host": "windows", "machine": "dorje-pc"}
+    old = sweep("old", [("check", 0, 900, ""), ("features", 0, 1300, ""), ("a11y", 0, 1500, ""), ("server", 0, 8, ""),
+                        ("startup", 0, 200, ""), ("two-maps", "guard-stop", 600, ""), ("two-maps", 0, 900, ""),
+                        ("first-run", 0, 300, ""), ("recenter", 0, 100, ""), ("diff", 0, 50, "")], m,
+                {"startup": {"sharedWith": ["emulator-5642"]}})
+    new_steps = [("check", 0, 950, ""), ("features", 0, 1700, ""), ("a11y", 1, 2000, ""), ("server", 0, 23, ""),
+                 ("startup", 0, 300, ""), ("two-maps", 0, 1300, ""), ("first-run", "emulator-gone", 50, ""),
+                 ("first-run", 0, 500, ""), ("recenter", "skip", 0, "not selected"), ("upgrade", 0, 400, ""), ("diff", 0, 900, "")]
+    new = sweep("new", new_steps, m)
+    code, out, s = run(new, old)
+    du = s["durations"]
+    # features 1300 -> 1700 (1.31x, +400 s) warns; check (1.06x) and server (2.9x but +15 s) do not; startup grew 1.5x but
+    # the previous sweep's run is marked shared; the exit is the product red's (a11y), with or without the comparison.
+    assert [g["part"] for g in du["grown"]] == ["features"] and du["grown"][0] == {"part": "features", "seconds": 1700.0,
+                                                                                   "prevSeconds": 1300.0, "ratio": 1.31}, du
+    assert du["skipped"] == {"a11y": "red", "startup": "the PC was shared", "two-maps": "retried in the previous sweep",
+                             "first-run": "retried", "upgrade": "not run in the previous sweep"}, du["skipped"]
+    assert "recenter" not in du["skipped"] and "diff" not in du["skipped"] and du["compared"] == 3, du
+    lines = [x for x in out.splitlines() if x.startswith("WARN duration:")]
+    assert lines == ["WARN duration: features took 1700.0 s, 1.31 times its 1300.0 s in old (same machine, dorje-pc); "
+                     "the PC may have been shared (not recorded)"], out[-600:]
+    assert out.rstrip().endswith(lines[0]) and code == 1 and s["exit"] == 1 and s["machine"] == "dorje-pc", (code, s["exit"])
+    # Both sweeps carry the shared mark, empty (alone): the line drops the caveat. A part red only before is skipped so.
+    old2 = sweep("old2", [("features", 0, 1300, ""), ("check", 1, 900, "")], m, {"features": {"sharedWith": []}})
+    new2 = sweep("new2", [("features", 0, 1700, ""), ("check", 0, 900, "")], m)
+    du = summary.durations(new2, old2, {"features": []})
+    assert du["warnings"] == ["WARN duration: features took 1700.0 s, 1.31 times its 1300.0 s in old2 (same machine, dorje-pc)"], du
+    assert du["skipped"] == {"check": "red in the previous sweep"}, du
+    code, out, s = run(new2, old2)
+    assert code == 0 and s["durations"]["warnings"][0].endswith("; the PC may have been shared (not recorded)"), (code, s["durations"])
+    # A -RerunOf folder, on either side: nothing compared.
+    rr = sweep("rerun", [("features", 0, 1700, "")], dict(m, rerunOf=old))
+    code, out, s = run(rr, old)
+    assert s["durations"]["skipped"] == {"features": "a -RerunOf folder"} and not s["durations"]["warnings"], s["durations"]
+    code, out, s = run(sweep("after-rerun", [("features", 0, 1700, "")], m), rr)
+    assert s["durations"]["skipped"] == {"features": "a -RerunOf folder's figure in the previous sweep"}, s["durations"]
+    # Another machine label (the startup plan's label counts too), and none recorded: no comparison, one note.
+    first = sweep("first-pc", [("features", 0, 900, "")], {"host": "windows", "startupBudget": {"machine": "first", "action": "run"}})
+    code, out, s = run(new, first)
+    assert s["durations"]["note"] == "no comparison: first-pc ran on first, this sweep on dorje-pc" and s["durations"]["compared"] == 0, s
+    assert "[summary] durations: no comparison: first-pc ran on first" in out and "WARN duration" not in out, out[-400:]
+    code, out, s = run(new, sweep("unlabelled", [("features", 0, 900, "")], {"host": "windows"}))
+    assert s["durations"]["note"] == "no comparison: the machine label is not recorded in unlabelled", s["durations"]
+    # Without --prev: no `durations` and no line.
+    r = subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-summary.py"), new, "--no-sheet"], capture_output=True, text=True, timeout=120)
+    with open(os.path.join(new, "summary.json"), encoding="utf-8") as f:
+        assert "durations" not in json.load(f) and "WARN duration" not in r.stdout
+    # sweep.ps1 passes -Prev to the summary and writes the machine label into meta.json.
+    with open(os.path.join(here, "sweep.ps1"), encoding="utf-8") as f:
+        ps = f.read()
+    assert "'--prev', $Prev" in ps and "machine = $machineLabel" in ps
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+# end T486
+
 print("test_sweep_summary: ok")

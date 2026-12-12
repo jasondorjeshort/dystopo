@@ -54,6 +54,13 @@ failed only on timing checks (settled, idle, contours) with each failed view's s
 retries.json. `failed` holds the reds left, `knownRed`, `flaked`, `productRed` and `toolRed` the rest; `verdict` is green,
 product-red or tool-red, and the sheet's first line says which.
 Prints the summary JSON; exit 1 on a product red, 3 on tool reds alone, 0 otherwise (known-red and flaked parts included).
+T486, the durations: with `--prev <the previous sweep folder>` (sweep.ps1 passes its -Prev) each part that took more than
+1.25 times its previous figure and at least 30 s more prints a line after the JSON, `WARN duration: <part> took N s, R times
+its P s in <folder> (same machine, <label>)`, ending "; the PC may have been shared (not recorded)" until both sweeps carry
+a part's `sharedWith`; `summary.json` `durations` has the lines, `grown`, `compared` and `skipped` (per part: red, retried,
+not run in the previous sweep, a -RerunOf folder, the PC was shared). Both folders must record the same machine label
+(meta.json `machine`, else `startupBudget.machine`), else `durations.note` says why nothing was compared. Never a red; the
+exit is unchanged.
 """
 import argparse
 import glob
@@ -1280,6 +1287,98 @@ def head_line(summary):
 # end T481
 
 
+# T486: each part's time against the previous sweep (--prev, sweep.ps1 -Prev). A part that took more than GROWTH_RATIO
+# times its previous figure, and at least GROWTH_MIN_S more, gets a warning line with both figures; it is never a red and
+# changes no exit. Compared only when both sweeps record the same machine label (meta.json `machine`, else
+# `startupBudget.machine`), and only for a part that ran once and exited 0 in both, was not run again in a -RerunOf folder,
+# and was not marked shared (`sharedWith`, the idea of 2026-11-26, when it exists); without that mark the line says the PC
+# may have been shared.
+GROWTH_RATIO = 1.25
+GROWTH_MIN_S = 30.0
+NOT_PARTS = ("diff", "sweep")
+
+
+def machine_label(d):
+    meta = load(os.path.join(d, "meta.json"))
+    if not isinstance(meta, dict):
+        return None
+    budget = meta.get("startupBudget") if isinstance(meta.get("startupBudget"), dict) else {}
+    label = str(meta.get("machine") or budget.get("machine") or "").strip()
+    return label or None
+
+
+def part_runs(d):
+    """part -> (last exit code, its seconds or None, the number of lines), from a sweep folder's steps.tsv; skips left out."""
+    out = {}
+    for name, code, secs, _ in read_steps(d):
+        if code == "skip" or name in NOT_PARTS:
+            continue
+        try:
+            seconds = float(secs)
+        except ValueError:
+            seconds = None
+        n = out.get(name, (None, None, 0))[2]
+        out[name] = (code, seconds, n + 1)
+    return out
+
+
+def shared_marks(d):
+    """part -> its `sharedWith` from a sweep folder's summary.json, for the parts that carry the key."""
+    s = load(os.path.join(d, "summary.json"))
+    parts = s.get("parts") if isinstance(s, dict) else None
+    return {k: v.get("sharedWith") for k, v in (parts or {}).items() if isinstance(v, dict) and "sharedWith" in v}
+
+
+def durations(d, prev, cur_shared=None):
+    """The comparison with the previous sweep folder: {prev, machine, prevMachine, compared, grown, skipped, warnings}."""
+    name = os.path.basename(os.path.normpath(prev))
+    res = {"prev": name, "machine": machine_label(d), "prevMachine": machine_label(prev), "compared": 0, "grown": [],
+           "skipped": {}, "warnings": []}
+    if not os.path.isfile(os.path.join(prev, "steps.tsv")):
+        res["note"] = f"no comparison: {name} has no steps.tsv"
+        return res
+    if not res["machine"] or not res["prevMachine"]:
+        res["note"] = "no comparison: the machine label is not recorded in " + " or ".join(
+            n for n, m in (("this sweep", res["machine"]), (name, res["prevMachine"])) if not m)
+        return res
+    if res["machine"] != res["prevMachine"]:
+        res["note"] = f"no comparison: {name} ran on {res['prevMachine']}, this sweep on {res['machine']}"
+        return res
+    now, before = part_runs(d), part_runs(prev)
+    rerun_here = bool((load(os.path.join(d, "meta.json")) or {}).get("rerunOf"))
+    rerun_there = bool((load(os.path.join(prev, "meta.json")) or {}).get("rerunOf"))
+    shared_now = shared_marks(d) if cur_shared is None else cur_shared
+    shared_then = shared_marks(prev)
+    for part, (code, secs, n) in now.items():
+        old = before.get(part)
+        why = ""
+        if not old:
+            why = "not run in the previous sweep"
+        elif code != "0" or old[0] != "0":
+            why = "red" + ("" if code != "0" else " in the previous sweep")
+        elif n > 1 or old[2] > 1:
+            why = "retried" + ("" if n > 1 else " in the previous sweep")
+        elif rerun_here or rerun_there:
+            why = "a -RerunOf folder" + ("" if rerun_here else "'s figure in the previous sweep")
+        elif shared_now.get(part) or shared_then.get(part):
+            why = "the PC was shared"
+        elif secs is None or not old[1]:
+            why = "no seconds"
+        if why:
+            res["skipped"][part] = why
+            continue
+        res["compared"] += 1
+        if secs > old[1] * GROWTH_RATIO and secs - old[1] >= GROWTH_MIN_S:
+            known = part in shared_now and part in shared_then
+            g = {"part": part, "seconds": round(secs, 1), "prevSeconds": round(old[1], 1), "ratio": round(secs / old[1], 2)}
+            res["grown"].append(g)
+            res["warnings"].append(
+                f"WARN duration: {part} took {g['seconds']} s, {g['ratio']} times its {g['prevSeconds']} s in {name} "
+                f"(same machine, {res['machine']})" + ("" if known else "; the PC may have been shared (not recorded)"))
+    return res
+# end T486
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("dir")
@@ -1288,6 +1387,8 @@ def main():
     # T481: the known entries (tools/sweep.ps1 -KnownFile) and the sweep's wave for their `until` (else from the folder's name).
     ap.add_argument("--known-file", default=KNOWN_FILE, help="the known-red entries (default tools/sweep-known.json)")
     ap.add_argument("--wave", type=int, default=None, help="this sweep's wave, for the known entries' until")
+    # T486: the previous sweep folder (sweep.ps1 -Prev): a part that grew more than a quarter prints a warning line.
+    ap.add_argument("--prev", default="", help="the previous sweep folder, for the duration warnings (never a red)")
     # T292: sweep.ps1's retry question (no summary is written): the part, its outcome code, when its run started (epoch s),
     # its seconds and a file holding its steps.tsv note. Prints {"retry": true|false, "reason", "line", "file"}.
     ap.add_argument("--retry-check", metavar="PART", help=argparse.SUPPRESS)
@@ -1313,7 +1414,7 @@ def main():
                "knownRed": [], "flaked": [], "failed": [], "productRed": [], "toolRed": [], "wave": None, "skipped": [], "parts": {}}
     meta = load(os.path.join(d, "meta.json"))
     if isinstance(meta, dict):
-        summary.update({k: meta[k] for k in ("host", "commit", "noDevice", "startedAt") if k in meta})
+        summary.update({k: meta[k] for k in ("host", "machine", "commit", "noDevice", "startedAt") if k in meta})
         if isinstance(meta.get("startupBudget"), dict):  # T454: the startup part's plan on this PC (run, skip or no-budget)
             summary["startupBudget"] = meta["startupBudget"]
     total = 0.0
@@ -1388,9 +1489,17 @@ def main():
     rc = route_changes(d)  # T289: the route sheet's counts against the previous sweep
     if rc:
         summary["routeSheet"] = rc
+    if a.prev:  # T486: the duration warnings, after the JSON; never a red, the exit unchanged
+        summary["durations"] = durations(d, os.path.abspath(a.prev),
+                                         {k: v.get("sharedWith") for k, v in summary["parts"].items() if "sharedWith" in v})
     with open(os.path.join(d, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     print(json.dumps(summary, indent=2))
+    du = summary.get("durations") or {}
+    for line in du.get("warnings") or []:
+        print(line)
+    if du.get("note"):
+        print(f"[summary] durations: {du['note']}")
     return summary["exit"]
 
 

@@ -28,11 +28,4 @@ Lever: answers the group and contact ideas for the common case of one walker and
 - ADR 0072's first prediction (the write through a temporary document) comes first: a reader must never see a
   cut-off file.
 
-Question: should this moonshot rest, wait on the work it needs first, or have its unknowns measured now?
-Options: (1) rest it (recommended: your words on accepting it were "there's a lot to do first", and a position that
-leaves the phone through a drive's app is a new data flow, yours to allow when it wakes); (2) wait on a trigger: once
-the kept folder writes through a temporary document (ADR 0072's first prediction), a read-only measurement on a phone
-of whether a drive's app uploads a file rewritten in the background, how soon, and at what cost in data and battery;
-(3) that measurement now, on your phone over USB, ahead of the temporary-document write.
-
-Answer: "Rest it" (the owner, 2026-11-29, by multiple choice: option 1).
+Waits: at rest. The owner, 2026-11-29, by multiple choice: "Rest it".

@@ -28,8 +28,4 @@ the pressure trend and the turn events are not stored with a track (the trip-rep
 has the DEM and `Sun`, but `CastShadow` is used by shared and devtool only; `/s/<token>` is a page for a
 planned route, not a recording.
 
-Question: public by link, or under the user's token only? Recommendation: token only (a recording is where
-you were, hour by hour), and after the trip-report v2 question is answered, since the pressure and the
-decisions on this page need that storage; the slider over position, profile, speed and the sun recomputed
-from the DEM needs no new field and is two passes (a track-as-JSON route on the sync peer, then the page).
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: two Opus-class passes, under the user's token only (the owner, 2026-11-11: as recommended). 1. A track-as-JSON route on the sync peer. 2. The page: a slider over position, the profile, speed and the sun recomputed from the DEM. The stored pressure and decisions join after `2026-11-01-trip-report-v2-sun-pressure-and-decisions.md`'s proposal.

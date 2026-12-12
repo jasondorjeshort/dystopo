@@ -15,12 +15,4 @@ benchmark pass would look at running and cycling apps instead.
 
 Use: 2026-12-11, coordinator brainstorm (claude-fable-5-2), accepted by the owner at medium-high priority: an altitude line, the same target and tone on the elevation entry, sounding when you cross a height you set (a traverse, a turn-back height in cloud).
 
-Question: do you want training features in a map and navigation app? A target band that beeps is the first feature whose
-purpose is fitness rather than finding the way: a question about the app's identity, not just a row. Recommendation: yes,
-small, and after the readout bar. Build it as one more option in the existing per-activity, per-entry readout values
-(`readout/ReadoutSettings.kt`: `target=<lo>..<hi>` on speed and climb, off by default, synced through
-`readout.<activity>.<entry>` as today), with no separate page. The check runs in `shared/.../readout/` on the estimator's
-smoothed value: out of band for a set time (default from the running and cycling survey, ADR 0039), then one tone through
-`nav/NavDevice.kt`'s tone and an optional spoken line, at most once per minute. `GET /readout` › `target` reports it, and
-`devtool readout --gpx` tests it on the replay.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: one Opus-class pass (the owner, 2026-11-11: as recommended; the readout bar it waited on is built). A `target=<lo>..<hi>` option on speed and climb in the per-activity readout values (`readout/ReadoutSettings.kt`, synced as `readout.<activity>.<entry>`), off by default, no separate page; the check in `shared/.../readout/` on the smoothed value, out of band for a set time (default from an ADR 0039 survey of running and cycling apps), then one tone through `nav/NavDevice.kt` and an optional spoken line, at most once a minute; `GET /readout` › `target`; `devtool readout --gpx` tests it on the replay.

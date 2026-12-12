@@ -27,10 +27,4 @@ the last position, heading and spread live in memory only: nothing stores a give
 and the report cannot carry it today. ADR 0051's group channel is decided and unbuilt (stage 1b waits on
 your two answers); no `GROUP` frame or `DPOS` record exists.
 
-Question: sent to the group automatically when the estimate gives up, or only on a tap? Recommendation:
-the local half now as one pass without asking (keep the record on the phone, show it on the paper sheet
-and the trip report, no format phones exchange); the group record after stage 1b as one more record type
-in its proposal's format, sent automatically only while the group sharing you turned on for the trip is
-running (then it is the same flow, not a new one), and carrying the point, its time, heading and spread,
-not the path.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: the local half now, one Opus-class pass (the owner, 2026-11-11: as recommended): when the estimate gives up, the last known position (point, time, heading, spread) is kept on the phone and shown on the paper sheet and the trip report; no format phones exchange. The group record waits for ADR 0051 stage 1b, sent automatically only while the trip's group sharing runs.

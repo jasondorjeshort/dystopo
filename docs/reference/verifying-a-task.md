@@ -219,7 +219,8 @@ name, status, seconds, note and error, as compact JSON); the first red step's er
 red steps, a red part's note) with the fields `kind`, `known` and `flaked` copied as they are when the part carries
 them (T481's, `tools/sweep-summary.py`: `kind` product or tool on a red part, `known` the matched entry of
 `tools/sweep-known.json` with its finding, `until` and the figure measured on a known-red part, `flaked` the timing rule,
-the views and their ratios on a flaked one), and the sweep's `retried`; the scenario's output (300 lines of stdout, 60 of stderr); every PNG (the summary's
+the views and their ratios on a flaked one), and the sweep's `retried` (T486: a verification's sweep gets no `-Prev`, so
+its summary has no `durations` and no `WARN duration:` lines; those are the closing sweep's, the `sweep` skill, Output); the scenario's output (300 lines of stdout, 60 of stderr); every PNG (the summary's
 screenshots and any under `-Out` and the sweep's folder, sheets first) and every JSON file there.
 
 ## Its test

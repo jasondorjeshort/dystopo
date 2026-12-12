@@ -13,11 +13,4 @@ Why carry it: the base learns from its siblings without anyone relaying by hand.
 
 **What exists already (to be checked):** Triage step 2 reads siblings' carry-back cells; nothing reads their ideas.
 
-Question: Is cross-project recurrence a Hatchery decision to file there (it changes base-owned triage step 2 and ADR 0065's recurrence rule for every project), and should this file then go?
-Recommendation: A; the mechanism lives in the base's triage scan and Hatchery's ADRs, so a Dystopo pass cannot build it, and the idea belongs in Hatchery's queue beside the ADR 0065 rule still waiting to be filed there (handoff, Waiting on user). Note the siblings beside this checkout are few, so the payoff is small until more projects exist.
-Options:
-A. File it as an idea in Hatchery (in the same sitting as the ADR 0065 idea), then delete this file as moved.
-B. Keep it here at rest until a second Hatchery project is in active build.
-C. Not worth building.
-
-Answer: A, file it in Hatchery with the ADR 0065 idea, then delete it here as moved (the owner, 2026-11-22, multiple choice).
+Plan: the owner's A (2026-11-22): the coordinator files it for the base as an idea titled `For the base: ` (with the ADR 0065 recurrence rule it changes), the way this tree sends ideas to Hatchery, then deletes this file as moved in the same commit.

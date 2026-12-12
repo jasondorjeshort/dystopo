@@ -28,7 +28,7 @@ Growth per step, read on later boots:
 | Another app's cold start | about +0.07 GB |
 | Hot return | about 0 |
 
-So the trace does not cause it, and it grows in the host's emulator process, not in the guest. It scales with what a cold start does; a GL or graphics buffer leak in `-gpu host` fits, but that is unproven. The log holds 8 `Failed to import memory to ColorBufferGl` lines, not tied to the growth. A build before T228 was not run and other GPU modes were not tried.
+So the trace does not cause it, and it grows in the host's emulator process, not in the guest. It scales with what a cold start does; a GL or graphics buffer leak in `-gpu host` fits, but that is unproven (T486, below: the other GPU modes grow alike). The log holds 8 `Failed to import memory to ColorBufferGl` lines, not tied to the growth. A build before T228 was not run and other GPU modes were not tried.
 
 Also seen: booting within about 10 s of `emu kill` failed twice with "exited (code 1) before booting", the second after a 5 s wait; waiting 60 s worked.
 
@@ -48,16 +48,65 @@ Times: a load answers OK in 4.6 to 8.5 s and `sys.boot_completed` reads 1 at 5.2
 
 Decision (T273): `android-emu.ps1` gains `-SnapshotSave` and `-SnapshotLoad` for the 85 to 100 s they save a measurement loop or a hand session, and the sweep keeps rebooting, since a load does not bring the emulator back to a reboot's level and undoes the guest's disk.
 
+### Three GPU modes, step by step (T486, 2026-12-11)
+
+Second PC (machine label `dorje-pc`, 48 GB, AMD Radeon RX 6750 XT, driver 32.0.21045.29003), API 35 `google_apis`
+x86_64, `-memory 3072`, `main` at 0979ec05. Per mode, each from a fresh boot of the task's own emulator: the 20-launch
+loop (`am force-stop`, `am start -W`, 10 s, the qemu process's private bytes), then the sweep's `features`, `two-maps`
+and `features-routes` parts (`sweep.ps1 -Only <part>` adopting the booted emulator, so it neither reboots it nor changes
+its mode; guard at 14 GB) with the private bytes read every 3 s against each step's end line and an `am_proc_start`
+logcat for the app's process starts. GB, private bytes:
+
+| | `host` (the default) | `angle_indirect` | `swiftshader_indirect` |
+|---|---|---|---|
+| Loop: boot, after 20 launches | 4.71 to 11.13 GB | 4.66 to 11.38 GB | 4.70 to 11.39 GB |
+| Loop: per launch, mean (range) | 0.32 (0.18 to 0.43) | 0.34 (0.21 to 0.51) | 0.33 (0.28 to 0.47) |
+| Loop: `TotalTime`, median | 6210 ms | 8512 ms | 6785 ms |
+| `features`: seconds, start to peak | 1925 s, 4.35 to 11.25 (+6.9) | 2007 s, 4.59 to 8.31 (+3.7) | 1612 s, 4.38 to 8.17 (+3.8) |
+| `two-maps`: seconds, start to peak | 1076 s, 4.70 to 13.38 (+8.7) | 1095 s, 4.69 to 10.79 (+6.1) | 1222 s, 4.69 to 10.81 (+6.1) |
+| `route-build-notified` (`features-routes`) | 627 s, +2.55, 5 starts | 570 s, +1.27, 4 starts | 558 s, +1.26, 4 starts |
+| The map frame | all drawn | no text, no dashes, a tile seam | no text, no dashes |
+
+The app's process starts per part are the same wherever they were logged (`features` 12 under the two other modes,
+`host`'s run having no log; `two-maps` 18 in all three). Red steps outside the growth:
+`angle_indirect` failed `search` and `route-to` in `features`; `swiftshader_indirect` failed `route`, `gpx` and `drive`
+there and was red in `two-maps` (not looked into: these modes are diagnosis only). `host`'s `features-routes` lost its
+`install-map` to an adb server that did not answer (a tool red; the traced step passed).
+
+Where it grows, in every mode: in `features` a step that starts the app's process grows and one that does not stays
+within 0.2 GB; the fifteen steps after `install-map` (`search` to `settings`, about 10 minutes, no process start) add 0.4 GB
+or less together; the eight from `search-tiles` to `volume-zoom`, with nine starts of the debug or release build, add
+5.3 GB under `host` (`search-tiles` +1.01, `area-routes` +1.21, the rest +0.36 to +0.63 each) and 2.4 to 2.6 GB under the
+other two (+0.21 to +0.46 a step). `drive` (591 s under `host`) gave back 0.8 GB. In `two-maps` every collector grows,
+0.3 to 1.3 GB under `host` and 0.24 to 0.99 under the others, including two with no process start (`rows-off` +0.46 and
+`t354` +0.89 under `host`): drawing new places grows it too; `t359` (about 400 s) peaked at 13.38 GB under `host` and gave
+1 GB back. The PC's free RAM never went under 11.5 GB in any part.
+
+What this shows: the 0.33 GB a cold start costs is the same with the host GPU, ANGLE and the software renderer, so it is
+not the GPU driver; all three render in the emulator's host process (`_indirect` translates the guest's GL there), and
+T273 found most of it returned by a snapshot load, so it is held for the guest's state. On top of it `host` grows up to
+twice as much per start in steps that draw a lot of map (`features` +6.9 against +3.7, `two-maps` +8.7 against +6.1);
+the two other modes draw no text and no dashes, so whether that extra is the host driver or the work of drawing labels
+is not separated. No mode stops the growth, and `angle_indirect` also fails to draw MapLibre's text and dashes on this
+emulator, so it is no candidate default; nothing was changed. T475's verify run (`features` killed in `drive` at its
+2100 s ceiling, +7.3 GB to 11.9) matches `host` here in growth; it was about 300 s slower before `drive` than this run's
+1319 s to `refresh-limit` and wave 56's 1290 s.
+
 ## Next
 
 Done: T231 (6f8162ee, 2496dcdc): every boot by `tools/android-emu.ps1` runs a guard that stops that emulator past
 `emulators.privateLimitGB` (8 GB) of private bytes or under `freeFloorGB` (4 GB) of free RAM, and a boot waits or
 refuses without the RAM it needs (`docs/reference/android-emulator.md`). T233 (232f9c99): the sweep reboots past 6 GB and
 runs under a 12 GB limit; every part measured. T273 (4f9b0c58): snapshots (`-SnapshotSave`/`-SnapshotLoad`) give back
-most of a loop's growth. The growth is mitigated, not explained. What remains open:
+most of a loop's growth. T486 (2026-12-11): the three GPU modes measured above; the growth is per app start in every
+mode, so no mode is the fix. The growth is mitigated, not explained. What remains open:
 
-- The cause: repeat the growth table with `-gpu swiftshader_indirect` (never run), then with a build from before T228.
-  If software rendering does not grow, the fix may be a mode for launch loops.
+- How a part is stopped or kept small is the board's entry "After T486" (Queued for later waves), drawn from the table
+  above. Recommended to it: a reboot inside a part at a step boundary when the emulator is past the reboot line, for the
+  two parts that outgrow a fresh boot (`features` from `search-tiles` on, about +5.3 GB under `host`; `two-maps`,
+  +8.7 GB, between its collectors), or a split of each at that point as `features-sky` was split; a stop on the PC's free
+  RAM rather than the emulator's size (free RAM stayed over 11.5 GB here while the emulator passed 12 GB); keep `host`.
+- The cause inside the emulator: not separated between the emulator's own per-process cost and the host driver's extra.
+  Untried: `-gpu guest` (no host renderer at all), an older emulator release, a build from before T228, and the first
+  PC, where T273 read 0.07 to 0.11 GB a launch (its GPU not recorded).
 - Loads past ten in one process (not tried), where a load's own level creeps up by about 0.1 GB each.
-- The sweeps of waves 55 and 56 still reached 12 to 14 GB, so the guard's limit is hit in practice (see
-  `2026-12-05-closing-sweep-on-the-second-pc.md`).

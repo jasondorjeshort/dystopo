@@ -14,11 +14,4 @@ Why carry it: the queue's handling was built for volume, and this is where volum
 
 **What exists already (to be checked):** Send diagnostics exists in Settings; no idea path.
 
-Question: Keep an in-app "suggest an idea" path for after beta, a new data flow from users' phones into the repo's queue, and if so when should it be designed?
-Recommendation: A; there are no outside users before beta (`2026-11-08-two-channels-at-beta-alpha-untested-beta-swept.md`), and the flow needs a proposal on where suggestions land (an issue tracker, an email, a form), what a suggestion may carry (no location unless the user adds it) and who triages it, not a pass.
-Options:
-A. Record at rest until the beta's planning, then a proposal (privacy, channel, moderation, the `Source: user` line).
-B. A proposal now, so the beta ships with it.
-C. Not worth building: users report through the release page and Send diagnostics.
-
-Answer: A, at rest until beta planning, then a proposal (the owner, 2026-11-22, multiple choice).
+Waits: the owner, 2026-11-22, multiple choice: "A, at rest until beta planning, then a proposal." Trigger: planning for the first app-store release (beta, the owner, 2026-12-11).

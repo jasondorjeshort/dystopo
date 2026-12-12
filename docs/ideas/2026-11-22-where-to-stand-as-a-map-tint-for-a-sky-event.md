@@ -12,15 +12,4 @@ Pick a peak and an event (the moon rising behind it, the sun on its summit, its 
 
 **What exists already (to be checked):** The viewshed overlay draws a tint; `nav/Moon.kt` and the sun model exist; the one clock does not yet.
 
-Question: a map tint of where to stand for a sky event over a peak needs the one clock (its proposal is pending), the
-moon (`nav/Moon.kt`), the sun-on-peak search (the Plan of `2026-11-21-when-the-sun-or-moon-stands-on-a-named-peak.md`)
-and the line-of-sight primitive's `toward` call; is it wanted as one screen for all three events, and when?
-Recommendation: yes, after the clock and the primitive land, starting with the sun on a peak (its search is already
-planned) as that idea's second step; the moon and the shadow follow on the same tint.
-Options:
-A. After the clock and the primitive, sun first, following the sun-on-peak pass (recommended)
-B. Now, at the current time only, without the clock
-C. Fold it into the sun-or-moon idea as a `Use:` line on the primitive's file and close this one
-D. Not wanted
-
-Answer: A, after the one clock and the line-of-sight function, sun first (the owner, 2026-11-22, multiple choice).
+Waits: the owner, 2026-11-22, multiple choice: "A, after the one clock and the line-of-sight function, sun first." Triggers: the one clock (`2026-11-21-one-clock-for-the-whole-app-past-and-future.md`) and the line-of-sight function (`2026-11-22-one-line-of-sight-function-in-shared.md`) have landed; then the sun first.

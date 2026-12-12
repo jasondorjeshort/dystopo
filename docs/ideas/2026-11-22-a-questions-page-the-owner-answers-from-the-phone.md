@@ -15,12 +15,4 @@ Lever: the measured answer lag. Outranks the why-is-this-blank route for owner t
 
 Use: 2026-11-25, coordinator (claude-fable-5-2): the page also lists the offer Questions (`Question: offered`, a line of a brainstorm offer the owner did not answer) with their four answers (record, record at rest, fold into a file, no); the listing's `offered` field finds them.
 
-Question: Do you want open Questions served as a private claude.ai artifact page you answer from any device, with a chore writing your answers back into the idea files as `Answer:` lines?
-Recommendation: A, tried once at the next triage before it becomes routine; it meets the measured lag (median 3.8 days, sittings of 11 to 37) and the ideas are public in the repo anyway, but it is a new place your words are entered and an agent transcribes them, which is yours to accept.
-Options:
-A. One artifact page with a small database: each blank Question with its options and recommendation, a choice plus a free-text field; a chore writes `Answer:` lines quoting you and commits.
-B. A read-only page (generated after each triage) listing the Questions; you still answer in chat.
-C. Keep answering in chat and in the files.
-D. Not worth building.
-
-Answer: A, an artifact page with a database plus the write-back chore, tried once at the next triage (the owner, 2026-11-22, multiple choice).
+Plan: the owner's A (2026-11-22), tried once at the next triage that leaves open Questions: one private claude.ai artifact page with a small database, each blank Question with its options and recommendation, a choice and a free-text field; afterwards a chore writes the owner's answers back as `Answer:` lines quoting them and commits, one file per commit. The coordinator reports whether to keep it.

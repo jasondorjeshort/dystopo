@@ -39,12 +39,4 @@ window (likely the real limit); the error of moving the far layer against a fres
 
 2026-12-11: part (b) below, skylines worked out ahead along a planned route, is built by `2026-11-22-skylines-along-a-planned-route-worked-out-at-the-start.md` (after part (a) lands); part (a), the smoothing, stays here.
 
-Question: the view already follows the fix: while it is open, `Gnss.horizonAt` sweeps again once the phone is 100 m
-from every kept horizon (`Gnss.HORIZON_MOVE_M`, T307), so "stays put" above is not what the code does. What is left is
-(a) smoothing: the last skyline and its names stay up while the next is swept (today they drop out meanwhile), the
-step grows with the nearest ridge's distance, and the sweeps are counted in the battery scenario; and (b) the scrub
-along a planned route from skylines worked out ahead. Is (a) wanted as a small pass now, and (b) with the one clock?
-Recommended: yes to both; (a) wants the sweep's time on your own phone first, and (b) is one control with the route's
-clock (`2026-11-21-one-clock-for-the-whole-app-past-and-future.md`).
-
-Answer: both (the owner, 2026-11-22, by multiple choice at triage). Smoothing is the more important: while driving the view blanks out constantly, so the last skyline and names stay up until the next is ready, with a minimum interval between updates. The owner asks for a read-only research pass on whether an algorithm can update the horizon steadily while moving (an estimate carried forward between full sweeps, in the spirit of dead reckoning) before (a) is built. (b) comes with the one clock.
+Waits: the owner, 2026-11-22: "both"; (a) smoothing has landed (T415, the views never blank while you move) and the research the owner asked for is done (`docs/findings/2026-11-22-research-for-the-clock-the-moving-horizon-and-the-full-screen-panorama.md`: no published incremental algorithm; its Next, moving the far layer against a fresh sweep, is untested). Trigger for what is left, (b) the scrub along a planned route: the one clock (`2026-11-21-one-clock-for-the-whole-app-past-and-future.md`), as the owner answered.

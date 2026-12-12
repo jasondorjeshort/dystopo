@@ -21,8 +21,4 @@ in `PressureWatch`'s `pressure-trend.csv` (per device, 3 h 40 min kept, overwrit
 and the turn events in `NavSession` memory. Storing those with the track changes the GPX extension that
 sync and the browser read (ADR 0033).
 
-Question: should the pressure minutes and the turn events be stored with the track (and sync), or is a
-report with the recomputed strips enough? Recommendation: one pass now for the recomputed items (the
-sun and shade strip, "Walked before", the water count; no format change), and a proposal for the stored
-two afterwards, with the retention question (3 h 40 min is shorter than a long day) settled there.
-Answer: as recommended (owner, 2026-11-11: "use recommendations" for every older open Question).
+Plan: one Opus-class pass now for the recomputed items (the owner, 2026-11-11: as recommended): the sun and shade strip, "Walked before" and the water count in the trip report, no format change. Then a proposal for storing the pressure minutes and the turn events with the track, with retention settled there; it follows `2026-12-02-record-the-pressure.md`'s pass one.

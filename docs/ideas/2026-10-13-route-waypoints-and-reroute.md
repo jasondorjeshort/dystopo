@@ -55,17 +55,4 @@ apps (finding `docs/findings/2026-10-17-route-to-flows-in-other-apps.md`). What 
 
 2026-12-11: the reroute open points (how long off route before replanning, when to rejoin the old line, offline, the "Go" rule and the replan on a far fresh fix) now live in `2026-11-20-no-reroute-when-the-driver-leaves-the-planned-route.md`, where the owner's 2026-11-20 shape (a past track and a future route always planned from the car) and his answer (an amendment to ADR 0040, perhaps a route-time option) are recorded. This file keeps the stops UI: the list of stops, a mode per leg, the passed- and skipped-waypoint rule, a stop added mid-trip, and route to from search.
 
-Question: T114 built the route-to part in wave 16 (destination first, the origin the phone's fix,
-the two-point flow kept as a secondary action) and deferred by name what this file keeps open: the
-list of stops (ordered, reorderable, a mode per leg), the reroute policy (how long off route before
-replanning, when to rejoin the old line instead, offline; with it the "Go" rule for a route that
-does not start at the fix and a replan when a fresh fix lands far from a stale one), the passed- and
-skipped-waypoint rule, where a stop added mid-trip goes, and route to from search. Do these come
-next as one proposal, or one at a time? Recommendation: one proposal with a critic, because a plan of stops beside a frozen route changes the route format phones sync (a flag on
-the saved route), and reroute and passed stops share the router and the nav session with turn
-directions, which this file says to plan together.
-Answer: one proposal with a critic, as recommended (owner, 2026-10-23).
-2026-10-23 (T132): the proposal `docs/design/proposals/0040-stops-and-reroute.md` (its Prior art
-section holds the survey this file's brainstorm asked for) passed its critic and is promoted; the
-decision is written as `docs/design/decisions/0040-stops-and-reroute.md`. This file stays until the two
-build tasks the ADR names land.
+Plan: the proposal is decided as ADR 0040 (`docs/design/decisions/0040-stops-and-reroute.md`, the owner 2026-10-23: one proposal with a critic). Its two build tasks never ran: stops (an ordered, reorderable list with a mode per leg, passed and skipped stops, a stop added mid-trip, route to from search) and reroute. The reroute half goes after the amendment `2026-11-20-no-reroute-when-the-driver-leaves-the-planned-route.md` writes; the stops task can be queued now. This file goes when both merge.

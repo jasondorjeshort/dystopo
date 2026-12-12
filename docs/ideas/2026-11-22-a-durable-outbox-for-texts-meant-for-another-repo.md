@@ -13,11 +13,4 @@ Lever: the Hatchery idea still waiting to be filed. Outranks the beta-defaults l
 
 **What exists already (to be checked):** Nothing; drafts go to the scratchpad. A new `docs/` folder needs its line in `docs/ARCHITECTURE.md`.
 
-Question: Where should a text meant for another repository or a later session wait until it is filed: a new tracked `docs/outbox/` folder, a handoff subsection, or nowhere new?
-Recommendation: A; the handoff's 40-line hard cap cannot hold drafts, and a folder with one file per text (frontmatter `target`, `filer`, `date`; deleted by the filing commit; the handoff skill lists it at resume) is one small pass once chosen. It adds a `docs/` folder to the layout ADR 0020 and `where-things-live.md` describe, so the shape is put to you.
-Options:
-A. `docs/outbox/`, one file per text, a README and a line in `docs/ARCHITECTURE.md`; the handoff skill's resume reads it (a departure row).
-B. A one-line pointer per text in the handoff's Waiting on user, the text itself in a dated finding.
-C. Nothing new: file each text in its target the same session.
-
-Answer: A, a docs/outbox/ folder, one file per text, read by the handoff skill at resume (the owner, 2026-11-22, multiple choice).
+Plan: one Sonnet-class docs pass (the owner's A, 2026-11-22). A tracked `docs/outbox/` folder: one file per text, frontmatter `target`, `filer`, `date`, deleted by the commit that files it; a README; a line in `docs/ARCHITECTURE.md` and `.claude/project/where-things-live.md`; the `handoff` skill's resume lists it (base-owned: a departure row and a carry-back).
