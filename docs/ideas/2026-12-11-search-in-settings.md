@@ -18,3 +18,9 @@ Lever: it answers "where does it live" for every row at once, the question the o
 
 - Synonyms (a user types "GPS" for a row named "Position"): a few keywords per row in the layout.
 - After T470 merges.
+
+Plan: one Opus-class pass after T470 merges (it rebuilds Settings as a screen; `settings/SettingsPages.kt` is in series with T470 and T478). Checked at triage: the index already exists. `app/help/Help.kt`'s `HelpRegistry` gathers every control's `HelpText` with `title`, `placed` ("Settings › Map options › Hillshade") and `show()`, which brings its screen up; `SettingsLayout.kt`'s `SettingsRow` and `SettingsGroup` give the rows and pages that have no help text.
+- A pure matcher (`app/settings/SettingsSearch.kt`, JVM-tested): the entries are the help texts whose `placed` starts with Settings plus the `SettingsRow` labels, each with its page; a query matches case-insensitively against the title, the body in the user's units and a short `keywords` list (added to `HelpText` as an optional field, filled for the few rows whose words differ from what a user types: GPS, battery, offline, feet), hits ranked title first, then keyword, then body.
+- The box at the top of the Settings screen T470 builds: typing lists the hits with their page; a tap opens the page scrolled to the row (its `show()`, or the row's group for a row with no help). Debug route `GET /settings/search?q=` returns the hits as JSON.
+- Verify: `./gradlew check` with the matcher test; `GET /settings/search?q=gps` on the emulator; screenshots of the box, a hit list and the opened row (ADR 0031, strings in the report); `tools/android-a11y.py` re-recorded for the screen.
+- Out of scope: searching the map's controls outside Settings, the web page.
