@@ -16,12 +16,4 @@ Lever: it closes the gap on the PC where the private-terms file is missing, with
 What to decide: which names go in (the owner's), whether the sweep and the hooks both read it, and a line in
 `docs/reference/machines.md` per PC. Anchor: `.claude/hooks/privacy-scan.js`.
 
-Question: what should the per-clone never file hold, and who sets it up? (a) a chore documents the file and the owner
-supplies the names (recommended: `.claude/hooks/privacy-scan.js` already reads `privacy-never.txt` from the git common
-directory, so the gap is content and a note, not code; the names are the owner's and must never be in a tracked file, so
-the chore writes only a `docs/reference/machines.md` line per PC saying where the file lives, its one-literal-per-line
-format and that the second PC needs it filled, and the owner makes the file); (b) as (a) plus the sweep's `apk-strings`
-part and `PrivacyCheck.java` reading the same file, so a private term is refused in the APK and the tracked text alike
-(a design change to two tools); (c) not needed: leave the second PC to its `areas.json`-only rule in `docs/reference/machines.md`.
-
-Answer: as recommended: a chore documents the file in machines.md; the owner supplies the names on each PC (the owner, 2026-12-11).
+Plan: one Haiku-class chore (the owner, 2026-12-11, as recommended): a `docs/reference/machines.md` line per PC saying where `privacy-never.txt` lives (the git common directory, read by `.claude/hooks/privacy-scan.js`), its one-literal-per-line format, and that the second PC needs it filled. The owner makes and fills the file; no names in any tracked file.
