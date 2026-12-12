@@ -32,3 +32,5 @@ A bike setting "Avoid busy roads" is a separate choice: practice is split, so a 
 deciding).
 
 Waits: the owner, 2026-12-10: "write the test now, the weights wait for the survey when the owner wakes it". The test is on the board as T484. Trigger for the weights: the owner wakes the survey (how bike routers weigh shoulder, traffic and class, their access defaults, detour bounds).
+
+The test (T484): `shared/src/commonTest/kotlin/io/github/jasondorjeshort/dystopo/routing/BikeValleyRoadTest.kt` pins the valley-against-pass case on synthetic graphs; its two `@Ignore` cases (a trunk valley, a primary valley at 60 km against an 80 km pass) fail on today's weights and are meant to pass once the weights change.
