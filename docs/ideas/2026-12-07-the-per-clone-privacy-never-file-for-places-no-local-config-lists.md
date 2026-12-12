@@ -24,4 +24,4 @@ format and that the second PC needs it filled, and the owner makes the file); (b
 part and `PrivacyCheck.java` reading the same file, so a private term is refused in the APK and the tracked text alike
 (a design change to two tools); (c) not needed: leave the second PC to its `areas.json`-only rule in `docs/reference/machines.md`.
 
-Answer:
+Answer: as recommended: a chore documents the file in machines.md; the owner supplies the names on each PC (the owner, 2026-12-11).

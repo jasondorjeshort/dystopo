@@ -23,4 +23,4 @@ T444c merge (recommended: the list of cells where a finer registered source now 
 PNG, shows whether the gap is large enough to be worth an overlay, and touches none of the wave's files); (b) the
 overlay and the fetch together after those merge, one pass; (c) not now, left at rest.
 
-Answer:
+Answer: as recommended: a devtool or debug-route report first, after T443e and T444c (the owner, 2026-12-11).

@@ -18,4 +18,4 @@ new rule that could kill another agent's process); (b) the full registry: lock l
 `.claude/hooks/emulator-stop.js` (base-owned, a departure row and a carry-back) ending an agent's registered PIDs, which
 needs a proposal first because every agent must register or the registry lies; (c) not now, left at rest.
 
-Answer:
+Answer: as recommended: the read-only report script tools/process-report.ps1 (the owner, 2026-12-11).

@@ -19,4 +19,4 @@ guarantees complete counts but can block a launch; (c) leave the gate alone and 
 agent by its launch time inside the task's branch window and by the worktree path in its transcript, so a missing id
 costs nothing.
 
-Answer:
+Answer: as recommended: a warning only (a departure row and a carry-back, since the gate is base-owned) (the owner, 2026-12-11).
