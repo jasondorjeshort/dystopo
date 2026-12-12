@@ -30,18 +30,4 @@ own fields, so the fit sets the profile's limits and a drive's time follows from
 are drives (the activity on the track), and whether the recorded fixes are close enough together to see a bend's
 slowest point (unmeasured). All of it on the phone; nothing leaves it.
 
-Question: the hike half is built; is it what you meant, and is the drive half wanted? Found 2026-11-15: since T164
-and T184 the phone fits a speed-by-grade curve to your newest 30 hikes and rides (`routing/PaceFit.kt`,
-`app/routing/PaceSettings.kt`), ready at 5 tracks over 20 km on mapped trails, shown in Settings, Navigation and
-tracking, Route times ("Your pace from your last N hikes: X min/km on the flat, Y m an hour climbing", with Use the
-standard estimate and Reset) and on the card ("Based on your last N hikes", and a range); it syncs, the last phone
-to refit winning. If that never showed for you, the bug is there and worth a finding. Not built: any drive fit.
-The survey found no app that learns a driver's own speeds; where apps personalise at all it is a recent average or
-a hand-set level. Recommended for the drive: a measurement first and nothing user-visible, a debug route that
-matches your recorded drives onto the roads (`routing/TrackMatch.kt`) and reports your speed by road class and the
-seconds lost at each kind of turn against `routing/TurnCost.kt`'s table, on the phone only. That is also the first
-real data for ADR 0062's guessed values.
-
-Answer: the drive half is wanted (owner, 2026-11-16: "Yes! Really what we want is to know how fast YOU drive"), by
-the recommended measurement first; the how is the paragraph of that date above. The hike half's question (is the
-fit in Route times what was meant) is not answered yet.
+Plan: one Opus-class pass for the drive half, measurement only (the owner, 2026-11-16: "Yes! Really what we want is to know how fast YOU drive"): a debug route and a devtool line that match recorded drives onto the roads (`routing/TrackMatch.kt`) and report the driver's speed by road class and by bend against `routing/SpeedProfile.kt`'s table, nothing user-visible. The hike half's question (is the fit in Settings › Route times what was meant) stays open: the pass's report asks the owner to look at that row on the phone.
