@@ -18,4 +18,4 @@ findings, a rough order, no dates), for the owner to correct before anything is 
 reading pass, and the owner's corrections come before a doc exists to go stale); (b) the same pass, filed as a new
 section of `docs/PLANNING.md` (adds a doc the owner has not seen); (c) wait until the owner has set what beta means.
 
-Answer:
+Answer: "Beta means routing up to a peak which is confusing terminology, but I assume you mean a beta release of the app. I've always considered beta mode to be a google play store (or some other app store) release." (the owner, 2026-12-11). So: beta is the first app-store release; the draft road map lists what stands between today and a store listing, written into the chat report first. User-visible text says "beta release", never bare "beta".

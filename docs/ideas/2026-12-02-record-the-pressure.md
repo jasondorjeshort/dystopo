@@ -25,4 +25,4 @@ pass two adds the graph and the falling-trend note once the stored data has been
 including the graph and a second pressure unit (mbar, inHg); (c) not now, left at rest. Storage cost per point is the open
 item: pass one's report measures it.
 
-Answer:
+Answer: as recommended: two passes, the data first, the graph and trend after (the owner, 2026-12-11).

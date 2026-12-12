@@ -34,4 +34,4 @@ fill across parts and a line in the docs on the terms and fair use (recommended:
 the zoom order depends on cutting parts from cells); (b) build only the notification action now after wave 56 merges,
 parts unchanged; (c) not now, left at rest.
 
-Answer:
+Answer: as recommended: after T444g, one pass (the notification action and the coarse-zooms-first fill) (the owner, 2026-12-11).
