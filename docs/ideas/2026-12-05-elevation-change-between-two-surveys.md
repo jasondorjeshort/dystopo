@@ -24,4 +24,4 @@ two editions of the same source on one `MercatorWindow` grid in EGM2008, PNG and
 are known to exist after reading the registry and the terms, a few tiles only; no overlay, no app change); (b) a survey
 agent first for which registered sources list more than one edition and the terms; (c) not now, left at rest.
 
-Answer:
+Answer: as recommended: one devtool compare pass on one public area (the owner, 2026-12-11).

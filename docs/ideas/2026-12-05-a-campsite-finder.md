@@ -23,4 +23,4 @@ route or point, labelled "not checked for camping rules"; PAD-US land status, wi
 left at rest. Any land-status source needs its own `sources.json` entry first and your choice of source. No overlap with
 a wave 56 or queued task.
 
-Answer:
+Answer: as recommended: a proposal first (the owner, 2026-12-11).
