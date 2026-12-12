@@ -14,11 +14,4 @@ route-finding on abandoned lines and pairs with the lidar trail finder
 (`2026-12-05-trails-cut-into-slopes-found-in-1-m-lidar.md`). Raster scans are large, so the first question is the
 size per quadrangle and whether a tiled copy exists that may be read under its terms.
 
-Question: take historical topographic maps as a new raster source, and how far? It is a new data source and a new overlay
-kind (a georeferenced raster under a slider), so it is yours; nothing on the board covers it, and the licence,
-the size and a tiled copy are unknown. (a) one read-only survey agent first (recommended: the collection's terms and
-courteous-use limits, scan size and format per quadrangle, whether a tiled or georeferenced copy may be read, the
-coverage at `rainier` and `glacier`; a finding with a draft `sources.json` entry; no code); (b) not now, left at rest;
-(c) a proposal now for the overlay and storage shape, before any survey.
-
-Answer: as recommended: a read-only survey agent first (the owner, 2026-12-11).
+Plan: one read-only survey agent (the owner, 2026-12-11, as recommended): the collection's terms and courteous-use limits, scan size and format per quadrangle, whether a tiled or georeferenced copy may be read, coverage at `rainier` and `glacier`; a finding with a draft `sources.json` entry. No code.
