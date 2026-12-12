@@ -20,4 +20,4 @@ FlowGrid paths from cliff cells down to a fixed slope cutoff as one overlay (one
 ADR 0068), with "not a hazard assessment", no route notes; (c) not now, left at rest. No new data source; the related
 sun-warmed-slopes idea stays separate; no wave 56 or queued task overlaps.
 
-Answer:
+Answer: "Rockfall runout and avalanche risk seem related. Avalanche risk areas is 100% a priority and something we cannot fuck up. Proposal first though." (the owner, 2026-12-11). So: one proposal covering rockfall runout and avalanche terrain together (start zones, runouts), avalanche at top priority, held to the highest bar for correctness and wording.

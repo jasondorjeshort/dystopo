@@ -23,4 +23,4 @@ and others, with licence and size), nothing built until you pick; (c) not now, l
 line for `2026-10-31-cross-before-noon-stream-timing.md` and `2026-10-30-season-aware-routing.md`; no wave 56 or queued
 task overlaps.
 
-Answer:
+Answer: as recommended: a proposal first (the owner, 2026-12-11).

@@ -24,4 +24,4 @@ stretches from the OSM coastline, "passable 09:10 to 13:40" on the route card wi
 height a user-set value defaulting to the DEM beach height; other countries later; (c) not now, left at rest. No wave 56
 or queued task overlaps.
 
-Answer:
+Answer: as recommended: a proposal with a source survey first (the owner, 2026-12-11).
