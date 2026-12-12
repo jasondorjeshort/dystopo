@@ -22,11 +22,4 @@ measurable answer.
   position).
 - Where the tap lives without cluttering the Panorama.
 
-Question: build "I can see it" as a phone-only log first, or wait until there is something to calibrate against it?
-Options: (1) rest it until the refraction or view-range work needs ground truth (recommended: a log nobody reads
-calibrates nothing, and sharing is a new data flow carrying a position, which needs its own proposal); (2) one pass now,
-phone-only: "I can see it" and "It's hidden" on the List's picked peak line (`app/skylist/SkyListScreen.kt`), stored
-in the track database with place, time and the prediction, a debug route and an export; (3) a proposal now for the
-shared version (the data flow, privacy and what the server keeps).
-
-Answer: (1), rest it until the refraction or view-range work needs ground truth (the owner, 2026-11-26, by multiple choice).
+Waits: the owner, 2026-11-26, by multiple choice: "rest it until the refraction or view-range work needs ground truth." Trigger: the refraction measurement (`2026-11-24-refraction-from-the-weather-for-long-sight-lines.md`) or view-range work asks for ground truth.
