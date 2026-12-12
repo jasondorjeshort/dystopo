@@ -16,4 +16,4 @@ tiles, and writes a generic finding (offset constant or wandering, size against 
 (recommended: the only way to answer it, and it costs one read-only pass); (b) record a ground track at a public airport
 on a later trip and compare that, with a public area in any committed test; (c) not now, left at rest.
 
-Answer:
+Answer: rest (the owner, 2026-12-11, against the recommendation).

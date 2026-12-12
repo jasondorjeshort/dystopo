@@ -16,4 +16,4 @@ Android lets an app read the serving and neighbouring cells without the network 
 fix gives, before a `sources.json` entry is written); (b) skip the survey and go to a proposal for the storage format and
 the `sources.json` entry; (c) not now, left at rest (a data connection usually brings the network provider back anyway).
 
-Answer:
+Answer: as recommended: a cheap read-only survey first (the owner, 2026-12-11).

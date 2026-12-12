@@ -28,4 +28,4 @@ the registry cannot serve is wanted); (b) one read-only survey agent first (the 
 sources, the datum, one tile decoded and differenced against our result at `rainier` with `compare`), a finding, then
 decide; (c) a proposal now as proposal 0079's part 3 follow-up.
 
-Answer:
+Answer: as recommended: leave at rest (the owner, 2026-12-11).
