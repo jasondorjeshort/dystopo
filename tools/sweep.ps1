@@ -286,6 +286,7 @@ param(
     # tools/sweep-diff.py pairs every screenshot with its namesake there and writes changes.png and changes.json into
     # -Out; summary.json gets `changes` (the count and the paths). -First names the screens the merge bodies flag for
     # the owner (shown first). -SummaryOnly runs only the summary and the diff over an existing -Out: no part, no build.
+    # T486: the summary also gets it (--prev): a part over 1.25 times its time there on the same machine warns, never red.
     [string]$Prev = '',
     [string[]]$First = @(),
     [switch]$SummaryOnly,
@@ -531,7 +532,10 @@ function Write-Summary {
     }
     # T481: the known file (-KnownFile) for the known-red parts; the summary's exit is 0, 1 on a product red, 3 on tool reds alone.
     $knownPath = if ([IO.Path]::IsPathRooted($KnownFile)) { $KnownFile } else { Join-Path $repo $KnownFile }
-    & python -I (Join-Path $repo 'tools\sweep-summary.py') $Out --channel $Channel --known-file $knownPath | Out-Host
+    # T486: with -Prev, each part's time against the previous sweep's (warning lines after the JSON, never a red).
+    $summaryArgs = @('-I', (Join-Path $repo 'tools\sweep-summary.py'), $Out, '--channel', $Channel, '--known-file', $knownPath)
+    if ($Prev) { $summaryArgs += @('--prev', $Prev) }
+    & python @summaryArgs | Out-Host
     $code = $LASTEXITCODE
     if ($Prev) {
         $diffArgs = @('-I', (Join-Path $repo 'tools\sweep-diff.py'), $Prev, $Out, '--channel', $Channel)
@@ -1321,7 +1325,8 @@ $gradle = Join-Path $repo 'gradlew.bat'
 $devtool = Join-Path $repo 'devtool\build\install\devtool\bin\devtool.bat'
 $meta = [ordered]@{ host = 'windows'; startedAt = (Get-Date).ToString('s'); noDevice = [bool]$NoDevice; noDaemon = [bool]$NoDaemon; emuMemoryMb = $EmuMemory
     commit = "$(& git rev-parse --short HEAD 2>$null)".Trim(); partTimeoutS = $PartTimeout; partTimeoutsS = $ceilings
-    emuLimitGB = $EmuLimitGB; emuRebootGB = $EmuRebootGB } # T233
+    emuLimitGB = $EmuLimitGB; emuRebootGB = $EmuRebootGB # T233
+    machine = $machineLabel } # T486: the PC's label, so a later sweep's -Prev compares times only on the same machine
 if ($RerunOf) { $meta['rerunOf'] = $RerunOf } # T292
 # T400: the draft's APKs fetched and checked before anything runs (a refusal ends the run here, exit 1, no part run).
 if ($draftMode) { $drafted = Get-DraftApks; $meta['apkFrom'] = $drafted.from; $meta['apkVersion'] = $drafted.version; $meta['parts'] = @($Only) }
