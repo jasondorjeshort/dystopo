@@ -32,7 +32,7 @@ dragged a five-launch median. An undeclared StrictMode kind in a warm-up launch 
 
 Cold, each launch also waits for the map drawn (`fullyLoadedMs`) and reads `GET /debug/launch`: every stage's `ms` and the
 StrictMode kinds its declared work does not allow (`undeclared`). The report gains `stageMedians` (per stage: `medianMs`,
-`maxMs`, `launches`, `thread`), `medians.fullyLoadedMs`, `undeclared` (stage, kind, launches) and `seed`. `--seed-tracks N`
+`maxMs`, `launches`, `thread`, and T487's `sdMs`), `medians.fullyLoadedMs`, `undeclared` (stage, kind, launches) and `seed`. `--seed-tracks N`
 first imports N synthetic GPX tracks over Rainier (areas.json's box; fixed ids in `dystopo:id`, so a second run imports
 none) through `POST /tracks/import`, T280's `--clear-online-cache` empties the online tile cache (`POST /online/cache/clear`;
 the `cacheIndex` stage walks every cached file, reported per launch as `cacheWalk`), `--clear-divergences` deletes the kept
@@ -44,6 +44,13 @@ median is over its ceiling or a stage shows an undeclared StrictMode kind; a sta
 is listed, not red. `--set-budget` writes the file from the reports of several sweeps, eight or more since T306 (`make_budget`,
 `ceiling`: the largest median times 1.25, and never under it plus 16 ms, `FLOOR_MS`; never under the file's old ceiling,
 `_keep`); lower a ceiling by hand in the commit that lands an improvement, never raise one without a line in the dated log.
+
+T487, the spread: a report's `sds` (beside `medians`) and each `stageMedians` row's `sdMs` are the sample standard deviation
+(n-1, 0.1 ms) of its measured launches, the warm-up left out as for the median, null under two launches. A budget entry
+carries, beside its ceiling and its `medianMs` list, `meanMs` and `sdMs` (the mean and sample standard deviation of those
+medians, null under two), `runs` (how many there are) and `withinSdMs` (the mean of the reports' within-run figures); a
+`--budget` row carries the entry's `meanMs` and `sdMs` and, when `sdMs` is above zero, `sigma` (the run's median less the
+mean, in standard deviations), information only: the ceiling rule does not read them.
 
 T454, a budget per PC: `--which-budget` prints the startup part's plan on this PC (`budget_plan`) and the sweep follows it.
 The PC's label is the environment variable DYSTOPO_MACHINE, else `machine` in the gitignored `machine.local.json` at the
@@ -106,6 +113,18 @@ def median(values):
     return statistics.median(v) if v else None
 
 
+def mean(values, places=1):
+    """T487: the mean of the values that are there, rounded to `places`; None with none."""
+    v = [x for x in values if x is not None]
+    return round(statistics.fmean(v), places) if v else None
+
+
+def sd(values, places=1):
+    """T487: the sample standard deviation (n-1) of the values that are there, rounded to `places`; None under two."""
+    v = [x for x in values if x is not None]
+    return round(statistics.stdev(v), places) if len(v) >= 2 else None
+
+
 def mark_medians(launches):
     """The median ms of each mark over the launches that had it, the slowest first; {} with no trace."""
     by = {}
@@ -152,7 +171,8 @@ def parse_package_reads(trace, firstrun):
 
 
 def stage_medians(launches):
-    """T268: the median ms of each stage over the launches that timed it, in the list's order."""
+    """T268: the median ms of each stage over the launches that timed it, in the list's order; T487: `sdMs`, their sample
+    standard deviation."""
     by, order, threads = {}, [], {}
     for ln in launches:
         for st in ln.get("stages") or []:
@@ -164,7 +184,7 @@ def stage_medians(launches):
             if st.get("ms") is not None:
                 by.setdefault(n, []).append(st["ms"])
     return [{"name": n, "medianMs": statistics.median(by[n]) if n in by else None, "maxMs": max(by[n]) if n in by else None,
-             "launches": len(by.get(n, [])), "thread": threads.get(n)} for n in order]
+             "launches": len(by.get(n, [])), "thread": threads.get(n), "sdMs": sd(by.get(n, []))} for n in order]
 
 
 def undeclared(launches):
@@ -184,10 +204,12 @@ def summary(launches, mode, warm_up=None):
     not a time, and the first launch is where a one-off main-thread read shows; its launch numbers run from the first
     warm-up."""
     warm_up = list(warm_up or [])
+    keys = ("amTotalMs", "firstFrameMs", "fullyLoadedMs", "longestStallMs", "launchOverheadMs")
     out = {
         "mode": mode, "launches": launches,
         "warmup": {"launches": len(warm_up), "measured": len(launches), "lines": warm_up},
-        "medians": {k: median(ln.get(k) for ln in launches) for k in ("amTotalMs", "firstFrameMs", "fullyLoadedMs", "longestStallMs", "launchOverheadMs")},
+        "medians": {k: median(ln.get(k) for ln in launches) for k in keys},
+        "sds": {k: sd([ln.get(k) for ln in launches]) for k in keys},  # T487: the within-run spread, the warm-up left out
         "markMedians": mark_medians(launches),
     }
     if any(ln.get("stages") for ln in launches):  # T268
@@ -216,16 +238,18 @@ def ceiling(medians, factor=FACTOR, floor=FLOOR_MS):
 def check_budget(report, budget):
     """The medians of `report` against the ceilings of `budget`: rows (`name`, `kind` stage or frame, `medianMs`,
     `ceilingMs`, `status` ok, over, missing or unbudgeted), the undeclared StrictMode kinds, `red` and its `reasons`.
-    `aliases` ({old name: new name}) lets a ceiling set under a stage's old name read the renamed stage."""
+    `aliases` ({old name: new name}) lets a ceiling set under a stage's old name read the renamed stage. T487: a budgeted
+    row also carries the entry's `meanMs` and `sdMs` (None in a file set before them) and, when `sdMs` is above zero,
+    `sigma`; information only, never red."""
     aliases = budget.get("aliases") or {}
     measured = {r["name"]: r for r in report.get("stageMedians") or []}
     rows, reasons, seen = [], [], set()
     for name, c in (budget.get("frames") or {}).items():
-        rows.append(_row(name, "frame", (report.get("medians") or {}).get(name), c.get("ceilingMs"), reasons))
+        rows.append(_row(name, "frame", (report.get("medians") or {}).get(name), c, reasons))
     for name, c in (budget.get("stages") or {}).items():
         reads = aliases.get(name, name)
         seen.add(reads)
-        rows.append(_row(reads, "stage", (measured.get(reads) or {}).get("medianMs"), c.get("ceilingMs"), reasons))
+        rows.append(_row(reads, "stage", (measured.get(reads) or {}).get("medianMs"), c, reasons))
     for name, r in measured.items():
         if name not in seen:
             rows.append({"name": name, "kind": "stage", "medianMs": r.get("medianMs"), "ceilingMs": None, "status": "unbudgeted"})
@@ -235,13 +259,19 @@ def check_budget(report, budget):
     return {"set": budget.get("set"), "factor": budget.get("factor"), "rows": rows, "undeclared": bad, "red": bool(reasons), "reasons": reasons}
 
 
-def _row(name, kind, median_ms, ceiling_ms, reasons):
+def _row(name, kind, median_ms, entry, reasons):
+    ceiling_ms, mean_ms, sd_ms = entry.get("ceilingMs"), entry.get("meanMs"), entry.get("sdMs")
+    row = {"name": name, "kind": kind, "medianMs": median_ms, "ceilingMs": ceiling_ms, "meanMs": mean_ms, "sdMs": sd_ms}
     if median_ms is None:
-        return {"name": name, "kind": kind, "medianMs": None, "ceilingMs": ceiling_ms, "status": "missing"}
+        row["status"] = "missing"
+        return row
     over = ceiling_ms is not None and median_ms > ceiling_ms
     if over:
         reasons.append(f"{kind} {name}: median {median_ms} ms over its ceiling of {ceiling_ms} ms")
-    return {"name": name, "kind": kind, "medianMs": median_ms, "ceilingMs": ceiling_ms, "status": "over" if over else "ok"}
+    row["status"] = "over" if over else "ok"
+    if mean_ms is not None and sd_ms:  # T487: how far above the runs' mean, in their standard deviations
+        row["sigma"] = round((median_ms - mean_ms) / sd_ms, 2)
+    return row
 
 
 def format_budget(b):
@@ -266,7 +296,8 @@ def _keep(entry, was, old):
     after the device parts and reads some stages slower (T268: `maplibre` 178 ms on a task's emulator, 203 to 241 on sweep
     emulators), and a lower ceiling is set by hand in the commit that lands an improvement (the rule). When `was` (the old
     file's entry) has the higher ceiling, the entry keeps it and says so in `kept` (the old file's set date); its `raised`
-    and `lowered` notes (T347) stay either way."""
+    and `lowered` notes (T347) stay either way. T487: the entry's statistics (`meanMs`, `sdMs`, `runs`, `withinSdMs`) are
+    the new reports' whether the ceiling is kept or not."""
     was = was or {}
     for note in ("lowered", "raised"):
         if was.get(note):
@@ -277,29 +308,40 @@ def _keep(entry, was, old):
     return entry
 
 
+def _entry(ms, within, factor):
+    """T487: one budget entry: the ceiling, the runs' medians and their statistics (`meanMs`, `sdMs` n-1, `runs`), and
+    `withinSdMs`, the mean of the reports' within-run standard deviations (None for reports from before T487)."""
+    return {"ceilingMs": ceiling(ms, factor), "medianMs": ms, "meanMs": mean(ms), "sdMs": sd(ms),
+            "runs": sum(m is not None for m in ms), "withinSdMs": mean(within)}
+
+
 def make_budget(reports, sources, date, factor=FACTOR, old=None):
-    """The budget file from the reports: each frame's and stage's ceiling by `ceiling`, with the medians it came from. T306:
-    never lower than `old`'s ceiling (`_keep`)."""
+    """The budget file from the reports: each frame's and stage's ceiling by `ceiling`, with the medians it came from and
+    T487's statistics (`_entry`). T306: never lower than `old`'s ceiling (`_keep`)."""
     old = old or {}
     frames, stages = {}, {}
     for k in FRAMES:
         ms = [(r.get("medians") or {}).get(k) for r in reports]
         if any(m is not None for m in ms):
-            frames[k] = _keep({"ceilingMs": ceiling(ms, factor), "medianMs": ms}, (old.get("frames") or {}).get(k), old)
+            within = [(r.get("sds") or {}).get(k) for r in reports]
+            frames[k] = _keep(_entry(ms, within, factor), (old.get("frames") or {}).get(k), old)
     names = []
     for r in reports:
         for row in r.get("stageMedians") or []:
             if row["name"] not in names:
                 names.append(row["name"])
     for n in names:
-        ms = [next((row.get("medianMs") for row in r.get("stageMedians") or [] if row["name"] == n), None) for r in reports]
+        rows = [next((row for row in r.get("stageMedians") or [] if row["name"] == n), {}) for r in reports]
+        ms = [row.get("medianMs") for row in rows]
         if any(m is not None for m in ms):
-            stages[n] = _keep({"ceilingMs": ceiling(ms, factor), "medianMs": ms}, (old.get("stages") or {}).get(n), old)
+            stages[n] = _keep(_entry(ms, [row.get("sdMs") for row in rows], factor), (old.get("stages") or {}).get(n), old)
     return {
         "about": "T268: the launch budget. Ceilings in ms per stage of GET /debug/launch (shared launch/Launch.kt) and for the "
                  "first frame and the map drawn, against the medians of tools/android-startup.py --warmup 1 --launches 9 (cold, "
                  "a seeded store; T306: the warm-up launch is measured and left out of the medians) in the sweep's startup "
-                 "part; a median over its ceiling, or a StrictMode kind a stage's declared work does not allow, turns the part red.",
+                 "part; a median over its ceiling, or a StrictMode kind a stage's declared work does not allow, turns the part red. "
+                 "T487: meanMs and sdMs are the mean and sample standard deviation (n-1) of medianMs, runs its count, withinSdMs "
+                 "the mean of the reports' own standard deviations over their measured launches; information only.",
         "rule": "Set by android-startup.py --set-budget from the medians of at least eight startup.json reports in sweep conditions "
                 "(T306; the first ceilings: three sweeps of 2026-11-13): the largest times the factor, rounded up to whole ms, and "
                 "never under that median plus floorMs (one frame at 60 Hz; a stage of a few ms swings by more than a quarter of "
