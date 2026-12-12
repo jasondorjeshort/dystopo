@@ -129,6 +129,7 @@ The owner, 2026-12-10, choosing "Verifier split + T470": the route-network build
 **Owns:** `tools/android-startup.py`, `tools/test_android_startup.py`, `docs/reference/android-emulator.md` (the launch-budget paragraph only).
 **Done when:** `tools/test_android_startup.py` green with cases for the mean and n-1 deviation of known medians, a single report (`sdMs` null, no `sigma`), a kept ceiling taking the new statistics, the within-run deviation leaving the warm-up out, and a budget file without the new fields; `--set-budget` run on three or more existing `startup.json` reports from earlier sweeps on this PC (`out/sweep-*/startup.json`), its output quoted for two stages in the report, written to the worktree's `out/`, not over a tracked budget file.
 **Checks:** `{"checks":[{"name":"android-startup","run":["python","-I","tools/test_android_startup.py"],"exit":0}]}`
+**Status:** merged 2026-12-11 (eb0e0970). Follow-ups: a ceiling rule from the spread (mean plus k deviations against the largest median times 1.25), decided from the figures of this PC's eight-run budget.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
