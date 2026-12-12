@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-12
+
+- T486: The emulator's growth measured step by step, and each part's time against the last sweep (the owner, 2026-12-11; the first half of a split)
+
 ### 2026-12-11
 
 - T487: The launch budget tracks each stage's mean and standard deviation (the owner, 2026-12-11)
