@@ -24,9 +24,4 @@ online-only, so a new data flow.
 
 Source: The owner asked for these to be written up on 2026-11-20 from the coordinator's review of the flights plan.
 
-Question: is a contrail forecast wanted enough to pay for a research pass on a permissively licensed upper-air
-forecast, the project's first weather data flow? Recommended: not now; it needs a new online source and its caching,
-the payoff is a curiosity line, and no source is known to fit the licence rules. Park it until a weather source
-enters the project for another reason.
-
-Answer: the owner, 2026-11-21, by multiple choice: park it until a weather source enters the project for another reason (recommended).
+Waits: the owner, 2026-11-21, by multiple choice: park it until a weather source enters the project for another reason (the recommended option). Trigger: the weather and fire proposal's ADR (`2026-12-07-weather-forecasts-and-weather-layers.md`) bringing in an upper-air source.
