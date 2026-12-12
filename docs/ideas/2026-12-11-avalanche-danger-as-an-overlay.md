@@ -18,3 +18,6 @@ The public avalanche forecast zones with today's danger level drawn over the map
 - Coverage outside the US (European and Canadian services) and their terms.
 
 2026-12-11, the owner, on learning the slope shading and the daily forecast are two things: "The daily forecast is part of the weather pass, no? But yes we should do that as well eventually." So the forecast zones ride with the weather and smoke proposal (`2026-12-07-weather-forecasts-and-weather-layers.md`); the slope shading is already built (T104).
+
+Question: fold the forecast zones into the weather and fire proposal (`2026-12-07-weather-forecasts-and-weather-layers.md`, answered (a), 2026-12-11) as a named later layer, and rest this file until that proposal's ADR lands? Recommendation: yes: the owner's note (2026-12-11) puts the daily forecast in the weather pass and "eventually"; the proposal already settles the shared parts (a server fetch and cache under the fair-use rule, an "as of" line, what a downloaded map keeps of a forecast), and the slope shading half is built (T104). The proposal should name the US avalanche centres' public zone feed and its terms as a candidate source, so this file's `sources.json` entry is not chosen twice.
+Answer:
