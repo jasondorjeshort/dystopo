@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-12
 
+- T484: The bike route that climbs a pass, pinned as a test (idea 2026-12-10, its Answer)
 - T486: The emulator's growth measured step by step, and each part's time against the last sweep (the owner, 2026-12-11; the first half of a split)
 
 ### 2026-12-11
