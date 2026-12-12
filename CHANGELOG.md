@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-11
 
+- T475: "Download around" hidden for a place the phone already holds (idea 2026-12-07)
 - T473: The route network is built under the download's notification (the owner, 2026-12-10; ADR 0071)
 - T481: A sweep that is red only for a new product fault (the owner, 2026-12-09)
 - T474: Verification in two steps: a runner that waits once, a judge that reads (the owner, 2026-12-09 and 2026-12-10)

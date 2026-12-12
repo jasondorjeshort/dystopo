@@ -1,7 +1,7 @@
 ---
 date: 2026-12-10
 kind: bug
-related: [2026-12-02-the-flying-chip-and-panels-that-stack.md, 2026-12-07-download-around-offered-for-a-place-already-held.md]
+related: [2026-12-02-the-flying-chip-and-panels-that-stack.md]
 ---
 
 # With a route on the card the map is a quarter of the screen and the route is hidden
