@@ -24,15 +24,4 @@ coordinator's addition, a moonshot on top: the ground in reach drawn on the map 
 charge, since the elevation model is what the project has that a road atlas has not. The question below (a vehicle
 to check against) still stands.
 
-Question: do you have an electric car or an e-bike to check this against, and is it worth a proposal now?
-Recommended: at rest until the speed profile (`2026-11-15-the-card-offers-the-other-route.md`) has landed, then a
-proposal, car first. The survey of 2026-11-15: the search side is known (Eisner, Funke and Storandt, 2011: a
-potential from elevation makes regeneration's negative edges non-negative, and the battery's full and empty limits
-become a simulation along the found path), so `routing/FuelModel.kt`'s clamp is replaceable. The doubt is the
-figure: products ask for the vehicle (mass, drag, reference consumption) and show a charge on arrival; an e-bike
-tool can only give a figure per assist mode, since the rider's power is unknown, and its makers call it a rough
-guide. An honest band is the survey's guess, about 15 percent for a car and 25 to 35 for an e-bike, measured by
-nobody here, and a wrong "you will make it" strands someone on a pass. It needs real trips to check against
-before it is shown, which is why the first question is whether you have the vehicle.
-
-Answer: the owner, 2026-11-21, by multiple choice: the owner has an e-bike to check against (not an electric car); so the e-bike side, after the speed profile, with a proposal.
+Plan: a proposal (`proposal` skill, a critic, then an ADR) for the e-bike side, the owner's answer of 2026-11-21 (the owner has an e-bike to check against, not an electric car; after the speed profile, which T291 built). It starts from the survey above (Eisner, Funke and Storandt 2011 for the search; a figure per assist mode with an honest band, about 25 to 35 percent) and settles the inputs asked of the rider, the band shown, the wording that never promises arrival, and how the owner's own rides check it. Out of scope: cars.
