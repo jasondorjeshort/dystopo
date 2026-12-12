@@ -23,9 +23,4 @@ adsb.lol returns stays ODbL; share-alike applies to a derived database, which a 
 
 Source: The owner asked for these to be written up on 2026-11-20 from the coordinator's review of the flights plan.
 
-Question: do you want to run an ADS-B receiver at home feeding adsb.lol, and if so, should the home site serve aircraft
-to phones (each phone then sends its area to your server, a new data flow)? Recommended: the feeder only if you want
-the hardware anyway (a higher personal quota and a contribution back); no site-served feed until the 500-a-day limit
-is seen to bite in real use, since one shared quota behind one IP for every phone may be worse, not better.
-
-Answer: the owner, 2026-11-21, by multiple choice: the feeder only if the hardware is wanted anyway; no site-served feed until the 500-a-day limit bites (recommended).
+Waits: the owner, 2026-11-21, by multiple choice: the feeder only if the hardware is wanted anyway; no site-served feed until the 500-a-day limit bites (the recommended option). Triggers: the owner wants the receiver hardware, or the flights layer hits the 500-a-day limit.
