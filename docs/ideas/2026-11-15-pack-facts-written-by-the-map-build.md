@@ -17,16 +17,4 @@ is the rest and the common record. The owner, 2026-11-15: okay.
 
 - A format question (a pack field other phones read): a proposal before building (`CLAUDE.md`, Decisions).
 
-Question: one proposal for a single pack and graph revision that carries all of it, yes? Recommended: yes
-(`proposal` skill, a critic, an ADR), covering the driving side per pack, a named-roads count, stop and signal
-points (`2026-11-14-drive-stops-and-signals-cost-time.md`) and the graph builder's bridge and tunnel heights (the
-next wave's task, which would otherwise spend a graph version alone), so packs and graphs are rebuilt once. Found
-2026-11-15: pack facts already have a home, the archive's metadata (`dystopo:*` keys from `tilebuild`'s
-`Attribution.extraMetadata` and `OutdoorsProfile.extraArchiveMetadata`, read through `PmtilesReader.metadata()`
-by the phone, the server and the graph builder), so the format question is which keys, not a new file. The road
-names of `montblanc` first, a chore before the proposal: the profile writes road names at z14 only
-(`OutdoorsProfile.kt`) and the graph builder reads the pack's top zoom, so a pack built below z14 has none; read
-that pack's top zoom and one tile's `name` attributes. If that is the cause, the fact to record is the zoom and
-the fix is in the profile or the pack recipe, not in a count.
-
-Answer: the owner, 2026-11-21, by multiple choice: yes, one proposal (recommended), after the chore on the montblanc pack's road names.
+Plan: two steps (the owner, 2026-11-21: one proposal, after the chore on the montblanc pack's road names). 1. A Haiku-class chore: rebuild or check the `montblanc` pack so its top zoom carries road names (the profile writes them at z14 only, `OutdoorsProfile.kt`), reporting the named-roads count. 2. A proposal (`proposal` skill, critic, ADR) for one pack and graph revision: the `dystopo:*` archive metadata keys for the driving side per pack, a named-roads count, stop and signal points (`2026-11-14-drive-stops-and-signals-cost-time.md`) and the graph builder's bridge and tunnel heights, so packs and graphs are rebuilt once.
