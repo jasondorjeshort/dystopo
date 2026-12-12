@@ -26,14 +26,4 @@ on the route card and the map's light.
 
 2026-11-17, from conversation (a moonshot, not triaged): the terrain sunset along the route, not the horizon's: the time the sun actually drops behind the ridge at each point, from the DEM's horizon (as `routing/ShadeAlong.kt` and the horizon idea `2026-10-31-horizon-and-shade-shipped-as-derived-data.md` compute it), so the card can say when the sun leaves this trail, which in a valley can be an hour before the official sunset.
 
-Question: build it for hikes now and add drives when the speed profile reaches the phone, or wait and build both
-together? Found 2026-11-16 (triage): the map already relights the terrain for any instant (T188's sun-and-shade
-control, `app/options/SunShade.kt` `SunClock`, shadow tiles by the minute) and `routing/ShadeAlong.kt` gives a
-hike's time at every point (`timeAt`, used by `nav/NavShade.kt`), so the first Open point is answered; missing are
-a control on the route card (no route elevation panel exists; the track's profile panel in
-`tracking/TrackControls.kt` is the model) and a drive's per-point time on the phone (`routing/SpeedProfile.kt` is
-devtool only). Recommended: hikes now, one pass: a slider on the card sets `SunClock` to the start time plus the time
-to that point, with a marker on the line; drives follow the profile's port to the phone, since table times would put
-a mountain drive's points minutes early.
-
-Answer: the owner, 2026-11-21, by multiple choice: wait and build hikes and drives together (not the recommended hikes-first).
+Waits: the owner, 2026-11-21, by multiple choice: wait and build hikes and drives together (not the recommended hikes-first). Trigger: the speed profile (`routing/SpeedProfile.kt`, devtool only today) runs on the phone; then one pass for both, the slider on the route card setting `SunClock`.
