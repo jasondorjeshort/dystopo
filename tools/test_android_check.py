@@ -468,4 +468,20 @@ finally:
     ac.write_place = real_write_place
     shutil.rmtree(tmp, ignore_errors=True)
 
+# T490: the cards step's strip check against T485's hide rule. W57 is wave 57's closing sweep record as saved
+# (`device/tour1.json` cardsStep steps[0], planning.strip; the same in all eight steps of both tours), which predates
+# `moving` in the record: the step plans at rest, and the readout's `moving` was false.
+W57 = {"shown": False, "hiddenBecause": "routePlanning", "boundsPx": None, "drawnItems": 3, "droppedItems": [], "placement": None}
+assert ac.plan_strip_ok(W57, None) and ac.plan_strip_ok(W57, False)
+assert not ac.plan_strip_ok(W57, True)  # moving, the bar must be drawn
+for other in ("noRoomBesideChips", "noRoomBelowWarningCard", "off", "notComposed", "noRoom", None):
+    assert not ac.plan_strip_ok(dict(W57, hiddenBecause=other), False), other  # hidden for another reason
+assert not ac.plan_strip_ok(dict(W57, drawnItems=0), False) and not ac.plan_strip_ok(dict(W57, drawnItems=None), False)
+assert not ac.plan_strip_ok(dict(W57, shown=True, hiddenBecause=None), False)  # drawn at rest: the rule did not hold
+assert not ac.plan_strip_ok({}, False) and not ac.plan_strip_ok(None, None)
+DRAWN = {"shown": True, "hiddenBecause": None, "boundsPx": [20, 2000, 400, 2060], "drawnItems": 2}
+assert ac.plan_strip_ok(DRAWN, True) and not ac.plan_strip_ok(dict(DRAWN, clearOfBottomPanels=False), True)
+assert not ac.plan_strip_ok(dict(DRAWN, drawnItems=0), True)
+assert "planElevationAsRule" not in ac.UPRIGHT_ONLY and "planElevationShown" not in ac.UPRIGHT_ONLY
+
 print("test_android_check: ok")

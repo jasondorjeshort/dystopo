@@ -7847,22 +7847,72 @@ def tap_node(dev, n):
     dev.shell("input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
 
 
+# T490: since T470 Settings is a full-window screen and a page's rows scroll under its header row ("‹ Settings" or
+# "Settings", and Close) from just below it; the 0.3 of the screen's height tap_row_choice kept clear was the bottom
+# sheet's header, and a page's first row (Display's Units) lies above it and cannot scroll down to it.
+SETTINGS_TITLES = ("‹ Settings", "Settings")  # SettingsScreen.kt's header: HeaderLink on a page, the bold title on the list
+SHEET_TOP = 0.3  # the bound before T470, kept for a tree with no Settings header
+
+
+def settings_page_top(nodes, screen_px):
+    """The open Settings screen's header bottom (px): its title and the Close on the same row, among the nodes drawn after
+    the screen's own (`settingsScreen`, when the tree has it), so neither the map's controls under it nor the gear count.
+    [SHEET_TOP] of the screen's height when no header is found. The index of the screen's node (-1 without one) second."""
+    start = next((i for i, x in enumerate(nodes) if x.get("testTag") == "settingsScreen"), None)
+    mine = nodes[start + 1:] if start is not None else nodes
+
+    def box(x):
+        b = x.get("boundsPx") or [0, 0, 0, 0]
+        return b if b[2] > b[0] and b[3] > b[1] else None
+
+    titles = [x for x in mine if x.get("text") in SETTINGS_TITLES and x.get("testTag") != "settingsGear" and box(x)
+              and box(x)[1] < screen_px[1] * SHEET_TOP]  # the header row is at the top; a card's "Settings" lower down is not it
+    if not titles:
+        return screen_px[1] * SHEET_TOP, -1 if start is None else start
+    tb = min((box(x) for x in titles), key=lambda b: b[1])
+    bottom = tb[3]
+    for x in mine:
+        b = box(x)
+        if x.get("text") == "Close" and b and b[1] < tb[3] and tb[1] < b[3]:  # beside the title, on its row
+            bottom = max(bottom, b[3])
+    return bottom, -1 if start is None else start
+
+
+def wholly_shown(n, top_px, screen_px):
+    """A node wholly on screen below [top_px]: its clipped bounds start at or under it, end above the bottom 3 percent, and
+    (where `GET /semantics` gives `sizePx`, the node's unclipped size) its whole height, within 2 px, so a row cut by the
+    page's scroll edge does not count; else at least 60 px tall, as [_on_screen]. (The width is not judged: vertical
+    swipes cannot bring a choice cut by a row's own horizontal scroll whole, and its drawn part takes the tap.)"""
+    b = (n or {}).get("boundsPx") or [0, 0, 0, 0]
+    if not (b[2] > b[0] and b[1] >= top_px - 1 and b[3] <= screen_px[1] * 0.97):
+        return False
+    size = n.get("sizePx")
+    if size:
+        return abs((b[3] - b[1]) - size[1]) <= 2
+    return b[3] - b[1] >= 60
+# end T490
+
+
 def tap_row_choice(dev, srv, label, choices, choice, swipes=24):
-    """Scrolls the open Settings page until [label]'s [choice] is wholly on screen, then taps it. True when tapped."""
+    """Scrolls the open Settings page until [label]'s [choice] is wholly on screen below the header, then taps it. True
+    when tapped. (T490: the header's bottom from the tree, [settings_page_top], where the sheet's 0.3 of the height was.)"""
     for _ in range(swipes):
         nodes, scr = sem_nodes(srv)
+        top, start = settings_page_top(nodes, scr)
         n = row_choices(nodes, label, choices).get(choice)
-        if n and _on_screen(n, scr, 0.3):
+        if n and wholly_shown(n, top, scr):
             tap_node(dev, n)
             return True
         w, h = scr[0], scr[1]
         b = (n or {}).get("boundsPx") or [0, 0, 0, 0]
-        if n and b[2] > b[0] and b[1] < h * 0.3:
-            up = False  # under the sheet's header: bring it down a little
+        if n and b[2] > b[0] and b[3] > b[1]:
+            # Drawn but not whole: in the page's upper half it is under the header or cut by the scroll's top (bring it
+            # down a little), in its lower half cut by the bottom (scroll on).
+            up = (b[1] + b[3]) / 2 > (top + h) / 2
         else:
             # Not drawn: before the first drawn text (scroll back) or after it (scroll on).
             at = next((i for i, x in enumerate(nodes) if x.get("text") == label), None)
-            drawn = [i for i, x in enumerate(nodes) if (x.get("boundsPx") or [0, 0, 0, 0])[3] > h * 0.3 and x.get("text")]
+            drawn = [i for i, x in enumerate(nodes) if i > start and (x.get("boundsPx") or [0, 0, 0, 0])[3] > top and x.get("text")]
             up = not (at is not None and drawn and at < drawn[0])
         if up:
             dev.shell("input", "swipe", str(w // 2), str(h * 85 // 100), str(w // 2), str(h * 55 // 100), "400")
