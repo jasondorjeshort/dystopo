@@ -433,7 +433,10 @@ data class Readout(
  *   after it more than [ReadoutTuning.JUMP_REANCHOR_M] from the kept one re-anchors the height on it (`jumpReanchors`).
  * - **A clock going back** (an input over [CLOCK_BACK_MS] older than the latest) restarts everything, the elevation
  *   filter too (it cannot step back in time); T362: the last height is held dimmed, reason `held` ([HeldHeight]), until
- *   the new filter has one or [ReadoutTuning.HELD_HEIGHT_MS] pass, then "no height yet".
+ *   the new filter has one or [ReadoutTuning.HELD_HEIGHT_MS] pass, then "no height yet". T477: the restart's fault names
+ *   the input ([ReadoutFault.source]) and, where the app learned it ([onSourceClock]), that source's clock offset; a source
+ *   whose offset is known restarts the readout at most once for that offset, its later inputs from before the latest
+ *   dropped (`clockBacksHeld`), so a source on another clock can no longer restart it once a second.
  * - **What went wrong lately** (T362, [RecentFaults], [Readout.recent]): each gap with its length, each restart with its
  *   cause, the barometer going silent, a fix skipped as late; each with its elapsed time.
  * - **A known height** (T197, [pin]): a summit, a saddle or a sign the user stands at replaces the elevation; with the
@@ -526,7 +529,34 @@ class ReadoutEstimator(
         "newOffsets" to 0L, "newOffsetsSource" to 0L, "newOffsetsStep" to 0L, // T204
         "disagreements" to 0L, "agreements" to 0L, // T250: out for a disagreement, back after agreeing
         "jumpResets" to 0L, "jumpReanchors" to 0L, "heldHeights" to 0L, // T362
+        "sourceClocks" to 0L, "clockBacksHeld" to 0L, // T477
     )
+
+    /** T477: each source's learned clock offset ([SourceClock.behindMs], non-zero only), as the app reports it. */
+    private val sourceOffsets = LinkedHashMap<String, Long>()
+    /** T477: the sources with a known offset that have restarted the readout once since it was learned. */
+    private val clockRestarted = HashSet<String>()
+
+    /** T477: the sources' learned clock offsets ([onSourceClock]). */
+    val sourceClockOffsets: Map<String, Long> get() = LinkedHashMap(sourceOffsets)
+
+    /**
+     * T477: [source]'s clock offset was learned at its arrival boundary ([SourceClock]): [behindMs] how far its clock runs
+     * behind the arrival clock (null or 0: none). A new non-zero offset is noted once in the record
+     * ([ReadoutFault.SOURCE_CLOCK]); the readout does not restart for it.
+     */
+    fun onSourceClock(source: String, behindMs: Long?, elapsedMs: Long) {
+        if (behindMs == null || behindMs == 0L) {
+            sourceOffsets.remove(source)
+            clockRestarted.remove(source)
+            return
+        }
+        if (sourceOffsets[source] == behindMs) return
+        sourceOffsets[source] = behindMs
+        clockRestarted.remove(source)
+        bump("sourceClocks")
+        faults.add(ReadoutFault(ReadoutFault.SOURCE_CLOCK, elapsedMs, source = source, offsetMs = behindMs))
+    }
 
     // T362: the dim on elapsed time, the height held across a clock going back, the jump's last position, the record.
     private val latch = DimLatch()
@@ -546,8 +576,8 @@ class ReadoutEstimator(
     /** T362: how many jumps restarted the position (the phone's `LiveReadout` reads it to drop its route hint). */
     val jumpResets: Long get() = counts["jumpResets"] ?: 0L
 
-    private fun restart(cause: String, elapsedMs: Long?, detail: Double? = null) {
-        val f = ReadoutFault(ReadoutFault.RESTART, elapsedMs ?: lastElapsedIn ?: 0L, cause = cause, detail = detail)
+    private fun restart(cause: String, elapsedMs: Long?, detail: Double? = null, source: String? = null, offsetMs: Long? = null) {
+        val f = ReadoutFault(ReadoutFault.RESTART, elapsedMs ?: lastElapsedIn ?: 0L, cause = cause, detail = detail, source = source, offsetMs = offsetMs)
         faults.add(f)
         lastRestart = f
     }
@@ -612,7 +642,7 @@ class ReadoutEstimator(
      * out: the fix's time stands in.
      */
     fun onFix(fix: LocationFix, routeAlongM: Double? = null, elapsedMs: Long = fix.time) {
-        clockCheck(fix.time, elapsedMs, "fix")
+        clockCheck(fix.time, elapsedMs, "fix") // T477: fixes have no learned offset, so never held
         lastElapsedIn = elapsedMs
         if (isJump(fix)) {
             val l = lastPos!!
@@ -724,7 +754,7 @@ class ReadoutEstimator(
     fun onPressure(sample: PressureSample, elapsedMs: Long = sample.timeMs) {
         if (!(sample.hPa in 300.0..1100.0)) return
         bump("pressureSamples")
-        clockCheck(sample.timeMs, elapsedMs, "pressure:" + sample.source.name.lowercase())
+        if (clockCheck(sample.timeMs, elapsedMs, "pressure:" + sample.source.name.lowercase())) return // T477: held
         lastElapsedIn = elapsedMs
         val lastT = baro.lastOrNull()?.first
         if (lastT != null && sample.timeMs < lastT) bump("lateInputs")
@@ -1197,9 +1227,16 @@ class ReadoutEstimator(
      * Without this every later input counts as late, the filter never predicts, the climb stays at zero and the
      * elevation lags.
      */
-    private fun clockCheck(tMs: Long, elapsedMs: Long, source: String) {
-        val latest = listOfNotNull(fixes.lastOrNull()?.t, baro.lastOrNull()?.first, filter.timeMs).maxOrNull() ?: return
-        if (tMs >= latest - CLOCK_BACK_MS) return
+    private fun clockCheck(tMs: Long, elapsedMs: Long, source: String): Boolean {
+        val latest = listOfNotNull(fixes.lastOrNull()?.t, baro.lastOrNull()?.first, filter.timeMs).maxOrNull() ?: return false
+        if (tMs >= latest - CLOCK_BACK_MS) return false
+        // T477: a source whose clock offset is known restarts the readout once for it; later ones are dropped, not restarts.
+        val known = sourceOffsets[source]
+        if (known != null && source in clockRestarted) {
+            bump("clockBacksHeld")
+            return true
+        }
+        if (known != null) clockRestarted += source
         bump("clockResets")
         onClockBack?.invoke(source, tMs, latest, elapsedMs)
         // T362: the last height is held, dimmed, until the new filter has one or the hold passes.
@@ -1207,7 +1244,7 @@ class ReadoutEstimator(
             held = HeldHeight(filter.heightM, filter.heightSigmaM, heightSource(latest), elapsedMs)
             bump("heldHeights")
         }
-        restart(ReadoutFault.CAUSE_CLOCK, elapsedMs, (latest - tMs) / 1000.0)
+        restart(ReadoutFault.CAUSE_CLOCK, elapsedMs, (latest - tMs) / 1000.0, source, known)
         jumpPending = false
         lastPos = null
         fixes.clear()
@@ -1230,6 +1267,7 @@ class ReadoutEstimator(
         climbResolves = false
         filter = ElevationFilter(activity)
         applyBarometerSwitch(tMs)
+        return false
     }
 
     /** T177: the climb is a window mean on the ground, a lagged value in the air. */

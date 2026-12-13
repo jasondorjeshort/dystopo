@@ -81,7 +81,7 @@ class ReasonTextTest {
         val now = 500_000L
         for (k in ReasonText.FAULT_KINDS) {
             if (k == ReadoutFault.RESTART) for (c in ReasonText.RESTART_CAUSES) assertNotNull(ReasonText.fault(ReadoutFault(k, now - 5_000, cause = c, detail = 10.0), now, ContourUnits.METERS), "$k $c")
-            else assertNotNull(ReasonText.fault(ReadoutFault(k, now - 5_000, lengthMs = 4_000), now, ContourUnits.METERS), k)
+            else assertNotNull(ReasonText.fault(ReadoutFault(k, now - 5_000, lengthMs = 4_000, source = "pressure:sensor", offsetMs = 60_000), now, ContourUnits.METERS), k)
         }
         for (p in ReasonText.PIN_ENDS) assertTrue(ReasonText.pinEnd(p, 3_000)!!.startsWith("Set height no longer used, 3 s ago: "))
         assertNull(ReasonText.pinEnd("replaced", 3_000))
@@ -97,6 +97,24 @@ class ReasonTextTest {
         assertEquals("Position jumped 1.9 mi, 20 s ago", ReasonText.fault(jump, 120_000, ContourUnits.FEET))
         val clock = ReadoutFault(ReadoutFault.RESTART, 100_000, cause = ReadoutFault.CAUSE_CLOCK, detail = 3600.0)
         assertEquals("Phone clock went back 1 h, 20 s ago", ReasonText.fault(clock, 120_000, ContourUnits.FEET))
+    }
+
+    /** T477: the clock fault names its source and the size of its offset (the owner's phone: the pressure sensor 1,289 s behind). */
+    @Test
+    fun theClockFaultNamesItsSource() {
+        val learned = ReadoutFault(ReadoutFault.SOURCE_CLOCK, 100_000, source = "pressure:sensor", offsetMs = 1_289_000)
+        assertEquals("Pressure sensor's clock is 21 min behind; corrected, 5 s ago", ReasonText.fault(learned, 105_000, ContourUnits.METERS))
+        assertEquals(listOf("Pressure sensor's clock is 21 min behind; corrected, 5 s ago"), ReasonText.recent(listOf(learned), 105_000, ContourUnits.METERS))
+        // The one restart a known offset may still make says the same; ahead reads "ahead".
+        val restart = ReadoutFault(ReadoutFault.RESTART, 100_000, cause = ReadoutFault.CAUSE_CLOCK, detail = 1289.0, source = "pressure:sensor", offsetMs = 1_289_000)
+        assertEquals("Pressure sensor's clock is 21 min behind; corrected, 5 s ago", ReasonText.fault(restart, 105_000, ContourUnits.METERS))
+        assertEquals("Pressure sensor's clock is 3 min ahead; corrected", ReasonText.clockOff("pressure:sensor", -180_000))
+        // A restart from a source with no learned offset names that source's clock; a fix's, the phone's.
+        val sensorBack = ReadoutFault(ReadoutFault.RESTART, 100_000, cause = ReadoutFault.CAUSE_CLOCK, detail = 120.0, source = "pressure:sensor")
+        assertEquals("Pressure sensor's clock went back 2 min, 5 s ago", ReasonText.fault(sensorBack, 105_000, ContourUnits.METERS))
+        val fixBack = sensorBack.copy(source = "fix")
+        assertEquals("Phone clock went back 2 min, 5 s ago", ReasonText.fault(fixBack, 105_000, ContourUnits.METERS))
+        assertEquals("Replay's clock went back 2 min, 5 s ago", ReasonText.fault(sensorBack.copy(source = "pressure:replay"), 105_000, ContourUnits.METERS))
     }
 
     /** T385: the GPS clock's lines: one short line each, the state then what it means; no other product's name. */

@@ -151,7 +151,10 @@ import io.github.jasondorjeshort.dystopo.app.Response
  *   fixes flagged by the clock check and still used); `inputs.clockLog` (`app/readout/ClockLog.kt`) has `counts` (`fixes`,
  *   `fixesOff`, `fixesImplausible`, `fixesElapsedMissing`, `fixesBackwards`, `faults`, `readoutClockBacks`), `fault` (`kind`
  *   `disagree` or `unreliable`, `sinceS`, `lastChipVsPhoneMs`, `lasted`) or null, `ended` (the same with `endedS`),
- *   `offThresholdMs`, `run`, `lastedS` and `recent`.
+ *   `offThresholdMs`, `run`, `lastedS` and `recent`; T477 adds `offsets` (each source's learned clock offset, ms behind its
+ *   arrival), `sources` (each source clock's state: `source`, `behindMs`, `learned`, `samples`, `atArrival`, `relearns`,
+ *   `lastLagMs`, `skewMs`) and the counter `sourceOffsets`. `POST /readout/skew?pressureMs=<n>` moves the barometer events'
+ *   own stamps by `n` ms (negative: the sensor's clock behind; until `pressureMs=0`) and answers `pressureSkew` and `clockLog`.
  * T409, the fix moved up to now: `GET /readout` › `ahead` ([MapController.aheadJson]): `flying` (the readout's activity is
  *   Flying), `moved` and `reason` (`moved`, `notFlying`, `noSpeed`, `belowSpeedFloor`, `noCourse`, `noAge`), `fixAgeMs` (the
  *   raw fix's age now), `usedMs` (capped at `maxAgeMs`), `capped`, `extrapolatedM`, `speedMps`, `courseDeg`, `fix` and
@@ -183,6 +186,11 @@ object ScaleBarRoutes {
 
     /** T385: `POST /readout/skew`. */
     private fun skew(r: Request): Response {
+        // T477: `pressureMs=<n>` moves the barometer events' own stamps instead (negative: the sensor's clock behind; 0 ends it).
+        r.query["pressureMs"]?.trim()?.let { v ->
+            val ms = v.toLongOrNull() ?: return Response.json(mapOf("error" to "pressureMs=<n>", "got" to v), 400)
+            return Response.json(linkedMapOf("pressureSkew" to io.github.jasondorjeshort.dystopo.app.readout.Barometer.debugSkew(ms), "clockLog" to io.github.jasondorjeshort.dystopo.app.readout.ClockLog.json()))
+        }
         val rollover = r.query["rollover"]?.trim() in setOf("1", "true", "on")
         val ms = if (rollover) -io.github.jasondorjeshort.dystopo.readout.GpsClockCheck.ROLLOVER_MS
             else r.query["ms"]?.trim()?.toLongOrNull() ?: return Response.json(mapOf("error" to "ms=<n> or rollover=1", "got" to r.query["ms"]), 400)
