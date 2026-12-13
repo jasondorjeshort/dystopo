@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-12
 
+- T488: The features parts' ceilings on this PC (added 2026-12-12 by the coordinator, from T470's verification)
 - T470: Settings is a screen, opened from a gear on every view (the owner, 2026-12-06; idea 2026-11-22, the views as equal tabs, its Answer)
 - T477: Each input's clock checked at arrival; the fault names its source (idea 2026-12-10)
 - T476: Drive directions name the road (idea 2026-12-10, way b)
