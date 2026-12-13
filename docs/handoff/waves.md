@@ -13,7 +13,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB), t
 
 ## Next
 
-1. **First in a fresh session:** `git branch -r --list 'origin/task/*'` and the worktrees; if T489 is pushed with `out/w57/T489/implementer-report.md`, a Haiku verifier reads its verify summary and reruns the Checks, then merge (`merge-log.py T489`).
+1. **First in a fresh session:** `git branch -r --list 'origin/task/*'` and the worktrees; if T489 is pushed with `out/w57/T489/implementer-report.md` [no-check: written by the implementer], a Haiku verifier reads its verify summary and reruns the Checks, then merge (`merge-log.py T489`).
 2. The wave's close (`wave` skill, Close): README status; the closing sweep (`sweep` skill; `tools/sweep-known.json`; exit 3 means tool reds only, a counted rerun; features-routes may need its retry at the memory guard); `tools/startup-judged.json`; release (`release` skill); costs per task (`tools/agent-cost.py`); the wave record chore; brainstorm offer; update from the base.
 3. Next wave's plan: the startup disk-read fix (owner: next wave, in the board's queue), "After T486", ADR 0083's passes 0a and 1, the features-routes memory ceiling (raise the guard or split the part), the follow-ups in wave 57's Status lines.
 4. Triage (the scan): an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome (held) and a pointer to 0083.
