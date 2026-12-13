@@ -98,6 +98,22 @@ object FitPadding {
     }
 
     /**
+     * T485: the map area the overlays leave free between the chrome at the top ([chromeBottomPx], px from the window's top)
+     * and a card ([cardTopPx], px from the bottom), each cleared by [MARGIN_DP]: its height in px, negative when they meet.
+     */
+    fun freeBandPx(chromeBottomPx: Int, cardTopPx: Int, mapHeightPx: Int, density: Float): Int =
+        mapHeightPx - cardTopPx - maxOf(chromeBottomPx, 0) - 2 * (MARGIN_DP * density).toInt()
+
+    /**
+     * T485 (the idea of 2026-12-10, item 4): the route card's Fit folds an expanded card to its compact form first when the
+     * band the expanded card leaves free ([freeBandPx]) is under [MIN_FRAME_DP]: [of] would otherwise let the top give way and
+     * frame the route under the chips (font scale 2.0, the expanded card at about 70 % of the height, an end under the search
+     * box). A compact card, or a band tall enough, is fitted as it is. Pure, `FitPaddingTest`.
+     */
+    fun foldCardFirst(cardCompact: Boolean, chromeBottomPx: Int, cardTopPx: Int, mapHeightPx: Int, density: Float): Boolean =
+        !cardCompact && mapHeightPx > 0 && freeBandPx(chromeBottomPx, cardTopPx, mapHeightPx, density) < (MIN_FRAME_DP * density).toInt()
+
+    /**
      * T422: [pad] (left, top, right, bottom) widened on the left past the [controls] (rectangles, px) in the left half that
      * reach into its frame, and on the right past those in the right half, each by [MARGIN_DP]: both sides when the frame
      * stays [MIN_FRAME_DP] wide, else the side whose controls reach further in, else neither. Pure, tested.
@@ -195,7 +211,7 @@ object CameraFit {
             override fun onFinish() = done(true)
             private fun done(finished: Boolean) {
                 if (dropPadding(m)) onPaddingDropped()
-                onLanded(landed(m, w, s, e, n, pad, (FitPadding.MARGIN_DP * d).toInt()) + ("finished" to finished))
+                onLanded(landed(m, w, s, e, n, pad, (FitPadding.MARGIN_DP * d).toInt(), listOf(points.first(), points.last())) + ("finished" to finished))
             }
         })
         return linkedMapOf(
@@ -208,9 +224,10 @@ object CameraFit {
     /**
      * T422: where the camera landed after a fit: its `zoom`, the line's box on the screen (`boxPx` left, top, right, bottom),
      * `framePx` (the fit's frame: the map inside its padding [pad], widened by the [marginPx] the padding adds) and `inView`:
-     * the box lies inside that frame (within 2 px), so clear of the chrome and the card. Main thread.
+     * the box lies inside that frame (within 2 px), so clear of the chrome and the card. T485: `endsPx`, the line's first
+     * and last points ([ends]) on the screen as landed (x, y each), which `route-fit` reads against the drawn elements. Main thread.
      */
-    private fun landed(m: org.maplibre.android.maps.MapLibreMap, w: Double, s: Double, e: Double, n: Double, pad: IntArray, marginPx: Int): Map<String, Any?> {
+    private fun landed(m: org.maplibre.android.maps.MapLibreMap, w: Double, s: Double, e: Double, n: Double, pad: IntArray, marginPx: Int, ends: List<Pair<Double, Double>> = emptyList()): Map<String, Any?> {
         val v = DystopoApp.instance.map.mapView
         val a = m.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(n, w))
         val b = m.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(s, e))
@@ -219,7 +236,8 @@ object CameraFit {
         val height = v?.height ?: 0
         val frame = listOf(pad[0] - marginPx, pad[1] - marginPx, width - pad[2] + marginPx, height - pad[3] + marginPx)
         val inView = v != null && box[0] >= frame[0] - 2 && box[1] >= frame[1] - 2 && box[2] <= frame[2] + 2 && box[3] <= frame[3] + 2
-        return linkedMapOf("zoom" to Math.round(m.cameraPosition.zoom * 100) / 100.0, "boxPx" to box, "framePx" to frame, "inView" to inView)
+        val endsPx = ends.map { (lat, lon) -> m.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(lat, lon)).let { listOf(Math.round(it.x), Math.round(it.y)) } }
+        return linkedMapOf("zoom" to Math.round(m.cameraPosition.zoom * 100) / 100.0, "boxPx" to box, "framePx" to frame, "inView" to inView, "endsPx" to endsPx)
     }
 
     /** T422: the status bar's height over the map, px (0 before the window's insets are known). */

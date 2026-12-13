@@ -669,7 +669,7 @@ fun RouteControls() {
                         CardActions.PLAN_AS_DRIVE.id -> CardAction(a, row) { RouteSession.tapChip(io.github.jasondorjeshort.dystopo.routing.RouteChip.DRIVE) } // T465: the Drive chip's tap
                         // T265: Cancel drops a request that has made nothing yet; Clear removes a drawn route. One handler.
                         CardActions.CLEAR.id, CardActions.CANCEL.id -> CardAction(a, row) { RouteSession.clear() }
-                        CardActions.FIT.id -> CardAction(a, row) { RouteSession.fit() } // T265: the whole route again
+                        CardActions.FIT.id -> CardAction(a, row) { RouteCardUi.fit() } // T265: the whole route again; T485: in the free map
                         RouteCardLayout.SHOW_MORE.id -> CardAction(a, row) { RouteCardUi.expanded = true } // T479
                         RouteCardLayout.SHOW_LESS.id -> CardAction(a, row) { RouteCardUi.expanded = false; RouteSession.directionsOpen = false; RouteSession.moreOpen = false }
                         CardActions.MORE.id -> Box(Modifier.weight(1f).align(Alignment.CenterVertically), contentAlignment = Alignment.CenterEnd) {
@@ -786,9 +786,31 @@ internal object RouteCardUi {
         drawnCompact = null; drawnActions = emptyList(); dragPx = null
     }
 
+    /** T485: what the last Fit tap did: `folded` when it folded the card first ([io.github.jasondorjeshort.dystopo.app.FitPadding.foldCardFirst]). */
+    @Volatile private var lastFitTap: Map<String, Any?>? = null
+
+    /**
+     * T485: the card's Fit (main thread): the route framed in the map the overlays leave free. When the expanded card leaves
+     * less than the smallest frame between it and the chips at the top (font scale 2.0), the card folds to compact first
+     * (as Less does) and the fit follows once the compact card has been measured, so neither end goes under a chip.
+     */
+    fun fit() {
+        val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
+        val d = app.resources.displayMetrics.density
+        val mapH = app.map.mapView?.height ?: 0
+        val chrome = io.github.jasondorjeshort.dystopo.app.MapInsets.topChromeBottomPx(d)
+        val cardPx = (BottomPanels.routeCardTop.value * d).toInt()
+        val fold = io.github.jasondorjeshort.dystopo.app.FitPadding.foldCardFirst(drawnCompact == true, chrome, cardPx, mapH, d)
+        lastFitTap = linkedMapOf("folded" to fold, "freeBandPx" to io.github.jasondorjeshort.dystopo.app.FitPadding.freeBandPx(chrome, cardPx, mapH, d), "atMs" to System.currentTimeMillis())
+        if (!fold) { RouteSession.fit(); return }
+        expanded = false; RouteSession.directionsOpen = false; RouteSession.moreOpen = false
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ RouteSession.fit() }, RouteSession.FIT_AFTER_MS)
+    }
+
     fun json(): Map<String, Any?> = linkedMapOf(
         "expanded" to expanded, "compact" to drawnCompact, "actions" to drawnActions,
         "dragPx" to dragPx?.map { Math.round(it) }, "columnFolded" to runCatching { columnFolded }.getOrNull(),
+        "lastFitTap" to lastFitTap, // T485
     )
 }
 

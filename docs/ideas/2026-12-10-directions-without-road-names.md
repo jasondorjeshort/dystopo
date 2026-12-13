@@ -1,7 +1,7 @@
 ---
 date: 2026-12-10
 kind: bug
-related: [2026-12-10-route-planning-screen-too-full.md, 2026-11-14-the-route-ahead-spoken.md, 2026-10-13-spoken-directions-and-detail-levels.md]
+related: [2026-11-14-the-route-ahead-spoken.md, 2026-10-13-spoken-directions-and-detail-levels.md]
 ---
 
 # Drive directions say "the road" instead of the road's name or number

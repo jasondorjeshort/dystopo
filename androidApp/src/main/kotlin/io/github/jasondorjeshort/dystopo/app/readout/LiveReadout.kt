@@ -311,6 +311,7 @@ object LiveReadout {
             "lastFed" to lastFix?.let { f -> linkedMapOf("lat" to Math.round(f.lat * 1e6) / 1e6, "lon" to Math.round(f.lon * 1e6) / 1e6, "source" to f.source) },
             "shown" to StripLayout.shown,
             "hiddenBecause" to StripLayout.hiddenBecause,
+            "moving" to moving, // T485: the hide rule's input ([StripHide])
             // T177: the bar as drawn: its switch, the climb window, both-units mode and each field's state and text.
             "bar" to linkedMapOf(
                 "on" to AppSettings.readoutBar,
@@ -479,7 +480,17 @@ object LiveReadout {
         // T363: when the known height's mark went, for the glance view's last minute.
         if (snapshot?.readout?.barometer?.pinned == true && !withPressure.barometer.pinned) pinEnded = SystemClock.elapsedRealtime() to withPressure.barometer.pinEnd
         snapshot = Snapshot(withPressure, o, units, items, StripText.gap(r.gapS), wanted, both, decl, drawnP, pressureUnit)
+        moving = e.isMoving && r.gapS == null // T485
     }
+
+    /**
+     * T485: the phone is moving: the estimator's still-or-moving decision ([io.github.jasondorjeshort.dystopo.readout.ReadoutTuning.still],
+     * the hysteresis behind the speed's dash: on foot moving above 0.5 m/s and still again below 0.3 m/s, by bike 1.0 and 0.5,
+     * on a road 1.5 and 0.5), and no gap in the fixes now. The strip hides while a route card is open and this is false
+     * ([StripHide]). Set on the readout's thread at each [refresh].
+     */
+    @Volatile var moving = false
+        private set
 
     /**
      * The barometer is read while it can serve a shown entry: climb or elevation shown and (T250) the mode Always, or
