@@ -10160,7 +10160,7 @@ def route_avoided_step(dev, args):
             if not n:
                 errors.append(f"the expanded card does not show {AV_LINE!r}")
             else:
-                tap_node(dev, n)
+                dev.tap(n)
                 time.sleep(1.5)
                 _, h = srv.call("GET", "/help")
                 out["helpOpen"] = (h or {}).get("open")
