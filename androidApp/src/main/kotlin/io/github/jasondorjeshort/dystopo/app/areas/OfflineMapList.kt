@@ -179,12 +179,15 @@ object OfflineMapList {
          * it waits for a later day ([AutoRefresh.waiting]): the row says [RefreshCount.daysLine] and offers [UPDATE_NOW].
          */
         val refreshDays: Map<String, Int> = emptyMap(),
-        /** T473: per record id, its route network's build ([RouteBuild]) while it runs, pauses, or was cancelled; absent otherwise. */
+        /**
+         * T473: per record id, its route network's build ([RouteBuild]) while it runs, pauses, or was cancelled; T478: and `ready` or
+         * `not built` for every other area a route plans on ([io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes]).
+         */
         val routeBuilds: Map<String, RouteBuild> = emptyMap(),
     )
 
     // T473
-    /** T473: an area's route network build for its row: [state] `running`, `paused` or `cancelled`; [done] of [total] pieces (0: not counted yet). */
+    /** T473: an area's route network build for its row: [state] `running`, `paused` or `cancelled` (T478: or `ready`, `not built`); [done] of [total] pieces (0: not counted yet). */
     data class RouteBuild(val state: String, val done: Int = 0, val total: Int = 0)
 
     /** T473 (ADR 0031, listed for the owner): the row's Build, which starts a cancelled build again (under the notification). */
@@ -194,17 +197,13 @@ object OfflineMapList {
     val ROUTE_BUILD_WORDS = listOf(BUILDING)
 
     /**
-     * T473 (ADR 0031, listed for the owner; T478's status line replaces it): the row's build line, "Building routes: 3 of 12 pieces"
-     * ([buildText], the notification's), "... (paused until Dystopo is open)" off the screen, "Routes not built: the build was
-     * cancelled" with [BUILD_ROUTES]. Pure, tested.
+     * T478 (in place of T473's build line; ADR 0031, listed for the owner): the row's status line from [RouteBuild] (`running`,
+     * `paused`, `cancelled`, `ready`, `not built`): "Routes: ready", "Routes: building 40 %", "Routes: not built", "Routes:
+     * cancelled" (with [BUILD_ROUTES]) ([io.github.jasondorjeshort.dystopo.app.settings.BackgroundWork.routesLine]). Pure, tested.
      */
-    fun routeBuildLine(b: RouteBuild): String = when (b.state) {
-        "cancelled" -> ROUTES_CANCELLED
-        "paused" -> buildText(b.done, b.total) + " (paused until Dystopo is open)"
-        else -> buildText(b.done, b.total)
-    }
-
-    const val ROUTES_CANCELLED = "Routes not built: the build was cancelled"
+    fun routeBuildLine(b: RouteBuild): String = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWork.routesLine(
+        if (b.state == "running") io.github.jasondorjeshort.dystopo.app.settings.BackgroundWork.BUILDING else b.state, b.done, b.total,
+    )
     // end T473
 
     /**
@@ -585,7 +584,7 @@ object OfflineMapList {
             actions += REMOVE
         } else {
             detail += if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) HOLDS_MAIN_ROADS else if (r.id in i.routesNearEnds) HOLDS_TILES_NEAR_ENDS else HOLDS_TILES // T432; T449
-            val build = i.routeBuilds[r.id]?.takeIf { job == null && r.state == "done" } // T473
+            val build = i.routeBuilds[r.id]?.takeIf { job == null && r.state == "done" } // T473; T478: every held area's "Routes: ..." line
             build?.let { detail += routeBuildLine(it) }
             detail += if (r.pinned) IN_BUDGET else CLEARED_FIRST
             shapeLine(r, i.units)?.let { detail += it }

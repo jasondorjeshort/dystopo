@@ -30,7 +30,7 @@ On this side `devtool dump-scan` reads one dump or a folder of them.
   (`clocks`, after `gnss`: one line per input source whose stamps are checked at arrival, `shared/.../readout/SourceClock.kt`,
   today the barometer: `source=pressure:sensor`, `behindMs` the learned offset of the sensor's clock behind the samples'
   arrival, `-` while learning, 0 on the right clock; `samples`, `atArrival` the samples stamped at arrival, `relearns`,
-  `lastLagMs`; whole numbers only) and this process's own log, `logcat -d -v threadtime --pid=<pid> -t 4000`, the
+  `lastLagMs`; whole numbers only), T478's background work (`work`, after `clocks`: the Settings › Data and storage "Background work" list's lines as `line Routes: ...`, `line Search index: ...`, `line Downloads: ...`, `line Tile cache upkeep: ...`, area names scrubbed to `<area>`; then a `routes area=<n> state=<ready|building|paused|not-built|cancelled> percent done of` line per held area by its place in the list, no name; `search maps ready building percent`; `downloads area percent areasWaiting packs packsWaiting`; `cache loaded indexing budgetMb runs lastAgoS steps usedMb fits`; whole numbers and words, `-` for none; `settings/BackgroundWork.kt`) and this process's own log, `logcat -d -v threadtime --pid=<pid> -t 4000`, the
   newest lines within 768 kB (`logcat`). The file name is `dystopo-diagnostics-<yyyyMMdd-HHmm>.txt` (local time).
 - **The scrub**: every header value and every line of every section goes through the report scrubber
   (`shared/.../reports/Scrub.kt`, prepared once per dump with `Scrub.prepare`) with the phone's pack, area and search
@@ -68,6 +68,7 @@ s t=1794293551166 up=17 pid=3979 heapKb=70784 nativeKb=31567 pssKb=166374 thread
                                 (T302: a cold start adds ` | firstFrameMs=1200 prepare=196 ...`, `dump-scan --recent-stats`)
 == diagnostics                  the Technical details lines
 == fixes, == gnss, == clocks    T409's fix ages, T307's GPS lines, T477's input clocks (above)
+== work                         T478's background work (above)
 == logcat                       logcat -v threadtime lines
 ```
 
