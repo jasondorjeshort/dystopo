@@ -9729,6 +9729,7 @@ def background_work_step(dev, args):
         srv.call("POST", f"/areas/ui?open=1&detail=area:{area}")
         n, nodes = dev.wait_for(pattern, 10)
         out["frames"][name] = dev.screencap(f"background-work-{name}")[0]
+        srv.call("POST", f"/areas/ui?detail=area:{area}")  # the detail toggles: closed again for the next look
         srv.call("POST", "/areas/ui?open=0")
         return n and n["text"]
 
@@ -9755,6 +9756,8 @@ def background_work_step(dev, args):
         area = ((started or {}).get("download") or {}).get("id")
         if code not in (200, 202) or not area:
             return fail(f"POST /areas/download: {code} {started}")
+        # a graph left by an earlier area of the same id (T473's step: removed areas' graphs are swept lazily) would be current
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}")
         deadline = time.time() + 600
         dl = {}
         while time.time() < deadline:
