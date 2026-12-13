@@ -3618,9 +3618,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work")  # T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit")  # T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work")  # T473; T476; T479; T478
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit")  # T473; T476; T479; T478; T485
 
 
 def feature_half(half):
@@ -3935,7 +3935,8 @@ def part_features(args):
                      ("route-build-notified", lambda: route_build_notified_step(dev, args)),  # T473: the routes half
                      ("drive-names", lambda: drive_names_step(dev, args)),  # T476: the routes half
                      ("route-screen", lambda: route_screen_step(dev, args)),  # T479: the routes half
-                     ("background-work", lambda: background_work_step(dev, args))):  # T478: the routes half
+                     ("background-work", lambda: background_work_step(dev, args)),  # T478: the routes half
+                     ("route-fit", lambda: route_fit_step(dev, args))):  # T485: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -10096,6 +10097,218 @@ def background_work_step(dev, args):
     png = out["frames"].get("settings-building")
     return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T478
+
+
+# T485
+# --- features: the route-planning screen, second half: Fit frames the free map, the readout steps aside (T485) ---------------
+# On the debug build: T479's long drive on `rainier` (Paradise to Sunrise) and short walk (on `montblanc` when the Mont Blanc
+# pair is there, else Paradise to Panorama Point on `rainier`, said in `notes`), each at phone width, font scale 2.0 and 720 dp:
+# (1) compact: the plan's own fit (`GET /route` `ui.lastFit`, `via` `plan`) once it lands; (2) expanded (`POST /route/card
+# ?expanded=1`), the card's Fit tapped (`via` `fit`; where the expanded card leaves less than the smallest frame below the chips
+# the tap folds it to compact first, `folded` from `ui.layout.card.lastFitTap`). Each time the route's two ends on the screen as the camera landed
+# (`lastFit.landed.endsPx`) are read against every element `GET /layout` draws (the chips, the search box, the buttons, the
+# scale bar, the route card itself), each grown by RF_MARGIN_DP: an end inside one fails the step. Frames
+# `route-fit-<route>-<config>` and `...-expanded`. Then the readout (phone width, the drive's card open): fixes at rest
+# (`POST /location?...&speed=0`) hide it (`GET /readout` `shown` false, `hiddenBecause` `routePlanning`, frame
+# `route-fit-readout-hidden`); moving fixes (`speed=3`, 3 m a second north) show it (frame `route-fit-readout-shown`); at rest
+# again with the card cleared it shows. Always after: the font scale and density put back, the route cleared, the device's
+# location given back.
+RF_MARGIN_DP = 8  # an end's mark is about this far round its point
+RF_REST, RF_MOVING = 0.0, 3.0  # m/s: at rest, and over the still rule's 1.5 m/s go on a road (ReadoutTuning.still)
+
+
+def fit_ends_clear(ends, elements, w, h, margin_px):
+    """T485, pure (test_android_ui.py): what each route end ([x, y] px) sits under among `GET /layout`'s drawn `elements` (each
+    `rectPx` grown by `margin_px`; hidden ones and those without a rectangle skipped), or outside the `w` by `h` window, as
+    lines ("start under routesChip"); empty when both ends are clear. No ends is a line of its own."""
+    if not ends or len(ends) < 2:
+        return [f"no route ends on the screen ({ends})"]
+    out = []
+    for name, (x, y) in zip(("start", "end"), ends[:2]):
+        if not (0 <= x <= w and 0 <= y <= h):
+            out.append(f"{name} off the window at {x},{y}")
+            continue
+        for e in elements or []:
+            r = e.get("rectPx")
+            if not r or e.get("state") == "hidden":
+                continue
+            if r[0] - margin_px <= x <= r[2] + margin_px and r[1] - margin_px <= y <= r[3] + margin_px:
+                out.append(f"{name} under {e.get('name') or e.get('id')} at {x},{y} {r}")
+    return out
+
+
+def _rf_last_fit(srv):
+    _, j = srv.call("GET", "/route?wait=0", timeout=60)
+    return ((j or {}).get("ui") or {}).get("lastFit") or {}
+
+
+def _rf_fit(srv, via, prev_at, timeout=15):
+    """The route's fit made by [via] after the one stamped [prev_at] (`atMs`), once it has landed, or the last seen."""
+    fit = {}
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        fit = _rf_last_fit(srv)
+        if fit.get("via") == via and (fit.get("atMs") or 0) > (prev_at or 0) and fit.get("landed"):
+            time.sleep(0.5)  # the padding dropped after landing
+            return fit
+        time.sleep(0.5)
+    return fit
+
+
+def _rf_readout(srv):
+    _, j = srv.call("GET", "/readout", timeout=60)
+    j = j or {}
+    return {"shown": j.get("shown"), "hiddenBecause": j.get("hiddenBecause"), "moving": j.get("moving")}
+
+
+def _rf_fixes(srv, lat, lon, speed, n):
+    """[n] fixes a second at [speed] m/s due north from ([lat], [lon]); the last position."""
+    for i in range(n):
+        lat_i = lat + i * speed / 111_320.0
+        srv.call("POST", f"/location?lat={lat_i:.6f}&lon={lon:.6f}&speed={speed}&bearing=0&accuracy=5&alt=1650")
+        time.sleep(1.0)
+    return lat + (n - 1) * speed / 111_320.0
+
+
+def route_fit_step(dev, args):
+    """T485: Fit's frame clear of every chip and the card, compact and expanded, at three sizes; the readout hidden at rest
+    and shown moving while a card is open (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the fit through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    font0 = (dev.shell("settings", "get", "system", "font_scale", check_ok=False) or "1.0").strip()
+    font0 = font0 if re.match(r"^[\d.]+$", font0) else "1.0"
+    w, h, d = screen(dev)
+    density720 = int(round(w * 160 / 720))
+    errors, notes, out = [], [], {"frames": {}, "fits": {}}
+    fixture = None
+    try:
+        srv.call("POST", "/route/clear")
+        rainier = _paradise_pack(srv)
+        if not rainier:
+            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        fixture = sky_agree_fixture(dev, srv, args)
+        walk = RS_WALK_MB if fixture.get("ready") else RS_WALK_RAINIER
+        if not fixture.get("ready"):
+            notes.append(f"the walk is on rainier: no Mont Blanc pair ({fixture.get('note')})")
+        out["walkOn"] = "montblanc" if fixture.get("ready") else "rainier"
+        for cfg, font, dens in (("phone", 1.0, None), ("large", 2.0, None), ("720dp", 1.0, density720)):
+            _rs_config(dev, font, dens)
+            for name, a, b, mode in (RS_DRIVE, walk):
+                key = f"{name}-{cfg}"
+                srv.call("POST", "/route/clear")
+                time.sleep(1)
+                t_ask = _rf_last_fit(srv).get("atMs")
+                code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+                if code != 200:
+                    errors.append(f"{key}: POST /route {code} {str(r)[:200]}")
+                    continue
+                for state, via in (("compact", "plan"), ("expanded", "fit")):
+                    t_fit = _rf_last_fit(srv).get("atMs")
+                    if state == "expanded":
+                        srv.call("POST", "/route/card?expanded=1")
+                        time.sleep(1.5)
+                        n = dev.find("^Fit$")
+                        if not n:
+                            errors.append(f"{key}: no Fit on the expanded card")
+                            continue
+                        dev.tap(n)
+                    fit = _rf_fit(srv, via, t_ask if state == "compact" else t_fit)
+                    time.sleep(1.0)
+                    _, lay = srv.call("GET", "/layout", timeout=60)
+                    lay = lay or {}
+                    win = lay.get("window") or {}
+                    dd = win.get("density") or d
+                    landed = fit.get("landed") or {}
+                    ends = landed.get("endsPx")
+                    drawn = [e for e in lay.get("elements") or [] if e.get("rectPx") and e.get("state") != "hidden"]
+                    hits = fit_ends_clear(ends, drawn, win.get("widthPx") or w, win.get("heightPx") or h, int(RF_MARGIN_DP * dd))
+                    card = next((e.get("rectPx") for e in drawn if e.get("name") == "planningCard" or e.get("id") == "planningCard"), None)
+                    k = key if state == "compact" else key + "-expanded"
+                    tap = (_rs_layout(srv).get("card") or {}).get("lastFitTap") if state == "expanded" else None
+                    out["fits"][k] = {"folded": (tap or {}).get("folded"), "freeBandPx": (tap or {}).get("freeBandPx"),
+                        "via": fit.get("via"), "ends": ends, "card": card, "paddingPx": fit.get("paddingPx"), "inView": landed.get("inView"),
+                        "zoom": landed.get("zoom"), "clearance": rf_clearance(ends, drawn), "hits": hits,
+                    }
+                    out["frames"][k] = dev.screencap(f"route-fit-{k}")[0]
+                    if hits:
+                        errors.append(f"{k}: {'; '.join(hits)}")
+                    if state == "expanded":
+                        srv.call("POST", "/route/card?expanded=0")
+                        time.sleep(1)
+        _rs_config(dev, 1.0, None)
+        # The readout: the drive's card open at phone width; fixes at rest hide it, moving fixes show it.
+        rd = out["readout"] = {}
+        a, b = RS_DRIVE[1], RS_DRIVE[2]
+        srv.call("POST", "/route/clear")
+        _rf_fixes(srv, a[0], a[1], RF_REST, 3)
+        rd["noCardAtRest"] = _rf_readout(srv)
+        code, _r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=240000", timeout=300)
+        if code != 200:
+            errors.append(f"readout: POST /route {code}")
+        _rf_fixes(srv, a[0], a[1], RF_REST, 4)
+        time.sleep(1.5)
+        rd["cardAtRest"] = _rf_readout(srv)
+        out["frames"]["readout-hidden"] = dev.screencap("route-fit-readout-hidden")[0]
+        _rf_fixes(srv, a[0], a[1], RF_MOVING, 6)
+        time.sleep(1.5)
+        rd["cardMoving"] = _rf_readout(srv)
+        out["frames"]["readout-shown"] = dev.screencap("route-fit-readout-shown")[0]
+        _rf_fixes(srv, a[0], a[1], RF_REST, 6)
+        time.sleep(1.5)
+        rd["cardAtRestAgain"] = _rf_readout(srv)
+        srv.call("POST", "/route/clear")
+        time.sleep(2)
+        rd["clearedAtRest"] = _rf_readout(srv)
+        want = {"noCardAtRest": (True, None), "cardAtRest": (False, "routePlanning"), "cardMoving": (True, None),
+                "cardAtRestAgain": (False, "routePlanning"), "clearedAtRest": (True, None)}
+        for k, (shown, why) in want.items():
+            got = rd.get(k) or {}
+            if got.get("shown") is not shown or got.get("hiddenBecause") != why:
+                errors.append(f"readout {k}: {got}, wanted shown {shown} hiddenBecause {why}")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            _rs_config(dev, font0, None)
+            srv.call("POST", "/route/clear")
+            srv.call("POST", "/location?device=1")
+            sky_agree_fixture_off(dev, srv, fixture)
+        except Exception as e:
+            print(f"[ui] route-fit cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["notes"] = notes
+    out["seconds"] = round(time.time() - t0, 1)
+    png = out["frames"].get("drive-phone")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
+
+
+def rf_clearance(ends, elements):
+    """T485, pure (test_android_ui.py): each end's distance in px to the nearest drawn element's rectangle (0 inside one),
+    for the report; None without ends."""
+    if not ends:
+        return None
+
+    def dist(x, y, r):
+        dx = max(r[0] - x, 0, x - r[2])
+        dy = max(r[1] - y, 0, y - r[3])
+        return round((dx * dx + dy * dy) ** 0.5)
+    return [min((dist(x, y, e["rectPx"]) for e in elements or [] if e.get("rectPx") and e.get("state") != "hidden"), default=None) for x, y in ends[:2]]
+# end T485
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@ package io.github.jasondorjeshort.dystopo.app
 
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** T122: a route or trip fit clears the chrome at the top of the map and the card at the bottom ([FitPadding]). */
@@ -82,5 +84,19 @@ class FitPaddingTest {
         assertContentEquals(pad, FitPadding.clearSides(pad, listOf(floatArrayOf(21f, 300f, 447f, 700f)), 1080, 2400, d))
         // On a wide map both sides are cleared.
         assertContentEquals(intArrayOf(489, 759, 2400 - 2274 + 42, 1221), FitPadding.clearSides(pad, listOf(strip, floatArrayOf(2274f, 1080f, 2390f, 1200f)), 2400, 2400, d))
+    }
+
+    @Test
+    fun fitFoldsAnExpandedCardOnlyWhenItLeavesTooLittleMap() {
+        // T485, from route-fit at font scale 2.0 (2.625 px per dp, a 2220 px map): the chips end at 265 px.
+        val d = 2.625f
+        // The expanded card's top at 596 px from the window's top (1624 px from the bottom): a 271 px band, under 160 dp.
+        assertEquals(2220 - 1624 - 265 - 84, FitPadding.freeBandPx(265, 1624, 2220, d))
+        assertTrue(FitPadding.foldCardFirst(cardCompact = false, chromeBottomPx = 265, cardTopPx = 1624, mapHeightPx = 2220, density = d))
+        // The same card compact (its top at 1361 px): nothing to fold; an expanded card at phone width leaves room.
+        assertFalse(FitPadding.foldCardFirst(cardCompact = true, chromeBottomPx = 265, cardTopPx = 1624, mapHeightPx = 2220, density = d))
+        assertFalse(FitPadding.foldCardFirst(cardCompact = false, chromeBottomPx = 265, cardTopPx = 900, mapHeightPx = 2220, density = d))
+        // No map measured yet: fit as before.
+        assertFalse(FitPadding.foldCardFirst(cardCompact = false, chromeBottomPx = 265, cardTopPx = 1624, mapHeightPx = 0, density = d))
     }
 }
