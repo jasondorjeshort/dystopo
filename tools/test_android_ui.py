@@ -1015,3 +1015,79 @@ assert _end == "timeout" and _t >= 20
 assert _end == "done" and _dl["id"] == "a1"  # another area's job is ignored
 print("test_android_ui (T489): ok")
 # end T489
+
+# T490: tap_row_choice on the full-window Settings screen (T470): the bound is the header's bottom from the tree, not the
+# bottom sheet's 0.3 of the height. Display's first row, Units, at 1080 by 2400 px (density 2.625): the header row (HeaderLink
+# "‹ Settings" and Close) ends at 221 px, the page scrolls from 247 px, the Units choices start at 410 px (under 720).
+_SCR = [1080, 2400]
+_MAP = [{"text": "Settings", "boundsPx": [100, 1900, 300, 2000], "sizePx": [200, 100]},  # a card's Settings under the screen
+        {"contentDescription": "Settings", "testTag": "settingsGear", "boundsPx": [960, 140, 1065, 245], "sizePx": [105, 105]}]
+
+
+def _page(dy=0, cut_top=None):
+    """The Display page scrolled by [dy] px; [cut_top] clips the Units choices' tops at the scroll's top as Compose does."""
+    def ch(text, l, r):
+        t, b = 410 + dy, 536 + dy
+        return {"text": text, "clickable": True, "selected": text == "Feet", "sizePx": [r - l, 126],
+                "boundsPx": [l, max(t, cut_top) if cut_top else t, r, b]}
+    return (_MAP + [{"testTag": "settingsScreen", "boundsPx": [0, 0, 1080, 2400], "sizePx": [1080, 2400]},
+                    {"text": "‹ Settings", "clickable": True, "boundsPx": [42, 120, 330, 196], "sizePx": [288, 76]},
+                    {"text": "Close", "clickable": True, "boundsPx": [900, 95, 1040, 221], "sizePx": [140, 126]},
+                    {"text": "Display", "boundsPx": [42, 247 + dy, 300, 315 + dy], "sizePx": [258, 68]},
+                    {"text": "Units", "boundsPx": [42, 347 + dy, 200, 400 + dy], "sizePx": [158, 53]},
+                    ch("Feet", 42, 250), ch("Metres", 270, 520),
+                    {"text": "Pressure units", "boundsPx": [42, 580 + dy, 400, 633 + dy], "sizePx": [358, 53]}])
+
+
+_top, _start = ui.settings_page_top(_page(), _SCR)
+assert _top == 221 and _start == 2, (_top, _start)  # Close's bottom, below the title's; the card's "Settings" not counted
+assert ui.settings_page_top([n for n in _page() if n.get("testTag") != "settingsScreen"], _SCR)[0] == 221  # the topmost title
+_list = [x for x in _page() if x.get("text") != "‹ Settings"] + [{"text": "Settings", "boundsPx": [42, 120, 300, 190]}]
+assert ui.settings_page_top(_list, _SCR)[0] == 221  # the list of groups: the bold title
+assert ui.settings_page_top(_MAP, _SCR) == (_SCR[1] * ui.SHEET_TOP, -1)  # no Settings screen: the sheet's bound as before
+_units = ui.row_choices(_page(), "Units", ("Feet", "Metres"))
+assert set(_units) == {"Feet", "Metres"}
+assert ui.wholly_shown(_units["Metres"], _top, _SCR)
+assert not ui._on_screen(_units["Metres"], _SCR, ui.SHEET_TOP)  # the old bound: the first row never counted as reached
+_cut = ui.row_choices(_page(dy=-200, cut_top=247), "Units", ("Feet", "Metres"))["Metres"]  # scrolled up under the header
+assert _cut["boundsPx"][1] >= _top and not ui.wholly_shown(_cut, _top, _SCR)  # below the header, but cut: 89 of 126 px
+assert not ui.wholly_shown(dict(_units["Metres"], boundsPx=[270, 150, 520, 276]), _top, _SCR)  # drawn under the header
+assert not ui.wholly_shown(dict(_units["Metres"], boundsPx=[270, 2300, 520, 2390]), _top, _SCR)  # in the bottom 3 percent
+assert ui.wholly_shown({"boundsPx": [0, 400, 100, 470]}, _top, _SCR) and not ui.wholly_shown({"boundsPx": [0, 400, 100, 450]}, _top, _SCR)
+
+
+class _SettingsSrv:
+    """GET /semantics?tree=merged over pages in turn: a swipe that brings the page down moves to the next one."""
+    def __init__(self, pages):
+        self.pages, self.i = pages, 0
+
+    def call(self, method, path):
+        return 200, {"windows": [{"merged": self.pages[min(self.i, len(self.pages) - 1)]}], "screenPx": _SCR}
+
+
+class _SettingsDev:
+    def __init__(self, srv):
+        self.srv, self.calls = srv, []
+
+    def shell(self, *a, **kw):
+        self.calls.append(a)
+        if a[:2] == ("input", "swipe") and int(a[5]) > int(a[3]):  # a finger moving down brings the page down
+            self.srv.i += 1
+
+
+_sleep, ui.time.sleep = ui.time.sleep, lambda s: None
+try:
+    _srv = _SettingsSrv([_page()])
+    _dev = _SettingsDev(_srv)
+    assert ui.tap_row_choice(_dev, _srv, "Units", ("Feet", "Metres"), "Metres")
+    assert _dev.calls == [("input", "tap", "395", "473")], _dev.calls  # at once, no swipe (wave 57's sweep: 24 swipes, not reached)
+    _srv = _SettingsSrv([_page(dy=-200, cut_top=247), _page()])
+    _dev = _SettingsDev(_srv)
+    assert ui.tap_row_choice(_dev, _srv, "Units", ("Feet", "Metres"), "Feet")
+    assert len(_dev.calls) == 2 and _dev.calls[0][1] == "swipe" and _dev.calls[1] == ("input", "tap", "146", "473"), _dev.calls
+    _srv = _SettingsSrv([[n for n in _page() if n.get("text") not in ("Feet", "Metres")]])
+    assert not ui.tap_row_choice(_SettingsDev(_srv), _srv, "Units", ("Feet", "Metres"), "Metres", swipes=3)  # never drawn
+finally:
+    ui.time.sleep = _sleep
+print("test_android_ui (T490): ok")
+# end T490

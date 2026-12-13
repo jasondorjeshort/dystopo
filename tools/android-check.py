@@ -1497,6 +1497,20 @@ def overlaps(a, b, slack=0):
     return a[0] < b[2] - slack and b[0] < a[2] - slack and a[1] < b[3] - slack and b[1] < a[3] - slack
 
 
+def plan_strip_ok(strip, moving):
+    """T490: the readout strip while a route card is open, as T485's hide rule (`StripHide`) wants it. At rest (`GET /readout`
+    `moving` not true) the bar steps aside for planning: not shown, `hiddenBecause` `routePlanning`, and still holding the
+    entries it would draw (`drawnItems` at least 1, so a strip emptied for another reason does not pass). Moving, it is
+    drawn: shown with at least the elevation and clear of the bottom panels (T212's check, `planElevationShown` until T490).
+    A strip hidden for any other reason (no room, switched off, not composed) fails either way."""
+    strip = strip or {}
+    if (strip.get("drawnItems") or 0) < 1:
+        return False
+    if moving is True:
+        return strip.get("shown") is True and strip.get("clearOfBottomPanels") is not False
+    return strip.get("shown") is False and strip.get("hiddenBecause") == "routePlanning"
+
+
 # T224: the pairs `GET /layout` must never name: a chip column under the credit line, the strip reaching a right-hand chip.
 LAYOUT_CHIPS = ("M8", "M11", "M41")
 LAYOUT_FORBIDDEN = [(chip, "M99") for chip in LAYOUT_CHIPS] + [("M98", "M11"), ("M98", "M41")]
@@ -1939,16 +1953,20 @@ def cards_step(server, exe, serial, step, shot_stem, ext):
         route = server.json("/route", timeout=60)
         lay = (route.get("ui") or {}).get("layout") or {}
         bar = server.json("/scalebar")
-        strip = (server.json("/readout").get("layout")) or {}
+        readout = server.json("/readout")
+        strip, moving = (readout.get("layout")) or {}, readout.get("moving")
         d = bar.get("density") or 1.0
         card_top_px = (lay.get("routeCardTopFromWindowTopDp") or 0) * d
         rep["planning"] = {k: lay.get(k) for k in ("routeCardCapDp", "routeCardBandDp", "mapRowReservedDp", "mapRowKept", "topChipsBottomDp",
                                                    "routeCardTopFromWindowTopDp", "routeCardClearOfTopChips", "routeCardScrollMaxPx", "routeCard")}
         rep["planning"]["scaleBar"] = {k: bar.get(k) for k in ("shown", "hiddenBecause", "boundsPx", "clear")}
         rep["planning"]["strip"] = {k: strip.get(k) for k in ("shown", "hiddenBecause", "boundsPx", "drawnItems", "droppedItems", "placement")}
+        rep["planning"]["strip"]["moving"] = moving
         c["planClearOfTopChips"] = lay.get("routeCardClearOfTopChips") is True
         c["planScaleBarShown"] = bar.get("shown") is True and bar.get("clear") is not False
-        c["planElevationShown"] = strip.get("shown") is True and (strip.get("drawnItems") or 0) >= 1 and strip.get("clearOfBottomPanels") is not False
+        # T490: planned at rest, so T485's rule holds the strip aside (`planElevationShown` until then); judged in both
+        # orientations, since the hide rule reads no layout (wave 57's sweep: routePlanning in all four steps).
+        c["planElevationAsRule"] = plan_strip_ok(strip, moving)
         bb, sb = bar.get("boundsPx"), strip.get("boundsPx")
         c["planCardClearOfScaleBarLine"] = all(b is None or b[3] <= card_top_px + 1 for b in (bb, sb))
         descs = ui_descriptions(exe, serial)
@@ -2080,8 +2098,9 @@ def cards_step(server, exe, serial, step, shot_stem, ext):
     return rep
 
 
-# T224: T212's checks written for the upright phone: bounds it read before `GET /layout` existed.
-UPRIGHT_ONLY = {"planClearOfTopChips", "planScaleBarShown", "planElevationShown", "planCardClearOfScaleBarLine", "planEveryLineReached",
+# T224: T212's checks written for the upright phone: bounds it read before `GET /layout` existed. T490: the strip's check
+# (`planElevationAsRule`, was `planElevationShown`) left the list: at rest it reads the hide rule, not bounds.
+UPRIGHT_ONLY = {"planClearOfTopChips", "planScaleBarShown", "planCardClearOfScaleBarLine", "planEveryLineReached",
                 "warnRouteShown", "warnRouteClearOfRouteCard", "warnRouteScaleBarClear", "warnRouteRecentreClear", "warningClearOfScaleBar",
                 "warningClearOfStrip", "warningClearOfCompass", "navCappedAtBand", "navClearOfSearch", "navScaleBarClear"}
 
