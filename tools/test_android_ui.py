@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T378, T396, T403, T408, T425, T429, T431, T430
-assert _r[1:] == ("route-build-notified", "drive-names", "background-work")  # T473; T476: drive-names; T478: background-work
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work")  # T473; T476: drive-names; T479: route-screen; T478: background-work
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -942,6 +942,14 @@ assert ui.settings_gear([], 1080, 2400) == (None, False)
 assert ui.SETTINGS_PAGE_FROM == {"map": None, "horizon": "navigation", "panorama": "navigation", "list": "navigation"}
 print("test_android_ui (T470): ok")
 # end T470
+
+# T479: the route-screen step in the routes half, and the map's share of the window's height above the route card.
+assert "route-screen" in ui.feature_half("routes") and "route-screen" not in ui.feature_half("map")
+assert ui.map_share({"routeCardTopFromWindowTopDp": 600, "topChipsBottomDp": 120}, 800) == 0.6
+assert ui.map_share({"routeCardTopFromWindowTopDp": 100, "topChipsBottomDp": 120}, 800) == 0.0
+assert ui.map_share({}, 800) is None and ui.map_share(None, 800) is None
+print("test_android_ui (T479): ok")
+# end T479
 
 # T478: the background-work step in the routes half, the row's routes line read from `GET /areas/rows`, the dump's work section.
 assert "background-work" in ui.feature_half("routes") and "background-work" not in ui.feature_half("map")

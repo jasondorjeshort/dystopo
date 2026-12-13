@@ -59,7 +59,8 @@ Parts:
                airplane mode with the cache warm, and while Flying 10 km up reads no undocumented disagreement.
                --feature-steps runs only the steps named. T353: --features-half map runs install-map to drive, sky
                install-map then horizon to horizonflights (the sweep's parts `features` and `features-sky`); T473: routes
-               install-map then route-build-notified, with --server (the sweep's part `features-routes`).
+               install-map then route-build-notified, with --server (the sweep's part `features-routes`; T479: and
+               route-screen, the route card compact and expanded at three sizes, the column's fold, the build line).
   flights      (T311, debug build: --serial, --port) the Flights layer on the replay fixture
                (shared/src/commonTest/resources/aircraft/rainier-replay.json, POST /aircraft/replay with an undulation
                for the emulator's fix): the map at Rainier z9 with silhouettes, trails and labels (frame `flights-map`),
@@ -1334,6 +1335,7 @@ def save_dialog(dev, name, folder="/sdcard/Download"):
 
 def export_route_card(dev):
     """T219: the route card's overflow, Export GPX, the save dialog. The card stays."""
+    card_more(dev)  # T479: the overflow is in the compact card's rest
     dev.tap_text("^More actions$", timeout=10)
     dev.tap_text("^Export GPX$", timeout=10)
     return save_dialog(dev, "route-card")
@@ -1399,6 +1401,8 @@ def plan_and_keep(dev, a=PARADISE, b=PANORAMA, z=13, shots=None, export=False, n
     if not card:
         raise RuntimeError(f"no route card after two long-presses (texts: {dev.texts(nodes)[:25]})")
     line = card["text"]
+    if card_more(dev):  # T479: the card opens compact; the trails' line is in the rest
+        nodes = dev.nodes()
     via = next((t for t in dev.texts(nodes) if t.startswith("via ")), None)
     if shots is not None:
         shots["routePng"], shots["routeLinePx"] = line_frame(dev, "route-card", ROUTE_LINE)
@@ -1476,6 +1480,8 @@ def route_to_here(dev, a=PARADISE, b=PANORAMA, z=13):
     tap_at = [(to["bounds"][0] + to["bounds"][2]) // 2, (to["bounds"][1] + to["bounds"][3]) // 2]
     dev.tap(to)
     card, nodes = dev.wait_for(CARD, 60)
+    if card and card_more(dev):  # T479: From and To are in the compact card's rest
+        nodes = dev.nodes()
     texts = dev.texts(nodes)
     frm = next((t for t in texts if t.startswith("From: ")), None)
     dest = next((t for t in texts if t.startswith("To: ")), None)
@@ -1785,6 +1791,7 @@ def set_drive_pref(dev, key, label, line):
 
 
 def clear_route(dev):
+    card_more(dev)  # T479: Clear is in the compact card's rest
     n = dev.find("^Clear$")
     if n:
         dev.tap(n)
@@ -1814,6 +1821,7 @@ def plan_drive(dev, key, a, b, first=False, fuel_wait=0):
         raise RuntimeError(f"no route card for the two ends (texts: {dev.texts(nodes)[:25]})")
     t1 = time.time()
     dev.tap_text("^Drive$", timeout=10)
+    card_more(dev)  # T479: the basis and fuel lines are in the compact card's rest (it stays open through the re-plan)
     line, nodes = dev.wait_for(DRIVE_CARD_LINE, 240)
     if not line:
         raise RuntimeError(f"no drive card after the Drive chip (texts: {dev.texts(nodes)[:25]})")
@@ -3610,9 +3618,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "background-work")  # T478: background-work; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work")  # T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "background-work")  # T473; T476; T478
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work")  # T473; T476; T479; T478
 
 
 def feature_half(half):
@@ -3926,6 +3934,7 @@ def part_features(args):
                      ("sky-agree", lambda: sky_agree_step(dev, args)),  # T430
                      ("route-build-notified", lambda: route_build_notified_step(dev, args)),  # T473: the routes half
                      ("drive-names", lambda: drive_names_step(dev, args)),  # T476: the routes half
+                     ("route-screen", lambda: route_screen_step(dev, args)),  # T479: the routes half
                      ("background-work", lambda: background_work_step(dev, args))):  # T478: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
@@ -8534,6 +8543,7 @@ def long_route_step(dev, args):
                 errors.append(f"the card does not say where the route is detailed: {lines}")
             if not ((r.get("overlayStyles") or {}).get("dashed") or 0) > 0:
                 errors.append(f"B's stretch is not drawn dashed: {r.get('overlayStyles')}")
+            card_more(dev)  # T479: the sentences whole are in the compact card's rest
             png = dev.screencap("long-route")[0]
             out["png"] = png
             texts = dev.texts(dev.nodes())
@@ -9656,6 +9666,244 @@ def settings_from_views_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T470
+
+
+# T479
+# --- features: the route-planning screen leaves the map visible (T479, the idea of 2026-12-10, first half) -------------------
+# On the debug build: a long drive on `rainier` (Paradise to Sunrise) and a short walk (on `montblanc`, Chamonix to Les Praz,
+# when the Mont Blanc pair is there, as sky-agree finds it; else Paradise to Panorama Point on `rainier`, said in `note`), each
+# planned at phone width, at font scale 2.0 and at 720 dp (`wm density`), framed compact (`route-screen-<route>-<config>`) and
+# expanded (`...-expanded`, by `POST /route/card?expanded=1`), with the share of the window's height left to the map between the
+# top overlays and the card (`mapShare`, from `GET /route` `ui.layout`). At phone width: a chosen search result's offer shows,
+# the card folds it away (`ui.layout.card.columnFolded`, the offer's words gone) and it comes back after Clear; the compact
+# card's More and a drag up on its top each expand it, Less and a drag down fold it. Then a route network building: an area of
+# the pack's tiles around Paradise (`POST /areas/fixture/tiles`), its graph dropped and held (T473's
+# `POST /areas/fixture/graph-stale`), the Rainier pack off, and a walk asked in it: the compact card with "Building routes for
+# <area>" (frame `route-screen-building`). A build before T479 (no `ui.layout.card`) only gets the frames and shares, named
+# `...-before`, for the before and after pictures. Always after: the font scale and density put back, the area removed, the
+# pack on again, the route cleared, the debug build stopped if it was not running.
+RS_DRIVE = ("drive", (46.7864, -121.7366), (46.9145, -121.6425), "drive")  # Paradise to Sunrise (devtool-commands.md)
+RS_WALK_MB = ("walk", (45.9230, 6.8690), (45.9395, 6.8890), "hike")  # Chamonix to Les Praz
+RS_WALK_RAINIER = ("walk", PARADISE, PANORAMA, "hike")
+RS_AREA = "Route screen tiles"
+RS_RING = "46.775,-121.755;46.775,-121.715;46.810,-121.715;46.810,-121.755"  # around Paradise and Panorama Point
+RS_BUILDING = r"^Building routes for Route screen tiles"  # RouteSession.buildingRoutesLine
+RS_MORE, RS_LESS = "^More$", "^Less$"  # RouteCardLayout.MORE, LESS
+
+
+def card_more(dev):
+    """T479: the route card's More tapped when the compact card shows it (the rest: From and To, the trails, the directions,
+    Fit, Clear, the overflow); nothing on a build before T479 or an expanded card."""
+    n = dev.find(RS_MORE)
+    if n:
+        dev.tap(n)
+        time.sleep(1.0)
+    return bool(n)
+
+
+def map_share(layout, h_dp):
+    """T479, pure (test_android_ui.py): the share of the window's height [h_dp] the map keeps between the top overlays'
+    lowest edge and the route card's top (`ui.layout` of `GET /route`), rounded to a hundredth; None without a card."""
+    top = (layout or {}).get("routeCardTopFromWindowTopDp") or 0
+    chips = (layout or {}).get("topChipsBottomDp") or 0
+    if top <= 0 or not h_dp:
+        return None
+    return round(max(0.0, top - chips) / h_dp, 2)
+
+
+def _rs_layout(srv):
+    _, j = srv.call("GET", "/route?wait=0", timeout=60)
+    return ((j or {}).get("ui") or {}).get("layout") or {}
+
+
+def _rs_config(dev, font, density):
+    """Sets the font scale and the density (None: the device's own) and waits for the activity to settle."""
+    dev.shell("settings", "put", "system", "font_scale", str(font), check_ok=False)
+    if density:
+        dev.shell("wm", "density", str(density), check_ok=False)
+    else:
+        dev.shell("wm", "density", "reset", check_ok=False)
+    time.sleep(5)
+
+
+def route_screen_step(dev, args):
+    """T479: the route-planning screen at three sizes, compact and expanded, the column's fold and the build line (see the
+    block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the card through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    font0 = (dev.shell("settings", "get", "system", "font_scale", check_ok=False) or "1.0").strip()
+    font0 = font0 if re.match(r"^[\d.]+$", font0) else "1.0"
+    w, h, d = screen(dev)
+    density720 = int(round(w * 160 / 720))
+    errors, notes, out = [], [], {"frames": {}, "mapShare": {}}
+    fixture, rainier, area, direct = None, None, None, None
+    old = None
+    try:
+        srv.call("POST", "/route/clear")
+        rainier = _paradise_pack(srv)
+        out["rainierPack"] = rainier
+        if not rainier:
+            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        fixture = sky_agree_fixture(dev, srv, args)
+        walk = RS_WALK_MB if fixture.get("ready") else RS_WALK_RAINIER
+        if not fixture.get("ready"):
+            notes.append(f"the walk is on rainier: no Mont Blanc pair ({fixture.get('note')})")
+        out["walkOn"] = "montblanc" if fixture.get("ready") else "rainier"
+        for cfg, font, dens in (("phone", 1.0, None), ("large", 2.0, None), ("720dp", 1.0, density720)):
+            _rs_config(dev, font, dens)
+            _w, h_px, dd = screen(dev)
+            h_dp = h_px / dd
+            for name, a, b, mode in (RS_DRIVE, walk):
+                srv.call("POST", "/route/clear")
+                time.sleep(1)
+                offer = None
+                if cfg == "phone" and name == "drive" and old is not False:
+                    for _ in range(36):  # the index may still be building: a 503 until it is
+                        code, _sel = srv.call("POST", f"/search/select?q=Paradise&lat={a[0]}&lon={a[1]}", timeout=60)
+                        if code == 200:
+                            break
+                        time.sleep(5)
+                    time.sleep(2)
+                    _, ss = srv.call("GET", "/search/status")
+                    offer = ((ss or {}).get("ui") or {}).get("offerText")
+                    out["offer"] = {"text": offer, "shownBefore": bool(offer and dev.wait_for(re.escape(offer), 10)[0])}
+                code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+                if code != 200:
+                    errors.append(f"{cfg} {name}: POST /route {code} {str(r)[:200]}")
+                    continue
+                time.sleep(3)
+                layout = _rs_layout(srv)
+                card = layout.get("card")
+                if old is None:
+                    old = card is None
+                    out["build"] = "before T479" if old else "T479"
+                key = f"{name}-{cfg}"
+                suffix = "-before" if old else ""
+                out["frames"][key] = dev.screencap(f"route-screen-{key}{suffix}")[0]
+                out["mapShare"][key] = map_share(layout, h_dp)
+                if old:
+                    continue
+                if not card.get("compact"):
+                    errors.append(f"{key}: the card did not open compact: {card}")
+                if card.get("actions") != ["go", "save", "cardMore"]:
+                    errors.append(f"{key}: the compact card's actions {card.get('actions')}")
+                if not card.get("columnFolded"):
+                    errors.append(f"{key}: the left column is not folded under the card")
+                if offer is not None:
+                    gone = not dev.find(re.escape(offer)) if offer else True
+                    out["offer"]["hiddenUnderCard"] = gone
+                    if not gone:
+                        errors.append(f"the offer {offer!r} still shows with the card open")
+                srv.call("POST", "/route/card?expanded=1")
+                time.sleep(2)
+                layout = _rs_layout(srv)
+                out["frames"][key + "-expanded"] = dev.screencap(f"route-screen-{key}-expanded")[0]
+                out["mapShare"][key + "-expanded"] = map_share(layout, h_dp)
+                if (layout.get("card") or {}).get("compact") is not False or not dev.find("^Clear$"):
+                    errors.append(f"{key}: expanded shows no Clear: {layout.get('card')}")
+                srv.call("POST", "/route/card?expanded=0")
+                time.sleep(1)
+                if cfg == "phone" and name == "drive":
+                    # More (a tap) and a drag up both expand; Less and a drag down fold it
+                    taps = {"more": card_more(dev)}
+                    taps["moreExpanded"] = (_rs_layout(srv).get("card") or {}).get("expanded")
+                    n = dev.find(RS_LESS)
+                    taps["less"] = bool(n)
+                    if n:
+                        dev.tap(n)
+                        time.sleep(1)
+                    taps["lessFolded"] = (_rs_layout(srv).get("card") or {}).get("expanded") is False
+                    drag = (_rs_layout(srv).get("card") or {}).get("dragPx")
+                    if drag:
+                        x, y = (drag[0] + drag[2]) // 2, (drag[1] + drag[3]) // 2
+                        dev.shell("input", "swipe", str(x), str(y), str(x), str(max(0, y - int(160 * dd))), "400", check_ok=False)
+                        time.sleep(1.5)
+                        taps["dragUpExpanded"] = (_rs_layout(srv).get("card") or {}).get("expanded")
+                        drag = (_rs_layout(srv).get("card") or {}).get("dragPx") or drag
+                        x, y = (drag[0] + drag[2]) // 2, (drag[1] + drag[3]) // 2
+                        dev.shell("input", "swipe", str(x), str(y), str(x), str(y + int(160 * dd)), "400", check_ok=False)
+                        time.sleep(1.5)
+                        taps["dragDownFolded"] = (_rs_layout(srv).get("card") or {}).get("expanded") is False
+                    out["taps"] = taps
+                    bad = [k for k in ("more", "moreExpanded", "less", "lessFolded", "dragUpExpanded", "dragDownFolded") if not taps.get(k)]
+                    if bad:
+                        errors.append(f"More, Less and the drag: {bad} ({taps})")
+                if offer is not None:
+                    srv.call("POST", "/route/clear")
+                    time.sleep(2)
+                    back = bool(dev.wait_for(re.escape(offer), 10)[0]) if offer else True
+                    out["offer"]["backAfterClear"] = back
+                    out["frames"]["cleared"] = dev.screencap("route-screen-cleared")[0]
+                    if not back or not out["offer"].get("shownBefore"):
+                        errors.append(f"the offer before the card and after Clear: {out['offer']}")
+                    srv.call("POST", "/search/clear")
+        _rs_config(dev, font0, None)
+        srv.call("POST", "/route/clear")
+        srv.call("POST", "/search/clear")
+        if not old:
+            # the compact card with T473's build line: an area of the pack's tiles, its graph dropped and held, a walk asked in it
+            code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(rainier)}&name={urllib.parse.quote(RS_AREA)}&ring={RS_RING}&detail=full", timeout=300)
+            if code == 409:  # no online source in use: the direct sources, put back after
+                _, dd0 = srv.call("GET", "/firstrun/direct")
+                direct = bool((dd0 or {}).get("enabled"))
+                srv.call("POST", "/firstrun/direct?on=1")
+                code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(rainier)}&name={urllib.parse.quote(RS_AREA)}&ring={RS_RING}&detail=full", timeout=300)
+            area = (seeded or {}).get("id")
+            if code != 200 or not area:
+                errors.append(f"POST /areas/fixture/tiles: {code} {str(seeded)[:200]}")
+            else:
+                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=1")
+                srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS}&ask=1")
+                import threading
+                res = {}
+                a, b = PARADISE, PANORAMA
+                th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=20000", timeout=120)))
+                th.start()
+                n, _nodes = dev.wait_for(RS_BUILDING, 30)
+                layout = _rs_layout(srv)
+                out["building"] = {"line": n and n["text"], "card": layout.get("card")}
+                out["frames"]["building"] = dev.screencap("route-screen-building")[0]
+                th.join(150)
+                if not n or not (layout.get("card") or {}).get("compact"):
+                    errors.append(f"the compact card's build line: {out['building']}")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            _rs_config(dev, font0, None)
+            srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+            srv.call("POST", "/route/clear")
+            srv.call("POST", "/search/clear")
+            if area:
+                srv.call("DELETE", f"/areas/{area}", timeout=120)
+            if rainier:
+                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=0")
+            if direct is not None:
+                srv.call("POST", f"/firstrun/direct?on={1 if direct else 0}")
+            sky_agree_fixture_off(dev, srv, fixture)
+        except Exception as e:
+            print(f"[ui] route-screen cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["notes"] = notes
+    out["seconds"] = round(time.time() - t0, 1)
+    png = out["frames"].get("drive-phone")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
+# end T479
 
 
 # T478

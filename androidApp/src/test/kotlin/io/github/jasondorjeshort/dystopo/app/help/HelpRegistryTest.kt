@@ -253,6 +253,9 @@ class HelpRegistryTest {
             // T443d: the Storage screen's two refresh rows.
             "storage.keepUpToDate", "storage.backgroundUpdates",
             // end T443d
+            // T479: the compact route card's approximate line and the chips' ? on a drive.
+            "route.approximate", "route.drive",
+            // end T479
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])

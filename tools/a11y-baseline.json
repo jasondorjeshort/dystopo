@@ -245,5 +245,13 @@
 {"screen": "route-naming:2.0", "kind": "textOutside", "label": "List", "boundsDp": [296, 847, 328, 870]},
 {"screen": "help-drive:2.0", "kind": "textOutside", "label": "?", "boundsDp": [251, 275, 264, 307]},
 {"screen": "coordinate-format:1.0", "kind": "contrast", "label": "-", "boundsDp": [16, 428, 49, 461]},
-{"screen": "trip-offer:2.0", "kind": "overlap", "label": "Zoom to route", "boundsDp": [163, 40, 320, 78]}
+{"screen": "trip-offer:2.0", "kind": "overlap", "label": "Zoom to route", "boundsDp": [163, 40, 320, 78]},
+{"screen": "route:1.0", "kind": "contrast", "label": "Less", "boundsDp": [277, 750, 306, 767]},
+{"screen": "route-details:1.0", "kind": "contrast", "label": "Less", "boundsDp": [277, 750, 306, 767]},
+{"screen": "route-card-compact:1.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 214, 84]},
+{"screen": "route-card-compact:1.0", "kind": "contrast", "label": "Save", "boundsDp": [117, 750, 147, 767]},
+{"screen": "route-card-compact:1.0", "kind": "contrast", "label": "More", "boundsDp": [181, 750, 213, 767]},
+{"screen": "route-card-compact:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 199, 88]},
+{"screen": "route-naming:2.0", "kind": "overlap", "label": "Show # directions", "boundsDp": [22, 532, 221, 570]},
+{"screen": "route-naming:2.0", "kind": "textOutside", "label": "?", "boundsDp": [355, 596, 368, 627]}
 ]}
