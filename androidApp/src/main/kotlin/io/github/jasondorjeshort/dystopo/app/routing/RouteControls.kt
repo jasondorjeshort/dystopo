@@ -599,6 +599,7 @@ fun RouteControls() {
                             style = TextStyle(color = Ink, fontSize = 13.sp),
                         )
                     }
+                    RouteSession.avoidedLine(plan)?.let { line -> androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { BasicText(line, style = TextStyle(color = Ink, fontSize = 13.sp), modifier = Modifier.weight(1f, fill = false).clickable { io.github.jasondorjeshort.dystopo.app.help.HelpUi.open("route.avoided") }); io.github.jasondorjeshort.dystopo.app.help.HelpIcon("route.avoided", flat = true) } } // T480: "Avoids <road> (closed to bikes here)"; a tap opens why
                     Directions(plan)
                     // T276: an everyday route (Walk, Drive) has none of the four lines below. T278: a backcountry route folds them
                     // into one Trip details row (a one-line summary, opening to them); an everyday Bike keeps the row as its
@@ -699,6 +700,12 @@ internal val ROUTE_KIND_HELP: List<io.github.jasondorjeshort.dystopo.app.help.He
     // T479: the compact card's one approximate line; its sentences (ADR 0073) are the route's own, read when it opens.
     io.github.jasondorjeshort.dystopo.app.help.HelpText("route.approximate", "Approximate route", "The map: route card", needs = "a route across the major roads") { units ->
         RouteCardLayout.approximateHelp(runCatching { RouteSession.plan }.getOrNull()?.let { LongRoutes.approximateLines(it, units) }.orEmpty(), units) // no route yet: the sentence alone
+    },
+    // T480: the expanded card's "Avoids <road> (closed to bikes here)" line, its tap and its ? (ADR 0031: the owner's to adjust).
+    io.github.jasondorjeshort.dystopo.app.help.HelpText("route.avoided", "Roads closed to this route", "The map: route card", needs = "a route that keeps off a much shorter closed road") {
+        "Bike and foot routes never use trunk roads or motorways, and drives never use roads marked closed to cars: the maps " +
+            "rarely say where a bike or a walker may use a highway. When a route through one would be much shorter, the card " +
+            "names it, so you know why the route goes the long way. Planning through it is not offered yet."
     },
 )
 

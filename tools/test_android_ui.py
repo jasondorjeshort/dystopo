@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T378, T396, T403, T408, T425, T429, T431, T430
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work")  # T473; T476: drive-names; T479: route-screen; T478: background-work
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-avoided")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T480: route-avoided
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -960,3 +960,9 @@ assert ui.bw_work_section(_dump) == ["line Routes: ready for <area>", "routes ar
 assert ui.bw_work_section("") == []
 print("test_android_ui (T478): ok")
 # end T478
+
+# T480: the route-avoided step last in the routes half.
+assert ui.feature_half("routes")[-1] == "route-avoided" and "route-avoided" not in ui.feature_half("map")
+assert ui.AV_LINE == "Avoids US 12 (closed to bikes here)"
+print("test_android_ui (T480): ok")
+# end T480

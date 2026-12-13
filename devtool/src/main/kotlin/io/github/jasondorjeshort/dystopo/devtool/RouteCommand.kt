@@ -37,6 +37,7 @@ import io.github.jasondorjeshort.dystopo.model.RouteDirections
 import io.github.jasondorjeshort.dystopo.model.RoutePath
 import io.github.jasondorjeshort.dystopo.model.RoutePlan
 import io.github.jasondorjeshort.dystopo.model.SavedDirections
+import io.github.jasondorjeshort.dystopo.routing.Avoided
 import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.DemElevation
 import io.github.jasondorjeshort.dystopo.store.SqlTrackStore
@@ -200,6 +201,9 @@ class RouteCommand : CliktCommand(name = "route") {
     // T476
     private val noNames by option("--no-names", help = "Directions from the graph's names alone: no look-up of unnamed roads in the pack's transportation_name layer (T476, the before of a comparison)").flag()
     // end T476
+    // T480
+    private val avoidedBudget by option("--avoided-budget", help = "The avoided-road check's settle budget as a multiple of the route's own settles (default 1, as the phone; a measurement may raise it to read the ratio past it; T480)").double().default(1.0)
+    // end T480
 
     /** T290, T291: a plan keeps its steps when a table or a profile is asked for. */
     private val keepTrace: Boolean get() = breakdown || profile
@@ -220,6 +224,7 @@ class RouteCommand : CliktCommand(name = "route") {
         val timings = Timings()
         val demFile = dem ?: RouteGraphs.defaultDem(packFile)
         val report = linkedMapOf<String, Any?>("pack" to pack?.path, "dem" to demFile?.path)
+        var avoidedCheck: Avoided.Check? = null // T480
         val result = if (crow) {
             // T108: no graph; the DEM pack's heights along the line.
             val sampler = demFile?.let { DemElevation(RouteGraphs.pyramid(it, cacheTiles = 64)) }
@@ -254,6 +259,14 @@ class RouteCommand : CliktCommand(name = "route") {
             val planOther = { p: DrivePreference -> router(p).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, snap, name) }
             if (r is RouteResult.Found && breakdown) breakdownInto(report, router, r.plan, timings, planOther)
             if (r is RouteResult.Found && profile) profileInto(report, router, r.plan, timings, planOther)
+            // T480: the closed road a much cheaper route of the same ends would use, for every mode (its own name lookup,
+            // so the directions' counters stay the plan's).
+            if (r is RouteResult.Found) {
+                val keep = lastNames
+                val names = roadNames?.invoke()
+                lastNames = keep
+                avoidedCheck = timings.time("avoided") { Avoided.find(router, r.plan, names, clock = { System.currentTimeMillis() }, budgetFactor = avoidedBudget) }
+            }
             r
         }
         when (result) {
@@ -267,6 +280,10 @@ class RouteCommand : CliktCommand(name = "route") {
             is RouteResult.Found -> {
                 val plan = result.plan
                 report["route"] = plan.json()
+                // T480: the road the route avoided because the mode may not use it (null: none under the threshold), and the check.
+                val check = avoidedCheck ?: Avoided.Check("skipped-" + (Avoided.skip(plan) ?: "crow"), null, null, 0, plan.expanded, 0) // crow: no graph
+                report["avoided"] = check.avoided?.json()
+                report["avoidedCheck"] = check.json()
                 // T276: the phone's guess of the route's kind (TripKinds), with the town share it rests on.
                 report["tripKind"] = io.github.jasondorjeshort.dystopo.routing.TripKinds.of(plan).let { linkedMapOf("value" to it.kind.key, "reason" to it.reason.key, "townShare" to it.townShare?.let { s -> Math.round(s * 1000) / 1000.0 }, "threshold" to io.github.jasondorjeshort.dystopo.routing.TripKinds.threshold(plan.mode)) }
                 // T102: the directions as text, each with the stretch it starts (P1 major, P2 normal, P3 minor).

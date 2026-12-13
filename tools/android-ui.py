@@ -3618,9 +3618,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work")  # T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-avoided")  # T480: route-avoided; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work")  # T473; T476; T479; T478
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-avoided")  # T473; T476; T479; T478; T480
 
 
 def feature_half(half):
@@ -3935,7 +3935,8 @@ def part_features(args):
                      ("route-build-notified", lambda: route_build_notified_step(dev, args)),  # T473: the routes half
                      ("drive-names", lambda: drive_names_step(dev, args)),  # T476: the routes half
                      ("route-screen", lambda: route_screen_step(dev, args)),  # T479: the routes half
-                     ("background-work", lambda: background_work_step(dev, args))):  # T478: the routes half
+                     ("background-work", lambda: background_work_step(dev, args)),  # T478: the routes half
+                     ("route-avoided", lambda: route_avoided_step(dev, args))):  # T480: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -10096,6 +10097,111 @@ def background_work_step(dev, args):
     png = out["frames"].get("settings-building")
     return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T478
+
+
+# T480
+# --- features: the route card says which road it avoided (T480, idea 2026-12-10, the first pass) -------------------------
+# On the debug build, a bike route on `rainier` from SR 123 by La Wis Wis to a Forest Road 45 track, which the closed US 12
+# (a trunk road, closed to bikes by its class) would cut by about 4.6 km: the card's check (`GET /route` `card.avoided`,
+# found on the planning worker after the card shows) reads `found`, the expanded card (`POST /route/card?expanded=1`) shows
+# "Avoids US 12 (closed to bikes here)" (frame `route-avoided`), and a tap on the line opens its help `route.avoided` (frame
+# `route-avoided-help`). Then a walk Paradise to Panorama Point, where nothing closed is near: no line, the check not
+# `found`. Always after: the help closed, the card compact, the route cleared, the debug build stopped if it was not running.
+AV_FROM = (46.6947, -121.5786)  # SR 123 by La Wis Wis
+AV_TO = (46.7077, -121.5308)  # a Forest Road 45 track
+AV_LINE = "Avoids US 12 (closed to bikes here)"  # Avoided.line
+AV_HELP = "route.avoided"
+
+
+def _av_check(srv, timeout=60):
+    """T480: `GET /route` `card.avoided` once the check has an outcome (or the time is up)."""
+    deadline = time.time() + timeout
+    while True:
+        _, j = srv.call("GET", "/route?wait=0", timeout=60)
+        a = ((j or {}).get("card") or {}).get("avoided")
+        if (a or {}).get("outcome") or time.time() > deadline:
+            return a
+        time.sleep(1)
+
+
+def route_avoided_step(dev, args):
+    """T480: the route card's line naming the closed road a bike route avoided, its help, and no line where none is (see the
+    block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the card through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = (AV_FROM[0] + AV_TO[0]) / 2, (AV_FROM[1] + AV_TO[1]) / 2
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"from": AV_FROM, "to": AV_TO, "frames": {}}
+    try:
+        srv.call("POST", "/route/clear")
+        a, b = AV_FROM, AV_TO
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=bike&wait=240000", timeout=300)
+        rt = (r or {}).get("route") or {}
+        out["bike"] = {"code": code, "distanceM": rt.get("distanceM"), "error": (r or {}).get("error")}
+        if code != 200:
+            errors.append(f"the bike route: POST /route {code} {str(r)[:200]}")
+        else:
+            check = _av_check(srv)
+            out["bike"]["avoided"] = check
+            if (check or {}).get("outcome") != "found" or (check or {}).get("line") != AV_LINE:
+                errors.append(f"the bike route's check: {check}")
+            srv.call("POST", "/route/card?expanded=1")
+            n, _nodes = dev.wait_for("^" + re.escape(AV_LINE) + "$", 15)
+            time.sleep(1.0)
+            out["frames"]["line"] = dev.screencap("route-avoided")[0]
+            if not n:
+                errors.append(f"the expanded card does not show {AV_LINE!r}")
+            else:
+                tap_node(dev, n)
+                time.sleep(1.5)
+                _, h = srv.call("GET", "/help")
+                out["helpOpen"] = (h or {}).get("open")
+                out["frames"]["help"] = dev.screencap("route-avoided-help")[0]
+                if out["helpOpen"] != AV_HELP:
+                    errors.append(f"a tap on the line opened help {out['helpOpen']!r}, not {AV_HELP!r}")
+                srv.call("POST", "/help/close")
+        srv.call("POST", "/route/clear")
+        time.sleep(1)
+        a, b = PARADISE, PANORAMA
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=240000", timeout=300)
+        out["walk"] = {"code": code}
+        if code != 200:
+            errors.append(f"the walk: POST /route {code} {str(r)[:200]}")
+        else:
+            check = _av_check(srv)
+            out["walk"]["avoided"] = check
+            srv.call("POST", "/route/card?expanded=1")
+            time.sleep(2)
+            shown = dev.find(r"^Avoids ")
+            out["walk"]["lineShown"] = bool(shown)
+            if (check or {}).get("outcome") in (None, "found") or shown:
+                errors.append(f"the walk near Paradise: check {check}, a line shown {bool(shown)}")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/help/close")
+            srv.call("POST", "/route/card?expanded=0")
+            srv.call("POST", "/route/clear")
+        except Exception as e:
+            print(f"[ui] route-avoided cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    png = out["frames"].get("line")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T480
 
 
 if __name__ == "__main__":

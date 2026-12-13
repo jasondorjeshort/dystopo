@@ -104,17 +104,19 @@ data class Avoided(
         /**
          * Looks for the closed road [chosen] avoided, on [router] (the router that planned it, or one over the same graphs):
          * the lifted search from the chosen route's own snapped ends, stopped at [chosen]'s settle count. [names] names a
-         * road the graph leaves unnamed (T476's lookup). [clock] gives milliseconds for [Check.ms].
+         * road the graph leaves unnamed (T476's lookup). [clock] gives milliseconds for [Check.ms]. [budgetFactor] scales the
+         * budget for a measurement (devtool's `--avoided-budget`); the card's finder keeps 1.
          */
         fun find(
             router: TileRouter, chosen: PlannedRoute, names: RoadNameLookup? = null, threshold: Double = THRESHOLD,
-            clock: () -> Long = { 0L },
+            clock: () -> Long = { 0L }, budgetFactor: Double = 1.0,
         ): Check {
             val t0 = clock()
+            val budget = (chosen.expanded * budgetFactor).toInt()
             fun done(outcome: String, ratio: Double? = null, settled: Int = 0, avoided: Avoided? = null) =
-                Check(outcome, avoided, ratio, settled, chosen.expanded, clock() - t0, threshold)
+                Check(outcome, avoided, ratio, settled, budget, clock() - t0, threshold)
             skip(chosen)?.let { return done("skipped-$it") }
-            val lifted = router.lifted(chosen.expanded, chosen.mode)
+            val lifted = router.lifted(budget, chosen.mode)
             val r = lifted.route(chosen.start.lat, chosen.start.lon, chosen.end.lat, chosen.end.lon, chosen.mode, SNAP_M, "Lifted")
             if (r !is RouteResult.Found) {
                 val f = r as RouteResult.Failed

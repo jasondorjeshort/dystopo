@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-12
+verified: 2026-12-13
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
@@ -443,6 +443,8 @@ card's **Fit**, the trip editor's fit and its **Zoom to route** frame the whole 
 The route card dismisses a request that has made nothing yet with **Cancel** and a drawn route with **Clear**.
 
 **The route card opens compact** (T479; the owner, 2026-12-10, on a long drive: "once all this is on the screen it's too much"; `routing/RouteControls.kt`'s `RouteCardLayout` and `RouteCardUi`, `RouteCardLayoutTest`). While it plans or shows a route the card holds its headline, one "Approximate between the detailed ends" line for a route across the major roads (its ? holds ADR 0073's sentences, help `route.approximate`), the build and status lines (T473's "Building routes for <area>: N of M" among them), the mode chips, **Go**, **Save** and **More**. More, or a drag up on the card's top (a handle over the headline), shows the rest: the basis and fuel lines, the caveats whole, From and To, the trails, "Show N directions", Trip details, **Fit**, **Clear**, **Less** and the overflow; Less or a drag down folds it, and open directions keep it open. Each new card opens compact. The drive notice that stood as a paragraph under the chips is behind the chips' ? on a drive (help `route.drive`, title "Drive routes"; ADR 0032 item 2: one tap away). Other phases (start set, waiting, failed) draw whole. While any route card shows, the left column folds to the search box (`search/SearchOverlay.kt`: the chosen result's offer, the status line and the Offline maps link; `online/OnlineOverlay.kt`: the online chip and Download this area) and comes back when the card closes; not while navigating. Debug: `POST /route/card?expanded=1|0`, `GET /route` `ui.layout.card`; frames: `android-ui.py features` (`route-screen`, the sweep's part `features-routes`) and the a11y screen `route-card-compact` (`route` and `route-details` show it expanded).
+
+**The card names the closed road a route avoided** (T480; `shared/.../routing/Avoided.kt`, `AvoidedTest`; `RouteSession.avoidLater`, `RoutePlanner.avoidedCheck`). After the card shows a route the planning worker plans the same ends again with the mode's class closures lifted (trunk and motorway for bike and foot, a road closed to cars for a drive, at weight 1.0), stopped at the first search's settle count; when that route costs under 70 % of the shown one (`Avoided.THRESHOLD`) the expanded card says "Avoids <road> (closed to bikes here)" (walkers, cars), the road by its graph name, else the label layer's name or number, else "a trunk road"; a tap, or its ?, opens the help `route.avoided`. Never for a line, a joined route, a drive over the overlay, an end on a disc, a server's route or a reroute. `GET /route` `card.avoided`; the sweep step `route-avoided`.
 
 ## The device tour (`android-check.py`)
 

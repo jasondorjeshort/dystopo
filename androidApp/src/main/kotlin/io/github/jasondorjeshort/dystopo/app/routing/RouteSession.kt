@@ -86,6 +86,20 @@ object RouteSession {
     var fuel by objectStateOf<SessionFuel?>(null)
         private set
 
+    /**
+     * T480: the closed road the shown plan avoided ([RoutePlanner.avoidedCheck]), for the plan [SessionAvoided.planId]; null
+     * while it is looked for, after a check that found none, and off a plan. Written on the main thread; found on [compareWorker].
+     */
+    var avoided by objectStateOf<SessionAvoided?>(null)
+        private set
+
+    /** T480: the last check (`GET /route` `card.avoided`): outcome, ratio, settles, budget, ms, the road. */
+    @Volatile var lastAvoided: Map<String, Any?>? = null
+        private set
+
+    /** T480: the card's line for [p], or null. */
+    fun avoidedLine(p: PlannedRoute): String? = avoided?.takeIf { it.planId == p.route.id }?.road?.line(p.mode)
+
     /** T276: the route's kind; null on foot while nothing is planned or a route is planning (no foot chip is lit). */
     var tripKind by objectStateOf<TripKind?>(null)
         private set
@@ -426,7 +440,7 @@ object RouteSession {
         val byMode = TripKinds.byMode(travel)
         // T276: no foot chip is lit while a route on foot is planning; the other modes' kind is their own.
         dropCompare() // T285: the comparison of the route before is dropped
-        ui { phase = "planning"; mode = travel; plan = null; fuel = null; tripKind = byMode; kindReason = byMode?.let { KindReason.MODE }; message = "Planning..."; fromOpen = false }
+        ui { phase = "planning"; mode = travel; plan = null; fuel = null; avoided = null; tripKind = byMode; kindReason = byMode?.let { KindReason.MODE }; message = "Planning..."; fromOpen = false }
         overlay.show(null, start, end)
         val result = try {
             RoutePlanner.plan(fromLat, fromLon, toLat, toLon, travel, name, waitMs).let { r ->
@@ -481,6 +495,7 @@ object RouteSession {
                 val stillBuilding = AreaRouting.last?.takeIf { it.isFor(fromLat, fromLon, toLat, toLon) && it.building }?.ends?.firstOrNull { it.why == "building" }?.area?.name?.let { stillBuildingLine(it) }
                 uiq.publish(PUBLISH_MS) { phase = "route"; plan = result.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = stillBuilding } // T119: before the caller answers
                 if (compare?.wantsLeastTime == true) compareLater(result.plan, compare, fromLat, fromLon, toLat, toLon)
+                avoidLater(result.plan, fromLat, fromLon, toLat, toLon) // T480: after the card shows the route
                 overlay.show(result.plan.route.points, null, null, result.plan.layers) // T448: B dashed
                 // T49: show the whole route. T114: once the finished card has been measured (it grows by the numbers, the
                 // trails and the actions after planning, and the fit used to leave the start, the phone's position, under it).
@@ -534,6 +549,22 @@ object RouteSession {
         }
     }
 
+    /**
+     * T480: after the card shows [p], the closed road it avoided ([RoutePlanner.avoidedCheck]) on [compareWorker]; dropped
+     * with the comparison's token (a new plan, a failure, Clear). Only from [plan]: a reroute never asks.
+     */
+    private fun avoidLater(p: PlannedRoute, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) {
+        val token = compareToken.get()
+        compareWorker.execute {
+            if (token != compareToken.get()) return@execute
+            val c = runCatching { RoutePlanner.avoidedCheck(p, fromLat, fromLon, toLat, toLon) }
+            lastAvoided = linkedMapOf<String, Any?>("routeId" to p.route.id) + (c.getOrNull()?.json() ?: mapOf("outcome" to "error", "error" to c.exceptionOrNull()?.message))
+            val a = c.getOrNull()?.avoided ?: return@execute
+            Log.i(RoutePlanner.TAG, "route ${p.route.id} avoids ${a.road} (${a.reason}, ratio ${a.ratio})")
+            ui { if (plan === p && token == compareToken.get()) avoided = SessionAvoided(p.route.id, a) }
+        }
+    }
+
     /** The failure made the session's: no plan, the message, the ends on the map. */
     private fun failed(result: RouteResult.Failed): RouteResult.Failed {
         failure = result
@@ -543,7 +574,7 @@ object RouteSession {
         val c = TripKinds.choose(mode, emptyMap(), tapped = tappedKind)
         everydayPoints = null
         townShare = null
-        uiq.publish(PUBLISH_MS) { phase = "failed"; plan = null; fuel = null; tripKind = c.kind; kindReason = c.reason; message = result.message }
+        uiq.publish(PUBLISH_MS) { phase = "failed"; plan = null; fuel = null; avoided = null; tripKind = c.kind; kindReason = c.reason; message = result.message }
         overlay.show(null, start, end)
         return result
     }
@@ -715,7 +746,7 @@ object RouteSession {
         // T276: an everyday route has none of the four lines, and nothing is computed for them.
         // T285: the drive's metric and its comparison with least time (both numbers whether or not the line shows).
         val f = fuel?.takeIf { p != null && it.planId == p.route.id }?.comparison
-        val fuelJson = linkedMapOf<String, Any?>("metric" to p?.metric?.key, "fuel" to f?.json())
+        val fuelJson = linkedMapOf<String, Any?>("metric" to p?.metric?.key, "fuel" to f?.json(), "avoided" to lastAvoided?.takeIf { p != null && it["routeId"] == p.route.id }?.plus("line" to p?.let { avoidedLine(it) })) // T480
         if (p != null && isEveryday(p.route.points)) return linkedMapOf<String, Any?>(
             "headline" to PaceSettings.headline(p), "drawnHeadline" to BottomPanels.routeCardHeadline,
             "basis" to PaceSettings.secondLine(p),
@@ -925,3 +956,6 @@ internal const val GRAPH_SHIPPED = "Trail network downloaded with the map"
 
 /** T285: [comparison] belongs to the plan whose route id is [planId] (a later plan never shows an earlier one's line). */
 class SessionFuel(val planId: String, val comparison: FuelComparison)
+
+/** T480: the closed road plan [planId] avoided ([RouteSession.avoided]). */
+class SessionAvoided(val planId: String, val road: io.github.jasondorjeshort.dystopo.routing.Avoided)
