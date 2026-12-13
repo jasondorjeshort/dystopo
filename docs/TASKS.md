@@ -159,6 +159,7 @@ merged 2026-12-13 (eae8a526). Follow-ups: the route-build notification count dip
 **Owns:** `tools/android-check.py`, `tools/test_android_check.py`, `tools/android-ui.py` (`tap_row_choice` and the helpers with the same bound; a new helper in an end block closed by `# end T490`), `tools/test_android_ui.py` (a T490 block).
 **Done when:** `python -I tools/test_android_check.py` and `python -I tools/test_android_ui.py` green with cases for both fixes (the check against w57's saved `device/tour1.json` cards planning record passes and against a strip hidden for another reason fails; the row bound for a full-window page); one `device-tour` run and one `features-sky` run on this PC green on the branch, summaries quoted; `check` green.
 **Checks:** `{"checks":[{"name":"android-check","run":["python","-I","tools/test_android_check.py"],"exit":0},{"name":"android-ui","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}`
+merged 2026-12-13 (c83c2108). Follow-ups: landscape now judges the strip check, so a step that plans while moving must show the strip; network and update reds of the w57 sweep read as transfer faults, confirmed or not by the counted rerun.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
