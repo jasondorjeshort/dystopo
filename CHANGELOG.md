@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-13
+
+- T478: What the app is doing, said in a release build (idea 2026-12-10)
+
 ### 2026-12-12
 
 - T488: The features parts' ceilings on this PC (added 2026-12-12 by the coordinator, from T470's verification)
