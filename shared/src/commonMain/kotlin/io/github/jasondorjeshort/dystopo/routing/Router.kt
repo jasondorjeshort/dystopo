@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.model.UuidGenerator
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -95,6 +96,12 @@ class CostModel(
     val metric: DriveMetric = DriveMetric.TIME,
     /** T284: the car whose fuel [DriveMetric.FUEL] costs and [fuelJ] reports. */
     val fuel: FuelModel = FuelModel.DEFAULT,
+    /**
+     * T480: the mode's closures lifted ([Avoided]): for hike and bike trunk roads and motorways cost [LIFTED_WEIGHT] (an
+     * ordinary open road), for a drive the lines closed to cars by their access tag ([WayAttrs.MOTOR_NO]) cost as their
+     * class; nothing else changes. [closedHere] says which edges the mode's own model closes.
+     */
+    val lift: Boolean = false,
 ) {
     /** T284: true for a drive optimised for fuel. */
     val byFuel: Boolean get() = mode == TravelMode.DRIVE && metric == DriveMetric.FUEL
@@ -113,7 +120,7 @@ class CostModel(
             WayClass.TERTIARY -> 2.5
             WayClass.SECONDARY -> 4.0
             WayClass.PRIMARY -> 6.0
-            WayClass.TRUNK, WayClass.MOTORWAY -> Double.POSITIVE_INFINITY
+            WayClass.TRUNK, WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
         }
         TravelMode.BIKE -> when (c) {
             WayClass.CYCLEWAY -> 0.9
@@ -126,7 +133,7 @@ class CostModel(
             WayClass.BRIDLEWAY -> 1.8
             WayClass.FOOTWAY -> 2.0
             WayClass.STEPS -> 25.0
-            WayClass.TRUNK, WayClass.MOTORWAY -> Double.POSITIVE_INFINITY
+            WayClass.TRUNK, WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
         }
     }
 
@@ -155,7 +162,7 @@ class CostModel(
     }
 
     fun flagWeight(flags: Int): Double {
-        if (mode == TravelMode.DRIVE) return if (flags and WayAttrs.MOTOR_NO != 0) Double.POSITIVE_INFINITY else 1.0
+        if (mode == TravelMode.DRIVE) return if (flags and WayAttrs.MOTOR_NO != 0 && !lift) Double.POSITIVE_INFINITY else 1.0
         var w = 1.0
         if (flags and WayAttrs.PRIVATE != 0) w *= 5.0
         if (flags and WayAttrs.INFORMAL != 0) w *= if (mode == TravelMode.HIKE || mode == TravelMode.CROW) 1.3 else 1.5
@@ -171,6 +178,16 @@ class CostModel(
             DRIVE_REF_KMH / speedKmh(g, e)
         } else classWeight(g.wayClass(e))
         return c * surfaceWeight(g.surface(e)) * sacWeight(g.sac(e)) * flagWeight(g.flags(e))
+    }
+
+    /**
+     * T480: why the mode's own model (not lifted) closes edge [e] by a closure [lift] lifts: `trunk` or `motorway` on hike
+     * and bike, `closed-to-cars` on a drive; null when the edge is not closed that way (open, or closed by its class on a
+     * drive, which [lift] keeps closed).
+     */
+    fun closedHere(g: RoutingGraph, e: Int): String? = when (mode) {
+        TravelMode.DRIVE -> if (g.flags(e) and WayAttrs.MOTOR_NO != 0 && driveSpeedKmh(g.wayClass(e)) > 0) CLOSED_TO_CARS else null
+        else -> when (g.wayClass(e)) { WayClass.TRUNK -> "trunk"; WayClass.MOTORWAY -> "motorway"; else -> null }
     }
 
     /** Whether this mode may use edge [e] at all (in some direction): a finite [weight]. */
@@ -393,6 +410,12 @@ class CostModel(
         /** T286: the most edges [straightRise]'s walk to a bridge's or tunnel's portal takes (the Mont Blanc tunnel: ten). */
         const val MAX_PORTAL_STEPS = 64
 
+        /** T480: what a lifted closure costs on hike and bike ([lift]): an ordinary open road's weight. */
+        const val LIFTED_WEIGHT = 1.0
+
+        /** T480: [closedHere]'s reason for a line closed to cars by its access tag. */
+        const val CLOSED_TO_CARS = "closed-to-cars"
+
         /** T73: the speed drive mode assumes on an untagged line of class [c], km/h; 0 when cars may not use it. */
         fun driveSpeedKmh(c: WayClass): Double = when (c) {
             WayClass.MOTORWAY -> 105.0
@@ -530,6 +553,10 @@ data class PlannedRoute(
     val layers: List<LayerSpan> = emptyList(),
     /** T435: how a joined route ([JoinedRouter]) crossed between its layers; null for any other route. */
     val join: RouteJoin? = null,
+    /** T480: the closed road a much cheaper route of the same ends would use ([Avoided.find]); null when none was found or none was asked. */
+    val avoided: Avoided? = null,
+    /** T480: on a plan with the mode's closures lifted ([CostModel.lift]), the closed stretches it used, in travel order. Not in [json]. */
+    val closedRuns: List<ClosedRun> = emptyList(),
 ) {
     /** T435: the layer of point [i] of [route] (a point shared by two spans reads as the later one's). */
     fun layerAt(i: Int): RouteLayer = layers.lastOrNull { i >= it.first && i <= it.last }?.layer ?: RouteLayer.DETAIL
@@ -561,6 +588,7 @@ data class PlannedRoute(
             m["metersByLayer"] = metersByLayer.entries.associate { it.key.key to r1(it.value) }
         }
         join?.let { m["join"] = it.json() }
+        avoided?.let { m["avoided"] = it.json() } // T480
     }
 
     companion object {
@@ -749,6 +777,11 @@ class TileRouter(
      * names alone.
      */
     val roadNames: (() -> RoadNameLookup?)? = null,
+    /**
+     * T480: plan with the mode's closures lifted ([CostModel.lift]) and [maxSettled] a hard stop (a search past it fails with
+     * [RouteFailure.SEARCH_LIMIT] even with a route in hand), as [Avoided.find]'s second search does ([lifted]).
+     */
+    val liftClosures: Boolean = false,
 ) : Router, JunctionSource {
     init {
         require(metric == DriveMetric.TIME || driveTurns) { "least fuel has no quick form: it plans on the drive search" }
@@ -758,6 +791,16 @@ class TileRouter(
     val preference: DrivePreference get() = if (!driveTurns) DrivePreference.QUICK else if (metric == DriveMetric.FUEL) DrivePreference.FUEL else DrivePreference.TIME
 
     private fun d(m: Double) = UnitFormat.distance(m, units)
+
+    /**
+     * T480: this router with the mode's closures lifted ([liftClosures]), no overlay, no kept trace and no name lookup, its
+     * searches stopped at [budget] settled nodes (a drive search on edge states at [budget] states).
+     */
+    fun lifted(budget: Int, mode: TravelMode): TileRouter = TileRouter(
+        tiles, null,
+        maxSettled = if (mode == TravelMode.DRIVE && driveTurns) ceil(budget / Router.DRIVE_STATES_PER_JUNCTION).toInt().coerceAtLeast(1) else budget.coerceAtLeast(1),
+        units = units, driveTurns = driveTurns, turns = turns, minDistanceM = minDistanceM, metric = metric, liftClosures = true,
+    )
 
     /** [UnitFormat.distance] in this router's [units] (T281: the drive search's messages). */
     internal fun distanceText(m: Double) = d(m)
@@ -894,7 +937,7 @@ class TileRouter(
         // T108: crow is a straight line, never a search (no heights here: the editor and the phone pass their DEM to Crow).
         if (mode == TravelMode.CROW) return RouteResult.Found(Crow.plan(fromLat, fromLon, toLat, toLon, null, name, ids, units))
         if (tiles.isEmpty) return RouteResult.Failed(RouteFailure.EMPTY_GRAPH, "the map has no trails or roads to route on")
-        val model = CostModel(mode, metric = if (mode == TravelMode.DRIVE) metric else DriveMetric.TIME) // T284
+        val model = CostModel(mode, metric = if (mode == TravelMode.DRIVE) metric else DriveMetric.TIME, lift = liftClosures) // T284; T480
         val long = overlay != null && mode == TravelMode.DRIVE &&
             TrackStats.distanceM(fromLat, fromLon, toLat, toLon) >= minDistanceM
         if (long) {
@@ -1302,8 +1345,8 @@ class TileRouter(
                     break
                 }
                 if (f.peekKey() + r.peekKey() >= mu) break
-                if (expanded >= maxSettled && mu == Double.POSITIVE_INFINITY) {
-                    // T89: the budget: fail plainly instead of searching on through every pack.
+                if (expanded >= maxSettled && (mu == Double.POSITIVE_INFINITY || model.lift)) {
+                    // T89: the budget: fail plainly instead of searching on through every pack. T480: a lifted search's is hard.
                     return RouteResult.Failed(
                         RouteFailure.SEARCH_LIMIT,
                         "no route found within the search limit ($maxSettled junctions settled, ${d(networkM[0])} of " +
@@ -1407,6 +1450,8 @@ class TileRouter(
         var driveS = 0.0 // T73
         var fuelJ = 0.0 // T284
         val spanLayer = ArrayList<RouteLayer>() // T435: per span, its layer and first point
+        val closed = ArrayList<ClosedRun>() // T480: a lifted plan's closed stretches
+        var prevClosed = false
         val spanFirst = IntList()
         for (st in steps) {
             if (layerOf != null) {
@@ -1420,6 +1465,15 @@ class TileRouter(
             if (runs.isNotEmpty() && runs.last().first == nm) runs[runs.size - 1] = nm to runs.last().second + metres else { runs += nm to metres; runRoadM += 0.0 }
             if (g.wayClass(st.e).code >= WayClass.SERVICE.code) runRoadM[runRoadM.size - 1] += metres.toDouble()
             val part = abs(st.f1 - st.f0)
+            if (model.lift) { // T480: consecutive closed steps of one road make one run
+                val why = model.closedHere(g, st.e)
+                if (why != null) {
+                    val run = ClosedRun.of(nm, g.wayClass(st.e), why, metres.toDouble(), subPoints(g, st.e, st.f0, st.f1))
+                    val last = closed.lastOrNull()
+                    if (prevClosed && last != null && last.sameRoad(run)) closed[closed.size - 1] = last.join(run) else closed += run
+                }
+                prevClosed = why != null
+            }
             ascent += model.climbM(g, st.e, st.f0, st.f1) // T286: a drive's bridge or tunnel on its straight grade
             descent += model.dropM(g, st.e, st.f0, st.f1)
             byClass[g.wayClass(st.e)] = (byClass[g.wayClass(st.e)] ?: 0.0) + g.edgeLength[st.e] * part
@@ -1462,6 +1516,7 @@ class TileRouter(
             if (model.mode == TravelMode.DRIVE) model.metric else null, if (model.mode == TravelMode.DRIVE) fuelJ + turnFuelJ else null, // T284
             trace, // T290
             layers, join, // T435
+            closedRuns = closed, // T480
         )
     }
 
