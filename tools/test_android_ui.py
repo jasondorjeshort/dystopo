@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T378, T396, T403, T408, T425, T429, T431, T430
-assert _r[1:] == ("route-build-notified", "drive-names")  # T473; T476: drive-names
+assert _r[1:] == ("route-build-notified", "drive-names", "background-work")  # T473; T476: drive-names; T478: background-work
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -942,3 +942,13 @@ assert ui.settings_gear([], 1080, 2400) == (None, False)
 assert ui.SETTINGS_PAGE_FROM == {"map": None, "horizon": "navigation", "panorama": "navigation", "list": "navigation"}
 print("test_android_ui (T470): ok")
 # end T470
+
+# T478: the background-work step in the routes half, the row's routes line read from `GET /areas/rows`, the dump's work section.
+assert "background-work" in ui.feature_half("routes") and "background-work" not in ui.feature_half("map")
+_rows = {"rows": [{"id": "area:a1", "detail": ["With routing and place search", "Routes: building 40 %", "Kept"]}, {"id": "area:a2", "detail": ["x"]}]}
+assert ui.bw_row_line(_rows, "a1") == "Routes: building 40 %" and ui.bw_row_line(_rows, "a2") is None and ui.bw_row_line(None, "a1") is None
+_dump = "dystopo-dump 1\nkind: diagnostics\n\n== clocks\nnone\n\n== work\nline Routes: ready for <area>\nroutes area=1 state=ready percent=0 done=0 of=0\n\n== logcat\nx\n"
+assert ui.bw_work_section(_dump) == ["line Routes: ready for <area>", "routes area=1 state=ready percent=0 done=0 of=0"]
+assert ui.bw_work_section("") == []
+print("test_android_ui (T478): ok")
+# end T478
