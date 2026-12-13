@@ -1,7 +1,7 @@
 ---
 date: 2026-11-20
 kind: feature
-related: [2026-11-20-aircraft-paths-on-the-map-and-dots-in-the-sky.md, ../findings/2026-11-20-aircraft-layer-sources-and-display.md, 2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md]
+related: [2026-12-13-the-view-location-marked-on-the-map.md, 2026-11-20-aircraft-paths-on-the-map-and-dots-in-the-sky.md, ../findings/2026-11-20-aircraft-layer-sources-and-display.md, 2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md]
 ---
 
 # The view from that plane: tap a flight and open the Panorama view from it
@@ -28,6 +28,8 @@ Source: The owner asked for these to be written up on 2026-11-20 from the coordi
 own task after it, and whether the view freezes at the tap or follows the aircraft: its own task after the Panorama
 view lands, frozen at the tap (recommended; a moving observer at 10 km needs the downward band and the long range the
 window-seat idea also wants, and the two should share that work).
+
+New: 2026-12-13, the owner, in conversation (claude-opus-5-5): the observer typed in by hand, latitude, longitude and elevation, so the view from a known flight position can be opened today without the feed (and from the flight data later); one consistent "view from a location" entry point that the flight card, a typed position and the other places all feed, rather than a separate path per source. Waits behind, in the owner, 2026-12-13: marking the view location on the map (`2026-12-13-the-view-location-marked-on-the-map.md`) "really comes before any further expansion to the view-from-here tools".
 
 Plan: one pass, after the Panorama's pass three has merged (it works in the same files; the view itself landed in
 wave 45). `HorizonPoint` (`shared/.../horizon/HorizonPlace.kt`) gains a height above the ground and an "as of" time;
