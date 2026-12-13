@@ -522,7 +522,9 @@ fun RouteControls() {
         val plan = RouteSession.plan
         // T479: the card opens compact (the headline, one line for the approximate middle, the chips, Go and Save); More, or a
         // drag up on its top, shows the rest; Less, or a drag down, folds it again. Open directions keep it open.
-        val compact = RouteCardLayout.compact(phase, RouteCardUi.expanded, RouteSession.directionsOpen)
+        // The name field keeps the whole card, as before T479 (a compact card under the keyboard put Recenter under Cancel).
+        val naming0 = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
+        val compact = RouteCardLayout.compact(phase, RouteCardUi.expanded, RouteSession.directionsOpen, naming0)
         // A new route starts from a phase without the compact form (start set, choosing the start, waiting): it opens compact.
         if (!RouteCardLayout.hasCompact(phase) && phase != "failed") SideEffect { if (RouteCardUi.expanded) RouteCardUi.expanded = false }
         CappedCard(
@@ -729,8 +731,9 @@ internal object RouteCardLayout {
     /** Whether a card in [phase] has a compact form: planning, and a route on the card. */
     fun hasCompact(phase: String): Boolean = phase == "route" || phase == "planning"
 
-    /** Whether the card in [phase] draws compact: not [expanded] by More or a drag, and no directions open. */
-    fun compact(phase: String, expanded: Boolean, directionsOpen: Boolean = false): Boolean = hasCompact(phase) && !expanded && !directionsOpen
+    /** Whether the card in [phase] draws compact: not [expanded] by More or a drag, no directions open, the name field shut. */
+    fun compact(phase: String, expanded: Boolean, directionsOpen: Boolean = false, naming: Boolean = false): Boolean =
+        hasCompact(phase) && !expanded && !directionsOpen && !naming
 
     /**
      * The actions drawn from [all] ([CardActions.of]): compact, those not in the rest (Go, Save; Cancel while planning) and

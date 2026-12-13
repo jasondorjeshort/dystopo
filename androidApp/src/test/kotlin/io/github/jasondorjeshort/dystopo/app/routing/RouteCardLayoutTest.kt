@@ -23,6 +23,7 @@ class RouteCardLayoutTest {
     @Test
     fun openDirectionsKeepTheCardExpanded() {
         assertFalse(RouteCardLayout.compact("route", expanded = false, directionsOpen = true))
+        assertFalse(RouteCardLayout.compact("route", expanded = false, naming = true)) // the name field keeps the whole card
     }
 
     @Test
