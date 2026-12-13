@@ -486,6 +486,29 @@ object RoutePlanner {
     }
 
     /**
+     * T480: the closed road [p] avoided ([io.github.jasondorjeshort.dystopo.routing.Avoided.find]) on the graphs on the device
+     * its ends were planned on (packs and areas, as [planLeastTime] gathers them: nothing is built again), for the route card
+     * after it shows [p]; never a server's route or one with an end on a disc (`skipped-disc`). Blocking; off the main thread.
+     */
+    fun avoidedCheck(p: io.github.jasondorjeshort.dystopo.routing.PlannedRoute, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, waitMs: Long = 2_000): io.github.jasondorjeshort.dystopo.routing.Avoided.Check {
+        val t0 = SystemClock.elapsedRealtime()
+        fun skipped(why: String) = io.github.jasondorjeshort.dystopo.routing.Avoided.Check("skipped-$why", null, null, 0, p.expanded, SystemClock.elapsedRealtime() - t0)
+        io.github.jasondorjeshort.dystopo.routing.Avoided.skip(p)?.let { return skipped(it) }
+        val ends = listOf(fromLat to fromLon, toLat to toLon)
+        val ready = states.values.filter { it.near(ends, NEAR_M) && it.archive != null }
+        val area = runCatching {
+            AreaRouting.select(DystopoApp.instance, ends, waitMs) { la, lo -> ready.any { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] } }
+        }.getOrNull()
+        if (area?.ends?.any { it.layer == "disc" } == true) return skipped("disc") // a fallback route
+        val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
+        if (archives.isEmpty()) return skipped("no-graph")
+        val keep = lastRoadNames // the shown plan's counters stay in `GET /route/status`
+        val names = roadNames()
+        lastRoadNames = keep
+        return io.github.jasondorjeshort.dystopo.routing.Avoided.find(localRouter(archives, AppSettings.drivePreference), p, names, clock = { SystemClock.elapsedRealtime() })
+    }
+
+    /**
      * T102: the junctions of the packs on the device near [points] for turn directions along a line planned earlier (a
      * kept trip, a saved route), waiting at most [waitMs] for their graphs; null when no pack near it is ready.
      */

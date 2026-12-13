@@ -449,7 +449,7 @@ internal class DriveSearch(
                 break
             }
             if (f.peekKey() + r.peekKey() >= mu) break
-            if (expanded >= maxStates && mu == Double.POSITIVE_INFINITY) {
+            if (expanded >= maxStates && (mu == Double.POSITIVE_INFINITY || model.lift)) { // T480: a lifted search's budget is hard
                 // T89: the budget, in junctions as the node search counts them (T281: states / DRIVE_STATES_PER_JUNCTION).
                 return RouteResult.Failed(
                     RouteFailure.SEARCH_LIMIT,
