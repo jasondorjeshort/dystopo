@@ -152,6 +152,7 @@ The owner, 2026-12-10, choosing "Verifier split + T470": the route-network build
 **Owns:** `tools/android-ui.py` (the helper in an end block closed by `# end T489`, and the call sites in the two steps), `tools/test_android_ui.py` (a T489 block).
 **Done when:** `python -I tools/test_android_ui.py` green with cases for the helper: `partial` then `downloading` then `done` passes; `partial` with no growth for 90 s fails with the JSON printed; `failed` fails at once; one features-routes run on this PC green (`verify-task -SweepParts features-routes`), its summary quoted; `check` green.
 **Checks:** `{"checks":[{"name":"android-ui","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}`
+merged 2026-12-13 (eae8a526). Follow-ups: the route-build notification count dip seen in attempt 2 (read separately, a finding); features-routes reaches the 12 GB memory guard on this PC.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 

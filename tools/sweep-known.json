@@ -11,6 +11,16 @@
       },
       "finding": "docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md",
       "until": 58
+    },
+    {
+      "id": "route-build-count-dip",
+      "part": "features-routes",
+      "step": "route-build-notified",
+      "signature": {
+        "error": "the notification's 'Building routes: N of M pieces' did not rise: \\[(?:\\d+, )*[1-9]\\d*, 0, [1-9]\\d*"
+      },
+      "finding": "docs/findings/2026-12-13-route-build-notification-count-dip.md",
+      "until": 58
     }
   ]
 }
