@@ -980,3 +980,38 @@ assert ui.feature_half("routes")[-1] == "route-avoided" and "route-avoided" not 
 assert ui.AV_LINE == "Avoids US 12 (closed to bikes here)"
 print("test_android_ui (T480): ok")
 # end T480
+
+# T489: the download poll waits through a resumable partial; the clock is injected.
+class _Clk:
+    def __init__(self): self.t = 0.0
+    def now(self): return self.t
+    def sleep(self, s): self.t += s
+
+
+def _poll(seq, **kw):
+    clk, it = _Clk(), iter(seq)
+    last = [None]
+
+    def call(_m, _p):
+        try: last[0] = next(it)
+        except StopIteration: pass
+        return 200, last[0]
+    return ui.wait_download(call, "a1", clock=clk.now, sleep=clk.sleep, **kw), clk.t
+
+
+_d = lambda state, done=0: {"id": "a1", "state": state, "done": done, "planned": 10}
+(_dl, _end), _ = _poll([_d("tiles", 1), _d("partial", 1), _d("tiles", 2), _d("done", 10)])
+assert _end == "done" and _dl["done"] == 10  # partial, then downloading, then done passes
+(_dl, _end), _t = _poll([_d("tiles", 3), _d("partial", 3)])
+assert _end == "partial" and 90 <= _t < 100 and _dl["state"] == "partial"  # no growth for 90 s fails
+(_dl, _end), _t = _poll([_d("partial", 3)] * 20 + [_d("partial", 4)] * 20 + [_d("done", 9)])
+assert _end == "done"  # a partial that keeps growing is not final
+for _s in ("failed", "refused", "cancelled"):
+    (_dl, _end), _t = _poll([_d(_s, 1)])
+    assert _end == _s and _t == 0  # at once
+(_dl, _end), _t = _poll([_d("tiles", 1)], timeout_s=20)
+assert _end == "timeout" and _t >= 20
+(_dl, _end), _ = _poll([{"id": "other", "state": "done"}, _d("done", 10)])
+assert _end == "done" and _dl["id"] == "a1"  # another area's job is ignored
+print("test_android_ui (T489): ok")
+# end T489
