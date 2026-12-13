@@ -33,7 +33,18 @@
 // else USERPROFILE, one literal per line, "#" comments, absent is empty, unreadable is exit 2:
 // privacy-never.txt (more literals for the word class) and privacy-allow.txt (literals that lift
 // word, host and home hits without entering the tracked policy). A word a never file holds is lifted
-// by neither allow list (ADR 0036 item 4).
+// by neither allow list (ADR 0036 item 4). A third owner's file, privacy-identities.txt (ADR 0039,
+// contract section 3), is read in the push modes alone (the default form, --pre-push, rule 20's
+// scan) when the level the privacy section comes with (git.refusals: the CLI's own policy, rule
+// 20's pushed repository; no key reads balanced) is balanced or broad, never at strict and never for
+// --text, --message or --list. Each line is "<prefix> <Name> <email>"; a field (author, committer,
+// tagger) passes both identity and email when, for every URL the push lands at (--pre-push's URL
+// argument; else `git remote get-url --push --all <remote>`, untrimmed; none for no named remote, and
+// in rule 20 for send-pack and a push line that is not plain), a line whose prefix that URL's
+// remoteKey text equals, or extends with "/" when the prefix does not end in .git, holds its name and
+// email.
+// Malformed lines are skipped and named by number in a notice; with a field still a hit and a good
+// line, a notice gives the push's URLs as text. Unreadable is exit 2, absent is no lines.
 // This clone's never file (ADR 0031 section 4): privacy-never.txt in `git rev-parse --git-common-dir`
 // of the repository scanned, same format, more word literals after the owner's; absent (or --text
 // outside any repository) is empty, unreadable is exit 2. Its literals alone are lifted on the name
@@ -48,8 +59,9 @@
 // <home>/.claude/git-guard-denials.jsonl): t, hook, mode, test and with hits a count per class;
 // never a match, a where, a path, a remote or a reason. The module's callers append nothing.
 // Module: scanPush, scanText, scanMessage, pushSources, pushRemote, gitRead, context (git-guard uses them);
-// listPush and shown.
-// Node built-ins only (ADR 0013). Harness: group PV in test-hooks.js.
+// listPush, shown, remoteKey and identityLines (debug: node -e "console.log(require('./.claude/hooks/
+// privacy-scan.js').remoteKey('<url>'))", or identityLines('<text>')).
+// Node built-ins only (ADR 0013). Harness: groups PV and PJ in test-hooks.js.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -87,6 +99,11 @@ const configAll = (g, key) => {
   const r = gitRead(g, ['config', '--get-all', key]);
   return r.ok ? r.out.split('\n').map((l) => l.trim()).filter(Boolean) : [];
 };
+// A key's value as git reads it (git config --get): the last value set across git's files, or ''.
+const configGet = (g, key) => {
+  const r = gitRead(g, ['config', '--get', key]);
+  return r.ok ? r.out.trim() : '';
+};
 function listRefs(g, pattern) {
   const r = gitRead(g, ['for-each-ref', '--format=%(refname)', pattern]);
   if (!r.ok) throw cannot(`list the refs ${pattern} (${r.err})`);
@@ -100,15 +117,16 @@ function remotes(g) {
 const isUrl = (r) => /[:/\\]/.test(r) || r === '.' || r === '..';
 
 // The remote a push goes to, as git picks it: the command line's repository (words[0]), --repo,
-// branch.<current>.pushRemote, remote.pushDefault, branch.<current>.remote, origin. null for a URL
-// or a path; a name that is not a configured remote throws.
+// branch.<current>.pushRemote, remote.pushDefault, branch.<current>.remote, origin, each key by its last
+// value (git config --get, as git reads it). null for a URL or a path; a name that is not a configured
+// remote throws.
 function pushRemote(g, words, repo) {
   let r = (words && words[0]) || repo;
   if (!r) {
     const b = gitRead(g, ['symbolic-ref', '-q', '--short', 'HEAD']);
     const br = b.ok ? b.out.trim() : '';
-    r = (br && configAll(g, `branch.${br}.pushRemote`)[0]) || configAll(g, 'remote.pushDefault')[0] ||
-      (br && configAll(g, `branch.${br}.remote`)[0]) || 'origin';
+    r = (br && configGet(g, `branch.${br}.pushRemote`)) || configGet(g, 'remote.pushDefault') ||
+      (br && configGet(g, `branch.${br}.remote`)) || 'origin';
   }
   if (r.includes(SUBST)) throw cannot('see the remote (its value is an expansion)');
   if (isUrl(r)) return null;
@@ -250,6 +268,141 @@ function ownerList(name) {
   if (!home) return [];
   return literalFile(path.join(home, '.claude', name), `~/.claude/${name}`);
 }
+
+// ---------- the identities file (ADR 0039, contract section 3) ----------
+// ~/.claude/privacy-identities.txt pairs an author, committer or tagger with the places a push lands.
+// Read in the push modes at balanced and broad only; absent is no lines, unreadable is a scan error.
+const IDENTITIES_FILE = 'privacy-identities.txt';
+const IDENTITIES_SHOWN = `~/.claude/${IDENTITIES_FILE}`;
+const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/; // a control character other than a tab
+// A place's text with its tail dropped: every trailing /, and nothing else (a .git is kept).
+const dropTail = (t) => t.replace(/\/+$/, '');
+// A segment that is ., .. or .git alone: the first two move the place, the third is the inside of the
+// repository above it.
+const badSegment = (p) => p.split('/').some((s) => s === '.' || s === '..' || s === '.git');
+const HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+
+// The place a push to url lands, as text, or null when the URL is not read as one place (section 3,
+// "The place a push lands"): the scheme form (https, http, ssh, git, in lower case), the short ssh
+// form, a directory (on Windows a share, // or \\, alone: a single leading / or \ is unread), and on
+// Windows a drive path. The URL is read as given, nothing trimmed; any :: (a remote helper's address)
+// is unread. The host is lower-cased and a written port kept; the path keeps its case; only trailing
+// / are dropped, so a .git stays.
+function remoteKey(url) {
+  if (typeof url !== 'string' || url === '') return null;
+  const win = process.platform === 'win32';
+  const firstColon = url.indexOf(':');
+  const firstSlash = url.indexOf('/');
+  let shape = null;
+  if (/^(?:https?|ssh|git):\/\//.test(url)) shape = 'scheme';
+  else if (!url.includes('://') && firstColon >= 0 && (firstSlash < 0 || firstColon < firstSlash) && !(win && /^[A-Za-z]:/.test(url))) shape = 'short';
+  else if (win ? /^(?:\/\/|\\\\)/.test(url) : url.startsWith('/')) shape = 'dir';
+  else if (win && /^[A-Za-z]:[/\\]/.test(url)) shape = 'drive';
+  if (shape === null) return null;
+  if (/[\s?#%]/.test(url) || CONTROL.test(url) || url.includes('::')) return null;
+  if ((shape === 'scheme' || shape === 'short') && url.includes('\\')) return null;
+  let text;
+  if (shape === 'dir' || shape === 'drive') {
+    let p = win ? url.replace(/\\/g, '/') : url;
+    if (shape === 'drive') p = p[0].toLowerCase() + p.slice(1);
+    if (badSegment(p)) return null;
+    text = p;
+  } else {
+    let authority;
+    let rest;
+    if (shape === 'scheme') {
+      const start = url.indexOf('://') + 3;
+      const slash = url.indexOf('/', start);
+      authority = slash < 0 ? url.slice(start) : url.slice(start, slash);
+      rest = slash < 0 ? '' : url.slice(slash + 1);
+    } else {
+      authority = url.slice(0, firstColon);
+      rest = url.slice(firstColon + 1);
+    }
+    const ats = authority.split('@').length - 1;
+    if (ats > 1) return null;
+    if (ats === 1) authority = authority.slice(authority.indexOf('@') + 1);
+    let host = authority;
+    let port = '';
+    if (shape === 'scheme' && authority.includes(':')) {
+      host = authority.slice(0, authority.indexOf(':'));
+      port = authority.slice(authority.indexOf(':'));
+      if (!/^:\d+$/.test(port)) return null;
+    }
+    host = host.toLowerCase();
+    if (!HOST.test(host)) return null;
+    if (badSegment(rest)) return null;
+    text = `${host}${port}/${rest}`;
+  }
+  text = dropTail(text);
+  return text === '' ? null : text;
+}
+
+// A line's prefix as read, or null when it is malformed: / for each \, no *, ://, ::, @, ?, # or %, no
+// ., .. or .git segment, not empty once its trailing / are dropped (a .git is kept); the text before
+// its first / lower-cased unless it starts with / (the whole prefix when it holds none).
+function readPrefix(raw) {
+  const p = raw.replace(/\\/g, '/');
+  if (/[*@?#%]/.test(p) || p.includes('://') || p.includes('::') || badSegment(p)) return null;
+  const t = dropTail(p);
+  if (t === '') return null;
+  if (t.startsWith('/')) return t;
+  const slash = t.indexOf('/');
+  return slash < 0 ? t.toLowerCase() : t.slice(0, slash).toLowerCase() + t.slice(slash);
+}
+
+// The file's text as lines: { lines: [{ n, prefix, name, email }], malformed: [<n>] }. A leading
+// byte-order mark is dropped; lines end in LF or CRLF and are numbered from 1, skipped ones counted.
+// An empty line, and one whose first character is #, are skipped. Every other line is
+// <prefix> <Name> <email>, split at runs of spaces and tabs: the prefix first, the email last, the
+// name everything between, trimmed. Each prefix as read (readPrefix), each email lower-cased.
+function identityLines(text) {
+  const lines = [];
+  const malformed = [];
+  String(text).replace(/^﻿/, '').split(/\r?\n/).forEach((raw, i) => {
+    const n = i + 1;
+    const l = raw.trim();
+    if (l === '' || l.startsWith('#')) return;
+    const m = /^([^ \t]+)[ \t]+([\s\S]*?)[ \t]+([^ \t]+)$/.exec(l);
+    const email = m ? m[3] : '';
+    const prefix = m ? readPrefix(m[1]) : null;
+    if (CONTROL.test(raw) || !m || m[2].trim() === '' || email.split('@').length !== 2 || /[<>]/.test(email) || prefix === null) {
+      malformed.push(n);
+      return;
+    }
+    lines.push({ n, prefix, name: m[2].trim(), email: email.toLowerCase() });
+  });
+  return { lines, malformed };
+}
+
+// The owner's identities file, read: identityLines' answer; no lines when there is no home or the
+// file is absent. Unreadable throws "read ~/.claude/privacy-identities.txt (<code>)".
+function identitiesFile() {
+  const home = process.env.HOME || process.env.USERPROFILE;
+  if (!home) return { lines: [], malformed: [] };
+  let text;
+  try { text = fs.readFileSync(path.join(home, '.claude', IDENTITIES_FILE), 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return { lines: [], malformed: [] };
+    throw cannot(`read ${IDENTITIES_SHOWN} (${e.code || e.message})`);
+  }
+  return identityLines(text);
+}
+// Line numbers for a message: the first ten, and a count of the rest.
+const lineNumbers = (ns) => (ns.length > 10 ? `${ns.slice(0, 10).join(', ')} and ${ns.length - 10} more` : ns.join(', '));
+
+// A line's prefix matches a URL's text when the text equals it, or, for a prefix that does not end in
+// .git, starts with it and a /. A prefix that ends in .git names one repository: that text alone.
+const prefixMatches = (prefix, u) => u === prefix || (!prefix.endsWith('.git') && u.startsWith(`${prefix}/`));
+// Test 2(g): true when the push has at least one URL, every URL is read (pairing.urls is not null),
+// and for every URL some line whose prefix matches it holds this name, exact after a trim, and this
+// email, compared case-insensitively.
+function pairedField(c, name, email) {
+  const p = c.pairing;
+  if (!p || !p.urls) return false;
+  const n = name.trim();
+  const e = email.trim().toLowerCase();
+  return p.urls.every((u) => p.lines.some((l) => prefixMatches(l.prefix, u) && l.name === n && l.email === e));
+}
 // This clone's never file: privacy-never.txt in the git common dir of the repository g names, so a
 // linked worktree reads its main checkout's file. [] with no g, and for text outside any repository
 // or without git (git's message read in the C locale).
@@ -265,15 +418,23 @@ function cloneList(g, text) {
 }
 
 // Everything a scan needs from the policy and the machine: { allow, userAllow, identities, words,
-// notices, said }. allow (privacy.allow) lifts a hit of any class; userAllow (privacy-allow.txt)
-// lifts word, host and home hits. Both hold lift keys (lower-cased, trailing dots dropped). words:
-// [{ re, clone }], clone true for a literal only this clone's never file holds. g: the repository
-// scanned (cloneList; text: g is the --text cwd).
+// notices, said, idFile, pairing, paired }. allow (privacy.allow) lifts a hit of any class; userAllow
+// (privacy-allow.txt) lifts word, host and home hits. Both hold lift keys (lower-cased, trailing dots
+// dropped). words: [{ re, clone }], clone true for a literal only this clone's never file holds. g:
+// the repository scanned (cloneList; text: g is the --text cwd). readIds: a push scan at balanced or
+// broad, which opens the identities file with the other owner files (idFile: identityLines' answer,
+// else null); pairing is set by scanPush once the push's URLs are known.
 const CLONE_LINE = 'a privacy-never.txt line of this clone';
-function scanSetup(privacy, g, text) {
+function scanSetup(privacy, g, text, readIds) {
   const notices = [];
   const allow = new Set((privacy.allow || []).map(liftKey));
   const userAllow = new Set(ownerList('privacy-allow.txt').map(liftKey));
+  const idFile = readIds ? identitiesFile() : null;
+  if (idFile && idFile.malformed.length > 0) {
+    const m = idFile.malformed;
+    notices.push(`${IDENTITIES_SHOWN}: line${m.length === 1 ? '' : 's'} ${lineNumbers(m)} ${m.length === 1 ? 'is' : 'are'} malformed and skipped ` +
+      '(each line is <prefix> <Name> <email>; the prefix as the scan writes a place, the email bare)');
+  }
   const identities = (privacy.identities || []).map((i) => ({ name: i.name.trim(), email: i.email.trim().toLowerCase() }));
   if (identities.length === 0) notices.push('privacy.identities is empty: the identity class is off');
   // [source, literal, read from the machine]. A machine literal on the generic list is not scanned
@@ -306,7 +467,7 @@ function scanSetup(privacy, g, text) {
     seen.set(low, w);
     words.push(w);
   }
-  return { allow, userAllow, identities, words, notices, said: new Set() };
+  return { allow, userAllow, identities, words, notices, said: new Set(), idFile, pairing: null, paired: 0 };
 }
 
 // An address the email class passes. own: an author, committer or tagger field, or an added line
@@ -454,6 +615,8 @@ function lineHits(text, where, commit, c, out, opts) {
 // An author, committer or tagger: the email class on the name and the email (an identity's own
 // address passes here), and the identity class. committer: GitHub's web-flow identity passes.
 function personHits(name, email, where, commit, c, out, committer) {
+  // Test 2(g) first: a field a line of the identities file pairs with this push adds no hit.
+  if (pairedField(c, name, email)) { c.paired++; return; }
   const person = `${name} <${email}>`;
   for (const t of [name, email]) {
     for (const { addr, before } of addresses(t)) if (!emailOk(addr, before, c, true)) push(out, c, 'email', where, commit, addr, undefined, person);
@@ -751,21 +914,57 @@ function computePush(g, refs, remote, pre, c) {
   return { commits: commits.length, hits };
 }
 
-// The scan of what a push of refs to remote sends, cached per (repository, refs, remote, pre)
-// for the life of the process: { commits, hits, notices, error }. error is a reason (it reads
-// after "cannot ") or null; on an error commits is 0 and hits is empty. pre: { shas, url } from
-// git's pre-push input; without it the remote is asked (computePush).
+// The URLs a push lands at, for test 2(g) (contract section 3, "The URLs of a push"): git's URL
+// alone for a pre-push; else every line of `git remote get-url --push --all <remote>` in g, split
+// at LF or CRLF, an empty line dropped and no line trimmed (git keeps a quoted blank, and remoteKey
+// then reads the URL as unread); none for a push with no named remote, one that pairs nothing (a
+// send-pack, a line that is not plain), or a remote whose command fails or prints nothing.
+function pairingUrls(g, remote, pre, pairsNothing) {
+  if (pre) return [pre.url];
+  if (!remote || pairsNothing) return [];
+  const r = gitRead(g, ['remote', 'get-url', '--push', '--all', remote]);
+  return r.ok ? r.out.split(/\r?\n/).filter((l) => l !== '') : [];
+}
+
+// The scan of what a push of refs to remote sends, cached per (repository, refs, remote, pre,
+// level, pairs-nothing) for the life of the process: { commits, hits, notices, error, pairing, paired }.
+// error is a reason (it reads after "cannot ") or null; on an error commits is 0 and hits is empty.
+// pre: { shas, url } from git's pre-push input; without it the remote is asked (computePush).
+// level: the git.refusals the scan's privacy section comes with (undefined reads balanced); at
+// balanced and broad the identities file is read and test 2(g) runs, at strict neither.
+// pairsNothing: rule 20's mark (the CLI never sets it) for a git send-pack and for a push whose line
+// is not plain (contract section 3, "A plain line"): the push has no URL, so no line pairs a field.
+// pairing: null at strict, else { urls, malformed }: urls the push's URLs as text (remoteKey) when it
+// has at least one and every one is read, else null; malformed the file's malformed line numbers.
+// paired: the fields a line passed, each field of each commit or tag once.
 const cache = new Map();
-function scanPush(g, refs, remote, privacy, pre) {
-  const key = JSON.stringify([g.key, refs, remote, pre || null]);
+function scanPush(g, refs, remote, privacy, pre, level, pairsNothing) {
+  const lv = level === undefined ? 'balanced' : level;
+  const readIds = lv !== 'strict';
+  const key = JSON.stringify([g.key, refs, remote, pre || null, lv, Boolean(pairsNothing)]);
   if (!cache.has(key)) {
     let r;
     try {
-      const c = scanSetup(privacy, g);
+      const c = scanSetup(privacy, g, false, readIds);
+      if (readIds) {
+        const texts = pairingUrls(g, remote, pre, pairsNothing).map(remoteKey);
+        c.pairing = { urls: texts.length > 0 && texts.every((t) => t !== null) ? texts : null, lines: c.idFile.lines };
+      }
       r = Object.assign(computePush(g, refs, remote, pre, c), { notices: c.notices, error: null });
+      if (readIds) {
+        // A field still a hit, and a line that is not malformed: say why no line paired it.
+        if (c.idFile.lines.length > 0 && r.hits.some((h) => h.person !== undefined)) {
+          c.notices.push(c.pairing.urls
+            ? `no line of ${IDENTITIES_SHOWN} pairs an author, committer or tagger hit with every place this push lands (${c.pairing.urls.join(', ')})`
+            : `no line of ${IDENTITIES_SHOWN} can pair an author, committer or tagger hit: this push has no place the scan reads ` +
+              '(a URL or path on the line, send-pack, --no-remote, or a push URL that is not read as one place)');
+        }
+        r.pairing = { urls: c.pairing.urls, malformed: c.idFile.malformed.slice() };
+      } else r.pairing = null;
+      r.paired = c.paired;
     } catch (e) {
       if (!(e instanceof ScanError)) throw e;
-      r = { commits: 0, hits: [], notices: [], error: e.message };
+      r = { commits: 0, hits: [], notices: [], error: e.message, pairing: readIds ? { urls: null, malformed: [] } : null, paired: 0 };
     }
     cache.set(key, r);
   }
@@ -812,7 +1011,7 @@ function scanMessage(text, file, privacy, g) {
   return { lines: all.length, hits, notices: c.notices, error: null };
 }
 
-module.exports = { scanPush, scanText, scanMessage, listPush, pushSources, pushRemote, gitRead, context, shown, ScanError };
+module.exports = { scanPush, scanText, scanMessage, listPush, pushSources, pushRemote, gitRead, context, shown, ScanError, remoteKey, identityLines };
 
 // ---------- CLI ----------
 const USAGE = 'usage: node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json | --list] [<ref> ...] | ' +
@@ -841,8 +1040,11 @@ function parseArgs(argv) {
 
 // The scan's line in the deny log (ADR 0036 item 7). The file as git-guard's denyLogFile resolves
 // it, kept here so the guard's own log never depends on this module loading.
+// On Windows a HOOK_DENY_LOG of nul or /dev/null, in any case, is the null device, as the guard maps
+// it: Node opens a relative nul as a file of that name in the working directory.
 function denyLogFile() {
-  if (process.env.HOOK_DENY_LOG) return process.env.HOOK_DENY_LOG;
+  const named = process.env.HOOK_DENY_LOG;
+  if (named) return process.platform === 'win32' && /^(nul|\/dev\/null)$/i.test(named) ? os.devNull : named;
   const home = process.env.HOME || process.env.USERPROFILE;
   return home ? path.join(home, '.claude', 'git-guard-denials.jsonl') : null;
 }
@@ -857,7 +1059,7 @@ function logRun(mode, r) {
       entry.classes = {};
       for (const h of r.hits) entry.classes[h.class] = (entry.classes[h.class] || 0) + 1;
     }
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (file !== os.devNull) fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
   } catch (_) { /* dropped */ }
 }
@@ -941,7 +1143,7 @@ function main() {
     if (!(e instanceof ScanError)) throw e;
     return emit({ notices: [], hits: [], error: e.message }, o.json, mode);
   }
-  const r = scanPush(g, refs, remote, privacy, pre);
+  const r = scanPush(g, refs, remote, privacy, pre, loaded.policy.git.refusals);
   return emit({ count: r.commits, unit: 'commits', hits: r.hits, notices: r.notices, error: r.error }, o.json, mode);
 }
 

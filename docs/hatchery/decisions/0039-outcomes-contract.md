@@ -66,6 +66,62 @@ section subcommands' options are read before the names; and a `GIT_CONFIG_COUNT`
 `GIT_CONFIG_KEY_n` named in any spelling but a Bash `NAME=value` word that opens its command, or an
 `export`'s, refuses rule 14 at every level.
 
+Amended 2026-12-12, before P7's build, from a check of its premises: section 3 is rewritten
+fail-closed, with its required cases in section 9, its log line in section 7 and its pass in
+section 8. The first wording rested on three things that are false:
+- `git remote get-url --push` names where a push goes. It prints the first of several URLs, and a
+  push goes to each;
+- every push has a remote to read. A push to a URL or a path has none, and `send-pack <name>`
+  writes a directory of that name;
+- six edits make of a URL the place it lands. `evil.example:x@host.example/acct/repo` is a short
+  ssh form for `evil.example`; `https://a.example?@host.example/acct/repo` goes to `a.example`; and
+  `host.example/acct/../other/repo` lands in `other`.
+
+It also states what the first wording left open: a field that passes is read by neither the
+`identity` nor the `email` class; the file is read at balanced and broad only, in the scan's push
+modes; an unreadable file is a scan error; a prefix has one spelling; an email in angle brackets
+is a malformed line. Every ordinary URL reads as the first wording read it, so every pairing the
+new wording makes, the first made too. One addition accepts nothing: a push that test 2(g) let
+through writes a `paired-identity` pass line (section 7), so that the ADR's count for (g) can be
+read back from the log. The coordinator decided; a tightening takes no critic and no owner's word.
+Two widenings were put to the owner and are not built. The owner declined the first, that strict
+read the file (2026-12-12); the second stays open (section 3, "Decided, the owner's" and "Open, the
+owner's").
+
+The review of P7's build, the same day, tightened it again where the text still named a place git
+does not push to. Each of these pairs less than the wording P7 was built from, and none pairs more:
+- a URL's text keeps its `.git`. Dropping it read the host `host.example.git` as `host.example`,
+  and let a line for the directory `team/` pair the repository `team.git` beside it. A prefix that
+  ends in `.git` matches that text alone, and a segment that is `.git` alone is unread;
+- a push pairs only from a plain line (section 3, "A plain line"). A line that sets config, a
+  program or a variable of its own (`-c core.sshCommand=`, `GIT_SSH_COMMAND=`, a proxy) has no
+  URL. What is trusted is the session's environment and the config files git reads, never the
+  push line;
+- `<name>::<address>` is a remote helper's address and is unread, as is any URL holding `::`;
+- a push URL is read as git prints it, untrimmed, so one that git keeps a blank in is unread;
+- on Windows a directory with no drive is unread: Git for Windows reads `/x/...` as drive X and
+  any other `/...` from the directory it is installed in;
+- a written port is kept as written, and the scheme is not part of the text. The reason given for
+  the port said otherwise; the scheme is now listed as trusted;
+- with no remote on the line, the remote is the one git picks, by each key's last value.
+
+So the sentence above, that every ordinary URL reads as the first wording read it, no longer holds
+of a URL written with `.git`: its text keeps the `.git`, and a line written without it no longer
+pairs it. The coordinator decided; a tightening takes no critic and no owner's word.
+
+The fix-check of that build, the same day, replaced the plain line's five conditions by one closed
+form (section 3, "A plain line"). The conditions listed what a line may not bring, and the check
+found the same settings in spellings the list did not hold: a variable set behind a shell keyword,
+or by `declare`, `read`, `eval`, a sourced file or a .NET call; `HOME` and `PATH`, which choose the
+config files git reads and the programs it runs; an alias defined on an earlier line of the
+command; a script block run on another machine. A push now pairs only when the whole line is the
+push alone, or the push after one directory change and one fetch joined by `&&`, written with no
+quote, expansion, redirection or second statement. The form follows no variable and lists no name.
+Against the wording P7 was built from it pairs less and never more. Against the five conditions it
+reads as plain one kind of line they did not: a push one of whose own words is spelled like a
+transport variable (a branch named `no_proxy`), which sets nothing. The coordinator decided; a
+tightening takes no critic and no owner's word.
+
 ## 1. Which class gets which outcome, by level
 
 The outcomes:
@@ -103,6 +159,11 @@ Strict is today's guard plus the judge as a drafter: no fact test runs, and ever
 owner's. Broad differs from balanced in four cells: `word`, the unlisted identity, the tripwire,
 and an unsure judge. It also differs in integration roles. The floor's rows are the same at every
 level (the owner, 2026-12-11).
+
+The row "Author, committer or tagger not listed" is by field, not by class. A field's hit is
+`identity`, and where `privacy.identities` is empty it is `email` on the field's own address;
+test 2(g) passes both (section 3). The `email` row is an address in a message, an added line or a
+file name.
 
 ## 2. Accepted by a fact
 
@@ -687,34 +748,373 @@ directory, git failing, or a file unreadable. A pass writes a log line (section 
 ## 3. The identities file
 
 The file is `~/.claude/privacy-identities.txt`, the owner's alone. It is edited from the main
-session after asking, as the user allow file is, and an absent file means no lines. At broad,
-`--allow` also appends a judged line (5.2). Format: one entry per line, `#` starts a comment, blank
-lines are ignored:
+session after asking, as the user allow file is. At broad, `--allow` also appends a judged line
+(5.2). `~` is `HOME`, else `USERPROFILE`, as for the other owner files; with neither set the file
+is absent.
+
+The invariant: a field passes only when the owner's file pairs that name and that address with
+every place this push lands, as git itself names the place. A URL the scan cannot read as one
+place pairs with nothing.
+
+**When it is read.** In the scan's push modes only (the default form, `--pre-push`, and the scan
+rule 20 runs), at balanced and broad. The level is the one the scan's privacy section comes with:
+the CLI's own policy (`git.refusals`; no key reads balanced), and for rule 20 the pushed
+repository's (`pushedPolicy`). At strict the file is not opened: no line passes a field, no notice
+names it, and an unreadable file is no error. `--text`, `--message` and `--list` never open it.
+Where it is read, it is opened once for the scan, when the never and allow files are, whether or
+not a field is a hit. Absent is no lines. Unreadable (a directory, no permission) is a scan
+error: exit 2, `cannot read ~/.claude/privacy-identities.txt (<code>)`.
+
+**Lines.** UTF-8; a leading byte-order mark is dropped; lines end in LF or CRLF and are numbered
+from 1, skipped lines counted. A line is trimmed. An empty line and a line whose first character
+is `#` are skipped; a `#` anywhere else is text. Every other line is three parts, split at runs of
+spaces and tabs:
 
 ```
-<remote prefix> <Name> <email>
+<prefix> <Name> <email>
 github.com/<account>/ <Name> <address>
 ```
 
-The prefix is the first field. The email is the last field and must hold one `@`. The name is
-everything between them, trimmed. A line with fewer than three fields, or with a `*` anywhere in the
-prefix, is malformed: the scan prints a notice naming the line number (never the line) and ignores
-that line.
+The prefix is the first field and the email the last. The name is everything between them,
+trimmed, its inner blanks as written. A line is malformed when:
+- it holds a control character other than a tab (a file saved as UTF-16 holds a NUL in every
+  line);
+- it has fewer than three fields;
+- its email does not hold exactly one `@`, or holds `<` or `>`;
+- its prefix, with `/` for each `\`, holds `*`, `://`, `::`, `@`, `?`, `#` or `%`, has a segment
+  that is `.`, `..` or `.git`, or is empty once its trailing `/` are dropped (step 8 below).
 
-The push's remote URL comes from `git remote get-url --push <remote>`, or from pre-push's second
-argument. It is normalised as follows:
-- drop the scheme;
-- drop credentials (`user@`, `user:pass@`);
-- turn `git@host:path` into `host/path`;
-- lower-case the host;
-- use `/` for `\`;
-- drop a trailing `.git` and a trailing `/`.
+The scan ignores a malformed line and prints one notice naming the numbers of the malformed lines
+(the first ten and a count of the rest), never their text. The other lines stand.
 
-A line matches when the normalised URL equals the prefix less its trailing `/`, or starts with the
-prefix followed by `/`. An author, committer or tagger field passes when some matching line has the
-same name and the same email; the email is compared case-insensitively. Otherwise the field is
-judged as before (ADR 0036 item 6). The second account stays a hit on remotes no line pairs it with.
-Text and message modes have no fields to pass.
+A prefix is written as the scan writes a place: `host/path/`, `host:port/path/`, or an absolute
+directory. It is read with `/` for each `\` and every trailing `/` dropped (step 8); a `.git` is
+kept, as in a URL's text. Unless it starts with `/`, the text before its first `/` is lower-cased
+(the whole prefix when it holds none): a host, or a drive letter. A prefix is read the same on
+every platform. One that starts with a single `/` matches no URL on Windows, where no such URL is
+read.
+
+**The place a push lands, as text** (`remoteKey(url)`, one exported function of
+`privacy-scan.js`, giving the text or null; 5.2's `--allow` writes its prefix with it). A URL is
+read in one of four shapes. Any other URL is unread. "On Windows" is the platform the scan runs
+on.
+
+| Shape | Read when | Its text |
+|---|---|---|
+| Scheme | it starts `https://`, `http://`, `ssh://` or `git://`, in lower case | the host, `:port` when one is written, `/`, the path |
+| Short ssh | it holds no `://`, a `:` stands before any `/`, and on Windows it does not start with a letter and `:` | the host, `/`, the text after the first `:` as written |
+| Directory | elsewhere than on Windows, it starts with `/`; on Windows, it starts with `//` or `\\` (a share) | the path, on Windows with `/` for each `\` |
+| Drive, on Windows only | it starts with a letter, `:`, and `/` or `\` | the path with `/` for each `\`, its drive letter lower-cased |
+
+On Windows a URL that starts with a single `/` or `\` has no shape and is unread.
+
+The steps, in this order:
+1. The shape is found by the table, the rows tried in order. A URL of no shape is unread. The URL
+   is read as it is given: nothing is trimmed from it first.
+2. Unread when the URL is empty or holds a blank, a control character, `?`, `#`, `%` or `::`, or,
+   in the scheme and short ssh shapes, a `\`.
+3. The authority: in the scheme shape, the text between `://` and the first `/` after it (the
+   rest of the URL when there is none); in the short ssh shape, the text before the first `:`.
+   The two directory shapes have none, and go to step 7.
+4. An authority with more than one `@` is unread. The text up to and including its `@` is
+   dropped.
+5. What is left is the host, lower-cased, and in the scheme shape an optional `:` and one or more
+   digits, which are kept as written. The host is letters, digits, `.` and `-`, and starts and
+   ends with a letter or a digit. Anything else is unread: a bracket, a leading `-`, an empty
+   host, a `:` with no digits or with anything but digits after it.
+6. The path: in the scheme shape, the text after the authority's `/` (empty when there is none);
+   in the short ssh shape, the text after the first `:`, a leading `/` kept (`host.example:/srv/x`
+   reads `host.example//srv/x`).
+7. Unread when a segment of the path, split at `/`, is `.`, `..` or `.git`, in every shape.
+8. The text is put together as the table says and every trailing `/` is dropped. Nothing else is:
+   a `.git` stays as written, at the end of a path and of a host alike. A text that is then empty
+   is unread.
+
+Path case is kept, in every shape.
+
+**The URLs of a push.**
+- `--pre-push`: its second argument, alone and as given.
+- The default form and rule 20, for a push to a named remote: every line of `git remote get-url
+  --push --all <remote>`, read in the scan's own context. The output is split at LF or CRLF and
+  an empty line is dropped; no line is trimmed, so a URL that git keeps a blank in is unread
+  (step 2). When that command fails or prints nothing, the push has no URL.
+- With no remote on its line, the remote is the one git picks: `branch.<current>.pushRemote`,
+  else `remote.pushDefault`, else `branch.<current>.remote`, else `origin`. Each key is read as
+  `git config --get` gives it: the last value set across git's files, as 2(b)'s part 3 reads
+  config. A key set in the global config and again in the repository's has the repository's
+  value, and a key set twice in one file has the second.
+- None: a push with no named remote (a URL or a path on the line, `--no-remote`); every
+  `send-pack`; and, in rule 20, a push whose line is not plain (below). `pushRemote` already
+  gives null for the first. Rule 20 tells the scan of the other two with one mark.
+
+**A plain line.** Rule 20 gives the scan a push's URLs only when the push's line is plain. The
+place is read from the config files git reads and from the session's environment, never from the
+line. So the test does not look for what a line might bring. It accepts one closed form, and
+every other line is not plain, whatever it holds and whether or not it would move the push. The
+line is the whole command text the hook is handed, read in the tool's dialect.
+
+```
+[cd <dir> &&] [git <globals> fetch <words> &&] git <globals> push <words>
+```
+
+A line is plain when the three parts below all hold. Part 1 reads the text and part 2 the
+parser's list. Each is asked on its own, so a line is plain only when both readings find the
+form.
+
+1. **The text.**
+   - Every character is an ASCII letter, a digit, a blank (U+0020), one of `_`, `-`, `.`, `/`,
+     `:` and `=`, or an `&` that is one of a pair `&&`. In PowerShell `\` is allowed too.
+   - It holds one `&&` for each command part 2 lists but the last.
+   - In PowerShell, no word starts with one `-` (not two) and holds a `.`. Windows PowerShell
+     hands a native program `-u.x` as the two words `-u` and `.x`.
+
+   So the text holds no line break, tab, quote, `$`, backtick, `;`, `|`, `<`, `>`, `#`, `*`, `?`,
+   `~`, `!`, `,`, `%`, `@`, `+` or `^`, no parenthesis, brace or bracket, and in Bash no `\`. No
+   word is quoted, escaped, expanded or matched against file names, and the words between the
+   blanks are the words the shell hands over.
+2. **The commands.** The commands the line runs, as `commandsOf` lists them, are these and no
+   other, in this order: at most one directory change, at most one fetch, and the push. Each of
+   them:
+   - is written on the line itself (not held text) and stands at the top level (the parser's
+     `nested` is unset);
+   - has no redirection (`redirected`), and the line has none that stands without a command word
+     (`bareRedirect`);
+   - follows no call or dot operator (PowerShell's `call` and `dot`);
+   - has every word visible (no `opaque` word and no `unsure` one);
+   - is followed by `&&` when it is not the push. The push is followed by nothing (its `after`
+     is absent).
+
+   The directory change is one in the form of 2(d), part 3. The fetch is a git command that
+   meets part 3 below and that test 2(b) accepted for this push.
+3. **The git commands' own words**, the push's and the fetch's alike.
+   - The command word is the command's first word, and is exactly `git` or `git.exe` in lower
+     case. A word before it (`NAME=value`, `env`, `sudo`, `command`, `time`, a wrapper, a shell
+     keyword) is not plain, and neither is a path to git.
+   - It has one reading, and no global option other than `-C`, `--git-dir`, `--work-tree` and
+     `--no-pager`. The first three choose the repository, and the scan follows them, so each
+     value passes the path test of 2(d), part 3, as a path git resolves. `-c`, `--config-env`
+     and `--exec-path` are not plain, whatever the key.
+   - The push has no option that is, or abbreviates, `--receive-pack` or `--exec`, compared as
+     the read-only list compares its options (`RUNS_OR_WRITES`). A fetch's options are 2(b)'s
+     to refuse.
+
+The form has no rule about variables and no list of names. A line in it runs a directory change
+(`cdForm`), `git fetch` and `git push` and nothing else, and none of the three sets a variable, defines a name or picks
+a machine. So `HOME`, `XDG_CONFIG_HOME`, `PATH`, `USERPROFILE`, a proxy and the transport
+variables need no mention, and neither does any spelling that sets one.
+
+Not plain, among every other line:
+- a statement after the push, or a `;`, a newline, `||`, `|` or a lone `&` where the form has
+  `&&` (`git push origin main; FOO=1`);
+- any command beside the push other than the one directory change and the one fetch, a
+  read-only one included (`git status && git push origin main`, `echo x && ...`), and those two
+  in another order or twice;
+- an assignment, an `export`, `declare`, `read`, `eval`, `source` or `alias` command, a shell
+  keyword (`if`, `then`, `for`, `!`, `time`), a function definition;
+- a subshell, a brace group, a PowerShell script block or call operator, a substitution;
+- a redirection of any kind, `2>&1` and the null device included, a pipe, a comment;
+- a quoted word, in either quote, and a word holding a character part 1 does not allow.
+
+Why the text is read as well as the parser's list. The parser hands the guard words with their
+quotes removed and does not say what was quoted, so it cannot tell a word the shell expands
+(`mai?`, `~x`, in PowerShell `--%` and an array's `,`) from the same characters as data. It reads
+a shell keyword as a word, skips a comment, joins a continued line, and lists nothing for an
+empty substitution. A text made only of part 1's characters has none of these, in either shell.
+
+Why `&&` alone: the push then runs only when the directory change succeeded, so it runs in the
+directory the scan read. After a `;` or a newline it runs wherever a failed `cd` left it.
+Windows PowerShell 5.1 has no `&&` and runs no part of such a line; there the forms are the push
+alone and `git -C <dir> push`.
+
+Why no redirection: the parser's `redirected` does not tell `2>&1` from an input or a heredoc,
+and the tool shows both streams without it.
+
+The config keys that move a push are not listed, because the list is open and one key brings in
+the rest: `core.sshCommand`, `ssh.variant`, `core.gitProxy`, `http.proxy`, `http.<url>.proxy`,
+`http.curloptResolve`, `http.extraHeader`, `remote.<r>.proxy`, `remote.<r>.vcs`,
+`remote.<r>.receivepack`, `url.<base>.insteadOf`, `url.<base>.pushInsteadOf`,
+`protocol.<name>.allow`, and `include.path`, which reads any of them from a file. A
+`-c remote.<r>.pushurl=` is not plain either, though the scan could read it: one rule, no key
+list.
+
+When a push has no URL because its line is not plain, rule 20's fields-only advice says so, and
+that an identity the file pairs is pushed from a plain line. It gives the form, as
+`git push <remote> <branch>` on a line of its own with nothing quoted, and names no value from
+the line.
+
+The scan's CLI has no line. The default form and `--pre-push` read the environment they are
+started in as the session's: an agent's push reaches git's hook only after rule 20, and a line the
+owner types is the owner's.
+
+**The test.** A line matches a URL when the URL's text equals the line's prefix, or, for a prefix
+that does not end in `.git`, starts with the prefix and a `/`. So `host.example/acct` matches
+`host.example/acct/repo.git` and neither `host.example/acct-two/repo` nor `host.example/acct.git`;
+and `host.example/acct/repo.git` matches that text alone, not `host.example/acct/repo` and nothing
+below it. A field (author, committer or tagger) passes when the push has at
+least one URL, every URL is read, and for every URL some matching line holds the field's name,
+exact after a trim, and its email, compared case-insensitively. Different URLs may be matched by
+different lines. A field that passes is given to neither the `identity` class nor the `email`
+class. Every other field is judged as before (ADR 0036 item 6), an empty `privacy.identities`
+included: the file never switches the `identity` class on. The second account stays a hit on
+remotes no line pairs it with. Text and message modes have no fields to pass, and an address in a
+message or an added line is judged as before, whoever is paired.
+
+**Notices** (the CLI's stderr; wording not promised), only where the file is read. None holds a
+line's text, a name or an address.
+- The malformed lines' numbers.
+- When a field is still a hit and the file holds a line that is not malformed: that no line
+  pairs it with this push, with the push's URLs as text; or that the push has no URL the scan
+  reads.
+
+A machine with no file, or an empty one, gets no notice it did not get before.
+
+**The result.** Rule 20 prints no notice of the scan, so `scanPush`'s result carries the same
+facts for its advice. Neither key is in `--json`, and the scan's own log line does not change.
+- `pairing`: null at strict. Otherwise `{ urls, malformed }`. `urls` is the list of the push's
+  URLs as text when it has at least one and every one is read, and null otherwise. `malformed` is
+  the list of the malformed lines' numbers, empty when there are none or the file is absent.
+- `paired`: the number of fields a line passed, each field of each commit or tag counted once; 0
+  at strict.
+
+Why each of these:
+- A push goes to every push URL, and `get-url --push` prints only the first.
+- Git hands `pre-push` the URL it is about to use, after `insteadOf` and `pushInsteadOf`, once
+  for each URL, and also when the push names no remote.
+- `send-pack <name>` writes the directory `<name>`, whatever remote has that name.
+- Git's HTTP client removes `..` and `%2e%2e` segments before it asks, and an ssh server resolves
+  them: the text would start with one account's prefix and land in another's.
+- For that client `?` and `#` end the host. Text after them that looks like `@host/path` is not
+  where the push goes.
+- With a `\` before an `@`, git took everything up to the `@` as credentials.
+- In the short ssh form the host ends at the first `:`. An `@` after it is part of the path.
+- A written port is kept as written, a scheme's own included (`host.example:443` is not
+  `host.example`): a line pairs a host's URLs that write no port, or those that write one port,
+  never both. The short ssh form has none (`host.example:2222/x` is the path `2222/x`).
+- The scheme is not in the text. `https://`, `http://`, `ssh://`, `git://` and the short form of
+  one host read alike, so a line for a host pairs it at each scheme's default port. A line names
+  a host as its owner knows it, and one forge answers https and ssh under one name; that the
+  services of one name are one owner's is trusted (below).
+- A `.git` is kept. `host.example.git` is another host than `host.example`, and `team.git` is a
+  repository beside the directory `team/`, not below it: dropped, the text of one place equals or
+  starts the text of another. A prefix that ends in `.git` names one repository, so it matches
+  that text alone. A segment that is `.git` alone is the inside of the repository above it, which
+  has that text already.
+- `<name>::<address>` is run by the program `git-remote-<name>`, which sends the push where it
+  likes. Any `::` is unread, so that no reading of where the name ends is needed.
+- Nothing is trimmed: git keeps a blank that a config value quotes, and pushes to the URL with
+  it.
+- On Windows a directory with no drive is not one place. Git for Windows hands a local path to
+  its shell, which reads `/x/...` as drive X and any other `/...` from the directory Git is
+  installed in, and a `\...` path is read from the current drive.
+- A plain line: the scan reads the URL the config gives, and the transport then goes where the
+  line's own setting sends it. What the session started with and what the config files hold are
+  the owner's; the push line is the agent's. The test is a closed form because a list of what a
+  line may not hold is never whole: a shell has more ways to set a variable than a list has
+  rows, and the names that matter are not only the transport's (`HOME` chooses the global config
+  file, `PATH` the `ssh` git runs).
+- Path case is kept: a server may hold `Acct` and `acct` apart. A forge that folds case refuses a
+  line written in another case.
+- A URL with a blank is unread because no prefix can hold one: a line is split at blanks.
+- A prefix has one spelling because the refusal gives the text to write. A pasted URL, or an
+  email in angle brackets, would otherwise be a line that never matches, in silence. So would
+  every line of a file saved as UTF-16, which Windows PowerShell's `>` writes.
+- An unreadable file is an error, as the never and allow files are: a failure is never a pass,
+  and "treated as empty" would hide the cause of the refusal that follows.
+- Strict runs no fact test (section 1).
+
+Observed with git 2.56.1 on Windows:
+- A remote with two push URLs: `get-url --push` prints the first, `--all` both, and a push runs
+  `pre-push` twice, each time with one of them as its second argument. Two `url` values and no
+  `pushurl` behave the same.
+- `get-url --push` prints a URL with `insteadOf` and `pushInsteadOf` applied, and adds a
+  `-c remote.<r>.pushurl=` given on the line. A remote with no `url` prints its own name.
+- `git push <path> main`: the hook's two arguments are both the path.
+- `git send-pack named main`, with a remote `named` and a directory `./named`, wrote the
+  directory.
+- `http://<h>/acct/../other/repo.git` and the same with `%2e%2e` asked the server for
+  `/other/repo.git`. `http://<h>?@x.example/acct/repo.git` and the same with `#` went to `<h>`.
+  `http://x.example\acct\@<h>/z.git` went to `<h>`.
+- `evil.example:x@host.example/acct/repo.git` ran ssh for `evil.example` with the path
+  `x@host.example/acct/repo.git`.
+- `ssh://git@host.example:2222/acct/repo.git` ran ssh with `-p 2222`; `host.example:2222/acct/repo`
+  asked for the path `2222/acct/repo`; `host.example:/acct/repo` for `/acct/repo`.
+- A trailing `/` after `.git` is dropped before the request.
+- `SSH://` is no transport. `c:/x/y.git` and `c:x/y.git` are local paths on Windows.
+
+Observed in the review of P7's build and the amendment that followed it, same git:
+- With `origin` at the bare directory `<d>/team.git` and a line under `<d>/team/`, the wording
+  that dropped `.git` paired the push, and the push wrote `<d>/team.git`.
+- `git ls-remote foo::bar/x` ran `git-remote-foo`, and `host.example::acct/repo` ran
+  `git-remote-host.example`.
+- A `pushurl` set with a leading blank is printed by `get-url` with the blank.
+- `git ls-remote /x/none/y.git` named `X:/none/y.git` in its error, and `/none/y.git` named that
+  path under the directory Git is installed in. `\none\y.git` and `//localhost/none/y.git` were
+  named as written.
+- `remote.pushDefault` set to `origin` in the global config and to `other` in the repository's:
+  a bare `git push` went to `other`. `branch.main.pushRemote` set twice in one file: to the
+  second.
+- By reading, not run to the end (no ssh server): `git -c core.sshCommand=<x> push origin main`
+  hands the push to `<x>` while `get-url` prints `origin`'s URL unchanged.
+
+Observed in the fix-check of that build and the amendment that followed it (Bash 5.3 on Windows,
+Windows PowerShell 5.1; PowerShell 7 was not run):
+- `builtin export HOME=<d>`, `command export HOME=<d>`, `declare`, `readonly`, `printf -v`,
+  `read`, a `for` variable and `eval` each changed the `HOME` the next `git config --global`
+  read, and `PATH+=` the `PATH` a child saw. With `HOME` moved, git read the `pushInsteadOf` of
+  the config file there.
+- In the harness's Bash tool an alias defined on one line of a command was expanded on a later
+  line of it. One defined and used on the same line was not.
+- The parser lists `if true; then HOME=<d>; fi` as commands whose first words are `if`, `then`
+  and `fi`; reads `git push origin main,--receive-pack=x` (PowerShell) and `git push origin
+  main -*` (Bash) as one command of bare words; and lists nothing and sets no mark for a
+  comment, a continued line or `<()`.
+- Windows PowerShell handed a native program `-u.x` as `-u` and `.x`, `-C..` as `-C` and `..`,
+  and `-c.x=y` as `-c` and `.x=y`; `--exec.=x` and `--work-tree=C:/x/.w` as one word each;
+  `main, b` as `main` and `b`; and after `--%` the rest unparsed, with `%OS%` replaced by its
+  value. It ran no part of `echo a && echo b` (a parse error).
+
+Trusted, not read:
+- name resolution, a proxy, the ssh program and its config, and every transport setting in the
+  config files git reads (the keys listed under "A plain line"), as the session's environment and
+  those files give them. A `Host` alias is the host the URL names, and a line is written for the
+  alias. None of this is trusted from the push line (a plain line);
+- what the words `git` and the directory change's word (`cd`, `pushd`, and in PowerShell `chdir`,
+  `Set-Location`, `sl`: the 2(d) part 3 form, `cdForm`) run in the session's shell: an alias, a
+  function or a `PATH` the session started with. A plain line can define none of them;
+- the scheme and its default port: that the https, http, ssh and git services of one host name
+  are one owner's;
+- what the server does with the path: a forge's redirect for a renamed or moved repository, an
+  empty segment (`acct//repo`), and on a plain ssh server the difference between `host:acct/x`
+  and `ssh://host/acct/x`, which read the same here;
+- a link inside a directory path;
+- `--pre-push` run by hand with a URL of the caller's choosing: git's own hook and rule 20 are the
+  gates, and the pusher's check runs the default form;
+- what a command wrote before the push runs, on an earlier line or in another call (the
+  repository's config, the owner's files, a shell's startup file): the guard reads the line, not
+  what ran (ADR 0018). A plain line itself runs nothing before the push but a directory change
+  (`cdForm`) and a fetch test 2(b) accepted;
+- the file itself: no hook stops an agent writing it, as for the user allow file.
+
+Deferred, the over-refusals: a URL that writes its default port; a line written without `.git`
+for a remote written with it, and the reverse; a host-wide line for a host whose name ends in
+`.git`; a repository addressed by its own `.git` directory; a path holding `::`; credentials or a
+path holding `%`; a path holding a blank; a forge that folds case, and a Windows directory written
+in another case; on Windows a directory with no drive; a bracketed host; `file://` and
+`git+ssh://`; a relative path; a push with no named remote; a push line that is not plain (a
+quoted word, `2>&1`, a pipe, `;` for `&&`, any command beside the push but the one directory change and the
+one fetch, a path holding a blank or `~`, a refspec holding `~`, `^`, `+` or `@`); a prefix
+pasted as a URL; an email in angle brackets. Revived when an owner reports a remote that
+cannot be paired.
+
+Decided, the owner's: strict does not read the file ("strict should not read the identities
+file", the owner, 2026-12-12). At strict a yes to "may this identity publish here" goes in the
+repository's tracked `privacy.identities`, which passes the identity on every remote of that
+repository.
+
+Open, the owner's (asked 2026-12-12; not built, and a yes is a widening amendment of its own):
+- Whether a paired identity's own address passes in a `Signed-off-by:` or `Co-authored-by:` line
+  of a commit whose fields a line passed. As built it is an `email` hit, so `git commit -s` under
+  an identity that only the file pairs is refused for its trailer.
 
 ## 4. The judge
 
@@ -777,12 +1177,14 @@ Text and message modes have no fields to pass.
    - `identity` (an author, committer or tagger not listed), at broad only: one line of section 3's
      format, `<prefix> <Name> <email>`, appended to `~/.claude/privacy-identities.txt` if absent.
      - The name and the email are the hit's `match`, split at its last ` <`.
-     - The prefix is the push URL of this repository's remote, normalised as in section 3, with a
-       trailing `/`. The line pairs the identity with this repository alone, never with an account.
+     - The prefix is the push URL of this repository's remote as section 3 reads it (`remoteKey`),
+       with a trailing `/`. The line pairs the identity with this repository alone, never with an
+       account.
      - The remote is the one a push from this clone goes to, as the scan's push mode picks it
        (`pushRemote`), or the one `--remote <name>` names. A remote with several push URLs gets one
-       line for each.
-     - With no named remote to resolve, the entry is refused.
+       line for each (section 3, "The URLs of a push").
+     - With no named remote to resolve, with a push URL section 3 does not read, or with one whose
+       text no prefix can hold (an `@` in its path), the entry is refused.
 
    It refuses an entry, printing `refused <class> <path>:<line>: <reason>` and never the match, when:
    - the class is not `email`, `host` or `home`, nor, at broad, `word` or `identity`;
@@ -880,12 +1282,12 @@ unlisted identity by ADR item 6's second path.
 ## 7. The log
 
 - Every guard line gains `outcome`: `refused` or `passed`.
-- A pass line is written for tests 2(b) to 2(f) and carries:
+- A pass line is written for tests 2(b) to 2(g) and carries:
   - `rule`;
-  - `test`: `fetch-readonly`, `hook-active`, `clean-tree`, `reachable`, `config-read` or
-    `config-file`. Of test 2(d), `clean-tree` is the name for rules 5, 6, 7, 8, 16 and 17 and
-    `reachable` the name for rule 9; `config-read` is rule 19's (2(e)); `config-file` is rule
-    14's (2(f));
+  - `test`: `fetch-readonly`, `hook-active`, `clean-tree`, `reachable`, `config-read`,
+    `config-file` or `paired-identity`. Of test 2(d), `clean-tree` is the name for rules 5, 6, 7,
+    8, 16 and 17 and `reachable` the name for rule 9; `config-read` is rule 19's (2(e));
+    `config-file` is rule 14's (2(f)); `paired-identity` is rule 20's (2(g), section 3);
   - `sub`, `caller`, `dialect` and `hash`;
   - `session` (`session_id`) and `toolUseId` (`tool_use_id`) from the payload, when present.
 - One pass line is written for each git word a test accepted, however many readings the word has
@@ -896,6 +1298,14 @@ unlisted identity by ADR item 6's second path.
   the order the rules are tried. Test 2(f) is of the line: a line it accepts writes one
   `config-file` line, with `rule` 14 and the `sub` of the line's first git word, however many git
   words and assignments it holds.
+- Test 2(g) is the scan's, and rule 20 writes its line. A push the scan passed, in which a line
+  of the identities file passed at least one field (the result's `paired` is 1 or more), writes
+  one `paired-identity` line with `rule` 20 and `sub` `push`, however many fields and commits
+  were paired. It stands beside the push's `fetch-readonly` line when 2(b) also let the push
+  through: the one git word then writes two lines, told apart by `test`. A push with hits writes
+  no pass line, paired fields or not; its refused line is today's (`test` `hits`, `classes`). The
+  scan run as a CLI or as the `pre-push` hook writes none, so the log counts (g) for pushes the
+  guard saw. No line holds a name, an address, a prefix or a URL.
 - A refusal of rules 5 to 9, 16 and 17 after test 2(d) was asked carries `test` (`clean-tree` or
   `reachable`) and `why`: `words`, `line`, `state` or `probe` (2(d), "What follows the test"). At
   strict, and for rule 9 under a `git.branchDelete.branches` list, the test is not asked and the
@@ -978,8 +1388,102 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
    - The harness sets `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` in the guard's own environment
      to fixture files for every 2(f) case, so part 4 never reads the machine's config. It writes
      the fixtures that hold a NUL byte, exceed 64 KB or are UTF-16; none is checked in.
-7. **P7, the identities file (3).** The scan's reader and notices; rule 20's fields-only advice
-   names the file; the scan's spec, identity section.
+7. **P7, the identities file (3).** The scan's spec, hook specs row 20, and section 9's required
+   cases for section 3. The pass builds test 2(g) and nothing of sections 4 and 5: no `--allow`
+   line, no judge.
+   - `privacy-scan.js`:
+     - `remoteKey(url)`, exported: section 3's shapes and steps, the text or null.
+     - The file's reader, which keeps line numbers (`literalFile` drops them and is not used). It
+       runs where a push scan's context is built, at balanced and broad, and never for `--text`,
+       `--message` or `--list`. Its parse is one exported function, `identityLines(text)`, giving
+       `{ lines: [{ n, prefix, name, email }], malformed: [<n>] }` with each prefix as read and
+       each email lower-cased.
+     - `scanPush` takes two more arguments, both kept in its cache key: the level (rule 20 hands
+       it `pr.refusals`, the CLI its policy's `git.refusals`), and whether the invocation pairs
+       nothing: a `send-pack`, or a push whose line is not plain (rule 20 alone says so; the CLI
+       never does).
+     - The push's URLs: `pre.url` alone under `--pre-push`; else every line of `git remote
+       get-url --push --all <remote>` in the context `g`, untrimmed; none when `remote` is null
+       or rule 20's mark is set.
+     - `pushRemote` reads `branch.<current>.pushRemote`, `remote.pushDefault` and
+       `branch.<current>.remote` by their last value (section 3, "The URLs of a push").
+     - `personHits` asks section 3's test before either class, and a field that passes adds no
+       hit.
+     - The two notices of section 3.
+     - The result gains `pairing` and `paired`. `--json`, the `HIT` lines, the last line, the
+       exit codes and the scan's own log line do not change.
+     - `denyLogFile` takes the guard's null-device mapping: on Windows a `HOOK_DENY_LOG` of `nul`
+       or `/dev/null`, in any case, is `os.devNull`. Today the scan writes a file named `nul` in
+       the working directory for the first, and `\dev\null` on the current drive for the second
+       when its parent is not Git Bash.
+   - `git-guard.js`, rule 20:
+     - It hands the scan the pushed repository's level and one mark, set for a `send-pack` and
+       for a push whose line is not plain (section 3, "A plain line").
+     - `plainPush` answers from the line's text (part 1), `commandsOf`'s list with the parser's
+       marks (part 2) and the invocations' words (part 3). It is handed whether test 2(b)
+       accepted the line's fetch. It follows no variable and holds no list of names: what
+       `noteExports` and `decide` kept for the five conditions this form replaced (a command
+       that sets a variable, a word that names a transport variable) is removed, where nothing
+       else reads it.
+     - Its fields-only advice goes by that level. At strict it is today's sentence, unchanged,
+       and does not name the file. At balanced and broad it:
+       - opens as today, with the identities;
+       - says that neither the pushed repository's `privacy.identities` nor a line of
+         `~/.claude/privacy-identities.txt` lists them for this push;
+       - gives the push's URLs as the scan reads them (`pairing.urls`), or, when that is null,
+         says the push has no place the scan reads and offers no line; when the cause is a line
+         that is not plain, it says so, that a paired identity is pushed from a plain line, and
+         what that form is;
+       - says to ask the user, as today, and gives both answers to a yes: for this remote alone,
+         the main session writes the line `<prefix> <Name> <email>` in the file, the prefix
+         being that text or a parent of it; for every remote of the repository, it adds the
+         identity to `privacy.identities`, as today;
+       - names the malformed lines' numbers when there are any (`pairing.malformed`), never
+         their text;
+       - still ends that no agent, brief or hook grant edits either list, and that on a no the
+         commits are re-authored first.
+
+       The judge's route at broad is P8's and P9's; until then broad reads as balanced, and
+       its advice says to ask the user.
+     - It writes the `paired-identity` pass line (section 7): `PASS_TESTS` gains the name, and
+       `notePass` is called where the `fetch-readonly` line is, with the push's word as its key.
+       Rule 20 never runs in the as-if or held readings, so the line is the real invocation's.
+     - A scan error from the file (unreadable) is rule 20's scan-error refusal, as any other.
+   - The scan's spec (`0018-privacy-scan.md`), rewritten in the same commit:
+     - section 2: the `identity` and `email` rows (a field a line of the file pairs with every
+       URL of the push passes both, at balanced and broad); the lifts paragraph, which names the
+       owner's files; the paragraph under the table on a third-party address in a field;
+     - section 3: the file its `cannot` line may name, the two notices, and that the file is read
+       in the push modes only;
+     - section 4: the fields sentence, by level, as above;
+     - section 5: a row for the file (its path, the line format, who reads it), since owners
+       write it by hand and P8's `--allow` appends to it;
+     - section 6: the group `PJ`;
+     - the script's header comment on the owner's files.
+   - Hook specs row 20: its clause that quotes the fields sentence, by level; that a `send-pack`,
+     a push with no named remote and a push whose line is not plain pair nothing; the
+     `paired-identity` pass line beside the row's "one pass line per push".
+   - The agreement's `git.md` list of the owner's files gains the identities file, since the
+     advice hands its path to every refused agent from this pass on. P9 rewrites the same line
+     for `--allow`.
+   - The debug interface, all from a terminal: the scan's default form and `--pre-push` print
+     the notices, with the push's URLs as the scan reads them; `git-guard.js --explain` prints
+     rule 20's advice, or `passed` with `paired-identity`; `remoteKey` and `identityLines` answer
+     from `node -e` with the module required. No flag is added to the scan's CLI.
+   - The harness:
+     - Scan cases take `PJ`, guard rule cases `GO`, log cases `GL`.
+     - Every case runs under a scratch home, so no case reads the machine's file.
+     - Remotes are bare repositories at absolute local directories. URL shapes are put to
+       `remoteKey` in-process and never to git: a made-up host would ask the network or start
+       ssh. A prefix is built from the string its remote was set with, since paths are compared
+       as written.
+     - A scratch root whose path holds a blank, `?`, `#` or `%` is unread by design. The pairing
+       cases then skip with that reason, as GL40 skips off Windows.
+     - GW18 compares today's sentence whole, under whatever level its fixture reads; with no
+       key that is balanced, and its sentence moves. The pass ends with a case for each: today's
+       sentence at strict, the new text at balanced.
+     - The null-device case mirrors GL40 for the scan (`nul` and `NUL`). It does not try
+       `/dev/null`: a scan without the mapping writes `\dev\null` outside the scratch.
 8. **P8, the scan's CLI (5).** `--context`, the fingerprints reader, `--allow`, `--dry-run`,
    `--allow-owner`, the `judged` field, and the `allow` tripwire. The scan's spec, sections 2 to 4.
 9. **P9, the judge's texts.**
@@ -1028,8 +1532,9 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
 - Moved, refused before: the allowed cases above, and the commits of a non-runner subagent under
   the base's policy.
 - The scan:
-  - an identity paired with the remote's prefix passes; the same identity on another remote is a
-    hit; a `*` line is ignored with a notice;
+  - an identity paired with the remote's prefix passes, in a repository with a list and in one
+    with none; the same identity on another remote is a hit; a `*` line is ignored with a notice
+    of its number;
   - `--allow` writes an `email` literal and a `home` fingerprint, refuses a `word` hit, refuses a
     match holding the machine's user name, and refuses an allow over an earlier `owner` verdict;
   - of two `owner` hits in one file, one ruled `lift` and one `keep`, `--allow` writes only the
@@ -1466,6 +1971,251 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
     - no line holds a value, a path or a token;
     - `--explain` prints `passed` with the rule and test for an allowed case, and the deny with
       `rule`, `test` and `why` for a refused one, and writes no log line.
+- Section 3, required, not examples (the amendment of 2026-12-12, before P7, and the one after
+  the review of its build, whose cases are marked "(review)" where they stand alone).
+  - The fixture. `<r>` is a repository with a bare `origin` at the absolute directory `<o>`, one
+    pushed commit by the listed scratch identity, and one outgoing commit whose author and
+    committer are `<A>`: a name of two words and an address the `email` class reads (as PV58a's).
+    `<o2>` is a second bare directory beside `<o>`. `<k>` and `<k2>` are `remoteKey` of `<o>` and
+    `<o2>`. `<home>` is the case's scratch home, and "the file" is
+    `<home>/.claude/privacy-identities.txt`. "A line for `<A>` under `<p>`" is the line `<p>`,
+    `<A>`'s name, `<A>`'s address. The policy lists the scratch identity and sets no level,
+    unless a case names `empty` (no identities) or a level. Scan cases run the default form in
+    `<r>` unless another form is named.
+  - `remoteKey`, called in-process. Read, each giving `host.example/acct/repo`:
+    - `https://host.example/acct/repo`; with `http://`, `ssh://git@` and `git://`;
+    - `https://user:tok@Host.Example/acct/repo/`;
+    - `git@host.example:acct/repo`, `alice@host.example:acct/repo`, `host.example:acct/repo`.
+  - `remoteKey`, read, each giving `host.example/acct/repo.git`, the `.git` kept (review):
+    - `https://host.example/acct/repo.git`; with `http://`, `ssh://git@` and `git://`;
+    - `https://user:tok@Host.Example/acct/repo.git/`, and `https://host.example/acct/repo.git//`;
+    - `git@host.example:acct/repo.git`.
+  - `remoteKey`, read, with the text given:
+    - `ssh://git@host.example:2222/acct/repo.git`: `host.example:2222/acct/repo.git`;
+    - `https://host.example:443/acct/repo`: `host.example:443/acct/repo`; and
+      `ssh://git@host.example:22/acct/repo`: `host.example:22/acct/repo` (review: a written
+      port is kept, a scheme's own included);
+    - `host.example:2222/acct/repo`: `host.example/2222/acct/repo`;
+    - `host.example:/srv/acct/repo.git`: `host.example//srv/acct/repo.git`;
+    - `https://host.example/Acct/Repo`: `host.example/Acct/Repo`;
+    - `https://host.example/acct/repo.git.git`: `host.example/acct/repo.git.git`;
+    - `https://host.example/acct/repo.wiki.git`: `host.example/acct/repo.wiki.git`;
+    - `https://host.example` and `https://host.example/`: `host.example`;
+    - `https://host.example.git`, `ssh://git@host.example.git/` and `host.example.git:`:
+      `host.example.git`; and `host.example.git:acct/repo`: `host.example.git/acct/repo`
+      (review: a host is never shortened);
+    - `https://host.example/team-a.git` and `host.example:team-a.git`: `host.example/team-a.git`
+      (review);
+    - `evil.example:x@host.example/acct/repo.git`: `evil.example/x@host.example/acct/repo.git`;
+    - elsewhere than on Windows, `/srv/git/acct/repo.git/`: `/srv/git/acct/repo.git`; and
+      `/x/team.git`: `/x/team.git`;
+    - on Windows, `C:\work\acct\repo.git` and `C:/work/acct/repo.git/`: `c:/work/acct/repo.git`;
+      and `\\server\share\repo.git` and `//server/share/repo.git`: `//server/share/repo.git`;
+    - elsewhere, `C:/work/acct/repo.git`: `c//work/acct/repo.git` (a short ssh form for the host
+      `c`).
+  - `remoteKey`, unread (null), from the review:
+    - a remote helper's address, and any `::`: `foo::bar/x`, `host.example::acct/repo`,
+      `git@host.example::acct/repo`, `https://host.example/acct/a::b`;
+    - nothing is trimmed: a URL with a leading blank, and one with a trailing blank;
+    - a segment that is `.git` alone: `/work/proj/.git`, `/.git`,
+      `https://host.example/acct/.git`, `https://host.example/.git/x`, `host.example:.git`;
+    - on Windows, a directory with no drive: `/srv/git/acct/repo.git`, `/x/team.git`, `/x`,
+      `\srv\repo.git`.
+  - `remoteKey`, unread (null):
+    - the empty string; a URL with a blank; one with a tab; `/` alone;
+    - `https://host.example/acct/../other/repo.git`, `git@host.example:acct/../other/repo`,
+      `/srv/acct/../other`, `https://host.example/acct/./repo`;
+    - `https://host.example/acct/%2e%2e/other/repo`, `https://host.example/acct/repo?x=1`;
+    - `https://a.example?@host.example/acct/repo`, and with `#` for `?`;
+    - `https://host.example\acct\@evil.example/x.git`, `https://host.example/acct\..\other/repo`;
+    - `https://a@b@host.example/acct/repo`, `x@y@host.example:acct/repo`;
+    - `[host.example]:acct/repo`, `ssh://[::1]/x`, `-oProxyCommand=x:acct/repo`,
+      `https:///acct/repo`, `:acct/repo`, `https://host.example:22a/acct/repo`,
+      `https://host.example:/acct/repo`, `https://host_x.example/acct/repo`;
+    - `file:///srv/x.git`, `git+ssh://git@host.example/acct/repo`, `SSH://host.example/acct/repo`,
+      `ext::sh -c x`, `persistent-https::https://host.example/acct/repo`;
+    - `../repo.git`, `repo.git`, `origin`, `./a:b`; on Windows, `C:repo.git`.
+  - `identityLines`, called in-process, for prefixes no local remote can stand behind. The
+    prefix as read:
+    - `Host.Example/Acct/`: `host.example/Acct`; `HOST.EXAMPLE`: `host.example`;
+    - `host.example:2222/acct/`: `host.example:2222/acct`;
+    - `host.example/acct/repo.git/`: `host.example/acct/repo.git` (review: the `.git` is kept);
+    - `/Srv/Git/`: `/Srv/Git`; `C:\Work\Acct\`: `c:/Work/Acct`; `\\Server\Share\`:
+      `//Server/Share`, on every platform.
+
+    And the line numbers it gives: a file of a comment, a blank line, a good line, a malformed
+    line and a good line gives lines 3 and 5 and the malformed number 4.
+  - The file's lines. Each case holds one line for `<A>` under `<k>/` beside the line it names,
+    and passes (exit 0) with the notice it names:
+    - no notice: comment lines, blank lines, a byte-order mark, CRLF, tabs between the fields; a
+      name of three words (the commit's name the same); a line whose name holds `#`;
+    - a notice with the line's number, and neither the name nor the address in it: a line of two
+      fields; `*` in the prefix; a last field with no `@`; with two; `<` and `>` around the email;
+      a prefix `https://host.example/acct/`; `git@host.example:acct/`; `host.example/acct/../x/`;
+      `/` alone; a line holding a NUL; and, from the review, a prefix `foo::bar/` and a prefix
+      `host.example/acct/.git/`;
+    - twelve malformed lines: the notice names ten numbers and says two more.
+  - With only the malformed line in the file: the push is a hit, and the notice is printed. A
+    file saved as UTF-16 that holds the good line: a hit, and the notice names its lines.
+  - Passing (exit 0), the file holding one line for `<A>` with the prefix: `<k>/`; `<k>`; the
+    parent of `<k>` and `/`; on Windows the same with `\` for `/`, and with the drive letter in
+    upper case; the email in another case.
+  - Passing: under `empty`, the same line (the `identity` class's notice is still printed); an
+    annotated tag pushed whose tagger is `<A>`; the author `<A>` and a committer `GitHub` with its
+    own address, as before; at broad, and with the level set to `balanced`.
+  - A hit (exit 1), with the file as given:
+    - absent, and empty: the hits are today's, and no notice names the file;
+    - a line for `<A>` under `<k2>/`; under `<k>-two/`; under `<k>/` with one letter of a
+      directory's name in another case;
+    - the name in another case; the name with a word more; the name's two words with two blanks
+      between them; another address;
+    - the author's line present and the committer another identity: the hits are the committer's
+      only;
+    - under `empty`, no line: `email` at author and at committer, as PV58a;
+    - the fields paired, and `<A>`'s address in the message (`Signed-off-by:`) and in an added
+      line: `email` at those two, none at the fields;
+    - at strict, the line under `<k>/` present: the hits are today's, and no notice names the
+      file, with a malformed line beside it too;
+    - `--no-remote`;
+    - `origin` with the two push URLs `<o>` and `<o2>`, and a line under `<k>/` only. With a line
+      for each, and with one line under their common parent: passing;
+    - `origin`'s URL set to `short:<name of o>`, with `url.<parent of o>/.insteadOf` set to
+      `short:`, and a line under `short/<name of o>/` (what the URL would read as before git
+      rewrites it). With a line under `<k>/`: passing;
+    - `origin`'s URL set to `<o>/../<name of o>`: the URL is unread.
+  - From the review, the `.git` kept. `<t>` is a fixture like `<r>` whose `origin` is a bare
+    directory `<d>/team.git`:
+    - a hit: a line under `<d>/team/`, and one under `<d>/team` (the sibling: `team.git` is not
+      below `team/`, and is not `team`);
+    - passing: a line under `<d>/team.git/`, under `<d>/team.git`, and under `<d>/`;
+    - `--pre-push origin <d>/team.git/inner`, git's line on stdin: a hit with a line under
+      `<d>/team.git/` (a prefix that ends in `.git` matches that text alone), passing with a
+      line under `<d>/`.
+  - From the review, nothing trimmed and no helper, each with a line under `<k>/`, and the last
+    also with a line under `host.example/`:
+    - `--pre-push origin` with `<o>` behind one leading blank as its second argument: a hit;
+    - `origin`'s `pushurl` set to `<o>` behind one leading blank (git keeps a quoted blank):
+      never passing. It is a hit, or the scan's error where it cannot ask a remote at that text;
+    - `--pre-push origin host.example::acct/repo`: a hit.
+  - From the review, the CLI has no line: the default form started with `GIT_SSH_COMMAND` and
+    `https_proxy` set in its environment, a line under `<k>/`: passing.
+  - With a line that is not malformed and a field still a hit, the notice gives the push's URLs
+    as text; with the unread URL it says the push has none the scan reads.
+  - `--pre-push origin <o2>`, git's line on stdin: passing with a line under `<k2>/`, a hit with
+    a line under `<k>/` only (the argument is read, not the remote's config).
+  - The file a directory: the default form and `--pre-push` exit 2, `cannot read
+    ~/.claude/privacy-identities.txt`, with the outgoing commit by `<A>` and with it by the listed
+    identity. `--text` and `--message` on a file holding `<A>`'s address exit 1 with their hit,
+    and `--list` exits 0, whatever the file is. At strict the default form runs as if the file
+    were absent.
+  - `--text` and `--message` with a good line and a malformed one in the file: the address is a
+    hit and no notice names the file.
+  - `--json` holds the keys it holds today, with a field paired and with none.
+  - Rule 20, as the `pusher`, `git push origin main` in `<r>` unless a line is given:
+    - a line for `<A>` under `<k>/`: allowed at balanced, at broad and with no level;
+    - no file: refused; the advice names the file, gives `<k>`, gives the line's form, and names
+      `privacy.identities`;
+    - a malformed line only: refused; the advice gives its number and not its text;
+    - a hit in an added line beside the unpaired fields: the general advice, as GW19;
+    - at strict, the line present: refused with today's sentence whole, which does not name the
+      file;
+    - the pushed repository strict under a balanced guard: refused. Balanced under a strict
+      guard: allowed (the fixtures of 2(b)'s level cases);
+    - `git push <o> main`, the line present: refused, and the advice says the push has no place
+      the scan reads and gives no line to write;
+    - `git send-pack <o> main` and `git send-pack origin main`, the line present: refused;
+    - `git -c remote.origin.pushurl=<o2> push origin main`: refused with a line under `<k>/` and
+      with a line under `<k2>/`, and the advice gives no line to write (review: the line is not
+      plain; before it, the second was allowed);
+    - the file a directory: refused as a scan error, not as hits; at strict the refusal is the
+      hits', with today's sentence.
+  - Rule 20, from the review, a line that is not plain. The line under `<k>/` is present and the
+    level is balanced. None is allowed. Where rule 20 is the rule that refuses, its advice says
+    the line is not plain, gives no line to write, and holds no value from the line:
+    - `git -c core.sshCommand=ssh push origin main`; with `http.proxy=http://127.0.0.1:9`; with
+      `color.ui=false` (any key);
+    - `git --exec-path=<a directory> push origin main`; and, a global option the form does not
+      name, `git --literal-pathspecs push origin main`;
+    - `git push --receive-pack=git-receive-pack origin main`; with `--exec=`; with `--receive=`;
+    - `GIT_SSH_COMMAND=ssh git push origin main`; with `GIT_SSH`, `GIT_PROXY_COMMAND`,
+      `https_proxy` and `FOO` for the name;
+    - `env FOO=1 git push origin main`; `command git push origin main`; `git` named by a path;
+    - `export GIT_SSH_COMMAND=ssh; git push origin main`; `FOO=1; git push origin main`;
+      `unset FOO; git push origin main`; `set -a; git push origin main`;
+    - in PowerShell: `$env:GIT_SSH_COMMAND = 'ssh'; git push origin main`;
+      `Remove-Item env:FOO; git push origin main`; and a line that sets `GIT_SSH_COMMAND` by a
+      .NET call before the push;
+    - `read GIT_PROXY_COMMAND < <a file>; git push origin main`.
+  - Rule 20, from the fix-check, the closed form. The same fixture, level and checks: none is
+    allowed, and where rule 20 is the rule that refuses, its advice says the line is not plain.
+    `<d>` is an absolute scratch directory written with `/`, and `e.sh` a file the case writes.
+    `...` stands for `git push origin main`:
+    - the text, a statement after the push or a joiner that is not `&&`: `...; FOO=1` (plain
+      before this form); `...;`; `... &`; the line with a newline after it; `cd <r>; ...`;
+      `cd <r> & ...`;
+    - the text, a redirection, a pipe, a comment, a quote: `... 2>&1`; `... > <d>/out.txt`;
+      `... | cat`; `... # note`; `git push origin "main"`; `git push origin 'main'`;
+    - the text, a word the shell expands: `git push origin mai?`; `git push origin ~x`; in
+      PowerShell `git push origin main,x` and `git push origin main --% x`;
+    - the text, a group: `(...)`; `{ ...; }`; `echo $(...)`; `x=$(...)`; in PowerShell
+      `& { ... }`, `Start-Job { ... }` and `& ...`;
+    - the text, a script block run elsewhere (PowerShell): `Invoke-Command -ComputerName h
+      -ScriptBlock { ... }`;
+    - the text, an alias on an earlier line: `alias git='git -c core.sshCommand=ssh'`, a
+      newline, `...`;
+    - the text, a variable set behind a keyword or a builtin, each followed by `; ...`:
+      `if true; then export HOME=<d>; fi`; `if true; then unset HOME; fi`;
+      `for i in 1; do export HOME=<d>; done`; `! export HOME=<d>`; `PATH+=:<d>`;
+      `builtin export HOME=<d>`; `command export PATH=<d>`;
+    - the text, a variable set in another spelling, each followed by `; ...`:
+      `declare HOME=<d>`; `readonly HOME=<d>`; `export XDG_CONFIG_HOME=<d>`;
+      `printf -v PATH %s <d>`; `read -r HOME <<< <d>`; `for PATH in <d>; do :; done`;
+      `trap 'export HOME=<d>' DEBUG`; `eval 'export PATH=<d>'`; `source ./e.sh`; `. ./e.sh`;
+    - the text, in PowerShell, each followed by `; ...`: `$env:PATH += ';<d>'`;
+      `${env:HOME} = '<d>'`; `$env:USERPROFILE = '<d>'`; `New-Item env:HOME -Value <d>`;
+      `[Environment]::SetEnvironmentVariable('HOME', '<d>')`; `iex '$env:HOME="<d>"'`;
+    - the text, in PowerShell, a one-dash word holding `.`: `git push -u.x origin main`;
+    - the commands alone, each a line whose text part 1 passes, followed by `&& ...`:
+      `export HOME=<d>`; `builtin export HOME=<d>`; `declare HOME=<d>`; `HOME=<d>`;
+      `unset HOME`; `set -a`; `source ./e.sh`; `. ./e.sh`; `alias git=echo`; `echo x`;
+      `git status`; in PowerShell `New-Item env:HOME -Value <d>`;
+    - the commands alone, the order and the count: `... && cd <r>`;
+      `cd <r> && cd . && ...`; `git fetch origin && cd <r> && ...`;
+    - the words: `Git push origin main`; `time ...`; `exec ...`; from `<r>`,
+      `git -C ../<name of r> push origin main` and
+      `git --git-dir=../<name of r>/.git push origin main` (a `..` in a path git resolves).
+  - Rule 20, plain lines. Each is allowed with the line under `<k>/`, and `--explain` prints
+    `passed` with `paired-identity`: `git push origin main`; `git -C <r> push origin main` from
+    another directory; `cd <r> && git push origin main` from another directory;
+    `git --no-pager push origin main`; `git fetch origin && git push origin main`;
+    `cd <r> && git fetch origin && git push origin main` from another directory;
+    `pushd <r> && git push origin main` from another directory; in PowerShell
+    `git push origin main`, `git.exe push origin main` and, on Windows,
+    `git -C <r> push origin main` with `<r>` written with `\`. The cases that write `<r>` on the
+    line write it unquoted, with `/` unless stated, and skip with that reason when it holds a
+    character part 1 does not allow (a blank, `~`, a parenthesis).
+  - Rule 20, from the review, the remote git picks. `<r>` has a second remote `other` at `<o2>`
+    and `push.default` `current`, and the line is `git push`:
+    - `remote.pushDefault` is `origin` in the scratch home's global config and `other` in the
+      repository's: refused with a line under `<k>/` only (the push goes to `other`), allowed
+      with a line under `<k2>/`;
+    - `branch.main.pushRemote` set twice in the repository's config, `origin` then `other`: the
+      same two.
+  - The log:
+    - the allowed push writes exactly one line: `outcome` `passed`, `rule` 20, `test`
+      `paired-identity`, `sub` `push`, the `session` and the `toolUseId`, though two fields were
+      paired;
+    - in 2(b)'s fixture with an outgoing commit by `<A>` and the line present, `git fetch origin
+      && git push origin main` writes two pass lines, `fetch-readonly` and `paired-identity`;
+    - no pass line: the file absent and the push clean; the line present and the outgoing commit
+      by the listed identity; a refused push, which writes today's line (`test` `hits`,
+      `classes`), a push refused because its line is not plain included;
+    - `--explain` prints `passed` with `rule` 20 and `test` `paired-identity` for the allowed
+      push and writes no line; `--denials` counts the pass under its test;
+    - the scan run as a CLI on the paired push writes no line;
+    - no line of any case holds a name, an address, a prefix or a URL.
+  - `HOOK_DENY_LOG` `nul` and `NUL`, on Windows, the scan run with `--text` on a file with a hit:
+    exit 1 and no file left in the working directory.
 
 ## 10. The level: key, setup, question
 

@@ -508,10 +508,73 @@ function pushedPolicy(scan, inv, policy) {
   const pr = privacyFor(scan, g, policy);
   return pr.error ? pr : { g, pr };
 }
-// What the scan finds in what this push sends: { hits, from } or { error }; from is the pushed
-// repository's policy file when the scan ran under that file's privacy section alone (privacyFor),
-// else null. scan is the required module; known, when given, is pushedPolicy's answer for this inv.
-function privacyCheck(scan, inv, policy, known) {
+// A plain line (test 2(g), ADR 0039 section 3, "A plain line"): rule 20 hands the scan a push's URLs
+// only when the whole line is one closed form, so the place is read from the config files git reads
+// and the session's environment, never from the line:
+//   [cd <dir> &&] [git <globals> fetch <words> &&] git <globals> push <words>
+// Every other line is not plain, whatever it holds. Three parts, each asked on its own:
+// 1. the text (ctx.line, in ctx.dialect): only ASCII letters, digits, blanks and _ - . / : =, an & only
+//    as one of a pair &&, and in PowerShell \; one && for each command part 2 lists but the last; in
+//    PowerShell no word that starts with one - (not two) and holds a . (Windows PowerShell splits it);
+// 2. the commands (ctx.cmds, commandsOf's list): at most one directory change in 2(d) part 3's form
+//    (cdForm), at most one fetch test 2(b) accepted for this push (fetchPassed), and the push, in that
+//    order and nothing else; each on the line itself at the top level, unredirected, after no call or
+//    dot operator, every word visible, followed by && unless it is the push, which ends the line; and
+//    no redirection without a command word;
+// 3. the git commands' own words, the push's and the fetch's: the command word is exactly git or
+//    git.exe, opening its command; one reading, and one git word in the command; no global option but
+//    -C, --git-dir, --work-tree (each value passing the path test of 2(d) part 3 as a path git
+//    resolves) and --no-pager; the push has no option that is, or abbreviates, --receive-pack or
+//    --exec (as RUNS_OR_WRITES compares).
+// It follows no variable and lists no name or key.
+const PLAIN_GLOBALS = new Set(['-C', '--git-dir', '--work-tree', '--no-pager']);
+const PLAIN_PATHS = new Set(['-C', '--git-dir', '--work-tree']);
+const PLAIN_OPTS = ['--receive-pack', '--exec'];
+const PLAIN_TEXT = { bash: /^[A-Za-z0-9 _\-./:=&]*$/, powershell: /^[A-Za-z0-9 _\-./:=&\\]*$/ };
+function plainGit(inv, ctx, dialect) {
+  const cmd = inv.cmd;
+  if (!cmd || inv.at !== 0 || !['git', 'git.exe'].includes(cmd.words[0])) return false;
+  if (inv.opaque || inv.sub === SUBST || (ctx.invsByCmd.get(cmd) || []).length !== 1) return false;
+  return inv.globals.every(([o, v]) => PLAIN_GLOBALS.has(o) && (!PLAIN_PATHS.has(o) || pathOk(v, 'git', dialect)));
+}
+function plainPush(inv, ctx, fetchPassed) {
+  const dialect = ctx.dialect === 'powershell' ? 'powershell' : 'bash';
+  const text = ctx.line;
+  // Part 1, the text.
+  if (typeof text !== 'string' || !PLAIN_TEXT[dialect].test(text)) return false;
+  if (text.includes('&&&') || text.split('&&').some((t) => t.includes('&'))) return false;
+  if (dialect === 'powershell' && text.split(' ').some((w) => /^-(?!-)/.test(w) && w.includes('.'))) return false;
+  const ands = text.split('&&').length - 1;
+  // Part 2, the commands.
+  const list = ctx.cmds;
+  if (list.bareRedirect || list.length < 1 || list.length > 3 || ands !== list.length - 1) return false;
+  for (const [k, { cmd }] of list.entries()) {
+    if (cmd.fromData || cmd.nested || cmd.redirected || cmd.call || cmd.dot) return false;
+    if ((cmd.opaque || []).some(Boolean) || (cmd.unsure || []).some(Boolean)) return false;
+    if (k < list.length - 1 ? cmd.after !== '&&' : cmd.after !== undefined) return false;
+  }
+  if (list[list.length - 1].cmd !== inv.cmd) return false;
+  const before = list.slice(0, -1).map(({ cmd }) => cmd);
+  if (before.length > 0 && cdForm(before[0])) before.shift();
+  if (before.length > 1) return false;
+  if (before.length === 1) {
+    // The fetch: one git word, a fetch, meeting part 3, and the one test 2(b) accepted for this push.
+    const f = ctx.invsByCmd.get(before[0]) || [];
+    if (!fetchPassed || f.length !== 1 || f[0].sub !== 'fetch' || !plainGit(f[0], ctx, dialect)) return false;
+    if (!ctx.acceptedFetches(inv).includes(f[0])) return false;
+  }
+  // Part 3, the push's own words.
+  if (!plainGit(inv, ctx, dialect)) return false;
+  return !inv.args.some((a) => { const nm = a.split('=')[0]; return nm.length > 2 && nm.startsWith('--') && PLAIN_OPTS.some((o) => o.startsWith(nm)); });
+}
+
+// What the scan finds in what this push sends: { hits, pairing, paired, from, refusals, notPlain } or
+// { error }; from is the pushed repository's policy file when the scan ran under that file's privacy
+// section alone (privacyFor), else null; refusals is the pushed repository's level, which the scan is
+// handed with the mark that the push pairs nothing (a send-pack, or notPlain: a push whose line is not
+// plain; test 2(g), ADR 0039 section 3). scan is the required module; known, when given, is
+// pushedPolicy's answer for this inv.
+function privacyCheck(scan, inv, policy, known, notPlain) {
   const k = known || pushedPolicy(scan, inv, policy);
   if (k.error) return k;
   const { g, pr } = k;
@@ -524,7 +587,9 @@ function privacyCheck(scan, inv, policy, known) {
     if (e instanceof scan.ScanError) return { error: e.message };
     throw e;
   }
-  return Object.assign(scan.scanPush(g, src.refs, src.remote, pr.privacy), { from: pr.from });
+  const sendPack = inv.sub === 'send-pack';
+  return Object.assign({}, scan.scanPush(g, src.refs, src.remote, pr.privacy, undefined, pr.refusals, sendPack || Boolean(notPlain)),
+    { from: pr.from, refusals: pr.refusals, notPlain: Boolean(notPlain) && !sendPack });
 }
 // Rule 20's addition to the hit advice when the scan ran under the pushed repository's own section.
 const aloneNote = (file) => `Scanned under ${file}'s privacy section alone, as a session in that repository scans, ` +
@@ -532,9 +597,45 @@ const aloneNote = (file) => `Scanned under ${file}'s privacy section alone, as a
   'that repository reads the same section.';
 // Rule 20's sentence when every hit is an author, committer or tagger field (ADR 0036 item 6, sibling
 // section 6): up to three distinct identities, each as its commit holds it. A hit is a field's when the
-// scan's personHits set its person, never by its where (a file name can end in " author").
-function fieldsOnly(hits) {
+// scan's personHits set its person, never by its where (a file name can end in " author"). By the
+// pushed repository's level (ADR 0039 section 8 item 7): at strict today's sentence, which does not
+// name the identities file; at balanced and broad (broad reads as balanced until the judge's route
+// is built) the sentence that offers a line of ~/.claude/privacy-identities.txt for this push's
+// places (s.pairing.urls), or says the push has none the scan reads, and names malformed lines by number.
+const IDS_FILE = '~/.claude/privacy-identities.txt';
+const lineNums = (ns) => (ns.length > 10 ? `${ns.slice(0, 10).join(', ')} and ${ns.length - 10} more` : ns.join(', '));
+function fieldsOnly(hits, s) {
   const ids = [...new Set(hits.map((h) => h.person))].slice(0, 3);
+  if (s && s.refusals !== 'strict' && s.pairing) {
+    const urls = s.pairing.urls;
+    const bad = s.pairing.malformed || [];
+    // Not plain: says so and gives the form, naming no value from the line (the reason quotes the line already).
+    const where = urls
+      ? `This push lands at ${urls.join(', ')}. `
+      : s.notPlain
+        ? 'This push\'s line is not plain, so the scan reads no place for it and no line of that file can pair it. An ' +
+          'identity that file pairs is pushed from a plain line: git push <remote> <branch> on a line of its own with nothing ' +
+          'quoted, at most after one cd <dir> && and one git fetch <remote> && in that order; no other command, variable, ' +
+          'redirection, pipe, comment, quote or expansion on the line, and no git option before push but -C, --git-dir, ' +
+          '--work-tree or --no-pager. '
+        : 'This push has no place the scan reads (a URL or path on the line, send-pack, or a push URL that is not read as ' +
+          'one place), so no line of that file can pair it. ';
+    const yes = urls
+      ? `On yes, either: for this remote alone, the main session writes the line <prefix> <Name> <email> in ${IDS_FILE}, the ` +
+        `prefix being ${urls.length === 1 ? 'that text' : 'each of those texts, one line each,'} or a parent of it, and the push ` +
+        'is run again; or, for every remote of the repository, the main session adds it to privacy.identities in ' +
+        '.claude/hooks/policy.json, commits that edit, and the push is run again'
+      : 'On yes, the main session adds it to privacy.identities in .claude/hooks/policy.json, commits that edit, and the push ' +
+        'is run again';
+    const malformed = bad.length > 0
+      ? `Line${bad.length === 1 ? '' : 's'} ${lineNums(bad)} of ${IDS_FILE} ${bad.length === 1 ? 'is' : 'are'} malformed and ` +
+        'skipped. '
+      : '';
+    return `Every hit is an author, committer or tagger of what this push sends (${ids.join('; ')}); neither the pushed ` +
+      `repository's privacy.identities nor a line of ${IDS_FILE} lists them for this push. ${where}${malformed}Ask the user ` +
+      `whether this identity may publish here. ${yes}; no agent, brief or hook grant edits either list. On no, the commits ` +
+      'are re-authored first. ADR 0018.';
+  }
   return `Every hit is an author, committer or tagger of what this push sends (${ids.join('; ')}), not listed in the ` +
     'pushed repository\'s privacy.identities; nothing in the files or messages is flagged. Ask the user whether this ' +
     'identity may publish here. On yes, the main session adds it to privacy.identities in .claude/hooks/policy.json, ' +
@@ -555,7 +656,7 @@ const sharedLine = (c) => `The push shares its line with \`${clipTo(c.text, 80)}
 const SCAN_ERROR = 'cannot scan the outgoing commits';
 const scanFailed = (reason) => `The scan could not read what this push sends (${reason}); no push leaves without it. ` +
   'Run node .claude/hooks/privacy-scan.js by hand and read its cannot line; fix the repository state (a commit on the ' +
-  'branch, a configured remote, a readable never or allow file) or ask the user. ADR 0018.';
+  'branch, a configured remote, a readable never, allow or identities file) or ask the user. ADR 0018.';
 
 // Read-only for rule 20 (sibling 3.3): a closed list of subcommands, and a closed test of what makes
 // one of them run a program or write a file. A new git command is not read-only until listed here.
@@ -1414,7 +1515,7 @@ const RULES = [
       if (c) return { advice: sharedLine(c), log: Object.assign({ test: 'shared', why: c.why }, c.sub ? { sub: c.sub } : {}) };
       let s;
       try {
-        s = privacyCheck(require('./privacy-scan'), inv, ctx.policy, known);
+        s = privacyCheck(require('./privacy-scan'), inv, ctx.policy, known, !plainPush(inv, ctx, fetchPassed));
       } catch (e) {
         return { prefix: SCAN_ERROR, advice: scanFailed(`the scan failed: ${String(e && e.message ? e.message : e).split('\n')[0]}`), log: { test: 'error' } };
       }
@@ -1425,6 +1526,8 @@ const RULES = [
         // whole line is allowed, so this pass line is the real invocation's. Keyed by the push's
         // word, so a push read in both dialects (held text) writes one line.
         if (fetchPassed) notePass(ctx, 20, 'fetch-readonly', 'fetch', wordKey(inv));
+        // Test 2(g) (ADR 0039 section 3): a line of the identities file passed a field of this push.
+        if (s.paired > 0) notePass(ctx, 20, 'paired-identity', 'push', wordKey(inv));
         return false;
       }
       const n = s.hits.length;
@@ -1435,7 +1538,7 @@ const RULES = [
       // Every hit in an author, committer or tagger field: the identity question in place of the text
       // fix (ADR 0036 item 6). The list of hits stays ahead of it, so the refusal still shows each one.
       if (s.hits.every((h) => h.person !== undefined)) {
-        return { advice: `${listed} ${fieldsOnly(s.hits)}${s.from ? ` ${aloneNote(s.from)}` : ''}`, log: { test: 'hits', classes } };
+        return { advice: `${listed} ${fieldsOnly(s.hits, s)}${s.from ? ` ${aloneNote(s.from)}` : ''}`, log: { test: 'hits', classes } };
       }
       return {
         advice: `${listed} Fix: write ~, <repo>, a role or a ` +
@@ -2212,15 +2315,16 @@ function heldCommandRefusal(cmd, dir, shellEnv, ctx, line, levels) {
 // The deny log's key for a line: a hash of its text, so repeats can be counted without the text.
 const lineHash = (t) => require('crypto').createHash('sha256').update(t).digest('hex').slice(0, 16);
 
-// Tests 2(b) to 2(f) of ADR 0039 (sibling, section 2) accept a command by a fact and record it here:
+// Tests 2(b) to 2(g) of ADR 0039 (sibling, section 2) accept a command by a fact and record it here:
 // notePass(ctx, rule, test, sub) adds a pass line's own fields to ctx.passes, which the hook appends
 // to the log with outcome "passed" when the line is allowed (none is written for a refused line, and
-// --explain writes none). Callers: rule 20, test 2(b) (fetch-readonly); rules 5 to 9, 16 and 17, test
+// --explain writes none). Callers: rule 20, test 2(b) (fetch-readonly) and test 2(g), the scan's
+// (paired-identity, one per push whose fields a line of the identities file passed); rules 5 to 9, 16 and 17, test
 // 2(d) (clean-tree, reachable; discarding); rule 19, test 2(e) (config-read); rule 14, test 2(f) (config-file,
 // once per line). An unknown test name throws, which blocks the command (exit 2). key, when given, names what
 // passed (a push's wordKey, or 'line'): a second
 // note of the same rule, test and key adds nothing.
-const PASS_TESTS = new Set(['fetch-readonly', 'hook-active', 'clean-tree', 'reachable', 'config-read', 'config-file']);
+const PASS_TESTS = new Set(['fetch-readonly', 'hook-active', 'clean-tree', 'reachable', 'config-read', 'config-file', 'paired-identity']);
 function notePass(ctx, rule, test, sub, key) {
   if (!PASS_TESTS.has(test)) throw new Error(`unknown pass test ${test}`);
   if (key !== undefined) {
@@ -2320,6 +2424,8 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
   const ctx = {
     agent, policy: loaded.policy, envConfig, company, acceptedFetches, fetchRepos: new Map(), passes,
     cmds, invsByCmd, discards: new Map(), discardPassed: new Set(), cfgNamed, cwd,
+    // A plain line, part 1: the whole command text and the dialect it is read in (plainPush).
+    line: command, dialect,
   };
   // Test (d)'s as-if and held readings ask no ADR 0039 fact test (factsAsked): the rules refuse as at strict.
   const hypothetical = Object.assign({}, ctx, { hypothetical: true });
