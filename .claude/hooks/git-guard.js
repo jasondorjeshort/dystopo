@@ -748,16 +748,70 @@ function configKeys(inv, ctx) {
   for (const e of ctx.envConfig) if (/^GIT_CONFIG_KEY_\d+$/i.test(e.name)) keys.push(e.value);
   return keys;
 }
-// For git config: { unset, value } of the first positional key matching re, or null.
-function configWrite(inv, re) {
-  const pos = positionals(inv.args);
-  if (pos[0] === 'unset') return re.test(pos[1] || '') ? { unset: true } : null;
-  if (pos[0] === 'set') pos.shift();
-  const k = pos.findIndex((a) => re.test(a));
-  if (k < 0) return null;
-  const unset = has(inv.args, '--unset', '--unset-all', '--remove-section');
-  return { unset, value: pos[k].includes('=') ? pos[k].slice(pos[k].indexOf('=') + 1) : pos[k + 1] };
+// Rules 14 and 15, the config clause (ADR 0039 contract, 2(f), its last paragraph): a config invocation's
+// words read as git reads them, from the words as written (rawArgs): options, each with its value (the word
+// after -f or -t, or after --file, --blob, --type, --default or --comment in any abbreviation without =), up
+// to the first word that is not an option (a lone - included) or to --; from there every word is
+// positional, whatever it starts with (git config k --get sets k to --get). { opts, pos }.
+const configWords = (inv) => configOptions(inv.rawArgs || inv.args);
+// The same reading of a list of words: the section subcommands read their options after the subcommand
+// word, before the names (git 2.56.1: rename-section --local zz alias renames, zz --local alias fails).
+function configOptions(w) {
+  const opts = [];
+  let k = 0;
+  for (; k < w.length; k++) {
+    const a = w[k];
+    if (a === '--') { k++; break; }
+    if (!a.startsWith('-') || a === '-') break;
+    opts.push(a);
+    if (a.startsWith('--')) {
+      if (!a.includes('=') && a.length > 2 && CONFIG_VALUED.some((f) => f.startsWith(a))) k++;
+      continue;
+    }
+    for (let c = 1; c < a.length; c++) {
+      if (!CONFIG_VALUED_SHORT.includes(a[c])) continue;
+      if (c === a.length - 1) k++;
+      break;
+    }
+  }
+  return { opts, pos: w.slice(k) };
 }
+// For git config: { unset } or { value } for the first positional key matching re, or null when none is
+// written. A key is written unless it is the last word: the next word is its value (set and unset as the
+// first positional are the subcommands; --unset and --unset-all in any abbreviation unset).
+function configWrite(inv, re) {
+  const { opts, pos } = configWords(inv);
+  let rest = pos;
+  let unset = opts.some((a) => abbreviates(a, ['--unset', '--unset-all']));
+  if (rest[0] === 'unset') { unset = true; rest = rest.slice(1); } else if (rest[0] === 'set') rest = rest.slice(1);
+  const k = rest.findIndex((a) => re.test(a));
+  if (k < 0) return null;
+  if (unset) return { unset: true };
+  if (rest[k].includes('=')) return { value: rest[k].slice(rest[k].indexOf('=') + 1) };
+  return k + 1 < rest.length ? { value: rest[k + 1] } : null;
+}
+// The sections a config invocation renames or removes (--rename-section, --remove-section in any
+// abbreviation, or rename-section, remove-section as the first positional, whose options, -- included, are
+// read before the names as configOptions reads them), each as its section's name less any subsection,
+// lower-cased: { names, renamed } (renamed: the section of every name after the first of a rename, so the new
+// name whatever else stands there).
+function sectionsChanged(inv) {
+  const { opts, pos } = configWords(inv);
+  const sec = (s) => (typeof s === 'string' ? /^[^.\s"]*/.exec(s)[0].toLowerCase() : '');
+  let words = null;
+  let rename = false;
+  if (opts.some((a) => abbreviates(a, ['--rename-section', '--remove-section']))) {
+    words = pos;
+    rename = opts.some((a) => abbreviates(a, ['--rename-section']));
+  } else if (pos[0] === 'rename-section' || pos[0] === 'remove-section') {
+    words = configOptions(pos.slice(1)).pos;
+    rename = pos[0] === 'rename-section';
+  }
+  if (words === null) return { names: [], renamed: [] };
+  return { names: words.map(sec), renamed: rename ? words.slice(1).map(sec) : [] };
+}
+// Sections whose rename or removal makes or drops a hooks path, an include or a hook (rule 14).
+const HOOK_SECTIONS = ['core', 'include', 'includeif', 'hook'];
 // git replace -l / --list with at most one pattern only lists replace refs (rule 12 allows it).
 function listsReplaceRefs(args, opaque) {
   const rest = args.filter((a) => a !== '-l' && a !== '--list');
@@ -766,8 +820,7 @@ function listsReplaceRefs(args, opaque) {
 const HOOKS_KEY = /^core\.hookspath(=|$)/i;
 const INCLUDE_KEY = /^include(if\..*)?\.path(=|$)|^include\./i;
 const ALIAS_KEY = /^alias\./i;
-// Environment variables that point git at other config, so other hooks or aliases.
-const CONFIG_ENV = /^GIT_CONFIG(_GLOBAL|_SYSTEM|_PARAMETERS)?$/i;
+const ALIAS_ADVICE = 'An alias can wrap any command, so agents do not define one; run the git command itself.';
 
 // ---------- Tests 2(d) and 2(e) of ADR 0039 (contract, sections 2(d) and 2(e)) ----------
 // Both are asked at balanced and broad, the level being the guard's own (git.refusals of the policy it
@@ -793,10 +846,12 @@ const DIR_CHANGES = { bash: ['cd', 'pushd'], powershell: ['cd', 'chdir', 'pushd'
 // and a slash of either kind, and in Bash also /<letter> or /<letter>/...; every other rooted form there
 // refuses (Git Bash mounts /tmp where no drive path says, PowerShell reads /c/x on the current drive, C:x
 // is relative to that drive's own directory). Elsewhere absolute is a leading /.
+const absolutePath = (p, dialect) => (process.platform === 'win32'
+  ? /^[A-Za-z]:[\\/]/.test(p) || (dialect === 'bash' && /^\/[A-Za-z](\/|$)/.test(p)) : p.startsWith('/'));
 function pathOk(p, kind, dialect) {
   if (typeof p !== 'string' || p === '' || p.includes(SUBST) || /[*?[]/.test(p) || /^[~-]/.test(p)) return false;
   const win = process.platform === 'win32';
-  const absolute = win ? /^[A-Za-z]:[\\/]/.test(p) || (dialect === 'bash' && /^\/[A-Za-z](\/|$)/.test(p)) : p.startsWith('/');
+  const absolute = absolutePath(p, dialect);
   if (!absolute && win && /^([\\/]|[A-Za-z]:)/.test(p)) return false;
   if (kind === 'git') return !p.split(win ? /[\\/]/ : /\//).includes('..');
   if (absolute) return true;
@@ -1123,9 +1178,170 @@ function configRead(inv, ctx) {
   return false;
 }
 
+// Test 2(f): test config files (rule 14's variable clause; rule 15 for an alias in the file). The invariant:
+// every git command on the line runs the hooks and aliases it would run without the variable, and no push
+// runs under it. The file stands in for a whole scope of config, so what it holds and what it stands in for
+// both count, and the file git reads is the one the guard read. Asked once per line (configFileTest), at
+// balanced and broad by the guard's own level and never in the as-if or held readings (factsAsked).
+// The names rule 14's variable clause reads: GIT_CONFIG_PARAMETERS refuses at every level, the other four
+// are the test's. A word names one when it holds the name as a token, in any case; a word with a blank only
+// when it starts with the name and = (after $env: in PowerShell), so a message that mentions one is no name.
+const CFG_VAR_TOKEN = /(^|[^A-Za-z0-9_])(GIT_CONFIG(?:_GLOBAL|_SYSTEM|_NOSYSTEM|_PARAMETERS)?)(?=[^A-Za-z0-9_]|$)/gi;
+const CFG_VAR_LEAD = /^(?:\$env:)?(GIT_CONFIG(?:_GLOBAL|_SYSTEM|_NOSYSTEM|_PARAMETERS)?)=/i;
+const CFG_FOUR = /^GIT_CONFIG(_GLOBAL|_SYSTEM|_NOSYSTEM)?$/i;
+// GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n, named the same way (rule 14's key clause; decide).
+const KEY_VAR_TOKEN = /(^|[^A-Za-z0-9_])(GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+)(?=[^A-Za-z0-9_]|$)/i;
+const KEY_VAR_LEAD = /^(?:\$env:)?(GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+)=/i;
+const cfgVarsOf = (w) => {
+  if (/\s/.test(w)) { const m = CFG_VAR_LEAD.exec(w); return m ? [m[1].toUpperCase()] : []; }
+  return [...w.matchAll(CFG_VAR_TOKEN)].map((m) => m[2].toUpperCase());
+};
+// The scope each variable stands in for (part 4); GIT_CONFIG stands in for none. GIT_CONFIG_NOSYSTEM, with
+// any visible value that is not empty, is read as GIT_CONFIG_SYSTEM set to the null device.
+const CFG_SCOPE = { GIT_CONFIG_GLOBAL: '--global', GIT_CONFIG_SYSTEM: '--system', GIT_CONFIG_NOSYSTEM: '--system' };
+const nullDevice = (v) => v === '/dev/null' || (process.platform === 'win32' && /^nul$/i.test(v));
+// A value that names a device or a per-process view rather than a file, on every platform: under /proc/ or
+// under /dev/ other than /dev/null itself (/proc/self/cwd/t.cfg is the reading process's own directory, so
+// absolute to the path test and relative to each process), and a Windows \\.\ or \\?\ device-namespace path.
+function devicePath(v) {
+  const p = v.replace(/\\/g, '/');
+  if (/^\/\/[.?]\//.test(p)) return true;
+  const n = path.posix.normalize(p.replace(/\/+/g, '/'));
+  return n !== '/dev/null' && /^\/(proc|dev)(\/|$)/.test(n);
+}
+// Part 3: a file of at most 64 KB with no NUL byte, whose bytes, ASCII case folded, hold none of the tokens
+// (rule 14's) and no [alias (rule 15's). No config syntax is read.
+const CFG_MAX = 64 * 1024;
+const CFG_TOKENS = ['hookspath', '[include', '[hook'];
+// Part 4: what a scope sets that a file in its place would drop (read without --includes: an include line is listed).
+const CFG_STANDS_IN = '^(core\\.hookspath$|hook\\.|include\\.|includeif\\.)';
+const STATEMENT_END = ['&&', ';', '\n'];
+// An assignment statement in part 1's form, standing on the line itself at the top level and followed by &&,
+// ; or a newline: Bash `export NAME=value ...` holding nothing else, or PowerShell `$env:NAME = 'value'` (the
+// value one whole single-quoted string, cmd.wholeQuoted: unquoted, PowerShell runs it as a command; double-quoted,
+// it expands escapes the parser does not read). four: every name it sets is one of the four (part 2's line form).
+function cfgStatement(cmd, four) {
+  if (cmd.fromData || cmd.nested || cmd.call || cmd.dot || cmd.redirected || !STATEMENT_END.includes(cmd.after)) return false;
+  const w = cmd.words;
+  if (cmd.dialect === 'powershell') {
+    const m = /^\$env:([A-Za-z_][A-Za-z0-9_]*)$/i.exec(w[0]);
+    return w.length === 3 && !!m && w[1] === '=' && (cmd.wholeQuoted || [])[2] === 'single' && (!four || CFG_FOUR.test(m[1]));
+  }
+  return w[0] === 'export' && w.length > 1 && w.slice(1).every((x) => isEnvAssign(x) && (!four || CFG_FOUR.test(x.slice(0, x.indexOf('=')))));
+}
+// The assignment word k of cmd, when it is one in a followed form (part 1): { name, value, opaque, unsure,
+// cmd }, or null. Bash: one of the NAME=value words that open a command whose next word is a git word (a git
+// invocation starts there), or a word of an export statement; PowerShell: a $env: statement.
+function cfgAssignment(cmd, k, ctx) {
+  if (cmd.fromData || cmd.nested || cmd.call || cmd.dot) return null;
+  const w = cmd.words;
+  const o = cmd.opaque || [];
+  if (cmd.dialect === 'powershell') {
+    if (k !== 0 || !cfgStatement(cmd)) return null;
+    return { name: w[0].slice(5).toUpperCase(), value: w[2], opaque: Boolean(o[2]), unsure: false, cmd };
+  }
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(w[k]);
+  if (!m) return null;
+  const one = { name: m[1].toUpperCase(), value: m[2], opaque: Boolean(o[k]), unsure: Boolean((cmd.unsure || [])[k]), cmd };
+  if (w[0] === 'export') return k > 0 && cfgStatement(cmd) ? one : null;
+  let g = 0;
+  while (g < w.length && isEnvAssign(w[g])) g++;
+  if (k >= g || g >= w.length || !isGit(w[g])) return null;
+  return (ctx.invsByCmd.get(cmd) || []).some((i) => i.at === g) ? one : null;
+}
+// Part 2 when a value names a file: null when every command the line runs is an assignment statement in part
+// 1's form that sets only the four variables, a directory change in test 2(d)'s form standing before every git
+// word, or a git word opening its command at the top level after NAME=value words only (in PowerShell, none); no
+// output goes to a file and no redirection stands without a command word; and the line holds exactly one git
+// word (a read-only one runs hooks too: git status runs post-index-change, from a file an earlier word rewrote).
+// Else 'line'.
+function cfgLineWhy(ctx) {
+  if (ctx.cmds.bareRedirect) return 'line';
+  const firstGit = ctx.cmds.findIndex(({ cmd }) => cmd.words.some(isGit));
+  const gitWords = new Set();
+  for (let k = 0; k < ctx.cmds.length; k++) {
+    const { cmd } = ctx.cmds[k];
+    if (cmd.writes) return 'line';
+    if (cfgStatement(cmd, true)) continue;
+    if (cdForm(cmd)) { if (k < firstGit) continue; return 'line'; }
+    if (cmd.fromData || cmd.nested || cmd.call || cmd.dot) return 'line';
+    let g = 0;
+    while (g < cmd.words.length && isEnvAssign(cmd.words[g])) g++;
+    if (g >= cmd.words.length || !isGit(cmd.words[g]) || (g > 0 && cmd.dialect === 'powershell')) return 'line';
+    const invs = ctx.invsByCmd.get(cmd) || [];
+    if (invs.length === 0 || !invs.every((i) => i.at === g)) return 'line';
+    for (const i of invs) gitWords.add(wordKey(i));
+  }
+  return gitWords.size > 1 ? 'line' : null;
+}
+// Part 3 for one file, the path as written (Git Bash /c/... read as the drive): null, 'alias', 'state' or
+// 'probe' (missing, not a regular file, unreadable, over 64 KB, or holding a NUL byte: no token is looked for).
+function cfgFileState(f) {
+  let buf;
+  try {
+    const st = fs.statSync(f);
+    if (!st.isFile() || st.size > CFG_MAX) return 'probe';
+    buf = fs.readFileSync(f);
+  } catch (_) { return 'probe'; }
+  if (buf.length > CFG_MAX || buf.includes(0)) return 'probe';
+  const t = buf.toString('latin1').replace(/[A-Z]/g, (c) => c.toLowerCase());
+  if (CFG_TOKENS.some((x) => t.includes(x))) return 'state';
+  return t.includes('[alias') ? 'alias' : null;
+}
+// The test, parts 1 to 4 in order, the first that fails naming the why: { why, alias } (why null: rule 14's
+// variable clause is lifted; alias: a file read holds [alias, which rule 15 refuses).
+function configFileWhy(ctx) {
+  // Part 1, the variable and its value: every naming word is an assignment of that name in a followed form;
+  // its value visible (not a word the shell may hand git otherwise), with no control character (a newline),
+  // and the null device or an absolute path that passes 2(d)'s path test; NOSYSTEM any non-empty value.
+  const files = new Set();
+  const scopes = new Set();
+  for (const { cmd, k, names } of ctx.cfgNamed) {
+    const a = cfgAssignment(cmd, k, ctx);
+    if (!a || names.some((n) => n !== a.name)) return { why: 'words' };
+    const v = a.value;
+    if (a.opaque || a.unsure || v === '' || v.includes(SUBST) || /[\u0000-\u001f\u007f]/.test(v)) return { why: 'words' };
+    // PowerShell's other quote characters (U+2018 to U+201F) end or join its strings where the parser reads
+    // none, and a backtick is its escape.
+    if (cmd.dialect === 'powershell' && /[\u2018-\u201f`]/.test(v)) return { why: 'words' };
+    if (CFG_SCOPE[a.name]) scopes.add(CFG_SCOPE[a.name]);
+    if (a.name === 'GIT_CONFIG_NOSYSTEM' || nullDevice(v)) continue;
+    const d = cmd.dialect === 'powershell' ? 'powershell' : 'bash';
+    // An unquoted ~ after : is Bash's in an assignment too; Git Bash rewrites a value that looks like a path
+    // list (msysRewrites), read after its /c/ is read as the drive.
+    if (devicePath(v) || !absolutePath(v, d) || !pathOk(v, 'git', d) || v.includes(':~')) return { why: 'words' };
+    const f = process.platform === 'win32' && d === 'bash' ? v.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : v;
+    if (process.platform === 'win32' && d === 'bash' && msysRewrites(f)) return { why: 'words' };
+    files.add(f);
+  }
+  // Part 2, the line: no push or send-pack in any reading, held text included (a git word whose subcommand
+  // cannot be seen is rule 19's); and, when a value names a file, the line's closed form (cfgLineWhy).
+  if (ctx.invs.some((i) => isPush(i.sub))) return { why: 'line' };
+  if (files.size > 0 && cfgLineWhy(ctx)) return { why: 'line' };
+  // Part 3, the file.
+  let alias = false;
+  for (const f of files) {
+    const r = cfgFileState(f);
+    if (r === 'state' || r === 'probe') return { why: r };
+    if (r === 'alias') alias = true;
+  }
+  // Part 4, what the file stands in for: the scope read with the hook's own environment, never the line's.
+  // Exit 1 with no output passes; exit 0 or any output is state; anything else probe.
+  for (const s of scopes) {
+    const r = gitProbe(here(ctx.cwd), ['config', s, '--name-only', '--get-regexp', CFG_STANDS_IN]);
+    if (r.status === 1 && r.out === '') continue;
+    return { why: r.status === 0 || r.out !== '' ? 'state' : 'probe' };
+  }
+  return { why: null, alias };
+}
+const configFileTest = (ctx) => {
+  if (!ctx.cfgFile) ctx.cfgFile = configFileWhy(ctx);
+  return ctx.cfgFile;
+};
+
 // Ordered rules. test(inv, ctx) returns false to pass, true to deny with the rule's advice, a string
 // to deny with that advice instead, or { advice, prefix, log } (prefix replaces the rule's; log adds
-// fields to the deny log's line). ctx: { agent, policy, envConfig, company, passes } (company(push):
+// fields to the deny log's line). ctx: { agent, policy, envConfig, cfgNamed, company, passes, ... } (company(push):
 // what else on the line can change what that push sends, for rule 20, or null; passes: where
 // notePass records a test that accepted part of the line, or undefined).
 const RULES = [
@@ -1331,27 +1547,47 @@ const RULES = [
     n: 14, prefix: 'hooks path override',
     test: (inv, ctx) => {
       const want = ctx.policy.git.hooksPath;
-      const advice = 'Config that can redirect the git hooks (core.hooksPath, include files, GIT_CONFIG_GLOBAL, ' +
-        `GIT_CONFIG_SYSTEM, GIT_CONFIG_PARAMETERS) is not changed here${want ? `; core.hooksPath stays ${want}` : ''}.`;
-      if (ctx.envConfig.some((e) => CONFIG_ENV.test(e.name))) return advice;
+      const advice = 'Config that can redirect the git hooks (core.hooksPath, include files, hook sections, GIT_CONFIG, ' +
+        'GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM, GIT_CONFIG_PARAMETERS) is not changed here' +
+        `${want ? `; core.hooksPath stays ${want}` : ''}.`;
+      // -c, --config-env and GIT_CONFIG_KEY_n: a hooks path or include key, or a key that cannot be seen.
       if (configKeys(inv, ctx).some((k) => HOOKS_KEY.test(k) || INCLUDE_KEY.test(k))) return advice;
-      if (inv.sub !== 'config') return false;
-      const inc = configWrite(inv, INCLUDE_KEY);
-      if (inc && !inc.unset && inc.value !== undefined) return advice;
-      const c = configWrite(inv, HOOKS_KEY);
-      if (!c || (!c.unset && c.value === undefined)) return false; // a read
-      if (!c.unset && want && c.value.replace(/\\/g, '/').replace(/\/$/, '') === want) return false;
-      return advice;
+      if (ctx.envConfig.some((e) => e.opaque)) return advice;
+      // The config clause (every level): a key written by the words as git reads them (configWrite), and a
+      // section renamed or removed that makes or drops a hooks path, an include or a hook.
+      if (inv.sub === 'config') {
+        const inc = configWrite(inv, INCLUDE_KEY);
+        if (inc && !inc.unset) return advice;
+        const c = configWrite(inv, HOOKS_KEY);
+        if (c && (c.unset || !want || typeof c.value !== 'string' || c.value.replace(/\\/g, '/').replace(/\/$/, '') !== want)) return advice;
+        if (sectionsChanged(inv).names.some((s) => HOOK_SECTIONS.includes(s))) return advice;
+      }
+      // The variable clause: a line that names GIT_CONFIG, _GLOBAL, _SYSTEM, _NOSYSTEM or _PARAMETERS.
+      // Test 2(f) lifts it for the four at balanced and broad; one pass line for the line, with the first
+      // git word's subcommand.
+      if (ctx.cfgNamed.length === 0) return false;
+      if (ctx.cfgNamed.some((x) => x.names.includes('GIT_CONFIG_PARAMETERS')) || !factsAsked(ctx)) return advice;
+      const t = configFileTest(ctx);
+      if (t.why) return { advice, log: { test: 'config-file', why: t.why } };
+      notePass(ctx, 14, 'config-file', ctx.invs[0].sub, 'line');
+      return false;
     },
   },
   {
     n: 15, prefix: 'git alias definition',
-    advice: 'An alias can wrap any command, so agents do not define one; run the git command itself.',
+    advice: ALIAS_ADVICE,
     test: (inv, ctx) => {
       if (configKeys(inv, ctx).some((k) => ALIAS_KEY.test(k))) return true;
-      if (inv.sub !== 'config') return false;
-      const c = configWrite(inv, ALIAS_KEY);
-      return !!c && !c.unset && c.value !== undefined;
+      if (inv.sub === 'config') {
+        const c = configWrite(inv, ALIAS_KEY);
+        if (c && !c.unset) return true;
+        // A section renamed to alias defines aliases; removing or renaming one away defines none.
+        if (sectionsChanged(inv).renamed.includes('alias')) return true;
+      }
+      // Test 2(f): a file rule 14's test read holds [alias (rule 14 lifted its clause, leaving this to here).
+      if (ctx.cfgNamed.length === 0 || !factsAsked(ctx)) return false;
+      const t = configFileTest(ctx);
+      return t.why === null && t.alias ? { advice: ALIAS_ADVICE, log: { test: 'config-file', why: 'state' } } : false;
     },
   },
   {
@@ -1688,6 +1924,9 @@ function commandsOf(command, dialect, cwd, levels = 3, held = false) {
   });
   // A redirection with no command word on the line itself (test 2(d), part 2; held text refuses anyway).
   if (top.bareRedirect) list.bareRedirect = true;
+  // The words of the line's own commands that are one whole quoted string (the parser's dataOf; test 2(f),
+  // part 1: a PowerShell $env: statement's value).
+  for (const dd of top.dataOf || []) if (dd) (dd.cmd.wholeQuoted = dd.cmd.wholeQuoted || [])[dd.k] = dd.lit ? 'single' : 'double';
   return list;
 }
 
@@ -1977,8 +2216,9 @@ const lineHash = (t) => require('crypto').createHash('sha256').update(t).digest(
 // notePass(ctx, rule, test, sub) adds a pass line's own fields to ctx.passes, which the hook appends
 // to the log with outcome "passed" when the line is allowed (none is written for a refused line, and
 // --explain writes none). Callers: rule 20, test 2(b) (fetch-readonly); rules 5 to 9, 16 and 17, test
-// 2(d) (clean-tree, reachable; discarding); rule 19, test 2(e) (config-read). An unknown test name throws,
-// which blocks the command (exit 2). key, when given, names what passed (a push's wordKey): a second
+// 2(d) (clean-tree, reachable; discarding); rule 19, test 2(e) (config-read); rule 14, test 2(f) (config-file,
+// once per line). An unknown test name throws, which blocks the command (exit 2). key, when given, names what
+// passed (a push's wordKey, or 'line'): a second
 // note of the same rule, test and key adds nothing.
 const PASS_TESTS = new Set(['fetch-readonly', 'hook-active', 'clean-tree', 'reachable', 'config-read', 'config-file']);
 function notePass(ctx, rule, test, sub, key) {
@@ -2037,12 +2277,24 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
       log: { rule: 'policy', test: 'malformed', hash: lineHash(command) },
     };
   }
-  // Config by environment (GIT_CONFIG_KEY_n=..., GIT_CONFIG_GLOBAL=..., $env:GIT_CONFIG_... = ...).
+  // Config by environment. envConfig: the GIT_CONFIG_KEY_n keys, each { name, value, opaque } (opaque: the key
+  // cannot be seen; rule 14 refuses). A word that names GIT_CONFIG_COUNT or GIT_CONFIG_KEY_n (by token, as
+  // cfgVarsOf names the four) is read only as a Bash NAME=value word among those that open its command, or an
+  // export's; any other spelling (Set-Item env:, ${env:...}, a .NET call, $env:, env NAME=value, unset, a word
+  // that only mentions it) is a key that cannot be seen. cfgNamed: every word that names one of rule 14's
+  // variables, with its command and index, for test 2(f)'s part 1.
   const envConfig = [];
+  const cfgNamed = [];
   for (const { cmd } of cmds) {
+    const o = cmd.opaque || [];
     cmd.words.forEach((w, k) => {
-      const m = /^(?:\$env:)?(GIT_CONFIG(?:_KEY_\d+|_PARAMETERS|_GLOBAL|_SYSTEM)?)(?:=(.*))?$/i.exec(w);
-      if (m) envConfig.push({ name: m[1], value: m[2] !== undefined ? m[2] : (cmd.words[k + 1] === '=' ? cmd.words[k + 2] || '' : '') });
+      const names = cfgVarsOf(w);
+      if (names.length > 0) cfgNamed.push({ cmd, k, names });
+      if (!(/\s/.test(w) ? KEY_VAR_LEAD.test(w) : KEY_VAR_TOKEN.test(w))) return;
+      const m = /^(GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+)=(.*)$/is.exec(w);
+      const lead = cmd.words.slice(0, k).every(isEnvAssign) || (cmd.words[0] === 'export' && k > 0);
+      if (cmd.dialect === 'powershell' || !m || !lead) envConfig.push({ name: 'GIT_CONFIG_KEY', value: '', opaque: true });
+      else if (/^GIT_CONFIG_KEY_/i.test(m[1])) envConfig.push({ name: m[1], value: m[2], opaque: Boolean(o[k]) });
     });
   }
   // Rule 20's company for a push: the first other git word any reading of which is not read-only, or
@@ -2067,7 +2319,7 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
   for (const x of items) if (x.inv && x.inv.cmd) invsByCmd.set(x.inv.cmd, (invsByCmd.get(x.inv.cmd) || []).concat([x.inv]));
   const ctx = {
     agent, policy: loaded.policy, envConfig, company, acceptedFetches, fetchRepos: new Map(), passes,
-    cmds, invsByCmd, discards: new Map(), discardPassed: new Set(),
+    cmds, invsByCmd, discards: new Map(), discardPassed: new Set(), cfgNamed, cwd,
   };
   // Test (d)'s as-if and held readings ask no ADR 0039 fact test (factsAsked): the rules refuse as at strict.
   const hypothetical = Object.assign({}, ctx, { hypothetical: true });
@@ -2086,6 +2338,8 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
     }
   }
   if (invs.length === 0) return null;
+  // Every git word of the line, in source order (test 2(f): its push test and the pass line's subcommand).
+  ctx.invs = invs;
   for (const rule of RULES) {
     for (const inv of invs) {
       const r = rule.test(inv, ctx);

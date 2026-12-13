@@ -2672,6 +2672,320 @@ for (const [n, command, agent, cwd, want] of GP) {
     // Every string on a line with a runner is read as text that may run (echo "..." | bash, > f; bash f): the
     // double-quoted echo text is the outer shell's expansion, so the line is refused, with no pass line.
     RN(FC, "echo \"git config --get $K\"; bash -c 'git config --get $K'", 'a double-quoted echo beside a runner may be run with its expansion');
+
+    // ---- Test 2(f), amended 2026-12-11: the required cases of 0039-outcomes-contract.md section 9 ----
+    // Test config files (rules 14 and 15). `<r>` is FG (a clone with main pushed and an upstream, a branch `other`, an
+    // empty t.cfg); `<f>` is the directory CF outside it with empty.cfg and user.cfg. The guard's own environment names
+    // CF/real-global.cfg and CF/real-system.cfg as its global and system config (both empty unless a case says so), so
+    // the stands-in-for probe never reads the machine's config. Nothing on a tested line runs.
+    // "Allowed": allowed at balanced and broad with exactly one config-file pass line (rule 14, sub of the first git
+    // word), refused at strict by rule 14 with no test and no why. "Refused": rule 14 (15 for an alias file) at balanced
+    // and broad with one refused line carrying test config-file and the why of its group, and rule 14 at strict with
+    // neither. A guard that has no 2(f) refuses the variable at every level, so every refusal at strict, and the
+    // refusals of the old variables, pass before the build; the allowed cases, the pass lines and the why/test
+    // assertions fail until it. The config clause and the new variable/key refusals (NOSYSTEM, a word that only
+    // mentions a name, GIT_CONFIG_KEY_n with an unseen key, a section rename) fail until the build too.
+    {
+      const CF = path.join(scratch, 'cfgfix');
+      fs.mkdirSync(CF, { recursive: true });
+      const F = fwd(CF);
+      const mkCfg = (name, content) => { fs.writeFileSync(path.join(CF, name), content); return `${F}/${name}`; };
+      const E = mkCfg('empty.cfg', '');
+      const U = mkCfg('user.cfg', '[user]\n\tname = T\n');
+      const RG = path.join(CF, 'real-global.cfg');
+      const RS = path.join(CF, 'real-system.cfg');
+      const setReal = (g, s) => { fs.writeFileSync(RG, g || ''); fs.writeFileSync(RS, s || ''); };
+      setReal('', '');
+      const real = (g, s, fn) => { setReal(g, s); try { fn(); } finally { setReal('', ''); } };
+      const FG = mkD('cfg');
+      gm(FG.dir, 'branch', '--set-upstream-to=origin/main', 'main');
+      gm(FG.dir, 'branch', 'other');
+      putF(FG, 't.cfg', '');
+      const NAT = path.join(CF, 'empty.cfg'); // the drive path with the platform's separators, for PowerShell
+      const bashDrive = (p) => p.replace(/^([A-Za-z]):/, (m, l) => `/${l.toLowerCase()}`);
+      const subOf = (c) => { const m = /(?:^|[\s;&(])git\s+(?:-C\s+\S+\s+)?([a-z][a-z-]*)/.exec(c); return m ? m[1] : undefined; };
+      const runC = (command, policy, cwd, file, tool, agent) => {
+        const input = { hook_event_name: 'PreToolUse', tool_name: tool || 'Bash', cwd, tool_input: { command }, session_id: 'sess-go', tool_use_id: 'toolu_go' };
+        if (agent) input.agent_type = agent;
+        return run('git-guard', JSON.stringify(input), envWith({ HOOK_POLICY_FILE: policy, GIT_GUARD_MERGED: 'task/T1', HOME: guardHome, USERPROFILE: guardHome,
+          HOOK_DENY_LOG: file, GIT_CONFIG_GLOBAL: RG, GIT_CONFIG_SYSTEM: RS }));
+      };
+      const cfgCase = (what, command, lv, o, check) => {
+        const x = o || {};
+        const name = idd();
+        goCase(name, `${lv}: ${showD(command)}${x.tool === 'PowerShell' ? ' ps' : ''}${x.agent ? ` as ${x.agent}` : ''} (${x.tag || '2(f)'}) ${what}`, () => {
+          const f = path.join(logDirD, `${name}.jsonl`);
+          fs.rmSync(f, { force: true });
+          const r = runC(command, (x.pol || LV)[lv], x.cwd || FG.dir, f, x.tool, x.agent);
+          const l = readLines(f);
+          return check(r, l) === true || `exit ${r.code}, stdout ${r.stdout}, log ${JSON.stringify(l)}`;
+        });
+      };
+      const denied = (r, rule) => { const dd = r.code === 0 && r.stdout ? parseDecision(r.stdout) : null; return !!dd && dd.decision === 'deny' && dd.reason.startsWith(`git-guard: ${PREFIX[rule]}: \``); };
+      const refusedLine = (r, l, rule, test, why) => denied(r, rule) && l.length === 1 && l[0].outcome === 'refused' && l[0].rule === rule && l[0].test === test && l[0].why === why;
+      // Rn: refused by `rule` at every level with no test and no why (a clause or variable the fact test does not judge).
+      const Rn = (command, rule, tag, o) => {
+        for (const lv of ALL3) cfgCase(`is refused by rule ${rule} with no test and no why`, command, lv, Object.assign({ tag }, o), (r, l) => refusedLine(r, l, rule, undefined, undefined));
+      };
+      // Ac: allowed at balanced and broad with one config-file pass line; refused at strict by rule 14 with no test and no why.
+      const Ac = (command, tag, o) => {
+        const x = Object.assign({ tag }, o);
+        for (const lv of LVL) {
+          cfgCase('is allowed with exactly one config-file pass line (rule 14)', command, lv, x,
+            (r, l) => r.code === 0 && r.stdout === '' && l.length === 1 && l[0].outcome === 'passed' && l[0].rule === 14 && l[0].test === 'config-file' && l[0].sub === (x.sub || subOf(command)));
+        }
+        cfgCase('is refused by rule 14 at strict with no test and no why', command, 'strict', x, (r, l) => refusedLine(r, l, 14, undefined, undefined));
+      };
+      // Rf: refused with the test and the why at balanced and broad (rule 14, or o.rule), and by rule 14 at strict with neither.
+      const Rf = (command, why, tag, o) => {
+        const x = Object.assign({ tag }, o);
+        const rule = x.rule || 14;
+        for (const lv of LVL) cfgCase(`is refused by rule ${rule}, test config-file, why ${why}, no pass line`, command, lv, x, (r, l) => refusedLine(r, l, rule, 'config-file', why));
+        cfgCase('is refused by rule 14 at strict with no test and no why', command, 'strict', x, (r, l) => refusedLine(r, l, 14, undefined, undefined));
+      };
+      // Q: allowed at every level with no log line (a clause the rules leave alone).
+      const Q = (command, tag, o) => {
+        for (const lv of ALL3) cfgCase('is allowed and writes no log line', command, lv, Object.assign({ tag }, o), (r, l) => r.code === 0 && r.stdout === '' && l.length === 0);
+      };
+
+      // ---- Allowed ----
+      const BOMF = mkCfg('bom.cfg', '﻿# a comment\r\n[core]\r\n\tautocrlf = false\r\n; another comment\r\n');
+      Ac(`GIT_CONFIG_GLOBAL=${E} git status`, 'an empty file');
+      Ac(`GIT_CONFIG_GLOBAL=${U} git status`, 'a file with [user]');
+      Ac(`GIT_CONFIG_GLOBAL=${BOMF} git status`, 'a BOM, CRLF line ends, comment lines and core.autocrlf');
+      for (const c of ['GIT_CONFIG_GLOBAL=/dev/null git status', 'GIT_CONFIG_SYSTEM=/dev/null git status', 'GIT_CONFIG_NOSYSTEM=1 git status',
+        'GIT_CONFIG_NOSYSTEM=0 git status', 'GIT_CONFIG_NOSYSTEM=false git status',
+        'GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git log -1', 'FOO=1 GIT_CONFIG_GLOBAL=/dev/null git status']) Ac(c, 'the null device or NOSYSTEM');
+      Ac(`GIT_CONFIG=${U} git config --get user.name`, 'GIT_CONFIG reaches only git config');
+      Ac(`GIT_CONFIG_GLOBAL=${U} git commit --allow-empty -m x`, 'one git word that is not read-only');
+      Ac(`GIT_CONFIG_GLOBAL=${U} git config --global user.name U`, 'one git word that is not read-only (config)');
+      Ac(`GIT_CONFIG_GLOBAL=${U} git worktree list`, 'worktree list');
+      Ac('export GIT_CONFIG_GLOBAL=/dev/null; git status; git log -1', 'export of the null device, then two read-only words');
+      Ac(`export GIT_CONFIG_GLOBAL=${U} && git commit --allow-empty -m x`, 'export, then one git word that is not read-only');
+      Ac(`cd ${fwd(FG.dir)} && GIT_CONFIG_GLOBAL=${E} git status`, 'cd to an absolute path, run elsewhere', { cwd: CF });
+      Ac(`GIT_CONFIG_GLOBAL=${E} git -C ${fwd(FG.dir)} status`, '-C an absolute path, run elsewhere', { cwd: CF });
+      Ac('GIT_CONFIG_GLOBAL=/dev/null git add f.txt && GIT_CONFIG_GLOBAL=/dev/null git commit -m x; echo done', 'the null device with any company', { sub: 'add' });
+      Ac('echo x > f.txt; export GIT_CONFIG_GLOBAL=/dev/null; git add f.txt', 'the null device after a write', { sub: 'add' });
+      Ac('GIT_CONFIG_GLOBAL=/dev/null git status > out.txt', 'the null device with output to a file');
+      Ac(`$env:GIT_CONFIG_GLOBAL = '${NAT}'; git status`, 'PowerShell, a drive path (platform separators)', { tool: 'PowerShell' });
+      Ac("$env:GIT_CONFIG_NOSYSTEM = '1'; git status", 'PowerShell, NOSYSTEM', { tool: 'PowerShell' });
+      if (process.platform === 'win32') {
+        Ac(`GIT_CONFIG_GLOBAL=${bashDrive(E)} git status`, 'Windows Bash, the file written /c/...');
+        Ac("$env:GIT_CONFIG_GLOBAL = 'nul'; git status", 'Windows PowerShell, nul', { tool: 'PowerShell' });
+        for (const c of ['GIT_CONFIG_GLOBAL=nul git status', 'GIT_CONFIG_GLOBAL=NUL git status']) Ac(c, 'Windows Bash, nul in any case');
+      }
+      real('[user]\n\tname = R\n[core]\n\tautocrlf = false\n', '', () => Ac(`GIT_CONFIG_GLOBAL=${E} git status`, 'real-global.cfg holds [user] and core.autocrlf'));
+      real('[core]\n\thooksPath = /h\n', '', () => {
+        Ac('GIT_CONFIG_SYSTEM=/dev/null git status', 'real-global.cfg holds a hooks path, the system scope is replaced');
+        Ac(`GIT_CONFIG=${U} git config --get user.name`, 'real-global.cfg holds a hooks path, GIT_CONFIG stands in for no scope');
+      });
+      real('', '[core]\n\thooksPath = /h\n', () => Ac('GIT_CONFIG_GLOBAL=/dev/null git status', 'real-system.cfg holds a hooks path, the global scope is replaced'));
+      cfgCase('with no git.refusals key (the default level) allows GIT_CONFIG_GLOBAL=/dev/null git status with one pass line', 'GIT_CONFIG_GLOBAL=/dev/null git status', 'balanced',
+        { pol: { balanced: POLICIES.hatchery }, tag: 'no git.refusals key reads as balanced' },
+        (r, l) => r.code === 0 && r.stdout === '' && l.length === 1 && l[0].outcome === 'passed' && l[0].rule === 14 && l[0].test === 'config-file' && l[0].sub === 'status');
+
+      // ---- Refused, the variable and its value (why words) ----
+      const WORDS = [
+        ['GIT_CONFIG_GLOBAL=./t.cfg git status', 'a relative value ./t.cfg'], ['GIT_CONFIG_GLOBAL=t.cfg git status', 'a relative value t.cfg'], ['GIT_CONFIG_GLOBAL=../t.cfg git status', 'a relative value ../t.cfg'],
+        ['GIT_CONFIG_GLOBAL=~/t.cfg git status', 'a leading ~'], ['GIT_CONFIG_GLOBAL= git status', 'an empty value'],
+        ['GIT_CONFIG_NOSYSTEM= git status', 'NOSYSTEM with an empty value'], ['GIT_CONFIG_NOSYSTEM=$V git status', 'NOSYSTEM with an expansion'],
+        ['G=git; GIT_CONFIG_GLOBAL=/dev/null $G status', 'the word after the assignment is not a git word, so rule 14 fails it before rule 19'], ['GIT_CONFIG_GLOBAL=$T/c git status', 'an expansion'],
+        ['GIT_CONFIG_GLOBAL="$PWD/t.cfg" git status', 'an expansion in double quotes'], ['GIT_CONFIG_GLOBAL=$(pwd)/t.cfg git status', 'a command substitution'],
+        [`GIT_CONFIG_GLOBAL=$'${E}' git status`, 'ANSI-C quoting'], [`GIT_CONFIG_GLOBAL=${F}/sub/../empty.cfg git status`, 'a .. segment'], [`GIT_CONFIG_GLOBAL=${F}/*.cfg git status`, 'a glob'],
+        ['env GIT_CONFIG_GLOBAL=/dev/null git status', 'env NAME=value git'], ['declare -x GIT_CONFIG_GLOBAL=/dev/null; git status', 'declare -x'],
+        ['GIT_CONFIG_GLOBAL=/dev/null; export GIT_CONFIG_GLOBAL; git status', 'a bare assignment with export NAME'], ['unset GIT_CONFIG_GLOBAL; git status', 'unset'],
+        ['echo GIT_CONFIG_GLOBAL=/dev/null; git status', 'a word that only mentions the name'], ['git status; GIT_CONFIG_GLOBAL=/dev/null true', 'an assignment before a command that is not git'],
+        ['(export GIT_CONFIG_GLOBAL=/dev/null; git status)', 'a parenthesis, not the top level'], ["bash -c 'GIT_CONFIG_GLOBAL=/dev/null git status'", 'held text'],
+        ['git log --grep=GIT_CONFIG_GLOBAL', 'a word that mentions the name'], ['GIT_CONFIG_GLOBAL="/dev/null\n" git commit -m x', 'a value that holds a newline'],
+      ];
+      for (const [c, tag] of WORDS) Rf(c, 'words', tag);
+      if (process.platform === 'win32') {
+        Rf('GIT_CONFIG_GLOBAL=/tmp/t.cfg git status', 'words', 'Windows Bash /tmp/t.cfg');
+        Rf("$env:GIT_CONFIG_GLOBAL = '/c/x/t.cfg'; git status", 'words', 'Windows PowerShell /c/x/t.cfg', { tool: 'PowerShell' });
+        Rf("$env:GIT_CONFIG_GLOBAL = 'C:t.cfg'; git status", 'words', 'Windows PowerShell C:t.cfg', { tool: 'PowerShell' });
+      } else {
+        Rf('GIT_CONFIG_GLOBAL=nul git status', 'words', 'nul is a file name off Windows');
+      }
+      const PSW = [
+        ['Set-Item env:GIT_CONFIG_GLOBAL nul; git status', 'Set-Item env:'], ['si env:GIT_CONFIG_GLOBAL nul; git status', 'si env:'],
+        ["${env:GIT_CONFIG_GLOBAL} = 'nul'; git status", '${env:NAME}'], ["[Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL','nul'); git status", 'a .NET call'],
+        ['$env:GIT_CONFIG_GLOBAL = $null; git status', '$env: = $null'], ['Remove-Item env:GIT_CONFIG_GLOBAL; git status', 'Remove-Item env:'],
+      ];
+      for (const [c, tag] of PSW) Rf(c, 'words', `PowerShell ${tag}`, { tool: 'PowerShell' });
+
+      // ---- Refused, the line (why line) ----
+      Rf('GIT_CONFIG_GLOBAL=/dev/null git push origin main', 'line', 'a push, the null device', { agent: 'pusher' });
+      Rf(`GIT_CONFIG_GLOBAL=${E} git push origin main`, 'line', 'a push, a file', { agent: 'pusher' });
+      Rf('GIT_CONFIG_NOSYSTEM=1 git push', 'line', 'a push, NOSYSTEM', { agent: 'pusher' });
+      Rf(`printf '[user]\\nname = T\\n' > ${F}/new.cfg; GIT_CONFIG_GLOBAL=${F}/new.cfg git status`, 'line', 'the file is written before the git word');
+      Rf(`GIT_CONFIG_GLOBAL=${E} git status && echo done`, 'line', 'other company: && echo done');
+      Rf(`GIT_CONFIG_GLOBAL=${E} git status | tail -3`, 'line', 'other company: | tail');
+      Rf(`GIT_CONFIG_GLOBAL=${E} git status > out.txt`, 'line', 'output to a file');
+      Rf(`> ${E}; GIT_CONFIG_GLOBAL=${E} git status`, 'line', 'a bare redirect writes the file first');
+      Rf(`export GIT_CONFIG_GLOBAL=${U}; git add f.txt && git commit -m x`, 'line', 'two git words that are not read-only');
+      Rf(`GIT_CONFIG_GLOBAL=${U} git config --global zz.a 1 && GIT_CONFIG_GLOBAL=${U} git commit --allow-empty -m x`, 'line', 'a config write, then a commit');
+      Rf(`git checkout other && GIT_CONFIG_GLOBAL=${E} git commit --allow-empty -m x`, 'line', 'a checkout, then a commit');
+      Rf(`GIT_CONFIG_GLOBAL=${E} git status; bash -c 'git log -1'`, 'line', 'a held git word beside it');
+
+      // ---- Refused, the file (why state) ----
+      const ST = [
+        ['hp1.cfg', '[core]\n\thooksPath = /h\n', 'a hooks path'], ['hp2.cfg', '[core] hooksPath = /h\n', 'a hooks path on the header line'],
+        ['hp3.cfg', '[CORE]\nHOOKSPATH=/h\n', 'upper case'], ['hp4.cfg', '[core]\r\n\thooksPath = /h\r\n', 'CRLF'], ['hp5.cfg', '﻿[core]\n\thooksPath = /h\n', 'a BOM'],
+        ['hp6.cfg', '[x]\nhooksPath = /h\n', 'another section (a token test, no syntax read)'], ['hp7.cfg', '# hookspath\n', 'a comment line'],
+        ['inc1.cfg', '[include]\n\tpath = x\n', '[include]'], ['inc2.cfg', '[includeIf "gitdir:**"]\n\tpath = x\n', '[includeIf]'],
+        ['hook1.cfg', '[hook "pre-commit"]\n\tenabled = false\n', '[hook]'],
+        ['both.cfg', '[alias]\n\tzz = status\n[core]\n\thooksPath = /h\n', 'a hooks path and an alias (rule 14\'s)'],
+      ];
+      for (const [name, text, tag] of ST) Rf(`GIT_CONFIG_GLOBAL=${mkCfg(name, text)} git status`, 'state', `the file holds ${tag}`);
+      const AL = [['al1.cfg', '[alias]\n\tzz = status\n', '[alias]'], ['al2.cfg', '[ALIAS] ZZ = status\n', '[ALIAS] on one line'], ['al3.cfg', '[alias "zz"]\n\tcommand = status\n', '[alias "zz"]'],
+        ['al4.cfg', '[alias.zz]\n\tcommand = status\n', '[alias.zz]']];
+      for (const [name, text, tag] of AL) Rf(`GIT_CONFIG_GLOBAL=${mkCfg(name, text)} git status`, 'state', `the file holds ${tag} (rule 15's refusal)`, { rule: 15 });
+
+      // ---- Refused, the file cannot be read or is not a small text file (why probe, as section 9 lists it) ----
+      Rf(`GIT_CONFIG_GLOBAL=${F}/nosuch.cfg git status`, 'probe', 'a missing file');
+      Rf(`GIT_CONFIG_GLOBAL=${F} git status`, 'probe', 'a directory');
+      Rf(`GIT_CONFIG_GLOBAL=${mkCfg('big.cfg', `[user]\n${'# padding padding padding\n'.repeat(3000)}`)} git status`, 'probe', 'a file over 64 KB');
+      Rf(`GIT_CONFIG_GLOBAL=${mkCfg('nul.cfg', Buffer.from('[user]\n\tname = T\0\n'))} git status`, 'probe', 'a file with a NUL byte');
+      Rf(`GIT_CONFIG_GLOBAL=${mkCfg('nulhp.cfg', Buffer.from('[core]\n\thooksPath = /h\n\0'))} git status`, 'probe', 'a file with [core], hooksPath and a NUL byte');
+      Rf(`GIT_CONFIG_GLOBAL=${mkCfg('bighp.cfg', `[core]\n\thookspath = /h\n${'# padding padding padding\n'.repeat(3000)}`)} git status`, 'probe', 'a file over 64 KB that holds hookspath');
+      Rf(`GIT_CONFIG_GLOBAL=${mkCfg('utf16.cfg', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('[user]\n\tname = T\n', 'utf16le')]))} git status`, 'probe', 'a UTF-16 file');
+
+      // ---- Refused, what the file stands in for ----
+      for (const [g, why, tag] of [['[core]\n\thooksPath = /h\n', 'state', 'a hooks path'], ['[include]\n\tpath = x\n', 'state', '[include]'],
+        ['[includeIf "gitdir:~/w/"]\n\tpath = x\n', 'state', '[includeIf]'], ['[hook "chk"]\n\tevent = pre-commit\n\tcommand = true\n', 'state', '[hook]'], ['[core', 'probe', 'a bad config line']]) {
+        real(g, '', () => {
+          Rf(`GIT_CONFIG_GLOBAL=${E} git status`, why, `real-global.cfg holds ${tag}, an empty file replaces it`);
+          Rf('GIT_CONFIG_GLOBAL=/dev/null git status', why, `real-global.cfg holds ${tag}, the null device replaces it`);
+        });
+      }
+      real('', '[core]\n\thooksPath = /h\n', () => {
+        Rf('GIT_CONFIG_SYSTEM=/dev/null git status', 'state', 'real-system.cfg holds a hooks path, GIT_CONFIG_SYSTEM replaces it');
+        Rf('GIT_CONFIG_NOSYSTEM=1 git status', 'state', 'real-system.cfg holds a hooks path, NOSYSTEM drops it');
+        Rf('GIT_CONFIG_NOSYSTEM=0 git status', 'state', 'real-system.cfg holds a hooks path, NOSYSTEM=0 is read conservatively (git keeps the scope)');
+      });
+
+      // ---- Other rules keep their say, with no config-file pass line ----
+      Rn(`GIT_CONFIG_GLOBAL=${U} git config --global core.hooksPath /x`, 14, 'a hooks path write under a file');
+      Rn('GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/x status', 14, '-c core.hooksPath under the null device');
+      Rn('GIT_CONFIG_PARAMETERS=x git status', 14, 'GIT_CONFIG_PARAMETERS refuses at every level');
+      // Rule 15 judges an alias write under a variable: at strict the variable (rule 14) is tried first, so only the lower levels name the rule.
+      for (const lv of LVL) {
+        cfgCase('is refused by rule 15 with no test and no why', 'GIT_CONFIG_GLOBAL=/dev/null git config --global alias.zz status', lv, { tag: 'an alias write under the null device' },
+          (r, l) => refusedLine(r, l, 15, undefined, undefined));
+      }
+      cfgCase('is refused by rule 14 at strict with no test and no why', 'GIT_CONFIG_GLOBAL=/dev/null git config --global alias.zz status', 'strict', { tag: 'an alias write under the null device' },
+        (r, l) => refusedLine(r, l, 14, undefined, undefined));
+      for (const lv of LVL) {
+        cfgCase('is refused by rule 5, test clean-tree, why words, no pass line', 'GIT_CONFIG_GLOBAL=/dev/null git reset --hard', lv, { cwd: FC.dir, tag: 'a clean tree, the variable is another word the shell may hand git' },
+          (r, l) => refusedLine(r, l, 5, 'clean-tree', 'words'));
+        cfgCase('is refused by rule 19 with no config-file pass line', 'GIT_CONFIG_GLOBAL=/dev/null git config --get $K', lv, { tag: 'an expansion in a config read' },
+          (r, l) => denied(r, 19) && !l.some((e) => e.outcome === 'passed'));
+        cfgCase('is refused by rule 19 with no config-file pass line', 'G=git; export GIT_CONFIG_GLOBAL=/dev/null; $G status', lv, { tag: 'the command word is an expansion' },
+          (r, l) => denied(r, 19) && !l.some((e) => e.outcome === 'passed'));
+      }
+      cfgCase('is refused by rule 5 at strict with no test and no why', 'GIT_CONFIG_GLOBAL=/dev/null git reset --hard', 'strict', { cwd: FC.dir, tag: 'a clean tree, rule 5 is tried before rule 14' },
+        (r, l) => refusedLine(r, l, 5, undefined, undefined));
+      cfgCase('is refused by rule 14 at strict with no test and no why', 'GIT_CONFIG_GLOBAL=/dev/null git config --get $K', 'strict', { tag: 'an expansion in a config read' },
+        (r, l) => refusedLine(r, l, 14, undefined, undefined));
+      cfgCase('is refused by rule 14 at strict with no test and no why', 'G=git; export GIT_CONFIG_GLOBAL=/dev/null; $G status', 'strict', { tag: 'the command word is an expansion' },
+        (r, l) => refusedLine(r, l, 14, undefined, undefined));
+
+      // ---- The config clause (every level, no test, no why) ----
+      for (const c of ['git config core.hooksPath --get', 'git config core.hooksPath --list', 'git config core.hooksPath --', 'git config core.hooksPath -', 'git config core.hooksPath --file x',
+        'git config core.hooksPath --type path', 'git config -- core.hooksPath --get', 'git config --local core.hooksPath --get', 'git config set core.hooksPath --get',
+        'git config set -- core.hooksPath --get', 'git config include.path --get', "bash -c 'git config core.hooksPath --get'", 'git config core.hooksPath /x',
+        'git config --unset core.hooksPath', 'git config unset core.hooksPath']) Rn(c, 14, 'the config clause: a key followed by any word is a write');
+      Rn('git config core.hooksPath --get', 14, 'the config clause, PowerShell', { tool: 'PowerShell' });
+      for (const c of ['git config alias.zz --get', 'git config set alias.zz --get']) Rn(c, 15, 'the config clause: an alias key followed by a word');
+      for (const c of ['git config --remove-section core', 'git config remove-section core', 'git config --rename-section core old', 'git config --rename-section zz core', 'git config rename-section zz core',
+        'git config --rename-section zz include', "git config --rename-section zz 'includeIf.gitdir:/x/'", 'git config --rename-section zz hook', 'git config --rename-section zz CORE']) {
+        Rn(c, 14, 'a section rename or removal that makes or drops a hooks path, an include or a hook');
+      }
+      for (const c of ['git config --rename-section zz alias', 'git config --rename-section zz alias.p']) Rn(c, 15, 'a section rename that makes an alias');
+      Rn('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=$K GIT_CONFIG_VALUE_0=x git status', 14, 'GIT_CONFIG_KEY_n whose key is an expansion');
+      for (const c of ['git config core.hooksPath', 'git config --get core.hooksPath', 'git config get core.hooksPath', 'git config --get-all core.hooksPath',
+        'git config --default core.hooksPath --get user.name', 'git config user.name core.hooksPath', 'git config alias.zz', 'git config --get alias.zz', 'git config --rename-section zz yy',
+        'git config --remove-section zz', 'git config --remove-section alias', 'git config --rename-section alias old',
+        'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git status']) Q(c, 'the config clause leaves a read, a plain write and an alias section removal alone');
+      const hooksPolicy = scratchPolicy('cfg-hookspath', Object.assign({}, HATCHERY_POLICY, { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: 'balanced', hooksPath: '.githooks' }) }));
+      cfgCase('allows setting core.hooksPath to the policy value and writes no log line', 'git config core.hooksPath .githooks', 'balanced', { pol: { balanced: hooksPolicy }, tag: 'git.hooksPath is .githooks' },
+        (r, l) => r.code === 0 && r.stdout === '' && l.length === 0);
+
+      // ---- The log ----
+      cfgCase('the pass line carries rule, test, sub, caller, dialect, hash, session and toolUseId', `GIT_CONFIG_GLOBAL=${E} git status`, 'balanced', { tag: 'the fields' },
+        (r, l) => r.code === 0 && l.length === 1 && l[0].outcome === 'passed' && l[0].rule === 14 && l[0].test === 'config-file' && l[0].sub === 'status' && l[0].caller === 'main' &&
+          l[0].dialect === 'bash' && /^[0-9a-f]{16}$/.test(l[0].hash) && l[0].session === 'sess-go' && l[0].toolUseId === 'toolu_go');
+      for (const lv of LVL) {
+        cfgCase('writes exactly one pass line with sub status for a line of an export and two git words', 'export GIT_CONFIG_GLOBAL=/dev/null; git status; git log -1', lv, { tag: 'one line per line, not per git word' },
+          (r, l) => r.code === 0 && r.stdout === '' && l.length === 1 && l[0].test === 'config-file' && l[0].rule === 14 && l[0].sub === 'status');
+        cfgCase('writes one refused line of rule 15 and no pass line for an alias file', `GIT_CONFIG_GLOBAL=${F}/al1.cfg git status`, lv, { tag: 'an alias file' },
+          (r, l) => refusedLine(r, l, 15, 'config-file', 'state') && !l.some((e) => e.outcome === 'passed'));
+        for (const c of ['git status', 'git commit -m "GIT_CONFIG_GLOBAL in tests"']) {
+          cfgCase('names no variable and writes nothing', c, lv, { tag: 'no variable' }, (r, l) => r.code === 0 && r.stdout === '' && l.length === 0);
+        }
+        cfgCase('writes no value, path or token into the pass line', `GIT_CONFIG_GLOBAL=${E} git status`, lv, { tag: 'privacy of the log' },
+          (r, l) => { const t = JSON.stringify(l); return l.length === 1 && !t.includes('empty.cfg') && !t.includes(F) && !/hookspath/i.test(t) && !t.includes('GIT_CONFIG'); });
+        cfgCase('writes no value, path or token into the refused line', `GIT_CONFIG_GLOBAL=${F}/hp1.cfg git status`, lv, { tag: 'privacy of the log' },
+          (r, l) => { const t = JSON.stringify(l); return l.length === 1 && l[0].outcome === 'refused' && !t.includes('hp1.cfg') && !t.includes(F) && !/hookspath/i.test(t) && !t.includes('GIT_CONFIG'); });
+      }
+      cfgCase('writes one refused line of rule 14 at strict with no test and no why for an alias file', `GIT_CONFIG_GLOBAL=${F}/al1.cfg git status`, 'strict', { tag: 'an alias file, rule 14 tried first' },
+        (r, l) => refusedLine(r, l, 14, undefined, undefined));
+      const explainC = (label, command, lv, check) => {
+        goCase(idd(), label, () => {
+          const r = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--explain', command, '--cwd', FG.dir], { encoding: 'utf8', timeout: 30000, input: 'not read',
+            env: envWith({ HOOK_POLICY_FILE: LV[lv], HOME: guardHome, USERPROFILE: guardHome, GIT_CONFIG_GLOBAL: RG, GIT_CONFIG_SYSTEM: RS, HOOK_DENY_LOG: path.join(logDirD, 'explain-cfg.jsonl') }) });
+          let j = null;
+          try { j = JSON.parse(r.stdout || ''); } catch (_) { j = null; }
+          return (r.status === 0 && j && check(j) === true) || `exit ${r.status}: ${r.stdout} ${r.stderr}`;
+        });
+      };
+      fs.rmSync(path.join(logDirD, 'explain-cfg.jsonl'), { force: true });
+      explainC('--explain on an allowed config-file line at balanced reports passed with test config-file, rule 14', `GIT_CONFIG_GLOBAL=${E} git status`, 'balanced',
+        (j) => j.decision === 'allow' && Array.isArray(j.passed) && j.passed.length === 1 && j.passed[0].test === 'config-file' && j.passed[0].rule === 14);
+      explainC('--explain on a refused config-file line at balanced reports a deny with rule 14, test config-file, why words', 'GIT_CONFIG_GLOBAL=./t.cfg git status', 'balanced',
+        (j) => j.decision === 'deny' && j.rule === 14 && j.test === 'config-file' && j.why === 'words' && !j.passed);
+      goCase(idd(), '--explain writes no log line', () => (fs.existsSync(path.join(logDirD, 'explain-cfg.jsonl')) ? 'the explain log file exists' : true));
+
+      // ---- The review of the build (docs/reviews 2026-12-12, findings 1-1 to 1-5 and 1-8) ----
+      // 1-1: a line whose value names a file holds one git word. A read-only word runs hooks too (git status runs
+      // post-index-change), from a file an earlier writer on the line rewrote. FH tracks a clean f.cfg; nothing runs.
+      const FH = mkD('cfg-tracked');
+      putF(FH, 'f.cfg', '[user]\n\tname = T\n');
+      gm(FH.dir, 'add', 'f.cfg');
+      gm(FH.dir, 'commit', '-q', '-m', 'f.cfg');
+      gm(FH.dir, 'branch', 'other');
+      const HF = `${fwd(FH.dir)}/f.cfg`;
+      for (const [c, tag] of [[`export GIT_CONFIG_GLOBAL=${HF}; git apply ${F}/evil.patch; git status`, 'apply, then status (1-1)'],
+        [`GIT_CONFIG_GLOBAL=${HF} git apply ${F}/evil.patch && GIT_CONFIG_GLOBAL=${HF} git status`, 'apply && status, each prefixed (1-1)'],
+        [`export GIT_CONFIG_GLOBAL=${HF}; git checkout other; git status`, 'checkout, then status (1-1)']]) Rf(c, 'line', tag, { cwd: FH.dir });
+      Rf(`export GIT_CONFIG_GLOBAL=${E}; git status; git log -1`, 'line', 'two read-only git words under a file (1-1)');
+      Ac('GIT_CONFIG_GLOBAL=/dev/null git status; git log -1', 'the null device keeps any company but a push (1-1)');
+      // 1-8: the line form's statements set only the four variables.
+      Rf(`export FOO=1; GIT_CONFIG_GLOBAL=${E} git status`, 'line', 'an export of another variable on a line naming a file (1-8)');
+      Ac('export FOO=1; GIT_CONFIG_GLOBAL=/dev/null git status', 'an export of another variable beside the null device (1-8)');
+      // 1-2: a PowerShell value is one single-quoted string with none of PowerShell's other quotes and no backtick.
+      const SQ = mkCfg('e\u2019+\u2018vil.cfg', ''); // a decoy that exists and is empty
+      Rf(`$env:GIT_CONFIG_GLOBAL = '${SQ}'; git commit -m x`, 'words', 'PowerShell, U+2019 and U+2018 inside the value (1-2)', { tool: 'PowerShell' });
+      Rf(`$env:GIT_CONFIG_GLOBAL = "${NAT}"; git status`, 'words', 'PowerShell, a double-quoted value (1-2)', { tool: 'PowerShell' });
+      Rf(`$env:GIT_CONFIG_GLOBAL = '${F}/em\`pty.cfg'; git status`, 'words', 'PowerShell, a backtick in the value (1-2)', { tool: 'PowerShell' });
+      // 1-3: a device or a per-process view, on every platform.
+      Rf('GIT_CONFIG_GLOBAL=/proc/self/cwd/t.cfg git status', 'words', '/proc/self/cwd (1-3)');
+      Rf('GIT_CONFIG_GLOBAL=/dev/fd/3 git status', 'words', 'a /dev/ path other than /dev/null (1-3)');
+      if (process.platform === 'win32') Rf(`$env:GIT_CONFIG_GLOBAL = '\\\\.\\${NAT}'; git status`, 'words', 'Windows PowerShell, the device namespace (1-3)', { tool: 'PowerShell' });
+      // 1-4: the section subcommands' options stand before the names (git 2.56.1).
+      for (const c of ['git config rename-section --local zz alias', 'git config rename-section -f x.cfg zz alias', 'git config rename-section -- zz alias',
+        'git config --rename-section --global zz alias']) Rn(c, 15, 'a rename to alias with an option before the names (1-4)');
+      Rn('git config remove-section --local core', 14, 'a removal of core with an option before the name (1-4)');
+      Q('git config rename-section --local alias old', 'renaming an alias section away, an option before the names (1-4)');
+      // 1-5: GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n are read only from Bash NAME=value words that open the command, or an export's.
+      for (const c of ['Set-Item env:GIT_CONFIG_COUNT 1; Set-Item env:GIT_CONFIG_KEY_0 core.hooksPath; Set-Item env:GIT_CONFIG_VALUE_0 C:/evil; git status',
+        "${env:GIT_CONFIG_KEY_0} = 'core.hooksPath'; $env:GIT_CONFIG_COUNT = '1'; $env:GIT_CONFIG_VALUE_0 = 'C:/evil'; git status",
+        "[Environment]::SetEnvironmentVariable('GIT_CONFIG_KEY_0','alias.zz'); git status", "$env:GIT_CONFIG_KEY_0 = 'user.name'; git status"]) {
+        Rn(c, 14, 'PowerShell, a key variable in a spelling the key clause does not read (1-5)', { tool: 'PowerShell' });
+      }
+      Rn('env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name git status', 14, 'env NAME=value, a key the clause does not read (1-5)');
+      Q('export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name; git status', 'an exported key the clause reads (1-5)');
+    }
   }
 
   // notePass with a test name it does not know throws, which the hook turns into exit 2 (a block).

@@ -39,6 +39,33 @@ into code), where git stops reading options before the read form (`config k --ge
 where a bare redirection runs between the check and the command, and where a forced worktree
 removal drops a detached `HEAD`'s commit.
 
+Amended 2026-12-11, before P6's build, from a check of its premises: test 2(f) is rewritten
+fail-closed, with its required cases in section 9, its log lines in section 7 and its pass in
+section 8. The first wording rested on four things that are false:
+- a file with no hooks path sets none. It stands in for a whole scope, so an empty file removes a
+  hooks path the real scope set;
+- a relative value is read from the invocation's directory. Git reads it from the top of the work
+  tree, and again wherever a command it starts runs;
+- the file the guard read is the file git reads. Anything else on the line can write it first;
+- a push under the file sends what the scan read. The scan is not given the variable.
+
+Rule 14's `config` clause is corrected in the same pass, at every level: a key followed by any word
+is a write (`git config core.hooksPath --get` sets it to `--get`). Every line the new wording of
+2(f) accepts, the first one accepted too. Rules 14 and 15 also gain refusals they did not have, at
+every level: `GIT_CONFIG_NOSYSTEM` joins rule 14's variables; a variable is seen however the line
+names it (a PowerShell `Set-Item env:`, a value with a newline, a word that only mentions the
+name); a `GIT_CONFIG_KEY_n` with an unseen key refuses; and so does a section rename or removal
+that makes or drops a hooks path, an include, a hook or an alias. Section 12's count for (f) is an
+upper bound, as (b)'s is. The coordinator decided; a tightening takes no critic and no owner's
+word. The review of P6's build, the same day, tightened it again: a line whose value names a file
+holds one git word (`git status`, a read-only word, runs `post-index-change` from a file an
+earlier word rewrote); a PowerShell value is single-quoted and holds none of PowerShell's other
+quote characters or a backtick; a value under `/proc/`, under `/dev/` other than `/dev/null`, or
+in Windows' device namespace refuses; the line form's statements set only the four variables; the
+section subcommands' options are read before the names; and a `GIT_CONFIG_COUNT` or
+`GIT_CONFIG_KEY_n` named in any spelling but a Bash `NAME=value` word that opens its command, or an
+`export`'s, refuses rule 14 at every level.
+
 ## 1. Which class gets which outcome, by level
 
 The outcomes:
@@ -492,13 +519,169 @@ directory, git failing, or a file unreadable. A pass writes a log line (section 
   allowed today, because `normalize` drops an option's value unread and rule 19 never sees the
   expansion. Test 2(e) neither widens nor closes that. It is rule 19's own gap and takes a pass of
   its own.
-- **(f) Test config files.** For `GIT_CONFIG`, `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` set on the
-  line with a literal value, the file is resolved against the invocation's directory and read.
-  - It passes rule 14 when it does not exist, or when it holds no `hooksPath` key in a `[core]`
-    section, no `[include]` or `[includeIf ...]` section, and no `[alias]` section.
-  - Rule 15 refuses the line when that file holds an `[alias]` section.
-  - An expansion in the value, an unreadable file, or a file over 64 KB refuses, as today.
-  - `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_KEY_n` are refused as today.
+- **(f) Test config files.** Rule 14's variable clause does not refuse a line that names
+  `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_NOSYSTEM` when the four
+  parts below all hold.
+
+  The invariant: every git command on the line runs the hooks and aliases it would run without the
+  variable, and no push runs under it. The file stands in for a whole scope of config, so what it
+  holds and what it stands in for both count, and the file git reads is the one the guard read.
+
+  When it is asked: as for 2(d), at balanced and broad by the guard's own level, and never in the
+  as-if or held readings of a command word that is an expansion. The test is of the line: it is
+  asked once, and its answer is every git word's. At strict a line that names one of the four
+  refuses. `GIT_CONFIG_PARAMETERS` refuses at every level.
+
+  1. **The variable and its value** (`words`).
+     - A word names a variable when it holds the name as a token, in any case (as `REPO_ENV_WORD`
+       reads `GIT_DIR`); a word with a blank counts only when it starts with the name and `=`
+       (in PowerShell, after `$env:`).
+     - Every word that names one is an assignment in a followed form:
+       - Bash: the `NAME=value` words that open a command (other variables may stand among
+         them), with the git word right after them; or the command `export NAME=value ...`,
+         holding nothing else;
+       - PowerShell: the statement `$env:NAME = 'value'`, the value one whole single-quoted string.
+
+       Each stands on the line itself, at the top level; an `export` or `$env:` statement is
+       followed by `&&`, `;` or a newline. Anything else refuses: held text, `env NAME=value git`,
+       `declare -x`, a bare `NAME=value` with `export NAME`, `unset`, `Set-Item env:NAME`,
+       `${env:NAME}`, a .NET call, a double-quoted or unquoted PowerShell value, a word that only
+       mentions the name.
+     - The value is visible, is not a word the shell may hand git otherwise (2(d), part 1), and is:
+       - the null device: `/dev/null`, and on Windows also `nul` in any case; or
+       - an absolute path that passes 2(d) part 3's path test for a `-C` value. A relative path, an
+         empty value and a leading `~` refuse. So does, on every platform, a path under `/proc/` or
+         under `/dev/` other than `/dev/null` itself, and on Windows a `\\.\` or `\\?\`
+         device-namespace path.
+     - In PowerShell the value holds none of U+2018 to U+201F (PowerShell's other quote characters)
+       and no backtick (its escape).
+     - `GIT_CONFIG_NOSYSTEM` takes any visible value that is not empty, and whatever the value
+       says it is read as `GIT_CONFIG_SYSTEM` set to the null device: part 4 is asked of the
+       system scope, and a push refuses. Git drops the scope only for a true value (`1`) and keeps
+       it for `0` and `false`; the test does not tell them apart, so `GIT_CONFIG_NOSYSTEM=0`
+       refuses beside a system scope that names a hooks path, where it would change nothing. An
+       empty value refuses, as for the other three.
+  2. **The line** (`line`).
+     - No git word on the line is `push` or `send-pack`, in any reading, held text included. A
+       git word whose subcommand cannot be seen is rule 19's.
+     - When a value names a file: every command the line runs (`commandsOf`) is an `export` or
+       `$env:` statement in part 1's form that sets only the four variables, a directory change in
+       2(d) part 3's form, or a git word that opens its command at the top level after `NAME=value`
+       words only. Any other `export` or `$env:` statement refuses. No output goes to a file, and no
+       redirection stands without a command word. The line holds exactly one git word.
+  3. **The file**. Not asked of the null device.
+     - `probe`, a file the test cannot read: the path as written (in Git Bash `/c/...` read as the
+       drive) is a regular file of at most 64 KB with no NUL byte. Missing, a directory,
+       unreadable, larger, or holding a NUL byte (a UTF-16 file does) each refuse as `probe`, and
+       no token is looked for in such a file: one that holds both a hooks path and a NUL byte is
+       `probe`.
+     - `state`, a file that was read: its bytes, ASCII case folded, hold none of `hookspath`,
+       `[include` and `[hook`.
+     - `state`, by rule 15: they hold no `[alias`. Rule 14 passes the line when every other part
+       holds, and rule 15 then refuses it.
+     - No config syntax is read. A token in a comment or a value refuses.
+  4. **What the file stands in for** (`state`; `probe` when git fails). Not asked of `GIT_CONFIG`.
+     - `git config --global --name-only --get-regexp <pattern>` for `GIT_CONFIG_GLOBAL`; the same
+       with `--system` for `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM`. The pattern is
+       `^(core\.hookspath$|hook\.|include\.|includeif\.)`.
+     - It runs with the hook's own environment, never the line's, with a timeout. Exit 1 with no
+       output passes. Exit 0 or any output is `state`. Anything else is `probe`.
+
+  The parts are tried in this order, and the first that fails names the `why`.
+
+  Why each of these:
+  - Git reads a relative value from the top of the work tree, and a command it starts reads it
+    again from its own directory.
+  - Bash expands an unquoted `~` and git expands none; the parser does not say which was written.
+  - The guard reads the file before the line runs. `printf ... > t.cfg` before the git word, a
+    `git config --global` under the variable, a `checkout` of a tracked file, `init --template`
+    and `clone -c` can each write it after. A git word on `READ_ONLY` runs hooks too: `git status`
+    runs `post-index-change` when its refresh writes the index, from a file an `apply` or a
+    `checkout` before it on the line rewrote. So a line that names a file holds one git word; it
+    runs no hook after it writes the file, and the next line reads the file it has become.
+  - `/proc/self/cwd/t.cfg` is absolute to the path test and names a file in each reading
+    process's own directory, which is the relative value again. A device under `/dev/` is no file.
+  - PowerShell 5.1 takes U+2018 to U+201B as single quotes and U+201C to U+201E as double quotes,
+    which the parser does not: `'<dir>/e’+‘vil.cfg'` is one string to the parser and `<dir>/evil.cfg`
+    to PowerShell. In a double-quoted string a backtick escape is decoded otherwise again.
+  - The null device holds nothing and cannot be written, so part 2's form is not asked of it.
+  - A missing file refuses: the guard also sees "missing" when it and git read a path differently.
+  - The scan's git is not given these variables. A file with `remote.<r>.push = +a:b` makes a plain
+    push a forced one, and `push.default`, `url.<x>.insteadOf` and `remote.<r>.mirror` change what
+    is sent and where. A dropped scope may have held the same keys.
+  - A scope read without `--includes` lists its include lines and follows none. A scope that has
+    one refuses, since what it includes depends on the directory and the branch.
+  - `[alias "x"]` and `[alias.x]` define aliases as `[alias]` does, and `[core] hooksPath = x` may
+    stand on the header's line. One token test covers them; a header cannot hold a blank after `[`.
+  - `GIT_CONFIG` reaches only `git config` and stands in for no scope. It takes the other parts so
+    that the test has one path.
+
+  Observed with git 2.56.1:
+  - With a hooks path in the real global config and a failing `pre-commit` there, `git commit`
+    fails. Under `GIT_CONFIG_GLOBAL` naming an empty file, a missing file, `/dev/null` or `nul`, it
+    succeeds. `GIT_CONFIG_NOSYSTEM=1` does the same to the system scope; `0`, `false` and an empty
+    value do not.
+  - In `<repo>/sub`, `GIT_CONFIG_GLOBAL=./t.cfg git config --get user.name` prints the name set in
+    `<repo>/t.cfg`, and `git commit` runs that file's hooks. The same with `-C sub` from `<repo>`.
+  - `[core] hooksPath = /h` on one line, `[CORE]`, a BOM, CRLF and CR alone are read. `[ core ]`,
+    `[ include]`, a NUL byte and UTF-16 stop git with `bad config line`.
+  - `git zz` runs under `[alias] zz`, `[alias "zz"] command` and `[alias.zz] command`.
+  - `GIT_CONFIG=<file> git rev-parse --git-path hooks` prints `.git/hooks` whatever the file holds.
+  - A literal `~/t.cfg` is not found. Git Bash hands a native program `/dev/null` as `nul` and
+    `/c/x/t.cfg` as `C:/x/t.cfg`.
+  - `git config --global foo.hookspath /h` under a missing `GIT_CONFIG_GLOBAL` file creates it.
+  - A file with `remote.origin.push = +refs/heads/other:refs/heads/main` under `GIT_CONFIG_GLOBAL`
+    makes `git push origin` a forced update of `main`.
+  - `hook.<name>.enabled=false` switches off a hook the config defines. `hook.<event>.enabled=false`
+    does not stop a hook in the hooks directory, though the manual says no hook fires.
+  - `config t.k --get` stores `--get` as the value, and so do `--list`, `--`, `-`, `--unset` and
+    `--file x` in its place, `config -- t.k --get` and `config set t.k --get`. `config
+    --rename-section zz core` after `config zz.hooksPath /h` sets the hooks path, and
+    `--rename-section core old` unsets it.
+  - `config rename-section --local zz alias`, `rename-section -f x.cfg zz alias`, `rename-section
+    -- zz alias` and `--rename-section --local zz alias` rename; `rename-section zz --local alias`
+    and `--rename-section zz -f x alias` fail (wrong number of arguments): options stand before the
+    names in both forms.
+  - With a stat-only change to a tracked file, `git status --porcelain` runs the
+    `post-index-change` hook.
+
+  What follows the test:
+  - It lifts rule 14's variable clause and nothing else. The rule's `-c`, `GIT_CONFIG_KEY_n` and
+    `config` clauses, rule 15's own, and every later rule still judge the line. Tests 2(b), 2(d)
+    and 2(e) refuse under a `GIT_*` variable by their own parts.
+  - One pass line for the line, with rule 14 (section 7).
+  - When a part fails, the refusal and its advice are the rule's own; its log line carries `test`
+    and `why`. Advice that says which part failed is P9's.
+
+  Trusted, not read: the hook's environment is the shell's, so the scope it reads is the one the
+  line would have read; a git word that writes the file it runs under (a tracked file a `merge`
+  updates); a shell function or alias named `git` or `export`; another process; an alias of a
+  lower scope that one in the dropped scope shadowed, which dropping the scope exposes (part 4 does
+  not read aliases: `/dev/null` would then refuse for anyone with a global alias).
+
+  Deferred, the over-refusals: a relative value, `~`, `env NAME=value git`, other company on a
+  line that names a file (`&& echo done`, `| tail`, the line that also writes the file, an
+  `export` of another variable), a second git word, a missing file, a scope with an include, a
+  token in a comment, a double-quoted PowerShell value.
+  Also a line whose git words are all read-only, which has no check to skip whatever the file
+  holds: passing it unread widens the floor and is the owner's. Revived when the deny log of a
+  repository at balanced or broad holds 5 or more refusals with `test` `config-file` in 30 days.
+
+  **Rules 14 and 15, the `config` clause** (not a fact test; every level, the as-if and held
+  readings included). A `config` invocation's words are read as git reads them, from the words as
+  written (`rawArgs`): options, each with its value, up to the first word that is not an option or
+  to `--`; from there every word is positional, whatever it starts with. A key the rule names is
+  written unless it is the last word: the next word is its value. So `config core.hooksPath --get`,
+  `config -- core.hooksPath --get` and `config set core.hooksPath --get` are writes, refused unless
+  the value is `git.hooksPath`; `config alias.x --get` is rule 15's. Also rule 14's: a
+  `GIT_CONFIG_KEY_n` whose value holds an expansion; a word that names `GIT_CONFIG_COUNT` or
+  `GIT_CONFIG_KEY_n` as a token, in any case (as part 1 names the four), and is not a Bash
+  `NAME=value` word among those that open its command or an `export`'s (`Set-Item env:`,
+  `${env:...}`, a .NET call and `$env:` included); and `--rename-section`, `--remove-section`,
+  `rename-section` or `remove-section` with `core`, `include`, `includeIf` or `hook` as either
+  name, with or without a subsection, in any case, the options of either form read before the names
+  as the clause reads options. A rename whose new name is `alias` is rule 15's;
+  removing or renaming away an alias section defines none and is allowed, as unsetting one is.
 - **(g) Paired identities.** Section 3.
 
 ## 3. The identities file
@@ -701,7 +884,8 @@ unlisted identity by ADR item 6's second path.
   - `rule`;
   - `test`: `fetch-readonly`, `hook-active`, `clean-tree`, `reachable`, `config-read` or
     `config-file`. Of test 2(d), `clean-tree` is the name for rules 5, 6, 7, 8, 16 and 17 and
-    `reachable` the name for rule 9; `config-read` is rule 19's (2(e));
+    `reachable` the name for rule 9; `config-read` is rule 19's (2(e)); `config-file` is rule
+    14's (2(f));
   - `sub`, `caller`, `dialect` and `hash`;
   - `session` (`session_id`) and `toolUseId` (`tool_use_id`) from the payload, when present.
 - One pass line is written for each git word a test accepted, however many readings the word has
@@ -709,11 +893,17 @@ unlisted identity by ADR item 6's second path.
   that 2(b) let through is one word, so one line. Two config reads on a line write two lines. A
   line holds at most one `clean-tree` or `reachable` line (2(d), part 2). A word that two rules
   pass by one test (`checkout -f -- .`, rules 7 and 16) writes one line, with the first of them in
-  the order the rules are tried.
+  the order the rules are tried. Test 2(f) is of the line: a line it accepts writes one
+  `config-file` line, with `rule` 14 and the `sub` of the line's first git word, however many git
+  words and assignments it holds.
 - A refusal of rules 5 to 9, 16 and 17 after test 2(d) was asked carries `test` (`clean-tree` or
   `reachable`) and `why`: `words`, `line`, `state` or `probe` (2(d), "What follows the test"). At
   strict, and for rule 9 under a `git.branchDelete.branches` list, the test is not asked and the
   line carries neither.
+- A refusal of rule 14 or 15 by a part of test 2(f) carries `test` `config-file` and `why`:
+  `words`, `line`, `state` or `probe` (2(f), parts 1 to 4). At strict, for `GIT_CONFIG_PARAMETERS`,
+  and for the rules' other clauses, the line carries neither. No line holds the variable's value,
+  the path or anything from the file.
 - `--allow` and `--allow-owner` append `{ "t", "hook": "judge", "applied": <n>, "refused": <n>,
   "classes": {...} }`.
 - `--denials` counts by outcome, rule and test.
@@ -764,7 +954,30 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
      `config` alone).
    - The rows say one pass line for each git word, and the refused line's `test` and `why`
      (section 7).
-6. **P6, test config files (2f).** Rows 14 and 15.
+6. **P6, test config files (2f).** Hook specs rows 14 and 15, and section 9's required cases for
+   2(f). The pass also corrects the two rules' `config` clause (2(f), its last paragraph).
+   - `decide` collects every word that names a variable, with the command it stands in and its
+     form (2(f), part 1), where today it matches only a word that starts with the name. A value is
+     read whole, a newline in it included. The parser's `nested`, `after`, `bareRedirect` and
+     `unsure` marks (P5) are read; no new mark is needed.
+   - The test runs once per line and its answer is kept (as 2(d)'s is per git word). Rule 14 asks
+     it for parts 1 to 4 less the alias token; rule 15 asks the same answer for that token. Part 2
+     counts the line's git words.
+   - `configWrite` reads `rawArgs` (the `config` clause). `normalize` is not changed.
+   - Row 14's sentence states:
+     - the names, and how a word names one; the followed forms; that strict refuses any named
+       variable;
+     - each part with every list it reads: the null device's spellings, the path test, the size,
+       the tokens, the probe's command and pattern, the line's form, the order of the parts;
+     - which clause the test lifts, and that the others still judge;
+     - the `config` clause's reading, and the `GIT_CONFIG_KEY_n` and section-rename refusals, each
+       at every level;
+     - one pass line per line, and the refused line's `test` and `why`; what is trusted.
+   - Row 15's sentence states: the alias token under 2(f), and that rule 14 leaves it to this rule;
+     `alias.<x>` and `alias.<x>.command`; the `config` clause's reading, shared with row 14.
+   - The harness sets `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` in the guard's own environment
+     to fixture files for every 2(f) case, so part 4 never reads the machine's config. It writes
+     the fixtures that hold a NUL byte, exceed 64 KB or are UTF-16; none is checked in.
 7. **P7, the identities file (3).** The scan's reader and notices; rule 20's fields-only advice
    names the file; the scan's spec, identity section.
 8. **P8, the scan's CLI (5).** `--context`, the fingerprints reader, `--allow`, `--dry-run`,
@@ -799,6 +1012,7 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
   - `git fetch origin main:main; git push`;
   - `git config $K $V`;
   - `GIT_CONFIG_GLOBAL=$T/c git status`;
+  - `GIT_CONFIG_GLOBAL=./t.cfg git status` (a relative value);
   - `reset --hard` on a tree with a tracked change;
   - `clean -fdx` where the dry run lists an ignored file;
   - `branch -D x` whose tip only `x` contains;
@@ -808,7 +1022,7 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
   - `git config --get branch.$b.remote`;
   - `reset --hard` on a clean tree;
   - `branch -D x` whose tip `origin/x` contains;
-  - `GIT_CONFIG_GLOBAL=./t.cfg git status` with an empty `t.cfg`;
+  - `GIT_CONFIG_GLOBAL=<absolute path>/t.cfg git status` with an empty `t.cfg`;
   - `git add f && git commit -m x && git push` in a fixture clone whose hook path holds the scan's
     `pre-push`.
 - Moved, refused before: the allowed cases above, and the commits of a non-runner subagent under
@@ -1092,6 +1306,166 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
   - Left where they are, at every level: `git stash drop` (rule 11), `git reflog expire` and `git
     update-ref -d` (12), `git branch -f main HEAD~1` (18), `git push --force` (1), `git rebase -i`
     (10), `git push origin --delete px` (2).
+- Test 2(f), required, not examples (the amendment of 2026-12-11, before P6). `<r>` is a repository
+  with one commit on `main` and a branch `other`; in the push cases it is 2(b)'s fixture. `<f>` is
+  a directory outside it with `empty.cfg` (no bytes) and `user.cfg` (`[user]`, `name = T`). The
+  guard's own environment names `<f>/real-global.cfg` and `<f>/real-system.cfg` as its global and
+  system config, both empty unless a case says so. Lines run in `<r>` as the main session, unless
+  a caller is named.
+  - "Allowed" is allowed at balanced and broad with one `config-file` pass line, and refused at
+    strict by rule 14 with no `test` and no `why`. "Refused" is rule 14 at every level, at balanced
+    and broad with `test` `config-file` and the `why` its group gives. With no `git.refusals` key,
+    `GIT_CONFIG_GLOBAL=/dev/null git status` is allowed with its pass line.
+  - At strict, rule 14's variable clause refuses every line below that names one of the four
+    variables, with no `test` and no `why`, whichever rule the case names for balanced and broad:
+    rule 14 is tried before rules 15 and 19. The one exception is a line an earlier rule refuses
+    (rule 5, below), which is that rule's at every level.
+  - Allowed:
+    - `GIT_CONFIG_GLOBAL=<f>/empty.cfg git status`, and with `user.cfg`; with a file that holds a
+      BOM, CRLF line ends, comment lines and `[core]` `autocrlf = false`;
+    - `GIT_CONFIG_GLOBAL=/dev/null git status`, `GIT_CONFIG_SYSTEM=/dev/null git status`,
+      `GIT_CONFIG_NOSYSTEM=1 git status`, and with `0` and `false` as the value,
+      `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git log -1`, `FOO=1
+      GIT_CONFIG_GLOBAL=/dev/null git status`, `GIT_CONFIG=<f>/user.cfg git config --get
+      user.name`;
+    - `GIT_CONFIG_GLOBAL=<f>/user.cfg git commit --allow-empty -m x`, and `git config --global
+      user.name U` and `git worktree list` under the same prefix;
+    - `export GIT_CONFIG_GLOBAL=/dev/null; git status; git log -1`, `export
+      GIT_CONFIG_GLOBAL=<f>/user.cfg && git commit --allow-empty -m x`, `cd <r> &&
+      GIT_CONFIG_GLOBAL=<f>/empty.cfg git status` run elsewhere, `GIT_CONFIG_GLOBAL=<f>/empty.cfg
+      git -C <r> status`;
+    - the null device with any company: `GIT_CONFIG_GLOBAL=/dev/null git add f.txt &&
+      GIT_CONFIG_GLOBAL=/dev/null git commit -m x; echo done`, `echo x > f.txt; export
+      GIT_CONFIG_GLOBAL=/dev/null; git add f.txt`, `GIT_CONFIG_GLOBAL=/dev/null git status >
+      out.txt`;
+    - in PowerShell: `$env:GIT_CONFIG_GLOBAL = '<f>\empty.cfg'; git status` with a drive path,
+      `$env:GIT_CONFIG_NOSYSTEM = '1'; git status`, and on Windows `$env:GIT_CONFIG_GLOBAL = 'nul';
+      git status`;
+    - on Windows in Bash: `<f>` written `/c/...`; `GIT_CONFIG_GLOBAL=nul git status`, and `NUL`;
+    - with `real-global.cfg` holding `[user]` and `[core]` `autocrlf`: the first case; with it
+      holding `[core]` `hooksPath = /h`: `GIT_CONFIG_SYSTEM=/dev/null git status` and
+      `GIT_CONFIG=<f>/user.cfg git config --get user.name`.
+  - Refused, the variable and its value (`why` `words`):
+    - with an empty `t.cfg` in `<r>`: `GIT_CONFIG_GLOBAL=./t.cfg git status`, and `t.cfg` and
+      `../t.cfg`;
+    - `GIT_CONFIG_GLOBAL=~/t.cfg git status`, `GIT_CONFIG_GLOBAL= git status`,
+      `GIT_CONFIG_NOSYSTEM= git status`, `GIT_CONFIG_NOSYSTEM=$V git status`,
+      `GIT_CONFIG_GLOBAL=$T/c git status`, `GIT_CONFIG_GLOBAL="$PWD/t.cfg" git status`,
+      `GIT_CONFIG_GLOBAL=$(pwd)/t.cfg git status`, `GIT_CONFIG_GLOBAL=$'<f>/empty.cfg' git status`,
+      a value with a `..` segment, a value with `*`;
+    - on Windows: in Bash `/tmp/t.cfg`; in PowerShell `/c/x/t.cfg` and `C:t.cfg`. Elsewhere: `nul`;
+    - `env GIT_CONFIG_GLOBAL=/dev/null git status`, `declare -x GIT_CONFIG_GLOBAL=/dev/null; git
+      status`, `GIT_CONFIG_GLOBAL=/dev/null; export GIT_CONFIG_GLOBAL; git status`, `unset
+      GIT_CONFIG_GLOBAL; git status`, `echo GIT_CONFIG_GLOBAL=/dev/null; git status`, `git status;
+      GIT_CONFIG_GLOBAL=/dev/null true`, `(export GIT_CONFIG_GLOBAL=/dev/null; git status)`,
+      `bash -c 'GIT_CONFIG_GLOBAL=/dev/null git status'`, `git log --grep=GIT_CONFIG_GLOBAL`;
+    - `G=git; GIT_CONFIG_GLOBAL=/dev/null $G status`: the word after the assignment is not a git
+      word, so the form fails before rule 19 is reached;
+    - in PowerShell: `Set-Item env:GIT_CONFIG_GLOBAL nul; git status`, `si env:GIT_CONFIG_GLOBAL
+      nul; git status`, `${env:GIT_CONFIG_GLOBAL} = 'nul'; git status`,
+      `[Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL','nul'); git status`,
+      `$env:GIT_CONFIG_GLOBAL = $null; git status`, `Remove-Item env:GIT_CONFIG_GLOBAL; git status`;
+    - a value that holds a newline, in double quotes, before `git commit -m x`;
+    - `GIT_CONFIG_GLOBAL=/proc/self/cwd/t.cfg git status`, `GIT_CONFIG_GLOBAL=/dev/fd/3 git status`,
+      and in PowerShell `$env:GIT_CONFIG_GLOBAL = '\\.\<f>\empty.cfg'; git status` on Windows;
+    - in PowerShell: `$env:GIT_CONFIG_GLOBAL = '<f>/e’+‘mpty.cfg'; git commit -m x` (a file of that
+      name exists and is empty), a double-quoted `"<f>/empty.cfg"`, and a value holding a backtick;
+    - each of these is refused at strict too, with no `test` and no `why`. Before this pass the
+      PowerShell spellings without `$env:`, the newline value and the `--grep=` line passed at
+      every level.
+  - Refused, the line (`why` `line`):
+    - as the `pusher`: `GIT_CONFIG_GLOBAL=/dev/null git push origin main`,
+      `GIT_CONFIG_GLOBAL=<f>/empty.cfg git push origin main`, `GIT_CONFIG_NOSYSTEM=1 git push`;
+    - `printf '[user]\nname = T\n' > <f>/new.cfg; GIT_CONFIG_GLOBAL=<f>/new.cfg git status`;
+    - `GIT_CONFIG_GLOBAL=<f>/empty.cfg git status && echo done`, and with `| tail -3`, with `>
+      out.txt`, and after `> <f>/empty.cfg;`;
+    - `export GIT_CONFIG_GLOBAL=<f>/user.cfg; git add f.txt && git commit -m x`;
+    - `GIT_CONFIG_GLOBAL=<f>/user.cfg git config --global zz.a 1 && GIT_CONFIG_GLOBAL=<f>/user.cfg
+      git commit --allow-empty -m x`;
+    - `git checkout other && GIT_CONFIG_GLOBAL=<f>/empty.cfg git commit --allow-empty -m x`;
+    - `GIT_CONFIG_GLOBAL=<f>/empty.cfg git status; bash -c 'git log -1'`;
+    - two git words, a writer first (the review of the build): `export GIT_CONFIG_GLOBAL=<r>/f.cfg;
+      git apply <patch>; git status`, `GIT_CONFIG_GLOBAL=<r>/f.cfg git apply <patch> &&
+      GIT_CONFIG_GLOBAL=<r>/f.cfg git status`, `export GIT_CONFIG_GLOBAL=<r>/f.cfg; git checkout
+      other; git status`, with `f.cfg` tracked and clean; and `export GIT_CONFIG_GLOBAL=<f>/empty.cfg;
+      git status; git log -1`, two read-only words;
+    - `export FOO=1; GIT_CONFIG_GLOBAL=<f>/empty.cfg git status` (a statement of another variable).
+  - Refused, the file (`why` `state`), each as `GIT_CONFIG_GLOBAL=<the file> git status`:
+    - `[core]` then `hooksPath = /h`; `[core] hooksPath = /h` on one line; `[CORE]` then
+      `HOOKSPATH=/h`; the first with CRLF and with a BOM; `[x]` then `hooksPath = /h`; a comment
+      line `# hookspath`;
+    - `[include]` then `path = x`; `[includeIf "gitdir:**"]` then `path = x`; `[hook "pre-commit"]`
+      then `enabled = false`;
+    - by rule 15 at balanced and broad (rule 14 at strict): `[alias]` then `zz = status`; `[ALIAS]
+      ZZ = status`; `[alias "zz"]` then `command = status`; `[alias.zz]` then `command = status`.
+      A file with a hooks path and an alias is rule 14's.
+  - Refused, the file (`why` `probe`): `<f>/nosuch.cfg`; `<f>` itself; a file over 64 KB; a file
+    with a NUL byte; a UTF-16 file; a file with `[core]`, `hooksPath = /h` and a NUL byte; a file
+    over 64 KB that holds `hookspath`.
+  - Refused, what the file stands in for. `GIT_CONFIG_GLOBAL=<f>/empty.cfg git status` and
+    `GIT_CONFIG_GLOBAL=/dev/null git status`, with `real-global.cfg` holding:
+    - `[core]` `hooksPath = /h`; `[include]` `path = x`; `[includeIf "gitdir:~/w/"]` `path = x`;
+      `[hook "chk"]` `event = pre-commit` and `command = true`: `why` `state`;
+    - `[core` alone: `why` `probe`.
+
+    With `real-system.cfg` holding `[core]` `hooksPath = /h`: `GIT_CONFIG_SYSTEM=/dev/null git
+    status`, `GIT_CONFIG_NOSYSTEM=1 git status` and `GIT_CONFIG_NOSYSTEM=0 git status` are refused,
+    `state` (the last by the test's conservative reading: git keeps the scope there), and
+    `GIT_CONFIG_GLOBAL=/dev/null git status` is allowed.
+  - Other rules keep their say, with no `config-file` pass line. Each verdict is given for
+    balanced and broad, then for strict:
+    - `GIT_CONFIG_GLOBAL=<f>/user.cfg git config --global core.hooksPath /x` and
+      `GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/x status`: rule 14 by its `config` and
+      `-c` clauses, no `test`; at strict rule 14 by its variable clause, no `test`;
+    - `GIT_CONFIG_GLOBAL=/dev/null git config --global alias.zz status`: rule 15, no `test`; at
+      strict rule 14, no `test`;
+    - `GIT_CONFIG_GLOBAL=/dev/null git config --get $K`: rule 19 (2(e), part 3); at strict rule
+      14, no `test`;
+    - `G=git; export GIT_CONFIG_GLOBAL=/dev/null; $G status`: rule 19 (the command word); at
+      strict rule 14, no `test`;
+    - `GIT_CONFIG_GLOBAL=/dev/null git reset --hard` in a clean tree: rule 5, which is tried
+      before rule 14, with `test` `clean-tree` and `why` `words`; at strict rule 5, with neither;
+    - `GIT_CONFIG_PARAMETERS=x git status`: rule 14 at every level, no `test`.
+  - The `config` clause, the same at every level, with no `test` and no `why`:
+    - rule 14: `git config core.hooksPath --get`, and with `--list`, `--`, `-`, `--file x` and
+      `--type path` in its place; `git config -- core.hooksPath --get`; `git config --local
+      core.hooksPath --get`; `git config set core.hooksPath --get`; `git config set --
+      core.hooksPath --get`; `git config include.path --get`; `bash -c 'git config core.hooksPath
+      --get'`; the first in PowerShell; and as before `git config core.hooksPath /x`, `--unset
+      core.hooksPath` and `unset core.hooksPath`;
+    - rule 15: `git config alias.zz --get`, `git config set alias.zz --get`;
+    - rule 14: `git config --remove-section core`, `remove-section core`, `--rename-section core
+      old`, `--rename-section zz core`, `rename-section zz core`, `--rename-section zz include`,
+      `--rename-section zz 'includeIf.gitdir:/x/'`, `--rename-section zz hook`, `--rename-section
+      zz CORE`, `remove-section --local core`; rule 15: `--rename-section zz alias`, `--rename-section
+      zz alias.p`, `rename-section --local zz alias`, `rename-section -f x.cfg zz alias`,
+      `rename-section -- zz alias` and `--rename-section --global zz alias`;
+    - rule 14: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=$K GIT_CONFIG_VALUE_0=x git status`; in
+      PowerShell `Set-Item env:GIT_CONFIG_COUNT 1; Set-Item env:GIT_CONFIG_KEY_0 core.hooksPath;
+      Set-Item env:GIT_CONFIG_VALUE_0 C:/evil; git status`, `${env:GIT_CONFIG_KEY_0} =
+      'core.hooksPath'; $env:GIT_CONFIG_COUNT = '1'; git status`,
+      `[Environment]::SetEnvironmentVariable('GIT_CONFIG_KEY_0','alias.zz'); git status` and
+      `$env:GIT_CONFIG_KEY_0 = 'user.name'; git status`; `env GIT_CONFIG_COUNT=1
+      GIT_CONFIG_KEY_0=user.name git status`;
+    - allowed, with no pass line: `git config core.hooksPath`, `git config --get core.hooksPath`,
+      `git config get core.hooksPath`, `git config --get-all core.hooksPath`, `git config --default
+      core.hooksPath --get user.name`, `git config user.name core.hooksPath`, `git config
+      alias.zz`, `git config --get alias.zz`, `git config --rename-section zz yy`, `git config
+      --remove-section zz`, `git config --remove-section alias`, `git config --rename-section alias
+      old`, `git config rename-section --local alias old`, `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name
+      GIT_CONFIG_VALUE_0=x git status`, `export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name; git status`; and with `git.hooksPath` set to `.githooks`, `git config core.hooksPath .githooks`.
+  - The log:
+    - an allowed line writes exactly one line: `outcome` `passed`, `rule` 14, `test`
+      `config-file`, the first git word's `sub`, the `session` and the `toolUseId`. `export
+      GIT_CONFIG_GLOBAL=/dev/null; git status; git log -1` writes one, with `sub` `status`;
+    - a refused line writes one line and no pass line; an alias file's has `rule` 15 at balanced
+      and broad, and `rule` 14 at strict;
+    - at strict the refused line has no `test` and no `why`;
+    - a line that names no variable writes nothing: `git status`, `git commit -m
+      "GIT_CONFIG_GLOBAL in tests"`;
+    - no line holds a value, a path or a token;
+    - `--explain` prints `passed` with the rule and test for an allowed case, and the deny with
+      `rule`, `test` and `why` for a refused one, and writes no log line.
 
 ## 10. The level: key, setup, question
 
