@@ -4084,7 +4084,7 @@ for (const [n, command, agent, cwd, want] of GP) {
       gq(dir, ['remote', 'add', 'origin', o]);
       gq(dir, ['push', '-q', 'origin', 'main']);
       for (const c of commits || [{ who: A }]) {
-        for (const [rel, text] of Object.entries(c.files || {})) fs.writeFileSync(path.join(dir, rel), text);
+        for (const [rel, text] of Object.entries(c.files || {})) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
         gq(dir, ['add', '-A']);
         const au = c.author || c.who || PJ_ID;
         const cm = c.committer || c.who || PJ_ID;
@@ -4322,16 +4322,18 @@ for (const [n, command, agent, cwd, want] of GP) {
       return (r.code === 1 && at('author') && at('committer') && !o.hits.some((h) => h.class === 'identity')) || show(r);
     });
     const trail = mkFix('trailer', [{ who: A, msg: `change\n\nSigned-off-by: ${A.name} <${A.email}>`, files: { 'a.txt': `mail ${A.email}\n` } }]);
-    hitWith('PJ17k', 'with the fields paired, A\'s address in a Signed-off-by line and in an added line is still an email hit, and no field is', file(L(`${trail.k}/`)), {
+    // Changed in place by ADR 0039 P8a (the owner's answer, contract section 3): the paired fields' address passes in
+    // that commit's message, so its Signed-off-by line adds no hit; the added line's stays.
+    hitWith('PJ17k', 'with the fields paired, A\'s address in an added line is still an email hit, its Signed-off-by line in that commit\'s message is not, and no field is', file(L(`${trail.k}/`)), {
       fix: trail, args: ['--json'],
       check: (r) => {
         const o = jsonOf(r);
         if (!o) return show(r);
         const where = o.hits.map((h) => `${h.class}:${h.where}`);
-        const msg = o.hits.some((h) => h.class === 'email' && h.where.endsWith(' message'));
+        const msg = o.hits.some((h) => h.where.endsWith(' message'));
         const added = o.hits.some((h) => h.class === 'email' && h.where.endsWith(' a.txt:1'));
         const field = o.hits.some((h) => h.where.endsWith(' author') || h.where.endsWith(' committer'));
-        return (msg && added && !field) || `hits ${JSON.stringify(where)}`;
+        return (!msg && added && !field) || `hits ${JSON.stringify(where)}`;
       },
     });
     pjCase('PJ17l', 'at strict the line present gives today\'s hits and no notice names the file, with a malformed line beside it too', () => {
@@ -4705,6 +4707,497 @@ for (const [n, command, agent, cwd, want] of GP) {
       goPlain('pushd <r> && git push origin main from another directory', `pushd ${R} && ${P}`, { cwd: scratch, path: R });
     }
 
+    // ---------- ADR 0039 P8a (contract section 9, "Section 3, the message" and the P8a items of "Sections 4 and 5") ----------
+    // Fixtures are built inside the cases that need them (once), so a run of one group builds only its own.
+    const crypto = require('crypto');
+    const hash16 = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex').slice(0, 16);
+    const once = (f) => { let done = false; let v; return () => { if (!done) { v = f(); done = true; } return v; }; };
+    const rootOf = (dir) => gq(dir, ['rev-list', '--max-parents=0', 'HEAD']);
+    const s7 = (sha) => sha.slice(0, 7);
+    const FPFILE = 'privacy-fingerprints.txt';
+    const VDIR = 'git-guard-verdicts';
+    // A case's home: the identities file (ids), and as given the never file, the fingerprints file (fp, or DIRF for a
+    // directory) and the verdict files (verdicts: { name: object or text }, or DIRF for a file in the directory's place).
+    const mkHome8 = (o) => {
+      const h = mkHome(o.ids === undefined ? ABSENT : o.ids);
+      const cl = path.join(h, '.claude');
+      if (o.never !== undefined) fs.writeFileSync(path.join(cl, 'privacy-never.txt'), o.never);
+      if (o.fp === DIRF) fs.mkdirSync(path.join(cl, FPFILE)); else if (o.fp !== undefined) fs.writeFileSync(path.join(cl, FPFILE), o.fp);
+      if (o.verdicts === DIRF) fs.writeFileSync(path.join(cl, VDIR), 'not a directory\n');
+      else if (o.verdicts) {
+        fs.mkdirSync(path.join(cl, VDIR), { recursive: true });
+        for (const [n, v] of Object.entries(o.verdicts)) fs.writeFileSync(path.join(cl, VDIR, n), typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+      }
+      return h;
+    };
+    // The hits as "<class> <where without its sha7>", sorted, from a --json run.
+    const hitList = (r) => { const o = jsonOf(r); return o ? o.hits.map((h) => `${h.class} ${h.where.replace(/^[0-9a-f]{7} /, '')}`).sort() : null; };
+    const exactly = (r, want) => {
+      const got = hitList(r);
+      return (got && JSON.stringify(got) === JSON.stringify([...want].sort())) || `${show(r)}; want ${JSON.stringify([...want].sort())}`;
+    };
+    const writeText = (name, text) => { const f = path.join(scratch, `pj8-${name}`); fs.writeFileSync(f, text); return f; };
+
+    // ---- section 3, the message (PJ26 to PJ29) ----
+    const SOB = (who) => `Signed-off-by: ${(who || A).name} <${(who || A).email}>`;
+    const TRAILER = `change\n\n${SOB()}`;
+    const trailerFix = once(() => mkFix('m-trailer', [{ who: A, msg: TRAILER }]));
+    const msgPass = (id, label, mk, o) => pairCase(id, label, () => {
+      const x = o || {};
+      const fx = mk();
+      const args = typeof x.args === 'function' ? x.args(fx) : (x.args || ['--json']);
+      const r = sc(fx, args, { home: mkHome(file(...(x.lines || [L(`${fx.k}/`)]))), policy: x.policy, input: x.input && x.input(fx) });
+      return r.code === 0 || show(r);
+    });
+    msgPass('PJ26a', 'the message passes: the trailer commit (Signed-off-by with A\'s address, A\'s fields paired)', trailerFix);
+    msgPass('PJ26b', 'the message passes: A\'s address in a Co-authored-by line', once(() => mkFix('m-coauth', [{ who: A, msg: `change\n\nCo-authored-by: ${A.name} <${A.email}>` }])));
+    msgPass('PJ26c', 'the message passes: A\'s address in the subject', once(() => mkFix('m-subject', [{ who: A, msg: `mail ${A.email}` }])));
+    msgPass('PJ26d', 'the message passes: A\'s address in a body line', once(() => mkFix('m-body', [{ who: A, msg: `change\n\nwritten by ${A.email} today` }])));
+    msgPass('PJ26e', 'the message passes: A\'s address in upper case', once(() => mkFix('m-upper', [{ who: A, msg: `change\n\nSigned-off-by: ${A.name} <${A.email.toUpperCase()}>` }])));
+    msgPass('PJ26f', 'the message passes: A\'s address twice on one line', once(() => mkFix('m-twice', [{ who: A, msg: `change\n\n${A.email} and ${A.email}` }])));
+    msgPass('PJ26g', 'the message passes: the author A and the committer the listed identity', once(() => mkFix('m-auth', [{ author: A, committer: PJ_ID, msg: TRAILER }])));
+    msgPass('PJ26h', 'the message passes: the committer A and the author the listed identity', once(() => mkFix('m-comm', [{ author: PJ_ID, committer: A, msg: TRAILER }])));
+    msgPass('PJ26i', 'the message passes under empty identities', trailerFix, { policy: POL.empty });
+    msgPass('PJ26j', 'the message passes at broad', trailerFix, { policy: POL.broad });
+    msgPass('PJ26k', 'the message passes with the level set to balanced', trailerFix, { policy: POL.balanced });
+    msgPass('PJ26l', 'the message passes: --pre-push origin <o> with git\'s line on stdin', trailerFix,
+      { args: (fx) => ['--pre-push', 'origin', fx.o], input: (fx) => `refs/heads/main ${fx.sha} refs/heads/main ${ZERO}\n` });
+    const msgHit = (id, label, mk, want, o) => pairCase(id, label, () => {
+      const x = o || {};
+      const fx = mk();
+      const r = sc(fx, x.args || ['--json'], { home: x.home ? x.home(fx) : mkHome(file(...(x.lines ? x.lines(fx) : [L(`${fx.k}/`)]))), policy: x.policy });
+      if (r.code !== 1) return show(r);
+      return typeof want === 'function' ? want(r, fx) : exactly(r, want);
+    });
+    msgHit('PJ27a', 'a hit: the trailer commit also adds a line holding the address: email at the added line alone', () => trail, ['email a.txt:1']);
+    msgHit('PJ27b', 'a hit: it adds a file whose name holds the address: email at the file', once(() => mkFix('m-fname', [{ who: A, msg: TRAILER, files: { [`m/${A.email}`]: 'x\n' } }])),
+      [`email file m/${A.email}`]);
+    const withB = once(() => mkFix('m-withb', [{ who: A, msg: `change\n\ncc ${B.email}\n\n${SOB()}` }]));
+    const onlyB = (r) => { const o = jsonOf(r); const e = exactly(r, ['email message']); return e !== true ? e : (o.hits[0].match === B.email || `match ${o.hits[0].match}`); };
+    msgHit('PJ27c', 'a hit: the message also holds B\'s address: one email, at the message, B\'s', withB, onlyB);
+    msgHit('PJ27d', 'a hit: the same with a line for B under <k>/ too: the same one hit (only the commit\'s own fields count)', withB, onlyB,
+      { lines: (fx) => [L(`${fx.k}/`), L(`${fx.k}/`, B)] });
+    msgHit('PJ27e', 'a hit: two commits, A\'s then the listed identity\'s with a Co-authored-by line for A: one email, at the second commit\'s message',
+      once(() => mkFix('m-second', [{ who: A }, { who: PJ_ID, msg: `change\n\nCo-authored-by: ${A.name} <${A.email}>` }])),
+      (r, fx) => { const e = exactly(r, ['email message']); return e !== true ? e : (jsonOf(r).hits[0].where === `${s7(fx.sha)} message` || `where ${jsonOf(r).hits[0].where}`); });
+    msgHit('PJ27f', 'a hit: the author A, the committer B with no line for B, both addresses in the message: the committer\'s hits and one email at the message',
+      once(() => mkFix('m-ab', [{ author: A, committer: B, msg: `change\n\ncc ${B.email}\n\n${SOB()}` }])), ['email committer', 'identity committer', 'email message']);
+    const asBefore = ['email author', 'identity author', 'email committer', 'identity committer', 'email message'];
+    msgHit('PJ27g', 'a hit: a line under <k2>/ only: the fields\' hits and email at the message, as before the amendment', trailerFix, asBefore, { lines: (fx) => [L(`${fx.k2}/`)] });
+    msgHit('PJ27h', 'a hit: at strict: the fields\' hits and email at the message', trailerFix, asBefore, { policy: POL.strict });
+    msgHit('PJ27i', 'a hit: --no-remote: the fields\' hits and email at the message', trailerFix, asBefore, { args: ['--json', '--no-remote'] });
+    const tagMsg = once(() => { const f = mkFix('m-tag', [{ who: PJ_ID }]); gq(f.dir, ['tag', '-a', 'v1', '-m', `release by ${A.email}`], A); return f; });
+    msgHit('PJ27j', 'a hit: an annotated tag by A whose message holds the address, pushed: email at tag v1 message, none at the tagger', tagMsg,
+      ['email tag v1 message'], { args: ['--json', 'v1'] });
+    const firstWord = A.email.split(/[.@]/)[0];
+    msgHit('PJ27k', 'a hit: the never file holding the first word of the address\'s user part: word at the message, and no email there', trailerFix,
+      (r) => { const l = hitList(r); return (l.length > 0 && l.every((h) => h === 'word message')) || `hits ${JSON.stringify(l)}`; },
+      { home: (fx) => mkHome8({ ids: file(L(`${fx.k}/`)), never: `${firstWord}\n` }) });
+    // The OS user name, usable when the word class reads it (not generic, three characters or more) and it can be an
+    // address's user part.
+    const osUser = once(() => {
+      let u = '';
+      try { u = os.userInfo().username; } catch (_) { return null; }
+      if (!/^[A-Za-z0-9._+-]{3,}$/.test(u)) return null;
+      const r = sc(scratch, ['--text', writeText('user-probe.txt', `by ${u} today\n`)]);
+      return r.out.includes('HIT word') ? u : null;
+    });
+    const needUser = (id, run) => {
+      if (!selected(id)) return;
+      if (!UNREAD_ROOT && !osUser()) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} the OS user name is generic, shorter than three characters or no address's user part\n`); return; }
+      run();
+    };
+    needUser('PJ27l', () => pairCase('PJ27l', 'a hit: an identity whose address\'s user part is the OS user name, its fields paired, as the trailer commit: word at the message, no email, none at the fields', () => {
+      const u = osUser();
+      const U = { name: A.name, email: `${u}${AT}corp.internal` };
+      const fx = mkFix('m-osuser', [{ who: U, msg: `change\n\n${SOB(U)}` }]);
+      const r = sc(fx, ['--json'], { home: mkHome(file(L(`${fx.k}/`, U))) });
+      const l = hitList(r) || [];
+      return (r.code === 1 && l.length > 0 && l.every((h) => h === 'word message')) || `${show(r)}; hits ${JSON.stringify(l)}`;
+    }));
+    pjCase('PJ27m', '--message and --text on a file holding the trailer line: email', () => {
+      const f = writeText('sob.txt', `change\n\n${SOB()}\n`);
+      const bad = [];
+      for (const flag of ['--message', '--text']) {
+        const r = sc(scratch, [flag, f, '--json'], { home: mkHome(file(L(`${FX.k}/`))) });
+        const l = hitList(r) || [];
+        if (!(r.code === 1 && l.length === 1 && l[0].startsWith('email '))) bad.push(`${flag}: ${show(r)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    pairCase('PJ28', '--json on the trailer commit, and on the trailer commit with an added line, holds the keys it holds today', () => {
+      const a = sc(trailerFix(), ['--json'], { home: mkHome(file(L(`${trailerFix().k}/`))) });
+      const b = sc(trail, ['--json'], { home: mkHome(file(L(`${trail.k}/`))) });
+      const oa = jsonOf(a);
+      const ob = jsonOf(b);
+      return (a.code === 0 && oa && keysOf(oa) === 'commits error hits' && ob && keysOf(ob) === 'commits error hits' && ob.hits.length === 1 &&
+        ob.hits.every((h) => keysOf(h) === 'class commit match where')) || `${show(a)} / ${show(b)}`;
+    });
+
+    // ---- rule 20 with the trailer commit outgoing (GO), and its log line (GL49) ----
+    const goLazy = (label, mk) => {
+      const id = goId();
+      if (!selected(id)) return;
+      if (UNREAD_ROOT) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} the scratch root holds a blank, ?, # or %\n`); return; }
+      const o = mk();
+      guardCase(id, { command: o.command, agent: 'pusher', cwd: o.fix.dir, policy: o.policy || POL.balanced, home: o.home, policyName: label }, o.expect, o.extra);
+    };
+    const trHome = once(() => mkHome(file(L(`${trailerFix().k}/`))));
+    for (const lv of ['balanced', 'broad']) {
+      goLazy(`the trailer commit outgoing, a line for A under <k>/, level ${lv}`, () => ({ command: PUSH, fix: trailerFix(), policy: POL[lv], home: trHome(), expect: 'allow' }));
+    }
+    goLazy('the trailer commit outgoing, a line for A under <k>/, level strict: refused', () => ({ command: PUSH, fix: trailerFix(), policy: POL.strict, home: trHome(), expect: 20 }));
+    goLazy('the trailer commit outgoing, git -c color.ui=false push (not plain): refused with the fields\' and the message\'s hits and the general advice',
+      () => ({ command: 'git -c color.ui=false push origin main', fix: trailerFix(), home: trHome(), expect: 20,
+        // Five: the author's and the committer's email and identity, and the message's email (the advice lists the first three).
+        extra: both(says('5 hits'), lacks('Every hit is an author, committer or tagger')) }));
+    {
+      const id = goId();
+      if (selected(id)) {
+        if (UNREAD_ROOT) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} the scratch root holds a blank, ?, # or %\n`); } else {
+          const env = envWith({ HOOK_POLICY_FILE: POL.balanced, HOME: trHome(), USERPROFILE: trHome() });
+          const e = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--explain', PUSH, '--agent', 'pusher', '--cwd', trailerFix().dir], { encoding: 'utf8', timeout: 30000, input: 'not read', env });
+          let j = null; try { j = JSON.parse(e.stdout || ''); } catch (_) { j = null; }
+          const p = j && Array.isArray(j.passed) ? j.passed : [];
+          report(id, 'the trailer commit outgoing: --explain prints passed with rule 20 and paired-identity', Boolean(e.status === 0 && j && j.decision === 'allow' &&
+            p.some((q) => q.rule === 20 && q.test === 'paired-identity')), `exit ${e.status}: ${e.stdout} ${e.stderr}`);
+        }
+      }
+    }
+
+    // ---- section 5.1, the judge's form (PJ30 to PJ39) ----
+    const SEVEN = ['line one', 'line two', 'line three', `mail ${B.email} here`, 'line five', 'line six', 'line seven'];
+    const OTHER = ['other one', 'other two', 'other three', 'other four', 'other five', 'other six', 'other seven'];
+    const j7 = once(() => mkFix('j-seven', [{ who: PJ_ID, files: { 'seven.txt': file(...SEVEN), 'other.txt': file(...OTHER) } }]));
+    const jf = (fx, args, o) => { const r = sc(fx, ['--json', '--context', ...args], o || {}); return { r, o: jsonOf(r) }; };
+    const oneHit = (x) => (x.o && x.o.hits.length === 1 ? x.o.hits[0] : null);
+    pjCase('PJ30a', 'the judge\'s form: repoId, and the hit\'s path, line 4, field and person null, matchHash, judged null, and its context with two lines each side', () => {
+      const fx = j7();
+      const x = jf(fx, ['2']);
+      const h = oneHit(x);
+      const c = h && h.context;
+      return (x.r.code === 1 && x.o.repoId === rootOf(fx.dir) && h.path === 'seven.txt' && h.line === 4 && h.field === null && h.person === null &&
+        h.matchHash === hash16(B.email) && h.judged === null && c && c.line === SEVEN[3] && JSON.stringify(c.before) === JSON.stringify(SEVEN.slice(1, 3)) &&
+        JSON.stringify(c.after) === JSON.stringify(SEVEN.slice(4, 6))) || show(x.r);
+    });
+    pjCase('PJ30b', 'the judge\'s form: --context 0 gives empty before and after', () => {
+      const x = jf(j7(), ['0']);
+      const h = oneHit(x);
+      return (h && h.context && h.context.before.length === 0 && h.context.after.length === 0 && h.context.line === SEVEN[3]) || show(x.r);
+    });
+    pjCase('PJ30c', 'the judge\'s form: --context 3 on a hit in the third line gives two lines before', () => {
+      const lines = ['first', 'second', `mail ${B.email}`, 'fourth', 'fifth'];
+      const fx = mkFix('j-third', [{ who: PJ_ID, files: { 't.txt': file(...lines) } }]);
+      const h = oneHit(jf(fx, ['3']));
+      return (h && JSON.stringify(h.context.before) === JSON.stringify(lines.slice(0, 2)) && JSON.stringify(h.context.after) === JSON.stringify(lines.slice(3))) || JSON.stringify(h);
+    });
+    pjCase('PJ31a', 'the judge\'s form: two files in the commit: no context text comes from the other file', () => {
+      const h = oneHit(jf(j7(), ['10']));
+      const all = h ? [...h.context.before, ...h.context.after] : ['none'];
+      return (h && all.length === 6 && all.every((t) => SEVEN.includes(t))) || JSON.stringify(h);
+    });
+    pjCase('PJ31b', 'the judge\'s form: the file\'s lines spread over two commits: no context text comes from the other commit', () => {
+      const fx = mkFix('j-spread', [{ who: PJ_ID, files: { 'seven.txt': file(...SEVEN.slice(0, 3)) } }, { who: PJ_ID, files: { 'seven.txt': file(...SEVEN) } }]);
+      const h = oneHit(jf(fx, ['2']));
+      return (h && h.line === 4 && h.context.before.length === 0 && JSON.stringify(h.context.after) === JSON.stringify(SEVEN.slice(4, 6))) || JSON.stringify(h);
+    });
+    pjCase('PJ32a', 'the judge\'s form: a hit in a message\'s third line: path <message>, line 3, before and after empty', () => {
+      const fx = mkFix('j-msg', [{ who: PJ_ID, msg: `subject\n\nmail ${B.email}` }]);
+      const h = oneHit(jf(fx, ['2']));
+      return (h && h.path === '<message>' && h.line === 3 && h.field === null && h.context && h.context.line === `mail ${B.email}` &&
+        h.context.before.length === 0 && h.context.after.length === 0) || JSON.stringify(h);
+    });
+    pjCase('PJ32b', 'the judge\'s form: a hit in a tag\'s message: path <message>', () => {
+      const fx = mkFix('j-tag', [{ who: PJ_ID }]);
+      gq(fx.dir, ['tag', '-a', 'v1', '-m', `release ${B.email}`]);
+      const h = oneHit(jf(fx, ['1', 'v1']));
+      return (h && h.where === 'tag v1 message' && h.path === '<message>' && h.line === 1) || JSON.stringify(h);
+    });
+    pjCase('PJ33', 'the judge\'s form: a file whose name holds the address: path the path, line null, context null', () => {
+      const fx = mkFix('j-fname', [{ who: PJ_ID, files: { [`n/${B.email}`]: 'x\n' } }]);
+      const h = oneHit(jf(fx, ['2']));
+      return (h && h.path === `n/${B.email}` && h.line === null && h.field === null && h.context === null && h.matchHash === hash16(B.email)) || JSON.stringify(h);
+    });
+    const fieldHit = (x, cls, field, who) => {
+      const h = x.o && x.o.hits.find((y) => y.class === cls && y.field === field);
+      return (h && h.path === null && h.line === null && h.person === `${who.name} <${who.email}>` && h.context === null) || show(x.r);
+    };
+    pjCase('PJ34a', 'the judge\'s form, under empty identities: the unlisted author is class email, field author, path and line null, person the name and the address, context null',
+      () => fieldHit(jf(FX, ['2'], { policy: POL.empty, home: mkHome(ABSENT) }), 'email', 'author', A));
+    pjCase('PJ34b', 'the judge\'s form, with a list: the identity hit the same, field author', () => fieldHit(jf(FX, ['2'], { home: mkHome(ABSENT) }), 'identity', 'author', A));
+    pjCase('PJ34c', 'the judge\'s form: a tagger\'s hit has field tagger', () => fieldHit(jf(tagFix, ['2', 'v1'], { home: mkHome(ABSENT) }), 'identity', 'tagger', A));
+    const KEY = `${'gh'}${'p_'}${'A'.repeat(36)}`;
+    const keyFix = once(() => mkFix('j-key', [{ who: PJ_ID, files: { 'k.txt': file('line one', 'line two', `token ${KEY}`, `mail ${B.email}`, 'line five') } }]));
+    pjCase('PJ35a', 'the judge\'s form: a key shape in the line before the address: before shows its first eight characters and three dots', () => {
+      const x = jf(keyFix(), ['2']);
+      const h = x.o && x.o.hits.find((y) => y.class === 'email');
+      return (h && h.context.before[1] === `token ${KEY.slice(0, 8)}...` && !x.r.out.includes(KEY)) || show(x.r);
+    });
+    pjCase('PJ35b', 'the judge\'s form: a secret hit has matchHash null and context null', () => {
+      const x = jf(keyFix(), ['2']);
+      const h = x.o && x.o.hits.find((y) => y.class === 'secret');
+      return (h && h.matchHash === null && h.context === null && h.path === 'k.txt' && h.line === 3) || show(x.r);
+    });
+    pjCase('PJ36', 'the judge\'s form: a line of a thousand characters with the address near its end: line is 240 characters long and holds the address', () => {
+      const long = `${'lorem '.repeat(160)}${B.email} end`.padEnd(1000, 'x');
+      const fx = mkFix('j-long', [{ who: PJ_ID, files: { 'l.txt': file(long) } }]);
+      const h = oneHit(jf(fx, ['2']));
+      return (h && long.length === 1000 && h.context.line.length === 240 && h.context.line.includes(B.email)) || JSON.stringify(h);
+    });
+    pjCase('PJ37', 'the judge\'s form: an address longer than the cap: match ends in three dots, matchHash is the hash of the whole address', () => {
+      const addr = `${'x'.repeat(90)}${AT}corp.internal`;
+      const fx = mkFix('j-cap', [{ who: PJ_ID, files: { 'c.txt': file(`mail ${addr}`) } }]);
+      const h = oneHit(jf(fx, ['0']));
+      return (h && h.match.endsWith('...') && h.match.length === 80 && h.matchHash === hash16(addr)) || JSON.stringify(h);
+    });
+    pjCase('PJ38a', 'the judge\'s form: --text on a file inside <r> named by an absolute path: path relative, with /', () => {
+      const fx = j7();
+      fs.mkdirSync(path.join(fx.dir, 'sub'), { recursive: true });
+      const f = path.join(fx.dir, 'sub', 't.txt');
+      fs.writeFileSync(f, file('a', `mail ${B.email}`, 'c'));
+      const x = jf(fx, ['1', '--text', f]);
+      const h = oneHit(x);
+      return (h && h.path === 'sub/t.txt' && h.line === 2 && JSON.stringify(h.context.before) === '["a"]' && JSON.stringify(h.context.after) === '["c"]' &&
+        x.o.repoId === rootOf(fx.dir)) || show(x.r);
+    });
+    pjCase('PJ38b', 'the judge\'s form: --text on a file outside <r>: path <text>', () => {
+      const h = oneHit(jf(j7(), ['1', '--text', writeText('outside.txt', `mail ${B.email}\n`)]));
+      return (h && h.path === '<text>' && h.line === 1) || JSON.stringify(h);
+    });
+    pjCase('PJ38c', 'the judge\'s form: --message: path <message>, before and after empty', () => {
+      const h = oneHit(jf(j7(), ['2', '--message', writeText('msg.txt', `subject\n\nmail ${B.email}\nmore\n`)]));
+      return (h && h.path === '<message>' && h.line === 3 && h.context.before.length === 0 && h.context.after.length === 0) || JSON.stringify(h);
+    });
+    pjCase('PJ39a', 'repoId: after joining an unrelated history whose root is older, the older root', () => {
+      const fx = mkFix('j-join', [{ who: PJ_ID }]);
+      const old = path.join(scratch, 'pj-j-old');
+      fs.mkdirSync(old, { recursive: true });
+      gq(old, ['init', '-q']);
+      gq(old, ['checkout', '-q', '-b', 'main']);
+      const dated = Object.assign({}, process.env, { GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z' });
+      gq(old, ['commit', '-q', '--allow-empty', '-m', 'old root'], PJ_ID, dated);
+      const oldRoot = gq(old, ['rev-parse', 'HEAD']);
+      gq(fx.dir, ['fetch', '-q', old, 'main']);
+      gq(fx.dir, ['merge', '-q', '--allow-unrelated-histories', '-m', 'join', 'FETCH_HEAD']);
+      const x = jf(fx, ['0']);
+      return (x.o && x.o.repoId === oldRoot && oldRoot !== rootOf(path.join(scratch, 'pj-a'))) || show(x.r);
+    });
+    const shallowFix = once(() => {
+      const src = mkFix('j-shallow-src', [{ who: PJ_ID }]);
+      const d = path.join(scratch, 'pj-j-shallow');
+      const u = fwd(src.dir);
+      gq(scratch, ['clone', '-q', '--depth', '1', `file://${u.startsWith('/') ? '' : '/'}${u}`, d]);
+      return { dir: d, srcRoot: rootOf(src.dir) };
+    });
+    pjCase('PJ39b', 'repoId: null in a shallow clone', () => { const x = jf(shallowFix(), ['0']); return (x.o && x.o.repoId === null) || show(x.r); });
+    pjCase('PJ39c', 'repoId: null in a repository with no commit (--text)', () => {
+      const d = path.join(scratch, 'pj-j-empty');
+      fs.mkdirSync(d, { recursive: true });
+      gq(d, ['init', '-q']);
+      const x = jf(d, ['0', '--text', writeText('e.txt', `mail ${B.email}\n`)]);
+      return (x.o && x.o.repoId === null && x.r.code === 1) || show(x.r);
+    });
+    pjCase('PJ39d', 'repoId: null outside a repository (--text)', () => {
+      const d = path.join(scratch, 'pj-j-outside');
+      fs.mkdirSync(d, { recursive: true });
+      const x = jf(d, ['0', '--text', writeText('o.txt', `mail ${B.email}\n`)], { env: { GIT_CEILING_DIRECTORIES: scratch } });
+      const h = oneHit(x);
+      return (x.o && x.o.repoId === null && h && h.path === '<text>') || show(x.r);
+    });
+    pjCase('PJ39e', 'usage errors, exit 2: --context without --json; with --list; with --pre-push; with x, -1, 11 and no value', () => {
+      const bad = [];
+      const t = writeText('u.txt', 'clean\n');
+      for (const args of [['--context', '2'], ['--context', '2', '--list'], ['--json', '--context', '2', '--list'],
+        ['--context', '2', '--pre-push', 'origin', FX.o], ['--json', '--context', 'x'], ['--json', '--context', '-1'], ['--json', '--context', '11'],
+        ['--json', '--context'], ['--text', t, '--context', '2']]) {
+        const r = sc(FX, args, { input: `refs/heads/main ${FX.sha} refs/heads/main ${ZERO}\n` });
+        if (r.code !== 2 || !r.err.includes('cannot read the arguments')) bad.push(`${JSON.stringify(args)}: ${show(r)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    pjCase('PJ39f', '--json without --context holds the keys it holds today, with a hit and with none, and prints the same with <v> a file', () => {
+      const bad = [];
+      for (const fx of [j7(), CLEAN]) {
+        const a = sc(fx, ['--json'], { home: mkHome8({}) });
+        const b = sc(fx, ['--json'], { home: mkHome8({ verdicts: DIRF }) });
+        const o = jsonOf(a);
+        if (!(o && keysOf(o) === 'commits error hits' && o.hits.every((h) => keysOf(h) === 'class commit match where') && a.out === b.out && a.err === b.err && a.code === b.code)) {
+          bad.push(`${show(a)} / ${show(b)}`);
+        }
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+
+    // ---- section 5.6, the fingerprints file (PJ40 to PJ45) ----
+    const HOMEPATH = `C:/${'Us'}${'ers'}/${'some'}${'one'}`;
+    const HP = hash16(HOMEPATH);
+    const fpFix = once(() => mkFix('f-home', [{ who: PJ_ID, files: { 'a.txt': `see ${HOMEPATH}/x\n`, 'b.txt': `see ${HOMEPATH}/x\n` } }]));
+    const fpLine = (fx, cls, p, h) => `${rootOf(fx.dir)} ${cls} ${p} ${h}`;
+    const fpRun = (fx, lines, args, o) => sc(fx, ['--json', ...(args || [])], Object.assign({ home: mkHome8({ fp: file(...lines) }) }, o || {}));
+    pjCase('PJ40a', 'a fingerprint line for a.txt\'s home hit: one hit, at b.txt, in the default form', () => {
+      const fx = fpFix();
+      return exactly(fpRun(fx, [fpLine(fx, 'home', 'a.txt', HP)]), ['home b.txt:1']);
+    });
+    pjCase('PJ40b', 'the same line: one hit, at b.txt, under --pre-push', () => {
+      const fx = fpFix();
+      const r = sc(fx, ['--pre-push', 'origin', fx.o], { home: mkHome8({ fp: file(fpLine(fx, 'home', 'a.txt', HP)) }), input: `refs/heads/main ${fx.sha} refs/heads/main ${ZERO}\n` });
+      return (r.code === 1 && r.out.includes('b.txt:1') && !r.out.includes('a.txt:1')) || show(r);
+    });
+    pjCase('PJ40c', 'the same line: --text a.txt passes', () => {
+      const fx = fpFix();
+      const r = sc(fx, ['--text', 'a.txt'], { home: mkHome8({ fp: file(fpLine(fx, 'home', 'a.txt', HP)) }) });
+      return r.code === 0 || show(r);
+    });
+    pjCase('PJ41a', 'no lift: a line with another repository\'s id; with class host; with the hash of another match', () => {
+      const fx = fpFix();
+      const bad = [];
+      for (const l of [`${'1'.repeat(40)} home a.txt ${HP}`, fpLine(fx, 'host', 'a.txt', HP), fpLine(fx, 'home', 'a.txt', hash16(`${HOMEPATH}x`))]) {
+        const e = exactly(fpRun(fx, [l]), ['home a.txt:1', 'home b.txt:1']);
+        if (e !== true) bad.push(e);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    pjCase('PJ41b', 'at strict the line still lifts (it is read at every level)', () => {
+      const fx = fpFix();
+      return exactly(fpRun(fx, [fpLine(fx, 'home', 'a.txt', HP)], [], { policy: POL.strict }), ['home b.txt:1']);
+    });
+    pjCase('PJ42a', 'a path with a blank is lifted by its line', () => {
+      const fx = mkFix('f-blank', [{ who: PJ_ID, files: { 'a b.txt': `see ${HOMEPATH}/x\n`, 'b.txt': `see ${HOMEPATH}/x\n` } }]);
+      return exactly(fpRun(fx, [fpLine(fx, 'home', 'a b.txt', HP)]), ['home b.txt:1']);
+    });
+    pjCase('PJ42b', 'a host hit and its line: lifted', () => {
+      const tok = `${'DESK'}${'TOP-'}AB12CD3`;
+      const fx = mkFix('f-host', [{ who: PJ_ID, files: { 'h.txt': `on ${tok} today\n` } }]);
+      const before = fpRun(fx, []);
+      const r = fpRun(fx, [fpLine(fx, 'host', 'h.txt', hash16(tok))]);
+      return (before.code === 1 && hitList(before).join() === 'host h.txt:1' && r.code === 0) || `${show(before)} / ${show(r)}`;
+    });
+    const fpMsg = once(() => mkFix('f-msg', [{ who: PJ_ID, msg: `see ${HOMEPATH}/x`, files: { 'c.txt': `see ${HOMEPATH}/x\n` } }]));
+    pjCase('PJ43a', '<message>: a line lifts a message hit in the push and under --message, and not the same match in a file', () => {
+      const fx = fpMsg();
+      const l = fpLine(fx, 'home', '<message>', HP);
+      const push = exactly(fpRun(fx, [l]), ['home c.txt:1']);
+      const m = sc(fx, ['--message', writeText('fp-msg.txt', `see ${HOMEPATH}/x\n`)], { home: mkHome8({ fp: file(l) }) });
+      return (push === true && m.code === 0) || `${push} / ${show(m)}`;
+    });
+    pjCase('PJ43b', '<text>: a line lifts --text on a file outside <r>, and not a message hit', () => {
+      const fx = fpMsg();
+      const l = fpLine(fx, 'home', '<text>', HP);
+      const t = sc(fx, ['--text', writeText('fp-text.txt', `see ${HOMEPATH}/x\n`)], { home: mkHome8({ fp: file(l) }) });
+      const push = exactly(fpRun(fx, [l]), ['home c.txt:1', 'home message']);
+      return (t.code === 0 && push === true) || `${show(t)} / ${push}`;
+    });
+    needUser('PJ44a', () => pjCase('PJ44a', 'a word line for this machine\'s user name in an added line: lifted at broad, a hit at balanced and at strict', () => {
+      const u = osUser();
+      const fx = mkFix('f-word', [{ who: PJ_ID, files: { 'w.txt': `by ${u} today\n` } }]);
+      const l = [fpLine(fx, 'word', 'w.txt', hash16(u))];
+      const broad = fpRun(fx, l, [], { policy: POL.broad });
+      const bal = fpRun(fx, l, [], { policy: POL.balanced });
+      const strict = fpRun(fx, l, [], { policy: POL.strict });
+      return (broad.code === 0 && hitList(bal).join() === 'word w.txt:1' && hitList(strict).join() === 'word w.txt:1') || `${show(broad)} / ${show(bal)} / ${show(strict)}`;
+    }));
+    pjCase('PJ44b', 'a never-file word with a word line, at broad: a hit', () => {
+      const w = `${'zorb'}${'lat'}`;
+      const fx = mkFix('f-never', [{ who: PJ_ID, files: { 'n.txt': `the ${w} here\n` } }]);
+      const r = sc(fx, ['--json'], { policy: POL.broad, home: mkHome8({ never: `${w}\n`, fp: file(fpLine(fx, 'word', 'n.txt', hash16(w))) }) });
+      return exactly(r, ['word n.txt:1']);
+    });
+    pjCase('PJ45a', 'malformed lines, each ignored with a notice of its number and never its text, the hit staying', () => {
+      const fx = fpFix();
+      const id = rootOf(fx.dir);
+      const bad = [];
+      for (const l of [`${id} email a.txt ${HP}`, `${id} a.txt ${HP}`, `${id} home a.txt ${HP.slice(1)}`, `${id.slice(1)} home a.txt ${HP}`]) {
+        const r = fpRun(fx, ['# first', l]);
+        const e = extraOf(r);
+        if (!(exactly(r, ['home a.txt:1', 'home b.txt:1']) === true && hasNum(e, 2) && e.includes(FPFILE) && !e.includes(id.slice(1, 30)) && !e.includes('a.txt'))) bad.push(`${l.slice(40)}: ${show(r)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    pjCase('PJ45b', 'no notice: comment lines, blank lines, a byte-order mark, CRLF', () => {
+      const fx = fpFix();
+      const l = fpLine(fx, 'home', 'a.txt', HP);
+      const r = sc(fx, ['--json'], { home: mkHome8({ fp: `\ufeff# a comment\r\n\r\n${l}\r\n   \r\n# more\r\n` }) });
+      return (exactly(r, ['home b.txt:1']) === true && extraOf(r) === '') || `${show(r)}; extra ${JSON.stringify(extraOf(r))}`;
+    });
+    pjCase('PJ45c', 'the fingerprints file a directory: exit 2 with cannot read ~/.claude/privacy-fingerprints.txt, in the default form and --text', () => {
+      const h = mkHome8({ fp: DIRF });
+      const a = sc(fpFix(), [], { home: h });
+      const b = sc(fpFix(), ['--text', 'a.txt'], { home: h });
+      const ok = (r) => r.code === 2 && r.err.includes(`cannot read ~/.claude/${FPFILE}`);
+      return (ok(a) && ok(b)) || `${show(a)} / ${show(b)}`;
+    });
+    pjCase('PJ45d', 'in a shallow clone the line lifts nothing', () => {
+      const s = shallowFix();
+      fs.writeFileSync(path.join(s.dir, 'x.txt'), `see ${HOMEPATH}/x\n`);
+      fs.writeFileSync(path.join(s.dir, 'y.txt'), `see ${HOMEPATH}/x\n`);
+      gq(s.dir, ['add', '-A']);
+      gq(s.dir, ['commit', '-q', '-m', 'shallow change']);
+      const r = sc(s.dir, ['--json'], { home: mkHome8({ fp: file(`${s.srcRoot} home x.txt ${HP}`) }) });
+      return exactly(r, ['home x.txt:1', 'home y.txt:1']);
+    });
+    // Rule 20 reads the same file (GO).
+    goLazy('a fingerprint line for a.txt\'s home hit: refused for b.txt alone', () => ({ command: PUSH, fix: fpFix(), home: mkHome8({ fp: file(fpLine(fpFix(), 'home', 'a.txt', HP)) }), expect: 20,
+      extra: both(says('1 hit:', 'b.txt:1 (home: '), lacks('a.txt:1')) }));
+    goLazy('the fingerprints file a directory: the scan error refusal naming the file', () => ({ command: PUSH, fix: fpFix(), home: mkHome8({ fp: DIRF }), expect: 20,
+      extra: says('The scan could not read what this push sends', FPFILE) }));
+
+    // ---- section 5.3, judged (PJ46 to PJ48) ----
+    const jHit = once(() => { const fx = j7(); const x = jf(fx, ['0']); return { fx, h: oneHit(x), id: x.o.repoId }; });
+    const verdictOf = (id, h, over) => ({
+      t: '2026-12-12T00:00:00Z', repoId: id, range: null, file: null, judge: { agent: 'reviewer', model: 'test' },
+      hits: [Object.assign({ class: h.class, path: h.path, line: h.line, field: h.field, person: h.person, match: h.match, matchHash: h.matchHash,
+        verdict: 'allow', reason: 'placeholder', note: null, ownerRuling: null }, over || {})],
+      applied: null,
+    });
+    const vName = (id, n) => `${id.slice(0, 7)}-text-20261212-${n}.json`;
+    const judgedWith = (verdicts) => { const { fx } = jHit(); const x = jf(fx, ['0'], { home: mkHome8({ verdicts }) }); return { x, h: oneHit(x) }; };
+    pjCase('PJ46a', 'judged: a verdict for the hit marks it with that file\'s name, with any verdict; exit code, count and HIT lines unchanged', () => {
+      const { fx, h, id } = jHit();
+      const bad = [];
+      for (const verdict of ['allow', 'fix', 'owner']) {
+        const vs = { [vName(id, 1)]: verdictOf(id, h, { verdict }) };
+        const { x, h: g } = judgedWith(vs);
+        if (!(g && g.judged === vName(id, 1) && x.r.code === 1 && x.o.commits === 1 && x.o.hits.length === 1)) bad.push(`${verdict}: ${show(x.r)}`);
+        const plainA = sc(fx, [], { home: mkHome8({ verdicts: vs }) });
+        const plainB = sc(fx, [], { home: mkHome8({}) });
+        if (plainA.out !== plainB.out || plainA.code !== plainB.code) bad.push(`${verdict}: ${show(plainA)} / ${show(plainB)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    pjCase('PJ46b', 'judged: a verdict naming another line of the same key: still judged', () => {
+      const { h, id } = jHit();
+      const { x, h: g } = judgedWith({ [vName(id, 1)]: verdictOf(id, h, { line: 9 }) });
+      return (g && g.judged === vName(id, 1)) || show(x.r);
+    });
+    pjCase('PJ47a', 'judged null: a verdict with another path, class or hash, or another repoId', () => {
+      const { h, id } = jHit();
+      const bad = [];
+      const cases = [['path', verdictOf(id, h, { path: 'other.txt' })], ['class', verdictOf(id, h, { class: 'host' })],
+        ['hash', verdictOf(id, h, { matchHash: hash16('other') })], ['repoId', verdictOf('2'.repeat(40), h)]];
+      for (const [what, v] of cases) {
+        const { x, h: g } = judgedWith({ [vName(id, 1)]: v });
+        if (!(g && g.judged === null)) bad.push(`${what}: ${show(x.r)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    pjCase('PJ47b', 'judged: two files naming it: the first by name', () => {
+      const { h, id } = jHit();
+      const { x, h: g } = judgedWith({ [vName(id, 2)]: verdictOf(id, h, { verdict: 'fix' }), [vName(id, 1)]: verdictOf(id, h) });
+      return (g && g.judged === vName(id, 1)) || show(x.r);
+    });
+    pjCase('PJ48', 'judged: a file in the verdicts directory that is not JSON gives one notice with its name, and judged null', () => {
+      const { id } = jHit();
+      const name = vName(id, 1);
+      const { x, h: g } = judgedWith({ [name]: 'not json' });
+      const notes = x.r.err.split('\n').filter((l) => l.includes(name));
+      return (g && g.judged === null && notes.length === 1 && x.r.code === 1) || show(x.r);
+    });
+    pjCase('PJ48b', 'judged: a file in the verdicts directory\'s place gives one notice naming the directory, and judged null', () => {
+      const { x, h: g } = judgedWith(DIRF);
+      const notes = x.r.err.split('\n').filter((l) => l.includes('git-guard-verdicts') && l.includes('no hit is marked judged'));
+      return (g && g.judged === null && notes.length === 1 && x.r.code === 1) || show(x.r);
+    });
+
     // ---- the log: rule 20's pass line and --explain (GL41 to GL47) ----
     const logD = path.join(scratch, 'pj-log');
     fs.mkdirSync(logD, { recursive: true });
@@ -4779,6 +5272,13 @@ for (const [n, command, agent, cwd, want] of GP) {
       const raw = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
       const bad = [A.name, A.email, kk, FX.o, fwd(FX.o), FX.dir].filter((s) => raw.includes(s));
       return (raw.includes('paired-identity') && bad.length === 0) || `log ${JSON.stringify(raw)} holds ${JSON.stringify(bad)}`;
+    });
+    pairCase('GL49', 'the trailer commit outgoing (ADR 0039 P8a): the allowed push writes exactly one pass line, outcome passed, rule 20, test paired-identity', () => {
+      const f = newLog();
+      const r = runLogged(trailerFix(), PUSH, POL.balanced, trHome(), f);
+      const l = readL(f);
+      const e = l[0] || {};
+      return (r.code === 0 && r.stdout === '' && l.length === 1 && e.outcome === 'passed' && e.rule === 20 && e.test === 'paired-identity') || `exit ${r.code}, stdout ${r.stdout}, log ${JSON.stringify(l)}`;
     });
     // The scan's own deny log mirrors GL40: nul and NUL are the null device on Windows.
     if (WIN) {

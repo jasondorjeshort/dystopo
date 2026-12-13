@@ -122,6 +122,47 @@ reads as plain one kind of line they did not: a push one of whose own words is s
 transport variable (a branch named `no_proxy`), which sets nothing. The coordinator decided; a
 tightening takes no critic and no owner's word.
 
+Amended 2026-12-12, by the owner's answer to section 3's open question: the address of a field
+that test 2(g) passed also passes the `email` class anywhere in that same commit's message ("Yes,
+anywhere in message", the owner, 2026-12-12, choosing among trailers only, anywhere in the
+message, and no). Section 3, "The same address in the commit's message", says what passes and
+what still hits; its cases are in section 9 and its pass in section 8 (P8a). This is a widening
+and the owner's. For this one case it supersedes the scan spec's rule that an identity's address
+in a message is a hit. Two questions it raised are put to the owner and are not built (section 3,
+"Open, the owner's").
+
+Amended 2026-12-12, before P8's build, from a check of its premises: sections 4 and 5 are
+rewritten where they rested on something false or left a choice open, with their cases in section
+9, their log line in section 7 and their passes in section 8, where P8 becomes P8a (what the scan
+reads) and P8b (what the CLI writes). The first wording rested on eight things that are false:
+- a hit can be named from the scan's `--json`. It gives a `where` and a clipped `match`: no path,
+  no line, no mark of a field, no hash and no repository id, so a judge would rebuild each by
+  hand;
+- an `email` hit is an address in text. Where `privacy.identities` is empty an unlisted author is
+  an `email` hit at the field. Section 4.1 handed it to the judge at balanced, where section 1
+  says Owner, and 5.2 wrote it into the tracked `privacy.allow`, which lifts it in every class,
+  file and remote;
+- a `privacy.allow` entry lifts an `email` hit. It lifts a hit of any class, a `secret` included,
+  so an entry is as narrow as its text only: a verdict that calls a key shape `email` would lift
+  the key;
+- the policy file has a `privacy.allow` list to append to. A file that sets none has the default
+  list, and a list written into the file replaces the default;
+- a repository has one root commit. A joined history has several, a shallow clone's roots are not
+  the repository's, and a repository with no commit has none;
+- `@` is what a prefix cannot hold. `*` and `://` are two more, and a name can be one no line
+  holds;
+- the tripwire's judge at broad has a writer. Section 5.2 refused the class `allow` at every
+  level;
+- `--denials` reads the `judge` line. It counted it as a refusal.
+
+It also states what the first wording left open: the place of a hit in each mode, the judge's
+form, the fingerprints file's format and reader, which files `--allow` reads and what it prints,
+and what a commit's `privacy.allow` entries are. Against the first wording each change refuses
+more or names a thing that had no name, with two exceptions that fill a cell section 1 already
+had: at broad `--allow` records a judged `allow` hit, and a `--text` or `--message` hit has a
+place a fingerprint can name. Decided as a technical amendment in the premise check, for the
+coordinator to confirm with the pass; a tightening takes no critic and no owner's word.
+
 ## 1. Which class gets which outcome, by level
 
 The outcomes:
@@ -163,7 +204,9 @@ level (the owner, 2026-12-11).
 The row "Author, committer or tagger not listed" is by field, not by class. A field's hit is
 `identity`, and where `privacy.identities` is empty it is `email` on the field's own address;
 test 2(g) passes both (section 3). The `email` row is an address in a message, an added line or a
-file name.
+file name. The judge's rows are by field too: an `email` hit in a field is never the `email` row's
+(4.1, 5.2). A field's address that test 2(g) passed also passes the `email` class in that same
+commit's message (section 3; the owner, 2026-12-12).
 
 ## 2. Accepted by a fact
 
@@ -956,8 +999,45 @@ exact after a trim, and its email, compared case-insensitively. Different URLs m
 different lines. A field that passes is given to neither the `identity` class nor the `email`
 class. Every other field is judged as before (ADR 0036 item 6), an empty `privacy.identities`
 included: the file never switches the `identity` class on. The second account stays a hit on
-remotes no line pairs it with. Text and message modes have no fields to pass, and an address in a
-message or an added line is judged as before, whoever is paired.
+remotes no line pairs it with. Text and message modes have no fields to pass. An address in an
+added line or a file's name is judged as before, whoever is paired, and so is an address in a
+message, with the one exception below.
+
+**The same address in the commit's message** (the owner's, below). For each commit the push
+sends, the scan keeps the addresses of that commit's own fields that the test passed: its
+author's, its committer's or both, lower-cased. An address the `email` class reads in a line of
+that commit's message, compared case-insensitively, that is one of them adds no hit. The message
+is all of it, as `%B` gives it: the subject, the body and the trailers. So a `Signed-off-by:` or
+`Co-authored-by:` line passes wherever it stands, whether `git commit -s` or a person wrote it.
+The name beside the address is not compared.
+
+What still hits, each as before:
+- the address in an added line or in an added file's name, of that commit or any other;
+- the address in the message of another commit of the same push whose own fields are not that
+  identity's (a `Co-authored-by:` line that names it on someone else's commit), whether or not
+  that commit's fields passed;
+- every other address in the message, one the file pairs with this push for another identity
+  included: only the commit's own fields count;
+- the address in an annotated tag's message, its tagger paired or not: the owner was asked about
+  a commit;
+- everything where no field passes. That is strict, where the file is not read; `--text` and
+  `--message`, which have no fields; in rule 20 a `send-pack`, a push with no named remote and a
+  push whose line is not plain; and a field no line pairs with every URL;
+- every other class in the line. The `word` class reads the message as before, so an address
+  that holds this machine's user or host name, or a never-file line, as a whole word is still a
+  `word` hit there. The same address in the field is read by neither class once paired (open,
+  below).
+
+So the `commit` skill's message check (`--message`) still reports the address in a message file,
+at every level. A line `git commit -s` adds is written after that check and is read first by the
+push.
+
+It adds no count, notice or log line. `paired` counts fields. A push that passes this way has a
+paired field already, and its one `paired-identity` pass line is section 7's.
+
+Why: the commit's own field already publishes that address at that place, by the owner's line
+for it, and the message of the same commit goes wherever the field goes. The added lines and the
+other commits were not in the choice the owner was given and stay as they were.
 
 **Notices** (the CLI's stderr; wording not promised), only where the file is read. None holds a
 line's text, a name or an address.
@@ -1106,27 +1186,44 @@ one fetch, a path holding a blank or `~`, a refspec holding `~`, `^`, `+` or `@`
 pasted as a URL; an email in angle brackets. Revived when an owner reports a remote that
 cannot be paired.
 
-Decided, the owner's: strict does not read the file ("strict should not read the identities
-file", the owner, 2026-12-12). At strict a yes to "may this identity publish here" goes in the
-repository's tracked `privacy.identities`, which passes the identity on every remote of that
-repository.
+Decided, the owner's:
+- Strict does not read the file ("strict should not read the identities file", the owner,
+  2026-12-12). At strict a yes to "may this identity publish here" goes in the repository's
+  tracked `privacy.identities`, which passes the identity on every remote of that repository.
+- A paired field's address passes anywhere in that same commit's message ("Yes, anywhere in
+  message", the owner, 2026-12-12). The owner was asked whether a paired identity's own address
+  passes in a `Signed-off-by:` or `Co-authored-by:` line of a commit whose fields a line passed,
+  and chose among trailers only, anywhere in the message, and no. It does not pass in an added
+  line and not in another commit ("The same address in the commit's message", above). Before
+  this, `git commit -s` under an identity that only the file pairs was refused for its trailer.
 
-Open, the owner's (asked 2026-12-12; not built, and a yes is a widening amendment of its own):
-- Whether a paired identity's own address passes in a `Signed-off-by:` or `Co-authored-by:` line
-  of a commit whose fields a line passed. As built it is an `email` hit, so `git commit -s` under
-  an identity that only the file pairs is refused for its trailer.
+Open, the owner's (put with the P8 premise check, 2026-12-12; not built, and a yes to either is a
+widening amendment of its own):
+- Whether the paired address passes whole in that message when it holds this machine's user or
+  host name as a whole word (an address whose part before the `@` is the login). As built the
+  `word` class still reads the message, so that trailer is refused as a `word` hit, which at
+  balanced is the owner's to lift and at broad the judge's (section 1). A never-file line would
+  stay a hit either way.
+- Whether a listed identity's own address (`privacy.identities`) passes in the message of a
+  commit that identity authored or committed, as a paired one now does. As built it is an
+  `email` hit at every level unless it is a GitHub noreply address. At strict the list is the
+  only way an identity passes, so `git commit -s` there is refused for its trailer.
 
 ## 4. The judge
 
-1. **Launch.** On a refused push, or a text or message refusal, whose remaining hits include
-   `email`, `host` or `home`, the coordinator launches a fresh `reviewer` with the brief template in
-   `.claude/skills/commit/judge.md`. Any refused agent reports the refusal unchanged and launches
-   nothing. The template takes three values: the repository's path, the checked sha (or the file and
-   its mode), and today's date. The coordinator adds nothing.
+1. **Launch.** On a refused push, or a text or message refusal, whose remaining hits include an
+   `email`, `host` or `home` hit that is not a field's, the coordinator launches a fresh `reviewer`
+   with the brief template in `.claude/skills/commit/judge.md`. At broad a `word` hit, a field's
+   hit and an `allow` hit launch it too. Below broad a hit in an author, committer or tagger field
+   is never the judge's, whatever its class: it is the row "Author, committer or tagger not
+   listed" (section 1), and a refusal whose every hit is a field's has rule 20's fields-only
+   advice. Any refused agent reports the refusal unchanged and launches nothing. The template
+   takes three values: the repository's path, the checked sha (or the file and its mode), and
+   today's date. The coordinator adds nothing.
 2. **Input.** The judge runs `node .claude/hooks/privacy-scan.js --json --context 3 <sha>` (or
-   `--text`/`--message <file> --json --context 3`) in that repository. It reads nothing else about
-   the change. A hit already named in a verdict file (5.3) is left out by the scan's `--json`
-   `judged` field, and the judge does not judge it.
+   `--text`/`--message <file> --json --context 3`) in that repository: the judge's form (5.1). It
+   reads nothing else about the change. It does not judge a hit the form marks `judged` (5.3),
+   which a verdict file already names, nor, below broad, a hit whose `field` is set.
 3. **Verdict per hit.** One of:
    - `allow`, with reason `placeholder`, `vendor-or-package`, `generated-fixture`, `public-name`, or
      `other` plus a one-line note;
@@ -1137,87 +1234,258 @@ Open, the owner's (asked 2026-12-12; not built, and a yes is a widening amendmen
    - **strict:** every verdict is a draft for the owner, and an `allow` is applied only under
      `ownerRuling`.
    - **balanced:** as listed.
-   - **broad:** there is no `owner` verdict. Unsure is `fix`. The judge also takes `word` hits and
-     unlisted identities: `allow` writes a fingerprint, or a paired identity line, through the CLI.
+   - **broad:** there is no `owner` verdict. Unsure is `fix`. The judge also takes `word` hits, a
+     field's hits (`identity`, and `email` where the list is empty) and `allow` hits: `allow`
+     writes a fingerprint, a paired identity line, or the entry's record, through the CLI (5.2).
 4. **The verdict file.** `~/.claude/git-guard-verdicts/<repoId7>-<sha7|text>-<YYYYMMDD>-<n>.json`,
    never tracked:
    ```
    { "t": "<iso>", "repoId": "<root commit sha40>", "range": "<a>..<b>" | null, "file": "<path>" | null,
-     "judge": { "agent": "reviewer", "model": "<model>" },
-     "hits": [ { "class", "path", "line", "match", "matchHash", "verdict", "reason", "note",
+     "judge": { "agent": "reviewer", "model": "<model>" } | null,
+     "hits": [ { "class", "path", "line", "field", "person", "match", "matchHash", "verdict", "reason", "note",
                  "ownerRuling": null | { "t", "answer": "lift" | "fix" | "keep", "words": "<owner's words>" } } ],
      "applied": null | { "t", "literals": ["..."], "fingerprints": ["..."], "identities": ["..."] } }
    ```
-   - `repoId` is the oldest root commit of HEAD.
-   - `<n>` in the name is the lowest number that leaves the name unused.
-   - `matchHash` is the first 16 hex digits of the SHA-256 of the match, UTF-8.
-   - `path` is relative to the top level, or `<message>`. For an `identity` hit it is the field
-     (`author`, `committer` or `tagger`), with `line` null and `match` as `<Name> <<email>>`.
+   - The judge copies `repoId`, and each hit's `class`, `path`, `line`, `field`, `person`, `match`
+     and `matchHash`, from the judge's form as it prints them, and adds `verdict`, `reason` and
+     `note`. It works none of them out.
+   - `repoId`, `matchHash` and a hit's place (`path`, `line`, `field`) are defined in section 5,
+     "A hit's place and key". A field's hit has `field` set, `path` and `line` null, and `person`
+     as `<Name> <<email>>`; every other hit has `field` and `person` null.
+   - `<n>` in the name is the lowest number that leaves the name unused. The date is the local
+     one.
+   - `t` and `range` are the judge's notes (when it judged, and the sha it was given). The CLI
+     reads neither, and nothing is ordered by them.
    - `ownerRuling` sits on the hit, because the owner answers per number (section 6). The
      coordinator writes it from the owner's reply, by section 6's mapping; "all" writes the same
      ruling on every hit the message listed. Nothing else edits the file after the judge, except
      `--allow`, which sets `applied` (5.2).
-5. **Report.** The judge reports per hit: class, path:line, verdict, reason. It never quotes the
-   match.
+   - `--allow` takes a verdict file from this directory only, and one that lacks a key above is
+     unreadable to it (5.2).
+5. **Report.** The judge reports per hit: class, place (`path:line`, or the field), verdict,
+   reason. It never quotes the match.
 
 ## 5. The scan's CLI
 
-1. **`--context <n>`** (with `--json`) adds `context` to each hit: up to `n` added lines before and
-   after it in the same file of the same commit, or the message line holding it.
-2. **`--allow <verdict-file> [--dry-run]`.** For each `allow` hit, and each hit whose own
-   `ownerRuling.answer` is `"lift"`, the CLI writes one entry:
-   - `email`: the whole address, appended to `privacy.allow` in the repository's
-     `.claude/hooks/policy.json`. The file is parsed, the entry added if absent, written with
-     two-space indent, then re-loaded through `policy.js`; a failed re-load restores the file and
-     exits 1.
-   - `host` and `home`: the line `<repoId> <class> <path> <matchHash>` appended to
-     `~/.claude/privacy-fingerprints.txt` if absent. The scan lifts a hit whose four values equal a
-     line, in every mode.
-   - `word`, at broad only: a fingerprint line as for `host` and `home`, with `word` as its class.
-   - `identity` (an author, committer or tagger not listed), at broad only: one line of section 3's
-     format, `<prefix> <Name> <email>`, appended to `~/.claude/privacy-identities.txt` if absent.
-     - The name and the email are the hit's `match`, split at its last ` <`.
-     - The prefix is the push URL of this repository's remote as section 3 reads it (`remoteKey`),
-       with a trailing `/`. The line pairs the identity with this repository alone, never with an
-       account.
-     - The remote is the one a push from this clone goes to, as the scan's push mode picks it
-       (`pushRemote`), or the one `--remote <name>` names. A remote with several push URLs gets one
-       line for each (section 3, "The URLs of a push").
-     - With no named remote to resolve, with a push URL section 3 does not read, or with one whose
-       text no prefix can hold (an `@` in its path), the entry is refused.
+Added to the scan's usage (the scan's spec, section 3):
 
-   It refuses an entry, printing `refused <class> <path>:<line>: <reason>` and never the match, when:
-   - the class is not `email`, `host` or `home`, nor, at broad, `word` or `identity`;
-   - below broad, the match contains this machine's user or host name; at any level, it contains a
-     never-list line;
+```
+node .claude/hooks/privacy-scan.js --json --context <n> [--remote <name> | --no-remote] [<ref> ...]
+node .claude/hooks/privacy-scan.js --text <file> --json --context <n>
+node .claude/hooks/privacy-scan.js --message <file> --json --context <n>
+node .claude/hooks/privacy-scan.js --allow <verdict-file> [--dry-run] [--remote <name>]
+node .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<owner's words>"
+```
+
+`--allow` and `--allow-owner` are each a mode of their own: with a ref, or with another mode's
+option, they are a usage error (exit 2). So is `--context` without `--json`, with `--list` or
+with `--pre-push`, and an `<n>` that is not a whole number from 0 to 10.
+
+**A hit's place and key.** The judge's form prints a place for every hit, and the files below
+are keyed on it:
+
+| The hit | `path` | `line` | `field` |
+|---|---|---|---|
+| An added line (`<sha7> <path>:<n>`) | the path from the top level, as the scan's `where` has it | `<n>` | null |
+| An added file's name (`<sha7> file <path>`) | that path | null | null |
+| A line of a commit's or a tag's message | `<message>` | the line's number in the message, from 1 | null |
+| An author, committer or tagger | null | null | `author`, `committer` or `tagger` |
+| An `allow` hit (5) | `.claude/hooks/policy.json` | null | null |
+| `--text <file>` | the file's path from the top level, with `/`, when the file lies inside the repository the scan runs in; else `<text>` | `<n>` | null |
+| `--message <file>` | `<message>` | `<n>` | null |
+
+- **The key** of a hit is four values: the `repoId`, the class, the `field` when it is set and
+  else the `path`, and the `matchHash`. The line is not in it: lines move when a fix is folded
+  in. A tracked file whose path is exactly `<message>` or `<text>` has no key: its hits are never
+  lifted by a fingerprint and never marked `judged`.
+- **`matchHash`** is the first 16 hex digits of the SHA-256 of the whole match, UTF-8, taken
+  before the scan clips it. A match the scan clips (longer than its cap) is printed with three
+  dots and no longer hashes to its `matchHash`, and `--allow` refuses it. A `secret` hit has
+  none (null).
+- **`repoId`** is one root commit of `HEAD`: of the commits `git rev-list --max-parents=0 HEAD`
+  lists, the one with the earliest committer date, and among equals the smallest sha. There is
+  none in a repository with no commit, in a shallow one (`git rev-parse --is-shallow-repository`
+  prints `true`), outside a repository, or when either command fails. It is found only when
+  something needs it (a fingerprint line to compare, the judge's form, a `privacy.allow` entry
+  to check, `--allow`, `--allow-owner`), so a scan with no such need runs no more git than
+  before. Without one nothing lifts, marks or writes: no fingerprint lifts a hit, no hit is
+  `judged`, every added `privacy.allow` entry is an `allow` hit, and `--allow` and
+  `--allow-owner` exit 2. A worktree on a branch with another root has another id.
+
+1. **`--context <n>`, the judge's form** (with `--json`). The object gains `repoId` (or null),
+   and each hit gains:
+   - `path`, `line` and `field`: its place;
+   - `person`: for a field's hit, `<Name> <<email>>` as the commit holds it; else null;
+   - `matchHash`;
+   - `judged` (3);
+   - `context`: for a hit of class `email`, `host`, `home` or `word` in an added line, a message
+     line or a `--text` line, `{ "line": "<text>", "before": ["..."], "after": ["..."] }`; for
+     every other hit (a field's, a file name's, `identity`, `allow`, `secret`, `session`,
+     `transcript`), null.
+     - `line` is the text of the line that holds the hit.
+     - For an added line, `before` and `after` are up to `n` added lines on each side, in file
+       order, from the same file of the same commit. The scan reads added lines only, so these
+       are the nearest added lines, not the file's neighbours. For `--text` they are the file's
+       own lines.
+     - For a message line, in a push and under `--message`, both are empty: the line that holds
+       the hit is the context.
+     - Each text is clipped to 240 characters; the hit's own line keeps the 240 that hold the
+       match's first occurrence. Every secret shape in a text is shown by its first eight
+       characters, as a `secret` hit's match is.
+
+   Without `--context` the `--json` object has the keys it had, and `judged` is not looked up.
+   The fingerprints file (6) and the tripwire (5) read what they need in every form. `HIT`
+   lines, the last line and the exit codes do not change in either form.
+2. **`--allow <verdict-file> [--dry-run] [--remote <name>]`.** Run in the repository the verdict
+   is for.
+
+   What it reads, each of which is exit 2 with nothing written when it fails:
+   - The verdict file. Its directory, resolved, is `~/.claude/git-guard-verdicts/`. It parses as
+     JSON with 4.4's shape: `repoId` a sha, `hits` a list, and on every hit the keys `class`,
+     `path`, `line`, `field`, `person`, `match`, `matchHash`, `verdict` and `ownerRuling`.
+   - Every other `.json` file of that directory, for the binding rule below. One that cannot be
+     read or parsed is exit 2: an `owner` verdict may be in it.
+   - This repository's id.
+   - The policy `policy.js` loads for the run (`HOOK_POLICY_FILE`, else the file beside the
+     script). It must be this repository's own: the file `<top level>/.claude/hooks/policy.json`,
+     the two compared as resolved paths. The list `--allow` writes is then the one this
+     repository's pushes are scanned under. The level is its `git.refusals`.
+   - The owner's files the entries need: the never files and, for a line it appends, the
+     fingerprints or the identities file.
+
+   A hit is applied when its `ownerRuling` is null and its `verdict` is `allow`, or when its
+   `ownerRuling.answer` is `"lift"`. Every other hit is passed over: a `fix`, an `owner`, and an
+   `allow` the owner answered `fix` or `keep`. For each hit applied, the CLI writes one entry,
+   by its class and field:
+   - `email` with no `field`: the whole address, added to `privacy.allow` in the policy file.
+     - The match reads as one address and nothing else: the scan's own reader (`addresses`)
+       finds exactly one address in it, equal to the whole match. A `privacy.allow` entry lifts
+       a hit of any class, so the entry must be what its class says.
+     - The list is the file's `privacy.allow`, or the default list (`policy.js`
+       `DEFAULTS.privacy.allow`) when the file sets none: a list written into the file replaces
+       the default. The entry is added when no entry equals it as the lifts compare
+       (lower-cased, trailing dots dropped).
+     - The file is written with two-space indent, LF and one final newline, then re-loaded
+       through `policy.js`. A failed re-load restores the file's bytes and refuses the entry. The
+       first write re-indents a file kept in another layout.
+   - `host` and `home`: one fingerprint line (6), appended if absent.
+   - `word`, at broad only: a fingerprint line with `word` as its class.
+   - A field's hit (`identity`, or `email` with a `field`), at broad only: lines of section 3's
+     format, `<prefix> <Name> <email>`, appended to `~/.claude/privacy-identities.txt`.
+     - The name and the email are the hit's `person`, split at its last ` <`, the closing `>`
+       dropped.
+     - The remote is the one a push from this clone goes to, as the scan's push mode picks it
+       (`pushRemote`), or the one `--remote <name>` names. Its URLs are section 3's ("The URLs of
+       a push"), and each gets one line whose prefix is that URL's text (`remoteKey`) with a
+       trailing `/`. The line pairs the identity with this repository and what lies below it,
+       never with an account.
+     - Each line must read back: `identityLines` of the line gives one line, none malformed,
+       whose prefix is the URL's text, whose name is the name and whose email is the email,
+       lower-cased. So the entry is refused with no named remote to resolve, with a push URL
+       section 3 does not read, with a text no prefix can hold (one holding `*`, `@` or `://`),
+       and with a name or an email no line can hold (an empty name, a control character, an
+       email without exactly one `@`).
+     - It is all the remote's URLs or none: when one line is refused, none is written, since a
+       field passes only when every URL is paired.
+     - A line is appended when no line of the file reads as the same three values.
+   - `allow` (the tripwire's hit, 5), at broad only: nothing is written to the policy, where the
+     entry already is. The entry is recorded in `applied.literals`, which is what the tripwire
+     reads.
+
+   It refuses an entry, printing `refused <class> <place>: <reason>` (`<place>` is
+   `<path>:<line>`, the path alone, or the field) and never the match, when:
+   - its class and field name no entry at this level: any other class; and below broad a `word`
+     hit, a field's hit and an `allow` hit;
+   - its `matchHash` is not the hash of its `match` (a clipped match, or a file edited by hand);
+   - it is an `email` hit whose match is not one whole address;
+   - its match, or for a field's hit its `person`, holds a `word` hit as the scan's `word` class
+     reads one: below broad, of this machine's user or host name; at any level, of a never-file
+     line;
    - at strict, the hit has no `ownerRuling.answer: "lift"`;
    - the verdict file's `repoId` is not this repository's;
-   - an earlier verdict file (`t` earlier) names the same `repoId`, class, path and `matchHash` with
-     `fix` or `owner` and no `ownerRuling.answer: "lift"`.
+   - another verdict file names the same key with `fix` or `owner` and no
+     `ownerRuling.answer: "lift"`, whichever was written first: the first verdict binds, and no
+     order is read from a time a judge wrote;
+   - the write failed as said above (the policy's re-load, a line that does not read back).
 
-   On success it sets `applied`: `literals` for `privacy.allow` entries, `fingerprints` and
-   `identities` for the lines written. `--dry-run` prints what it would write and changes nothing;
-   it is the debug interface.
+   Output, stdout: one line for each entry, `wrote <class> <place>: <target>`, or `would write`
+   under `--dry-run`, the target being `privacy.allow`, `~/.claude/privacy-fingerprints.txt`,
+   `~/.claude/privacy-identities.txt` or `applied.literals`; the refusals; and a last line
+   `privacy-scan: <a> written, <r> refused`. No line holds a match, a name, an address or a
+   prefix: the caller has the verdict file.
 
-   Exit codes: 0 all written; 1 any refused (the rest written); 2 bad arguments or unreadable files.
-3. **The `judged` field.** `--json` marks a hit `judged: "<verdict file name>"` when a verdict file
-   names it, so a hit is never judged twice.
+   Unless the run is a dry run, it sets `applied`: `literals` for the `privacy.allow` entries
+   and the recorded `allow` entries, `fingerprints` and `identities` for the lines, each
+   including an entry that was already there, joined with the lists of an `applied` the file
+   had. `--dry-run` prints what it would write and changes nothing; it is the debug interface.
+
+   Exit codes: 0 no entry refused; 1 any refused (the rest written); 2 bad arguments, an
+   unreadable file, no `repoId`, or a policy that is not this repository's (nothing written).
+3. **The `judged` field.** In the judge's form a hit carries `judged: "<verdict file name>"`
+   when a verdict file of `~/.claude/git-guard-verdicts/` holds a hit with the same key, the
+   first such file by name, and `judged: null` otherwise. The hit stays in the output and in the
+   count; the judge passes over it (4.2), so a hit is never judged twice. A verdict file that
+   cannot be read or parsed marks nothing and gets one notice by its name; `--allow` is where it
+   stops the run.
 4. **`--allow-owner <literal> --words "<owner's words>"`.** For the main session's own edit after
    asking. It writes a verdict file named by 4.4's pattern, with `text` in the sha slot since no
    commit is judged. Its `judge`, `range` and `file` are null, and it holds one hit:
    - `class`: `allow`;
-   - `path`: the policy file's, `.claude/hooks/policy.json`; `line`: null;
+   - `path`: the policy file's, `.claude/hooks/policy.json`; `line`, `field` and `person`: null;
    - `match`: the literal, and its `matchHash`;
    - `verdict`: `owner`; `reason` and `note`: null;
    - `ownerRuling`: `answer: "lift"` with the words.
 
-   It then applies the literal as in 2, with no class test, and sets `applied.literals` to it, which
-   is what the tripwire (5) reads.
+   It then applies the literal as in 2, as an entry of `privacy.allow`, with no class test and
+   no address test, and sets `applied.literals` to it, which is what the tripwire (5) reads. A
+   literal the policy already holds is recorded the same way and the file is left as it is. 2's
+   other refusals stand: a literal that holds this machine's user or host name (below broad) or
+   a never-file line is refused, as is one `policy.js` does not load (a `*` or a `/`); the
+   owner's own values go in `~/.claude/privacy-allow.txt`. A refused literal writes no verdict
+   file. The binding rule is not asked: this is the owner's ruling, and it stands over a
+   judge's. The words are required and not empty. It reads and requires what 2 does, less the
+   verdict file. Exit codes as 2's.
 5. **Tripwire class `allow`.** In push mode, for each outgoing commit that changes
    `.claude/hooks/policy.json`, the entries of `privacy.allow` at the commit, less those at its
    first parent, are each a hit `allow` unless some applied verdict file with this `repoId` lists the
-   entry in `applied.literals`. An `allow` hit is never lifted by `privacy.allow` or a fingerprint.
-   Its route is `--allow-owner` after asking the owner.
+   entry in `applied.literals`. An `allow` hit is never lifted by `privacy.allow`, the user allow
+   list or a fingerprint. Its route is `--allow-owner` after asking the owner, and at broad the
+   judge (2).
+   - A commit changes the file when the file's blob at the commit differs from the blob at its
+     first parent. An absent file is one state; a root commit's parent has no file.
+   - The entries of a state: its `privacy.allow` when the file parses as JSON and sets that
+     list; the default list when it parses and sets none, and when the file is absent (the list
+     that was in force); none when the file does not parse or the key is not a list of strings.
+     A commit whose file does not parse so adds nothing, and the commit that mends it is
+     compared with a parent that had none.
+   - Entries are compared as the lifts compare, with each other and with `applied.literals`.
+   - The hit's `where` is `<sha7> .claude/hooks/policy.json` and its match the entry. One hit
+     for each entry of each such commit.
+   - The verdict files are those of this `repoId` in `~/.claude/git-guard-verdicts/`. One that
+     cannot be read or parsed lists nothing.
+   - The scan reads what the range sends, so a first push to an empty remote reads every commit
+     that ever added an entry, and each entry is asked once on that machine.
+
+   Deferred, the over-refusal: a merge whose first parent lacks an entry that its other parent
+   already holds, and that the remote may hold too, is a hit at the merge. Revived when an owner
+   reports being asked for an entry a merge brought.
+6. **The fingerprints file.** `~/.claude/privacy-fingerprints.txt`, this machine's, written by
+   `--allow` and read by the scan.
+   - A line is `<repoId> <class> <path> <matchHash>`, one blank between the four. The id is 40
+     hex digits, the class is `host`, `home` or `word`, the hash is 16 hex digits, and the path
+     is everything between, blanks included. `--allow` refuses a path that holds a control
+     character.
+   - It is read as the identities file is (section 3, "Lines"): UTF-8, a byte-order mark
+     dropped, LF or CRLF, an empty line and a `#` line skipped, lines numbered from 1. A line of
+     any other form is malformed: ignored, with one notice of the malformed lines' numbers.
+     Absent is no lines. Unreadable is a scan error, exit 2, as the other owner files are.
+   - It is read in every mode and at every level, with the other owner files, by the CLI and by
+     rule 20's scan alike. A line stays when a repository's level changes; only a `word` line
+     is read by level.
+   - The scan lifts a `host`, `home` or `word` hit whose key equals a line, after `privacy.allow`
+     and the user allow list. A `word` line lifts at broad only, the level being the one the
+     scan's privacy section comes with (section 3, "When it is read"). A word a never file holds
+     is lifted by no line, as by neither allow list.
 
 ## 6. Texts (deny wording is not promised)
 
@@ -1315,8 +1583,12 @@ unlisted identity by ADR item 6's second path.
   and for the rules' other clauses, the line carries neither. No line holds the variable's value,
   the path or anything from the file.
 - `--allow` and `--allow-owner` append `{ "t", "hook": "judge", "applied": <n>, "refused": <n>,
-  "classes": {...} }`.
-- `--denials` counts by outcome, rule and test.
+  "classes": {...} }` to the same file, as the scan's own line is written. `applied` and `refused`
+  count entries, and `classes` counts the applied ones by class. A dry run and a run that exits
+  2 append none. The line holds no match, place, path or literal.
+- `--denials` counts by outcome, rule and test. A `judge` line is neither a denial nor a pass:
+  it is left out of the head line's two counts and listed under `judge` with its `applied` and
+  `refused`.
 - `node .claude/hooks/git-guard.js --explain '<command>' [--agent <type>] [--cwd <dir>] [--dialect
   bash|powershell]` prints the decision as JSON: `allow`, or the deny reason with the rule and test.
   It runs only the read-only git that the tests above need, and writes no log line.
@@ -1443,8 +1715,8 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
        - still ends that no agent, brief or hook grant edits either list, and that on a no the
          commits are re-authored first.
 
-       The judge's route at broad is P8's and P9's; until then broad reads as balanced, and
-       its advice says to ask the user.
+       The judge's route at broad is P8b's (the writer) and P9's (the text); until P9 broad
+       reads as balanced, and its advice says to ask the user.
      - It writes the `paired-identity` pass line (section 7): `PASS_TESTS` gains the name, and
        `notePass` is called where the `fetch-readonly` line is, with the push's word as its key.
        Rule 20 never runs in the as-if or held readings, so the line is the real invocation's.
@@ -1484,12 +1756,80 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
        sentence at strict, the new text at balanced.
      - The null-device case mirrors GL40 for the scan (`nul` and `NUL`). It does not try
        `/dev/null`: a scan without the mapping writes `\dev\null` outside the scratch.
-8. **P8, the scan's CLI (5).** `--context`, the fingerprints reader, `--allow`, `--dry-run`,
-   `--allow-owner`, the `judged` field, and the `allow` tripwire. The scan's spec, sections 2 to 4.
+8. **P8, the scan's CLI (5), in two passes.** Each is tested, built, reviewed, committed and
+   pushed on its own. P8a changes what the scan reads and reports and writes no file; its readers
+   of the fingerprints file and the verdict files find none until P8b. P8b builds the writers and
+   the tripwire together, so no push is refused for a `privacy.allow` entry before its route
+   exists.
+   - **P8a, what the scan reads.** `privacy-scan.js`, the harness and the records.
+     - The paired address in the commit's message (section 3). `computePush` keeps, for each
+       commit, the lower-cased emails of the author and committer fields that `pairedField`
+       passed, and hands that set to `lineHits` in the options of the message call alone.
+       `lineHits` adds no `email` hit for an address in it. The added-lines call, the file-names
+       call, the tag loop, `scanText` and `scanMessage` hand none, and the scan-wide context
+       never holds it.
+     - A hit's place and its whole match (section 5, "A hit's place and key"), kept on the hit
+       inside the module as `person` is and printed only in the judge's form. `push` and its
+       callers say where a hit stands: `lineHits`, `personHits`, the file-name and tag loops,
+       `scanText`, `scanMessage`.
+     - `repoId`, found only when needed, once for each repository in a run.
+     - The fingerprints file's reader and its lift in `push` (5.6). `scanText` and
+       `scanMessage` take the level as `scanPush` does (the CLI hands its policy's
+       `git.refusals`), for the `word` lines.
+     - The verdict files' reader: the directory's `.json` files, each parsed and its shape
+       checked. `judged` uses it here, and P8b's `--allow` and tripwire use it.
+     - `--context <n>`: `parseArgs`, the judge's form in `emit`, the context texts. Without it
+       the `--json` object is byte for byte what it was.
+     - The scan's spec, rewritten in the same commit:
+       - section 2: the `email` row's last clause and the paragraph under the table (a paired
+         field's address in that commit's message passes; an added line, another commit, a tag's
+         message and the text modes are judged as before); the lifts paragraph (the fingerprints
+         file: its classes, its key, `word` at broad only);
+       - section 3: the usage lines for the judge's form, its keys, and the `cannot` line for
+         the fingerprints file;
+       - section 5: a row for the fingerprints file and one for the verdicts directory; the
+         scan CLI's row gains the judge's form;
+       - section 6: the `PJ` cases;
+       - the script's header comment.
+     - Hook specs row 20: its clause on test 2(g) gains the message sentence.
+     - The debug interface is the judge's form: `--json --context 0` prints each hit's place,
+       hash and `judged`, and the repository's id.
+   - **P8b, what the CLI writes.** `privacy-scan.js`, two places of `git-guard.js`, the harness
+     and the records.
+     - `--allow`, `--dry-run` and `--allow-owner` (5.2, 5.4), with `applied` and the `judge` log
+       line (section 7).
+     - The tripwire (5.5). The scan's log format gains each commit's parents, and the policy
+       file's states at a commit and at its first parent are read with a bounded number of git
+       calls for the range, never one for each commit. The hit is pushed with no lift.
+     - `git-guard.js`: `--denials` reads the `judge` line (section 7). Rule 20's hits advice,
+       when a hit's class is `allow`, gains one sentence: an added `privacy.allow` entry has no
+       recorded ruling, and after asking the user the main session runs `node
+       .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<the owner's words>"`. It
+       is the same at every level until P9 writes the texts.
+     - The scan's spec: section 2 (the `allow` class's row; what the lifts never lift), section
+       3 (the two modes' usage, output and exit codes), section 4 (the `allow` sentence), section
+       5 (the `privacy.allow` and identities-file rows name their new writer). Hook specs: row
+       20's advice clause, and the deny-log paragraph (the `judge` line, how `--denials` lists
+       it).
+     - The harness: each case runs under a scratch home, with the fixture's policy file at
+       `<r>/.claude/hooks/policy.json` and `HOOK_POLICY_FILE` naming it; a case writes its own
+       verdict files, copying each hit from the judge's form.
+     - The debug interface is `--dry-run`, and the judge's form for an `allow` hit.
 9. **P9, the judge's texts.**
    - `.claude/skills/commit/judge.md`: the template, the verdict set by level, the file shape, and
      the escalation message of section 6, verbatim, with its reply mapping.
    - The refusal texts of section 6.
+   - Rule 20's fields-only advice at broad: the judge's route in place of "ask the user". It
+     closes what P2 opened, where the broad question says "you are never asked" and the advice
+     still asks. Rule 20's sentence for an `allow` hit, by level, in place of P8b's.
+   - The `commit` skill's sentence that any email in a subject or body is denied by the scan: a
+     paired field's address passes at the push (section 3), and the message check still reports
+     it.
+   - `.claude/agents/reviewer.md`: the verdict file as a file the judge writes (its Write rule
+     names two kinds of file), and its blocking rule on an identity outside
+     `privacy.identities`.
+   - What the owner's `ok` does for a hit `--allow` refuses for this machine's own name (section
+     6 counts it as `keep`): P9's premise check puts it to the owner.
    - The shared-line advice when test 2(b) was asked and a part failed: it says which part, and
      what to drop or change. Until then that line reads "`fetch` is not a read-only command", which
      at balanced is wrong on its face (the P4 review).
@@ -1535,6 +1875,8 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
   - an identity paired with the remote's prefix passes, in a repository with a list and in one
     with none; the same identity on another remote is a hit; a `*` line is ignored with a notice
     of its number;
+  - a paired field's address in that commit's message passes, and in an added line or another
+    commit's message it is a hit;
   - `--allow` writes an `email` literal and a `home` fingerprint, refuses a `word` hit, refuses a
     match holding the machine's user name, and refuses an allow over an earlier `owner` verdict;
   - of two `owner` hits in one file, one ruled `lift` and one `keep`, `--allow` writes only the
@@ -2073,7 +2415,9 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
       only;
     - under `empty`, no line: `email` at author and at committer, as PV58a;
     - the fields paired, and `<A>`'s address in the message (`Signed-off-by:`) and in an added
-      line: `email` at those two, none at the fields;
+      line: `email` at the added line alone, none at the message or the fields (the owner's
+      answer of 2026-12-12; P7 was built expecting `email` at the message too, and P8a moves the
+      case);
     - at strict, the line under `<k>/` present: the hits are today's, and no notice names the
       file, with a malformed line beside it too;
     - `--no-remote`;
@@ -2216,6 +2560,181 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
     - no line of any case holds a name, an address, a prefix or a URL.
   - `HOOK_DENY_LOG` `nul` and `NUL`, on Windows, the scan run with `--text` on a file with a hit:
     exit 1 and no file left in the working directory.
+- Section 3, the message, required, not examples (the owner's answer of 2026-12-12; P8a). The
+  fixture is section 3's, with a line for `<A>` under `<k>/` in the file unless a case says
+  otherwise. `<B>` is a second identity like `<A>`. "The trailer commit" is an outgoing commit
+  by `<A>` whose message ends in the line `Signed-off-by:`, `<A>`'s name, `<A>`'s address in
+  angle brackets.
+  - Passing (exit 0): the trailer commit; the address in a `Co-authored-by:` line; in the
+    subject; in a body line; in upper case; twice on one line; the author `<A>` and the
+    committer the listed identity; the committer `<A>` and the author the listed identity; under
+    `empty`; at broad, and with the level `balanced`; `--pre-push origin <o>` with git's line on
+    stdin.
+  - A hit (exit 1), with exactly the hits given:
+    - the trailer commit also adds a line holding the address: `email` at the added line alone
+      (section 3's own case, moved);
+    - it adds a file whose name holds the address: `email` at the file;
+    - its message also holds `<B>`'s address: one `email`, at the message;
+    - the same, with a line for `<B>` under `<k>/` in the file as well: the same one hit (only
+      the commit's own fields count);
+    - two outgoing commits, the first by `<A>`, the second by the listed identity with a
+      `Co-authored-by:` line for `<A>`: one `email`, at the second commit's message;
+    - the author `<A>`, the committer `<B>` with no line for `<B>`, both addresses in the
+      message: the committer's hits and one `email` at the message;
+    - a line under `<k2>/` only; at strict; `--no-remote`: the fields' hits and `email` at the
+      message, as before the amendment;
+    - an annotated tag by `<A>` whose message holds the address, pushed: `email` at `tag v1
+      message`, none at the tagger;
+    - the never file holding the first word of the address's user part: `word` at the message,
+      and no `email` there;
+    - an identity whose address's user part is the OS user name, its fields paired, as the
+      trailer commit: `word` at the message, no `email`, none at the fields (skipped where that
+      name is generic or shorter than three characters);
+    - `--message` and `--text` on a file holding the trailer line: `email`.
+  - `--json` on the trailer commit holds the keys it holds today.
+  - Rule 20, as the `pusher`, with the trailer commit outgoing: `git push origin main` is
+    allowed at balanced and at broad, `--explain` prints `passed` with `paired-identity`, and the
+    log has that one pass line; at strict it is refused. `git -c color.ui=false push origin main`
+    (not plain) is refused, and where rule 20 is the rule that refuses, its hits are the fields'
+    and the message's and its advice the general one, not the fields-only one.
+- Sections 4 and 5, required, not examples (the amendment of 2026-12-12, before P8).
+  - The fixture. `<r>` is section 3's repository with its policy file at
+    `<r>/.claude/hooks/policy.json`, which `HOOK_POLICY_FILE` names; the level is balanced
+    unless a case names one. `<id>` is its `repoId`, `<home>` the case's scratch home, `<v>` the
+    directory `<home>/.claude/git-guard-verdicts/` and `<fp>` the file
+    `<home>/.claude/privacy-fingerprints.txt`. "A verdict for a hit" is a file in `<v>`, in
+    4.4's shape, whose hit is copied from the judge's form, with the verdict the case names.
+    Sample values are built from pieces, as the `PV` group's are. Cases that need this machine's
+    user name take it from the running process and skip where it is generic or shorter than
+    three characters.
+  - P8a, the judge's form (`--json --context 2` unless another number is given). An outgoing
+    commit adds a file of seven lines whose fourth holds an address the `email` class reads:
+    - the object has `repoId` `<id>`; the hit has `path` the file, `line` 4, `field` and
+      `person` null, `matchHash` the first 16 hex digits of the address's SHA-256, `judged` null,
+      and a `context` whose `line` is the fourth line, `before` the second and third and `after`
+      the fifth and sixth;
+    - `--context 0`: `before` and `after` are empty; `--context 3` on a hit in the third line:
+      `before` has two lines;
+    - two files in the commit, and the file's lines spread over two commits: no context text
+      comes from another file or another commit;
+    - a hit in a message's third line: `path` `<message>`, `line` 3, `before` and `after` empty;
+      in a tag's message: `path` `<message>`;
+    - a file whose name holds the address: `path` the path, `line` null, `context` null;
+    - under `empty`, the unlisted author: class `email`, `field` `author`, `path` and `line`
+      null, `person` the name and the address, `context` null; with a list, the `identity` hit
+      the same; a tagger: `field` `tagger`;
+    - a key shape in the line before the address: `before` shows its first eight characters and
+      three dots; a `secret` hit has `matchHash` null and `context` null;
+    - a line of a thousand characters with the address near its end: `line` is 240 characters
+      long and holds the address;
+    - an address longer than the cap: `match` ends in three dots, and `matchHash` is the hash of
+      the whole address;
+    - `--text` on a file inside `<r>`, named by an absolute path: `path` is relative, with `/`;
+      on a file outside `<r>`: `<text>`; `--message`: `<message>`, `before` and `after` empty;
+    - `repoId`: after joining an unrelated history whose root is older, the older root; null in
+      a shallow clone, in a repository with no commit (`--text`) and outside a repository
+      (`--text`);
+    - usage errors, exit 2: `--context 2` without `--json`; with `--list`; with `--pre-push`;
+      `--context` with `x`, `-1`, `11` and no value;
+    - `--json` without `--context` holds the keys it holds today, with a hit and with none, and
+      prints the same with `<v>` replaced by a file.
+  - P8a, the fingerprints file. An outgoing commit adds `a.txt` holding a home path of another
+    user and `b.txt` holding the same path:
+    - `<fp>` holds the line for `<id>`, `home`, `a.txt` and the match's hash: one hit, at
+      `b.txt`, in the default form, `--pre-push` and rule 20; `--text a.txt` passes;
+    - no lift: a line with another repository's id; with class `host`; with the hash of another
+      match; at strict the line still lifts (it is read at every level);
+    - a path with a blank is lifted by its line;
+    - a `host` hit and its line: lifted;
+    - `<message>`: a line lifts a message hit in the push and under `--message`, and not the
+      same match in a file; `<text>`: a line lifts `--text` on a file outside `<r>`, and not a
+      message hit;
+    - a `word` line for this machine's user name in an added line: lifted at broad, a hit at
+      balanced and at strict; a never-file word with a `word` line, at broad: a hit;
+    - malformed, each ignored with a notice of its number and never its text, the hit staying:
+      a line with class `email`; with three fields; with a hash of 15 digits; with an id of 39;
+    - no notice: comment lines, blank lines, a byte-order mark, CRLF;
+    - `<fp>` a directory: exit 2, `cannot read ~/.claude/privacy-fingerprints.txt`, in the
+      default form and `--text`; rule 20 refuses as a scan error;
+    - in a shallow clone the line lifts nothing;
+    - absent: every case of the `PV` and `PJ` groups runs as before.
+  - P8a, `judged`. A verdict in `<v>` for the hit, with any verdict: `judged` is that file's
+    name, and the exit code, the count and the `HIT` lines are unchanged. With another `line`
+    in the verdict: still judged. With another path, class or hash, or another `repoId`: null.
+    Two files naming it: the first by name. A file in `<v>` that is not JSON: one notice with
+    its name, and `judged` null. A file in the place of `<v>`: one notice, and `judged` null.
+  - P8b, `--allow` at balanced. The verdict holds three `allow` hits: an `email`, a `home` of
+    another user and a `host`:
+    - exit 0; `privacy.allow` gains the address; `<fp>` gains two lines; `applied` lists all
+      three; the default form then exits 0; the output names each place and target and holds no
+      match; the log gains one `judge` line with `applied` 3 and `refused` 0;
+    - `--dry-run`: three `would write` lines, no file changed, `applied` still null, no log
+      line;
+    - run a second time: nothing is appended twice, exit 0;
+    - the policy file sets no `privacy.allow`, and sets no `privacy` key: the list written is
+      `user` and the address;
+    - the policy file in a compact layout: it loads after the run and holds the entry;
+    - refused (exit 1, a `refused` line with the place and no match, that entry not written and
+      the others written): a `word` hit; an `identity` hit; an `email` hit whose `field` is
+      `author`; a `secret` and a `session` hit; an `email` hit whose match is a host token, and
+      one whose match is a key shape; a `matchHash` that is another match's; an address longer
+      than the cap; a `home` hit whose match holds this machine's user name; a `host` hit whose
+      match holds a never-file line; another verdict file naming the same key with `owner` and
+      no ruling, and one with `fix`;
+    - written: the same key in another verdict file with `owner` and a `lift` ruling;
+    - a verdict whose `repoId` is another repository's: every entry refused;
+    - passed over, exit 0: of two `owner` hits, one ruled `lift` and one `keep`, the first is
+      written; an `allow` the owner answered `keep`;
+    - at strict: an `allow` with no ruling is refused; with a `lift` ruling it is written;
+    - exit 2, nothing written: the verdict file outside `<v>`; not JSON; a hit lacking `field`;
+      another file of `<v>` not JSON; `HOOK_POLICY_FILE` naming a copy of the policy outside
+      `<r>`; a shallow clone; `--allow` with a ref; with `--json`; `<fp>` a directory.
+  - P8b, `--allow` at broad:
+    - a `word` hit of this machine's user name: a fingerprint line; the scan then passes at
+      broad;
+    - an `identity` hit: the line `<k>/`, the name, the address in the identities file, and
+      `git push origin main` is then allowed by rule 20 with a `paired-identity` pass line;
+    - under `empty`, the `email` hit with `field` `author`: the same line, and nothing in
+      `privacy.allow`;
+    - a name of three words; the line already in the file: not appended twice;
+    - `origin` with two push URLs: two lines; with one of them unread (`<o>/../<name of o>`):
+      refused and no line written; `--remote other`: the line is under `<k2>/`; `origin` at a
+      bare directory whose name holds `@`: refused;
+    - an `allow` hit of the tripwire: the policy is unchanged, `applied.literals` holds the
+      entry, and the push then passes; the same verdict at balanced: refused.
+  - P8b, `--allow-owner`:
+    - `--allow-owner <literal> --words ok`: a file `<id7>-text-<date>-1.json` in `<v>` with the
+      one hit, the words and `applied.literals`; the policy gains the literal; exit 0; a second
+      literal the same day takes `-2`;
+    - the literal already in the policy: the policy unchanged, the verdict written;
+    - a judge's `fix` for that entry in another verdict file: still written;
+    - refused (exit 1, no verdict file, the policy's bytes unchanged): a literal with `*`
+      (`policy.js` does not load it, and the file is restored); with `/`; holding this machine's
+      user name; holding a never-file line;
+    - exit 2: no `--words`; empty words; a ref beside it; a shallow clone.
+  - P8b, the tripwire. `<r>`'s policy file is tracked:
+    - an outgoing commit adds an entry to `privacy.allow`: `allow` at `.claude/hooks/policy.json`,
+      exit 1, in the default form and `--pre-push`; rule 20 refuses, and its advice names
+      `--allow-owner`;
+    - after `--allow-owner` for that entry: exit 0, and with the entry's letters in another case;
+    - the entry is in `privacy.allow` (as it must be), in the user allow file and in `<fp>`:
+      still a hit;
+    - the parent sets no `privacy.allow` and the commit sets it to `user` and one more: one hit;
+    - the commit removes an entry, reorders the list, or changes another key only: none;
+    - the commit adds the policy file with two entries beyond the default: two hits; the same
+      as a root commit pushed to an empty remote: two hits;
+    - an entry added by one outgoing commit and removed by the next: a hit at the first;
+    - a commit whose policy file does not parse: no `allow` hit at it; the next commit, which
+      mends it and holds an entry: a hit;
+    - a merge whose first parent lacks an entry its other parent holds: a hit at the merge;
+    - an applied verdict of another `repoId`, and one whose `applied` is null: still a hit;
+    - `<v>` holding a file that is not JSON: the hit stays and the scan does not fail;
+    - an address applied by `--allow` at balanced, then the policy edit committed: the push
+      passes.
+  - P8b, the log: `--allow` that writes two entries and refuses one appends one line, `hook`
+    `judge`, `applied` 2, `refused` 1 and `classes` by class, with no match, place or literal;
+    `--denials` over that log lists it under `judge` and counts no denial and no pass for it;
+    a dry run and an exit 2 append none; with `HOOK_DENY_LOG` `nul`, on Windows, no file is left.
 
 ## 10. The level: key, setup, question
 

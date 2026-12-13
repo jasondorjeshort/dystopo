@@ -85,10 +85,12 @@ know makes the policy malformed. No floor rule may fall to another spelling of t
    - (f) a literal test config file passes when it sets no hooks path, include or alias;
    - (g) an author, committer or tagger passes on a line of the owner's
      `~/.claude/privacy-identities.txt` that pairs that name and email with a prefix of the push's
-     remote (sibling 3).
+     remote (sibling 3). That field's address then also passes anywhere in the same commit's
+     message, and nowhere else (the owner, 2026-12-12; sibling 3).
 5. **Accept into the allow list: the judge** (sibling 4 and 5). It takes `email`, `host` and `home`
-   hits left after (g), in any mode. A fresh `reviewer`, pinned to Opus 5.5, is launched from
-   `.claude/skills/commit/judge.md` and reads only `privacy-scan.js --json --context 3`. Per hit it
+   hits left after (g), in any mode; a hit in an author, committer or tagger field is never one
+   of them, whatever its class (sibling 1 and 4.1). A fresh `reviewer`, pinned to Opus 5.5, is
+   launched from `.claude/skills/commit/judge.md` and reads only `privacy-scan.js --json --context 3`. Per hit it
    writes `allow` with a reason code, `fix`, or `owner` to a machine-local file under
    `~/.claude/git-guard-verdicts/`. A `runner` applies the file with `privacy-scan.js --allow <file>`:
    a tracked literal for `email`, a machine-local fingerprint for `host` and `home`. The first

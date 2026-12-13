@@ -10,10 +10,10 @@
 // remote-tracking ref: the target and, when configured, hatchery. No other remote counts.
 //
 // Usage:
-//   node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json | --list] [<ref> ...]
+//   node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json [--context <n>] | --list] [<ref> ...]
 //   node .claude/hooks/privacy-scan.js --pre-push <remote-name> <remote-url>   (stdin: git's lines)
-//   node .claude/hooks/privacy-scan.js --text <file> [--json]
-//   node .claude/hooks/privacy-scan.js --message <file> [--json]
+//   node .claude/hooks/privacy-scan.js --text <file> [--json [--context <n>]]
+//   node .claude/hooks/privacy-scan.js --message <file> [--json [--context <n>]]
 // --message is for a commit message file (ADR 0036 item 5): the file is one message, so its trailer
 // block and a downstream line's name token pass as in a pushed commit; a tracked file, or text for gh,
 // takes --text. It takes no other mode, ref or remote option.
@@ -28,6 +28,20 @@
 // lines" with --text or --message). Notices go to stderr, prefixed "privacy-scan:". Exit 0 clean, 1 hits, 2
 // cannot compute ("privacy-scan: cannot <reason>" on stderr and no last line). --json prints one object instead of the lines:
 // { "commits", "hits": [{ "class", "where", "match", "commit": <sha40> | null }], "error" }.
+// --context <n> (0 to 10, with --json only; ADR 0039, contract section 5.1) is the judge's form: the
+// object gains "repoId" (the root commit of HEAD with the earliest committer date, the smallest sha
+// among equals; null in a shallow clone, with no commit, outside a repository) and each hit gains its
+// place ("path", "line", "field"), "person" (a field's hit), "matchHash" (16 hex of the SHA-256 of the
+// whole match; null for a secret), "judged" (the first verdict file by name in
+// ~/.claude/git-guard-verdicts/ holding a hit with the same key: repoId, class, field or else path,
+// matchHash; a verdicts directory that cannot be read gives one notice and marks nothing) and "context" ({ line, before, after } for an email, host, home or word hit in a line;
+// up to <n> added lines of the same file and commit, or of a --text file, each side; none for a
+// message line; 240 characters each, secret shapes cut to eight). Without --context the object is
+// as above and no verdict file is read. A message line's path is <message>, a --text file's its path
+// from the top level when it lies in the repository, else <text>.
+// In a push, a field that the identities file passed (below) also passes its own address in the email
+// class anywhere in that same commit's message (ADR 0039, contract section 3); not in an added line, a
+// file's name, another commit's message, a tag's message, or under --text and --message.
 // Policy: privacy.allow and privacy.identities through policy.js (HOOK_POLICY_FILE as the hooks);
 // a policy that does not load is exit 2. The owner's files, <home>/.claude/ with home being HOME,
 // else USERPROFILE, one literal per line, "#" comments, absent is empty, unreadable is exit 2:
@@ -45,6 +59,11 @@
 // email.
 // Malformed lines are skipped and named by number in a notice; with a field still a hit and a good
 // line, a notice gives the push's URLs as text. Unreadable is exit 2, absent is no lines.
+// A fourth, privacy-fingerprints.txt (contract section 5.6), is read in every mode and at every level
+// with the others, in the identities file's way (malformed lines named by number, unreadable exit 2).
+// Each line is "<repoId> <class> <path> <matchHash>", one blank between, the class host, home or word;
+// it lifts a hit of that key after both allow lists, a word line at broad only, never a word a never
+// file holds, and nothing where the repository has no repoId.
 // This clone's never file (ADR 0031 section 4): privacy-never.txt in `git rev-parse --git-common-dir`
 // of the repository scanned, same format, more word literals after the owner's; absent (or --text
 // outside any repository) is empty, unreadable is exit 2. Its literals alone are lifted on the name
@@ -59,10 +78,13 @@
 // <home>/.claude/git-guard-denials.jsonl): t, hook, mode, test and with hits a count per class;
 // never a match, a where, a path, a remote or a reason. The module's callers append nothing.
 // Module: scanPush, scanText, scanMessage, pushSources, pushRemote, gitRead, context (git-guard uses them);
-// listPush, shown, remoteKey and identityLines (debug: node -e "console.log(require('./.claude/hooks/
-// privacy-scan.js').remoteKey('<url>'))", or identityLines('<text>')).
+// listPush, shown, remoteKey, identityLines and fingerprintLines (debug: node -e "console.log(require(
+// './.claude/hooks/privacy-scan.js').remoteKey('<url>'))", or identityLines('<text>'), fingerprintLines
+// ('<text>')). A hit inside the module also carries its place, its whole match and its line's context,
+// which only the judge's form prints; rule 20 reads class, where, match and person.
 // Node built-ins only (ADR 0013). Harness: groups PV and PJ in test-hooks.js.
 'use strict';
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -390,6 +412,159 @@ function identitiesFile() {
 // Line numbers for a message: the first ten, and a count of the rest.
 const lineNumbers = (ns) => (ns.length > 10 ? `${ns.slice(0, 10).join(', ')} and ${ns.length - 10} more` : ns.join(', '));
 
+// ---------- a hit's place and key, the fingerprints file, the verdict files (ADR 0039, contract section 5) ----------
+// The place of a message line (a commit's, a tag's, --message's) and of a --text file outside the
+// repository. A tracked file whose path is exactly one of these has no key.
+const MESSAGE_PLACE = '<message>';
+const TEXT_PLACE = '<text>';
+const sentinel = (p) => p === MESSAGE_PLACE || p === TEXT_PLACE;
+// The first 16 hex digits of the SHA-256 of the whole match, UTF-8 (before the scan clips it).
+const matchHash = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest('hex').slice(0, 16);
+const FINGERPRINTS_FILE = 'privacy-fingerprints.txt';
+const FINGERPRINTS_SHOWN = `~/.claude/${FINGERPRINTS_FILE}`;
+const FP_CLASSES = new Set(['host', 'home', 'word']);
+// <repoId> <class> <path> <matchHash>, one blank between the four; the path is everything between.
+const FP_LINE = /^([0-9a-fA-F]{40}) (host|home|word) (.+) ([0-9a-fA-F]{16})$/;
+// The fingerprints file's text as lines: { lines: [{ n, repoId, cls, path, hash }], malformed: [<n>] },
+// read as the identities file is (a byte-order mark dropped, LF or CRLF, lines numbered from 1, a
+// line trimmed, an empty line and a # line skipped). A line holding a control character other than a
+// tab, or of any other form, is malformed. The id and the hash are lower-cased.
+function fingerprintLines(text) {
+  const lines = [];
+  const malformed = [];
+  String(text).replace(/^\uFEFF/, '').split(/\r?\n/).forEach((raw, i) => {
+    const n = i + 1;
+    const l = raw.trim();
+    if (l === '' || l.startsWith('#')) return;
+    const m = FP_LINE.exec(l);
+    if (!m || CONTROL.test(raw)) { malformed.push(n); return; }
+    lines.push({ n, repoId: m[1].toLowerCase(), cls: m[2], path: m[3], hash: m[4].toLowerCase() });
+  });
+  return { lines, malformed };
+}
+// The owner's fingerprints file: fingerprintLines' answer; no lines with no home or the file absent.
+// Unreadable throws "read ~/.claude/privacy-fingerprints.txt (<code>)".
+function fingerprintsFile() {
+  const home = process.env.HOME || process.env.USERPROFILE;
+  if (!home) return { lines: [], malformed: [] };
+  let text;
+  try { text = fs.readFileSync(path.join(home, '.claude', FINGERPRINTS_FILE), 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return { lines: [], malformed: [] };
+    throw cannot(`read ${FINGERPRINTS_SHOWN} (${e.code || e.message})`);
+  }
+  return fingerprintLines(text);
+}
+const fpKey = (id, cls, p, hash) => `${id} ${cls} ${hash} ${p}`;
+
+// The repository's id (contract section 5): of the root commits of HEAD, the one with the earliest
+// committer date, and among equals the smallest sha; null in a shallow repository, with no commit,
+// outside a repository, or when either git command fails. Found once per repository for the run,
+// and only when something needs it.
+const repoIds = new Map();
+function repoIdOf(g) {
+  if (!g) return null;
+  if (!repoIds.has(g.key)) {
+    let id = null;
+    const s = gitRead(g, ['rev-parse', '--is-shallow-repository']);
+    if (s.ok && s.out.trim() === 'false') {
+      const r = gitRead(g, ['rev-list', '--max-parents=0', '--timestamp', 'HEAD', '--']);
+      if (r.ok) {
+        const roots = [];
+        for (const l of r.out.split('\n')) {
+          const m = /^(\d+) ([0-9a-f]{40}|[0-9a-f]{64})$/i.exec(l.trim());
+          if (m) roots.push([Number(m[1]), m[2].toLowerCase()]);
+        }
+        roots.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+        if (roots.length > 0) id = roots[0][1];
+      }
+    }
+    repoIds.set(g.key, id);
+  }
+  return repoIds.get(g.key);
+}
+
+// A place's path, resolved once: a --text file's is found (git rev-parse --show-toplevel) only when
+// something needs it. Sets pl.keyless with it.
+function placePath(pl) {
+  if (typeof pl.path === 'function') {
+    const r = pl.path();
+    pl.path = r.path;
+    pl.keyless = r.keyless;
+  }
+  return pl.path === undefined ? null : pl.path;
+}
+// The --text file's place, as a function run at most once: its path from the top level of the
+// repository the scan runs in, with /, when the file lies inside it; else <text>.
+function textPlace(file, g) {
+  let v;
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch (_) { return path.resolve(p); } };
+  return () => {
+    if (v === undefined) {
+      v = { path: TEXT_PLACE, keyless: false };
+      const top = g ? gitRead(g, ['rev-parse', '--show-toplevel']) : null;
+      if (top && top.ok && top.out.trim() !== '') {
+        const rel = path.relative(real(top.out.trim()), real(path.resolve(g.dir, file)));
+        if (rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
+          const p = rel.split(path.sep).join('/');
+          v = { path: p, keyless: sentinel(p) };
+        }
+      }
+    }
+    return v;
+  };
+}
+// The key's place part: the field when set, else the path; null for a hit with no key.
+function keyPlace(pl) {
+  if (!pl) return null;
+  if (pl.field) return pl.field;
+  const p = placePath(pl);
+  return p === null || pl.keyless ? null : p;
+}
+// A fingerprint line lifts a host, home or word hit whose key equals it: a word line at broad only,
+// never a word a never file holds (the caller's noLift), nothing without a repoId.
+function fingerprinted(c, cls, pl, whole) {
+  if (!FP_CLASSES.has(cls) || c.fp.size === 0 || !c.fpClasses.has(cls)) return false;
+  if (cls === 'word' && c.level !== 'broad') return false;
+  if (pl.field) return false;
+  const p = keyPlace(pl);
+  if (p === null) return false;
+  const id = repoIdOf(c.g);
+  if (!id) return false;
+  return c.fp.has(fpKey(id, cls, p, matchHash(whole)));
+}
+
+// The verdict files: every .json file of ~/.claude/git-guard-verdicts/, by name, each read, parsed and
+// its shape checked (contract 4.4 and 5.2): { files: [{ name, v }], bad: [<name>], error } where error
+// is the directory's own read failure (a code) or null. A directory that is absent holds none.
+const VERDICTS_DIR = 'git-guard-verdicts';
+const VERDICTS_SHOWN = `~/.claude/${VERDICTS_DIR}/`;
+const VERDICT_HIT_KEYS = ['class', 'path', 'line', 'field', 'person', 'match', 'matchHash', 'verdict', 'ownerRuling'];
+const strOrNull = (x) => x === null || typeof x === 'string';
+function verdictShape(o) {
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return false;
+  if (typeof o.repoId !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(o.repoId) || !Array.isArray(o.hits)) return false;
+  return o.hits.every((h) => h !== null && typeof h === 'object' && !Array.isArray(h) &&
+    VERDICT_HIT_KEYS.every((k) => Object.prototype.hasOwnProperty.call(h, k)) &&
+    typeof h.class === 'string' && strOrNull(h.path) && strOrNull(h.field) && strOrNull(h.matchHash));
+}
+function verdictFiles() {
+  const home = process.env.HOME || process.env.USERPROFILE;
+  const out = { files: [], bad: [], error: null };
+  if (!home) return out;
+  const dir = path.join(home, '.claude', VERDICTS_DIR);
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) {
+    if (e.code !== 'ENOENT') out.error = e.code || e.message;
+    return out;
+  }
+  for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
+    let v;
+    try { v = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); } catch (_) { out.bad.push(name); continue; }
+    if (verdictShape(v)) out.files.push({ name, v }); else out.bad.push(name);
+  }
+  return out;
+}
+
 // A line's prefix matches a URL's text when the text equals it, or, for a prefix that does not end in
 // .git, starts with it and a /. A prefix that ends in .git names one repository: that text alone.
 const prefixMatches = (prefix, u) => u === prefix || (!prefix.endsWith('.git') && u.startsWith(`${prefix}/`));
@@ -423,18 +598,26 @@ function cloneList(g, text) {
 // dropped). words: [{ re, clone }], clone true for a literal only this clone's never file holds. g:
 // the repository scanned (cloneList; text: g is the --text cwd). readIds: a push scan at balanced or
 // broad, which opens the identities file with the other owner files (idFile: identityLines' answer,
-// else null); pairing is set by scanPush once the push's URLs are known.
+// else null); pairing is set by scanPush once the push's URLs are known. level: the git.refusals the
+// scan's privacy section comes with (undefined reads balanced), for the fingerprints file's word lines.
+// fp: the fingerprints file's keys (fpKey), read in every mode and at every level; fpClasses the
+// classes its lines name. g is kept for the repository's id, found only when a line is compared.
 const CLONE_LINE = 'a privacy-never.txt line of this clone';
-function scanSetup(privacy, g, text, readIds) {
+const malformedNotice = (shown, m, form) => `${shown}: line${m.length === 1 ? '' : 's'} ${lineNumbers(m)} ${m.length === 1 ? 'is' : 'are'} malformed and skipped (${form})`;
+function scanSetup(privacy, g, text, readIds, level) {
   const notices = [];
   const allow = new Set((privacy.allow || []).map(liftKey));
   const userAllow = new Set(ownerList('privacy-allow.txt').map(liftKey));
   const idFile = readIds ? identitiesFile() : null;
   if (idFile && idFile.malformed.length > 0) {
-    const m = idFile.malformed;
-    notices.push(`${IDENTITIES_SHOWN}: line${m.length === 1 ? '' : 's'} ${lineNumbers(m)} ${m.length === 1 ? 'is' : 'are'} malformed and skipped ` +
-      '(each line is <prefix> <Name> <email>; the prefix as the scan writes a place, the email bare)');
+    notices.push(malformedNotice(IDENTITIES_SHOWN, idFile.malformed, 'each line is <prefix> <Name> <email>; the prefix as the scan writes a place, the email bare'));
   }
+  const fpFile = fingerprintsFile();
+  if (fpFile.malformed.length > 0) {
+    notices.push(malformedNotice(FINGERPRINTS_SHOWN, fpFile.malformed, 'each line is <repoId> <class> <path> <matchHash>, one blank between; the class host, home or word'));
+  }
+  const fp = new Set(fpFile.lines.map((l) => fpKey(l.repoId, l.cls, l.path, l.hash)));
+  const fpClasses = new Set(fpFile.lines.map((l) => l.cls));
   const identities = (privacy.identities || []).map((i) => ({ name: i.name.trim(), email: i.email.trim().toLowerCase() }));
   if (identities.length === 0) notices.push('privacy.identities is empty: the identity class is off');
   // [source, literal, read from the machine]. A machine literal on the generic list is not scanned
@@ -467,7 +650,8 @@ function scanSetup(privacy, g, text, readIds) {
     seen.set(low, w);
     words.push(w);
   }
-  return { allow, userAllow, identities, words, notices, said: new Set(), idFile, pairing: null, paired: 0 };
+  return { allow, userAllow, identities, words, notices, said: new Set(), idFile, pairing: null, paired: 0,
+    fp, fpClasses, level: level === undefined ? 'balanced' : level, g };
 }
 
 // An address the email class passes. own: an author, committer or tagger field, or an added line
@@ -495,8 +679,13 @@ function isTranscript(text) {
 // segment; for host the whole token, ADR 0036 item 3). The user allow list lifts word, host and home
 // only; an entry it holds for another class's hit is ignored, with one notice per class. person: the
 // author, committer or tagger as its commit holds it, kept for rule 20's fields sentence (never in
-// the CLI's output). noLift: a word a never file holds, which no allow list lifts (ADR 0036 item 4).
-function push(out, c, cls, where, commit, match, key, person, noLift) {
+// the CLI's output). noLift: a word a never file holds, which no allow list or fingerprint lifts (ADR
+// 0036 item 4). place: { path, line, field, keyless, ctx } (contract section 5, "A hit's place and
+// key"), path a string, null, or a function a --text scan resolves once (placePath); ctx { text, list,
+// i } for a line's context, list null for a message line. After both allow lists, a fingerprint line
+// lifts a host, home or word hit whose key equals it (fingerprinted). The hit keeps its place and its
+// whole match (whole) inside the module; the judge's form alone prints them.
+function push(out, c, cls, where, commit, match, key, person, noLift, place) {
   const k = liftKey(key === undefined ? match : key);
   if (!noLift && c.allow.has(k)) return;
   if (!noLift && c.userAllow.has(k)) {
@@ -506,8 +695,12 @@ function push(out, c, cls, where, commit, match, key, person, noLift) {
       c.notices.push(`privacy-allow.txt lifts only word, host and home hits; its entry is ignored for a ${cls} hit`);
     }
   }
+  const pl = place || { path: null, line: null, field: null, keyless: false, ctx: null };
+  if (!noLift && fingerprinted(c, cls, pl, match)) return;
   const hit = { class: cls, where, match: clip(match), commit };
   if (person !== undefined) hit.person = person;
+  hit.place = pl;
+  hit.whole = match;
   out.push(hit);
 }
 
@@ -576,9 +769,20 @@ function hostTokens(text) {
 // opts.policyLine: an added line of POLICY_PATH, where a listed identity's address passes.
 // opts.trailer: a line of a commit message's trailer block, where SESSION_TRAILER is no session hit.
 // opts.exempt: [start, end) of a downstream line's name token (downstreamToken), where a clone literal passes.
+// opts.paired: a commit message line's set of that commit's own field addresses test 2(g) passed,
+// lower-cased; an address in it adds no email hit (contract section 3, "The same address in the
+// commit's message"). Only computePush's message call hands it.
+// opts.path, opts.line, opts.keyless: the place of each hit (push); opts.list and opts.index: the
+// lines the context is read from and this line's index in them (none for a message line); opts.fileName:
+// the text is an added file's name, whose hits have no context.
 function lineHits(text, where, commit, c, out, opts) {
-  const add = (cls, match, key, noLift) => push(out, c, cls, where, commit, match, key, undefined, noLift);
-  for (const { addr, before } of addresses(text)) if (!emailOk(addr, before, c, opts.policyLine === true)) add('email', addr);
+  const place = () => ({ path: opts.path === undefined ? null : opts.path, line: opts.line === undefined ? null : opts.line, field: null,
+    keyless: opts.keyless === true, ctx: opts.fileName === true ? null : { text, list: opts.list || null, i: opts.index } });
+  const add = (cls, match, key, noLift) => push(out, c, cls, where, commit, match, key, undefined, noLift, place());
+  for (const { addr, before } of addresses(text)) {
+    if (opts.paired && opts.paired.has(addr.toLowerCase())) continue;
+    if (!emailOk(addr, before, c, opts.policyLine === true)) add('email', addr);
+  }
   const ends = new Set();
   for (const re of [HOME_DRIVE, HOME_ROOT, HOME_WSL]) {
     for (const m of text.matchAll(re)) {
@@ -613,19 +817,22 @@ function lineHits(text, where, commit, c, out, opts) {
 }
 
 // An author, committer or tagger: the email class on the name and the email (an identity's own
-// address passes here), and the identity class. committer: GitHub's web-flow identity passes.
-function personHits(name, email, where, commit, c, out, committer) {
+// address passes here), and the identity class. field: author, committer or tagger (the hit's place);
+// a committer's GitHub web-flow identity passes. Returns true when test 2(g) passed the field.
+function personHits(name, email, field, where, commit, c, out) {
   // Test 2(g) first: a field a line of the identities file pairs with this push adds no hit.
-  if (pairedField(c, name, email)) { c.paired++; return; }
+  if (pairedField(c, name, email)) { c.paired++; return true; }
   const person = `${name} <${email}>`;
+  const place = () => ({ path: null, line: null, field, keyless: false, ctx: null });
   for (const t of [name, email]) {
-    for (const { addr, before } of addresses(t)) if (!emailOk(addr, before, c, true)) push(out, c, 'email', where, commit, addr, undefined, person);
+    for (const { addr, before } of addresses(t)) if (!emailOk(addr, before, c, true)) push(out, c, 'email', where, commit, addr, undefined, person, false, place());
   }
-  if (c.identities.length === 0) return;
+  if (c.identities.length === 0) return false;
   const n = name.trim();
   const e = email.trim().toLowerCase();
-  if (committer === true && n === GITHUB_WEB.name && e === GITHUB_WEB.email) return;
-  if (!c.identities.some((i) => i.name === n && i.email === e)) push(out, c, 'identity', where, commit, person, undefined, person);
+  if (field === 'committer' && n === GITHUB_WEB.name && e === GITHUB_WEB.email) return false;
+  if (!c.identities.some((i) => i.name === n && i.email === e)) push(out, c, 'identity', where, commit, person, undefined, person, false, place());
+  return false;
 }
 
 // A path as git writes it in a diff header: C-quoted when it holds a quote, a backslash or a
@@ -885,16 +1092,32 @@ function computePush(g, refs, remote, pre, c) {
   const commits = parseLog(log.out);
   for (const k of commits) {
     const s7 = k.sha.slice(0, 7);
-    personHits(k.an, k.ae, `${s7} author`, k.sha, c, hits);
-    personHits(k.cn, k.ce, `${s7} committer`, k.sha, c, hits, true);
+    // The addresses of this commit's own fields that test 2(g) passed, for its message alone (contract
+    // section 3): never kept in c, which outlives the commit.
+    const own = new Set();
+    if (personHits(k.an, k.ae, 'author', `${s7} author`, k.sha, c, hits)) own.add(k.ae.trim().toLowerCase());
+    if (personHits(k.cn, k.ce, 'committer', `${s7} committer`, k.sha, c, hits)) own.add(k.ce.trim().toLowerCase());
     const trailers = new Set(trailerBlock(k.message));
     k.message.forEach((l, i) => lineHits(l, `${s7} message`, k.sha, c, hits,
-      { transcript: true, trailer: trailers.has(i), exempt: downstreamToken(l) }));
-    for (const a of k.lines) lineHits(a.text, `${s7} ${a.file}:${a.n}`, k.sha, c, hits, { transcript: true, policyLine: a.file === POLICY_PATH });
+      { transcript: true, trailer: trailers.has(i), exempt: downstreamToken(l), paired: own.size > 0 ? own : undefined, path: MESSAGE_PLACE, line: i + 1 }));
+    // Each file's added lines in file order, for the context of a hit (the nearest added lines).
+    const byFile = new Map();
+    for (const a of k.lines) { if (!byFile.has(a.file)) byFile.set(a.file, []); byFile.get(a.file).push(a); }
+    const at = new Map();
+    for (const list of byFile.values()) {
+      list.sort((x, y) => x.n - y.n);
+      const texts = list.map((x) => x.text);
+      list.forEach((x, i) => at.set(x, { list: texts, index: i }));
+    }
+    for (const a of k.lines) {
+      const cx = at.get(a);
+      lineHits(a.text, `${s7} ${a.file}:${a.n}`, k.sha, c, hits,
+        { transcript: true, policyLine: a.file === POLICY_PATH, path: a.file, line: a.n, keyless: sentinel(a.file), list: cx.list, index: cx.index });
+    }
     for (const p of k.files) {
       const where = `${s7} file ${p}`;
-      lineHits(p, where, k.sha, c, hits, { transcript: false });
-      if (SECRET_FILE(p)) push(hits, c, 'secret', where, k.sha, p);
+      lineHits(p, where, k.sha, c, hits, { transcript: false, path: p, line: null, keyless: sentinel(p), fileName: true });
+      if (SECRET_FILE(p)) push(hits, c, 'secret', where, k.sha, p, undefined, undefined, false, { path: p, line: null, field: null, keyless: sentinel(p), ctx: null });
     }
   }
   // Annotated tags among the refs, by name or by the tag object's sha (pre-push sends shas); a tag
@@ -908,8 +1131,9 @@ function computePush(g, refs, remote, pre, c) {
     if (!ref || type !== 'tag' || held.has((obj || '').toLowerCase())) continue;
     const name = ref.replace(/^refs\/tags\//, '');
     if (![ref, name, `tags/${name}`, obj].some((x) => sent.has(x))) continue;
-    personHits(tagger || '', (taggerEmail || '').replace(/^<|>$/g, ''), `tag ${name} tagger`, null, c, hits);
-    for (const l of (body || '').split('\n')) lineHits(l.replace(/\r$/, ''), `tag ${name} message`, null, c, hits, { transcript: true });
+    personHits(tagger || '', (taggerEmail || '').replace(/^<|>$/g, ''), 'tagger', `tag ${name} tagger`, null, c, hits);
+    (body || '').split('\n').forEach((l, i) => lineHits(l.replace(/\r$/, ''), `tag ${name} message`, null, c, hits,
+      { transcript: true, path: MESSAGE_PLACE, line: i + 1 }));
   }
   return { commits: commits.length, hits };
 }
@@ -945,7 +1169,7 @@ function scanPush(g, refs, remote, privacy, pre, level, pairsNothing) {
   if (!cache.has(key)) {
     let r;
     try {
-      const c = scanSetup(privacy, g, false, readIds);
+      const c = scanSetup(privacy, g, false, readIds, lv);
       if (readIds) {
         const texts = pairingUrls(g, remote, pre, pairsNothing).map(remoteKey);
         c.pairing = { urls: texts.length > 0 && texts.every((t) => t !== null) ? texts : null, lines: c.idFile.lines };
@@ -972,16 +1196,19 @@ function scanPush(g, refs, remote, privacy, pre, level, pairsNothing) {
 }
 
 // The --text scan: each line of text as an added line under <file>:<n>. { lines, hits, notices, error }.
-// g: the repository whose never file applies (the CLI's cwd); none without it.
-function scanText(text, file, privacy, g) {
+// g: the repository whose never file applies (the CLI's cwd); none without it. level: as scanPush's,
+// for the fingerprints file's word lines (the CLI hands its policy's git.refusals). A hit's place is
+// the file's path from the top level of g when the file lies inside it, else <text> (textPlace).
+function scanText(text, file, privacy, g, level) {
   let c;
-  try { c = scanSetup(privacy, g, true); } catch (e) {
+  try { c = scanSetup(privacy, g, true, false, level); } catch (e) {
     if (!(e instanceof ScanError)) throw e;
     return { lines: 0, hits: [], notices: [], error: e.message };
   }
   const all = textLines(text);
   const hits = [];
-  all.forEach((l, i) => lineHits(l, `${file}:${i + 1}`, null, c, hits, { transcript: true }));
+  const where = textPlace(file, g);
+  all.forEach((l, i) => lineHits(l, `${file}:${i + 1}`, null, c, hits, { transcript: true, path: where, line: i + 1, list: all, index: i }));
   return { lines: all.length, hits, notices: c.notices, error: null };
 }
 // A file's lines as --text reads them: a byte-order mark and a final empty line dropped, \r stripped.
@@ -994,10 +1221,10 @@ function textLines(text) {
 // The --message scan (ADR 0036 item 5): the file as one commit message, each line scanned as --text
 // scans it, except that a line of the trailer block (looked for with trailing empty lines not
 // counted, as parseLog drops them) is given trailer, and a downstream line's name token is exempt.
-// Same result shape as scanText.
-function scanMessage(text, file, privacy, g) {
+// Same result shape as scanText; level as scanText's. A hit's place is <message>, as in a push.
+function scanMessage(text, file, privacy, g, level) {
   let c;
-  try { c = scanSetup(privacy, g, true); } catch (e) {
+  try { c = scanSetup(privacy, g, true, false, level); } catch (e) {
     if (!(e instanceof ScanError)) throw e;
     return { lines: 0, hits: [], notices: [], error: e.message };
   }
@@ -1007,19 +1234,20 @@ function scanMessage(text, file, privacy, g) {
   const trailers = new Set(trailerBlock(body));
   const hits = [];
   all.forEach((l, i) => lineHits(l, `${file}:${i + 1}`, null, c, hits,
-    { transcript: true, trailer: trailers.has(i), exempt: downstreamToken(l) }));
+    { transcript: true, trailer: trailers.has(i), exempt: downstreamToken(l), path: MESSAGE_PLACE, line: i + 1 }));
   return { lines: all.length, hits, notices: c.notices, error: null };
 }
 
-module.exports = { scanPush, scanText, scanMessage, listPush, pushSources, pushRemote, gitRead, context, shown, ScanError, remoteKey, identityLines };
+module.exports = { scanPush, scanText, scanMessage, listPush, pushSources, pushRemote, gitRead, context, shown, ScanError, remoteKey, identityLines, fingerprintLines };
 
 // ---------- CLI ----------
-const USAGE = 'usage: node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json | --list] [<ref> ...] | ' +
-  '--pre-push <remote-name> <remote-url> | --text <file> [--json] | --message <file> [--json] ' +
+const USAGE = 'usage: node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json [--context <n>] | --list] [<ref> ...] | ' +
+  '--pre-push <remote-name> <remote-url> | --text <file> [--json [--context <n>]] | --message <file> [--json [--context <n>]] ' +
   '(--message for a commit message file; a tracked file, or text for gh, takes --text)';
 
+// --context <n>: a whole number from 0 to 10, with --json, and not with --list or --pre-push.
 function parseArgs(argv) {
-  const o = { json: false, list: false, remote: undefined, noRemote: false, prePush: null, text: null, message: null, refs: [] };
+  const o = { json: false, list: false, remote: undefined, noRemote: false, prePush: null, text: null, message: null, refs: [], context: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
@@ -1029,12 +1257,17 @@ function parseArgs(argv) {
     else if (a === '--pre-push' && argv[i + 1] !== undefined && argv[i + 2] !== undefined) o.prePush = [argv[++i], argv[++i]];
     else if (a === '--text' && argv[i + 1] !== undefined) o.text = argv[++i];
     else if (a === '--message' && argv[i + 1] !== undefined) o.message = argv[++i];
-    else if (a.startsWith('-')) return null;
+    else if (a === '--context' && argv[i + 1] !== undefined) {
+      const v = argv[++i];
+      if (!/^\d{1,2}$/.test(v) || Number(v) > 10) return null;
+      o.context = Number(v);
+    } else if (a.startsWith('-')) return null;
     else o.refs.push(a);
   }
   const modes = [o.prePush !== null, o.text !== null, o.message !== null, o.remote !== undefined || o.noRemote || o.refs.length > 0];
   if (modes.filter(Boolean).length > 1 || (o.remote !== undefined && o.noRemote) || (o.prePush && o.json)) return null;
   if (o.list && (o.prePush || o.text !== null || o.message !== null || o.json)) return null;
+  if (o.context !== null && (!o.json || o.list || o.prePush)) return null;
   return o;
 }
 
@@ -1064,13 +1297,82 @@ function logRun(mode, r) {
   } catch (_) { /* dropped */ }
 }
 
+// ---------- the judge's form (--json --context <n>; ADR 0039, contract section 5.1) ----------
+const CONTEXT_CLASSES = new Set(['email', 'host', 'home', 'word']);
+const CONTEXT_CAP = 240;
+// Every secret shape in a text shown by its first eight characters, as a secret hit's match is.
+const veilAll = (t) => SECRETS.reduce((s, re) => s.replace(re, (m) => veil(m)), t);
+// The hit's own line: the 240 characters that hold the match's first occurrence, the match centred
+// where the line allows.
+function ownWindow(t, m) {
+  if (t.length <= CONTEXT_CAP) return t;
+  const at = m ? t.indexOf(m) : -1;
+  if (at < 0) return t.slice(0, CONTEXT_CAP);
+  const len = Math.min(m.length, CONTEXT_CAP);
+  const start = Math.max(0, Math.min(at - Math.floor((CONTEXT_CAP - len) / 2), t.length - CONTEXT_CAP));
+  return t.slice(start, start + CONTEXT_CAP);
+}
+// A hit's context: for an email, host, home or word hit in a line, { line, before, after }, before
+// and after being up to n lines of its list on each side (none for a message line); else null.
+function contextOf(h, n) {
+  const x = h.place && h.place.ctx;
+  if (!CONTEXT_CLASSES.has(h.class) || !x) return null;
+  const cut = (t) => veilAll(t).slice(0, CONTEXT_CAP);
+  const list = x.list || null;
+  return {
+    line: ownWindow(veilAll(x.text), h.whole),
+    before: list ? list.slice(Math.max(0, x.i - n), x.i).map(cut) : [],
+    after: list ? list.slice(x.i + 1, x.i + 1 + n).map(cut) : [],
+  };
+}
+// The judge's form of a result's hits: each hit with its place, person, matchHash, judged and
+// context. id: the repository's id (or null); v: verdictFiles()' answer.
+function judgeHits(hits, n, id, v) {
+  return hits.map((h) => {
+    const pl = h.place || { path: null, line: null, field: null };
+    const field = pl.field || null;
+    const p = field ? null : placePath(pl);
+    const hash = h.class === 'secret' ? null : matchHash(h.whole);
+    let judged = null;
+    const kp = keyPlace(pl);
+    if (id && hash !== null && kp !== null) {
+      for (const f of v.files) {
+        if (f.v.repoId.toLowerCase() !== id) continue;
+        if (f.v.hits.some((x) => x.class === h.class && (field ? x.field === field : (x.field === null && x.path === p)) &&
+          typeof x.matchHash === 'string' && x.matchHash.toLowerCase() === hash)) { judged = f.name; break; }
+      }
+    }
+    return {
+      class: h.class, where: h.where, match: h.match, commit: h.commit || null,
+      path: p, line: field ? null : (pl.line === undefined ? null : pl.line), field,
+      person: h.person !== undefined ? h.person : null,
+      matchHash: hash, judged, context: contextOf(h, n),
+    };
+  });
+}
+// The judge's form for a result: { hits, repoId, notices } (the notices for the verdict files that
+// could not be read). g: the repository the CLI runs in.
+function judgeForm(r, n, g) {
+  if (r.error) return { hits: [], repoId: null, notices: [] };
+  const id = repoIdOf(g);
+  const v = verdictFiles();
+  const notices = [];
+  if (v.error) notices.push(`${VERDICTS_SHOWN} cannot be read (${v.error}); no hit is marked judged`);
+  for (const b of v.bad) notices.push(`${VERDICTS_SHOWN}${b} cannot be read as a verdict file; it marks no hit judged`);
+  return { hits: judgeHits(r.hits, n, id, v), repoId: id, notices };
+}
+
 // Prints a result and returns the exit code. r: { count, unit, hits, notices, error }. mode: the
 // run's mode for the deny log (push, pre-push, text, message), written after the output on exit 1
-// or 2; undefined for arguments that could not be read.
-function emit(r, json, mode) {
+// or 2; undefined for arguments that could not be read. form: the judge's form (judgeForm), printed
+// in place of --json's hits, with repoId; undefined without --context.
+function emit(r, json, mode, form) {
   for (const n of r.notices) process.stderr.write(`privacy-scan: ${n}\n`);
+  if (form) for (const n of form.notices) process.stderr.write(`privacy-scan: ${n}\n`);
   const code = r.error ? 2 : r.hits.length ? 1 : 0;
-  if (json) {
+  if (json && form) {
+    process.stdout.write(`${JSON.stringify({ commits: r.error ? 0 : r.count, hits: form.hits, error: r.error || null, repoId: form.repoId })}\n`);
+  } else if (json) {
     const hits = r.hits.map((h) => ({ class: h.class, where: h.where, match: h.match, commit: h.commit || null }));
     process.stdout.write(`${JSON.stringify({ commits: r.error ? 0 : r.count, hits: r.error ? [] : hits, error: r.error || null })}\n`);
   } else if (!r.error) {
@@ -1104,16 +1406,21 @@ function main() {
   }
   const mode = o.prePush ? 'pre-push' : o.text !== null ? 'text' : o.message !== null ? 'message' : 'push';
   const loaded = require('./policy').load();
-  if (loaded.error) return emit({ notices: [], hits: [], error: `load the policy (${loaded.error})` }, o.json, mode);
+  // An exit 2 under --context still prints the judge's form's keys: no hits and repoId null.
+  const failed = o.context !== null ? { hits: [], repoId: null, notices: [] } : undefined;
+  if (loaded.error) return emit({ notices: [], hits: [], error: `load the policy (${loaded.error})` }, o.json, mode, failed);
   const privacy = loaded.policy.privacy;
+  const level = loaded.policy.git.refusals;
   const file = o.text !== null ? o.text : o.message;
   if (file !== null) {
     let text;
     try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
-      return emit({ notices: [], hits: [], error: `read ${file} (${e.code || e.message})` }, o.json, mode);
+      return emit({ notices: [], hits: [], error: `read ${file} (${e.code || e.message})` }, o.json, mode, failed);
     }
-    const r = (o.text !== null ? scanText : scanMessage)(text, file, privacy, context(process.cwd()));
-    return emit({ count: r.lines, unit: 'lines', hits: r.hits, notices: r.notices, error: r.error }, o.json, mode);
+    const tg = context(process.cwd());
+    const r = (o.text !== null ? scanText : scanMessage)(text, file, privacy, tg, level);
+    return emit({ count: r.lines, unit: 'lines', hits: r.hits, notices: r.notices, error: r.error }, o.json, mode,
+      o.context !== null ? judgeForm(r, o.context, tg) : undefined);
   }
   const g = context(process.cwd());
   let refs;
@@ -1141,10 +1448,11 @@ function main() {
     }
   } catch (e) {
     if (!(e instanceof ScanError)) throw e;
-    return emit({ notices: [], hits: [], error: e.message }, o.json, mode);
+    return emit({ notices: [], hits: [], error: e.message }, o.json, mode, failed);
   }
-  const r = scanPush(g, refs, remote, privacy, pre, loaded.policy.git.refusals);
-  return emit({ count: r.commits, unit: 'commits', hits: r.hits, notices: r.notices, error: r.error }, o.json, mode);
+  const r = scanPush(g, refs, remote, privacy, pre, level);
+  return emit({ count: r.commits, unit: 'commits', hits: r.hits, notices: r.notices, error: r.error }, o.json, mode,
+    o.context !== null ? judgeForm(r, o.context, g) : undefined);
 }
 
 if (require.main === module) {

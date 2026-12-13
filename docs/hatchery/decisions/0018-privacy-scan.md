@@ -69,12 +69,21 @@ an entry that would lift another class is ignored with a notice. Both are litera
 case-insensitive, never patterns (`*` or `/` in an entry is malformed). The identities file
 `~/.claude/privacy-identities.txt` (ADR 0039's contract, section 3) passes only a field, in the
 push modes at balanced and broad: one a line pairs with every place the push lands is given to
-neither `identity` nor `email`. `~` is `HOME`, else `USERPROFILE`; a file absent is an empty
-list; a file that cannot be read is an error.
+neither `identity` nor `email`. The fingerprints file `~/.claude/privacy-fingerprints.txt` (ADR
+0039's contract, section 5.6), read in every mode and at every level, lifts a `host`, `home` or
+`word` hit, after both allow lists, whose key equals one of its lines: `<repoId> <class> <path>
+<matchHash>`, the key being the repository's id, the class, the hit's place (section 3, the
+judge's form) and the hash of its whole match. A `word` line lifts at broad only, the level the
+privacy section comes with; a word a never file holds is lifted by no line, as by neither allow
+list; nothing lifts where the repository has no id (a shallow clone, no commit, outside a
+repository), and a tracked file whose path is exactly `<message>` or `<text>` has no key.
+Malformed lines are skipped and named by number in a notice, as the identities file's are. `~` is
+`HOME`, else `USERPROFILE`; a file absent is an empty list; a file that cannot be read is an
+error.
 
 | Class | Matches | Passes when |
 |---|---|---|
-| `email` | `[\w.+-]+@[\w-]+(\.[\w-]+)+`, not preceded by `[\w.+-]`, read as an address only when (ADR 0036 item 1, after the escape rule) with its leading run of `+`, `-` and `.` taken off it does not start with `@`, its domain (after the last `@`) does not begin with two numeric labels, and its top-level label (the last, or the one before it when the last is all digits; cut at its first `_` or `-`, unless it starts `xn--`, where only trailing hyphens go) is two or more letters or `xn--` and letters, digits or hyphens; the match shown carries no leading run | the domain, lower-cased, is `example.com`, `example.org`, `example.net` or a subdomain of one, or ends `.invalid`, `.example`, `.test` or `.localhost`; the user part is `noreply` or `no-reply`, any case (ADR 0036); the address is `noreply@anthropic.com` or ends `@noreply.anthropic.com`, or is GitHub's `noreply@github.com` (amended 2026-10-21, ADR 0020); the address is in `privacy.identities` and its domain is `users.noreply.github.com` (anywhere) or the field is author, committer or tagger (an identity's other address is a hit in a message or an added line); in an added line of `.claude/hooks/policy.json`, the file that declares it, a listed identity's address at any domain passes, and in no other file; its user part is `git`, `x-access-token` or `oauth2`; or it directly follows `http://`, `https://`, `ssh://` or `git://` (URL userinfo); in an author, committer or tagger field, at balanced and broad, a line of `~/.claude/privacy-identities.txt` pairs that field's name and address with every URL of the push (test 2(g), section 3 of ADR 0039's contract) |
+| `email` | `[\w.+-]+@[\w-]+(\.[\w-]+)+`, not preceded by `[\w.+-]`, read as an address only when (ADR 0036 item 1, after the escape rule) with its leading run of `+`, `-` and `.` taken off it does not start with `@`, its domain (after the last `@`) does not begin with two numeric labels, and its top-level label (the last, or the one before it when the last is all digits; cut at its first `_` or `-`, unless it starts `xn--`, where only trailing hyphens go) is two or more letters or `xn--` and letters, digits or hyphens; the match shown carries no leading run | the domain, lower-cased, is `example.com`, `example.org`, `example.net` or a subdomain of one, or ends `.invalid`, `.example`, `.test` or `.localhost`; the user part is `noreply` or `no-reply`, any case (ADR 0036); the address is `noreply@anthropic.com` or ends `@noreply.anthropic.com`, or is GitHub's `noreply@github.com` (amended 2026-10-21, ADR 0020); the address is in `privacy.identities` and its domain is `users.noreply.github.com` (anywhere) or the field is author, committer or tagger (an identity's other address is a hit in a message or an added line); in an added line of `.claude/hooks/policy.json`, the file that declares it, a listed identity's address at any domain passes, and in no other file; its user part is `git`, `x-access-token` or `oauth2`; or it directly follows `http://`, `https://`, `ssh://` or `git://` (URL userinfo); in an author, committer or tagger field, at balanced and broad, a line of `~/.claude/privacy-identities.txt` pairs that field's name and address with every URL of the push (test 2(g), section 3 of ADR 0039's contract); in a line of a commit's message, the address of that commit's own author or committer field that such a line passed, in any case (ADR 0039's contract, section 3) |
 | `home` | a user segment `[A-Za-z0-9._-]+` in one of: the drive spelling `<d>:[\\/]+Users[\\/]+<seg>` anywhere, any case; the root spellings `/home/<seg>`, `/Users/<seg>`, `/cygdrive/<d>/Users/<seg>`, `/mnt/<d>/Users/<seg>` (and the Git Bash `/<d>/Users/<seg>`) with the path start preceded by line start, whitespace, a quote (`'`, `"`, backtick), `(`, `=`, `:`, `[`, `+`, `/`, `\`, `,` or `>`; the WSL share `\\wsl$\<distro>\home\<seg>` (or `wsl.localhost`, either slash) anywhere; the project-folder slug `<d>--Users-<seg>-` and `-home-<seg>-` (also `-Users-<seg>-`, the macOS slug), preceded by line start, whitespace, a quote (`'`, `"`, backtick), `(`, `=`, `:`, `/`, `\`, `,` or `>`, where the segment ends at the first `-` because `-` is the slug's separator (so `[A-Za-z0-9._]+` there); the slug's trailing `-` is required | the segment starts with `<`, `$`, `%` or `~` (a placeholder); is a Windows system profile (`Public`, `Default`, `Default User`, `All Users`, any case) or exactly `...`; the segment is a name on the scan's generic list (`GENERIC`, ADR 0036 item 4 and its sibling section 3), any case; in a slug spelling, the text from the segment's start is a listed name and a `-` |
 | `host` | a token (a maximal run of letters, digits, `_` and `-` holding a hyphen; its parts the pieces between hyphens) that is (ADR 0036 item 2): a generated Windows name anywhere in the token (a marker part, read after its last `_`, and the part after it, read up to its first `_`: `DESKTOP-` and seven letters or digits, `LAPTOP-` and eight, `WIN-` and eleven, the marker any case, the rest holding a digit or no lower-case letter and not one character repeated); two parts, one `desktop` in any case and the other holding an upper-case letter; or two or more parts, one `desktop` in any case, directly after an `@` that has a letter, digit, `.`, `_` or `-` before it. The match is the token | a two-part token whose part other than the marker (`desktop`, `laptop` or `win`) is one character, repeated or not |
 | `word` | each literal in the never set as a whole word (`\b`, any case): `os.userInfo().username`, `os.hostname()`, and every non-empty, non-`#` line of `~/.claude/privacy-never.txt`, trimmed, then of this clone's `<git-common-dir>/privacy-never.txt` (ADR 0031 section 4) | the user or host name, when on the generic list, is not scanned for, with a notice naming the remedy (a never-file line is always scanned for, and its hits are lifted by neither allow list, ADR 0036 item 4); a literal shorter than 3 characters is skipped with a notice, unless it is a never-file line on the generic list; a literal only this clone's file holds, on the name token of a commit message line matching in full the `Carry-back:`, `Carry-back declined:` or `Base-idea:` grammar (ADR 0031 section 4) |
@@ -86,8 +95,10 @@ list; a file that cannot be read is an error.
 The scan never reads `git config user.email` or `user.name` as an exemption. The `email` class
 runs on names and emails of author, committer and tagger too, so a third-party address there is
 reported under both `email` and `identity`, unless a line of the identities file pairs that field
-with this push, which passes both. The pairing is by field only: the same address in a message
-(`Signed-off-by:`) or an added line is judged as before. Harness fixtures use addresses at
+with this push, which passes both. A field that passes this way also passes its own address in
+that commit's message, anywhere in it; the same address in an added line, a file's name, another
+commit's message or a tag's message is judged as before, and so is every address under `--text`
+and `--message`. Harness fixtures use addresses at
 `example.invalid`, and the `PJ` group at an internal domain the `email` class reads.
 
 ## 3. The CLI (promised)
@@ -97,6 +108,9 @@ node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json | --l
 node .claude/hooks/privacy-scan.js --pre-push <remote-name> <remote-url>     # stdin: git's lines
 node .claude/hooks/privacy-scan.js --text <file> [--json]
 node .claude/hooks/privacy-scan.js --message <file> [--json]     # a commit message file
+node .claude/hooks/privacy-scan.js --json --context <n> [--remote <name> | --no-remote] [<ref> ...]
+node .claude/hooks/privacy-scan.js --text <file> --json --context <n>
+node .claude/hooks/privacy-scan.js --message <file> --json --context <n>
 ```
 
 `--message` (ADR 0036 item 5) reads the file as one commit message: lines as `--text` reads them,
@@ -139,7 +153,30 @@ with `privacy-scan: cannot <reason>` on stderr and no last line. `--json` prints
 `{ "commits": <c>, "hits": [{ "class", "where", "match", "commit": "<sha40>|null" }], "error":
 null | "<reason>" }`, same exit codes. From a terminal, exit 2 is read by hand: the `cannot` line
 names the repository state to fix (a commit on the branch, a configured remote, a readable
-never, allow or identities file: `cannot read ~/.claude/privacy-identities.txt (<code>)`).
+never, allow, identities or fingerprints file: `cannot read ~/.claude/privacy-identities.txt
+(<code>)`, `cannot read ~/.claude/privacy-fingerprints.txt (<code>)`).
+
+The judge's form (ADR 0039's contract, sections 5 and 5.1), `--json --context <n>`, `<n>` a whole
+number from 0 to 10; `--context` without `--json`, with `--list` or with `--pre-push`, or another
+`<n>`, is a usage error. The object gains `repoId`: of the root commits of `HEAD` (`git rev-list
+--max-parents=0`), the one with the earliest committer date, the smallest sha among equals; null in
+a shallow clone, with no commit, outside a repository, or when git fails, and found only when
+something needs it. Each hit gains `path`, `line` and `field` (its place: an added line's path and
+number; an added file's path; `<message>` and the line's number in a commit's or tag's message and
+under `--message`; a `--text` file's path from the top level, with `/`, when it lies inside the
+repository the scan runs in, else `<text>`, and the line's number; a field `author`, `committer`
+or `tagger`, its path and line null); `person` (a field's hit, `<Name> <<email>>`; else null);
+`matchHash` (the first 16 hex digits of the SHA-256 of the whole match, before the 80-character
+clip; null for a `secret`); `judged` (the name of the first file by name in
+`~/.claude/git-guard-verdicts/` holding a hit with the same key: the repository's id, the class,
+the field or else the path, the `matchHash`; else null); and `context` (for an `email`, `host`,
+`home` or `word` hit in a line, `{ line, before, after }`: up to `<n>` added lines of the same file
+and commit on each side, or of the `--text` file, none for a message line; each text clipped to
+240 characters, the hit's own line to the 240 that hold the match, every secret shape cut to its
+first eight characters; else null). A verdict file that cannot be read, parsed or shape-checked
+marks nothing and gets one notice by its name; a verdicts directory that itself cannot be read gets
+one notice and marks nothing. Without `--context` the object is as above, byte for
+byte, and no verdict file is read. `HIT` lines, the last line and exit codes do not change.
 
 Deny log (ADR 0036 item 7): run as a CLI, a run in the default form, `--pre-push`, `--text` or
 `--message` that exits 1 or 2 appends one JSON line to the guard's deny log (the file
@@ -239,7 +276,9 @@ layer is the pusher's check 5 alone, written into the adoption ADR). Adopt never
 | The never file of a clone: `<git-common-dir>/privacy-never.txt` of the repository scanned, same format, unreadable is exit 2; its literals alone pass on the name token of a full-grammar `Carry-back:`, `Carry-back declined:` or `Base-idea:` line, any line of the commit message, subject included | the owner's file | the scan | ADR 0031 section 4 (amended 2026-12-05, additive) |
 | The user allow list: `~/.claude/privacy-allow.txt`, same format; lifts `word`, `host`, `home` | the owner's file | the scan | section 2, lifts |
 | The identities file: `~/.claude/privacy-identities.txt`, UTF-8, one `<prefix> <Name> <email>` line each (`#` comments, blank lines skipped, line numbers kept), the prefix written as the scan writes a place; absent is no lines, unreadable is exit 2; written by hand by the owner from the main session (and, from ADR 0039 P8, appended by `--allow` at broad) | the owner's file | the scan's push modes at balanced and broad; rule 20 | ADR 0039's contract, section 3 |
-| The scan CLI: flags (`--message <file>` added by ADR 0036 item 5), `HIT` lines, the last line, exit codes, the `--json` object | `.claude/hooks/privacy-scan.js` | pusher check 5, `pre-push`, the `commit` skill's message check, a project reproducing a refusal | section 3 |
+| The fingerprints file: `~/.claude/privacy-fingerprints.txt`, UTF-8, one `<repoId> <class> <path> <matchHash>` line each (one blank between; the class `host`, `home` or `word`; the id 40 hex digits, the hash 16; `#` comments, blank lines skipped, line numbers kept), this machine's; absent is no lines, unreadable is exit 2; written by `--allow` from ADR 0039 P8b | the owner's file | the scan, every mode and level; rule 20 | ADR 0039's contract, section 5.6 |
+| The verdicts directory: `~/.claude/git-guard-verdicts/`, one JSON file per judged run in ADR 0039's contract 4.4 shape, never tracked; a file that cannot be read, parsed or shape-checked marks nothing | the judge's files | the judge's form (`judged`); from P8b `--allow` and the tripwire | ADR 0039's contract, sections 4.4 and 5.3 |
+| The scan CLI: flags (`--message <file>` added by ADR 0036 item 5; `--context <n>` by ADR 0039 P8a), `HIT` lines, the last line, exit codes, the `--json` object and the judge's form (`--json --context <n>`) | `.claude/hooks/privacy-scan.js` | pusher check 5, `pre-push`, the `commit` skill's message check, the judge, a project reproducing a refusal | section 3 |
 | The pre-push hook path `.claude/hooks/git/pre-push` and the `core.hooksPath` value `.claude/hooks/git` | the hook file; each clone's config | git; rule 14 through `git.hooksPath` | section 4 |
 
 Not promised: the wording of notices and advice; hit ordering; harness case ids.
@@ -315,7 +354,13 @@ notices, prefixes that pass and that do not, two push URLs, `insteadOf`, an unre
 kept (a sibling directory's line pairs nothing), a URL untrimmed, a remote helper's address, the
 CLI's own environment, `--pre-push`, the file unreadable, the modes that never open it, `--json`
 unchanged. Rule 20's side is in `GO` (plain lines and lines that are not, the remote git picks),
-its pass line in `GL`, the fields sentence by level in GW18a and GW18b.
+its pass line in `GL`, the fields sentence by level in GW18a and GW18b. ADR 0039 P8a (its
+contract's section 9, "Section 3, the message" and the P8a items of "Sections 4 and 5"): PJ26 to
+PJ28 a paired field's address in that commit's message (passing, still hitting, `--json`
+unchanged; PJ17k changed in place), PJ30 to PJ39 the judge's form (places, hashes, context,
+`repoId`, usage errors), PJ40 to PJ45 the fingerprints file, PJ46 to PJ48 `judged`; rule 20's side
+of both in `GO`, the trailer push's pass line in GL49. A case that needs this machine's user name
+skips where it is generic, shorter than three characters or no address's user part.
 
 ## 7. The build's briefs and migration
 
