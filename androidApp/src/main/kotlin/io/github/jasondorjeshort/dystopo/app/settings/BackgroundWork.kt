@@ -52,7 +52,7 @@ object BackgroundWork {
      * name ("Routes: ready for Rainier"); more by count, ready first ("Routes: ready for 2 areas, not built for 1"). Pure.
      */
     fun routesSummary(areas: List<AreaRoutes>): String {
-        if (areas.isEmpty()) return "Routes: no offline areas"
+        if (areas.isEmpty()) return "Routes: no offline maps"
         areas.firstOrNull { it.state == BUILDING || it.state == PAUSED }?.let { b ->
             val more = areas.size - 1
             val w = if (b.state == PAUSED) "building ${percent(b.done, b.total)} % for ${b.name}, paused until Dystopo is open" else "building ${percent(b.done, b.total)} % for ${b.name}"
@@ -148,7 +148,7 @@ object BackgroundWork {
         out += "search maps=${s.search.size} ready=${s.search.count { it.status == "ready" }} building=${s.search.count { it.status == "building" }}" +
             " percent=${b?.let { percent(it.done, it.total) } ?: "-"}"
         val d = s.downloads
-        out += "downloads area=${if (d.area != null) "running" else "-"} percent=${d.areaPercent ?: "-"} areasWaiting=${d.areasWaiting} packs=${d.packsRunning} packsWaiting=${d.packsWaiting}"
+        out += "downloads area=${if (d.area != null) "running" else "-"} percent=${d.areaPercent ?: "-"} areasWaiting=${d.areasWaiting} maps=${d.packsRunning} mapsWaiting=${d.packsWaiting}"
         val c = s.cache
         out += "cache loaded=${if (c.loaded) 1 else 0} indexing=${if (c.indexing) 1 else 0} budgetMb=${c.budgetMb} runs=${c.runs}" +
             " lastAgoS=${c.lastAt?.let { ((c.now - it) / 1000).coerceAtLeast(0) } ?: "-"} steps=${c.steps} usedMb=${c.usedAfterBytes?.let { it shr 20 } ?: "-"} fits=${if (c.fits) 1 else 0}"
@@ -164,7 +164,7 @@ object BackgroundWork {
         "search" to linkedMapOf("maps" to s.search.size, "states" to s.search.map { it.status }, "line" to searchLine(s.search)),
         "downloads" to linkedMapOf(
             "area" to s.downloads.area, "areaPercent" to s.downloads.areaPercent, "areasWaiting" to s.downloads.areasWaiting,
-            "packsRunning" to s.downloads.packsRunning, "packsWaiting" to s.downloads.packsWaiting, "line" to downloadsLine(s.downloads),
+            "mapsRunning" to s.downloads.packsRunning, "mapsWaiting" to s.downloads.packsWaiting, "line" to downloadsLine(s.downloads),
         ),
         "cache" to linkedMapOf(
             "loaded" to s.cache.loaded, "indexing" to s.cache.indexing, "budgetMb" to s.cache.budgetMb, "lastAt" to s.cache.lastAt, "steps" to s.cache.steps,

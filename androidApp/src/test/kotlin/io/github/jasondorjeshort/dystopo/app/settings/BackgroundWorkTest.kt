@@ -26,7 +26,7 @@ class BackgroundWorkTest {
     @Test
     fun theListsRoutesLine() {
         val ready = AreaRoutes("a", "Rainier", BackgroundWork.READY)
-        assertEquals("Routes: no offline areas", BackgroundWork.routesSummary(emptyList()))
+        assertEquals("Routes: no offline maps", BackgroundWork.routesSummary(emptyList()))
         assertEquals("Routes: ready for Rainier", BackgroundWork.routesSummary(listOf(ready)))
         assertEquals("Routes: not built for Rainier", BackgroundWork.routesSummary(listOf(ready.copy(state = BackgroundWork.NOT_BUILT))))
         assertEquals("Routes: cancelled for Rainier", BackgroundWork.routesSummary(listOf(ready.copy(state = BackgroundWork.CANCELLED))))
