@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-13
 
+- T480: The route card says which road it avoided (idea 2026-12-10)
 - T485: The route-planning screen, second half: the readout steps aside and Fit frames the free map (idea 2026-12-10)
 - T479: The route-planning screen leaves the map visible: the column folds, the card opens compact (idea 2026-12-10, first half)
 - T478: What the app is doing, said in a release build (idea 2026-12-10)
