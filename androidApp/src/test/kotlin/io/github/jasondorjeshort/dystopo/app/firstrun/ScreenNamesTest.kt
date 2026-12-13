@@ -61,8 +61,9 @@ class ScreenNamesTest {
             val const = Screens::class.java.declaredFields.firstOrNull { f ->
                 f.type == String::class.java && runCatching { f.isAccessible = true; f.get(null) }.getOrNull() == screen
             }?.name
-            // A chip, or a clickable text link (the Share screen's "Share" in the tracks list), with the screen's label.
-            val opener = Regex("""(?:Chip|BasicText)\(\s*(?:"${Regex.escape(screen)}"|Screens\.$const)\s*[,)]""")
+            // A chip, or a clickable text link (the Share screen's "Share" in the tracks list), with the screen's label; T470: or
+            // a button whose content description is the label (the Settings gear).
+            val opener = Regex("""(?:Chip|BasicText)\(\s*(?:"${Regex.escape(screen)}"|Screens\.$const)\s*[,)]|contentDescription = Screens\.$const\b""")
             assertTrue(opener.containsMatchIn(all), "no Chip(\"$screen\") or text link with that label opens the $screen screen")
         }
         val settings = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/settings/SettingsPages.kt").readText() // T103: the sheet's rows

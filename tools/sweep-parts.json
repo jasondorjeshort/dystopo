@@ -159,7 +159,7 @@
   {"id": "app-puck", "files": ["{app}/LocationPuck.kt", "{app}/LastFix.kt"], "parts": ["recenter", "device-tour", "features-sky", "apk-strings"], "why": "the puck and the last fix"},
   {"id": "app-clock", "files": ["{app}/ClockFormat.kt"], "parts": ["features", "features-sky", "a11y", "apk-strings"], "why": "clock times on cards"},
   {"id": "app-files", "files": ["{app}/SaveFile.kt", "{app}/DeepLink.kt"], "parts": ["features", "apk-strings"], "why": "GPX export and shared links"},
-  {"id": "app-settings-sheet", "files": ["{app}/SettingsSheet.kt"], "parts": ["features", "features-sky", "first-run", "bothunits", "a11y", "apk-strings"], "why": "Settings (T431: features-sky's settings-mirrors)"},
+  {"id": "app-settings-sheet", "files": ["{app}/SettingsScreen.kt"], "parts": ["features", "features-sky", "first-run", "bothunits", "a11y", "apk-strings"], "why": "Settings (T431: features-sky's settings-mirrors)"},
   {"id": "app-request-log", "files": ["{app}/RequestLog.kt"], "parts": ["probe", "device-tour", "apk-strings"], "why": "the request log"},
   {"id": "app-route-tour", "files": ["{app}/AttributionRoutes.kt", "{app}/ContourLabelRoutes.kt", "{app}/FeatureRoutes.kt"], "parts": ["device-tour"], "why": "debug routes the device tour reads"},
   {"id": "app-route-layout", "files": ["{app}/ControlsRoutes.kt", "{app}/LayoutRoutes.kt"], "parts": ["device-tour", "a11y", "features", "features-sky"], "why": "debug routes of the layout and controls"},

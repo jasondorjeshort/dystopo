@@ -14,7 +14,8 @@ import kotlin.math.min
  * - the **tape** along the top edge ([PanoramaScene.TAPE_DP]);
  * - the **view switch** where its anchor puts it (the window's lower left, given);
  * - at the **upper right**, under the tape, "Layers" and "List view" side by side (one above the other when the two do
- *   not fit in the width);
+ *   not fit in the width); T470: the Settings gear at their right in the same row, or alone at the top right above them
+ *   when the three do not fit in one row;
  * - at the **upper left**, under the tape, a column of the place line with "Back to here" (at a chosen point), a picked
  *   peak's line and the weak-compass line, in that order, as wide as the room beside the upper right buttons, or the
  *   whole width under them when that room is under [MIN_COLUMN_DP]; a plate that would run into a lower overlay goes
@@ -39,6 +40,7 @@ object PanoramaOverlays {
     enum class Item(val key: String) {
         TAPE("tape"), SWITCH("switch"), LAYERS("layers"), LIST("list"), PLACE("place"), PICKED("picked"), HINT("hint"),
         ZOOM_IN("zoomIn"), ZOOM_OUT("zoomOut"), FOLLOW("follow"), CREDIT("credit"), CORRECTION("correction"), ARROW("arrow"),
+        SETTINGS("settings"), // T470: the gear
     }
 
     /** A plate's size, px. */
@@ -54,13 +56,15 @@ object PanoramaOverlays {
 
     /**
      * What stands on a plot [width] by [height] px at [dp] px per dp: the switch's box ([switchBox], plot px; null: none),
-     * the two upper right buttons, "Follow phone"'s width ([followWidth] px; null: absent), and the plates shown now.
+     * the two upper right buttons, "Follow phone"'s width ([followWidth] px; null: absent), and the plates shown now; T470:
+     * [settings], the Settings gear (null: none).
      */
     class Input(
         val width: Double, val height: Double, val dp: Double,
         val switchBox: RimBox?, val layers: Plate, val list: Plate,
         val followWidth: Double? = null, val place: Plate? = null, val picked: Plate? = null, val hint: Plate? = null,
         val credit: Plate? = null, val correction: Plate? = null, val arrow: Arrow? = null,
+        val settings: Plate? = null,
     )
 
     /** The boxes placed (plot px) and the free band between the upper and lower overlays. */
@@ -117,12 +121,21 @@ object PanoramaOverlays {
         i.followWidth?.let { fw -> boxes[Item.FOLLOW] = RimBox(right - fw, zoomIn.top - bm - bs, right, zoomIn.top - bm) }
         val lowerRightLeft = boxes.filterKeys { it == Item.ZOOM_IN || it == Item.ZOOM_OUT || it == Item.FOLLOW }.values.minOf { it.left }
 
-        // The upper right buttons, under the tape: side by side, or one above the other when the two do not fit.
-        val top = tape.bottom + m
+        // The upper right buttons, under the tape: side by side, or one above the other when the two do not fit. T470: the
+        // gear at their right when the three fit in one row, else alone at the top right with the two under it.
+        val tapeTop = tape.bottom + m
         val inner = w - 2 * m
         val ls = i.layers.size(inner)
         val ts = i.list.size(inner)
-        if (ls.width + g + ts.width <= inner) {
+        val gs = i.settings?.size(inner)
+        val oneRow = gs != null && ls.width + g + ts.width + g + gs.width <= inner
+        val top = if (gs == null || oneRow) tapeTop else tapeTop + gs.height + g
+        if (gs != null) boxes[Item.SETTINGS] = RimBox(w - m - gs.width, tapeTop, w - m, tapeTop + gs.height)
+        if (oneRow) {
+            val list = RimBox(w - m - gs!!.width - g - ts.width, top, w - m - gs.width - g, top + ts.height)
+            boxes[Item.LIST] = list
+            boxes[Item.LAYERS] = RimBox(list.left - g - ls.width, top, list.left - g, top + ls.height)
+        } else if (ls.width + g + ts.width <= inner) {
             val list = RimBox(w - m - ts.width, top, w - m, top + ts.height)
             boxes[Item.LIST] = list
             boxes[Item.LAYERS] = RimBox(list.left - g - ls.width, top, list.left - g, top + ls.height)
@@ -131,7 +144,7 @@ object PanoramaOverlays {
             boxes[Item.LAYERS] = layers
             boxes[Item.LIST] = RimBox(w - m - ts.width, layers.bottom + g, w - m, layers.bottom + g + ts.height)
         }
-        val cluster = listOf(boxes[Item.LAYERS]!!, boxes[Item.LIST]!!)
+        val cluster = listOfNotNull(boxes[Item.LAYERS], boxes[Item.LIST], boxes[Item.SETTINGS])
         val clusterLeft = cluster.minOf { it.left }
         val clusterBottom = cluster.maxOf { it.bottom }
 
@@ -171,7 +184,7 @@ object PanoramaOverlays {
         // The upper left column: beside the buttons while there is room, else the whole width under them. A plate that would
         // run into a lower one goes under the upper right buttons instead, where the lower right column leaves room.
         val beside = clusterLeft - g - m
-        val (colWidth, colTop) = if (beside >= MIN_COLUMN_DP * i.dp) beside to top else inner to clusterBottom + g
+        val (colWidth, colTop) = if (beside >= MIN_COLUMN_DP * i.dp) beside to tapeTop else inner to clusterBottom + g
         var y = colTop
         var yRight = clusterBottom + g
         val rightWidth = w - m - clusterLeft
@@ -206,7 +219,7 @@ object PanoramaOverlays {
         return Layout(boxes, RimBox(0.0, freeTop, w, freeBottom))
     }
 
-    private val UPPER = setOf(Item.TAPE, Item.LAYERS, Item.LIST, Item.PLACE, Item.PICKED, Item.HINT)
+    private val UPPER = setOf(Item.TAPE, Item.LAYERS, Item.LIST, Item.SETTINGS, Item.PLACE, Item.PICKED, Item.HINT)
     private val LOWER = setOf(Item.SWITCH, Item.ZOOM_IN, Item.ZOOM_OUT, Item.FOLLOW, Item.CREDIT, Item.CORRECTION)
 
     /**

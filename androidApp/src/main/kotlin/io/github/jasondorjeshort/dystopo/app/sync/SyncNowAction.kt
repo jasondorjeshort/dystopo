@@ -142,7 +142,7 @@ fun SyncConflictNote(id: String) {
 @Composable
 fun SyncStatusSheet() {
     if (!SyncUi.visible) return
-    BackHandler { SyncUi.visible = false }
+    BackHandler { SyncUi.visible = false; io.github.jasondorjeshort.dystopo.app.SettingsUi.returnFromScreen() } // T470: back to Settings when it opened this
     LaunchedEffect(Unit) { SyncUi.refresh() }
     val s = SyncUi.status
     val sync = AppSync.of(DystopoApp.instance)

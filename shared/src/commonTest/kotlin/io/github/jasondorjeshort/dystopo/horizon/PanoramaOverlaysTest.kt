@@ -62,8 +62,12 @@ class PanoramaOverlaysTest {
             // "Compass adjusted 180Â° west" 13 sp with Reset, two lines at most.
             correction = if (c.correction) plate(26, 13.0, font, pad = 10.0, extra = 0.5 * 14 * font * 5 + 24, lines = 2) else null,
             arrow = arrow,
+            settings = gear, // T470
         )
     }
+
+    /** T470: the Settings gear, a 40 dp round plate whatever the font. */
+    private val gear = PanoramaOverlays.Plate { maxW -> PanoramaOverlays.Size(min(maxW, 40 * dp), 40 * dp) }
 
     /** "Mount Rainier, 40Â° left" with its glyph, 14 sp, two lines at most. */
     private fun arrowPlate(font: Double) = plate(23 + 2, 14.0, font, pad = 10.0, lines = 2)
@@ -148,6 +152,10 @@ class PanoramaOverlaysTest {
         // Layers and List view side by side at the upper right, under the tape.
         assertEquals(l[Item.LAYERS]!!.top, l[Item.LIST]!!.top, 0.01)
         assertTrue(l[Item.LAYERS]!!.top >= 22 * dp)
+        // T470: the Settings gear at their right, in the same row, at the plot's right margin.
+        assertEquals(l[Item.LIST]!!.top, l[Item.SETTINGS]!!.top, 0.01)
+        assertTrue(l[Item.SETTINGS]!!.left >= l[Item.LIST]!!.right)
+        assertEquals(w - 6 * dp, l[Item.SETTINGS]!!.right, 0.01)
         // Half the window at least is free land between the upper and the lower overlays.
         assertTrue(l.free.bottom - l.free.top > 0.5 * 866 * dp, "free ${l.free}")
     }
@@ -199,5 +207,17 @@ class PanoramaOverlaysTest {
         val b = l[Item.ARROW]!!
         assertEquals(w - 6 * dp, b.right, 0.01)
         assertTrue(b.bottom <= l[Item.FOLLOW]!!.top, "$b")
+    }
+
+    /** T470: where the three do not fit in one row the gear stands alone at the top right, Layers and List view under it. */
+    @Test
+    fun theGearStandsAloneAtTheTopRightWhenTheRowIsFull() {
+        val i = input(411.0, 866.0, 1.0, null, Case.NOTHING)
+        val wide = PanoramaOverlays.Plate { maxW -> PanoramaOverlays.Size(min(maxW, 190 * dp), 48 * dp) }
+        val l = PanoramaOverlays.place(PanoramaOverlays.Input(i.width, i.height, dp, i.switchBox, wide, wide, followWidth = i.followWidth, settings = gear))
+        val g = l[Item.SETTINGS]!!
+        assertEquals(411 * dp - 6 * dp, g.right, 0.01)
+        assertTrue(l[Item.LAYERS]!!.top >= g.bottom && l[Item.LIST]!!.top >= g.bottom, "${l[Item.LAYERS]} ${l[Item.LIST]} under $g")
+        assertNull(l.overlap())
     }
 }

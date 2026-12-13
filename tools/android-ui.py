@@ -3609,8 +3609,8 @@ def part_horizonflights(args):
 # half starts with install-map, and every other step is in exactly one half (a new step named in neither FEATURES_SKY nor
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names")  # T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names")  # T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 FEATURES_ROUTES = ("route-build-notified", "drive-names")  # T473; T476
 
@@ -3907,6 +3907,7 @@ def part_features(args):
                      ("kept-folder", lambda: kept_folder_step(dev)),  # T380
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
+                     ("settings-from-views", lambda: settings_from_views_step(dev, args)),  # T470
                      ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
                      ("around-held", lambda: around_held_step(dev, args)),  # T475
                      ("drive", lambda: drive_step(dev, args)),
@@ -8637,7 +8638,8 @@ def volume_zoom_step(dev, args):
     `KEYCODE_VOLUME_DOWN` one out (`GET /camera` > `zoom` before and after each, settled; frame `volume-zoom` after the
     zoom in), a long press (a key down and its repeat) two, and the system's volumes stay; the setting off
     (`POST /settings?volumeKeysZoom=0`): both keys leave the zoom; on again with the Panorama in front: both keys leave the
-    zoom. The setting put back as it was, the release build back at Paradise."""
+    zoom, and (T470) with Settings opened from the Panorama's gear both keys leave the zoom too. The setting put back as it
+    was, the release build back at Paradise."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
@@ -8718,6 +8720,18 @@ def volume_zoom_step(dev, args):
             errors.append(f"the Panorama is not in front: {out['panorama']}")
         expect("upPanorama", "KEYCODE_VOLUME_UP", 0)
         expect("downPanorama", "KEYCODE_VOLUME_DOWN", 0)
+        # T470: Settings opened from the Panorama's gear: while it is open the keys are the system's too.
+        sw, sh, _sd = screen(dev)
+        g, _top = settings_gear(dev.nodes(), sw, sh)
+        if g:
+            dev.tap(g)
+            time.sleep(1.5)
+        out["settingsFromPanorama"] = (srv.call("GET", "/settings/layout")[1] or {}).get("origin")
+        if out["settingsFromPanorama"] != "panorama":
+            errors.append(f"the Panorama's gear did not open Settings from it ({out['settingsFromPanorama']})")
+        expect("upPanoramaSettings", "KEYCODE_VOLUME_UP", 0)
+        expect("downPanoramaSettings", "KEYCODE_VOLUME_DOWN", 0)
+        close_settings(srv)
         out["panoramaPng"] = dev.screencap("volume-zoom-panorama")[0]
         srv.call("POST", "/horizon/switch?to=map")
         time.sleep(1.5)
@@ -9448,6 +9462,199 @@ def drive_names_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T476
+
+
+# T470
+# --- features: Settings is a screen, opened from a gear on every view (T470, the owner's "screen, not tab") -----------------
+SETTINGS_VIEWS = ("map", "horizon", "panorama", "list")
+SETTINGS_PAGE_FROM = {"map": None, "horizon": "navigation", "panorama": "navigation", "list": "navigation"}  # choice (4)
+
+
+def settings_gear(nodes, w, h):
+    """T470, pure (test_android_ui.py): the gear (content description "Settings", no text) among `nodes`, the last in the tree
+    (the one drawn on top: the map's gear stays in the tree under a sky view), and whether it stands in the top-right quarter
+    of a `w` by `h` screen; (None, False) when absent."""
+    g = next((n for n in reversed(nodes) if n.get("desc") == "Settings" and not n.get("text") and n.get("bounds")), None)
+    if not g:
+        return None, False
+    x0, y0, x1, y1 = g["bounds"]
+    return g, (x0 + x1) / 2 > w / 2 and (y0 + y1) / 2 < h / 2
+
+
+def settings_view_state(srv, view):
+    """T470: what must survive Settings on [view]: the view in front (`GET /panorama` `showing`), the map's camera
+    (`GET /camera`, rounded), the Panorama's aim (`GET /panorama` `aim`)."""
+    _, p = srv.call("GET", "/panorama")
+    p = p or {}
+    st = {"showing": p.get("showing")}
+    if view == "map":
+        _, cam = srv.call("GET", "/camera")
+        cam = cam or {}
+        st["camera"] = [round(cam[k], 5) if isinstance(cam.get(k), (int, float)) else cam.get(k) for k in ("lat", "lon", "zoom", "bearing")]
+    if view == "panorama":
+        a = p.get("aim") or {}
+        st["aim"] = [a.get("bearingDeg"), a.get("tiltDeg"), a.get("fovDeg")]
+    return st
+
+
+def settings_from_views_step(dev, args):
+    """T470: on the debug build (beside the release one) at Paradise z13, for each view (map, Horizon, Panorama with its aim set
+    to 123 degrees, List): the gear stands at the view's top right (frame `settings-from-views-<view>-gear`), a tap opens
+    Settings from that view (`GET /settings/layout` `origin`; the list from the map, Navigation and tracking from a sky view;
+    frame `settings-from-views-<view>-open`), and Back shows the view again with its state (the map's camera and the
+    Panorama's aim read before and after). Then Settings › Data and storage › Storage ›, from the map by taps and from the
+    Panorama by `POST /settings/open?group=data&origin=panorama`: Back on Storage returns to Settings on its page (frame
+    `settings-from-views-storage-back`), Back again to the view. Then the screen at 720 dp (`wm density`: two panes, frame
+    `settings-from-views-720dp`) and at font scale 2.0 (frames `settings-from-views-font2-list`, `-font2-navigation`), both
+    put back."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads Settings through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    uri = f"'dystopo://map?lat={lat}&lon={lon}&z=13'"
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"views": {}}
+    before = {}
+
+    def layout():
+        _, j = srv.call("GET", "/settings/layout")
+        j = j or {}
+        return {k: j.get(k) for k in ("open", "group", "origin", "behind", "twoPane")}
+
+    def back():
+        dev.shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
+    def switch(view):
+        srv.call("POST", f"/horizon/switch?to={view}")
+        if view == "panorama":
+            srv.call("GET", "/panorama?wait=60000")
+            srv.call("POST", "/panorama?bearing=123&tilt=2&fov=50")  # an aim of its own, so the check shows it kept
+        time.sleep(2)
+
+    try:
+        time.sleep(3)
+        _, st = srv.call("GET", "/settings")
+        before["steering"] = (st or {}).get("panoramaSteering")
+        srv.call("POST", "/settings?panoramaSteering=drag")  # the aim stays where set (Follow turns with the phone)
+        before["font"] = dev.shell("settings", "get", "system", "font_scale", check_ok=False).strip()
+        srv.call("POST", "/settings/ui?open=0")
+        w, h, _d = screen(dev)
+        # 1. The gear on each view; Back from Settings shows the view as it was.
+        for view in SETTINGS_VIEWS:
+            r = out["views"][view] = {}
+            switch(view)
+            st0 = settings_view_state(srv, view)
+            nodes = dev.nodes()
+            gear, top_right = settings_gear(nodes, w, h)
+            r["gear"] = gear and gear["bounds"]
+            r["gearPng"] = dev.screencap(f"settings-from-views-{view}-gear")[0]
+            if not gear or not top_right:
+                errors.append(f"{view}: no Settings gear at the top right ({r['gear']})")
+                continue
+            dev.tap(gear)
+            time.sleep(1.5)
+            r["opened"] = lay = layout()
+            want = {"open": True, "origin": view, "group": SETTINGS_PAGE_FROM[view]}
+            if any(lay.get(k) != v for k, v in want.items()):
+                errors.append(f"{view}: the gear opened {lay}, not {want}")
+            r["openPng"] = dev.screencap(f"settings-from-views-{view}-open")[0]
+            back()
+            r["afterBack"] = lay2 = layout()
+            st1 = settings_view_state(srv, view)
+            r["before"], r["after"] = st0, st1
+            if lay2.get("open") is not False:
+                errors.append(f"{view}: Back left Settings open ({lay2})")
+            if st0 != st1 or st1.get("showing") != view:
+                errors.append(f"{view}: Back did not show the view as it was: {st0} then {st1}")
+        # 2. A screen Settings opens returns to Settings on Back: Storage from the map (taps) and from the Panorama.
+        switch("map")
+        sto = out["storage"] = {}
+        open_settings(dev, "Data and storage", r"^Storage ›$")
+        dev.tap_text(r"^Storage ›$")
+        time.sleep(1.5)
+        sto["whileOpen"] = layout()  # closed, waiting behind Storage
+        if not (sto["whileOpen"].get("open") is False and sto["whileOpen"].get("behind") is True):
+            errors.append(f"Storage › did not open Storage with Settings waiting behind it: {sto['whileOpen']}")
+        back()
+        sto["afterBack"] = lay = layout()
+        sto["backPng"] = dev.screencap("settings-from-views-storage-back")[0]
+        if not (lay.get("open") is True and lay.get("group") == "data" and lay.get("behind") is False):
+            errors.append(f"Back on Storage opened from Settings did not return to Settings > Data and storage: {sto['whileOpen']} then {lay}")
+        back()  # the page came from the list: to the list
+        back()
+        sto["closed"] = layout()
+        sto["mapAfter"] = settings_view_state(srv, "map").get("showing")
+        if sto["closed"].get("open") is not False or sto["mapAfter"] != "map":
+            errors.append(f"Back twice more did not close Settings over the map: {sto['closed']}, {sto['mapAfter']}")
+        srv.call("POST", "/settings/open?group=data&origin=panorama")
+        time.sleep(1.5)
+        dev.tap_text(r"^Storage ›$")
+        time.sleep(1.5)
+        sto["panoramaStoragePng"] = dev.screencap("settings-from-views-storage-over-panorama")[0]
+        back()
+        sto["panoramaAfterBack"] = lay = layout()
+        back()
+        sto["panoramaClosed"] = layout()
+        sto["panoramaShowing"] = settings_view_state(srv, "panorama").get("showing")
+        if not (lay.get("open") is True and lay.get("origin") == "panorama") or sto["panoramaShowing"] != "panorama":
+            errors.append(f"Storage from Settings over the Panorama: Back gave {lay}, then {sto['panoramaClosed']} with {sto['panoramaShowing']} in front")
+        switch("map")
+        # 3. Two panes at 720 dp (the density lowered so the phone is 720 dp wide), and font scale 2.0.
+        wide = out["twoPane"] = {}
+        dpi = int(round(w * 160 / 720))
+        dev.shell("wm", "density", str(dpi))
+        time.sleep(4)
+        srv.call("POST", "/settings/open?group=navigation&origin=map")
+        time.sleep(2)
+        wide["layout"] = layout()
+        wide["png"] = dev.screencap("settings-from-views-720dp")[0]
+        srv.call("POST", "/settings/ui?open=0")
+        dev.shell("wm", "density", "reset")
+        time.sleep(4)
+        if wide["layout"].get("twoPane") is not True:
+            errors.append(f"at 720 dp Settings did not draw two panes: {wide['layout']}")
+        big = out["font2"] = {}
+        dev.shell("settings", "put", "system", "font_scale", "2.0")
+        time.sleep(3)
+        switch("map")
+        gear, _tr = settings_gear(dev.nodes(), w, h)
+        if gear:
+            dev.tap(gear)
+            time.sleep(1.5)
+        big["list"] = layout()
+        big["listPng"] = dev.screencap("settings-from-views-font2-list")[0]
+        srv.call("POST", "/settings/open?origin=horizon")
+        time.sleep(2)
+        big["navigation"] = layout()
+        big["navigationPng"] = dev.screencap("settings-from-views-font2-navigation")[0]
+        if big["list"].get("open") is not True or big["navigation"].get("group") != "navigation":
+            errors.append(f"at font 2.0: {big['list']}, {big['navigation']}")
+    finally:
+        try:
+            srv.call("POST", "/settings/ui?open=0")
+            dev.shell("wm", "density", "reset", check_ok=False)
+            dev.shell("settings", "put", "system", "font_scale", before.get("font") if before.get("font") not in (None, "", "null") else "1.0", check_ok=False)
+            srv.call("POST", "/horizon/switch?to=map")
+            if before.get("steering"):
+                srv.call("POST", f"/settings?panoramaSteering={before['steering']}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] settings-from-views cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T470
 
 
 if __name__ == "__main__":

@@ -214,7 +214,7 @@ private fun ViewshedRows() {
     val t = io.github.jasondorjeshort.dystopo.app.viewshed.ViewshedText
     OptionRow(t.TITLE, t.ROW_HINT, help = "map.viewshed") {
         Option(t.FROM_POSITION, false) {
-            SettingsUi.visible = false
+            SettingsUi.closeToMap() // T470: the viewshed shows on the map, also when Settings was opened from a sky view
             io.github.jasondorjeshort.dystopo.app.viewshed.ViewshedSession.startAtPosition("options")
         }
     }

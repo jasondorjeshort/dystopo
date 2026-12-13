@@ -341,20 +341,21 @@ private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage
         io.github.jasondorjeshort.dystopo.app.tracking.NameBarHost() // T423: a recording's or a route's name bar, on the keyboard over the controls
         StartupTrace.composing("compose TracksScreen")
         io.github.jasondorjeshort.dystopo.app.tracks.TracksScreen() // T262: Tracks and routes, full screen over the map's own controls (T219's two sheets before)
-        StartupTrace.composing("compose SettingsSheet")
-        SettingsSheet() // T33: units, text size, warm-up
-        StartupTrace.composing("compose StorageScreen and SyncStatusSheet")
-        io.github.jasondorjeshort.dystopo.app.storage.StorageScreen() // T74: what each store uses, budgets, Clear
-        io.github.jasondorjeshort.dystopo.app.sync.SyncStatusSheet() // T51: sync status
         StartupTrace.composing("compose PacksOverlay and AreasOverlay")
         io.github.jasondorjeshort.dystopo.app.packs.PacksOverlay() // T29: pack list button and screen
         io.github.jasondorjeshort.dystopo.app.areas.AreasOverlay() // T75: offline areas (from the pack list), outlines on the map
-        StartupTrace.composing("compose ShareOverlay and QrScannerOverlay")
-        io.github.jasondorjeshort.dystopo.app.share.ShareOverlay() // T54: Share screen (LAN listener + NSD while open)
-        io.github.jasondorjeshort.dystopo.app.share.QrScannerOverlay() // T57: the Share screen's QR scanner
         io.github.jasondorjeshort.dystopo.app.horizon.HorizonScreen() // T307, T308: the Horizon view (Settings > Navigation and tracking > Horizon view)
         io.github.jasondorjeshort.dystopo.app.panorama.PanoramaScreen() // T326: the Panorama view, the switch's third segment
         io.github.jasondorjeshort.dystopo.app.skylist.SkyListScreen() // T344: the List view, the switch's fourth segment
+        // T470: Settings and the screens it opens over every view (the gear is on all four), so a sky view stays as it was under them.
+        StartupTrace.composing("compose StorageScreen and SyncStatusSheet")
+        io.github.jasondorjeshort.dystopo.app.storage.StorageScreen() // T74: what each store uses, budgets, Clear
+        io.github.jasondorjeshort.dystopo.app.sync.SyncStatusSheet() // T51: sync status
+        StartupTrace.composing("compose ShareOverlay and QrScannerOverlay")
+        io.github.jasondorjeshort.dystopo.app.share.ShareOverlay() // T54: Share screen (LAN listener + NSD while open)
+        io.github.jasondorjeshort.dystopo.app.share.QrScannerOverlay() // T57: the Share screen's QR scanner
+        StartupTrace.composing("compose SettingsScreen")
+        SettingsScreen() // T33: units, text size, warm-up; T470: a screen of its own
         StartupTrace.composing("compose GlanceView and HelpHost")
         io.github.jasondorjeshort.dystopo.app.readout.GlanceView() // T210: the glance view (a tap on the readout bar), over every screen but help
         io.github.jasondorjeshort.dystopo.app.help.HelpHost() // T109, T115: the open help pop-up, last so it is over every screen above

@@ -931,3 +931,14 @@ assert len(_dt) == 5 and _dc == ["Turn right onto the road", "Bear right to stay
 assert ui.drive_names_texts(None) == ([], [])
 print("test_android_ui (T476): ok")
 # end T476
+
+# T470: the settings-from-views step in the map half after volume-zoom, and the gear found by its description at the top right.
+assert "settings-from-views" in ui.feature_half("map") and ui.FEATURE_STEPS.index("settings-from-views") == ui.FEATURE_STEPS.index("volume-zoom") + 1
+_gn = [{"text": "", "desc": "Settings", "bounds": [100, 2000, 200, 2100]}, {"text": "Settings", "desc": "", "bounds": [10, 10, 200, 60]},
+       {"text": "", "desc": "Settings", "bounds": [900, 100, 1000, 200]}]
+assert ui.settings_gear(_gn, 1080, 2400) == (_gn[2], True)  # the last in the tree: the gear drawn on top
+assert ui.settings_gear([{"text": "", "desc": "Settings", "bounds": [900, 2000, 1000, 2100]}], 1080, 2400)[1] is False
+assert ui.settings_gear([], 1080, 2400) == (None, False)
+assert ui.SETTINGS_PAGE_FROM == {"map": None, "horizon": "navigation", "panorama": "navigation", "list": "navigation"}
+print("test_android_ui (T470): ok")
+# end T470

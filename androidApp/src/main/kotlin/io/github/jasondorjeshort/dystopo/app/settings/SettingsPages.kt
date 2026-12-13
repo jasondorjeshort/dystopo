@@ -84,11 +84,12 @@ internal fun GroupPage(group: SettingsGroup, change: (SettingsRoutes.Parsed.Ok) 
     }
 }
 
-/** Closes the sheet and opens another screen (the Storage screen, Offline areas, the sync sheet, Share). */
-private fun leaveFor(open: () -> Unit) {
-    SettingsUi.visible = false
-    open()
-}
+/**
+ * Opens another screen from Settings (the Storage screen, Offline maps, the sync sheet, Share). T470: Settings waits behind it
+ * and comes back on that screen's Back ([SettingsUi.leave]); [toMap] for a screen of the map's (Offline maps), which closes a
+ * sky view first.
+ */
+private fun leaveFor(toMap: Boolean = false, open: () -> Unit) = SettingsUi.leave(toMap, open)
 
 @Composable
 private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> Unit) {
@@ -102,7 +103,7 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             Option("${Screens.STORAGE} ›", false) { leaveFor { io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible = true } }
         }
         SettingsRow.OFFLINE_AREAS -> Setting(row.label, "maps kept on this phone for use with no signal: their size, update or remove") {
-            Option("${row.label} ›", false) { leaveFor { io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen = true } }
+            Option("${row.label} ›", false) { leaveFor(toMap = true) { io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen = true } }
         }
         SettingsRow.MAP_OPTIONS -> io.github.jasondorjeshort.dystopo.app.options.MapOptionsSection { change(SettingsRoutes.Parsed.Ok(null, false, null, null, it)) } // T47, placed whole
         SettingsRow.UNITS -> Setting(row.label, if (AppSettings.unitPreference.units == null) "from your region until you choose" else null, help = "settings.units") {
@@ -158,7 +159,7 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
         // T307: the GPS view (a link) and its sky plot's orientation (ADR 0044: the apps split, the survey of 2026-11-19).
         // T308: the link opens the Horizon view, the GPS view's successor (its label "Horizon view").
         SettingsRow.GNSS_STATUS -> Setting(row.label, io.github.jasondorjeshort.dystopo.app.gnss.GnssText.ROW_LINE, help = "settings.gnssStatus") {
-            Option("${row.label} ›", false) { leaveFor { io.github.jasondorjeshort.dystopo.app.gnss.GnssUi.open() } }
+            Option("${row.label} ›", false) { SettingsUi.visible = false; io.github.jasondorjeshort.dystopo.app.gnss.GnssUi.open() } // T470: the view itself, not a screen over it
         }
         SettingsRow.SKY_PLOT -> {
             @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
@@ -265,7 +266,7 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             val context = LocalContext.current
             Setting(row.label, "where the map, the elevation and the labels come from, and their licenses") {
                 Option("Map data and sources ›", false) {
-                    leaveFor { context.startActivity(Intent(context, io.github.jasondorjeshort.dystopo.app.about.AboutActivity::class.java)) }
+                    context.startActivity(Intent(context, io.github.jasondorjeshort.dystopo.app.about.AboutActivity::class.java)) // T470: Settings stays open under it, so Back returns here
                 }
             }
         }
@@ -440,10 +441,9 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             val context = LocalContext.current
             for ((label, scale) in io.github.jasondorjeshort.dystopo.app.print.PRINT_SCALES) {
                 Option(label, false) {
-                    leaveFor {
-                        io.github.jasondorjeshort.dystopo.app.print.SheetPrint.printCurrentView(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance, scale)
-                            ?.let { android.widget.Toast.makeText(context, "Could not print: $it", android.widget.Toast.LENGTH_LONG).show() }
-                    }
+                    // T470: the system's print dialog opens over Settings, which stays open, so Back returns here
+                    io.github.jasondorjeshort.dystopo.app.print.SheetPrint.printCurrentView(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance, scale)
+                        ?.let { android.widget.Toast.makeText(context, "Could not print: $it", android.widget.Toast.LENGTH_LONG).show() }
                 }
             }
         }
@@ -716,7 +716,7 @@ private fun SourcesSection() {
             }
             Option("Test", false) { val value = text; thread(name = "dystopo-server-test") { Sources.test(value) } }
             Option("Choose from server ›", false) { // T235 (ADR 0056): the first-run card's words for the same act, and its code
-                SettingsUi.visible = false
+                SettingsUi.closeToMap() // T470: the catalog is the map's
                 FirstRun.chooseFromServer()
             }
         }

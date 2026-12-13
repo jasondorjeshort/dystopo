@@ -151,7 +151,7 @@ object PanoramaStrings {
  * T351 (step one's second half; the survey's layout, ADR 0067): the plot is the whole window inside the system bars and
  * the cutout, upright and on its side, behind the switch; the system bars stay. On it stand overlays placed by one rule
  * ([PanoramaOverlays], hosted by [LensOverlays]), each a box the names keep off: the bearing tape; "Layers" and the list
- * button "List view" at the upper right; the place line with "Back to here" (at a chosen point only), a picked peak's
+ * button "List view" at the upper right (T470: and the Settings gear at their right); the place line with "Back to here" (at a chosen point only), a picked peak's
  * line with "View from here" and the weak-compass line at the upper left; the zoom buttons and "Follow phone" at the
  * lower right; the compass correction's line and the flights' credit at the lower left, beside or above the switch; the
  * edge arrow. "Layers" opens the layers' panel ([LayersPanel]: the heading "Panorama view" with its help and the four
@@ -256,6 +256,7 @@ fun PanoramaScreen() {
             val slots = LinkedHashMap<Item, @Composable () -> Unit>()
             slots[Item.LAYERS] = { LayersButton(pal) }
             slots[Item.LIST] = { ListButton(pal) }
+            slots[Item.SETTINGS] = { io.github.jasondorjeshort.dystopo.app.SettingsGear(SkyView.PANORAMA, ink = pal.ink, plate = pal.card, edge = pal.line) } // T470
             if (aim != null) {
                 slots[Item.ZOOM_IN] = { ZoomButton(true, pal) }
                 slots[Item.ZOOM_OUT] = { ZoomButton(false, pal) }

@@ -143,7 +143,7 @@ fun ShareOverlay() {
             ShareUi.enterChoice = null
         }
     }
-    BackHandler { ShareUi.visible = false }
+    BackHandler { ShareUi.visible = false; io.github.jasondorjeshort.dystopo.app.SettingsUi.returnFromScreen() } // T470: back to Settings when it opened this
     ShareScreen(session) { ShareUi.visible = false }
 }
 

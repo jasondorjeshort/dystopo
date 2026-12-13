@@ -438,7 +438,7 @@ class MapLayoutTest {
                 insetLeft = ins[0], insetTop = ins[1], insetRight = ins[2], insetBottom = ins[3],
                 fontScale = 1f,
                 search = io.github.jasondorjeshort.dystopo.ui.OverlaySize(io.github.jasondorjeshort.dystopo.ui.OverlayLayout.SEARCH_WIDTH, 48f),
-                topRow = io.github.jasondorjeshort.dystopo.ui.OverlaySize(190f, 40f),
+                topRow = io.github.jasondorjeshort.dystopo.ui.OverlaySize(152f, 40f),
                 credit = io.github.jasondorjeshort.dystopo.ui.OverlaySize(380f, 30f),
                 trackBar = io.github.jasondorjeshort.dystopo.ui.OverlaySize(160f, 40f),
                 scaleBar = io.github.jasondorjeshort.dystopo.ui.OverlaySize(80f, 28f),
@@ -478,7 +478,7 @@ class MapLayoutTest {
                 insetLeft = ins[0], insetTop = ins[1], insetRight = ins[2], insetBottom = ins[3],
                 fontScale = scale,
                 search = io.github.jasondorjeshort.dystopo.ui.OverlaySize(io.github.jasondorjeshort.dystopo.ui.OverlayLayout.SEARCH_WIDTH, 48f * k),
-                topRow = io.github.jasondorjeshort.dystopo.ui.OverlaySize(190f * k, 40f * k),
+                topRow = io.github.jasondorjeshort.dystopo.ui.OverlaySize(152f * k, 40f * k),
                 credit = io.github.jasondorjeshort.dystopo.ui.OverlaySize(380f, 30f * k),
                 trackBar = io.github.jasondorjeshort.dystopo.ui.OverlaySize(160f * k, 40f * k),
                 routes = io.github.jasondorjeshort.dystopo.ui.OverlaySize(70f * k, 36f * k),
@@ -545,7 +545,7 @@ class MapLayoutTest {
             val flightsH = 110f * t // T316's extra line makes it taller; any height stands on the same floor
             val o = io.github.jasondorjeshort.dystopo.ui.OverlayInput(
                 windowWidth = w, windowHeight = h, insetLeft = ins[0], insetTop = ins[1], insetRight = ins[2], insetBottom = ins[3], fontScale = scale,
-                search = size(ui.SEARCH_WIDTH, 48f * k), topRow = size(190f * k, 40f * k), credit = size(380f, creditH),
+                search = size(ui.SEARCH_WIDTH, 48f * k), topRow = size(152f * k, 40f * k), credit = size(380f, creditH),
                 online = size(180f, 32f * k), trackBar = size(160f * k, 40f * k), routes = size(70f * k, 36f * k), activity = size(78f * k, 36f * k),
                 horizonSwitch = sw,
                 scaleBar = size(80f, 28f * t), strip = if (readout) List(4) { size(64f * t, 40f * t) } else emptyList(), stripCore = 3, buttons = 2,
@@ -593,7 +593,7 @@ class MapLayoutTest {
             drawn = io.github.jasondorjeshort.dystopo.ui.OverlayRect(8f, anchor.top - 12f - creditH - 420f, 403.4f, anchor.top - 12f - creditH))
         val at1 = io.github.jasondorjeshort.dystopo.ui.OverlayInput(
             windowWidth = 411.4f, windowHeight = 914.3f, insetTop = 48.8f, insetBottom = 24f, fontScale = 1f,
-            search = size(ui.SEARCH_WIDTH, 48f), topRow = size(190f, 40f), credit = size(380f, 30f),
+            search = size(ui.SEARCH_WIDTH, 48f), topRow = size(152f, 40f), credit = size(380f, 30f),
             online = size(160f, 32f), trackBar = size(106.7f, 40f), routes = size(70f, 36f), horizonSwitch = sw,
             scaleBar = size(79.6f, 28f), strip = List(3) { size(70f, 40f) }, stripCore = 2, buttons = 1,
             planning = card(30f),
@@ -601,7 +601,8 @@ class MapLayoutTest {
         )
         assertTrue(ui.creditAbove(at1))
         val first = ui.place(at1)
-        val raised = at1.copy(fontScale = 2f, search = size(ui.SEARCH_WIDTH, 63.2f), topRow = size(236.6f, 38.1f), credit = size(380f, 55.6f), trackBar = size(106.7f, 82.3f),
+        // T470: the chip row (the Settings gear and Offline maps) as measured on the emulator, 152 x 40 dp at 1.0 and 180 x 40 at 2.0.
+        val raised = at1.copy(fontScale = 2f, search = size(ui.SEARCH_WIDTH, 63.2f), topRow = size(180f, 40f), credit = size(380f, 55.6f), trackBar = size(106.7f, 82.3f),
             horizonSwitch = size(SWITCH_WIDE_DP, 48f), planning = card(55.6f),
             scaleBar = size(79.6f, 41.9f), strip = List(3) { size(130f, 66.4f) })
         for (p in listOf(ui.place(raised, first.latch), ui.place(raised))) {
@@ -633,7 +634,7 @@ class MapLayoutTest {
             val bar = size(ruler + PLATE_PAD + (if (label) LABEL_GAP + (if (scale > 1f) LABEL_W_2 else LABEL_W_1) else 0f), plateH)
             val o = io.github.jasondorjeshort.dystopo.ui.OverlayInput(
                 windowWidth = w, windowHeight = h, insetLeft = ins[0], insetTop = ins[1], insetRight = ins[2], insetBottom = ins[3], fontScale = scale,
-                search = size(ui.SEARCH_WIDTH, 48f * k), topRow = size(190f * k, 40f * k), credit = size(380f, if (landscape) 18f * t else 30f * t),
+                search = size(ui.SEARCH_WIDTH, 48f * k), topRow = size(152f * k, 40f * k), credit = size(380f, if (landscape) 18f * t else 30f * t),
                 online = size(180f, 32f * k), trackBar = size(160f * k, 40f * k), routes = size(70f * k, 36f * k),
                 horizonSwitch = sw,
                 scaleBar = bar, strip = if (readout) List(4) { size(64f * t, 40f * t) } else emptyList(), stripCore = 3, buttons = 2,
