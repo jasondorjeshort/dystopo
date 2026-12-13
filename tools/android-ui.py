@@ -3618,9 +3618,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen")  # T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work")  # T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen")  # T473; T476; T479
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work")  # T473; T476; T479; T478
 
 
 def feature_half(half):
@@ -3934,7 +3934,8 @@ def part_features(args):
                      ("sky-agree", lambda: sky_agree_step(dev, args)),  # T430
                      ("route-build-notified", lambda: route_build_notified_step(dev, args)),  # T473: the routes half
                      ("drive-names", lambda: drive_names_step(dev, args)),  # T476: the routes half
-                     ("route-screen", lambda: route_screen_step(dev, args))):  # T479: the routes half
+                     ("route-screen", lambda: route_screen_step(dev, args)),  # T479: the routes half
+                     ("background-work", lambda: background_work_step(dev, args))):  # T478: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -9020,7 +9021,7 @@ def route_build_notified_step(dev, args):
 
         def row_frame(_b):
             srv.call("POST", f"/areas/ui?open=1&detail=area:{area}")
-            dev.wait_for(r"^Building routes: \d+ of \d+ pieces$", 10)
+            dev.wait_for(r"^Routes: building \d+ %$", 10)  # T478: the row's status line replaces T473's build line
             out["frames"]["row"] = dev.screencap("route-build-row")[0]
             out["rowTexts"] = [t for t in dev.texts(dev.nodes()) if "routes" in t.lower() or t == "Building"][:6]
             srv.call("POST", "/areas/ui?open=0")
@@ -9033,7 +9034,7 @@ def route_build_notified_step(dev, args):
             errors.append(f"(1) build after the download: {w['states']} {w['last']}")
         if not c or c != sorted(c) or c[-1] < 1:
             errors.append(f"(1) the notification's 'Building routes: N of M pieces' did not rise: {c}")
-        if "Building routes" not in " ".join(out.get("rowTexts") or []):
+        if "Routes: building" not in " ".join(out.get("rowTexts") or []):
             errors.append(f"(1) the row shows no build line: {out.get('rowTexts')}")
         log = dev.shell("logcat", "-d", "-s", "DystopoRouting:I", check_ok=False) or ""
         out["log"] = {"start": len(re.findall(r"routes for .*: build started", log)), "steps": len(re.findall(r"routes for .*: \d+ of \d+ partitions \(\d+ %\)", log))}
@@ -9903,6 +9904,198 @@ def route_screen_step(dev, args):
     png = out["frames"].get("drive-phone")
     return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
 # end T479
+
+
+# T478
+# --- features: what the app is doing, said in a release build (T478, the idea of 2026-12-10) ------------------------------
+# On the debug build against the sweep's server (--server), the Paradise pack off: the public `rainier` box downloaded as a drawn
+# area at Full detail and its route network built (T473's stage); then (1) the row's status line "Routes: ready" (frame
+# `background-work-row-ready`) and Settings › Data and storage's "Background work" list (frame `background-work-settings-ready`);
+# (2) the graph dropped (`POST /areas/fixture/graph-stale`): "Routes: not built" on the row (`GET /areas/rows`); (3) asked again
+# with a hold before each partition: "Routes: building N %" on the row (frame `background-work-row-building`) and "Routes:
+# building N % for <area>" in the list (frame `background-work-settings-building`), `GET /diagnostics` `backgroundWork` and the
+# dump's `work` section (`GET /debug/dump`) carrying it; (4) built: "Routes: ready" on the row and in the list again (frame
+# `background-work-settings-done`). Always after: the area removed, the hold ended, the pack on, the server put back.
+BW_NAME = "Rainier work"
+BW_HOLD_MS = 4000
+BW_ROW_BUILDING = r"^Routes: building \d+ %$"
+BW_LIST_BUILDING = r"^Routes: building \d+ % for " + re.escape(BW_NAME)
+BW_LIST_READY = r"^Routes: ready for "
+
+
+def bw_row_line(rows, area):
+    """T478, pure (test_android_ui.py): the "Routes: ..." line of [area]'s row in `GET /areas/rows`, or None."""
+    for r in (rows or {}).get("rows") or []:
+        if r.get("id") == f"area:{area}":
+            return next((d for d in r.get("detail") or [] if d.startswith("Routes: ")), None)
+    return None
+
+
+def bw_work_section(text):
+    """T478, pure (test_android_ui.py): the dump's `work` section's lines (`== work` to the next empty line)."""
+    out, inside = [], False
+    for line in (text or "").splitlines():
+        if line == "== work":
+            inside = True
+        elif inside and not line.strip():
+            break
+        elif inside:
+            out.append(line)
+    return out
+
+
+def background_work_step(dev, args):
+    """T478: the row's routes line and Settings' Background work list (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the build through debug routes")
+    if not args.server:
+        return fail("no --server: the step downloads the rainier area from the sweep's server")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    port = args.port or _free_port()
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    time.sleep(1)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    found, pack, area = None, None, None
+
+    def rows_line():
+        return bw_row_line(srv.call("GET", "/areas/rows", timeout=60)[1], area)
+
+    def work():
+        _, d = srv.call("GET", "/diagnostics", timeout=60)
+        w = (d or {}).get("backgroundWork") or {}
+        mine = next((a for a in w.get("routes") or [] if a.get("area") == area), {})
+        return {"lines": w.get("lines"), "area": {k: mine.get(k) for k in ("state", "percent", "done", "of", "line")}}
+
+    def row_frame(name, pattern):
+        srv.call("POST", f"/areas/ui?open=1&detail=area:{area}")
+        n, nodes = dev.wait_for(pattern, 10)
+        out["frames"][name] = dev.screencap(f"background-work-{name}")[0]
+        srv.call("POST", f"/areas/ui?detail=area:{area}")  # the detail toggles: closed again for the next look
+        srv.call("POST", "/areas/ui?open=0")
+        return n and n["text"]
+
+    def settings_frame(name, pattern):
+        srv.call("POST", "/settings/open?group=data&origin=map")
+        n, nodes = dev.wait_for(pattern, 10)
+        out["frames"][name] = dev.screencap(f"background-work-{name}")[0]
+        listed = [t for t in dev.texts(nodes) if t == "Background work" or re.match(r"^(Routes|Search index|Downloads|Tile cache upkeep): ", t)]
+        srv.call("POST", "/settings/ui?open=0")
+        return (n and n["text"]), listed
+
+    try:
+        found, pinned = _pin_server(srv, args.server)
+        if not pinned:
+            return fail(f"the debug build did not take the server {args.server}")
+        _, held = srv.call("GET", "/areas", timeout=60)
+        for old in [a.get("id") for a in (held or {}).get("areas") or [] if a.get("name") == BW_NAME]:
+            srv.call("DELETE", f"/areas/{old}", timeout=120)
+        pack = _paradise_pack(srv)
+        if pack:
+            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
+        srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+        code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(BW_NAME)}", timeout=120)
+        area = ((started or {}).get("download") or {}).get("id")
+        if code not in (200, 202) or not area:
+            return fail(f"POST /areas/download: {code} {started}")
+        # a graph left by an earlier area of the same id (T473's step: removed areas' graphs are swept lazily) would be current
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}")
+        deadline = time.time() + 600
+        dl = {}
+        while time.time() < deadline:
+            _, dl = srv.call("GET", "/areas/download")
+            if (dl or {}).get("id") == area and (dl or {}).get("state") in ("done", "partial", "failed", "refused", "cancelled"):
+                break
+            time.sleep(2)
+        out["download"] = {k: (dl or {}).get(k) for k in ("state", "planned", "done", "error")}
+        if (dl or {}).get("state") != "done":
+            return fail(f"the rainier download did not end done: {out['download']}", **out)
+        w = _rb_watch(dev, srv, timeout=300)  # the download's own build (T473)
+        out["firstBuild"] = w["last"]
+        if w["last"].get("state") != "done" or w["last"].get("area") != area:
+            errors.append(f"the build after the download: {w['states']} {w['last']}")
+
+        # (1) built: the row and the list
+        out["ready"] = {"rows": rows_line(), "row": row_frame("row-ready", r"^Routes: ready$"), "work": work()}
+        out["ready"]["list"], out["ready"]["listed"] = settings_frame("settings-ready", BW_LIST_READY)
+        if out["ready"]["rows"] != "Routes: ready" or out["ready"]["row"] != "Routes: ready" or not out["ready"]["list"]:
+            errors.append(f"(1) ready: {out['ready']}")
+        if out["ready"]["work"]["area"].get("state") != "ready" or len(out["ready"]["listed"]) < 5:
+            errors.append(f"(1) GET /diagnostics or the list: {out['ready']['work']} {out['ready']['listed']}")
+
+        # (2) dropped: not built
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}")
+        out["dropped"] = {"rows": rows_line(), "work": work()["area"]}
+        if out["dropped"]["rows"] != "Routes: not built" or out["dropped"]["work"].get("state") != "not-built":
+            errors.append(f"(2) the graph dropped: {out['dropped']}")
+
+        # (3) building, with a hold before each partition
+        srv.call("POST", f"/areas/fixture/graph-stale?holdMs={BW_HOLD_MS}")
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
+        seen = {}
+
+        def during(_b):
+            seen["rows"] = rows_line()
+            seen["row"] = row_frame("row-building", BW_ROW_BUILDING)
+            seen["list"], seen["listed"] = settings_frame("settings-building", BW_LIST_BUILDING)
+            seen["work"] = work()
+            try:
+                req = urllib.request.Request(srv.base + "/debug/dump", headers={"X-Dystopo-Token": srv.token})
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    seen["dump"] = bw_work_section(r.read().decode("utf-8", errors="replace"))
+            except Exception as e:
+                seen["dump"] = [f"{type(e).__name__}: {e}"]
+
+        w = _rb_watch(dev, srv, on_running=during, timeout=300)
+        out["building"] = {**seen, "states": w["states"], "last": w["last"]}
+        if not re.match(BW_ROW_BUILDING, seen.get("rows") or "") or not seen.get("row") or not seen.get("list"):
+            errors.append(f"(3) building: {seen}")
+        if (seen.get("work") or {}).get("area", {}).get("state") not in ("building", "paused"):
+            errors.append(f"(3) GET /diagnostics while building: {seen.get('work')}")
+        if not any(re.match(r"^routes area=\d+ state=building percent=\d+ done=\d+ of=\d+$", l) for l in seen.get("dump") or []) \
+                or not any(l.startswith("line Routes: building") for l in seen.get("dump") or []):
+            errors.append(f"(3) the dump's work section: {seen.get('dump')}")
+
+        # (4) built again
+        if w["last"].get("state") != "done":
+            errors.append(f"(4) the build did not finish: {w['last']}")
+        srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+        out["done"] = {"rows": rows_line(), "work": work()["area"]}
+        out["done"]["list"], _l = settings_frame("settings-done", BW_LIST_READY)
+        if out["done"]["rows"] != "Routes: ready" or not out["done"]["list"]:
+            errors.append(f"(4) ready again: {out['done']}")
+    except Exception as e:
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/settings/ui?open=0")
+            srv.call("POST", "/areas/ui?open=0")
+            srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+            if area:
+                srv.call("DELETE", f"/areas/{area}", timeout=120)
+            for row in _roads_rows(srv).get("rows") or []:  # the country's roads row a new area's tap queues (T434)
+                srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
+            if pack:
+                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
+            if found:
+                _restore_server(srv, found)
+        except Exception as e:
+            print(f"[ui] background-work cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    png = out["frames"].get("settings-building")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T478
 
 
 if __name__ == "__main__":

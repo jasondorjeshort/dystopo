@@ -83,6 +83,7 @@ object DiagnosticDump {
             "fixes" to clean(runCatching { io.github.jasondorjeshort.dystopo.app.FixAges.dumpLines() }.getOrElse { listOf("fixes unavailable: ${it.javaClass.simpleName}") }), // T409: fix ages by provider
             DumpFormat.S_GNSS to clean(runCatching { io.github.jasondorjeshort.dystopo.app.gnss.GnssCheck.dumpLines() }.getOrElse { listOf("gnss unavailable: ${it.javaClass.simpleName}") }), // T307
             S_CLOCKS to clean(clockLines()), // T477
+            S_WORK to clean(workLines()), // T478
             DumpFormat.S_LOGCAT to clean(log),
         )
         val text = DumpFormat.format(header.mapValues { maskToken(Scrub.text(it.value, prepared)) }, sections)
@@ -313,3 +314,15 @@ const val S_CLOCKS = "clocks"
 fun clockLines(): List<String> =
     runCatching { io.github.jasondorjeshort.dystopo.app.readout.ClockLog.dumpLines() }.getOrElse { listOf("clocks unavailable: ${it.javaClass.simpleName}") }
 // end T477
+
+// T478: what the app's background work is doing (`settings/BackgroundWork.kt`): the dump's `work` section, the Settings list's
+// lines (`line Routes: ...`, area names scrubbed to `<area>`), then whole-number figures: one `routes area=<n>` line per held
+// area by its place in the list, `search`, `downloads`, `cache`. After `clocks`, before `logcat`.
+/** The section's name. */
+const val S_WORK = "work"
+
+/** The `work` section's lines, or one line saying why there are none. */
+fun workLines(): List<String> =
+    runCatching { io.github.jasondorjeshort.dystopo.app.settings.BackgroundWork.dumpLines(io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.read()) }
+        .getOrElse { listOf("work unavailable: ${it.javaClass.simpleName}") }
+// end T478

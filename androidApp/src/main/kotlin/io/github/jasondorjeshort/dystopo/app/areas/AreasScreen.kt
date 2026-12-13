@@ -495,7 +495,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
         current = records.mapNotNull { r -> Areas.placesCurrent(r)?.let { r.id to it } }.toMap(), // T443c: "N of M places current"
         refreshDays = AutoRefresh.waiting(), // T443d: "Updating over about N days" with Update now
-        routeBuilds = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.rowBuilds(app, records), // T473
+        routeBuilds = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records), // T473; T478: every held area's routes state
     )
 }
 

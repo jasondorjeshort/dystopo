@@ -102,8 +102,11 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
         SettingsRow.STORAGE -> Setting(row.label, "offline maps, online tiles and contours on this phone, with their budgets") { // T74
             Option("${Screens.STORAGE} ›", false) { leaveFor { io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible = true } }
         }
-        SettingsRow.OFFLINE_AREAS -> Setting(row.label, "maps kept on this phone for use with no signal: their size, update or remove") {
-            Option("${row.label} ›", false) { leaveFor(toMap = true) { io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen = true } }
+        SettingsRow.OFFLINE_AREAS -> {
+            Setting(row.label, "maps kept on this phone for use with no signal: their size, update or remove") {
+                Option("${row.label} ›", false) { leaveFor(toMap = true) { io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen = true } }
+            }
+            BackgroundWorkList() // T478
         }
         SettingsRow.MAP_OPTIONS -> io.github.jasondorjeshort.dystopo.app.options.MapOptionsSection { change(SettingsRoutes.Parsed.Ok(null, false, null, null, it)) } // T47, placed whole
         SettingsRow.UNITS -> Setting(row.label, if (AppSettings.unitPreference.units == null) "from your region until you choose" else null, help = "settings.units") {
@@ -660,6 +663,30 @@ private fun ReadoutEntryRow(row: SettingsRow, e: io.github.jasondorjeshort.dysto
         }
     }
 }
+
+// T478
+/**
+ * T478: the "Background work" list under Offline maps on the Data and storage page ([BackgroundWork.lines]: Routes, Search index,
+ * Downloads, Tile cache upkeep), read off the main thread while the page shows (each 1.5 s, paused in the background, as the
+ * Offline maps list reads its rows); no new background work, nothing read while Settings is closed.
+ */
+@Composable
+private fun BackgroundWorkList() {
+    var lines by remember { mutableStateOf(BackgroundWorkState.lastLines) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            lines = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { BackgroundWork.lines(BackgroundWorkState.read()) }.getOrNull()
+            }?.also { BackgroundWorkState.lastLines = it } ?: lines
+            io.github.jasondorjeshort.dystopo.app.Foreground.delay(1500)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        BasicText(BackgroundWork.TITLE, style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+        for (l in lines) BasicText(l, style = TextStyle(color = Ink, fontSize = 13.sp))
+    }
+}
+// end T478
 
 /**
  * T79: Settings › Sources: the Dystopo server (online tiles where no pack covers the view, the pack catalog,

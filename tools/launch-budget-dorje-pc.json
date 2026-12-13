@@ -1,0 +1,39 @@
+{
+ "about": "T268: the launch budget. Ceilings in ms per stage of GET /debug/launch (shared launch/Launch.kt) and for the first frame and the map drawn, against the medians of tools/android-startup.py --warmup 1 --launches 9 (cold, a seeded store; T306: the warm-up launch is measured and left out of the medians) in the sweep's startup part; a median over its ceiling, or a StrictMode kind a stage's declared work does not allow, turns the part red. T487: meanMs and sdMs are the mean and sample standard deviation (n-1) of medianMs, runs its count, withinSdMs the mean of the reports' own standard deviations over their measured launches; information only.",
+ "rule": "Set by android-startup.py --set-budget from the medians of at least eight startup.json reports in sweep conditions (T306; the first ceilings: three sweeps of 2026-11-13): the largest times the factor, rounded up to whole ms, and never under that median plus floorMs (one frame at 60 Hz; a stage of a few ms swings by more than a quarter of itself). It never lowers a ceiling: one the reports would set lower keeps its value and says so in kept (the date it was set; the reports are of the part alone after a boot, a full sweep reads some stages slower). Lower a ceiling by hand in the commit that lands an improvement; never raise one without a line in the dated log. A renamed stage keeps its ceiling through aliases, {old name: new name}.",
+ "factor": 1.25,
+ "floorMs": 16,
+ "set": {"date": "2026-12-13", "from": ["out/budget-dorje-pc/run-2/startup.json", "out/budget-dorje-pc/run-3/startup.json", "out/budget-dorje-pc/run-5/startup.json", "out/budget-dorje-pc/run-6/startup.json", "out/budget-dorje-pc/run-7/startup.json", "out/budget-dorje-pc/run-8/startup.json", "out/budget-dorje-pc/run-9/startup.json", "out/budget-dorje-pc/run-10/startup.json", "out/budget-dorje-pc/run-11/startup.json", "out/budget-dorje-pc/run-12/startup.json", "out/budget-dorje-pc/run-13/startup.json", "out/budget-dorje-pc/run-14/startup.json", "out/budget-dorje-pc/run-15/startup.json", "out/budget-dorje-pc/run-16/startup.json"]},
+ "frames": {
+  "firstFrameMs": {"ceilingMs": 6277, "medianMs": [3719, 5021, 4363, 4460, 4438, 4422, 4352, 4427, 4350, 4610, 4346, 4458, 5006, 4340], "meanMs": 4450.9, "sdMs": 309.7, "runs": 14, "withinSdMs": 229.3},
+  "fullyLoadedMs": {"ceilingMs": 13560, "medianMs": [6992, 10728, 9049, 9262, 9079, 9213, 9311, 9290, 9066, 9349, 8900, 9098, 10848, 9195], "meanMs": 9241.4, "sdMs": 881.6, "runs": 14, "withinSdMs": 644.0}
+ },
+ "stages": {
+  "prepare": {"ceilingMs": 483, "medianMs": [258, 386, 316, 322, 312, 319, 325, 331, 331, 342, 318, 330, 383, 324], "meanMs": 328.4, "sdMs": 30.6, "runs": 14, "withinSdMs": 21.7},
+  "maplibre": {"ceilingMs": 288, "medianMs": [230, 219, 211, 219, 211, 209, 220, 206, 219, 218, 226, 213, 228, 212], "meanMs": 217.2, "sdMs": 7.3, "runs": 14, "withinSdMs": 17.6},
+  "settings": {"ceilingMs": 135, "medianMs": [84, 108, 87, 84, 87, 87, 85, 85, 86, 88, 83, 91, 105, 84], "meanMs": 88.9, "sdMs": 7.8, "runs": 14, "withinSdMs": 6.3},
+  "tracking": {"ceilingMs": 193, "medianMs": [110, 148, 132, 130, 137, 136, 133, 132, 139, 139, 134, 142, 154, 136], "meanMs": 135.9, "sdMs": 9.9, "runs": 14, "withinSdMs": 18.0},
+  "world": {"ceilingMs": 26, "medianMs": [2, 3, 3, 5, 2, 5, 5, 3, 5, 3, 6, 10, 7, 7], "meanMs": 4.7, "sdMs": 2.3, "runs": 14, "withinSdMs": 5.1},
+  "assets": {"ceilingMs": 20, "medianMs": [3, 4, 3, 3, 3, 4, 3, 3, 4, 3, 3, 3, 4, 4], "meanMs": 3.4, "sdMs": 0.5, "runs": 14, "withinSdMs": 0.8},
+  "packs": {"ceilingMs": 130, "medianMs": [75, 104, 93, 94, 89, 92, 90, 89, 94, 92, 91, 95, 101, 95], "meanMs": 92.4, "sdMs": 6.6, "runs": 14, "withinSdMs": 6.2},
+  "online": {"ceilingMs": 234, "medianMs": [140, 187, 161, 162, 162, 167, 166, 165, 164, 176, 161, 166, 170, 162], "meanMs": 164.9, "sdMs": 10.1, "runs": 14, "withinSdMs": 11.4},
+  "cacheIndex": {"ceilingMs": 17, "medianMs": [0, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1], "meanMs": 0.9, "sdMs": 0.4, "runs": 14, "withinSdMs": 0.6},
+  "tiles": {"ceilingMs": 78, "medianMs": [48, 62, 50, 51, 51, 51, 51, 51, 53, 59, 50, 53, 54, 50], "meanMs": 52.4, "sdMs": 3.8, "runs": 14, "withinSdMs": 4.8},
+  "watchers": {"ceilingMs": 51, "medianMs": [23, 35, 28, 27, 28, 27, 27, 27, 31, 30, 27, 31, 31, 27], "meanMs": 28.5, "sdMs": 2.9, "runs": 14, "withinSdMs": 2.3},
+  "downloads": {"ceilingMs": 30, "medianMs": [10, 14, 11, 11, 11, 11, 11, 11, 12, 12, 11, 12, 12, 11], "meanMs": 11.4, "sdMs": 0.9, "runs": 14, "withinSdMs": 1.4},
+  "server": {"ceilingMs": 45, "medianMs": [21, 29, 26, 26, 25, 26, 27, 26, 25, 26, 26, 27, 27, 26], "meanMs": 25.9, "sdMs": 1.7, "runs": 14, "withinSdMs": 2.6},
+  "updater": {"ceilingMs": 39, "medianMs": [18, 23, 10, 6, 12, 9, 8, 15, 19, 15, 15, 15, 17, 15], "meanMs": 14.1, "sdMs": 4.6, "runs": 14, "withinSdMs": 9.1},
+  "budget": {"ceilingMs": 21, "medianMs": [1, 1, 1, 2, 1, 4, 2, 3, 5, 1, 1, 2, 5, 1], "meanMs": 2.1, "sdMs": 1.5, "runs": 14, "withinSdMs": 5.0},
+  "sampler": {"ceilingMs": 36, "medianMs": [8, 20, 10, 9, 13, 17, 7, 9, 16, 7, 13, 12, 10, 12], "meanMs": 11.6, "sdMs": 3.9, "runs": 14, "withinSdMs": 8.6},
+  "pending": {"ceilingMs": 43, "medianMs": [15, 25, 27, 19, 15, 24, 21, 26, 25, 26, 22, 19, 26, 20], "meanMs": 22.1, "sdMs": 4.1, "runs": 14, "withinSdMs": 12.3},
+  "viewport": {"ceilingMs": 17, "medianMs": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "meanMs": 1.0, "sdMs": 0.0, "runs": 14, "withinSdMs": 0.4},
+  "camera": {"ceilingMs": 38, "medianMs": [15, 22, 17, 17, 18, 18, 18, 19, 17, 18, 18, 19, 19, 18], "meanMs": 18.1, "sdMs": 1.5, "runs": 14, "withinSdMs": 2.0},
+  "mapview": {"ceilingMs": 107, "medianMs": [61, 85, 72, 74, 72, 74, 73, 71, 71, 79, 72, 74, 74, 71], "meanMs": 73.1, "sdMs": 5.1, "runs": 14, "withinSdMs": 5.3},
+  "activity": {"ceilingMs": 66, "medianMs": [42, 46, 47, 50, 48, 49, 47, 50, 38, 38, 50, 40, 42, 48], "meanMs": 45.4, "sdMs": 4.4, "runs": 14, "withinSdMs": 5.5},
+  "start": {"ceilingMs": 63, "medianMs": [34, 47, 40, 41, 40, 40, 44, 38, 42, 41, 42, 40, 44, 39], "meanMs": 40.9, "sdMs": 3.1, "runs": 14, "withinSdMs": 5.4},
+  "resume": {"ceilingMs": 16, "medianMs": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "meanMs": 0.0, "sdMs": 0.0, "runs": 14, "withinSdMs": 0.1},
+  "composition": {"ceilingMs": 1930, "medianMs": [1197, 1544, 1358, 1401, 1453, 1385, 1393, 1396, 1363, 1500, 1365, 1399, 1421, 1358], "meanMs": 1395.2, "sdMs": 79.1, "runs": 14, "withinSdMs": 126.5},
+  "style": {"ceilingMs": 133, "medianMs": [86, 94, 103, 101, 96, 102, 100, 103, 105, 98, 99, 95, 106, 100], "meanMs": 99.1, "sdMs": 5.2, "runs": 14, "withinSdMs": 10.5}
+ },
+ "aliases": {}
+}

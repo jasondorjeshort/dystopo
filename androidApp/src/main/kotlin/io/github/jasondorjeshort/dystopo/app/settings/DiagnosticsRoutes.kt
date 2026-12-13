@@ -24,13 +24,16 @@ import io.github.jasondorjeshort.dystopo.app.Response
  * - `POST /diagnostics/reset`: clears the persisted mark ([HeapMark.reset]); answers like `GET /diagnostics`.
  * - T223, `POST /diagnostics/fold?open=1|0`: opens or closes the row's "Technical details" fold, as a tap does; answers
  *   `foldOpen`. `GET /diagnostics` also says `foldOpen`.
+ * - T478: `GET /diagnostics` and `POST /diagnostics/copy` carry `backgroundWork` ([BackgroundWork.json]): the Settings list's
+ *   `lines` and per held area its routes (`area`, `name`, `state` ready, building, paused, not-built or cancelled, `percent`,
+ *   `done`, `of`, the row's `line`), `search`, `downloads` and `cache`, each with its `line`; the dump's `work` section holds the same.
  */
 object DiagnosticsRoutes {
     fun handle(app: DystopoApp, r: Request): Response? = when (r.method to r.path) {
         "GET" to "/diagnostics" -> {
-            if (r.query["shown"] == "1") DiagnosticsUi.shown?.let { Response.json(Diagnostics.json(it) + ("foldOpen" to DiagnosticsUi.foldOpen)) }
+            if (r.query["shown"] == "1") DiagnosticsUi.shown?.let { Response.json(Diagnostics.json(it) + ("foldOpen" to DiagnosticsUi.foldOpen) + work()) }
                 ?: Response.json(mapOf("error" to "the Diagnostics row has not opened in this process"), 404)
-            else Response.json(Diagnostics.json(Diagnostics.read(app)) + ("foldOpen" to DiagnosticsUi.foldOpen))
+            else Response.json(Diagnostics.json(Diagnostics.read(app)) + ("foldOpen" to DiagnosticsUi.foldOpen) + work())
         }
         "POST" to "/diagnostics/copy" -> copyRoute(app)
         "POST" to "/diagnostics/fold" -> when (r.query["open"]) {
@@ -55,6 +58,9 @@ object DiagnosticsRoutes {
             val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             text to cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
         }
-        return Response.json(linkedMapOf("copied" to copied, "clipboard" to clip, "equal" to (copied == clip), "diagnostics" to Diagnostics.json(s)))
+        return Response.json(linkedMapOf("copied" to copied, "clipboard" to clip, "equal" to (copied == clip), "diagnostics" to Diagnostics.json(s)) + work())
     }
+
+    /** T478: `backgroundWork`, read on the server's thread. */
+    private fun work(): Map<String, Any?> = mapOf("backgroundWork" to runCatching { BackgroundWork.json(BackgroundWorkState.read()) }.getOrElse { mapOf("error" to it.toString()) })
 }
