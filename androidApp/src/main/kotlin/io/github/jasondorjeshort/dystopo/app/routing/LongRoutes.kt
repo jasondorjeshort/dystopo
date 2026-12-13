@@ -110,7 +110,7 @@ object LongRoutes {
             }
             val details = maps.filterNotNull().distinctBy { it.key }.mapNotNull { it.layer() }
             val roads = roadsGraph()
-            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units)
+            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames) // T476
             val t1 = SystemClock.elapsedRealtime()
             val r = joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
             note(if (apart) "joined" else "joined-after-local", t0, t1, r, details, tried)

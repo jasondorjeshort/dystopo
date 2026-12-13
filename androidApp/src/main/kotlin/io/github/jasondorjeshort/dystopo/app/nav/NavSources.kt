@@ -78,7 +78,7 @@ object NavSources {
         val path = NavPath.of(p.toRoute(), p.waypoints)
         // T108: the directions saved with the trip; else (T102) along the trip's own points from the packs here.
         val saved = p.savedDirections
-        val directions = if (saved != null) onto(path, saved) else Directions.ofPath(p.path, RoutePlanner.localJunctions(p.path.points.map { it.lat to it.lon }))
+        val directions = if (saved != null) onto(path, saved) else Directions.ofPath(p.path, RoutePlanner.localJunctions(p.path.points.map { it.lat to it.lon }), RoutePlanner.roadNames()) // T476: names
         return Resolved(
             path,
             linkedMapOf("kind" to "trip", "route" to key, "id" to p.id, "name" to p.name, "mode" to p.path.mode, "directions" to if (saved != null) "saved" else "packs", "tripKind" to p.tripKind?.key),
@@ -135,7 +135,7 @@ object NavSources {
     /** T102: directions along a GPX route's points from the packs on the device, in the route's mode (its `type`). */
     private fun alongLine(points: List<RoutePoint>, type: String?): List<Instruction> =
         if (points.size < 2) emptyList()
-        else Directions.of(points, TravelMode.of(type) ?: TravelMode.HIKE, RoutePlanner.localJunctions(points.map { it.lat to it.lon }))
+        else Directions.of(points, TravelMode.of(type) ?: TravelMode.HIKE, RoutePlanner.localJunctions(points.map { it.lat to it.lon }), names = RoutePlanner.roadNames()) // T476
 
     /** A GPX file under the app's files dir (`tracks/`, `routes/`, `exports/`), by name. */
     fun file(name: String, preferTrack: Boolean): Resolved {

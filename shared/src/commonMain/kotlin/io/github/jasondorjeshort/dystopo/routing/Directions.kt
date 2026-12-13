@@ -140,7 +140,9 @@ data class Instruction(
  *   to the way already followed while every other way turns more is one level less (a road's bend at a side road).
  *   The default level ([DEFAULT_LEVEL]) shows major and normal.
  * - **Names**: OSM name, else the hiking route's name, else ref (the graph's one name per edge, [WayAttrs.of]), else
- *   the class ([classWord]).
+ *   (T476) what [RoadNameLookup] finds on the map's label layer for a way the graph leaves unnamed (the name, else the
+ *   number: an OpenMapTiles graph has none of its own), else the class ([classWord]). The looked-up names take part in
+ *   everything a graph name does: the "same name" merging, the rivals, the parallel copies.
  * - **Lead distance** by mode and speed ([leadM]): tens of metres on foot, hundreds on a bike, up to two miles in a car
  *   at the approach road's speed; never further back than the previous instruction.
  * - **"Then" cues** (T116, [cued]): where the next instruction shown follows within its own lead distance (its
@@ -302,11 +304,11 @@ object Directions {
     }
 
     /** A trip's instructions: every leg's points, its via points ([Maneuver.VIA]) and straight legs ([Maneuver.OFF_NETWORK]). */
-    fun ofPath(path: RoutePath, junctions: JunctionSource?): List<Instruction> {
+    fun ofPath(path: RoutePath, junctions: JunctionSource?, names: RoadNameLookup? = null): List<Instruction> {
         val pts = path.points
         val idx = path.viaIndexes
         val straight = path.legs.indices.filter { path.legs[it].kind == LegKind.STRAIGHT }.map { idx[it]..idx[it + 1] }
-        return of(pts, TravelMode.of(path.mode) ?: TravelMode.HIKE, junctions, if (idx.size > 2) idx.subList(1, idx.size - 1) else emptyList(), straight)
+        return of(pts, TravelMode.of(path.mode) ?: TravelMode.HIKE, junctions, if (idx.size > 2) idx.subList(1, idx.size - 1) else emptyList(), straight, names)
     }
 
     /**
@@ -316,8 +318,8 @@ object Directions {
      * server planned brings the server's; every other leg, the via points, the straight legs and the frame come from
      * [junctions] ([ofPath]). Leads are capped and stretches recomputed over the merged list.
      */
-    fun splice(path: RoutePath, junctions: JunctionSource?, known: Map<Int, List<Instruction>>): List<Instruction> {
-        val fresh = ofPath(path, junctions)
+    fun splice(path: RoutePath, junctions: JunctionSource?, known: Map<Int, List<Instruction>>, names: RoadNameLookup? = null): List<Instruction> {
+        val fresh = ofPath(path, junctions, names)
         if (known.isEmpty() || path.legs.isEmpty() || TravelMode.of(path.mode) == TravelMode.CROW) return fresh
         val at = viaAlong(path)
         fun inside(a: Double, i: Int) = a > at[i] + EDGE_M && a < at[i + 1] - EDGE_M
@@ -367,10 +369,13 @@ object Directions {
      * a [Maneuver.VIA] at each index in [vias] (numbered by its place in that list, from 1), a [Maneuver.OFF_NETWORK]
      * at the start of each range in [straight] (a straight leg; no lookups inside it), and arrive. Without [junctions]
      * (a remote route, a track) only those frame the list. Consecutive equal points count once, as navigation counts them.
+     * T476: [names] names the ways the graph leaves unnamed at the junctions that matter (those with a choice, and the
+     * ways the route starts on), before anything is compared.
      */
     fun of(
         points: List<RoutePoint>, mode: TravelMode, junctions: JunctionSource?,
         vias: List<Int> = emptyList(), straight: List<IntRange> = emptyList(),
+        names: RoadNameLookup? = null,
     ): List<Instruction> {
         if (mode == TravelMode.CROW) return arrivalOnly(points)
         val pts = ArrayList<RoutePoint>(points.size)
@@ -399,6 +404,13 @@ object Directions {
         val jn = arrayOfNulls<List<Branch>>(n)
         if (junctions != null) for (i in 1 until n - 1) if (!inStraight[i]) jn[i] = junctions.junction(e6(pts[i].lon), e6(pts[i].lat), mode)
         val stop = BooleanArray(n) { i -> (jn[i]?.size ?: 0) >= 3 || i in viaAt || i in offAt }
+        // T476: the unnamed ways at a junction named from the map's label layer, each looked up along its own bearing.
+        fun named(list: List<Branch>?, i: Int): List<Branch>? {
+            if (names == null || list == null || list.none { it.name == null }) return list
+            return list.map { b -> if (b.name != null) b else names.at(pts[i].lat, pts[i].lon, b.bearingDeg, b.wayClass)?.label?.let { b.copy(name = it) } ?: b }
+        }
+        val firstNode = (1 until n - 1).firstOrNull { jn[it] != null }
+        for (i in 1 until n - 1) if ((jn[i]?.size ?: 0) >= 3 || i == firstNode) jn[i] = named(jn[i], i)
 
         fun bearing(a: Int, b: Int) = TrackStats.bearingDeg(pts[a].lat, pts[a].lon, pts[b].lat, pts[b].lon)
         // The route's heading into and out of point i, over BEARING_M or to the nearest junction or via point.
@@ -423,8 +435,8 @@ object Directions {
         val out = ArrayList<Instruction>()
         // The way the route starts on: the way out of its first point when that is a node, else the way in at the first
         // node it meets, else the way in at its last point.
-        fun endNode(i: Int) = if (junctions == null || inStraight[i]) null else junctions.junction(e6(pts[i].lon), e6(pts[i].lat), mode)
-        val first = (1 until n - 1).firstOrNull { jn[it] != null }
+        fun endNode(i: Int) = if (junctions == null || inStraight[i]) null else named(junctions.junction(e6(pts[i].lon), e6(pts[i].lat), mode), i)
+        val first = firstNode
         val startWay = endNode(0)?.let { at(it, 1, ahead(0)) }
             ?: first?.let { i -> at(jn[i]!!, i - 1, (back(i) + 180) % 360) }
             ?: endNode(n - 1)?.let { at(it, n - 2, (back(n - 1) + 180) % 360) }

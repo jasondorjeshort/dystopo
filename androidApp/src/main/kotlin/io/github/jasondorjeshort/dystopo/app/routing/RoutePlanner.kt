@@ -411,7 +411,32 @@ object RoutePlanner {
             TiledGraph(archives, tileCache), driveOverlay, maxSettled = maxSettled, units = AppSettings.units,
             minDistanceM = overlayMinM, driveTurns = preference.turns, metric = preference.metric,
             keepTrace = io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG, // T290: `GET /route?breakdown=1`; a release build keeps none
+            roadNames = ::roadNames, // T476
         )
+
+    /**
+     * T476: a road-name lookup for one plan's turn directions ([RoadNames]): the `transportation_name` lines of the vector
+     * tiles on the phone, from the maps (packs) that hold the tile, else the online tile cache, where the areas kept as tiles
+     * and the browsed map keep theirs (every source's key prefixes, [Areas.keyPrefixes]); tile reads bounded per plan. Read
+     * on the planning thread. [lastRoadNames] keeps the last one's counters (`GET /route/status` `roadNames`).
+     */
+    fun roadNames(): io.github.jasondorjeshort.dystopo.routing.RoadNameLookup? {
+        val app = DystopoApp.instance
+        val packs = runCatching { app.tiles.packs }.getOrNull()
+        val cache = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).cache }.getOrNull()
+        val prefixes = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.keyPrefixes(io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM) }.getOrDefault(emptyList())
+        if (packs == null && (cache == null || prefixes.isEmpty())) return null
+        val ext = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.EXT
+        val tiles = io.github.jasondorjeshort.dystopo.routing.RoadNameTiles { z, x, y ->
+            packs?.osmCandidates(z, x, y)?.firstNotNullOfOrNull { it.tile(z, x, y) }
+                ?: cache?.let { c -> prefixes.firstNotNullOfOrNull { p -> c.get("$p/$z/$x/$y.$ext")?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } } }
+        }
+        return io.github.jasondorjeshort.dystopo.routing.RoadNames(tiles).also { lastRoadNames = it }
+    }
+
+    /** T476: the last plan's road-name lookup, for its counters. */
+    @Volatile var lastRoadNames: io.github.jasondorjeshort.dystopo.routing.RoadNames? = null
+        private set
 
     /** T472: the settle limit of a route whose selection [area] puts an end on an area's graph ([AreaRouting.areaMaxSettledNow]), else [MAX_SETTLED]. */
     private fun settleLimit(area: AreaRouting.Selection?): Int =
@@ -546,6 +571,7 @@ object RoutePlanner {
             "areaRouting" to AreaRouting.json(), // T432
             "longRoutes" to LongRoutes.json(), // T448: the last join
             "settleLimit" to lastSettleLimit, // T472
+            "roadNames" to lastRoadNames?.json(), // T476
         )
     }
 

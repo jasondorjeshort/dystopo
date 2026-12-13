@@ -153,11 +153,13 @@ class JoinedRouter(
     val maxSettled: Int = Router.DEFAULT_MAX_SETTLED,
     val connectorM: Double = CONNECTOR_M,
     val straightMaxM: Double = STRAIGHT_MAX_M,
+    /** T476: the turn directions' road names ([TileRouter.roadNames]), one lookup per plan. */
+    val roadNames: (() -> RoadNameLookup?)? = null,
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
 
     /** The [TileRouter] of one detailed map (as it routes alone). */
-    fun router(l: DetailLayer): TileRouter = routers.getOrPut(l) { TileRouter(l.pieces, maxSettled = maxSettled, units = units) }
+    fun router(l: DetailLayer): TileRouter = routers.getOrPut(l) { TileRouter(l.pieces, maxSettled = maxSettled, units = units, roadNames = roadNames) }
 
     /** The map an end at ([lat], [lon]) lies on: the first holding it with a line [mode] may use within [maxSnapM]. */
     fun mapAt(lat: Double, lon: Double, maxSnapM: Double, mode: TravelMode): DetailLayer? =
@@ -832,7 +834,7 @@ class JoinedRouter(
             val sRouter = sMap?.let { router(it) }
             val eRouter = eMap?.let { router(it) }
             val junctions = JunctionSource { lon, lat, mode -> sRouter?.junction(lon, lat, mode) ?: eRouter?.junction(lon, lat, mode) }
-            val planner = sRouter ?: eRouter ?: TileRouter(WholeGraph(b), maxSettled = maxSettled, units = units)
+            val planner = sRouter ?: eRouter ?: TileRouter(WholeGraph(b), maxSettled = maxSettled, units = units, roadNames = roadNames)
             val memory = linkedMapOf<String, Any?>("searchNodes" to size, "bNodes" to b.nodeCount, "graphBytes" to basePiece.distinct().sumOf { it.graph.approxBytes() })
             return RouteResult.Found(planner.plan(model, rs, distA[GOAL], s, t, settled, name, ids, memory,
                 layerOf = { layerOf[it] ?: RouteLayer.DETAIL }, junctionSource = junctions, join = join))

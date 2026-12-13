@@ -27,9 +27,15 @@ the "same name" merging that `Directions` already does (names would also collaps
 the road", which are artefacts of unnamed segments). Check on `rainier` and `montblanc` with an OpenFreeMap pack,
 long and short drives, and on the coarse middle.
 
-Plan: way (b) now, one Opus-class implementer, about one task; way (a) waits for T457 (it bumps `GraphTileFile.VERSION`, 6 today, which rebuilds every held area's graph, sane only once wave 57's build-under-a-notification task runs rebuilds in the open, and it sits in T457's build files). The coordinator's choice after the 2026-12-10 code read: the graph already has a per-edge name table (`GraphTiles.kt`), so (a) is only the join, but (b) needs no format change and no rebuild.
-- `shared/.../routing/Directions.kt`: `label` takes a name lookup (a function from a maneuver's point and bearing to name and ref, or null) and uses it before `classWord`; the "same name" merging reads the looked-up names, so "to stay on the road" steps merge.
-- A new lookup in `shared/.../routing/`: the nearest `transportation_name` line within a small tolerance whose bearing agrees with the outgoing edge, from the held vector tile at the maneuver's point; the app side passes tiles from `AreaTiles` and the cache; the coarse middle reads the low-zoom refs where the tile has them.
-- Call site in `RoutePlanner.kt` or `RouteSession.kt`, on the planning thread, with the tile reads bounded per route.
-- Verify: commonTest on a fixture tile with a named line beside an unnamed `transportation` edge; `route` on `rainier` and `montblanc` with an OpenFreeMap-schema pack, long and short drives, printing the directions as JSON with names or refs and no "the road" where the tile names the road; an emulator screenshot of the directions list; `./gradlew check`.
-- Out of scope: names in the graph (way a), rerouting's and the route-ahead line's names, foot and bike wording.
+Plan: ~~way (b) now~~ built by T476: `routing/RoadNames.kt` looks the unnamed ways at each junction up in the held
+tiles' `transportation_name` layer (the nearest line within 20 m at z14 whose direction agrees within 30 degrees, in the
+way's group; the deepest held zoom, so the coarse middle reads the low-zoom names and numbers; at most 400 tile reads a
+plan), `Directions.of` names the branches before it compares them (so the "same name" merging reads the names), and
+`TileRouter`, `JoinedRouter`, the phone's planner and `NavSources` pass a lookup per plan. Measured with `devtool route` on
+OpenMapTiles-schema packs (`route omt-pack`): 0 of 5 unnamed on a long Rainier drive (5 before), 2 of 24 at Mont Blanc (20
+of 20 before), 2 to 11 tile reads a route.
+
+Left: way (a), names in the graph, after T457 (it bumps `GraphTileFile.VERSION`, 6 today, which rebuilds every held
+area's graph, sane only once wave 57's build-under-a-notification task runs rebuilds in the open, and it sits in T457's
+build files); the graph already has a per-edge name table (`GraphTiles.kt`), so (a) is only the join. It would also name
+the route-ahead line and the server's routes, which way (b) leaves as they were.

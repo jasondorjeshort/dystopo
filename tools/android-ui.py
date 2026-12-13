@@ -3610,9 +3610,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified")  # T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names")  # T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
-FEATURES_ROUTES = ("route-build-notified",)  # T473
+FEATURES_ROUTES = ("route-build-notified", "drive-names")  # T473; T476
 
 
 def feature_half(half):
@@ -3923,7 +3923,8 @@ def part_features(args):
                      ("position-agree", lambda: position_agree_step(dev, args)),  # T429
                      ("settings-mirrors", lambda: settings_mirrors_step(dev, args)),  # T431
                      ("sky-agree", lambda: sky_agree_step(dev, args)),  # T430
-                     ("route-build-notified", lambda: route_build_notified_step(dev, args))):  # T473: the routes half
+                     ("route-build-notified", lambda: route_build_notified_step(dev, args)),  # T473: the routes half
+                     ("drive-names", lambda: drive_names_step(dev, args))):  # T476: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -5770,6 +5771,8 @@ def main():
     ap.add_argument("--dem", default=os.path.join(REPO, "out", "rainier-dem.pmtiles"))
     ap.add_argument("--osm", default=os.path.join(REPO, "out", "rainier-outdoors.pmtiles"))
     ap.add_argument("--drive-dem", default=os.path.join(REPO, "out", "montblanc-dem.pmtiles"), help="features: the drive step's DEM pack (T288)")
+    ap.add_argument("--names-osm", default=os.path.join(REPO, "out", "rainieromt-outdoors.pmtiles"),
+                    help="features: the drive-names step's OpenMapTiles-schema Rainier pack (`devtool route omt-pack --area rainier-park`); missing: the step drives on the rainier pack (T476)")
     ap.add_argument("--drive-osm", default=os.path.join(REPO, "out", "montblanc-outdoors.pmtiles"),
                     help="features: the drive step's vector pack; when it is missing the step drives on the rainier pack (T288)")
     ap.add_argument("--feature-steps", default="", help="features: only these steps (comma-separated; install-map always runs), for a rerun of one")
@@ -9329,6 +9332,122 @@ def around_held_step(dev, args):
     return {"ok": not errors, **out, "seconds": round(time.time() - t0, 1), **({"png": png} if png else {}),
             **({"error": "; ".join(errors)} if errors else {})}
 # end T475
+
+# T476
+# --- features: drive directions name the road (T476, the idea of 2026-12-10, way b) -------------------------------------------
+# A drive on `rainier` from Longmire up the Paradise road to Box Canyon on Stevens Canyon Road (`devtool route` on an
+# OpenMapTiles-schema pack: five directions, every one "the road" before T476, every one named after). The pack is
+# `devtool route omt-pack --area rainier-park` (out/rainieromt-outdoors.pmtiles, --names-osm): its graph has no names and the
+# directions read them from its `transportation_name` layer. Without it the step drives on the part's Rainier pack (names in
+# its graph) and says so in `note`.
+DRIVE_NAMES_FROM = (46.7500, -121.8120)  # Longmire
+DRIVE_NAMES_TO = (46.7663, -121.6370)  # Box Canyon
+DRIVE_NAMES_PACK = "rainieromt"
+DRIVE_NAMES_FILE = DRIVE_NAMES_PACK + "-outdoors.pmtiles"
+CLASS_WORD = re.compile(r"\b(onto|on|stay on) the (road|highway)\b")  # Directions.classWord's road words in a text
+
+
+def drive_names_texts(directions):
+    """T476, pure (test_android_ui.py): `GET /nav/directions`' texts, and those still naming a road by its class word."""
+    texts = [x.get("text") or "" for x in (directions or {}).get("instructions") or []]
+    return texts, [t for t in texts if CLASS_WORD.search(t)]
+
+
+def drive_names_step(dev, args):
+    """T476: on the debug build, the drive Longmire to Box Canyon planned on the OpenMapTiles-schema Rainier pack (pushed to
+    the debug build's packs folder, the part's Rainier pack off so the drive plans on it), and the route card's directions
+    list opened (`POST /nav/directions?open=1`, frame `drive-names`): `GET /nav/directions` names every step (no "the road"
+    or "the highway"), `GET /route/status` `roadNames` the lookup's counters (lookups, named, tile reads). Without the pack
+    (--names-osm) the drive plans on the part's Rainier pack and `note` says so. Always after: the list closed, the route
+    cleared, the pushed pack removed, the Rainier pack on again, the debug build stopped if it was not running, the release
+    build back at Paradise."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the directions through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = DRIVE_NAMES_FROM
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=11'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    ext = f"/sdcard/Android/data/{pkg}/files/packs"
+    osm = getattr(args, "names_osm", None)
+    errors, out = [], {"from": DRIVE_NAMES_FROM, "to": DRIVE_NAMES_TO}
+    pushed = False
+    rainier = None
+    try:
+        srv.call("POST", "/route/clear")
+        rainier = _paradise_pack(srv)
+        out["rainierPack"] = rainier
+        if osm and os.path.isfile(osm):
+            def ready():  # a vector-only pack is in use, never "usable" (that needs its DEM)
+                p = pack_state(srv, DRIVE_NAMES_PACK) or {}
+                return bool(p.get("usable") or p.get("inUse"))
+            if not ready():
+                dev.shell("mkdir", "-p", ext, check_ok=False)
+                dev.adb("push", osm, f"{ext}/{DRIVE_NAMES_FILE}", timeout=600)
+                dev.shell(f"chmod a+rw {ext}/*", check_ok=False)
+                pushed = True
+                srv.call("POST", "/reload")
+            deadline = time.time() + 120
+            while not ready() and time.time() < deadline:
+                time.sleep(2)
+            out["omt"] = ready()
+            if not out["omt"]:
+                errors.append(f"{DRIVE_NAMES_FILE} pushed but not usable: {pack_state(srv, DRIVE_NAMES_PACK)}")
+            elif rainier and rainier != DRIVE_NAMES_PACK:
+                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=1")
+        else:
+            out["omt"] = False
+            out["note"] = f"no {DRIVE_NAMES_FILE} (--names-osm; `devtool route omt-pack --area rainier-park`): the drive plans on the Rainier pack, whose graph has names"
+        a, b = DRIVE_NAMES_FROM, DRIVE_NAMES_TO
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=180000", timeout=300)
+        rt = (r or {}).get("route") or {}
+        out.update(code=code, distanceM=rt.get("distanceM"), error=(r or {}).get("error"))
+        _, st = srv.call("GET", "/route/status")
+        out["roadNames"] = (st or {}).get("roadNames")
+        dcode, d = srv.call("GET", "/nav/directions?route=current")
+        texts, class_words = drive_names_texts(d)
+        out.update(directionsCode=dcode, texts=texts, classWords=class_words)
+        srv.call("POST", "/nav/directions?open=1")
+        first = next((x.get("name") for x in ((d or {}).get("instructions") or [])[1:] if x.get("name")), None)  # a named step's road
+        n, _nodes = dev.wait_for(re.escape(first), 15) if first else (None, None)
+        time.sleep(1.5)
+        out["png"] = dev.screencap("drive-names")[0]
+        if code != 200 or dcode != 200 or len(texts) < 3:
+            errors.append(f"the drive: POST /route {code} {str(r)[:200]}, GET /nav/directions {dcode}, {len(texts)} directions")
+        if class_words:
+            errors.append(f"directions naming no road: {class_words}")
+        if out["omt"] and not ((out["roadNames"] or {}).get("named") or 0) > 0:
+            errors.append(f"no name looked up on the OpenMapTiles pack: roadNames {out['roadNames']}")
+        if first and not n:
+            errors.append(f"the directions list does not show {first!r}")
+        out["listed"] = first
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/nav/directions?open=0")
+            srv.call("POST", "/route/clear")
+            if pushed:
+                dev.shell("rm", "-f", f"{ext}/{DRIVE_NAMES_FILE}", check_ok=False)
+                srv.call("POST", "/reload")
+            if rainier and rainier != DRIVE_NAMES_PACK:
+                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=0")
+        except Exception as e:
+            print(f"[ui] drive-names cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["pushed"] = pushed
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T476
 
 
 if __name__ == "__main__":

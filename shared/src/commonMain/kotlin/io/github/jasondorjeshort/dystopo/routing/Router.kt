@@ -743,6 +743,12 @@ class TileRouter(
      * default: a plan that does not ask pays nothing (devtool's `--breakdown` and the phone's debug build turn it on).
      */
     val keepTrace: Boolean = false,
+    /**
+     * T476: where a plan's turn directions find the names the graph lacks ([RoadNames] over the held vector tiles): asked
+     * once per plan, so each route (a reroute too) gets its own lookup and its own bound on tile reads; null: the graph's
+     * names alone.
+     */
+    val roadNames: (() -> RoadNameLookup?)? = null,
 ) : Router, JunctionSource {
     init {
         require(metric == DriveMetric.TIME || driveTurns) { "least fuel has no quick form: it plans on the drive search" }
@@ -1388,6 +1394,8 @@ class TileRouter(
         junctionSource: JunctionSource = this,
         /** T435: a joined route's join report. */
         join: RouteJoin? = null,
+        /** T476: the names of the ways the graph leaves unnamed, for the turn directions ([roadNames]'s, one per plan). */
+        names: RoadNameLookup? = roadNames?.invoke(),
     ): PlannedRoute {
         val pts = ArrayList<RoutePoint>()
         var ascent = 0.0
@@ -1447,7 +1455,7 @@ class TileRouter(
         return PlannedRoute(
             route, model.mode, distance, if (hasEle) ascent else null, if (hasEle) descent else null, time,
             TrackStats.profile(track, Router.PROFILE_SAMPLES), cost, steps.size, named(s), named(t), expanded, byClass, via, memory,
-            Directions.of(pts, model.mode, junctionSource), // T102; T435: a joined route's own junctions
+            Directions.of(pts, model.mode, junctionSource, names = names), // T102; T435: a joined route's own junctions; T476: names
             model.pace, // T164
             graded, // T276
             turns, if (turns != null) turnS else null, // T282
