@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T378, T396, T403, T408, T425, T429, T431, T430
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-avoided")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T480: route-avoided
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -960,6 +960,20 @@ assert ui.bw_work_section(_dump) == ["line Routes: ready for <area>", "routes ar
 assert ui.bw_work_section("") == []
 print("test_android_ui (T478): ok")
 # end T478
+
+
+# T485: the route-fit step in the routes half; the route ends read against the drawn elements.
+assert "route-fit" in ui.feature_half("routes") and "route-fit" not in ui.feature_half("map")
+_els = [{"name": "routesChip", "rectPx": [900, 100, 1060, 180], "state": "shown"}, {"name": "planningCard", "rectPx": [0, 1500, 1080, 2400], "state": "shown"},
+        {"name": "readoutStrip", "rectPx": [0, 1300, 600, 1400], "state": "hidden"}, {"name": "scaleBar", "rectPx": None, "state": "shown"}]
+assert ui.fit_ends_clear([[500, 600], [700, 1200]], _els, 1080, 2400, 20) == []
+assert ui.fit_ends_clear([[1000, 190], [500, 1350]], _els, 1080, 2400, 20) == ["start under routesChip at 1000,190 [900, 100, 1060, 180]"]  # the strip is hidden
+assert ui.fit_ends_clear([[500, 600], [500, 1490]], _els, 1080, 2400, 20)[0].startswith("end under planningCard")
+assert ui.fit_ends_clear([[-5, 600], [500, 900]], _els, 1080, 2400, 20) == ["start off the window at -5,600"]
+assert ui.fit_ends_clear(None, _els, 1080, 2400, 20) and ui.fit_ends_clear([[1, 1]], _els, 1080, 2400, 20)
+assert ui.rf_clearance([[500, 600], [1000, 190]], _els) == [580, 10] and ui.rf_clearance(None, _els) is None
+print("test_android_ui (T485): ok")
+# end T485
 
 # T480: the route-avoided step last in the routes half.
 assert ui.feature_half("routes")[-1] == "route-avoided" and "route-avoided" not in ui.feature_half("map")

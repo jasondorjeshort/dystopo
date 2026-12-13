@@ -652,8 +652,11 @@ object RouteSession {
         val pts = p.route.points
         if (pts.size < 2) return
         val cardTop = maxOf(BottomPanels.routeCardTop.value, CARD_MIN_DP)
-        val fit = io.github.jasondorjeshort.dystopo.app.CameraFit.fit(pts.map { it.lat to it.lon }, cardTop, FIT_MS) { lastFit = lastFit?.plus("paddingDropped" to true) } ?: return
-        lastFit = fit + mapOf("routeId" to p.route.id, "via" to via)
+        val fit = io.github.jasondorjeshort.dystopo.app.CameraFit.fit(
+            pts.map { it.lat to it.lon }, cardTop, FIT_MS, { lastFit = lastFit?.plus("paddingDropped" to true) },
+            { l -> lastFit = lastFit?.plus("landed" to l) }, // T485: where the camera landed, the ends' screen points with it
+        ) ?: return
+        lastFit = fit + mapOf("routeId" to p.route.id, "via" to via, "cardTopDp" to cardTop, "atMs" to System.currentTimeMillis())
     }
 
     /** T265: the card's Fit: the camera shows the whole route again (`GET /route` `lastFit.via` `fit`). Main thread. */

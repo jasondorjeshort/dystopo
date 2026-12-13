@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,9 @@ object StripLayout {
     /** T177: why the bar is not drawn when its switch is off. */
     const val OFF = "off"
 
+    /** T485: why the bar is not drawn while a route card is open and the phone is not moving ([StripHide]). */
+    const val ROUTE_PLANNING = "routePlanning"
+
     /**
      * `beside` (on the scale bar's line, to its right) or `above` (stacked over it when the line has no room). T177: the
      * choice is made on the bar's own width, which its templates fix for the settings, so it does not change with the
@@ -122,7 +126,17 @@ object StripLayout {
         if (plate != elevationPlatePx) elevationPlatePx = plate
     }
 
+    /** T485: the hide rule's reason while it holds ([StripHide]); a placement left from before it does not show the bar. */
+    @Volatile var heldBy: String? = null
+        private set
+
+    fun hold(reason: String?) {
+        heldBy = reason
+        if (reason != null) hide(reason)
+    }
+
     fun placed(where: String, maxWidth: Int, naturalWidth: Int = 0, besideRoom: Int = 0) {
+        heldBy?.let { hide(it); return }
         shown = true
         hiddenBecause = null
         placement = where
@@ -189,6 +203,16 @@ object StripLayout {
 
     /** T371: the bar's side of its exchange with the layout rule ([StripExchange]), cleared after each main-thread message. */
     internal val exchange = StripExchange { reset -> android.os.Handler(android.os.Looper.getMainLooper()).post(reset) }
+}
+
+/**
+ * T485 (the idea of 2026-12-10, item 3; pure, `StripHideTest`): while a route card is open ([routeCardOpen]: the card
+ * measured on screen) and the phone is not moving ([LiveReadout.moving]) the bar steps aside, so planning leaves the map
+ * more room and Fit more of it; it shows again as soon as the phone moves, or when the card closes. The reason
+ * ([StripLayout.ROUTE_PLANNING], `GET /readout` `hiddenBecause`), or null to draw the bar.
+ */
+object StripHide {
+    fun reason(routeCardOpen: Boolean, moving: Boolean): String? = if (routeCardOpen && !moving) StripLayout.ROUTE_PLANNING else null
 }
 
 /**
@@ -289,10 +313,12 @@ fun ReadoutStrip(night: Boolean) {
     var drawn by remember { mutableStateOf(Int.MAX_VALUE) } // T210: the entries the bar's measure kept ([DroppingFlow])
     var short by remember { mutableStateOf(false) } // T257: the course drawn as its point alone
     var mark by remember { mutableStateOf(false) } // T197
+    var moving by remember { mutableStateOf(LiveReadout.moving) } // T485: polled with the bar's values
     DisposableEffect(Unit) {
         LiveReadout.setComposed(true)
         onDispose {
             LiveReadout.setComposed(false)
+            StripLayout.hold(null) // T485
             StripLayout.hide(if (AppSettings.readoutBar) "notComposed" else StripLayout.OFF)
         }
     }
@@ -304,9 +330,14 @@ fun ReadoutStrip(night: Boolean) {
             markLabel = if (s?.markShown == true) io.github.jasondorjeshort.dystopo.readout.KnownHeights.markLabel(s.readout.barometer.pinnedName) else null
             mark = s?.markShown == true // T197
             if (!mark) StripLayout.markBoundsPx = null
+            moving = LiveReadout.moving // T485
             Foreground.delay(REFRESH_MS)
         }
     }
+    // T485: a route card open and the phone not moving: the bar steps aside (nothing composed, so the layout rule frees its room).
+    val held = StripHide.reason(BottomPanels.routeCardTop > 0.dp, moving)
+    SideEffect { if (StripLayout.heldBy != held) StripLayout.hold(held) }
+    if (held != null) return
     if (items.isEmpty()) return
     val ink = if (night) NightInk else Ink
     val muted = if (night) NightMuted else Muted

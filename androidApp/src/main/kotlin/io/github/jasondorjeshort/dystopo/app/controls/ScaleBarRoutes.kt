@@ -35,7 +35,8 @@ import io.github.jasondorjeshort.dystopo.app.Response
  *
  * T161, the live readout's strip on the bar's line ([io.github.jasondorjeshort.dystopo.app.readout.LiveReadout]):
  * - `GET /readout`: what the strip draws and why: `shown`, `hiddenBecause` (`notComposed`, T239 the layout rule's `yieldOrder` or
- *   `noRoom`, T177 `off` with the bar switch off; only every entry off leaves `drawn` empty), T177's `bar`
+ *   `noRoom`, T177 `off` with the bar switch off, T485 `routePlanning` while a route card is open and the phone is not
+ *   moving; only every entry off leaves `drawn` empty), T485 `moving` (the still rule's decision that rule reads), T177's `bar`
  *   (`on`, `window` with `s` and `label`, `windowFilledS`, `bothUnits`, and `fields` in drawn order: `entry`, `state`
  *   `value`, `zero` or `dash`, `text` as drawn, `other` in both-units mode, `caption`, `dimmed`), the `activity`
  *   (T172's remembered one) and `units`, `options` per entry (`shown=1;pace=0;damping=medium;pm=0;knots=0`, `barometer`,

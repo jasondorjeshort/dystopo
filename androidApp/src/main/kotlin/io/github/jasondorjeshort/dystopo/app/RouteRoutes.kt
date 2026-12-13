@@ -126,6 +126,8 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  * T479: `POST /route/card?expanded=1|0` is the card's More or Less (compact again also closes the directions); `ui.layout.card`
  * in `GET /route` has `expanded`, `compact` (as drawn; null with no card), the drawn `actions` ids, `dragPx` (the card's top,
  * where a drag up expands it) and `columnFolded` (the left column folded to the search box while a card shows).
+ * T485: `ui.layout.card.lastFitTap` (`folded` when the card's Fit folded the expanded card first, `freeBandPx`, `atMs`);
+ * `ui.lastFit` adds `cardTopDp`, `atMs` and `landed` once the camera stops (with `endsPx`, the route's ends on the screen).
  * T276, the route's kind ([io.github.jasondorjeshort.dystopo.routing.TripKinds]): `POST /route` takes `kind=everyday|backcountry`
  * with `mode=hike` (a tapped Walk or Hike: reason `tap`, held through re-plans until Clear or a new route); without it the
  * route on foot is guessed from its share in town (reason `share`, or `unknown` when the share is not known: Hike). `ui`

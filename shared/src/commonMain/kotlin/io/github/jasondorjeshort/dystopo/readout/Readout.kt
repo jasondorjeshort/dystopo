@@ -485,6 +485,8 @@ class ReadoutEstimator(
     private val fixes = ArrayDeque<Sample>()
     private val baro = ArrayDeque<Pair<Long, Double>>()
     private var moving = false
+    /** T485: moving by the still rule's hysteresis ([ReadoutTuning.still]; the speed's dash reads the same flag). */
+    val isMoving: Boolean get() = moving
     private var movingSinceMs = Long.MIN_VALUE
     private var lastCourse: Double? = null
     private var lastCourseSigma: Double? = null
