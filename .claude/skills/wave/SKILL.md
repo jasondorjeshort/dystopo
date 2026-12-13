@@ -68,7 +68,10 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
    Later and the open findings; one line each: value, readiness, rough cost. **Fill to size:** seeds
    first, then the best-ranked candidates until the wave reaches what step 4 (ADR 0048) and the
    usage gate allow; a candidate sharing files or a mechanism with a seed is favoured only when the
-   Owns lines stay disjoint. **Record:** the wave paragraph names the theme and why, the seeds, and
+   Owns lines stay disjoint. A wave is sized at 15 points or more in the allowance's units (the owner,
+   2026-12-13: "Sizing waves to 15+ points is good"); there is no upper size to keep under, so a wave
+   grows past that when its seeds need it or a candidate fits the theme ("we don't have a problem
+   with waves being too big, really"), bounded only by step 4 and the usage gate. **Record:** the wave paragraph names the theme and why, the seeds, and
    the two or three strongest candidates left out, with one reason each.
 2. Write the wave in `docs/TASKS.md`: per task a Goal, an **Owns:** line, a **Done when:** line
    and, where two tasks share a mechanism behind disjoint Owns lines (a hook, a cache, a format, an
