@@ -256,6 +256,9 @@ class HelpRegistryTest {
             // T479: the compact route card's approximate line and the chips' ? on a drive.
             "route.approximate", "route.drive",
             // end T479
+            // T480: the expanded route card's line naming the closed road a route avoided.
+            "route.avoided",
+            // end T480
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])
