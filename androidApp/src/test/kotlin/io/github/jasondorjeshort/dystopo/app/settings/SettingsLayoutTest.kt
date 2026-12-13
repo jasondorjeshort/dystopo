@@ -6,7 +6,9 @@ import io.github.jasondorjeshort.dystopo.maplibre.JsonWriter
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
 import kotlin.test.Test
+import io.github.jasondorjeshort.dystopo.horizon.SkyView
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -230,8 +232,66 @@ class SettingsLayoutTest {
         SettingsUi.visible = false
         assertNull(SettingsUi.group)
         SettingsUi.visible = true
-        assertNull(SettingsRoutes.layout()["group"], "the Settings chip opens the list")
+        assertNull(SettingsRoutes.layout()["group"], "the Settings gear opens the list")
         SettingsUi.visible = false
+    }
+
+    // T470: Settings is a screen opened from a gear on each view.
+
+    /** Choice (4): the gear opens the list from the map and, from a sky view, the page holding the sky views' rows. */
+    @Test
+    fun theGearOpensTheListFromTheMapAndTheSkyViewsRowsFromASkyView() {
+        assertNull(io.github.jasondorjeshort.dystopo.app.SettingsOrigin.pageFor(SkyView.MAP))
+        for (v in listOf(SkyView.HORIZON, SkyView.PANORAMA, SkyView.LIST)) {
+            val page = io.github.jasondorjeshort.dystopo.app.SettingsOrigin.pageFor(v)
+            assertEquals(SettingsGroup.NAVIGATION, page, "$v")
+            assertTrue(
+                SettingsLayout.rows(page!!).containsAll(listOf(SettingsRow.GNSS_STATUS, SettingsRow.SKY_PLOT, SettingsRow.SKY_RANGE, SettingsRow.PANORAMA_STEERING)),
+                "the page the gear on $v opens holds the sky views' rows",
+            )
+        }
+    }
+
+    /** Back from the page the gear opened closes Settings (its origin reported); from a page the list opened, to the list first. */
+    @Test
+    fun backClosesFromThePageItOpenedOnAndGoesToTheListFromAPageTheListOpened() {
+        SettingsUi.openFrom(SkyView.PANORAMA)
+        assertEquals("panorama", SettingsRoutes.layout()["origin"])
+        assertEquals("navigation", SettingsRoutes.layout()["group"])
+        SettingsUi.back(wide = false)
+        assertFalse(SettingsUi.visible, "Back from the page the gear opened shows the view again")
+        assertEquals("panorama", SettingsRoutes.layout()["origin"])
+        SettingsUi.openFrom(SkyView.MAP)
+        assertEquals("map", SettingsRoutes.layout()["origin"])
+        assertNull(SettingsUi.group)
+        SettingsUi.showPage(SettingsGroup.DATA)
+        SettingsUi.back(wide = false)
+        assertTrue(SettingsUi.visible)
+        assertNull(SettingsUi.group, "Back from a page the list opened goes to the list")
+        SettingsUi.showPage(SettingsGroup.DATA)
+        SettingsUi.back(wide = true)
+        assertFalse(SettingsUi.visible, "two panes: Back closes")
+    }
+
+    /** A screen Settings opens (Storage, Offline maps, Sync status, Share) returns to Settings, on the same page, on Back. */
+    @Test
+    fun aScreenSettingsOpensReturnsToItsPageOnBack() {
+        SettingsUi.open(SettingsGroup.DATA, SkyView.LIST)
+        var opened = false
+        SettingsUi.leave { opened = true }
+        assertTrue(opened)
+        assertFalse(SettingsUi.visible)
+        assertEquals(true, SettingsRoutes.layout()["behind"])
+        assertTrue(SettingsUi.returnFromScreen())
+        assertTrue(SettingsUi.visible)
+        assertEquals(SettingsGroup.DATA, SettingsUi.group)
+        assertEquals("list", SettingsRoutes.layout()["origin"])
+        assertEquals(false, SettingsRoutes.layout()["behind"])
+        assertFalse(SettingsUi.returnFromScreen(), "with nothing waiting, Back on a screen leaves Settings as it is")
+        SettingsUi.leave { }
+        SettingsUi.forgetBehind() // the screen closed another way than Back
+        assertFalse(SettingsUi.returnFromScreen())
+        assertFalse(SettingsUi.visible)
     }
 }
 

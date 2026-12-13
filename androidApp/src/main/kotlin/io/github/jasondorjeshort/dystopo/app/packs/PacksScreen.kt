@@ -139,7 +139,7 @@ private val Line = Color(0xFFE2D8C6)
 private val Bad = Color(0xFFB0302A)
 
 /**
- * The map's way to the offline maps: the "Offline maps" chip beside Settings, and when open the one list (T235, ADR 0056 B1b),
+ * The map's way to the offline maps: the "Offline maps" chip beside the Settings gear (T470), and when open the one list (T235, ADR 0056 B1b),
  * full screen when it opens, and at [PacksUi.CATALOG_SHEET] of the window, the map with the outlines above it, while the
  * server's catalog is open or after Show on map. Drawn over the map by one line in MainActivity's map screen.
  */
@@ -160,14 +160,16 @@ fun PacksOverlay() {
                             with(density) { c.positionInRoot().x.toDp() }.let { if (it != io.github.jasondorjeshort.dystopo.app.TopChips.topRowLeft) io.github.jasondorjeshort.dystopo.app.TopChips.topRowLeft = it }
                         },
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Chip(Screens.SETTINGS) { io.github.jasondorjeshort.dystopo.app.SettingsUi.visible = !io.github.jasondorjeshort.dystopo.app.SettingsUi.visible }
+                        // T470: the gear (content description "Settings") in place of the Settings chip; Settings is a screen of its own
+                        io.github.jasondorjeshort.dystopo.app.SettingsGear(io.github.jasondorjeshort.dystopo.horizon.SkyView.MAP)
                         Chip(Screens.OFFLINE_MAPS) { PacksUi.visible = true }
                     }
                 }
             }
         } else if (AreaPicker.mode != AreaPicker.Mode.Countries) { // the country list is a sheet of its own (`areas/AreasScreen.kt`)
-            BackHandler { PacksUi.visible = false }
+            BackHandler { PacksUi.visible = false; io.github.jasondorjeshort.dystopo.app.SettingsUi.returnFromScreen() } // T470: back to Settings when it opened this
             OfflineMapsScreen(PackManager.get()) { PacksUi.visible = false }
         }
     }

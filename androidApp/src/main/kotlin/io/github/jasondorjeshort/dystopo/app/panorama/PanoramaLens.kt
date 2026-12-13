@@ -66,6 +66,7 @@ internal fun LensOverlays(plotW: Dp, plotH: Dp, switchBox: RimBox?, arrow: OffVi
             place = plate(Item.PLACE), picked = plate(Item.PICKED), hint = plate(Item.HINT),
             credit = plate(Item.CREDIT), correction = plate(Item.CORRECTION),
             arrow = arrow?.let { a -> plate(Item.ARROW)?.let { PanoramaOverlays.Arrow(a.side, a.x, a.y, it) } },
+            settings = plate(Item.SETTINGS), // T470: the gear
         )
         val l = PanoramaOverlays.place(input)
         if (PanoramaUi.overlays != l) PanoramaUi.overlays = l

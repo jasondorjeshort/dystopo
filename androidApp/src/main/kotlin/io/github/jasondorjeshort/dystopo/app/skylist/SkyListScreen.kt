@@ -205,7 +205,9 @@ fun SkyListScreen() {
             val hr = h ?: work?.reason?.let { Gnss.HorizonState(pos!!.first, pos.second, null, it, null, null, 0) }
             Column(Modifier.fillMaxSize()) {
                 PlaceRow(place, moved, pal, night)
-                SkyViewHeading(SkyListStrings.TITLE, help = "list.view", pal = pal)
+                SkyViewHeading(SkyListStrings.TITLE, help = "list.view", pal = pal) { // T470: the Settings gear at the heading's end, the view's top right
+                    io.github.jasondorjeshort.dystopo.app.SettingsGear(SkyView.LIST, ink = pal.ink, plate = pal.card, edge = pal.line)
+                }
                 picked?.let { PickedPeak(it, pal, units) }
                 Column(
                     Modifier.weight(1f).fillMaxWidth()

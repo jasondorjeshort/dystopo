@@ -78,7 +78,7 @@ object StorageUi {
 @Composable
 fun StorageScreen() {
     if (!StorageUi.visible) return
-    BackHandler { StorageUi.visible = false }
+    BackHandler { StorageUi.visible = false; io.github.jasondorjeshort.dystopo.app.SettingsUi.returnFromScreen() } // T470: back to Settings when it opened this
     var info by remember { mutableStateOf<Map<String, Any?>?>(null) }
     LaunchedEffect(StorageUi.revision) {
         while (true) {

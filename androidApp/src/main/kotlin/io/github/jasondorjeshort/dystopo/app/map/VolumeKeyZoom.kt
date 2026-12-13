@@ -75,7 +75,7 @@ object VolumeKeyZoom {
     /** What is in front now (main thread: Compose state of the sky views, Settings and the sheets). */
     fun front(): Front = Front(
         view = if (io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi.open) io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi.view else SkyView.MAP,
-        settingsOpen = io.github.jasondorjeshort.dystopo.app.SettingsUi.visible,
+        settingsOpen = io.github.jasondorjeshort.dystopo.app.SettingsUi.visible || io.github.jasondorjeshort.dystopo.app.SettingsUi.behind, // T470: or waiting behind a screen it opened
         sheetOpen = io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible ||
             io.github.jasondorjeshort.dystopo.app.sync.SyncUi.visible ||
             io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen ||

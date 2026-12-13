@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app
 
 import io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup
 import io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout
+import io.github.jasondorjeshort.dystopo.horizon.SkyView
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreStyle
 import io.github.jasondorjeshort.dystopo.maplibre.MapOptions
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -118,30 +119,46 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   `GET /areas/refresh` and `GET /storage` › `refresh` show them with the day's count. end T443d
  *   T248: the keys with one stored value each are the registry's ([AppSettings.PLAIN], one line per setting: parsed,
  *   refused, stored, reported and synced from that line); the others are [COMPOSITE_KEYS], each with its code here.
- * - `POST /settings/ui?open=1|0`: opens or closes the settings sheet ([SettingsSheet]); opening keeps the page shown.
- * - T103 `GET /settings/layout`: the sheet's groups in list order ([io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup]:
+ * - `POST /settings/ui?open=1|0`: opens or closes the Settings screen ([SettingsScreen]); opening keeps the page shown.
+ *   T470: `origin=map|horizon|panorama|list` puts that view in front first (as `POST /horizon/switch` does) and opens
+ *   Settings from it; the answer has `open` and `origin` (the view Settings was opened from, as `GET /settings/layout`).
+ * - T103 `GET /settings/layout`: the screen's groups in list order ([io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup]:
  *   `id`, `title`, `summary`), each with its rows in page order (`id`, `label` as drawn, `drawnBy`: the composable
  *   that draws it, `since`: the task that added it); `serverGroup` (the group with the server field, which the
  *   first-run card's Settings link opens), and what is shown now: `open`, `group` (null: the list), `twoPane` (null
- *   until the sheet was drawn once).
- * - T103 `POST /settings/open?group=data|map|display|navigation|sync|about|list`: opens the sheet on that group's page
+ *   until the screen was drawn once); T470: `origin` (the view it was opened from, which Back and Close show again:
+ *   `map`, `horizon`, `panorama` or `list`) and `behind` (true while a screen it opened, Storage, Offline maps, Sync
+ *   status or Share, is in front and Back there returns to Settings).
+ * - T103 `POST /settings/open?group=data|map|display|navigation|sync|about|list`: opens the screen on that group's page
  *   (`list` or no `group`: the list of groups), for tours and screenshots; an unknown group is a 400 naming the ids.
+ *   T470: `origin=map|horizon|panorama|list` as above; with an origin and no `group` it opens the page the gear on that
+ *   view opens (the list from the map, Navigation and tracking from a sky view). The answer adds `origin`.
  */
 class SettingsRoutes(private val app: DystopoApp) {
     /** The response for `/settings`, or null for any other path. */
     fun handle(r: Request): Response? {
         if (r.path == "/settings/ui" && r.method == "POST") {
-            // Opens (open=1, default) or closes (open=0) the settings sheet, for screenshots.
-            app.map.onMain { SettingsUi.visible = r.query["open"] != "0" }
-            return Response.json(mapOf("open" to (r.query["open"] != "0")))
+            // Opens (open=1, default) or closes (open=0) the Settings screen, for screenshots; T470: from the view `origin` names.
+            val open = r.query["open"] != "0"
+            val origin = r.query["origin"]?.let { SkyView.of(it.trim()) ?: return badOrigin(it) }
+            if (open && origin != null) front(origin)
+            app.map.onMain { SettingsUi.visible = open }
+            return Response.json(mapOf("open" to open, "origin" to SettingsUi.origin.key))
         }
         if (r.path == "/settings/layout" && r.method == "GET") return Response.json(layout())
         if (r.path == "/settings/open" && r.method == "POST") {
             val id = r.query["group"]?.trim().orEmpty()
             val group = if (id.isEmpty() || id == "list") null else SettingsGroup.byId(id)
                 ?: return Response.json(mapOf("error" to "group must be one of ${SettingsGroup.entries.map { it.id } + "list"} (got $id)"), 400)
-            app.map.onMain { SettingsUi.open(group) }
-            return Response.json(SettingsLayout.json(open = true, group = group, twoPane = SettingsUi.twoPane) + mapOf("rows" to group?.let { g -> SettingsLayout.rows(g).map { it.label } }))
+            // T470: from the view `origin` names, on the page its gear opens when no group is named.
+            val origin = r.query["origin"]?.let { SkyView.of(it.trim()) ?: return badOrigin(it) }
+            val page = if (origin != null && id.isEmpty()) SettingsOrigin.pageFor(origin) else group
+            if (origin != null) front(origin)
+            app.map.onMain { if (origin != null) SettingsUi.open(page, origin) else SettingsUi.open(page) }
+            return Response.json(
+                SettingsLayout.json(open = true, group = page, twoPane = SettingsUi.twoPane) +
+                    mapOf("rows" to page?.let { g -> SettingsLayout.rows(g).map { it.label } }, "origin" to SettingsUi.origin.key),
+            )
         }
         if (r.path != "/settings") return null
         return when (r.method) {
@@ -149,6 +166,18 @@ class SettingsRoutes(private val app: DystopoApp) {
             "POST" -> post(r)
             else -> Response.json(mapOf("error" to "GET or POST"), 405)
         }
+    }
+
+    /** T470: a 400 for an `origin` that names no view. */
+    private fun badOrigin(got: String) = Response.json(mapOf("error" to "origin must be one of ${SkyView.entries.map { it.key }} (got $got)"), 400)
+
+    /** T470: [view] in front (the switch's own act), waited for up to 10 s as `POST /horizon/switch` waits. */
+    private fun front(view: SkyView) {
+        if (app.map.onMain { io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.showing } == view) return
+        app.map.onMain { io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.select(view) }
+        val until = android.os.SystemClock.elapsedRealtime() + 10_000
+        while (app.map.onMain { io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.showing } != view && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+        Thread.sleep(800)
     }
 
     private fun post(r: Request): Response {
@@ -331,8 +360,9 @@ class SettingsRoutes(private val app: DystopoApp) {
         fun withTracking(request: Parsed.Ok, trackingOn: Boolean): Parsed.Ok =
             if (request[AppSettings.MAP_FLIGHTS] == true && request[AppSettings.AIRCRAFT] == null && !trackingOn) request.and(AppSettings.AIRCRAFT, true) else request
 
-        /** T103: `GET /settings/layout` ([SettingsLayout.json] with what the sheet shows now). */
-        fun layout(): Map<String, Any?> = SettingsLayout.json(SettingsUi.visible, SettingsUi.group, SettingsUi.twoPane, AppSettings.cacheBudgetMb)
+        /** T103: `GET /settings/layout` ([SettingsLayout.json] with what the screen shows now; T470: `origin` and `behind`). */
+        fun layout(): Map<String, Any?> = SettingsLayout.json(SettingsUi.visible, SettingsUi.group, SettingsUi.twoPane, AppSettings.cacheBudgetMb) +
+            mapOf("origin" to SettingsUi.origin.key, "behind" to SettingsUi.behind)
 
         /** T41: cache caps in MB, within [AppSettings.CACHE_MB_RANGE] (T115: `pinnedCacheMb` within [AppSettings.PINNED_CACHE_MB_RANGE]; declared before [KEYS], which uses it). */
         val CACHE_KEYS = setOf("onlineCacheMb", "contourCacheMb", "pinnedCacheMb") // T91: pinnedCacheMb

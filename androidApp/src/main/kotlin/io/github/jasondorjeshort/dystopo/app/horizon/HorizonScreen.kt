@@ -450,6 +450,11 @@ fun HorizonScreen() {
                         // T312: the flights' tails and dots, then the names in two passes (peaks as before, flights around them).
                         over = { g -> drawNames(g, peaks, picked, selected, sunDay, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty()) },
                     )
+                    // T470: the Settings gear upright in the square's upper right corner (outside the circle), the view's top right.
+                    if (!landscape) io.github.jasondorjeshort.dystopo.app.SettingsGear(
+                        io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON, Modifier.align(Alignment.TopEnd).padding(6.dp),
+                        ink = pal.ink, plate = pal.card, edge = pal.line,
+                    )
                     // T312: the feed's credit while the Flights layer draws, in the square's lower left corner (outside the circle).
                     flights?.let { f ->
                         BasicText(
@@ -468,7 +473,10 @@ fun HorizonScreen() {
                     PlaceRow(place, moved, pal, night)
                     // The heading stays while the rest scrolls: the title and its help. T325: no Close (the owner, 2026-11-21): the
                     // switch's "Map" and Back are the ways out.
-                    SkyViewHeading(HorizonText.TITLE, help = "horizon.view", pal = pal)
+                    // T470: on its side the pane's top is the view's top right: the Settings gear at the heading's end.
+                    SkyViewHeading(HorizonText.TITLE, help = "horizon.view", pal = pal) {
+                        if (landscape) io.github.jasondorjeshort.dystopo.app.SettingsGear(io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON, ink = pal.ink, plate = pal.card, edge = pal.line)
+                    }
                     picked?.let { p -> PickedPeak(p, pal, units) }
                     Column(
                         // T344 (T325's follow-up: the Sky plot row passed under the switch mid-scroll): the viewport ends above
