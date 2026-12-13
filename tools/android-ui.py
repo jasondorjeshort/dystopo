@@ -9011,15 +9011,9 @@ def route_build_notified_step(dev, args):
             return fail(f"POST /areas/download: {code} {started}")
         # a graph left by an earlier run's area of the same id (removed areas' graphs are swept lazily) would be current: drop it
         srv.call("POST", f"/areas/fixture/graph-stale?id={area}")
-        deadline = time.time() + 600
-        while time.time() < deadline:
-            _, dl = srv.call("GET", "/areas/download")
-            if (dl or {}).get("id") == area and (dl or {}).get("state") in ("done", "partial", "failed", "refused", "cancelled"):
-                break
-            time.sleep(2)
-        out["download"] = {k: (dl or {}).get(k) for k in ("state", "planned", "done", "error")}
-        if (dl or {}).get("state") != "done":
-            return fail(f"the rainier download did not end done: {out['download']}", **out)
+        failed = wait_download_step(dev, srv, area, "route-build-notified", out)
+        if failed:
+            return failed
 
         def row_frame(_b):
             srv.call("POST", f"/areas/ui?open=1&detail=area:{area}")
@@ -10002,22 +9996,16 @@ def background_work_step(dev, args):
         if pack:
             srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
         srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+        srv.call("DELETE", "/areas/download")  # T489: a download still running from an earlier step would answer 409 'already running'
         code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(BW_NAME)}", timeout=120)
         area = ((started or {}).get("download") or {}).get("id")
         if code not in (200, 202) or not area:
             return fail(f"POST /areas/download: {code} {started}")
         # a graph left by an earlier area of the same id (T473's step: removed areas' graphs are swept lazily) would be current
         srv.call("POST", f"/areas/fixture/graph-stale?id={area}")
-        deadline = time.time() + 600
-        dl = {}
-        while time.time() < deadline:
-            _, dl = srv.call("GET", "/areas/download")
-            if (dl or {}).get("id") == area and (dl or {}).get("state") in ("done", "partial", "failed", "refused", "cancelled"):
-                break
-            time.sleep(2)
-        out["download"] = {k: (dl or {}).get(k) for k in ("state", "planned", "done", "error")}
-        if (dl or {}).get("state") != "done":
-            return fail(f"the rainier download did not end done: {out['download']}", **out)
+        failed = wait_download_step(dev, srv, area, "background-work", out)
+        if failed:
+            return failed
         w = _rb_watch(dev, srv, timeout=300)  # the download's own build (T473)
         out["firstBuild"] = w["last"]
         if w["last"].get("state") != "done" or w["last"].get("area") != area:
@@ -10415,6 +10403,63 @@ def route_avoided_step(dev, args):
     png = out["frames"].get("line")
     return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T480
+
+
+# T489
+# --- features: the download poll waits through a resumable partial ---------------------------------------------------------
+# The app ends a stalled or paused download `partial` and resumes it on its own (AreaDownload.kt's stall rule, ResumeCheck.kt), so
+# `partial` is final only when `done` has not grown for DL_PARTIAL_STALL_S. done, failed, refused and cancelled end the poll at once.
+DL_FINAL = ("done", "failed", "refused", "cancelled")
+DL_PARTIAL_STALL_S = 90
+
+
+def wait_download(call, area, timeout_s=600, stall_s=DL_PARTIAL_STALL_S, poll_s=2, clock=time.time, sleep=time.sleep):
+    """Poll GET /areas/download (call(method, path) -> (code, json)) for `area` until a final state or the deadline. Returns
+    (dl, ended): ended is "done", "failed", "refused", "cancelled", "partial" (no growth of `done` for stall_s) or "timeout"."""
+    deadline = clock() + timeout_s
+    dl = {}
+    best, since = None, clock()
+    while clock() < deadline:
+        _, dl = call("GET", "/areas/download")
+        dl = dl or {}
+        if dl.get("id") == area:
+            state = dl.get("state")
+            if state in DL_FINAL:
+                return dl, state
+            done = dl.get("done") or 0
+            if state != "partial" or best is None or done > best:
+                since = clock()  # running, or a partial that grew: the app is resuming it
+            best = done if best is None else max(best, done)
+            if state == "partial" and clock() - since >= stall_s:
+                return dl, "partial"
+        sleep(poll_s)
+    return dl, "timeout"
+
+
+def download_failure(dev, call, dl, out_dir, name):
+    """On a download that did not end done: the whole /areas/download JSON (stalled, stalledByNetwork, pausedBy, lastUnavailable)
+    printed and logcat -d saved beside the part's files. Returns the saved path."""
+    print(f"[ui] {name}: /areas/download: {json.dumps(dl, sort_keys=True)}", file=sys.stderr)
+    path = os.path.join(out_dir, f"{name}-logcat.txt")
+    try:
+        with open(path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(dev.shell("logcat", "-d", check_ok=False) or "")
+    except OSError as e:
+        print(f"[ui] {name}: logcat not saved: {e}", file=sys.stderr)
+    return path
+
+
+def wait_download_step(dev, srv, area, name, out):
+    """The steps' call: wait, record out["download"], and return a failure dict (or None when done)."""
+    dl, ended = wait_download(srv.call, area)
+    out["download"] = {k: (dl or {}).get(k) for k in ("state", "planned", "done", "error")}
+    if ended == "done":
+        return None
+    out["download"]["ended"] = ended
+    out["downloadJson"] = dl
+    out["logcat"] = download_failure(dev, srv.call, dl, dev.out, name)
+    return fail(f"the rainier download did not end done: {out['download']}", **out)
+# end T489
 
 
 if __name__ == "__main__":
