@@ -416,7 +416,7 @@ fun OnlineOverlay() {
     val cramped = side && cfg.fontScale >= CRAMPED_FONT_SCALE
     OnlineChip.cramped = cramped
     val u = ui
-    if (u == null || u.hidden) {
+    if (u == null || u.hidden || io.github.jasondorjeshort.dystopo.app.routing.RouteCardUi.columnFolded) { // T479: folded under a route card
         OnlineChip.cardPx = null
         return io.github.jasondorjeshort.dystopo.app.MapInsets.onlineChipsHidden() // T57
     }

@@ -370,7 +370,10 @@ fun SearchOverlay() {
             // near the view, its name on the offer; far from it, a row says where it is, with Show and Clear. T475: where the phone
             // already holds the circle the offer would open, a muted line in its place ([SearchUi.offer] decides).
             val offer = ui.offer
-            ui.selected?.takeIf { !ui.open }?.hit?.entry?.let { e ->
+            // T479: while a route card shows the column folds to the box (and its results): the offer, the status line and the
+            // Offline maps link come back when the card closes (`GET /route` `ui.layout.card.columnFolded`).
+            val folded = io.github.jasondorjeshort.dystopo.app.routing.RouteCardUi.columnFolded
+            ui.selected?.takeIf { !ui.open && !folded }?.hit?.entry?.let { e ->
                 if (offer == SearchUi.Offer.HELD) BasicText(
                     AROUND_HELD,
                     Modifier.background(Paper, RoundedCornerShape(8.dp)).padding(8.dp, 5.dp),
@@ -403,9 +406,9 @@ fun SearchOverlay() {
                     }
                 }
             }
-            ui.status?.let { BasicText(it, Modifier.background(Paper, RoundedCornerShape(8.dp)).padding(8.dp, 4.dp), style = TextStyle(color = Accent, fontSize = 12.sp)) }
+            ui.status?.takeIf { !folded }?.let { BasicText(it, Modifier.background(Paper, RoundedCornerShape(8.dp)).padding(8.dp, 4.dp), style = TextStyle(color = Accent, fontSize = 12.sp)) }
             // T255: over a view with map tiles only, the way to an offline map, and what search and routes need.
-            if (ui.coverage == MapCoverage.TILES_ONLY && ui.status == SEARCH_TILES_ONLY) {
+            if (!folded && ui.coverage == MapCoverage.TILES_ONLY && ui.status == SEARCH_TILES_ONLY) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OfflineMapsLink { focus.clearFocus(); ui.open = false }
                     io.github.jasondorjeshort.dystopo.app.help.HelpIcon("search.offlineMap")

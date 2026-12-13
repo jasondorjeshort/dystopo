@@ -718,12 +718,14 @@ def scr_route(c):
     pin_clock(c)
     plan_route(c.srv)
     c.srv.ok("POST", "/route/details?open=0")
+    c.srv.ok("POST", "/route/card?expanded=1")  # T479: the card's rest (From, To, the directions, Trip details); compact: route-card-compact
 
 
 def scr_route_details(c):
     pin_clock(c)
     plan_route(c.srv)
     c.srv.ok("POST", "/route/details?open=1")
+    c.srv.ok("POST", "/route/card?expanded=1")  # T479
     c.best_start = wait_best_start(c)
 
 
@@ -2181,6 +2183,19 @@ def end_area_refresh_waiting(c):
 SCREENS = SCREENS + [("storage-refresh", scr_storage_refresh, end_storage_refresh, "screen"),
                      ("area-refresh-waiting", scr_area_refresh_waiting, end_area_refresh_waiting, "screen")]
 # end T443d
+
+
+# T479: the route card as it opens, compact (the headline, the chips with their ?, Go, Save and More), the left column folded
+# to the search box; the same route as the route screens (Paradise to Panorama Point, the clock pinned).
+def scr_route_card_compact(c):
+    pin_clock(c)
+    plan_route(c.srv)
+    c.srv.ok("POST", "/route/card?expanded=0")
+    time.sleep(1.0)
+
+
+SCREENS = SCREENS + [("route-card-compact", scr_route_card_compact, unpin_clock, "map")]
+# end T479
 
 
 def find_node(sem, pred):

@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import io.github.jasondorjeshort.dystopo.app.tracking.NameBar
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -167,6 +169,7 @@ object BottomPanels {
         // T212: the band, the scale bar's line left above the card, and the card's fixed header, scrolling body and actions.
         "routeCardBandDp" to routeCardBandDp, "mapRowReservedDp" to mapRowReservedDp, "mapRowKept" to mapRowKept,
         "routeCard" to routeCard.json(),
+        "card" to RouteCardUi.json(), // T479: compact or expanded, the actions drawn, the drag area, the left column folded
         "trackPanelsBottomDp" to trackPanelsBottom.value, "trackPanelsTopDp" to trackPanelsTop.value,
         // The panels overlap the card when their bottom edge is below the card's top edge (and both show).
         "overlap" to (routeCardTop > 0.dp && trackPanelsTop > trackPanelsBottom && trackPanelsBottom < routeCardTop),
@@ -409,6 +412,9 @@ fun fromWindowBottom(c: LayoutCoordinates, density: androidx.compose.ui.unit.Den
  * actions, inside the card: the app has no popup windows, and `/screenshot?mode=window` and the tools' taps see this one.
  * The file-only Save of `files/routes/` left the card (`POST /route/save`, `GET /route/saved` and the navigation key stay).
  * The water and terrain lines say they are working until their answer ([WorkingLine]).
+ *
+ * T479: while it plans or shows a route the card opens compact and More or a drag up on its top shows the rest
+ * ([RouteCardLayout], [RouteCardUi], [CardTop]); the drive notice is behind the chips' ? on a drive.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -445,6 +451,8 @@ fun RouteControls() {
             BottomPanels.routeCardTopFromWindowTopDp = 0f; BottomPanels.routeCardCapDp = 0f; BottomPanels.routeCardScrollMaxPx = 0; BottomPanels.routeCardScrollPx = 0 // T192
             BottomPanels.routeCardBandDp = 0f; BottomPanels.mapRowReservedDp = 0f // T212
             BottomPanels.routeCardHeadline = null // T217
+            if (RouteCardUi.expanded) RouteCardUi.expanded = false // T479: the next card opens compact
+            RouteCardUi.hidden()
         }
         return
     }
@@ -512,6 +520,11 @@ fun RouteControls() {
             androidx.compose.runtime.snapshotFlow { upper.value to upper.maxValue }.collect { (v, m) -> BottomPanels.routeCardScrollPx = v; BottomPanels.routeCardScrollMaxPx = m }
         }
         val plan = RouteSession.plan
+        // T479: the card opens compact (the headline, one line for the approximate middle, the chips, Go and Save); More, or a
+        // drag up on its top, shows the rest; Less, or a drag down, folds it again. Open directions keep it open.
+        val compact = RouteCardLayout.compact(phase, RouteCardUi.expanded, RouteSession.directionsOpen)
+        // A new route starts from a phase without the compact form (start set, choosing the start, waiting): it opens compact.
+        if (!RouteCardLayout.hasCompact(phase) && phase != "failed") SideEffect { if (RouteCardUi.expanded) RouteCardUi.expanded = false }
         CappedCard(
             cap = (cap - padV * 2).coerceAtLeast(0.dp), layout = card, scroll = upper, description = ROUTE_DETAILS, paper = PaperOpaque, spacing = 6.dp,
             // T49: above the credit line (its measured top); the track panels stack above this card.
@@ -525,7 +538,7 @@ fun RouteControls() {
                     BottomPanels.routeCardTopFromWindowTopDp = with(density) { c.positionInRoot().y.toDp().value }
                 }
                 .background(Paper, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = padV),
-            header = {
+            header = { CardTop(phase) {
                 val title = when (phase) {
                     "start" -> "Route: start set"
                     "planning" -> "Route: planning"
@@ -544,21 +557,30 @@ fun RouteControls() {
                     SideEffect { BottomPanels.routeCardHeadline = null }
                     BasicText(title, style = TextStyle(color = Orange, fontSize = 13.sp, fontWeight = FontWeight.Bold))
                 }
-            },
+            } },
             body = {
                 if (plan != null && phase == "route") {
-                    // T164: whose pace the time is ("Based on your last 5 hikes", or a typical pace); a refit when the tracks changed.
-                    // T184: with a range, the range first ("4:10 to 4:50, based on your last 5 hikes").
-                    PaceSettings.secondLine(plan)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
-                    // T285: least fuel against least time ("about 33 % less fuel than the least-time route, 1 min longer"), or a
-                    // server's least-time plan said so; nothing while the second plan runs (the card never waits for it).
-                    RouteSession.fuel?.takeIf { it.planId == plan.route.id }?.comparison?.line?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
-                    // T448 (ADR 0073): a route across the major roads says where it is approximate (drawn dashed and dotted on the map).
-                    for (line in LongRoutes.approximateLines(plan, io.github.jasondorjeshort.dystopo.app.AppSettings.units)) BasicText(line, style = TextStyle(color = Ink, fontSize = 12.sp))
+                    val caveats = LongRoutes.approximateLines(plan, io.github.jasondorjeshort.dystopo.app.AppSettings.units)
+                    if (!compact) {
+                        // T164: whose pace the time is ("Based on your last 5 hikes", or a typical pace); a refit when the tracks changed.
+                        // T184: with a range, the range first ("4:10 to 4:50, based on your last 5 hikes").
+                        PaceSettings.secondLine(plan)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
+                        // T285: least fuel against least time ("about 33 % less fuel than the least-time route, 1 min longer"), or a
+                        // server's least-time plan said so; nothing while the second plan runs (the card never waits for it).
+                        RouteSession.fuel?.takeIf { it.planId == plan.route.id }?.comparison?.line?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
+                        // T448 (ADR 0073): a route across the major roads says where it is approximate (drawn dashed and dotted on the map).
+                        for (line in caveats) BasicText(line, style = TextStyle(color = Ink, fontSize = 12.sp))
+                    } else RouteCardLayout.approximateLine(caveats)?.let { line ->
+                        // T479: compact, one line; its ? holds the sentences above (the help "route.approximate").
+                        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BasicText(line, style = TextStyle(color = Ink, fontSize = 12.sp), modifier = Modifier.weight(1f, fill = false))
+                            io.github.jasondorjeshort.dystopo.app.help.HelpIcon("route.approximate", flat = true)
+                        }
+                    }
                     LaunchedEffect(plan) { PaceSettings.refitSoon(app, "route") }
                 }
-                Ends(phase) // T114: From and To
-                if (plan != null && phase == "route") {
+                if (!compact) Ends(phase) // T114: From and To
+                if (plan != null && phase == "route" && !compact) {
                     // T108: a crow line's bearing (it follows no trail).
                     if (plan.mode == TravelMode.CROW) {
                         val b = plan.route.points.let { io.github.jasondorjeshort.dystopo.routing.Crow.bearingDeg(it.first().lat, it.first().lon, it.last().lat, it.last().lon) }
@@ -602,10 +624,8 @@ fun RouteControls() {
                                 .clickable { RouteSession.tapChip(c) }.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
-                    io.github.jasondorjeshort.dystopo.app.help.HelpIcon("route.kind") // T276
-                }
-                if (RouteSession.mode == TravelMode.DRIVE) {
-                    BasicText(io.github.jasondorjeshort.dystopo.routing.Router.DRIVE_NOTICE, style = TextStyle(color = Ink, fontSize = 11.sp))
+                    // T276; T479: on a drive the ? holds the drive notice, the paragraph that stood under the chips (ADR 0032 item 2)
+                    if (RouteSession.mode == TravelMode.DRIVE) io.github.jasondorjeshort.dystopo.app.help.HelpIcon("route.drive") else io.github.jasondorjeshort.dystopo.app.help.HelpIcon("route.kind")
                 }
                 if (RouteSession.mode == TravelMode.CROW) BasicText(TravelMode.CROW_NOTICE, style = TextStyle(color = Ink, fontSize = 11.sp)) // T108
             },
@@ -614,7 +634,9 @@ fun RouteControls() {
                 // ([CardActions]) for what is drawn here and what `GET /route` `card.actions` lists.
                 // T423: Save opens the name bar ([RouteSaveUiState], [RouteNameBar]), which holds the field's Save and Cancel.
                 val naming = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
-                val actions = CardActions.of(phase, RouteSession.canTryCrow(), naming, RouteSession.canTryAgain(), LongRoutes.offersDrive(RouteSession.mode, RouteSession.failure)).takeUnless { naming }.orEmpty()
+                val all = CardActions.of(phase, RouteSession.canTryCrow(), naming, RouteSession.canTryAgain(), LongRoutes.offersDrive(RouteSession.mode, RouteSession.failure)).takeUnless { naming }.orEmpty()
+                val actions = RouteCardLayout.actions(all, phase, compact, naming) // T479: compact keeps Go and Save, and More
+                SideEffect { RouteCardUi.drawn(compact, actions) }
                 val more = actions.firstOrNull { it.id == CardActions.MORE.id }
                 if (more != null && RouteSession.moreOpen) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -646,6 +668,8 @@ fun RouteControls() {
                         // T265: Cancel drops a request that has made nothing yet; Clear removes a drawn route. One handler.
                         CardActions.CLEAR.id, CardActions.CANCEL.id -> CardAction(a, row) { RouteSession.clear() }
                         CardActions.FIT.id -> CardAction(a, row) { RouteSession.fit() } // T265: the whole route again
+                        RouteCardLayout.SHOW_MORE.id -> CardAction(a, row) { RouteCardUi.expanded = true } // T479
+                        RouteCardLayout.SHOW_LESS.id -> CardAction(a, row) { RouteCardUi.expanded = false; RouteSession.directionsOpen = false; RouteSession.moreOpen = false }
                         CardActions.MORE.id -> Box(Modifier.weight(1f).align(Alignment.CenterVertically), contentAlignment = Alignment.CenterEnd) {
                             OverflowDots(a.label) { RouteSession.moreOpen = !RouteSession.moreOpen }
                         }
@@ -658,7 +682,7 @@ fun RouteControls() {
 
 /**
  * T276: the help text of the route card's Walk and Hike chips (`HelpRegistry`), beside the chips. T278: Hike keeps the lines
- * under Trip details; a ride is picked the same way.
+ * under Trip details; a ride is picked the same way. T479: also the chips' ? on a drive and the compact card's approximate line's.
  */
 internal val ROUTE_KIND_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(
     io.github.jasondorjeshort.dystopo.app.help.HelpText("route.kind", "Walk or Hike", "The map: route card", needs = "a route being planned") {
@@ -666,7 +690,131 @@ internal val ROUTE_KIND_HELP: List<io.github.jasondorjeshort.dystopo.app.help.He
             "when you navigate. Hike keeps them under Trip details. The planner picks one by how much of the route runs on " +
             "roads and streets; tap the other to change it. Drive is like Walk, Line like Hike; a ride is judged alike."
     },
+    // T479: the drive notice that stood as a paragraph under the chips, now behind their ? on a drive (ADR 0032 item 2).
+    io.github.jasondorjeshort.dystopo.app.help.HelpText("route.drive", "Drive routes", "The map: route card", needs = "a drive being planned") {
+        io.github.jasondorjeshort.dystopo.routing.Router.DRIVE_NOTICE
+    },
+    // T479: the compact card's one approximate line; its sentences (ADR 0073) are the route's own, read when it opens.
+    io.github.jasondorjeshort.dystopo.app.help.HelpText("route.approximate", "Approximate route", "The map: route card", needs = "a route across the major roads") { units ->
+        RouteCardLayout.approximateHelp(runCatching { RouteSession.plan }.getOrNull()?.let { LongRoutes.approximateLines(it, units) }.orEmpty(), units) // no route yet: the sentence alone
+    },
 )
+
+/**
+ * T479 (the owner, 2026-12-10, on a long drive: "once all this is on the screen it's too much"; ADR 0031, built in alpha):
+ * the route card's compact and expanded states and the left column's fold, as rules (pure, `RouteCardLayoutTest`). A card
+ * that is planning or shows a route opens compact: its headline, one [APPROXIMATE] line whose ? holds the caveats, the
+ * build and status lines, the mode chips (their ? holds the drive notice on a drive), Go and Save, and [MORE]; expanded
+ * it shows the rest (the basis and fuel lines, the caveats whole, From and To, the trails, "Show N directions", Trip
+ * details, Fit, Clear and the overflow) and [LESS]. Open directions keep it expanded. Other phases (start set, waiting,
+ * failed) are short and draw whole. While any card shows, the left column folds to the search box.
+ */
+internal object RouteCardLayout {
+    /** The compact card's tap that shows the rest (for a user who cannot drag), and the expanded card's that folds it. */
+    const val MORE = "More"
+    const val LESS = "Less"
+
+    /** The compact card's one line for a route with an approximate stretch ([LongRoutes.approximateLines] not empty). */
+    const val APPROXIMATE = "Approximate between the detailed ends"
+
+    val SHOW_MORE = CardActions.Item("cardMore", MORE, CardActions.TEXT)
+    val SHOW_LESS = CardActions.Item("cardLess", LESS, CardActions.TEXT)
+
+    /** The actions only the expanded card draws. */
+    private val REST = setOf(CardActions.FIT.id, CardActions.CLEAR.id, CardActions.MORE.id)
+
+    /** A drag on the card's top past this (dp) expands it (up) or folds it (down). */
+    const val DRAG_DP = 24f
+
+    /** Whether a card in [phase] has a compact form: planning, and a route on the card. */
+    fun hasCompact(phase: String): Boolean = phase == "route" || phase == "planning"
+
+    /** Whether the card in [phase] draws compact: not [expanded] by More or a drag, and no directions open. */
+    fun compact(phase: String, expanded: Boolean, directionsOpen: Boolean = false): Boolean = hasCompact(phase) && !expanded && !directionsOpen
+
+    /**
+     * The actions drawn from [all] ([CardActions.of]): compact, those not in the rest (Go, Save; Cancel while planning) and
+     * [SHOW_MORE]; expanded, all of them with [SHOW_LESS] before the overflow. The name field's two ([naming]) as they are.
+     */
+    fun actions(all: List<CardActions.Item>, phase: String, compact: Boolean, naming: Boolean = false): List<CardActions.Item> = when {
+        naming || !hasCompact(phase) || all.isEmpty() -> all
+        compact -> all.filter { it.id !in REST } + SHOW_MORE
+        else -> all.indexOfFirst { it.id == CardActions.MORE.id }.let { i -> if (i < 0) all + SHOW_LESS else all.take(i) + SHOW_LESS + all.drop(i) }
+    }
+
+    /** The compact line for a route's [caveats], or null when it has none. */
+    fun approximateLine(caveats: List<String>): String? = if (caveats.isEmpty()) null else APPROXIMATE
+
+    /** The approximate line's help: the route's [caveats] whole, else ADR 0073's sentence on its own. */
+    fun approximateHelp(caveats: List<String>, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): String =
+        caveats.ifEmpty { listOf(LongRoutes.detailedSentence(0.0, 0.0, units)) }.joinToString(" ")
+
+    /** [expanded] after a drag of [dragDp] on the card's top (negative is up). */
+    fun afterDrag(expanded: Boolean, dragDp: Float): Boolean = when {
+        dragDp <= -DRAG_DP -> true
+        dragDp >= DRAG_DP -> false
+        else -> expanded
+    }
+
+    /** Whether the left column folds to the search box: a route card shows ([phase] not idle, not [navigating]). */
+    fun foldsColumn(phase: String, navigating: Boolean): Boolean = phase != "idle" && !navigating
+}
+
+/**
+ * T479: the route card's expanded state (Compose state, main thread; More, Less, a drag and `POST /route/card?expanded=` set
+ * it; the card closing resets it) and what the card drew, for `GET /route` `ui.layout.card`.
+ */
+internal object RouteCardUi {
+    var expanded by objectStateOf(false)
+    @Volatile private var drawnCompact: Boolean? = null
+    @Volatile private var drawnActions: List<String> = emptyList()
+    /** The drag area at the card's top (px in the window: left, top, right, bottom), for a swipe. */
+    @Volatile var dragPx: FloatArray? = null
+
+    /** Whether the left column is folded now (Compose read). */
+    val columnFolded: Boolean
+        get() = RouteCardLayout.foldsColumn(RouteSession.phase, io.github.jasondorjeshort.dystopo.app.nav.NavSession.ui != null)
+
+    fun drawn(compact: Boolean, actions: List<CardActions.Item>) {
+        drawnCompact = compact; drawnActions = actions.map { it.id }
+    }
+
+    fun hidden() {
+        drawnCompact = null; drawnActions = emptyList(); dragPx = null
+    }
+
+    fun json(): Map<String, Any?> = linkedMapOf(
+        "expanded" to expanded, "compact" to drawnCompact, "actions" to drawnActions,
+        "dragPx" to dragPx?.map { Math.round(it) }, "columnFolded" to runCatching { columnFolded }.getOrNull(),
+    )
+}
+
+/**
+ * T479: the card's top: a handle over [content] (the header), where a drag up expands the card and a drag down folds it
+ * ([RouteCardLayout.afterDrag]). Only in a phase with a compact form; More and Less do the same for a user who cannot drag.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.CardTop(phase: String, content: @Composable () -> Unit) {
+    if (!RouteCardLayout.hasCompact(phase)) {
+        SideEffect { RouteCardUi.dragPx = null }
+        return content()
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .onGloballyPositioned { c -> RouteCardUi.dragPx = c.boundsInRoot().let { floatArrayOf(it.left, it.top, it.right, it.bottom) } }
+            .pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { RouteCardUi.expanded = RouteCardLayout.afterDrag(RouteCardUi.expanded, total.toDp().value) },
+                ) { change, dy -> change.consume(); total += dy }
+            },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).background(Ink.copy(alpha = 0.3f), RoundedCornerShape(2.dp)))
+        content()
+    }
+}
 
 /** T278: the help text of the route card's Trip details row (`HelpRegistry`), at the row's end. */
 internal val TRIP_DETAILS_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(

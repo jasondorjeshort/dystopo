@@ -123,6 +123,9 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  * `id`, `label`, `primary`, `style` `filled|outlined|text|overflow`; the overflow's `items`), `moreOpen`, and `lines`:
  * `water`, `exposure`, `bestStart`, `pastEffort`, each `state` `working|ready|none` and `text`, the words on the card (null
  * for `pastEffort`, which draws no working line). `ui.summary` is `headline`.
+ * T479: `POST /route/card?expanded=1|0` is the card's More or Less (compact again also closes the directions); `ui.layout.card`
+ * in `GET /route` has `expanded`, `compact` (as drawn; null with no card), the drawn `actions` ids, `dragPx` (the card's top,
+ * where a drag up expands it) and `columnFolded` (the left column folded to the search box while a card shows).
  * T276, the route's kind ([io.github.jasondorjeshort.dystopo.routing.TripKinds]): `POST /route` takes `kind=everyday|backcountry`
  * with `mode=hike` (a tapped Walk or Hike: reason `tap`, held through re-plans until Clear or a new route); without it the
  * route on foot is guessed from its share in town (reason `share`, or `unknown` when the share is not known: Hike). `ui`
@@ -243,6 +246,11 @@ object RouteRoutes {
                 val open = when (r.query["open"]) { "1", "true" -> true; "0", "false" -> false; else -> return bad("open=1|0 required") }
                 app.map.onMain { io.github.jasondorjeshort.dystopo.app.routing.TripDetails.setOpen(open) }
                 Response.json(io.github.jasondorjeshort.dystopo.app.routing.TripDetails.json())
+            }
+            "POST" to "/route/card" -> { // T479: the card's More and Less (expanded or compact)
+                val open = when (r.query["expanded"]) { "1", "true" -> true; "0", "false" -> false; else -> return bad("expanded=1|0 required") }
+                app.map.onMain { io.github.jasondorjeshort.dystopo.app.routing.RouteCardUi.expanded = open; if (!open) RouteSession.directionsOpen = false }
+                Response.json(io.github.jasondorjeshort.dystopo.app.routing.RouteCardUi.json())
             }
             "POST" to "/route/more" -> { // T217: the card's three-dot overflow
                 val open = when (r.query["open"]) { "1", "true" -> true; "0", "false" -> false; else -> return bad("open=1|0 required") }
