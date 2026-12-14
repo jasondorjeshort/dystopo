@@ -103,7 +103,7 @@ sm = {r["name"]: r for r in s["stageMedians"]}
 assert [r["name"] for r in s["stageMedians"]] == ["prepare", "tracking", "style"], "the list's order, not the slowest first"
 assert sm["prepare"] == {"name": "prepare", "medianMs": 50, "maxMs": 60, "launches": 3, "thread": "main", "sdMs": 10.0}, sm
 assert sm["style"]["medianMs"] == 800.0 and sm["style"]["launches"] == 2, sm
-assert s["undeclared"] == [{"stage": "prepare", "kind": "DiskReadViolation", "launches": [3]}], s["undeclared"]
+assert s["undeclared"] == [{"stage": "prepare", "kind": "DiskReadViolation", "launches": [3], "frames": []}], s["undeclared"]
 
 # T306: the warm-up launch is reported apart and left out of every median; an undeclared kind in it still counts.
 wu = [launch(9500, 10000, [("prepare", 900, ["DiskReadViolation"]), ("tracking", 999, []), ("style", 999, [])])]
@@ -111,7 +111,7 @@ s = m.summary(ls, "cold", wu)
 assert s["medians"]["firstFrameMs"] == 3700 and s["medians"]["fullyLoadedMs"] == 5200, s["medians"]
 assert {r["name"]: r["medianMs"] for r in s["stageMedians"]} == {"prepare": 50, "tracking": 250, "style": 800.0}, s["stageMedians"]
 assert len(s["launches"]) == 3 and s["warmup"] == {"launches": 1, "measured": 3, "lines": wu}, s["warmup"]
-assert s["undeclared"] == [{"stage": "prepare", "kind": "DiskReadViolation", "launches": [1, 4]}], s["undeclared"]
+assert s["undeclared"] == [{"stage": "prepare", "kind": "DiskReadViolation", "launches": [1, 4], "frames": []}], s["undeclared"]
 assert m.summary(ls, "cold")["warmup"] == {"launches": 0, "measured": 3, "lines": []}
 # T487: the within-run spread (n-1, 0.1 ms) beside each median, the warm-up's 9500 and 900 left out as for the median.
 assert s["sds"] == {"amTotalMs": None, "firstFrameMs": 550.8, "fullyLoadedMs": 585.9, "longestStallMs": None, "launchOverheadMs": None}, s["sds"]
@@ -216,6 +216,42 @@ assert not m.check_budget(dict(rep_ok, medians={"firstFrameMs": 4625, "fullyLoad
 c = m.check_budget(dict(rep_ok, undeclared=[{"stage": "prepare", "kind": "DiskReadViolation", "launches": [3]}]), b)
 assert c["red"] and c["reasons"] == ["stage prepare: StrictMode DiskReadViolation, which its declared work does not allow (launches [3])"], c
 assert c["undeclared"][0]["stage"] == "prepare"
+
+# T495: the StrictMode frames. GET /debug/strictmode as saved per launch (`installed` left out, every stack whole).
+PLAT = ["android.os.StrictMode$AndroidBlockGuardPolicy.onReadFromDisk(StrictMode.java:1772)",
+        "libcore.io.BlockGuardOs.access(BlockGuardOs.java:74)", "java.io.File.exists(File.java:829)",
+        "android.app.ContextImpl.getDataDir(ContextImpl.java:3315)", "android.app.ContextImpl.getSharedPreferences(ContextImpl.java:595)",
+        "androidx.compose.runtime.Recomposer.composeInitial(Recomposer.kt:1)"]
+APPF = "io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.enabled(AircraftPoller.kt:390)"
+SM = {"installed": True, "counted": 1, "exempt": 1, "exemptByKind": {"DiskReadViolation": 1}, "byStage": {"composition": {"DiskReadViolation": 2}},
+      "byFrame": [{"frame": APPF, "kind": "DiskReadViolation", "count": 1}], "undeclaredSeen": 2,
+      "undeclaredStacks": [{"stage": "composition", "kind": "DiskReadViolation", "frame": None, "stack": PLAT},
+                           {"stage": "composition", "kind": "DiskReadViolation", "frame": APPF, "stack": PLAT[:3] + [APPF]}, "junk"]}
+ps = m.parse_strictmode(SM)
+assert "installed" not in ps and ps["undeclaredSeen"] == 2 and ps["byFrame"] == SM["byFrame"] and ps["byStage"] == SM["byStage"], ps
+assert ps["undeclaredStacks"][0] == {"stage": "composition", "kind": "DiskReadViolation", "frame": None, "stack": PLAT}, ps
+assert len(ps["undeclaredStacks"]) == 2, "an entry that is not an object is dropped"
+assert m.parse_strictmode(None)["undeclaredStacks"] == [] and m.parse_strictmode({"counted": 0})["undeclaredSeen"] is None
+# The naming frame: the app frame; with none, the first frame past the read's plumbing; with only plumbing, the top one.
+assert m.strict_frame(ps["undeclaredStacks"][1]) == APPF
+assert m.strict_frame(ps["undeclaredStacks"][0]) == "android.app.ContextImpl.getDataDir(ContextImpl.java:3315)"
+assert m.strict_frame({"frame": None, "stack": PLAT[:3]}) == PLAT[0] and m.strict_frame({"stack": []}) is None
+# Per launch into the summary's undeclared rows: each frame with its launches (from the first warm-up), no repeats.
+sl = [dict(launch(3600, 5000, [("composition", 30, ["DiskReadViolation"])]), strictMode=ps),
+      launch(3700, 5100, [("composition", 31, [])]),
+      dict(launch(3800, 5200, [("composition", 32, ["DiskReadViolation"])]), strictMode=m.parse_strictmode(dict(SM, undeclaredStacks=SM["undeclaredStacks"][:1] * 2)))]
+su = m.summary(sl[1:], "cold", sl[:1])
+assert su["launches"][1]["strictMode"]["undeclaredStacks"][0]["stack"] == PLAT, "the whole stack is kept in the launch's line"
+assert su["undeclared"] == [{"stage": "composition", "kind": "DiskReadViolation", "launches": [1, 3], "frames": [
+    {"frame": "android.app.ContextImpl.getDataDir(ContextImpl.java:3315)", "launches": [1, 3]}, {"frame": APPF, "launches": [1]}]}], su["undeclared"]
+# A red reason names the frame.
+c = m.check_budget(dict(rep_ok, undeclared=su["undeclared"]), b)
+assert c["red"] and c["reasons"] == ["stage composition: StrictMode DiskReadViolation, which its declared work does not allow (launches [1, 3]), at "
+                                     "android.app.ContextImpl.getDataDir(ContextImpl.java:3315) (launches [1, 3]); " + APPF + " (launches [1])"], c["reasons"]
+# --set-budget ignores the field: the same file from reports with and without it.
+bare_sl = [{k: v for k, v in ln.items() if k != "strictMode"} for ln in sl]
+with_sm, without = m.summary(sl[1:], "cold", sl[:1]), m.summary(bare_sl[1:], "cold", bare_sl[:1])
+assert with_sm != without and m.make_budget([with_sm, r1], ["a", "b"], "d") == m.make_budget([without, r1], ["a", "b"], "d")
 
 # A stage the run did not time is missing, a stage the file lacks is unbudgeted: listed, neither red.
 c = m.check_budget({"medians": {"firstFrameMs": 3700}, "stageMedians": [{"name": "prepare", "medianMs": 50}, {"name": "newstage", "medianMs": 9},
