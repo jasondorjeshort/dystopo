@@ -3740,6 +3740,91 @@ for (const [n, command, agent, cwd, want] of GP) {
       return r.code === 0 || outOf(r);
     });
 
+    // PV59: the userinfo of a URL that carries a password is a secret hit, any scheme, never an email hit
+    // (ADR 0018 section 2, the secret row). The password is in none of the output forms: the plain lines,
+    // --json, the judge's form (--json --context) and the guard's refusal. Samples are pieced, so this
+    // file holds no such URL; the host is the made-up internal domain the email class reads.
+    const PW = 'Fake' + 'Pass' + 'w0rd';
+    const urlPw = (scheme, user, pw) => `${scheme}://${user}:${pw}${AT}git.corp.internal/r.git`;
+    // Each form of one --text file: no output holds the password, one secret hit shows <scheme>://...@, no email hit.
+    const pwForms = (text, pws, shownAs) => {
+      const f = textFile(`${text}\n`);
+      const runs = [cli(scratch, ['--text', f]), cli(scratch, ['--text', f, '--json']), cli(scratch, ['--text', f, '--json', '--context', '2'])];
+      const bad = [];
+      runs.forEach((r, i) => {
+        const all = `${r.out}\n${r.err}`;
+        if (r.code !== 1) bad.push(`form ${i}: ${outOf(r)}`);
+        if (pws.some((pw) => all.includes(pw))) bad.push(`form ${i} prints the password: ${outOf(r)}`);
+        if (i === 0 && !(r.out.includes(`HIT secret ${f}:1: ${shownAs}\n`) && !r.out.includes('HIT email '))) bad.push(`plain: ${outOf(r)}`);
+        if (i > 0) {
+          const o = json(r);
+          const hits = o ? o.hits : [];
+          if (!(hits.length === 1 && hits[0].class === 'secret' && hits[0].match === shownAs)) bad.push(`form ${i} hits: ${outOf(r)}`);
+          if (i === 2 && !(hits.length === 1 && hits[0].matchHash === null && hits[0].context === null)) bad.push(`judge's form: ${outOf(r)}`);
+        }
+      });
+      return bad.length === 0 || bad.join('; ');
+    };
+    cliCase('PV59a', 'https://<user>:<password>@: a secret hit, no email hit, the password in no output form', () =>
+      pwForms(`clone ${urlPw('https', 'alice', PW)} today`, [PW], 'https://...@'));
+    cliCase('PV59b', 'ssh://<user>:<password>@: a secret hit, no email hit, the password in no output form', () =>
+      pwForms(`clone ${urlPw('ssh', 'deploy', PW)} today`, [PW], 'ssh://...@'));
+    cliCase('PV59c', 'git+https:// with an empty user: a secret hit shown by its whole scheme, the token in no output form', () =>
+      pwForms(`clone ${urlPw('git+https', '', PW)} today`, [PW], 'git+https://...@'));
+    cliCase('PV59d', 'ftp:// with a password that holds an @: one secret hit, neither half of the password in any output form', () =>
+      pwForms(`get ${urlPw('ftp', 'bob', `${PW}${AT}x9`)} now`, [PW, `x9${AT}git`], 'ftp://...@'));
+    cliCase('PV59e', 'a password userinfo source withholds its other hits\' context: an address on the next line is withheld "secret"', () => {
+      const f = textFile(`clone ${urlPw('https', 'alice', PW)}\nmail ${OTHER}\n`);
+      const r = cli(scratch, ['--text', f, '--json', '--context', '2']);
+      const o = json(r);
+      const em = o ? o.hits.find((h) => h.class === 'email') : null;
+      return (r.code === 1 && em && em.match === OTHER && em.withheld === 'secret' && em.context === null && !`${r.out}${r.err}`.includes(PW)) || outOf(r);
+    });
+    cliCase('PV59f', 'userinfo with no password is as before: https://<user>@ and ssh://git@ add no hit and no secret', () => {
+      const r = scanText(`clone https://${SEG}${AT}git.corp.internal/r.git and ssh://git${AT}git.corp.internal/r.git`);
+      return r.code === 0 || outOf(r);
+    });
+    pv('PV59g', PUSH, pvRepo('url-password', [line('a.txt', `clone ${urlPw('https', 'alice', PW)}`)]), 20,
+      { extra: (d) => { const e = says('a.txt:1 (secret: https://...@)')(d); return e === true ? lacks(PW, 'email: ')(d) : e; } });
+    // Review 1-1 (2026-12-14): a password that is wholly an expansion or a template token, or a URL whose host is
+    // one of the email class's placeholder domains, is no hit; a literal password beside a placeholder user stays secret.
+    const D = '$';
+    [
+      ['PV59h', 'a ${NAME} password after x-access-token', urlPw('https', 'x-access-token', `${D}{CI_TOKEN}`)],
+      ['PV59i', 'a $NAME password after oauth2', urlPw('https', 'oauth2', `${D}CI_JOB_TOKEN`)],
+      ['PV59j', 'a %NAME% password after a %NAME% user', urlPw('https', '%CI_USER%', '%CI_PASS%')],
+      ['PV59k', 'a {{name}} password after a {{name}} user', urlPw('https', '{{user}}', '{{token}}')],
+      ['PV59l', 'a literal password on a placeholder domain', `https://alice:${PW}${AT}git.example.com/r.git`],
+    ].forEach(([id, label, url]) => passCase(id, `URL userinfo, no hit: ${label}`, `clone ${url} today`));
+    cliCase('PV59m', 'a literal password beside a ${NAME} user: still a secret hit, the password in no output form', () =>
+      pwForms(`clone ${urlPw('https', `${D}{CI_USER}`, PW)} today`, [PW], 'https://...@'));
+    // Review 1-3: a ' is RFC 3986's sub-delim; a password holding one is read whole, so no tail prints as an address.
+    const QPW = `Fake'Pass`;
+    cliCase('PV59n', 'a password holding \': one secret hit, no part of the password in any output form', () =>
+      pwForms(`clone ${urlPw('https', 'alice', QPW)} today`, [QPW, `Pass${AT}git`], 'https://...@'));
+    // Review 1-2: a session or transcript hit prints its text with the password cut, beside the secret hit.
+    const leakFree = (text, want) => {
+      const f = textFile(`${text}\n`);
+      const runs = [cli(scratch, ['--text', f]), cli(scratch, ['--text', f, '--json']), cli(scratch, ['--text', f, '--json', '--context', '2'])];
+      const bad = [];
+      runs.forEach((r, i) => {
+        if (r.code !== 1 || `${r.out}\n${r.err}`.includes(PW)) bad.push(`form ${i}: ${outOf(r)}`);
+        if (i > 0) {
+          const o = json(r);
+          const hits = o ? o.hits : [];
+          if (!(want.every((cls) => hits.some((h) => h.class === cls)) && !hits.some((h) => h.class === 'email'))) bad.push(`form ${i} hits: ${outOf(r)}`);
+        }
+      });
+      return bad.length === 0 || bad.join('; ');
+    };
+    const SESS = `https://alice:${PW}${AT}${'claude'}.ai/code/session_01AbC`;
+    cliCase('PV59o', 'a claude.ai URL with a password: a session and a secret hit, the password in no output form', () =>
+      leakFree(`see ${SESS} now`, ['session', 'secret']));
+    cliCase('PV59p', 'a Claude-Session: line holding a password URL, outside a trailer block: session hits, the password in no output form', () =>
+      leakFree(`${'Claude-'}Session: ${SESS}`, ['session', 'secret']));
+    cliCase('PV59q', 'a transcript line holding a password URL near its start: a transcript hit, the password in no output form', () =>
+      leakFree(JSON.stringify({ sessionId: urlPw('https', 'alice', PW), parentUuid: 'x' }), ['transcript', 'secret']));
+
     // GW18-GW19: rule 20's sentence when every hit is an identity field (item 6; sibling 6).
     const FIELDS_SENTENCE = 'not listed in the pushed repository\'s privacy.identities; nothing in the files or messages is flagged. Ask the user whether this identity may publish here. ' +
       'On yes, the main session adds it to privacy.identities in .claude/hooks/policy.json, commits that edit, and the push is run again; no agent, brief or hook grant edits the list. ' +
@@ -6523,6 +6608,19 @@ for (const [n, command, agent, cwd, want] of GP) {
       const raw = rd(f) || '';
       return (wherePath === name && dry.code === 0 && headed(dry, `would write email ${wherePath}: privacy.allow`).length === 1 && r.code === 0 &&
         judgeLines(f).length === 1 && !raw.includes('notes') && !raw.toLowerCase().includes(C8.toLowerCase())) || `${show(dry)}; ${show(r)}; log ${raw}`;
+    });
+    // A URL's password userinfo (ADR 0018 section 2, the secret row; PV59): the judge's form has a secret hit and no
+    // email hit for it, and --allow of every hit as allow refuses the secret and writes nothing that holds the password.
+    pjCase('PJ91', 'a URL with a password: the judge\'s form has one secret hit and no email hit, and --allow refuses it, writing nothing and printing no password', () => {
+      const pw = 'Fake' + 'Pass' + 'w0rd';
+      const fx = mkFix('w8-urlpw', [{ who: PJ_ID, files: { 'r.txt': file(`clone https://alice:${pw}${AT}git.corp.internal/r.git`) } }]);
+      const j = judged(fx, 'broad', DEFP());
+      const formOk = j.hits.length === 1 && j.hits[0].class === 'secret' && j.hits[0].match === 'https://...@' && !show(j.r).includes(pw);
+      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => j.hits.map((h) => vHit(h)) });
+      const before = stateOf(fx, p.h);
+      const r = allowRun(fx, p.h, p.v);
+      return (formOk && r.code === 1 && headed(r, 'refused secret r.txt:1: a secret hit has no entry').length === 1 && headed(r, 'wrote ').length === 0 &&
+        before === stateOf(fx, p.h) && !show(r).includes(pw) && !stateOf(fx, p.h).includes(pw)) || `form ${JSON.stringify(j.hits)}; ${show(r)}`;
     });
     if (WIN) {
       // --allow runs in the repository the verdict is for (contract 5.2; outside one it has no repoId, exit 2), so the

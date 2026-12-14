@@ -40,7 +40,8 @@
 // name and marks nothing, and a verdicts directory that cannot be read one notice, nothing marked),
 // "withheld" and "context" ({ line, before, after } for an email, host, home or word hit in a line;
 // up to <n> added lines of the same file and commit, or of a --text file, each side; none for a
-// message line; 240 characters each, secret shapes cut to eight). Without --context the object is
+// message line; 240 characters each, secret shapes cut to eight, a URL's password userinfo to
+// "<scheme>://...@"). Without --context the object is
 // as above and no verdict file is read. A message line's path is <message>, a --text file's its path
 // from the top level when it lies in the repository, else <text>.
 // What a context never holds (contract 5.1): a source is the added lines of one path over the whole
@@ -303,12 +304,36 @@ const SECRETS = [
   new RegExp(`${KEY_EDGE_L}github_pat_[A-Za-z0-9_]{82}${KEY_EDGE_R}`, 'g'),
   new RegExp(`${KEY_EDGE_L}sk-ant-[A-Za-z0-9_-]{80,}${KEY_EDGE_R}`, 'g'),
 ];
+// The userinfo of a URL that carries a password, any scheme: <scheme>://<user>:<password>@ before a
+// host character (a letter, a digit or [), the user possibly empty and holding no white space, @, :,
+// /, ?, #, quote or angle bracket, the password not empty and holding no white space, /, ?, #, double
+// quote, backtick or angle bracket (an @ in it ends at the last @ before the host; a ' is RFC 3986's
+// sub-delim and stays in). A secret, never an email: no address that starts inside it is read
+// (lineHits). No hit when the password is wholly a placeholder or the host a placeholder domain
+// (urlPlaceholder).
+const URL_PASSWORD = /(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/?#@:"'`<>]*:(?<pw>[^\s/?#"`<>]+)@(?=[A-Za-z0-9[])/g;
+SECRETS.push(URL_PASSWORD);
+// A password that is wholly an expansion or a template token: ${NAME}, $NAME, %NAME%, {{name}}.
+const PLACEHOLDER_PASSWORD = /^(?:\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{[A-Za-z_][A-Za-z0-9_.]*\}\})$/;
+// A URL_PASSWORD match m in text that names no one: its password a placeholder, or the host after it one
+// of the email class's placeholder domains (PLACEHOLDER_DOMAIN).
+function urlPlaceholder(text, m) {
+  if (PLACEHOLDER_PASSWORD.test(m.groups.pw)) return true;
+  const host = /^[A-Za-z0-9.-]+/.exec(text.slice(m.index + m[0].length));
+  return host !== null && PLACEHOLDER_DOMAIN.test(host[0].toLowerCase().replace(/\.+$/, ''));
+}
 const SECRET_FILE = (p) => { const b = p.split('/').pop(); return b === '.env' || /\.(pem|key)$/i.test(b); };
 const USER_LIFTS = new Set(['word', 'host', 'home']);
 const escapeRe = (s) => s.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 const clip = (s) => (s.length > MATCH_CAP ? `${s.slice(0, MATCH_CAP - 3)}...` : s);
-// A secret is shown by its first eight characters only, so a refusal does not repeat the key.
-const veil = (s) => (s.length > 8 ? `${s.slice(0, 8)}...` : s);
+// A secret is shown by its first eight characters only, so a refusal does not repeat the key; a URL's
+// userinfo with a password by its scheme alone, "<scheme>://...@", so no character of the user or the
+// password is shown.
+const veil = (s) => {
+  const u = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*:[^\s]*@$/.exec(s);
+  if (u) return `${u[1]}...@`;
+  return s.length > 8 ? `${s.slice(0, 8)}...` : s;
+};
 const liftKey = (s) => s.replace(/\.+$/, '').toLowerCase();
 
 // A literal file: one per line, "#" comments, a leading byte-order mark dropped. [] when absent;
@@ -830,7 +855,13 @@ function lineHits(text, where, commit, c, out, opts) {
     keyless: opts.keyless === true, ctx: opts.fileName === true ? null : { text, list: opts.list || null, i: opts.index, src: opts.source || null } });
   const add = (cls, match, key, noLift) => push(out, c, cls, where, commit, match, key, undefined, noLift, place());
   const spans = [];
+  // A URL's userinfo with a password is the secret class's (below), a placeholder's included: an email,
+  // home or host match that starts inside it adds no hit, so no email, home or host hit prints a piece of
+  // it. A word hit still can: the owner's own listed literal, found inside the password.
+  const userinfo = [...text.matchAll(URL_PASSWORD)].map((m) => [m.index, m.index + m[0].length]);
+  const inUserinfo = (at) => userinfo.some(([s, e]) => at >= s && at < e);
   for (const { addr, before } of addresses(text)) {
+    if (inUserinfo(before.length)) continue;
     if (opts.paired && opts.paired.has(addr.toLowerCase())) { spans.push([before.length, before.length + addr.length]); continue; }
     if (!emailOk(addr, before, c, opts.policyLine === true)) add('email', addr);
   }
@@ -841,16 +872,16 @@ function lineHits(text, where, commit, c, out, opts) {
       const end = m.index + m[0].length;
       if (ends.has(end)) continue; // a drive spelling read again from its root part
       ends.add(end);
-      if (PROFILE.test(text.slice(end - m[1].length)) || GENERIC.has(m[1].toLowerCase()) || inSpan(m.index, m[0].length)) continue;
+      if (PROFILE.test(text.slice(end - m[1].length)) || GENERIC.has(m[1].toLowerCase()) || inSpan(m.index, m[0].length) || inUserinfo(m.index)) continue;
       add('home', m[0], m[1]);
     }
   }
   for (const m of text.matchAll(HOME_SLUG)) {
     const seg = text.slice(m.index + m[0].length - m[1].length - 1);
-    if (PROFILE_SLUG.test(seg) || GENERIC_SLUG.test(seg) || inSpan(m.index, m[0].length)) continue;
+    if (PROFILE_SLUG.test(seg) || GENERIC_SLUG.test(seg) || inSpan(m.index, m[0].length) || inUserinfo(m.index)) continue;
     add('home', m[0], m[1]);
   }
-  for (const { token, index } of hostTokens(text)) if (!inSpan(index, token.length)) add('host', token);
+  for (const { token, index } of hostTokens(text)) if (!inSpan(index, token.length) && !inUserinfo(index)) add('host', token);
   const ex = opts.exempt;
   for (const w of c.words) {
     for (const m of text.matchAll(w.re)) {
@@ -860,15 +891,18 @@ function lineHits(text, where, commit, c, out, opts) {
     }
   }
   const sessionOk = opts.trailer === true && SESSION_TRAILER.test(text);
-  if (TRAILER.test(text) && !sessionOk) add('session', text.trim());
+  // A session or transcript match is its text with every secret shape cut (veilAll), so it prints no key
+  // or password; the lifts still compare the text as it stands.
+  if (TRAILER.test(text) && !sessionOk) add('session', veilAll(text.trim()), text.trim());
   for (const m of sessionOk ? [] : text.matchAll(URL_RE)) {
     const host = m[1].toLowerCase().replace(/\.$/, '');
     const segs = (m[2] || '').split(/[?#]/)[0].split('/').filter(Boolean);
-    if ((host === 'claude.ai' || host.endsWith('.claude.ai')) && segs.length > 0) add('session', m[0]);
+    if ((host === 'claude.ai' || host.endsWith('.claude.ai')) && segs.length > 0) add('session', veilAll(m[0]), m[0]);
   }
-  if (opts.transcript && isTranscript(text)) add('transcript', text.trim());
+  if (opts.transcript && isTranscript(text)) add('transcript', veilAll(text.trim()), text.trim());
   for (const re of SECRETS) {
     for (const m of text.matchAll(re)) {
+      if (re === URL_PASSWORD && urlPlaceholder(text, m)) continue; // no hit, and the source is not marked
       if (opts.source) opts.source.secret = true; // by shape, whether or not a lift takes the hit away
       add('secret', veil(m[0]), m[0]);
     }

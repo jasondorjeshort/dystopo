@@ -1394,9 +1394,11 @@ are keyed on it:
      - For a message line, in a push and under `--message`, both are empty: the line that holds
        the hit is the context.
      - Each text is clipped to 240 characters; the hit's own line keeps the 240 that hold the
-       match's first occurrence. Every secret shape in a text is shown by its first eight
-       characters, as a `secret` hit's match is. Since the amendment below this is a second
-       guard that no case reaches: a source that holds a shape is not printed at all.
+       match's first occurrence. Every secret shape in a text is shown as a `secret` hit's match
+       is: a key shape by its first eight characters, a URL's userinfo that carries a password
+       by its scheme alone (amended 2026-12-14, ADR 0018's sibling, section 2). Since the
+       amendment below this is a second guard that no case reaches: a source that holds a shape
+       is not printed at all.
 
    **What a context never holds** (amended 2026-12-13, after the review of P8a's build). The
    invariant: the judge's form prints no line of a source the scan calls secret. Cutting the key
@@ -1410,7 +1412,8 @@ are keyed on it:
        `*.key`). For `--text` the name is the file's own, wherever the file lies. A message has
        no name, and a `--message` file's name is not read;
      - by shape: a line of it that the scan read holds a secret shape (the `secret` class's key
-       shapes), whether or not a lift took the `secret` hit away.
+       shapes, and a URL's userinfo that carries a password), whether or not a lift took the
+       `secret` hit away.
    - A path is one source for the whole scan. When any commit of the range makes it secret, by
      either test, it is secret in every commit of the range, the earlier ones included.
    - Every hit that would have a context and stands in a secret source has `context` null and
@@ -1429,11 +1432,7 @@ are keyed on it:
    - a secret the scan has no name and no shape for (a password in a settings file). The scan
      does not refuse it either, and the push that follows a judged `allow` publishes it;
    - a key's body lines changed by commits none of which adds the BEGIN line or another shape,
-     in a file `SECRET_FILE` does not name: the scan reads added lines, not the file;
-   - a hit's `match` that is itself a credential: in a URL written `user:password@host`, the
-     `email` class reads the password as an address's user part (observed, `--text`, with
-     `https://` and with another scheme). Every form of the scan's output prints that match
-     today.
+     in a file `SECRET_FILE` does not name: the scan reads added lines, not the file.
 
    Revived when a context is found to hold a secret the scan could have named.
 
@@ -2454,11 +2453,11 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
     `<r>` unless another form is named.
   - `remoteKey`, called in-process. Read, each giving `host.example/acct/repo`:
     - `https://host.example/acct/repo`; with `http://`, `ssh://git@` and `git://`;
-    - `https://user:tok@Host.Example/acct/repo/`;
+    - `https://<user>:<tok>@Host.Example/acct/repo/`;
     - `git@host.example:acct/repo`, `alice@host.example:acct/repo`, `host.example:acct/repo`.
   - `remoteKey`, read, each giving `host.example/acct/repo.git`, the `.git` kept (review):
     - `https://host.example/acct/repo.git`; with `http://`, `ssh://git@` and `git://`;
-    - `https://user:tok@Host.Example/acct/repo.git/`, and `https://host.example/acct/repo.git//`;
+    - `https://<user>:<tok>@Host.Example/acct/repo.git/`, and `https://host.example/acct/repo.git//`;
     - `git@host.example:acct/repo.git`.
   - `remoteKey`, read, with the text given:
     - `ssh://git@host.example:2222/acct/repo.git`: `host.example:2222/acct/repo.git`;
