@@ -25,6 +25,7 @@ it prevents the clash, where the durable outbox idea only carries the message af
 
 Came up again: 2026-12-05, the owner (claude-opus-5-5 recording), wave 54's close: the coordinator session on the first PC died after setting the hold on `main` for the closing sweep; the owner moved the close to a new clone on the second PC, which found the hold by `git ls-remote` and took it over on the owner's word.
 Came up again: 2026-12-05, coordinator (claude-opus-5-5), wave 55: the wave's coordinator in one clone and a chores session the owner ran in the main checkout both edited `docs/TASKS.md` and `docs/HANDOFF.md` within the hour; each push was refused once until the other's commits were read, and a merge on `main` had to be undone by hand before it was pushed.
+New: 2026-12-13, coordinator (claude-opus-5-5), wave 57's close: the line names the session by the address `ListAgents` shows, not a label; the handoff said "D58", the one peer listed was named "Dystopia", and the close's first message went to that session before D58 wrote from its own address.
 
 Plan: one pass by one implementer (Opus-class), docs, the project's own skill and `tools/main-news.sh`; no hook. The
 line lives in `docs/HANDOFF.md`, which every resume and both clones already fetch: `Holder: <clone> (<the coordinator's
