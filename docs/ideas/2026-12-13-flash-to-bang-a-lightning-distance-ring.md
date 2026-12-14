@@ -20,3 +20,10 @@ Lever: a safety figure that costs one small screen and works anywhere.
 - Where the two taps live (the readout, the way-down card, a tool of its own), and how large the targets are.
 - The wording of the result: a distance and "closing" or "moving away", and at what distance it says to go down now.
 - The speed of sound with temperature and height: worth the correction or not.
+
+Question: build it as a plain measurement (a distance, "closer" or "farther" with the rate, and the ring), with no
+advice such as "go down now", reached from the glance view, even though the idea asked at what distance it should say
+to go down? Recommended: yes. The way-down survey of 2026-10-31 settled "no lightning advice in the app's voice"
+(`WayDownText`, `nav/WayDown.kt`), and the glance view is the screen that already lists the minute's events. There is
+no position card to put it on, and the pressure card shows only on a pressure fall.
+Answer:
