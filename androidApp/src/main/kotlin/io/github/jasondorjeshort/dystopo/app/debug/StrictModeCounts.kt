@@ -25,6 +25,12 @@ import java.util.concurrent.atomic.AtomicLong
  * declared work does not allow; [json] gives them as `byStage`. The platform hands a main-thread violation to the listener
  * only after the message it happened in (StrictMode times it first), so the stage is read from the violation's own stack
  * (the binding's body, the frame right above the runner's), not from what runs when the listener is called.
+ *
+ * T495: a main-thread violation its stage's declared work does not allow ([undeclaredIn], `AppLaunch.undeclared`) also
+ * keeps its whole stack, the first [STACKS_KEPT] of the process: [json]'s `undeclaredStacks` (`stage`, `kind`, `frame` the
+ * topmost app frame or null, `stack` every frame, top first) and `undeclaredSeen` (all of them, kept or not). A violation
+ * with no app frame (a platform or library read reached from the first composition) is named by its stack there, where
+ * `byFrame` only counts it as exempt. `tools/android-startup.py` saves this answer per cold launch in `startup.json`.
  */
 object StrictModeCounts {
     const val APP_PACKAGE = "io.github.jasondorjeshort.dystopo"
@@ -39,6 +45,13 @@ object StrictModeCounts {
     /** T266: the launch stage in force on the main thread (set by `AppLaunch.install`); null leaves violations unattributed. */
     @Volatile var stageOf: (Array<StackTraceElement>) -> String? = { null }
     private val stages = ConcurrentHashMap<String, AtomicLong>()
+
+    /** T495: whether a main-thread violation of `kind` in `stage` is one its declared work does not allow (set by `AppLaunch.install`). */
+    @Volatile var undeclaredIn: (stage: String, kind: String) -> Boolean = { _, _ -> false }
+    const val STACKS_KEPT = 5
+    private class Kept(val stage: String, val kind: String, val frame: String?, val stack: List<String>)
+    private val kept = ArrayList<Kept>()
+    private val undeclaredSeen = AtomicLong()
 
     /** Main thread, from `DystopoApp.onCreate` in debug builds. */
     fun install() {
@@ -77,6 +90,18 @@ object StrictModeCounts {
     fun recordStage(kind: String, stack: Array<StackTraceElement>) {
         val stage = runCatching { stageOf(stack) }.getOrNull() ?: return
         stages.getOrPut("$stage|$kind") { AtomicLong() }.incrementAndGet()
+        if (runCatching { undeclaredIn(stage, kind) }.getOrDefault(false)) keep(stage, kind, stack.map { it.toString() })
+    }
+
+    /** T495: one undeclared violation's whole stack, kept while fewer than [STACKS_KEPT] are. */
+    private fun keep(stage: String, kind: String, stack: List<String>) {
+        undeclaredSeen.incrementAndGet()
+        synchronized(kept) { if (kept.size < STACKS_KEPT) kept += Kept(stage, kind, appFrame(stack), stack) }
+    }
+
+    /** T495: the kept stacks, oldest first. */
+    fun undeclaredStacks(): List<Map<String, Any?>> = synchronized(kept) {
+        kept.map { linkedMapOf("stage" to it.stage, "kind" to it.kind, "frame" to it.frame, "stack" to it.stack) }
     }
 
     /** T266: the main thread's violations by launch stage, then kind. */
@@ -92,7 +117,7 @@ object StrictModeCounts {
     /** The topmost frame (first line) of [stack] in the app's own package, or null. Pure, tested. */
     fun appFrame(stack: List<String>): String? = stack.firstOrNull { it.startsWith("$APP_PACKAGE.") }
 
-    /** `GET /debug/strictmode`: counted violations by kind and app frame (most first), the exempt total and its kinds. */
+    /** `GET /debug/strictmode`: counted violations by kind and app frame (most first), the exempt total and its kinds; T495: the undeclared ones' stacks. */
     fun json(): Map<String, Any?> {
         val rows = counts.entries.map { (k, n) -> k.split('\u0000').let { (kind, frame) -> Triple(kind, frame, n.get()) } }
             .sortedWith(compareByDescending<Triple<String, String, Long>> { it.third }.thenBy { it.second })
@@ -103,6 +128,8 @@ object StrictModeCounts {
             "exemptByKind" to exemptKinds.mapValues { it.value.get() }.toSortedMap(),
             "byStage" to byStage(), // T266
             "byFrame" to rows.map { (kind, frame, n) -> linkedMapOf("frame" to frame, "kind" to kind, "count" to n) },
+            "undeclaredSeen" to undeclaredSeen.get(), // T495
+            "undeclaredStacks" to undeclaredStacks(),
         )
     }
 
@@ -112,5 +139,7 @@ object StrictModeCounts {
         exempt.set(0)
         exemptKinds.clear()
         stages.clear()
+        undeclaredSeen.set(0)
+        synchronized(kept) { kept.clear() }
     }
 }

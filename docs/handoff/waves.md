@@ -1,12 +1,12 @@
 # Waves
 
-Updated: 2026-12-14, at commit 11453e84, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
+Updated: 2026-12-14, at commit f82b03f2, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
 Summary: active; the waves of the board, `docs/TASKS.md`; wave 58 launched 2026-12-14 (T491-T512), coordinated by D58
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md`, the last closed wave's record `docs/tasks/wave-57.md`.
 
 ## Now
 
-- **Wave 58 launched** 2026-12-14 by D58 from the second checkout (board 11453e84; ids T491-T512, D57 took T490). Running: T491 (a11y baseline, Sonnet), T512 (changes sheet, Sonnet), T492 (adaptive emulator stop, Opus, lane B; console 5660, host 8701, sweep ports 9000-9010), T493 (landscape remap, Opus, lane A; console 5662, host 8703); a Fable critic on the paste's additions (T508's count-dip fold, T511, T512); a Haiku chore starting the live server on 8765 from the main checkout.
+- **Wave 58** (launched 2026-12-14 by D58 from the second checkout): merged T491, T512, T496, T493, T494, T495. The owner's measurement run is over (resumed 2026-12-14 09:20, after a /clear: the earlier agents cannot be resumed by id from this session). T492's fix round rebased and pushed by a chore at 5794cf1a (four commits); its delta runner (Haiku) runs `verify-task -Mapped -SweepParts features -Checks` on console 5662, host 8703 into `out/w58/scratch/T492-v/run2/` (report `T492-v/report-2.txt`; the first judge's FIX was search-cache red right after an in-part reboot, answered by a 75 s guest-uptime wait); then a small judge. T513 implementer (Sonnet) launched in lane A: worktree `dystopo-wt/T513`, AVD `dystopo35-T513`, console 5664, host 8705. T495's naming run: 10 cold launches, no undeclared read (`out/w58/scratch/T495-naming/`); T509 keeps the one catch `PlaceSearch.kt:324`. Next in lane A after T513: T497; lane B after T492: T498, T511. A stale lock `~/.dystopo/emulators/emulator-5672.json` (T495-naming, emulator gone) is left for the guard. Scratch per task `out/w58/scratch/Tnn[-v]/` in the second checkout. D57 added T514 and T515 (the owner's ask).
 - **T514 and T515 added** 2026-12-14 by the owner's ask in the main checkout's session (stable peak names: the rule, 1.5; its Fewer / Normal / More key, 0.8): critic read done (Fable, `launch after edits`, all folded); in the wave paragraph's series and allowance (about 94 of 97); ready to launch when their predecessors merge.
 - Order and lanes: the wave paragraph. Worktrees `~/Documents/src/dystopo-wt/Tnn`, AVDs `dystopo35-Tnn` under `~/Android/avd`; agents' scratch `out/w58/scratch/Tnn/` in the second checkout. The plan's scratch: `out/w58/` there (plan, board draft, surveys, T510's critic reads).
 - Wave 57 closed (record f25b801c), v0.1.57-alpha published 2026-12-14.

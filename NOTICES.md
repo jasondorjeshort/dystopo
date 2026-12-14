@@ -13,11 +13,11 @@ LGPL libraries (each stays a separate, replaceable jar).
 
 ## Software libraries
 
-258 artifacts from the runtime classpaths of 6 modules, grouped by the licence under which we use them.
+259 artifacts from the runtime classpaths of 6 modules, grouped by the licence under which we use them.
 
 | Licence | Artifacts |
 |---|---|
-| Apache-2.0 | 200 |
+| Apache-2.0 | 201 |
 | MIT | 17 |
 | BSD-3-Clause | 11 |
 | Lesser General Public License (LGPL) | 9 |
@@ -51,10 +51,11 @@ Licence text: https://www.apache.org/licenses/LICENSE-2.0
 - `androidx.arch.core:core-common:2.2.0` (androidApp)
 - `androidx.arch.core:core-runtime:2.2.0` (androidApp)
 - `androidx.autofill:autofill:1.0.0` (androidApp)
-- `androidx.camera:camera-camera2:1.4.2` (androidApp)
-- `androidx.camera:camera-lifecycle:1.4.2` (androidApp)
-- `androidx.camera:camera-video:1.4.2` (androidApp)
-- `androidx.camera:camera-view:1.4.2` (androidApp)
+- `androidx.camera.featurecombinationquery:featurecombinationquery:1.5.3` (androidApp)
+- `androidx.camera:camera-camera2:1.5.3` (androidApp)
+- `androidx.camera:camera-lifecycle:1.5.3` (androidApp)
+- `androidx.camera:camera-video:1.5.3` (androidApp)
+- `androidx.camera:camera-view:1.5.3` (androidApp)
 - `androidx.collection:collection-jvm:1.5.0` (androidApp)
 - `androidx.collection:collection-ktx:1.5.0` (androidApp)
 - `androidx.collection:collection:1.5.0` (androidApp)
@@ -93,7 +94,7 @@ Licence text: https://www.apache.org/licenses/LICENSE-2.0
 - `androidx.customview:customview:1.0.0` (androidApp)
 - `androidx.drawerlayout:drawerlayout:1.0.0` (androidApp)
 - `androidx.emoji2:emoji2:1.4.0` (androidApp)
-- `androidx.exifinterface:exifinterface:1.3.2` (androidApp)
+- `androidx.exifinterface:exifinterface:1.4.2` (androidApp)
 - `androidx.fragment:fragment:1.8.2` (androidApp)
 - `androidx.graphics:graphics-path:1.0.1` (androidApp)
 - `androidx.interpolator:interpolator:1.0.0` (androidApp)
@@ -216,10 +217,10 @@ Licence text: https://www.apache.org/licenses/LICENSE-2.0
 - `org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10` (androidApp)
 - `org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10` (androidApp)
 - `org.jetbrains.kotlin:kotlin-stdlib:2.2.0` (androidApp, devtool, server, serverlib, shared, tilebuild)
-- `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3` (androidApp)
-- `org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.7.3` (androidApp)
-- `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.7.3` (androidApp)
-- `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3` (androidApp)
+- `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1` (androidApp)
+- `org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.8.1` (androidApp)
+- `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.1` (androidApp)
+- `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1` (androidApp)
 - `org.jetbrains.kotlinx:kotlinx-serialization-bom:1.9.0` (devtool, server, serverlib, tilebuild)
 - `org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.9.0` (devtool, server, serverlib, tilebuild)
 - `org.jetbrains.kotlinx:kotlinx-serialization-core:1.9.0` (devtool, server, serverlib, tilebuild)
@@ -322,7 +323,7 @@ Licence text: https://opensource.org/license/0bsd
 
 ### Apache-2.0 OR BSD
 
-- `androidx.camera:camera-core:1.4.2` (androidApp; declares: Apache-2.0, BSD)
+- `androidx.camera:camera-core:1.5.3` (androidApp; declares: Apache-2.0, BSD)
 
 ### CC-BY-2.5
 

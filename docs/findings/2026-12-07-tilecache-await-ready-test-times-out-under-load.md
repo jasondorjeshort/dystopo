@@ -1,6 +1,6 @@
 ---
 date: 2026-12-07
-status: open
+status: resolved
 area: androidApp / TileCache tests (timing)
 ---
 
@@ -50,3 +50,7 @@ The production rule is right for a real stall; the test's 100 ms is a hundredth 
    without lengthening any real timeout. Add a case to the test: open the gate, delay the walker by a `walkHook`
    sleep over 100 ms, expect no timeout.
 3. Run the class alone, then with a second Gradle build running, to confirm; one Gradle agent at a time.
+
+## Resolved (T496, 2026-12-14)
+
+Steps 1 and 2 landed: the test restores `waitStallMs` before the gate opens, `awaitReady` reads `walkHeld` at the start of each period (`heldAtStart`), and `awaitReadyDoesNotTimeOutWhenTheGateOpensLateInAHeldPeriod` opens the gate at the end of a period that began held. (A `walkHook` sleep cannot delay the walker before its first file: the hook runs after a file is counted and a stall after it is a real one; so the test times the gate instead.) Step 3: `TileCacheTest` 27 tests green alone and with a second Gradle build (`:shared:jvmTest`) running.
