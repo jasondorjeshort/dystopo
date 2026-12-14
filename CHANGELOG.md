@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-14
 
+- T513: The route-build count dip, the tool side (finding 2026-12-13; split from T508 by the paste's critic; lane A, early)
 - T495: Startup: each launch saves the StrictMode frames (the startup disk read, the tool half; the owner, 2026-12-13: "Next wave is fine")
 - T494: CameraX 1.4.2 to 1.5.3 (ADR 0083 pass 0a)
 - T493: The Horizon's heading in landscape: the remap sign (the compass audit, 2026-12-13)

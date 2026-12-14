@@ -8956,20 +8956,53 @@ RB_STILL = r"still being built"  # RouteSession.stillBuildingLine, AREA_BUILDING
 RB_FROM, RB_TO = (46.7864, -121.7366), (46.8007, -121.7302)  # Paradise to Panorama Point, inside the box
 
 
-def _rb_notes(dev):
-    """T473: the app's notification lines now: [(title, text)] from `dumpsys notification` for the debug package."""
-    out, pkg, cur = [], None, None
-    for line in (dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or "").splitlines():
+def _rb_parse_notes(dump, keyed=False):
+    """T473/T513: the debug package's notification lines in a `dumpsys notification` text: [(title, text)], or with [keyed]
+    [(key, title, text)], the key from the record's `key=` (else `id=`) so two notifications are told apart."""
+    out, pkg, cur, key = [], None, None, None
+    for line in (dump or "").splitlines():
         s = line.strip()
         m = re.match(r"^NotificationRecord\(.*pkg=(\S+)", s)
         if m:
             pkg = m.group(1)
             cur = None
+            k = re.search(r"\bkey=(\S+?)(?::|\s|$)", s) or re.search(r"\bid=(\S+)", s)
+            key = k.group(1) if k else pkg
         elif pkg == debug.DEBUG_PACKAGE and s.startswith("android.title="):
             cur = re.sub(r"^android\.title=\w+ \((.*)\)$", r"\1", s)
         elif pkg == debug.DEBUG_PACKAGE and s.startswith("android.text="):
-            out.append((cur, re.sub(r"^android\.text=\w+ \((.*)\)$", r"\1", s)))
+            text = re.sub(r"^android\.text=\w+ \((.*)\)$", r"\1", s)
+            out.append((key, cur, text) if keyed else (cur, text))
     return out
+
+
+def _rb_notes(dev, keyed=False):
+    """T473: the app's notification lines now: [(title, text)] from `dumpsys notification` for the debug package;
+    T513: with [keyed], [(key, title, text)]."""
+    return _rb_parse_notes(dev.shell("dumpsys", "notification", "--noredact", check_ok=False), keyed)
+
+
+def _rb_add_counts(by_key, notes):
+    """T513: appends each keyed line's count to its own key's series (only when it changed); [by_key] is changed in place."""
+    for key, _t, text in notes:
+        m = RB_LINE.match(text or "")
+        if m:
+            n = int(m.group(1).replace(",", ""))
+            c = by_key.setdefault(key, [])
+            if not c or c[-1] != n:
+                c.append(n)
+
+
+def _rb_top_series(by_key):
+    """T513: the series of the key with the highest count (the longer one on a tie): `counts`' shape for its callers."""
+    if not by_key:
+        return []
+    return list(max(by_key.values(), key=lambda c: (max(c), len(c))))
+
+
+def _rb_dips(by_key):
+    """T513: the keys whose own series does not rise: {key: series}."""
+    return {k: c for k, c in by_key.items() if c != sorted(c)}
 
 
 def _rb_build(srv):
@@ -8981,19 +9014,14 @@ def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_runni
     """T473: reads `build` and the notification each second until `build.state` is in [until_states] for this area; the
     states seen, the notification's counts, and the frame [shot] (the shade open once the count passes 1). [on_running] is
     called once with the build under way (past its first piece); [stop_after]: the watch ends after it (it killed the app)."""
-    seen, counts, frames = [], [], {}
+    seen, by_key, frames = [], {}, {}
     deadline = time.time() + timeout
     b = {}
     while time.time() < deadline:
         b = _rb_build(srv)
         if not seen or seen[-1] != b.get("state"):
             seen.append(b.get("state"))
-        for _t, text in _rb_notes(dev):
-            m = RB_LINE.match(text or "")
-            if m:
-                n = int(m.group(1).replace(",", ""))
-                if not counts or counts[-1] != n:
-                    counts.append(n)
+        _rb_add_counts(by_key, _rb_notes(dev, keyed=True))
         if on_running and b.get("state") == "running" and (b.get("done") or 0) >= 1:
             on_running(b)
             on_running = None
@@ -9008,7 +9036,19 @@ def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_runni
         if b.get("state") in until_states:
             break
         time.sleep(1)
-    return {"states": seen, "counts": counts, "last": {k: b.get(k) for k in ("area", "done", "of", "state")}, "frames": {k: v[0] for k, v in frames.items()}}
+    return {"states": seen, "counts": _rb_top_series(by_key), "countsByKey": by_key, "last": {k: b.get(k) for k in ("area", "done", "of", "state")}, "frames": {k: v[0] for k, v in frames.items()}}
+
+
+def _rb_save_dumpsys(dev, out):
+    """T513: `dumpsys notification` and the routing log into the run's out dir on a failed check (T508 reads which id carried the 0)."""
+    path = os.path.join(getattr(dev, "out", None) or ".", "route-build-dumpsys-notification.txt")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or "")
+            f.write("\n== logcat DystopoRouting\n" + (dev.shell("logcat", "-d", "-s", "DystopoRouting:I", check_ok=False) or ""))
+        out["dumpsys"] = path
+    except OSError as e:
+        out["dumpsys"] = f"not saved: {e}"
 
 
 def route_build_notified_step(dev, args):
@@ -9078,8 +9118,10 @@ def route_build_notified_step(dev, args):
         c = w["counts"]
         if w["last"].get("state") != "done" or w["last"].get("area") != area or "running" not in w["states"]:
             errors.append(f"(1) build after the download: {w['states']} {w['last']}")
-        if not c or c != sorted(c) or c[-1] < 1:
-            errors.append(f"(1) the notification's 'Building routes: N of M pieces' did not rise: {c}")
+        dips = _rb_dips(w["countsByKey"])  # T513: each notification's own series (two ids at once read as a dip when merged)
+        if not c or dips or c[-1] < 1:
+            errors.append(f"(1) the notification's 'Building routes: N of M pieces' did not rise: {c} (by key: {w['countsByKey']})")
+            _rb_save_dumpsys(dev, out)
         if "Routes: building" not in " ".join(out.get("rowTexts") or []):
             errors.append(f"(1) the row shows no build line: {out.get('rowTexts')}")
         log = dev.shell("logcat", "-d", "-s", "DystopoRouting:I", check_ok=False) or ""
