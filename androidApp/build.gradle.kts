@@ -260,9 +260,10 @@ dependencies {
     // T156 (ADR 0046): interrupted area downloads resume through a WorkManager chain (areas/DownloadWorker.kt).
     implementation(libs.work.runtime)
     // T57: the QR scanner's camera frames and preview (CameraX, Apache-2.0); the QR decoding itself is ours
-    // (share/QrDecoder.kt), not ML Kit. 1.4.x is the newest line that compiles against API 35.
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("androidx.camera:camera-view:1.4.2")
+    // (share/QrDecoder.kt), not ML Kit. 1.5.x is the newest line for compile SDK 35: its AAR metadata asks
+    // minCompileSdk 35, and 1.6 asks 36 (ADR 0083 item 1, T494).
+    implementation("androidx.camera:camera-camera2:1.5.3")
+    implementation("androidx.camera:camera-lifecycle:1.5.3")
+    implementation("androidx.camera:camera-view:1.5.3")
     testImplementation(kotlin("test"))
 }
