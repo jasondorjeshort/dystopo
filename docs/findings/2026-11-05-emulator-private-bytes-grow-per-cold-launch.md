@@ -105,7 +105,11 @@ mode, so no mode is the fix. The growth is mitigated, not explained. What remain
   the floor (the larger of two emulators first), with a backstop on private bytes scaled to the RAM in place of the fixed
   limit; the sweep reboots its emulator inside a part at a step boundary past the reboot line, before `features`' steps
   that start the app's process (`search-tiles` on) and between `two-maps`' collectors; `host` kept
-  (`docs/reference/android-emulator.md`, The emulator cap). The time half of "After T486" (ceilings per part) stays queued.
+  (`docs/reference/android-emulator.md`, The emulator cap). Its run on the second PC (`-Only two-maps,features`, `host`):
+  `features` green with five reboots inside it (before `area-routes`, `roads-row`, `cells-resume`, `settings-from-views`,
+  `around-held`; 102 to 118 s each), peak 6.9 GB against 11.25 GB above, 2707 s with the reboots; `two-maps` three
+  (before `t352`, `t341`, `t356`; 105 to 130 s), peak 8.4 GB, `t359` alone adding 2.2 GB. The time half of "After T486"
+  (ceilings per part) stays queued.
 - The cause inside the emulator: not separated between the emulator's own per-process cost and the host driver's extra.
   Untried: `-gpu guest` (no host renderer at all), an older emulator release, a build from before T228, and the first
   PC, where T273 read 0.07 to 0.11 GB a launch (its GPU not recorded).
