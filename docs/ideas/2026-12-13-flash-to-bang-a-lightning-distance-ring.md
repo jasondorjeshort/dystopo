@@ -21,9 +21,13 @@ Lever: a safety figure that costs one small screen and works anywhere.
 - The wording of the result: a distance and "closing" or "moving away", and at what distance it says to go down now.
 - The speed of sound with temperature and height: worth the correction or not.
 
-Question: build it as a plain measurement (a distance, "closer" or "farther" with the rate, and the ring), with no
-advice such as "go down now", reached from the glance view, even though the idea asked at what distance it should say
-to go down? Recommended: yes. The way-down survey of 2026-10-31 settled "no lightning advice in the app's voice"
-(`WayDownText`, `nav/WayDown.kt`), and the glance view is the screen that already lists the minute's events. There is
-no position card to put it on, and the pressure card shows only on a pressure fall.
-Answer:
+Plan: (the owner, 2026-12-14: "Plain measure, glance", as recommended) one Opus-class implementer pass. (1) `shared`:
+a pure `FlashToBang` in `nav/` (beside `WayDown.kt`) taking the two tap times, giving the distance at 343 m/s (no
+temperature or height correction), and, from two or more counts, "closer" or "farther" with the rate in distance per
+minute; unit tests in `shared/src/commonTest` (one count, closing, receding, a count past 60 s refused as no thunder
+heard). (2) App: a "Flash to bang" entry reached from the glance view, two large targets (flash, then thunder), a
+result line in the user's units with the count's time, and a ring at that distance around the position on the map,
+cleared by a tap or after 30 minutes. No advice in the app's voice: no "go down now", no "safe" (`WayDownText`, the
+2026-10-31 survey). (3) A debug route that posts two counts and returns the JSON result, and the ring in a screenshot
+(`docs/reference/android-debug-routes.md`). Verify: the unit tests, the route, screenshots of the targets and the
+ring at font 1.0 and 2.0. Out of scope: counting the thunder by microphone, any advice, weather data.
