@@ -151,6 +151,7 @@ Not in scope: facing, dragging the mark, a typed position, the viewshed observer
 **Owns:** `tools/sweep-diff.py` (the page loads and the sheet's capture), `tools/test_sweep_diff.py` (a T512 block).
 **Done when:** a test of the scaled wait; wave 57's `changes.html` and its sheet rebuilt (the pair counts and the load time quoted); `python -I tools/test_sweep_diff.py` green. Size 0.3, Sonnet, no Gradle.
 **Checks:** `{"checks":[{"name":"sweep-diff","run":["python","-I","tools/test_sweep_diff.py"],"exit":0,"timeout":600}]}`
+**Status:** merged 2026-12-14 (bf137ed7). Follow-ups: record a sweep's `-First` and `-DiffArgs` in its `meta.json` so a rebuild is exact; `docs/reference/verifying-a-task.md` could say `-Task` and `-Out` are required and that a no-device run skips the device steps.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
