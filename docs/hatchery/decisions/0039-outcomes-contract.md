@@ -1516,7 +1516,11 @@ are keyed on it:
    under `--dry-run`, the target being `privacy.allow`, `~/.claude/privacy-fingerprints.txt`,
    `~/.claude/privacy-identities.txt` or `applied.literals`; the refusals; and a last line
    `privacy-scan: <a> written, <r> refused`. No line holds a match, a name, an address or a
-   prefix: the caller has the verdict file.
+   prefix: the caller has the verdict file. One exception, by the place's definition: a place's
+   path is printed as the refusal's `where` printed it, so a path that itself holds such text (an
+   added file named after an address, and each `<path>:<line>` of it) is printed with it. The
+   refusal already showed the caller that path, and the log never holds a place (amended
+   2026-12-14, after the review of P8b's writers).
 
    Unless the run is a dry run, it sets `applied`: `literals` for the `privacy.allow` entries
    and the recorded `allow` entries, `fingerprints` and `identities` for the lines, each
@@ -2929,7 +2933,8 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
       as a root commit pushed to an empty remote: two hits;
     - an entry added by one outgoing commit and removed by the next: a hit at the first;
     - a commit whose policy file does not parse: no `allow` hit at it; the next commit, which
-      mends it and holds an entry: a hit;
+      mends it and holds `user` and an entry: two hits, `user` and the entry (5.5: it is compared
+      with a parent that had none);
     - a merge whose first parent lacks an entry its other parent holds: a hit at the merge;
     - an applied verdict of another `repoId`, and one whose `applied` is null: still a hit;
     - `<v>` holding a file that is not JSON: the hit stays and the scan does not fail;

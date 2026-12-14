@@ -14,6 +14,8 @@
 //   node .claude/hooks/privacy-scan.js --pre-push <remote-name> <remote-url>   (stdin: git's lines)
 //   node .claude/hooks/privacy-scan.js --text <file> [--json [--context <n>]]
 //   node .claude/hooks/privacy-scan.js --message <file> [--json [--context <n>]]
+//   node .claude/hooks/privacy-scan.js --allow <verdict-file> [--dry-run] [--remote <name>]
+//   node .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<owner's words>"
 // --message is for a commit message file (ADR 0036 item 5): the file is one message, so its trailer
 // block and a downstream line's name token pass as in a pushed commit; a tracked file, or text for gh,
 // takes --text. It takes no other mode, ref or remote option.
@@ -85,10 +87,33 @@
 // message's trailer block passes when its value is one claude.ai link (the link stays a session hit
 // everywhere else); GitHub's web-flow committer passes as committer, never as author or tagger, and
 // its noreply address passes in text like the Anthropic one.
+// The tripwire, class allow (ADR 0039, contract 5.5): in the push modes, every privacy.allow entry an
+// outgoing commit adds to .claude/hooks/policy.json against its first parent (absent or no list: the
+// default list; a file that does not parse, or a list of another type: none) is a hit at "<sha7>
+// .claude/hooks/policy.json", unless a verdict file of this repoId lists it in applied.literals; no
+// allow list or fingerprint lifts it. The log gives the parents; the file's blob at every commit and
+// first parent, and the changed blobs' texts, are two cat-file calls for the whole range.
+// The writers (contract 5.2 and 5.4), run in the repository the entry is for. Both require, before
+// the first write (else exit 2, nothing written), the repoId, the policy policy.js loads being this
+// repository's <top level>/.claude/hooks/policy.json (real paths compared) and loading, and the never
+// files; --allow also its verdict file inside ~/.claude/git-guard-verdicts/ in 4.4's shape, every
+// other file there readable, and the fingerprints or identities file when an entry needs it.
+// --allow applies each hit with verdict allow and no ruling, or a lift ruling: an email (no field) into
+// privacy.allow (re-loaded, restored on failure), host and home (word at broad) as a fingerprint line,
+// a field's hit at broad as identities lines for every push URL or none, an allow hit at broad as
+// applied.literals alone; it refuses by the contract's list (class and level, hash, whole address,
+// machine or never-file word, strict without lift, another repoId, the binding rule over every other
+// verdict file), and sets the verdict's applied when it wrote one entry or more. --dry-run checks
+// everything and writes nothing. --allow-owner writes the literal into privacy.allow and a verdict
+// file <id7>-text-<date>-<n>.json recording it. Output: "wrote|would write <class> <place>: <target>"
+// or "refused <class> <place>: <reason>" per entry, then "privacy-scan: <a> written, <r> refused";
+// never a match, name, address, prefix or literal. Exit 0 none refused, 1 any refused, 2 as above.
 // Deny log (ADR 0036 item 7): run as a CLI, a run of the default form, --pre-push, --text or
 // --message that exits 1 or 2 appends one line to git-guard's deny log (HOOK_DENY_LOG, else
 // <home>/.claude/git-guard-denials.jsonl): t, hook, mode, test and with hits a count per class;
-// never a match, a where, a path, a remote or a reason. The module's callers append nothing.
+// never a match, a where, a path, a remote or a reason. The module's callers append nothing. The
+// writers append instead, for a run neither dry nor exit 2, { t, hook: "judge", applied, refused,
+// classes } (contract section 7).
 // Module: scanPush, scanText, scanMessage, pushSources, pushRemote, gitRead, context (git-guard uses them);
 // listPush, shown, remoteKey, identityLines and fingerprintLines (debug: node -e "console.log(require(
 // './.claude/hooks/privacy-scan.js').remoteKey('<url>'))", or identityLines('<text>'), fingerprintLines
@@ -633,6 +658,13 @@ function scanSetup(privacy, g, text, readIds, level) {
   const fpClasses = new Set(fpFile.lines.map((l) => l.cls));
   const identities = (privacy.identities || []).map((i) => ({ name: i.name.trim(), email: i.email.trim().toLowerCase() }));
   if (identities.length === 0) notices.push('privacy.identities is empty: the identity class is off');
+  const words = buildWords(g, text, notices);
+  return { allow, userAllow, identities, words, notices, said: new Set(), idFile, pairing: null, paired: 0,
+    fp, fpClasses, level: level === undefined ? 'balanced' : level, g };
+}
+// The word class's literals as [{ re, clone, never }]: the OS user name and the host name, then the
+// owner's never file and this clone's (cloneList; g and text as scanSetup's). Notices go to notices.
+function buildWords(g, text, notices) {
   // [source, literal, read from the machine]. A machine literal on the generic list is not scanned
   // for and is not recorded as seen, so a never-file line holding it still is (ADR 0036 item 4); a
   // never-file line on the list is not skipped for being short. A word a never file holds is
@@ -663,8 +695,7 @@ function scanSetup(privacy, g, text, readIds, level) {
     seen.set(low, w);
     words.push(w);
   }
-  return { allow, userAllow, identities, words, notices, said: new Set(), idFile, pairing: null, paired: 0,
-    fp, fpClasses, level: level === undefined ? 'balanced' : level, g };
+  return words;
 }
 
 // An address the email class passes. own: an author, committer or tagger field, or an added line
@@ -910,7 +941,7 @@ function trailerBlock(message) {
   return block.map((_, i) => start + i);
 }
 
-// The one `git log -p` over the range, as [{ sha, an, ae, cn, ce, message, lines, files }]. Each
+// The one `git log -p` over the range, as [{ sha, parents, an, ae, cn, ce, message, lines, files }]. Each
 // commit opens with a NUL-C line (no message can hold a NUL) and its message closes with a NUL-E
 // line; the patch follows. Patch header lines are read only between a diff line and its first
 // hunk, so content that begins "++ " is content. In a merge's combined diff a line counts when
@@ -929,12 +960,12 @@ function parseLog(out) {
   for (let k = 0; k < ls.length; k++) {
     const l = ls[k].replace(/\r$/, '');
     if (l === OPEN) {
-      const [sha, an, ae, cn, ce] = ls.slice(k + 1, k + 6).map((x) => x.replace(/\r$/, ''));
-      let e = k + 6;
+      const [sha, parents, an, ae, cn, ce] = ls.slice(k + 1, k + 7).map((x) => x.replace(/\r$/, ''));
+      let e = k + 7;
       while (e < ls.length && ls[e].replace(/\r$/, '') !== CLOSE) e++;
-      const message = ls.slice(k + 6, e).map((x) => x.replace(/\r$/, ''));
+      const message = ls.slice(k + 7, e).map((x) => x.replace(/\r$/, ''));
       while (message.length && message[message.length - 1] === '') message.pop();
-      cur = { sha: sha.trim(), an, ae, cn, ce, message, lines: [], files: [] };
+      cur = { sha: sha.trim(), parents: (parents || '').trim().split(/\s+/).filter(Boolean), an, ae, cn, ce, message, lines: [], files: [] };
       commits.push(cur);
       file = null;
       header = false;
@@ -1112,6 +1143,97 @@ function listPush(g, refs, remote, pre) {
   }
 }
 
+// ---------- the tripwire, class allow (ADR 0039, contract section 5.5) ----------
+// The default privacy.allow, the list in force where the policy file is absent or sets none.
+const defaultAllow = () => require('./policy').DEFAULTS.privacy.allow.slice();
+// A policy file's state as its privacy.allow entries: null text (the file absent) is the default list;
+// a text that parses to an object and sets no privacy.allow the default list too; a text that does not
+// parse, is not an object, or whose privacy or privacy.allow has another type, none.
+function allowEntries(text) {
+  if (text === null) return defaultAllow();
+  let o;
+  try { o = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (_) { return []; }
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return [];
+  if (o.privacy === undefined) return defaultAllow();
+  if (o.privacy === null || typeof o.privacy !== 'object' || Array.isArray(o.privacy)) return [];
+  if (o.privacy.allow === undefined) return defaultAllow();
+  return Array.isArray(o.privacy.allow) && o.privacy.allow.every((s) => typeof s === 'string') ? o.privacy.allow : [];
+}
+// One git command whose stdout is read as bytes: { ok, out (a Buffer), err }.
+function gitReadBytes(g, args, input) {
+  const r = spawnSync('git', ['-C', g.dir, ...g.pre, ...args], { timeout: TIMEOUT, maxBuffer: MAX_BUFFER, windowsHide: true, env: g.env, input });
+  const err = r.error ? r.error.message : ((r.stderr || '').toString('utf8').trim().split('\n')[0] || `exit ${r.status}`);
+  return { ok: !r.error && r.status === 0, out: r.stdout || Buffer.alloc(0), err };
+}
+const NOT_BLOB = '-'; // the path names something other than a file: a state with no entries
+// The privacy.allow entries each commit of the range adds to the policy file against its first parent,
+// less those an applied verdict file of this repoId records (applied.literals): Map sha -> [entry].
+// Two git calls for the whole range, never one per commit: the blob of the file at every commit and
+// first parent (cat-file --batch-check), then the text of each blob a changed pair holds (cat-file
+// --batch). The repository's id and the verdict files are read only when some commit adds an entry.
+function tripwire(g, commits) {
+  const found = new Map();
+  const revs = [];
+  const seen = new Set();
+  for (const k of commits) for (const s of [k.sha, k.parents[0]]) if (s && !seen.has(s)) { seen.add(s); revs.push(s); }
+  if (revs.length === 0) return found;
+  const r = gitRead(g, ['cat-file', '--batch-check=%(objectname) %(objecttype)'], { input: revs.map((s) => `${s}:${POLICY_PATH}\n`).join('') });
+  if (!r.ok) throw cannot(`read the policy file's states (git cat-file: ${r.err})`);
+  const lines = r.out.split('\n');
+  const blobOf = new Map(); // a commit -> its file's blob, null when absent, NOT_BLOB for another object
+  revs.forEach((s, i) => {
+    const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/i.exec((lines[i] || '').trim());
+    blobOf.set(s, m ? (m[2] === 'blob' ? m[1].toLowerCase() : NOT_BLOB) : null);
+  });
+  const at = (s) => (s ? blobOf.get(s) : null); // a root commit's parent has no file
+  const changed = commits.filter((k) => at(k.sha) !== at(k.parents[0]));
+  if (changed.length === 0) return found;
+  const want = [...new Set(changed.flatMap((k) => [at(k.sha), at(k.parents[0])]).filter((b) => b && b !== NOT_BLOB))];
+  const texts = new Map();
+  if (want.length > 0) {
+    const b = gitReadBytes(g, ['cat-file', '--batch'], `${want.join('\n')}\n`);
+    if (!b.ok) throw cannot(`read the policy file's states (git cat-file: ${b.err})`);
+    let pos = 0;
+    while (pos < b.out.length) {
+      const nl = b.out.indexOf(10, pos);
+      if (nl < 0) break;
+      const m = /^([0-9a-f]{40}|[0-9a-f]{64}) blob (\d+)$/i.exec(b.out.slice(pos, nl).toString('utf8').trim());
+      if (!m) { pos = nl + 1; continue; }
+      const size = Number(m[2]);
+      texts.set(m[1].toLowerCase(), b.out.slice(nl + 1, nl + 1 + size).toString('utf8'));
+      pos = nl + 1 + size + 1;
+    }
+  }
+  const entriesAt = (blob) => (blob === null ? defaultAllow() : blob === NOT_BLOB || !texts.has(blob) ? [] : allowEntries(texts.get(blob)));
+  for (const k of changed) {
+    const before = new Set(entriesAt(at(k.parents[0])).map(liftKey));
+    const added = [];
+    const keys = new Set();
+    for (const e of entriesAt(at(k.sha))) {
+      const key = liftKey(e);
+      if (before.has(key) || keys.has(key)) continue;
+      keys.add(key);
+      added.push(e);
+    }
+    if (added.length > 0) found.set(k.sha, added);
+  }
+  if (found.size === 0) return found;
+  const id = repoIdOf(g);
+  const applied = new Set();
+  if (id) {
+    for (const f of verdictFiles().files) {
+      const ap = f.v.applied;
+      if (f.v.repoId.toLowerCase() !== id || !ap || typeof ap !== 'object' || !Array.isArray(ap.literals)) continue;
+      for (const l of ap.literals) if (typeof l === 'string') applied.add(liftKey(l));
+    }
+  }
+  for (const [sha, list] of found) {
+    const left = list.filter((e) => !applied.has(liftKey(e)));
+    if (left.length > 0) found.set(sha, left); else found.delete(sha);
+  }
+  return found;
+}
+
 // Reads and scans what refs send to remote: { commits, hits }. pre: as pushRange. Throws ScanError.
 function computePush(g, refs, remote, pre, c) {
   const hits = [];
@@ -1119,9 +1241,10 @@ function computePush(g, refs, remote, pre, c) {
   const { held, not } = pushRange(g, refs, remote, pre, c.notices);
   const log = gitRead(g, ['-c', 'core.quotePath=false', 'log', '--reverse', '-p', '--cc', '-U0', '--root', '--no-color',
     '--no-show-signature', '--no-use-mailmap', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative',
-    '--src-prefix=a/', '--dst-prefix=b/', '--format=%x00C%n%H%n%an%n%ae%n%cn%n%ce%n%B%n%x00E', '--stdin', ...refs, '--'], { input: not });
+    '--src-prefix=a/', '--dst-prefix=b/', '--format=%x00C%n%H%n%P%n%an%n%ae%n%cn%n%ce%n%B%n%x00E', '--stdin', ...refs, '--'], { input: not });
   if (!log.ok) throw cannot(`read the outgoing commits (git log ${refs.join(' ')}: ${log.err})`);
   const commits = parseLog(log.out);
+  const trip = tripwire(g, commits);
   // The mark of each path's added lines (contract 5.1): one source for the whole range, secret by name
   // (SECRET_FILE) or by a shape in any of its lines, whichever commit added them.
   const sources = new Map();
@@ -1156,6 +1279,11 @@ function computePush(g, refs, remote, pre, c) {
       const where = `${s7} file ${p}`;
       lineHits(p, where, k.sha, c, hits, { transcript: false, path: p, line: null, keyless: sentinel(p), fileName: true });
       if (SECRET_FILE(p)) push(hits, c, 'secret', where, k.sha, p, undefined, undefined, false, { path: p, line: null, field: null, keyless: sentinel(p), ctx: null });
+    }
+    // The tripwire's hits (contract 5.5): never lifted by privacy.allow, the user allow list or a fingerprint.
+    for (const e of trip.get(k.sha) || []) {
+      hits.push({ class: 'allow', where: `${s7} ${POLICY_PATH}`, match: clip(e), commit: k.sha,
+        place: { path: POLICY_PATH, line: null, field: null, keyless: false, ctx: null }, whole: e });
     }
   }
   // Annotated tags among the refs, by name or by the tag object's sha (pre-push sends shas); a tag
@@ -1283,15 +1411,23 @@ module.exports = { scanPush, scanText, scanMessage, listPush, pushSources, pushR
 
 // ---------- CLI ----------
 const USAGE = 'usage: node .claude/hooks/privacy-scan.js [--remote <name> | --no-remote] [--json [--context <n>] | --list] [<ref> ...] | ' +
-  '--pre-push <remote-name> <remote-url> | --text <file> [--json [--context <n>]] | --message <file> [--json [--context <n>]] ' +
+  '--pre-push <remote-name> <remote-url> | --text <file> [--json [--context <n>]] | --message <file> [--json [--context <n>]] | ' +
+  '--allow <verdict-file> [--dry-run] [--remote <name>] | --allow-owner <literal> --words "<owner\'s words>" ' +
   '(--message for a commit message file; a tracked file, or text for gh, takes --text)';
 
 // --context <n>: a whole number from 0 to 10, with --json, and not with --list or --pre-push.
+// --allow and --allow-owner are each a mode of their own (contract section 5): --allow takes --dry-run and
+// --remote and nothing else; --allow-owner takes --words, required and not blank, and nothing else.
 function parseArgs(argv) {
-  const o = { json: false, list: false, remote: undefined, noRemote: false, prePush: null, text: null, message: null, refs: [], context: null };
+  const o = { json: false, list: false, remote: undefined, noRemote: false, prePush: null, text: null, message: null, refs: [], context: null,
+    allow: null, allowOwner: null, words: null, dryRun: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
+    else if (a === '--allow' && argv[i + 1] !== undefined && o.allow === null) o.allow = argv[++i];
+    else if (a === '--allow-owner' && argv[i + 1] !== undefined && o.allowOwner === null) o.allowOwner = argv[++i];
+    else if (a === '--words' && argv[i + 1] !== undefined && o.words === null) o.words = argv[++i];
+    else if (a === '--dry-run') o.dryRun = true;
     else if (a === '--list') o.list = true;
     else if (a === '--no-remote') o.noRemote = true;
     else if (a === '--remote' && argv[i + 1] !== undefined) o.remote = argv[++i];
@@ -1305,6 +1441,10 @@ function parseArgs(argv) {
     } else if (a.startsWith('-')) return null;
     else o.refs.push(a);
   }
+  const others = o.json || o.list || o.noRemote || o.prePush !== null || o.text !== null || o.message !== null || o.refs.length > 0 || o.context !== null;
+  if (o.allow !== null) return others || o.allowOwner !== null || o.words !== null ? null : o;
+  if (o.allowOwner !== null) return others || o.dryRun || o.remote !== undefined || o.words === null || o.words.trim() === '' || o.allowOwner === '' ? null : o;
+  if (o.dryRun || o.words !== null) return null;
   const modes = [o.prePush !== null, o.text !== null, o.message !== null, o.remote !== undefined || o.noRemote || o.refs.length > 0];
   if (modes.filter(Boolean).length > 1 || (o.remote !== undefined && o.noRemote) || (o.prePush && o.json)) return null;
   if (o.list && (o.prePush || o.text !== null || o.message !== null || o.json)) return null;
@@ -1434,9 +1574,331 @@ function emit(r, json, mode, form) {
   return code;
 }
 
+// ---------- the writers: --allow and --allow-owner (ADR 0039, contract 5.2 and 5.4) ----------
+// No output line and no log line holds a match, a name, an address, a prefix or a literal: a line names
+// the hit by class and place, the file it writes by its shown name, and a refusal by its reason.
+const ANY_CONTROL = /[\x00-\x1f\x7f]/; // a tab included: no line of the owner's files holds one
+const TARGET = { policy: 'privacy.allow', fp: FINGERPRINTS_SHOWN, ids: IDENTITIES_SHOWN, literals: 'applied.literals' };
+const BROAD_ONLY = { fp: 'a word hit', ids: 'a field\'s hit', literals: 'an allow hit' };
+const realOf = (p) => fs.realpathSync.native(p);
+const localDate = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
+
+// The judge line (contract section 7): counts only, never a match, place, path or literal. A failed
+// write is dropped, as the scan's own line is.
+function logJudge(applied, refused, classes) {
+  try {
+    const file = denyLogFile();
+    if (!file) return;
+    if (file !== os.devNull) fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${JSON.stringify({ t: new Date().toISOString(), hook: 'judge', applied, refused, classes })}\n`);
+  } catch (_) { /* dropped */ }
+}
+
+// What both writers read and require before the first write: the home, this repository's id, the
+// policy policy.js loads (it must be <top level>/.claude/hooks/policy.json, compared as real paths),
+// its level, and the word class's literals (the never files). Throws ScanError (exit 2).
+function writerSetup(g) {
+  const home = process.env.HOME || process.env.USERPROFILE;
+  if (!home) throw cannot('find the home directory (neither HOME nor USERPROFILE is set)');
+  const id = repoIdOf(g);
+  if (!id) throw cannot('find this repository\'s id (no commit, a shallow clone, or not a repository); nothing is written');
+  const file = path.resolve(process.env.HOOK_POLICY_FILE || path.join(__dirname, 'policy.json'));
+  const loaded = require('./policy').load(file);
+  if (loaded.error) throw cannot(`load the policy (${loaded.error})`);
+  const top = gitRead(g, ['rev-parse', '--show-toplevel']);
+  if (!top.ok || top.out.trim() === '') throw cannot(`find the top level of this repository (${top.err})`);
+  let mine = false;
+  try { mine = realOf(file) === realOf(path.join(top.out.trim(), ...POLICY_PATH.split('/'))); } catch (_) { mine = false; }
+  if (!mine) throw cannot(`write the policy: the policy loaded is not this repository's own <top level>/${POLICY_PATH}`);
+  const words = buildWords(g, false, []);
+  return { home, id, file, level: loaded.policy.git.refusals || 'balanced', words };
+}
+
+// The word test (contract 5.2): text holds a word hit of this machine's user or host name (below broad
+// only) or of a never-file line (at every level). The reason, or null.
+function wordReason(text, s) {
+  for (const w of s.words) {
+    if ((s.level === 'broad' && !w.never) || String(text).search(w.re) < 0) continue;
+    return w.never ? 'it holds a never-file line' : 'it holds this machine\'s user or host name';
+  }
+  return null;
+}
+
+// Adds lit to the policy file's privacy.allow (the file's list, or the default list when it sets none),
+// unless an entry equals it as the lifts compare. Written with two-space indent, LF and one final newline,
+// then re-loaded through policy.js: a failed re-load restores the file's bytes. A dry run loads the new
+// text from a temporary file and writes nothing else. { ok, why }.
+function policyAdd(file, lit, dry) {
+  let bytes;
+  let o;
+  try {
+    bytes = fs.readFileSync(file);
+    const t = bytes.toString('utf8');
+    o = JSON.parse(t.charCodeAt(0) === 0xfeff ? t.slice(1) : t);
+  } catch (e) { return { ok: false, why: `the policy file cannot be read (${e.code || 'not JSON'})` }; }
+  const has = o.privacy && Array.isArray(o.privacy.allow);
+  const list = has ? o.privacy.allow : defaultAllow();
+  if (list.some((e) => typeof e === 'string' && liftKey(e) === liftKey(lit))) return { ok: true };
+  if (o.privacy === undefined || o.privacy === null || typeof o.privacy !== 'object') o.privacy = {};
+  o.privacy.allow = [...list, lit];
+  const next = `${JSON.stringify(o, null, 2)}\n`;
+  const policy = require('./policy');
+  if (dry) {
+    const tmp = path.join(os.tmpdir(), `privacy-scan-dry-${process.pid}-${Date.now()}.json`);
+    try {
+      fs.writeFileSync(tmp, next);
+      return policy.load(tmp).error ? { ok: false, why: 'the policy would not load with it' } : { ok: true };
+    } catch (e) { return { ok: false, why: `the dry run cannot test the policy (${e.code || e.message})` }; } finally { try { fs.unlinkSync(tmp); } catch (_) { /* gone */ } }
+  }
+  try { fs.writeFileSync(file, next); } catch (e) {
+    try { fs.writeFileSync(file, bytes); } catch (_) { /* reported below */ }
+    return { ok: false, why: `the policy file cannot be written (${e.code || e.message})` };
+  }
+  if (policy.load(file).error) {
+    try { fs.writeFileSync(file, bytes); } catch (_) { /* reported below */ }
+    return { ok: false, why: 'the policy does not load with it (the file is restored)' };
+  }
+  return { ok: true };
+}
+
+// Appends line to an owner's file under ~/.claude/, starting a new line when the file does not end in one.
+function appendOwner(home, name, line) {
+  const f = path.join(home, '.claude', name);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  let prev = '';
+  try { prev = fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  fs.appendFileSync(f, `${prev !== '' && !prev.endsWith('\n') ? '\n' : ''}${line}\n`);
+}
+
+// The identities lines a field's hit needs, one per URL of the remote (contract 5.2): { lines } or { why }.
+// person: "<Name> <<email>>", split at its last " <". Each line must read back through identityLines.
+function identityEntry(g, person, remote) {
+  const at = typeof person === 'string' ? person.lastIndexOf(' <') : -1;
+  if (at < 0 || !person.endsWith('>')) return { why: 'its person is not <Name> <<email>>' };
+  const name = person.slice(0, at);
+  const email = person.slice(at + 2, -1);
+  if (name.trim() === '' || ANY_CONTROL.test(name) || ANY_CONTROL.test(email) || /\s/.test(email) || email.split('@').length !== 2) {
+    return { why: 'no line of the identities file can hold its name or email' };
+  }
+  let r = remote;
+  if (r === undefined) {
+    try { r = pushRemote(g, []); } catch (e) { if (!(e instanceof ScanError)) throw e; r = null; }
+  }
+  if (!r) return { why: 'there is no named remote to pair it with' };
+  const urls = pairingUrls(g, r, undefined, false);
+  if (urls.length === 0) return { why: 'the remote has no push URL' };
+  const lines = [];
+  for (const u of urls) {
+    const text = remoteKey(u);
+    if (text === null) return { why: 'a push URL of the remote is not read as one place, so no line is written for any' };
+    const line = `${text}/ ${name} ${email}`;
+    const back = identityLines(line);
+    const l = back.lines[0];
+    if (back.lines.length !== 1 || back.malformed.length > 0 || l.prefix !== text || l.name !== name || l.email !== email.toLowerCase()) {
+      return { why: 'a line for a push URL of the remote would not read back, so no line is written for any' };
+    }
+    lines.push({ line, prefix: text, name, email: email.toLowerCase() });
+  }
+  return { lines };
+}
+
+// node .claude/hooks/privacy-scan.js --allow <verdict-file> [--dry-run] [--remote <name>] (contract 5.2).
+function allowCli(o) {
+  const g = context(process.cwd());
+  const out = [];
+  let setup;
+  let v;
+  let vName;
+  let others;
+  let fpFile = null;
+  let idFile = null;
+  let remote;
+  const isLift = (h) => Boolean(h.ownerRuling && typeof h.ownerRuling === 'object' && h.ownerRuling.answer === 'lift');
+  const applies = (h) => isLift(h) || (h.ownerRuling === null && h.verdict === 'allow');
+  const kindOf = (h) => {
+    if (h.field !== null) return h.class === 'identity' || h.class === 'email' ? 'ids' : null;
+    if (h.class === 'email') return 'policy';
+    if (h.class === 'host' || h.class === 'home' || h.class === 'word') return 'fp';
+    return h.class === 'allow' ? 'literals' : null;
+  };
+  try {
+    const home = process.env.HOME || process.env.USERPROFILE;
+    if (!home) throw cannot('find the home directory (neither HOME nor USERPROFILE is set)');
+    const dir = path.join(home, '.claude', VERDICTS_DIR);
+    let real;
+    try { real = realOf(path.resolve(o.allow)); } catch (e) { throw cannot(`read the verdict file (${e.code || e.message})`); }
+    let dirReal;
+    try { dirReal = realOf(dir); } catch (e) { throw cannot(`read ${VERDICTS_SHOWN} (${e.code || e.message})`); }
+    if (path.dirname(real) !== dirReal) throw cannot(`take a verdict file from outside ${VERDICTS_SHOWN}`);
+    vName = path.basename(real);
+    try { v = JSON.parse(fs.readFileSync(real, 'utf8')); } catch (e) { throw cannot(`read ${VERDICTS_SHOWN}${vName} as JSON (${e.code || 'not JSON'})`); }
+    if (!verdictShape(v)) throw cannot(`read ${VERDICTS_SHOWN}${vName} as a verdict file (a repoId sha, a hits list, and every key on every hit)`);
+    const all = verdictFiles();
+    if (all.error) throw cannot(`read ${VERDICTS_SHOWN} (${all.error})`);
+    const bad = all.bad.filter((n) => n !== vName);
+    if (bad.length > 0) throw cannot(`read ${VERDICTS_SHOWN}${bad[0]} (an owner verdict may be in it)`);
+    others = all.files.filter((f) => f.name !== vName);
+    setup = writerSetup(g);
+    if (o.remote !== undefined) remote = pushRemote(g, [o.remote]);
+    const kinds = new Set(v.hits.filter(applies).map(kindOf));
+    if (kinds.has('fp')) fpFile = fingerprintsFile();
+    if (kinds.has('ids')) idFile = identitiesFile();
+  } catch (e) {
+    if (!(e instanceof ScanError)) throw e;
+    process.stderr.write(`privacy-scan: cannot ${e.message}\n`);
+    return 2;
+  }
+  const { id, level, file } = setup;
+  const dry = o.dryRun;
+  const fpHave = new Set(fpFile ? fpFile.lines.map((l) => fpKey(l.repoId, l.cls, l.path, l.hash)) : []);
+  const idHave = idFile ? idFile.lines.map((l) => ({ prefix: l.prefix, name: l.name, email: l.email })) : [];
+  const applied = { literals: [], fingerprints: [], identities: [] };
+  const classes = {};
+  let written = 0;
+  let refused = 0;
+  let failed = false;
+  for (const h of v.hits) {
+    if (!applies(h)) continue; // a fix, an owner, and an allow the owner answered fix or keep: passed over
+    const kind = kindOf(h);
+    const place = h.field !== null ? h.field : (h.line !== null && h.line !== undefined ? `${h.path}:${h.line}` : String(h.path));
+    const refuse = (why) => { refused++; out.push(`refused ${h.class} ${place}: ${why}`); };
+    if (kind === null) { refuse(`a ${h.class} hit has no entry`); continue; }
+    if (BROAD_ONLY[kind] && (kind !== 'fp' || h.class === 'word') && level !== 'broad') { refuse(`${BROAD_ONLY[kind]} is written at broad only (the level is ${level})`); continue; }
+    if (v.repoId.toLowerCase() !== id) { refuse('the verdict file is another repository\'s'); continue; }
+    if (level === 'strict' && !isLift(h)) { refuse('at strict an entry needs the owner\'s lift ruling'); continue; }
+    if (typeof h.match !== 'string' || typeof h.matchHash !== 'string' || matchHash(h.match) !== h.matchHash.toLowerCase()) {
+      refuse('its matchHash is not the hash of its match (a clipped match, or a file edited by hand)');
+      continue;
+    }
+    if (kind === 'policy') {
+      const a = addresses(h.match);
+      if (!(a.length === 1 && a[0].addr === h.match)) { refuse('its match is not one whole address'); continue; }
+    }
+    const why = wordReason(kind === 'ids' ? h.person : h.match, setup);
+    if (why) { refuse(why); continue; }
+    const binds = others.find((f) => f.v.repoId.toLowerCase() === id && f.v.hits.some((x) => x.class === h.class &&
+      (h.field !== null ? x.field === h.field : (x.field === null && x.path === h.path)) && typeof x.matchHash === 'string' &&
+      x.matchHash.toLowerCase() === h.matchHash.toLowerCase() && (x.verdict === 'fix' || x.verdict === 'owner') && !isLift(x)));
+    if (binds) { refuse(`another verdict file (${binds.name}) holds a fix or owner verdict for its key and no lift ruling; the first verdict binds`); continue; }
+    const done = () => {
+      written++;
+      classes[h.class] = (classes[h.class] || 0) + 1;
+      out.push(`${dry ? 'would write' : 'wrote'} ${h.class} ${place}: ${TARGET[kind]}`);
+    };
+    if (kind === 'policy') {
+      const r = policyAdd(file, h.match, dry);
+      if (!r.ok) { refuse(r.why); continue; }
+      applied.literals.push(h.match);
+      done();
+    } else if (kind === 'literals') {
+      applied.literals.push(h.match);
+      done();
+    } else if (kind === 'fp') {
+      if (typeof h.path !== 'string' || h.path === '') { refuse('it has no path to key a fingerprint on'); continue; }
+      if (ANY_CONTROL.test(h.path)) { refuse('its path holds a control character'); continue; }
+      const line = `${id} ${h.class} ${h.path} ${h.matchHash.toLowerCase()}`;
+      const back = fingerprintLines(line);
+      const l = back.lines[0];
+      if (back.lines.length !== 1 || l.repoId !== id || l.cls !== h.class || l.path !== h.path || l.hash !== h.matchHash.toLowerCase()) {
+        refuse('a fingerprint line for it would not read back');
+        continue;
+      }
+      const key = fpKey(id, h.class, h.path, l.hash);
+      if (!fpHave.has(key) && !dry) {
+        try { appendOwner(setup.home, FINGERPRINTS_FILE, line); } catch (e) { refuse(`the write failed (${e.code || e.message})`); continue; }
+      }
+      fpHave.add(key);
+      applied.fingerprints.push(line);
+      done();
+    } else {
+      const r = identityEntry(g, h.person, remote);
+      if (!r.lines) { refuse(r.why); continue; }
+      // The missing lines, written in one append: all the remote's URLs or none.
+      const missing = r.lines.filter((x) => !idHave.some((y) => y.prefix === x.prefix && y.name === x.name && y.email === x.email));
+      if (missing.length > 0 && !dry) {
+        try { appendOwner(setup.home, IDENTITIES_FILE, missing.map((x) => x.line).join('\n')); } catch (e) { refuse(`the write failed (${e.code || e.message})`); continue; }
+      }
+      for (const x of missing) idHave.push({ prefix: x.prefix, name: x.name, email: x.email });
+      for (const x of r.lines) applied.identities.push(x.line);
+      done();
+    }
+  }
+  if (!dry && written > 0) {
+    // applied: this run's entries joined with the lists the file had, none listed twice.
+    const had = v.applied && typeof v.applied === 'object' ? v.applied : {};
+    const join = (a, b, key) => {
+      const res = [];
+      const seen = new Set();
+      for (const x of [...(Array.isArray(a) ? a : []), ...b]) { const k = key(x); if (!seen.has(k)) { seen.add(k); res.push(x); } }
+      return res;
+    };
+    v.applied = { t: new Date().toISOString(), literals: join(had.literals, applied.literals, (x) => (typeof x === 'string' ? liftKey(x) : JSON.stringify(x))),
+      fingerprints: join(had.fingerprints, applied.fingerprints, (x) => JSON.stringify(x)), identities: join(had.identities, applied.identities, (x) => JSON.stringify(x)) };
+    try { fs.writeFileSync(path.join(path.dirname(realOf(path.resolve(o.allow))), vName), `${JSON.stringify(v, null, 2)}\n`); } catch (e) {
+      failed = true;
+      process.stderr.write(`privacy-scan: cannot record applied in ${VERDICTS_SHOWN}${vName} (${e.code || e.message}); the entries above are written\n`);
+    }
+  }
+  out.push(`privacy-scan: ${written} ${dry ? 'would be written' : 'written'}, ${refused} refused`);
+  process.stdout.write(`${out.join('\n')}\n`);
+  if (!dry) logJudge(written, refused, classes);
+  return refused > 0 || failed ? 1 : 0;
+}
+
+// node .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<owner's words>" (contract 5.4): the
+// main session's own edit after asking. Writes the literal into privacy.allow and a verdict file that
+// records it (applied.literals, which the tripwire reads); no class test, no address test, no binding rule.
+function allowOwnerCli(o) {
+  const g = context(process.cwd());
+  const lit = o.allowOwner;
+  let setup;
+  let dir;
+  try {
+    setup = writerSetup(g);
+    dir = path.join(setup.home, '.claude', VERDICTS_DIR);
+    let st = null;
+    try { st = fs.statSync(dir); } catch (e) { if (e.code !== 'ENOENT') throw cannot(`read ${VERDICTS_SHOWN} (${e.code || e.message})`); }
+    if (st && !st.isDirectory()) throw cannot(`write in ${VERDICTS_SHOWN} (it is not a directory)`);
+  } catch (e) {
+    if (!(e instanceof ScanError)) throw e;
+    process.stderr.write(`privacy-scan: cannot ${e.message}\n`);
+    return 2;
+  }
+  const place = POLICY_PATH;
+  const finish = (line, ok) => {
+    process.stdout.write(`${line}\nprivacy-scan: ${ok ? 1 : 0} written, ${ok ? 0 : 1} refused\n`);
+    logJudge(ok ? 1 : 0, ok ? 0 : 1, ok ? { allow: 1 } : {});
+    return ok ? 0 : 1;
+  };
+  const why = wordReason(lit, setup);
+  if (why) return finish(`refused allow ${place}: ${why}`, false);
+  let before;
+  try { before = fs.readFileSync(setup.file); } catch (e) { return finish(`refused allow ${place}: the policy file cannot be read (${e.code || e.message})`, false); }
+  const r = policyAdd(setup.file, lit, false);
+  if (!r.ok) return finish(`refused allow ${place}: ${r.why}`, false);
+  const t = new Date().toISOString();
+  const verdict = { t, repoId: setup.id, range: null, file: null, judge: null,
+    hits: [{ class: 'allow', path: POLICY_PATH, line: null, field: null, person: null, match: lit, matchHash: matchHash(lit),
+      verdict: 'owner', reason: null, note: null, ownerRuling: { t, answer: 'lift', words: o.words } }],
+    applied: { t, literals: [lit], fingerprints: [], identities: [] } };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    for (let n = 1; ; n++) {
+      const name = `${setup.id.slice(0, 7)}-text-${localDate()}-${n}.json`;
+      try { fs.writeFileSync(path.join(dir, name), `${JSON.stringify(verdict, null, 2)}\n`, { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+  } catch (e) {
+    try { fs.writeFileSync(setup.file, before); } catch (_) { /* the refusal says so */ }
+    return finish(`refused allow ${place}: the verdict file cannot be written (${e.code || e.message}); the policy file is restored`, false);
+  }
+  return finish(`wrote allow ${place}: ${TARGET.policy}`, true);
+}
+
 function main() {
   const o = parseArgs(process.argv.slice(2));
   if (!o) return emit({ notices: [], hits: [], error: `read the arguments (${USAGE})` }, process.argv.includes('--json'));
+  if (o.allow !== null) return allowCli(o);
+  if (o.allowOwner !== null) return allowOwnerCli(o);
   if (o.list) {
     // The outgoing commits, one sha per line, oldest first; the range needs no policy.
     const g = context(process.cwd());

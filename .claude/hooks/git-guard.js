@@ -10,7 +10,8 @@
 // Test harness: node .claude/hooks/test-hooks.js
 // Deny log: node .claude/hooks/git-guard.js --denials [--json] [--days <n>] (30 by default) prints a
 // count per outcome, rule and test (a privacy-scan CLI line under privacy-scan <mode> <test>, ADR 0036
-// item 7; a line with no outcome counts as refused), then the lines; --denials --prune <days> drops
+// item 7; a line with no outcome counts as refused; a judge line of the scan's --allow or --allow-owner
+// neither, counted under judge with its applied and refused), then the lines; --denials --prune <days> drops
 // older lines. node .claude/hooks/git-guard.js --explain '<command>' [--agent <type>] [--cwd <dir>]
 // [--dialect bash|powershell] prints the decision as JSON and writes no log line (ADR 0039 item 7).
 // With an argument the script is one of these CLIs and reads no stdin.
@@ -591,6 +592,11 @@ function privacyCheck(scan, inv, policy, known, notPlain) {
   return Object.assign({}, scan.scanPush(g, src.refs, src.remote, pr.privacy, undefined, pr.refusals, sendPack || Boolean(notPlain)),
     { from: pr.from, refusals: pr.refusals, notPlain: Boolean(notPlain) && !sendPack });
 }
+// Rule 20's sentence when a hit's class is allow (ADR 0039, contract 5.5 and section 8 item 8): the
+// tripwire's route. The same at every level until P9 writes the texts.
+const ALLOW_SENTENCE = 'An allow hit is a privacy.allow entry an outgoing commit adds with no recorded ruling; after asking ' +
+  'the user, the main session runs node .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<the owner\'s words>" ' +
+  'in that repository for each such entry, and the push is run again.';
 // Rule 20's addition to the hit advice when the scan ran under the pushed repository's own section.
 const aloneNote = (file) => `Scanned under ${file}'s privacy section alone, as a session in that repository scans, ` +
   `not this repository's: a lift for these commits goes in ${file}; node .claude/hooks/privacy-scan.js run inside ` +
@@ -1545,6 +1551,7 @@ const RULES = [
           'placeholder and fold the edit into the unpushed commit (amend, or reset --soft and one new commit). A false ' +
           'positive is the owner\'s: ask the user, then an entry in privacy.allow (a non-personal literal) or ' +
           '~/.claude/privacy-allow.txt (the owner\'s own value), from the main session. Nothing in a brief lifts this. ADR 0018.' +
+          (s.hits.some((h) => h.class === 'allow') ? ` ${ALLOW_SENTENCE}` : '') +
           (s.from ? ` ${aloneNote(s.from)}` : ''),
         log: { test: 'hits', classes },
       };
@@ -2545,12 +2552,23 @@ function denialsCli(args) {
   // (the scan's, or the guard's written before ADR 0039) is a refusal.
   const outcomeOf = (o) => (o.outcome === 'passed' ? 'passed' : 'refused');
   const keyOf = (o) => (o.hook === 'privacy-scan' ? `privacy-scan ${o.mode} ${o.test}` : `${o.hook || 'git-guard'} rule ${o.rule}${o.test ? ` ${o.test}` : ''}`);
+  // A judge line (ADR 0039, contract section 7: --allow and --allow-owner) is neither a denial nor a
+  // pass: it is left out of the head line's counts and listed under judge with its applied and refused.
+  const isJudge = (o) => o.hook === 'judge';
+  const judged = recent.filter((p) => isJudge(p.o));
+  const counted = recent.filter((p) => !isJudge(p.o));
   const counts = new Map();
-  for (const p of recent) { const k = `${outcomeOf(p.o)}  ${keyOf(p.o)}`; counts.set(k, (counts.get(k) || 0) + 1); }
-  const passed = recent.filter((p) => outcomeOf(p.o) === 'passed').length;
-  const out = [`git-guard: ${recent.length - passed} denials${passed ? ` and ${passed} passes` : ''} in the last ${days} days (${file})${unreadable ? `, ${unreadable} unreadable lines skipped` : ''}`];
+  for (const p of counted) { const k = `${outcomeOf(p.o)}  ${keyOf(p.o)}`; counts.set(k, (counts.get(k) || 0) + 1); }
+  const passed = counted.filter((p) => outcomeOf(p.o) === 'passed').length;
+  const out = [`git-guard: ${counted.length - passed} denials${passed ? ` and ${passed} passes` : ''} in the last ${days} days (${file})${unreadable ? `, ${unreadable} unreadable lines skipped` : ''}`];
   for (const [k, n] of [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))) out.push(`${String(n).padStart(6)}  ${k}`);
+  if (judged.length > 0) out.push(`${String(judged.length).padStart(6)}  judge`);
   for (const { o } of recent) {
+    if (isJudge(o)) {
+      const cls = o.classes && typeof o.classes === 'object' ? Object.entries(o.classes).map(([c, n]) => `${c} ${n}`).join(', ') : '';
+      out.push(`${o.t}  judge  applied ${o.applied}, refused ${o.refused}${cls ? ` (classes ${cls})` : ''}`);
+      continue;
+    }
     const extra = ['as', 'held', 'why', 'sub'].filter((f) => o[f] !== undefined).map((f) => `${f} ${o[f]}`);
     if (o.classes) extra.push(`classes ${Object.entries(o.classes).map(([c, n]) => `${c} ${n}`).join(', ')}`);
     const who = [o.caller, o.dialect].filter((x) => x !== undefined).join(' ');

@@ -3755,6 +3755,24 @@ for (const [n, command, agent, cwd, want] of GP) {
     pv('GW19', PUSH, pvRepo('pv36-gw-mixed', [{ msg: 'change', who: { name: 'someone-else', email: `x${AT}example.invalid` }, files: { 'a.txt': `see C:/${U}/${SEG}/x\n` } }]), 20,
       { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks('Every hit is an author, committer or tagger')(d) : e; } });
 
+    // GW20 (ADR 0039 P8b, contract 5.5 and section 8 item 8): rule 20's sentence for an `allow` hit. An outgoing commit
+    // adds an entry to privacy.allow in the pushed repository's policy file; at every level the advice names the
+    // route, `--allow-owner` after asking the user. The sentence's other words are not promised (section 6).
+    if (selected('GW20')) {
+      const GW20_ENTRY = `${'quor'}${'bit'}`;
+      const GW20_CMD = 'node .claude/hooks/privacy-scan.js --allow-owner <literal> --words';
+      const gw20Repo = (lv) => pvRepo(`gw20-${lv}`, [{ msg: 'change', files: { '.claude/hooks/policy.json':
+        `${JSON.stringify({ git: { refusals: lv }, privacy: { allow: ['user', GW20_ENTRY], identities: [PV_ID] } }, null, 2)}\n` } }]);
+      const gw20Pol = (lv) => scratchPolicy(`pv-gw20-${lv}`, Object.assign({}, HATCHERY_POLICY,
+        { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }), privacy: { allow: [], identities: [PV_ID] } }));
+      for (const [sfx, lv] of [['a', 'strict'], ['b', 'balanced'], ['c', 'broad']]) {
+        pv(`GW20${sfx}`, PUSH, gw20Repo(lv), 20, { policy: gw20Pol(lv), label: lv, extra: says('1 hit', GW20_CMD) });
+      }
+      // Not an `allow` hit: the advice of a home hit does not send anyone to --allow-owner (passes before P8b).
+      pv('GW20d', PUSH, pvRepo('gw20-home', [{ msg: 'change', files: { 'a.txt': `see C:/${U}/${SEG}/x\n` } }]), 20,
+        { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks('--allow-owner')(d) : e; } });
+    }
+
     // GL20-GL29: the scan's line in the deny log (item 7; sibling 7).
     const glDir = path.join(scratch, 'pv36-log');
     fs.mkdirSync(glDir, { recursive: true });
@@ -5599,6 +5617,983 @@ for (const [n, command, agent, cwd, want] of GP) {
       }
       return bad.length === 0 || bad.join('; ');
     });
+    // ======================================================================================================
+    // ADR 0039 P8b, part 2: what the CLI writes (contract sections 5.2 to 5.5, 7 and 9, "Sections 4 and 5").
+    // Written before the code exists. Every case runs under a scratch home, with the fixture's policy file at
+    // <r>/.claude/hooks/policy.json and HOOK_POLICY_FILE naming it. What the contract leaves open (a refusal's
+    // reason, the --denials listing's layout, a notice's wording) is never asserted; what it fixes is: the exit
+    // code, the files written or not, the `wrote`, `would write` and `refused` line heads and the last line, and
+    // that no output or log line holds a match, a name, an address, a prefix or a literal.
+    // ======================================================================================================
+    const TODAY8 = (() => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; })();
+    const POLREL = '.claude/hooks/policy.json';
+    const NEVERW = `${'zorb'}${'lat'}`; // a word a never file holds
+    const ENTRY = `${'quor'}${'bit'}`; // a privacy.allow literal the tripwire asks about
+    const C8 = `ada.vale${AT}corp.internal`;
+    const D8 = `bram.hale${AT}corp.internal`;
+    const E8 = `cora.wynn${AT}corp.internal`;
+    const SESSLINK = `https://${'claude'}.ai/code/session_${'AbC123'}`;
+    const FPSHOWN = '~/.claude/privacy-fingerprints.txt';
+    const IDSHOWN = '~/.claude/privacy-identities.txt';
+
+    // ---- the fixture's policy file, homes, verdict files, snapshots ----
+    const polFile = (fx) => path.join(fx.dir, '.claude', 'hooks', 'policy.json');
+    const polObj8 = (level, privacy) => {
+      const o = Object.assign({}, HATCHERY_POLICY, { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: level }) });
+      if (privacy === undefined) delete o.privacy; else o.privacy = privacy;
+      return o;
+    };
+    const polText8 = (level, privacy) => `${JSON.stringify(polObj8(level, privacy), null, 2)}\n`;
+    const S8 = (allow) => polText8('balanced', allow === undefined ? { identities: [PJ_ID] } : { allow, identities: [PJ_ID] });
+    const DEFP = () => ({ allow: ['user'], identities: [PJ_ID] });
+    const writePol = (fx, text) => { const f = polFile(fx); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+    const rd = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (_) { return null; } };
+    const allowOf = (fx) => { try { return JSON.parse(rd(polFile(fx))).privacy.allow; } catch (_) { return null; } };
+    const lc = (a) => (a || []).map((e) => String(e).toLowerCase());
+    const fpOf = (h) => rd(path.join(h, '.claude', FPFILE));
+    const idOf = (h) => rd(path.join(h, '.claude', IDFILE));
+    const vList = (h) => { try { return fs.readdirSync(path.join(h, '.claude', VDIR)).sort(); } catch (_) { return []; } };
+    const snapOf = (p) => {
+      let st;
+      try { st = fs.statSync(p); } catch (_) { return `${p}: absent`; }
+      if (st.isDirectory()) return `${p}: dir[${fs.readdirSync(p).sort().map((n) => snapOf(path.join(p, n))).join('|')}]`;
+      return `${p}: ${fs.readFileSync(p, 'utf8')}`;
+    };
+    // Everything a run may write: the policy file and the scratch home's .claude directory.
+    const stateOf = (fx, h) => `${snapOf(polFile(fx))}\n${snapOf(path.join(h, '.claude'))}`;
+    const holds = (r, list) => list.filter((s) => s && `${r.out}\n${r.err}`.toLowerCase().includes(String(s).toLowerCase()));
+    const lastLine = (r) => r.out.split('\n').filter(Boolean).pop();
+    const headed = (r, head) => r.out.split('\n').filter((l) => l.startsWith(head));
+    const sameSet = (got, want) => JSON.stringify([...got].sort()) === JSON.stringify([...want].sort());
+    let v8N = 0;
+    const vPut = (h, v, name) => {
+      const d = path.join(h, '.claude', VDIR);
+      fs.mkdirSync(d, { recursive: true });
+      const f = path.join(d, name || `${String(v.repoId).slice(0, 7)}-text-${TODAY8}-${++v8N}.json`);
+      fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+      return f;
+    };
+    const vHit = (h, over) => Object.assign({ class: h.class, path: h.path, line: h.line, field: h.field, person: h.person, match: h.match, matchHash: h.matchHash,
+      verdict: 'allow', reason: 'placeholder', note: null, ownerRuling: null }, over || {});
+    const vFile = (id, hits, over) => Object.assign({ t: '2026-12-13T00:00:00Z', repoId: id, range: null, file: null, judge: { agent: 'reviewer', model: 'test' }, hits, applied: null }, over || {});
+    const RULING = (answer) => ({ t: '2026-12-13T00:00:01Z', answer, words: 'ok' });
+    const OWNER = { verdict: 'owner', reason: null, note: 'unsure' };
+    const allowRun = (fx, h, v, extra, o) => sc(fx, ['--allow', v, ...(extra || [])], Object.assign({ home: h, policy: polFile(fx) }, o || {}));
+    const ownerRun = (fx, h, lit, words, extra, o) => sc(fx, ['--allow-owner', lit, ...(words === null ? [] : ['--words', words]), ...(extra || [])], Object.assign({ home: h, policy: polFile(fx) }, o || {}));
+    const scanRun = (fx, h, args, o) => sc(fx, args || [], Object.assign({ home: h, policy: polFile(fx) }, o || {}));
+    // A home for a case: verdicts directory present; never may be DIRF (a directory in the file's place).
+    const mkHomeX = (opts) => {
+      const ho = Object.assign({ verdicts: {} }, opts || {});
+      const neverDir = ho.never === DIRF;
+      if (neverDir) delete ho.never;
+      const h = mkHome8(ho);
+      if (neverDir) fs.mkdirSync(path.join(h, '.claude', 'privacy-never.txt'));
+      return h;
+    };
+
+    // The judge's form of a fixture under a policy text (written first) and a home: { id, hits }.
+    const judged = (fx, level, privacy, homeOpts, extraArgs) => {
+      writePol(fx, polText8(level, privacy));
+      const h = mkHomeX(homeOpts);
+      const x = jf(fx, ['0', ...(extraArgs || [])], { policy: polFile(fx), home: h });
+      return { id: x.o && x.o.repoId, hits: x.o ? x.o.hits : [], r: x.r };
+    };
+    const hitOf = (j, cls, p) => j.hits.find((h) => h.class === cls && (p === undefined || h.path === p));
+    // A fresh home and verdict file for a fixture b = { fx, id, ... }: the policy file reset, then the verdict written.
+    const prep = (b, o) => {
+      const x = o || {};
+      const priv = x.privacy === undefined ? DEFP() : (x.privacy === null ? undefined : x.privacy);
+      writePol(b.fx, x.polText || polText8(x.level || 'balanced', priv));
+      const h = mkHomeX(x.home);
+      const v = vPut(h, vFile(x.repoId || b.id, x.hits ? x.hits(b) : bal3(b), x.over));
+      return { h, v };
+    };
+
+    // ---- fixtures ----
+    // bal: an outgoing commit by the listed identity adding an address, a home path and a host name, in three files.
+    const bal = once(() => {
+      const fx = mkFix('w8-bal', [{ who: PJ_ID, files: { 'notes.txt': file(`mail ${B.email}`), 'd.txt': file(`see ${HOMEPATH}/x`), 'h.txt': file(`on ${HOSTTOK} today`) } }]);
+      const j = judged(fx, 'balanced', DEFP());
+      return { fx, id: j.id, email: hitOf(j, 'email'), home: hitOf(j, 'home'), host: hitOf(j, 'host'), n: j.hits.length };
+    });
+    const bal3 = (b) => [vHit(b.email), vHit(b.home), vHit(b.host)];
+    const bal3Run = (o, extra, ro) => { const b = bal(); const p = prep(b, o); const r = allowRun(b.fx, p.h, p.v, extra, ro); return { b, p, r }; };
+    // rich: four addresses, a home path, a host name, a never word, a key shape, a session link and an over-long address.
+    const rich = once(() => {
+      const long = `${'x'.repeat(90)}${AT}corp.internal`;
+      const fx = mkFix('w8-rich', [{ who: PJ_ID, files: {
+        'notes.txt': file(`mail ${B.email}`, `mail ${C8}`, `mail ${D8}`, `mail ${E8}`), 'd.txt': file(`see ${HOMEPATH}/x`), 'h.txt': file(`on ${HOSTTOK} today`),
+        'w.txt': file(`the ${NEVERW} here`), 'k.txt': file(`token ${KEY}`), 's.txt': file(`see ${SESSLINK}`), 'l.txt': file(`mail ${long}`) } }]);
+      const j = judged(fx, 'balanced', DEFP(), { never: `${NEVERW}\n` });
+      const em = j.hits.filter((h) => h.class === 'email' && h.path === 'notes.txt').sort((x, y) => x.line - y.line);
+      return { fx, id: j.id, em, home: hitOf(j, 'home', 'd.txt'), host: hitOf(j, 'host', 'h.txt'), word: hitOf(j, 'word'), secret: hitOf(j, 'secret'),
+        session: hitOf(j, 'session'), long: j.hits.find((h) => h.path === 'l.txt'), n: j.hits.length };
+    });
+    // unl: the author and committer A, which no list holds: identity hits at balanced and broad, email hits under an empty list.
+    const unl = once(() => {
+      const fx = mkFix('w8-unl', [{ who: A }]);
+      const id = judged(fx, 'broad', DEFP());
+      const em = judged(fx, 'broad', { allow: ['user'], identities: [] });
+      return { fx, id: id.id, ident: id.hits.find((h) => h.class === 'identity' && h.field === 'author'), emailF: em.hits.find((h) => h.class === 'email' && h.field === 'author') };
+    });
+
+    // ---- --allow, balanced: the three entries (PJ50 to PJ54) ----
+    pjCase('PJ50a', '--allow at balanced, an email, a home and a host hit: exit 0, and privacy.allow gains the address and keeps the default entry', () => {
+      const { b, r } = bal3Run();
+      const a = allowOf(b.fx);
+      return (b.n === 3 && r.code === 0 && Array.isArray(a) && a.includes('user') && lc(a).includes(B.email)) || `${show(r)}; allow ${JSON.stringify(a)}`;
+    });
+    pjCase('PJ50b', '--allow at balanced: the fingerprints file gains one line for the home hit and one for the host hit, each with the repoId, the path and the matchHash, and reads back clean', () => {
+      const { b, p, r } = bal3Run();
+      const f = SCAN.fingerprintLines(fpOf(p.h) || '');
+      const got = f.lines.map((l) => `${l.repoId} ${l.cls} ${l.path} ${l.hash}`);
+      const want = [`${b.id} home d.txt ${b.home.matchHash}`, `${b.id} host h.txt ${b.host.matchHash}`];
+      return (r.code === 0 && f.malformed.length === 0 && sameSet(got, want)) || `${show(r)}; lines ${JSON.stringify(got)}`;
+    });
+    pjCase('PJ50c', '--allow at balanced: the verdict file\'s applied lists the address once, two fingerprints and no identity', () => {
+      const { p, r } = bal3Run();
+      const ap = (() => { try { return JSON.parse(rd(p.v)).applied; } catch (_) { return null; } })();
+      return (r.code === 0 && ap && Array.isArray(ap.literals) && ap.literals.length === 1 && lc(ap.literals).includes(B.email) && Array.isArray(ap.fingerprints) &&
+        ap.fingerprints.length === 2 && Array.isArray(ap.identities) && ap.identities.length === 0) || `${show(r)}; applied ${JSON.stringify(ap)}`;
+    });
+    pjCase('PJ50d', '--allow at balanced: the default form exits 1 before and 0 after', () => {
+      const b = bal();
+      const p = prep(b);
+      const before = scanRun(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v);
+      const after = scanRun(b.fx, p.h);
+      return (before.code === 1 && r.code === 0 && after.code === 0) || `before ${show(before)}; allow ${show(r)}; after ${show(after)}`;
+    });
+    pjCase('PJ50e', '--allow at balanced: the output is one wrote line for each entry with its class, place and target, then the last line, and holds no match', () => {
+      const { r } = bal3Run();
+      const want = ['wrote email notes.txt:1: privacy.allow', `wrote home d.txt:1: ${FPSHOWN}`, `wrote host h.txt:1: ${FPSHOWN}`, 'privacy-scan: 3 written, 0 refused'];
+      const got = r.out.split('\n').filter(Boolean);
+      const leaked = holds(r, [B.email, HOMEPATH, HOSTTOK]);
+      return (r.code === 0 && sameSet(got, want) && leaked.length === 0) || `${show(r)}; leaked ${JSON.stringify(leaked)}`;
+    });
+    pjCase('PJ51a', '--allow --dry-run: three would write lines, exit 0, and no file changed (the policy, the home, the verdict file with applied null)', () => {
+      const b = bal();
+      const p = prep(b);
+      const before = stateOf(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v, ['--dry-run']);
+      const want = ['would write email notes.txt:1: privacy.allow', `would write home d.txt:1: ${FPSHOWN}`, `would write host h.txt:1: ${FPSHOWN}`];
+      const got = r.out.split('\n').filter(Boolean);
+      const wouldOk = want.every((l) => got.includes(l)) && headed(r, 'would write ').length === 3 && headed(r, 'wrote ').length === 0;
+      return (r.code === 0 && wouldOk && before === stateOf(b.fx, p.h) && holds(r, [B.email, HOMEPATH, HOSTTOK]).length === 0) || `${show(r)}; state changed ${before !== stateOf(b.fx, p.h)}`;
+    });
+    pjCase('PJ51b', '--allow --dry-run with one entry refused: exit 1, a would write line for the other, a refused line, and no file changed', () => {
+      const b = rich();
+      const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[0]), vHit(b.word)] });
+      const before = stateOf(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v, ['--dry-run']);
+      return (r.code === 1 && headed(r, 'would write email notes.txt:1:').length === 1 && headed(r, 'refused word w.txt:1:').length === 1 && before === stateOf(b.fx, p.h)) || show(r);
+    });
+    pjCase('PJ52', '--allow run a second time: exit 0, and nothing is appended twice (the policy file and the fingerprints file are as the first run left them)', () => {
+      const b = bal();
+      const p = prep(b);
+      const one = allowRun(b.fx, p.h, p.v);
+      const pol1 = rd(polFile(b.fx));
+      const fp1 = fpOf(p.h);
+      const two = allowRun(b.fx, p.h, p.v);
+      return (one.code === 0 && two.code === 0 && pol1 === rd(polFile(b.fx)) && fp1 === fpOf(p.h) && lc(allowOf(b.fx)).filter((e) => e === B.email).length === 1) || `${show(one)} / ${show(two)}`;
+    });
+    pjCase('PJ53a', 'a policy file that sets no privacy.allow: the list written is the default list and the address', () => {
+      const { b, r } = bal3Run({ privacy: { identities: [PJ_ID] } });
+      return (r.code === 0 && JSON.stringify(lc(allowOf(b.fx))) === JSON.stringify(['user', B.email])) || `${show(r)}; allow ${JSON.stringify(allowOf(b.fx))}`;
+    });
+    pjCase('PJ53b', 'a policy file that sets no privacy key: the list written is the default list and the address', () => {
+      const { b, r } = bal3Run({ privacy: null });
+      return (r.code === 0 && JSON.stringify(lc(allowOf(b.fx))) === JSON.stringify(['user', B.email])) || `${show(r)}; allow ${JSON.stringify(allowOf(b.fx))}`;
+    });
+    const pretty = (t) => { try { return `${JSON.stringify(JSON.parse(t), null, 2)}\n` === t; } catch (_) { return false; } };
+    pjCase('PJ54a', 'a policy file in a compact layout: after --allow it loads (the default form passes), holds the entry, and is two-space indented with LF and one final newline', () => {
+      const b = bal();
+      const p = prep(b, { polText: JSON.stringify(polObj8('balanced', DEFP())) });
+      const r = allowRun(b.fx, p.h, p.v);
+      const t = rd(polFile(b.fx));
+      return (r.code === 0 && pretty(t) && lc(allowOf(b.fx)).includes(B.email) && scanRun(b.fx, p.h).code === 0) || `${show(r)}; policy ${JSON.stringify(t)}`;
+    });
+    pjCase('PJ54b', 'a policy file with CRLF and a four-space indent: the first write leaves it two-space indented, LF only', () => {
+      const b = bal();
+      const p = prep(b, { polText: JSON.stringify(polObj8('balanced', DEFP()), null, 4).replace(/\n/g, '\r\n') });
+      const r = allowRun(b.fx, p.h, p.v);
+      const t = rd(polFile(b.fx));
+      return (r.code === 0 && t !== null && !t.includes('\r') && pretty(t)) || `${show(r)}; policy ${JSON.stringify(t)}`;
+    });
+
+    // ---- --allow, balanced: what it refuses (PJ55) ----
+    // Each case: the verdict holds the address in notes.txt line 1 (written) and one hit that is refused. The run exits 1,
+    // prints a refused line with the class and place and never a match, writes the first entry and not the second.
+    const alt = (h, match) => vHit(h, { match, matchHash: hash16(match) });
+    const refuseCase = (id, label, mk, o) => pjCase(id, label, () => {
+      const b = rich();
+      const bad = mk(b);
+      const p = prep(b, Object.assign({ home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[0]), ...bad.hits] }, o || {}));
+      for (const [n, v] of Object.entries(bad.others || {})) vPut(p.h, v, n);
+      const r = allowRun(b.fx, p.h, p.v);
+      const a = lc(allowOf(b.fx));
+      const fp = fpOf(p.h) || '';
+      const notWritten = !a.includes(String(bad.match).toLowerCase()) && (bad.hash === null || !fp.includes(bad.hash));
+      const leaked = holds(r, [B.email, bad.match]);
+      return (r.code === 1 && headed(r, `refused ${bad.cls} ${bad.place}:`).length === 1 && lastLine(r) === 'privacy-scan: 1 written, 1 refused' && a.includes(B.email) &&
+        notWritten && leaked.length === 0) || `${show(r)}; allow ${JSON.stringify(a)}; leaked ${JSON.stringify(leaked)}`;
+    });
+    const refEmail = (b, over) => ({ hits: [vHit(b.em[1], over)], cls: 'email', place: 'notes.txt:2', match: (over && over.match) || b.em[1].match, hash: (over && over.matchHash) || b.em[1].matchHash });
+    refuseCase('PJ55a', 'refused at balanced: a word hit', (b) => ({ hits: [vHit(b.word)], cls: 'word', place: 'w.txt:1', match: b.word.match, hash: b.word.matchHash }));
+    refuseCase('PJ55b', 'refused: a secret hit', (b) => ({ hits: [vHit(b.secret)], cls: 'secret', place: 'k.txt:1', match: b.secret.match, hash: null }));
+    refuseCase('PJ55c', 'refused: a session hit', (b) => ({ hits: [vHit(b.session)], cls: 'session', place: 's.txt:1', match: b.session.match, hash: b.session.matchHash }));
+    refuseCase('PJ55d', 'refused: an email hit whose match is a host token, not an address', (b) => refEmail(b, { match: HOSTTOK, matchHash: hash16(HOSTTOK) }));
+    refuseCase('PJ55e', 'refused: an email hit whose match is a key shape', (b) => refEmail(b, { match: KEY, matchHash: hash16(KEY) }));
+    refuseCase('PJ55f', 'refused: a matchHash that is another match\'s', (b) => refEmail(b, { matchHash: hash16('another match') }));
+    refuseCase('PJ55g', 'refused: an address longer than the cap (match clipped with three dots)', (b) => ({ hits: [vHit(b.long)], cls: 'email', place: 'l.txt:1', match: b.long.match, hash: b.long.matchHash }));
+    needUser('PJ55h', () => refuseCase('PJ55h', 'refused at balanced: a home hit whose match holds this machine\'s user name', (b) => {
+      const m = `C:/Us${'ers'}/${osUser()}/x`;
+      return { hits: [alt(b.home, m)], cls: 'home', place: 'd.txt:1', match: m, hash: hash16(m) };
+    }));
+    refuseCase('PJ55i', 'refused: a host hit whose match holds a never-file line', (b) => {
+      const m = `host-${NEVERW}-1`;
+      return { hits: [alt(b.host, m)], cls: 'host', place: 'h.txt:1', match: m, hash: hash16(m) };
+    });
+    refuseCase('PJ55q', 'refused: a home hit whose path holds a control character (a fingerprint line cannot hold it)', (b) => ({ hits: [vHit(b.home, { path: 'd.txt\u0001' })], cls: 'home', place: 'd.txt\u0001:1', match: b.home.match, hash: b.home.matchHash }));
+    const other8 = (b, verdict) => ({ '0000000-text-20261201-1.json': vFile(b.id, [vHit(b.em[1], verdict)]) });
+    refuseCase('PJ55j', 'refused: another verdict file names the same key with owner and no ruling', (b) => Object.assign(refEmail(b), { others: other8(b, OWNER) }));
+    refuseCase('PJ55k', 'refused: another verdict file names the same key with fix and no ruling', (b) => Object.assign(refEmail(b), { others: other8(b, { verdict: 'fix', reason: null, note: 'replace' }) }));
+    pjCase('PJ55l', 'written: the same key in another verdict file with owner and a lift ruling: both addresses are written', () => {
+      const b = rich();
+      const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[0]), vHit(b.em[1])] });
+      vPut(p.h, vFile(b.id, [vHit(b.em[1], Object.assign({ ownerRuling: RULING('lift') }, OWNER))]), '0000000-text-20261201-1.json');
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 0 && lc(allowOf(b.fx)).includes(B.email) && lc(allowOf(b.fx)).includes(C8) && lastLine(r) === 'privacy-scan: 2 written, 0 refused') || `${show(r)}; allow ${JSON.stringify(allowOf(b.fx))}`;
+    });
+    pjCase('PJ55m', 'refused: the binding rule reads another verdict file whatever its time: an owner file with an old t and one with a later t both bind', () => {
+      const bad = [];
+      for (const t of ['2001-01-01T00:00:00Z', '2099-01-01T00:00:00Z']) {
+        const b = rich();
+        const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[1])] });
+        vPut(p.h, vFile(b.id, [vHit(b.em[1], OWNER)], { t }), '0000000-text-20261201-1.json');
+        const r = allowRun(b.fx, p.h, p.v);
+        if (!(r.code === 1 && headed(r, 'refused email notes.txt:2:').length === 1 && !lc(allowOf(b.fx)).includes(C8))) bad.push(`${t}: ${show(r)}`);
+      }
+      return bad.length === 0 || bad.join('; ');
+    });
+    pjCase('PJ55n', 'a verdict whose repoId is another repository\'s: every entry refused, nothing written', () => {
+      const b = bal();
+      const p = prep(b, { repoId: '2'.repeat(40) });
+      const before = stateOf(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused ').length === 3 && lastLine(r) === 'privacy-scan: 0 written, 3 refused' && before === stateOf(b.fx, p.h)) || show(r);
+    });
+    pjCase('PJ55o', 'refused at balanced: an identity hit (author), nothing written, and no name or address in the output', () => {
+      const b = unl();
+      const p = prep(b, { level: 'balanced', hits: () => [vHit(b.ident)] });
+      const before = stateOf(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null && before === stateOf(b.fx, p.h) && holds(r, [A.name, A.email]).length === 0) || show(r);
+    });
+    pjCase('PJ55p', 'refused at balanced: an email hit with field author (an empty identities list), nothing written', () => {
+      const b = unl();
+      const p = prep(b, { level: 'balanced', privacy: { allow: ['user'], identities: [] }, hits: () => [vHit(b.emailF)] });
+      const before = stateOf(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused email author:').length === 1 && before === stateOf(b.fx, p.h) && holds(r, [A.name, A.email]).length === 0) || show(r);
+    });
+
+    // ---- --allow: what is passed over, and strict (PJ56, PJ57) ----
+    pjCase('PJ56a', 'passed over, exit 0: an owner hit ruled keep, an allow ruled keep and a fix with no ruling are not written; an owner hit ruled lift is', () => {
+      const b = rich();
+      const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[0], Object.assign({ ownerRuling: RULING('lift') }, OWNER)),
+        vHit(b.em[1], Object.assign({ ownerRuling: RULING('keep') }, OWNER)), vHit(b.em[2], { ownerRuling: RULING('keep') }), vHit(b.em[3], { verdict: 'fix', reason: null, note: 'replace' })] });
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 0 && JSON.stringify(lc(allowOf(b.fx))) === JSON.stringify(['user', B.email]) && lastLine(r) === 'privacy-scan: 1 written, 0 refused') || `${show(r)}; allow ${JSON.stringify(allowOf(b.fx))}`;
+    });
+    pjCase('PJ56b', 'written: a fix hit and an owner hit, each ruled lift, are written like an allow', () => {
+      const b = rich();
+      const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[1], { verdict: 'fix', reason: null, note: 'replace', ownerRuling: RULING('lift') }), vHit(b.em[2], Object.assign({ ownerRuling: RULING('lift') }, OWNER))] });
+      const r = allowRun(b.fx, p.h, p.v);
+      const a = lc(allowOf(b.fx));
+      return (r.code === 0 && a.includes(C8) && a.includes(D8)) || `${show(r)}; allow ${JSON.stringify(allowOf(b.fx))}`;
+    });
+    pjCase('PJ57a', 'at strict: an allow with no ruling is refused, nothing written', () => {
+      const b = bal();
+      const p = prep(b, { level: 'strict', hits: () => [vHit(b.email)] });
+      const before = stateOf(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused email notes.txt:1:').length === 1 && before === stateOf(b.fx, p.h)) || show(r);
+    });
+    pjCase('PJ57b', 'at strict: an allow with a lift ruling is written', () => {
+      const b = bal();
+      const p = prep(b, { level: 'strict', hits: () => [vHit(b.email, { ownerRuling: RULING('lift') })] });
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 0 && lc(allowOf(b.fx)).includes(B.email)) || `${show(r)}; allow ${JSON.stringify(allowOf(b.fx))}`;
+    });
+
+    // ---- --allow: exit 2 writes nothing, and every read is checked before the first write (PJ58, PJ59) ----
+    // Each case first runs the valid verdict as a dry run, which must exit 0 (so a usage error is not the answer to
+    // everything), then the faulty run; the faulty run exits 2 and the policy file and the home are as they were.
+    const exit2 = (id, label, setup) => pjCase(id, label, () => {
+      const b = bal();
+      const c = prep(b);
+      const ctl = allowRun(b.fx, c.h, c.v, ['--dry-run']);
+      if (!(ctl.code === 0 && headed(ctl, 'would write ').length === 3)) return `control: ${show(ctl)}`;
+      const p = prep(b, setup.prep);
+      const run = setup.run(b, p);
+      const fx = run.fx || b.fx;
+      const before = stateOf(fx, p.h);
+      const r = sc(fx, run.args, { home: p.h, policy: run.policy || polFile(fx) });
+      return (r.code === 2 && before === stateOf(fx, p.h) && holds(r, [B.email, HOMEPATH, HOSTTOK]).length === 0) || `${show(r)}; state changed ${before !== stateOf(fx, p.h)}`;
+    });
+    const mutate = (p, f) => { const v = JSON.parse(rd(p.v)); f(v); fs.writeFileSync(p.v, JSON.stringify(v, null, 2)); };
+    exit2('PJ58a', 'exit 2, nothing written: a verdict file outside ~/.claude/git-guard-verdicts', { run: (b, p) => {
+      const d = path.join(scratch, 'pj8-outside-v'); fs.mkdirSync(d, { recursive: true });
+      const f = path.join(d, path.basename(p.v)); fs.copyFileSync(p.v, f);
+      return { args: ['--allow', f] };
+    } });
+    exit2('PJ58b', 'exit 2, nothing written: a verdict file that is not JSON', { run: (b, p) => { fs.writeFileSync(p.v, 'not json'); return { args: ['--allow', p.v] }; } });
+    exit2('PJ58c', 'exit 2, nothing written: a hit that lacks the key field', { run: (b, p) => { mutate(p, (v) => { delete v.hits[0].field; }); return { args: ['--allow', p.v] }; } });
+    exit2('PJ58d', 'exit 2, nothing written: another file of the verdicts directory that is not JSON', { run: (b, p) => { vPut(p.h, 'not json', '0000000-text-20261201-1.json'); return { args: ['--allow', p.v] }; } });
+    exit2('PJ58e', 'exit 2, nothing written: HOOK_POLICY_FILE naming a copy of the policy outside <r>', { run: (b, p) => {
+      const f = path.join(scratch, 'pj8-policy-copy.json'); fs.copyFileSync(polFile(b.fx), f);
+      return { args: ['--allow', p.v], policy: f };
+    } });
+    exit2('PJ58f', 'exit 2, nothing written: a shallow clone (no repoId)', { run: (b, p) => {
+      const s = shallowFix();
+      writePol(s, polText8('balanced', DEFP()));
+      return { fx: s, args: ['--allow', p.v], policy: polFile(s) };
+    } });
+    exit2('PJ58g', 'exit 2, nothing written: --allow with a ref', { run: (b, p) => ({ args: ['--allow', p.v, 'HEAD'] }) });
+    exit2('PJ58h', 'exit 2, nothing written: --allow with --json', { run: (b, p) => ({ args: ['--allow', p.v, '--json'] }) });
+    exit2('PJ58i', 'exit 2, nothing written: the fingerprints file a directory', { prep: { home: { fp: DIRF } }, run: (b, p) => ({ args: ['--allow', p.v] }) });
+    exit2('PJ58j', 'exit 2, nothing written: a repoId that is not a sha', { run: (b, p) => { mutate(p, (v) => { v.repoId = 'not-a-sha'; }); return { args: ['--allow', p.v] }; } });
+    exit2('PJ58k', 'exit 2, nothing written: hits that is not a list', { run: (b, p) => { mutate(p, (v) => { v.hits = {}; }); return { args: ['--allow', p.v] }; } });
+    exit2('PJ58l', 'exit 2, nothing written: a verdict file that does not exist', { run: (b, p) => ({ args: ['--allow', `${p.v}.missing`] }) });
+    exit2('PJ58m', 'exit 2, nothing written: a policy file that does not parse', { run: (b, p) => { writePol(b.fx, '{ not json'); return { args: ['--allow', p.v] }; } });
+    exit2('PJ58n', 'exit 2, nothing written: --allow beside --allow-owner', { run: (b, p) => ({ args: ['--allow', p.v, '--allow-owner', ENTRY, '--words', 'ok'] }) });
+    exit2('PJ58o', 'exit 2, nothing written: --dry-run beside --allow-owner (an option of the other mode)', { run: (b, p) => ({ args: ['--allow-owner', ENTRY, '--words', 'ok', '--dry-run'] }) });
+    // The address is the first entry and would be written first: an unreadable file the later entries need stops it.
+    exit2('PJ59a', 'exit 2, the first entry not written either: the never file a directory', { prep: { home: { never: DIRF } }, run: (b, p) => ({ args: ['--allow', p.v] }) });
+    exit2('PJ59b', 'exit 2, the first entry not written either: the identities file a directory, a verdict holding the address and an identity (broad)', { prep: { level: 'broad', home: { ids: DIRF }, hits: (x) => [vHit(x.email), vHit(unl().ident)] }, run: (b, p) => ({ args: ['--allow', p.v] }) });
+
+    // ---- fixtures with a tracked policy file: addCommits writes and commits files, trip builds a range ----
+    const addCommits = (fx, commits) => {
+      for (const c of commits) {
+        for (const [rel, text] of Object.entries(c.files || {})) { const f = path.join(fx.dir, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }
+        gq(fx.dir, ['add', '-A']);
+        const au = c.author || c.who || PJ_ID;
+        const cm = c.committer || c.who || PJ_ID;
+        const env = Object.assign({}, process.env, { GIT_AUTHOR_NAME: au.name, GIT_AUTHOR_EMAIL: au.email, GIT_COMMITTER_NAME: cm.name, GIT_COMMITTER_EMAIL: cm.email });
+        gq(fx.dir, ['commit', '-q', '--allow-empty', '-m', c.msg || 'change'], PJ_ID, env);
+      }
+      fx.sha = gq(fx.dir, ['rev-parse', 'HEAD']);
+      return fx;
+    };
+    // A repository whose policy file is tracked: o.base is a policy text pushed with the base (absent: no file),
+    // and each o.commits entry is an outgoing commit { policy } or { files }; fx.shas holds their shas.
+    const trip = (name, o) => {
+      const fx = mkFix(`t8-${name}`, []);
+      if (o.base !== undefined) { addCommits(fx, [{ who: PJ_ID, msg: 'policy', files: { [POLREL]: o.base } }]); gq(fx.dir, ['push', '-q', 'origin', 'main']); }
+      fx.shas = [];
+      for (const c of o.commits) { addCommits(fx, [{ who: PJ_ID, msg: c.msg || 'change', files: c.files || { [POLREL]: c.policy } }]); fx.shas.push(fx.sha); }
+      return fx;
+    };
+
+    // ---- --allow at broad (PJ49d, PJ60 to PJ64) ----
+    if (selected('PJ49d') && !sha256Fix()) { skipped++; noteGroup('PJ49d'); process.stdout.write('SKIP PJ49d git cannot make a SHA-256 repository here\n'); } else {
+      pjCase('PJ49d', '--allow on the home hits of a SHA-256 repository writes the fingerprint lines with the 64-digit id, and the scan then passes', () => {
+        const fx = sha256Fix();
+        const j = judged(fx, 'balanced', DEFP(), undefined, ['--no-remote']);
+        const homes = j.hits.filter((h) => h.class === 'home');
+        const p = prep({ fx, id: j.id }, { hits: () => homes.map((h) => vHit(h)) });
+        const r = allowRun(fx, p.h, p.v);
+        const f = SCAN.fingerprintLines(fpOf(p.h) || '');
+        const after = scanRun(fx, p.h, ['--json', '--no-remote']);
+        return (/^[0-9a-f]{64}$/.test(j.id) && homes.length === 2 && r.code === 0 && f.lines.length === 2 && f.lines.every((l) => l.repoId === j.id) && after.code === 0) ||
+          `${show(r)}; lines ${JSON.stringify(f)}; after ${show(after)}`;
+      });
+    }
+    needUser('PJ60', () => pjCase('PJ60', '--allow at broad on a word hit of this machine\'s user name: a fingerprint line with class word, the path and the hash, and the scan then passes at broad', () => {
+      const u = osUser();
+      const fx = mkFix('w8-word', [{ who: PJ_ID, files: { 'w.txt': `by ${u} today\n` } }]);
+      const j = judged(fx, 'broad', DEFP());
+      const h = hitOf(j, 'word');
+      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(h)] });
+      const before = scanRun(fx, p.h);
+      const r = allowRun(fx, p.h, p.v);
+      const f = SCAN.fingerprintLines(fpOf(p.h) || '');
+      const l = f.lines[0];
+      const after = scanRun(fx, p.h);
+      return (h && before.code === 1 && r.code === 0 && f.lines.length === 1 && l.cls === 'word' && l.path === 'w.txt' && l.hash === hash16(u) && after.code === 0 &&
+        headed(r, `wrote word w.txt:1: ${FPSHOWN}`).length === 1 && holds(r, [u]).length === 0) || `${show(r)}; before ${before.code}, after ${after.code}, lines ${JSON.stringify(f.lines)}`;
+    }));
+    const identRun = (o) => {
+      const b = unl();
+      const p = prep(b, Object.assign({ level: 'broad', hits: () => [vHit(b.ident)] }, o || {}));
+      return { b, p, r: allowRun(b.fx, p.h, p.v) };
+    };
+    pjCase('PJ61a', '--allow at broad on an identity hit: one line <k>/ Name email in the identities file, reading back through identityLines with the prefix, name and lower-case email', () => {
+      const { b, p, r } = identRun();
+      const t = il(idOf(p.h) || '');
+      const l = t.lines[0];
+      return (r.code === 0 && t.lines.length === 1 && t.malformed.length === 0 && l.prefix === b.fx.k && l.name === A.name && l.email === A.email.toLowerCase() &&
+        lc(allowOf(b.fx)).join() === 'user') || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    pjCase('PJ61b', '--allow at broad on an identity hit: the output is one wrote line with the field and the target and the last line, and holds no name, address, prefix or URL', () => {
+      const { b, r } = identRun();
+      const leaked = holds(r, [A.name, A.email, b.fx.k, b.fx.k2, fwd(b.fx.o), fwd(b.fx.o2), b.fx.dir, fwd(b.fx.dir)]);
+      return (r.code === 0 && sameSet(r.out.split('\n').filter(Boolean), [`wrote identity author: ${IDSHOWN}`, 'privacy-scan: 1 written, 0 refused']) && leaked.length === 0) || `${show(r)}; leaked ${JSON.stringify(leaked)}`;
+    });
+    pjCase('PJ61c', '--allow at broad on an identity hit: git push origin main is refused before and allowed after by rule 20, with one paired-identity pass line', () => {
+      const b = unl();
+      const p = prep(b, { level: 'broad', hits: () => [vHit(b.ident)] });
+      const f1 = newLog();
+      const before = runLogged(b.fx, PUSH, polFile(b.fx), p.h, f1);
+      const r = allowRun(b.fx, p.h, p.v);
+      const f2 = newLog();
+      const after = runLogged(b.fx, PUSH, polFile(b.fx), p.h, f2);
+      const l = readL(f2);
+      return (before.stdout !== '' && r.code === 0 && after.code === 0 && after.stdout === '' && l.length === 1 && l[0].outcome === 'passed' && l[0].rule === 20 && l[0].test === 'paired-identity') ||
+        `before ${before.stdout}; ${show(r)}; after ${after.stdout}; log ${JSON.stringify(l)}`;
+    });
+    pjCase('PJ61d', '--allow at broad on an identity hit: the verdict file\'s applied lists one identity and no literal', () => {
+      const { p, r } = identRun();
+      const ap = (() => { try { return JSON.parse(rd(p.v)).applied; } catch (_) { return null; } })();
+      return (r.code === 0 && ap && ap.identities.length === 1 && ap.literals.length === 0 && ap.fingerprints.length === 0) || `${show(r)}; applied ${JSON.stringify(ap)}`;
+    });
+    pjCase('PJ62', '--allow at broad under an empty identities list, an email hit with field author: the same line in the identities file, nothing added to privacy.allow, and the scan then passes', () => {
+      const b = unl();
+      const p = prep(b, { level: 'broad', privacy: { allow: ['user'], identities: [] }, hits: () => [vHit(b.emailF)] });
+      const before = scanRun(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v);
+      const t = il(idOf(p.h) || '');
+      const after = scanRun(b.fx, p.h);
+      return (before.code === 1 && r.code === 0 && t.lines.length === 1 && t.lines[0].prefix === b.fx.k && t.lines[0].email === A.email && lc(allowOf(b.fx)).join() === 'user' && after.code === 0) ||
+        `before ${before.code}; ${show(r)}; file ${JSON.stringify(idOf(p.h))}; after ${after.code}`;
+    });
+    pjCase('PJ63a', 'an identity of three words: the line reads back with the whole name', () => {
+      const fx = mkFix('w8-three', [{ who: THREE }]);
+      const j = judged(fx, 'broad', DEFP());
+      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
+      const r = allowRun(fx, p.h, p.v);
+      const t = il(idOf(p.h) || '');
+      return (r.code === 0 && t.lines.length === 1 && t.malformed.length === 0 && t.lines[0].name === THREE.name && t.lines[0].email === THREE.email) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    pjCase('PJ63b', 'the line already in the file: a second run appends nothing and exits 0', () => {
+      const { b, p, r } = identRun();
+      const one = idOf(p.h);
+      const two = allowRun(b.fx, p.h, p.v);
+      return (r.code === 0 && two.code === 0 && one === idOf(p.h) && il(one).lines.length === 1) || `${show(r)} / ${show(two)}`;
+    });
+    pjCase('PJ63c', 'a line already in the file in other letters and spacing (the same three values): nothing appended', () => {
+      const b = unl();
+      const line = `${b.fx.k}/\t${A.name}   ${A.email.toUpperCase()}\n`;
+      const p = prep(b, { level: 'broad', home: { ids: line }, hits: () => [vHit(b.ident)] });
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 0 && idOf(p.h) === line) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    const twoUrl = once(() => {
+      const fx = mkFix('w8-two', [{ who: A }]);
+      gq(fx.dir, ['config', '--add', 'remote.origin.pushurl', fx.o]);
+      gq(fx.dir, ['config', '--add', 'remote.origin.pushurl', fx.o2]);
+      const j = judged(fx, 'broad', DEFP());
+      return { fx, id: j.id, ident: j.hits.find((h) => h.class === 'identity' && h.field === 'author') };
+    });
+    pjCase('PJ63d', 'origin with two push URLs: two lines, one under each URL, each reading back, and the output holds no URL or prefix', () => {
+      const b = twoUrl();
+      const p = prep(b, { level: 'broad', hits: () => [vHit(b.ident)] });
+      const r = allowRun(b.fx, p.h, p.v);
+      const t = il(idOf(p.h) || '');
+      const leaked = holds(r, [A.name, A.email, b.fx.k, b.fx.k2, fwd(b.fx.o), fwd(b.fx.o2)]);
+      return (r.code === 0 && t.lines.length === 2 && t.malformed.length === 0 && sameSet(t.lines.map((l) => l.prefix), [b.fx.k, b.fx.k2]) &&
+        t.lines.every((l) => l.name === A.name && l.email === A.email) && headed(r, 'wrote identity author:').length === 1 && leaked.length === 0) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    pjCase('PJ63e', 'origin with two push URLs, one of them unread (<o>/../<name of o>): the entry is refused and no line is written', () => {
+      const fx = mkFix('w8-unread', [{ who: A }]);
+      gq(fx.dir, ['config', '--add', 'remote.origin.pushurl', fx.o]);
+      gq(fx.dir, ['config', '--add', 'remote.origin.pushurl', `${fwd(fx.o)}/../${path.basename(fx.o)}`]);
+      const j = judged(fx, 'broad', DEFP());
+      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
+      const r = allowRun(fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null && holds(r, [A.name, A.email]).length === 0) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    pjCase('PJ63f', '--remote other: the line is under the other remote\'s URL and not origin\'s', () => {
+      const fx = mkFix('w8-other', [{ who: A }]);
+      gq(fx.dir, ['remote', 'add', 'other', fx.o2]);
+      const j = judged(fx, 'broad', DEFP());
+      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
+      const r = allowRun(fx, p.h, p.v, ['--remote', 'other']);
+      const t = il(idOf(p.h) || '');
+      return (r.code === 0 && t.lines.length === 1 && t.lines[0].prefix === fx.k2) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    pjCase('PJ63g', 'origin at a bare directory whose name holds @: the entry is refused, no line written', () => {
+      const fx = mkFix('w8-at', [{ who: A }], path.join(scratch, 'pj-w8-atd', `x${AT}y.git`));
+      const j = judged(fx, 'broad', DEFP());
+      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
+      const r = allowRun(fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    pjCase('PJ63h', 'no named remote to resolve: the entry is refused, no line written', () => {
+      const fx = mkFix('w8-noremote', [{ who: A }]);
+      const j = judged(fx, 'broad', DEFP());
+      const h = hitOf(j, 'identity');
+      gq(fx.dir, ['remote', 'remove', 'origin']);
+      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(h)] });
+      const r = allowRun(fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    pjCase('PJ63i', 'an identity whose name no line can hold (a control character in the person): the entry is refused, no line written', () => {
+      const b = unl();
+      const p = prep(b, { level: 'broad', hits: () => [vHit(b.ident, { person: `Quill\tHarbor <${A.email}>` })] });
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    });
+    // The tripwire's hit at broad (the judge's route, 5.2) and at balanced (refused).
+    const addFx = (name, level) => {
+      const fx = trip(name, { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] });
+      const j = judged(fx, level || 'broad', { allow: ['user', ENTRY], identities: [PJ_ID] });
+      return { fx, id: j.id, hit: hitOf(j, 'allow'), n: j.hits.length };
+    };
+    pjCase('PJ64a', '--allow at broad on an allow hit: the policy file is unchanged, applied.literals holds the entry, and the scan then passes', () => {
+      const b = addFx('w64a');
+      if (!b.hit) return 'the judge\'s form has no allow hit';
+      const p = prep(b, { level: 'broad', privacy: { allow: ['user', ENTRY], identities: [PJ_ID] }, hits: () => [vHit(b.hit)] });
+      const pol = rd(polFile(b.fx));
+      const before = scanRun(b.fx, p.h);
+      const r = allowRun(b.fx, p.h, p.v);
+      const ap = (() => { try { return JSON.parse(rd(p.v)).applied; } catch (_) { return null; } })();
+      const after = scanRun(b.fx, p.h);
+      return (before.code === 1 && r.code === 0 && pol === rd(polFile(b.fx)) && ap && lc(ap.literals).includes(ENTRY) && after.code === 0 &&
+        headed(r, `wrote allow ${POLREL}: applied.literals`).length === 1 && holds(r, [ENTRY]).length === 0) || `${show(r)}; applied ${JSON.stringify(ap)}; after ${after.code}`;
+    });
+    pjCase('PJ64b', '--allow at balanced on the same allow hit: refused, and the scan still refuses', () => {
+      const b = addFx('w64b');
+      if (!b.hit) return 'the judge\'s form has no allow hit';
+      const p = prep(b, { level: 'balanced', privacy: { allow: ['user', ENTRY], identities: [PJ_ID] }, hits: () => [vHit(b.hit)] });
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, `refused allow ${POLREL}:`).length === 1 && scanRun(b.fx, p.h).code === 1 && holds(r, [ENTRY]).length === 0) || show(r);
+    });
+
+    // ---- --allow-owner (PJ65 to PJ69) ----
+    const ao = once(() => mkFix('w8-ao', [{ who: PJ_ID }]));
+    const aoHome = (o) => mkHomeX(o);
+    const aoPol = (allow) => writePol(ao(), polText8('balanced', { allow: allow || ['user'], identities: [PJ_ID] }));
+    const hasV = (h, id) => vList(h).filter((n) => n.startsWith(id.slice(0, 7)));
+    pjCase('PJ65a', '--allow-owner <literal> --words ok: exit 0, one verdict file <id7>-text-<date>-1.json holding the one hit, the words, and applied.literals', () => {
+      const fx = ao(); aoPol();
+      const h = aoHome();
+      const r = ownerRun(fx, h, ENTRY, 'ok');
+      const id = rootOf(fx.dir);
+      const name = `${id.slice(0, 7)}-text-${TODAY8}-1.json`;
+      const v = (() => { try { return JSON.parse(rd(path.join(h, '.claude', VDIR, name))); } catch (_) { return null; } })();
+      const hit = v && v.hits && v.hits.length === 1 ? v.hits[0] : null;
+      return (r.code === 0 && JSON.stringify(vList(h)) === JSON.stringify([name]) && v && v.repoId === id && v.judge === null && v.range === null && v.file === null && hit &&
+        hit.class === 'allow' && hit.path === POLREL && hit.line === null && hit.field === null && hit.person === null && hit.match === ENTRY && hit.matchHash === hash16(ENTRY) &&
+        hit.verdict === 'owner' && hit.reason === null && hit.note === null && hit.ownerRuling && hit.ownerRuling.answer === 'lift' && hit.ownerRuling.words === 'ok' &&
+        v.applied && JSON.stringify(v.applied.literals) === JSON.stringify([ENTRY])) || `${show(r)}; files ${JSON.stringify(vList(h))}; verdict ${JSON.stringify(v)}`;
+    });
+    pjCase('PJ65b', '--allow-owner <literal>: the policy file gains the literal, keeps the default entry, and loads (the scan runs under it)', () => {
+      const fx = ao(); aoPol();
+      const h = aoHome();
+      const r = ownerRun(fx, h, ENTRY, 'ok');
+      return (r.code === 0 && JSON.stringify(allowOf(fx)) === JSON.stringify(['user', ENTRY]) && pretty(rd(polFile(fx))) && scanRun(fx, h, ['--json']).code === 0) || `${show(r)}; allow ${JSON.stringify(allowOf(fx))}`;
+    });
+    pjCase('PJ65c', '--allow-owner: the output is the entry\'s wrote line and the last line, with no literal', () => {
+      const fx = ao(); aoPol();
+      const r = ownerRun(fx, aoHome(), ENTRY, 'ok');
+      return (r.code === 0 && sameSet(r.out.split('\n').filter(Boolean), [`wrote allow ${POLREL}: privacy.allow`, 'privacy-scan: 1 written, 0 refused']) && holds(r, [ENTRY]).length === 0) || show(r);
+    });
+    pjCase('PJ65d', '--allow-owner: a second literal the same day takes the number 2', () => {
+      const fx = ao(); aoPol();
+      const h = aoHome();
+      const one = ownerRun(fx, h, ENTRY, 'ok');
+      const two = ownerRun(fx, h, `${ENTRY}2`, 'ok');
+      const id = rootOf(fx.dir).slice(0, 7);
+      return (one.code === 0 && two.code === 0 && JSON.stringify(vList(h)) === JSON.stringify([`${id}-text-${TODAY8}-1.json`, `${id}-text-${TODAY8}-2.json`])) || `${show(one)} / ${show(two)}; files ${JSON.stringify(vList(h))}`;
+    });
+    pjCase('PJ66', '--allow-owner for a literal the policy already holds: the policy file is left byte for byte, and the verdict file is written with applied.literals', () => {
+      const fx = ao(); aoPol(['user', ENTRY]);
+      const h = aoHome();
+      const pol = rd(polFile(fx));
+      const r = ownerRun(fx, h, ENTRY, 'ok');
+      const v = vList(h)[0] && (() => { try { return JSON.parse(rd(path.join(h, '.claude', VDIR, vList(h)[0]))); } catch (_) { return null; } })();
+      return (r.code === 0 && pol === rd(polFile(fx)) && v && JSON.stringify(v.applied.literals) === JSON.stringify([ENTRY])) || `${show(r)}; verdict ${JSON.stringify(v)}`;
+    });
+    pjCase('PJ67', '--allow-owner for an entry a judge\'s fix names in another verdict file: still written (the owner\'s ruling stands over a judge\'s)', () => {
+      const fx = ao(); aoPol();
+      const h = aoHome();
+      const id = rootOf(fx.dir);
+      vPut(h, vFile(id, [{ class: 'allow', path: POLREL, line: null, field: null, person: null, match: ENTRY, matchHash: hash16(ENTRY), verdict: 'fix', reason: null, note: 'replace', ownerRuling: null }]),
+        `${id.slice(0, 7)}-text-20261201-1.json`);
+      const r = ownerRun(fx, h, ENTRY, 'ok');
+      return (r.code === 0 && lc(allowOf(fx)).includes(ENTRY) && vList(h).includes(`${id.slice(0, 7)}-text-${TODAY8}-1.json`)) || `${show(r)}; allow ${JSON.stringify(allowOf(fx))}`;
+    });
+    const ownerRefuse = (id, label, lit, level, homeOpts) => pjCase(id, label, () => {
+      const fx = ao();
+      writePol(fx, polText8(level || 'balanced', DEFP()));
+      const h = aoHome(homeOpts);
+      const ctl = ownerRun(fx, aoHome(), `${ENTRY}ctl`, 'ok');
+      writePol(fx, polText8(level || 'balanced', DEFP()));
+      const before = stateOf(fx, h);
+      const r = ownerRun(fx, h, lit, 'ok');
+      return (ctl.code === 0 && r.code === 1 && before === stateOf(fx, h) && vList(h).length === 0 && holds(r, [lit]).length === 0) || `control ${ctl.code}; ${show(r)}; state changed ${before !== stateOf(fx, h)}`;
+    });
+    ownerRefuse('PJ68a', '--allow-owner refused (exit 1, no verdict file, the policy\'s bytes unchanged): a literal with * (policy.js does not load it)', `${ENTRY}*`);
+    ownerRefuse('PJ68b', '--allow-owner refused (exit 1, nothing written): a literal with /', `${ENTRY}/x`);
+    needUser('PJ68c', () => ownerRefuse('PJ68c', '--allow-owner refused at balanced (exit 1, nothing written): a literal holding this machine\'s user name', `${ENTRY}-${osUser()}-x`));
+    ownerRefuse('PJ68d', '--allow-owner refused (exit 1, nothing written): a literal holding a never-file line', `x-${NEVERW}-y`, 'balanced', { never: `${NEVERW}\n` });
+    // exit 2: the control is a valid run in another home; the faulty run changes nothing.
+    const ownerExit2 = (id, label, args, o) => pjCase(id, label, () => {
+      const x = o || {};
+      const fx = x.fx ? x.fx() : ao();
+      aoPol();
+      const ctl = ownerRun(ao(), aoHome(), `${ENTRY}ctl`, 'ok');
+      writePol(fx, polText8('balanced', DEFP()));
+      const h = aoHome();
+      const before = stateOf(fx, h);
+      const r = sc(fx, args, { home: h, policy: polFile(fx) });
+      return (ctl.code === 0 && r.code === 2 && before === stateOf(fx, h) && vList(h).length === 0) || `control ${ctl.code}; ${show(r)}; state changed ${before !== stateOf(fx, h)}`;
+    });
+    ownerExit2('PJ69a', '--allow-owner exit 2, nothing written: no --words', ['--allow-owner', ENTRY]);
+    ownerExit2('PJ69b', '--allow-owner exit 2, nothing written: empty words', ['--allow-owner', ENTRY, '--words', '']);
+    ownerExit2('PJ69c', '--allow-owner exit 2, nothing written: a ref beside it', ['--allow-owner', ENTRY, '--words', 'ok', 'HEAD']);
+    ownerExit2('PJ69d', '--allow-owner exit 2, nothing written: a shallow clone', ['--allow-owner', ENTRY, '--words', 'ok'], { fx: () => { const s = shallowFix(); return s; } });
+    ownerExit2('PJ69e', '--allow-owner exit 2, nothing written: --json beside it', ['--allow-owner', ENTRY, '--words', 'ok', '--json']);
+
+    // ---- the tripwire (PJ70 to PJ79) ----
+    const allowHits = (r) => { const o = jsonOf(r); return o ? o.hits.filter((h) => h.class === 'allow').map((h) => `${h.where} ${h.match}`) : null; };
+    const wantAt = (fx, i, e) => `${s7(fx.shas[i])} ${POLREL} ${e}`;
+    const twRun = (fx, args, o) => scanRun(fx, (o && o.home) || mkHomeX(), args || ['--json'], o);
+    const tripOne = once(() => trip('one', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] }));
+    pjCase('PJ70a', 'the tripwire: an outgoing commit adds an entry to privacy.allow: one allow hit at the policy file, whose match is the entry, exit 1 in the default form', () => {
+      const fx = tripOne();
+      const r = twRun(fx);
+      return (r.code === 1 && JSON.stringify(allowHits(r)) === JSON.stringify([wantAt(fx, 0, ENTRY)]) && exactly(r, [`allow ${POLREL}`]) === true) || show(r);
+    });
+    pjCase('PJ70b', 'the tripwire: the plain form prints the HIT line, and --pre-push exits 1 with the same hit', () => {
+      const fx = tripOne();
+      const h = mkHomeX();
+      const a = twRun(fx, [], { home: h });
+      const b = twRun(fx, ['--pre-push', 'origin', fx.o], { home: h, input: `refs/heads/main ${fx.sha} refs/heads/main ${ZERO}\n` });
+      return (a.code === 1 && a.out.includes(`HIT allow ${s7(fx.sha)} ${POLREL}: ${ENTRY}`) && b.code === 1 && b.out.includes(`HIT allow ${s7(fx.sha)} ${POLREL}: ${ENTRY}`)) || `${show(a)} / ${show(b)}`;
+    });
+    pjCase('PJ70c', 'the tripwire: --json --context 0 gives the hit the place the policy file\'s, path .claude/hooks/policy.json, line and field null, and the entry\'s matchHash', () => {
+      const fx = tripOne();
+      const x = jf(fx, ['0'], { policy: polFile(fx), home: mkHomeX() });
+      const h = x.o && x.o.hits.find((y) => y.class === 'allow');
+      return (h && h.path === POLREL && h.line === null && h.field === null && h.matchHash === hash16(ENTRY) && h.context === null) || show(x.r);
+    });
+    pjCase('PJ71a', 'after --allow-owner for the entry: the scan exits 0', () => {
+      const fx = trip('apply', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] });
+      const h = mkHomeX();
+      const before = twRun(fx, [], { home: h });
+      const o = ownerRun(fx, h, ENTRY, 'ok');
+      const after = twRun(fx, [], { home: h });
+      return (before.code === 1 && o.code === 0 && after.code === 0) || `before ${before.code}; ${show(o)}; after ${show(after)}`;
+    });
+    pjCase('PJ71b', 'the entry in other letters than the recorded literal: the scan exits 0 (entries are compared as the lifts compare)', () => {
+      const fx = trip('letters', { base: S8(['user']), commits: [{ policy: S8(['user', `${ENTRY[0].toUpperCase()}${ENTRY.slice(1)}`]) }] });
+      const h = mkHomeX();
+      const o = ownerRun(fx, h, ENTRY, 'ok');
+      const after = twRun(fx, [], { home: h });
+      return (o.code === 0 && after.code === 0) || `${show(o)}; after ${show(after)}`;
+    });
+    pjCase('PJ71c', 'a verdict file of this repoId whose applied.literals lists the entry (written by hand) lifts the hit; without it the hit stands', () => {
+      const fx = trip('hand', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] });
+      const id = rootOf(fx.dir);
+      const h = mkHomeX();
+      const before = twRun(fx, [], { home: h });
+      vPut(h, vFile(id, [], { applied: { t: '2026-12-13T00:00:02Z', literals: [ENTRY], fingerprints: [], identities: [] } }));
+      const after = twRun(fx, [], { home: h });
+      return (before.code === 1 && after.code === 0) || `before ${before.code}; after ${show(after)}`;
+    });
+    pjCase('PJ72', 'the entry also in privacy.allow, in the user allow file and in the fingerprints file (as a word, home and host line): still a hit', () => {
+      const fx = tripOne();
+      const id = rootOf(fx.dir);
+      const fp = file(...['word', 'home', 'host'].map((c) => `${id} ${c} ${POLREL} ${hash16(ENTRY)}`));
+      const h = mkHomeX({ fp });
+      fs.writeFileSync(path.join(h, '.claude', 'privacy-allow.txt'), `${ENTRY}\n`);
+      const r = twRun(fx, ['--json'], { home: h, policy: polFile(fx) });
+      return (r.code === 1 && JSON.stringify(allowHits(r)) === JSON.stringify([wantAt(fx, 0, ENTRY)])) || show(r);
+    });
+    pjCase('PJ73', 'the parent sets no privacy.allow and the commit sets it to user and one more: one hit, for the one more', () => {
+      const fx = trip('nokey', { base: S8(undefined), commits: [{ policy: S8(['user', ENTRY]) }] });
+      const r = twRun(fx);
+      return (r.code === 1 && JSON.stringify(allowHits(r)) === JSON.stringify([wantAt(fx, 0, ENTRY)])) || show(r);
+    });
+    // Each case: the first outgoing commit does what the case names, the second adds one entry; the only hit is the second's
+    // (so the tripwire ran, and the first commit added none).
+    const noHit = (id, label, base, next, list) => pjCase(id, label, () => {
+      const fx = trip(id.toLowerCase(), { base, commits: [{ policy: next }, { policy: S8([...list, `${ENTRY}x`]) }] });
+      const r = twRun(fx);
+      return (r.code === 1 && JSON.stringify(allowHits(r)) === JSON.stringify([wantAt(fx, 1, `${ENTRY}x`)])) || show(r);
+    });
+    noHit('PJ74a', 'no hit at the commit that removes an entry (the next commit, which adds one, is the only hit)', S8(['user', ENTRY]), S8(['user']), ['user']);
+    noHit('PJ74b', 'no hit at the commit that reorders the list', S8(['user', ENTRY, 'other']), S8(['other', ENTRY, 'user']), ['other', ENTRY, 'user']);
+    noHit('PJ74c', 'no hit at the commit that changes another key only', S8(['user', ENTRY]), `${JSON.stringify(Object.assign(polObj8('balanced', { allow: ['user', ENTRY], identities: [PJ_ID] }), { usage: Object.assign({}, HATCHERY_POLICY.usage, { hold: 60 }) }), null, 2)}\n`, ['user', ENTRY]);
+    pjCase('PJ75a', 'the commit adds the policy file with two entries beyond the default: two hits', () => {
+      const fx = trip('add2', { commits: [{ policy: S8(['user', ENTRY, `${ENTRY}2`]) }] });
+      const r = twRun(fx);
+      return (r.code === 1 && sameSet(allowHits(r) || [], [wantAt(fx, 0, ENTRY), wantAt(fx, 0, `${ENTRY}2`)])) || show(r);
+    });
+    pjCase('PJ75b', 'the same as a root commit pushed to an empty remote: two hits', () => {
+      const dir = path.join(scratch, 'pj-t8-root');
+      const o = `${dir}-origin.git`;
+      fs.mkdirSync(dir, { recursive: true });
+      gq(scratch, ['init', '-q', '--bare', o]);
+      gq(dir, ['init', '-q']);
+      gq(dir, ['checkout', '-q', '-b', 'main']);
+      gq(dir, ['remote', 'add', 'origin', o]);
+      const fx = { dir, o };
+      addCommits(fx, [{ who: PJ_ID, msg: 'root', files: { [POLREL]: S8(['user', ENTRY, `${ENTRY}2`]) } }]);
+      const r = twRun(fx);
+      return (r.code === 1 && sameSet(allowHits(r) || [], [`${s7(fx.sha)} ${POLREL} ${ENTRY}`, `${s7(fx.sha)} ${POLREL} ${ENTRY}2`])) || show(r);
+    });
+    pjCase('PJ76', 'an entry added by one outgoing commit and removed by the next: a hit at the first', () => {
+      const fx = trip('addrm', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }, { policy: S8(['user']) }] });
+      const r = twRun(fx);
+      return (r.code === 1 && JSON.stringify(allowHits(r)) === JSON.stringify([wantAt(fx, 0, ENTRY)])) || show(r);
+    });
+    // The mending commit is compared with a parent that had none (contract 5.5), so each of its entries is a hit,
+    // the default list's user included.
+    pjCase('PJ77', 'a commit whose policy file does not parse adds nothing; the next commit, which mends it, is a hit for each entry it holds', () => {
+      const fx = trip('mend', { base: S8(['user']), commits: [{ policy: '{ not json' }, { policy: S8(['user', ENTRY]) }] });
+      const r = twRun(fx);
+      return (r.code === 1 && sameSet(allowHits(r) || [], [wantAt(fx, 1, 'user'), wantAt(fx, 1, ENTRY)])) || show(r);
+    });
+    pjCase('PJ78', 'a merge whose first parent lacks an entry its other parent holds (already on the remote): a hit at the merge', () => {
+      const fx = mkFix('t8-merge', []);
+      addCommits(fx, [{ who: PJ_ID, msg: 'policy', files: { [POLREL]: S8(['user']) } }]);
+      gq(fx.dir, ['push', '-q', 'origin', 'main']);
+      gq(fx.dir, ['checkout', '-q', '-b', 'side']);
+      addCommits(fx, [{ who: PJ_ID, msg: 'side', files: { [POLREL]: S8(['user', ENTRY]) } }]);
+      gq(fx.dir, ['push', '-q', 'origin', 'side']);
+      gq(fx.dir, ['checkout', '-q', 'main']);
+      addCommits(fx, [{ who: PJ_ID, msg: 'main', files: { 'm.txt': 'm\n' } }]);
+      gq(fx.dir, ['merge', '-q', '--no-ff', '-m', 'merge side', 'side']);
+      fx.sha = gq(fx.dir, ['rev-parse', 'HEAD']);
+      const r = twRun(fx);
+      return (r.code === 1 && JSON.stringify(allowHits(r)) === JSON.stringify([`${s7(fx.sha)} ${POLREL} ${ENTRY}`])) || show(r);
+    });
+    pjCase('PJ79a', 'still a hit: a verdict file of another repoId whose applied lists the entry', () => {
+      const fx = tripOne();
+      const h = mkHomeX();
+      vPut(h, vFile('3'.repeat(40), [], { applied: { t: '2026-12-13T00:00:02Z', literals: [ENTRY], fingerprints: [], identities: [] } }));
+      const r = twRun(fx, ['--json'], { home: h });
+      return (r.code === 1 && allowHits(r).length === 1) || show(r);
+    });
+    pjCase('PJ79b', 'still a hit: a verdict file of this repoId whose applied is null', () => {
+      const fx = tripOne();
+      const h = mkHomeX();
+      vPut(h, vFile(rootOf(fx.dir), [], { applied: null }));
+      const r = twRun(fx, ['--json'], { home: h });
+      return (r.code === 1 && allowHits(r).length === 1) || show(r);
+    });
+    pjCase('PJ79c', 'the verdicts directory holds a file that is not JSON: the hit stays and the scan does not fail', () => {
+      const fx = tripOne();
+      const h = mkHomeX();
+      vPut(h, 'not json', '0000000-text-20261201-1.json');
+      const r = twRun(fx, ['--json'], { home: h });
+      return (r.code === 1 && allowHits(r) && allowHits(r).length === 1) || show(r);
+    });
+    pjCase('PJ79d', 'an address applied by --allow at balanced, then the policy edit committed: the push passes', () => {
+      const fx = mkFix('t8-flow', []);
+      addCommits(fx, [{ who: PJ_ID, msg: 'policy', files: { [POLREL]: S8(['user']) } }]);
+      gq(fx.dir, ['push', '-q', 'origin', 'main']);
+      addCommits(fx, [{ who: PJ_ID, msg: 'mail', files: { 'notes.txt': file(`mail ${B.email}`) } }]);
+      const j = judged(fx, 'balanced', DEFP());
+      const h = hitOf(j, 'email');
+      const p = prep({ fx, id: j.id }, { hits: () => [vHit(h)] });
+      const before = scanRun(fx, p.h);
+      const r = allowRun(fx, p.h, p.v);
+      addCommits(fx, [{ who: PJ_ID, msg: 'allow the address' }]);
+      const after = scanRun(fx, p.h);
+      const pol = JSON.parse(gq(fx.dir, ['show', `HEAD:${POLREL}`]));
+      return (h && before.code === 1 && r.code === 0 && lc(pol.privacy.allow).includes(B.email) && after.code === 0) || `before ${before.code}; ${show(r)}; after ${show(after)}`;
+    });
+    // The git calls the tripwire makes are bounded for the whole range: the number of git processes a scan starts, over
+    // a range of N commits that each change the policy, less the same over N commits that change another file, does not
+    // grow with N. (The exact bound is not in the contract; this case asks for independence of N and a ceiling of six.)
+    let trN = 0;
+    const gitCalls = (fx, h) => {
+      const tf = path.join(scratch, `pj8-trace-${++trN}.json`);
+      const r = scanRun(fx, h, ['--json'], { env: { GIT_TRACE2_EVENT: tf } });
+      return { r, n: ((rd(tf) || '').match(/"event":"version"/g) || []).length };
+    };
+    pjCase('PJ79e', 'the tripwire reads policy state with a bounded number of git calls: the extra calls for 12 policy-changing commits equal those for 3, are at most 6, and every commit is a hit', () => {
+      const mk = (name, n, policy) => trip(name, { base: S8(['user']), commits: Array.from({ length: n }, (_, i) => (policy
+        ? { policy: S8(['user', ...Array.from({ length: i + 1 }, (_x, k) => `${ENTRY}${k}`)]) } : { files: { [`f${i}.txt`]: `${i}\n` } })) });
+      const h = mkHomeX();
+      const t3 = gitCalls(mk('calls-t3', 3, true), h);
+      const n3 = gitCalls(mk('calls-n3', 3, false), h);
+      const t12 = gitCalls(mk('calls-t12', 12, true), h);
+      const n12 = gitCalls(mk('calls-n12', 12, false), h);
+      const d3 = t3.n - n3.n;
+      const d12 = t12.n - n12.n;
+      return (allowHits(t3.r).length === 3 && allowHits(t12.r).length === 12 && t3.n > 0 && d12 === d3 && d12 <= 6) || `hits ${allowHits(t3.r).length}/${allowHits(t12.r).length}; calls ${t3.n}-${n3.n}, ${t12.n}-${n12.n}`;
+    });
+
+    // ---- the log: the judge line (GL50 to GL54; contract section 7) ----
+    const judgeLines = (f) => readL(f).filter((e) => e.hook === 'judge');
+    pairCase('GL50a', '--allow that writes two entries and refuses one appends one line: hook judge, applied 2, refused 1, classes by class, and no match, place, path or literal', () => {
+      const b = rich();
+      const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[0]), vHit(b.home), vHit(b.word)] });
+      const f = newLog();
+      const r = allowRun(b.fx, p.h, p.v, [], { log: f });
+      const l = readL(f);
+      const jl = judgeLines(f);
+      const e = jl[0] || {};
+      const raw = rd(f) || '';
+      const bad = [B.email, HOMEPATH, NEVERW, 'notes.txt', 'd.txt', 'w.txt', 'policy.json', 'privacy.allow'].filter((s) => raw.includes(s));
+      return (r.code === 1 && jl.length === 1 && e.hook === 'judge' && e.applied === 2 && e.refused === 1 && JSON.stringify(e.classes) === JSON.stringify({ email: 1, home: 1 }) &&
+        Object.keys(e).sort().join(' ') === 'applied classes hook refused t' && !Number.isNaN(Date.parse(e.t)) && bad.length === 0) || `${show(r)}; log ${JSON.stringify(l)}; holds ${JSON.stringify(bad)}`;
+    });
+    pairCase('GL50b', '--allow at balanced with three entries written appends one judge line with applied 3, refused 0 and one of each class', () => {
+      const b = bal();
+      const p = prep(b);
+      const f = newLog();
+      const r = allowRun(b.fx, p.h, p.v, [], { log: f });
+      const e = judgeLines(f)[0] || {};
+      return (r.code === 0 && judgeLines(f).length === 1 && e.applied === 3 && e.refused === 0 && JSON.stringify(e.classes) === JSON.stringify({ email: 1, home: 1, host: 1 })) || `${show(r)}; log ${JSON.stringify(readL(f))}`;
+    });
+    pairCase('GL51', 'a dry run and a run that exits 2 append no line to the log', () => {
+      const b = bal();
+      const p = prep(b);
+      const f = newLog();
+      const dry = allowRun(b.fx, p.h, p.v, ['--dry-run'], { log: f });
+      const bad = allowRun(b.fx, p.h, p.v, ['HEAD'], { log: f });
+      return (dry.code === 0 && headed(dry, 'would write ').length === 3 && bad.code === 2 && readL(f).length === 0) || `dry ${show(dry)}; bad ${show(bad)}; log ${JSON.stringify(readL(f))}`;
+    });
+    pairCase('GL52', '--denials over a log with a denial, a pass and a judge line: the head line counts one denial and one pass, and the judge line is listed with its applied and refused', () => {
+      const b = rich();
+      const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[0]), vHit(b.home), vHit(b.word)] });
+      const f = newLog();
+      const old = (m) => new Date(Date.now() - m * 60000).toISOString();
+      const base = { hook: 'git-guard', caller: 'main', dialect: 'bash', rule: 20 };
+      fs.writeFileSync(f, `${[Object.assign({ t: old(30), test: 'hits', outcome: 'refused', hash: '00000000000000d1' }, base),
+        Object.assign({ t: old(20), test: 'paired-identity', outcome: 'passed', hash: '00000000000000d2' }, base)].map((e) => JSON.stringify(e)).join('\n')}\n`);
+      const r = allowRun(b.fx, p.h, p.v, [], { log: f });
+      const d = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--denials'], { encoding: 'utf8', timeout: 30000, input: 'not read', env: envWith({ HOOK_DENY_LOG: f }) });
+      const out = d.stdout || '';
+      const tail = out.slice(out.lastIndexOf('judge'));
+      return (r.code === 1 && d.status === 0 && out.split('\n')[0].startsWith('git-guard: 1 denials and 1 passes') && out.includes('judge') && /applied\D{0,3}2/.test(tail) && /refused\D{0,3}1/.test(tail)) ||
+        `exit ${d.status}: ${out} ${d.stderr}`;
+    });
+    pairCase('GL52b', '--denials --json prints the judge line as stored', () => {
+      const b = bal();
+      const p = prep(b);
+      const f = newLog();
+      allowRun(b.fx, p.h, p.v, [], { log: f });
+      const d = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--denials', '--json'], { encoding: 'utf8', timeout: 30000, input: 'not read', env: envWith({ HOOK_DENY_LOG: f }) });
+      const lines = (d.stdout || '').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } });
+      return (d.status === 0 && lines.length === 1 && lines[0] && lines[0].hook === 'judge' && lines[0].applied === 3) || `exit ${d.status}: ${d.stdout} ${d.stderr}`;
+    });
+    pairCase('GL53a', '--allow-owner appends one judge line: applied 1, refused 0, classes allow 1, and no literal', () => {
+      const fx = ao(); aoPol();
+      const f = newLog();
+      const r = ownerRun(fx, aoHome(), ENTRY, 'ok', [], { log: f });
+      const e = judgeLines(f)[0] || {};
+      return (r.code === 0 && judgeLines(f).length === 1 && e.applied === 1 && e.refused === 0 && JSON.stringify(e.classes) === JSON.stringify({ allow: 1 }) && !(rd(f) || '').includes(ENTRY)) || `${show(r)}; log ${JSON.stringify(readL(f))}`;
+    });
+    pairCase('GL53b', '--allow-owner refusing its literal (exit 1) appends one judge line with applied 0 and refused 1', () => {
+      const fx = ao(); aoPol();
+      const f = newLog();
+      const r = ownerRun(fx, aoHome(), `${ENTRY}*`, 'ok', [], { log: f });
+      const e = judgeLines(f)[0] || {};
+      return (r.code === 1 && judgeLines(f).length === 1 && e.applied === 0 && e.refused === 1 && !(rd(f) || '').includes(ENTRY)) || `${show(r)}; log ${JSON.stringify(readL(f))}`;
+    });
+    pairCase('GL53c', '--allow-owner that exits 2 (no --words) appends no line', () => {
+      const fx = ao(); aoPol();
+      const f = newLog();
+      const ctl = ownerRun(fx, aoHome(), `${ENTRY}ctl`, 'ok', [], { log: newLog() });
+      aoPol();
+      const r = ownerRun(fx, aoHome(), ENTRY, null, [], { log: f });
+      return (ctl.code === 0 && r.code === 2 && readL(f).length === 0) || `control ${ctl.code}; ${show(r)}; log ${JSON.stringify(readL(f))}`;
+    });
+    // A writer's place prints the path as the refusal's where printed it (contract 5.2, amended 2026-12-14): a path
+    // holding an address is printed with it, and the log never holds a place.
+    pjCase('PJ90', 'an added file named after an address: --allow --dry-run prints the path as the where printed it, and the real run\'s judge line holds no path', () => {
+      const name = `notes/${C8}`;
+      const fx = mkFix('w8-fname', [{ who: PJ_ID, files: { [name]: 'x\n' } }]);
+      const j = judged(fx, 'balanced', DEFP());
+      const h = j.hits.find((x) => x.class === 'email' && x.path === name && x.line === null);
+      if (!h) return `no file-name hit: ${show(j.r)}`;
+      const wherePath = h.where.replace(/^[0-9a-f]{7} file /, '');
+      const p = prep({ fx, id: j.id }, { hits: () => [vHit(h)] });
+      const dry = allowRun(fx, p.h, p.v, ['--dry-run']);
+      const f = newLog();
+      const r = allowRun(fx, p.h, p.v, [], { log: f });
+      const raw = rd(f) || '';
+      return (wherePath === name && dry.code === 0 && headed(dry, `would write email ${wherePath}: privacy.allow`).length === 1 && r.code === 0 &&
+        judgeLines(f).length === 1 && !raw.includes('notes') && !raw.toLowerCase().includes(C8.toLowerCase())) || `${show(dry)}; ${show(r)}; log ${raw}`;
+    });
+    if (WIN) {
+      // --allow runs in the repository the verdict is for (contract 5.2; outside one it has no repoId, exit 2), so the
+      // working directory is the fixture's, and what must not be left there is a file named nul.
+      pairCase('GL54', 'HOOK_DENY_LOG nul and NUL on Windows: --allow writes its entries, exits 0 and leaves no nul file in the working directory', () => {
+        const bad = [];
+        for (const v of ['nul', 'NUL']) {
+          const b = bal();
+          const d = b.fx.dir;
+          const p = prep(b);
+          const r = spawnSync(NODE, [SCAN_JS, '--allow', p.v], { cwd: d, encoding: 'utf8', timeout: 30000,
+            env: envWith({ HOOK_POLICY_FILE: polFile(b.fx), HOME: p.h, USERPROFILE: p.h, HOOK_DENY_LOG: v }) });
+          const left = fs.readdirSync(d).filter((n) => /^nul$/i.test(n));
+          if (!(r.status === 0 && left.length === 0 && lc(allowOf(b.fx)).includes(B.email))) bad.push(`${v}: exit ${r.status}, left ${JSON.stringify(left)}, ${r.stderr}`);
+        }
+        return bad.length === 0 || bad.join('; ');
+      });
+    } else if (selected('GL54')) { skipped++; noteGroup('GL54'); process.stdout.write('SKIP GL54 nul is the null device on Windows only\n'); }
+
+    // ---- rule 20 with the tripwire's hit (GO, continuing the counter) ----
+    const tripGo = once(() => trip('go', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] }));
+    const goPol = (fx, lv) => writePol(fx, polText8(lv, { allow: ['user', ENTRY], identities: [PJ_ID] }));
+    const OWNER_CMD = 'node .claude/hooks/privacy-scan.js --allow-owner <literal> --words';
+    for (const lv of LEVELS) {
+      goLazy(`the commit adding a privacy.allow entry outgoing, level ${lv}: refused, and the advice names --allow-owner`, () => {
+        const fx = tripGo();
+        goPol(fx, lv);
+        return { command: PUSH, fix: fx, policy: polFile(fx), home: mkHomeX(), expect: 20, extra: says('1 hit', OWNER_CMD) };
+      });
+    }
+    // A flow: the push is refused, the route is run, the push is allowed. The id is taken here so the counter continues.
+    const goFlow = (label, flow) => {
+      const id = goId();
+      if (!selected(id)) return;
+      if (UNREAD_ROOT) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} the scratch root holds a blank, ?, # or %\n`); return; }
+      let p;
+      try { p = flow(); } catch (e) { p = `threw ${e && e.message}`; }
+      report(id, label, p === true, p);
+    };
+    const pushDenied = (r) => { const d = r.code === 0 ? parseDecision(r.stdout) : null; return Boolean(d && d.decision === 'deny'); };
+    goFlow('--allow-owner for the entry, then the push that adds it: refused before, allowed after (balanced)', () => {
+      const fx = trip('go-owner', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] });
+      goPol(fx, 'balanced');
+      const h = mkHomeX();
+      const before = runLogged(fx, PUSH, polFile(fx), h, newLog());
+      const o = ownerRun(fx, h, ENTRY, 'ok');
+      const after = runLogged(fx, PUSH, polFile(fx), h, newLog());
+      return (pushDenied(before) && o.code === 0 && after.code === 0 && after.stdout === '') || `before ${before.stdout}; ${show(o)}; after ${after.stdout}`;
+    });
+    goFlow('the judge\'s --allow of the allow hit at broad, then the push: refused before, allowed after', () => {
+      const fx = trip('go-broad', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] });
+      const j = judged(fx, 'broad', { allow: ['user', ENTRY], identities: [PJ_ID] });
+      const h = hitOf(j, 'allow');
+      if (!h) return 'the judge\'s form has no allow hit';
+      const p = prep({ fx, id: j.id }, { level: 'broad', privacy: { allow: ['user', ENTRY], identities: [PJ_ID] }, hits: () => [vHit(h)] });
+      const before = runLogged(fx, PUSH, polFile(fx), p.h, newLog());
+      const r = allowRun(fx, p.h, p.v);
+      const after = runLogged(fx, PUSH, polFile(fx), p.h, newLog());
+      return (pushDenied(before) && r.code === 0 && after.code === 0 && after.stdout === '') || `before ${before.stdout}; ${show(r)}; after ${after.stdout}`;
+    });
+    goFlow('the same verdict at balanced: --allow refuses it, and the push is still refused', () => {
+      const fx = trip('go-bal', { base: S8(['user']), commits: [{ policy: S8(['user', ENTRY]) }] });
+      const j = judged(fx, 'broad', { allow: ['user', ENTRY], identities: [PJ_ID] });
+      const h = hitOf(j, 'allow');
+      if (!h) return 'the judge\'s form has no allow hit';
+      const p = prep({ fx, id: j.id }, { level: 'balanced', privacy: { allow: ['user', ENTRY], identities: [PJ_ID] }, hits: () => [vHit(h)] });
+      const r = allowRun(fx, p.h, p.v);
+      const after = runLogged(fx, PUSH, polFile(fx), p.h, newLog());
+      return (r.code === 1 && pushDenied(after)) || `${show(r)}; after ${after.stdout}`;
+    });
+
     // The scan's own deny log mirrors GL40: nul and NUL are the null device on Windows.
     if (WIN) {
       pjCase('GL47', 'HOOK_DENY_LOG nul and NUL on Windows: the scan with --text on a file with a hit exits 1 and leaves no file in the working directory', () => {
