@@ -1091,3 +1091,26 @@ finally:
     ui.time.sleep = _sleep
 print("test_android_ui (T490): ok")
 # end T490
+
+# T513: two notifications at once (the download's build and the build-only work) are two series, not one dip.
+def _rb_rec(key, title, text):
+    return (f"  NotificationRecord(0x1: pkg={ui.debug.DEBUG_PACKAGE} user=UserHandle{{0}} id=7 tag=null importance=2 key={key}: Notification(x))\n"
+            f"      android.title=String ({title})\n      android.text=String ({text})\n")
+
+
+_rb_line = lambda n: f"Building routes: {n} of 9 pieces"
+_rb_d1 = _rb_rec("0|p|7|null|10", "Dystopo", _rb_line(1)) + _rb_rec("0|p|8|null|10", "Dystopo", _rb_line(0))
+_rb_d2 = _rb_rec("0|p|7|null|10", "Dystopo", _rb_line(3)) + _rb_rec("0|p|8|null|10", "Dystopo", _rb_line(0))
+_rb_d3 = _rb_rec("0|p|7|null|10", "Dystopo", _rb_line(4))
+assert ui._rb_parse_notes(_rb_d1) == [("Dystopo", _rb_line(1)), ("Dystopo", _rb_line(0))]  # the old shape
+_by = {}
+for _d in (_rb_d1, _rb_d2, _rb_d3):
+    ui._rb_add_counts(_by, ui._rb_parse_notes(_d, keyed=True))
+assert _by == {"0|p|7|null|10": [1, 3, 4], "0|p|8|null|10": [0]}, _by
+assert ui._rb_dips(_by) == {} and ui._rb_top_series(_by) == [1, 3, 4]  # no dip read, `counts` is the highest key's series
+_dip = {"a": [1, 0, 3]}
+assert ui._rb_dips(_dip) == _dip  # a real dip within one key still fails
+_one = {"a": [0, 1, 2]}
+assert ui._rb_top_series(_one) == [0, 1, 2] and ui._rb_top_series({}) == []  # one key: counts unchanged
+print("test_android_ui (T513): ok")
+# end T513

@@ -44,3 +44,9 @@ as known-red until wave 58.
   failure of this step.
 - App side (`DownloadWorker.kt`): in `buildOnly`, check whether another run is building the area before
   `tryForegroundBuild`, so a run that will skip posts nothing; or cancel the build-only notification when it ends.
+
+## Tool half done (T513)
+
+- `_rb_notes(dev, keyed=True)` keeps each notification's key (`key=` of its `NotificationRecord(` line); `_rb_watch` keeps `counts` (the series of the key with the highest count) and adds `countsByKey`; `route_build_notified_step` judges each key's own series, so two ids at once no longer read as a dip; a real dip inside one key still fails.
+- On a failed rise check the step saves `dumpsys notification` and the DystopoRouting log to `route-build-dumpsys-notification.txt` in the run's out dir (`out.dumpsys`), so T508 can tell which id carried the 0.
+- Still open: the app half (`DownloadWorker.kt` `buildOnly`), T508. Status stays open until it lands.
