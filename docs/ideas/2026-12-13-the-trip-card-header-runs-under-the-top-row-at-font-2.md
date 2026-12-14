@@ -24,3 +24,12 @@ body (header pinned), or the top row hides while a card of that height is open.
 - Which of the two: a capped, scrolling card (keeps the search field) or a hidden top row (more room). The route card at
   font 2.0 may already have a rule the trip card should share.
 - Whether the same holds for the other tall cards at 2.0 (route-details, the download card): the replay lists only this one.
+
+Plan: one pass (Opus-class), the capped card (it keeps the search field and the gear reachable, which hiding the top row
+would not). The trip card (`app/trips/TripControls.kt`) caps its height at the space between the top row's bottom
+(`MapInsets`' top value, `TopChips.searchBottom` and `topRightBottom`) and the bottom chrome; its header row (name,
+"Zoom to route", "Done") stays pinned and the body scrolls. The pass reads the route card's rule at font 2.0
+(`app/routing/RouteControls.kt`, T479's compact and expanded states) and shares it if one exists. Verify: a11y
+`trip-offer` at 1.0 and 2.0 with no `overlap` for the header's controls, the two entries struck from
+`tools/a11y-baseline.json`, frames viewed; `route-details` and the download card checked at 2.0 and named in the
+report (fixed in the same pass only if the same cap applies unchanged). Out of scope: the top row's own layout.
