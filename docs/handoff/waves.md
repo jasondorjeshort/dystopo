@@ -7,7 +7,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 ## Now
 
 - **Wave 57 closed** (record f25b801c, the board at 248 lines, its follow-ups lifted into `## Later`); **v0.1.57-alpha published** 2026-12-14 06:13 UTC, read back; the planning log and README status line in f0d3157a; `hold/main` cleared, `main` pushed and verified.
-- **Wave 58** is planned by the peer session D58 in the second checkout (`../dystopo 2`, draft `out/w58/` there [no-check: the other checkout's scratch]); D57 messaged it the close, the release, the record sha and the per-task figure. D58 writes the board; no task is launched yet.
+- **Wave 58** is planned by the peer session D58 in the second checkout (`../dystopo 2`, draft `out/w58/` there [no-check: the other checkout's scratch]); D57 messaged it the close, the release, the record sha and the per-task figure. D58 writes the board and has wave 58 task branches waiting to push; told 2026-12-14 that the freeze is lifted.
 - Account: the owner's; the 7-day meter read 62 at T490's launch (hold 97).
 
 ## Next
