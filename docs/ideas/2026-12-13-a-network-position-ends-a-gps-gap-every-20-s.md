@@ -41,3 +41,17 @@ glance view (`GET /readout`, its `recent` list).
   that view is closed. A read with the GPS view open, outdoors, would tell.
 - The pressure sensor's offset was 7 min here and about 21 min on 2026-12-10, across a restart of the phone; whether it
   is fixed per boot or grows (a sensor clock that stops in deep sleep) is not known. T477 relearns either way.
+
+Plan: one pass (Opus-class), the readout's wording only; the open points above are measurements for a later phone
+read, not this pass. (1) `Readout.onFix` (`shared/.../readout/Readout.kt`, the `latch.onFix` call near `:665`) takes
+the fix's provider class; a `ReadoutFault.GAP` is recorded only between two GPS fixes, so a gap between network
+positions writes nothing to `recent`; the ongoing gap (`:972`) is worded by what is missing: with no GPS fix since the
+start or for longer than the list's minute, one ongoing line "No GPS fix for <time>" (or none when the accuracy line
+already says the GPS is searching; the implementer picks one and shows the frame), never "GPS lost" for a network
+interval. (2) `ReasonText.fault` words a GPS gap as today and never names GPS for a non-GPS gap. (3) The fix-age label
+names the source when the position is not GPS ("Network fix 17 s ago" or the glance view's equivalent) and is not
+drawn as live over "Best signal: none heard yet". Verify: `ReadoutTest` cases (network fixes every 20 s with no GPS:
+no gap lines; GPS, a 20 s hole, GPS: one gap line; GPS lost then network positions: one ongoing line); on a debug
+emulator the idea's reproduction (`POST /location` `provider=network` every 20 s) and `GET /readout` `recent` quoted,
+the glance view's frame viewed; strings in the report (ADR 0031). Out of scope: the pressure clock, the GNSS engine's
+state when the GPS view is closed.
