@@ -254,13 +254,16 @@ class PanoramaOverlaysTest {
     /**
      * With the backdrop on (or its switch shown), the rule's promise holds as it does without it, but for the camera's line
      * at font 2.0 on its side beside another upper left plate (a pick, the weak-compass line or a chosen point's line): the
-     * column is taller than the window there (the PanoramaOverlays KDoc says so).
+     * column is taller than the window there; and on the 360 dp phone upright at font 2.0 with every Follow plate at once
+     * (a pick, the weak-compass line and a correction), where the Camera switch takes the last place
+     * the edge arrow had (the PanoramaOverlays KDoc says so).
      */
     @Test
     fun noTwoOverlaysOverlapWithTheBackdropOn() {
         for ((wDp, hDp) in windows) for (font in listOf(1.0, 2.0)) for (c in Case.entries) for (cam in listOf(Cam.OFF, Cam.ON)) {
             if (!promised(wDp, hDp, font, c)) continue
             if (cam == Cam.ON && font > 1.3 && wDp > hDp && (c.place || c.picked || c.hint)) continue
+            if (font > 1.3 && wDp < 400 && hDp > wDp && c.picked && c.hint && c.correction) continue
             for (a in arrows(wDp, hDp, font)) {
                 val l = PanoramaOverlays.place(input(wDp, hDp, font, a, c, cam))
                 val what = "window ${wDp}x$hDp dp, font $font, $c, camera $cam, arrow ${a?.side}"

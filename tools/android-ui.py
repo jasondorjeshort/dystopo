@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided")
+                       "background-work", "route-fit", "route-avoided", "panorama-camera")  # T497: panorama-camera
 
 
 def feature_half(half):
@@ -9823,6 +9823,7 @@ CAMERA_BLOCKED = "^Camera access is off for Dystopo"  # CameraPermission.BLOCKED
 CAMERA_FROZEN = "^Frozen: tap the view to go live"  # PanoramaStrings.FROZEN
 CAMERA_DENY = r"^Don.t allow$"  # the system's permission dialog (API 35)
 CAMERA_AIM = "350,5,0"  # a simulated attitude at Paradise: toward Mount Rainier, 5 degrees up, no roll
+CAMERA_STILL_AIM = "350,12,0"  # the still: Mount Rainier's summit (about 12 degrees up from Paradise) near the centre
 CAMERA_SUN_AT = "2026-06-21T20:00:00Z"  # the Sun layer pinned to one instant
 
 
@@ -9857,8 +9858,9 @@ def panorama_camera_step(dev, args):
     on the view freezes it (`panorama-camera-frozen`: the frozen line, the frames still held) and another lets it go;
     Settings over it (`panorama-camera-settings`: `bound` false) and closed (`bound` true again); the QR scanner over it
     (`panorama-camera-scanner`: `bound` false, the scanner's own frames rising) and closed; Home (`panorama-camera-home`, the
-    launcher: `bound` false) and back. Last the still: a 4:3 crop of the Panorama's own look at the same aim, pushed and set
-    as the backdrop at its known angle (`panorama-camera-still`): the camera look's crest lines lie on the still's skyline.
+    launcher: `bound` false) and back. Last the still: a 4:3 crop (half the width) of the Panorama's own look at the aim raised to
+    the summit, set as the backdrop at its known angle (`panorama-camera-still`): the box takes that angle and the camera
+    look's crest lines lie on the still's skyline, drawn at twice the scale.
     Always after: the backdrop off, the attitude and the pins let go, the steering and the layers as found, the permission
     granted again (as the install grants it), the debug build stopped if it was not running."""
     t0 = time.time()
@@ -10054,8 +10056,10 @@ def panorama_camera_step(dev, args):
         out["home"]["back"] = b.get("bound")
         if out["home"]["bound"] is not False or out["home"]["back"] is not True:
             errors.append(f"Home: bound {out['home']}, not false then true")
-        # 8. The still: the Panorama's own look at this aim, cropped 4:3 and set as the backdrop at its known angle.
-        srv.call("POST", "/panorama?backdrop=none")
+        # 8. The still: the Panorama's own look, cropped 4:3 and set as the backdrop at its known angle. The aim raised
+        # to the summit's height first, so the crop around the centre holds the skyline.
+        srv.call("POST", f"/panorama?backdrop=none&attitude={CAMERA_STILL_AIM}&attitudeNoise=0")
+        time.sleep(1.5)
         p = pano(30000)
         rect = (p.get("plot") or {}).get("rectPx")
         fov = (p.get("aim") or {}).get("fovDeg")
@@ -10070,8 +10074,9 @@ def panorama_camera_step(dev, args):
                         "aimFovDeg": ((j or {}).get("aim") or {}).get("fovDeg"), "kind": b.get("kind"), "imageShare": b.get("imageShare")}
         time.sleep(1.5)
         shot("panorama-camera-still")
-        if b.get("kind") != "still" or out["still"]["aimFovDeg"] is None or abs(out["still"]["aimFovDeg"] - fov) > 0.05:
-            errors.append(f"the still at its angle does not give the look's field of view back: {out['still']}")
+        # Upright a 4:3 still fills the box's width, so the box spans the still's own angle: the lines are drawn at it.
+        if b.get("kind") != "still" or out["still"]["aimFovDeg"] is None or abs(out["still"]["aimFovDeg"] - across) > 0.05:
+            errors.append(f"the still at its angle does not set the box to that angle: {out['still']}")
     finally:
         try:
             srv.call("POST", "/panorama?backdrop=none&attitude=none&sunAt=none")

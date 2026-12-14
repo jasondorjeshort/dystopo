@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")  # T378, T396, T403, T408, T425, T429, T431, T430
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera")  # T378, T396, T403, T408, T425, T429, T431, T430, T497
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided
 try:
     ui.feature_half("both")
@@ -1265,3 +1265,17 @@ for _name in ui.FEATURE_STEPS:
 assert ui.REBOOT_BEFORE_STEPS[0] == "search-tiles"  # the finding: features grows from search-tiles on
 print("test_android_ui (T492): ok")
 # end T492
+
+# T497: camera_still, the panorama-camera step's still: the centred 4:3 crop of the plot and the angle across its width.
+_r = ui.check.Raster(100, 200)
+for _y in range(200):
+    for _x in range(100):
+        _r.data[(_y * 100 + _x) * 3:(_y * 100 + _x) * 3 + 3] = bytes((_x, _y, 7))
+_s, _across = ui.camera_still(_r, (0, 20, 100, 180), 60.0)
+assert (_s.w, _s.h) == (50, 38), (_s.w, _s.h)  # half the plot's width, 4:3
+assert _s.px(0, 0) == (25, 100 - 19, 7) and _s.px(49, 37) == (74, 100 - 19 + 37, 7), (_s.px(0, 0), _s.px(49, 37))  # centred on the plot
+assert abs(_across - 32.204) < 0.01, _across  # 2 atan(0.5 tan 30 deg)
+_s, _across = ui.camera_still(_r, (0, 20, 100, 180), 60.0, share=1.0)
+assert abs(_across - 60.0) < 1e-9 and _s.w == 100, (_across, _s.w)  # the whole width spans the plot's own angle
+print("test_android_ui (T497): ok")
+# end T497

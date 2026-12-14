@@ -35,7 +35,8 @@ import kotlin.math.min
  * at font 2.0 on a Pixel 6's window everything upright and all but everything at once on its side (a chosen point's line,
  * a pick, the weak-compass line and a correction together are taller than the window there; T497: nor the camera's line
  * beside a pick, the weak-compass line or a chosen point's line there). On a smaller window at 2.0
- * a long place line beside "Back to here" can still run into the lower right column.
+ * a long place line beside "Back to here" can still run into the lower right column (T497: and on a 360 dp phone upright
+ * the Camera switch takes the edge arrow's last place when every Follow plate shows at once).
  */
 object PanoramaOverlays {
     /** The overlays, by the key `GET /panorama` `overlays` names them with. */

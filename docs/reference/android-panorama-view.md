@@ -1,6 +1,6 @@
 ---
-verified: 2026-12-07
-source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469)
+verified: 2026-12-14
+source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497)
 ---
 
 # The Panorama view
@@ -197,6 +197,39 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
 - **A drag measured** (T331): at Paradise, facing 20 degrees off Mount Rainier, a 300 px swipe right to left moved its
   mark 301 px with the finger and set 18.4 degrees east (the angle at the centre 17.95); at roll 30 the same swipe set
   16.05 (its travel along the slanted line 15.7) and the mark moved along the line; Reset put every name back to the px.
+
+## The camera behind the Panorama (T497; ADR 0083 pass 1)
+
+- **The switch**: "Camera" (48 dp, a switch drawn filled in the link colour when on, `panoramaCamera` test tag) stands
+  under Follow phone, only while the view follows the phone. Its state is a per-device key (`panoramaCamera`, off by
+  default, never synced, no Settings row). While it is on the zoom buttons leave the column (Camera moves to its foot,
+  Follow phone above it) and a pinch does nothing: the camera fixes the field of view.
+- **The permission** (`app/camera/CameraPermission.kt`): never asked, the first tap shows a plate in the lens's upper left
+  column, "Dystopo uses the camera to show the view behind the names. The view stays on this phone unless you save or
+  share a picture." with "Continue" (the system's dialog) and "Not now". Refused, the switch returns to off. Refused for
+  good (the system no longer asks), a tap shows "Camera access is off for Dystopo. You can turn it on in the phone's
+  settings." with "Open settings" (the app's page in the system's settings) and "Not now".
+- **The picture** (`app/camera/CameraBackdrop.kt`, the owner `CameraOwner.kt`): CameraX `Preview` into a `PreviewView`,
+  FIT_CENTER, the whole frame fitted in the plot's box, no crop, black strips where it does not fill. Bound only while
+  the switch is on, the view follows the phone, the Panorama is the top view (not Settings, the QR scanner, Share,
+  Storage, Sync status, Packs or the glance over it) and the activity is started (ADR 0071); each use case is bound and
+  unbound by itself (the QR scanner too, never `unbindAll`). The stream's aspect follows the box (4:3 or 16:9).
+- **The lens on the picture** (`shared/.../horizon/CameraLens.kt`): the field of view is, in order, a debug override,
+  the lens intrinsics (focal length in pixels), the characteristics (focal length, sensor size, pixel and active array,
+  the stream's crop), else 65 degrees across the long side. The box's field of view is the image's angle across scaled
+  by the box's width over the image's width (`boxFovDeg`), so the lens maps the image rectangle exactly onto the
+  picture; on its side the box is wider than the image and spans more (82 degrees for the emulator's 52; the aim takes
+  up to 140, `PanoramaAim.CAMERA_MAX_FOV_DEG`). The drawing runs on over the black strips.
+- **The camera look**: no sky, no ground fills; each ridge's crest is a dark line (1.5 dp) on a white casing (3.5 dp),
+  far to near; names, marks, the tape and the layers as before; the strip under the status bar is black.
+- **The freeze**: a tap on the plot away from a name holds the frame (the last picture drawn over the live one) and the
+  phone's raw attitude, so the lines stay put on it; the plate reads "Frozen: tap the view to go live." (with "Field of
+  view assumed N° across." when the angle is the fallback). Another tap lets it go; the heading correction is kept.
+- **The filter**: `AttitudeFilter.Params` carries the rest and the lag (the defaults T330 measured);
+  `POST /panorama?filterRest=&filterLagMs=` sets them for tuning on a phone.
+- **Measured on the emulator** (T497; the emulated camera, 51.7 by 40.0 degrees): upright the image fills 0.65 of the
+  1080 by 2209 px box (1080 by 1440 px, centred), the box 40.0 degrees across; on its side 0.56 of the box (1440 by
+  1080 px in 2272 by 1080), the box 81.8 degrees across.
 
 ## The terrain, the sweeps and what is kept (choice f)
 
