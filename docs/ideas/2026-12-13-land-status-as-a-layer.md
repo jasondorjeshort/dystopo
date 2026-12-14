@@ -27,3 +27,13 @@ of `tilebuild/PROFILE.md` and cover other countries unevenly. Lever: it unblocks
 - How it draws without fighting the map: a tint, a boundary line with the agency's name, or only the tap card.
 - The wording where the data is silent: "no record" is not "private", and a boundary is not a legal survey.
 - Outside the US: which sources, or OpenStreetMap only.
+
+Plan: a survey and proposal pass, no build (a pack format phones read is a major choice: `proposal` skill, then a
+critic and an ADR). One Fable-class agent, read-only on code: (1) the survey (`brief` skill, `benchmark.md`): PAD-US's
+licence and attribution in its own words, its layers (fee, designation, easement) and fields (manager, GAP status,
+wilderness), its size for one state and for the US, what OpenStreetMap's protected-area boundaries cover abroad, and
+how other outdoor maps draw land status and word "no record"; (2) a proposal: the `sources.json` entry text, an overlay
+pack of simplified polygons built by `tilebuild` or devtool against a `tilebuild` layer, how it draws (tint, boundary
+and name, or the tap card only) and the tap card's wording where data is silent, and whether the geologic layer
+(`2026-12-13-a-geologic-map-layer.md`) can use the same format. Deliverable: the proposal file and the survey's
+figures in the report. Out of scope: any code, the campsite finder, "the nearest wilderness" search (after the layer).
