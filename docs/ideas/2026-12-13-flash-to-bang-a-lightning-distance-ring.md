@@ -30,4 +30,5 @@ result line in the user's units with the count's time, and a ring at that distan
 cleared by a tap or after 30 minutes. No advice in the app's voice: no "go down now", no "safe" (`WayDownText`, the
 2026-10-31 survey). (3) A debug route that posts two counts and returns the JSON result, and the ring in a screenshot
 (`docs/reference/android-debug-routes.md`). Verify: the unit tests, the route, screenshots of the targets and the
-ring at font 1.0 and 2.0. Out of scope: counting the thunder by microphone, any advice, weather data.
+ring at font 1.0 and 2.0. Out of scope: counting the thunder by microphone
+(accepted as a later pass at the 2026-12-14 offer: one tap at the flash, the onset detected), any advice, weather data.

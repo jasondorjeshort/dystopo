@@ -19,6 +19,8 @@ Lever: a correct answer for winter drives in the mountains.
 
 The owner, 2026-12-13: "#4 would fit into a winter wave soon, perhaps."
 
+New: 2026-12-14, coordinator (claude-opus-5-5), a triage's offer: seasonal trail closures for hikes (nesting, snow) from the same conditional-tag field the drive Plan adds (`tilebuild/PROFILE.md`).
+
 Plan: one pass (Opus-class), a winter-wave candidate (the board's winter list); a profile and graph format change,
 built in alpha (ADR 0033). Today `tilebuild/PROFILE.md` says conditional tags are not carried. (1) `tilebuild`'s
 `OutdoorsProfile.kt` reads `motor_vehicle:conditional`, `motorcar:conditional`, `vehicle:conditional` and

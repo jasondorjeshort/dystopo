@@ -28,6 +28,8 @@ of `tilebuild/PROFILE.md` and cover other countries unevenly. Lever: it unblocks
 - The wording where the data is silent: "no record" is not "private", and a boundary is not a legal survey.
 - Outside the US: which sources, or OpenStreetMap only.
 
+Use: 2026-12-14, coordinator (claude-opus-5-5), a triage's offer: the route card says "crosses private land for 1.2 km", in the pattern of the avoided-road line (`routing/Avoided.kt`).
+
 Plan: a survey and proposal pass, no build (a pack format phones read is a major choice: `proposal` skill, then a
 critic and an ADR). One Fable-class agent, read-only on code: (1) the survey (`brief` skill, `benchmark.md`): PAD-US's
 licence and attribution in its own words, its layers (fee, designation, easement) and fields (manager, GAP status,
