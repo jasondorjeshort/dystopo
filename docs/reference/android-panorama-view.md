@@ -231,6 +231,25 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   1080 by 2209 px box (1080 by 1440 px, centred), the box 40.0 degrees across; on its side 0.56 of the box (1272 by
   954 px in 2272 by 954), the box 81.8 degrees across.
 
+## "1x": the camera's arc (T500; ADR 0083 pass 0)
+
+- **The button**: "1x" (48 dp square, drawn as the zoom buttons, `panoramaOneX` test tag, spoken "1x, zoom to the
+  camera's view") stands at Zoom in's left, a button's margin apart (`PanoramaOverlays` `ONE_X`; the column's height
+  unchanged), in Drag and in Follow, and leaves with the zoom buttons while the camera is on (ADR 0083 item 6).
+- **What it does** (`PanoramaOneX`, `shared/.../horizon/CameraLens.kt` `arc`): the field of view becomes the main camera's
+  angle across the display as the phone is held now, about the plot's centre (a pinch's change: in Drag the direction at
+  the centre stays; in Follow only the field of view changes), held to the zoom's 10 to 100 degrees. The main camera is
+  the first back camera the camera manager lists; its stream the sensor's own aspect (4:3, or 16:9 for a sensor that
+  wide); the axis across the display follows the sensor's orientation against the display's rotation (upright the
+  sensor's short side on a phone, on its side the long side); the angles come from the intrinsics, else the
+  characteristics, else 65 degrees across the long side. Reading the characteristics opens no camera. The opening stays
+  60 degrees; back camera only; no 360 (that needs another projection).
+- **Measured on the emulator** (T500; the emulated camera's figures are made up, so these check the arithmetic and the
+  button only, a phone's figure is still wanted): camera "1", focal 3.3 mm on a 3.2 by 2.4 mm sensor, orientation 90,
+  zoom ratio 1 to 10, no key withheld: upright 39.97 degrees across (51.73 down), on its side 51.73 (16:9: 30.51
+  upright). The step `panorama-1x` (features-sky) presses it upright (81.79 to 39.97) and on its side (57.22 to 51.73),
+  then checks it is gone with the camera on.
+
 ## The terrain, the sweeps and what is kept (choice f)
 
 The terrain is read to the `viewRange` setting on the viewshed's plan (`Viewshed.plan` and `Viewshed.terrain`) through

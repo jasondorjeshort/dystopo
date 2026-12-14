@@ -148,7 +148,7 @@ object PanoramaRoutes {
         // T497 (ADR 0083 item 6): no zoom while the camera's image sets the field of view.
         val oneX = q["oneX"]?.let { if (it == "1") true else return bad("oneX must be 1") } // T500
         if ((fov != null || pinch != null || zoom != null || oneX != null) && app.map.onMain { PanoramaCamera.showing }) {
-            return Response.json(mapOf("error" to "the camera is on: its image sets the field of view (no fov=, zoom= or pinch=); backdrop=none turns it off"), 409)
+            return Response.json(mapOf("error" to "the camera is on: its image sets the field of view (no fov=, zoom=, pinch= or oneX=); backdrop=none turns it off"), 409)
         }
         if ((bearing != null || tilt != null || fov != null || drag != null || pinch != null || zoom != null) && !waitAim(app)) {
             return Response.json(mapOf("error" to "the Panorama is not open (or its plot has no size yet)"), 409)
