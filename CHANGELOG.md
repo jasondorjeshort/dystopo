@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-14
 
+- T494: CameraX 1.4.2 to 1.5.3 (ADR 0083 pass 0a)
 - T493: The Horizon's heading in landscape: the remap sign (the compass audit, 2026-12-13)
 - T496: The TileCache await test under load, and the hooks test's ceiling (a chore)
 - T512: The changes sheet loads within its time (the coordinator, 2026-12-13; a chore)
