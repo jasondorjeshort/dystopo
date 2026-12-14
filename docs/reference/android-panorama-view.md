@@ -228,8 +228,8 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
 - **The filter**: `AttitudeFilter.Params` carries the rest and the lag (the defaults T330 measured);
   `POST /panorama?filterRest=&filterLagMs=` sets them for tuning on a phone.
 - **Measured on the emulator** (T497; the emulated camera, 51.7 by 40.0 degrees): upright the image fills 0.65 of the
-  1080 by 2209 px box (1080 by 1440 px, centred), the box 40.0 degrees across; on its side 0.56 of the box (1440 by
-  1080 px in 2272 by 1080), the box 81.8 degrees across.
+  1080 by 2209 px box (1080 by 1440 px, centred), the box 40.0 degrees across; on its side 0.56 of the box (1272 by
+  954 px in 2272 by 954), the box 81.8 degrees across.
 
 ## The terrain, the sweeps and what is kept (choice f)
 
