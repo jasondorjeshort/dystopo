@@ -210,6 +210,9 @@ try:
             {"ok": False, "steps": [{"step": "install-map", "ok": False, "error": "mkdir /sdcard/Android: Permission denied"}]})),
         "storage-not-ready": ("device/emu.err.log", "the guest's storage was not ready 180 s after sys.boot_completed (pm path android: '')\n"),
         "adb-daemon": ("features-routes.err.log", "* daemon still not running\nerror: cannot connect to daemon\n"),  # T486, folded by T492
+        # T498: sweep.ps1's LAN check (Test-LanSync) after features' sync step, its verdict line in the part's lan log
+        "lan-unreachable": ("features-lan.log", "verdict: the emulator could not reach the sweep's server at the host's LAN address, port 8984 "
+                                                "(the host could; 10.0.2.2 from the emulator answered)\n"),
     }
     for reason, (rel, text) in device_class.items():
         got = summary.retry_reason("1", "emulator private 4.4 GB at the start", [(rel, text)])
@@ -220,6 +223,11 @@ try:
         got = summary.retry_reason(code, "emulator private 4.7 GB at the start, peak 5.1 GB, none at the end; captureRetries 52; "
                                          "emulator-5560 stopped while the part ran, not by its guard; the part's own result: 1", [])
         assert got == {"reason": code, "line": "emulator-5560 stopped while the part ran, not by its guard", "file": "steps.tsv"}, got
+    # T498: the LAN check's other verdicts are no device line: the failure stands as the part's.
+    for v in ("LAN check after sync (features-lan.log): the emulator reached the host's LAN address, port 8984 afterwards: the failure stands as the part's",
+              "LAN check after setup (network-lan.log): the server answered neither at the host's LAN address, port 8985 nor at 127.0.0.1 on the host: the server's, not the network's"):
+        assert summary.retry_reason("1", v, []) is None, v
+    assert summary.retry_reason("1", "LAN check after sync (features-lan.log): the emulator could not reach the sweep's server at the host's LAN address, port 8984", [])["reason"] == "lan-unreachable"
     # A device-class line in the note (a body that threw) is enough too.
     assert summary.retry_reason("error", "adb -s emulator-5560 shell getprop failed: error: device offline", [])["reason"] == "device-offline"
     # Never retried: an assertion, a golden, a test, a budget; a timeout, a skip or a refused boot even with a device line;

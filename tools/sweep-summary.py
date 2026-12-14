@@ -882,6 +882,9 @@ DEVICE_LINES = (
     # T486's features-routes blip, folded by T492: adb's own server gone mid-part ("* daemon still not running",
     # "cannot connect to daemon"), the machine's and never the build's
     ("adb-daemon", re.compile(r"\bdaemon still not running\b|\bcannot connect to daemon\b", re.I)),
+    # T498: sweep.ps1's LAN check after a features or network step that needs the sweep's server (Test-LanSync): the server
+    # answered on the host and the emulator got nothing at the host's LAN address
+    ("lan-unreachable", re.compile(r"\bthe emulator could not reach the sweep's server\b", re.I)),
 )
 LOG_TAIL = 100
 # Written by the sweep for every part, or by this script: never one part's output.

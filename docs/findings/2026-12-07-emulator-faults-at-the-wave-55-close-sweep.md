@@ -65,7 +65,8 @@ shut down cleanly; no crash. The crash at launch went with the restart; its caus
 
 ## Next
 
-Task lines, none built:
+Task lines (T492 built 3, T481 and T488 the ceilings of 4, T498 built 1, 2 as the closing sweep's refusal, 5 as a check
+that retries only when the emulator could not reach a server the host could, and 6):
 
 1. `sweep.ps1`: add `rainier-dem-small.pmtiles` to `$optionalPacks` (copied when present, no warning), and name it in
    the data-section comment.
