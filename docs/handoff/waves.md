@@ -1,12 +1,12 @@
 # Waves
 
-Updated: 2026-12-14, at commit 11453e84, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
+Updated: 2026-12-14, at commit e4348159, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
 Summary: active; the waves of the board, `docs/TASKS.md`; wave 58 launched 2026-12-14 (T491-T512), coordinated by D58
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md`, the last closed wave's record `docs/tasks/wave-57.md`.
 
 ## Now
 
-- **Wave 58** (launched 2026-12-14 by D58 from the second checkout): merged T491, T512, T496. T493 (landscape heading) with its judge: three runs, the first lost its emulator to T492's guard rule, the last red on `a11y` only. T492 (adaptive stop) built, its runner `-SweepThrough features-routes` running with the PC kept otherwise quiet (several hours; it also settles a two-maps `T359:outside-offline` red seen beside other emulators). Next in lane A: T513; lane B after T492: T498, T511. Scratch per task `out/w58/scratch/Tnn[-v]/` in the second checkout. D57 added T514 and T515 (the owner's ask).
+- **Wave 58** (launched 2026-12-14 by D58 from the second checkout): merged T491, T512, T496, T493, T494, T495. Running: T492's implementer (agent `ae99185acbab2f0cf`) on its FIX round (an in-part reboot now waits for 75 s of guest uptime; search-cache red after a reboot), its own features run in the background; T495's naming run (chore `ad284e865cb046e86`, ten cold launches from `main`; scratch `T495-naming/`), which sets T509's scope. Next in lane A after the naming run: T513, then T497; lane B after T492: T498, T511. Scratch per task `out/w58/scratch/Tnn[-v]/` in the second checkout. D57 added T514 and T515 (the owner's ask).
 - **T514 and T515 added** 2026-12-14 by the owner's ask in the main checkout's session (stable peak names: the rule, 1.5; its Fewer / Normal / More key, 0.8): critic read done (Fable, `launch after edits`, all folded); in the wave paragraph's series and allowance (about 94 of 97); ready to launch when their predecessors merge.
 - Order and lanes: the wave paragraph. Worktrees `~/Documents/src/dystopo-wt/Tnn`, AVDs `dystopo35-Tnn` under `~/Android/avd`; agents' scratch `out/w58/scratch/Tnn/` in the second checkout. The plan's scratch: `out/w58/` there (plan, board draft, surveys, T510's critic reads).
 - Wave 57 closed (record f25b801c), v0.1.57-alpha published 2026-12-14.
