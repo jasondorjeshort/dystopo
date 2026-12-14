@@ -229,7 +229,7 @@ internal fun panoramaCamera(following: Boolean, started: Boolean): CameraFrame {
     PanoramaCamera.showing = showing
     PanoramaCamera.live = live
     PanoramaCamera.why = when {
-        !following -> "not following the phone (the Camera switch shows only in Follow)"
+        !following -> "not following the phone (the Camera switch shows only while the view follows the phone)"
         still == null && permission == CameraPermission.State.BLOCKED -> "camera permission blocked: ${CameraPermission.grantLine(context)}"
         !CameraBackdrop.on -> "the backdrop is off"
         still == null && permission != CameraPermission.State.GRANTED -> "camera permission ${permission.key}"

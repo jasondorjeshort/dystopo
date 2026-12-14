@@ -76,6 +76,7 @@ class SettingsRegistryTest {
         "horizonTowns" to false, // T419
         "volumeKeysZoom" to true, // T471
         "keepMapsUpToDate" to "tap", "backgroundUpdatesMb" to 250, // T443d
+        "panoramaCamera" to true, // T497 (per device, not synced)
     )
 
     /** Maps sorted at every depth, so the text does not depend on insertion order. */
@@ -141,6 +142,9 @@ class SettingsRegistryTest {
     // T443d (ADR 0033: two keys added, synced): Keep offline maps up to date, Background updates up to.
     private val t443dKeys = listOf("keepMapsUpToDate", "backgroundUpdatesMb")
     // end T443d
+    // T497 (ADR 0033: one key added, NOT synced; ADR 0083 item 6): the Panorama's Camera switch, per device.
+    private val t497Keys = listOf("panoramaCamera")
+    // end T497
     private val laterKeys = setOf("tripDetailsOpen", "recordAskActivity", "app.recordAskActivity", "drivePreference", "app.drivePreference", "skyPlot", "app.skyPlot") +
         t308Keys + t308Keys.map { "app.$it" } +
         // T311 (ADR 0033: three keys added, synced): Flight tracking, its refresh and airport names.
@@ -172,8 +176,11 @@ class SettingsRegistryTest {
         t471Keys + t471Keys.map { "app.$it" } +
         // end T471
         // T443d
-        t443dKeys + t443dKeys.map { "app.$it" }
+        t443dKeys + t443dKeys.map { "app.$it" } +
         // end T443d
+        // T497
+        t497Keys
+        // end T497
     private fun beforeT257(m: Map<String, Any?>): Map<String, Any?> =
         m.filterKeys { k -> !(k.startsWith("app.readout.") && t257Entries.any { k.endsWith(".$it") }) && k !in laterKeys }
             .mapValues { (k, v) -> if (k == "readout" && v is Map<*, *>) v.filterKeys { it !in t257Entries } else v }
@@ -749,4 +756,20 @@ class SettingsRegistryTest {
         assertEquals("Coordinate format", io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.COORDINATE_FORMAT.label)
     }
     // end T388
+
+    // T497
+    /** ADR 0083 item 6: the Camera switch is per device: in `GET /settings`, off by default, stored, never synced. */
+    @Test
+    fun theCameraSwitchIsPerDeviceAndNeverSynced() {
+        val prefs = FakePrefs(mapOf("server" to ""))
+        AppSettings.load(prefs)
+        assertEquals(false, AppSettings.json()["panoramaCamera"])
+        assertTrue(SettingsSync.current().keys.none { it.endsWith("panoramaCamera") }, "not in the synced snapshot")
+        AppSettings.set(AppSettings.PANORAMA_CAMERA, true)
+        assertEquals(true, AppSettings.json()["panoramaCamera"])
+        assertTrue(prefs.writes.any { it.first == "panoramaCamera" }, "stored on the phone: ${prefs.writes}")
+        assertTrue(SettingsSync.current().keys.none { it.endsWith("panoramaCamera") }, "still not synced once on")
+        AppSettings.set(AppSettings.PANORAMA_CAMERA, false)
+    }
+    // end T497
 }
