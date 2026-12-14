@@ -34,7 +34,9 @@ HOOKS = os.path.join(".claude", "hooks", "test-hooks.js")
 HOOKS_OFF_WINDOWS = "the hook tests assume Windows (on Linux seven cases fail and the build after them hangs)"
 TAIL_LINES = 25
 FAIL_LINES = 30
-TIMEOUT_S = 900
+# T496: a file's ceiling. The hook tests took 583 s (T493), 665 s (T496, a loaded PC), 742 s and 941 s (T491, inside
+# `gradlew check` beside two other lanes); 900 s failed the last. 1800 s is about twice the worst of them.
+TIMEOUT_S = 1800
 
 
 def have(program):

@@ -1053,11 +1053,12 @@ class TileCache(
         var holdsSeen = holds.get()
         while (true) {
             val stall = waitStallMs
+            val heldAtStart = walkHeld // a period that began held ran on while the gate opened: the walker has not had a period yet
             if (readyLatch.await(stall, TimeUnit.MILLISECONDS)) return
             val now = walked
             val h = holds.get()
             // T379 (ADR 0071, decision 6): a walk held for the screen, now or during the interval, is not a stall.
-            if (now == seen && h == holdsSeen && !walkHeld) throw TimeoutException("TileCache.$op: the index made no progress in $stall ms (${callerOf()})")
+            if (now == seen && h == holdsSeen && !walkHeld && !heldAtStart) throw TimeoutException("TileCache.$op: the index made no progress in $stall ms (${callerOf()})")
             seen = now
             holdsSeen = h
         }
