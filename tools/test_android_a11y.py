@@ -1362,4 +1362,35 @@ finally:
     a11y.time.sleep = _sleep
 # end T380
 
+# T491: --prune strikes gone entries (twins one line each), re-records moved ones, never adds a new one.
+def _e(screen, label, b, kind="contrast"):
+    return {"screen": screen, "kind": kind, "label": label, "boundsDp": b}
+
+
+_tmp = tempfile.mkdtemp()
+try:
+    _bp = os.path.join(_tmp, "b.json")
+    _base = [_e("a:1.0", "Keep", [1, 2, 3, 4]), _e("a:1.0", "Move", [10, 20, 30, 40]), _e("b:2.0", "Gone", [5, 5, 9, 9]),
+             _e("b:2.0", "Twin", [5, 5, 9, 9]), _e("b:2.0", "Twin", [5, 5, 9, 9])]
+    with open(_bp, "w", encoding="utf-8") as f:
+        f.write(a11y.baseline_text(_base, about="x", taken="2026-01-01"))
+    _run = {"screens": [{"screen": s, "findings": [dict(kind=e["kind"], label=e["label"], boundsDp=e["boundsDp"])]}
+                        for s, e in []]}
+    _found = [_e("a:1.0", "Keep", [1, 2, 3, 4]), _e("a:1.0", "Move", [10, 90, 30, 110]), _e("b:2.0", "Twin", [5, 5, 9, 9]),
+              _e("c:1.0", "Fresh", [0, 0, 1, 1])]
+    new, gone, matched, moved = a11y.compare(_base, _found)
+    _rep = {"baseline": {"new": new, "gone": gone, "moved": moved}}
+    assert (len(new), len(gone), len(moved)) == (1, 2, 1), (new, gone, moved)
+    assert a11y.prune_baseline(_bp, _rep, "2026-12-13") == (2, 1)
+    _after = a11y.load_baseline(_bp)
+    assert _e("a:1.0", "Move", [10, 90, 30, 110]) in _after and _e("a:1.0", "Move", [10, 20, 30, 40]) not in _after, _after
+    assert [e["label"] for e in _after if e["label"] in ("Gone", "Twin")] == ["Twin"], _after
+    assert not any(e["label"] == "Fresh" for e in _after), "new is never added"
+    n2, g2, _m, mv2 = a11y.compare(_after, _found)
+    assert (len(g2), len(mv2)) == (0, 0) and len(n2) == 1
+    assert json.load(open(_bp, encoding="utf-8"))["taken"] == "2026-12-13"
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+# end T491
+
 print("test_android_a11y: ok")

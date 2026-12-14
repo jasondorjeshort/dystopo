@@ -42,7 +42,8 @@ by place only (left, right and height within MATCH_DP, the top within MATCH_Y_DP
 in `baseline.moved` (with `wasDp`) and never makes the part red. The part is red only on a finding the baseline does not
 list (`baseline.new`; a new label, or a kind that changed); `baseline.gone` lists entries no longer seen (strike them);
 `counts` has new, moved, gone and matched. `--replay <a11y.json> --baseline <file>` makes the same comparison from a saved
-run's report with no device (no --serial or --port), prints it, and exits 1 when anything is new, as a live run does.
+run's report with no device (no --serial or --port), prints it, and exits 1 when anything is new, as a live run does;
+T491: with `--prune` it also strikes the gone entries and re-records the moved ones in the baseline file (new ones stay red).
 Every run writes `baseline-candidate.json` in --out, the file's format, from its non-advisory findings. A screen whose setup
 fails is `skipped` with the reason (red unless --allow-skips). Exit 0 when nothing is new (or no --baseline and no error).
 
@@ -500,9 +501,9 @@ BASELINE_ABOUT = ("T270: the accessibility part's known findings (tools/android-
                   "node strikes its line; a new line only with the reason in the dated log.")
 
 
-def baseline_text(entries, about=BASELINE_ABOUT, taken=None):
+def baseline_text(entries, about=BASELINE_ABOUT, taken=None, keep_order=False):
     """The baseline file: one entry a line, sorted, so a later task strikes one line."""
-    rows = sorted(entries, key=lambda e: (e["screen"], e["kind"], e["label"], e["boundsDp"]))
+    rows = list(entries) if keep_order else sorted(entries, key=lambda e: (e["screen"], e["kind"], e["label"], e["boundsDp"]))
     head = json.dumps({"about": about, "taken": taken}, ensure_ascii=False)[:-1]
     lines = [json.dumps(e, ensure_ascii=False) for e in rows]
     return head + ', "entries": [\n' + ",\n".join(lines) + "\n]}\n"
@@ -2197,6 +2198,28 @@ def scr_route_card_compact(c):
 SCREENS = SCREENS + [("route-card-compact", scr_route_card_compact, unpin_clock, "map")]
 # end T479
 
+# T491: `--prune` with --replay: the baseline file brought to the replay, in place.
+def prune_baseline(baseline_path, report, today=None):
+    """Strike the replay's `gone` entries and re-record its `moved` ones (new bounds) in the baseline file; `new` is never
+    added (a new entry needs its reason). Twins that are equal strike one line each. Returns (struck, rerecorded)."""
+    with open(baseline_path, encoding="utf-8") as f:
+        doc = json.load(f)
+    rows = list(doc.get("entries") or [])
+    struck = rerecorded = 0
+    for g in report["baseline"]["gone"]:
+        if g in rows:
+            rows.remove(g)
+            struck += 1
+    for m in report["baseline"]["moved"]:
+        was = {"screen": m["screen"], "kind": m["kind"], "label": m["label"], "boundsDp": m["wasDp"]}
+        if was in rows:
+            rows[rows.index(was)] = {k: m[k] for k in ("screen", "kind", "label", "boundsDp")}
+            rerecorded += 1
+    with open(baseline_path, "w", encoding="utf-8", newline="") as f:
+        f.write(baseline_text(rows, about=doc.get("about") or BASELINE_ABOUT, taken=today or doc.get("taken"), keep_order=True))
+    return struck, rerecorded
+# end T491
+
 
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
@@ -2505,6 +2528,8 @@ def main():
     ap.add_argument("--port", type=int, help="host port forwarded to the app's debug server (required except with --replay)")
     ap.add_argument("--replay", default="", help="T319: a saved run's report (the sweep's a11y.json) compared with --baseline, "
                     "no device")
+    ap.add_argument("--prune", action="store_true", help="T491: with --replay, strike the baseline's gone entries and "
+                    "re-record its moved ones in the file (never adds a new one)")
     ap.add_argument("--font-scales", default="1.0,2.0")
     ap.add_argument("--screens", default="", help="comma-separated screen names (default: all)")
     ap.add_argument("--baseline", default="")
@@ -2523,6 +2548,8 @@ def main():
         except (OSError, ValueError) as e:
             print(json.dumps({"part": "a11y", "ok": False, "error": f"{type(e).__name__}: {e}"}))
             sys.exit(2)
+        if args.prune and not report.get("error"):
+            report["pruned"] = dict(zip(("struck", "rerecorded"), prune_baseline(args.baseline, report, time.strftime("%Y-%m-%d"))))
         print(json.dumps(report, indent=1))
         sys.exit(0 if report["ok"] else 1)
     if not args.serial or args.port is None:

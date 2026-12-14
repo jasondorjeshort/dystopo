@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-14
+
+- T491: The a11y baseline settled on main (wave 57's follow-ups; a chore)
+
 ## v0.1.57-alpha (2026-12-13)
 
 ### 2026-12-13
