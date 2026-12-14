@@ -110,10 +110,13 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    why not in the wave paragraph; launch after the edits, re-plan on a blocking one.
 4. Size the wave by its whole cost, not by whether its launch fits (ADR 0048): per task an
    implementer, a verification (a runner and a judge since ADR 0084, whose target is under 0.5M fresh tokens
-   a task; the measured figure, `tools/agent-cost.py` on T475 and T476 against T472's 2.1M and T443d's 2.5M, is
-   written here once read), one fix round with its re-verify and the merge, plus the wave's fixed cost
+   a task; measured with `tools/agent-cost.py`: T475 0.10M, T476 0.23M with two reruns, against T472's 2.1M and
+   T443d's 2.5M), one fix round with its re-verify and the merge, plus the wave's fixed cost
    of research agents, the critic, the post-wave sweep and the release. Figures: 1.0 point of the
-   7-day meter per task, 2 per wave and 0.5 per release (revised 2026-12-03 from the close of waves 51 to 53: the agents took
+   7-day meter per task, 2 per wave and 0.5 per release (kept 2026-12-13 at wave 57's close: the agents took about 8.0M
+   fresh tokens over 19 tasks, 0.42M a task, a third of waves 51 to 53, but the meter read 0 to 63 against about 20
+   figured, shared with a peer planning session, and the implementers' cache reads run 18M to 37M a task, so the
+   fresh-token sum understates the meter; revised 2026-12-03 from the close of waves 51 to 53: the agents took
    50.2M fresh tokens over 40 tasks, 1.26M a task against wave 49's 2.1M; the meter ran across a reset and three waves at once, so
    the token sums rule; before that 1.75, revised 2026-11-28 from wave 49's close: 38 points read for
    twenty tasks, a critic, three full closing sweeps and a release on a meter the phone session shared, against 32.5
