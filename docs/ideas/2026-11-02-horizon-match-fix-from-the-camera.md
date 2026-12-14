@@ -41,6 +41,16 @@ detection, no scoring and no pitch reading exist. The viewshed idea's stage 3 is
 different output (peak names), and waits on its own proposal on your word.
 
 Came up again: 2026-11-22, coordinator brainstorm (Opus 5.5), offered after the 2026-11-22 triage as "find where a photo was taken from its skyline alone" and folded here by the owner at the triage of the same day. New: candidates narrowed by the user ("somewhere around here"), searched with the best-view ranking's skyline-per-candidate machinery run backwards; gives place and heading.
-New: 2026-12-11, folded from the idea "fix the compass and position from the camera on the Panorama" (2026-11-22) (claude-opus-5-5): deliver the match on the full-screen Panorama, the owner marking the camera's skyline against the drawn one and the app offsetting the heading (T331's manual correction made automatic); the owner's deferral there (2026-11-22, multiple choice at triage) was T331 merged (done, 2026-11-22) and the full-screen Panorama question (`2026-11-22-the-panorama-fills-the-screen-and-the-list-becomes-a-fourth-view.md`) answered, then one proposal folding both.
 
-Plan: one Opus-class measurement pass (the owner, 2026-11-11: as recommended): a devtool command scoring synthetic skyline frames and a handful of the owner's photos at a known public summit against the DEM's skyline, reporting the position error, the heading error in degrees per photo (the compass offset the Panorama's Follow needs, ADR 0064 item 2) and the failure cases (canopy, fog, a flat horizon); a finding. The camera screen, the fix and the viewshed's stage 3 then share one proposal on its numbers, with ADR 0083's camera mode.
+Plan: one Opus-class measurement pass (the owner, 2026-11-11: as recommended), now ADR 0083's pass 4 prerequisite
+(`0083-passes-and-debug-surface.md`: the horizon-match correction is held by this pass, then its own proposal). A
+devtool command scores synthetic skyline frames and a handful of the owner's photos at a known public summit against
+the DEM's skyline (`dem/Horizon.kt`), reporting the position error, the heading error in degrees per photo (the
+compass offset the Panorama's Follow needs, ADR 0064 item 2) and the failure cases (canopy, fog, a flat horizon); a
+finding. Folded on 2026-12-11 from the compass-from-the-camera idea: the same frames are also scored as the
+full-screen Panorama would use them, the match giving a heading offset in place of T331's drag (the manual alignment
+is ADR 0083's pass 3); the report gives that offset's error per photo beside the position's. Where ADR 0083's
+`POST /panorama backdrop=<file>` exists by then, the pass feeds its photos through it so the frames match the camera
+mode's projection. Candidates near a point the user gives ("somewhere around here") are in scope as the search's
+input. The camera screen, the fix and the viewshed's stage 3 then share one proposal on its numbers, with ADR 0083's
+camera mode. Out of scope: any app UI.
