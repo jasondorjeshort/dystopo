@@ -4,6 +4,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.57-alpha (2026-12-13)
+
 ### 2026-12-13
 
 - T490: Two sweep steps brought up to wave 57's screens (added 2026-12-13 by the coordinator, from the closing sweep)
