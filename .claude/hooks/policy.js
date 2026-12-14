@@ -12,7 +12,8 @@
 //   - file present and valid: each key given replaces the default for that key.
 //   - file unreadable, not JSON, an unknown key, or a value of the wrong type: policy = DEFAULTS,
 //     error = a one-line description. Each hook decides what an error means (git-guard denies
-//     every git command; the others fall back to DEFAULTS and say so).
+//     every git command; the usage gate falls back to DEFAULTS and says so on stderr; post-edit
+//     and the status line fall back to DEFAULTS silently; ADR 0006, Fail modes).
 // Keys starting with "$" (for example "$comment") are ignored at any level.
 // loadSection(file, key) checks one section the same way, without the defaults and the file's other
 // keys unread but git.refusals (git-guard rule 20 reads another repository's privacy section and
