@@ -623,6 +623,25 @@ class CheckFirst(unittest.TestCase):
         self.assertEqual((p.returncode, json.loads(p.stdout)["missingCount"]), (0, 0))
 
 
+class SheetLoadWait(unittest.TestCase):
+    """T512: the changes sheet's page load scales with its pair count."""
+
+    def test_scaled(self):
+        self.assertEqual(diff.sheet_load_ms(0), 30000)
+        self.assertGreater(diff.sheet_load_ms(336), 120000)  # wave 57: 279 changed + 57 added timed out at 30 s
+        self.assertLess(diff.sheet_load_ms(10), diff.sheet_load_ms(100))
+        self.assertEqual(diff.sheet_load_ms(10 ** 6), diff.LOAD_MAX_MS)
+
+    def test_every_sheet_goto_passes_it(self):
+        with open(os.path.join(here, "sweep-diff.py"), encoding="utf-8") as f:
+            src = f.read()
+        gotos = [l for l in src.splitlines() if "/changes.html" in l and "page.goto" in l]
+        self.assertEqual(len(gotos), 2)
+        self.assertTrue(all("timeout=wait" in l for l in gotos), gotos)
+        shot = [l for l in src.splitlines() if "page.screenshot(path=png" in l]
+        self.assertTrue(len(shot) == 1 and "timeout=wait" in shot[0], shot)
+
+
 if __name__ == "__main__":
     argv = [a for i, a in enumerate(sys.argv) if a != "--channel" and (i == 0 or sys.argv[i - 1] != "--channel")]
     unittest.main(argv=argv)

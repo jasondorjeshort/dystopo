@@ -105,6 +105,9 @@ PLACE_SUFFIX = ".place.json"  # T295: tools/android-check.py's sidecar beside a 
 SKIP = ("sheet.png", "changes.png", "changes-*.png", "*-sheet.png", "tour/contact-sheet.png", "route-changes*.png")
 # T111's capture limit: Chrome's full-page capture is at most 16,384 px tall.
 SHEET_MAX_PX = 16000
+# T512: the sheet's page load waits 30 s plus half a second per pair on it (wave 57's 336 pairs timed out at the
+# default 30 s after drawing), at most ten minutes.
+LOAD_BASE_MS, LOAD_PER_PAIR_MS, LOAD_MAX_MS = 30000, 500, 600000
 DEFAULTS = {"width": 270, "pixel": 40, "frac": 0.004}
 
 
@@ -491,16 +494,22 @@ def run(prev, this, first, width, pixel, frac, channel, leave_out=(), leave_unkn
             "leaveOutMissing": leave_missing, "places": place_counts(this, b_all)}
 
 
+def sheet_load_ms(pairs):
+    """T512: the page-load wait in ms for a sheet of `pairs` before-and-after pairs (changed pairs count twice, added once)."""
+    return min(LOAD_MAX_MS, LOAD_BASE_MS + LOAD_PER_PAIR_MS * pairs)
+
+
 def render_sheet(new_ctx, pages, prev_name, this_name, changed, added, heats, png, outcome=None):
     """changes.png, fitted under the capture limit: more pairs per row first, then a device scale below 1."""
     info = {}
     outcome = outcome or {}
     ctx = new_ctx()
+    wait = sheet_load_ms(len(changed) + len(added))
     for per in (2, 3, 4):
         pages["/changes.html"] = sheet_html(prev_name, this_name, changed, added, heats, per, outcome.get("added", ()),
                                             outcome.get("missing", ()))
         page = ctx.new_page()
-        page.goto(ORIGIN + "/changes.html", wait_until="load")
+        page.goto(ORIGIN + "/changes.html", wait_until="load", timeout=wait)
         h = page.evaluate("() => document.documentElement.scrollHeight")
         info = {"perRow": per, "pageHeight": h, "scale": 1.0}
         if h <= SHEET_MAX_PX or per == 4:
@@ -512,8 +521,8 @@ def render_sheet(new_ctx, pages, prev_name, this_name, changed, added, heats, pn
         ctx.close()
         ctx = new_ctx(info["scale"])
         page = ctx.new_page()
-        page.goto(ORIGIN + "/changes.html", wait_until="load")
-    page.screenshot(path=png, full_page=True)
+        page.goto(ORIGIN + "/changes.html", wait_until="load", timeout=wait)
+    page.screenshot(path=png, full_page=True, timeout=wait)
     ctx.close()
     w, h = png_size(png)
     info.update(width=w, height=h, cut=h is not None and h >= 16384)
