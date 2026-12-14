@@ -119,6 +119,8 @@ fun PanoramaPlot(
     picked: HorizonLabel?, placeText: String, wanted: List<Double>,
     /** T327: the Sun, Satellites and Flights drawn through the scene's lens (null: none on). */
     lensLayers: LensLayers? = null,
+    /** T497: the camera's image stands behind the drawing (the camera's look: names and crest lines, no fills). */
+    camera: Boolean = false,
 ) {
     val density = LocalDensity.current
     val d = density.density.toDouble()
@@ -253,7 +255,8 @@ fun PanoramaPlot(
                                     if (PanoramaUi.aim?.follow == true) { if (!multi) PanoramaFollow.dragBy(move.x.toDouble(), move.y.toDouble()) }
                                     else PanoramaUi.steer { a, (w, _, _) -> a.drag(p.x.toDouble(), p.y.toDouble(), w) }
                                 }
-                                if (z != 1f && c != Offset.Unspecified) PanoramaUi.steer { a, (w, h, _) -> a.pinch(z.toDouble(), c.x.toDouble(), c.y.toDouble(), w, h) }
+                                // T497: the pinch does nothing while the camera is on (ADR 0083 item 6).
+                                if (z != 1f && c != Offset.Unspecified && !PanoramaCamera.showing) PanoramaUi.steer { a, (w, h, _) -> a.pinch(z.toDouble(), c.x.toDouble(), c.y.toDouble(), w, h) }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
@@ -287,15 +290,17 @@ fun PanoramaPlot(
                                 HorizonUi.selectedFlight = null
                                 val k = PanoramaUi.targets.target?.kind
                                 if (k == TargetKind.SUN || k == TargetKind.SATELLITE) PanoramaUi.apply(PanoramaTargets.LetGo)
+                                // T497 (ADR 0083 pass 1): with the camera on, a tap on the view holds the frame, or lets it go.
+                                if (PanoramaCamera.showing) PanoramaCamera.freeze(!io.github.jasondorjeshort.dystopo.app.camera.CameraBackdrop.frozen)
                             }
                         }
                     }
                 },
         ) {
             val t0 = System.nanoTime() // T330: the draw pass's time (task (5))
-            drawRect(skyBrush(aim, tints, scene?.lens, size.width.toDouble(), size.height.toDouble()))
+            if (!camera) drawRect(skyBrush(aim, tints, scene?.lens, size.width.toDouble(), size.height.toDouble())) // T497: no sky over the camera
             if (scene != null) {
-                drawGround(scene, tints, pal, sky!!.profiles.size)
+                if (camera) drawCrestLines(scene) else drawGround(scene, tints, pal, sky!!.profiles.size) // T497
                 drawLensLayers(scene, lensLayers, pal, namePaint, nameText, lensPaints)
                 drawNames(scene, pal, namePaint, selected)
                 drawTape(scene, pal, tapePaint)
@@ -382,6 +387,30 @@ private fun DrawScope.drawGround(scene: PanoramaScene, tints: PanoramaTints, pal
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f * dp, 4f * dp)))
     }
 }
+
+// T497
+/** The camera look's line colours (ADR 0083 item 1: fixed for contrast, day or night): a dark line on a light casing. */
+private val CREST_LINE = Color(0xFF1E1A17)
+private val CREST_CASING = Color(0xE6FFFFFF)
+
+/**
+ * T497 (ADR 0083 item 1): the camera look's ground: each layered skyline's crest line, far to near, dark on a light casing,
+ * with no fills and no level line, so the image shows through.
+ */
+private fun DrawScope.drawCrestLines(scene: PanoramaScene) {
+    val dp = density
+    val paths = scene.layers.sortedByDescending { it.index }.flatMap { layer ->
+        layer.ridges.map { r ->
+            Path().apply {
+                moveTo(r[0].toFloat(), r[1].toFloat())
+                for (i in 1 until r.size / 2) lineTo(r[2 * i].toFloat(), r[2 * i + 1].toFloat())
+            }
+        }
+    }
+    for (p in paths) drawPath(p, CREST_CASING, style = Stroke(3.5f * dp, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    for (p in paths) drawPath(p, CREST_LINE, style = Stroke(1.5f * dp, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+}
+// end T497
 
 /** The bearing tape: a plate along the top, its ticks and labels (drawn last, over every layer). */
 private fun DrawScope.drawTape(scene: PanoramaScene, pal: GnssPalette, tapePaint: android.graphics.Paint) {

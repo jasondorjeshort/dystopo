@@ -1,17 +1,12 @@
 package io.github.jasondorjeshort.dystopo.app.share
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,8 +39,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.camera.CameraOwner
+import io.github.jasondorjeshort.dystopo.app.camera.CameraPermission
 import java.util.concurrent.Executors
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
@@ -53,7 +49,9 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * T57: the in-app QR scanner ("Scan QR code" on the Share screen). CameraX (Apache-2.0) delivers the
  * preview and the frames; [QrDecoder] (pure Kotlin) reads the luminance plane. A `dystopo://share` link
  * fills the Share screen's address and code ([ShareLink.open], source `qr`) and closes the scanner; the
- * user then taps Sync. Anything else read is shown and ignored.
+ * user then taps Sync. Anything else read is shown and ignored. T497 (ADR 0083 decision 2): the camera through the app's one
+ * owner ([CameraOwner]: its own use cases bound and unbound, never all), the permission through the one helper
+ * ([CameraPermission], its "asked" flag shared with the Panorama's backdrop).
  */
 object ScanUi {
     var visible by objectStateOf(false)
@@ -95,12 +93,12 @@ fun QrScannerOverlay() {
     if (!ScanUi.visible) return
     BackHandler { ScanUi.visible = false }
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+    var granted by remember { mutableStateOf(CameraPermission.granted(context)) }
+    val ask = CameraPermission.rememberAsk(context) { ok ->
         granted = ok
         if (!ok) ScanUi.error = "camera permission denied"
     }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(Unit) { if (!granted) ask() }
     var status by remember { mutableStateOf("Point the camera at the QR code on the other phone's Share screen.") }
     LaunchedEffect(Unit) {
         while (true) {
@@ -142,30 +140,22 @@ private fun CameraPreview() {
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
     DisposableEffect(owner) {
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-qr").apply { isDaemon = true } }
-        val future = ProcessCameraProvider.getInstance(context)
-        var provider: ProcessCameraProvider? = null
-        future.addListener({
-            try {
-                val p = future.get()
-                provider = p
-                val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-                val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                analysis.setAnalyzer(executor) { image -> image.use { analyze(it) } }
-                val selector = when {
-                    p.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA.also { ScanUi.camera = "back" }
-                    p.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA.also { ScanUi.camera = "front" }
-                    else -> throw IllegalStateException("no camera")
-                }
-                p.unbindAll()
-                p.bindToLifecycle(owner, selector, preview, analysis)
+        val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
+        val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+        analysis.setAnalyzer(executor) { image -> image.use { analyze(it) } }
+        // T497: through the one owner, the scanner's own two use cases (the Panorama's backdrop is never unbound by it).
+        CameraOwner.bind(context, owner, listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA), preview, analysis,
+            onBound = { _, selector ->
+                ScanUi.camera = if (selector == CameraSelector.DEFAULT_BACK_CAMERA) "back" else "front"
                 ScanUi.error = null
-            } catch (e: Exception) {
-                ScanUi.error = e.message ?: e.javaClass.simpleName
-                Log.w(ShareSession.TAG, "camera failed", e)
-            }
-        }, ContextCompat.getMainExecutor(context))
+            },
+            onError = { e ->
+                ScanUi.error = e
+                Log.w(ShareSession.TAG, "camera failed: $e")
+            },
+        )
         onDispose {
-            provider?.unbindAll()
+            CameraOwner.unbind(preview, analysis)
             executor.shutdown()
         }
     }

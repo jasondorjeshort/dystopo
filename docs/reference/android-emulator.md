@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-13
+verified: 2026-12-14
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
@@ -80,6 +80,19 @@ python -I tools/two-maps-part.py --serial emulator-5572 --port 8696             
 ## Host requirements
 
 The emulator needs CPU virtualization, which an administrator enables once: Windows Hypervisor Platform (`Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, reboot) or the Android Emulator hypervisor driver. Without it, x86_64 images never start under `-accel off` and ARM images are refused on x86_64 hosts, so `android-emu.ps1` stops with these instructions; `-NoEmulator` uses a phone connected with USB debugging instead.
+
+## The camera (T497's probe)
+
+The API 35 AVDs `android-emu.ps1` makes have `hw.camera.back = emulated` and no front camera, and that is enough: the
+emulated back camera gives frames to an app headless (no window, no webcam), with nothing changed in `config.ini`. T497's
+probe, 2026-12-14 on the second PC: the debug build granted CAMERA, the Panorama following a simulated attitude with the
+camera on, `GET /panorama` `backdrop.frames` read twice 2 s apart rose from 466 to 528 (about 30 a second), `cameraId`
+`1`. What the camera reports (`backdrop.camera`; `dumpsys media.camera` agrees): hardware level 3, one focal length
+3.3 mm, sensor 3.2 by 2.4 mm, pixel array and active array 1856 by 1392, sensor orientation 90, no lens intrinsics. So the
+field of view comes from the characteristics: 51.7 by 40.0 degrees; CameraX picks a 1024 by 768 stream. The picture is
+a still pixel-art house that the emulator moves slowly, not a scene; it cannot be pinned, so the `panorama-camera` step
+checks the frame counter and the geometry, never the camera's pixels. `adb emu rotate` turns it with the display
+(`streamRotationDeg` 90 upright, 180 on its side). The system camera app (`com.android.camera2`) shows the same picture.
 
 ## Known quirks
 

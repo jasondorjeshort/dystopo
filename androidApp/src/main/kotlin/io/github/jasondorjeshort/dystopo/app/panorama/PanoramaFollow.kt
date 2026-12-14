@@ -146,14 +146,26 @@ object PanoramaFollow {
         samples++
         evaluateHint() // T331: the weak-compass rule, by the clock now (a sensor's timestamps need not be elapsed realtime)
         val prev = state
-        val next = AttitudeFilter.step(prev, q, timeNanos) ?: return
+        val next = AttitudeFilter.step(prev, q, timeNanos, filterParams) ?: return
         state = next
         figures(q, prev, next, timeNanos)
         val nowMoving = !next.resting
         if (moving != nowMoving) moving = nowMoving
         // While resting the drawn attitude stays where it rested: nothing is written, so nothing is rebuilt.
-        if (following && (prev == null || !(prev.resting && next.resting) || rotation != aimRotation)) writeAim(next.drawn)
+        if (following && frozenRaw == null && (prev == null || !(prev.resting && next.resting) || rotation != aimRotation)) writeAim(next.drawn)
     }
+
+    // T497 (ADR 0083 pass 1): the filter's rest and lag in force (`POST /panorama?filterRest=&filterLagMs=`), and the freeze:
+    // the raw attitude of the instant a tap held the frame, drawn (with the correction) while it holds; samples go on.
+    @Volatile var filterParams = AttitudeFilter.DEFAULT
+    @Volatile var frozenRaw: Quat? = null
+        private set
+
+    fun freeze(on: Boolean) {
+        frozenRaw = if (on) lastRaw ?: state?.drawn else null
+        (frozenRaw ?: state?.drawn)?.let { if (following) writeAim(it) }
+    }
+    // end T497
 
     private var aimRotation = -1
 
@@ -186,8 +198,7 @@ object PanoramaFollow {
         if (next == correctionDeg) return
         correctionDeg = next
         correctionChanges++
-        val st = state
-        if (following && st != null) writeAim(st.drawn)
+        (frozenRaw ?: state?.drawn)?.let { if (following) writeAim(it) } // T497: a frozen frame keeps the correction
     }
 
     /** A finger's drag by ([dx], [dy]) px in Follow, through the lens as last drawn (main thread). */

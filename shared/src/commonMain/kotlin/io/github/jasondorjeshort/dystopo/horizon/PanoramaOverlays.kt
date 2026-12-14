@@ -17,11 +17,12 @@ import kotlin.math.min
  *   not fit in the width); T470: the Settings gear at their right in the same row, or alone at the top right above them
  *   when the three do not fit in one row;
  * - at the **upper left**, under the tape, a column of the place line with "Back to here" (at a chosen point), a picked
- *   peak's line and the weak-compass line, in that order, as wide as the room beside the upper right buttons, or the
+ *   peak's line, the weak-compass line and (T497) the camera's line, in that order, as wide as the room beside the upper right buttons, or the
  *   whole width under them when that room is under [MIN_COLUMN_DP]; a plate that would run into a lower overlay goes
  *   under the upper right buttons instead when it fits there;
  * - at the **lower right**, the zoom buttons ([BUTTON_DP] square, [BUTTON_MARGIN_DP] from the edges and apart) and
- *   "Follow phone" above them, lifted above the switch when the switch reaches under them;
+ *   "Follow phone" above them, lifted above the switch when the switch reaches under them; T497: the Camera switch under
+ *   Follow phone while following, and while the camera is on the zoom buttons leave the column (ADR 0083 items 5 and 6);
  * - at the **lower left**, the compass correction's line and then the flights' credit: in the band beside the switch
  *   while each fits whole there (as wide as it stands above it), else stacked above the switch, clear of the lower right
  *   column;
@@ -32,8 +33,10 @@ import kotlin.math.min
  * stand. Each plate says its size for the width it may take ([Plate]); the rule asks, so a line that wraps at large text
  * takes the height it needs. What it promises (`PanoramaOverlaysTest`): no two boxes overlap at font 1.0 on any window;
  * at font 2.0 on a Pixel 6's window everything upright and all but everything at once on its side (a chosen point's line,
- * a pick, the weak-compass line and a correction together are taller than the window there). On a smaller window at 2.0
- * a long place line beside "Back to here" can still run into the lower right column.
+ * a pick, the weak-compass line and a correction together are taller than the window there; T497: nor the camera's line
+ * beside a pick, the weak-compass line or a chosen point's line there). On a smaller window at 2.0
+ * a long place line beside "Back to here" can still run into the lower right column (T497: and on a 360 dp phone upright
+ * the Camera switch takes the edge arrow's last place when every Follow plate shows at once).
  */
 object PanoramaOverlays {
     /** The overlays, by the key `GET /panorama` `overlays` names them with. */
@@ -41,6 +44,10 @@ object PanoramaOverlays {
         TAPE("tape"), SWITCH("switch"), LAYERS("layers"), LIST("list"), PLACE("place"), PICKED("picked"), HINT("hint"),
         ZOOM_IN("zoomIn"), ZOOM_OUT("zoomOut"), FOLLOW("follow"), CREDIT("credit"), CORRECTION("correction"), ARROW("arrow"),
         SETTINGS("settings"), // T470: the gear
+        // T497: the Camera switch (under Follow phone, only while following) and the camera's line (the sentence before the
+        // system dialog, the blocked permission's line, the frozen frame's line) in the upper left column.
+        CAMERA("camera"), CAMERA_LINE("cameraLine"),
+        // end T497
     }
 
     /** A plate's size, px. */
@@ -57,7 +64,9 @@ object PanoramaOverlays {
     /**
      * What stands on a plot [width] by [height] px at [dp] px per dp: the switch's box ([switchBox], plot px; null: none),
      * the two upper right buttons, "Follow phone"'s width ([followWidth] px; null: absent), and the plates shown now; T470:
-     * [settings], the Settings gear (null: none).
+     * [settings], the Settings gear (null: none). T497: [cameraWidth], the Camera switch's width (px; null: absent), under
+     * "Follow phone"; [zoom] false while the camera is on (the zoom buttons leave the column, ADR 0083 item 6); [cameraLine],
+     * the camera's line in the upper left column.
      */
     class Input(
         val width: Double, val height: Double, val dp: Double,
@@ -65,6 +74,7 @@ object PanoramaOverlays {
         val followWidth: Double? = null, val place: Plate? = null, val picked: Plate? = null, val hint: Plate? = null,
         val credit: Plate? = null, val correction: Plate? = null, val arrow: Arrow? = null,
         val settings: Plate? = null,
+        val cameraWidth: Double? = null, val zoom: Boolean = true, val cameraLine: Plate? = null, // T497
     )
 
     /** The boxes placed (plot px) and the free band between the upper and lower overlays. */
@@ -111,15 +121,26 @@ object PanoramaOverlays {
         if (sw != null) boxes[Item.SWITCH] = sw
 
         // The lower right column: the zoom buttons, "Follow phone" above them; above the switch when it reaches under them.
+        // T497: the Camera switch between them (under Follow phone); while the camera is on the zoom buttons leave the column.
         val right = w - bm
-        val colLeft = right - max(bs, i.followWidth ?: 0.0)
+        val colLeft = right - maxOf(bs, i.followWidth ?: 0.0, i.cameraWidth ?: 0.0)
         val bottom = if (sw != null && sw.right + bm > colLeft && sw.top < h) min(h, sw.top) - bm else h - bm
-        val zoomOut = RimBox(right - bs, bottom - bs, right, bottom)
-        val zoomIn = RimBox(right - bs, zoomOut.top - bm - bs, right, zoomOut.top - bm)
-        boxes[Item.ZOOM_IN] = zoomIn
-        boxes[Item.ZOOM_OUT] = zoomOut
-        i.followWidth?.let { fw -> boxes[Item.FOLLOW] = RimBox(right - fw, zoomIn.top - bm - bs, right, zoomIn.top - bm) }
-        val lowerRightLeft = boxes.filterKeys { it == Item.ZOOM_IN || it == Item.ZOOM_OUT || it == Item.FOLLOW }.values.minOf { it.left }
+        var top = bottom + bm // the top of the column so far
+        fun stack(item: Item, width: Double) {
+            val b = RimBox(right - width, top - bm - bs, right, top - bm)
+            boxes[item] = b
+            top = b.top
+        }
+        if (i.zoom) {
+            stack(Item.ZOOM_OUT, bs)
+            stack(Item.ZOOM_IN, bs)
+        }
+        i.cameraWidth?.let { stack(Item.CAMERA, it) }
+        i.followWidth?.let { stack(Item.FOLLOW, it) }
+        val column = boxes.filterKeys { it in COLUMN }.values
+        val lowerRightLeft = column.minOfOrNull { it.left } ?: right
+        // The lowest item of the column (the zoom buttons while they stand): the lower left stack keeps clear of it.
+        val lowest = column.maxByOrNull { it.bottom }
 
         // The upper right buttons, under the tape: side by side, or one above the other when the two do not fit. T470: the
         // gear at their right when the three fit in one row, else alone at the top right with the two under it.
@@ -129,18 +150,18 @@ object PanoramaOverlays {
         val ts = i.list.size(inner)
         val gs = i.settings?.size(inner)
         val oneRow = gs != null && ls.width + g + ts.width + g + gs.width <= inner
-        val top = if (gs == null || oneRow) tapeTop else tapeTop + gs.height + g
+        val rowTop = if (gs == null || oneRow) tapeTop else tapeTop + gs.height + g
         if (gs != null) boxes[Item.SETTINGS] = RimBox(w - m - gs.width, tapeTop, w - m, tapeTop + gs.height)
         if (oneRow) {
-            val list = RimBox(w - m - gs!!.width - g - ts.width, top, w - m - gs.width - g, top + ts.height)
+            val list = RimBox(w - m - gs!!.width - g - ts.width, rowTop, w - m - gs.width - g, rowTop + ts.height)
             boxes[Item.LIST] = list
-            boxes[Item.LAYERS] = RimBox(list.left - g - ls.width, top, list.left - g, top + ls.height)
+            boxes[Item.LAYERS] = RimBox(list.left - g - ls.width, rowTop, list.left - g, rowTop + ls.height)
         } else if (ls.width + g + ts.width <= inner) {
-            val list = RimBox(w - m - ts.width, top, w - m, top + ts.height)
+            val list = RimBox(w - m - ts.width, rowTop, w - m, rowTop + ts.height)
             boxes[Item.LIST] = list
-            boxes[Item.LAYERS] = RimBox(list.left - g - ls.width, top, list.left - g, top + ls.height)
+            boxes[Item.LAYERS] = RimBox(list.left - g - ls.width, rowTop, list.left - g, rowTop + ls.height)
         } else {
-            val layers = RimBox(w - m - ls.width, top, w - m, top + ls.height)
+            val layers = RimBox(w - m - ls.width, rowTop, w - m, rowTop + ls.height)
             boxes[Item.LAYERS] = layers
             boxes[Item.LIST] = RimBox(w - m - ts.width, layers.bottom + g, w - m, layers.bottom + g + ts.height)
         }
@@ -151,10 +172,10 @@ object PanoramaOverlays {
         // The lower left plates: beside the switch while each fits whole there, else stacked above it.
         val floor = sw?.top ?: h
         var stackTop = floor - (if (sw != null) g else m)
-        val bandRight = boxes.filterKeys { it == Item.ZOOM_IN || it == Item.ZOOM_OUT || it == Item.FOLLOW }.values
+        val bandRight = column
             .filter { sw != null && it.top < sw.bottom && it.bottom > sw.top }.minOfOrNull { it.left - g } ?: (w - m)
         var bandLeft = (sw?.right ?: 0.0) + g
-        val stackWidth = min(w * LOWER_LEFT_WIDTH, min(zoomIn.left, zoomOut.left) - g - m)
+        val stackWidth = min(w * LOWER_LEFT_WIDTH, (lowest?.left ?: (w - m + g)) - g - m)
         val narrowWidth = min(w * LOWER_LEFT_WIDTH, lowerRightLeft - g - m)
         for ((item, plate) in listOf(Item.CORRECTION to i.correction, Item.CREDIT to i.credit)) {
             if (plate == null) continue
@@ -188,7 +209,7 @@ object PanoramaOverlays {
         var y = colTop
         var yRight = clusterBottom + g
         val rightWidth = w - m - clusterLeft
-        for ((item, plate) in listOf(Item.PLACE to i.place, Item.PICKED to i.picked, Item.HINT to i.hint)) {
+        for ((item, plate) in listOf(Item.PLACE to i.place, Item.PICKED to i.picked, Item.HINT to i.hint, Item.CAMERA_LINE to i.cameraLine)) { // T497: the camera's line
             if (plate == null) continue
             val s = plate.size(colWidth)
             val b = RimBox(m, y, m + min(s.width, colWidth), y + s.height)
@@ -219,8 +240,11 @@ object PanoramaOverlays {
         return Layout(boxes, RimBox(0.0, freeTop, w, freeBottom))
     }
 
-    private val UPPER = setOf(Item.TAPE, Item.LAYERS, Item.LIST, Item.SETTINGS, Item.PLACE, Item.PICKED, Item.HINT)
-    private val LOWER = setOf(Item.SWITCH, Item.ZOOM_IN, Item.ZOOM_OUT, Item.FOLLOW, Item.CREDIT, Item.CORRECTION)
+    private val UPPER = setOf(Item.TAPE, Item.LAYERS, Item.LIST, Item.SETTINGS, Item.PLACE, Item.PICKED, Item.HINT, Item.CAMERA_LINE)
+    private val LOWER = setOf(Item.SWITCH, Item.ZOOM_IN, Item.ZOOM_OUT, Item.FOLLOW, Item.CREDIT, Item.CORRECTION, Item.CAMERA)
+
+    /** The lower right column's items (T497: the Camera switch among them). */
+    private val COLUMN = setOf(Item.ZOOM_IN, Item.ZOOM_OUT, Item.CAMERA, Item.FOLLOW)
 
     /**
      * The arrow's plate where its edge point puts it (beside the point at the left or right edge, under or over it at the
