@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Read every untriaged file in docs/ideas/ against the code it names and write one block into each — a Plan: where the work is settled and pass-sized, a Question: with a blank Answer: where a choice is the owner's. Also runs the ADR 0012 scan (fired triggers, due predictions, fitness lines). Ends with the brainstorm offer (the `brainstorm` skill). Writes no code, deletes only an idea the code already has, pushes nothing.
+description: Read every untriaged file in docs/ideas/ against the code it names and write one block into each — a Plan: where the work is settled and pass-sized, a Question: with a blank Answer: where a choice is the owner's. Also runs the ADR 0012 scan (fired triggers, due predictions, fitness lines). Ends with the brainstorm offer (the `brainstorm` skill). Writes no code, deletes only an idea the code already has; the coordinator requests the push.
 ---
 
 # Triage
@@ -35,11 +35,11 @@ and its three blocks is `docs/ideas/README.md`; read it first.
 3. Run `node .claude/hooks/queue-list.js ideas --untriaged --json` and parse it: the files that
    end in no `Plan:`, `Question:` or `Waits:`, oldest first. Files the stderr names with a `?` were
    not read as untriaged; the report lists each with its field and value. Also take, from the
-   listing without `--untriaged`, the rows whose `block` is `plan` or `answered`, whose `offered` is
+   listing without `--untriaged`, the rows whose `block` is `plan`, whose `offered` is
    false and whose `news` is not 0: steps 4 to 6 with the `New:` lines in view; the new block takes
    them in and removes them.
-   Rows whose `offered` is true are not triage's: the report lists those whose `block` is
-   `answered`, for the coordinator. In a tree with a base line
+   Rows whose `block` is `answered` are not triage's to rewrite: the report lists them for the
+   coordinator, those whose `offered` is false for step 10 and the offer answers apart. In a tree with a base line
    (`grep -rqE "^Hatchery base: [0-9a-f]{7,40}" docs/design/decisions/`), untriaged rows whose
    `title` starts `For the base: ` are not triage's either: they wait for the base (`brainstorm`
    skill, "After an update from the base"); the report counts them. The report carries the placement warnings stderr prints.
@@ -62,16 +62,24 @@ and its three blocks is `docs/ideas/README.md`; read it first.
    takes them in and removes them, a first block included.
 7. Commit each file alone, through whoever the policy lets commit (`.claude/hooks/policy.json`;
    the `runner` unless the `commit` skill's brief names another), with a one-line subject naming the
-   idea and the block written; the body carries the reason a Question is the owner's. Do not push.
+   idea and the block written; the body carries the reason a Question is the owner's. Do not push
+   from this step: once the blocks are committed (step 10's too), the coordinator requests the push
+   at once, unless a push hold stands, and a pusher agent runs it.
 8. The brainstorm offer (`brainstorm` skill), once the blocks are committed: one prompted offer per
    session. Whoever ran steps 3 to 7 lists up to nine candidates the reading suggested, one line and
    an anchor each; a subagent puts them in its report, since only the coordinator can ask the owner.
    A line answered no writes nothing; a line left unanswered is written as an offer `Question:`.
 9. Report: how many scan hits, step 2's line, how many files read, how many got a Plan, how many a Question, which were deleted as
-   already built, which step 3 re-read for a `New:`, which answered offer Questions wait for the
-   coordinator, anything you could not anchor, how many untriaged files are left to the base (step 3), how many ideas the brainstorm offered, recorded,
+   already built, which step 3 re-read for a `New:`, which answered Questions wait for step 10 and
+   which answered offer Questions for the coordinator, anything you could not anchor, how many untriaged files are left to the base (step 3), how many ideas the brainstorm offered, recorded,
    recorded at rest, added as entries, and left unanswered, and the candidates themselves (one line
    and an anchor each), when a subagent ran the triage.
+10. The coordinator turns each answered Question of step 3 (not an offer Question) into the block
+    its answer settles, replacing the Question and taking in any `New:` lines, one commit per file:
+    a `Plan:` when the answer settles the work; a `Waits:` quoting the owner's words with `(the
+    owner, <date>)` when it defers; the file deleted when the answer is a no, the words quoted in
+    the commit message. An answer that settles nothing gets a new Question naming what is still
+    open. Never a subagent: a `Waits:` and a no are the owner's (`.claude/rules/docs.md`, Queues).
 
 ## Bounds
 
@@ -80,8 +88,8 @@ and its three blocks is `docs/ideas/README.md`; read it first.
   entries the owner accepted, or left unanswered, through the `brainstorm` skill), no deletion for
   taste.
 - A `Waits:` is the owner's; triage never rewrites one. A `Question:` with an `Answer:` is the
-  owner's too: triage only turns it into the block the answer settles, quoting it, and leaves an
-  offer Question (`Question: offered`) to the coordinator. Who may write a `Waits:`:
+  owner's too: only the coordinator turns it into the block the answer settles, quoting it (step
+  10), and acts on an offer Question (`Question: offered`). Who may write a `Waits:`:
   `.claude/rules/docs.md`, Queues.
 - One block per file. A file that needs both a Plan and a Question gets the Question; once the
-  owner has answered, the next triage replaces that block with the Plan.
+  owner has answered, step 10 replaces that block with the Plan.
