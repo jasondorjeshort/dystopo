@@ -12,7 +12,8 @@ of its own, which leans on no process an earlier step left), a part asks here wh
   the line, or unreadable, there is no reboot. Past it the part writes `request` ({id, step, reason, privateGb}) and waits
   for `done` with the same id: the sweep, which watches the part in 2 s slices, reboots its emulator the way it does
   between parts (stopped, 60 s, booted again with -BootOnly: the guest's disk, the installed builds and their data stay;
-  no snapshot, which leaves 0.3 to 0.8 GB and undoes the disk), moves the part's ceiling on by the reboot's time, puts
+  no snapshot, which leaves 0.3 to 0.8 GB and undoes the disk), waits until the guest has been up 75 s (the app's 60 s
+  timers count from its boot), moves the part's ceiling on by the reboot's time, puts
   the reboot's line on the part's steps.tsv line and in device\\emu-reboots.log, and answers {id, ok, rebooted, note}.
 - The caller then brings back what the reboot took: the app processes that ran (the one in front last) and the last
   fix the part sent (android-ui.py's Run.step; two-maps-part.py restarts its build).

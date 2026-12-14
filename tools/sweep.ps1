@@ -940,6 +940,19 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) 
     $storage = @(Get-Content "$log.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^guest storage ready' }) | Select-Object -Last 1
     if ($storage) { $line += "; $($storage.Trim())" }
     # end T273
+    # T492: a reboot inside a part hands the step a guest up at least $inPartUptimeS s. The app's use-based timers count from
+    # the guest's boot (SystemClock.elapsedRealtime) and start at 0, so within its first minute they have not run out: the
+    # search index's recheck (PlaceSearch, RECHECK_MS 60 s) skipped a POST /search/recheck and features' search-cache
+    # failed right after a reboot (T492's verification). Inside the reboot's time, so the part's deadline moves with it.
+    if ($InPart) {
+        $w0 = Get-Date; $up = $null
+        while ($true) {
+            if ("$(Tool-Text $adbExe @('-s', $serial, 'shell', 'cat', '/proc/uptime') 30)" -match '^\s*([\d.]+)') { $up = [double]$Matches[1] }
+            if (($null -ne $up -and $up -ge $inPartUptimeS) -or ((Get-Date) - $w0).TotalSeconds -ge 120) { break }
+            Start-Sleep -Seconds 2
+        }
+        $line += "; guest up $(if ($null -ne $up) { "$([math]::Round($up)) s" } else { 'not read' }) after $([math]::Round(((Get-Date) - $w0).TotalSeconds)) s of waiting (at least $inPartUptimeS s)"
+    }
     Add-Content -Encoding ascii (Join-Path $dev 'emu-reboots.log') "$(Get-Date -Format s) $line"
     Write-Host "[sweep] $line"
     @{ Ok = $true; Note = $line }
@@ -964,6 +977,7 @@ function Ensure-EmulatorBetween([string]$before, [switch]$InPart, [switch]$Full)
 # the part's deadline on by the reboot's time, puts its line on the part's steps.tsv line, and answers in
 # device\emu-reboot-done.json ({id, ok, rebooted, note}). Below the line it answers at once with no reboot.
 $script:rebootRequestFile = ''
+$inPartUptimeS = 75 # the app's 60 s timers (RECHECK_MS) run out, with 15 s to spare (Ensure-Emulator -InPart)
 $script:rebootDoneFile = ''
 $script:partName = ''
 function Answer-RebootRequest {
