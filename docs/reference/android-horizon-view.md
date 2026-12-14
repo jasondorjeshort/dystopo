@@ -72,7 +72,15 @@ menu, the confirmation, a picked flight, a picked peak and a chosen point, then 
 sky view hosts around its own plot (`app/horizon/SkyViewParts.kt`, `SkyViewSections.kt`, and the effects in one call,
 `SkyViewEffects.kt`); `HorizonUi` stays the one open state. The plot keeps T307's rim (the horizon), rings at 30 and 60
 degrees, N E S W with north marked, and the land's skyline as a band; it turns with the compass in "Follow the phone"
-(`Heading.setGnssWanted`, held while the view is open and started).
+(`Heading.setGnssWanted`, held while the view is open and started). The compass's heading (`HeadingSensor.headingDeg`,
+`app/nav/NavDevice.kt`) is where the screen's top as drawn and the back of the phone point, their level parts summed; the
+top is the phone's +y at display rotation 0, +x at 90, -y at 180 and -x at 270: Android's documented remap
+(`SensorManager.remapCoordinateSystem`, `(AXIS_Y, AXIS_MINUS_X)` at `ROTATION_90`) and `PhoneAttitude.axes`' up, the
+Panorama's. T493: before, 90 and 270 were swapped, so the heading read 180 degrees off with the phone flat in landscape;
+`HeadingRemapTest` pins both tables to the documented remap. On the emulator: `adb emu sensor set acceleration 0:0:9.81`
+and `magnetic-field -10:17.32:-45` (flat, the phone's top toward magnetic 30), then `settings put system
+accelerometer_rotation 0` and `user_rotation 1` or `3`: `GET /camera` `orientation.heading.compass.magneticDeg` reads 120
+at 90 and 300 at 270 (`GET /horizon` `drawn.rotationDeg` the true heading, the declination added).
 
 Each toggle is a synced switch (`horizonSatellites`, `horizonPeaks`, `horizonSun`, T419's `horizonTowns`, `app.` in the sync log; on by
 default; no settings row: the buttons set them through `SettingsRoutes.apply`). With Satellites off the GNSS is not

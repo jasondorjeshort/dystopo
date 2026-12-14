@@ -138,22 +138,39 @@ class HeadingSensor(context: Context, val compass: Compass) : SensorEventListene
     override fun onSensorChanged(event: SensorEvent) {
         SensorManager.getRotationMatrixFromVector(rot, event.values)
         val rotation = displays.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
-        // The top of the screen in the phone's own axes, as the display is turned.
-        val (ux, uy) = when (rotation) {
-            Surface.ROTATION_90 -> -1f to 0f
+        tiltDeg = Math.toDegrees(Math.acos(rot[8].toDouble().coerceIn(-1.0, 1.0)))
+        compass.onMagnetic(headingDeg(rot, rotation) ?: return)
+        lastReadingAt = SystemClock.elapsedRealtime()
+    }
+
+    companion object {
+        /**
+         * The top of the screen as drawn in the phone's own axes (x, y) for the display's [rotation] (`Surface.ROTATION_*`).
+         * T493: Android's documented remap (`SensorManager.remapCoordinateSystem`: `(AXIS_Y, AXIS_MINUS_X)` at
+         * `ROTATION_90`, a phone turned counter-clockwise, whose right edge is then the top) and `PhoneAttitude.axes`' up;
+         * before T493 90 and 270 were swapped (180 degrees off lying flat in landscape). Pinned by `HeadingRemapTest`.
+         */
+        fun screenTop(rotation: Int): Pair<Float, Float> = when (rotation) {
+            Surface.ROTATION_90 -> 1f to 0f
             Surface.ROTATION_180 -> 0f to -1f
-            Surface.ROTATION_270 -> 1f to 0f
+            Surface.ROTATION_270 -> -1f to 0f
             else -> 0f to 1f
         }
-        // T100: rot maps the phone's axes to east, north, up. Where the phone points is the top of the screen when it
-        // lies flat and the back when it is held upright; tilted between, the level parts of both point the same way,
-        // so their sum is steady at any tilt (the azimuth of the top edge alone swings wildly near upright).
-        val e = rot[0] * ux + rot[1] * uy - rot[2]
-        val n = rot[3] * ux + rot[4] * uy - rot[5]
-        tiltDeg = Math.toDegrees(Math.acos(rot[8].toDouble().coerceIn(-1.0, 1.0)))
-        if (e * e + n * n < 1e-6f) return
-        compass.onMagnetic(Math.toDegrees(Math.atan2(e.toDouble(), n.toDouble())))
-        lastReadingAt = SystemClock.elapsedRealtime()
+
+        /**
+         * Where the phone points, degrees in [rot]'s north (magnetic for the rotation vector), with the display at [rotation];
+         * null when the level part is too small to give one. T100: [rot] (row-major, as `getRotationMatrixFromVector` fills it)
+         * maps the phone's axes to east, north, up. Where the phone points is the top of the screen when it lies flat and the
+         * back when it is held upright; tilted between, the level parts of both point the same way, so their sum is steady at
+         * any tilt (the azimuth of the top edge alone swings wildly near upright).
+         */
+        fun headingDeg(rot: FloatArray, rotation: Int): Double? {
+            val (ux, uy) = screenTop(rotation)
+            val e = rot[0] * ux + rot[1] * uy - rot[2]
+            val n = rot[3] * ux + rot[4] * uy - rot[5]
+            if (e * e + n * n < 1e-6f) return null
+            return Math.toDegrees(Math.atan2(e.toDouble(), n.toDouble()))
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
