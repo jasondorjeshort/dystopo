@@ -22,7 +22,7 @@ true when every part that ran exited 0. Skipped parts are listed, not counted as
 
 T292, the retry: sweep.ps1 runs a device part once more when its first run failed for the machine's sake (the Part
 function's outcome codes `emulator-gone` and `guard-stop`, or a device-class line: device offline, device not found, an
-adb or /sdcard "Permission denied", the guest's storage not ready; DEVICE_LINES below), asking this script
+adb or /sdcard "Permission denied", the guest's storage not ready, adb's daemon gone; DEVICE_LINES below), asking this script
 (`--retry-check`, which copies the first run's text files to retry/<part>/ and appends retries.json). Such a part has
 two steps.tsv lines: the last decides `ok`, the first is under `earlier`, `passedOnRetry` marks a pass on the retry (amber
 on the sheet). `retried` lists each retry (part, reason, the line that showed it and its file, the first run's exit and
@@ -879,6 +879,9 @@ DEVICE_LINES = (
     ("adb-permission-denied", re.compile(r"(?:/sdcard|/storage/emulated|\badb\b)[^\r\n]*\bPermission denied\b", re.I)),
     # tools/android-emu.ps1's storage wait (T273) giving up after a boot; its success line ("guest storage ready") is not this
     ("storage-not-ready", re.compile(r"\bguest's storage was not ready\b", re.I)),
+    # T486's features-routes blip, folded by T492: adb's own server gone mid-part ("* daemon still not running",
+    # "cannot connect to daemon"), the machine's and never the build's
+    ("adb-daemon", re.compile(r"\bdaemon still not running\b|\bcannot connect to daemon\b", re.I)),
 )
 LOG_TAIL = 100
 # Written by the sweep for every part, or by this script: never one part's output.

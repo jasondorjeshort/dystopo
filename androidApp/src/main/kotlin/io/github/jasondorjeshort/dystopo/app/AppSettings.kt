@@ -785,6 +785,10 @@ object AppSettings {
     /** "Keep offline maps up to date: Automatically". */
     val updateAutomatically: Boolean get() = KEEP_MAPS_UP_TO_DATE.value == UPDATE_AUTO
     // end T443d
+    // T497: the Panorama's camera backdrop on or off (ADR 0083 item 6): per device, off by default, remembered, not synced;
+    // no Settings row (the Camera switch under Follow phone sets it, `app/camera/CameraBackdrop.kt`). ADR 0033: one key added.
+    val PANORAMA_CAMERA = flag("panoramaCamera", false)
+    // end T497
 }
 
 /**

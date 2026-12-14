@@ -137,6 +137,16 @@ object PanoramaStrings {
     const val LAYERS_OPEN = "Open"
     const val LAYERS_CLOSED = "Closed"
     // end T351
+
+    // T497 (ADR 0083 pass 1): the Camera switch under Follow phone, and the frozen frame's line (with the fallback's
+    // field of view said there, decision 3). The sentence before the system's dialog is `CameraPermission.SENTENCE`.
+    const val CAMERA = "Camera"
+    const val FROZEN = "Frozen: tap the view to go live."
+
+    /** The frozen frame's line; with the fallback's field of view, that it is assumed. */
+    fun frozenLine(fallbackDeg: Double?): String =
+        if (fallbackDeg == null) FROZEN else "$FROZEN Field of view assumed ${Math.round(fallbackDeg)}° across."
+    // end T497
 }
 
 /**
@@ -192,6 +202,9 @@ fun PanoramaScreen() {
     val density = LocalDensity.current
     // T331 (choice (h)): the weak-compass line while the compass reads weak in Follow.
     val hint = PanoramaFollow.hintShown && follow
+    // T497 (ADR 0083 pass 1): the camera behind the drawing while following with the backdrop on and the permission granted
+    // (or a still in its place); bound only while the Panorama is also the top view and the activity started (ADR 0071).
+    val cam = panoramaCamera(follow && sensor, clock.started)
     Box(Modifier.fillMaxSize().background(pal.paper).pointerInput(Unit) { detectTapGestures { } }.testTag("panoramaView")) {
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().displayCutoutPadding()) {
             val landscape = maxWidth > maxHeight
@@ -258,10 +271,14 @@ fun PanoramaScreen() {
             slots[Item.LIST] = { ListButton(pal) }
             slots[Item.SETTINGS] = { io.github.jasondorjeshort.dystopo.app.SettingsGear(SkyView.PANORAMA, ink = pal.ink, plate = pal.card, edge = pal.line) } // T470
             if (aim != null) {
-                slots[Item.ZOOM_IN] = { ZoomButton(true, pal) }
-                slots[Item.ZOOM_OUT] = { ZoomButton(false, pal) }
+                if (!cam.showing) { // T497: the zoom buttons leave the column while the camera is on (ADR 0083 item 6)
+                    slots[Item.ZOOM_IN] = { ZoomButton(true, pal) }
+                    slots[Item.ZOOM_OUT] = { ZoomButton(false, pal) }
+                }
                 if (sensor) slots[Item.FOLLOW] = { FollowButton(PanoramaFollow.following, pal) }
+                if (sensor && follow) slots[Item.CAMERA] = { CameraButton(cam.showing, pal, cam.toggle) } // T497: only while following
             }
+            cam.line?.let { line -> slots[Item.CAMERA_LINE] = { CameraLine(line, pal, cam) } } // T497
             if (moved || place.note != null) slots[Item.PLACE] = { PlaceRow(place, moved, pal, night) } // T429: and on a coarse or old fix
             if (picked != null) slots[Item.PICKED] = { PickedPeak(picked, pal, units) }
             if (hint) slots[Item.HINT] = {
@@ -288,9 +305,13 @@ fun PanoramaScreen() {
             }
             if (correction != null) slots[Item.CORRECTION] = { CorrectionPlate(correction, pal) }
             if (arrow != null) slots[Item.ARROW] = { EdgeArrow(arrow, pal, sign = sign) }
+            // T497: while the camera is on, the drawing's field of view is the image's (the lens defined on its rectangle).
+            val camFov = if (cam.showing) io.github.jasondorjeshort.dystopo.app.camera.CameraBackdrop.boxFovDeg(wPx, hPx) else null
+            LaunchedEffect(camFov, aim?.fovDeg, cam.showing) { PanoramaCamera.fitAim(camFov) }
             Box(Modifier.size(plotW, plotH)) {
-                PanoramaPlot(plotW, plotH, pal, night, work, peaks?.ranked.orEmpty(), pickedLabel, place.text, wanted = steps, lensLayers = lens)
-                LensOverlays(plotW, plotH, switchBox, arrow, slots)
+                if (cam.showing) io.github.jasondorjeshort.dystopo.app.camera.CameraBackdrop.CameraBackdropView(cam.live, Modifier.size(plotW, plotH)) // T497
+                PanoramaPlot(plotW, plotH, pal, night, work, peaks?.ranked.orEmpty(), pickedLabel, place.text, wanted = steps, lensLayers = lens, camera = cam.showing)
+                LensOverlays(plotW, plotH, switchBox, arrow, slots, zoom = !cam.showing)
             }
             // T331 (T326's note): the strip under the status bar over the plot carries the plot's sky on upward (it was paper).
             val topInset = androidx.compose.foundation.layout.WindowInsets.statusBars.union(androidx.compose.foundation.layout.WindowInsets.displayCutout).getTop(density) // the padding the content stands under
@@ -301,7 +322,8 @@ fun PanoramaScreen() {
                 ) {
                     val a = PanoramaUi.aim
                     val (w, hh, dp) = PanoramaUi.plotSize ?: Triple(size.width.toDouble(), 0.0, this.density.toDouble())
-                    drawRect(skyBrush(a, tints, a?.lens(w, hh, dp), w, hh, dy = size.height))
+                    if (cam.showing) drawRect(androidx.compose.ui.graphics.Color.Black) // T497: over the camera's black, no sky
+                    else drawRect(skyBrush(a, tints, a?.lens(w, hh, dp), w, hh, dy = size.height))
                 }
             }
             // T327: T311's flight card; T351: in the overlays' free band, at its foot (at most 480 dp wide).

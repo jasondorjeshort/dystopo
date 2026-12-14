@@ -73,8 +73,8 @@ Task lines, none built:
    `montblanc-dem`, the graph build; commands in `docs/reference/devtool-commands.md`) into the main checkout's
    `out/`, so T441's lookup finds them; or make the sweep fail the `features` drive step instead of driving on Rainier
    when `driveFixtureMissing` is set on a closing sweep. The owner picks.
-3. `two-maps` memory: default `-EmuLimitGB` per machine label (16 for `dorje-pc`) in `sweep.ps1`, beside the startup
-   budget's per-PC lookup (T454), so the first run does not hit a guard stop.
+3. `two-maps` memory: superseded by T492, which retired the fixed private limit (the guard stops on the PC's headroom,
+   with a backstop scaled to the RAM) and reboots the emulator between `two-maps`' collectors past the reboot line.
 4. `a11y` ceiling: 2400 s for `dorje-pc` through the same per-machine table, or split the 86 screens in two parts.
 5. LAN failure: on a `network` or `features` sync failure the sweep writes the host's addresses, the adapter state and
    one `adb shell ping`/`curl` to the server URL into the part's log, then retries once; the first reproduction is

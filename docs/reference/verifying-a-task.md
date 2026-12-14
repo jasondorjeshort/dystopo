@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-11
+verified: 2026-12-13
 source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC), T296 (a Checks file run on T289's merge commit), T401 (tools/sweep-parts.py on past merges, -Mapped -DryRun on T395's merge) and T474 (judge-input.md from T467's recorded run, -Checks with -Scenario on its own branch); idea 2026-11-08, cheaper verification
 ---
 
@@ -26,9 +26,9 @@ powershell -ExecutionPolicy Bypass -File tools\verify-task.ps1 -Task T247 -Workt
   checkout's sibling `<name>-wt`. A clean one left from an earlier run is moved to the branch's tip instead. An
   empty folder of that name is used as it is: after T246's run `git worktree remove` and the long-path delete
   emptied it, but a process started during the run (likely the shared adb server) still held it as its directory.
-- `-Avd`, `-AvdHome`, `-EmuPort`, `-Port`: the emulator of the brief; `-PrivateLimitGB` the guard limit when the brief
-  gives one (else `policy.json`'s); `-Owner` the lock's owner (default `<Task>-verify`); `-Server` the app's server
-  for the boot and the tour (default `none`; never the coordinator's 8765, which the script refuses).
+- `-Avd`, `-AvdHome`, `-EmuPort`, `-Port`: the emulator of the brief; `-PrivateLimitGB` the guard's backstop when the
+  brief gives one, for the boot and as the sweep's `-EmuLimitGB` (else scaled to the PC's RAM; T492); `-Owner` the
+  lock's owner (default `<Task>-verify`); `-Server` the app's server for the boot and the tour (default `none`; never the coordinator's 8765, which the script refuses).
 - `-JavaHome`, `-Cache`: `JAVA_HOME` and `DYSTOPO_CACHE` for every program it runs (defaults: the environment, then
   the JDK paths of `machines.md` and the main checkout's `cache`). `GRADLE_OPTS` gains `-Dorg.gradle.daemon=false`,
   and (T375) `-Dorg.gradle.jvmargs=-Xmx5g` and `-Dkotlin.compiler.execution.strategy=in-process` unless the caller set
@@ -83,7 +83,7 @@ the foreground with a ceiling over 40 minutes.
 | `chk-<name>` | each check of `-Checks`, in the file's order | its exit code, test count or value not as expected |
 | `scenario` | (T474, `-Scenario`) the brief's script, its output in `logs\scenario.*.log` | its exit code not 0 |
 | `stop` | `android-emu.ps1 -Stop -Delete`, then `adb devices` must not list the serial | either |
-| `guard` | the guard log's lowest free RAM and peak private bytes since the boot; `stop.log` lines naming this emulator | a `stop.log` line |
+| `guard` | the guard log's lowest free RAM, lowest commit headroom (T492) and peak private bytes since the boot; `stop.log` lines naming this emulator | a `stop.log` line |
 | `judge-input` | (T474) `<Out>\judge-input.md` from the summary just written (below, The judge's input); runs after a failure too | the summary unreadable |
 
 The run stops at the first failed step and names it; `stop` and `guard` still run when `boot` ran, so no emulator is

@@ -180,6 +180,7 @@ def _load(name, file):
 
 debug = _load("android_debug", "android_debug.py")
 firstrun = _load("android_firstrun", "android-firstrun.py")  # Device, settle_map, contour_share, fresh_install
+emu_reboot = _load("android_emu_reboot", "android_emu_reboot.py")  # T492: the reboot at a step boundary
 # T303: the release parts drive the release build (its own id); routes, search and bothunits drive the debug build, whose
 # id carries the .debug suffix. main() calls use_package for those. The ids live in android_debug.py.
 DEBUG_PARTS = ("routes", "search", "bothunits", "flights", "horizonflights", "coldupdate")  # T311: flights; T312: horizonflights; T440: coldupdate
@@ -203,13 +204,23 @@ check = firstrun.check  # decode_png, changed_share
 # --- report helpers -------------------------------------------------------------------------------------------
 
 class Run:
-    """Ordered steps with ok, seconds and a screenshot each; a failed step ends the part unless keep_going."""
+    """Ordered steps with ok, seconds and a screenshot each; a failed step ends the part unless keep_going. T492: before
+    a step named in `reboot_before` (steps that start the app's process themselves), the sweep's emulator is rebooted
+    when it is past the sweep's reboot line (reboot_before_step); the reboot's figures go on the step as `emuReboot`,
+    outside its seconds."""
 
-    def __init__(self, dev=None):
+    def __init__(self, dev=None, reboot_before=()):
         self.dev = dev
         self.steps = []
+        self.reboot_before = frozenset(reboot_before)
 
     def step(self, name, fn, shot=True):
+        reboot = reboot_before_step(self.dev, name) if self.dev is not None and name in self.reboot_before else None
+        if reboot and not reboot["ok"]:  # the emulator is not back: the step cannot run, and says why
+            r = {"step": name, "s": 0.0, "ok": False, "error": f"the emulator's reboot before the step failed: {reboot['note']}", "emuReboot": reboot}
+            self.steps.append(r)
+            print(f"[ui] {name}: FAILED {r['error']}", file=sys.stderr)
+            return False
         t0 = time.time()
         if self.dev is not None:
             dismiss_foreign(self.dev)
@@ -227,7 +238,7 @@ class Run:
                 r["png"] = self.dev.screencap(name + ("" if r["ok"] else "-failed"))[0]
             except Exception:
                 pass
-        r = {"step": name, "s": round(time.time() - t0, 1), **r}
+        r = {"step": name, "s": round(time.time() - t0, 1), **r, **({"emuReboot": reboot} if reboot else {})}
         self.steps.append(r)
         print(f"[ui] {name}: {'ok' if r['ok'] else 'FAILED ' + str(r.get('error'))}", file=sys.stderr)
         return r["ok"]
@@ -240,6 +251,45 @@ class Run:
 
 def fail(msg, **kw):
     return {"ok": False, "error": msg, **kw}
+
+
+# T492: the reboot at a step boundary (tools/android_emu_reboot.py says when and how). A no-op unless the sweep set
+# DYSTOPO_EMU_REBOOT for this serial and its emulator is past the line: one read of the lock and the qemu process.
+def foreground_package(dev):
+    """The package of the activity in front, or None."""
+    out = dev.shell("dumpsys", "activity", "activities", timeout=60, check_ok=False) or ""
+    m = re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:]\s*ActivityRecord\{\S+ \S+ ([\w.]+)/", out)
+    return m.group(1) if m else None
+
+
+def reboot_before_step(dev, name, environ=None, read=None, asker=None):
+    """None when no reboot is due; else the sweep's answer ({ok, rebooted, note, seconds, reason, privateGb}) with, after a
+    reboot, `relaunched` (the builds that ran before it, started again cold, the one in front last, so the step meets the
+    processes the part left; their saved state is on the guest's disk, which the reboot keeps) and the part's last fix
+    sent again (`fix`; the boot sends its default). `environ`, `read` and `asker` are the tests'."""
+    cfg = emu_reboot.config(environ)
+    if cfg is None or cfg.get("serial") != dev.serial:
+        return None
+    gb = emu_reboot.emulator_private_gb(cfg, dev.serial, read or emu_reboot.private_bytes)
+    reason = emu_reboot.decide(cfg, dev.serial, gb)
+    if not reason:
+        return None
+    exe = debug.adb_path()
+    running = [p for p in dict.fromkeys((PACKAGE, debug.RELEASE_PACKAGE, debug.DEBUG_PACKAGE)) if debug.app_pid(exe, dev.serial, p)]
+    front = foreground_package(dev)
+    r = {"step": name, "reason": reason, "privateGb": round(gb, 2), **(asker or emu_reboot.ask)(cfg, name, reason, gb)}
+    print(f"[ui] {name}: emulator reboot first ({r['reason']}): {'rebooted' if r.get('rebooted') else 'not rebooted'}, "
+          f"{r.get('seconds')} s; {r.get('note')}", file=sys.stderr)
+    if r.get("ok") and r.get("rebooted"):
+        if getattr(dev, "fix", None):
+            lat, lon = dev.fix
+            dev.adb("emu", "geo", "fix", str(lon), str(lat), check_ok=False)
+            r["fix"] = [lat, lon]
+        order = sorted(running, key=lambda p: p == front)
+        for p in order:
+            dev.shell("am", "start", "-W", "-n", debug.activity(p), timeout=120, check_ok=False)
+        r["relaunched"] = order
+    return r
 
 
 def host_out_of_memory(e):
@@ -3618,9 +3668,17 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera")  # T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera")  # T497
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
+# T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
+# on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
+# (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
+# goes here; test_android_ui.py's T492 block checks each name is a step that does.
+REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
+                       "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
+                       "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
+                       "background-work", "route-fit", "route-avoided", "panorama-camera")  # T497: panorama-camera
 
 
 def feature_half(half):
@@ -3638,7 +3696,7 @@ def feature_half(half):
 
 def part_features(args):
     dev = device(args, "")
-    run = Run(dev)
+    run = Run(dev, reboot_before=REBOOT_BEFORE_STEPS)  # T492
     st = {}
 
     def setup():
@@ -3937,7 +3995,8 @@ def part_features(args):
                      ("route-screen", lambda: route_screen_step(dev, args)),  # T479: the routes half
                      ("background-work", lambda: background_work_step(dev, args)),  # T478: the routes half
                      ("route-fit", lambda: route_fit_step(dev, args)),  # T485: the routes half
-                     ("route-avoided", lambda: route_avoided_step(dev, args))):  # T480: the routes half
+                     ("route-avoided", lambda: route_avoided_step(dev, args)),  # T480: the routes half
+                     ("panorama-camera", lambda: panorama_camera_step(dev, args))):  # T497: the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -9754,6 +9813,293 @@ def settings_from_views_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T470
+
+
+# T497
+# --- features-sky: the live camera under the Panorama, with the freeze (ADR 0083 pass 1) --------------------------------------
+CAMERA_SWITCH = "^Camera$"  # PanoramaStrings.CAMERA
+CAMERA_SENTENCE = "^Dystopo uses the camera to show the view behind the names"  # CameraPermission.SENTENCE
+CAMERA_BLOCKED = "^Camera access is off for Dystopo"  # CameraPermission.BLOCKED_LINE
+CAMERA_FROZEN = "^Frozen: tap the view to go live"  # PanoramaStrings.FROZEN
+CAMERA_DENY = r"^Don.t allow$"  # the system's permission dialog (API 35)
+CAMERA_AIM = "350,5,0"  # a simulated attitude at Paradise: toward Mount Rainier, 5 degrees up, no roll
+CAMERA_STILL_AIM = "350,12,0"  # the still: Mount Rainier's summit (about 12 degrees up from Paradise) near the centre
+CAMERA_SUN_AT = "2026-06-21T20:00:00Z"  # the Sun layer pinned to one instant
+
+
+def camera_still(raster, plot, fov_deg, share=0.5):
+    """T497: a still for `POST /panorama?backdrop=<file>` from a frame of the Panorama's own look: the centred 4:3 region
+    `share` of the plot's width ([plot] x0, y0, x1, y1 px in the frame), and the angle across its width (the plot spans
+    [fov_deg] across). Fitted back in the box upright, the still fills the box's width, so the camera look's lines drawn at
+    that angle must lie on the still's skyline. (Raster, angle across)."""
+    x0, y0, x1, y1 = plot
+    w = int(round((x1 - x0) * share))
+    h = int(round(w * 3 / 4))
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    left, top = cx - w // 2, cy - h // 2
+    out = check.Raster(w, h)
+    for y in range(h):
+        i = ((top + y) * raster.w + left) * 3
+        out.data[y * w * 3:(y + 1) * w * 3] = raster.data[i:i + w * 3]
+    across = math.degrees(2 * math.atan(w / (x1 - x0) * math.tan(math.radians(fov_deg) / 2)))
+    return out, across
+
+
+def panorama_camera_step(dev, args):
+    """T497 (ADR 0083 pass 1; `0083-passes-and-debug-surface.md`'s tool step): on the debug build at Paradise, the Panorama
+    following a simulated attitude (toward Mount Rainier, so nothing depends on the emulator's sensors; the Sun layer pinned
+    to one instant and Satellites off, so nothing depends on the clock or the GNSS), the camera permission reset first (never
+    asked). By taps: "Camera" under Follow phone shows the sentence before the system's dialog (`panorama-camera-sentence`),
+    "Continue" the system's dialog (`panorama-camera-dialog`), refused once (`panorama-camera-refused-once`: the switch off,
+    `permission` denied), asked and refused again, so for good: a tap shows the blocked line with "Open settings"
+    (`panorama-camera-refused-for-good`; `backdrop.error` names `adb shell pm grant`). Granted (`pm grant`), a tap turns the
+    camera on: `backdrop.frames` rises across two reads 2 s apart and `bound` is true, upright (`panorama-camera-upright`) and
+    on its side (`panorama-camera-sideways`), each with the image's share of the box and its centre against the box's; a tap
+    on the view freezes it (`panorama-camera-frozen`: the frozen line, the frames still held) and another lets it go;
+    Settings over it (`panorama-camera-settings`: `bound` false) and closed (`bound` true again); the QR scanner over it
+    (`panorama-camera-scanner`: `bound` false, the scanner's own frames rising) and closed; Home (`panorama-camera-home`, the
+    launcher: `bound` false) and back. Last the still: a 4:3 crop (half the width) of the Panorama's own look at the aim raised to
+    the summit, set as the backdrop at its known angle (`panorama-camera-still`): the box takes that angle and the camera
+    look's crest lines lie on the still's skyline, drawn at twice the scale.
+    Always after: the backdrop off, the attitude and the pins let go, the steering and the layers as found, the permission
+    granted again (as the install grants it), the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the backdrop through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    perm = "android.permission.CAMERA"
+    # The permission never asked: revoked, its flags cleared, the app's "asked" flag gone (a revoke stops the app).
+    dev.shell("pm", "revoke", pkg, perm, check_ok=False)
+    dev.shell("pm", "clear-permission-flags", pkg, perm, "user-set", "user-fixed", check_ok=False)
+    dev.shell("run-as", pkg, "rm", "-f", "shared_prefs/camera.xml", check_ok=False)
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    before = {}
+    w, h, _d = screen(dev)
+
+    def pano(wait=0):
+        _, j = srv.call("GET", f"/panorama?wait={wait}" if wait else "/panorama")
+        return j or {}
+
+    def bd():
+        return pano().get("backdrop") or {}
+
+    def shot(name):
+        out["frames"][name] = dev.screencap(name)[0]
+
+    def wait_bd(pred, seconds=10):
+        deadline = time.time() + seconds
+        while True:
+            b = bd()
+            if pred(b) or time.time() > deadline:
+                return b
+            time.sleep(0.5)
+
+    def tap_camera():
+        n, _nodes = dev.wait_for(CAMERA_SWITCH, 10)
+        if not n:
+            errors.append("no Camera switch under Follow phone")
+            return False
+        dev.tap(n)
+        time.sleep(1.0)
+        return True
+
+    def ask_and_refuse(label):
+        if not tap_camera():
+            return
+        s, nodes = dev.wait_for(CAMERA_SENTENCE, 8)
+        if not s:
+            errors.append(f"{label}: no sentence before the system's dialog (texts: {dev.texts(nodes)[:20]})")
+            return
+        if label == "first":
+            shot("panorama-camera-sentence")
+        dev.tap_text("^Continue$")
+        deny, nodes = dev.wait_for(CAMERA_DENY, 10)
+        if label == "first":
+            shot("panorama-camera-dialog")
+        if not deny:
+            errors.append(f"{label}: no system dialog with Don't allow (texts: {dev.texts(nodes)[:20]})")
+            return
+        dev.tap(deny)
+        time.sleep(1.5)
+
+    def framed(label):
+        """Two reads 2 s apart: the frames rise and a camera is bound; the image's share and centres."""
+        b1 = wait_bd(lambda b: b.get("bound") and (b.get("frames") or 0) > 0, 20)
+        time.sleep(2)
+        b2 = bd()
+        r = {k: b2.get(k) for k in ("bound", "cameraId", "frozen", "streamPx", "streamRotationDeg", "shownPx", "imageShare", "fovDeg", "source")}
+        r["framesRise"] = [b1.get("frames"), b2.get("frames")]
+        r["viewCentre"] = (b2.get("viewPx") or {}).get("centrePx")
+        r["imageCentre"] = (b2.get("previewPx") or {}).get("centrePx")
+        r["aimFovDeg"] = (pano().get("aim") or {}).get("fovDeg")
+        if not (b2.get("bound") and b2.get("cameraId") and (b2.get("frames") or 0) > (b1.get("frames") or 0)):
+            errors.append(f"{label}: the camera gives no frames or is not bound: {r}")
+        if r["viewCentre"] and r["imageCentre"] and max(abs(a - c) for a, c in zip(r["viewCentre"], r["imageCentre"])) > 1:
+            errors.append(f"{label}: the image's centre {r['imageCentre']} is not the box's {r['viewCentre']}")
+        return r
+
+    try:
+        time.sleep(3)
+        _, st = srv.call("GET", "/settings")
+        before["steering"] = (st or {}).get("panoramaSteering")
+        before["satellites"] = (st or {}).get("horizonSatellites")
+        srv.call("POST", "/settings?panoramaSteering=follow&horizonSatellites=0&panoramaCamera=0")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        srv.call("POST", f"/panorama?attitude={CAMERA_AIM}&attitudeNoise=0&sunAt={CAMERA_SUN_AT}")
+        p = pano(60000)
+        out["unasked"] = (p.get("backdrop") or {}).get("permission")
+        if out["unasked"] != "unasked":
+            errors.append(f"the permission did not start unasked: {out['unasked']}")
+        out["switchPx"] = (p.get("backdrop") or {}).get("buttonPx")
+        # 1. The sentence and the dialog, refused once.
+        ask_and_refuse("first")
+        b = bd()
+        out["refusedOnce"] = {k: b.get(k) for k in ("on", "permission", "showing", "error")}
+        shot("panorama-camera-refused-once")
+        if b.get("permission") != "denied" or b.get("on") or b.get("showing"):
+            errors.append(f"refused once: the switch is not off with the permission denied: {out['refusedOnce']}")
+        # 2. Asked again and refused for good; a tap then shows the blocked line.
+        ask_and_refuse("second")
+        tap_camera()
+        n, nodes = dev.wait_for(CAMERA_BLOCKED, 8)
+        b = bd()
+        out["refusedForGood"] = {k: b.get(k) for k in ("on", "permission", "error", "line")}
+        shot("panorama-camera-refused-for-good")
+        if not n or b.get("permission") != "blocked" or "pm grant" not in str(b.get("error")):
+            errors.append(f"refused for good: no blocked line or permission {out['refusedForGood']} (texts: {dev.texts(nodes)[:20]})")
+        if dev.find("^Open settings$", nodes) is None:
+            errors.append("the blocked line has no Open settings")
+        not_now = dev.find("^Not now$", nodes)
+        if not_now:
+            dev.tap(not_now)
+        # 3. Granted: the camera on, upright then on its side.
+        dev.shell("pm", "grant", pkg, perm)
+        tap_camera()
+        out["upright"] = framed("upright")
+        shot("panorama-camera-upright")
+        before["lock"] = dev.shell("settings", "get", "system", "accelerometer_rotation", check_ok=False).strip()
+        dev.shell("settings", "put", "system", "accelerometer_rotation", "0")
+        if emu_turn_upright(dev) is not None:
+            dev.adb("emu", "rotate", check_ok=False)
+            time.sleep(4)
+            out["sideways"] = framed("sideways")
+            shot("panorama-camera-sideways")
+            emu_turn_upright(dev)
+            time.sleep(3)
+        else:
+            out["sideways"] = {"skipped": "no emulator console"}
+        # 4. A tap on the view freezes it (clear of the names, under the level line), another lets it go.
+        wait_bd(lambda b: b.get("bound"), 10)
+        p = pano()
+        rect = (p.get("plot") or {}).get("rectPx") or [0, 0, w, h]
+        boxes = [n.get("box") for n in p.get("names") or [] if n.get("box")]
+        spot = None
+        for fy in (0.85, 0.75, 0.65, 0.55):
+            for fx in (0.5, 0.35, 0.65):
+                x, y = rect[0] + (rect[2] - rect[0]) * fx, rect[1] + (rect[3] - rect[1]) * fy
+                if not any(bx[0] - 60 <= x - rect[0] <= bx[2] + 60 and bx[1] - 60 <= y - rect[1] <= bx[3] + 60 for bx in boxes):
+                    spot = (int(x), int(y))
+                    break
+            if spot:
+                break
+        spot = spot or (rect[0] + (rect[2] - rect[0]) // 2, rect[1] + (rect[3] - rect[1]) * 3 // 4)
+        dev.shell("input", "tap", str(spot[0]), str(spot[1]))
+        b = wait_bd(lambda b: b.get("frozen"), 5)
+        n, _ = dev.wait_for(CAMERA_FROZEN, 5)
+        out["frozen"] = {"tapAt": spot, "frozen": b.get("frozen"), "line": b.get("line"), "frozenRaw": (pano().get("heading") or {}).get("frozenRaw")}
+        shot("panorama-camera-frozen")
+        if not b.get("frozen") or not n:
+            errors.append(f"a tap on the view did not freeze it: {out['frozen']}")
+        dev.shell("input", "tap", str(spot[0]), str(spot[1]))
+        b = wait_bd(lambda b: not b.get("frozen"), 5)
+        out["frozen"]["letGo"] = not b.get("frozen")
+        if b.get("frozen"):
+            errors.append("a second tap did not let the frame go")
+        # 5. Settings over it: unbound; closed: bound again.
+        srv.call("POST", "/settings/open?origin=panorama")
+        b = wait_bd(lambda b: b.get("bound") is False, 8)
+        out["settings"] = {"over": b.get("bound"), "error": b.get("error")}
+        shot("panorama-camera-settings")
+        srv.call("POST", "/settings/ui?open=0")
+        b = wait_bd(lambda b: b.get("bound") is True, 10)
+        out["settings"]["closed"] = b.get("bound")
+        if out["settings"]["over"] is not False or out["settings"]["closed"] is not True:
+            errors.append(f"Settings over the Panorama: bound {out['settings']}, not false then true")
+        # 6. The scanner over it: the backdrop unbound, the scanner's own frames rising; closed: bound again.
+        srv.call("POST", "/share/scan/ui?open=1")
+        b = wait_bd(lambda b: b.get("bound") is False, 8)
+        time.sleep(2)
+        _, s1 = srv.call("GET", "/share/scan")
+        time.sleep(2)
+        _, s2 = srv.call("GET", "/share/scan")
+        out["scanner"] = {"over": b.get("bound"), "scannerFrames": [(s1 or {}).get("frames"), (s2 or {}).get("frames")], "scannerError": (s2 or {}).get("error")}
+        shot("panorama-camera-scanner")
+        srv.call("POST", "/share/scan/ui?open=0")
+        b = wait_bd(lambda b: b.get("bound") is True, 10)
+        out["scanner"]["closed"] = b.get("bound")
+        if out["scanner"]["over"] is not False or out["scanner"]["closed"] is not True or not ((s2 or {}).get("frames") or 0) > ((s1 or {}).get("frames") or 0):
+            errors.append(f"the scanner over the Panorama: {out['scanner']} (bound false then true, its own frames rising)")
+        # 7. Home: unbound in the background; back: bound again.
+        dev.shell("input", "keyevent", "KEYCODE_HOME")
+        b = wait_bd(lambda b: b.get("bound") is False, 8)
+        out["home"] = {"bound": b.get("bound"), "error": b.get("error")}
+        shot("panorama-camera-home")
+        dev.shell("am", "start", "-n", debug.activity(pkg), check_ok=False)
+        b = wait_bd(lambda b: b.get("bound") is True, 15)
+        out["home"]["back"] = b.get("bound")
+        if out["home"]["bound"] is not False or out["home"]["back"] is not True:
+            errors.append(f"Home: bound {out['home']}, not false then true")
+        # 8. The still: the Panorama's own look, cropped 4:3 and set as the backdrop at its known angle. The aim raised
+        # to the summit's height first, so the crop around the centre holds the skyline.
+        srv.call("POST", f"/panorama?backdrop=none&attitude={CAMERA_STILL_AIM}&attitudeNoise=0")
+        time.sleep(1.5)
+        p = pano(30000)
+        rect = (p.get("plot") or {}).get("rectPx")
+        fov = (p.get("aim") or {}).get("fovDeg")
+        raw = dev.capture(png=True)
+        still, across = camera_still(check.decode_png(raw), rect, fov)
+        local = os.path.join(dev.out, "panorama-camera-still-source.png")
+        check.encode_png(still, local)
+        dev.adb("push", local, f"/sdcard/Android/data/{pkg}/files/panorama-camera-still.png")
+        _, j = srv.call("POST", f"/panorama?backdrop=panorama-camera-still.png&backdropFov={across:.4f}")
+        b = (j or {}).get("backdrop") or {}
+        out["still"] = {"lookFovDeg": fov, "stillPx": [still.w, still.h], "stillAcrossDeg": round(across, 3), "boxFovDeg": (b.get("fovDeg") or {}).get("box"),
+                        "aimFovDeg": ((j or {}).get("aim") or {}).get("fovDeg"), "kind": b.get("kind"), "imageShare": b.get("imageShare")}
+        time.sleep(1.5)
+        shot("panorama-camera-still")
+        # Upright a 4:3 still fills the box's width, so the box spans the still's own angle: the lines are drawn at it.
+        if b.get("kind") != "still" or out["still"]["aimFovDeg"] is None or abs(out["still"]["aimFovDeg"] - across) > 0.05:
+            errors.append(f"the still at its angle does not set the box to that angle: {out['still']}")
+    finally:
+        try:
+            srv.call("POST", "/panorama?backdrop=none&attitude=none&sunAt=none")
+            dev.shell("settings", "put", "system", "accelerometer_rotation", before.get("lock") if before.get("lock") in ("0", "1") else "1", check_ok=False)
+            srv.call("POST", "/horizon/switch?to=map")
+            if before.get("steering"):
+                srv.call("POST", f"/settings?panoramaSteering={before['steering']}")
+            if before.get("satellites") is not None:
+                srv.call("POST", f"/settings?horizonSatellites={1 if before['satellites'] else 0}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] panorama-camera cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        dev.shell("pm", "grant", pkg, perm, check_ok=False)
+        dev.shell("rm", "-f", f"/sdcard/Android/data/{pkg}/files/panorama-camera-still.png", check_ok=False)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    frames = out.pop("frames")
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("panorama-camera-upright"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T497
 
 
 # T479

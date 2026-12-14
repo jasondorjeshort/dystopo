@@ -134,4 +134,27 @@ class AttitudeFilterTest {
         s = step(s, PhoneAttitude.quatOf(10.0, 5.0, 0.0, 0), s.timeNanos + 20 * ms)
         assertTrue(listOf(s.filtered.x, s.filtered.y, s.filtered.z, s.filtered.w).all { it.isFinite() })
     }
+
+    // T497
+    /** The rest and the lag are parameters: a shorter lag reaches a quarter turn sooner; no rest never rests. */
+    @Test
+    fun theRestAndTheLagAreParameters() {
+        val east = PhoneAttitude.quatOf(90.0, 5.0, 0.0, 0)
+        fun reach(p: AttitudeFilter.Params): Long {
+            var s = AttitudeFilter.step(null, north, 0, p)!!
+            for (k in 1..50) s = AttitudeFilter.step(s, north, k * 20 * ms, p)!!
+            val t0 = s.timeNanos
+            for (k in 1..100) {
+                s = AttitudeFilter.step(s, east, t0 + k * 20 * ms, p)!!
+                if (s.filtered.angleDegTo(east) <= 9.0) return k * 20L
+            }
+            return -1
+        }
+        assertTrue(reach(AttitudeFilter.Params(lagMs = 20.0)) < reach(AttitudeFilter.DEFAULT))
+        assertEquals(reach(AttitudeFilter.DEFAULT), reach(AttitudeFilter.Params()))
+        var s = AttitudeFilter.step(null, north, 0, AttitudeFilter.Params(restMs = 1e9))!!
+        for (k in 1..100) s = AttitudeFilter.step(s, north, k * 20 * ms, AttitudeFilter.Params(restMs = 1e9))!!
+        assertFalse(s.resting)
+    }
+    // end T497
 }

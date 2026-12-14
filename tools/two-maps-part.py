@@ -50,6 +50,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("two_maps_fixture", os.path.join(HERE, "two-maps-fixture.py"))
 fx = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fx)
+_spec = importlib.util.spec_from_file_location("android_emu_reboot", os.path.join(HERE, "android_emu_reboot.py"))
+emu_reboot = importlib.util.module_from_spec(_spec)  # T492: the reboot between collectors
+_spec.loader.exec_module(emu_reboot)
 
 ZOOM = 12  # the map's zoom at each place: inside both maps' vector zooms (z8 to z13), where the chip and the button speak
 PHASES = ["off", "on"]  # the order the phases run in (the module's docstring says why off is first)
@@ -322,6 +325,23 @@ def memory_point(dev, after, t0):
 # end T454
 
 
+def between(dev, table, nxt):
+    """T492: before collector `nxt`, the sweep's emulator rebooted when past its reboot line (tools/android_emu_reboot.py;
+    a no-op otherwise), then the build started again with a fresh token and forward; each reboot is a line of
+    `emuReboots`. Every collector sets its own camera, network and views, so none leans on the process before it."""
+    r = emu_reboot.before(dev.serial, nxt)
+    if not r:
+        return
+    if r.get("ok") and r.get("rebooted"):
+        dev.token = None
+        try:
+            dev.restart()
+        except Exception as e:
+            r["restartError"] = f"{type(e).__name__}: {e}"[:200]
+    table.setdefault("emuReboots", []).append(r)
+    print(f"[two-maps] emulator reboot before {nxt}: {json.dumps(r)}", file=sys.stderr, flush=True)
+
+
 def run(dev, out_path, wait_ms, from_dir=None, keep=False):
     t0 = time.time()
     out_dir = os.path.dirname(out_path) or "."
@@ -367,20 +387,28 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
             for place in fx.PLACES:
                 table["rows"].append(read_row(dev, place, net, wait_ms, raw_dir))
             mark(f"rows-{net}")
+        between(dev, table, "t352")
         table["t352"] = t352_rows(dev, wait_ms, raw_dir)
         mark("t352")
+        between(dev, table, "t342")
         table["t342"] = t342_collect(dev, wait_ms, raw_dir)  # T342: the rows with a map switched off (its block, below)
         mark("t342")
+        between(dev, table, "t343")
         table["t343"] = t343_collect(dev, raw_dir)  # T343: the Download card at three places (its block, below)
         mark("t343")
+        between(dev, table, "t341")
         table["t341"] = t341_collect(dev, raw_dir)  # T341: GET /why and the chip at the overview's zooms (its block, below)
         mark("t341")
+        between(dev, table, "t354")
         table["t354"] = t354_collect(dev, wait_ms, raw_dir)  # T354: GET /holdings against /why and the sky views, each map chosen in turn (its block, below)
         mark("t354")
+        between(dev, table, "t356")
         table["t356"] = t356_collect(dev, raw_dir)  # T356: an area's z15 cells inside the coarse map, offline and with no source (its block, below)
         mark("t356")
+        between(dev, table, "t368")
         table["t368"] = t368_collect(dev, raw_dir)  # T368: the network's deeper elevation fetched behind the coarse map, the setting on and off (its block, below)
         mark("t368")
+        between(dev, table, "t359")
         table["t359"] = t359_collect(dev, raw_dir)  # T359: the chip, the button, search and the first-run rule against GET /holdings, the network off and on (its block, below)
         mark("t359")
     except Exception as e:
