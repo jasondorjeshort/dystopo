@@ -20,3 +20,11 @@ the trip report, an upload) is only as good as the recording's ends.
 - Whether a trim rewrites the stored recording or marks a kept range over it (the track database, `.claude/rules/`).
 - What a split or a join does to a trip and its report, and to a recording already synced or uploaded.
 - An offered trim ("the last 40 minutes look like a drive") from the activity tell, or by hand only.
+
+Plan: a design pass first (Fable-class, read-only), since a trim touches the track database's records and what is
+synced and uploaded (`.claude/rules/trackdb.md`). Read the track store, sync and upload paths and the recording's page
+(`app/tracks/`), and write a one-page design in the report: trim as a kept range over the stored points versus a
+rewrite (and what a migration would need), what split and join do to a trip, its report, a recording already synced
+to another phone or uploaded, and the undo ("the original is kept until the user confirms"); then the brief of a first
+build pass (trim by hand only), which replaces this block. Out of scope: any code, the offered trim from the activity
+tell.
