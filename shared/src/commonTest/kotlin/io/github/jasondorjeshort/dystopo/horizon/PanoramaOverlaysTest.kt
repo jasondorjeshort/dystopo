@@ -67,6 +67,7 @@ class PanoramaOverlaysTest {
             cameraWidth = if (cam == Cam.NONE) null else (0.5 * 14 * font * 6 + 24) * dp,
             zoom = cam != Cam.ON,
             cameraLine = if (cam == Cam.ON) plate(56, 13.0, font, minH = 0.0) else null,
+            oneX = cam != Cam.ON, // T500: "1x" whenever the zoom buttons stand
         )
     }
 
@@ -275,4 +276,39 @@ class PanoramaOverlaysTest {
         }
     }
     // end T497
+
+    // T500
+    /**
+     * ADR 0083 pass 0 and item 6: "1x" stands at Zoom in's left, a button's size and margin, at its height (the column's
+     * height unchanged); it leaves with the zoom buttons while the camera is on, and stands only when asked.
+     */
+    @Test
+    fun oneXStandsBesideZoomInAndLeavesWithTheZoomButtons() {
+        for ((wDp, hDp) in windows) for (cam in listOf(Cam.NONE, Cam.OFF)) {
+            val l = PanoramaOverlays.place(input(wDp, hDp, 1.0, null, Case.NOTHING, cam))
+            val x = l[Item.ONE_X]!!
+            val zin = l[Item.ZOOM_IN]!!
+            assertEquals(zin.top, x.top, 0.01)
+            assertEquals(zin.bottom, x.bottom, 0.01)
+            assertEquals(zin.left - 8 * dp, x.right, 0.01)
+            assertEquals(48 * dp, x.right - x.left, 0.01)
+            assertTrue(x in l.keepOff)
+            assertNull(l.overlap())
+        }
+        val on = PanoramaOverlays.place(input(411.0, 866.0, 1.0, null, Case.NOTHING, Cam.ON))
+        assertNull(on[Item.ONE_X])
+        val i = input(411.0, 866.0, 1.0, null, Case.NOTHING)
+        val without = PanoramaOverlays.place(
+            PanoramaOverlays.Input(i.width, i.height, dp, i.switchBox, i.layers, i.list, followWidth = i.followWidth, settings = gear),
+        )
+        assertNull(without[Item.ONE_X])
+        // The lower left plates keep clear of it: a correction stacked above the switch stands left of it or above it.
+        for ((wDp, hDp) in windows) for (font in listOf(1.0, 2.0)) {
+            val l = PanoramaOverlays.place(input(wDp, hDp, font, null, Case.FOLLOW_AT_FIX, Cam.OFF))
+            val c = l[Item.CORRECTION]!!
+            val x = l[Item.ONE_X]!!
+            assertTrue(!c.overlaps(x), "window $wDp x $hDp font $font: $c over $x")
+        }
+    }
+    // end T500
 }
