@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-06
+verified: 2026-12-13
 source: observed on this machine; the wave 12 and 13 paragraphs in docs/TASKS.md
 ---
 
@@ -75,6 +75,7 @@ run of the local release path (fake tag, nothing published) passed here except t
 | Task worktrees | `~\Documents\src\dystopo-wt\<task-id>` (wave 20, 2026-10-25); AVDs `dystopo35-<task>` under `~\Android\avd` |
 | Coordinator's servers | live viewer on 8765 from the installed `devtool` distribution; PID in `out\coordinator-pids.txt` (`live-8765 <pid>`) |
 | Machine label | `dorje-pc` (the owner, 2026-12-06; T454): the sweep's `startup` part reads the budget `tools/launch-budget-dorje-pc.json` [no-check: set by a later chore] and, until it exists, skips with its reason while `tools/startup-judged.json` allows. Set it as the user variable `DYSTOPO_MACHINE=dorje-pc`, or in `machine.local.json` (`{"machine": "dorje-pc"}`, gitignored by `*.local.*`) at the main checkout's root, which worktrees read too; written by a chore on 2026-12-06 in both clones' roots. Without it this PC reads the first PC's `tools/launch-budget.json` and goes red (finding `docs/findings/2026-12-05-closing-sweep-on-the-second-pc.md`) |
+| Emulator guard | T492: the backstop on one emulator's private bytes is 22 GB here (`max(8, (RAM - floor) / 2)` with 48 GB and the 4 GB floor); the floor holds for free RAM and for commit headroom, which reads about 255 GB here (a commit limit of about 308 GB: a large paging file), so free RAM is the floor that acts. Free RAM read 12 to 15 GB on 2026-12-13 with another agent's emulator and builds up, before T492's own boot |
 | Sweep ceilings | T488: `tools/sweep.ps1` gives `features` 2700 s and `features-routes` 2100 s where the machine label is `dorje-pc` (T470's `features` stopped at 2100 s in `drive`); other PCs keep 2100 and 1500; `a11y` 2400 s likewise (T481) |
 | Home site | the owner's instance (ADR 0052, `home-site.md`): folder `~\.dystopo\site`, server on 127.0.0.1:8801, Caddy on 443; tasks `Dystopo site server` and `Dystopo site proxy`, installed by the owner. Test instances use `-Root <scratch> -Name " <id>"` and never the default folder or the unsuffixed names. Always-on cost about 0.5 GB (server about 425 MB working set after two live views, heap capped at 2 GB; Caddy about 37 MB) |
 | Port 80 | held machine-wide by a `java` in session 0 that is not the site's (2026-11-01; a bind of 127.0.0.1:80 is refused): the site's Caddy needs `DYSTOPO_SITE_AUTO_HTTPS=auto_https disable_redirects` here unless that program moves (`home-site.md`, Port 80) |
