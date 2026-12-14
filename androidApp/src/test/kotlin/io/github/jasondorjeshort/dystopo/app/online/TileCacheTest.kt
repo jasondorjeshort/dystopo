@@ -489,9 +489,34 @@ class TileCacheTest {
         }.start()
         assertFalse(done.await(800, TimeUnit.MILLISECONDS), "still waiting after eight stall periods, no timeout")
         assertNull(failure)
+        c.waitStallMs = TileCache.WAIT_STALL_MS // the 100 ms window must not outlive the gate opening
         fg.activityStarted()
         assertTrue(done.await(10, TimeUnit.SECONDS))
         assertNull(failure, "returned once the walk was whole")
+        assertTrue(c.ready)
+    }
+
+    @Test
+    fun awaitReadyDoesNotTimeOutWhenTheGateOpensLateInAHeldPeriod() {
+        fg.reset()
+        seed(3)
+        val c = gatedCache()
+        c.waitStallMs = 100
+        waitFor("held") { c.walkHeld }
+        var failure: Throwable? = null
+        val done = CountDownLatch(1)
+        Thread {
+            try {
+                c.awaitReady("test")
+            } catch (t: Throwable) {
+                failure = t
+            }
+            done.countDown()
+        }.start()
+        Thread.sleep(95) // the gate opens at the end of the first period, begun held: the walker has had no time for a file when it ends
+        fg.activityStarted()
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        assertNull(failure, "the period that began held is not a stall")
         assertTrue(c.ready)
     }
 
