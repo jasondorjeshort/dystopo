@@ -229,6 +229,7 @@ const PREFIX = {
 // Rule 20's error path has a prefix of its own (ADR 0035 item 4); the harness reads either prefix as
 // rule 20, the error one exactly when the scan could not read what the push sends.
 const SCAN_ERROR = 'cannot scan the outgoing commits';
+const INTEGRATION_PREFIX = 'integration not permitted for this caller';
 const SCAN_FAILED = 'The scan could not read what this push sends';
 const NOTE_MARK = 'git-guard reads the command line, not what runs';
 const withNote = (d) => d.reason.includes(NOTE_MARK) || 'reason lacks the note about command text';
@@ -263,7 +264,8 @@ function guardCase(id, o, expect, extra) {
     else {
       const failed = expect === 20 && d.reason.includes(SCAN_FAILED);
       const want = expect === 'policy' ? `git-guard: ${PREFIX.policy}` : `git-guard: ${failed ? SCAN_ERROR : PREFIX[expect]}: \``;
-      ok = d.reason.startsWith(want);
+      // Rule 4 has a second label, for a refused pull, merge or rebase (ADR 0039 P9).
+      ok = d.reason.startsWith(want) || (expect === 4 && d.reason.startsWith(`git-guard: ${INTEGRATION_PREFIX}: \``));
       detail = `reason should start with ${JSON.stringify(want)}; got ${JSON.stringify(d.reason)}`;
       if (ok && extra) { const e = extra(d); if (e !== true) { ok = false; detail = e; } }
     }
@@ -1142,13 +1144,307 @@ const GV = [
     ['GW07', 'git rebase -x "$CMD" main', 'Bash', 19, cw('git hands this text to a shell')],
     ['GW13', "$SHELL -c 'git push --force origin main'", 'Bash', 19, cw('read as a shell, its own text would be refused (force push)')],
     ['GW14', "$SHELL -c 'git push origin main'", 'Bash', 19, cw('read as a shell, its own text would be refused (a push the scan cannot read through it)')],
-    ['GW08', 'git fetch origin a:b && git push origin main', 'Bash', 20, (d) => d.reason.includes('The push shares its line with `git fetch origin a:b`, which can change what the push sends (fetch is not a read-only command); the scan reads only commits that exist when it runs. Run the push on a line of its own.') || 'shared-line sentence for a subcommand'],
+    // ADR 0039 P9 Part 1 (item 5): at the default level (balanced) the sentence names the part of test 2(b) that failed,
+    // here part 1 (a refspec), and no longer says "fetch is not a read-only command" (strict keeps that: GW25).
+    ['GW08', 'git fetch origin a:b && git push origin main', 'Bash', 20, (d) => (d.reason.includes('The push shares its line with `git fetch origin a:b`, which can change what the push sends') &&
+      d.reason.includes('refspec') && !d.reason.includes('fetch is not a read-only command') && d.reason.includes('line of its own')) || `shared-line sentence for a subcommand, part 1 (a refspec): ${d.reason}`],
     ['GW09', 'git diff --ext-diff && git push origin main', 'Bash', 20, (d) => d.reason.includes('(an option or variable on it can run a program or write a file)') || 'shared-line sentence for an option'],
     ['GW10', 'git log $RANGE && git push origin main', 'Bash', 20, (d) => d.reason.includes('(its arguments cannot be seen)') || 'shared-line sentence for unseen arguments'],
     ['GW11', 'eval $X; git push origin main', 'Bash', 20, (d) => d.reason.includes('shares its line with `eval $X`, which can change what the push sends (its command word is an expansion)') || 'shared-line sentence for an expansion'],
     ['GW12', 'git push nosuch main', 'Bash', 20, (d) => d.reason.startsWith(`git-guard: ${SCAN_ERROR}: \``) || 'the scan error keeps a prefix of its own'],
   ];
   for (const [id, command, tool, expect, extra] of GW) guardCase(id, { command, tool }, expect, extra);
+}
+
+// ADR 0039 P9 Part 1: the guard's other refusal texts (contract sections 4 and 6, section 8 item 9, A8 to A10). Deny
+// wording is not a promised surface, so each case asserts a fragment that carries the contract, read from the advice
+// (the reason less its quoted command): GW21 the floor, GW22 no ask at broad, GW23 test 2(d) by why, GW24 test 2(f) by
+// why, GW25 test 2(b) by part, GW26 rule 4's label for an integration, GL56 the log of a failed 2(b). No expected
+// text holds a match, a name, an address or a home path. Fixtures are built the first time a case needs one.
+{
+  const lazy = (f) => { let v; return () => (v === undefined ? (v = f()) : v); };
+  const gwPols = {};
+  const gwPol = (lv, g) => {
+    const key = `${lv}-${JSON.stringify(g || {})}`;
+    if (!gwPols[key]) {
+      gwPols[key] = scratchPolicy(`gw-p9-${Object.keys(gwPols).length}`,
+        Object.assign({}, HATCHERY_POLICY, { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }, g || {}) }));
+    }
+    return gwPols[key];
+  };
+  const gwRepo = (name) => {
+    const dir = path.join(scratch, `gw-p9-${name}`);
+    fs.mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q');
+    git(dir, 'checkout', '-q', '-b', 'main');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'init');
+    git(dir, 'remote', 'add', 'origin', `${dir}-origin.git`);
+    git(scratch, 'init', '-q', '--bare', `${dir}-origin.git`);
+    return dir;
+  };
+  // A repository with something at stake for every rule of test 2(d): an untracked file, a branch holding a commit
+  // no other ref holds, and a worktree with an untracked file.
+  const dirty = lazy(() => {
+    const dir = gwRepo('dirty');
+    git(dir, 'branch', 'topic');
+    git(dir, 'checkout', '-q', 'topic');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'unique');
+    git(dir, 'checkout', '-q', 'main');
+    const wt = `${dir}-wt`;
+    git(dir, 'worktree', 'add', '-q', wt);
+    fs.writeFileSync(path.join(wt, 'u.txt'), 'x');
+    fs.writeFileSync(path.join(dir, 'u.txt'), 'x');
+    return { dir, wt: fwd(wt) };
+  });
+  // A clean tree whose branch holds a commit no other ref holds (a reset to HEAD~1 moves the branch off it).
+  const moves = lazy(() => { const d = gwRepo('moves'); git(d, 'commit', '-q', '--allow-empty', '-m', 'second'); return d; });
+  const fetchCfg = lazy(() => { const d = gwRepo('fetchcfg'); git(d, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'); return d; });
+  const pushedLevel = (name, content) => lazy(() => {
+    const d = gwRepo(name);
+    fs.mkdirSync(path.join(d, '.claude', 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(d, '.claude', 'hooks', 'policy.json'), content);
+    return d;
+  });
+  const pushedStrict = pushedLevel('pushed-strict', `${JSON.stringify({ git: { refusals: 'strict' }, privacy: { allow: [], identities: [] } })}\n`);
+  const pushedBroad = pushedLevel('pushed-broad', `${JSON.stringify({ git: { refusals: 'broad' }, privacy: { allow: [], identities: [] } })}\n`);
+  const pushedBad = pushedLevel('pushed-bad', '{ not json\n');
+  const cfgDir = lazy(() => {
+    const d = path.join(scratch, 'gw-p9-cfg');
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, 'ok.cfg'), '[user]\n\tname = T\n');
+    fs.writeFileSync(path.join(d, 'hp.cfg'), '[core]\n\thooksPath = x\n');
+    fs.writeFileSync(path.join(d, 'al.cfg'), '[alias]\n\tx = status\n');
+    return fwd(d);
+  });
+
+  const pre = (n) => `git-guard: ${n}: \``;
+  const gwRun = (command, o) => {
+    const x = o || {};
+    const input = { hook_event_name: 'PreToolUse', tool_name: x.tool || 'Bash', cwd: x.cwd || repoMain, tool_input: { command } };
+    if (x.agent) input.agent_type = x.agent;
+    const extra = { HOOK_POLICY_FILE: x.policy, GIT_GUARD_MERGED: 'task/T1', HOME: guardHome, USERPROFILE: guardHome };
+    if (x.log) extra.HOOK_DENY_LOG = x.log;
+    const r = run('git-guard', JSON.stringify(input), envWith(extra));
+    return { r, d: r.code === 0 && r.stdout ? parseDecision(r.stdout) : null };
+  };
+  const counters = {};
+  const nid = (p) => {
+    const k = (counters[p] = (counters[p] || 0) + 1);
+    return p + (k <= 26 ? String.fromCharCode(96 + k) : String.fromCharCode(96 + Math.floor((k - 1) / 26)) + String.fromCharCode(97 + ((k - 1) % 26)));
+  };
+  // o: { agent, tool, cwd (a function or a path), policy, start (the reason's expected start) }. check reads the advice:
+  // the reason less its first quoted command.
+  const gwCase = (p, label, command, o, check) => {
+    const id = nid(p);
+    if (!selected(id)) return;
+    const cwd = typeof o.cwd === 'function' ? o.cwd() : o.cwd;
+    const { r, d } = gwRun(typeof command === 'function' ? command(dirty()) : command, Object.assign({}, o, { cwd }));
+    let ok = false;
+    let detail = '';
+    if (r.code !== 0) detail = `exit ${r.code}, expected 0; stderr: ${r.stderr.trim()}`;
+    else if (!d || d.decision !== 'deny' || typeof d.reason !== 'string') detail = 'expected deny JSON';
+    else if (!d.reason.startsWith(o.start)) detail = `reason should start with ${JSON.stringify(o.start)}; got ${JSON.stringify(d.reason)}`;
+    else {
+      const e = check(d.reason.replace(/^[^`]*`[^`]*`/, ''));
+      ok = e === true;
+      detail = ok ? '' : e;
+    }
+    report(id, label, ok, detail, r.stdout);
+  };
+  const has = (...f) => (t) => f.every((s) => t.includes(s)) || `the advice lacks ${JSON.stringify(f.filter((s) => !t.includes(s)))}: ${t}`;
+  const none = (...f) => (t) => f.every((s) => !t.includes(s)) || `the advice holds ${JSON.stringify(f.filter((s) => t.includes(s)))}: ${t}`;
+  const all = (...cs) => (t) => { for (const c of cs) { const e = c(t); if (e !== true) return e; } return true; };
+  const ASKS = ['ask the user', 'ask the owner'];
+  const LEVELS = ['strict', 'balanced', 'broad'];
+  // The floor's two forms: strict and balanced name the owner; broad names no one to ask.
+  const floorForm = (lv) => (lv === 'broad' ? all(has('No agent lifts this'), none(...ASKS)) : has('No agent lifts this', 'ask the owner'));
+  const PUSHCFG = HATCHERY_POLICY.git.push;
+
+  // GW21: the floor, each named rule at strict, balanced and broad: the floor sentence, the owner asked at strict and
+  // balanced and no one at broad, and the rule's own fix path.
+  const FLOOR = [
+    ['rule 1 force push', 'git push --force origin main', 'pusher', PREFIX[1], 'integrate', undefined],
+    ['rule 1 lease outside the list', 'git push --force-with-lease origin main', 'pusher', PREFIX[1], 'task/*', { push: Object.assign({}, PUSHCFG, { forceWithLease: ['task/*'] }) }],
+    ['rule 2 remote deletion', 'git push origin --delete old', 'pusher', PREFIX[2], 'leave the ref', undefined],
+    ['rule 12 history rewrite', 'git update-ref -d refs/heads/x', null, PREFIX[12], 'new commit', undefined],
+    ['rule 13 hooks bypass', 'git commit --no-verify -m x', 'runner', PREFIX[13], 'fix what the hook reports', undefined],
+    ['rule 14 hooks path', 'git -c core.hooksPath=/x status', null, PREFIX[14], 'without that setting', undefined],
+    ['rule 15 alias', 'git -c alias.x=y status', null, PREFIX[15], 'run the git command itself', undefined],
+    ['rule 19 command word', 'git status; $X', null, PREFIX[19], 'by name', undefined],
+    ['rule 19 unseen subcommand', 'git $SUB log', null, PREFIX[19], 'by name', undefined],
+  ];
+  for (const [name, command, agent, prefix, fix, g] of FLOOR) {
+    for (const lv of LEVELS) {
+      const o = { agent, policy: gwPol(lv, g), start: pre(prefix) };
+      gwCase('GW21', `${name} at ${lv}: the floor sentence, ${lv === 'broad' ? 'no one asked' : 'the owner asked'}`, command, o, floorForm(lv));
+      gwCase('GW21', `${name} at ${lv}: the advice keeps its way on (${fix})`, command, o, has(fix));
+    }
+  }
+  // A malformed policy has no level: the first form (the owner asked) whatever else is set.
+  const badPolicy = scratchPolicy('gw-p9-malformed', '{ not json');
+  gwCase('GW21', 'a malformed policy file: the floor sentence with the owner asked', 'git status', { policy: badPolicy, start: `git-guard: ${PREFIX.policy}` }, has('No agent lifts this', 'ask the owner'));
+
+  // GW22: at broad no advice of the guard says to ask (A8); the rule's other way on stays; strict and balanced keep today's.
+  const mainNoPush = { push: Object.assign({}, PUSHCFG, { mainSession: false }) };
+  const NOASK = [
+    ['rule 3 the main session', 'git push origin main', null, PREFIX[3], 'main session', mainNoPush],
+    ['rule 10 interactive rebase', 'git rebase -i HEAD~2', null, PREFIX[10], 'non-interactive rebase', undefined],
+    ['rule 11 stash drop', 'git stash drop', null, PREFIX[11], 'git stash pop', undefined],
+    ['rule 18 forced branch reset', 'git checkout -B main', null, PREFIX[18], 'new branch', undefined],
+    ['rule 20 the scan error', 'git push nosuch main', 'pusher', SCAN_ERROR, 'privacy-scan.js', undefined],
+  ];
+  for (const [name, command, agent, prefix, way, g] of NOASK) {
+    const o = (lv) => ({ agent, policy: gwPol(lv, g), start: pre(prefix) });
+    gwCase('GW22', `${name} at broad: neither the user nor the owner is asked`, command, o('broad'), none(...ASKS));
+    gwCase('GW22', `${name} at broad: the other way on stays (${way})`, command, o('broad'), has(way));
+    if (name !== 'rule 3 the main session') gwCase('GW22', `${name} at balanced: today's sentence, the user asked`, command, o('balanced'), has('ask the user'));
+    gwCase('GW22', `${name} at strict: today's sentence, the user asked`, command, o('strict'), has('ask the user'));
+  }
+  gwCase('GW22', 'rule 3 the main session at balanced: today\'s sentence, the user asked', 'git push origin main', { policy: gwPol('balanced', mainNoPush), start: pre(PREFIX[3]) }, has('ask the user'));
+  gwCase('GW22', 'rule 1 lease outside the list at broad: the list stays, no one is asked', 'git push --force-with-lease origin main',
+    { agent: 'pusher', policy: gwPol('broad', { push: Object.assign({}, PUSHCFG, { forceWithLease: ['task/*'] }) }), start: pre(PREFIX[1]) }, all(has('task/*'), none(...ASKS)));
+  // Rules 5 to 9, 16 and 17 where 2(d) is asked and fails on the state: the why's advice replaces theirs, with no ask.
+  const STATE = [
+    [5, 'git reset --hard', 'commit or stash'],
+    [6, 'git clean -fd', '-n'],
+    [7, 'git checkout -- .', 'commit or stash'],
+    [8, 'git restore .', 'commit or stash'],
+    [9, 'git branch -D topic', 'push or merge'],
+    [16, 'git switch -f main', 'commit or stash'],
+    [17, (f) => `git worktree remove --force ${f.wt}`, 'in that worktree'],
+  ];
+  const stateCmd = (c) => (typeof c === 'function' ? c(dirty()) : c);
+  for (const [n, c] of STATE) {
+    for (const lv of ['balanced', 'broad']) {
+      const id = nid('GW22');
+      if (!selected(id)) continue;
+      const f = dirty();
+      const { r, d } = gwRun(stateCmd(c), { cwd: f.dir, policy: gwPol(lv) });
+      const e = d && typeof d.reason === 'string' && d.reason.startsWith(pre(PREFIX[n])) ? none(...ASKS)(d.reason.replace(/^[^`]*`[^`]*`/, '')) : `not refused by rule ${n}: ${r.stdout || r.stderr}`;
+      report(id, `rule ${n} at ${lv}, the state at stake: neither the user nor the owner is asked`, e === true, e, r.stdout);
+    }
+    const id = nid('GW22');
+    // Rule 8's own advice has never asked anyone, so there is no clause to keep at strict.
+    if (n !== 8 && selected(id)) {
+      const { r, d } = gwRun(stateCmd(c), { cwd: dirty().dir, policy: STRICT_POLICY });
+      const e = d && typeof d.reason === 'string' && d.reason.startsWith(pre(PREFIX[n])) ? has('ask the user')(d.reason.replace(/^[^`]*`[^`]*`/, '')) : `not refused by rule ${n}: ${r.stdout || r.stderr}`;
+      report(id, `rule ${n} at strict: today's sentence, the user asked`, e === true, e, r.stdout);
+    }
+  }
+
+  // GW23: test 2(d) by why, at balanced and broad, in place of the rule's own advice.
+  const D2 = (lv) => ({ cwd: () => dirty().dir, policy: gwPol(lv), start: pre(PREFIX[5]) });
+  for (const lv of ['balanced', 'broad']) {
+    gwCase('GW23', `why words at ${lv}: write the words the row lists, and a -C value as an absolute path`, 'git reset --hard $X', D2(lv), has('-C', 'absolute path'));
+    gwCase('GW23', `why line at ${lv}: run it on a line of its own`, 'echo hi && git reset --hard', D2(lv), has('line of its own'));
+    gwCase('GW23', `why probe at ${lv}: git could not answer here, run it from the repository's directory`, 'git -C ./no-such-dir reset --hard', D2(lv), has('directory'));
+    for (const [n, c, frag] of STATE) {
+      gwCase('GW23', `why state at ${lv}, rule ${n}: names what to do first (${frag})`, c, Object.assign({}, D2(lv), { start: pre(PREFIX[n]) }), has(frag));
+    }
+    // A reset that moves the branch, on a clean tree: the commit it leaves is held by no other ref.
+    gwCase('GW23', `why state at ${lv}, rule 5, a reset that moves the branch on a clean tree: another ref must hold its commits`,
+      'git reset --hard HEAD~1', Object.assign({}, D2(lv), { cwd: moves }), all(has('another ref must hold its commits'), none(...ASKS, 'commit or stash')));
+  }
+  // The review of the build (1-4): the advice fits the input, a branch that does not exist and a worktree path with ..
+  gwCase('GW23', 'why state at broad, rule 9, a branch that does not exist: the advice says it may not exist', 'git branch -D nosuch',
+    Object.assign({}, D2('broad'), { start: pre(PREFIX[9]) }), has('does not exist'));
+  gwCase('GW23', 'why words at broad, rule 17, a worktree path with ..: the advice names the path and its .. segment', 'git worktree remove --force ../w',
+    Object.assign({}, D2('broad'), { start: pre(PREFIX[17]) }), has('worktree\'s path', 'no .. segment'));
+
+  // GW24: test 2(f) by why, rules 14 and 15, in the floor's form with the fix by why.
+  const cfgCases = [
+    ['words', (d) => 'GIT_CONFIG_GLOBAL=./t.cfg git status', PREFIX[14], 'absolute path'],
+    ['line', (d) => `GIT_CONFIG_GLOBAL=${d}/ok.cfg git status | cat`, PREFIX[14], 'one git command'],
+    ['state (a hooks path)', (d) => `GIT_CONFIG_GLOBAL=${d}/hp.cfg git status`, PREFIX[14], 'hooks path'],
+    ['probe (no such file)', (d) => `GIT_CONFIG_GLOBAL=${d}/none.cfg git status`, PREFIX[14], 'directory'],
+    ['state (an alias)', (d) => `GIT_CONFIG_GLOBAL=${d}/al.cfg git status`, PREFIX[15], 'the scope it stands in for'],
+  ];
+  for (const [why, mk, prefix, frag] of cfgCases) {
+    for (const lv of ['balanced', 'broad']) {
+      const o = { policy: gwPol(lv), start: pre(prefix) };
+      const command = () => mk(cfgDir());
+      const id1 = nid('GW24');
+      if (selected(id1)) {
+        const { r, d } = gwRun(command(), o);
+        const adv = d && typeof d.reason === 'string' && d.reason.startsWith(o.start) ? d.reason.replace(/^[^`]*`[^`]*`/, '') : null;
+        const e = adv === null ? `not refused by rule ${prefix}: ${r.stdout || r.stderr}` : floorForm(lv)(adv);
+        report(id1, `rule ${prefix === PREFIX[14] ? 14 : 15}, why ${why} at ${lv}: the floor sentence, ${lv === 'broad' ? 'no one asked' : 'the owner asked'}`, e === true, e, r.stdout);
+      }
+      const id2 = nid('GW24');
+      if (selected(id2)) {
+        const { r, d } = gwRun(command(), o);
+        const adv = d && typeof d.reason === 'string' && d.reason.startsWith(o.start) ? d.reason.replace(/^[^`]*`[^`]*`/, '') : null;
+        const e = adv === null ? `not refused by rule ${prefix}: ${r.stdout || r.stderr}` : has(frag)(adv);
+        report(id2, `rule ${prefix === PREFIX[14] ? 14 : 15}, why ${why} at ${lv}: the fix names its why (${frag})`, e === true, e, r.stdout);
+      }
+    }
+  }
+
+  // GW25: test 2(b) by part, at balanced and broad, in place of "fetch is not a read-only command"; strict, and a
+  // level that cannot be read, keep today's sentence.
+  const TODAY_FETCH = 'fetch is not a read-only command';
+  const PARTS = [
+    ['part 1, a refspec', 'git fetch origin a:b && git push origin main', () => repoMain, 'refspec'],
+    ['part 1, an option that runs a program', 'git fetch --upload-pack=x origin && git push origin main', () => repoMain, 'option'],
+    ['part 2, a fetch config that writes outside refs/remotes/', 'git fetch origin && git push origin main', fetchCfg, 'refs/remotes/'],
+    ['part 3, a push that sends tags', 'git fetch origin && git push --tags origin', () => repoMain, 'current branch'],
+  ];
+  for (const [name, command, cwd, frag] of PARTS) {
+    for (const lv of ['balanced', 'broad']) {
+      const o = { agent: 'pusher', cwd, policy: gwPol(lv), start: pre(PREFIX[20]) };
+      gwCase('GW25', `${name} at ${lv}: the sentence names the part (${frag})`, command, o, has(frag));
+      gwCase('GW25', `${name} at ${lv}: no longer says fetch is not a read-only command`, command, o, none(TODAY_FETCH));
+    }
+    gwCase('GW25', `${name} at strict: today's sentence`, command, { agent: 'pusher', cwd, policy: gwPol('strict'), start: pre(PREFIX[20]) }, has(TODAY_FETCH));
+  }
+  const A = 'git fetch origin a:b && git push origin main';
+  gwCase('GW25', 'part 1 where the pushed repository\'s level cannot be read (a malformed policy file there): today\'s sentence',
+    A, { agent: 'pusher', cwd: pushedBad, policy: gwPol('balanced'), start: pre(PREFIX[20]) }, has(TODAY_FETCH));
+  gwCase('GW25', 'part 1 where the pushed repository is strict under a balanced guard: today\'s sentence',
+    A, { agent: 'pusher', cwd: pushedStrict, policy: gwPol('balanced'), start: pre(PREFIX[20]) }, has(TODAY_FETCH));
+  gwCase('GW25', 'part 1 where the pushed repository is broad under a strict guard: the sentence names the part',
+    A, { agent: 'pusher', cwd: pushedBroad, policy: gwPol('strict'), start: pre(PREFIX[20]) }, all(has('refspec'), none(TODAY_FETCH)));
+  // The review of the build: part 1 names a redirection or a pipe (1-1); part 3 fits a send-pack (1-3).
+  for (const c of ['git fetch origin | sh && git push origin main', 'git fetch origin > x.txt && git push origin main']) {
+    gwCase('GW25', `part 1, ${c.includes('|') ? 'a pipe' : 'a redirection'} at balanced: the sentence names its output and the pipe`, c,
+      { agent: 'pusher', cwd: () => repoMain, policy: gwPol('balanced'), start: pre(PREFIX[20]) }, all(has('its output goes to a file or into a command', 'redirection or pipe'), none(TODAY_FETCH)));
+  }
+  gwCase('GW25', 'part 3, a send-pack at balanced: the sentence says a send-pack is not read', 'git fetch origin && git send-pack origin main',
+    { agent: 'pusher', cwd: () => repoMain, policy: gwPol('balanced'), start: pre(PREFIX[20]) }, all(has('a send-pack never is', 'line of its own'), none(TODAY_FETCH)));
+
+  // GW26: rule 4's label for an integration (item 6): pull, merge and rebase by a caller that may not integrate.
+  for (const c of ['git pull', 'git merge topic', 'git rebase main']) {
+    gwCase('GW26', `${c} by a pusher: the prefix is integration not permitted for this caller`, c, { agent: 'pusher', policy: POLICIES.hatchery, start: pre('integration not permitted for this caller') }, has('policy.json'));
+  }
+  gwCase('GW26', 'git commit by a pusher keeps the commit prefix', 'git commit -m x', { agent: 'pusher', policy: POLICIES.hatchery, start: pre(PREFIX[4]) }, has('policy.json'));
+  gwCase('GW26', 'git cherry-pick by a pusher keeps the commit prefix', 'git cherry-pick x', { agent: 'pusher', policy: POLICIES.hatchery, start: pre(PREFIX[4]) }, has('policy.json'));
+  // The review of the build (1-7): the held reading quotes the integration label too.
+  gwCase('GW26', 'a pull held in a shell the guard cannot see, by a pusher: the held reading names integration', "$SHELL -c 'git pull'",
+    { agent: 'pusher', policy: POLICIES.hatchery, start: pre(PREFIX[19]) }, has('(integration not permitted for this caller)'));
+
+  // GL56: a failed 2(b) logs exactly as before: one refused line, rule 20, test shared, why subcommand, sub fetch, the
+  // keys of the strict line, and the part named nowhere in it.
+  const glDir56 = path.join(scratch, 'gw-p9-log');
+  fs.mkdirSync(glDir56, { recursive: true });
+  let gl56 = 0;
+  const logLines = (command, lv, cwd) => {
+    const f = path.join(glDir56, `l${++gl56}.jsonl`);
+    gwRun(command, { agent: 'pusher', cwd, policy: gwPol(lv), log: f });
+    try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (_) { return null; }
+  };
+  for (const [name, command, cwd] of PARTS) {
+    const id = nid('GL56');
+    if (!selected(id)) continue;
+    const c = cwd();
+    const a = logLines(command, 'balanced', c);
+    const s = logLines(command, 'strict', c);
+    const e = a && a[0];
+    const want = 'caller dialect hash hook outcome rule sub t test why';
+    const strip = (x) => JSON.stringify(Object.assign({}, x, { t: undefined }));
+    const ok = Boolean(a && s && a.length === 1 && s.length === 1 && e.rule === 20 && e.test === 'shared' && e.why === 'subcommand' && e.sub === 'fetch' &&
+      e.outcome === 'refused' && Object.keys(e).sort().join(' ') === want && strip(a[0]) === strip(s[0]));
+    report(id, `${name}: the refused line is the strict line (rule 20, shared, subcommand, fetch), no key added`, ok, `balanced ${JSON.stringify(a)}; strict ${JSON.stringify(s)}`);
+  }
 }
 
 // The deny log (sibling 5): one line per deny with its rule and test, none per allow, an unwritable
@@ -2986,6 +3282,9 @@ for (const [n, command, agent, cwd, want] of GP) {
       Rn('env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name git status', 14, 'env NAME=value, a key the clause does not read (1-5)');
       Q('export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name; git status', 'an exported key the clause reads (1-5)');
     }
+    // ADR 0039 P9 part 1, review 1-2 (added last, so no earlier GO id moves): a reset that moves the branch off a
+    // commit no ref holds has its own advice, and its log why is state.
+    whyCase('reset --hard HEAD~1 with an unpushed commit no ref holds', 'git reset --hard HEAD~1', FP1.dir, 5, 'clean-tree', 'state');
   }
 
   // notePass with a test name it does not know throws, which the hook turns into exit 2 (a block).

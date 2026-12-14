@@ -285,6 +285,9 @@ outgoing commits`; an error or throw, `cannot scan the outgoing commits`. Advice
 
 - Shared line: `The push shares its line with <the other command>, which can change what the push
   sends (<why>); the scan reads only commits that exist when it runs. Run the push on a line of its own.`
+  Where test 2(b) of ADR 0039 was asked at the pushed repository's level and a part failed, `<why>`
+  and the last sentence say which part failed and what to drop or change, in place of `fetch is not
+  a read-only command` (hook specs row 20); strict, and a level that cannot be read, keep that.
 - Hits: `<n> hits, the first three: <where> (<class>: <match>); ... Fix: write ~, <repo>, a role
   or a placeholder and fold the edit into the unpushed commit (amend, or reset --soft and one new
   commit). A false positive is the owner's: ask the user, then an entry in privacy.allow (a
@@ -316,7 +319,8 @@ outgoing commits`; an error or throw, `cannot scan the outgoing commits`. Advice
 - Error or throw: `The scan could not read what this push sends (<reason>); no push leaves
   without it. Run node .claude/hooks/privacy-scan.js by hand and read its cannot line; fix the
   repository state (a commit on the branch, a configured remote, a readable never, allow or
-  identities file) or ask the user. ADR 0018.`
+  identities file) or ask the user. ADR 0018.` At broad, by the guard's own level, it ends at the
+  repository state, without `or ask the user` (ADR 0039 contract, section 6).
 
 The scan result is cached per (repository, refs, remote, level, pairs-nothing) within one guard
 run. Rule 20 hands the scan the pushed repository's level and one mark, that the push pairs

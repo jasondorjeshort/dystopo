@@ -655,14 +655,38 @@ const SHARED_WHY = {
   arguments: () => 'its arguments cannot be seen',
   expansion: () => 'its command word is an expansion',
 };
+// Test 2(b) asked and failed (ADR 0039 contract, section 8 item 9): the part that failed, in place of
+// "fetch is not a read-only command", and what to drop or change. The log line does not change.
+const FETCH_PART = {
+  1: { why: 'the fetch names a refspec or URL with ":", or an option or variable that can write a branch or run a program, ' +
+    'or its output goes to a file or into a command',
+    fix: 'Drop that word, redirection or pipe from the fetch, or run the push on a line of its own.' },
+  2: { why: 'this repository\'s fetch config can write outside refs/remotes/ and refs/tags/, or could not be read',
+    fix: 'Run the push on a line of its own.' },
+  3: { why: 'a fetch beside a push is read-only only when the push sends the current branch or branches it names, and no tags; ' +
+    'this one sends more, or could not be read so (a send-pack never is)',
+    fix: 'Run the push on a line of its own, or push the current branch or existing branches it names, with no tags.' },
+};
 const clipTo = (t, n) => (t.length > n ? `${t.slice(0, n)}...` : t);
-const sharedLine = (c) => `The push shares its line with \`${clipTo(c.text, 80)}\`, which can change what the push sends ` +
-  `(${SHARED_WHY[c.why](c)}); the scan reads only commits that exist when it runs. Run the push on a line of its own.`;
+// part: the part of test 2(b) that failed, when the test was asked at the pushed repository's level; else
+// the sentence is the one the line gets without the test.
+const sharedLine = (c, part) => `The push shares its line with \`${clipTo(c.text, 80)}\`, which can change what the push sends ` +
+  `(${FETCH_PART[part] ? FETCH_PART[part].why : SHARED_WHY[c.why](c)}); the scan reads only commits that exist when it runs. ` +
+  `${FETCH_PART[part] ? FETCH_PART[part].fix : 'Run the push on a line of its own.'}`;
+// Who is asked (ADR 0039 contract, section 6). At broad no advice of the guard says to ask: the broad
+// question promises "you are never asked" (the owner, 2026-12-11). The level is the guard's own
+// (git.refusals of the policy it loaded), in the as-if and held readings too; a malformed policy has none.
+const atBroad = (ctx) => Boolean(ctx) && ctx.policy.git.refusals === 'broad';
+// The floor's two forms: <what>. No agent lifts this; [ask the owner, who runs it from a terminal, or] <fix>.
+const floor = (what, fix, ctx) => `${what}. No agent lifts this; ${atBroad(ctx) ? '' : 'ask the owner, who runs it from a terminal, or '}${fix}.`;
+// A rule's own advice with its asking clause, dropped at broad (A8): asked ends the sentence at strict and
+// balanced, and the sentence ends without it at broad.
+const orAsk = (ctx, text, asked) => `${text}${atBroad(ctx) ? '.' : asked}`;
 // Rule 20's error path has a prefix of its own; a hit and a shared line keep the rule's.
 const SCAN_ERROR = 'cannot scan the outgoing commits';
-const scanFailed = (reason) => `The scan could not read what this push sends (${reason}); no push leaves without it. ` +
-  'Run node .claude/hooks/privacy-scan.js by hand and read its cannot line; fix the repository state (a commit on the ' +
-  'branch, a configured remote, a readable never, allow or identities file) or ask the user. ADR 0018.';
+const scanFailed = (reason, ctx) => `The scan could not read what this push sends (${reason}); no push leaves without it. ` +
+  'Run node .claude/hooks/privacy-scan.js by hand and read its cannot line; ' +
+  `${orAsk(ctx, 'fix the repository state (a commit on the branch, a configured remote, a readable never, allow or identities file)', ' or ask the user.')} ADR 0018.`;
 
 // Read-only for rule 20 (sibling 3.3): a closed list of subcommands, and a closed test of what makes
 // one of them run a program or write a file. A new git command is not read-only until listed here.
@@ -822,14 +846,15 @@ function pushSendsBranches(scan, inv, g) {
   return true;
 }
 // Parts 2 and 3 for a push whose company test 2(b) changes: every fetch part 1 accepted has a clean
-// repository, and the push sends only branches. g: the push's scan context.
-function fetchTestHolds(scan, push, g, ctx) {
+// repository, and the push sends only branches. g: the push's scan context. 0 when both hold, else the
+// part that failed (2 or 3), for the advice (sharedLine).
+function fetchTestFailed(scan, push, g, ctx) {
   for (const f of ctx.acceptedFetches(push)) {
     const k = JSON.stringify([f.dir, f.globals, f.leadEnv || {}, f.shellEnv || {}]);
     if (!ctx.fetchRepos.has(k)) ctx.fetchRepos.set(k, fetchRepoWrites(f));
-    if (ctx.fetchRepos.get(k)) return false;
+    if (ctx.fetchRepos.get(k)) return 2;
   }
-  return pushSendsBranches(scan, push, g);
+  return pushSendsBranches(scan, push, g) ? 0 : 3;
 }
 // One git word in one command is one command, however many ways its options read.
 const wordKey = (i) => `${i.seq}\0${i.at === undefined ? i.sub : i.at}`;
@@ -927,7 +952,15 @@ function listsReplaceRefs(args, opaque) {
 const HOOKS_KEY = /^core\.hookspath(=|$)/i;
 const INCLUDE_KEY = /^include(if\..*)?\.path(=|$)|^include\./i;
 const ALIAS_KEY = /^alias\./i;
-const ALIAS_ADVICE = 'An alias can wrap any command, so agents do not define one; run the git command itself.';
+const ALIAS_WHAT = 'An alias can wrap any command, so agents do not define one';
+// Test 2(f) asked and failed (rules 14 and 15): the floor's form, with a note on the cause and the fix by why.
+const CFG_WHY = {
+  words: { note: '', fix: 'name the file by an absolute path or the null device, written out on the line' },
+  line: { note: '', fix: 'run one git command under the variable, and no push' },
+  state: { note: ' (the file, or the scope it stands in for, sets a hooks path, an include, a hook or an alias)', fix: 'run the command without that setting' },
+  probe: { note: ' (the file or git could not answer the check here)', fix: 'name a readable file and run it from the repository\'s directory' },
+};
+const cfgFileAdvice = (what, why, ctx) => floor(`${what}${CFG_WHY[why].note}`, CFG_WHY[why].fix, ctx);
 
 // ---------- Tests 2(d) and 2(e) of ADR 0039 (contract, sections 2(d) and 2(e)) ----------
 // Both are asked at balanced and broad, the level being the guard's own (git.refusals of the policy it
@@ -1161,8 +1194,9 @@ function unsureWords(inv, keep) {
 }
 // null when test 2(d) accepts the invocation, else why not: 'words' (part 1, a -C value that fails the
 // path test, or words outside the command's row), 'line' (part 2, or a directory change outside part 3's
-// form), 'state' (a probe answered and something is at stake) or 'probe' (a probe could not run, or gave
-// output the test cannot read).
+// form), 'state' (a probe answered and something is at stake; 'moves' for a reset that may move the branch
+// whose commit no other ref holds, logged as state) or 'probe' (a probe could not run, or gave output the
+// test cannot read).
 function discardWhy(inv, ctx) {
   const cmd = inv.cmd;
   // Part 1, the invocation's own words: on the line itself (held text refuses), its git word opening its
@@ -1217,11 +1251,36 @@ function discardWhy(inv, ctx) {
   let aside = [];
   if (b.status === 0 && b.out.trim().startsWith('refs/')) aside = [b.out.trim()];
   else if (!(b.status === 1 && b.out === '')) return 'probe';
-  return heldWhy(dir, c.commit, aside);
+  // 'moves': state, whose advice says another ref must hold the commits (discarding logs it as state).
+  const h = heldWhy(dir, c.commit, aside);
+  return h === 'state' ? 'moves' : h;
 }
+// Test 2(d) asked and failed (rules 5 to 9, 16 and 17, at balanced and broad): the advice by the line's why,
+// in place of the rule's own, with no ask (ADR 0039 contract, section 8 item 9). state is what is at stake,
+// by rule; moves is a reset that may move the branch over a clean tree.
+const STATE_FIX = {
+  5: 'There is work here the reset would discard: commit or stash it first',
+  6: 'There are files here it would delete: list them with git clean -n, then delete the named files',
+  7: 'There are edits here it would discard: commit or stash them first',
+  8: 'There are edits here it would discard: commit or stash them first',
+  9: 'The branch holds commits no other ref holds, or does not exist: push or merge the branch first, or use git branch -d',
+  16: 'There are edits here it would discard: commit or stash them first',
+  17: 'The worktree holds work it would delete (or is locked, or the path names no one linked worktree): commit or stash in that worktree, then remove it without --force',
+};
+const discardAdvice = (n, why) => ({
+  words: 'The check that lets it run reads the command in its plain forms only: write it with the words the rule\'s row ' +
+    'of the hook specs lists, and a -C value or a worktree\'s path as an absolute path with no .. segment.',
+  line: 'The check reads the state the command acts on only when nothing else on the line comes between: run it on a ' +
+    'line of its own, after cd <absolute path> && or with -C.',
+  state: `${STATE_FIX[n]}.`,
+  moves: 'A reset that moves the branch leaves its commits behind: another ref must hold its commits (a new branch or a ' +
+    'tag on them) before it runs.',
+  probe: 'Git could not answer the check here: run it from the repository\'s directory.',
+}[why]);
 // A rule of 5 to 9, 16, 17 that would refuse: true (refuse as the rule does) when the test is not asked,
 // false when it accepts the command (and a pass line is noted, one per git word whichever rules accept it:
-// checkout -f -- . is rule 7's), else the rule's own refusal with test and why for the log line.
+// checkout -f -- . is rule 7's), else the refusal with the advice by why (discardAdvice) and test and why
+// for the log line.
 function discarding(n, inv, ctx) {
   if (!factsAsked(ctx)) return true;
   const key = wordKey(inv);
@@ -1232,7 +1291,7 @@ function discarding(n, inv, ctx) {
     if (!ctx.discardPassed.has(key)) { ctx.discardPassed.add(key); notePass(ctx, n, test, inv.sub); }
     return false;
   }
-  return { advice: RULES.find((r) => r.n === n).advice, log: { test, why } };
+  return { advice: discardAdvice(n, why), log: { test, why: why === 'moves' ? 'state' : why } };
 }
 
 // Test 2(e): config reads (rule 19's opaque-argument refusal of config). Git takes a read form as the
@@ -1448,39 +1507,47 @@ const configFileTest = (ctx) => {
 
 // Ordered rules. test(inv, ctx) returns false to pass, true to deny with the rule's advice, a string
 // to deny with that advice instead, or { advice, prefix, log } (prefix replaces the rule's; log adds
-// fields to the deny log's line). ctx: { agent, policy, envConfig, cfgNamed, company, passes, ... } (company(push):
+// fields to the deny log's line). advice is a function of ctx (adviceOf): the floor's form and the
+// asking clause go by the guard's level. ctx: { agent, policy, envConfig, cfgNamed, company, passes, ... } (company(push):
 // what else on the line can change what that push sends, for rule 20, or null; passes: where
 // notePass records a test that accepted part of the line, or undefined).
+const adviceOf = (rule, ctx) => (typeof rule.advice === 'function' ? rule.advice(ctx) : rule.advice);
+const FORCE_FIX = 'integrate the remote changes and push normally';
+const REF_FIX = 'leave the ref and report it';
 const RULES = [
   {
     n: 1, prefix: 'force push',
-    advice: 'The project does not force-push; integrate the remote changes and push normally, or ask the user.',
-    test: (inv, { policy }) => {
+    advice: (ctx) => floor('The project does not force-push', FORCE_FIX, ctx),
+    test: (inv, ctx) => {
       if (!isPush(inv.sub)) return false;
       if (inv.args.some(isPlainForce)) return true;
       if (!inv.args.some(isLease)) return false;
-      const ok = policy.git.push.forceWithLease;
+      const ok = ctx.policy.git.push.forceWithLease;
       if (ok.length === 0 || inv.sub !== 'push') return true;
-      return within(pushTargets(inv), ok) ? false : `--force-with-lease is allowed only onto branches matching ${ok.join(', ')}; ask the user for anything else.`;
+      return within(pushTargets(inv), ok) ? false : floor(`--force-with-lease is allowed only onto branches matching ${ok.join(', ')}`, FORCE_FIX, ctx);
     },
   },
   {
     n: 2, prefix: 'remote branch deletion',
-    advice: 'Deleting or mirroring remote refs is for the user; ask the user to do it.',
+    advice: (ctx) => floor('Deleting or mirroring remote refs is not an agent\'s step', REF_FIX, ctx),
     test: (inv, ctx) => {
       if (!isPush(inv.sub)) return false;
       if (has(inv.args, '--mirror', '--prune')) return true;
       const dels = pushDeletions(inv);
       if (dels.length === 0 && !has(inv.args, '--delete', '-d')) return false;
-      return deletable(dels, inv.dir, ctx);
+      const d = deletable(dels, inv.dir, ctx);
+      return typeof d === 'string' ? floor(d.replace(/\.$/, ''), REF_FIX, ctx) : d;
     },
   },
   {
     n: 3, prefix: 'push not permitted for this caller',
-    test: (inv, { agent, policy }) => {
+    test: (inv, ctx) => {
+      const { agent, policy } = ctx;
       if (!isPush(inv.sub)) return false;
       const p = policy.git.push;
-      if (agent === null) return p.mainSession ? false : 'Under .claude/hooks/policy.json the main session does not push; ask the user.';
+      if (agent === null) {
+        return p.mainSession ? false : `Under .claude/hooks/policy.json the main session does not push; ${atBroad(ctx) ? `the subagents that push are: ${listOf(p.subagents)}.` : 'ask the user.'}`;
+      }
       if (!mayAct(p.subagents, agent)) return `Under .claude/hooks/policy.json the subagents that push are: ${listOf(p.subagents)}. Leave the work committed and report.`;
       if (p.branches.includes('*') || within(pushTargets(inv), p.branches)) return false;
       return `Subagents push only branches matching ${p.branches.join(', ')}; tags and other branches go through the main session.`;
@@ -1502,30 +1569,37 @@ const RULES = [
       // section); strict runs no test, and a level that cannot be read keeps the refusal. Part 1 is
       // the loose reading (notReadOnly); parts 2 and 3 run after the level is read. Any part failing
       // leaves the company as the strict reading sees it, so the refusal and its log line are the
-      // ones the line gets without the test, and the scan does not run.
+      // ones the line gets without the test, and the scan does not run. The advice names the part
+      // that failed (part); when part 1 fails the level is read for that alone, and a level that
+      // cannot be read, or strict, keeps the sentence the line gets without the test.
       let known;
       let fetchPassed = false;
+      let part = 0;
       if (c) {
         const loose = ctx.company(inv, true);
-        if (!loose || loose.at !== c.at) {
-          let holds = false;
+        const changes = !loose || loose.at !== c.at;
+        // Part 1 failed: the company is a fetch that only its own words keep from read-only (fetchWrites, or
+        // the list's option, variable, redirection and pipe tests).
+        const part1 = !changes && c.why === 'subcommand' && c.sub === 'fetch' && ['subcommand', 'option'].includes(loose.why);
+        if (changes || part1) {
+          let failed = -1;
           try {
             const scan = require('./privacy-scan');
             known = pushedPolicy(scan, inv, ctx.policy);
             if (known.error) known = undefined; // the level cannot be read: the refusal stands
-            else if (known.pr.refusals !== 'strict') holds = fetchTestHolds(scan, inv, known.g, ctx);
-          } catch (_) { known = undefined; holds = false; }
-          if (holds) { c = loose; fetchPassed = !loose; }
+            else if (known.pr.refusals !== 'strict') failed = part1 ? 1 : fetchTestFailed(scan, inv, known.g, ctx);
+          } catch (_) { known = undefined; failed = -1; }
+          if (failed === 0) { c = loose; fetchPassed = !loose; } else if (failed > 0) part = failed;
         }
       }
-      if (c) return { advice: sharedLine(c), log: Object.assign({ test: 'shared', why: c.why }, c.sub ? { sub: c.sub } : {}) };
+      if (c) return { advice: sharedLine(c, part), log: Object.assign({ test: 'shared', why: c.why }, c.sub ? { sub: c.sub } : {}) };
       let s;
       try {
         s = privacyCheck(require('./privacy-scan'), inv, ctx.policy, known, !plainPush(inv, ctx, fetchPassed));
       } catch (e) {
-        return { prefix: SCAN_ERROR, advice: scanFailed(`the scan failed: ${String(e && e.message ? e.message : e).split('\n')[0]}`), log: { test: 'error' } };
+        return { prefix: SCAN_ERROR, advice: scanFailed(`the scan failed: ${String(e && e.message ? e.message : e).split('\n')[0]}`, ctx), log: { test: 'error' } };
       }
-      if (s.error) return { prefix: SCAN_ERROR, advice: scanFailed(`cannot ${s.error}`), log: { test: 'error' } };
+      if (s.error) return { prefix: SCAN_ERROR, advice: scanFailed(`cannot ${s.error}`, ctx), log: { test: 'error' } };
       if (s.hits.length === 0) {
         // The push is allowed by this rule. Rule 20 never runs in the hypothetical readings
         // (asIfRefusal and heldCommandRefusal skip it), and the hook writes ctx.passes only when the
@@ -1562,28 +1636,34 @@ const RULES = [
     test: (inv, { agent, policy }) => {
       if (!COMMIT_SUBS.has(inv.sub) || agent === null || has(inv.args, '--abort', '--quit')) return false;
       // pull, merge and rebase are judged by git.integrate, each key it leaves null by git.commit's;
-      // the wording is the base's until the project sets the deciding key apart.
+      // the wording is the base's until the project sets the deciding key apart. A refused integration
+      // has a label of its own (ADR 0039 contract, section 8 item 9; A9).
       const g = policy.git;
       const integrating = INTEGRATE_SUBS.has(inv.sub);
+      const integration = (advice) => ({ prefix: 'integration not permitted for this caller', advice });
       const limits = integrateLimits(g);
       const c = integrating ? limits : g.commit;
       const whoApart = g.integrate.subagents !== null;
       if (!mayAct(c.subagents, agent)) {
         if (integrating && whoApart) {
-          return `Under .claude/hooks/policy.json the subagents that pull, merge or rebase (git.integrate) are: ${listOf(c.subagents)}. Leave the integration to the main session and report.`;
+          return integration(`Under .claude/hooks/policy.json the subagents that pull, merge or rebase (git.integrate) are: ${listOf(c.subagents)}. Leave the integration to the main session and report.`);
         }
-        return `Under .claude/hooks/policy.json the subagents that make commits (${whoApart ? 'commit, cherry-pick, revert, am, replay' : 'commit, merge, pull, cherry-pick, revert, am, rebase, replay'}) are: ${listOf(c.subagents)}. Describe the change in your report so it can be committed.`;
+        const advice = `Under .claude/hooks/policy.json the subagents that make commits (${whoApart ? 'commit, cherry-pick, revert, am, replay' : 'commit, merge, pull, cherry-pick, revert, am, rebase, replay'}) are: ${listOf(c.subagents)}. Describe the change in your report so it can be committed.`;
+        return integrating ? integration(advice) : advice;
       }
       if (c.protectedBranches.length === 0) return false;
       const b = currentBranch(inv.dir);
       if (b === null || !matches(c.protectedBranches, b)) return false;
-      if (integrating && g.integrate.protectedBranches !== null) return `Subagents do not pull, merge or rebase on ${b} (git.integrate); work on your own branch.`;
-      if (integrating) return `Subagents do not make commits on ${b}; work on your own branch.`;
+      if (integrating && g.integrate.protectedBranches !== null) return integration(`Subagents do not pull, merge or rebase on ${b} (git.integrate); work on your own branch.`);
+      if (integrating) return integration(`Subagents do not make commits on ${b}; work on your own branch.`);
       // A commit on a branch the agent may integrate: a merge or rebase in progress there ends with its own --continue.
       const integrable = mayAct(limits.subagents, agent) && !matches(limits.protectedBranches, b);
       return `Subagents do not make commits on ${b}; work on your own branch.${integrable ? ' A merge or rebase in progress here is concluded with git merge --continue or git rebase --continue.' : ''}`;
     },
   },
+  // Rules 5 to 9, 16 and 17: their own advice shows at strict only. At balanced and broad test 2(d) is asked,
+  // and a refusal has its advice by why (discardAdvice), which asks no one; rule 9 under a git.branchDelete
+  // list has deletable's sentence, which never asked.
   {
     n: 5, prefix: 'destructive reset',
     advice: 'Use git reset --soft or --mixed, or git stash, so the work stays recoverable; ask the user if a hard reset is needed.',
@@ -1628,17 +1708,17 @@ const RULES = [
   },
   {
     n: 10, prefix: 'interactive rebase is unsupported here',
-    advice: 'Interactive commands cannot run in this environment; use a non-interactive rebase or ask the user.',
+    advice: (ctx) => orAsk(ctx, 'Interactive commands cannot run in this environment; use a non-interactive rebase', ' or ask the user.'),
     test: ({ sub, args }) => sub === 'rebase' && args.some((a) => a === '-i' || a === '--interactive' || a.startsWith('--interactive=')),
   },
   {
     n: 11, prefix: 'stash drop/clear is unrecoverable',
-    advice: 'Use git stash pop or git stash apply, or ask the user before discarding a stash.',
+    advice: (ctx) => orAsk(ctx, 'Use git stash pop or git stash apply', ', or ask the user before discarding a stash.'),
     test: ({ sub, args }) => sub === 'stash' && ['drop', 'clear'].includes(positionals(args)[0]),
   },
   {
     n: 12, prefix: 'history rewrite',
-    advice: 'History rewrites and ref surgery are for the user; ask first.',
+    advice: (ctx) => floor('History rewrites and ref surgery remove the recovery the other refusals rest on', 'make a new commit or a new branch', ctx),
     test: ({ sub, args, values, opaque }) => ['filter-branch', 'filter-repo', 'update-ref'].includes(sub) ||
       (sub === 'replace' && !listsReplaceRefs(args, opaque)) ||
       // replay moves the branches its range, --advance, --revert or --contained name, not the current
@@ -1648,7 +1728,7 @@ const RULES = [
   },
   {
     n: 13, prefix: 'hooks bypass',
-    advice: 'Never --no-verify. If a git hook fires, fix what it reports.',
+    advice: (ctx) => floor('A git hook is never skipped (no --no-verify, no commit -n)', 'fix what the hook reports', ctx),
     test: ({ sub, args }) => (has(args, '--no-verify') &&
       ['commit', 'push', 'merge', 'pull', 'rebase', 'am', 'cherry-pick', 'revert'].includes(sub)) ||
       (sub === 'commit' && has(args, '-n')),
@@ -1657,9 +1737,11 @@ const RULES = [
     n: 14, prefix: 'hooks path override',
     test: (inv, ctx) => {
       const want = ctx.policy.git.hooksPath;
-      const advice = 'Config that can redirect the git hooks (core.hooksPath, include files, hook sections, GIT_CONFIG, ' +
+      const what = 'Config that can redirect the git hooks (core.hooksPath, include files, hook sections, GIT_CONFIG, ' +
         'GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM, GIT_CONFIG_PARAMETERS) is not changed here' +
-        `${want ? `; core.hooksPath stays ${want}` : ''}.`;
+        `${want ? `; core.hooksPath stays ${want}` : ''}`;
+      // The clauses test 2(f) does not lift: the floor's form. A part of 2(f) that fails: the fix by its why.
+      const advice = floor(what, 'run the command without that setting', ctx);
       // -c, --config-env and GIT_CONFIG_KEY_n: a hooks path or include key, or a key that cannot be seen.
       if (configKeys(inv, ctx).some((k) => HOOKS_KEY.test(k) || INCLUDE_KEY.test(k))) return advice;
       if (ctx.envConfig.some((e) => e.opaque)) return advice;
@@ -1678,14 +1760,14 @@ const RULES = [
       if (ctx.cfgNamed.length === 0) return false;
       if (ctx.cfgNamed.some((x) => x.names.includes('GIT_CONFIG_PARAMETERS')) || !factsAsked(ctx)) return advice;
       const t = configFileTest(ctx);
-      if (t.why) return { advice, log: { test: 'config-file', why: t.why } };
+      if (t.why) return { advice: cfgFileAdvice(what, t.why, ctx), log: { test: 'config-file', why: t.why } };
       notePass(ctx, 14, 'config-file', ctx.invs[0].sub, 'line');
       return false;
     },
   },
   {
     n: 15, prefix: 'git alias definition',
-    advice: ALIAS_ADVICE,
+    advice: (ctx) => floor(ALIAS_WHAT, 'run the git command itself', ctx),
     test: (inv, ctx) => {
       if (configKeys(inv, ctx).some((k) => ALIAS_KEY.test(k))) return true;
       if (inv.sub === 'config') {
@@ -1697,7 +1779,7 @@ const RULES = [
       // Test 2(f): a file rule 14's test read holds [alias (rule 14 lifted its clause, leaving this to here).
       if (ctx.cfgNamed.length === 0 || !factsAsked(ctx)) return false;
       const t = configFileTest(ctx);
-      return t.why === null && t.alias ? { advice: ALIAS_ADVICE, log: { test: 'config-file', why: 'state' } } : false;
+      return t.why === null && t.alias ? { advice: cfgFileAdvice(ALIAS_WHAT, 'state', ctx), log: { test: 'config-file', why: 'state' } } : false;
     },
   },
   {
@@ -1713,7 +1795,8 @@ const RULES = [
   },
   {
     n: 18, prefix: 'forced branch reset',
-    test: (inv, { policy }) => {
+    test: (inv, ctx) => {
+      const { policy } = ctx;
       let target;
       if (inv.sub === 'checkout') target = inv.values['-B'];
       else if (inv.sub === 'switch') target = inv.values['-C'] || inv.values['--force-create'];
@@ -1722,7 +1805,7 @@ const RULES = [
       if (!target) return false;
       const prot = policy.git.commit.protectedBranches;
       if (!matches(prot, target) && target !== currentBranch(inv.dir)) return false;
-      return `Resetting ${target} to another commit drops the commits on it; create a new branch instead, or ask the user.`;
+      return orAsk(ctx, `Resetting ${target} to another commit drops the commits on it; create a new branch instead`, ', or ask the user.');
     },
   },
   {
@@ -1733,15 +1816,16 @@ const RULES = [
         const log = { test: inv.cw.test };
         if (inv.cw.as !== undefined) log.as = inv.cw.as;
         if (inv.cw.held) log.held = true;
-        return { advice: commandWordAdvice(inv.cw), log };
+        return { advice: commandWordAdvice(inv.cw, ctx), log };
       }
-      if (inv.tooDeep) return { advice: 'Shells nest deeper here (sh -c, eval, rebase --exec) than the guard reads, three levels, so it cannot see what runs inside. Run the inner command on a line of its own.', log: { test: 'depth' } };
-      if (inv.capped) return { advice: 'The git word has more global options git-guard does not know, before the subcommand, than it reads both ways (as a flag and as taking the next word), so it cannot tell which word is the subcommand. git rejects a global option it does not have (unknown option, exit 129): drop those options, write a value-taking one as --option=value, or ask the user.', log: { test: 'readings' } };
-      if (inv.sub === SUBST) return { advice: 'The command runs git with a subcommand or arguments the guard cannot see (a variable, a substitution, or xargs input). Run git by name with its arguments written out.', log: { test: 'subcommand' } };
+      // Each advice in the floor's form: its own first sentence, then its own way on.
+      if (inv.tooDeep) return { advice: floor('Shells nest deeper here (sh -c, eval, rebase --exec) than the guard reads, three levels, so it cannot see what runs inside', 'run the inner command on a line of its own', ctx), log: { test: 'depth' } };
+      if (inv.capped) return { advice: floor('The git word has more global options git-guard does not know, before the subcommand, than it reads both ways (as a flag and as taking the next word), so it cannot tell which word is the subcommand', 'drop the options git does not have (it rejects one: unknown option, exit 129), and write a value-taking one as --option=value', ctx), log: { test: 'readings' } };
+      if (inv.sub === SUBST) return { advice: floor('The command runs git with a subcommand or arguments the guard cannot see (a variable, a substitution, or xargs input)', 'run git by name with its arguments written out', ctx), log: { test: 'subcommand' } };
       if (!DESTRUCTIVE.has(inv.sub) || !inv.opaque) return false;
       // Test 2(e) of ADR 0039: a config read whose one action git takes from words the line shows.
       if (configRead(inv, ctx)) { notePass(ctx, 19, 'config-read', 'config', wordKey(inv)); return false; }
-      return { advice: `The guard cannot see what a variable, substitution or brace expansion becomes, and git ${inv.sub} can discard work or bypass hooks. Run it with the values written out.`, log: { test: 'argument' } };
+      return { advice: floor(`The guard cannot see what a variable, substitution or brace expansion becomes, and git ${inv.sub} can discard work or bypass hooks`, 'run it with the values written out', ctx), log: { test: 'argument' } };
     },
   },
 ];
@@ -2196,9 +2280,8 @@ const CW_WHY = {
   'as-if': (cw) => (cw.held ? `read as a shell, its own text would be refused (${cw.prefix})`
     : `read as git, what follows would be refused (${cw.prefix})`),
 };
-const commandWordAdvice = (cw) => `The command word is an expansion on a line that names git, and ${CW_WHY[cw.test](cw)}. ` +
-  'If it runs git, write git by name with its arguments spelled out; if it runs another program, name the program, ' +
-  'or give a path that ends in its file name; or ask the user.';
+const commandWordAdvice = (cw, ctx) => floor(`The command word is an expansion on a line that names git, and ${CW_WHY[cw.test](cw)}`,
+  'write git by name with its arguments spelled out (another program: name it, or give a path that ends in its file name)', ctx);
 
 // Variables exported for the rest of the line, into env (names upper-cased; an expansion in a
 // value recorded as SUBST); vars holds Bash shell variables not yet exported. Bash: `export N=v`,
@@ -2274,12 +2357,22 @@ const REPO_ENV_WORD = /(^|[^A-Za-z0-9_])(GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GI
 // rule refuses a reading or a reading's subcommand is in DESTRUCTIVE; a reading whose subcommand
 // cannot be seen refuses nothing. Then the same command read as a shell (heldRefusal). levels: the
 // levels of held text still readable below this command. { as, prefix, held? } or null.
+// The first rule but those in skip that refuses r, as { as, prefix }: the prefix the refusal gives (rule 4's for an
+// integration), else the rule's. null when none refuses.
+function firstRefusal(r, ctx, skip) {
+  for (const ru of RULES) {
+    if (skip.includes(ru.n)) continue;
+    const t = ru.test(r, ctx);
+    if (t) return { as: ru.n, prefix: (typeof t === 'object' && t.prefix) || ru.prefix };
+  }
+  return null;
+}
 function asIfRefusal(asIf, dir, shellEnv, ctx, line, levels) {
   for (const r of invocations(asIf, dir)) {
     if (r.sub === SUBST) continue;
     r.shellEnv = shellEnv;
-    const rule = RULES.find((ru) => ru.n !== 19 && ru.n !== 20 && ru.test(r, ctx));
-    if (rule) return { as: rule.n, prefix: rule.prefix };
+    const hit = firstRefusal(r, ctx, [19, 20]);
+    if (hit) return hit;
     if (DESTRUCTIVE.has(r.sub)) return { as: 'destructive', prefix: `git ${r.sub} can discard work or bypass hooks` };
   }
   return heldRefusal(asIf.words.slice(1), dir, shellEnv, ctx, line, levels);
@@ -2309,8 +2402,8 @@ function heldCommandRefusal(cmd, dir, shellEnv, ctx, line, levels) {
   if (cmd.envUnknown) return { as: 19, prefix: `unexpanded argument: ${CW_WHY.env()}` };
   for (const r of invocations(cmd, dir)) {
     r.shellEnv = shellEnv;
-    const rule = RULES.find((ru) => ru.n !== 20 && ru.test(r, ctx));
-    if (rule) return { as: rule.n, prefix: rule.prefix };
+    const hit = firstRefusal(r, ctx, [20]);
+    if (hit) return hit;
     if (isPush(r.sub)) return { as: 20, prefix: 'a push the scan cannot read through it' };
   }
   const cw = commandWord(cmd, line);
@@ -2384,7 +2477,7 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
   if (loaded.error) {
     const first = items.find((x) => x.inv || x.asIf);
     return {
-      reason: `git-guard: policy file is malformed (${loaded.error}): \`${clip((first.inv || first).text)}\`. Every git command is denied until it is fixed; ask the user. A key from a newer base is one cause: remove it with the Edit tool (git, this checkout included, is denied until the policy loads), run the update, which brings the new policy.js, then put the key back.`,
+      reason: `git-guard: policy file is malformed (${loaded.error}): \`${clip((first.inv || first).text)}\`. ${floor('Every git command is denied until it is fixed', 'fix the file with the Edit tool', null)} A key from a newer base is one cause: remove it with the Edit tool (git, this checkout included, is denied until the policy loads), run the update, which brings the new policy.js, then put the key back.`,
       log: { rule: 'policy', test: 'malformed', hash: lineHash(command) },
     };
   }
@@ -2457,7 +2550,7 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
     for (const inv of invs) {
       const r = rule.test(inv, ctx);
       if (!r) continue;
-      const o = typeof r === 'object' ? r : { advice: typeof r === 'string' ? r : rule.advice };
+      const o = typeof r === 'object' ? r : { advice: typeof r === 'string' ? r : adviceOf(rule, ctx) };
       // The log: the subcommand judged (for a shared line, the company's, in o.log) and the line's hash.
       const sub = inv.sub !== SUBST && !(o.log && o.log.test === 'shared') ? { sub: inv.sub } : {};
       const log = Object.assign({ rule: rule.n }, sub, o.log || {}, { hash: lineHash(command) });

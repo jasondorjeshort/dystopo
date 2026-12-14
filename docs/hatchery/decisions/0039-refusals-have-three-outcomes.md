@@ -77,12 +77,14 @@ know makes the policy malformed. No floor rule may fall to another spelling of t
    `git.integrate`, a shared line whose company can change what the push sends, and a scan error.
 4. **Accept by a fact.** The guard decides and logs (sibling 2):
    - (a) commits by any agent;
-   - (b) a `fetch` with no `:` counts as read-only on a push line;
+   - (b) a `fetch` with no `:` counts as read-only on a push line, where the three parts of sibling
+     2(b) hold (its other words, its repository's fetch config, and what the push sends);
    - (c) company of `add`, `commit`, `commit-tree` or `tag` passes where the clone's hooks path holds
      the scan's `pre-push`;
    - (d) a discarding command passes where its target holds no work it would discard;
    - (e) a `config` read passes with an opaque argument;
-   - (f) a literal test config file passes when it sets no hooks path, include or alias;
+   - (f) a literal test config file passes when it sets no hooks path, include or alias, where the
+     four parts of sibling 2(f) hold (the scope it stands in for and the line included);
    - (g) an author, committer or tagger passes on a line of the owner's
      `~/.claude/privacy-identities.txt` that pairs that name and email with a prefix of the push's
      remote (sibling 3). That field's address then also passes, whole, anywhere in the same

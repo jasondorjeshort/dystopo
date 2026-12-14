@@ -177,6 +177,21 @@ all of it (sections 8 and 9):
   listed identity's address passes in the message of its own commit as a paired one's does, at
   every level. Section 3's "Open, the owner's" is empty.
 
+Amended 2026-12-14, before P9's build, from a check of its premises; P9's first part builds it:
+- Section 6, a tightening (A8). The floor and rule 20 did not close the broad promise ("you are never
+  asked"): rules 3 (the main session), 10, 11 and 18 and the scan error still said to ask the user
+  at broad. At broad no advice of the guard says to ask now; each keeps its other way on. Rules 5 to
+  9, 16 and 17 need no change for it: at broad test 2(d) is always asked, and its advice by `why`
+  (section 8 item 9) asks no one.
+- Section 8 item 9, what P9 rewrites (A9, the items of its first part): the advice of rules 14 and
+  15 when 2(f) was asked and a part failed, by `why`, which 2(f) itself gives to P9; rule 4's label
+  for an integration; the main record's items 4(b) and 4(f), one clause each pointing at section 2.
+  The items of A9 that name the judge's route are P9's second part's and are added with it.
+- Section 7, a reading (A10, the P5 review's 2-1; no code). "One pass line for each git word a test
+  accepted" counts the words the guard judged, held text included.
+
+The coordinator decided; a tightening takes no critic and no owner's word.
+
 ## 1. Which class gets which outcome, by level
 
 The outcomes:
@@ -326,8 +341,9 @@ directory, git failing, or a file unreadable. A pass writes a log line (section 
   What follows the test:
   - When the fetch is accepted and another command on the line still refuses, the advice names
     that command (`git add .`), not the fetch.
-  - When a part fails, the advice and the log line are the ones the line gets without the test.
-    Saying which part failed is P9's (section 8).
+  - When a part fails, the log line is the one the line gets without the test. The advice says
+    which part failed and what to drop or change (built by P9, 2026-12-14; section 8 item 9); at
+    strict, and where the level cannot be read, it is the one the line gets without the test.
   - A push the test let through, and the scan then passed, writes one pass line (section 7),
     however many readings the push has.
 
@@ -542,9 +558,9 @@ directory, git failing, or a file unreadable. A pass writes a log line (section 
     whole line is allowed (section 7).
   - A `clean` that passes removes nothing: its dry run listed nothing. The test spares the refusal
     of a command that has nothing to do.
-  - When a part fails, the refusal and its advice are the rule's own, as without the test. Its log
-    line carries `test` and `why` (section 7). Advice that says which part failed is P9's (section
-    8).
+  - When a part fails, the refusal is the rule's own, as without the test. Its log line carries
+    `test` and `why` (section 7). Its advice, in place of the rule's own, goes by that `why` and
+    asks no one (built by P9, 2026-12-14; section 8 item 9).
     - `words`: part 1, a `-C` value that fails the path test, or words outside the command's row;
     - `line`: part 2, or a directory change outside part 3's form;
     - `state`: a probe answered and something is at stake: a status line, a marked or submodule
@@ -770,8 +786,8 @@ directory, git failing, or a file unreadable. A pass writes a log line (section 
     `config` clauses, rule 15's own, and every later rule still judge the line. Tests 2(b), 2(d)
     and 2(e) refuse under a `GIT_*` variable by their own parts.
   - One pass line for the line, with rule 14 (section 7).
-  - When a part fails, the refusal and its advice are the rule's own; its log line carries `test`
-    and `why`. Advice that says which part failed is P9's.
+  - When a part fails, the refusal is the rule's own; its log line carries `test` and `why`. Its
+    advice is the floor's form with the fix by that `why` (built by P9, 2026-12-14; section 8 item 9).
 
   Trusted, not read: the hook's environment is the shell's, so the scope it reads is the one the
   line would have read; a git word that writes the file it runs under (a tracked file a `merge`
@@ -1603,6 +1619,13 @@ are keyed on it:
   path and never says to ask, because the broad question promises "you are never asked" (the
   owner, 2026-12-11). The owner can still run the command from a terminal. A malformed policy has
   no level, so its advice is the first form.
+- **No ask at broad (amended 2026-12-14, A8).** At broad no advice of the guard says to ask: rules
+  3 (the main session), 10, 11 and 18 and the scan error drop the clause that asks and keep their
+  other way on. Strict and balanced keep today's. Rules 5 to 9, 16 and 17 show their own advice,
+  which asks, only at strict: at balanced and broad 2(d) is asked, and its advice by `why` asks no
+  one (rule 9 under a `git.branchDelete` list has that list's sentence, which never asked). The level is the guard's own, as for the floor, in the as-if and held readings too. The
+  malformed-policy line and the internal-error line have no level and stay. Rule 20's advice on
+  hits, fields and `allow` is P9's second part's.
 - **Route advice:** today's, naming the role.
 - **Rule 20 hits, pre-push and pusher check 5:** `Report this refusal unchanged. If the text is
   yours and plainly personal, fix it and fold it into the unpushed commit; otherwise the coordinator
@@ -1669,7 +1692,10 @@ unlisted identity by ADR item 6's second path.
 - One pass line is written for each git word a test accepted, however many readings the word has
   (held text read in both dialects is one word), and only when the whole line is allowed. A push
   that 2(b) let through is one word, so one line. Two config reads on a line write two lines. A
-  line holds at most one `clean-tree` or `reachable` line (2(d), part 2). A word that two rules
+  line holds at most one `clean-tree` or `reachable` line (2(d), part 2). The words counted are the
+  git words the guard judged (amended 2026-12-14, A10): on a line that hands text to a shell, a
+  string that is only printed is judged as held text too, so it writes a line. The held reading
+  stays, since the guard cannot know which string runs. A word that two rules
   pass by one test (`checkout -f -- .`, rules 7 and 16) writes one line, with the first of them in
   the order the rules are tried. Test 2(f) is of the line: a line it accepts writes one
   `config-file` line, with `rule` 14 and the `sub` of the line's first git word, however many git
@@ -1964,6 +1990,15 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
      line's `why` it says what to change: run the command on a line of its own, after `cd
      <absolute path> &&` or with `-C`; commit, stash or push first; or use the unforced command.
      Until then the rule's own advice stands.
+   - The advice of rules 14 and 15 when test 2(f) was asked and a part failed (amended 2026-12-14,
+     A9), in the floor's form with the fix by the line's `why`: `words`, name the file by an
+     absolute path or the null device; `line`, one git command under the variable and no push;
+     `state`, the file or the scope it stands in for sets a hooks path, an include, a hook or an
+     alias; `probe`, git could not answer the check, run it from the repository's directory.
+   - Rule 4's label for an integration (amended 2026-12-14, A9): a refused `pull`, `merge` or
+     `rebase` has the prefix `integration not permitted for this caller`.
+   - The main record's items 4(b) and 4(f), one clause each pointing at section 2 (amended
+     2026-12-14, A9).
    - The agreement's `git.md` line on `privacy.allow`: a judged lift goes through `--allow`, which
      at broad also writes a paired line in the identities file and a `word` fingerprint; the other
      lists stay the owner's at every level.
