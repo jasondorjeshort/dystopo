@@ -108,6 +108,7 @@ object AppLaunch {
         StartupTrace.awaitedThread = { name -> Launch.stage(name)?.let(runner::threadOf) }
         if (BuildConfig.DEBUG_ENDPOINTS) delays = allowingDisk { takeDelays(app) }
         if (BuildConfig.DEBUG) StrictModeCounts.stageOf = ::stageOf
+        if (BuildConfig.DEBUG) StrictModeCounts.undeclaredIn = { stage, kind -> Launch.stage(stage)?.let { undeclared(it, mapOf(kind to 1L)).isNotEmpty() } == true } // T495
     }
 
     /**

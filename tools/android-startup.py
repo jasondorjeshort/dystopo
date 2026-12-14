@@ -45,6 +45,13 @@ is listed, not red. `--set-budget` writes the file from the reports of several s
 `ceiling`: the largest median times 1.25, and never under it plus 16 ms, `FLOOR_MS`; never under the file's old ceiling,
 `_keep`); lower a ceiling by hand in the commit that lands an improvement, never raise one without a line in the dated log.
 
+T495, the StrictMode frames: each cold launch's line also has `strictMode`, `GET /debug/strictmode` read once the map
+is drawn (`parse_strictmode`: `counted`, `exempt`, `exemptByKind`, `byStage`, `byFrame`, `undeclaredSeen` and
+`undeclaredStacks`, the first five main-thread violations a stage's declared work does not allow, each with `stage`,
+`kind`, `frame` (the topmost app frame or null) and its whole `stack`). Each `undeclared` row gains `frames` (`frame`,
+`launches`): the app frame, else the first frame of the stack outside the I/O plumbing (`strict_frame`), so a red reason
+names where the read was made, also one with no app frame. `--set-budget` reads none of it.
+
 T487, the spread: a report's `sds` (beside `medians`) and each `stageMedians` row's `sdMs` are the sample standard deviation
 (n-1, 0.1 ms) of its measured launches, the warm-up left out as for the median, null under two launches. A budget entry
 carries, beside its ceiling and its `medianMs` list, `meanMs` and `sdMs` (the mean and sample standard deviation of those
@@ -170,6 +177,30 @@ def parse_package_reads(trace, firstrun):
             "trace": {"packageInfoMs": num(head.get("packageInfoMs")), "fdTableMs": num(head.get("fdTableMs"))}}
 
 
+# T495: the frames of a StrictMode stack that only carry the read (the policy, the blocking I/O, the file and stream
+# classes); the first frame past them is the one that asked for it.
+PLUMBING = ("android.os.StrictMode", "libcore.", "java.io.", "java.nio.", "sun.nio.", "dalvik.system.BlockGuard",
+            "dalvik.system.CloseGuard", "android.system.", "java.util.zip.", "java.util.jar.")
+
+
+def parse_strictmode(j):
+    """T495: one launch's `GET /debug/strictmode`, as saved in its line (`installed` left out)."""
+    j = j or {}
+    keys = ("counted", "exempt", "exemptByKind", "byStage", "byFrame", "undeclaredSeen")
+    out = {k: j.get(k) for k in keys}
+    out["undeclaredStacks"] = [{"stage": e.get("stage"), "kind": e.get("kind"), "frame": e.get("frame"), "stack": list(e.get("stack") or [])}
+                               for e in j.get("undeclaredStacks") or [] if isinstance(e, dict)]
+    return out
+
+
+def strict_frame(entry):
+    """T495: the frame that names one kept stack: its app frame, else the first frame outside PLUMBING, else the top one."""
+    if entry.get("frame"):
+        return entry["frame"]
+    stack = entry.get("stack") or []
+    return next((f for f in stack if not f.startswith(PLUMBING)), stack[0] if stack else None)
+
+
 def stage_medians(launches):
     """T268: the median ms of each stage over the launches that timed it, in the list's order; T487: `sdMs`, their sample
     standard deviation."""
@@ -188,13 +219,21 @@ def stage_medians(launches):
 
 
 def undeclared(launches):
-    """T268: each stage and StrictMode kind its declared work does not allow, with the launches (from 1) it was seen in."""
-    out = {}
+    """T268: each stage and StrictMode kind its declared work does not allow, with the launches (from 1) it was seen in;
+    T495: and `frames`, the frame each launch's kept stacks name for it (`strict_frame`) with their launches."""
+    out, frames = {}, {}
     for i, ln in enumerate(launches):
         for st in ln.get("stages") or []:
             for kind in st.get("undeclared") or []:
                 out.setdefault((st["name"], kind), []).append(i + 1)
-    return [{"stage": s, "kind": k, "launches": v} for (s, k), v in out.items()]
+        for e in ((ln.get("strictMode") or {}).get("undeclaredStacks")) or []:
+            f = strict_frame(e)
+            if f:
+                seen = frames.setdefault((e.get("stage"), e.get("kind")), {}).setdefault(f, [])
+                if i + 1 not in seen:
+                    seen.append(i + 1)
+    return [{"stage": s, "kind": k, "launches": v, "frames": [{"frame": f, "launches": n} for f, n in frames.get((s, k), {}).items()]}
+            for (s, k), v in out.items()]
 
 
 def summary(launches, mode, warm_up=None):
@@ -255,7 +294,9 @@ def check_budget(report, budget):
             rows.append({"name": name, "kind": "stage", "medianMs": r.get("medianMs"), "ceilingMs": None, "status": "unbudgeted"})
     bad = report.get("undeclared") or []
     for u in bad:
-        reasons.append(f"stage {u['stage']}: StrictMode {u['kind']}, which its declared work does not allow (launches {u['launches']})")
+        at = "; ".join(f"{f['frame']} (launches {f['launches']})" for f in u.get("frames") or [])  # T495
+        reasons.append(f"stage {u['stage']}: StrictMode {u['kind']}, which its declared work does not allow (launches {u['launches']})"
+                       + (f", at {at}" if at else ""))
     return {"set": budget.get("set"), "factor": budget.get("factor"), "rows": rows, "undeclared": bad, "red": bool(reasons), "reasons": reasons}
 
 
@@ -560,6 +601,10 @@ def run(args):
                     t["packageReads"] = parse_package_reads(full, trace.call("/firstrun", timeout=10.0))
                 except (RuntimeError, OSError, ValueError, urllib.error.URLError) as e:
                     t["packageReads"] = {"error": str(e)[:200]}
+                try:  # T495: the StrictMode frames, the undeclared violations' whole stacks among them
+                    t["strictMode"] = parse_strictmode(trace.call("/debug/strictmode", timeout=10.0))
+                except (RuntimeError, OSError, ValueError, urllib.error.URLError) as e:
+                    t["strictMode"] = {"error": str(e)[:200]}
                 try:  # T280: what the cacheIndex stage walked (its time grows with the online cache's files)
                     t["cacheWalk"] = parse_cache_walk(trace.call("/debug/cache", timeout=30.0))
                 except (RuntimeError, OSError, ValueError, urllib.error.URLError) as e:
@@ -575,6 +620,8 @@ def run(args):
         if "world" in st or "assets" in st:  # T280
             log(f"{name}: world {st.get('world')} ms, assets {st.get('assets')} ms, update-time reads {json.dumps(line.get('packageReads'))}; "
                 f"cacheIndex {st.get('cacheIndex')} ms over {json.dumps(line.get('cacheWalk'))}")
+        for e in (line.get("strictMode") or {}).get("undeclaredStacks") or []:  # T495
+            log(f"{name}: StrictMode {e.get('kind')} in stage {e.get('stage')}, undeclared, at {strict_frame(e)}")
         log(f"{name}: am {line.get('amTotalMs')} ms, {line.get('kind')}, first frame {line.get('firstFrameMs')} ms, map drawn {line.get('fullyLoadedMs')} ms, longest stall {line.get('longestStallMs')} ms, runner {line.get('launchOverheadMs')} ms")
         (warm_up if i < args.warmup else launches).append(line)
         time.sleep(args.settle)

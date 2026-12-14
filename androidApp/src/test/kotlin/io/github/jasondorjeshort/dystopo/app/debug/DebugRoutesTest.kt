@@ -4,10 +4,15 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** T150: `GET /debug/cpu`'s stat parsing and delta ([ThreadCpu]) and the StrictMode counting rule ([StrictModeCounts]). */
 class DebugRoutesTest {
-    @AfterTest fun after() = StrictModeCounts.clear()
+    @AfterTest fun after() {
+        StrictModeCounts.clear()
+        StrictModeCounts.stageOf = { null }
+        StrictModeCounts.undeclaredIn = { _, _ -> false }
+    }
 
     private fun stat(tid: Int, name: String, utime: Long, stime: Long) =
         "$tid ($name) S 1 1 0 0 -1 4194624 100 0 0 0 $utime $stime 0 0 10 -10 40 0 123 0 0 18446744073709551615 0 0 0 0 0 0 0 0"
@@ -68,5 +73,38 @@ class DebugRoutesTest {
         assertEquals(1, rows.size)
         assertEquals(2L, rows[0]["count"])
         assertEquals("DiskReadViolation", rows[0]["kind"])
+    }
+
+    /** T495: an undeclared main-thread violation keeps its whole stack, an app frame or none; the first five only; clear forgets. */
+    @Test
+    fun keepsTheStacksOfUndeclaredViolations() {
+        StrictModeCounts.stageOf = { "composition" }
+        StrictModeCounts.undeclaredIn = { stage, kind -> stage == "composition" && kind == "DiskReadViolation" }
+        val platform = arrayOf(
+            StackTraceElement("android.os.StrictMode\$AndroidBlockGuardPolicy", "onReadFromDisk", "StrictMode.java", 1),
+            StackTraceElement("android.app.SharedPreferencesImpl", "awaitLoadedLocked", "SharedPreferencesImpl.java", 2),
+            StackTraceElement("androidx.compose.runtime.Recomposer", "composeInitial", "Recomposer.kt", 3),
+        )
+        val app = arrayOf(platform[0], StackTraceElement("io.github.jasondorjeshort.dystopo.app.Screen", "draw", "Screen.kt", 7))
+        StrictModeCounts.recordStage("DiskReadViolation", platform)
+        StrictModeCounts.recordStage("NetworkViolation", platform) // declared in this test: counted by stage, no stack kept
+        StrictModeCounts.recordStage("DiskReadViolation", app)
+        repeat(5) { StrictModeCounts.recordStage("DiskReadViolation", platform) }
+        val j = StrictModeCounts.json()
+        assertEquals(7L, j["undeclaredSeen"])
+        @Suppress("UNCHECKED_CAST") val kept = j["undeclaredStacks"] as List<Map<String, Any?>>
+        assertEquals(StrictModeCounts.STACKS_KEPT, kept.size)
+        assertEquals("composition", kept[0]["stage"])
+        assertEquals("DiskReadViolation", kept[0]["kind"])
+        assertNull(kept[0]["frame"], "no app frame: named by its stack alone")
+        assertEquals(platform.map { it.toString() }, kept[0]["stack"])
+        assertEquals("io.github.jasondorjeshort.dystopo.app.Screen.draw(Screen.kt:7)", kept[1]["frame"])
+        assertEquals(2, (kept[1]["stack"] as List<*>).size)
+        assertTrue(kept.none { it["kind"] == "NetworkViolation" })
+        @Suppress("UNCHECKED_CAST") val byStage = j["byStage"] as Map<String, Map<String, Long>>
+        assertEquals(mapOf("DiskReadViolation" to 7L, "NetworkViolation" to 1L), byStage["composition"])
+        StrictModeCounts.clear()
+        assertEquals(0L, StrictModeCounts.json()["undeclaredSeen"])
+        assertTrue((StrictModeCounts.json()["undeclaredStacks"] as List<*>).isEmpty())
     }
 }

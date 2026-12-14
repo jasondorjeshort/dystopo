@@ -23,5 +23,5 @@ The read is real and intermittent (about one launch in five to ten on one build)
 
 ## Next
 
-1. `tools/android-startup.py` saves `GET /debug/strictmode` `byFrame` beside each launch's stages, so a red names its frame.
+1. ~~`tools/android-startup.py` saves `GET /debug/strictmode` `byFrame` beside each launch's stages, so a red names its frame.~~ Done by T495: each cold launch's line keeps the answer as `strictMode`, with `undeclaredStacks` (the first five undeclared main-thread violations' whole stacks, an app frame or none), and the red reason names the frame.
 2. One startup run with that; then move the read off main (a slot or a prefetch), or declare DISK on COMPOSITION with an `allowed` reason only if the read must stay on main.
