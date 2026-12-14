@@ -137,9 +137,10 @@ param(
     # name without its dystopoNN- prefix. Named in the refusal when the cap is reached.
     [string]$Owner = '',
     # T231: the guard and admission by RAM, for this boot only (0: the emulators block of .claude/hooks/policy.json).
-    # The guard (tools\android-emu-guard.ps1) stops this emulator when its qemu private bytes pass -PrivateLimitGB or the
-    # PC's free RAM stays under -FreeFloorGB; a boot waits up to -RamWaitMinutes, then refuses, while free RAM is under
-    # -BootCostGB plus -FreeFloorGB (plus what emulators still booting will take).
+    # The guard (tools\android-emu-guard.ps1, T492) stops this emulator when the PC's free RAM or commit headroom stays
+    # under -FreeFloorGB (the larger of two emulators first), or at once when its qemu private bytes pass the backstop:
+    # -PrivateLimitGB, or 0 for one scaled to the PC's RAM; a boot waits up to -RamWaitMinutes, then refuses, while free
+    # RAM is under -BootCostGB plus -FreeFloorGB (plus what emulators still booting will take).
     [double]$PrivateLimitGB = 0,
     [double]$FreeFloorGB = 0,
     [double]$BootCostGB = 0,
@@ -311,8 +312,8 @@ function Connect-DebugServer {
 # stops an ending subagent's emulators by the PID in the lock; -Stop removes the lock. Same liveness rule as
 # .claude/hooks/emulator-lock.js (node .claude/hooks/emulator-lock.js --locks lists them).
 # T231: a boot also waits for, then refuses without, enough free RAM (Test-EmuRam), and starts a guard beside the emulator
-# (tools\android-emu-guard.ps1, its PID in the lock as guardPid) that stops this emulator alone past a private-bytes limit
-# or under a free-RAM floor, and ends with it.
+# (tools\android-emu-guard.ps1, its PID in the lock as guardPid) that stops this emulator under a floor of free RAM or
+# commit headroom (the larger emulator first) or past a backstop on its private bytes (T492), and ends with it.
 # T375 (ADR 0070), the wait: with -WaitForSlot <minutes> a boot at the cap waits instead of refusing. Each try is one pass
 # under the mutex, which is released between tries (every 3 s), so other boots and waiters go on. A waiter keeps a
 # ticket in the lock folder, wait-<owner>.json (a name neither lock reader matches: emulator-*.json here,
@@ -326,11 +327,11 @@ function Connect-DebugServer {
 $ticketGraceS = 120
 $slotPollS = 3
 $emuImage = '^(qemu-system-[\w.-]+|emulator\d*)(\.exe)?$'
-# T231: privateLimitGB, freeFloorGB and bootCostGB (defaults 8, 4 and 5; the reasoning is in
-# docs/reference/android-emulator.md, The emulator cap); -PrivateLimitGB, -FreeFloorGB and -BootCostGB override them
-# for one boot.
+# T231: freeFloorGB and bootCostGB (defaults 4 and 5; the reasoning is in docs/reference/android-emulator.md, The
+# emulator cap); privateLimitGB, when the block has it, is the guard's backstop (T492: none by default, so the guard
+# scales it to the PC's RAM); -PrivateLimitGB, -FreeFloorGB and -BootCostGB override them for one boot.
 function Get-EmuPolicy {
-    $max = 2; $dir = '~/.dystopo/emulators'; $limit = 8.0; $floor = 4.0; $cost = 5.0
+    $max = 2; $dir = '~/.dystopo/emulators'; $limit = 0.0; $floor = 4.0; $cost = 5.0
     $file = Join-Path $repoRoot '.claude\hooks\policy.json'
     if (Test-Path $file) {
         try {
@@ -602,7 +603,7 @@ function Start-EmulatorGuard([string]$file, [string]$serial, [string]$avd) {
     $h.guardPid = $g.Id
     Write-EmuLock $file $h
     $script:guardLog = $guardLog; $script:guardPid = $g.Id
-    Write-Host "guard: pid $($g.Id) stops $serial past $($pol.LimitGB) GB private or under $($pol.FloorGB) GB free (log: $guardLog)"
+    Write-Host "guard: pid $($g.Id) stops $serial under $($pol.FloorGB) GB of free RAM or commit headroom (the larger emulator first) or past its backstop of $(if ($pol.LimitGB -gt 0) { "$($pol.LimitGB) GB" } else { 'half the RAM less the floor' }) private (log: $guardLog)"
 }
 # -Stop: the guard notices its emulator gone within a few seconds; one still running after 30 s is stopped by its PID,
 # after checking that PID still runs the guard script.

@@ -41,8 +41,9 @@
 #             always; its output captured for judge-input.md; a non-zero exit fails it
 #   stop      android-emu.ps1 -Stop -Delete of the same emulator (runs whenever boot ran, also after a failure;
 #             -KeepEmulator leaves it running for the agent's own scenario and prints the stop command)
-#   guard     the guard log's lowest free RAM and peak private bytes since the boot (out\emulator-guard-<Avd>.log in the
-#             worktree) and any stop.log line naming this emulator (emulators.lockDir); a stop.log line fails it
+#   guard     the guard log's lowest free RAM, lowest commit headroom (T492) and peak private bytes since the boot
+#             (out\emulator-guard-<Avd>.log in the worktree) and any stop.log line naming this emulator (emulators.lockDir);
+#             a stop.log line fails it
 #   judge-input (T474) <Out>\judge-input.md, the judge's one input (.claude/skills/brief/verifier.md, Judge): RESULT, the
 #             summary verbatim, each step's figures, the first red step with its log tails, the sweep's parts (T481's
 #             kind, known and flaked copied when a part carries them), the scenario's output, every PNG and JSON path;
@@ -85,7 +86,9 @@ param(
     [string]$AvdHome = '',
     [int]$EmuPort = 0,
     [int]$Port = 0,
-    # The guard's private-bytes limit for this boot (android-emu.ps1 -PrivateLimitGB); 0 keeps policy.json's.
+    # T492: the guard stops an emulator on the PC's headroom (free RAM or commit headroom under policy.json's floor, the
+    # larger first), and past a backstop on its private bytes: this, for the boot (android-emu.ps1 -PrivateLimitGB) and the
+    # sweep's emulator (sweep.ps1 -EmuLimitGB, unless -SweepArgs names one); 0 keeps the backstop scaled to the PC's RAM.
     [double]$PrivateLimitGB = 0,
     [string]$JavaHome = '',
     [string]$Cache = '',
@@ -880,6 +883,7 @@ if ($SweepThrough -or ($mappedRun -and $script:steps['sweep'].status -ne 'skippe
         if ($Port) { $argv += @('-Port', "$Port") }
         if ($AvdHome) { $argv += @('-AvdHome', $AvdHome) }
         if ($plan.emulators) { $argv += @('-WaitForSlot', "$SlotWaitMinutes") } # T375
+        if ($PrivateLimitGB -gt 0 -and $SweepArgs -notcontains '-EmuLimitGB') { $argv += @('-EmuLimitGB', "$PrivateLimitGB") } # T492
         $argv += $SweepArgs
         $what = if ($mappedRun) { "the mapped parts" } else { "through $SweepThrough" }
         $f = [ordered]@{ through = $(if ($mappedRun) { $null } else { $SweepThrough }); run = $plan.run; skippedParts = $plan.skip; emulators = $plan.emulators }
@@ -1062,7 +1066,7 @@ if ($KeepEmulator -and (Selected 'stop')) {
 # those lines and in its end line (peak private).
 function Read-Guard([datetime]$since) {
     $log = Join-Path $wt "out\emulator-guard-$Avd.log"
-    $g = [ordered]@{ log = $log; lines = 0; lowestFreeGB = $null; peakPrivateGB = $null; stops = @() }
+    $g = [ordered]@{ log = $log; lines = 0; lowestFreeGB = $null; lowestCommitGB = $null; peakPrivateGB = $null; stops = @() }
     $stamp = '^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s+(.*)$'
     function In-Range([string]$line) {
         if ($line -notmatch $stamp) { return $null }
@@ -1078,6 +1082,10 @@ function Read-Guard([datetime]$since) {
             foreach ($m in [regex]::Matches($body, 'free (?:now |RAM )?([\d,]+\.\d) GB')) {
                 $v = [double]($m.Groups[1].Value -replace ',', '')
                 if ($null -eq $g.lowestFreeGB -or $v -lt $g.lowestFreeGB) { $g.lowestFreeGB = $v }
+            }
+            foreach ($m in [regex]::Matches($body, 'commit headroom ([\d,]+\.\d) GB')) { # T492
+                $v = [double]($m.Groups[1].Value -replace ',', '')
+                if ($null -eq $g.lowestCommitGB -or $v -lt $g.lowestCommitGB) { $g.lowestCommitGB = $v }
             }
             foreach ($m in [regex]::Matches($body, 'private (?:bytes )?([\d,]+\.\d) GB')) {
                 $v = [double]($m.Groups[1].Value -replace ',', '')
@@ -1101,7 +1109,7 @@ if ($script:bootRan -or $script:sweepRan -or $DryRun -or $Only -contains 'guard'
         $since = if ($Fixture) { [datetime]::MinValue } elseif ($script:bootStarted) { $script:bootStarted } else { $started.ToUniversalTime() }
         if ($Only -contains 'guard' -and -not $script:bootRan) { $since = (Get-Date).ToUniversalTime().AddDays(-1) } # a later -Only stop,guard: the last day's lines
         $g = Read-Guard $since
-        $g.note = "lowest free $($g.lowestFreeGB) GB, peak private $($g.peakPrivateGB) GB, $($g.stops.Count) stop.log lines"
+        $g.note = "lowest free $($g.lowestFreeGB) GB, lowest commit headroom $($g.lowestCommitGB) GB, peak private $($g.peakPrivateGB) GB, $($g.stops.Count) stop.log lines"
         if (-not $g.lines) { $g.note = "no guard lines since the boot in $($g.log)" }
         if ($g.stops.Count) { foreach ($k in @($g.Keys)) { $script:steps['guard'][$k] = $g[$k] }; Fail "stop.log: $($g.stops -join ' | ')" }
         $g

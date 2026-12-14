@@ -84,6 +84,7 @@
   {"id": "tool-startup", "files": ["tools/android-startup.py", "tools/launch-budget.json"], "parts": ["startup", "phone-startup"], "why": "the launch budget and its runs"},
   {"id": "tool-a11y", "files": ["tools/android-a11y.py", "tools/a11y-baseline.json"], "parts": ["a11y"], "why": "the accessibility part"},
   {"id": "tool-two-maps", "files": ["tools/two-maps-part.py", "tools/two-maps-fixture.py"], "parts": ["two-maps"], "why": "the two-maps part and its fixture"},
+  {"id": "tool-emu-reboot", "files": ["tools/android_emu_reboot.py"], "parts": ["features", "features-sky", "features-routes", "two-maps"], "why": "T492: the reboot at a step boundary, asked by these parts' steps and collectors"},
   {"id": "tool-release", "files": ["tools/android-release.ps1"], "parts": ["release"], "why": "the release smoke tour"},
   {"id": "tool-firstrun", "files": ["tools/android-firstrun.py"], "parts": ["first-run"], "why": "the first-run part"},
   {"id": "tool-route-sheet", "files": ["tools/route-diff.py", "tools/route-sheet.txt", "devtool/fixtures/**"], "parts": ["route-sheet"], "why": "the route sheet and devtool route's fuel fixture"},

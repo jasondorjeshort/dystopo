@@ -209,6 +209,7 @@ try:
         "adb-permission-denied": ("features.json", "[ui] install-map: FAILED\n" + json.dumps(
             {"ok": False, "steps": [{"step": "install-map", "ok": False, "error": "mkdir /sdcard/Android: Permission denied"}]})),
         "storage-not-ready": ("device/emu.err.log", "the guest's storage was not ready 180 s after sys.boot_completed (pm path android: '')\n"),
+        "adb-daemon": ("features-routes.err.log", "* daemon still not running\nerror: cannot connect to daemon\n"),  # T486, folded by T492
     }
     for reason, (rel, text) in device_class.items():
         got = summary.retry_reason("1", "emulator private 4.4 GB at the start", [(rel, text)])
