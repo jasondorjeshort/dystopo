@@ -85,8 +85,9 @@ know makes the policy malformed. No floor rule may fall to another spelling of t
    - (f) a literal test config file passes when it sets no hooks path, include or alias;
    - (g) an author, committer or tagger passes on a line of the owner's
      `~/.claude/privacy-identities.txt` that pairs that name and email with a prefix of the push's
-     remote (sibling 3). That field's address then also passes anywhere in the same commit's
-     message, and nowhere else (the owner, 2026-12-12; sibling 3).
+     remote (sibling 3). That field's address then also passes, whole, anywhere in the same
+     commit's message, and nowhere else; a listed identity's does the same in its own commit's
+     message, at every level (the owner, 2026-12-12 and 2026-12-13; sibling 3).
 5. **Accept into the allow list: the judge** (sibling 4 and 5). It takes `email`, `host` and `home`
    hits left after (g), in any mode; a hit in an author, committer or tagger field is never one
    of them, whatever its class (sibling 1 and 4.1). A fresh `reviewer`, pinned to Opus 5.5, is

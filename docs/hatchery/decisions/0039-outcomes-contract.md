@@ -163,6 +163,20 @@ had: at broad `--allow` records a judged `allow` hit, and a `--text` or `--messa
 place a fingerprint can name. Decided as a technical amendment in the premise check, for the
 coordinator to confirm with the pass; a tightening takes no critic and no owner's word.
 
+Amended 2026-12-13, after the review of P8a's build and by two answers of the owner; P8b builds
+all of it (sections 8 and 9):
+- Section 5.1, a tightening. The judge's form printed whole lines near a hit and cut only the key
+  shapes, so a hit in a `.env` or beside a private key showed the file's other lines. It now
+  prints no line of a source the scan calls secret, by name or by shape (5.1, "What a context
+  never holds"), and the judge is not launched while a `secret` hit remains (4.1).
+- Section 5, the repository's id: 40 hex digits, or 64 in a SHA-256 repository, in the
+  fingerprints file as everywhere else. The reader took 40 only, so a line `--allow` wrote there
+  would have been malformed.
+- Section 3, two widenings, the owner's ("Decided, the owner's"): the address that passes in a
+  commit's message passes whole, this machine's user or host name inside it included; and a
+  listed identity's address passes in the message of its own commit as a paired one's does, at
+  every level. Section 3's "Open, the owner's" is empty.
+
 ## 1. Which class gets which outcome, by level
 
 The outcomes:
@@ -205,8 +219,10 @@ The row "Author, committer or tagger not listed" is by field, not by class. A fi
 `identity`, and where `privacy.identities` is empty it is `email` on the field's own address;
 test 2(g) passes both (section 3). The `email` row is an address in a message, an added line or a
 file name. The judge's rows are by field too: an `email` hit in a field is never the `email` row's
-(4.1, 5.2). A field's address that test 2(g) passed also passes the `email` class in that same
-commit's message (section 3; the owner, 2026-12-12).
+(4.1, 5.2). A field's address that test 2(g) passed, or that a listed identity's field holds,
+also passes in that same commit's message, whole: there it is read by neither the `email` row
+nor, inside the address, the `word`, `host` and `home` rows, at every level (section 3; the
+owner, 2026-12-12 and 2026-12-13). A never-list hit stays.
 
 ## 2. Accepted by a fact
 
@@ -1004,40 +1020,75 @@ added line or a file's name is judged as before, whoever is paired, and so is an
 message, with the one exception below.
 
 **The same address in the commit's message** (the owner's, below). For each commit the push
-sends, the scan keeps the addresses of that commit's own fields that the test passed: its
-author's, its committer's or both, lower-cased. An address the `email` class reads in a line of
-that commit's message, compared case-insensitively, that is one of them adds no hit. The message
-is all of it, as `%B` gives it: the subject, the body and the trailers. So a `Signed-off-by:` or
-`Co-authored-by:` line passes wherever it stands, whether `git commit -s` or a person wrote it.
-The name beside the address is not compared.
+sends, the scan keeps the addresses of that commit's own author and committer fields that pass,
+lower-cased. A field's address is kept when either holds:
+- **paired:** the test above passed the field. That is at balanced and broad, for a push with
+  URLs;
+- **listed:** the field is a listed identity's. Its name, exact after a trim, and its address,
+  lower-cased, are one entry's pair in `privacy.identities`, as the `identity` class compares
+  them. This holds at every level, strict included, and in every push mode, whatever the push's
+  URLs and line: `--no-remote`, `--pre-push`, a `send-pack`, a line that is not plain. The list
+  is the one the scan runs under: the CLI's own policy, and for rule 20 the pushed repository's.
+  With an empty list no identity is listed.
+
+An address the `email` class reads in a line of that commit's message, compared
+case-insensitively, that is one of them adds no hit. The message is all of it, as `%B` gives it:
+the subject, the body and the trailers. So a `Signed-off-by:` or `Co-authored-by:` line passes
+wherever it stands, whether `git commit -s` or a person wrote it. The name beside the address is
+not compared.
+
+It passes whole. Each such address has a span in its line: the characters of the address as the
+`email` class reads it. A `word`, `host` or `home` match that lies wholly inside a span adds no
+hit, with one exception: a `word` match of a never-file line, the owner's file or the clone's,
+stays a hit, also when the line equals this machine's user or host name. So an address whose
+user part is the login, or whose domain is the computer's name, passes in that message as it
+does in the field, which no class reads for a word.
+
+How the listed pass stands beside what was there:
+- A listed identity's `users.noreply.github.com` address passes in any content of any commit and
+  in the text modes, as before. The listed pass is narrower in place (the identity's own
+  commit's message) and wider in address (any domain).
+- At strict the identities file is still not opened and no fact test runs. The listed pass reads
+  the policy's list, which the scan reads at every level. It is the `email` class's own rule, as
+  the field's pass is, and no test of section 2.
+- GitHub's web committer (`GitHub`, `noreply@github.com`) is no entry and keeps no address. Its
+  address passes everywhere already.
 
 What still hits, each as before:
-- the address in an added line or in an added file's name, of that commit or any other;
+- the address in an added line or in an added file's name, of that commit or any other (a listed
+  identity's passes in an added line of the policy file, as before);
 - the address in the message of another commit of the same push whose own fields are not that
   identity's (a `Co-authored-by:` line that names it on someone else's commit), whether or not
   that commit's fields passed;
 - every other address in the message, one the file pairs with this push for another identity
-  included: only the commit's own fields count;
-- the address in an annotated tag's message, its tagger paired or not: the owner was asked about
-  a commit;
-- everything where no field passes. That is strict, where the file is not read; `--text` and
-  `--message`, which have no fields; in rule 20 a `send-pack`, a push with no named remote and a
-  push whose line is not plain; and a field no line pairs with every URL;
-- every other class in the line. The `word` class reads the message as before, so an address
-  that holds this machine's user or host name, or a never-file line, as a whole word is still a
-  `word` hit there. The same address in the field is read by neither class once paired (open,
-  below).
+  and one the list holds for another identity included: only the commit's own fields count;
+- the address in an annotated tag's message, its tagger paired, listed or neither: the owner was
+  asked about a commit;
+- every address under `--text` and `--message`, which have no fields;
+- everything where the field does not pass. For an identity that is paired and not listed: at
+  strict; in rule 20 a `send-pack`, a push with no named remote and a push whose line is not
+  plain; a field no line pairs with every URL. For a listed one: a field whose name is not the
+  entry's, which is an `identity` hit itself;
+- every other class. `secret`, `session` and `transcript` read the whole line, the address
+  included. `word`, `host` and `home` read everything outside the span: the name beside the
+  address in a trailer is read, so a trailer whose name holds the login as a word is a `word`
+  hit.
 
 So the `commit` skill's message check (`--message`) still reports the address in a message file,
-at every level. A line `git commit -s` adds is written after that check and is read first by the
-push.
+at every level, for a paired and a listed identity alike. A line `git commit -s` adds is written
+after that check and is read first by the push.
 
-It adds no count, notice or log line. `paired` counts fields. A push that passes this way has a
-paired field already, and its one `paired-identity` pass line is section 7's.
+It adds no count, notice or log line. `paired` counts the fields test 2(g) passed, and section
+7's `paired-identity` pass line is written for those alone. A push that passes by a listed field
+writes no pass line, as it wrote none before.
 
-Why: the commit's own field already publishes that address at that place, by the owner's line
-for it, and the message of the same commit goes wherever the field goes. The added lines and the
-other commits were not in the choice the owner was given and stay as they were.
+Why: the commit's own field already publishes that address, whole, at that place, by the owner's
+line or the owner's list entry for it, and the message of the same commit goes wherever the
+field goes. The added lines and the other commits were not in the choices the owner was given
+and stay as they were.
+
+Deferred, the over-refusal: a trailer whose name, beside the address, holds this machine's user
+or host name as a word. Revived when an owner reports a trailer refused for its name.
 
 **Notices** (the CLI's stderr; wording not promised), only where the file is read. None holds a
 line's text, a name or an address.
@@ -1196,18 +1247,21 @@ Decided, the owner's:
   and chose among trailers only, anywhere in the message, and no. It does not pass in an added
   line and not in another commit ("The same address in the commit's message", above). Before
   this, `git commit -s` under an identity that only the file pairs was refused for its trailer.
+- The address passes whole ("Yes, pass it whole", the owner, 2026-12-13). The owner was asked:
+  "Should the paired address pass whole in that commit's message, login included?" Inside the
+  address the message is read for no `word`, `host` or `home` hit. A word on the owner's never
+  list stays refused. Before this, a trailer whose address's user part was the login was refused
+  as a `word` hit (P8a built it so).
+- A listed identity's address passes as a paired one's does ("Yes, same as paired", the owner,
+  2026-12-13). The owner was asked: "Should a listed identity's address pass in the message of
+  a commit it authored or committed, the same way a paired one now does?" It passes at every
+  level, strict included. "Same as paired" is read as the whole of the paired pass: every line
+  of that commit's message, and whole, by the answer above. Before this it was an `email` hit at
+  every level unless it was a GitHub noreply address, so `git commit -s` at strict was refused
+  for its trailer.
 
-Open, the owner's (put with the P8 premise check, 2026-12-12; not built, and a yes to either is a
-widening amendment of its own):
-- Whether the paired address passes whole in that message when it holds this machine's user or
-  host name as a whole word (an address whose part before the `@` is the login). As built the
-  `word` class still reads the message, so that trailer is refused as a `word` hit, which at
-  balanced is the owner's to lift and at broad the judge's (section 1). A never-file line would
-  stay a hit either way.
-- Whether a listed identity's own address (`privacy.identities`) passes in the message of a
-  commit that identity authored or committed, as a paired one now does. As built it is an
-  `email` hit at every level unless it is a GitHub noreply address. At strict the list is the
-  only way an identity passes, so `git commit -s` there is refused for its trailer.
+Open, the owner's: nothing. The two questions put with the P8 premise check (2026-12-12) are the
+two answers of 2026-12-13 above.
 
 ## 4. The judge
 
@@ -1217,13 +1271,18 @@ widening amendment of its own):
    hit and an `allow` hit launch it too. Below broad a hit in an author, committer or tagger field
    is never the judge's, whatever its class: it is the row "Author, committer or tagger not
    listed" (section 1), and a refusal whose every hit is a field's has rule 20's fields-only
-   advice. Any refused agent reports the refusal unchanged and launches nothing. The template
-   takes three values: the repository's path, the checked sha (or the file and its mode), and
-   today's date. The coordinator adds nothing.
+   advice. The judge is not launched while the refusal holds a `secret` hit: that hit is fixed
+   first (section 1), and the judge is launched on the refusal that follows the fix, if one
+   does. A judge launched beside a secret would rule on hits the fix removes, and on hits whose
+   context is withheld (5.1), and the first verdict binds. Any refused agent reports the refusal
+   unchanged and launches nothing. The template takes three values: the repository's path, the
+   checked sha (or the file and its mode), and today's date. The coordinator adds nothing.
 2. **Input.** The judge runs `node .claude/hooks/privacy-scan.js --json --context 3 <sha>` (or
    `--text`/`--message <file> --json --context 3`) in that repository: the judge's form (5.1). It
    reads nothing else about the change. It does not judge a hit the form marks `judged` (5.3),
-   which a verdict file already names, nor, below broad, a hit whose `field` is set.
+   which a verdict file already names, nor, below broad, a hit whose `field` is set. A hit whose
+   `withheld` is set (5.1) is judged from its class, place and match alone: the judge opens no
+   file for it, and unsure is `owner` (at broad, `fix`).
 3. **Verdict per hit.** One of:
    - `allow`, with reason `placeholder`, `vendor-or-package`, `generated-fixture`, `public-name`, or
      `other` plus a one-line note;
@@ -1240,7 +1299,7 @@ widening amendment of its own):
 4. **The verdict file.** `~/.claude/git-guard-verdicts/<repoId7>-<sha7|text>-<YYYYMMDD>-<n>.json`,
    never tracked:
    ```
-   { "t": "<iso>", "repoId": "<root commit sha40>", "range": "<a>..<b>" | null, "file": "<path>" | null,
+   { "t": "<iso>", "repoId": "<root commit sha>", "range": "<a>..<b>" | null, "file": "<path>" | null,
      "judge": { "agent": "reviewer", "model": "<model>" } | null,
      "hits": [ { "class", "path", "line", "field", "person", "match", "matchHash", "verdict", "reason", "note",
                  "ownerRuling": null | { "t", "answer": "lift" | "fix" | "keep", "words": "<owner's words>" } } ],
@@ -1303,7 +1362,10 @@ are keyed on it:
   dots and no longer hashes to its `matchHash`, and `--allow` refuses it. A `secret` hit has
   none (null).
 - **`repoId`** is one root commit of `HEAD`: of the commits `git rev-list --max-parents=0 HEAD`
-  lists, the one with the earliest committer date, and among equals the smallest sha. There is
+  lists, the one with the earliest committer date, and among equals the smallest sha. It is that
+  commit's whole sha in lower case: 40 hex digits, or 64 in a SHA-256 repository. Every reader
+  and writer of an id takes both lengths: the judge's form, a verdict file, a fingerprint line
+  (6), `--allow` and `--allow-owner`. There is
   none in a repository with no commit, in a shallow one (`git rev-parse --is-shallow-repository`
   prints `true`), outside a repository, or when either command fails. It is found only when
   something needs it (a fingerprint line to compare, the judge's form, a `privacy.allow` entry
@@ -1318,10 +1380,12 @@ are keyed on it:
    - `person`: for a field's hit, `<Name> <<email>>` as the commit holds it; else null;
    - `matchHash`;
    - `judged` (3);
+   - `withheld`: `"secret"` when the hit would have a context and stands in a secret source
+     (below); else null;
    - `context`: for a hit of class `email`, `host`, `home` or `word` in an added line, a message
      line or a `--text` line, `{ "line": "<text>", "before": ["..."], "after": ["..."] }`; for
      every other hit (a field's, a file name's, `identity`, `allow`, `secret`, `session`,
-     `transcript`), null.
+     `transcript`) and for a hit whose `withheld` is set, null.
      - `line` is the text of the line that holds the hit.
      - For an added line, `before` and `after` are up to `n` added lines on each side, in file
        order, from the same file of the same commit. The scan reads added lines only, so these
@@ -1331,7 +1395,47 @@ are keyed on it:
        the hit is the context.
      - Each text is clipped to 240 characters; the hit's own line keeps the 240 that hold the
        match's first occurrence. Every secret shape in a text is shown by its first eight
-       characters, as a `secret` hit's match is.
+       characters, as a `secret` hit's match is. Since the amendment below this is a second
+       guard that no case reaches: a source that holds a shape is not printed at all.
+
+   **What a context never holds** (amended 2026-12-13, after the review of P8a's build). The
+   invariant: the judge's form prints no line of a source the scan calls secret. Cutting the key
+   shapes is not enough, because the lines beside a secret are the secret too: the other values
+   of a `.env`, the body of a private key, whose only shape is its BEGIN line.
+   - A **source** is what a context's texts are taken from: the added lines of one path, in all
+     the commits the scan read; the lines of a `--text` file; one commit's or one tag's
+     message; the `--message` file.
+   - A source is **secret** when either holds:
+     - by name: its path is one the `secret` class names (`SECRET_FILE`: `.env`, `*.pem`,
+       `*.key`). For `--text` the name is the file's own, wherever the file lies. A message has
+       no name, and a `--message` file's name is not read;
+     - by shape: a line of it that the scan read holds a secret shape (the `secret` class's key
+       shapes), whether or not a lift took the `secret` hit away.
+   - A path is one source for the whole scan. When any commit of the range makes it secret, by
+     either test, it is secret in every commit of the range, the earlier ones included.
+   - Every hit that would have a context and stands in a secret source has `context` null and
+     `withheld` `"secret"`. Its own line is not printed and no line beside it is. Its `where`,
+     `match`, place and `matchHash` are printed as any hit's are: the refusal showed them
+     already, and `--allow` needs them.
+   - A source that is not secret is printed as above, its shapes cut. Another file of the same
+     commit is another source.
+
+   So no line of a `.env`, of a file named as a key, or of a file in which the scan read a
+   key's BEGIN line or any other shape reaches the judge, at any `<n>`. The rule holds no list
+   of its own: it follows the `secret` class, and a name or a shape that class gains is
+   withheld from then on.
+
+   Not covered, and stated so that no one reads the rule as more than it is:
+   - a secret the scan has no name and no shape for (a password in a settings file). The scan
+     does not refuse it either, and the push that follows a judged `allow` publishes it;
+   - a key's body lines changed by commits none of which adds the BEGIN line or another shape,
+     in a file `SECRET_FILE` does not name: the scan reads added lines, not the file;
+   - a hit's `match` that is itself a credential: in a URL written `user:password@host`, the
+     `email` class reads the password as an address's user part (observed, `--text`, with
+     `https://` and with another scheme). Every form of the scan's output prints that match
+     today.
+
+   Revived when a context is found to hold a secret the scan could have named.
 
    Without `--context` the `--json` object has the keys it had, and `judged` is not looked up.
    The fingerprints file (6) and the tripwire (5) read what they need in every form. `HIT`
@@ -1472,9 +1576,10 @@ are keyed on it:
 6. **The fingerprints file.** `~/.claude/privacy-fingerprints.txt`, this machine's, written by
    `--allow` and read by the scan.
    - A line is `<repoId> <class> <path> <matchHash>`, one blank between the four. The id is 40
-     hex digits, the class is `host`, `home` or `word`, the hash is 16 hex digits, and the path
-     is everything between, blanks included. `--allow` refuses a path that holds a control
-     character.
+     hex digits or 64 (a SHA-256 repository's; amended 2026-12-13, where P8a's reader took 40
+     only), and no other count. The class is `host`, `home` or `word`, the hash is 16 hex
+     digits, and the path is everything between, blanks included. `--allow` refuses a path that
+     holds a control character.
    - It is read as the identities file is (section 3, "Lines"): UTF-8, a byte-order mark
      dropped, LF or CRLF, an empty line and a `#` line skipped, lines numbered from 1. A line of
      any other form is malformed: ignored, with one notice of the malformed lines' numbers.
@@ -1795,7 +1900,21 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
      - The debug interface is the judge's form: `--json --context 0` prints each hit's place,
        hash and `judged`, and the repository's id.
    - **P8b, what the CLI writes.** `privacy-scan.js`, two places of `git-guard.js`, the harness
-     and the records.
+     and the records. It opens with the three amendments of 2026-12-13, which change what P8a
+     built and are small:
+     - The message (section 3). `personHits` answers true for a field test 2(g) passed, as
+       today, and also for a field that is a listed identity's (the `identity` class's own
+       comparison, name and address). `computePush` keeps both in the commit's set; `paired`
+       still counts the first kind alone. In `lineHits`, for a message line handed the set, the
+       spans of the addresses it passed are kept, and a `word`, `host` or `home` match wholly
+       inside one adds no hit unless it is a never-file word. `hostTokens` gives each token's
+       position for this. Nothing else is handed the set.
+     - What a context never holds (5.1). The scan marks each source secret by name or by shape
+       as it reads: `computePush` for each path over the whole range and for each message,
+       `scanText` and `scanMessage` for their file. The mark is read when the judge's form is
+       printed, after the whole range is read, so a later commit withholds an earlier one's
+       context. The hit gains `withheld`. Nothing outside the judge's form reads the mark.
+     - The id's two lengths (5, 5.6): the fingerprints reader takes 40 or 64 hex digits.
      - `--allow`, `--dry-run` and `--allow-owner` (5.2, 5.4), with `applied` and the `judge` log
        line (section 7).
      - The tripwire (5.5). The scan's log format gains each commit's parents, and the policy
@@ -1806,25 +1925,30 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
        recorded ruling, and after asking the user the main session runs `node
        .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<the owner's words>"`. It
        is the same at every level until P9 writes the texts.
-     - The scan's spec: section 2 (the `allow` class's row; what the lifts never lift), section
-       3 (the two modes' usage, output and exit codes), section 4 (the `allow` sentence), section
-       5 (the `privacy.allow` and identities-file rows name their new writer). Hook specs: row
-       20's advice clause, and the deny-log paragraph (the `judge` line, how `--denials` lists
-       it).
+     - The scan's spec: section 2 (the `allow` class's row; what the lifts never lift; the
+       `email` row's last clause and the paragraph under the table, for a listed field and the
+       whole address; the `word`, `host` and `home` rows, one clause each), section 3 (the two
+       modes' usage, output and exit codes; `withheld` and the context rule in the judge's
+       form), section 4 (the `allow` sentence), section 5 (the `privacy.allow` and
+       identities-file rows name their new writer; the fingerprints row's id), section 6. Hook
+       specs: row 20's advice clause and its clause on the message, and the deny-log paragraph
+       (the `judge` line, how `--denials` lists it).
      - The harness: each case runs under a scratch home, with the fixture's policy file at
        `<r>/.claude/hooks/policy.json` and `HOOK_POLICY_FILE` naming it; a case writes its own
        verdict files, copying each hit from the judge's form.
      - The debug interface is `--dry-run`, and the judge's form for an `allow` hit.
 9. **P9, the judge's texts.**
    - `.claude/skills/commit/judge.md`: the template, the verdict set by level, the file shape, and
-     the escalation message of section 6, verbatim, with its reply mapping.
+     the escalation message of section 6, verbatim, with its reply mapping. It says when the
+     judge is not launched (a `secret` hit remains, 4.1) and how a `withheld` hit is judged
+     (4.2).
    - The refusal texts of section 6.
    - Rule 20's fields-only advice at broad: the judge's route in place of "ask the user". It
      closes what P2 opened, where the broad question says "you are never asked" and the advice
      still asks. Rule 20's sentence for an `allow` hit, by level, in place of P8b's.
    - The `commit` skill's sentence that any email in a subject or body is denied by the scan: a
-     paired field's address passes at the push (section 3), and the message check still reports
-     it.
+     paired or listed field's address passes at the push (section 3), and the message check
+     still reports it.
    - `.claude/agents/reviewer.md`: the verdict file as a file the judge writes (its Write rule
      names two kinds of file), and its blocking rule on an identity outside
      `privacy.identities`.
@@ -2587,16 +2711,62 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
       message`, none at the tagger;
     - the never file holding the first word of the address's user part: `word` at the message,
       and no `email` there;
-    - an identity whose address's user part is the OS user name, its fields paired, as the
-      trailer commit: `word` at the message, no `email`, none at the fields (skipped where that
-      name is generic or shorter than three characters);
     - `--message` and `--text` on a file holding the trailer line: `email`.
+    - Moved to passing by the owner's answer of 2026-12-13 (the block below): an identity whose
+      address's user part is the OS user name, its fields paired, as the trailer commit. P8a
+      built it as `word` at the message.
   - `--json` on the trailer commit holds the keys it holds today.
   - Rule 20, as the `pusher`, with the trailer commit outgoing: `git push origin main` is
     allowed at balanced and at broad, `--explain` prints `passed` with `paired-identity`, and the
     log has that one pass line; at strict it is refused. `git -c color.ui=false push origin main`
     (not plain) is refused, and where rule 20 is the rule that refuses, its hits are the fields'
     and the message's and its advice the general one, not the fields-only one.
+- Section 3, the message, whole and listed, required, not examples (the owner's answers of
+  2026-12-13; P8b). The fixture is the block's above. `<U>` is an identity like `<A>` whose
+  address's user part is the OS user name, with a line under `<k>/`; its cases skip where that
+  name is generic or shorter than three characters. `<H>` is one whose address's domain starts
+  with a generated computer name, built from pieces, with a line under `<k>/`. `<L>` is the
+  listed identity, the fixture's `privacy.identities` entry, with no line in the file. "`<X>`'s
+  trailer commit" is an outgoing commit by `<X>` whose message ends in its own `Signed-off-by:`
+  line.
+  - Whole, passing (exit 0): `<U>`'s trailer commit (the P8a case, changed in place); `<H>`'s
+    trailer commit; `<U>`'s address twice on one line; in upper case.
+  - Whole, a hit, with exactly the hits given:
+    - `<U>`'s trailer commit with the user name once more on the trailer line, outside the
+      address: one `word`, at the message;
+    - `<H>`'s trailer commit with the computer name in a body line: one `host`, at the message;
+    - `<U>`'s trailer commit that also adds a line holding the address: `email` and `word` at
+      the added line, none at the message;
+    - the never file holding the OS user name: `word` at the message and no `email`; the clone's
+      never file holding it: the same; the never file holding the first word of `<A>`'s user
+      part: the same (the P8a case, unchanged);
+    - `<U>`'s trailer commit at strict, and with a line under `<k2>/` only: the fields' hits,
+      and `email` and `word` at the message.
+  - Listed, passing (exit 0), each at strict, at balanced and at broad: `<L>`'s trailer commit;
+    its address in the subject; in a body line in upper case; in a `Co-authored-by:` line of
+    its own commit; `--no-remote`; `--pre-push origin <o>` with git's line on stdin.
+  - Listed, passing: the author `<L>` and the committer `<A>`, both addresses in the message,
+    at balanced; a listed identity whose address's user part is the OS user name, its trailer
+    commit, at strict.
+  - Listed, a hit, with exactly the hits given:
+    - a commit by `<A>` whose message holds `<L>`'s address: one `email`, at the message;
+    - `<L>`'s trailer commit that also adds a line holding the address: `email` at the added
+      line alone; a file whose name holds it: `email` at the file;
+    - a commit whose author and committer have `<L>`'s address and another name, the address
+      in its message: `identity` at each field and `email` at the message;
+    - an annotated tag by `<L>` whose message holds the address, pushed: `email` at `tag v1
+      message`;
+    - under `empty`, an identity no line pairs, its address in the message: `email` at each
+      field and at the message;
+    - `--message` and `--text` on a file holding `<L>`'s trailer line, at each level: `email`.
+  - Unchanged: a listed `users.noreply.github.com` address in an added line and in another
+    commit's message passes, as PV28 has it.
+  - The result's `paired` is 0 for `<L>`'s trailer commit, and `--json` holds the keys it holds
+    today.
+  - Rule 20, as the `pusher`, with `<L>`'s trailer commit outgoing: `git push origin main` is
+    allowed at strict, at balanced and at broad, and the log gains no `paired-identity` line;
+    `git -c color.ui=false push origin main` (not plain) is not refused for a hit of the scan,
+    since a listed field needs no plain line.
 - Sections 4 and 5, required, not examples (the amendment of 2026-12-12, before P8).
   - The fixture. `<r>` is section 3's repository with its policy file at
     `<r>/.claude/hooks/policy.json`, which `HOOK_POLICY_FILE` names; the level is balanced
@@ -2624,7 +2794,9 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
       null, `person` the name and the address, `context` null; with a list, the `identity` hit
       the same; a tagger: `field` `tagger`;
     - a key shape in the line before the address: `before` shows its first eight characters and
-      three dots; a `secret` hit has `matchHash` null and `context` null;
+      three dots (changed in place by P8b: the address's hit is withheld, 5.1, and the shape is
+      in the output only as the `secret` hit's own match, cut to eight); a `secret` hit has
+      `matchHash` null and `context` null;
     - a line of a thousand characters with the address near its end: `line` is 240 characters
       long and holds the address;
     - an address longer than the cap: `match` ends in three dots, and `matchHash` is the hash of
@@ -2663,6 +2835,38 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
     in the verdict: still judged. With another path, class or hash, or another `repoId`: null.
     Two files naming it: the first by name. A file in `<v>` that is not JSON: one notice with
     its name, and `judged` null. A file in the place of `<v>`: one notice, and `judged` null.
+  - P8b, what a context never holds (5.1; `--json --context 3`). "The key block" is a BEGIN
+    line, two body lines and an END line, built from pieces. "Withheld" is: the hit's `context`
+    is null and its `withheld` is `secret`, and the whole output holds no text of the lines
+    named:
+    - by name, a `.env`: an outgoing commit adds `.env` whose first line sets a name to an
+      address and whose next two lines set values: the `email` hit is withheld, and neither
+      value is in the output;
+    - by name, a key file: it adds `id.pem` holding the key block and, under it, a line with an
+      address: withheld, and no body line is in the output; a file named `x.key` the same;
+    - by shape, the key block in `notes.txt` with the address under the END line: withheld, no
+      body line; with the address above the BEGIN line: the same;
+    - by shape, out of the window: another key shape on the first line of `conf.txt` and the
+      address on its sixth: withheld;
+    - by shape, lifted: the same with the key shape in `privacy.allow`, so that no `secret` hit
+      is left: still withheld;
+    - across the range: one outgoing commit adds `notes.txt` with an address on its first line,
+      and the next adds the key block below it: the first commit's hit is withheld; the same
+      with the order of the two commits turned;
+    - a message: a commit whose message holds a key shape on one line and an address on
+      another: withheld; the next commit's message, with an address and no shape: not withheld;
+    - `--text` on a file named `.env`, inside `<r>` and outside it; `--text` on `notes.txt`
+      holding the key block; `--message` on a file holding a key shape and an address:
+      withheld;
+    - not withheld: `readme.txt` with an address, added by the commit that adds `.env`:
+      `context` as P8a's first case has it and `withheld` null;
+    - every hit of the judge's form has the key `withheld`; it is null for a field's hit, a
+      file name's and a `secret` hit, whose `context` is null as before;
+    - `--json` without `--context` on the `.env` commit holds the keys it holds today.
+  - P8b, the id's two lengths (5, 5.6). In a repository made with `--object-format=sha256`
+    (skipped where git cannot make one): `repoId` is 64 hex digits; a line of `<fp>` with it
+    lifts its hit and adds no notice; `--allow` on a `home` hit there writes that line, and the
+    scan then passes. In any repository, a line whose id is 41 or 63 hex digits is malformed.
   - P8b, `--allow` at balanced. The verdict holds three `allow` hits: an `email`, a `home` of
     another user and a `host`:
     - exit 0; `privacy.allow` gains the address; `<fp>` gains two lines; `applied` lists all
