@@ -6,6 +6,9 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
+import io.github.jasondorjeshort.dystopo.app.camera.CameraBackdrop
+import io.github.jasondorjeshort.dystopo.app.camera.CameraPermission
+import androidx.compose.ui.graphics.asImageBitmap
 import io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi
@@ -72,6 +75,25 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  * - T426 (always wide): `GET` adds `orientation` (`holding`: the Panorama holds the activity's orientation to the sensor's,
  *   `requested`: the activity's requested orientation now, `previous`: the request put back on leaving,
  *   `displayRotationDeg`); `PanoramaOrientation`.
+ * - T497 (ADR 0083 pass 1, `0083-passes-and-debug-surface.md`): `GET` adds `backdrop` (`on`, the per-device value;
+ *   `showing`, the camera's look and field of view in force; `permission`: `granted`, `denied`, `blocked` or `unasked`;
+ *   `bound`, the provider's `isBound` for the backdrop's use case, never a flag; `kind` `camera` or `still` and `still`, the
+ *   file; `cameraId`, `frames` (frames arrived, counted on the session), `frozen`, `binds`, `unbinds`; `streamPx` and
+ *   `streamRotationDeg` (the stream in the sensor's orientation, its turn to the display), `shownPx`; `viewPx` (the plot's
+ *   box) and `previewPx` (the image fitted in it), each `rectPx` in the Compose root with its `centrePx`; `imageShare`,
+ *   the share of the box the image covers; `fovDeg` `sensor`, `stream`, `shown` (across and down as shown) and `box` (the
+ *   drawing's angle across the box); `source` `intrinsics`, `characteristics`, `fallback` or `override`;
+ *   `overrideAcrossDeg`; `camera` (the bound camera's `id`, `hardwareLevel`, `focalLengthsMm`, `sensorMm`, `pixelArray`,
+ *   `activeArray`, `intrinsics`, `sensorOrientationDeg`); `filter` (the attitude filter's `restDeg`, `restMs`, `lagMs`,
+ *   `stillLagMs` in force); `error`, why the backdrop is absent or unbound (for a blocked permission the `adb shell pm grant`
+ *   line); `line` (`ask`, `blocked`, `frozen` or null), `linePx`, `buttonPx`) and `heading` (the compass audit's fields:
+ *   `declinationApplied` and `declinationNull`, `correctionDeg`, `rawMagneticAzimuthDeg`, the raw sample's bearing before
+ *   the declination, and `source`, `rotationVector` or the geomagnetic fallback). `POST` adds `backdrop=camera|none|<file>`
+ *   (the camera on; off, the still and the freeze let go; or a still in place of the camera: a PNG or JPEG the app can read,
+ *   an absolute path or a name in its external files folder, with `backdropFov=`), `backdropFov=<deg>|none` (the still's
+ *   angle across its width, or on the camera the override across the stream's width, source `override`), `freeze=1|0`
+ *   (409 unless the camera's look shows), `filterRest=<deg>` and `filterLagMs=<ms>` (the filter's rest and its lag while
+ *   turning). While the camera's look shows, `fov=`, `zoom=` and `pinch=` answer 409 with the reason.
  */
 object PanoramaRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -87,6 +109,7 @@ object PanoramaRoutes {
 
     private fun post(app: DystopoApp, r: Request): Response {
         val q = r.query
+        backdrop(app, q)?.let { return it } // T497
         q["open"]?.let { v ->
             val to = when (v) {
                 "1", "true" -> SkyView.PANORAMA
@@ -112,6 +135,10 @@ object PanoramaRoutes {
         val steps = q["steps"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..200 } ?: return bad("steps must be 1 to 200") } ?: 1
         val zoom = q["zoom"]?.let {
             when (it) { "in" -> true; "out" -> false; else -> return bad("zoom must be in or out") }
+        }
+        // T497 (ADR 0083 item 6): no zoom while the camera's image sets the field of view.
+        if ((fov != null || pinch != null || zoom != null) && app.map.onMain { PanoramaCamera.showing }) {
+            return Response.json(mapOf("error" to "the camera is on: its image sets the field of view (no fov=, zoom= or pinch=); backdrop=none turns it off"), 409)
         }
         if ((bearing != null || tilt != null || fov != null || drag != null || pinch != null || zoom != null) && !waitAim(app)) {
             return Response.json(mapOf("error" to "the Panorama is not open (or its plot has no size yet)"), 409)
@@ -198,6 +225,50 @@ object PanoramaRoutes {
         Thread.sleep(400)
         return answer(app, r)
     }
+
+    // T497
+    /** T497: `backdrop=`, `backdropFov=`, `freeze=`, `filterRest=`, `filterLagMs=` (the object's KDoc); null, or the refusal. */
+    private fun backdrop(app: DystopoApp, q: Map<String, String>): Response? {
+        val fovArg = q["backdropFov"]?.let { v ->
+            if (v == "none") Double.NaN else v.toDoubleOrNull()?.takeIf { it.isFinite() && it > 1 && it < 170 } ?: return bad("backdropFov must be degrees (1 to 170) or none")
+        }
+        val rest = q["filterRest"]?.let { it.toDoubleOrNull()?.takeIf { v -> v.isFinite() && v in 0.0..10.0 } ?: return bad("filterRest must be 0 to 10 degrees") }
+        val lag = q["filterLagMs"]?.let { it.toDoubleOrNull()?.takeIf { v -> v.isFinite() && v > 0 && v <= 2000 } ?: return bad("filterLagMs must be above 0 and at most 2000 ms") }
+        if (rest != null || lag != null) PanoramaFollow.filterParams = PanoramaFollow.filterParams.let { p -> p.copy(restDeg = rest ?: p.restDeg, lagMs = lag ?: p.lagMs) }
+        q["backdrop"]?.let { v ->
+            when (v) {
+                "camera" -> app.map.onMain { CameraBackdrop.still = null; CameraBackdrop.on = true }
+                "none" -> app.map.onMain {
+                    if (CameraBackdrop.frozen) PanoramaCamera.freeze(false)
+                    CameraBackdrop.still = null
+                    CameraBackdrop.on = false
+                }
+                else -> {
+                    val across = fovArg?.takeIf { !it.isNaN() } ?: return bad("a still needs backdropFov=<degrees across its width>")
+                    val f = java.io.File(v).let { if (it.isAbsolute) it else java.io.File(app.getExternalFilesDir(null), v) }
+                    val bmp = android.graphics.BitmapFactory.decodeFile(f.path) ?: return bad("backdrop: cannot read a picture at ${f.path}")
+                    app.map.onMain {
+                        if (CameraBackdrop.frozen) PanoramaCamera.freeze(false)
+                        CameraBackdrop.still = CameraBackdrop.Still(bmp.asImageBitmap(), across, f.path)
+                        CameraBackdrop.on = true
+                    }
+                }
+            }
+            Thread.sleep(1200) // the bind (or the still) and its first frames
+        }
+        if (fovArg != null && q["backdrop"].let { it == null || it == "camera" }) app.map.onMain {
+            val still = CameraBackdrop.still
+            if (still != null && !fovArg.isNaN()) CameraBackdrop.still = CameraBackdrop.Still(still.bitmap, fovArg, still.file)
+            else if (still == null) CameraBackdrop.overrideAcrossDeg = fovArg.takeIf { !it.isNaN() }
+        }
+        q["freeze"]?.let { v ->
+            val on = when (v) { "1", "true" -> true; "0", "false" -> false; else -> return bad("freeze must be 1 or 0") }
+            val ok = app.map.onMain { PanoramaCamera.showing.also { if (it && CameraBackdrop.frozen != on) PanoramaCamera.freeze(on) } }
+            if (!ok) return Response.json(mapOf("error" to "the camera's look is not showing (backdrop=camera or <file> while following): ${PanoramaCamera.why}"), 409)
+        }
+        return null
+    }
+    // end T497
 
     // T330
     /**
@@ -433,6 +504,25 @@ object PanoramaRoutes {
                 "lowForMs" to PanoramaFollow.hintState.lowSinceMs?.let { SystemClock.elapsedRealtime() - it }, "rectPx" to PanoramaUi.hintPx,
             ),
             // end T331
+            // T497
+            "backdrop" to CameraBackdrop.json(
+                CameraPermission.state(DystopoApp.instance, DystopoApp.instance.map.activity).key, PanoramaCamera.showing, PanoramaUi.plotPx,
+                PanoramaFollow.filterParams.let { f -> linkedMapOf("restDeg" to f.restDeg, "restMs" to f.restMs, "lagMs" to f.lagMs, "stillLagMs" to f.stillLagMs) },
+                PanoramaCamera.why,
+            ) + linkedMapOf(
+                "line" to (PanoramaCamera.line ?: if (PanoramaCamera.showing && CameraBackdrop.frozen) CameraLineKind.FROZEN else null)?.name?.lowercase(),
+                "linePx" to PanoramaCamera.linePx, "buttonPx" to PanoramaCamera.buttonPx, "live" to PanoramaCamera.live,
+            ),
+            "heading" to run {
+                val decl = io.github.jasondorjeshort.dystopo.app.controls.Heading.compass.declinationDeg
+                val raw = PanoramaFollow.lastRaw?.let { io.github.jasondorjeshort.dystopo.horizon.PhoneAttitude.axes(it, PanoramaFollow.rotationDeg).angles().bearingDeg }
+                linkedMapOf(
+                    "declinationApplied" to r2(decl ?: 0.0), "declinationNull" to (decl == null), "correctionDeg" to PanoramaFollow.correctionDeg?.let(::r2),
+                    "rawMagneticAzimuthDeg" to raw?.let(::r2), "source" to io.github.jasondorjeshort.dystopo.app.controls.Heading.attitudeJson()["kind"],
+                    "frozenRaw" to (PanoramaFollow.frozenRaw != null),
+                )
+            },
+            // end T497
         )
     }
 }

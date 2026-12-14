@@ -39,7 +39,7 @@ data class PanoramaAim(
         } else {
             require(tiltDeg in FOLLOW_MIN_TILT_DEG..FOLLOW_MAX_TILT_DEG) { "tiltDeg must be in [$FOLLOW_MIN_TILT_DEG, $FOLLOW_MAX_TILT_DEG]" }
         }
-        require(fovDeg in MIN_FOV_DEG..MAX_FOV_DEG) { "fovDeg must be in [$MIN_FOV_DEG, $MAX_FOV_DEG]" }
+        require(fovDeg in MIN_FOV_DEG..CAMERA_MAX_FOV_DEG) { "fovDeg must be in [$MIN_FOV_DEG, $CAMERA_MAX_FOV_DEG]" } // T497: the camera's box on its side
     }
 
     /** T329: whether this aim follows the phone (it carries [axes]). */
@@ -136,6 +136,9 @@ data class PanoramaAim(
         /** The field of view's limits (choice d): ADR 0064's widest; the narrowest the 0.1 degree sweep carries. */
         const val MIN_FOV_DEG = 10.0
         const val MAX_FOV_DEG = 100.0
+
+        /** T497: the widest an aim takes when the camera's image sets it (ADR 0083: on its side the box spans more than the camera). */
+        const val CAMERA_MAX_FOV_DEG = 140.0
 
         /** One press of a zoom button changes the focal length by this factor. */
         const val ZOOM_STEP = 1.5

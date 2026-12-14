@@ -1135,6 +1135,39 @@ def end_panorama_attitude(c):
 # end T331
 
 
+# T497
+# The Panorama with the camera behind it (ADR 0083 pass 1): following a simulated attitude (as panorama-attitude), the
+# backdrop on (the debug build is installed with its permissions granted) and the frame held, so the Camera switch, the
+# frozen frame's line and the camera's look stand together; the zoom buttons are gone. Put back by end_panorama_camera,
+# also after a failed setup (the freeze let go, the backdrop off, the attitude cleared, the steering as found).
+def scr_panorama_camera(c):
+    c.camera_steering_found = (c.srv.ok("GET", "/settings") or {}).get("panoramaSteering")
+    c.srv.ok("POST", "/settings?panoramaSteering=follow")
+    c.srv.ok("POST", "/horizon/switch?to=panorama", timeout=30.0)
+    c.srv.ok("GET", "/panorama?wait=60000", timeout=120.0)
+    c.srv.ok("POST", f"/panorama?attitude={PANORAMA_ATTITUDE}&attitudeNoise=0")
+    c.srv.ok("POST", "/panorama?backdrop=camera", timeout=30.0)
+    deadline = time.time() + 15
+    while True:
+        b = (c.srv.ok("GET", "/panorama") or {}).get("backdrop") or {}
+        if b.get("bound") and (b.get("frames") or 0) > 0:
+            break
+        if time.time() > deadline:
+            raise RuntimeError(f"the camera did not come on: {json.dumps({k: b.get(k) for k in ('on', 'permission', 'bound', 'frames', 'error')})}")
+        time.sleep(0.5)
+    c.srv.ok("POST", "/panorama?freeze=1")
+    time.sleep(1.5)
+
+
+def end_panorama_camera(c):
+    c.srv.call("POST", "/panorama?freeze=0")
+    c.srv.call("POST", "/panorama?backdrop=none&attitude=none")
+    c.srv.call("POST", "/horizon/switch?to=map")
+    found = getattr(c, "camera_steering_found", None)
+    c.srv.call("POST", f"/settings?panoramaSteering={found or 'drag'}")
+# end T497
+
+
 # T340
 def scr_panorama_elsewhere(c):
     """T340: the Panorama at a chosen point, Mount Rainier's summit, as "Sky from here" and then the switch's Panorama open
@@ -1944,6 +1977,9 @@ SCREENS = [
     # T340
     ("panorama-elsewhere", scr_panorama_elsewhere, end_panorama_elsewhere, "screen"),
     # end T340
+    # T497
+    ("panorama-camera", scr_panorama_camera, end_panorama_camera, "screen"),
+    # end T497
     # T342
     ("offline-maps-off", scr_offline_maps_off, end_offline_maps_off, "screen"),
     # end T342

@@ -42,7 +42,7 @@ class PanoramaOverlaysTest {
         return RimBox(8 * dp, h - 56 * dp, (8 + wDp) * dp, h - 8 * dp)
     }
 
-    private fun input(wDp: Double, hDp: Double, font: Double, arrow: PanoramaOverlays.Arrow?, c: Case = Case.EVERYTHING): PanoramaOverlays.Input {
+    private fun input(wDp: Double, hDp: Double, font: Double, arrow: PanoramaOverlays.Arrow?, c: Case = Case.EVERYTHING, cam: Cam = Cam.NONE): PanoramaOverlays.Input {
         val w = wDp * dp
         val h = hDp * dp
         val backButton = 0.5 * 14 * font * 12 + 24 // "Back to here"
@@ -63,8 +63,15 @@ class PanoramaOverlaysTest {
             correction = if (c.correction) plate(26, 13.0, font, pad = 10.0, extra = 0.5 * 14 * font * 5 + 24, lines = 2) else null,
             arrow = arrow,
             settings = gear, // T470
+            // T497: "Camera" 14 sp as Follow phone; the line "Frozen: tap the view to go live. Field of view assumed 65°." 13 sp.
+            cameraWidth = if (cam == Cam.NONE) null else (0.5 * 14 * font * 6 + 24) * dp,
+            zoom = cam != Cam.ON,
+            cameraLine = if (cam == Cam.ON) plate(56, 13.0, font, minH = 0.0) else null,
         )
     }
+
+    /** T497: the camera's switch absent (Drag), shown and off, or on (the zoom buttons gone, the frozen frame's line up). */
+    private enum class Cam { NONE, OFF, ON }
 
     /** T470: the Settings gear, a 40 dp round plate whatever the font. */
     private val gear = PanoramaOverlays.Plate { maxW -> PanoramaOverlays.Size(min(maxW, 40 * dp), 40 * dp) }
@@ -220,4 +227,49 @@ class PanoramaOverlaysTest {
         assertTrue(l[Item.LAYERS]!!.top >= g.bottom && l[Item.LIST]!!.top >= g.bottom, "${l[Item.LAYERS]} ${l[Item.LIST]} under $g")
         assertNull(l.overlap())
     }
+
+    // T497
+    /**
+     * ADR 0083 items 5 and 6: the Camera switch stands under Follow phone, right-aligned with it; while the camera is on the
+     * zoom buttons leave the column, so Camera stands lowest and Follow phone above it.
+     */
+    @Test
+    fun theCameraStandsUnderFollowPhoneAndTheZoomButtonsLeaveWhileItIsOn() {
+        for ((wDp, hDp) in windows) {
+            val off = PanoramaOverlays.place(input(wDp, hDp, 1.0, null, Case.NOTHING, Cam.OFF))
+            val cam = off[Item.CAMERA]!!
+            assertEquals(off[Item.FOLLOW]!!.right, cam.right, 0.01)
+            assertEquals(cam.top - 8 * dp, off[Item.FOLLOW]!!.bottom, 0.01)
+            assertEquals(off[Item.ZOOM_IN]!!.top - 8 * dp, cam.bottom, 0.01)
+            val on = PanoramaOverlays.place(input(wDp, hDp, 1.0, null, Case.NOTHING, Cam.ON))
+            assertNull(on[Item.ZOOM_IN])
+            assertNull(on[Item.ZOOM_OUT])
+            assertEquals(off[Item.ZOOM_OUT]!!.bottom, on[Item.CAMERA]!!.bottom, 0.01)
+            assertEquals(on[Item.CAMERA]!!.top - 8 * dp, on[Item.FOLLOW]!!.bottom, 0.01)
+            assertNotNull(on[Item.CAMERA_LINE])
+            assertTrue(on[Item.CAMERA_LINE]!! in on.keepOff)
+        }
+    }
+
+    /**
+     * With the backdrop on (or its switch shown), the rule's promise holds as it does without it, but for the camera's line
+     * at font 2.0 on its side beside another upper left plate (a pick, the weak-compass line or a chosen point's line): the
+     * column is taller than the window there (the PanoramaOverlays KDoc says so).
+     */
+    @Test
+    fun noTwoOverlaysOverlapWithTheBackdropOn() {
+        for ((wDp, hDp) in windows) for (font in listOf(1.0, 2.0)) for (c in Case.entries) for (cam in listOf(Cam.OFF, Cam.ON)) {
+            if (!promised(wDp, hDp, font, c)) continue
+            if (cam == Cam.ON && font > 1.3 && wDp > hDp && (c.place || c.picked || c.hint)) continue
+            for (a in arrows(wDp, hDp, font)) {
+                val l = PanoramaOverlays.place(input(wDp, hDp, font, a, c, cam))
+                val what = "window ${wDp}x$hDp dp, font $font, $c, camera $cam, arrow ${a?.side}"
+                assertNull(l.overlap(), "$what: ${l.overlap()} overlap (${l.overlap()?.let { (p, q) -> "${l[p]} ${l[q]}" }})")
+                for ((k, b) in l.boxes) {
+                    assertTrue(b.left >= -0.01 && b.top >= -0.01 && b.right <= wDp * dp + 0.01 && b.bottom <= hDp * dp + 0.01, "$what: $k off the plot $b")
+                }
+            }
+        }
+    }
+    // end T497
 }
