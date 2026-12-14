@@ -25,3 +25,10 @@ ground a hiker stands on, and rock type is an input the rockfall and scramble id
   its own unit names and colours.
 - Scale honesty: a state-scale contact is hundreds of metres off at trail zooms; how the layer says so.
 - Whether it is one more toggle or a map style of its own.
+
+Question: build the geologic layer as the second user of the polygon overlay pack that the land-status proposal
+designs (`2026-12-13-land-status-as-a-layer.md`, its Plan), rather than running a proposal of its own now? Recommended:
+yes, second. Both are public-domain US polygon sets drawn as an overlay with a line on the tap card, so one pack format
+serves both, and the geologic layer adds the harder parts (a legend per state, scale honesty at trail zooms) that are
+cheaper to solve once the format exists.
+Answer:
