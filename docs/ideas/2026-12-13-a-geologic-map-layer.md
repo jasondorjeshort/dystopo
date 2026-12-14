@@ -26,9 +26,8 @@ ground a hiker stands on, and rock type is an input the rockfall and scramble id
 - Scale honesty: a state-scale contact is hundreds of metres off at trail zooms; how the layer says so.
 - Whether it is one more toggle or a map style of its own.
 
-Question: build the geologic layer as the second user of the polygon overlay pack that the land-status proposal
-designs (`2026-12-13-land-status-as-a-layer.md`, its Plan), rather than running a proposal of its own now? Recommended:
-yes, second. Both are public-domain US polygon sets drawn as an overlay with a line on the tap card, so one pack format
-serves both, and the geologic layer adds the harder parts (a legend per state, scale honesty at trail zooms) that are
-cheaper to solve once the format exists.
-Answer:
+Waits: the owner, 2026-12-14: "After land status", as recommended: the geologic layer is built second, as the
+second user of the polygon overlay pack the land-status proposal designs (`2026-12-13-land-status-as-a-layer.md`), not
+through a proposal of its own. Trigger: that proposal's ADR is accepted and its first overlay pack has shipped; then a
+Plan for this layer on that format (the `sources.json` entry for the USGS State Geologic Map Compilation first, the
+legend per state, scale honesty at trail zooms).
