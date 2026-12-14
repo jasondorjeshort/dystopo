@@ -1,0 +1,29 @@
+---
+date: 2026-12-13
+kind: feature
+related: [2026-12-05-a-campsite-finder.md, 2026-12-11-aerial-imagery-as-a-layer.md, 2026-12-13-ask-the-terrain-one-query-over-elevation-slope-water-and-cover.md]
+---
+
+# Land status as a layer: public or private, which agency, wilderness or not
+
+Source: coordinator (claude-fable-5-2), the owner asked; offered and accepted by the owner; not sanity-checked.
+
+The owner, 2026-12-13, on the offer: one of the two the owner called "particularly interesting": "where are national wilderness or BLM land
+around me?"
+
+The map draws no land status. `docs/ideas/2026-12-05-a-campsite-finder.md` says so ("Where camping is allowed needs
+land status, which the app lacks today"). The idea: a layer, and a line on the tap card, that say whether the ground
+is public or private, which agency manages it (national forest, BLM, national park, state, tribal), and whether it
+is designated wilderness; and a search that answers "the nearest wilderness" or "BLM land near here".
+
+Source to survey: the US Geological Survey's Protected Areas Database of the United States (public domain as a
+federal work; the licence and the attribution to confirm before the `sources.json` entry, which comes first:
+`shared/src/commonMain/resources/sources.json`). OpenStreetMap's protected-area boundaries are already within reach
+of `tilebuild/PROFILE.md` and cover other countries unevenly. Lever: it unblocks the campsite finder and answers
+"may I be here" for dispersed camping, hunting and bushwhacks.
+
+## Open
+- Built into the map tiles (a `tilebuild` layer) or a separate overlay pack; its size for a state and for the US.
+- How it draws without fighting the map: a tint, a boundary line with the agency's name, or only the tap card.
+- The wording where the data is silent: "no record" is not "private", and a boundary is not a legal survey.
+- Outside the US: which sources, or OpenStreetMap only.
