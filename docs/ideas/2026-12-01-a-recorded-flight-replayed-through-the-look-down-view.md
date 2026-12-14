@@ -13,6 +13,11 @@ was below at 14:32. The recording keeps position, altitude and time; the view al
 altitude (`GET /horizon?altM=`, the chosen-point path). Anchors: `androidApp/.../tracking/Replay.kt`,
 `shared/.../horizon/LookDown.kt`. Outranks "Peaks you saw today, in the trip report" as its flight-shaped case.
 
-New: 2026-12-13, the owner, in conversation (claude-opus-5-5): the same scrubbing over a flight route downloaded from public flight data rather than recorded, dragged forward and back along the line on the map to move the view location (the flight data's terms: `2026-12-01-a-flight-corridor-download.md`'s research); the design pass takes this in. Order, the owner, 2026-12-13: marking the view location on the map (`2026-12-13-the-view-location-marked-on-the-map.md`) "really comes before any further expansion to the view-from-here tools".
-
-Plan: a short design pass (the owner, 2026-12-11, as recommended): a Fable-class reader writes a one-page design into the report: where the scrubber over a saved track lives, whether the Horizon view gets a time-of-flight line, the chosen-point path into `HorizonScreen.kt`, and how it relates to `2026-11-22-peaks-you-saw-today-in-the-trip-report.md`. The owner's picks then become the build pass.
+Plan: a short design pass (the owner, 2026-12-11, as recommended), after T510 (wave 58) has merged: the owner,
+2026-12-13, put the current view's mark before any further view-from-here work. A Fable-class reader writes a one-page
+design into the report: where the scrubber over a saved track lives, whether the Horizon view gets a time-of-flight
+line, and how it relates to `2026-11-22-peaks-you-saw-today-in-the-trip-report.md`. Taken in from 2026-12-13: the same
+scrubber over a flight route downloaded from public flight data (its terms: the research in
+`2026-12-01-a-flight-corridor-download.md`), dragged forward and back along the line on the map to move the view
+location; the scrub feeds T510's holder (`app/horizon/ViewPlace.kt`) as the moving-cursor source T510's report
+sketches, not a path of its own, and T510's mark follows the cursor. The owner's picks then become the build pass.
