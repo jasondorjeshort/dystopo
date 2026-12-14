@@ -37,11 +37,16 @@
 // its policy file through HOOK_POLICY_FILE: the Hatchery fixture, an example, none, or a scratch
 // file. No file of the repository is read except to check that policy.json loads, in F1 the
 // files .claude/hooks/fitness.json names, in TP1 the tracked paths under the directories its
-// template key names (skipped where a hatchery remote or a base line exists, ADR 0031), in O1 the tracked paths against ownership.json, in A1
+// template key names (skipped where a hatchery remote or a base line exists, ADR 0031; that test also
+// runs git remote here and walks the files under docs/design/decisions/ for a base line, and UB17 and
+// WK15 use it too), in O1 the tracked paths against ownership.json, in A1
 // the files under .claude/agreement/, in A2 usage-gating.md and hold.md, and in A3 those under
 // .claude/rules/ (all skipped where a hatchery remote exists, ADR 0016), in
-// CB1 the authors and committers of main against policy.json (skipped likewise, ADR 0019),
-// policy.js and imports.js, copied into the O cases' scratch repositories, and in groups H, HS and SL
+// CB1 the authors and committers of main against policy.json (skipped likewise, ADR 0019), in
+// CAP15 .claude/agents/pusher.md, whose one --cap-check line must equal the harness's (skipped
+// where the file is absent), in groups WK and UB the skills' files (below), in the hooks directory
+// itself, copied in whole or in part into the scratch trees of groups O, Q, HS, WK and SK, and in
+// groups H, HS and SL
 // .claude/settings.json, whose every command is run from a subfolder, and .claude/statusline.js;
 // ~/.claude is never touched. Group GI covers git.integrate (pull, merge and rebase apart from commit).
 // Groups IM (imports.js), CL (policy.js --claude-check) and O (ownership.js) cover ADR 0016's code;
@@ -55,11 +60,19 @@
 // (ADR 0027); group PS is the policy-schema
 // compatibility check (PS1 reads this repository's policy.schema.json, ADR 0013); group TP is the
 // template check (ADR 0031) and group WK the workshop skill's check.js and post-edit-nested.js, both
-// on scratch repositories past TP1, in WK12 the gate the three gated skills share and in WK13 and
-// WK14 that the three skills reading a hatchery-update branch call one reader (ADR 0037, 0038);
+// on scratch repositories past TP1, in WK12 the gate the three gated skills share and in WK13 to
+// WK15 that the three skills reading a hatchery-update branch call one reader (ADR 0037, 0038);
 // group UB covers that reader, update-branch-state.js (ADR 0038), on a scratch workshop with one
 // downstream checkout per state, and runs the status pass's and the handoff check's blocks from
-// their skills there; the line above the totals lists the groups that ran. Exit codes: 0 all pass (a
+// their skills there; groups WK and UB read base skills a project may not take: in a tree that group
+// TP's template check reads as a project (a hatchery remote or a base line) each case SKIPs, naming
+// the absent file, where its skill file is absent (WK01 to WK11: workshop/check.js or
+// post-edit-nested.js; WK12 to WK14 and UB15, UB16, UB19: the SKILL.md they read), and UB17 and WK15
+// (the update skill) SKIP where that SKILL.md is absent or lacks `node .claude/hooks/update-branch-state.js`;
+// in the base itself every one of them fails instead. F1 likewise skips, in a project only, a
+// deps.paths pattern whose directory is absent (ADR 0013). Group SK runs this harness in scratch
+// copies of a project and of the base to pin those skips and failures; the line above the totals
+// lists the groups that ran. Exit codes: 0 all pass (a
 // SKIP is not a failure), 1 any failure, 2 usage error.
 'use strict';
 const fs = require('fs');
@@ -126,6 +139,27 @@ function report(id, label, ok, detail, stdout) {
   if ((opt.verbose || !ok) && stdout !== undefined) process.stdout.write(`     stdout: ${stdout || '(empty)'}\n`);
 }
 const selected = (id) => !opt.only || id.startsWith(opt.only);
+// A skip for a base file this tree lacks, in CAP15's shape (groups WK and UB read base skills a project may not take).
+const skipCase = (id, why) => { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} ${why}\n`); };
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+// A case whose base skill file is absent: a SKIP in a project (the tree takes only the hooks), a FAIL in the base.
+const absentCase = (id, rel) => {
+  if (isProjectTree(REPO_ROOT)) skipCase(id, `${rel} is absent`);
+  else report(id, `${rel} is present`, false, `${rel} is absent, and this tree is the base`);
+};
+const absentFile = (...rels) => rels.find((r) => !fs.existsSync(path.join(HOOKS, '..', '..', ...r.split('/')))) || null;
+const skillMd = (skill) => `.claude/skills/${skill}/SKILL.md`;
+const UPDATE_READER = 'node .claude/hooks/update-branch-state.js';
+// Why UB17 and WK15 skip, or null: the update skill is absent or lacks the reader step, and the tree is a
+// project's (templateCheck, group TP, reads a hatchery remote or a base line). In the base itself neither skips.
+function updateSkillSkip() {
+  const rel = skillMd('update-from-hatchery');
+  let text = null;
+  try { text = fs.readFileSync(path.join(HOOKS, '..', '..', ...rel.split('/')), 'utf8'); } catch (_) { /* absent */ }
+  if (text !== null && text.includes(UPDATE_READER)) return null;
+  if (!isProjectTree(REPO_ROOT)) return null;
+  return text === null ? `${rel} is absent` : `${rel} lacks ${UPDATE_READER} (a project's own text)`;
+}
 
 function parseDecision(stdout) {
   try {
@@ -7037,7 +7071,7 @@ write('docs/reference/noverified.md', '---\nsource: observed\n---\n# No verified
 write('docs/reference/unlisted.md', '---\nverified: 2026-10-11\n---\n# Unlisted\n');
 write('docs/hatchery/reference/README.md', '# Reference\n\n| `hnoverified.md` |\n');
 write('docs/hatchery/reference/hnoverified.md', '---\nsource: observed\n---\n# No verified\n');
-// 41 lines, synthetic: the suite reads no file of the repository it runs in.
+// 41 lines, synthetic: the post-edit cases read this scratch tree, never the repository's docs/.
 write('docs/HANDOFF.md', `# Handoff\n\n${lines(39)}`);
 write('docs/findings/README.md', '# Findings\n\n`2026-01-01-nofm.md` `2026-01-02-ok.md` `2026-01-03-gone.md`\n');
 write('docs/findings/2026-01-01-nofm.md', '# A finding without frontmatter\n\n## Question\n');
@@ -8820,7 +8854,17 @@ function fitnessDeps(root) {
   const files = [];
   for (const p of d.paths) {
     const matched = fitGlob(root, p);
-    if (matched.length === 0) return failed(`${p} matches no file`, 'deps.paths');
+    if (matched.length === 0) {
+      // A pattern whose literal directory prefix does not exist is skipped (a project that does not take
+      // that directory, in a project only); one whose directory exists and matches nothing still fails (ADR 0013, amended 2026-12-14).
+      const segs = p.split('/');
+      const w = segs.findIndex((x) => /[*?]/.test(x));
+      const dir = (w < 0 ? segs.slice(0, -1) : segs.slice(0, w)).join('/');
+      let dirExists = true;
+      if (dir !== '') { try { dirExists = fs.statSync(path.join(root, ...dir.split('/'))).isDirectory(); } catch (_) { dirExists = false; } }
+      if (!dirExists && isProjectTree(root)) { log.push(`pattern ${p}: directory ${dir} does not exist, skipped`); continue; }
+      return failed(`${p} matches no file`, 'deps.paths');
+    }
     for (const f of matched) if (!files.includes(f)) files.push(f);
   }
   for (const v of vendored) {
@@ -8923,6 +8967,29 @@ function fitnessDeps(root) {
       Object.assign({ '.claude/hooks/a.js': A_JS }, IDEA_FILE), failLine('skip entry malformed', 'skip')],
     ['F16', 'a config with a UTF-8 byte order mark is read', HOOKS_ONLY, [], { '.claude/hooks/a.js': CLEAN_JS }, 'PASS deps', { bom: true }],
   ];
+  if (selected('F17')) {
+    const tree = (name, files) => {
+      const root = path.join(scratch, `fit-F17-${name}`);
+      const all = Object.assign({ [FIT_CONFIG]: JSON.stringify({ deps: { budget: 0, paths: ['.claude/hooks/*.js', '.claude/skills/x/*.js'] }, skip: [] }),
+        '.claude/hooks/a.js': CLEAN_JS }, files);
+      for (const [rel, text] of Object.entries(all)) {
+        const f = path.join(root, ...rel.split('/'));
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, text);
+      }
+      spawnSync('git', ['init', '-q', root], { encoding: 'utf8' });
+      const r = fitnessDeps(root);
+      return `${r.status} ${r.rest}`;
+    };
+    const BASE_LINE = { 'docs/design/decisions/0001-adopted-from-hatchery.md': '# 0001\n\nHatchery base: 0123456789abcdef0123456789abcdef01234567\n' };
+    const projectAbsent = tree('project-absent', BASE_LINE);
+    const projectEmpty = tree('project-empty', Object.assign({ '.claude/skills/x/README.md': '# x\n' }, BASE_LINE));
+    const baseAbsent = tree('base-absent', {});
+    const noMatch = failLine('.claude/skills/x/*.js matches no file', 'deps.paths');
+    report('F17', 'a deps.paths pattern whose directory is absent is skipped in a project and fails in the base; one whose directory exists and matches nothing fails in both',
+      projectAbsent === 'PASS deps' && projectEmpty === noMatch && baseAbsent === noMatch,
+      `project, directory absent: ${JSON.stringify(projectAbsent)}; project, present with no match: ${JSON.stringify(projectEmpty)}; base, directory absent: ${JSON.stringify(baseAbsent)}`);
+  }
   for (const [id, label, deps, skip, files, want, extra] of F) {
     if (!selected(id)) continue;
     const x = extra || {};
@@ -8951,10 +9018,10 @@ function fitnessDeps(root) {
 // the key it received and skips. A config error fails in the same line and never exits 2. TP2 to
 // TP10 run the check on scratch repositories.
 const TP_LIFT = 'lift: move it to the base\'s workshop, a skip entry (coordinator, one push, named in the commit message), or, for a base developed in place, remove the template key';
-function templateCheck(root) {
-  const failed = (detail) => ({ status: 'FAIL', rest: `template: ${detail}; from ${FIT_CONFIG} template; ${TP_LIFT}` });
-  const g = (...args) => spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  const remotes = g('remote');
+// A project's tree, by the adr skill's test: a hatchery remote or a "Hatchery base:" line. Also read by the
+// guards of groups WK and UB (UB17, WK15), which skip on a project's own update skill and fail in the base.
+function isProjectTree(root) {
+  const remotes = spawnSync('git', ['-C', root, 'remote'], { encoding: 'utf8' });
   let baseLine = false;
   const walk = (d) => {
     let es = [];
@@ -8966,7 +9033,12 @@ function templateCheck(root) {
     }
   };
   walk(path.join(root, 'docs', 'design', 'decisions'));
-  if ((remotes.stdout || '').split(/\r?\n/).includes('hatchery') || baseLine) return { status: 'SKIP', rest: 'template: hatchery remote or base line' };
+  return (remotes.stdout || '').split(/\r?\n/).includes('hatchery') || baseLine;
+}
+function templateCheck(root) {
+  const failed = (detail) => ({ status: 'FAIL', rest: `template: ${detail}; from ${FIT_CONFIG} template; ${TP_LIFT}` });
+  const g = (...args) => spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (isProjectTree(root)) return { status: 'SKIP', rest: 'template: hatchery remote or base line' };
   let cfg;
   try {
     cfg = JSON.parse(fs.readFileSync(path.join(root, ...FIT_CONFIG.split('/')), 'utf8').replace(/^﻿/, ''));
@@ -9066,7 +9138,10 @@ function templateCheck(root) {
 // clone whose post-edit.js is a stub that prints the cwd it was handed.
 {
   const WK_IDS = ['WK01', 'WK02', 'WK03', 'WK04', 'WK05', 'WK06', 'WK07', 'WK08', 'WK09', 'WK10', 'WK11'];
-  if (WK_IDS.some(selected)) {
+  const wkAbsent = absentFile('.claude/skills/workshop/check.js', '.claude/skills/workshop/post-edit-nested.js');
+  if (wkAbsent) {
+    for (const id of WK_IDS) if (selected(id)) absentCase(id, wkAbsent);
+  } else if (WK_IDS.some(selected)) {
     const SKILL = path.join(HOOKS, '..', 'skills', 'workshop');
     const W = path.join(scratch, 'wk-workshop');
     const wg = (dir, ...args) => {
@@ -9180,7 +9255,9 @@ function templateCheck(root) {
   }
   // WK12: the three gated skills carry one gate (ADR 0037, item 1; 0037-downstream-contract.md
   // section 1): the first fenced block under "## The gate" is the same bytes in each SKILL.md.
-  if (selected('WK12')) {
+  const wk12Absent = absentFile(skillMd('workshop'), skillMd('pull-from-downstream'), skillMd('push-to-downstream'));
+  if (selected('WK12') && wk12Absent) absentCase('WK12', wk12Absent);
+  else if (selected('WK12')) {
     const gateOf = (skill) => {
       let text;
       try { text = fs.readFileSync(path.join(HOOKS, '..', 'skills', skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n'); } catch (e) { return null; }
@@ -9192,26 +9269,37 @@ function templateCheck(root) {
     report('WK12', 'the gate of workshop, pull-from-downstream and push-to-downstream is one fenced block, the same bytes in all three',
       ok, `gates ${JSON.stringify(gates)}`);
   }
-  // WK13, WK14: the three skills that read a hatchery-update branch read it through the one reader,
+  // WK13 to WK15: the three skills that read a hatchery-update branch read it through the one reader,
   // update-branch-state.js (ADR 0038), whose order group UB drives: no skill's block judges the
   // branch's state by itself. A text check of the blocks.
-  if (['WK13', 'WK14'].some(selected)) {
-    const blocksOf = (skill) => {
-      try {
-        const text = fs.readFileSync(path.join(HOOKS, '..', 'skills', skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
-        return [...text.matchAll(/^ *```[^\n]*\n([\s\S]*?)^ *```/gm)].map((m) => m[1]);
-      } catch (e) { return []; }
-    };
+  // WK14 reads the handoff skill; WK15 the update skill, whose text a project may keep as its own.
+  const blocksOf = (skill) => {
+    try {
+      const text = fs.readFileSync(path.join(HOOKS, '..', 'skills', skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+      return [...text.matchAll(/^ *```[^\n]*\n([\s\S]*?)^ *```/gm)].map((m) => m[1]);
+    } catch (e) { return []; }
+  };
+  const wk13Absent = absentFile(skillMd('push-to-downstream'));
+  if (selected('WK13') && wk13Absent) absentCase('WK13', wk13Absent);
+  else if (selected('WK13')) {
     const pass = blocksOf('push-to-downstream').find((b) => b.includes('merged; remove:')) || '';
     report('WK13', 'push-to-downstream: the status pass reads hatchery-update through update-branch-state.js and judges no state itself',
       pass.includes('node hatchery/.claude/hooks/update-branch-state.js "$d"') && !pass.includes('merge-base --is-ancestor "$hu"') && !pass.includes('status --porcelain'),
       `block found: ${pass.length > 0}`);
+  }
+  const wk14Absent = absentFile(skillMd('handoff'));
+  if (selected('WK14') && wk14Absent) absentCase('WK14', wk14Absent);
+  else if (selected('WK14')) {
     const hand = blocksOf('handoff').find((b) => b.includes('hatchery-update: waiting')) || '';
+    report('WK14', 'handoff reads hatchery-update through update-branch-state.js and judges no state itself',
+      hand.includes(UPDATE_READER) && !hand.includes('--no-merged'), `handoff block found: ${hand.length > 0}`);
+  }
+  const wk15Skip = selected('WK15') ? updateSkillSkip() : null;
+  if (wk15Skip) skipCase('WK15', wk15Skip);
+  else if (selected('WK15')) {
     let upd = '';
     try { upd = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'update-from-hatchery', 'SKILL.md'), 'utf8'); } catch (e) { /* the case fails */ }
-    report('WK14', 'handoff and update-from-hatchery read hatchery-update through update-branch-state.js; handoff judges no state itself',
-      hand.includes('node .claude/hooks/update-branch-state.js') && !hand.includes('--no-merged') && upd.includes('node .claude/hooks/update-branch-state.js'),
-      `handoff block found: ${hand.length > 0}`);
+    report('WK15', 'update-from-hatchery reads hatchery-update through update-branch-state.js', upd.includes(UPDATE_READER), `update skill read: ${upd.length > 0}`);
   }
 }
 
@@ -9389,7 +9477,8 @@ function templateCheck(root) {
       const r = spawnSync(bash, ['-c', script], { cwd, encoding: 'utf8', timeout: 120000, env: ENV });
       return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
     };
-    if (selected('UB15')) {
+    if (selected('UB15') && absentFile(skillMd('push-to-downstream'))) absentCase('UB15', skillMd('push-to-downstream'));
+    else if (selected('UB15')) {
       if (!bash) { skipped++; noteGroup('UB15'); process.stdout.write('SKIP UB15 no bash found\n'); }
       else {
         const SP = `${R}/sp`;
@@ -9425,7 +9514,8 @@ function templateCheck(root) {
           `exit ${r.code}, stderr ${r.err.slice(0, 400)}\n     want ${JSON.stringify(exp)}\n     tsv ${JSON.stringify(tsv)}\n     want ${JSON.stringify(expTsv)}`, r.out);
       }
     }
-    if (selected('UB16')) {
+    if (selected('UB16') && absentFile(skillMd('handoff'))) absentCase('UB16', skillMd('handoff'));
+    else if (selected('UB16')) {
       if (!bash) { skipped++; noteGroup('UB16'); process.stdout.write('SKIP UB16 no bash found\n'); }
       else {
         const block = blockOf('handoff', 'hatchery-update: waiting');
@@ -9437,7 +9527,9 @@ function templateCheck(root) {
           block.length > 0 && bad.length === 0, `block found: ${block.length > 0}; wrong: ${JSON.stringify(bad)}`);
       }
     }
-    if (selected('UB17')) {
+    const ub17Skip = selected('UB17') ? updateSkillSkip() : null;
+    if (ub17Skip) skipCase('UB17', ub17Skip);
+    else if (selected('UB17')) {
       let text = '';
       try { text = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'update-from-hatchery', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n'); } catch (e) { /* fails */ }
       const at = (needle) => text.indexOf(needle);
@@ -9456,7 +9548,8 @@ function templateCheck(root) {
       report('UB18', 'update-branch-state: an Update from Hatchery tip over a checkout whose own base line is not a commit of the base reads unread (checkout line)',
         f.code === 0 && f.state === 'unread' && f.bl === c[2] && f.from === 'e'.repeat(40) && !!o && o.why === 'checkout line', `exit ${f.code}, ${f.err}`, f.raw + j.out);
     }
-    if (selected('UB19')) {
+    if (selected('UB19') && absentFile(skillMd('handoff'))) absentCase('UB19', skillMd('handoff'));
+    else if (selected('UB19')) {
       if (!bash) { skipped++; noteGroup('UB19'); process.stdout.write('SKIP UB19 no bash found\n'); }
       else {
         const d = `${R}/ub-noreader`;
@@ -10784,6 +10877,79 @@ if (selected('CB1')) {
               `exit ${r.code}, file ${JSON.stringify(r.file)}, stderr ${r.stderr.trim().slice(0, 300)}`, r.stdout);
         }
       }
+    }
+  }
+}
+
+// ---------- the skips of groups WK, UB and F1 in a tree that lacks the skills (group SK) ----------
+// Each case runs this harness, copied, in a scratch tree: hooks and statusline.js only, with a base line
+// (a project) or without (read as the base), and optionally an old update skill that lacks the reader step.
+{
+  const SK_IDS = ['SK01', 'SK02', 'SK03', 'SK04', 'SK05', 'SK06', 'SK07'];
+  if (SK_IDS.some(selected)) {
+    const OLD_UPDATE = '# update-from-hatchery\n\nAn older text, written before the reader existed.\n';
+    const tree = (name, { project, update }) => {
+      const root = path.join(scratch, `sk-${name}`);
+      fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
+      spawnSync('git', ['init', '-q', root], { encoding: 'utf8' }); // so no enclosing repository's remotes are read
+      fs.cpSync(HOOKS, path.join(root, '.claude', 'hooks'), { recursive: true });
+      fs.copyFileSync(path.join(HOOKS, '..', 'statusline.js'), path.join(root, '.claude', 'statusline.js'));
+      if (project) {
+        fs.mkdirSync(path.join(root, 'docs', 'design', 'decisions'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'docs', 'design', 'decisions', '0001-adopted-from-hatchery.md'),
+          '# 0001. Adopted from Hatchery\n\nHatchery base: 0123456789abcdef0123456789abcdef01234567\n');
+      }
+      if (update) {
+        fs.mkdirSync(path.join(root, '.claude', 'skills', 'update-from-hatchery'), { recursive: true });
+        fs.writeFileSync(path.join(root, '.claude', 'skills', 'update-from-hatchery', 'SKILL.md'), OLD_UPDATE);
+      }
+      return root;
+    };
+    const child = (root, only) => {
+      const r = spawnSync(NODE, [path.join(root, '.claude', 'hooks', 'test-hooks.js'), '--only', only], { encoding: 'utf8', timeout: 300000 });
+      return { code: r.status, out: (r.stdout || '').replace(/\r\n/g, '\n') };
+    };
+    const lines = (out, word) => out.split('\n').filter((l) => l.startsWith(`${word} `)).map((l) => l.split(' ')[1]);
+    const totals = (out) => (/^(\d+) passed, (\d+) failed(?:, (\d+) skipped)?/m.exec(out) || []).slice(1).map((x) => Number(x || 0));
+    const bare = { project: true };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (selected('SK01')) {
+      const r = child(tree('wk', bare), 'WK');
+      const want = Array.from({ length: 15 }, (_, i) => `WK${String(i + 1).padStart(2, '0')}`);
+      report('SK01', 'a tree without the skills: WK01 to WK15 all SKIP, none fails, exit 0',
+        r.code === 0 && same(lines(r.out, 'SKIP'), want) && same(totals(r.out), [0, 0, 15]), `exit ${r.code}`, r.out);
+    }
+    if (selected('SK02')) {
+      const r = child(tree('ub', { project: true, update: true }), 'UB1');
+      report('SK02', 'a project without the skills and with its own update skill lacking the reader step: UB15, UB16, UB17 and UB19 SKIP (UB17 naming the reader), the cases that read no skill pass, exit 0',
+        r.code === 0 && same(lines(r.out, 'SKIP'), ['UB15', 'UB16', 'UB17', 'UB19']) && lines(r.out, 'FAIL').length === 0 && lines(r.out, 'PASS').length === 6
+          && /^SKIP UB17 \.claude\/skills\/update-from-hatchery\/SKILL\.md lacks node \.claude\/hooks\/update-branch-state\.js/m.test(r.out), `exit ${r.code}`, r.out);
+    }
+    if (selected('SK03')) {
+      const r = child(tree('wk15p', { project: true, update: true }), 'WK15');
+      report('SK03', 'a project with its own update skill lacking the reader step: WK15 SKIPs naming the file', r.code === 0
+        && /^SKIP WK15 \.claude\/skills\/update-from-hatchery\/SKILL\.md lacks node \.claude\/hooks\/update-branch-state\.js/m.test(r.out), `exit ${r.code}`, r.out);
+    }
+    if (selected('SK04')) {
+      const r = child(tree('ub17b', { update: true }), 'UB17');
+      report('SK04', 'the base (no hatchery remote, no base line) with an update skill lacking the reader step: UB17 FAILs', r.code === 1
+        && same(lines(r.out, 'FAIL'), ['UB17']), `exit ${r.code}`, r.out);
+    }
+    if (selected('SK05')) {
+      const r = child(tree('wk15b', { update: true }), 'WK15');
+      report('SK05', 'the base with an update skill lacking the reader step: WK15 FAILs', r.code === 1 && same(lines(r.out, 'FAIL'), ['WK15']), `exit ${r.code}`, r.out);
+    }
+    if (selected('SK07')) {
+      const t = tree('base', {});
+      const a = child(t, 'WK01');
+      const b = child(t, 'UB15');
+      report('SK07', 'the base without the skills: WK01 and UB15 FAIL, naming the absent file',
+        a.code === 1 && same(lines(a.out, 'FAIL'), ['WK01']) && b.code === 1 && same(lines(b.out, 'FAIL'), ['UB15'])
+          && /workshop\/check\.js is absent/.test(a.out) && /push-to-downstream\/SKILL\.md is absent/.test(b.out), `exits ${a.code} ${b.code}`, a.out + b.out);
+    }
+    if (selected('SK06')) {
+      const r = child(tree('deps', bare), 'deps');
+      report('SK06', 'a tree without .claude/skills/workshop/: F1 passes', r.code === 0 && /^PASS F1 deps$/m.test(r.out), `exit ${r.code}`, r.out);
     }
   }
 }
