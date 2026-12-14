@@ -1,5 +1,3 @@
-@file:OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
-
 package io.github.jasondorjeshort.dystopo.app.camera
 
 import android.hardware.camera2.CameraCaptureSession
@@ -48,7 +46,7 @@ import java.util.concurrent.atomic.AtomicLong
  * ([still], `POST /panorama?backdrop=<file>`), drawn by the same fit. The freeze holds the frame shown ([hold]).
  *
  * The one experimental opt-in (`Camera2CameraInfo` for the bound camera's id, `Camera2Interop` for the frame counter)
- * stays in this file (ADR 0083 decision 2).
+ * stays in this file, on two helpers (`countFrames`, `cameraIdOf`; ADR 0083 decision 2).
  */
 object CameraBackdrop {
     /** The per-device value (`AppSettings.PANORAMA_CAMERA`: off by default, remembered, not synced), as Compose state. */
@@ -135,7 +133,7 @@ object CameraBackdrop {
         return CameraLens.boxFovDeg(boxW, img, f.acrossDeg)
     }
 
-    private val counter = object : CameraCaptureSession.CaptureCallback() {
+    internal val counter = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
             if (frames.incrementAndGet() == 1L || stream == null) main.post { readStream() }
         }
@@ -146,7 +144,26 @@ object CameraBackdrop {
         p.resolutionInfo?.let { r -> Stream(r.resolution.width, r.resolution.height, r.rotationDegrees).takeIf { it != stream }?.let { stream = it } }
     }
 
-    /**
+    /** The display's rotation as the constant CameraX takes (lint: one of the four `Surface.ROTATION_*`). */
+private fun surfaceRotation(rotation: Int): Int = when (rotation) {
+    android.view.Surface.ROTATION_90 -> android.view.Surface.ROTATION_90
+    android.view.Surface.ROTATION_180 -> android.view.Surface.ROTATION_180
+    android.view.Surface.ROTATION_270 -> android.view.Surface.ROTATION_270
+    else -> android.view.Surface.ROTATION_0
+}
+
+/** The frame counter on the Preview's session (Camera2 interop, experimental: the opt-in stays in these two helpers). */
+@androidx.annotation.OptIn(markerClass = [androidx.camera.camera2.interop.ExperimentalCamera2Interop::class])
+private fun countFrames(builder: Preview.Builder) {
+    Camera2Interop.Extender(builder).setSessionCaptureCallback(CameraBackdrop.counter)
+}
+
+/** The bound camera's Camera2 id (null if it cannot be read). */
+@androidx.annotation.OptIn(markerClass = [androidx.camera.camera2.interop.ExperimentalCamera2Interop::class])
+private fun cameraIdOf(camera: androidx.camera.core.Camera): String? =
+    runCatching { Camera2CameraInfo.from(camera.cameraInfo).cameraId }.getOrNull()
+
+/**
      * The backdrop under the Panorama's drawing, the size of the plot's box: black, the still or the live preview fitted
      * whole in it, and the held frame over them while frozen. [live] binds the camera (the screen's rule, ADR 0071), and the
      * display's rotation rebinds it so the preview turns with the display.
@@ -176,12 +193,12 @@ object CameraBackdrop {
                     // The stream of the sensor's own aspect: 16:9 for a sensor that wide, else 4:3.
                     val wide = CameraCharacteristicsReader.firstBack(context)?.let { CameraCharacteristicsReader.read(context, it) }?.lens
                         ?.let { l -> (l.activeW ?: 0).toDouble() / (l.activeH ?: 1).coerceAtLeast(1) >= 1.6 } == true
-                    val builder = Preview.Builder().setTargetRotation(rotation).setResolutionSelector(
+                    val builder = Preview.Builder().setTargetRotation(surfaceRotation(rotation)).setResolutionSelector(
                         ResolutionSelector.Builder().setAspectRatioStrategy(
                             if (wide) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY,
                         ).build(),
                     )
-                    Camera2Interop.Extender(builder).setSessionCaptureCallback(counter)
+                    countFrames(builder)
                     val p = builder.build().also { it.surfaceProvider = pv.surfaceProvider }
                     preview = p
                     stream = null
@@ -189,7 +206,7 @@ object CameraBackdrop {
                         if (preview !== p) return@bind
                         binds++
                         error = null
-                        val id = runCatching { Camera2CameraInfo.from(camera.cameraInfo).cameraId }.getOrNull()
+                        val id = cameraIdOf(camera)
                         cameraId = id
                         characteristics = id?.let { CameraCharacteristicsReader.read(context, it) }
                         readStream()
