@@ -180,6 +180,7 @@ def _load(name, file):
 
 debug = _load("android_debug", "android_debug.py")
 firstrun = _load("android_firstrun", "android-firstrun.py")  # Device, settle_map, contour_share, fresh_install
+emu_reboot = _load("android_emu_reboot", "android_emu_reboot.py")  # T492: the reboot at a step boundary
 # T303: the release parts drive the release build (its own id); routes, search and bothunits drive the debug build, whose
 # id carries the .debug suffix. main() calls use_package for those. The ids live in android_debug.py.
 DEBUG_PARTS = ("routes", "search", "bothunits", "flights", "horizonflights", "coldupdate")  # T311: flights; T312: horizonflights; T440: coldupdate
@@ -203,13 +204,23 @@ check = firstrun.check  # decode_png, changed_share
 # --- report helpers -------------------------------------------------------------------------------------------
 
 class Run:
-    """Ordered steps with ok, seconds and a screenshot each; a failed step ends the part unless keep_going."""
+    """Ordered steps with ok, seconds and a screenshot each; a failed step ends the part unless keep_going. T492: before
+    a step named in `reboot_before` (steps that start the app's process themselves), the sweep's emulator is rebooted
+    when it is past the sweep's reboot line (reboot_before_step); the reboot's figures go on the step as `emuReboot`,
+    outside its seconds."""
 
-    def __init__(self, dev=None):
+    def __init__(self, dev=None, reboot_before=()):
         self.dev = dev
         self.steps = []
+        self.reboot_before = frozenset(reboot_before)
 
     def step(self, name, fn, shot=True):
+        reboot = reboot_before_step(self.dev, name) if self.dev is not None and name in self.reboot_before else None
+        if reboot and not reboot["ok"]:  # the emulator is not back: the step cannot run, and says why
+            r = {"step": name, "s": 0.0, "ok": False, "error": f"the emulator's reboot before the step failed: {reboot['note']}", "emuReboot": reboot}
+            self.steps.append(r)
+            print(f"[ui] {name}: FAILED {r['error']}", file=sys.stderr)
+            return False
         t0 = time.time()
         if self.dev is not None:
             dismiss_foreign(self.dev)
@@ -227,7 +238,7 @@ class Run:
                 r["png"] = self.dev.screencap(name + ("" if r["ok"] else "-failed"))[0]
             except Exception:
                 pass
-        r = {"step": name, "s": round(time.time() - t0, 1), **r}
+        r = {"step": name, "s": round(time.time() - t0, 1), **r, **({"emuReboot": reboot} if reboot else {})}
         self.steps.append(r)
         print(f"[ui] {name}: {'ok' if r['ok'] else 'FAILED ' + str(r.get('error'))}", file=sys.stderr)
         return r["ok"]
@@ -240,6 +251,45 @@ class Run:
 
 def fail(msg, **kw):
     return {"ok": False, "error": msg, **kw}
+
+
+# T492: the reboot at a step boundary (tools/android_emu_reboot.py says when and how). A no-op unless the sweep set
+# DYSTOPO_EMU_REBOOT for this serial and its emulator is past the line: one read of the lock and the qemu process.
+def foreground_package(dev):
+    """The package of the activity in front, or None."""
+    out = dev.shell("dumpsys", "activity", "activities", timeout=60, check_ok=False) or ""
+    m = re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:]\s*ActivityRecord\{\S+ \S+ ([\w.]+)/", out)
+    return m.group(1) if m else None
+
+
+def reboot_before_step(dev, name, environ=None, read=None, asker=None):
+    """None when no reboot is due; else the sweep's answer ({ok, rebooted, note, seconds, reason, privateGb}) with, after a
+    reboot, `relaunched` (the builds that ran before it, started again cold, the one in front last, so the step meets the
+    processes the part left; their saved state is on the guest's disk, which the reboot keeps) and the part's last fix
+    sent again (`fix`; the boot sends its default). `environ`, `read` and `asker` are the tests'."""
+    cfg = emu_reboot.config(environ)
+    if cfg is None or cfg.get("serial") != dev.serial:
+        return None
+    gb = emu_reboot.emulator_private_gb(cfg, dev.serial, read or emu_reboot.private_bytes)
+    reason = emu_reboot.decide(cfg, dev.serial, gb)
+    if not reason:
+        return None
+    exe = debug.adb_path()
+    running = [p for p in dict.fromkeys((PACKAGE, debug.RELEASE_PACKAGE, debug.DEBUG_PACKAGE)) if debug.app_pid(exe, dev.serial, p)]
+    front = foreground_package(dev)
+    r = {"step": name, "reason": reason, "privateGb": round(gb, 2), **(asker or emu_reboot.ask)(cfg, name, reason, gb)}
+    print(f"[ui] {name}: emulator reboot first ({r['reason']}): {'rebooted' if r.get('rebooted') else 'not rebooted'}, "
+          f"{r.get('seconds')} s; {r.get('note')}", file=sys.stderr)
+    if r.get("ok") and r.get("rebooted"):
+        if getattr(dev, "fix", None):
+            lat, lon = dev.fix
+            dev.adb("emu", "geo", "fix", str(lon), str(lat), check_ok=False)
+            r["fix"] = [lat, lon]
+        order = sorted(running, key=lambda p: p == front)
+        for p in order:
+            dev.shell("am", "start", "-W", "-n", debug.activity(p), timeout=120, check_ok=False)
+        r["relaunched"] = order
+    return r
 
 
 def host_out_of_memory(e):
@@ -3621,6 +3671,14 @@ FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "r
                  "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree")
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
+# T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
+# on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
+# (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
+# goes here; test_android_ui.py's T492 block checks each name is a step that does.
+REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
+                       "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
+                       "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
+                       "background-work", "route-fit", "route-avoided")
 
 
 def feature_half(half):
@@ -3638,7 +3696,7 @@ def feature_half(half):
 
 def part_features(args):
     dev = device(args, "")
-    run = Run(dev)
+    run = Run(dev, reboot_before=REBOOT_BEFORE_STEPS)  # T492
     st = {}
 
     def setup():

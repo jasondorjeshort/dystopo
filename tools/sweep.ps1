@@ -146,7 +146,7 @@
 # T292, the retry: a device part whose first run failed for the machine's sake is run once more, after a reboot of the
 # sweep's emulator and with a fresh ceiling. The machine's sake is the Part function's outcome code emulator-gone or
 # guard-stop, or a device-class line (device offline, device not found, an adb or /sdcard "Permission denied", the guest's
-# storage not ready after a boot) in the part's note, its logs' last 100 lines or its reports' error strings; the list is
+# storage not ready after a boot, adb's daemon gone) in the part's note, its logs' last 100 lines or its reports' error strings; the list is
 # DEVICE_LINES in tools/sweep-summary.py, which decides (--retry-check). A golden, test, assertion or budget failure, a
 # timeout, a skip and a refused boot are never retried, nor is a part without a device. steps.tsv keeps both runs (the first
 # line's note starts "retried once (<reason>: <line> [<file>]", the second's "the retry after <reason>, with a fresh ceiling
@@ -257,14 +257,16 @@ param(
     # T170: the RAM in MB of every emulator the sweep boots (android-emu.ps1 -Memory; the AVD's hw.ramSize too); 0 keeps
     # android-emu.ps1's default (3072, T190).
     [int]$EmuMemory = 0,
-    # T233: the sweep keeps its emulator under T231's guard. -EmuLimitGB is the guard's private-bytes limit for every
-    # emulator the sweep boots (android-emu.ps1 -PrivateLimitGB; task agents keep policy.json's 8 GB); before each device
-    # part (and each device tour run, and first-run's --direct run) an emulator of the sweep's own whose qemu private bytes
-    # are past -EmuRebootGB is stopped, left 60 s, and booted again, as is one that is gone. The free-RAM floor is
-    # policy.json's, as for every emulator. 0 takes the defaults, measured in T233: a boot ends at 4.4 to 4.8 GB; the
-    # largest runs grew it by 3.1 and 3.7 GB (a device tour run) and 3.9 to over 4.0 GB (first-run --direct), every other
-    # part by 0 to 1.5 GB. So 6 GB to reboot (a boot plus a GB or so of small parts) and 12 GB for the guard: the threshold
-    # plus the largest run plus half of it again (docs/reference/android-emulator.md, The emulator cap).
+    # T233, T492: the sweep keeps its emulator under T231's guard, which stops it on the PC's headroom (free RAM or commit
+    # headroom under policy.json's floor, the larger emulator first) or past a backstop on its private bytes scaled to the
+    # PC's RAM (tools\android-emu-guard.ps1); -EmuLimitGB, when given, is that backstop for every emulator the sweep
+    # boots (android-emu.ps1 -PrivateLimitGB), 0 the scaled one. Before each device part (and each device tour run, and
+    # first-run's --direct run) an emulator of the sweep's own whose qemu private bytes are past -EmuRebootGB is stopped,
+    # left 60 s, and booted again, as is one that is gone; T492: so is it inside a part, before a step that starts the
+    # app's process (android-ui.py's REBOOT_BEFORE_STEPS) or between two-maps' collectors, when the part asks
+    # (DYSTOPO_EMU_REBOOT, tools\android_emu_reboot.py; Answer-RebootRequest). 0 takes the default, measured in T233: a
+    # boot ends at 4.4 to 4.8 GB, every small part adds 0 to 1.5 GB, so 6 GB to reboot (a boot plus a GB or so)
+    # (docs/reference/android-emulator.md, The emulator cap).
     [double]$EmuLimitGB = 0,
     [double]$EmuRebootGB = 0,
     # T191 (finding 2026-10-31, a 9.5 h hang): the ceiling in seconds of every part, the wait on its programs done with
@@ -475,12 +477,12 @@ foreach ($jdk in @('C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot', 
 if ($NoDaemon -and "$env:GRADLE_OPTS" -notmatch 'org\.gradle\.daemon=false') { $env:GRADLE_OPTS = ("$env:GRADLE_OPTS -Dorg.gradle.daemon=false").Trim() } # T170
 if ($EmuMemory -lt 0) { throw '-EmuMemory must be a size in MB, or 0 for the default' }
 $emuMemoryArgs = @(if ($EmuMemory -gt 0) { '-Memory'; "$EmuMemory" }) # T170: every emulator the sweep boots (an empty array, never null)
-# T233: the guard's limit for every emulator the sweep boots, and the reboot threshold (the param block says why).
+# T233: the reboot threshold, and (T492) the guard's backstop when given (0: the guard scales it to the PC's RAM; the
+# param block says why).
 if ($EmuLimitGB -lt 0 -or $EmuRebootGB -lt 0) { throw '-EmuLimitGB and -EmuRebootGB are sizes in GB, or 0 for the defaults' }
-if (-not $EmuLimitGB) { $EmuLimitGB = 12 }
 if (-not $EmuRebootGB) { $EmuRebootGB = 6 }
-if ($EmuRebootGB -ge $EmuLimitGB) { throw "-EmuRebootGB ($EmuRebootGB) must be under -EmuLimitGB ($EmuLimitGB)" }
-$emuMemoryArgs += @('-PrivateLimitGB', "$EmuLimitGB")
+if ($EmuLimitGB -and $EmuRebootGB -ge $EmuLimitGB) { throw "-EmuRebootGB ($EmuRebootGB) must be under -EmuLimitGB ($EmuLimitGB)" }
+if ($EmuLimitGB) { $emuMemoryArgs += @('-PrivateLimitGB', "$EmuLimitGB") }
 if ($env:JAVA_HOME) { $env:PATH = (Join-Path $env:JAVA_HOME 'bin') + ';' + $env:PATH }
 $commonDir = (& git rev-parse --path-format=absolute --git-common-dir 2>$null)
 $mainCheckout = if ($commonDir) { Split-Path -Parent ($commonDir.Trim() -replace '/', '\') } else { $repo }
@@ -747,6 +749,8 @@ function Run([string]$exe, [string[]]$argv, [string]$stdout, [string]$stderr, [i
         $slice = if ($script:emuWatch) { [math]::Min($ms, 2000) } else { $ms }
         if ($p.WaitForExit([int]$slice)) { return $p.ExitCode }
         if ($slice -ge $ms) { break }
+        # T492: a reboot the part asked for at a step boundary; its time moves the part's deadline on (Ensure-EmulatorBetween).
+        if (-not $Cleanup -and $script:emuWatch -eq $true -and (Answer-RebootRequest) -and $byPart) { $deadline = $script:partDeadline }
         if (-not $Cleanup -and (Test-EmuLost)) {
             $killed = Stop-Tree $p.Id
             $null = $p.WaitForExit(30000)
@@ -891,7 +895,9 @@ function Describe-EmuLost {
 # @{ Ok; Note }: Note is the reboot's line ('' when none was needed); Ok false when the reboot failed.
 # T292: -Retry <reason> reboots whatever the private bytes: the part is run again after a device-class failure, and a fresh
 # boot is the state its first run should have had.
-function Ensure-Emulator([string]$before, [string]$Retry = '') {
+# T492: -InPart, a reboot at a step boundary inside a part: always -BootOnly (the guest's disk keeps the builds, their
+# data and the part's packs; a full boot's install and push would undo what the part set up, two-maps' fixture among it).
+function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) {
     if ($script:emuBroken) { return @{ Ok = $false; Note = $script:emuBroken } }
     if (-not $script:emulatorStarted) { return @{ Ok = $true; Note = '' } } # one the sweep did not boot is left as it is
     $b = Read-EmuPrivate
@@ -905,7 +911,7 @@ function Ensure-Emulator([string]$before, [string]$Retry = '') {
     # Two tries, each after 60 s (the finding of 2026-11-05: a boot within about 10 s of a kill can exit at once; 60 s
     # worked). In T233's measuring run one boot 60 s after a stop found the console ports listening again although the
     # wait just before had found them free ("ports 5640/5641 are in use"); the second try is for that.
-    $bootArgs = if ($script:emuPhase -eq 'release') { @('-BootOnly') } else { @('-Dem', $dem, '-Osm', $osm, '-Server', $deviceServerArg) }
+    $bootArgs = if ($InPart -or $script:emuPhase -eq 'release') { @('-BootOnly') } else { @('-Dem', $dem, '-Osm', $osm, '-Server', $deviceServerArg) }
     $fails = @()
     $after = $null
     foreach ($try in 1, 2) {
@@ -941,13 +947,42 @@ function Ensure-Emulator([string]$before, [string]$Retry = '') {
 # Inside a part, between two runs that each grow the emulator by about as much as a part (the device tour's runs, and
 # first-run's two installs): the same check, its reboot's minutes moving the part's deadline on, as the release build's
 # do. The reboot's line goes on the part's steps.tsv line. Returns false when the reboot failed.
-function Ensure-EmulatorBetween([string]$before) {
+function Ensure-EmulatorBetween([string]$before, [switch]$InPart, [switch]$Full) {
     $tb = Get-Date
-    $r = Ensure-Emulator $before
+    $r = Ensure-Emulator $before -InPart:$InPart
     if ($script:partDeadline) { $script:partDeadline = $script:partDeadline + ((Get-Date) - $tb) }
     if ($r.Note) { $script:partNote = (@($script:partNote, $r.Note) | Where-Object { $_ }) -join '; ' }
     if ($r.Ok -and $r.Note) { $script:emuSeen = $false; $script:emuGoneSince = $null } # a new qemu process
+    if ($Full) { return $r }
     $r.Ok
+}
+
+# T492: a part's request for a reboot at a step boundary (tools\android_emu_reboot.py, through DYSTOPO_EMU_REBOOT, set
+# below once the device folder is known). The part writes device\emu-reboot-request.json ({id, step, reason, privateGb})
+# when the emulator is past -EmuRebootGB before a step that starts the app's process, and waits; Run reads it between its
+# 2 s slices, and this reboots the emulator as between parts (Ensure-Emulator -InPart: the same check, -BootOnly), moves
+# the part's deadline on by the reboot's time, puts its line on the part's steps.tsv line, and answers in
+# device\emu-reboot-done.json ({id, ok, rebooted, note}). Below the line it answers at once with no reboot.
+$script:rebootRequestFile = ''
+$script:rebootDoneFile = ''
+$script:partName = ''
+function Answer-RebootRequest {
+    $f = $script:rebootRequestFile
+    if (-not $f -or -not (Test-Path -LiteralPath $f)) { return $false }
+    $req = $null
+    try { $req = Get-Content -Raw -LiteralPath $f -ErrorAction Stop | ConvertFrom-Json } catch { return $false } # being written: the next slice
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    Write-Host "[sweep] $($script:partName) asks for a reboot before its step $($req.step): $($req.reason)"
+    # Not watched while it reboots: the emulator is meant to be gone, and a Run inside (Wait-ConsolePorts' adb) must not
+    # read that as the part losing it.
+    $watch = $script:emuWatch
+    $script:emuWatch = $false
+    try { $r = Ensure-EmulatorBetween "$($script:partName)'s step $($req.step)" -InPart -Full } finally { $script:emuWatch = $watch }
+    $answer = [ordered]@{ id = "$($req.id)"; ok = [bool]$r.Ok; rebooted = [bool]($r.Ok -and $r.Note); note = "$($r.Note)" }
+    $tmp = "$($script:rebootDoneFile).tmp"
+    [IO.File]::WriteAllText($tmp, ($answer | ConvertTo-Json -Compress))
+    Move-Item -LiteralPath $tmp -Destination $script:rebootDoneFile -Force
+    $true
 }
 
 # T91: the previous release's APK, pinned and checked: downloads the first asset matching $patterns plus the release's
@@ -1021,6 +1056,7 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             $emuStart = Read-EmuPrivate
         }
         $t0 = Get-Date
+        $script:partName = $name # T492: Answer-RebootRequest's lines
         $sw = [System.Diagnostics.Stopwatch]::StartNew() # the seconds column: monotonic, so a clock change (DST) cannot make it negative
         $note = ''
         $script:partNote = '' # T105: a body may leave a note for its steps.tsv line (a retry and its reason)
@@ -1481,6 +1517,13 @@ try {
     # --- device parts -------------------------------------------------------------------------------------
     $dev = Join-Path $Out 'device'
     New-Item -ItemType Directory -Force $dev | Out-Null
+    # T492: the reboot at a step boundary, for the parts' programs (tools\android_emu_reboot.py; Answer-RebootRequest). Its
+    # wait: two tries of a stop, 60 s and a boot that may wait for its slot, as Ensure-Emulator's ceilings give them.
+    $script:rebootRequestFile = Join-Path $dev 'emu-reboot-request.json'
+    $script:rebootDoneFile = Join-Path $dev 'emu-reboot-done.json'
+    Remove-Item -LiteralPath $script:rebootRequestFile, $script:rebootDoneFile -Force -ErrorAction SilentlyContinue
+    $env:DYSTOPO_EMU_REBOOT = ([ordered]@{ serial = $serial; lineGB = $EmuRebootGB; lockFile = $emuLockFile; request = $script:rebootRequestFile
+        done = $script:rebootDoneFile; timeoutS = 300 + 2 * (60 + 1500 + $slotWaitS) } | ConvertTo-Json -Compress)
     $emuArgs = @('-ExecutionPolicy', 'Bypass', '-File', 'tools\android-emu.ps1', '-Avd', $Avd, '-EmuPort', "$EmuPort", '-Port', "$Port", '-Owner', "sweep-$Date")
     if ($AvdHome) { $emuArgs += @('-AvdHome', $AvdHome) }
     $emuArgs += $emuMemoryArgs
@@ -1611,7 +1654,7 @@ try {
         # T268: the launch budget, on the debug build before the release phase. Part's reboot check (Ensure-Emulator, at
         # -EmuRebootGB) runs before the body, so the store is seeded and the packs copied after it: the part never leans on
         # what an earlier part left. T306: one warm-up and nine measured cold launches. Five cold launches add about 2.5 GB to the emulator's private bytes (finding of
-        # 2026-11-05), inside the guard's -EmuLimitGB from any level under -EmuRebootGB. T280: the seed also empties the online
+        # 2026-11-05), well inside the guard's backstop from any level under -EmuRebootGB. T280: the seed also empties the online
         # tile cache (pinned tiles stay): the cacheIndex stage walks every cached file, and the device tour leaves about 270;
         # and deletes the kept trail divergences, which a recording after the seed (a11y's, on a kept emulator) runs over the
         # seeded tracks and the map then parses on the main thread (mapview 58 to about 200 ms).

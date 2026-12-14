@@ -1114,3 +1114,154 @@ _one = {"a": [0, 1, 2]}
 assert ui._rb_top_series(_one) == [0, 1, 2] and ui._rb_top_series({}) == []  # one key: counts unchanged
 print("test_android_ui (T513): ok")
 # end T513
+
+
+# T492: the reboot at a step boundary. tools/android_emu_reboot.py decides from the emulator's private bytes (no reboot at
+# or under the sweep's line, nor without its settings or for another serial) and asks the sweep; android-ui.py's Run
+# reboots only before the steps that start the app's process (REBOOT_BEFORE_STEPS), outside the step's seconds, then
+# starts again what ran (the one in front last) and sends the part's last fix again.
+import inspect  # noqa: E402
+
+er = ui.emu_reboot
+_t492 = tempfile.mkdtemp(prefix="t492-ui-")
+try:
+    _lock = os.path.join(_t492, "emulator-5660.json")
+    with open(_lock, "w", encoding="utf-8") as _fh:
+        json.dump({"serial": "emulator-5660", "avd": "dystopo35-T492", "pid": 4242}, _fh)
+    _cfg = {"serial": "emulator-5660", "lineGB": 6, "lockFile": _lock, "request": os.path.join(_t492, "req.json"),
+            "done": os.path.join(_t492, "done.json"), "timeoutS": 30}
+    _env = {er.ENV: json.dumps(_cfg)}
+    # config: unset, not JSON, incomplete: none.
+    assert er.config({}) is None and er.config({er.ENV: "{"}) is None and er.config({er.ENV: json.dumps({"serial": "x"})}) is None
+    assert er.config(_env)["lineGB"] == 6
+    # The reading: the lock's PID, an emulator image only.
+    _gb = lambda b, image="qemu-system-x86_64-headless.exe": (lambda pid: (int(b * er.GB), image) if pid == 4242 else (None, None))
+    assert abs(er.emulator_private_gb(_cfg, "emulator-5660", _gb(6.5)) - 6.5) < 1e-9
+    assert er.emulator_private_gb(_cfg, "emulator-5662", _gb(6.5)) is None  # the lock is another serial's
+    assert er.emulator_private_gb(_cfg, "emulator-5660", _gb(6.5, "node.exe")) is None  # the PID no longer runs an emulator
+    # decide: at or under the line no reboot; past it the reason.
+    assert er.decide(None, "emulator-5660", 9.0) is None and er.decide(_cfg, "emulator-5662", 9.0) is None
+    assert er.decide(_cfg, "emulator-5660", None) is None and er.decide(_cfg, "emulator-5660", 6.0) is None
+    assert er.decide(_cfg, "emulator-5660", 6.01) == "private 6.01 GB over the reboot line 6 GB"
+
+    # ask: the request written, the sweep's answer with the same id read back; an earlier answer never taken for it.
+    with open(_cfg["done"], "w", encoding="utf-8") as _fh:
+        json.dump({"id": "old", "ok": True, "rebooted": True, "note": "stale"}, _fh)
+    _clock = [1000.0]
+
+    def _sweep_answers(_s):  # what Answer-RebootRequest does on its next 2 s slice
+        _clock[0] += 2
+        if os.path.exists(_cfg["request"]):
+            with open(_cfg["request"], encoding="utf-8") as fh:
+                req = json.load(fh)
+            assert req["step"] == "search-tiles" and req["privateGb"] == 6.4, req
+            os.remove(_cfg["request"])
+            with open(_cfg["done"], "w", encoding="utf-8") as fh:
+                json.dump({"id": req["id"], "ok": True, "rebooted": True, "note": "rebooted emulator-5660 before features's step search-tiles"}, fh)
+
+    _a = er.ask(_cfg, "search-tiles", "why", 6.4, clock=lambda: _clock[0], sleep=_sweep_answers)
+    assert _a["ok"] and _a["rebooted"] and _a["note"].startswith("rebooted") and _a["seconds"] == 2.0, _a
+    # No answer within timeoutS: no reboot, ok, and the request taken back.
+    _clock[0] = 0.0
+
+    def _tick(_s):
+        _clock[0] += 5
+
+    _a = er.ask(_cfg, "search-tiles", "why", 6.4, clock=lambda: _clock[0], sleep=_tick)
+    assert _a["ok"] and not _a["rebooted"] and "no answer" in _a["note"] and not os.path.exists(_cfg["request"]), _a
+
+    # reboot_before_step: a no-op without the sweep's settings or under the line (no adb at all), else the answer and the
+    # builds started again, the one in front last, and the last fix.
+    class _RebootDev:
+        serial = "emulator-5660"
+
+        def __init__(self):
+            self.calls, self.fix = [], (46.85, -121.76)
+
+        def shell(self, *a, **kw):
+            self.calls.append(("shell",) + a)
+            if a[:2] == ("dumpsys", "activity"):
+                return "  topResumedActivity=ActivityRecord{2b7c1d0 u0 io.github.jasondorjeshort.dystopo.debug/io.github.x.MainActivity t23}\n"
+            return ""
+
+        def adb(self, *a, **kw):
+            self.calls.append(("adb",) + a)
+            return ""
+
+    _asked = []
+
+    def _asker(cfg, step, reason, gb):
+        _asked.append((step, reason))
+        return {"ok": True, "rebooted": True, "note": "rebooted", "seconds": 150.0}
+
+    _app_pid, _adb_path = ui.debug.app_pid, ui.debug.adb_path
+    ui.debug.app_pid = lambda exe, serial, pkg=None: 77 if pkg in (ui.debug.RELEASE_PACKAGE, ui.debug.DEBUG_PACKAGE) else None
+    ui.debug.adb_path = lambda: "adb"
+    try:
+        _d = _RebootDev()
+        assert ui.reboot_before_step(_d, "search-tiles", environ={}, read=_gb(9.0), asker=_asker) is None
+        assert ui.reboot_before_step(_d, "search-tiles", environ=_env, read=_gb(5.9), asker=_asker) is None
+        assert ui.reboot_before_step(_d, "search-tiles", environ={er.ENV: json.dumps({**_cfg, "serial": "emulator-5662"})}, read=_gb(9.0), asker=_asker) is None
+        assert _d.calls == [] and _asked == [], (_d.calls, _asked)  # below the line: nothing touched
+        _r = ui.reboot_before_step(_d, "search-tiles", environ=_env, read=_gb(6.7), asker=_asker)
+        assert _asked == [("search-tiles", "private 6.70 GB over the reboot line 6 GB")], _asked
+        assert _r["rebooted"] and _r["privateGb"] == 6.7 and _r["fix"] == [46.85, -121.76], _r
+        assert _r["relaunched"] == [ui.debug.RELEASE_PACKAGE, ui.debug.DEBUG_PACKAGE], _r  # the debug build was in front: last
+        _starts = [c for c in _d.calls if c[:3] == ("shell", "am", "start")]
+        assert [c[-1] for c in _starts] == [ui.debug.activity(ui.debug.RELEASE_PACKAGE), ui.debug.activity(ui.debug.DEBUG_PACKAGE)], _starts
+        assert ("adb", "emu", "geo", "fix", "-121.76", "46.85") in _d.calls, _d.calls
+        # The sweep answered with no reboot (it read the emulator under the line, or did not boot it): nothing started.
+        _d = _RebootDev()
+        _r = ui.reboot_before_step(_d, "search-tiles", environ=_env, read=_gb(6.7),
+                                   asker=lambda *a: {"ok": True, "rebooted": False, "note": "", "seconds": 2.0})
+        assert not _r["rebooted"] and "relaunched" not in _r and not [c for c in _d.calls if c[:3] == ("shell", "am", "start")]
+
+        # Run: the hook only before the listed steps; a failed reboot fails the step without running it; the step's
+        # seconds leave the reboot out.
+        _seen = []
+        _orig_hook, _orig_dismiss = ui.reboot_before_step, ui.dismiss_foreign
+        ui.dismiss_foreign = lambda dev: None
+        try:
+            ui.reboot_before_step = lambda dev, name: (_seen.append(name) or {"ok": True, "rebooted": True, "note": "r", "seconds": 150.0, "reason": "x"})
+            _run = ui.Run(_RebootDev(), reboot_before=("search-tiles",))
+            assert _run.step("settings", lambda: {"png": "p"}) and _seen == []
+            assert _run.step("search-tiles", lambda: {"png": "p"}) and _seen == ["search-tiles"]
+            assert _run.steps[-1]["emuReboot"]["seconds"] == 150.0 and _run.steps[-1]["s"] < 5, _run.steps[-1]
+            ui.reboot_before_step = lambda dev, name: {"ok": False, "rebooted": False, "note": "the reboot of emulator-5660 failed", "seconds": 1.0, "reason": "x"}
+            _ran = []
+            assert not _run.step("search-tiles", lambda: _ran.append(1))
+            assert _ran == [] and "reboot before the step failed: the reboot of emulator-5660 failed" in _run.steps[-1]["error"]
+            # A Run without the list (every other part) never calls the hook.
+            _seen.clear()
+            assert ui.Run(_RebootDev()).step("search-tiles", lambda: {"png": "p"}) and _seen == []
+        finally:
+            ui.reboot_before_step, ui.dismiss_foreign = _orig_hook, _orig_dismiss
+    finally:
+        ui.debug.app_pid, ui.debug.adb_path = _app_pid, _adb_path
+finally:
+    shutil.rmtree(_t492, ignore_errors=True)
+
+# REBOOT_BEFORE_STEPS is exactly the features steps that start a build's process before any tap (a cold start, or
+# tile_area_fixture's): a step that only taps on what an earlier one left must never follow a reboot, and a new step that
+# cold-starts first belongs in the list.
+_UI_FIRST = ("dev.tap(", "dev.tap_text(", "tracks_list(", "open_settings(", "close_sheet(", "dev.wait_for(", "dev.find(")
+
+
+def _cold_first(src):
+    if "tile_area_fixture(" in src:
+        return True
+    i = src.find('"force-stop"')
+    taps = [src.find(u) for u in _UI_FIRST if src.find(u) >= 0]
+    return i >= 0 and i < min(taps or [len(src)])
+
+
+assert set(ui.REBOOT_BEFORE_STEPS) <= set(ui.FEATURE_STEPS), set(ui.REBOOT_BEFORE_STEPS) - set(ui.FEATURE_STEPS)
+for _name in ui.FEATURE_STEPS:
+    _fn = getattr(ui, _name.replace("-", "_") + "_step", None) or {"horizonflights": ui.horizon_flights_step}.get(_name)
+    if _fn is None:
+        assert _name not in ui.REBOOT_BEFORE_STEPS, _name  # the part's own closures (install-map to settings) tap on the map
+        continue
+    assert _cold_first(inspect.getsource(_fn)) == (_name in ui.REBOOT_BEFORE_STEPS), _name
+assert ui.REBOOT_BEFORE_STEPS[0] == "search-tiles"  # the finding: features grows from search-tiles on
+print("test_android_ui (T492): ok")
+# end T492
