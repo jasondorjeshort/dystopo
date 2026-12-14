@@ -61,7 +61,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   "Back to here" (at a chosen point only; at the fix the lens shows no place line, the plot's spoken label still starts
   with it), a picked peak's line with "View from here" and the weak-compass line, beside the upper right buttons while
   280 dp is left there, else under them across the width (a plate that would run into a lower one goes under the upper
-  right buttons when it fits there); at the lower right the zoom buttons and "Follow phone" above them (lifted above
+  right buttons when it fits there); at the lower right the zoom buttons, "1x" at Zoom in's left (T500), and "Follow phone" above them (lifted above
   the switch when the switch reaches under them, as on a 360 dp phone at font 2.0); at the lower left the compass
   correction's line and then the flights' credit, in the band beside the switch while each fits there whole, else
   stacked above it; the edge arrow at its edge point, else the nearest place clear of every box (a move along its edge
@@ -108,7 +108,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   "Working out the skyline...": T340).
 - **Steering** (choice d): a horizontal drag turns without end, a vertical drag tilts (45 degrees below the level to
   straight up), a pinch and the "Zoom in" and "Zoom out" buttons (48 dp, `PanoramaScene.zoomButtons`) zoom from 100 to 10
-  degrees, all through `PanoramaAim`; during a drag or a pinch each name keeps its offset from its mark and the names are
+  degrees, and "1x" (T500, below) zooms to the camera's arc, all through `PanoramaAim`; during a drag or a pinch each name keeps its offset from its mark and the names are
   placed again when it ends (choice g). The plot's node says "Panorama from: <place line>; Facing <compass> <bearing>°,
   <field of view>° across; Peaks: ..." and carries four actions: Turn left and Turn right (half the field of view), Look
   up and Look down (10 degrees).

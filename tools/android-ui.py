@@ -3668,8 +3668,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera")  # T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera")  # T497
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T497; T500
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera")  # T497: panorama-camera
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T497: panorama-camera; T500: panorama-1x
 
 
 def feature_half(half):
@@ -3996,7 +3996,8 @@ def part_features(args):
                      ("background-work", lambda: background_work_step(dev, args)),  # T478: the routes half
                      ("route-fit", lambda: route_fit_step(dev, args)),  # T485: the routes half
                      ("route-avoided", lambda: route_avoided_step(dev, args)),  # T480: the routes half
-                     ("panorama-camera", lambda: panorama_camera_step(dev, args))):  # T497: the sky half
+                     ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
+                     ("panorama-1x", lambda: panorama_1x_step(dev, args))):  # T500: the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -10100,6 +10101,158 @@ def panorama_camera_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, "png": frames.get("panorama-camera-upright"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T497
+
+
+# T500
+# --- features-sky: "1x", the Panorama zoomed to the camera's arc (ADR 0083 pass 0) ---------------------------------------------
+ONE_X = "^1x"  # PanoramaOneX.LABEL (its spoken label starts with it)
+
+
+def one_x_pressed(before, after, now):
+    """T500, pure (test_android_ui.py): the faults of one press of "1x": the field of view [after] the press against the arc
+    the route said it takes ([now], `GET /panorama` `oneX.now`), and that it changed from [before]. A list of strings."""
+    faults = []
+    want = (now or {}).get("fovDeg")
+    if after is None or want is None:
+        return [f"no field of view after the press ({after}) or no arc ({want})"]
+    if abs(after - want) > 0.05:
+        faults.append(f"the field of view {after} is not the arc's {want}")
+    if before is not None and abs(after - before) < 1:
+        faults.append(f"the field of view did not change ({before} to {after})")
+    return faults
+
+
+def panorama_1x_step(dev, args):
+    """T500 (ADR 0083 pass 0; the idea of 2026-12-05, its Plan): on the debug build at Paradise, the Panorama in Drag (the Sun
+    layer pinned to one instant and Satellites off, so nothing depends on the clock or the GNSS), zoomed out once from the
+    opening's 60 degrees: "1x" stands at Zoom in's left, and a tap on it sets `aim.fovDeg` to the arc `oneX.now` gives (the
+    first back camera's angle across the display upright: the sensor's short side; `panorama-1x-upright`). Turned on its side
+    (`emu rotate`, auto-rotate off), zoomed out and tapped again: the long side's arc (`panorama-1x-sideways`). Then Follow
+    phone on a simulated attitude with the camera on (`backdrop=camera`): "1x" and the zoom buttons are gone and
+    `POST /panorama?oneX=1` answers 409 (`panorama-1x-camera`). The arc per camera, aspect and axis is in `cameras`; the
+    emulator's camera reports made-up figures, so the values only check the arithmetic and the button, not a phone.
+    Always after: the camera off, the attitude and the pins let go, the rotation lock, the steering and the layers as found,
+    the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step presses 1x through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    before = {}
+
+    def pano(wait=0):
+        _, j = srv.call("GET", f"/panorama?wait={wait}" if wait else "/panorama")
+        return j or {}
+
+    def shot(name):
+        out["frames"][name] = dev.screencap(name)[0]
+
+    def press(label):
+        """Zoomed out once, then "1x" tapped: the field of view before and after, the arc, the boxes."""
+        srv.call("POST", "/panorama?zoom=out")
+        time.sleep(1.0)
+        p = pano(30000)
+        fov0 = (p.get("aim") or {}).get("fovDeg")
+        n, nodes = dev.wait_for(ONE_X, 10)
+        if not n:
+            errors.append(f"{label}: no 1x button (texts: {dev.texts(nodes)[:20]})")
+            return {"before": fov0}
+        dev.tap(n)
+        time.sleep(1.5)
+        p = pano(30000)
+        o = p.get("oneX") or {}
+        boxes = (p.get("overlays") or {}).get("boxes") or {}
+        r = {"before": fov0, "after": (p.get("aim") or {}).get("fovDeg"), "now": o.get("now"), "last": o.get("last"),
+             "presses": o.get("presses"), "oneXPx": boxes.get("oneX"), "zoomInPx": boxes.get("zoomIn"), "overlap": (p.get("overlays") or {}).get("overlap")}
+        errors.extend(f"{label}: {f}" for f in one_x_pressed(r["before"], r["after"], r["now"]))
+        x, z = r["oneXPx"], r["zoomInPx"]
+        if not (x and z and x[2] <= z[0] and abs(x[1] - z[1]) <= 1 and abs(x[3] - z[3]) <= 1):
+            errors.append(f"{label}: 1x {x} does not stand at Zoom in's left {z}")
+        if r["overlap"]:
+            errors.append(f"{label}: overlays overlap {r['overlap']}")
+        return r
+
+    try:
+        time.sleep(3)
+        _, st = srv.call("GET", "/settings")
+        before["steering"] = (st or {}).get("panoramaSteering")
+        before["satellites"] = (st or {}).get("horizonSatellites")
+        srv.call("POST", "/settings?panoramaSteering=drag&horizonSatellites=0&panoramaCamera=0")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        srv.call("POST", f"/panorama?sunAt={CAMERA_SUN_AT}&bearing=350&tilt=5")
+        p = pano(60000)
+        out["openingFovDeg"] = (p.get("aim") or {}).get("fovDeg")
+        out["cameras"] = (p.get("oneX") or {}).get("cameras")
+        out["fallbackDeg"] = (p.get("oneX") or {}).get("fallbackDeg")
+        if not (p.get("oneX") or {}).get("shown"):
+            errors.append(f"1x does not stand in Drag: {p.get('oneX')}")
+        # 1. Upright.
+        out["upright"] = press("upright")
+        shot("panorama-1x-upright")
+        # 2. On its side.
+        before["lock"] = dev.shell("settings", "get", "system", "accelerometer_rotation", check_ok=False).strip()
+        dev.shell("settings", "put", "system", "accelerometer_rotation", "0")
+        if emu_turn_upright(dev) is not None:
+            dev.adb("emu", "rotate", check_ok=False)
+            time.sleep(4)
+            out["sideways"] = press("sideways")
+            shot("panorama-1x-sideways")
+            if not (out["sideways"].get("now") or {}).get("sideways"):
+                errors.append(f"sideways: the arc is not the sideways one: {out['sideways'].get('now')}")
+            up, side = (out["upright"].get("now") or {}).get("acrossDeg"), (out["sideways"].get("now") or {}).get("acrossDeg")
+            if up is not None and side is not None and not side > up:
+                errors.append(f"the arc on its side ({side}) is not wider than upright ({up}): the axes are not the sensor's long and short sides")
+            emu_turn_upright(dev)
+            time.sleep(3)
+        else:
+            out["sideways"] = {"skipped": "no emulator console"}
+        # 3. Following with the camera on: 1x leaves with the zoom buttons (ADR 0083 item 6), and its route answers 409.
+        srv.call("POST", "/settings?panoramaSteering=follow")
+        srv.call("POST", f"/panorama?attitude={CAMERA_AIM}&attitudeNoise=0&backdrop=camera")
+        deadline = time.time() + 15
+        while time.time() < deadline and not ((pano().get("backdrop") or {}).get("showing")):
+            time.sleep(0.5)
+        time.sleep(1.5)
+        p = pano()
+        nodes = dev.nodes()
+        code, j = srv.call("POST", "/panorama?oneX=1")
+        boxes = (p.get("overlays") or {}).get("boxes") or {}
+        out["camera"] = {"showing": (p.get("backdrop") or {}).get("showing"), "shown": (p.get("oneX") or {}).get("shown"),
+                         "oneXOnScreen": dev.find(ONE_X, nodes) is not None, "zoomBoxes": [k for k in ("zoomIn", "zoomOut", "oneX") if k in boxes],
+                         "post": code, "postError": (j or {}).get("error")}
+        shot("panorama-1x-camera")
+        if not out["camera"]["showing"]:
+            errors.append(f"the camera's look did not show: {p.get('backdrop', {}).get('error')}")
+        elif out["camera"]["shown"] or out["camera"]["oneXOnScreen"] or out["camera"]["zoomBoxes"] or code != 409:
+            errors.append(f"with the camera on, 1x or the zoom buttons stand, or oneX=1 did not answer 409: {out['camera']}")
+    finally:
+        try:
+            srv.call("POST", "/panorama?backdrop=none&attitude=none&sunAt=none")
+            dev.shell("settings", "put", "system", "accelerometer_rotation", before.get("lock") if before.get("lock") in ("0", "1") else "1", check_ok=False)
+            srv.call("POST", "/horizon/switch?to=map")
+            if before.get("steering"):
+                srv.call("POST", f"/settings?panoramaSteering={before['steering']}")
+            if before.get("satellites") is not None:
+                srv.call("POST", f"/settings?horizonSatellites={1 if before['satellites'] else 0}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] panorama-1x cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    frames = out.pop("frames")
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("panorama-1x-upright"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T500
 
 
 # T479
