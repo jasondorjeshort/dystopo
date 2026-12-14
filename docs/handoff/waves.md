@@ -7,7 +7,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 ## Now
 
 - **Wave 58 launched** 2026-12-14 by D58 from the second checkout (board 11453e84; ids T491-T512, D57 took T490). Running: T491 (a11y baseline, Sonnet), T512 (changes sheet, Sonnet), T492 (adaptive emulator stop, Opus, lane B; console 5660, host 8701, sweep ports 9000-9010), T493 (landscape remap, Opus, lane A; console 5662, host 8703); a Fable critic on the paste's additions (T508's count-dip fold, T511, T512); a Haiku chore starting the live server on 8765 from the main checkout.
-- **T514 added** 2026-12-14 by the owner's ask in the main checkout's session (stable peak names and the Fewer / Normal / More setting, size 1.8, last in the Panorama and Horizon series after T500 and T510): not yet in the wave paragraph's lanes or allowance (about 93 of 97 with it); a critic read before launch.
+- **T514 and T515 added** 2026-12-14 by the owner's ask in the main checkout's session (stable peak names: the rule, 1.5; its Fewer / Normal / More key, 0.8): critic read done (Fable, `launch after edits`, all folded); in the wave paragraph's series and allowance (about 94 of 97); ready to launch when their predecessors merge.
 - Order and lanes: the wave paragraph. Worktrees `~/Documents/src/dystopo-wt/Tnn`, AVDs `dystopo35-Tnn` under `~/Android/avd`; agents' scratch `out/w58/scratch/Tnn/` in the second checkout. The plan's scratch: `out/w58/` there (plan, board draft, surveys, T510's critic reads).
 - Wave 57 closed (record f25b801c), v0.1.57-alpha published 2026-12-14.
 - Account: the owner's; the 7-day meter read 65 at the paste (hold 97; reset 2026-12-17 21:00 Denver); the wave figured about 25.7 points.
