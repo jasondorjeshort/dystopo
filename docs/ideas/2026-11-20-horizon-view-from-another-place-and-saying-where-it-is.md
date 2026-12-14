@@ -1,7 +1,7 @@
 ---
 date: 2026-11-20
 kind: feature
-related: [2026-11-19-the-horizon-view-beside-the-map-view.md]
+related: [2026-11-19-the-horizon-view-beside-the-map-view.md, 2026-12-13-the-view-location-marked-on-the-map.md]
 ---
 
 # The Horizon view from another place: what is left
@@ -27,6 +27,8 @@ What T321 left:
 2026-11-22, triage: the last bullet is built (T326: the Panorama segment opens through `ViewSwitch.openAtSelection` by
 `HorizonPlace.switchAction`). A tapped peak has no card on the map (only waypoints, tracks, trips and flights take a
 tap), so the owner's "tapped peak" is the long-press card on a peak, which counts already.
+
+New: 2026-12-13, the owner, in conversation (claude-opus-5-5): order, the owner, 2026-12-13: marking the view location on the map (`2026-12-13-the-view-location-marked-on-the-map.md`) "really comes before any further expansion to the view-from-here tools".
 
 Plan: one pass, the two settled bullets. (1) A tapped waypoint counts as the map's selection: `HorizonPlace.switchFrom`
 (`shared/.../horizon/HorizonPlace.kt`, with its test) gains a waypoint case between the long-press card and the search
