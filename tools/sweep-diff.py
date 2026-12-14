@@ -522,7 +522,7 @@ def render_sheet(new_ctx, pages, prev_name, this_name, changed, added, heats, pn
         ctx = new_ctx(info["scale"])
         page = ctx.new_page()
         page.goto(ORIGIN + "/changes.html", wait_until="load", timeout=wait)
-    page.screenshot(path=png, full_page=True)
+    page.screenshot(path=png, full_page=True, timeout=wait)
     ctx.close()
     w, h = png_size(png)
     info.update(width=w, height=h, cut=h is not None and h >= 16384)

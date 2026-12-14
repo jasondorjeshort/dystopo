@@ -638,6 +638,8 @@ class SheetLoadWait(unittest.TestCase):
         gotos = [l for l in src.splitlines() if "/changes.html" in l and "page.goto" in l]
         self.assertEqual(len(gotos), 2)
         self.assertTrue(all("timeout=wait" in l for l in gotos), gotos)
+        shot = [l for l in src.splitlines() if "page.screenshot(path=png" in l]
+        self.assertTrue(len(shot) == 1 and "timeout=wait" in shot[0], shot)
 
 
 if __name__ == "__main__":
