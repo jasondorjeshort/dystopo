@@ -24,8 +24,6 @@ Why carry it: one primitive in place of a finder per question, and the finders a
 - How a user writes a query: sliders per term, a few named presets, or words (the voice idea).
 - Whether the filed finders fold into this file as uses, or stay and call it.
 
-Question: let this primitive rest until one concrete finder (the campsite finder, which waits on land status) has been
-built, and design the general query from that and a second use? Recommended: yes, at rest. A query language designed
-before two working finders tends to guess the wrong terms and costs, the slope and viewshed pieces it would reuse
-already exist where each finder needs them, and land status, one of its main terms, is not yet designed.
-Answer:
+Waits: the owner, 2026-12-14: "Rest until a finder", as recommended. Trigger: one concrete finder (the campsite
+finder, which waits on land status) is built and a second use is in view; then the general query is designed from
+those two.
