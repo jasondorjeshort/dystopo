@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-15
 
+- T511: The network and update parts red only inside a full sweep: the bisect and the fix (the owner, 2026-12-13: "Release now", the red left for this wave; after T492 and T498; its runs with the PC alone)
 - T500: The "1x" button: zoom to the camera's arc (ADR 0083 pass 0; after T497)
 
 ### 2026-12-14
