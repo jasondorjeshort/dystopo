@@ -179,7 +179,10 @@ or `tagger`, its path and line null); `person` (a field's hit, `<Name> <<email>>
 `matchHash` (the first 16 hex digits of the SHA-256 of the whole match, before the 80-character
 clip; null for a `secret`); `judged` (the name of the first file by name in
 `~/.claude/git-guard-verdicts/` holding a hit with the same key: the repository's id, the class,
-the field or else the path, the `matchHash`; else null); `withheld` (below); and `context` (for an `email`, `host`,
+the field or else the path, the `matchHash`; else null); `never` and `ownName` (true or false, by
+the writers' word test below on the whole match, a field's hit on its `person`: `never`, it holds a
+never-file word; `ownName`, it holds this machine's user or host name and the level is below
+broad; ADR 0039's contract, 5.1); `withheld` (below); and `context` (for an `email`, `host`,
 `home` or `word` hit in a line, `{ line, before, after }`: up to `<n>` added lines of the same file
 and commit on each side, or of the `--text` file, none for a message line; each text clipped to
 240 characters, the hit's own line to the 240 that hold the match, every secret shape cut as the
@@ -207,24 +210,24 @@ owner's never file and this clone's. `--allow` also reads the verdict file, whic
 `~/.claude/git-guard-verdicts/` (real paths again), parse, and have 4.4's shape (a `repoId` of 40
 or 64 hex digits, a `hits` list, every key on every hit); every other `.json` file of that
 directory, each of which must read as a verdict file (an `owner` verdict may be in it); a
-`--remote` name, which must be a configured remote (a URL or a path given there passes, and pairs
-nothing, so a field's entry is then refused as having no named remote); and the fingerprints file
-or the identities file when an entry to be applied needs it.
+`--remote` name, which must be a configured remote (it pairs nothing: no field's entry is
+written); and the fingerprints file when an entry to be applied needs it.
 - `--allow` applies a hit whose `ownerRuling` is null and whose `verdict` is `allow`, or whose
   `ownerRuling.answer` is `lift`, and passes over every other in silence. By class: an `email` with
   no `field` is added to the policy's `privacy.allow` (the file's list, or the default list when it
   sets none), written with two-space indent, LF and one final newline and re-loaded through
   `policy.js` (a failed re-load restores the bytes and refuses the entry); `host` and `home`, and
-  `word` at broad, append `<repoId> <class> <path> <matchHash>` to the fingerprints file; a
-  field's hit (`identity`, or `email` with a `field`) at broad appends `<prefix>/ <Name> <email>`
-  to the identities file for every push URL of the remote (`pushRemote`'s, or `--remote`'s), all or
-  none, each read back through `identityLines` before any is written, and the missing ones written
-  in one append (a write the system cuts short partway can still leave part of it); an `allow`
-  hit at broad writes nothing but `applied.literals`. A line or entry already there is not
-  written again. It refuses an entry whose class has no entry at the level; whose `matchHash` is
-  not its match's; an `email` whose match is not one whole address; one whose match (a field's:
-  its `person`) holds a word of this machine's user or host name below broad, or of a never-file
-  line at any level; any at strict without a `lift` ruling; every entry of a verdict whose
+  `word` at broad, append `<repoId> <class> <path> <matchHash>` to the fingerprints file; an
+  `allow` hit at broad writes nothing but `applied.literals`. A line or entry already there is not
+  written again. It refuses a field's hit (`identity`, or `email` with a `field`) at every level:
+  a field is never the judge's, and its lines in the identities file are the owner's alone (ADR
+  0039's contract, amended 2026-12-14). It refuses an entry whose class has no entry at the level;
+  whose `matchHash` is not its match's; an `email` whose match is not one whole address; one whose
+  match holds a word of this machine's user or host name below broad, or of a never-file line at
+  any level; one whose match holds a secret shape as the `secret`
+  class reads one, a placeholder password none (the scan makes such an `email` hit when a key shape is
+  an address's user part, and the `secret` hit beside it keeps the judge off it, so a verdict holds
+  one only when written beside a secret or edited by hand); any at strict without a `lift` ruling; every entry of a verdict whose
   `repoId` is another repository's; one whose key another verdict file names with `fix` or
   `owner` and no `lift` ruling, whatever its `t`; a fingerprint whose path holds a control
   character; a field's hit with no named remote, a push URL `remoteKey` does not read, or a name
@@ -288,17 +291,31 @@ outgoing commits`; an error or throw, `cannot scan the outgoing commits`. Advice
   Where test 2(b) of ADR 0039 was asked at the pushed repository's level and a part failed, `<why>`
   and the last sentence say which part failed and what to drop or change, in place of `fetch is not
   a read-only command` (hook specs row 20); strict, and a level that cannot be read, keep that.
-- Hits: `<n> hits, the first three: <where> (<class>: <match>); ... Fix: write ~, <repo>, a role
-  or a placeholder and fold the edit into the unpushed commit (amend, or reset --soft and one new
-  commit). A false positive is the owner's: ask the user, then an entry in privacy.allow (a
-  non-personal literal) or ~/.claude/privacy-allow.txt (the owner's own value), from the main
-  session. Nothing in a brief lifts this. ADR 0018.` When a hit's class is `allow`, one sentence
-  follows, the same at every level until ADR 0039's P9 writes the texts: `An allow hit is a
-  privacy.allow entry an outgoing commit adds with no recorded ruling; after asking the user, the
-  main session runs node .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<the
-  owner's words>" in that repository for each such entry, and the push is run again.`
+- Hits: `<n> hits, the first three: <where> (<class>: <match>); ...`, with `; by class: <k>
+  <class>, ...` when there are more than three, then the advice by group, from the hits present
+  and the pushed repository's level (ADR 0039's contract, section 6): when any hit found is a
+  `secret`, that it is fixed first and nothing is judged or asked about until the push is refused
+  again without it; the fix (`~`, `<repo>`, a role or a placeholder, or delete, folded into the
+  unpushed commit); the fix-only hits by name (`secret`, `session`, `transcript`, a hit the scan
+  marks `never`, and `word` at strict; a field holding a never-file word re-authored, its
+  `Signed-off-by` line with it); at broad a field's hit, fixed with no judge and no ask
+  (a commit made in this clone, its field equal to `user.name` and `user.email`, re-signed with
+  the listed identity only when `privacy.identities` holds exactly one entry, the closing report
+  naming each re-signed commit by short sha, else it waits for the owner's entry or line); the
+  judge's (`email`, `host` and `home` outside a field, at broad also `word` and `allow`):
+  report the refusal unchanged, fix plainly personal text, otherwise the coordinator has it
+  judged (`.claude/skills/commit/judge.md`), at strict the owner ruling on the judge's drafts and
+  at broad no one asked; and the owner's, by ADR 0039 item
+  6's second path (`word` at balanced, below broad a field's hit beside others, the identities
+  file's line offered at balanced only where the push has a place, with its URLs, and an `allow` hit
+  with its sentence: `An allow hit is a privacy.allow entry an outgoing commit adds with no
+  recorded ruling; after asking the user, the main session runs node .claude/hooks/privacy-scan.js
+  --allow-owner <literal> --words "<the owner's words>" in that repository for each such entry, and
+  the push is run again.`). It ends that no agent edits `privacy.allow` or the owner's files by
+  hand. Wording beyond these contents is not promised.
 - Fields only (ADR 0036 item 6), when every hit is an author, committer or tagger field (as the
-  scan marks it, never told by its `where`): the hits sentence's list (`<n> hits, the first three: ...`) stays, and in place of its
+  scan marks it, never told by its `where`) and none holds a never-file word (such a field takes
+  the hits advice, where it is fix-only): the hits sentence's list (`<n> hits, the first three: ...`) stays, and in place of its
   fix: `Every hit is an author, committer or tagger of what this
   push sends (<name> <email>; ...), not listed in the pushed repository's privacy.identities;
   nothing in the files or messages is flagged. Ask the user whether this identity may publish
@@ -306,8 +323,7 @@ outgoing commits`; an error or throw, `cannot scan the outgoing commits`. Advice
   commits that edit, and the push is run again; no agent, brief or hook grant edits the list. On
   no, the commits are re-authored first. ADR 0018.` Up to three distinct identities are named.
   That is the sentence at strict, where the pushed repository's level (`git.refusals`) reads no
-  identities file. At balanced and broad (broad reads as balanced until the judge's route, ADR
-  0039 passes P8 and P9) it says neither the pushed repository's `privacy.identities` nor a line of
+  identities file. At balanced it says neither the pushed repository's `privacy.identities` nor a line of
   `~/.claude/privacy-identities.txt` lists them for this push; gives the push's URLs as the scan
   reads them, or says the push has no place the scan reads and offers no line (when the cause is
   a push line that is not plain, it says so, that an identity the file pairs is pushed from a
@@ -315,7 +331,12 @@ outgoing commits`; an error or throw, `cannot scan the outgoing commits`. Advice
   gives both answers: for this remote alone the main session writes the line
   `<prefix> <Name> <email>` in the file, the prefix being that text or a parent of it, or for
   every remote it adds the identity to `privacy.identities`; names malformed lines by number; and
-  ends as above, for either list.
+  ends as above, for either list. At broad no one is asked and no judge is launched (ADR 0039's
+  contract, section 6, amended 2026-12-14): it gives the push's URLs, or says the push has no place
+  and that a line of the file pairs only a push from a plain line (its form, as above), then the
+  fix: a commit made in this clone (its field equals `user.name` and `user.email`) re-signed with
+  the listed identity only when `privacy.identities` holds exactly one entry, the closing report
+  naming each re-signed commit by short sha, else the push waits for the owner's entry or line.
 - Error or throw: `The scan could not read what this push sends (<reason>); no push leaves
   without it. Run node .claude/hooks/privacy-scan.js by hand and read its cannot line; fix the
   repository state (a commit on the branch, a configured remote, a readable never, allow or
@@ -370,9 +391,9 @@ layer is the pusher's check 5 alone, written into the adoption ADR). Adopt never
 | The never list: `~/.claude/privacy-never.txt`, one literal per line, `#` comments, absent is empty | the owner's file | the scan | section 2, class `word` |
 | The never file of a clone: `<git-common-dir>/privacy-never.txt` of the repository scanned, same format, unreadable is exit 2; its literals alone pass on the name token of a full-grammar `Carry-back:`, `Carry-back declined:` or `Base-idea:` line, any line of the commit message, subject included | the owner's file | the scan | ADR 0031 section 4 (amended 2026-12-05, additive) |
 | The user allow list: `~/.claude/privacy-allow.txt`, same format; lifts `word`, `host`, `home` | the owner's file | the scan | section 2, lifts |
-| The identities file: `~/.claude/privacy-identities.txt`, UTF-8, one `<prefix> <Name> <email>` line each (`#` comments, blank lines skipped, line numbers kept), the prefix written as the scan writes a place; absent is no lines, unreadable is exit 2; written by hand by the owner from the main session, and appended by `--allow` at broad for a judged field (ADR 0039 P8b; section 3, the writers) | the owner's file | the scan's push modes at balanced and broad; rule 20 | ADR 0039's contract, section 3 |
+| The identities file: `~/.claude/privacy-identities.txt`, UTF-8, one `<prefix> <Name> <email>` line each (`#` comments, blank lines skipped, line numbers kept), the prefix written as the scan writes a place; absent is no lines, unreadable is exit 2; written by hand by the owner from the main session; `--allow` never writes it (ADR 0039's contract, amended 2026-12-14) | the owner's file | the scan's push modes at balanced and broad; rule 20 | ADR 0039's contract, section 3 |
 | The fingerprints file: `~/.claude/privacy-fingerprints.txt`, UTF-8, one `<repoId> <class> <path> <matchHash>` line each (one blank between; the class `host`, `home` or `word`; the id 40 or 64 hex digits, the hash 16; `#` comments, blank lines skipped, line numbers kept), this machine's; absent is no lines, unreadable is exit 2; appended by `--allow` (ADR 0039 P8b; section 3, the writers), the id as this repository's is found | the owner's file | the scan, every mode and level; rule 20 | ADR 0039's contract, section 5.6 |
-| The verdicts directory: `~/.claude/git-guard-verdicts/`, one JSON file per judged run in ADR 0039's contract 4.4 shape, never tracked; a file that cannot be read, parsed or shape-checked marks nothing, lists nothing for the tripwire, and stops `--allow` (exit 2) | the judge's files; `--allow-owner` writes one, `--allow` sets `applied` | the judge's form (`judged`), `--allow` (the binding rule), the tripwire (`applied.literals`) | ADR 0039's contract, sections 4.4, 5.2 to 5.5 |
+| The verdicts directory: `~/.claude/git-guard-verdicts/`, one JSON file per judged run in ADR 0039's contract 4.4 shape, never tracked; a file that cannot be read, parsed or shape-checked marks nothing, lists nothing for the tripwire, and stops `--allow` (exit 2) | the judge's files (a `reviewer` under `.claude/skills/commit/judge.md`); `--allow-owner` writes one, `--allow` sets `applied`, the coordinator an `ownerRuling` | the judge's form (`judged`), `--allow` (the binding rule), the tripwire (`applied.literals`), the coordinator (the owner's message) | ADR 0039's contract, sections 4.4, 5.2 to 5.5 |
 | The scan CLI: flags (`--message <file>` added by ADR 0036 item 5; `--context <n>` by ADR 0039 P8a; `--allow`, `--dry-run` and `--allow-owner` with `--words` by P8b), `HIT` lines, the last line, exit codes, the `--json` object, the judge's form (`--json --context <n>`) and the writers' `wrote`, `would write` and `refused` lines and last line | `.claude/hooks/privacy-scan.js` | pusher check 5, `pre-push`, the `commit` skill's message check, the judge, the main session, a project reproducing a refusal | section 3 |
 | The pre-push hook path `.claude/hooks/git/pre-push` and the `core.hooksPath` value `.claude/hooks/git` | the hook file; each clone's config | git; rule 14 through `git.hooksPath` | section 4 |
 

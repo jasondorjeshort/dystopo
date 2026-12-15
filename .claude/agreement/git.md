@@ -18,10 +18,13 @@
   balanced row has any agent commit, only the `runner` integrate and only the `pusher` push; the
   main session is exempt); a project with its own branch or push model edits the policy file,
   never the hook. The denied list and each hook's fail mode: ADR 0006 and the hook specs.
-- Every push is scanned commit by commit for personal data and runs on a line of its own (ADR 0018).
+- Every push is scanned commit by commit for personal data and runs on a plain line of its own (ADR 0018, ADR 0039).
 - `privacy.allow`, `privacy.identities`, the never list, the user allow list and the identities
   file `~/.claude/privacy-identities.txt` are the owner's: edited from the main session, after
-  asking the user; no brief, agent or hook grant edits them.
+  asking the user; no brief, agent or hook grant edits them. A judged lift is written only by
+  `privacy-scan.js --allow` from a verdict (`commit` skill, `judge.md`): `privacy.allow` or a `host`
+  or `home` fingerprint, at broad also a `word` fingerprint and an `allow` record; never a field's.
+  The fingerprints file and the verdicts are written by the CLI, the judge and the owner's rulings.
 - Commit messages end with `Co-Authored-By: <model that did the work> <noreply@anthropic.com>`,
   for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and may carry a
   `Claude-Session:` trailer after it, the one place a session link is allowed (ADR 0020).

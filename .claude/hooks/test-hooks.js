@@ -4183,12 +4183,209 @@ for (const [n, command, agent, cwd, want] of GP) {
         `${JSON.stringify({ git: { refusals: lv }, privacy: { allow: ['user', GW20_ENTRY], identities: [PV_ID] } }, null, 2)}\n` } }]);
       const gw20Pol = (lv) => scratchPolicy(`pv-gw20-${lv}`, Object.assign({}, HATCHERY_POLICY,
         { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }), privacy: { allow: [], identities: [PV_ID] } }));
-      for (const [sfx, lv] of [['a', 'strict'], ['b', 'balanced'], ['c', 'broad']]) {
+      for (const [sfx, lv] of [['a', 'strict'], ['b', 'balanced']]) {
         pv(`GW20${sfx}`, PUSH, gw20Repo(lv), 20, { policy: gw20Pol(lv), label: lv, extra: says('1 hit', GW20_CMD) });
       }
+      // Changed in place by P9 Part 2 (contract section 8 item 9; the premises file, A7): at broad the owner is never asked,
+      // so the advice names the judge (commit skill, judge.md) where it named --allow-owner after asking the user. Phrase
+      // level: 'judge.md' is the contract's own pointer; no clause asks the user or the owner.
+      pv('GW20c', PUSH, gw20Repo('broad'), 20, { policy: gw20Pol('broad'), label: 'broad',
+        extra: (d) => { const e = says('1 hit', 'judge.md')(d); return e === true ? (/\bask(ing)? the (user|owner)\b/i.test(d.reason) ? `the advice still asks someone: ${d.reason}` : true) : e; } });
       // Not an `allow` hit: the advice of a home hit does not send anyone to --allow-owner (passes before P8b).
       pv('GW20d', PUSH, pvRepo('gw20-home', [{ msg: 'change', files: { 'a.txt': `see C:/${U}/${SEG}/x\n` } }]), 20,
         { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks('--allow-owner')(d) : e; } });
+    }
+
+    // ADR 0039 P9 Part 2 (contract section 6 and section 8 item 9; the premises file, A1, A4 and A7): rule 20's advice on
+    // hits, built by group from the hits present and the pushed repository's level. Written before the code exists.
+    //   fix-only: secret, session, transcript, a never-file word, a machine-name word at strict, and at broad a field's
+    //     hit (the owner's re-answer of 2026-12-14: a field is never the judge's, at any level);
+    //   the judge's (commit skill, judge.md): email, host, home outside a field; at broad also a machine-name word and an
+    //     allow hit;
+    //   the owner's (the coordinator asks, by ADR item 6's second path): a machine-name word at balanced; below broad a
+    //     field's hit beside others, and an allow hit.
+    // Deny wording is not a promised surface, so every assertion is PHRASE LEVEL: the pointer 'judge.md' for the judge's
+    // route; a clause that asks (a regex over "ask the user or owner", asking included) for the owner's; 'fixed first'
+    // for the secret sentence (contract 4.1); a count by class read by a regex that takes "4 email", "email 4" and
+    // "email: 4"; "plain" or "re-author" for the no-place fields-only advice. No fixture holds a real name: the
+    // machine-name cases read the OS user name at run time, as PJ55h and PJ60 do, and skip when it is generic.
+    if (['GW27', 'GW28', 'GW29'].some(selected) || !opt.only) {
+      const gwN = {};
+      const gwId = (p) => {
+        const k = (gwN[p] = (gwN[p] || 0) + 1);
+        return p + (k <= 26 ? String.fromCharCode(96 + k) : String.fromCharCode(96 + Math.floor((k - 1) / 26)) + String.fromCharCode(97 + ((k - 1) % 26)));
+      };
+      const ASK = /\bask(ing)? the (user|owner)\b/i;
+      const asks = (d) => ASK.test(d.reason) || `the advice asks no one: ${d.reason}`;
+      const noAsk = (d) => !ASK.test(d.reason) || `the advice still asks someone: ${d.reason}`;
+      const judges = (d) => d.reason.includes('judge.md') || `the advice does not point at the judge (judge.md): ${d.reason}`;
+      const noJudge = (d) => !d.reason.includes('judge.md') || `the advice points at the judge: ${d.reason}`;
+      const bothG = (...cs) => (d) => { for (const c of cs) { const e = c(d); if (e !== true) return e; } return true; };
+      const countRe = (cls, k) => new RegExp(`\\b${k}\\s*[x\u00d7]?\\s*${cls}s?\\b|\\b${cls}s?\\s*[:=x\u00d7]?\\s*${k}\\b`);
+      const counts = (cls, k) => (d) => countRe(cls, k).test(d.reason) || `no count of ${k} ${cls} in the advice: ${d.reason}`;
+      const noCounts = (cls, k) => (d) => !countRe(cls, k).test(d.reason) || `a count of ${k} ${cls} where every hit is listed: ${d.reason}`;
+      const lvPol = (lv) => scratchPolicy(`pv-p9b-${lv}`, Object.assign({}, HATCHERY_POLICY,
+        { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }), privacy: { allow: [], identities: [PV_ID] } }));
+      const LV3 = ['strict', 'balanced', 'broad'];
+      const reposMemo = {};
+      const repoOf = (name, mk) => () => (reposMemo[name] || (reposMemo[name] = mk()));
+      const NEV = `${'zorb'}${'lat'}`;
+      const neverHome = repoOf('home-never', () => pvHome('gw27-never', { 'privacy-never.txt': `${NEV}\n` }));
+      const HOST27 = `${'DESK'}${'TOP-'}AB12CD3`;
+      const KEY27 = `${'gh'}${'p_'}${'A'.repeat(36)}`;
+      const SESS27 = `https://${'claude'}.ai/code/session_${'AbC123'}`;
+      const UNLISTED = { name: 'someone-else', email: `x${AT}example.invalid` };
+      const R = {
+        email: repoOf('email', () => pvRepo('gw27-email', [line('a.txt', `write to ${OTHER}`)])),
+        home: repoOf('home', () => pvRepo('gw27-home', [line('a.txt', `see C:/${U}/${SEG}/x`)])),
+        host: repoOf('host', () => pvRepo('gw27-host', [line('a.txt', `on ${HOST27} today`)])),
+        session: repoOf('session', () => pvRepo('gw27-session', [line('a.txt', `see ${SESS27}`)])),
+        never: repoOf('never', () => pvRepo('gw27-nevertxt', [line('a.txt', `the ${NEV} here`)])),
+        secret: repoOf('secret', () => pvRepo('gw27-secret', [line('a.txt', `token ${KEY27}`)])),
+        secretEmail: repoOf('secretEmail', () => pvRepo('gw27-secret-email', [{ files: { 'a.txt': `token ${KEY27}\n`, 'b.txt': `write to ${OTHER}\n` } }])),
+        // An outgoing commit that adds an entry to the pushed repository's own policy file (the allow tripwire), at a level.
+        allow: (lv, files) => repoOf(`allow-${lv}-${Object.keys(files || {}).join(',')}`, () => pvRepo(`gw27-allow-${lv}-${Object.keys(files || {}).length}`, [{ msg: 'change', files: Object.assign({ '.claude/hooks/policy.json':
+          `${JSON.stringify({ git: { refusals: lv }, privacy: { allow: ['user', `${'quor'}${'bit'}`], identities: [PV_ID] } }, null, 2)}\n` }, files || {}) }]))(),
+        // An unlisted author and committer, with an address in a file beside it.
+        fieldAndEmail: repoOf('fieldAndEmail', () => pvRepo('gw27-field-email', [{ msg: 'change', who: UNLISTED, files: { 'a.txt': `write to ${OTHER}\n` } }])),
+        fieldOnly: repoOf('fieldOnly', () => pvRepo('gw29-field', [{ msg: 'change', who: UNLISTED }])),
+      };
+      // The OS user name when the word class reads it (not generic, three characters or more); else null.
+      let userMemo;
+      const pvUser = () => {
+        if (userMemo !== undefined) return userMemo;
+        userMemo = null;
+        let u = '';
+        try { u = os.userInfo().username; } catch (_) { return userMemo; }
+        if (!/^[A-Za-z0-9._+-]{3,}$/.test(u)) return userMemo;
+        const f = path.join(scratch, 'gw27-user-probe.txt');
+        fs.writeFileSync(f, `by ${u} today\n`);
+        if (cli(scratch, ['--text', f]).out.includes('HIT word')) userMemo = u;
+        return userMemo;
+      };
+      const SKIP_USER = 'the OS user name is generic, shorter than three characters or no address\'s user part';
+      const gcase = (prefix, label, mkRepo, lv, check, o) => {
+        const id = gwId(prefix);
+        if (!selected(id)) return;
+        const command = o && o.command ? (typeof o.command === 'function' ? o.command() : o.command) : PUSH;
+        pv(id, command, mkRepo(), 20, { policy: lvPol(lv), label: `${lv}: ${label}`, home: o && o.home && o.home(), extra: check });
+      };
+      const userCase = (prefix, label, mkRepo, lv, check, o) => {
+        const id = gwId(prefix);
+        if (!selected(id)) return;
+        if (!pvUser()) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} ${SKIP_USER}\n`); return; }
+        // A failure's detail never carries this machine's own name: it is cut out of what the case prints.
+        const masked = (d) => { const e = check(d); return e === true ? true : String(e).split(pvUser()).join('<user>'); };
+        pv(id, PUSH, mkRepo(), 20, { policy: lvPol(lv), label: `${lv}: ${label}`, home: o && o.home && o.home(), extra: masked });
+      };
+
+      // GW27: the group of each hit, by level. Each cell has two cases: the group's own phrase, and the phrase of the others.
+      const CELLS = [
+        ['an email address', R.email, { strict: 'judge', balanced: 'judge', broad: 'judge' }],
+        ['a home path', R.home, { strict: 'judge', balanced: 'judge', broad: 'judge' }],
+        ['a host name', R.host, { strict: 'judge', balanced: 'judge', broad: 'judge' }],
+        ['a session link', R.session, { strict: 'fix', balanced: 'fix', broad: 'fix' }],
+        ['a never-file word', R.never, { strict: 'fix', balanced: 'fix', broad: 'fix' }],
+      ];
+      const forGroup = (group) => (group === 'judge' ? [judges, noAsk] : group === 'fix' ? [noJudge, noAsk] : [asks, noJudge]);
+      const GNAME = { judge: 'the judge\'s route', fix: 'fix only', owner: 'the owner\'s route' };
+      for (const [what, mk, by] of CELLS) {
+        for (const lv of LV3) {
+          const [own, other] = forGroup(by[lv]);
+          const home = what === 'a never-file word' ? neverHome : undefined;
+          gcase('GW27', `${what}: ${GNAME[by[lv]]}, the group's own phrase`, mk, lv, own, { home });
+          gcase('GW27', `${what}: ${GNAME[by[lv]]}, the other groups' phrase is absent`, mk, lv, other, { home });
+        }
+      }
+      // An allow hit: the owner's at strict and balanced (P8b's sentence stays); at broad the judge's (GW20c).
+      for (const lv of ['strict', 'balanced']) {
+        gcase('GW27', 'an allow entry: the owner\'s route, the clause that asks', () => R.allow(lv), lv, asks);
+        gcase('GW27', 'an allow entry: the owner\'s route, no pointer at the judge', () => R.allow(lv), lv, noJudge);
+      }
+      // A machine-name word (this machine's user name): fix-only at strict, the owner's at balanced, the judge's at broad.
+      const userRepo = repoOf('user-word', () => pvRepo('gw27-userword', [line('a.txt', `by ${pvUser()} today`)]));
+      const BYWORD = { strict: 'fix', balanced: 'owner', broad: 'judge' };
+      for (const lv of LV3) {
+        const [own, other] = forGroup(BYWORD[lv]);
+        userCase('GW27', `this machine's user name as a word: ${GNAME[BYWORD[lv]]}, the group's own phrase`, userRepo, lv, own);
+        userCase('GW27', `this machine's user name as a word: ${GNAME[BYWORD[lv]]}, the other groups' phrase is absent`, userRepo, lv, other);
+      }
+      // Mixed groups: the judge's group comes before the owner's, and each group's phrase is present.
+      const mixedBal = () => R.allow('balanced', { 'b.txt': `write to ${OTHER}\n`, 'c.txt': `see ${SESS27}\n` });
+      gcase('GW27', 'an address, a session link and an allow entry: the judge\'s pointer is in the advice', mixedBal, 'balanced', judges);
+      gcase('GW27', 'an address, a session link and an allow entry: the owner\'s clause is in the advice', mixedBal, 'balanced', asks);
+      gcase('GW27', 'an address, a session link and an allow entry: the judge\'s pointer comes before the owner\'s clause', mixedBal, 'balanced',
+        (d) => { const j = d.reason.indexOf('judge.md'); const a = d.reason.search(ASK); return (j >= 0 && a >= 0 && j < a) || `judge.md at ${j}, the ask at ${a}: ${d.reason}`; });
+      // A field's hit beside an address: the owner's below broad (the second path), fixed at broad (never the judge's).
+      for (const lv of ['strict', 'balanced']) {
+        gcase('GW27', 'an unlisted author beside an address: the judge\'s pointer for the address', R.fieldAndEmail, lv, judges);
+        gcase('GW27', 'an unlisted author beside an address: the owner\'s clause for the field', R.fieldAndEmail, lv, asks);
+      }
+      gcase('GW27', 'an unlisted author beside an address: the judge\'s pointer for the address', R.fieldAndEmail, 'broad', judges);
+      gcase('GW27', 'an unlisted author beside an address: no clause asks anyone', R.fieldAndEmail, 'broad', noAsk);
+      gcase('GW27', 'an unlisted author beside an address: the field is not in the judged group', R.fieldAndEmail, 'broad',
+        (d) => !/Judged \([^)]*author/.test(d.reason) || `the field is judged: ${d.reason}`);
+      gcase('GW27', 'an unlisted author beside an address: the field is re-signed only with one listed identity', R.fieldAndEmail, 'broad',
+        (d) => /re-sign/i.test(d.reason) && /exactly one entry/i.test(d.reason) || `no re-sign under one entry: ${d.reason}`);
+      // The P9 part 2 review, 1-8: the identities file's line is offered with the push's places, which the advice names.
+      gcase('GW27', 'an unlisted author beside an address: the offer of an identities line names where the push lands', R.fieldAndEmail, 'balanced',
+        (d) => /this push lands at /i.test(d.reason) || `no place named with the identities line: ${d.reason}`);
+      gcase('GW27', 'an unlisted author beside an address: no identities line is offered at strict', R.fieldAndEmail, 'strict',
+        (d) => !d.reason.includes('privacy-identities.txt') || `an identities line offered at strict: ${d.reason}`);
+
+      // GW28: the secret sentence (A1, contract 4.1) and the count by class when fewer hits are listed than were found.
+      for (const lv of LV3) {
+        gcase('GW28', 'a secret hit alone: the advice says it is fixed first', R.secret, lv, (d) => d.reason.includes('fixed first') || `no "fixed first": ${d.reason}`);
+      }
+      gcase('GW28', 'a secret hit beside an address, both listed: the advice says the secret is fixed first', R.secretEmail, 'balanced',
+        (d) => d.reason.includes('fixed first') || `no "fixed first": ${d.reason}`);
+      gcase('GW28', 'an address and no secret: the advice carries no fixed-first sentence', R.email, 'balanced',
+        (d) => !d.reason.includes('fixed first') || `a "fixed first" with no secret hit: ${d.reason}`);
+      const emails4 = repoOf('emails4-homes2', () => pvRepo('gw28-count', [{ files: {
+        'a.txt': [1, 2, 3, 4].map((i) => `mail m${i}.${SEG}${AT}corp.internal`).join('\n') + '\n',
+        'b.txt': [1, 2].map((i) => `see C:/${U}/${SEG}${i}/x`).join('\n') + '\n' } }]));
+      gcase('GW28', 'six hits, three listed: the count by class gives 4 email', emails4, 'balanced', counts('email', 4));
+      gcase('GW28', 'six hits, three listed: the count by class gives 2 home', emails4, 'balanced', counts('home', 2));
+      const secretLast = repoOf('secret-last', () => pvRepo('gw28-hidden', [{ files: {
+        'a.txt': [1, 2, 3].map((i) => `mail m${i}.${SEG}${AT}corp.internal`).join('\n') + '\n', 'z.txt': `token ${KEY27}\n` } }]));
+      gcase('GW28', 'a secret hit after three listed addresses: the count by class names the secret', secretLast, 'balanced', counts('secret', 1));
+      const emails3 = repoOf('emails3', () => pvRepo('gw28-three', [line('a.txt', [1, 2, 3].map((i) => `mail m${i}.${SEG}${AT}corp.internal`).join(' '))]));
+      gcase('GW28', 'three hits, all listed: no count by class', emails3, 'balanced', noCounts('email', 3));
+      // The coordinator's ruling: the secret sentence appears whenever any hit found is a secret, listed or not.
+      gcase('GW28', 'a secret hit after three listed addresses (not listed): the advice still says it is fixed first', secretLast, 'balanced',
+        (d) => d.reason.includes('fixed first') || `no "fixed first" for an unlisted secret: ${d.reason}`);
+
+      // GW29: fields-only advice (every hit an author, committer or tagger). At broad a field is fixed, never judged (the
+      // owner's re-answer of 2026-12-14): re-signed when privacy.identities holds exactly one entry, else it waits for the
+      // owner's entry or line; where the push has no place it also names the plain line. Strict and balanced keep today's
+      // sentence, which asks.
+      gcase('GW29', 'with a place (a named remote): no pointer at the judge', R.fieldOnly, 'broad', noJudge);
+      gcase('GW29', 'with a place (a named remote): no clause asks anyone', R.fieldOnly, 'broad', noAsk);
+      gcase('GW29', 'with a place (a named remote): the fix is named (re-sign under one entry, else the owner\'s entry or line)', R.fieldOnly, 'broad',
+        (d) => /re-sign/i.test(d.reason) && /exactly one entry/i.test(d.reason) && d.reason.includes('privacy-identities.txt') || `the fix is not named: ${d.reason}`);
+      const rawPush = () => `git push ${fwd(R.fieldOnly().dir)}-origin.git main`;
+      const noPlace = (label, command) => {
+        const mk = R.fieldOnly;
+        gcase('GW29', `${label}: no pointer at the judge`, mk, 'broad', noJudge, { command });
+        gcase('GW29', `${label}: no clause asks anyone`, mk, 'broad', noAsk, { command });
+        gcase('GW29', `${label}: the plain line, or re-authoring, is named`, mk, 'broad',
+          (d) => /\bplain\b|re-author/i.test(d.reason) || `neither the plain line nor re-authoring is named: ${d.reason}`, { command });
+      };
+      noPlace('without a place (a path on the line)', rawPush);
+      noPlace('without a place (the line is not plain)', 'git -c color.ui=false push origin main');
+      for (const lv of ['strict', 'balanced']) {
+        gcase('GW29', 'with a place: today\'s sentence, which asks the user', R.fieldOnly, lv, asks);
+        gcase('GW29', 'with a place: no pointer at the judge', R.fieldOnly, lv, noJudge);
+      }
+      // The P9 part 2 review, 1-8: a field whose name holds a never-file word is fixed, at every level: the refusal takes
+      // the hits groups (fix-only), not the fields-only question or the judge.
+      const fieldNever = repoOf('fieldNever', () => pvRepo('gw29-field-never', [{ msg: 'change', who: { name: `x ${NEV}`, email: `x${AT}example.invalid` } }]));
+      for (const lv of LV3) {
+        gcase('GW29', 'fields only, a name holding a never-file word: fix only and re-authored, no judge and no ask', fieldNever, lv,
+          bothG(noJudge, noAsk, (d) => (d.reason.includes('never-file word') && !d.reason.includes('Every hit is an author')) || `not the fix-only text: ${d.reason}`,
+            (d) => /re-authored/.test(d.reason) || `no re-author step for the field: ${d.reason}`),
+          { home: neverHome });
+      }
     }
 
     // GL20-GL29: the scan's line in the deny log (item 7; sibling 7).
@@ -4913,6 +5110,16 @@ for (const [n, command, agent, cwd, want] of GP) {
     }
     const noFile = mkHome(ABSENT);
     for (const lv of ['balanced', 'broad']) {
+      if (lv === 'broad') {
+        // Changed in place by P9 Part 2 (A7, contract section 8 item 9) and again by the owner's re-answer of 2026-12-14:
+        // at broad the owner is never asked and a field is never the judge's, so a push whose every hit is a field's is
+        // fixed (re-signed under one listed identity, else it waits for the owner's entry or line). The push has a place
+        // here (origin). Phrase level: the file is named, 'judge.md' is not, and no clause asks the user or the owner.
+        guardGo('no file, level broad: the advice names the fix, not the judge, and asks no one', PUSH, POL.broad, noFile, 20,
+          both(says('Every hit is an author, committer or tagger', IDFILE, 'exactly one entry'), lacks('judge.md'),
+            (d) => !/\bask(ing)? the (user|owner)\b/i.test(d.reason) || `the advice still asks someone: ${d.reason}`));
+        continue;
+      }
       guardGo(`no file, level ${lv}: the advice names the file, gives <k> and the line's form`, PUSH, POL[lv], noFile, 20,
         both(says('Every hit is an author, committer or tagger', IDFILE, kk), FORM, newAdvice));
     }
@@ -6389,7 +6596,14 @@ for (const [n, command, agent, cwd, want] of GP) {
     exit2('PJ58o', 'exit 2, nothing written: --dry-run beside --allow-owner (an option of the other mode)', { run: (b, p) => ({ args: ['--allow-owner', ENTRY, '--words', 'ok', '--dry-run'] }) });
     // The address is the first entry and would be written first: an unreadable file the later entries need stops it.
     exit2('PJ59a', 'exit 2, the first entry not written either: the never file a directory', { prep: { home: { never: DIRF } }, run: (b, p) => ({ args: ['--allow', p.v] }) });
-    exit2('PJ59b', 'exit 2, the first entry not written either: the identities file a directory, a verdict holding the address and an identity (broad)', { prep: { level: 'broad', home: { ids: DIRF }, hits: (x) => [vHit(x.email), vHit(unl().ident)] }, run: (b, p) => ({ args: ['--allow', p.v] }) });
+    // PJ59b flipped by the owner's re-answer of 2026-12-14: --allow writes no field's entry, so it reads no identities file;
+    // one a directory stops nothing, the address is written and the identity refused.
+    pjCase('PJ59b', 'the identities file a directory, a verdict holding the address and an identity (broad): the address written, the identity refused, exit 1', () => {
+      const b = bal();
+      const p = prep(b, { level: 'broad', home: { ids: DIRF }, hits: (x) => [vHit(x.email), vHit(unl().ident)] });
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'wrote email ').length === 1 && headed(r, 'refused identity author:').length === 1 && lc(allowOf(b.fx)).includes(B.email.toLowerCase())) || show(r);
+    });
 
     // ---- fixtures with a tracked policy file: addCommits writes and commits files, trip builds a range ----
     const addCommits = (fx, commits) => {
@@ -6442,71 +6656,63 @@ for (const [n, command, agent, cwd, want] of GP) {
       return (h && before.code === 1 && r.code === 0 && f.lines.length === 1 && l.cls === 'word' && l.path === 'w.txt' && l.hash === hash16(u) && after.code === 0 &&
         headed(r, `wrote word w.txt:1: ${FPSHOWN}`).length === 1 && holds(r, [u]).length === 0) || `${show(r)}; before ${before.code}, after ${after.code}, lines ${JSON.stringify(f.lines)}`;
     }));
+    // PJ61 to PJ63 flipped by the owner's re-answer of 2026-12-14 ("Take the critic's"): a field is never the judge's, so
+    // --allow refuses a field's entry at every level, broad included, and writes no line of the identities file. Each case
+    // keeps its fixture and asserts the refusal, nothing written, and no name or address in the output.
+    const fieldRefused = (r, fx, h, before, head) => (r.code === 1 && headed(r, head || 'refused identity author:').length === 1 &&
+      lastLine(r) === 'privacy-scan: 0 written, 1 refused' && idOf(h) === before.ids && stateOf(fx, h) === before.state && holds(r, [A.name, A.email]).length === 0) ||
+      `${show(r)}; file ${JSON.stringify(idOf(h))}`;
+    const snap = (fx, h) => ({ ids: idOf(h), state: stateOf(fx, h) });
     const identRun = (o) => {
       const b = unl();
       const p = prep(b, Object.assign({ level: 'broad', hits: () => [vHit(b.ident)] }, o || {}));
-      return { b, p, r: allowRun(b.fx, p.h, p.v) };
+      const before = snap(b.fx, p.h);
+      return { b, p, before, r: allowRun(b.fx, p.h, p.v) };
     };
-    pjCase('PJ61a', '--allow at broad on an identity hit: one line <k>/ Name email in the identities file, reading back through identityLines with the prefix, name and lower-case email', () => {
-      const { b, p, r } = identRun();
-      const t = il(idOf(p.h) || '');
-      const l = t.lines[0];
-      return (r.code === 0 && t.lines.length === 1 && t.malformed.length === 0 && l.prefix === b.fx.k && l.name === A.name && l.email === A.email.toLowerCase() &&
-        lc(allowOf(b.fx)).join() === 'user') || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    pjCase('PJ61a', '--allow at broad on an identity hit: refused, no line in the identities file, privacy.allow unchanged', () => {
+      const { b, p, before, r } = identRun();
+      const e = fieldRefused(r, b.fx, p.h, before);
+      return (e === true && idOf(p.h) === null && lc(allowOf(b.fx)).join() === 'user') || `${e}; file ${JSON.stringify(idOf(p.h))}, allow ${JSON.stringify(allowOf(b.fx))}`;
     });
-    pjCase('PJ61b', '--allow at broad on an identity hit: the output is one wrote line with the field and the target and the last line, and holds no name, address, prefix or URL', () => {
+    pjCase('PJ61b', '--allow at broad on an identity hit: the output is one refused line naming the field, and holds no name, address, prefix or URL', () => {
       const { b, r } = identRun();
       const leaked = holds(r, [A.name, A.email, b.fx.k, b.fx.k2, fwd(b.fx.o), fwd(b.fx.o2), b.fx.dir, fwd(b.fx.dir)]);
-      return (r.code === 0 && sameSet(r.out.split('\n').filter(Boolean), [`wrote identity author: ${IDSHOWN}`, 'privacy-scan: 1 written, 0 refused']) && leaked.length === 0) || `${show(r)}; leaked ${JSON.stringify(leaked)}`;
+      return (r.code === 1 && r.out.split('\n').filter(Boolean).length === 2 && headed(r, 'refused identity author: a field\'s hit has no entry').length === 1 && leaked.length === 0) ||
+        `${show(r)}; leaked ${JSON.stringify(leaked)}`;
     });
-    pjCase('PJ61c', '--allow at broad on an identity hit: git push origin main is refused before and allowed after by rule 20, with one paired-identity pass line', () => {
+    pjCase('PJ61c', '--allow at broad on an identity hit: git push origin main is refused by rule 20 before and after, with no paired-identity pass line', () => {
       const b = unl();
       const p = prep(b, { level: 'broad', hits: () => [vHit(b.ident)] });
-      const f1 = newLog();
-      const before = runLogged(b.fx, PUSH, polFile(b.fx), p.h, f1);
+      const before = runLogged(b.fx, PUSH, polFile(b.fx), p.h, newLog());
       const r = allowRun(b.fx, p.h, p.v);
       const f2 = newLog();
       const after = runLogged(b.fx, PUSH, polFile(b.fx), p.h, f2);
       const l = readL(f2);
-      return (before.stdout !== '' && r.code === 0 && after.code === 0 && after.stdout === '' && l.length === 1 && l[0].outcome === 'passed' && l[0].rule === 20 && l[0].test === 'paired-identity') ||
+      return (before.stdout !== '' && r.code === 1 && after.stdout !== '' && !l.some((e) => e.test === 'paired-identity')) ||
         `before ${before.stdout}; ${show(r)}; after ${after.stdout}; log ${JSON.stringify(l)}`;
     });
-    pjCase('PJ61d', '--allow at broad on an identity hit: the verdict file\'s applied lists one identity and no literal', () => {
+    pjCase('PJ61d', '--allow at broad on an identity hit: the verdict file\'s applied stays null', () => {
       const { p, r } = identRun();
-      const ap = (() => { try { return JSON.parse(rd(p.v)).applied; } catch (_) { return null; } })();
-      return (r.code === 0 && ap && ap.identities.length === 1 && ap.literals.length === 0 && ap.fingerprints.length === 0) || `${show(r)}; applied ${JSON.stringify(ap)}`;
+      const v = (() => { try { return JSON.parse(rd(p.v)); } catch (_) { return null; } })();
+      return (r.code === 1 && v && v.applied === null) || `${show(r)}; applied ${JSON.stringify(v && v.applied)}`;
     });
-    pjCase('PJ62', '--allow at broad under an empty identities list, an email hit with field author: the same line in the identities file, nothing added to privacy.allow, and the scan then passes', () => {
+    // The P9 part 2 review, 2-5: the field's refusal comes before the strict test, so a lift ruling cannot carry it.
+    pjCase('PJ61e', '--allow at strict on an identity hit with the owner\'s lift ruling: refused as a field\'s hit, nothing written', () => {
+      const { b, p, before, r } = identRun({ level: 'strict', hits: (x) => [vHit(x.ident, { ownerRuling: RULING('lift') })] });
+      const e = fieldRefused(r, b.fx, p.h, before);
+      return (e === true && headed(r, 'refused identity author: a field\'s hit has no entry').length === 1 && idOf(p.h) === null) || `${e}; ${show(r)}`;
+    });
+    pjCase('PJ62', '--allow at broad under an empty identities list, an email hit with field author: refused, nothing in the identities file or privacy.allow, and the scan still finds it', () => {
       const b = unl();
       const p = prep(b, { level: 'broad', privacy: { allow: ['user'], identities: [] }, hits: () => [vHit(b.emailF)] });
-      const before = scanRun(b.fx, p.h);
+      const before = snap(b.fx, p.h);
       const r = allowRun(b.fx, p.h, p.v);
-      const t = il(idOf(p.h) || '');
       const after = scanRun(b.fx, p.h);
-      return (before.code === 1 && r.code === 0 && t.lines.length === 1 && t.lines[0].prefix === b.fx.k && t.lines[0].email === A.email && lc(allowOf(b.fx)).join() === 'user' && after.code === 0) ||
-        `before ${before.code}; ${show(r)}; file ${JSON.stringify(idOf(p.h))}; after ${after.code}`;
+      const e = fieldRefused(r, b.fx, p.h, before, 'refused email author:');
+      return (e === true && lc(allowOf(b.fx)).join() === 'user' && after.code === 1) || `${e}; after ${after.code}`;
     });
-    pjCase('PJ63a', 'an identity of three words: the line reads back with the whole name', () => {
-      const fx = mkFix('w8-three', [{ who: THREE }]);
-      const j = judged(fx, 'broad', DEFP());
-      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
-      const r = allowRun(fx, p.h, p.v);
-      const t = il(idOf(p.h) || '');
-      return (r.code === 0 && t.lines.length === 1 && t.malformed.length === 0 && t.lines[0].name === THREE.name && t.lines[0].email === THREE.email) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
-    });
-    pjCase('PJ63b', 'the line already in the file: a second run appends nothing and exits 0', () => {
-      const { b, p, r } = identRun();
-      const one = idOf(p.h);
-      const two = allowRun(b.fx, p.h, p.v);
-      return (r.code === 0 && two.code === 0 && one === idOf(p.h) && il(one).lines.length === 1) || `${show(r)} / ${show(two)}`;
-    });
-    pjCase('PJ63c', 'a line already in the file in other letters and spacing (the same three values): nothing appended', () => {
-      const b = unl();
-      const line = `${b.fx.k}/\t${A.name}   ${A.email.toUpperCase()}\n`;
-      const p = prep(b, { level: 'broad', home: { ids: line }, hits: () => [vHit(b.ident)] });
-      const r = allowRun(b.fx, p.h, p.v);
-      return (r.code === 0 && idOf(p.h) === line) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
-    });
+    // PJ63: the shapes the identities writer read (a name of three words, a line already there, two push URLs, an unread
+    // URL, --remote, a directory holding @, no remote, a control character) are each refused alike, nothing written.
     const twoUrl = once(() => {
       const fx = mkFix('w8-two', [{ who: A }]);
       gq(fx.dir, ['config', '--add', 'remote.origin.pushurl', fx.o]);
@@ -6514,54 +6720,41 @@ for (const [n, command, agent, cwd, want] of GP) {
       const j = judged(fx, 'broad', DEFP());
       return { fx, id: j.id, ident: j.hits.find((h) => h.class === 'identity' && h.field === 'author') };
     });
-    pjCase('PJ63d', 'origin with two push URLs: two lines, one under each URL, each reading back, and the output holds no URL or prefix', () => {
-      const b = twoUrl();
-      const p = prep(b, { level: 'broad', hits: () => [vHit(b.ident)] });
-      const r = allowRun(b.fx, p.h, p.v);
-      const t = il(idOf(p.h) || '');
-      const leaked = holds(r, [A.name, A.email, b.fx.k, b.fx.k2, fwd(b.fx.o), fwd(b.fx.o2)]);
-      return (r.code === 0 && t.lines.length === 2 && t.malformed.length === 0 && sameSet(t.lines.map((l) => l.prefix), [b.fx.k, b.fx.k2]) &&
-        t.lines.every((l) => l.name === A.name && l.email === A.email) && headed(r, 'wrote identity author:').length === 1 && leaked.length === 0) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    const fieldCase = (id, label, mk) => pjCase(id, `${label}: refused at broad, no line written`, () => {
+      const x = mk();
+      const p = prep({ fx: x.fx, id: x.id }, Object.assign({ level: 'broad', hits: () => [vHit(x.hit)] }, x.prep || {}));
+      const before = snap(x.fx, p.h);
+      if (x.twice) allowRun(x.fx, p.h, p.v, x.extra);
+      const r = allowRun(x.fx, p.h, p.v, x.extra);
+      return fieldRefused(r, x.fx, p.h, before);
     });
-    pjCase('PJ63e', 'origin with two push URLs, one of them unread (<o>/../<name of o>): the entry is refused and no line is written', () => {
-      const fx = mkFix('w8-unread', [{ who: A }]);
+    const judgedIdent = (name, who, dirOf, tweak) => {
+      const fx = mkFix(name, [{ who }], dirOf);
+      if (tweak) tweak(fx);
+      const j = judged(fx, 'broad', DEFP());
+      return { fx, id: j.id, hit: hitOf(j, 'identity') };
+    };
+    fieldCase('PJ63a', 'an identity of three words', () => judgedIdent('w8-three', THREE));
+    fieldCase('PJ63b', 'the same verdict run twice', () => { const b = unl(); return { fx: b.fx, id: b.id, hit: b.ident, twice: true }; });
+    fieldCase('PJ63c', 'a line already in the identities file (the same three values)', () => {
+      const b = unl();
+      return { fx: b.fx, id: b.id, hit: b.ident, prep: { home: { ids: `${b.fx.k}/\t${A.name}   ${A.email.toUpperCase()}\n` } } };
+    });
+    fieldCase('PJ63d', 'origin with two push URLs', () => { const b = twoUrl(); return { fx: b.fx, id: b.id, hit: b.ident }; });
+    fieldCase('PJ63e', 'origin with two push URLs, one of them unread', () => judgedIdent('w8-unread', A, undefined, (fx) => {
       gq(fx.dir, ['config', '--add', 'remote.origin.pushurl', fx.o]);
       gq(fx.dir, ['config', '--add', 'remote.origin.pushurl', `${fwd(fx.o)}/../${path.basename(fx.o)}`]);
-      const j = judged(fx, 'broad', DEFP());
-      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
-      const r = allowRun(fx, p.h, p.v);
-      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null && holds(r, [A.name, A.email]).length === 0) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+    }));
+    fieldCase('PJ63f', '--remote other', () => Object.assign(judgedIdent('w8-other', A, undefined, (fx) => gq(fx.dir, ['remote', 'add', 'other', fx.o2])), { extra: ['--remote', 'other'] }));
+    fieldCase('PJ63g', 'origin at a bare directory whose name holds @', () => judgedIdent('w8-at', A, path.join(scratch, 'pj-w8-atd', `x${AT}y.git`)));
+    fieldCase('PJ63h', 'no named remote', () => {
+      const x = judgedIdent('w8-noremote', A);
+      gq(x.fx.dir, ['remote', 'remove', 'origin']);
+      return x;
     });
-    pjCase('PJ63f', '--remote other: the line is under the other remote\'s URL and not origin\'s', () => {
-      const fx = mkFix('w8-other', [{ who: A }]);
-      gq(fx.dir, ['remote', 'add', 'other', fx.o2]);
-      const j = judged(fx, 'broad', DEFP());
-      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
-      const r = allowRun(fx, p.h, p.v, ['--remote', 'other']);
-      const t = il(idOf(p.h) || '');
-      return (r.code === 0 && t.lines.length === 1 && t.lines[0].prefix === fx.k2) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
-    });
-    pjCase('PJ63g', 'origin at a bare directory whose name holds @: the entry is refused, no line written', () => {
-      const fx = mkFix('w8-at', [{ who: A }], path.join(scratch, 'pj-w8-atd', `x${AT}y.git`));
-      const j = judged(fx, 'broad', DEFP());
-      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(hitOf(j, 'identity'))] });
-      const r = allowRun(fx, p.h, p.v);
-      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
-    });
-    pjCase('PJ63h', 'no named remote to resolve: the entry is refused, no line written', () => {
-      const fx = mkFix('w8-noremote', [{ who: A }]);
-      const j = judged(fx, 'broad', DEFP());
-      const h = hitOf(j, 'identity');
-      gq(fx.dir, ['remote', 'remove', 'origin']);
-      const p = prep({ fx, id: j.id }, { level: 'broad', hits: () => [vHit(h)] });
-      const r = allowRun(fx, p.h, p.v);
-      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
-    });
-    pjCase('PJ63i', 'an identity whose name no line can hold (a control character in the person): the entry is refused, no line written', () => {
+    fieldCase('PJ63i', 'a control character in the person', () => {
       const b = unl();
-      const p = prep(b, { level: 'broad', hits: () => [vHit(b.ident, { person: `Quill\tHarbor <${A.email}>` })] });
-      const r = allowRun(b.fx, p.h, p.v);
-      return (r.code === 1 && headed(r, 'refused identity author:').length === 1 && idOf(p.h) === null) || `${show(r)}; file ${JSON.stringify(idOf(p.h))}`;
+      return { fx: b.fx, id: b.id, hit: Object.assign({}, b.ident, { person: `Quill\tHarbor <${A.email}>` }) };
     });
     // The tripwire's hit at broad (the judge's route, 5.2) and at balanced (refused).
     const addFx = (name, level) => {
@@ -6955,6 +7148,103 @@ for (const [n, command, agent, cwd, want] of GP) {
       return (formOk && r.code === 1 && headed(r, 'refused secret r.txt:1: a secret hit has no entry').length === 1 && headed(r, 'wrote ').length === 0 &&
         before === stateOf(fx, p.h) && !show(r).includes(pw) && !stateOf(fx, p.h).includes(pw)) || `form ${JSON.stringify(j.hits)}; ${show(r)}`;
     });
+    // ---- ADR 0039 P9 Part 2: what the judge's form gains (A4, Q1 (b)) and one more refusal of --allow (PJ92 to PJ94) ----
+    // A4: the judge's form prints `never` (true or false) on every hit; true on a hit of a never-file word, which the judge never
+    // judges. Q1 (b): beside it a second yes-or-no mark, for a hit holding this machine's user or computer name, worked out by the
+    // test the recorder (--allow) uses to refuse such text below broad, so the escalation message can offer such an item `fix` or
+    // `stop` only. THE BRIEF DOES NOT NAME THE MARK'S KEY: OWN below is this file's choice, one line to change.
+    const OWN = 'ownName';
+    const keysJoined = (h) => Object.keys(h).sort().join(' ');
+    // A failure's detail never carries this machine's own name: it is cut out of what a case prints.
+    const maskU = (x) => { const u = osUser(); const t = JSON.stringify(x); return u ? t.split(u).join('<user>') : t; };
+    pjCase('PJ92a', 'the judge\'s form prints never (a boolean) on every hit: addresses, a path, a host, a never-file word, a key shape and a session link', () => {
+      const b = rich();
+      const j = judged(b.fx, 'balanced', DEFP(), { never: `${NEVERW}\n` });
+      const bad = j.hits.filter((h) => typeof h.never !== 'boolean');
+      return (j.hits.length >= 7 && bad.length === 0) || `${j.hits.length} hits; without a boolean never: ${JSON.stringify(bad.map((h) => h.class))}`;
+    });
+    pjCase('PJ92b', 'the judge\'s form: never is true on the hit of a never-file word and false on every other hit', () => {
+      const b = rich();
+      const j = judged(b.fx, 'balanced', DEFP(), { never: `${NEVERW}\n` });
+      const words = j.hits.filter((h) => h.class === 'word');
+      return (words.length >= 1 && j.hits.every((h) => h.never === (h.class === 'word'))) || `never by class ${JSON.stringify(j.hits.map((h) => `${h.class}:${h.never}`))}`;
+    });
+    pjCase('PJ92c', '--json without --context keeps its four keys on every hit, and the form\'s never and mark are not in it', () => {
+      const b = rich();
+      const h = mkHomeX({ never: `${NEVERW}\n` });
+      const r = scanRun(b.fx, h, ['--json']);
+      const o = jsonOf(r);
+      return (o && o.hits.length >= 7 && o.hits.every((x) => keysJoined(x) === 'class commit match where')) || show(r);
+    });
+    pjCase('PJ92d', 'the judge\'s form: never is false on a field\'s hit', () => {
+      const b = unl();
+      return (b.ident && b.ident.never === false) || `field hit ${JSON.stringify(b.ident)}`;
+    });
+    needUser('PJ92e', () => pjCase('PJ92e', 'the judge\'s form: never is false on a word hit of this machine\'s user name (it is not a never-file word)', () => {
+      const fx = mkFix('w9-userword', [{ who: PJ_ID, files: { 'w.txt': `by ${osUser()} today\n` } }]);
+      const h = hitOf(judged(fx, 'balanced', DEFP()), 'word');
+      return (h && h.never === false) || `word hit ${maskU(h)}`;
+    }));
+    // Q1 (b): the mark. A hit holding this machine's user name (an address whose user part is the login, a home path, the bare
+    // word) is marked true below broad, where --allow refuses the same text; false at broad, where --allow does not (a never-file
+    // line is refused at every level, which is the other mark's, `never`). Names come from the OS at run time, as PJ55h does.
+    const userFx = once(() => {
+      const u = osUser();
+      return mkFix('w9-usermail', [{ who: PJ_ID, files: { 'm.txt': `mail ${u}${AT}corp.internal\n`, 'd.txt': `see C:/${'Us'}${'ers'}/${u}/x\n`, 'w.txt': `by ${u} today\n` } }]);
+    });
+    const userHit = (level, cls, p) => hitOf(judged(userFx(), level, DEFP()), cls, p);
+    needUser('PJ93a', () => pjCase('PJ93a', 'the mark at balanced: true on an email hit whose user part is this machine\'s login', () => {
+      const h = userHit('balanced', 'email', 'm.txt');
+      return (h && h[OWN] === true) || `email hit ${maskU(h)}`;
+    }));
+    needUser('PJ93b', () => pjCase('PJ93b', 'the mark at strict: true on the same email hit', () => {
+      const h = userHit('strict', 'email', 'm.txt');
+      return (h && h[OWN] === true) || `email hit ${maskU(h)}`;
+    }));
+    needUser('PJ93c', () => pjCase('PJ93c', 'the mark at balanced: true on a home hit whose path holds this machine\'s login', () => {
+      const h = userHit('balanced', 'home', 'd.txt');
+      return (h && h[OWN] === true) || `home hit ${maskU(h)}`;
+    }));
+    needUser('PJ93d', () => pjCase('PJ93d', 'the mark at balanced: true on the word hit of this machine\'s login', () => {
+      const h = userHit('balanced', 'word', 'w.txt');
+      return (h && h[OWN] === true) || `word hit ${maskU(h)}`;
+    }));
+    pjCase('PJ93e', 'the mark at balanced: a boolean, and false, on every hit that holds no machine name or never-file word (addresses, a path, a host)', () => {
+      const b = bal();
+      const j = judged(b.fx, 'balanced', DEFP());
+      return (j.hits.length === 3 && j.hits.every((h) => h[OWN] === false)) || `marks ${JSON.stringify(j.hits.map((h) => `${h.class}:${h[OWN]}`))}`;
+    });
+    needUser('PJ93f', () => pjCase('PJ93f', 'the mark at broad: false on the same email hit, where --allow no longer refuses it for the name', () => {
+      const h = userHit('broad', 'email', 'm.txt');
+      return (h && h[OWN] === false) || `email hit ${maskU(h)}`;
+    }));
+    // The same test as the recorder's: the mark at a level is true exactly when --allow refuses that hit for the name there.
+    for (const [id, level, wantRefused] of [['PJ93g', 'balanced', true], ['PJ93h', 'broad', false]]) {
+      needUser(id, () => pjCase(id, `the mark agrees with --allow at ${level}: an email hit holding the login is ${wantRefused ? 'refused, and marked true' : 'written, and marked false'}`, () => {
+        const fx = userFx();
+        const j = judged(fx, level, DEFP());
+        const h = hitOf(j, 'email', 'm.txt');
+        if (!h) return `no email hit: ${show(j.r)}`;
+        const p = prep({ fx, id: j.id }, { level, hits: () => [vHit(h)] });
+        const r = allowRun(fx, p.h, p.v);
+        const refused = r.code === 1 && headed(r, 'refused email m.txt:1:').length === 1;
+        const written = r.code === 0 && headed(r, 'wrote email m.txt:1:').length === 1;
+        return ((wantRefused ? refused : written) && h[OWN] === wantRefused) || `mark ${JSON.stringify(h[OWN])}; ${show(r)}`;
+      }));
+    }
+    // The URL-password review's open item 3 (P9 Part 2 takes it): --allow takes a hit's match from the verdict file, so a verdict
+    // edited by hand can hold class email and an address whose user part is a secret shape. It is refused, nothing is written and
+    // no output holds the shape. (PJ55e is the shape alone, refused as not an address; here the whole match is one address.)
+    const KEYADDR = `${KEY}${AT}corp.internal`;
+    refuseCase('PJ94a', 'refused: an email hit whose match is one whole address with a key shape for its user part (the scan makes such a hit; a verdict holds one only when written beside a secret or edited by hand)',
+      (b) => refEmail(b, { match: KEYADDR, matchHash: hash16(KEYADDR) }));
+    pjCase('PJ94b', 'refused, as PJ94a: the output holds no part of the key shape', () => {
+      const b = rich();
+      const p = prep(b, { home: { never: `${NEVERW}\n` }, hits: () => [vHit(b.em[1], { match: KEYADDR, matchHash: hash16(KEYADDR) })] });
+      const r = allowRun(b.fx, p.h, p.v);
+      return (r.code === 1 && headed(r, 'refused email notes.txt:2:').length === 1 && holds(r, [KEY, KEY.slice(0, 8)]).length === 0 && !lc(allowOf(b.fx)).includes(KEYADDR.toLowerCase())) || show(r);
+    });
+
     if (WIN) {
       // --allow runs in the repository the verdict is for (contract 5.2; outside one it has no repoId, exit 2), so the
       // working directory is the fixture's, and what must not be left there is a file named nul.
@@ -6978,10 +7268,14 @@ for (const [n, command, agent, cwd, want] of GP) {
     const goPol = (fx, lv) => writePol(fx, polText8(lv, { allow: ['user', ENTRY], identities: [PJ_ID] }));
     const OWNER_CMD = 'node .claude/hooks/privacy-scan.js --allow-owner <literal> --words';
     for (const lv of LEVELS) {
-      goLazy(`the commit adding a privacy.allow entry outgoing, level ${lv}: refused, and the advice names --allow-owner`, () => {
+      // Changed in place for broad by P9 Part 2 (A7): the owner is never asked at broad, so the advice names the judge.
+      goLazy(`the commit adding a privacy.allow entry outgoing, level ${lv}: refused, and the advice names ${lv === 'broad' ? 'the judge' : '--allow-owner'}`, () => {
         const fx = tripGo();
         goPol(fx, lv);
-        return { command: PUSH, fix: fx, policy: polFile(fx), home: mkHomeX(), expect: 20, extra: says('1 hit', OWNER_CMD) };
+        const extra = lv === 'broad'
+          ? both(says('1 hit', 'judge.md'), (d) => !/\bask(ing)? the (user|owner)\b/i.test(d.reason) || `the advice still asks someone: ${d.reason}`)
+          : says('1 hit', OWNER_CMD);
+        return { command: PUSH, fix: fx, policy: polFile(fx), home: mkHomeX(), expect: 20, extra };
       });
     }
     // A flow: the push is refused, the route is run, the push is allowed. The id is taken here so the counter continues.
@@ -7023,6 +7317,29 @@ for (const [n, command, agent, cwd, want] of GP) {
       const r = allowRun(fx, p.h, p.v);
       const after = runLogged(fx, PUSH, polFile(fx), p.h, newLog());
       return (r.code === 1 && pushDenied(after)) || `${show(r)}; after ${after.stdout}`;
+    });
+
+    // ADR 0039 P9 Part 2 (A1, A7): the counter continues for rule 20's advice on hits, at each level. An address outgoing is
+    // the judge's at every level; a session link is fix-only at every level. Phrase level, as GW27: 'judge.md' for the judge's
+    // route, a regex over "ask the user or owner" for a clause that asks, and a count by class when more than three hits.
+    const GO_ASK = /\bask(ing)? the (user|owner)\b/i;
+    const goNoAsk = (d) => !GO_ASK.test(d.reason) || `the advice still asks someone: ${d.reason}`;
+    const goMail = once(() => mkFix('go-p9-mail', [{ who: PJ_ID, files: { 'm.txt': file(`mail ${B.email}`) } }]));
+    const goSess = once(() => mkFix('go-p9-session', [{ who: PJ_ID, files: { 's.txt': file(`see ${SESSLINK}`) } }]));
+    for (const lv of LEVELS) {
+      goLazy(`an address outgoing, level ${lv}: refused, and the advice points at the judge`, () => ({ command: PUSH, fix: goMail(), policy: POL[lv], home: mkHomeX(), expect: 20, extra: says('judge.md') }));
+    }
+    for (const lv of LEVELS) {
+      goLazy(`a session link outgoing, level ${lv}: refused, and the advice neither points at the judge nor asks anyone`, () => ({ command: PUSH, fix: goSess(), policy: POL[lv], home: mkHomeX(), expect: 20,
+        extra: both(lacks('judge.md'), goNoAsk) }));
+    }
+    for (const lv of LEVELS) {
+      goLazy(`an address outgoing, level ${lv}: the advice asks no one`, () => ({ command: PUSH, fix: goMail(), policy: POL[lv], home: mkHomeX(), expect: 20, extra: goNoAsk }));
+    }
+    goLazy('five addresses and a key shape outgoing, level balanced: the count by class names the address and the secret', () => {
+      const fx = mkFix('go-p9-count', [{ who: PJ_ID, files: { 'a.txt': file(...[1, 2, 3, 4, 5].map((i) => `mail m${i}.${B.email}`)), 'z.txt': file(`token ${KEY}`) } }]);
+      return { command: PUSH, fix: fx, policy: POL.balanced, home: mkHomeX(), expect: 20,
+        extra: both(says('6 hits'), (d) => (/\b5\s*[x×]?\s*emails?\b|\bemails?\s*[:=x×]?\s*5\b/.test(d.reason) && /\b1\s*[x×]?\s*secrets?\b|\bsecrets?\s*[:=x×]?\s*1\b/.test(d.reason)) || `no count of 5 email and 1 secret: ${d.reason}`) };
     });
 
     // The scan's own deny log mirrors GL40: nul and NUL are the null device on Windows.

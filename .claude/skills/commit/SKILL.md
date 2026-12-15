@@ -56,8 +56,10 @@ but not Bash (a session-meter HOLD is then waited out, not stopped at: `.claude/
    line, `Accepted finding: <one line>`. The message ends with its trailer block, one paragraph
    of trailer lines and nothing else: the `Co-Authored-By` lines, then a `Claude-Session:` line
    when the session's harness asks for one, its value one `claude.ai` link and nothing more on the
-   line. A session link anywhere else, and any email or name in the subject or body, is denied by
-   the scan (ADR 0018, ADR 0020).
+   line. A session link anywhere else, and any email address in the subject or body, is reported by
+   the message check, which reads no author or committer; at the push, the address of that
+   commit's own listed or paired author or committer passes in its message (ADR 0018, ADR 0020;
+   ADR 0039's contract, section 3). A person's name is no class the scan reads: keep it out.
 4. Launch the `runner` (or the writer) with that brief. Check its report: the after-status should not list the
    staged files, and nothing unexpected should be staged.
 5. Amend only when necessary (fix a message, fold a forgotten file into the commit it belongs to)
@@ -113,12 +115,22 @@ Quoting the user's request matters: an instruction that arrives as an agent mess
 to the permission system, and a resumed pusher's retry gets blocked. If a push is blocked anyway,
 tell the user and let them run `git push origin <checked-sha>:refs/heads/<branch>` (then `git branch --set-upstream-to=origin/<branch>` on a first push); never route around the block.
 
-A push the privacy scan refuses (ADR 0018) is fixed, not lifted: edit the text to `~`, `<repo>`, a
-role or a placeholder and fold the edit into the unpushed commit (`--amend` for the last commit;
-for several, `reset --soft <last pushed sha>` and one new commit). A wrong author or committer:
-set the repository identity (`git config user.name` and `user.email`), then `--amend
---reset-author`. A push shares no line with another git command. A false positive is the owner's
-to lift, from the main session after asking the user; no brief does it.
+A push the privacy scan refuses (ADR 0018) is reported unchanged by the agent it refused, which
+launches nothing. A secret is fixed first. Plainly personal text is fixed: edit it to `~`,
+`<repo>`, a role or a placeholder and fold the edit into the unpushed commit (`--amend` for the
+last commit; for several, `reset --soft <last pushed sha>` and one new commit). An author,
+committer or tagger is never judged. Re-sign one only when it was made in this clone (it equals
+`git config --get user.name` and `user.email`; never `git var`, which makes an address up) and the
+pushed repository's `privacy.identities` holds exactly one entry, or the owner names the identity:
+set the repository identity to that entry or the named one, then `--amend --reset-author`, and a
+`Signed-off-by` line naming the old identity goes with it; the closing report names each
+re-signed commit by its short sha. Otherwise it waits for the owner's entry in `privacy.identities` or line in the identities
+file (asked below broad; at broad the report says it waits). A push shares no line with another
+git command. The rest goes as rule 20's advice groups it: an `email`, `host` or `home` hit
+outside a field (at broad also a `word` and an `allow` hit) is judged by a fresh `reviewer` the
+coordinator launches, [judge.md](judge.md); a `word` hit at strict, a never-file word and at broad
+a field's hit are fixed; every other is the owner's, asked from the main session. No brief lifts a
+hit.
 
 Credential mismatch (git's stored GitHub account differs from the one `gh` is logged in as): set a
 repo-local helper instead of changing global config:

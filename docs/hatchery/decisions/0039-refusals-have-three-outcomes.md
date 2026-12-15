@@ -93,8 +93,9 @@ know makes the policy malformed. No floor rule may fall to another spelling of t
 5. **Accept into the allow list: the judge** (sibling 4 and 5). It takes `email`, `host` and `home`
    hits left after (g), in any mode; a hit in an author, committer or tagger field is never one
    of them, whatever its class (sibling 1 and 4.1). A fresh `reviewer`, pinned to Opus 5.5, is
-   launched from `.claude/skills/commit/judge.md` and reads only `privacy-scan.js --json --context 3`. Per hit it
-   writes `allow` with a reason code, `fix`, or `owner` to a machine-local file under
+   launched from `.claude/skills/commit/judge.md` and reads only `privacy-scan.js --json --context 3`
+   (sibling 4.2). Per hit it writes `allow` with a reason code, `fix`, or `owner` to a
+   machine-local file under
    `~/.claude/git-guard-verdicts/`. A `runner` applies the file with `privacy-scan.js --allow <file>`:
    a tracked literal for `email`, a machine-local fingerprint for `host` and `home`. The first
    verdict on a hit binds. An added `privacy.allow` line that no applied verdict names is itself a

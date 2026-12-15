@@ -192,6 +192,41 @@ Amended 2026-12-14, before P9's build, from a check of its premises; P9's first 
 
 The coordinator decided; a tightening takes no critic and no owner's word.
 
+Amended 2026-12-14, before P9's second part, from the same premise check and the owner's answers to
+its questions ("Take them all."); P9's second part builds it:
+- Section 4.1, a tightening (A1, A2). The refusal's advice gives a count by class when it lists
+  fewer hits than it found, and says a `secret` hit is fixed first whenever one was found; the
+  template takes a fourth value, the push's remote (its name, the one git picks when the line named
+  none, or `--no-remote` for a URL or a path), and `Checked` names every ref the push sends, tags
+  included.
+- Section 4.4, a reading: `range` is the checked refs as the template gave them, not `<a>..<b>`;
+  the judge does not know `<a>`, the CLI derives it, and nothing reads `range`.
+- Sections 1, 4.1 to 4.3, 5.2 and 6, the owner's (A5, answered twice). A field is never the judge's,
+  at any level: at broad an author, committer or tagger that neither list holds is fixed, and
+  `--allow` refuses a field's entry at every level. A commit made in this clone is re-signed with
+  the listed identity only when `privacy.identities` holds exactly one entry, and the closing report
+  names each re-signed commit by short sha; otherwise the field waits for the owner's entry or line.
+  The first answer (the judge passes an identity the remote's history holds) was replaced before it
+  shipped: the P9 review's 1-1 showed the tracking refs it read can hold another remote's history,
+  and the critic's check showed a moved remote passing every old identity there. The proposal before it (this clone's
+  `user.name` and `user.email`) passed by construction the wrong identity the check exists to catch.
+- Sections 4.4 and 5.1, additive (A3, A4, the owner's Q1 (b) and Q2). A verdict's hit also holds
+  `where`, `never` and `ownName`, copied from the judge's form, which prints the last two on every
+  hit; `--allow` requires none of them, so P8b's files stay readable.
+- Section 5.2, a tightening (the URL-password review's open item 3). `--allow` refuses an entry
+  whose match holds a secret shape.
+- Section 6 (A7, the owner's Q1 (b) and Q2). Rule 20's advice on hits is built by group and level;
+  an item holding the owner's own user or computer name offers `fix` or `stop` only; an item that
+  is not a line of a file is named by the place table. The owner's message takes the critic's wording
+  (the owner, "Take the critic's."): the reply line, each reply's meaning, the agent's note as
+  `Checked by an agent:` (at strict `Suggested: ok.` or `Suggested: fix.`), `1 item` or `<k> items`,
+  the `Not committed yet:` and `Not posted yet:` headers, and a last line saying the text is not
+  repeated.
+- Section 8 item 9 gains the rest of A9.
+
+The coordinator decided the technical items; the owner answered Q1, Q2 and A5, and re-answered A5 and
+the message's wording after the review (2026-12-14).
+
 ## 1. Which class gets which outcome, by level
 
 The outcomes:
@@ -213,7 +248,7 @@ The outcomes:
 | `word` hit (this machine's user or host name) | Refuse (fix) | Owner | Judge (fingerprint) |
 | `email` hit | Owner (the judge drafts) | Judge (tracked literal) | Judge (tracked literal) |
 | `host`, `home` hits | Owner (the judge drafts) | Judge (fingerprint) | Judge (fingerprint) |
-| Author, committer or tagger not listed | Owner | Fact 2(g), else Owner | Fact 2(g), else Judge (the CLI writes a paired line) |
+| Author, committer or tagger not listed | Owner | Fact 2(g), else Owner | Fact 2(g), else fix |
 | `allow` tripwire | Owner | Owner (`--allow-owner`) | Judge |
 | The judge unsure, or a second refusal on a judged hit | Owner | Owner | Fix (the owner is never asked) |
 | Commit verbs (rule 4) | Route (runner) | Fact 2(a): any agent | Fact 2(a): any agent |
@@ -226,7 +261,7 @@ The outcomes:
 | Interactive rebase (10) | Refuse | Refuse | Refuse |
 
 Strict is today's guard plus the judge as a drafter: no fact test runs, and every allowance is the
-owner's. Broad differs from balanced in four cells: `word`, the unlisted identity, the tripwire,
+owner's. Broad differs from balanced in four cells: `word`, the unlisted identity (fixed, never judged), the tripwire,
 and an unsure judge. It also differs in integration roles. The floor's rows are the same at every
 level (the owner, 2026-12-11).
 
@@ -1283,53 +1318,91 @@ two answers of 2026-12-13 above.
 
 1. **Launch.** On a refused push, or a text or message refusal, whose remaining hits include an
    `email`, `host` or `home` hit that is not a field's, the coordinator launches a fresh `reviewer`
-   with the brief template in `.claude/skills/commit/judge.md`. At broad a `word` hit, a field's
-   hit and an `allow` hit launch it too. Below broad a hit in an author, committer or tagger field
-   is never the judge's, whatever its class: it is the row "Author, committer or tagger not
-   listed" (section 1), and a refusal whose every hit is a field's has rule 20's fields-only
-   advice. The judge is not launched while the refusal holds a `secret` hit: that hit is fixed
+   with the brief template in `.claude/skills/commit/judge.md`. At broad a `word` hit and an
+   `allow` hit launch it too. At every level a hit in an author, committer or tagger field is never
+   the judge's, whatever its class (amended 2026-12-14, the owner's re-answer on A5): it is the row
+   "Author, committer or tagger not listed" (section 1), and a refusal whose every hit is a field's
+   has rule 20's fields-only advice. The judge is not launched while the refusal holds a `secret` hit: that hit is fixed
    first (section 1), and the judge is launched on the refusal that follows the fix, if one
    does. A judge launched beside a secret would rule on hits the fix removes, and on hits whose
    context is withheld (5.1), and the first verdict binds. Any refused agent reports the refusal
-   unchanged and launches nothing. The template takes three values: the repository's path, the
-   checked sha (or the file and its mode), and today's date. The coordinator adds nothing.
-2. **Input.** The judge runs `node .claude/hooks/privacy-scan.js --json --context 3 <sha>` (or
-   `--text`/`--message <file> --json --context 3`) in that repository: the judge's form (5.1). It
-   reads nothing else about the change. It does not judge a hit the form marks `judged` (5.3),
-   which a verdict file already names, nor, below broad, a hit whose `field` is set. A hit whose
+   unchanged and launches nothing. The refusal shows whether a `secret` hit remains: rule 20's
+   advice lists three hits, gives the count by class when it found more, and says a `secret` hit
+   is fixed first whenever one was found, listed or not (amended 2026-12-14, A1). The template
+   takes four values: the repository's path; the checked refs, every ref the refused line sends
+   as it names them, tags included, so the form reads each annotated tag's message and tagger (or
+   the file and its mode); the push's remote (A2): the remote's name the line gave, or for a line
+   that named none the remote git picks (`branch.<b>.pushRemote`, `remote.pushDefault`,
+   `branch.<b>.remote`, `origin`), so the form reads the range rule 20's scan read, or
+   `--no-remote` for a URL or a path, which the form then reads as rule 20's scan did; and today's date (amended
+   2026-12-14, after the review of P9's second part). The coordinator adds nothing.
+2. **Input.** The judge runs `node .claude/hooks/privacy-scan.js --json --context 3 [--remote
+   <name> | --no-remote] <refs>` (or `--text`/`--message <file> --json --context 3`) in that repository: the
+   judge's form (5.1), read from the command's output and saved to no file, since a copy would
+   hold match text; the verdict file (4.4) is the one file the judge writes. It reads nothing else
+   about the change. It does not judge a hit the form marks `judged` (5.3), which a verdict file
+   already names, one the form marks `never` (5.1), a `session` or `transcript` hit, a hit whose `field` is set, at any level (amended 2026-12-14,
+   the owner's re-answer on A5: a field is never the judge's), nor, below broad, a `word` hit or
+   an `allow` hit. A hit whose
    `withheld` is set (5.1) is judged from its class, place and match alone: the judge opens no
    file for it, and unsure is `owner` (at broad, `fix`).
 3. **Verdict per hit.** One of:
    - `allow`, with reason `placeholder`, `vendor-or-package`, `generated-fixture`, `public-name`, or
      `other` plus a one-line note;
-   - `fix`, with the replacement shape: `~`, `<repo>`, a role, or delete;
-   - `owner`, with a one-line note. Used for anything the judge is unsure of.
+   - `fix`, with the replacement shape as its `reason`: `~`, `<repo>`, `role` (the note names the
+     role), or `delete`;
+   - `owner`, with `reason` null and a one-line note. Used for anything the judge is unsure of.
+
+   A clipped match is never `allow` (5.2 refuses it), nor below broad a hit the form marks
+   `ownName` (5.2 refuses it there; section 6 offers the owner `fix` or `stop` for it). A note
+   never holds the match, a name or an address: the owner may be shown it.
 
    The level shapes the set:
    - **strict:** every verdict is a draft for the owner, and an `allow` is applied only under
      `ownerRuling`.
    - **balanced:** as listed.
-   - **broad:** there is no `owner` verdict. Unsure is `fix`. The judge also takes `word` hits, a
-     field's hits (`identity`, and `email` where the list is empty) and `allow` hits: `allow`
-     writes a fingerprint, a paired identity line, or the entry's record, through the CLI (5.2).
+   - **broad:** there is no `owner` verdict. Unsure is `fix`. The judge also takes `word` hits and
+     `allow` hits: `allow` writes a fingerprint or the entry's record, through the CLI (5.2).
+     Their tests (amended 2026-12-14):
+     - a `word` hit: `allow` only where the context shows the word used as something other than
+       this machine's name; else `fix`;
+     - an `allow` hit: `allow` only an entry that plainly fits a reason code and is no person's
+       address or name; else `fix` (the entry leaves the commit);
+
+     A field's hit (`identity`, and `email` where the list is empty) is not the judge's at broad
+     either: it is fixed (section 1). A commit whose field equals this clone's `user.name` and
+     `user.email` (read with `git config --get` only, since with no address set git can make one
+     up from the login and the computer name) is re-signed with the listed identity only when
+     `privacy.identities` holds exactly one entry, and the closing report names each re-signed
+     commit by short sha; otherwise the field waits for the owner's entry in `privacy.identities`
+     or line in the identities file. A field is the author, committer or tagger; a `Signed-off-by`
+     line is a line of the message, and a re-signed field takes the line that names it along, or
+     its old address is an `email` hit of its own.
 4. **The verdict file.** `~/.claude/git-guard-verdicts/<repoId7>-<sha7|text>-<YYYYMMDD>-<n>.json`,
    never tracked:
    ```
-   { "t": "<iso>", "repoId": "<root commit sha>", "range": "<a>..<b>" | null, "file": "<path>" | null,
+   { "t": "<ISO 8601, UTC>", "repoId": "<root commit sha>", "range": "<the checked refs>" | null, "file": "<path>" | null,
      "judge": { "agent": "reviewer", "model": "<model>" } | null,
-     "hits": [ { "class", "path", "line", "field", "person", "match", "matchHash", "verdict", "reason", "note",
+     "hits": [ { "class", "where", "path", "line", "field", "person", "match", "matchHash", "never", "ownName",
+                 "verdict", "reason", "note",
                  "ownerRuling": null | { "t", "answer": "lift" | "fix" | "keep", "words": "<owner's words>" } } ],
      "applied": null | { "t", "literals": ["..."], "fingerprints": ["..."], "identities": ["..."] } }
    ```
-   - The judge copies `repoId`, and each hit's `class`, `path`, `line`, `field`, `person`, `match`
-     and `matchHash`, from the judge's form as it prints them, and adds `verdict`, `reason` and
-     `note`. It works none of them out.
+   - The judge copies `repoId`, and each hit's `class`, `where`, `path`, `line`, `field`,
+     `person`, `match`, `matchHash`, `never` and `ownName`, from the judge's form as it prints
+     them, and adds `verdict`, `reason` and `note`. It works none of them out. `where` names the
+     place in the owner's message (section 6), and `ownName` its replies; `--allow` requires
+     neither, nor `never`, so a file without them stays readable (amended 2026-12-14, A3 and the
+     owner's Q1 (b)).
    - `repoId`, `matchHash` and a hit's place (`path`, `line`, `field`) are defined in section 5,
      "A hit's place and key". A field's hit has `field` set, `path` and `line` null, and `person`
      as `<Name> <<email>>`; every other hit has `field` and `person` null.
    - `<n>` in the name is the lowest number that leaves the name unused. The date is the local
-     one.
-   - `t` and `range` are the judge's notes (when it judged, and the sha it was given). The CLI
+     one, the brief's `Today:`; `t` is in UTC.
+   - `applied.identities` stays in the shape, always written empty since 2026-12-14 (no writer
+     fills it: `--allow` writes no field's entry, 5.2), so verdict files written before then still
+     read.
+   - `t` and `range` are the judge's notes (when it judged, and the checked refs it was given). The CLI
      reads neither, and nothing is ordered by them.
    - `ownerRuling` sits on the hit, because the owner answers per number (section 6). The
      coordinator writes it from the owner's reply, by section 6's mapping; "all" writes the same
@@ -1338,7 +1411,9 @@ two answers of 2026-12-13 above.
    - `--allow` takes a verdict file from this directory only, and one that lacks a key above is
      unreadable to it (5.2).
 5. **Report.** The judge reports per hit: class, place (`path:line`, or the field), verdict,
-   reason. It never quotes the match.
+   reason; then each hit it passed over, with why, and for a `judged` one the verdict file that
+   names it, from which the owner's message for a second refusal is filled. It never quotes the
+   match. A form holding a `secret` hit ends the run with no file written.
 
 ## 5. The scan's CLI
 
@@ -1396,6 +1471,13 @@ are keyed on it:
    - `person`: for a field's hit, `<Name> <<email>>` as the commit holds it; else null;
    - `matchHash`;
    - `judged` (3);
+   - `never` and `ownName`, true or false (amended 2026-12-14; A4 and the owner's Q1 (b)), by the
+     writers' own word test (2) on the whole match, a field's hit on its `person`: `never`, it
+     holds a never-file word, which `--allow` refuses at every level and the judge never judges;
+     `ownName`, it holds this machine's user or host name and the level is below broad, where
+     `--allow` refuses it. A never-file word is `never`'s alone, so `ownName` is false at broad.
+     Both are kept on the hit inside the module, as `person` is, and rule 20 reads them for its
+     advice (section 6);
    - `withheld`: `"secret"` when the hit would have a context and stands in a secret source
      (below); else null;
    - `context`: for a hit of class `email`, `host`, `home` or `word` in an added line, a message
@@ -1470,7 +1552,7 @@ are keyed on it:
      the two compared as resolved paths. The list `--allow` writes is then the one this
      repository's pushes are scanned under. The level is its `git.refusals`.
    - The owner's files the entries need: the never files and, for a line it appends, the
-     fingerprints or the identities file.
+     fingerprints file.
 
    A hit is applied when its `ownerRuling` is null and its `verdict` is `allow`, or when its
    `ownerRuling.answer` is `"lift"`. Every other hit is passed over: a `fix`, an `owner`, and an
@@ -1489,37 +1571,28 @@ are keyed on it:
        first write re-indents a file kept in another layout.
    - `host` and `home`: one fingerprint line (6), appended if absent.
    - `word`, at broad only: a fingerprint line with `word` as its class.
-   - A field's hit (`identity`, or `email` with a `field`), at broad only: lines of section 3's
-     format, `<prefix> <Name> <email>`, appended to `~/.claude/privacy-identities.txt`.
-     - The name and the email are the hit's `person`, split at its last ` <`, the closing `>`
-       dropped.
-     - The remote is the one a push from this clone goes to, as the scan's push mode picks it
-       (`pushRemote`), or the one `--remote <name>` names. Its URLs are section 3's ("The URLs of
-       a push"), and each gets one line whose prefix is that URL's text (`remoteKey`) with a
-       trailing `/`. The line pairs the identity with this repository and what lies below it,
-       never with an account.
-     - Each line must read back: `identityLines` of the line gives one line, none malformed,
-       whose prefix is the URL's text, whose name is the name and whose email is the email,
-       lower-cased. So the entry is refused with no named remote to resolve, with a push URL
-       section 3 does not read, with a text no prefix can hold (one holding `*`, `@` or `://`),
-       and with a name or an email no line can hold (an empty name, a control character, an
-       email without exactly one `@`).
-     - It is all the remote's URLs or none: when one line is refused, none is written, since a
-       field passes only when every URL is paired.
-     - A line is appended when no line of the file reads as the same three values.
+   - A field's hit (`identity`, or `email` with a `field`): none, at any level (amended 2026-12-14,
+     the owner's re-answer on A5). A field is never the judge's; its lines in
+     `~/.claude/privacy-identities.txt` are the owner's alone. `--remote <name>` is still read and
+     must name a configured remote; it pairs nothing.
    - `allow` (the tripwire's hit, 5), at broad only: nothing is written to the policy, where the
      entry already is. The entry is recorded in `applied.literals`, which is what the tripwire
      reads.
 
    It refuses an entry, printing `refused <class> <place>: <reason>` (`<place>` is
    `<path>:<line>`, the path alone, or the field) and never the match, when:
-   - its class and field name no entry at this level: any other class; and below broad a `word`
-     hit, a field's hit and an `allow` hit;
+   - its class and field name no entry at this level: any other class; a field's hit at every
+     level; and below broad a `word` hit and an `allow` hit;
    - its `matchHash` is not the hash of its `match` (a clipped match, or a file edited by hand);
    - it is an `email` hit whose match is not one whole address;
-   - its match, or for a field's hit its `person`, holds a `word` hit as the scan's `word` class
+   - its match holds a `word` hit as the scan's `word` class
      reads one: below broad, of this machine's user or host name; at any level, of a never-file
      line;
+   - its match holds a secret shape as the `secret` class
+     reads one (a placeholder password is none). The scan makes such an `email` hit when a key
+     shape is an address's user part, and the `secret` hit beside it ends the judge's run (4.1,
+     4.5), so a verdict holds one only when written beside a secret or edited by hand (amended
+     2026-12-14, the URL-password review's open item 3, and after the review of P9's second part);
    - at strict, the hit has no `ownerRuling.answer: "lift"`;
    - the verdict file's `repoId` is not this repository's;
    - another verdict file names the same key with `fix` or `owner` and no
@@ -1625,32 +1698,102 @@ are keyed on it:
   which asks, only at strict: at balanced and broad 2(d) is asked, and its advice by `why` asks no
   one (rule 9 under a `git.branchDelete` list has that list's sentence, which never asked). The level is the guard's own, as for the floor, in the as-if and held readings too. The
   malformed-policy line and the internal-error line have no level and stay. Rule 20's advice on
-  hits, fields and `allow` is P9's second part's.
+  hits, fields and `allow` is P9's second part's (below).
 - **Route advice:** today's, naming the role.
-- **Rule 20 hits, pre-push and pusher check 5:** `Report this refusal unchanged. If the text is
-  yours and plainly personal, fix it and fold it into the unpushed commit; otherwise the coordinator
-  has it judged (commit skill, judge.md). Never edit privacy.allow yourself.`
+- **Rule 20 hits (amended 2026-12-14, A1 and A7).** After the list of the first three hits, the
+  count by class when the push has more, then the advice by group, in this order, from the hits
+  present and the pushed repository's level:
+  - when any hit found is a `secret`, listed or not, first: it is fixed first, and nothing is
+    judged or asked about until the push is refused again without it;
+  - the fix (`~`, `<repo>`, a role or a placeholder, or delete, folded into the unpushed commit);
+  - fix-only, named and never lifted: `secret`, `session`, `transcript`, a hit the scan marks
+    `never` (5.1), and `word` at strict; a field holding a never-file word is re-authored (the
+    `commit` skill), and its `Signed-off-by` line with it, since no text edit fixes a field;
+  - fixed at broad, a field's hit (amended 2026-12-14, the owner's re-answer on A5): re-signed with
+    the listed identity only when `privacy.identities` holds exactly one entry, the closing report
+    naming each re-signed commit by short sha; otherwise it waits for the owner's entry or line.
+    No judge and no ask;
+  - the judge's: `email`, `host` and `home` outside a field, and at broad also `word` and
+    `allow`. The sentence: report this refusal unchanged; if the text is yours and plainly
+    personal, fix it, otherwise the coordinator has it judged (commit skill, judge.md). At strict
+    it adds that the judge drafts and the owner rules on each item before anything is applied
+    (section 1); at broad that no one is asked and what the judge does not pass is fixed;
+  - the owner's, by ADR item 6's second path: `word` at balanced (ask the user, then
+    `~/.claude/privacy-allow.txt`), below broad a field's hit beside others (ask the user, then
+    `privacy.identities`, or at balanced a line of the identities file) and an `allow` hit
+    (`--allow-owner` after asking the user).
+  Below broad, a field's hit beside others offers the identities file's line only where the push
+  has a place, and then names the places (`pairing.urls`). It ends that no agent edits
+  `privacy.allow` or the owner's files by hand. When every hit is a field's and none is marked
+  `never` (one that is takes the groups, where it is fix-only), the fields-only advice replaces the
+  groups: at strict and balanced as P7 built it; at
+  broad the fix above, with no judge and no ask, naming where the push lands (`pairing.urls`) or,
+  where it has no place, that a line of the identities file pairs only a push from a plain line. The note for a push scanned under another repository's section adds that
+  the judge's form and `--allow` are run there too.
+- **Pre-push and pusher check 5.** The scan's own output, the `pre-push` hook's included, gains
+  nothing (A7). Pusher check 5 reports the hits as class and location and launches nothing; its
+  text names the same three groups.
 - **The escalation message, one per held push or judged text.** The owner approved this wording on
-  2026-12-11. The coordinator fills it from the verdict file's hits that are left to the owner: an
+  2026-12-11, and took the critic's rewording of it on 2026-12-14 ("Take the critic's."). The coordinator fills it from the verdict file's hits that are left to the owner: an
   `owner` verdict, a judged hit refused a second time, and at strict every draft. Nothing else the
   owner is asked about (ADR item 6, second path) goes in it:
 
 ```
-Push paused: <k> item(s) in <repo> may be personal.
-  1. <path>:<line> — <what it looks like, e.g. "an email address">. Judge: "<note>".
-  2. ...
-Reply per number, or "all":
-  ok   — not personal, push it
+Push paused: <k> items in <repo> may be personal.
+  1. <place> — <what it looks like, e.g. "an email address">. Checked by an agent: "<note>".
+  2. <place> — <what it looks like>. It holds your own user or computer name: fix or stop only. Checked by an agent: "<note>".
+Reply with one word per number ("1 ok, 2 fix"), or one word for all ("all fix"):
+  ok   — not personal: push it, and don't flag this text here again
   fix  — replace it, then push
-  stop — don't push
+  stop — leave it as it is; nothing is pushed while any item is on stop
+The text itself is not repeated here. To see it, open the place named (a commit: git show <sha7>).
 ```
 
-What goes with the message:
-- **The first line.** It opens `Push paused:` only when a push is held. When the judge was launched
-  on a text or message refusal with no push (4.1), it opens `Paused:`, and the rest of the line is
-  unchanged.
+What goes with the message (amended 2026-12-14 by the owner's answers to Q1 and Q2; the wording the
+owner reads is `.claude/skills/commit/judge.md`'s):
+- **The not-yet forms.** The push form opens `Push paused:` only when a push is held. When the
+  judge was launched on a message or a text refusal with no push (4.1), the message is one of
+  these, whose last line names no commit, since none exists:
+
+```
+Not committed yet: <k> items in the new commit message may be personal.
+  1. <place> — <what it looks like>. Checked by an agent: "<note>".
+  2. <place> — <what it looks like>. It holds your own user or computer name: fix or stop only. Checked by an agent: "<note>".
+Reply with one word per number ("1 ok, 2 fix"), or one word for all ("all fix"):
+  ok   — not personal: commit it, and don't flag this text here again
+  fix  — replace it, then commit
+  stop — leave it as it is; nothing is committed while any item is on stop
+The text itself is not repeated here. To see it, open the place named.
+```
+
+```
+Not posted yet: <k> items in the <what it is> may be personal.
+  1. <place> — <what it looks like>. Checked by an agent: "<note>".
+  2. <place> — <what it looks like>. It holds your own user or computer name: fix or stop only. Checked by an agent: "<note>".
+Reply with one word per number ("1 ok, 2 fix"), or one word for all ("all fix"):
+  ok   — not personal: post it, and don't flag this text here again
+  fix  — replace it, then post
+  stop — leave it as it is; nothing is posted while any item is on stop
+The text itself is not repeated here. To see it, open the place named.
+```
+
+- **The count.** `<k> items` reads `1 item` when there is one.
+- **The agent's note.** `Checked by an agent: "<note>"` gives the verdict's note. At strict, where
+  every verdict is a draft, it reads `Suggested: ok. "<note>"` for an `allow` and `Suggested:
+  fix. "<note>"` for a `fix`; an `owner` draft shows neither.
 - **Filling it.** `<repo>` is the repository's folder name. The coordinator writes each hit's kind
   in the plain words of the table below, never the class name and never the matched text.
+- **The place.** From the hit's `where`, `path` and `line` (4.4): an added line of a file is
+  `<path>:<line>`; a pushed commit's message, `commit <sha7>, message line <n>`; a tag's message,
+  `tag <name>, message line <n>`; an added file's name, `the file name itself: <path>`; a message
+  not yet committed, `the new commit message, line <n>`; text about to be posted, `the <what it
+  is>, line <n>`, the coordinator naming what it is. A
+  commit's title is not shown: it may hold the flagged text.
+- **Your own name (Q1 (b)).** An item whose `ownName` is true takes the second line's form and
+  offers `fix` or `stop` only, since `--allow` refuses it below broad. An `ok` that arrives
+  anyway (a reply of "all") is not applied, and the owner is told: `Item <n> has your user or
+  computer name in it, so it can't be marked as not personal. Reply fix or stop. Nothing is pushed
+  until you do.` (in the not-yet forms, `committed` or `posted`).
 - **The reply.** It maps to the hit's `ownerRuling.answer` (4.4), whose values stay as they are:
   `ok` is `lift`, `fix` is `fix`, `stop` is `keep`. The owner's reply goes into `words` as written.
 - **What follows.** On `lift` a `runner` applies the file with `--allow`. On `fix` the writer
@@ -1972,7 +2115,8 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
      judge is not launched (a `secret` hit remains, 4.1) and how a `withheld` hit is judged
      (4.2).
    - The refusal texts of section 6.
-   - Rule 20's fields-only advice at broad: the judge's route in place of "ask the user". It
+   - Rule 20's fields-only advice at broad: the fix (a re-sign under one listed identity, else the
+     owner's entry or line) in place of "ask the user", and no judge (amended 2026-12-14). It
      closes what P2 opened, where the broad question says "you are never asked" and the advice
      still asks. Rule 20's sentence for an `allow` hit, by level, in place of P8b's.
    - The `commit` skill's sentence that any email in a subject or body is denied by the scan: a
@@ -1981,8 +2125,15 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
    - `.claude/agents/reviewer.md`: the verdict file as a file the judge writes (its Write rule
      names two kinds of file), and its blocking rule on an identity outside
      `privacy.identities`.
-   - What the owner's `ok` does for a hit `--allow` refuses for this machine's own name (section
-     6 counts it as `keep`): P9's premise check puts it to the owner.
+   - What the owner's `ok` does for a hit `--allow` refuses for this machine's own name: the
+     owner answered (Q1 (b), 2026-12-14). Such an item offers `fix` or `stop` only, by the
+     judge's form's `ownName` (5.1); an `ok` that arrives anyway is answered with one line
+     (section 6).
+   - The rest of A9, P9's second part (amended 2026-12-14): the `commit` skill's paragraph on a
+     refused push; rule 20's note for a push scanned under another repository's section;
+     `pusher.md` and `git.md` on the shared line; the decisions README's `[no-check]` on 0039,
+     removed once `judge.md` exists. Beside them: the scan's `never` and `ownName` marks (A4,
+     Q1 (b)) and `--allow`'s refusal of a match holding a secret shape (5.2).
    - The shared-line advice when test 2(b) was asked and a part failed: it says which part, and
      what to drop or change. Until then that line reads "`fetch` is not a read-only command", which
      at balanced is wrong on its face (the P4 review).
@@ -2000,8 +2151,8 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
    - The main record's items 4(b) and 4(f), one clause each pointing at section 2 (amended
      2026-12-14, A9).
    - The agreement's `git.md` line on `privacy.allow`: a judged lift goes through `--allow`, which
-     at broad also writes a paired line in the identities file and a `word` fingerprint; the other
-     lists stay the owner's at every level.
+     at broad also writes a `word` fingerprint, and never a field's entry (amended 2026-12-14, the
+     owner's re-answer on A5); the other lists stay the owner's at every level.
    - `.claude/rules/docs.md`, Personal data, last item.
    - The `brief` skill's line on privacy lists.
    - The `carry-back` skill, step 6.
@@ -2048,7 +2199,8 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
   - with no key, every case gets its balanced verdict, except rule 4's: those follow the role keys,
     never the level, and unset role keys take `policy.js`'s defaults (the coordinator, 2026-12-11, P3);
   - at strict, every "now allowed" case above is refused as before;
-  - at broad, `--allow` writes a `word` fingerprint and a paired identity line;
+  - at broad, `--allow` writes a `word` fingerprint (amended 2026-12-14: no paired identity line,
+    at any level);
   - an unknown level value is a malformed policy.
 - Test 2(b), required, not examples (the amendment of 2026-12-11). The fixture is a clone with the
   remotes `origin` (the push's target) and `other`, each fetched once; the local branches `main`

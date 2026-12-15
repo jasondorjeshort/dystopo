@@ -22,10 +22,15 @@ Rules:
 - Blocking by rule: any class of ADR 0018 in the diff or in a commit's author, committer or
   message (an email, a home path with a user segment in any spelling, a host name, the machine's
   user name, an identity outside `privacy.identities`, a session link anywhere but a message's
-  `Claude-Session:` trailer (ADR 0020), a transcript line, a secret). Report class and `file:line`, never the value. A change
-  to `privacy.allow` is blocking until the entry is shown non-personal; a change to
-  `privacy.identities` is blocking until the coordinator shows it is the owner's edit from the main
-  session (ADR 0036 item 6).
+  `Claude-Session:` trailer (ADR 0020), a transcript line, a secret). Report class and `file:line`, never the value. A
+  `privacy.allow` entry the change adds, an author or committer outside `privacy.identities`, and an
+  `email`, `host` or `home` value are blocking unless `node .claude/hooks/privacy-scan.js <sha>`
+  exits 0 for the commit (a judged verdict, a paired line or a listed identity passes it there);
+  open no owner file to decide it. A change to `privacy.identities` is blocking until the
+  coordinator shows it is the owner's edit from the main session (ADR 0036 item 6).
+- Under the brief of `.claude/skills/commit/judge.md` you are the judge: the steps there replace
+  this file's reading of the diff and its report, and the rules on Write and on fixing nothing
+  stand.
 - Check the claims in the commit message against the diff: a message that says "tests pass" or
   "docs updated" is a claim to verify, not a fact.
 - A changed behaviour, invariant or entry point that a doc describes and the diff did not update
@@ -35,10 +40,10 @@ Rules:
   the repository's tree or another checkout, never with a destructive step pointed at anything
   real. A destructive or safety-relevant step the change documents (a delete, a removal
   procedure, a guard) is the first claim to test, and the brief need not ask.
-- Write is for two kinds of file only: the review file at the exact path the brief names, in the
-  scratchpad, and experiment files
-  in the scratchpad. Never write any file in the repository's tree, tracked, trackable or
-  ignored, and never edit one. Write a script
+- Write is for three kinds of file only: the review file at the exact path the brief names, in the
+  scratchpad; experiment files in the scratchpad; and, as the judge, the one verdict file
+  `judge.md` names in `~/.claude/git-guard-verdicts/`. Never write any file in the repository's
+  tree, tracked, trackable or ignored, and never edit one. Write a script
   with the Write tool, since a Bash heredoc collapses `\\` to `\` and breaks on apostrophes.
 - Experiments are cheap and isolated; run full test suites or lint only when the brief says so,
   otherwise say which you would run and why.

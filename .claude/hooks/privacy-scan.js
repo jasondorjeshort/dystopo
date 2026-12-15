@@ -38,11 +38,13 @@
 // verdict file by name in ~/.claude/git-guard-verdicts/ holding a hit with the same key: repoId,
 // class, field or else path, matchHash; a verdict file that cannot be read gives one notice by its
 // name and marks nothing, and a verdicts directory that cannot be read one notice, nothing marked),
-// "withheld" and "context" ({ line, before, after } for an email, host, home or word hit in a line;
-// up to <n> added lines of the same file and commit, or of a --text file, each side; none for a
-// message line; 240 characters each, secret shapes cut to eight, a URL's password userinfo to
-// "<scheme>://...@"). Without --context the object is
-// as above and no verdict file is read. A message line's path is <message>, a --text file's its path
+// "never" and "ownName" (true or false, by the writers' word test on the whole match, a field's hit on
+// its person: never, a never-file word; ownName, this machine's user or host name below broad; kept on
+// the hit inside the module, where rule 20's advice reads them; markHit), "withheld" and "context"
+// ({ line, before, after } for an email, host, home or word hit in a line; up to <n> added lines of
+// the same file and commit, or of a --text file, each side; none for a message line; 240 characters
+// each, secret shapes cut to eight, a URL's password userinfo to "<scheme>://...@"). Without
+// --context the object is as above and no verdict file is read. A message line's path is <message>, a --text file's its path
 // from the top level when it lies in the repository, else <text>.
 // What a context never holds (contract 5.1): a source is the added lines of one path over the whole
 // range, one commit's or tag's message, a --text file or the --message file. It is secret by name
@@ -98,14 +100,15 @@
 // the first write (else exit 2, nothing written), the repoId, the policy policy.js loads being this
 // repository's <top level>/.claude/hooks/policy.json (real paths compared) and loading, and the never
 // files; --allow also its verdict file inside ~/.claude/git-guard-verdicts/ in 4.4's shape, every
-// other file there readable, and the fingerprints or identities file when an entry needs it.
+// other file there readable, and the fingerprints file when an entry needs it; a --remote name must
+// be a configured remote, and pairs nothing.
 // --allow applies each hit with verdict allow and no ruling, or a lift ruling: an email (no field) into
 // privacy.allow (re-loaded, restored on failure), host and home (word at broad) as a fingerprint line,
-// a field's hit at broad as identities lines for every push URL or none, an allow hit at broad as
-// applied.literals alone; it refuses by the contract's list (class and level, hash, whole address,
-// machine or never-file word, strict without lift, another repoId, the binding rule over every other
-// verdict file), and sets the verdict's applied when it wrote one entry or more. --dry-run checks
-// everything and writes nothing. --allow-owner writes the literal into privacy.allow and a verdict
+// an allow hit at broad as applied.literals alone; it refuses by the contract's list (class and level,
+// a field's hit at every level, hash, whole address, machine or never-file word, a secret shape,
+// strict without lift, another repoId, the binding rule over every other verdict file), and sets the
+// verdict's applied when it wrote one entry or more. --dry-run checks everything and writes nothing.
+// --allow-owner writes the literal into privacy.allow and a verdict
 // file <id7>-text-<date>-<n>.json recording it. Output: "wrote|would write <class> <place>: <target>"
 // or "refused <class> <place>: <reason>" per entry, then "privacy-scan: <a> written, <r> refused";
 // never a match, name, address, prefix or literal. Exit 0 none refused, 1 any refused, 2 as above.
@@ -771,7 +774,24 @@ function push(out, c, cls, where, commit, match, key, person, noLift, place) {
   if (person !== undefined) hit.person = person;
   hit.place = pl;
   hit.whole = match;
+  markHit(hit, c);
   out.push(hit);
+}
+// A hit's two marks (ADR 0039 contract 5.1; P9 part 2, A4 and the owner's Q1 (b)), kept inside the module as
+// person is, printed in the judge's form and read by rule 20's advice. By the writers' own word test
+// (wordReason), on the whole match, a field's hit on its person: never, it holds a never-file word, which
+// --allow refuses at every level and the judge never judges; ownName, it holds this machine's user or host
+// name below broad, which --allow refuses there, so the owner is offered fix or stop only. At broad ownName
+// is false; a never-file word is never's alone.
+function markHit(hit, c) {
+  const text = String(hit.person !== undefined ? hit.person : hit.whole);
+  hit.never = false;
+  hit.ownName = false;
+  for (const w of c.words) {
+    if (text.search(w.re) < 0) continue;
+    if (w.never) hit.never = true;
+    else if (c.level !== 'broad') hit.ownName = true;
+  }
 }
 
 // The addresses in a line as [{ addr, before }] (ADR 0036 item 1, its sibling section 1). A \n, \r
@@ -1316,8 +1336,10 @@ function computePush(g, refs, remote, pre, c) {
     }
     // The tripwire's hits (contract 5.5): never lifted by privacy.allow, the user allow list or a fingerprint.
     for (const e of trip.get(k.sha) || []) {
-      hits.push({ class: 'allow', where: `${s7} ${POLICY_PATH}`, match: clip(e), commit: k.sha,
-        place: { path: POLICY_PATH, line: null, field: null, keyless: false, ctx: null }, whole: e });
+      const hit = { class: 'allow', where: `${s7} ${POLICY_PATH}`, match: clip(e), commit: k.sha,
+        place: { path: POLICY_PATH, line: null, field: null, keyless: false, ctx: null }, whole: e };
+      markHit(hit, c);
+      hits.push(hit);
     }
   }
   // Annotated tags among the refs, by name or by the tag object's sha (pre-push sends shas); a tag
@@ -1569,7 +1591,7 @@ function judgeHits(hits, n, id, v) {
       class: h.class, where: h.where, match: h.match, commit: h.commit || null,
       path: p, line: field ? null : (pl.line === undefined ? null : pl.line), field,
       person: h.person !== undefined ? h.person : null,
-      matchHash: hash, judged, withheld: withheldOf(h), context: contextOf(h, n),
+      matchHash: hash, judged, never: h.never === true, ownName: h.ownName === true, withheld: withheldOf(h), context: contextOf(h, n),
     };
   });
 }
@@ -1612,8 +1634,8 @@ function emit(r, json, mode, form) {
 // No output line and no log line holds a match, a name, an address, a prefix or a literal: a line names
 // the hit by class and place, the file it writes by its shown name, and a refusal by its reason.
 const ANY_CONTROL = /[\x00-\x1f\x7f]/; // a tab included: no line of the owner's files holds one
-const TARGET = { policy: 'privacy.allow', fp: FINGERPRINTS_SHOWN, ids: IDENTITIES_SHOWN, literals: 'applied.literals' };
-const BROAD_ONLY = { fp: 'a word hit', ids: 'a field\'s hit', literals: 'an allow hit' };
+const TARGET = { policy: 'privacy.allow', fp: FINGERPRINTS_SHOWN, literals: 'applied.literals' };
+const BROAD_ONLY = { fp: 'a word hit', literals: 'an allow hit' };
 const realOf = (p) => fs.realpathSync.native(p);
 const localDate = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
 
@@ -1656,6 +1678,12 @@ function wordReason(text, s) {
     return w.never ? 'it holds a never-file line' : 'it holds this machine\'s user or host name';
   }
   return null;
+}
+
+// True when text holds a secret shape as the secret class reads one (SECRETS; a placeholder password is none).
+function holdsSecret(text) {
+  const t = String(text);
+  return SECRETS.some((re) => [...t.matchAll(re)].some((m) => !(re === URL_PASSWORD && urlPlaceholder(t, m))));
 }
 
 // Adds lit to the policy file's privacy.allow (the file's list, or the default list when it sets none),
@@ -1704,38 +1732,6 @@ function appendOwner(home, name, line) {
   fs.appendFileSync(f, `${prev !== '' && !prev.endsWith('\n') ? '\n' : ''}${line}\n`);
 }
 
-// The identities lines a field's hit needs, one per URL of the remote (contract 5.2): { lines } or { why }.
-// person: "<Name> <<email>>", split at its last " <". Each line must read back through identityLines.
-function identityEntry(g, person, remote) {
-  const at = typeof person === 'string' ? person.lastIndexOf(' <') : -1;
-  if (at < 0 || !person.endsWith('>')) return { why: 'its person is not <Name> <<email>>' };
-  const name = person.slice(0, at);
-  const email = person.slice(at + 2, -1);
-  if (name.trim() === '' || ANY_CONTROL.test(name) || ANY_CONTROL.test(email) || /\s/.test(email) || email.split('@').length !== 2) {
-    return { why: 'no line of the identities file can hold its name or email' };
-  }
-  let r = remote;
-  if (r === undefined) {
-    try { r = pushRemote(g, []); } catch (e) { if (!(e instanceof ScanError)) throw e; r = null; }
-  }
-  if (!r) return { why: 'there is no named remote to pair it with' };
-  const urls = pairingUrls(g, r, undefined, false);
-  if (urls.length === 0) return { why: 'the remote has no push URL' };
-  const lines = [];
-  for (const u of urls) {
-    const text = remoteKey(u);
-    if (text === null) return { why: 'a push URL of the remote is not read as one place, so no line is written for any' };
-    const line = `${text}/ ${name} ${email}`;
-    const back = identityLines(line);
-    const l = back.lines[0];
-    if (back.lines.length !== 1 || back.malformed.length > 0 || l.prefix !== text || l.name !== name || l.email !== email.toLowerCase()) {
-      return { why: 'a line for a push URL of the remote would not read back, so no line is written for any' };
-    }
-    lines.push({ line, prefix: text, name, email: email.toLowerCase() });
-  }
-  return { lines };
-}
-
 // node .claude/hooks/privacy-scan.js --allow <verdict-file> [--dry-run] [--remote <name>] (contract 5.2).
 function allowCli(o) {
   const g = context(process.cwd());
@@ -1745,12 +1741,10 @@ function allowCli(o) {
   let vName;
   let others;
   let fpFile = null;
-  let idFile = null;
-  let remote;
   const isLift = (h) => Boolean(h.ownerRuling && typeof h.ownerRuling === 'object' && h.ownerRuling.answer === 'lift');
   const applies = (h) => isLift(h) || (h.ownerRuling === null && h.verdict === 'allow');
   const kindOf = (h) => {
-    if (h.field !== null) return h.class === 'identity' || h.class === 'email' ? 'ids' : null;
+    if (h.field !== null) return 'field';
     if (h.class === 'email') return 'policy';
     if (h.class === 'host' || h.class === 'home' || h.class === 'word') return 'fp';
     return h.class === 'allow' ? 'literals' : null;
@@ -1773,10 +1767,10 @@ function allowCli(o) {
     if (bad.length > 0) throw cannot(`read ${VERDICTS_SHOWN}${bad[0]} (an owner verdict may be in it)`);
     others = all.files.filter((f) => f.name !== vName);
     setup = writerSetup(g);
-    if (o.remote !== undefined) remote = pushRemote(g, [o.remote]);
+    // --remote is still read and checked; since no field's entry is written, it pairs nothing.
+    if (o.remote !== undefined) pushRemote(g, [o.remote]);
     const kinds = new Set(v.hits.filter(applies).map(kindOf));
     if (kinds.has('fp')) fpFile = fingerprintsFile();
-    if (kinds.has('ids')) idFile = identitiesFile();
   } catch (e) {
     if (!(e instanceof ScanError)) throw e;
     process.stderr.write(`privacy-scan: cannot ${e.message}\n`);
@@ -1785,7 +1779,6 @@ function allowCli(o) {
   const { id, level, file } = setup;
   const dry = o.dryRun;
   const fpHave = new Set(fpFile ? fpFile.lines.map((l) => fpKey(l.repoId, l.cls, l.path, l.hash)) : []);
-  const idHave = idFile ? idFile.lines.map((l) => ({ prefix: l.prefix, name: l.name, email: l.email })) : [];
   const applied = { literals: [], fingerprints: [], identities: [] };
   const classes = {};
   let written = 0;
@@ -1797,6 +1790,10 @@ function allowCli(o) {
     const place = h.field !== null ? h.field : (h.line !== null && h.line !== undefined ? `${h.path}:${h.line}` : String(h.path));
     const refuse = (why) => { refused++; out.push(`refused ${h.class} ${place}: ${why}`); };
     if (kind === null) { refuse(`a ${h.class} hit has no entry`); continue; }
+    // An author, committer or tagger is never the judge's, at any level (ADR 0039 contract, sections 1 and 4;
+    // the owner's re-answer of 2026-12-14): it passes only as a listed or a paired identity, which the owner
+    // writes, or it is re-signed.
+    if (kind === 'field') { refuse('a field\'s hit has no entry: an author, committer or tagger is listed or paired by the owner, or re-signed'); continue; }
     if (BROAD_ONLY[kind] && (kind !== 'fp' || h.class === 'word') && level !== 'broad') { refuse(`${BROAD_ONLY[kind]} is written at broad only (the level is ${level})`); continue; }
     if (v.repoId.toLowerCase() !== id) { refuse('the verdict file is another repository\'s'); continue; }
     if (level === 'strict' && !isLift(h)) { refuse('at strict an entry needs the owner\'s lift ruling'); continue; }
@@ -1804,11 +1801,15 @@ function allowCli(o) {
       refuse('its matchHash is not the hash of its match (a clipped match, or a file edited by hand)');
       continue;
     }
+    // A match that holds a secret shape (ADR 0039 P9 part 2; the URL-password review's open item 3). The scan
+    // makes such an email hit when a key shape is an address's user part; the secret hit beside it ends the
+    // judge's run, so a verdict holds one only when written beside a secret or edited by hand.
+    if (holdsSecret(h.match)) { refuse('its match holds a secret shape (a key, or a URL\'s password)'); continue; }
     if (kind === 'policy') {
       const a = addresses(h.match);
       if (!(a.length === 1 && a[0].addr === h.match)) { refuse('its match is not one whole address'); continue; }
     }
-    const why = wordReason(kind === 'ids' ? h.person : h.match, setup);
+    const why = wordReason(h.match, setup);
     if (why) { refuse(why); continue; }
     const binds = others.find((f) => f.v.repoId.toLowerCase() === id && f.v.hits.some((x) => x.class === h.class &&
       (h.field !== null ? x.field === h.field : (x.field === null && x.path === h.path)) && typeof x.matchHash === 'string' &&
@@ -1843,17 +1844,6 @@ function allowCli(o) {
       }
       fpHave.add(key);
       applied.fingerprints.push(line);
-      done();
-    } else {
-      const r = identityEntry(g, h.person, remote);
-      if (!r.lines) { refuse(r.why); continue; }
-      // The missing lines, written in one append: all the remote's URLs or none.
-      const missing = r.lines.filter((x) => !idHave.some((y) => y.prefix === x.prefix && y.name === x.name && y.email === x.email));
-      if (missing.length > 0 && !dry) {
-        try { appendOwner(setup.home, IDENTITIES_FILE, missing.map((x) => x.line).join('\n')); } catch (e) { refuse(`the write failed (${e.code || e.message})`); continue; }
-      }
-      for (const x of missing) idHave.push({ prefix: x.prefix, name: x.name, email: x.email });
-      for (const x of r.lines) applied.identities.push(x.line);
       done();
     }
   }

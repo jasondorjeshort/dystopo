@@ -75,6 +75,8 @@ the brief supplies what only this task knows.
   `.claude/rules/docs.md`, "Personal data" (`~`, `<repo>`, roles, no emails or names), and the
   brief says so when the task writes one.
 - No brief asks an agent to edit `privacy.allow`, `privacy.identities`, the never list or the user allow list: they
-  are the owner's, edited from the main session after asking the user (ADR 0018).
+  are the owner's, edited from the main session after asking the user (ADR 0018). The one agent
+  write is a `runner` running `privacy-scan.js --allow` on a judge's verdict file (`commit` skill,
+  `judge.md`).
 - Name only tools the agent has (`.claude/agents/<name>.md`): the runner has no Write tool, so a
   file it needs is written by the coordinator and the brief gives the path.

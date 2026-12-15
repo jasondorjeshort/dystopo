@@ -593,37 +593,141 @@ function privacyCheck(scan, inv, policy, known, notPlain) {
     { from: pr.from, refusals: pr.refusals, notPlain: Boolean(notPlain) && !sendPack });
 }
 // Rule 20's sentence when a hit's class is allow (ADR 0039, contract 5.5 and section 8 item 8): the
-// tripwire's route. The same at every level until P9 writes the texts.
+// tripwire's route at strict and balanced, the owner's. At broad the hit is the judge's (hitsAdvice).
 const ALLOW_SENTENCE = 'An allow hit is a privacy.allow entry an outgoing commit adds with no recorded ruling; after asking ' +
   'the user, the main session runs node .claude/hooks/privacy-scan.js --allow-owner <literal> --words "<the owner\'s words>" ' +
   'in that repository for each such entry, and the push is run again.';
 // Rule 20's addition to the hit advice when the scan ran under the pushed repository's own section.
 const aloneNote = (file) => `Scanned under ${file}'s privacy section alone, as a session in that repository scans, ` +
   `not this repository's: a lift for these commits goes in ${file}; node .claude/hooks/privacy-scan.js run inside ` +
-  'that repository reads the same section.';
+  'that repository reads the same section. The judge\'s form and --allow are run there too.';
+
+// Rule 20's advice on hits (ADR 0039 contract, section 6; P9 part 2, A1 and A7), by group, from the hits
+// present and the pushed repository's level:
+//   fix: secret, session, transcript, a hit that holds a never-file word (the scan's never mark),
+//     this machine's user or host name at strict, and at broad a field's hit (an author, committer or
+//     tagger is never the judge's, at any level: the owner's re-answer of 2026-12-14);
+//   judge: email, host and home outside a field; at broad also this machine's name and an allow hit;
+//   owner (the coordinator asks, ADR 0039 item 6's second path): this machine's name at balanced; below
+//     broad a field's hit beside others, and an allow hit.
+// A hit is a field's when the scan set its person. The level is the pushed repository's (s.refusals).
+const JUDGE_MD = '.claude/skills/commit/judge.md';
+const FIX_CLASSES = new Set(['secret', 'session', 'transcript']);
+function hitGroup(h, lv) {
+  if (FIX_CLASSES.has(h.class) || h.never === true) return 'fix';
+  if (h.class === 'word') return lv === 'strict' ? 'fix' : lv === 'broad' ? 'judge' : 'owner';
+  if (h.person !== undefined) return lv === 'broad' ? 'fix' : 'owner';
+  if (h.class === 'allow') return lv === 'broad' ? 'judge' : 'owner';
+  return 'judge';
+}
+// How a group names its hits: by class, a field's as such, a word by what it is.
+function hitLabel(h) {
+  if (h.person !== undefined) return h.never === true ? 'author, committer or tagger holding a never-file word' : 'author, committer or tagger';
+  if (h.class === 'word') return h.never === true ? 'a never-file word' : 'this machine\'s user or host name';
+  if (h.never === true) return `${h.class} holding a never-file word`;
+  return h.class;
+}
+const labelsOf = (hs) => [...new Set(hs.map(hitLabel))].join(', ');
+const SECRET_FIRST = 'A secret hit is fixed first: nothing here is judged, and no one is asked about it, until the push ' +
+  'is refused again without it.';
+const PLAIN_FORM = 'git push <remote> <branch> on a line of its own with nothing quoted, at most after one cd <dir> && and ' +
+  'one git fetch <remote> && in that order; no other command, variable, redirection, pipe, comment, quote or expansion on ' +
+  'the line, and no git option before push but -C, --git-dir, --work-tree or --no-pager';
+function hitsAdvice(s) {
+  const lv = s.refusals || 'balanced';
+  const by = { fix: [], judge: [], owner: [] };
+  for (const h of s.hits) by[hitGroup(h, lv)].push(h);
+  const parts = [];
+  if (s.hits.some((h) => h.class === 'secret')) parts.push(SECRET_FIRST);
+  parts.push('Fix: write ~, <repo>, a role or a placeholder, or delete it, and fold the edit into the unpushed commit ' +
+    '(amend, or reset --soft and one new commit).');
+  // A field's hit at broad is fixed, but the owner's own entry or line still passes it: it takes its own sentence.
+  const fieldFix = by.fix.filter((h) => h.person !== undefined && h.never !== true);
+  const neverLifted = by.fix.filter((h) => !fieldFix.includes(h));
+  if (neverLifted.length > 0) parts.push(`Fixed only, never lifted: ${labelsOf(neverLifted)}.`);
+  // A field holding a never-file word: no list passes it and no text edit fixes it (the P9 part 2 review, 2-2).
+  if (neverLifted.some((h) => h.person !== undefined)) {
+    parts.push('An author, committer or tagger holding a never-file word is re-authored (commit skill), and its ' +
+      'Signed-off-by line with it.');
+  }
+  if (fieldFix.length > 0) parts.push(FIELD_FIX);
+  if (by.judge.length > 0) {
+    let t = `Judged (${labelsOf(by.judge)}): report this refusal unchanged; if the text is yours and plainly personal, ` +
+      `fix it, otherwise the coordinator has it judged (commit skill, ${JUDGE_MD}).`;
+    if (lv === 'strict') t += ' At strict the judge only drafts: the owner rules on each item before anything is applied.';
+    if (lv === 'broad') {
+      t += ' At broad no one is asked: what the judge does not pass is fixed.';
+      if (by.judge.some((h) => h.class === 'allow')) {
+        t += ' An allow hit is a privacy.allow entry an outgoing commit adds with no recorded ruling; the judge rules on it, ' +
+          'and privacy-scan.js --allow records a pass in the verdict file.';
+      }
+    }
+    parts.push(t);
+  }
+  if (by.owner.length > 0) {
+    if (by.owner.some((h) => h.class === 'word' && h.person === undefined)) {
+      parts.push('This machine\'s user or host name is the owner\'s: ask the user, then an entry in ' +
+        '~/.claude/privacy-allow.txt (the owner\'s own value), from the main session.');
+    }
+    if (by.owner.some((h) => h.person !== undefined)) {
+      parts.push('An author, committer or tagger hit is the owner\'s: ask the user whether that identity may publish here. ' +
+        'On yes, the main session adds it to privacy.identities in .claude/hooks/policy.json' +
+        (lv !== 'strict' && s.pairing && s.pairing.urls
+          ? `, or writes a line <prefix> <Name> <email> in ${IDS_FILE} for this remote alone (this push lands at ` +
+            `${s.pairing.urls.join(', ')}; the prefix is that text or a parent of it)`
+          : '') +
+        ', and the push is run again; on no, the commits are re-authored first.');
+    }
+    if (by.owner.some((h) => h.class === 'allow')) parts.push(ALLOW_SENTENCE);
+  }
+  parts.push('No agent edits privacy.allow or the owner\'s files by hand, and nothing in a brief lifts this. ADR 0018.');
+  return parts.join(' ');
+}
 // Rule 20's sentence when every hit is an author, committer or tagger field (ADR 0036 item 6, sibling
 // section 6): up to three distinct identities, each as its commit holds it. A hit is a field's when the
 // scan's personHits set its person, never by its where (a file name can end in " author"). By the
 // pushed repository's level (ADR 0039 section 8 item 7): at strict today's sentence, which does not
-// name the identities file; at balanced and broad (broad reads as balanced until the judge's route
-// is built) the sentence that offers a line of ~/.claude/privacy-identities.txt for this push's
-// places (s.pairing.urls), or says the push has none the scan reads, and names malformed lines by number.
+// name the identities file; at balanced the sentence that offers a line of
+// ~/.claude/privacy-identities.txt for this push's places (s.pairing.urls), or says the push has none
+// the scan reads, and names malformed lines by number. At broad no one is asked and no judge is
+// launched (the owner's re-answer of 2026-12-14: a field is never the judge's): the field is fixed by
+// re-signing, or waits for the owner's own entry or line (FIELD_FIX); with no place, a line of that
+// file pairs it only from a plain line.
 const IDS_FILE = '~/.claude/privacy-identities.txt';
+const FIELD_FIX = 'At broad an author, committer or tagger that no privacy.identities entry and no line of ' +
+  `${IDS_FILE} holds is fixed, with no judge and no one asked: a commit made in this clone is re-signed with the ` +
+  'listed identity (commit skill) only when the pushed repository\'s privacy.identities holds exactly one entry, and ' +
+  'the closing report names each re-signed commit by its short sha; otherwise the push waits for the owner\'s own entry ' +
+  'in privacy.identities or line in that file, and the report says so.';
 const lineNums = (ns) => (ns.length > 10 ? `${ns.slice(0, 10).join(', ')} and ${ns.length - 10} more` : ns.join(', '));
 function fieldsOnly(hits, s) {
   const ids = [...new Set(hits.map((h) => h.person))].slice(0, 3);
-  if (s && s.refusals !== 'strict' && s.pairing) {
-    const urls = s.pairing.urls;
-    const bad = s.pairing.malformed || [];
+  if (s && s.refusals !== 'strict' && (s.pairing || s.refusals === 'broad')) {
+    const urls = s.pairing ? s.pairing.urls : null;
+    const bad = (s.pairing && s.pairing.malformed) || [];
+    const malformed = bad.length > 0
+      ? `Line${bad.length === 1 ? '' : 's'} ${lineNums(bad)} of ${IDS_FILE} ${bad.length === 1 ? 'is' : 'are'} malformed and ` +
+        'skipped. '
+      : '';
+    const head = `Every hit is an author, committer or tagger of what this push sends (${ids.join('; ')}); neither the pushed ` +
+      `repository's privacy.identities nor a line of ${IDS_FILE} lists them for this push. `;
+    if (s.refusals === 'broad') {
+      const where = urls
+        ? `This push lands at ${urls.join(', ')}. `
+        : s.notPlain
+          ? 'This push\'s line is not plain, so the scan reads no place for it and no line of that file can pair it; a ' +
+            `line pairs it only on a push from a plain line with the remote's name (${PLAIN_FORM}). `
+          : 'This push has no place the scan reads (a URL or path on the line, send-pack, or a push URL that is not read as ' +
+            `one place), so no line of that file can pair it; a line pairs it only on a push from a plain line with the ` +
+            `remote's name (${PLAIN_FORM}). `;
+      return `${head}${where}${malformed}${FIELD_FIX} No agent, brief or hook grant edits either list. ADR 0018.`;
+    }
     // Not plain: says so and gives the form, naming no value from the line (the reason quotes the line already).
     const where = urls
       ? `This push lands at ${urls.join(', ')}. `
       : s.notPlain
         ? 'This push\'s line is not plain, so the scan reads no place for it and no line of that file can pair it. An ' +
-          'identity that file pairs is pushed from a plain line: git push <remote> <branch> on a line of its own with nothing ' +
-          'quoted, at most after one cd <dir> && and one git fetch <remote> && in that order; no other command, variable, ' +
-          'redirection, pipe, comment, quote or expansion on the line, and no git option before push but -C, --git-dir, ' +
-          '--work-tree or --no-pager. '
+          `identity that file pairs is pushed from a plain line: ${PLAIN_FORM}. `
         : 'This push has no place the scan reads (a URL or path on the line, send-pack, or a push URL that is not read as ' +
           'one place), so no line of that file can pair it. ';
     const yes = urls
@@ -633,12 +737,7 @@ function fieldsOnly(hits, s) {
         '.claude/hooks/policy.json, commits that edit, and the push is run again'
       : 'On yes, the main session adds it to privacy.identities in .claude/hooks/policy.json, commits that edit, and the push ' +
         'is run again';
-    const malformed = bad.length > 0
-      ? `Line${bad.length === 1 ? '' : 's'} ${lineNums(bad)} of ${IDS_FILE} ${bad.length === 1 ? 'is' : 'are'} malformed and ` +
-        'skipped. '
-      : '';
-    return `Every hit is an author, committer or tagger of what this push sends (${ids.join('; ')}); neither the pushed ` +
-      `repository's privacy.identities nor a line of ${IDS_FILE} lists them for this push. ${where}${malformed}Ask the user ` +
+    return `${head}${where}${malformed}Ask the user ` +
       `whether this identity may publish here. ${yes}; no agent, brief or hook grant edits either list. On no, the commits ` +
       'are re-authored first. ADR 0018.';
   }
@@ -1614,21 +1713,18 @@ const RULES = [
       const shown = s.hits.slice(0, 3).map((h) => `${h.where} (${h.class}: ${h.match})`).join('; ');
       const classes = {};
       for (const h of s.hits) classes[h.class] = (classes[h.class] || 0) + 1;
-      const listed = `${n} hit${n === 1 ? '' : 's'}${n > 3 ? ', the first three' : ''}: ${shown}.`;
+      // More hits than the three listed: the count by class (ADR 0039 P9 part 2, A1), so a secret beyond
+      // the first three still shows.
+      const byClass = n > 3 ? `; by class: ${Object.entries(classes).map(([k, v]) => `${v} ${k}`).join(', ')}` : '';
+      const listed = `${n} hit${n === 1 ? '' : 's'}${n > 3 ? ', the first three' : ''}: ${shown}${byClass}.`;
       // Every hit in an author, committer or tagger field: the identity question in place of the text
       // fix (ADR 0036 item 6). The list of hits stays ahead of it, so the refusal still shows each one.
-      if (s.hits.every((h) => h.person !== undefined)) {
+      // A field that holds a never-file word is fixed, never listed or judged: such a refusal takes the
+      // groups (hitsAdvice), where it is fix-only, not the fields-only question (the P9 part 2 review, 1-8).
+      if (s.hits.every((h) => h.person !== undefined) && !s.hits.some((h) => h.never === true)) {
         return { advice: `${listed} ${fieldsOnly(s.hits, s)}${s.from ? ` ${aloneNote(s.from)}` : ''}`, log: { test: 'hits', classes } };
       }
-      return {
-        advice: `${listed} Fix: write ~, <repo>, a role or a ` +
-          'placeholder and fold the edit into the unpushed commit (amend, or reset --soft and one new commit). A false ' +
-          'positive is the owner\'s: ask the user, then an entry in privacy.allow (a non-personal literal) or ' +
-          '~/.claude/privacy-allow.txt (the owner\'s own value), from the main session. Nothing in a brief lifts this. ADR 0018.' +
-          (s.hits.some((h) => h.class === 'allow') ? ` ${ALLOW_SENTENCE}` : '') +
-          (s.from ? ` ${aloneNote(s.from)}` : ''),
-        log: { test: 'hits', classes },
-      };
+      return { advice: `${listed} ${hitsAdvice(s)}${s.from ? ` ${aloneNote(s.from)}` : ''}`, log: { test: 'hits', classes } };
     },
   },
   {

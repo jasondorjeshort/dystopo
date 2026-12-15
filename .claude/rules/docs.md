@@ -112,8 +112,9 @@ it changes no exit code, stops no push and blocks no edit, and the pusher quotes
   file), a recorded conversation, or a grant file's content.
 - Write paths as `~`, `<repo>`, `../<dir>` or `<scratchpad>`. Briefs are not committed and keep
   absolute paths; a tracked file an agent writes from one follows this section.
-- A refused push is fixed in the text and folded into the unpushed commit, never lifted; a false
-  positive is the owner's (`git.md` of the agreement).
+- A refused push is fixed in the text and folded into the unpushed commit; what is not plainly
+  personal is judged (`commit` skill, `judge.md`) or the owner's (`git.md` of the agreement), and
+  no agent lifts a hit by hand.
 
 ## Content rules
 

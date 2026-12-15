@@ -313,4 +313,3 @@ Decisions so far:
   same at every level. The tests, files, texts, the level table, migration, cases and build passes
   in [the sibling](0039-outcomes-contract.md).
   Supersedes in part 0018, 0021, 0035 and 0036; amends 0006.
-  [no-check: the skill file, the CLI options and the owner files exist once the ADR is built]
