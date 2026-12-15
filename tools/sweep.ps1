@@ -408,7 +408,9 @@ $ceilings['features-routes'] = 1500
 # T488: per machine as T481's a11y (the label read above): T470's mapped verification stopped features at 2100 s during drive
 # with 16 steps unrun (T475's needed about 2200 s, settings-from-views adds about 110 s), and the later tasks' route steps go
 # to features-routes (FEATURES_ROUTES in tools/android-ui.py): 2700 s and 2100 s on dorje-pc; any other PC keeps 2100 and 1500.
-$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100 } }
+# T500: features-sky counted about 2060 s at T497's verify with 4 reboots (their time moves the deadline on, not counted)
+# and panorama-1x adds about 110 s plus a reboot, so 2700 s on dorje-pc too; any other PC keeps 2100.
+$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100; 'features-sky' = 2700 } }
 if ($machineLabel -and $featuresCeilingByMachine.ContainsKey($machineLabel)) { foreach ($k in $featuresCeilingByMachine[$machineLabel].Keys) { $ceilings[$k] = $featuresCeilingByMachine[$machineLabel][$k] } }
 # end T488
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
