@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-15
+
+- T500: The "1x" button: zoom to the camera's arc (ADR 0083 pass 0; after T497)
+
 ### 2026-12-14
 
 - T498: The sweep's fixes from wave 55's close (idea 2026-12-11; after T492)
