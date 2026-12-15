@@ -1288,3 +1288,217 @@ assert len(ui.one_x_pressed(40.0, 40.0, {"fovDeg": 40.0})) == 1  # unchanged
 assert len(ui.one_x_pressed(60.0, None, {"fovDeg": 40.0})) == 1 and len(ui.one_x_pressed(60.0, 40.0, None)) == 1
 print("test_android_ui (T500): ok")
 # end T500
+
+# T511: the stall's evidence (network download-killed, update wrong-checksum): the host's netstat lines for the part's ports,
+# the files saved with a guest that answers and one that does not, the proxy's per-connection counts, the mock's sent bytes.
+_ns = """
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:8796           0.0.0.0:0              LISTENING       4242
+  TCP    127.0.0.1:51000        127.0.0.1:8795         ESTABLISHED     4242
+  TCP    192.168.1.20:8796      192.168.1.20:51001     TIME_WAIT       0
+  TCP    127.0.0.1:18796        127.0.0.1:51002        ESTABLISHED     77
+  TCP    [::]:8795              [::]:0                 LISTENING       99
+"""
+_l = ui.netstat_lines(_ns, (8796, 8795, None))
+assert _l == ["TCP 0.0.0.0:8796 0.0.0.0:0 LISTENING 4242", "TCP 127.0.0.1:51000 127.0.0.1:8795 ESTABLISHED 4242",
+              "TCP 192.168.1.20:8796 192.168.1.20:51001 TIME_WAIT 0", "TCP [::]:8795 [::]:0 LISTENING 99"], _l  # not :18796
+assert ui.netstat_lines("", (8796,)) == [] and ui.netstat_lines(_ns, ()) == []
+
+
+class _NsRun:
+    def __init__(self, out=None, exc=None):
+        self.out, self.exc, self.cmds = out, exc, []
+
+    def __call__(self, cmd, timeout):
+        self.cmds.append(cmd)
+        if self.exc:
+            raise self.exc
+        return subprocess.CompletedProcess(cmd, 0, self.out.encode(), b"")
+
+
+_r = _NsRun(_ns)
+assert ui.host_netstat((8795,), _r)[0] == ["TCP 127.0.0.1:51000 127.0.0.1:8795 ESTABLISHED 4242", "TCP [::]:8795 [::]:0 LISTENING 99"]
+assert _r.cmds == [["netstat", "-ano", "-p", "TCP"]]
+_l, _t = ui.host_netstat((8795,), _NsRun(exc=OSError("no netstat")))
+assert _l == [] and "no netstat" in _t
+
+
+class _StallDev:
+    def __init__(self, out, broken=False):
+        self.out, self.broken, self.calls = out, broken, []
+
+    def adb(self, *a, **kw):
+        self.calls.append(a)
+        if self.broken:
+            raise RuntimeError("device offline")
+        if a[:2] == ("shell", "logcat"):
+            return "12-14 10:00:00.000 W/DystopoDownload( 1): stalled\n"
+        if a[:3] == ("emu", "network", "status"):
+            return "Current network status:\n  download speed:   384000 bits/s\nOK\n"
+        return f"out of {' '.join(a[1:])}\n"
+
+    def shell(self, *a, **kw):
+        return self.adb("shell", *a, **kw)
+
+
+_d = tempfile.mkdtemp(prefix="t511-")
+try:
+    _ev = ui.stall_evidence(_StallDev(_d), "download-killed", (8796, 8795), _NsRun(_ns))
+    assert _ev["ports"] == [8796, 8795] and len(_ev["netstat"]) == 4, _ev
+    assert sorted(_ev["files"]) == ["guest", "logcat", "netstat"], _ev
+    _g = open(_ev["files"]["guest"], encoding="utf-8").read()
+    for _label, _cmd in ui.STALL_GUEST:
+        assert f"## {_label}: {' '.join(_cmd)}" in _g, _label
+    assert "384000 bits/s" in _g and "stalled" in open(_ev["files"]["logcat"], encoding="utf-8").read()
+    assert open(_ev["files"]["netstat"], encoding="utf-8").read().splitlines()[1] == _ev["netstat"][0]  # the ports' lines first
+    _ev = ui.stall_evidence(_StallDev(_d, broken=True), "wrong-checksum", (8797,), _NsRun(exc=OSError("x")))  # never raises
+    assert _ev["netstat"] == [] and "RuntimeError: device offline" in open(_ev["files"]["guest"], encoding="utf-8").read()
+finally:
+    shutil.rmtree(_d, ignore_errors=True)
+
+# The proxy's log: one entry per relayed connection with its first line and bytes each way; a refused upstream says so.
+import socket as _so
+import threading as _th
+_up = _so.socket()
+_up.bind(("127.0.0.1", 0))
+_up.listen(4)
+
+
+def _answer():
+    c, _ = _up.accept()
+    c.recv(4096)
+    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+    c.close()
+
+
+_th.Thread(target=_answer, daemon=True).start()
+_ps = _so.socket()
+_ps.bind(("127.0.0.1", 0))
+_pport = _ps.getsockname()[1]
+_ps.close()
+_px = ui.StallProxy(_pport, _up.getsockname()[1])
+try:
+    _c = _so.create_connection(("127.0.0.1", _pport), timeout=10)
+    _c.sendall(b"GET /packs/rainier.pmtiles HTTP/1.1\r\nHost: x\r\n\r\n")
+    _got = b""
+    while not _got.endswith(b"hello"):  # the body's 5 bytes; the proxy's close may reset the socket after them
+        _b = _c.recv(4096)
+        if not _b:
+            break
+        _got += _b
+    _c.close()
+    assert _got.endswith(b"hello"), _got
+    for _ in range(50):
+        if _px.stats()["last"] and _px.stats()["last"][0]["down"]:
+            break
+        time.sleep(0.05)
+    _s = _px.stats()
+    assert _s["connections"] == 1 and _s["last"][0]["first"] == "GET /packs/rainier.pmtiles HTTP/1.1", _s
+    assert _s["last"][0]["up"] > 0 and _s["last"][0]["down"] == len(_got), _s
+finally:
+    _px.close()
+    _up.close()
+_dead = _so.socket()
+_dead.bind(("127.0.0.1", 0))
+_dport = _dead.getsockname()[1]
+_dead.close()  # nothing listens there
+_px = ui.StallProxy(_pport, _dport)
+try:
+    _c = _so.create_connection(("127.0.0.1", _pport), timeout=10)
+    try:
+        _c.recv(10)
+    except OSError:
+        pass
+    _c.close()
+    for _ in range(50):
+        if _px.stats()["last"] and _px.stats()["last"][0]["error"]:
+            break
+        time.sleep(0.05)
+    assert _px.stats()["last"][0]["error"].startswith("connect:"), _px.stats()
+finally:
+    _px.close()
+
+# The mock releases server counts what it sent of each file.
+_d = tempfile.mkdtemp(prefix="t511-")
+try:
+    _apk = os.path.join(_d, "next.apk")
+    with open(_apk, "wb") as _f:
+        _f.write(b"\0" * (3 << 20))
+    _ms = _so.socket()
+    _ms.bind(("127.0.0.1", 0))
+    _mport = _ms.getsockname()[1]
+    _ms.close()
+    _m = ui.MockReleases(_mport)
+    try:
+        _m.announce("v9.9.9-alpha", _apk, code=9)
+        import urllib.request as _ur
+        with _ur.urlopen(f"http://127.0.0.1:{_mport}/dl/v9.9.9-alpha/dystopo-v9.9.9-alpha-universal.apk", timeout=30) as _resp:
+            assert len(_resp.read()) == 3 << 20
+        for _ in range(100):  # the handler records the linger once the client has closed
+            if _m.served and _m.served[-1].get("linger"):
+                break
+            time.sleep(0.05)
+        _sv = _m.served[-1]
+        assert _sv["size"] == _sv["sent"] == 3 << 20 and _sv["error"] is None and _sv["path"].endswith("universal.apk"), _sv
+        assert _sv["linger"]["ended"] == "peer closed" and _sv["linger"]["seconds"] < 5, _sv  # the client closed first
+        assert _resp.headers.get("Connection") == "close", dict(_resp.headers)  # so a client never reuses it
+        # A client that holds the connection after the body: its thread waits, and another request is served meanwhile.
+        _url = "/dl/v9.9.9-alpha/dystopo-v9.9.9-alpha-universal.apk"
+        _h = _so.create_connection(("127.0.0.1", _mport), timeout=30)
+        _h.sendall(f"GET {_url} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        _got = 0
+        while _got < (3 << 20):  # headers and the whole body, then the socket stays open
+            _b = _h.recv(1 << 16)
+            assert _b, "the mock closed before the client"
+            _got += len(_b)
+        _t0 = time.time()
+        with _ur.urlopen(f"http://127.0.0.1:{_mport}/dl/v9.9.9-alpha/SHA256SUMS.txt", timeout=10) as _resp:
+            assert b"universal.apk" in _resp.read()
+        assert time.time() - _t0 < 5, "a held connection stalled the next request"
+        _h.close()
+    finally:
+        _m.close()
+finally:
+    shutil.rmtree(_d, ignore_errors=True)
+
+# linger_until_closed: the peer closes (at once), the peer holds (the bound fires on a fake clock), the peer resets.
+_a, _b2 = _so.socketpair()
+_b2.close()
+_r = ui.linger_until_closed(_a, 10)
+assert _r["ended"] == "peer closed" and _r["seconds"] < 2, _r
+_a.close()
+_a, _b2 = _so.socketpair()
+_b2.sendall(b"GET /repos/x/releases HTTP/1.1\r\n\r\n")  # a client reusing the connection: no 120 s wait for it
+_r = ui.linger_until_closed(_a, 10)
+assert _r["ended"] == "peer sent more" and _r["seconds"] < 2, _r
+_a.close()
+_b2.close()
+
+
+class _HeldSock:
+    def __init__(self):
+        self.now = 0.0
+
+    def settimeout(self, t):
+        self.t = t
+
+    def recv(self, n):
+        self.now += self.t  # nothing arrives: each wait runs to its timeout
+        raise TimeoutError()
+
+
+_hs = _HeldSock()
+_r = ui.linger_until_closed(_hs, 12, clock=lambda: _hs.now)
+assert _r == {"ended": "timeout", "seconds": 12.0} or (_r["ended"] == "timeout" and 12 <= _r["seconds"] <= 15), _r
+
+
+class _ResetSock(_HeldSock):
+    def recv(self, n):
+        raise ConnectionResetError("reset by peer")
+
+
+assert ui.linger_until_closed(_ResetSock(), 10)["ended"] == "reset"
+print("test_android_ui (T511): ok")
+# end T511
