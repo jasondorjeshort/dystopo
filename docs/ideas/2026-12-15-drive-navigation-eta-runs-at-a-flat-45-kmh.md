@@ -16,5 +16,7 @@ Wanted: the remaining time for a drive follows the plan's per-road times (for in
 
 Anchor: `Navigator.leg` and `plannedTimeS`, `NavSession.planTimeS`, `RouteSummary` (leg times); check with `GET /nav` `path.plannedTimeS` against `routePlanTimeS`, which differ on a drive today if this is right. Hike and bike keep their model.
 
+Evidence: the same 62.9 mi drive's route card, before Go, reads 1:37 (about 39 mph), and the navigation card after Go reads 2:15, so the two cards disagree on one route; the plan is also high against the owner's 1:05 to 1:15, so the planner's class speeds (tertiary 55, minor 40 km/h) may be low too.
+
 ## Open
 - Whether the live ETA should also learn from the car's speed so far (the speed-limit ideas above stay separate).
