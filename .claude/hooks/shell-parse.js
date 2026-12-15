@@ -28,7 +28,9 @@
 //             a Bash brace group, a PowerShell brace or script block, or a substitution), unsure (per
 //             word index, true for a Bash word written with $'...' or $"...", whose value this reader
 //             does not decode as Bash does). The last four are read by git-guard's tests 2(d) and 2(e)
-//             alone (ADR 0039, contract sections 2(d) and 2(e)).
+//             alone (ADR 0039, contract sections 2(d) and 2(e)). inSubst: it stands inside a
+//             substitution ($(...), backticks, <(...) or one inside ${...}; in PowerShell also a
+//             called group), at any depth; read by git-guard's directory walk and test 2(c).
 //   bareRedirect  true when the text holds a redirection with no command word (> new.txt;), which
 //             the shell performs although no command is listed for it (test 2(d), part 2).
 //   dataOf    per index of data, for a string that is a whole word of a command on its own (one
@@ -210,6 +212,7 @@ function lex(src, dialect, out, nested) {
       }
       if (pipeSrc) { pipeSrc.pipeInto = cur; pipeSrc = null; }
       if (nested || depth > 0) cur.nested = true;
+      if (nested) cur.inSubst = true;
       if (after !== null) cur.after = after;
       out.commands.push(cur);
     } else if (cur.redirected) out.bareRedirect = true;

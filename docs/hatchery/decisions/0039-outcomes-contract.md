@@ -227,6 +227,23 @@ its questions ("Take them all."); P9's second part builds it:
 The coordinator decided the technical items; the owner answered Q1, Q2 and A5, and re-answered A5 and
 the message's wording after the review (2026-12-14).
 
+Amended 2026-12-15, before P10's build: test 2(c) is rewritten fail-closed, with its required cases
+in section 9, its log fields in section 7, its pass and the fitness line `HP1` in section 8, and a
+row in section 11. The first wording rested on four things that are false:
+- the push's own words need no test. A push redirected or piped into the hook file empties it
+  before git starts; a variable, a wrapper or `-c` on it changes the config git reads, so the hooks
+  path, and the policy the hook's scan reads; a `--receive-pack` program runs before the hook. The
+  push now passes only as a bare `git push` word;
+- a regular file `pre-push` is a hook git runs. Off Windows git ignores one without the execute
+  bit, and the push goes;
+- the main record's trigger, "(c) is withheld from 5 or more refusals in 30 days", can be counted.
+  A refused shared line read the same at every level, so a count could not tell a clone without
+  the hook from strict, or from a word that failed;
+- `HP1` is a key in `fitness.json`. There is nothing to configure: the expected value is the
+  policy's `git.hooksPath`, whose `null` is the off switch.
+
+Every line the new wording accepts, the first one accepted too.
+
 ## 1. Which class gets which outcome, by level
 
 The outcomes:
@@ -390,15 +407,177 @@ directory, git failing, or a file unreadable. A pass writes a log line (section 
   Deferred: the over-refusals above (a short word holding `u`; a repository with an older remote
   file; a push of a set, or to a mirror). Revived when the deny log of a repository at balanced or
   broad holds 5 or more shared-line refusals with `sub` `fetch` in 30 days.
-- **(c) Hook-active company.** Rule 20 passes company whose subcommands are all among `add`,
-  `commit`, `commit-tree` and `tag`, each meeting the read-only list's option tests, when all of
-  these hold:
-  - the push's repository has `git config core.hooksPath`;
-  - that path, resolved against its top level, holds a regular file `pre-push`;
-  - the file's text contains both `privacy-scan.js` and `--pre-push`.
+- **(c) Hook-active company.** Rule 20 passes company of `add`, `commit`, `commit-tree` and `tag`
+  beside a push whose repository's hooks path holds the scan's `pre-push`, when the parts below
+  all hold (rewritten 2026-12-15, before P10; `hookCompany`, `hookShapeWhy`, `hookPushWhy`, `hookState`).
 
-  A `send-pack` push never passes by (c). Known gap: a `pre-commit` hook run by such company could
-  delete the hook file. This is accepted as an accident path.
+  The invariant: every command the line runs, a command in a substitution included, is one the
+  shape below reads, every expansion in its words is a plain reference or such a substitution, and
+  none of them changes a variable, the directory (other than as the guard reads it) or a file
+  before the push; so the push runs in the clone, and with the environment,
+  the guard read, and when it runs, git runs the scan from the hooks path the guard read, on what
+  the push sends, unless a program git itself runs (listed under "Trusted, not read" below: a hook,
+  an editor or other program the repository's config names) changed the hook file, the config or
+  the policy first. So the company may make commits that rule 20's own scan cannot read: the hook
+  reads them.
+
+  When it is asked: as 2(b), at balanced and broad only, and only when the company would otherwise
+  refuse and holds a word of the four, with no other word that refuses but a fetch that 2(b)'s
+  part 1 accepts. The level is the pushed repository's (`pushedPolicy`, found as the scan's section
+  is). At strict, and where the level cannot be read, the refusal and its log line are the ones the
+  line gets without the test. A repository with no top level is one whose level cannot be read
+  (`privacyFor` cannot establish its policy): a bare repository pushed by `--git-dir` refuses so.
+
+  1. **The words** (`factWhy` `words`).
+     - The line's shape (`hookShapeWhy`), asked first. The test reads a line only in one known
+       shape, and anything else refuses; there is no list of what can change the push's
+       environment or directory to keep complete. The shape:
+       - a plain sequence of the line's own simple commands, each ended by `&&`, `;` or a
+         newline, or by the end of the text: no `||`, no `&` (background), no subshell `( )`, no
+         `{ }` group, no `(( ))` or `$(( ))` at statement level, no `for`, `while`, `if`, `case`
+         or `select`, no function definition, no `!`, no PowerShell call or dot operator, no
+         redirection with no command word, and no command from held text;
+       - in Bash, no backslash-newline anywhere on the line (any CRs between the backslash and
+         the newline included, as Git Bash continues a line so), and only these `$` forms anywhere in
+         the line's text, quoted or not (`shapeDollars`), each told by the character after the
+         `$`: a name start or a digit (`$NAME`, `$1`), one of `@*#?$!-` (a special parameter; the
+         second `$` of `$$` is skipped), `'` (`$'...'`), `(` not followed by a second `(` (`$( )`,
+         whose commands the next bullet reads; backticks hold no `$`), or `{` opening `${NAME}`,
+         `${1}` or a special parameter in braces. A `$` followed by anything else refuses: `[`
+         (`$[ ]`), `((`, any other `{` (an operator, subscript, substring, transform or
+         indirection: `${x:=...}`, `${x:HOME=3}`, `${x[HOME=4]}`, `${#x[...]}`, `${x@P}`,
+         `${!x}`, `${ ...; }`), `"`, a blank, the end of the text, `\`, `,` or `}`. Bash runs such
+         an expansion in the shell itself, where arithmetic can assign a variable (`"m$[HOME=1]"`
+         leaves `HOME` at `1` for the push) and a prompt expansion runs a substitution, and the
+         parser lists none of it as a command. Bash also builds such a form from other text before
+         it expands: it removes a backslash-newline (`$\` and a newline, then `[HOME=1]`), and
+         brace expansion leaves a `$` as the end of an alternative (`{$,}[HOME=1]`,
+         `{,$}[HOME=1]`), where `,` or `}` follows it. Over-refusals, each sending the push to a
+         line of its own: single-quoted and quoted-heredoc text is read too, so a message holding
+         one of these forms there refuses; so does a `$` at the end of a double-quoted string or
+         before a blank (`"costs 5$"`, `"costs $ 5"`), which Bash leaves as a literal `$`.
+         PowerShell has no assignment in an expansion and no brace expansion; its `$( )` is read
+         by the next bullet;
+       - a command inside a substitution (`$( )`, backticks, one inside another) only in a git
+         word's own words, where the company's word tests below read the word (a `VALUE_OPTS`
+         value, `git commit -m "$(cat <<'EOF' ... EOF)"`), and only `cat` (reading a heredoc or a
+         named file), `echo`, `printf` without `-v` (in PowerShell `cat`, `echo` or `Write-Output`
+         with no option) or a git word the read-only list accepts, with no redirection out and no
+         call or dot operator; a substitution inside one is read by the same rule. Any other
+         command there refuses (`cd`, `rm`, `printf ... >> .git/config`, PowerShell `Add-Content`),
+         since it runs before the push. In Bash a substitution is a subshell, so the guard does not
+         read a `cd` in it as moving the line (PowerShell's `$( )` shares the line's scope, and
+         there it does; the `cd` refuses either way);
+       - one pipe at most, from the push: in Bash into `tail`, `head` or `cat` with no file
+         argument (`git push 2>&1 | tail -3`); in PowerShell into `Select-Object` with `-First` or
+         `-Last` and a number (`git push 2>&1 | Select-Object -Last 3`), since `cat` there is
+         `Get-Content` and `head` and `tail` are not its own;
+       - each command is `git` opening its command (the push may carry more, which the push's
+         bullets below read); a directory change in 2(d) part 3's form (`cdForm`: `cd`, `pushd`,
+         in PowerShell also `chdir`, `Set-Location`, `sl`, with one directory that passes the
+         path test) standing before the push and joined by `&&` to every command up to the push,
+         so the push runs only if the change was made; or `true`, `:`, `echo` or `printf` with
+         every word seen, no redirection and no `-v` (in PowerShell `echo`, `Write-Output` or
+         `Write-Host` with no option). Any other command refuses: `read`, `mapfile`, `let`,
+         `getopts`, `printf -v`, `export`, `set`, `unset`, a PowerShell `$env:` assignment, and
+         every other builtin or program.
+
+       A directory change that fails the form refuses (a `cd` followed by `;`, piped, in the
+       background, in a subshell, after the push). A `cd` or `pushd` with no directory, with `-`
+       or a word starting `~`, and any `popd`, refuse with their own sentence (`unsureDirChange`):
+       the guard's reading of those keeps the directory it had. (`cd ~` and `cd -` mostly reach a
+       directory whose level cannot be read first, and then refuse as without the test.)
+     - The company. Each word of the four is read as `notReadOnly` reads the list, the four
+       accepted beside it as 2(b) accepts a fetch: every word is seen, and the list's option,
+       variable, redirection and pipe tests hold (`runsOrWrites`). A word may be unseen only where
+       the guard already drops it as an option's value (`valueOpaque`): after a `VALUE_OPTS`
+       option, or as the value in `--name=value`. The rows are `commit`'s (`-m`, `-F`, `-C`, `-c`,
+       `-t` and its long ones), `tag`'s (`-m`, `-F`, `-u`, `--message`, `--file`, `--local-user`)
+       and `commit-tree`'s (`-m`, `-F`, `-p`); no rule reads the arguments of the last two. So
+       `git commit -m "$(cat <<'EOF' ... EOF)"` passes, and `git add "$f"`, `git commit $X` and
+       `git commit -m x -- $X` refuse.
+     - Another subcommand that refuses, a command word that is an expansion rule 20 counts, or a
+       fetch that 2(b)'s part 1 refuses: 2(c) is not asked, and the refusal is today's, with no
+       fact.
+     - The push: `push`, never `send-pack`, which runs no hook; the list's option, variable,
+       redirection and pipe tests (a push redirected into the hook file empties it before git
+       starts); piped into no command that writes a file (`tee`, `Tee-Object`, `Out-File` and the
+       like, `PIPE_WRITERS`); and no option that is or abbreviates `--receive-pack` or `--exec`,
+       whose program runs before the hook.
+     - The push stands as a bare `git push` word (kept beside the shape, which reads the other
+       commands): no variable of any name prefixed to it
+       (`HOME=`, `XDG_CONFIG_HOME=`, `HOOK_POLICY_FILE=`, not only `GIT_*` and `PAGER`); no word before its git word (`env`, `env -i`, `sudo`, `nohup`,
+       `command`, `exec`, `time` and the like); not in held text (`bash -c '...'`); and no command
+       anywhere on the line that sets the environment for what follows: `export`, `set`,
+       `declare`, `typeset`, `unset`, `readonly`, `local`, `source`, `.`, a statement of
+       assignments alone (`HOME=/x;`), a PowerShell `$env:` assignment, an `env:` item or
+       `[Environment]::SetEnvironmentVariable` (`setsEnv`). Each can change the config git reads,
+       and with it the hooks path (with `core.hooksPath` set in the global scope alone, a `HOME`
+       that moves it leaves no hook to run), or the policy and owner files the hook's scan reads.
+       With no variable on the line, git reads the config the guard read, so a hooks path set in
+       the global scope alone still passes (as `HP1` reads it).
+     - After part 3 has read the hooks path: any word on the line, or a redirection's target,
+       resolved against its command's directory, that is the hooks directory or a path under it
+       (`rm`, `: >`, `cat`, `tee`, `Remove-Item` or `Tee-Object` aimed at the hook;
+       `namesHookPath`). A word that holds an expansion is not read.
+  2. **A fetch beside them** is 2(b)'s: each test answers for its own words, both must hold, and
+     2(b)'s parts 2 and 3 run after the words of both. A 2(b) part that fails decides as without
+     2(c): its sentence, and no fact.
+  3. **The state** (`factWhy` `state`), read in the push's scan context:
+     - `git config --type=path --get core.hooksPath` is set: the value git uses, the last one set,
+       from every scope. Unset fails, so a hook under `.git/hooks` never passes;
+     - that value, resolved against `git rev-parse --show-toplevel` (git runs a hook from the top
+       level, while `rev-parse --git-path hooks` prints a path relative to where it runs), holds a
+       regular file `pre-push`;
+     - off Windows, the file is executable by the user: git ignores a hook without the execute
+       bit, with a hint, and the push goes;
+     - its text holds both `privacy-scan.js` and `--pre-push`. A text test: it passes a commented
+       line, and it fails the chain the `adopt-hatchery` skill sets up, whose hook names
+       `.claude/hooks/git/pre-push` only.
+  4. **The probe** (`factWhy` `probe`): git fails or times out, there is no top level, or the file
+     is unreadable, over 64 KB or holds a NUL byte (as `cfgFileState` reads a file).
+
+  Parts 1 and 2 are asked in that order, then 3 and 4 in one reading of the state, then part 1's
+  hook-path word test, which needs the hooks path part 3 read; the first that fails decides.
+
+  What follows the test:
+  - The company is the relaxed reading's, and rule 20's own scan still runs, on the commits that
+    exist: a first commit and its push on one line is a scan error; the line is not plain (section
+    3), so the push pairs nothing; an `--amend` line is scanned on the tip it replaces.
+  - A push the test let through, and the scan then passed, writes one `hook-active` pass line
+    (section 7), beside `fetch-readonly` when 2(b) also held.
+  - Rule 13 still decides `--no-verify` on the push and `commit -n`: rule 20 is tried first, and a
+    pass line is written only when the whole line is allowed.
+  - When a part fails, the log line carries `fact` `hook-active` and `factWhy` (section 7), and
+    the advice says, in place of "`<sub>` is not a read-only command", which part failed and what
+    to do: for `words`, the option, variable, redirection, pipe or unseen word on the company word,
+    or on the push (`--receive-pack`, `--exec`, a `send-pack`, a variable, wrapper or environment
+    change, the push passing only bare), a command or form the shape does not read (so the test
+    cannot tell what runs before the push), a directory change the guard does not follow, or a word
+    naming the hooks path, and to drop it or run the push on a line of its own; for `state`, that
+    this clone's hooks path does not hold the scan's `pre-push`, so nothing would scan what this
+    line commits, and to run the push on a line of its own; for `probe`, that git or the hook file
+    could not be read here, and the same. No sentence names a command that sets the hooks path:
+    rule 14 lets any caller set the policy's value, and the main record leaves that choice to the
+    owner. At strict, and where the level cannot be read, the advice is the one the line gets
+    without the test.
+
+  Trusted, not read (every command the line itself runs is read, by the shape, a substitution's
+  included):
+  - an editor the company runs (`git commit` with no message runs the one the config or the
+    environment names), which can remove or rewrite the hook file between the guard's read and the
+    push;
+  - a hook or a config-named program the company or a read-only word runs (a `pre-commit` hook
+    could delete the hook file; `status` runs `post-index-change`), which the repository held
+    before the line;
+  - what the hook file does beyond naming the scan;
+  - the pushed repository's own copy of the scan and its policy, which the hook runs where rule
+    20 runs the session's.
+
+  Deferred: a hook under `.git/hooks`, and a chained hook, both refused as `state` (the main
+  record's first Deferred item). The main record's trigger, "(c) is withheld from 5 or more
+  refusals in 30 days", counts the shared-line refusals with `fact` `hook-active` and `factWhy`
+  `state`, which `--denials` lists under their own key.
 - **(d) Discarding commands over work at stake.** Rules 5 to 9, 16 and 17 pass a command when the
   four parts below all hold.
 
@@ -608,7 +787,10 @@ directory, git failing, or a file unreadable. A pass writes a log line (section 
   - the repository's own config and what it names (a `core.fsmonitor` program, `core.worktree`):
     the probe and the command read the same;
   - a shell function or alias named `cd` or `git`;
-  - another process that changes the tree between the check and the command.
+  - another process that changes the tree between the check and the command;
+  - a hook or a config-named program a read-only word on the line runs (`status`, `diff` and
+    `describe --dirty` run `post-index-change` when they refresh the index): these are the
+    repository's own, held before the line, and no git word such a line allows can write them.
 
   Deferred: the over-refusals of parts 1 to 3. They are held text, a word before git, another
   global option, harmless company (`| tail`, `&& echo done`, a `config` read), a directory change
@@ -1851,6 +2033,15 @@ unlisted identity by ADR item 6's second path.
   no pass line, paired fields or not; its refused line is today's (`test` `hits`, `classes`). The
   scan run as a CLI or as the `pre-push` hook writes none, so the log counts (g) for pushes the
   guard saw. No line holds a name, an address, a prefix or a URL.
+- Test 2(c) (amended 2026-12-15, before P10): a push it let through, and the scan then passed,
+  writes one `hook-active` line with `rule` 20 and the `sub` of the first company word the test
+  accepted, however many such words and readings the line has, beside `fetch-readonly` when 2(b)
+  also held. A shared-line refusal where 2(c) was asked and a part failed also carries `fact`
+  `hook-active` and `factWhy`: `words`, `state` or `probe` (2(c), parts 1, 3 and 4); its `why`
+  and `sub` are those of a word of the four, the one that failed or else the first, as the advice
+  names it (beside a fetch 2(b) accepted, the advice and `sub` name the four, not the fetch).
+  At strict, where the level cannot be read, where 2(c) is not asked, and where 2(b)'s part
+  decides, the line carries neither. No line holds a path or the hooks path's value.
 - A refusal of rules 5 to 9, 16 and 17 after test 2(d) was asked carries `test` (`clean-tree` or
   `reachable`) and `why`: `words`, `line`, `state` or `probe` (2(d), "What follows the test"). At
   strict, and for rule 9 under a `git.branchDelete.branches` list, the test is not asked and the
@@ -1863,12 +2054,15 @@ unlisted identity by ADR item 6's second path.
   "classes": {...} }` to the same file, as the scan's own line is written. `applied` and `refused`
   count entries, and `classes` counts the applied ones by class. A dry run and a run that exits
   2 append none. The line holds no match, place, path or literal.
-- `--denials` counts by outcome, rule and test. A `judge` line is neither a denial nor a pass:
-  it is left out of the head line's two counts and listed under `judge` with its `applied` and
-  `refused`.
+- `--denials` counts by outcome, rule and test, and a line carrying `fact` under its own key, one
+  per `factWhy` (`refused  git-guard rule 20 shared fact hook-active state`). A `judge` line is
+  neither a denial nor a pass: it is left out of the head line's two counts and listed under
+  `judge` with its `applied` and `refused`.
 - `node .claude/hooks/git-guard.js --explain '<command>' [--agent <type>] [--cwd <dir>] [--dialect
-  bash|powershell]` prints the decision as JSON: `allow`, or the deny reason with the rule and test.
-  It runs only the read-only git that the tests above need, and writes no log line.
+  bash|powershell]` prints the decision as JSON: `allow`, or the deny reason with the rule and test
+  (and `fact` and `factWhy` where a refusal carries them), with `passed`, the pass lines' fields,
+  on an allowed line a test accepted part of. It runs only the read-only git that the tests above
+  need, and writes no log line.
 
 ## 8. The build, one pass at a time
 
@@ -2157,9 +2351,34 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
    - The `brief` skill's line on privacy lists.
    - The `carry-back` skill, step 6.
    - Pusher check 5.
-10. **P10, hook-active company (2c) and the fitness line `HP1`.** `HP1` is a key in `fitness.json`
-    read by `test-hooks.js`. It reports, never sets, a clone whose policy names `git.hooksPath` and
-    whose `core.hooksPath` differs.
+10. **P10, hook-active company (2c) and the fitness line `HP1`** (rewritten 2026-12-15, before
+    P10's build).
+    - Test 2(c) in rule 20 (`hookCompany`, `hookShapeWhy`, `hookPushWhy`, `hookState`), as section 2(c) states
+      it; the `VALUE_OPTS` rows for `tag` and `commit-tree`; the pass line and the refusal's
+      `fact` and `factWhy` (section 7), which `--explain` prints and `--denials` counts under
+      their own key; the advice by `factWhy`.
+    - `HP1` has no key in `fitness.json`. It is a case of `test-hooks.js` in ADR 0013's line form,
+      like A1, a function of the tree's root (`hooksPathCheck`). It reads the tree's own
+      `.claude/hooks/policy.json`, loaded as CB1 loads it and never through `HOOK_POLICY_FILE`,
+      and the clone's `git config --type=path --get core.hooksPath`, the value git uses from every
+      scope. The policy's `git.hooksPath` `null`, or the two values equal (each resolved against
+      the top level and compared as spelled, slashes one way and case folded on Windows, or as
+      one directory by stat's device and inode): `PASS HP1 hooks-path`. Unset, or another
+      directory: `WARN HP1 hooks-path: core.hooksPath is unset in this clone` (or `names another
+      directory in this clone`), then the policy's value, that a terminal push from this clone
+      runs no privacy scan and 2(c) is withheld, and that setting it is the owner's choice per
+      clone. The line never prints the clone's own value, which may be a home path. A `WARN` is
+      counted as a pass and never fails a run. Not a work tree, or a policy that does not load:
+      `SKIP HP1 hooks-path: <which>`. It reports and never sets: it changes no config. It runs in
+      every tree, a project's too. `HP2` runs this tree's own harness with `--only HP1`; the cases
+      from `HP3a` on run the harness copied into scratch trees with `--only HP1`, under a scratch
+      home and global config.
+    - What P10 rewrites besides the code: section 2(c); sections 7, 9 and 11; the hook specs' row
+      20 and their paragraph on the cases that read this repository; `pusher.md` check 8, whose
+      `WARN` sentence names `HP1` beside A1; the decisions README's clause on what a fact accepts;
+      this record's head, with a dated paragraph. 2(d)'s "Trusted, not read" and the hook specs'
+      row 20 each gain one sentence: a read-only word may run a hook the repository held before
+      the line.
 
 ## 9. Cases the harness holds (examples; each pass writes its full list)
 
@@ -2282,6 +2501,106 @@ Every pass from P3 on reads the level (P2), and its cases cover all three levels
     - `git fetch origin && git add . && git push origin main` at balanced: the refusal names
       `git add .`, and its log line has `sub` `add`;
     - `bash -c 'git fetch origin && git push origin main'`: allowed with one pass line, not two.
+- Test 2(c), required, not examples (the amendment of 2026-12-15, before P10; cases PV60 to PV79).
+  The fixture is a clone with a bare origin, nothing outgoing, a tag `v2` on its tip, and the
+  scan's `pre-push` (as `git/pre-push` is written) in a hooks path that `core.hooksPath` names.
+  "Allowed" is allowed at balanced and broad with one `hook-active` pass line, and refused at
+  strict as before, with no fact. "Refused `<factWhy>`" is a shared-line refusal at balanced and
+  broad whose log line carries `fact` `hook-active` and that `factWhy`, and no path.
+  - Allowed (the company is `git add a.txt && git commit -m x` unless given):
+    - the company and `git push origin main`, in Bash, and in PowerShell joined by `;`;
+    - the same after `cd <fixture> &&`, and with `-C <fixture>` on each word;
+    - `git commit -m "$(cat m.txt)" && git push`; `git commit -F "$F"`;
+    - `git commit -am x; git push 2>&1 | tail -3`;
+    - `git tag v2 && git push origin main v2`;
+    - `git commit-tree HEAD^{tree} -m x && git push origin main`;
+    - `git status &&` before the company;
+    - an absolute hooks path;
+    - with `git fetch origin &&` in front: two pass lines, `fetch-readonly` and `hook-active`;
+    - the heredoc message `git commit -m "$(cat <<'EOF' ... EOF)"`; `git tag -a v2 -m` with a
+      heredoc and with `--message="$(cat m.txt)"`; `git commit-tree ... -m "$(cat m.txt)"`;
+    - in PowerShell, a here-string message (`git commit -m @'...'@; git push origin main`);
+    - the company and `git tag v2` before one push: one `hook-active` line, `sub` `add`;
+    - a push with `-C` into the repository that has the hook, from one without it;
+    - `true; : && echo start;` before the company.
+  - Refused `words`: on the company, `-c user.name=x`, `GIT_AUTHOR_NAME=x` prefixed or exported
+    earlier, `> out.txt` (on `commit` and on `add`), `| sh`, `--output=x`, and an unseen word
+    (`git add "$f"`, `git commit $X`, `git tag $X`, `git commit-tree $X`, `-m x -- $X`,
+    `-a$X`); on the push, `> out.txt`, `| sh`, `--receive-pack=x`, `--receive-p=x`, `--exec=x`,
+    `--exe=x`, `GIT_TRACE=1` prefixed or exported earlier, `-c a.b=c`; and a `send-pack`.
+  - Refused `words`, the push not bare: `HOME=`, `XDG_CONFIG_HOME=` and `HOOK_POLICY_FILE=`
+    prefixed to it; `HOOK_POLICY_FILE` and `HOME` exported earlier; `HOME=/x;` as a statement;
+    `unset` and `set` earlier; `env -i`, `env HOME=`, `sudo` and `nohup` before it; the push in
+    `bash -c '...'`; in PowerShell, `$env:HOME = '...'` earlier on the line.
+  - Refused `words`, the hook file named on the line: `rm` of it, `: >` it, `cat` it, `rm -r` of
+    the hooks directory, `rm` by its absolute path; the push piped into `tee` of it, and into `tee`
+    of another file; in PowerShell, `Remove-Item` of it, and the push piped into `Tee-Object` of it.
+  - Refused, a directory change the guard does not follow: a bare `cd` and a `popd` before the
+    push, and a bare PowerShell `cd`, `words`; `cd ~` and `cd -`, as before with no fact (the
+    guard reads them into a directory whose level cannot be read).
+  - Refused `words`, the shape: `read HOME <<< /tmp/x`, `read -r HOME < /dev/null`,
+    `printf -v HOME %s /tmp/x`, `for HOME in /tmp/x; do :; done`, `mapfile -t HOME <<< /tmp/x`,
+    `(( HOME = 1 ))`, `let HOME=1` and `getopts a HOME` earlier on the line; `||` before the
+    push; a `{ ...; }` group; `echo x > out.txt`.
+  - Refused `words`, a directory change the shell may not make, from a clone without the hook
+    into the fixture: `(cd <fixture>);`, `cd <fixture> | cat;`, `false && cd <fixture>;`,
+    `test -d ../zz && cd <fixture>;`, `cd <fixture> &`, `cd <fixture>;`, and
+    `cd <fixture> && git status;` before the line.
+  - Refused `words`, a `$` form the shape does not pass: `"m$[HOME=1]"` on `commit -m`, on
+    `tag -m` and on `log --format` before the company, and inside `$(echo ...)`;
+    `"${x:HOME=3}"`, `"${x:0:HOME=2}"`, `"${x[HOME=4]}"`, `"${#x[HOME=4]}"` and
+    `"${x:=\$(rm -r .claude/hooks)}${x@P}"` as the message; a backslash-newline between `$` and
+    `[HOME=1]` (quoted and unquoted), before `{x:HOME=3}`, and before `{x:=...}` and `{x@P}`;
+    a backslash, two CRs and a newline inside a substitution (`"m$(echo x\` CR CR LF `)"`);
+    brace expansion building them: `m{$,}[HOME=1]`, `m{,$}[HOME=1]`, `{$,}{x:HOME=3}`,
+    `{$,}{x[HOME=4]}` and `{$,}{x:=...}{$,}{x@P}`. Allowed: `"m ${HOME}"` and `"$$"`.
+  - Refused `words`, a command in a substitution not on the short list: from a clone without
+    the hook, `git commit -m "$(cd <fixture>; echo m)"`, `"$(cd <fixture>)m"`,
+    `git log -1 --format="$(cd <fixture>)" &&` before the line, and `"${ cd <fixture>; echo m; }"`;
+    from the fixture, `$(printf '[core]...' >> .git/config; echo msg)`, `$(rm -r .claude/hooks;
+    echo msg)`, the same in backticks, `$(echo $(rm -r .claude/hooks))`, and in PowerShell
+    `$(Add-Content .git\config "..."; 'm')`. Allowed: `"$(echo $(cat m.txt))"` and
+    `"$(git rev-parse --short HEAD)"` as the message.
+  - PowerShell's pipe: allowed into `Select-Object -Last 3`; refused `words` into `cat`, `tail -3`
+    and `Select-Object -Skip 1`.
+  - Refused as before, with no fact: `checkout`, `pull` or `stash` beside the four; a fetch that
+    2(b)'s part 1 refuses (`git fetch origin a:b`) beside them, which keeps 2(b)'s refusal and
+    writes no pass line.
+  - Refused `state`:
+    - the hooks path unset, with and without the scan's `pre-push` under `.git/hooks`;
+    - a hooks path with no `pre-push`; a `pre-push` that is a directory;
+    - a text lacking `privacy-scan.js`, or `--pre-push`; a chain hook that names
+      `.claude/hooks/git/pre-push` only;
+    - a push with `-C` into a repository without the hook, from one that has it;
+    - a linked worktree whose top level lacks the hook file;
+    - off Windows, a `pre-push` with no execute bit (a `SKIP` on Windows).
+  - Refused `probe`: a `pre-push` over 64 KB; one holding a NUL byte.
+  - Refused as before, with no fact, the level: a bare repository pushed by `--git-dir` (no top
+    level, so its policy, and with it the level, cannot be read); the pushed repository strict
+    under a balanced session; its policy unparseable. Allowed: the pushed repository balanced
+    under a strict session.
+  - Other rules: `--no-verify` on the push, and `commit -n`, are rule 13's, with no pass line, at
+    balanced and broad; an outgoing commit with a hit is rule 20's `hits`; a first commit and its
+    push on one line is the scan's error.
+  - The log: the pass line's keys (`outcome`, `rule`, `test`, `sub`, `caller`, `dialect`, `hash`,
+    `session`, `toolUseId`; no fact, no path); a `state` refusal's `why` `subcommand`, `sub` `add`,
+    `fact` and `factWhy`; `words` and `probe` likewise; two pass lines with a fetch; one with two
+    words of the four. `--explain`: an allowed line's one `passed` entry, and with a fetch two; a
+    refusal's `fact` and `factWhy`; at strict, neither. `--denials` counts each `factWhy` apart, a
+    plain shared refusal apart, and the pass.
+  - The advice, at balanced and broad: each `factWhy` names its part and the line-of-its-own fix,
+    in place of "is not a read-only command"; the `state` sentence holds no `git config`; at
+    strict, today's sentence.
+- `HP1` and its cases, required (the amendment of 2026-12-15, before P10): `HP1` on this tree is
+  one `PASS`, `WARN` or `SKIP` line, never `FAIL`, with no path of the clone. In scratch trees
+  running `--only HP1` under a scratch home and global config: the policy `null` is `PASS`, with
+  the path unset and with another directory; the policy names a path and the clone has none:
+  `WARN ... is unset in this clone`, with the policy's value, the scan, 2(c) and the owner, counted
+  as a pass (1 passed, 0 failed); the clone sets the policy's value, relatively and by an absolute
+  path: `PASS`; another directory: `WARN ... names another directory`, holding neither the clone's
+  value nor its path; the value set in the global scope only: `PASS`; not a work tree, and a policy
+  that does not load: `SKIP`; a `HOOK_POLICY_FILE` naming another policy changes nothing; and the
+  clone's and the global config files are byte for byte what they were.
 - Tests 2(d) and 2(e), required, not examples (the amendment of 2026-12-11, before P5). Each
   fixture is a repository of its own, in the state its case names, with `main` checked out, pushed
   to `origin` and fetched, a tracked `tracked.txt` and `sub/inner.txt`, and `*.log` ignored. `<c>`
@@ -3190,6 +3509,7 @@ every level, is in section 1.
 | A machine | two owner files the scan reads (absent is empty) | the owner writes identity lines when wanted | any time | the scan's `--json` |
 | A worktree on an older base, after its main checkout set the key | nothing | nothing: its own `policy.json` has no key until it updates | n/a | n/a |
 | A tree that never updates | nothing | nothing | n/a | n/a |
+| A clone whose policy names `git.hooksPath` and whose `core.hooksPath` is unset or another directory (P10) | the harness's `HP1` | nothing; setting the path is the owner's choice per clone, and until then 2(c) is withheld there | its next harness run | `HP1` prints one `WARN` on every run, and each push report quotes it, until the path is set or the policy's value is cleared |
 
 ## 12. Evidence
 

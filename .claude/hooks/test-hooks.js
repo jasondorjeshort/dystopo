@@ -3494,7 +3494,8 @@ for (const [n, command, agent, cwd, want] of GP) {
     pv('PV18', PUSH, homeFwd, 20, { agent: null, extra: noNote });
     pv('PV19', 'git push nosuch main', homeFwd, 20, { extra: says('could not read what this push sends', 'nosuch (not a configured remote)') });
     const clean = pvRepo('clean', [line('a.txt', 'nothing personal')]);
-    pv('PV27a', 'git add -A && git commit -m x && git push', clean, 20, { agent: null, extra: says('The push shares its line with `git add -A`', 'add is not a read-only command') });
+    // At balanced (POL sets no level) test 2(c) is asked since P10, and this clone has no hooks path: its state sentence.
+    pv('PV27a', 'git add -A && git commit -m x && git push', clean, 20, { agent: null, extra: says('The push shares its line with `git add -A`', 'hooks path does not hold the scan') });
     pv('PV27b', 'git push', clean, 'allow', { agent: null });
 
     // PV20-PV22, PV32: the CLI and the pre-push hook.
@@ -4655,6 +4656,595 @@ for (const [n, command, agent, cwd, want] of GP) {
       fs.writeFileSync(path.join(uncHome, '.gitconfig'), '[safe]\n\tdirectory = *\n');
       pv('PV48r', 'git push origin wtu', { dir: wtu }, 20,
         { hooks: wsHooks, home: uncHome, label: 'worktree with a UNC gitdir, its policy edited', extra: both(says('a.txt:1 (email: '), lacks(ALONE)) });
+    }
+
+    // ---- ADR 0039 P10: test 2(c), the hook-active company (PV60 to PV79) ----
+    // Contract section 2(c), with its narrow rule for an unseen word of the four. Each case runs the guard on
+    // one line in a fixture clone (PV22's: a bare origin, nothing outgoing, core.hooksPath set to a directory
+    // holding the scan's pre-push, as git/pre-push is written), under a scratch policy at the session's level.
+    // "Allowed": allowed at balanced and broad with the pass lines named, and refused at strict as a shared line
+    // with no fact. "Refused": a rule 20 shared-line deny whose log line carries `fact` hook-active and
+    // `factWhy`, or neither where none is named. The cases that refuse with no fact, and strict, are guards.
+    // The wording of the advice is not promised: the PV72 cases read phrases, marked (phrase) in their labels.
+    {
+      const DIRM = Symbol('directory');
+      const HP_TEXT = fs.readFileSync(path.join(HOOKS, 'git', 'pre-push'), 'utf8');
+      const HP_LV = {};
+      for (const lv of ['strict', 'balanced', 'broad']) {
+        HP_LV[lv] = scratchPolicy(`hp-${lv}`, Object.assign({}, HATCHERY_POLICY,
+          { privacy: { allow: [], identities: [PV_ID] }, git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }) }));
+      }
+      const hpLogDir = path.join(scratch, 'hp-log');
+      fs.mkdirSync(hpLogDir, { recursive: true });
+      let hpN = 0;
+      const readJsonl = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (_) { return []; } };
+      const hpRun = (command, o) => {
+        const x = o || {};
+        const f = path.join(hpLogDir, `run-${++hpN}.jsonl`);
+        const input = { hook_event_name: 'PreToolUse', tool_name: x.tool || 'Bash', cwd: x.cwd, tool_input: { command }, session_id: 'sess-hp', tool_use_id: 'toolu_hp' };
+        const r = run('git-guard', JSON.stringify(input), envWith({ HOOK_POLICY_FILE: HP_LV[x.level || 'balanced'], HOME: guardHome, USERPROFILE: guardHome, HOOK_DENY_LOG: f }));
+        let raw = '';
+        try { raw = fs.readFileSync(f, 'utf8'); } catch (_) { /* no line written */ }
+        return { code: r.code, stdout: r.stdout, stderr: r.stderr, d: parseDecision(r.stdout), log: readJsonl(f), raw };
+      };
+      // Fixtures, built when a case first asks for one. o.path: the hooks directory (null: core.hooksPath unset);
+      // o.file: the text of its pre-push (null: no file; DIRM: a directory); o.abs: core.hooksPath as an absolute
+      // path; o.gitHook: a pre-push under .git/hooks; o.extra: [relative path, text] files; o.policy: a
+      // .claude/hooks/policy.json for the clone. Every fixture holds a lightweight tag v2 (the guard reads what a
+      // push of v2 sends, so it must exist when the line is read).
+      const made = new Map();
+      const hpFix = (name, o) => {
+        if (made.has(name)) return made.get(name);
+        const x = Object.assign({ path: '.claude/hooks/git', file: HP_TEXT, mode: 0o755 }, o || {});
+        const repo = pvRepo(`hp-${name}`, x.commits || []);
+        must(repo.dir, ['tag', 'v2']);
+        if (x.path !== null) {
+          const dir = path.join(repo.dir, ...x.path.split('/'));
+          fs.mkdirSync(dir, { recursive: true });
+          if (x.file === DIRM) fs.mkdirSync(path.join(dir, 'pre-push'));
+          else if (x.file !== null) { fs.writeFileSync(path.join(dir, 'pre-push'), x.file); fs.chmodSync(path.join(dir, 'pre-push'), x.mode); }
+          must(repo.dir, ['config', 'core.hooksPath', x.abs ? fwd(dir) : x.path]);
+        }
+        if (x.gitHook) {
+          const f = path.join(repo.dir, '.git', 'hooks', 'pre-push');
+          fs.writeFileSync(f, HP_TEXT);
+          fs.chmodSync(f, 0o755);
+        }
+        for (const [rel, text] of x.extra || []) {
+          const f = path.join(repo.dir, ...rel.split('/'));
+          fs.mkdirSync(path.dirname(f), { recursive: true });
+          fs.writeFileSync(f, text);
+        }
+        if (x.policy !== undefined) {
+          fs.mkdirSync(path.join(repo.dir, '.claude', 'hooks'), { recursive: true });
+          fs.writeFileSync(path.join(repo.dir, '.claude', 'hooks', 'policy.json'), x.policy);
+        }
+        made.set(name, repo);
+        return repo;
+      };
+      const hpCase = cliCase;
+      const COMPANY = 'git add a.txt && git commit -m x';
+      const HP_PUSH = 'git push origin main';
+      const hpLine = `${COMPANY} && ${HP_PUSH}`;
+      // The checks return null when they hold, else a sentence.
+      const sharedDeny = (r) => (r.code === 0 && r.d && r.d.decision === 'deny' && r.d.reason.startsWith(`git-guard: ${PREFIX[20]}: `) &&
+        r.d.reason.includes('The push shares its line with')) ? null : `expected a rule 20 shared-line deny; exit ${r.code}, stdout ${r.stdout.slice(0, 300)}, stderr ${r.stderr.slice(0, 200)}`;
+      const noPath = (r) => (r.raw.includes(path.basename(scratch)) || r.raw.includes('.claude/hooks/git') || r.raw.includes('pre-push')) ? `the log line holds a path: ${r.raw.trim()}` : null;
+      const noFact = (l) => (('fact' in l) || ('factWhy' in l)) ? `a fact on the line: ${JSON.stringify(l)}` : null;
+      // A refusal at strict: today's, with no fact and no pass line.
+      const strictKept = (command, o) => {
+        const r = hpRun(command, Object.assign({ level: 'strict' }, o));
+        return sharedDeny(r) || (r.log.length === 1 && r.log[0].outcome === 'refused' && r.log[0].test === 'shared' ? null : `strict: log ${JSON.stringify(r.log)}`) || noFact(r.log[0] || {});
+      };
+      // Allowed at balanced and broad with one hook-active pass line (sub o.sub) and the lines o.also names;
+      // refused at strict as today.
+      const hpAllowed = (command, o) => {
+        const x = o || {};
+        for (const level of ['balanced', 'broad']) {
+          const r = hpRun(command, { cwd: x.cwd, tool: x.tool, level });
+          if (!(r.code === 0 && r.stdout === '')) return `${level}: exit ${r.code}, stdout ${r.stdout.slice(0, 400)}`;
+          const hook = r.log.filter((l) => l.test === 'hook-active');
+          if (r.log.length !== 1 + (x.also || []).length || !r.log.every((l) => l.outcome === 'passed' && l.rule === 20)) return `${level}: log ${JSON.stringify(r.log)}`;
+          if (!(hook.length === 1 && hook[0].sub === x.sub)) return `${level}: hook-active lines ${JSON.stringify(hook)}, want one with sub ${x.sub}`;
+          if (x.dialect && hook[0].dialect !== x.dialect) return `${level}: dialect ${hook[0].dialect}`;
+          for (const t of x.also || []) if (!r.log.some((l) => l.test === t)) return `${level}: no ${t} line in ${JSON.stringify(r.log)}`;
+        }
+        return strictKept(command, { cwd: x.cwd, tool: x.tool }) || true;
+      };
+      // Refused as a rule 20 shared line at balanced and broad (and strict when o.strict): the log line carries
+      // fact hook-active and factWhy o.factWhy, or neither when o.factWhy is absent.
+      const hpRefused = (command, o) => {
+        const x = o || {};
+        for (const level of x.strict ? ['balanced', 'broad', 'strict'] : ['balanced', 'broad']) {
+          const r = hpRun(command, { cwd: x.cwd, tool: x.tool, level });
+          const m = sharedDeny(r);
+          if (m) return `${level}: ${m}`;
+          const l = r.log[0] || {};
+          if (!(r.log.length === 1 && l.outcome === 'refused' && l.rule === 20 && l.test === 'shared')) return `${level}: log ${JSON.stringify(r.log)}`;
+          const asked = level !== 'strict' && x.factWhy;
+          let f = null;
+          if (asked) f = l.fact === 'hook-active' && l.factWhy === x.factWhy ? null : `fact ${JSON.stringify(l.fact)}, factWhy ${JSON.stringify(l.factWhy)}; want hook-active, ${x.factWhy}`;
+          else f = noFact(l);
+          if (f) return `${level}: ${f}`;
+          const p = noPath(r);
+          if (p) return `${level}: ${p}`;
+        }
+        return true;
+      };
+      const allowedOk = () => hpFix('ok');
+      const D = () => fwd(allowedOk().dir);
+      const HD = (t) => `${t}\nEOF\n`;
+
+      // PV60: allowed, one hook-active pass line, refused at strict (a to r).
+      const A = [
+        ['a', 'bash, add and commit before the push', () => ({ cmd: hpLine, sub: 'add' })],
+        ['b', 'PowerShell, the same with ;', () => ({ cmd: 'git add a.txt; git commit -m x; git push origin main', tool: 'PowerShell', sub: 'add', dialect: 'powershell' })],
+        ['c', 'after cd <fixture> &&', () => ({ cmd: `cd ${D()} && ${hpLine}`, cwd: scratch, sub: 'add' })],
+        ['d', 'with -C <fixture> on each word', () => ({ cmd: `git -C ${D()} add a.txt && git -C ${D()} commit -m x && git -C ${D()} push origin main`, cwd: scratch, sub: 'add' })],
+        ['e', 'commit -m "$(cat m.txt)" and a bare push', () => ({ cmd: 'git commit -m "$(cat m.txt)" && git push', sub: 'commit' })],
+        ['f', 'commit -am, ; and the push piped to tail with 2>&1', () => ({ cmd: 'git commit -am x; git push 2>&1 | tail -3', sub: 'commit' })],
+        ['g', 'tag and a push of main and the tag', () => ({ cmd: 'git tag v2 && git push origin main v2', sub: 'tag' })],
+        ['h', 'commit-tree HEAD^{tree} -m x', () => ({ cmd: 'git commit-tree HEAD^{tree} -m x && git push origin main', sub: 'commit-tree' })],
+        ['i', 'a read-only status first, then add and commit', () => ({ cmd: `git status && ${hpLine}`, sub: 'add' })],
+        ['j', 'an absolute core.hooksPath', () => ({ cmd: hpLine, cwd: hpFix('abs', { abs: true }).dir, sub: 'add' })],
+        ['k', 'a fetch 2(b) accepts in front: two pass lines (fetch-readonly and hook-active)', () => ({ cmd: `git fetch origin && ${hpLine}`, sub: 'add', also: ['fetch-readonly'] })],
+        ['l', 'the heredoc message: commit -m "$(cat <<\'EOF\' ... EOF)" (a dropped option value)', () => ({ cmd: `git commit -m "$(cat <<'EOF'\nsubject\n\nbody\nEOF\n)" && git push origin main`, sub: 'commit' })],
+        ['m', 'tag -a v2 -m "$(cat <<\'EOF\' ... EOF)" (the row for tag -m)', () => ({ cmd: `git tag -a v2 -m "$(cat <<'EOF'\nrelease\nEOF\n)" && git push origin main v2`, sub: 'tag' })],
+        ['n', 'tag -a v2 --message="$(cat m.txt)" (the value of --name=value)', () => ({ cmd: 'git tag -a v2 --message="$(cat m.txt)" && git push origin main v2', sub: 'tag' })],
+        ['o', 'commit-tree HEAD^{tree} -m "$(cat m.txt)" (the row for commit-tree -m)', () => ({ cmd: 'git commit-tree HEAD^{tree} -m "$(cat m.txt)" && git push origin main', sub: 'commit-tree' })],
+        ['p', 'commit -F "$F" (a dropped option value)', () => ({ cmd: 'git commit -F "$F" && git push origin main', sub: 'commit' })],
+        ['q', 'add, commit and tag before one push: still one hook-active line', () => ({ cmd: `${COMPANY} && git tag v2 && git push origin main v2`, sub: 'add' })],
+        ['r', 'PowerShell, a here-string message (@\'...\'@, read as data) beside the push', () => ({ cmd: "git commit -m @'\nsubject\n\nbody\n'@; git push origin main", tool: 'PowerShell', sub: 'commit', dialect: 'powershell' })],
+      ];
+      for (const [k, label, build] of A) {
+        hpCase(`PV60${k}`, `2(c) ${label}: allowed at balanced and broad with one hook-active line, refused at strict as before`, () => {
+          const b = build();
+          return hpAllowed(b.cmd, { cwd: b.cwd || allowedOk().dir, tool: b.tool, sub: b.sub, also: b.also, dialect: b.dialect });
+        });
+      }
+
+      // PV61: refused `words` on the company (A1; the critic's rule for an unseen word).
+      const W1 = [
+        ['a', 'git -c user.name=x commit -m x && git push origin main', '-c on the company'],
+        ['b', 'GIT_AUTHOR_NAME=x git commit -m x && git push origin main', 'a GIT_ variable prefixed to the company'],
+        ['c', 'export GIT_AUTHOR_NAME=x; git commit -m x && git push origin main', 'a GIT_ variable exported earlier on the line'],
+        ['d', 'git commit -m x > out.txt && git push origin main', 'a redirection of the company'],
+        ['e', 'git add a.txt > out.txt && git commit -m x && git push origin main', 'a redirection of add'],
+        ['f', 'git commit -m x | sh && git push origin main', 'a pipe into sh from the company'],
+        ['g', 'git commit --output=x -m x && git push origin main', 'an option that writes a file (the list\'s option test)'],
+        ['h', 'git add "$f" && git commit -m x && git push origin main', 'add with an unseen word'],
+        ['i', 'git commit $X && git push origin main', 'commit with an unseen word of its own'],
+        ['j', 'git tag $X && git push origin main', 'tag with an unseen word'],
+        ['k', 'git commit-tree $X && git push origin main', 'commit-tree with an unseen word'],
+        ['l', 'git commit -m x -- $X && git push origin main', 'an unseen word after --'],
+        ['m', 'git commit -a$X -m x && git push origin main', 'an unseen word glued to an option'],
+      ];
+      W1.forEach(([k, cmd, label], i) => hpCase(`PV61${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words${i === 0 ? ', and at strict with no fact' : ''}`,
+        () => hpRefused(cmd, { cwd: allowedOk().dir, factWhy: 'words', strict: i === 0 })));
+
+      // PV62: refused `words` on the push, or a send-pack.
+      const W2 = [
+        ['a', `${COMPANY} && ${HP_PUSH} > out.txt`, 'the push redirected to a file'],
+        ['b', `${COMPANY} && git push --receive-pack=x origin main`, '--receive-pack=x'],
+        ['c', `${COMPANY} && git push --receive-p=x origin main`, '--receive-p= (an abbreviation)'],
+        ['d', `${COMPANY} && git push --exec=x origin main`, '--exec=x'],
+        ['e', `${COMPANY} && git push --exe=x origin main`, '--exe= (an abbreviation)'],
+        ['f', `${COMPANY} && GIT_TRACE=1 git push origin main`, 'a GIT_ variable prefixed to the push'],
+        ['g', `${COMPANY} && git -c a.b=c push origin main`, '-c on the push'],
+        ['h', `${COMPANY} && ${HP_PUSH} | sh`, 'the push piped into sh'],
+        ['i', `export GIT_TRACE=1; ${hpLine}`, 'a GIT_ variable exported earlier, before both'],
+      ];
+      W2.forEach(([k, cmd, label]) => hpCase(`PV62${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words`, () => hpRefused(cmd, { cwd: allowedOk().dir, factWhy: 'words' })));
+      hpCase('PV62j', '2(c) a send-pack is never passed by 2(c): refused at balanced and broad, factWhy words', () => {
+        const fx = allowedOk();
+        return hpRefused(`${COMPANY} && git send-pack ${fwd(`${fx.dir}-origin.git`)} main`, { cwd: fx.dir, factWhy: 'words' });
+      });
+
+      // PV63: a subcommand that is not of the four stays today's refusal, with no fact.
+      const W3 = [
+        ['a', 'git checkout main && git add a.txt && git commit -m x && git push origin main', 'checkout before the four'],
+        ['b', `${COMPANY} && git checkout main && ${HP_PUSH}`, 'checkout between them'],
+        ['c', `git pull && ${hpLine}`, 'pull before the four'],
+        ['d', `${COMPANY} && git stash && ${HP_PUSH}`, 'stash after them'],
+        ['e', `git add a.txt && git pull && ${HP_PUSH}`, 'pull beside add'],
+      ];
+      W3.forEach(([k, cmd, label], i) => hpCase(`PV63${k}`, `2(c) ${label}: refused as today with no fact, at balanced and broad${i === 0 ? ' and at strict' : ''}`,
+        () => hpRefused(cmd, { cwd: allowedOk().dir, strict: i === 0 })));
+      hpCase('PV63f', '2(c) a fetch that 2(b) refuses (a refspec) beside commit: still refused as a shared line at balanced and broad, no pass line', () => {
+        for (const level of ['balanced', 'broad']) {
+          const r = hpRun(`git fetch origin a:b && ${hpLine}`, { cwd: allowedOk().dir, level });
+          const m = sharedDeny(r);
+          if (m) return `${level}: ${m}`;
+          if (r.log.some((l) => l.outcome === 'passed')) return `${level}: a pass line ${JSON.stringify(r.log)}`;
+        }
+        return true;
+      });
+
+      // PV64: refused `state` (the pushed repository's own state).
+      const textOf = (t) => `#!/bin/sh\n${t}\n`;
+      const STATE = [
+        ['a', 'core.hooksPath unset, nothing under .git/hooks', () => hpFix('unset', { path: null })],
+        ['b', 'core.hooksPath unset, a pre-push under .git/hooks (the scan\'s text, executable)', () => hpFix('unset-hook', { path: null, gitHook: true })],
+        ['c', 'a hooks path with no pre-push in it', () => hpFix('nofile', { file: null })],
+        ['d', 'a pre-push that is a directory', () => hpFix('isdir', { file: DIRM })],
+        ['e', 'a pre-push that holds --pre-push but not privacy-scan.js', () => hpFix('noscan', { file: textOf('exec node x/other.js --pre-push "$1" "$2"') })],
+        ['f', 'a pre-push that holds privacy-scan.js but not --pre-push', () => hpFix('noflag', { file: textOf('exec node x/privacy-scan.js "$1" "$2"') })],
+        ['g', 'a chain hook that names .claude/hooks/git/pre-push only', () => hpFix('chain', { path: '.githooks', file: textOf('exec .claude/hooks/git/pre-push "$@"'),
+          extra: [['.claude/hooks/git/pre-push', HP_TEXT]] })],
+      ];
+      for (const [k, label, fix] of STATE) {
+        hpCase(`PV64${k}`, `2(c) ${label}: refused at balanced and broad, factWhy state${k === 'a' ? ', and at strict with no fact' : ''}`,
+          () => hpRefused(hpLine, { cwd: fix().dir, factWhy: 'state', strict: k === 'a' }));
+      }
+      hpCase('PV64h', '2(c) a push with -C into a repository without the hook, from one that has it: refused at balanced and broad, factWhy state', () => {
+        const to = hpFix('unset', { path: null });
+        return hpRefused(`${COMPANY} && git -C ${fwd(to.dir)} push origin main`, { cwd: allowedOk().dir, factWhy: 'state' });
+      });
+      hpCase('PV64i', '2(c) the reverse (a push with -C into the repository that has the hook, from one without): allowed with one hook-active line', () =>
+        hpAllowed(`${COMPANY} && git -C ${D()} push origin main`, { cwd: hpFix('unset', { path: null }).dir, sub: 'add' }));
+      hpCase('PV64j', '2(c) a linked worktree whose branch lacks the file (the hook files are untracked): refused at balanced and broad, factWhy state', () => {
+        const fx = hpFix('wt-main');
+        const wt = `${fx.dir}-wt`;
+        if (!fs.existsSync(wt)) must(fx.dir, ['worktree', 'add', '-q', '-b', 'wt', wt]);
+        return hpRefused(`${COMPANY} && git push origin wt`, { cwd: wt, factWhy: 'state' });
+      });
+      if (process.platform === 'win32') { if (selected('PV64k')) skipCase('PV64k', 'a pre-push with no execute bit is ignored by git off Windows only'); }
+      else {
+        hpCase('PV64k', '2(c) a pre-push with no execute bit (git ignores it): refused at balanced and broad, factWhy state', () =>
+          hpRefused(hpLine, { cwd: hpFix('noexec', { mode: 0o644 }).dir, factWhy: 'state' }));
+      }
+
+      // PV65: the pushed repository's level (as 2(b) reads it).
+      const lvPolicy = (lv) => JSON.stringify({ git: { refusals: lv } });
+      hpCase('PV65a', '2(c) the pushed repository at strict under a balanced session: refused as a shared line with no fact', () => {
+        const fx = hpFix('lv-strict', { policy: lvPolicy('strict') });
+        const r = hpRun(hpLine, { cwd: fx.dir, level: 'balanced' });
+        return sharedDeny(r) || noFact(r.log[0] || {}) || (r.log.some((l) => l.outcome === 'passed') ? 'a pass line' : true);
+      });
+      hpCase('PV65b', '2(c) the pushed repository at balanced under a strict session: allowed with one hook-active line', () => {
+        const fx = hpFix('lv-balanced', { policy: lvPolicy('balanced') });
+        const r = hpRun(hpLine, { cwd: fx.dir, level: 'strict' });
+        const hook = r.log.filter((l) => l.test === 'hook-active' && l.outcome === 'passed');
+        return (r.code === 0 && r.stdout === '' && r.log.length === 1 && hook.length === 1) || `exit ${r.code}, stdout ${r.stdout.slice(0, 300)}, log ${JSON.stringify(r.log)}`;
+      });
+      hpCase('PV65c', '2(c) a pushed repository whose policy file cannot be read (the level is unknown): the refusal stands with no fact', () => {
+        const fx = hpFix('lv-bad', { policy: '{not json' });
+        const r = hpRun(hpLine, { cwd: fx.dir, level: 'balanced' });
+        return (r.d && r.d.decision === 'deny' && r.log.length === 1 && r.log[0].outcome === 'refused' && !r.log.some((l) => l.test === 'hook-active') && !('fact' in r.log[0])) ||
+          `exit ${r.code}, stdout ${r.stdout.slice(0, 300)}, log ${JSON.stringify(r.log)}`;
+      });
+
+      // PV66: refused `probe`.
+      // A repository with no top level: its level cannot be read (privacyFor), so the refusal is today's, with no fact.
+      hpCase('PV66a', '2(c) a bare repository pushed by --git-dir (no top level, so no level to read): refused at balanced and broad as before, with no fact', () => {
+        const fx = hpFix('bare-src');
+        const bare = `${fx.dir}-origin.git`;
+        must(bare, ['config', 'core.hooksPath', fwd(path.join(fx.dir, '.claude', 'hooks', 'git'))]);
+        return hpRefused(`${COMPANY} && git --git-dir=${fwd(bare)} push origin main`, { cwd: fx.dir });
+      });
+      hpCase('PV66b', '2(c) a pre-push over 64 KB: refused at balanced and broad, factWhy probe', () =>
+        hpRefused(hpLine, { cwd: hpFix('big', { file: `${HP_TEXT}#${'x'.repeat(66000)}\n` }).dir, factWhy: 'probe' }));
+      hpCase('PV66c', '2(c) a pre-push holding a NUL byte: refused at balanced and broad, factWhy probe', () =>
+        hpRefused(hpLine, { cwd: hpFix('nul', { file: `${HP_TEXT}\u0000\n` }).dir, factWhy: 'probe' }));
+
+      // PV67: the other rules still decide.
+      const denyBy = (r, rule, text) => (r.code === 0 && r.d && r.d.decision === 'deny' && r.d.reason.startsWith(`git-guard: ${text}: `)) ? null : `expected a rule ${rule} deny; exit ${r.code}, stdout ${r.stdout.slice(0, 300)}`;
+      for (const level of ['balanced', 'broad']) {
+        hpCase(`PV67${level === 'balanced' ? 'a' : 'b'}`, `2(c) ${level}: --no-verify on the push is rule 13's, with no pass line`, () => {
+          const r = hpRun(`git commit -m x && ${HP_PUSH.replace('push', 'push --no-verify')}`, { cwd: allowedOk().dir, level });
+          return denyBy(r, 13, PREFIX[13]) || (r.log.some((l) => l.outcome === 'passed') ? `a pass line ${JSON.stringify(r.log)}` : (r.log.length === 1 && r.log[0].rule === 13 ? true : `log ${JSON.stringify(r.log)}`));
+        });
+        hpCase(`PV67${level === 'balanced' ? 'c' : 'd'}`, `2(c) ${level}: commit -n beside the push is rule 13's, with no pass line`, () => {
+          const r = hpRun(`git commit -n -m x && ${HP_PUSH}`, { cwd: allowedOk().dir, level });
+          return denyBy(r, 13, PREFIX[13]) || (r.log.some((l) => l.outcome === 'passed') ? `a pass line ${JSON.stringify(r.log)}` : true);
+        });
+      }
+      hpCase('PV67e', '2(c) an outgoing commit with a hit: rule 20\'s hits (not the shared line), no pass line, at balanced and broad', () => {
+        const fx = hpFix('hits', { commits: [line('docs/a.md', `see C:/${U}/${SEG}/proj`)] });
+        for (const level of ['balanced', 'broad']) {
+          const r = hpRun(hpLine, { cwd: fx.dir, level });
+          const m = denyBy(r, 20, PREFIX[20]);
+          if (m) return `${level}: ${m}`;
+          if (r.d.reason.includes('shares its line') || !r.d.reason.includes('docs/a.md:1 (home: ')) return `${level}: reason ${r.d.reason.slice(0, 300)}`;
+          if (!(r.log.length === 1 && r.log[0].test === 'hits')) return `${level}: log ${JSON.stringify(r.log)}`;
+        }
+        return true;
+      });
+      hpCase('PV67f', '2(c) a first commit and its push on one line: the scan\'s own error (cannot read the outgoing commits), no pass line, at balanced and broad', () => {
+        const dir = path.join(scratch, 'pv-hp-fresh');
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+          must(scratch, ['init', '-q', '--bare', `${dir}-origin.git`]);
+          must(dir, ['init', '-q']);
+          must(dir, ['checkout', '-q', '-b', 'main']);
+          must(dir, ['remote', 'add', 'origin', `${dir}-origin.git`]);
+          fs.mkdirSync(path.join(dir, '.claude', 'hooks', 'git'), { recursive: true });
+          fs.writeFileSync(path.join(dir, '.claude', 'hooks', 'git', 'pre-push'), HP_TEXT);
+          fs.chmodSync(path.join(dir, '.claude', 'hooks', 'git', 'pre-push'), 0o755);
+          must(dir, ['config', 'core.hooksPath', '.claude/hooks/git']);
+        }
+        for (const level of ['balanced', 'broad']) {
+          const r = hpRun(`${COMPANY} && git push -u origin main`, { cwd: dir, level });
+          const m = denyBy(r, 20, SCAN_ERROR);
+          if (m) return `${level}: ${m}`;
+          if (!(r.log.length === 1 && r.log[0].test === 'error' && r.log[0].outcome === 'refused')) return `${level}: log ${JSON.stringify(r.log)}`;
+        }
+        return true;
+      });
+
+      // PV69: the log (contract section 7, A4).
+      hpCase('PV69a', '2(c) the pass line: outcome passed, rule 20, test hook-active, the first accepted company word as sub, caller, dialect, hash, session and toolUseId; no fact keys, no path', () => {
+        const r = hpRun(hpLine, { cwd: allowedOk().dir, level: 'balanced' });
+        const l = r.log[0] || {};
+        return (r.code === 0 && r.stdout === '' && r.log.length === 1 && l.outcome === 'passed' && l.rule === 20 && l.test === 'hook-active' && l.sub === 'add' &&
+          l.caller === 'main' && l.dialect === 'bash' && /^[0-9a-f]{16}$/.test(l.hash) && l.session === 'sess-hp' && l.toolUseId === 'toolu_hp' &&
+          !('fact' in l) && !('factWhy' in l) && noPath(r) === null) || `exit ${r.code}, log ${JSON.stringify(r.log)}`;
+      });
+      hpCase('PV69b', '2(c) a state refusal\'s log line: outcome refused, rule 20, test shared, why subcommand, fact hook-active, factWhy state; no path, no hooks path value', () => {
+        const r = hpRun(hpLine, { cwd: hpFix('unset', { path: null }).dir, level: 'balanced' });
+        const l = r.log[0] || {};
+        return (r.log.length === 1 && l.outcome === 'refused' && l.rule === 20 && l.test === 'shared' && l.why === 'subcommand' && l.fact === 'hook-active' && l.factWhy === 'state' &&
+          noPath(r) === null) || `log ${JSON.stringify(r.log)}`;
+      });
+      hpCase('PV69c', '2(c) a words refusal\'s log line carries factWhy words and a probe refusal\'s carries probe', () => {
+        const w = hpRun('git -c user.name=x commit -m x && git push origin main', { cwd: allowedOk().dir, level: 'balanced' }).log[0] || {};
+        const p = hpRun(hpLine, { cwd: hpFix('big', { file: `${HP_TEXT}#${'x'.repeat(66000)}\n` }).dir, level: 'balanced' }).log[0] || {};
+        return (w.fact === 'hook-active' && w.factWhy === 'words' && p.fact === 'hook-active' && p.factWhy === 'probe') || `words ${JSON.stringify(w)}, probe ${JSON.stringify(p)}`;
+      });
+      hpCase('PV69d', '2(c) with a fetch in front: two pass lines, hook-active and fetch-readonly, both rule 20', () => {
+        const r = hpRun(`git fetch origin && ${hpLine}`, { cwd: allowedOk().dir, level: 'balanced' });
+        const tests = r.log.map((l) => l.test).sort().join(',');
+        return (r.code === 0 && r.stdout === '' && r.log.length === 2 && tests === 'fetch-readonly,hook-active' && r.log.every((l) => l.outcome === 'passed' && l.rule === 20)) || `exit ${r.code}, log ${JSON.stringify(r.log)}`;
+      });
+      hpCase('PV69e', '2(c) two company words of the four write one hook-active line, not two', () => {
+        const r = hpRun(hpLine, { cwd: allowedOk().dir, level: 'balanced' });
+        return (r.log.filter((l) => l.test === 'hook-active').length === 1) || `log ${JSON.stringify(r.log)}`;
+      });
+
+      // PV70: --explain.
+      const hpExplain = (command, level, cwd) => {
+        const f = path.join(hpLogDir, `explain-${++hpN}.jsonl`);
+        const r = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--explain', command, '--cwd', cwd], { encoding: 'utf8', timeout: 30000, input: 'not read',
+          env: envWith({ HOOK_POLICY_FILE: HP_LV[level], HOME: guardHome, USERPROFILE: guardHome, HOOK_DENY_LOG: f }) });
+        let j = null;
+        try { j = JSON.parse(r.stdout || ''); } catch (_) { j = null; }
+        return { status: r.status, j, out: `${r.stdout} ${r.stderr}`, wrote: fs.existsSync(f) };
+      };
+      hpCase('PV70a', '2(c) --explain on an allowed line at balanced: allow, one passed entry (rule 20, test hook-active), no log line written', () => {
+        const e = hpExplain(hpLine, 'balanced', allowedOk().dir);
+        const p = e.j && Array.isArray(e.j.passed) ? e.j.passed : [];
+        return (e.status === 0 && e.j && e.j.decision === 'allow' && p.length === 1 && p[0].test === 'hook-active' && p[0].rule === 20 && !e.wrote) || `exit ${e.status}: ${e.out}`;
+      });
+      hpCase('PV70b', '2(c) --explain with a fetch in front prints both passed entries', () => {
+        const e = hpExplain(`git fetch origin && ${hpLine}`, 'balanced', allowedOk().dir);
+        const t = e.j && Array.isArray(e.j.passed) ? e.j.passed.map((p) => p.test).sort().join(',') : '';
+        return (e.status === 0 && e.j && e.j.decision === 'allow' && t === 'fetch-readonly,hook-active') || `exit ${e.status}: ${e.out}`;
+      });
+      hpCase('PV70c', '2(c) --explain on a refused line prints decision deny, rule 20, test shared, fact hook-active and factWhy state', () => {
+        const e = hpExplain(hpLine, 'balanced', hpFix('unset', { path: null }).dir);
+        return (e.status === 0 && e.j && e.j.decision === 'deny' && e.j.rule === 20 && e.j.test === 'shared' && e.j.fact === 'hook-active' && e.j.factWhy === 'state') || `exit ${e.status}: ${e.out}`;
+      });
+      hpCase('PV70d', '2(c) --explain on the same line at strict: deny, test shared, no fact', () => {
+        const e = hpExplain(hpLine, 'strict', allowedOk().dir);
+        return (e.status === 0 && e.j && e.j.decision === 'deny' && e.j.test === 'shared' && !('fact' in e.j) && !('factWhy' in e.j)) || `exit ${e.status}: ${e.out}`;
+      });
+
+      // PV71: --denials counts a fact refusal under its own key (the key's wording is not promised: a count line
+      // holding the outcome, rule 20, shared, hook-active and the factWhy).
+      hpCase('PV71a', '2(c) --denials (phrase): refusals with fact hook-active are counted apart by factWhy, apart from a plain shared refusal, and the pass is counted', () => {
+        const f = path.join(hpLogDir, 'denials.jsonl');
+        const at = (m) => new Date(Date.now() - m * 60000).toISOString();
+        const base = { hook: 'git-guard', rule: 20, test: 'shared', why: 'subcommand', sub: 'add', outcome: 'refused', caller: 'main', dialect: 'bash' };
+        const lines = [
+          Object.assign({ t: at(50), hash: '00000000000000d1', fact: 'hook-active', factWhy: 'state' }, base),
+          Object.assign({ t: at(40), hash: '00000000000000d2', fact: 'hook-active', factWhy: 'state' }, base),
+          Object.assign({ t: at(30), hash: '00000000000000d3', fact: 'hook-active', factWhy: 'words' }, base),
+          Object.assign({ t: at(20), hash: '00000000000000d4' }, base),
+          Object.assign({ t: at(10), hash: '00000000000000d5', rule: 20, test: 'hook-active', outcome: 'passed' }, { hook: 'git-guard', sub: 'add', caller: 'main', dialect: 'bash' }),
+        ];
+        fs.writeFileSync(f, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
+        const r = spawnSync(NODE, [path.join(HOOKS, 'git-guard.js'), '--denials'], { encoding: 'utf8', timeout: 30000, env: envWith({ HOOK_DENY_LOG: f, HOME: guardHome, USERPROFILE: guardHome }) });
+        const counts = (r.stdout || '').split('\n').filter((l) => /^\s*\d+\s{2}/.test(l));
+        const state = counts.find((l) => /refused/.test(l) && /rule 20/.test(l) && /hook-active/.test(l) && /state/.test(l));
+        const words = counts.find((l) => /refused/.test(l) && /rule 20/.test(l) && /hook-active/.test(l) && /words/.test(l));
+        const plain = counts.find((l) => /refused/.test(l) && /rule 20/.test(l) && /shared/.test(l) && !/hook-active/.test(l));
+        const passed = counts.find((l) => /passed/.test(l) && /rule 20/.test(l) && /hook-active/.test(l));
+        return (r.status === 0 && (r.stdout || '').startsWith('git-guard: 4 denials and 1 passes') && state && /^\s*2\s/.test(state) && words && /^\s*1\s/.test(words) &&
+          plain && /^\s*1\s/.test(plain) && passed && /^\s*1\s/.test(passed)) || `exit ${r.status}: ${r.stdout}`;
+      });
+
+      // PV72: the advice (phrase). In place of "<sub> is not a read-only command", at balanced and broad.
+      const OLD_SENTENCE = 'is not a read-only command';
+      const advice = (command, cwd, level) => { const r = hpRun(command, { cwd, level }); return { r, text: r.d && typeof r.d.reason === 'string' ? r.d.reason : '' }; };
+      const adviceCase = (id, label, command, fix, extra) => hpCase(id, `2(c) advice (phrase), ${label}: names the part, not "${OLD_SENTENCE}", and the run-on-its-own line fix, at balanced and broad`, () => {
+        for (const level of ['balanced', 'broad']) {
+          const { r, text } = advice(command, fix().dir, level);
+          if (sharedDeny(r)) return `${level}: ${sharedDeny(r)}`;
+          if (text.includes(OLD_SENTENCE)) return `${level}: still says "${OLD_SENTENCE}": ${text.slice(0, 300)}`;
+          if (!/line of its own/.test(text)) return `${level}: no "line of its own": ${text.slice(0, 300)}`;
+          const e = extra(text);
+          if (e) return `${level}: ${e}: ${text.slice(0, 400)}`;
+        }
+        return true;
+      });
+      adviceCase('PV72a', 'words on the company', 'git -c user.name=x commit -m x && git push origin main', allowedOk,
+        (t) => (/option|variable|redirect|pipe/i.test(t) ? null : 'does not name an option, variable, redirection or pipe'));
+      adviceCase('PV72b', 'words on the push', `${COMPANY} && git push --receive-pack=x origin main`, allowedOk,
+        (t) => (/push/i.test(t) && /option|variable|redirect|pipe|receive-pack/i.test(t) ? null : 'does not name the push\'s option'));
+      adviceCase('PV72c', 'state', hpLine, () => hpFix('unset', { path: null }),
+        (t) => (/git config/.test(t) ? 'names git config' : (/hook/i.test(t) && /scan/i.test(t) ? null : 'does not say the clone\'s hooks path lacks the scan\'s pre-push')));
+      adviceCase('PV72d', 'probe', hpLine, () => hpFix('big', { file: `${HP_TEXT}#${'x'.repeat(66000)}\n` }),
+        (t) => (/read|could not/i.test(t) ? null : 'does not say git or the hook file could not be read'));
+      hpCase('PV72e', '2(c) advice at strict keeps today\'s sentence ("add is not a read-only command")', () => {
+        const { r, text } = advice(hpLine, allowedOk().dir, 'strict');
+        return (sharedDeny(r) === null && text.includes(`add ${OLD_SENTENCE}`)) || text.slice(0, 300);
+      });
+      adviceCase('PV72f', 'words, a variable on the push', `${COMPANY} && HOME=/tmp/elsewhere git push origin main`, allowedOk,
+        (t) => (/bare git push/.test(t) && /variable/.test(t) ? null : 'does not say the push passes only bare, or name the variable'));
+
+      // PV73: the push passes 2(c) only as a bare git push word: a variable of any name
+      // prefixed to it, any word before its git word, a push in held text, or a command anywhere on the line that
+      // sets the environment refuses `words`. Each can change the config git reads (which hooks path) or the
+      // policy and owner files the hook's scan reads.
+      const W4 = [
+        ['a', `${COMPANY} && HOME=/tmp/elsewhere git push origin main`, 'HOME= prefixed to the push'],
+        ['b', `${COMPANY} && XDG_CONFIG_HOME=/tmp/x git push origin main`, 'XDG_CONFIG_HOME= prefixed to the push'],
+        ['c', `${COMPANY} && HOOK_POLICY_FILE=/tmp/lax.json git push origin main`, 'HOOK_POLICY_FILE= prefixed to the push'],
+        ['d', `export HOOK_POLICY_FILE=/tmp/lax.json; ${hpLine}`, 'HOOK_POLICY_FILE exported earlier on the line'],
+        ['e', `${COMPANY} && env -i git push origin main`, 'env -i before the push'],
+        ['f', `${COMPANY} && env HOME=/tmp/x git push origin main`, 'env HOME= before the push'],
+        ['g', `${COMPANY} && sudo git push origin main`, 'sudo before the push'],
+        ['h', `${COMPANY} && nohup git push origin main`, 'nohup before the push'],
+        ['i', `export HOME=/tmp/x; ${hpLine}`, 'HOME exported earlier on the line'],
+        ['j', `HOME=/tmp/x; ${hpLine}`, 'a statement that assigns HOME (an exported variable) earlier on the line'],
+        ['k', `unset XDG_CONFIG_HOME; ${hpLine}`, 'unset earlier on the line'],
+        ['l', `set -a; ${hpLine}`, 'set earlier on the line'],
+        ['m', `${COMPANY} && bash -c 'git push origin main'`, 'the push in held text'],
+      ];
+      W4.forEach(([k, cmd, label]) => hpCase(`PV73${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words`, () => hpRefused(cmd, { cwd: allowedOk().dir, factWhy: 'words' })));
+      hpCase('PV73n', '2(c) PowerShell, $env:HOME assigned earlier on the line: refused at balanced and broad, factWhy words', () =>
+        hpRefused("$env:HOME = 'C:\\x'; git add a.txt; git commit -m x; git push origin main", { cwd: allowedOk().dir, tool: 'PowerShell', factWhy: 'words' }));
+
+      // PV74: a word on the line, or a redirection's target, that names a path in this clone's hooks path refuses
+      // `words` (the hook file the guard read could change before the push runs it); so does a push piped into a
+      // command that writes a file.
+      const W5 = [
+        ['a', `rm .claude/hooks/git/pre-push; ${hpLine}`, 'rm of the hook file'],
+        ['b', `: > .claude/hooks/git/pre-push; ${hpLine}`, 'the hook file emptied by a redirection'],
+        ['c', `${hpLine} | tee .claude/hooks/git/pre-push`, 'the push piped into tee of the hook file'],
+        ['d', `${hpLine} | tee out.txt`, 'the push piped into tee of another file'],
+        ['e', `cat .claude/hooks/git/pre-push && ${hpLine}`, 'any word naming the hook file'],
+        ['f', `rm -r .claude/hooks/git && ${hpLine}`, 'the hooks directory itself'],
+      ];
+      W5.forEach(([k, cmd, label]) => hpCase(`PV74${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words`, () => hpRefused(cmd, { cwd: allowedOk().dir, factWhy: 'words' })));
+      hpCase('PV74g', '2(c) the hook file by its absolute path: refused at balanced and broad, factWhy words', () =>
+        hpRefused(`rm ${D()}/.claude/hooks/git/pre-push; ${hpLine}`, { cwd: allowedOk().dir, factWhy: 'words' }));
+      hpCase('PV74h', '2(c) PowerShell, Remove-Item of the hook file: refused at balanced and broad, factWhy words', () =>
+        hpRefused('Remove-Item .claude\\hooks\\git\\pre-push; git add a.txt; git commit -m x; git push origin main', { cwd: allowedOk().dir, tool: 'PowerShell', factWhy: 'words' }));
+      hpCase('PV74i', '2(c) PowerShell, the push piped into Tee-Object of the hook file: refused at balanced and broad, factWhy words', () =>
+        hpRefused('git add a.txt; git commit -m x; git push origin main | Tee-Object -FilePath .claude\\hooks\\git\\pre-push', { cwd: allowedOk().dir, tool: 'PowerShell', factWhy: 'words' }));
+
+      // PV75: a directory change the guard does not follow (cd or pushd with no directory, -, ~, popd) refuses 2(c).
+      // A bare cd and popd keep the fixture's directory as the guard reads it, so 2(c) is asked and refuses `words`;
+      // cd ~ and cd - move the guard's reading to a directory whose level cannot be read: today's refusal, no fact.
+      hpCase('PV75a', '2(c) a bare cd before the push: refused at balanced and broad, factWhy words', () =>
+        hpRefused(`${COMPANY} && cd && git push origin main`, { cwd: allowedOk().dir, factWhy: 'words' }));
+      hpCase('PV75b', '2(c) popd before the push: refused at balanced and broad, factWhy words', () =>
+        hpRefused(`popd; ${hpLine}`, { cwd: allowedOk().dir, factWhy: 'words' }));
+      hpCase('PV75c', '2(c) PowerShell, a bare cd before the push: refused at balanced and broad, factWhy words', () =>
+        hpRefused('git add a.txt; git commit -m x; cd; git push origin main', { cwd: allowedOk().dir, tool: 'PowerShell', factWhy: 'words' }));
+      hpCase('PV75d', '2(c) cd ~ before the push: refused at balanced and broad, never passed (no fact: the level there cannot be read)', () =>
+        hpRefused(`${COMPANY} && cd ~ && git push origin main`, { cwd: allowedOk().dir }));
+      hpCase('PV75e', '2(c) cd - before the push: refused at balanced and broad, never passed (no fact: the level there cannot be read)', () =>
+        hpRefused(`${COMPANY} && cd - && git push origin main`, { cwd: allowedOk().dir }));
+
+      // PV76: the line's shape. 2(c) reads a line only as git words, directory changes joined by && to the push,
+      // and true, :, echo or printf, joined by && or ;; any other command or form refuses `words`. These assign
+      // an exported variable (HOME) by a builtin, so the push would run with another HOME.
+      const W6 = [
+        ['a', `read HOME <<< /tmp/x; ${hpLine}`, 'read HOME <<<'],
+        ['b', `read -r HOME < /dev/null; ${hpLine}`, 'read -r HOME'],
+        ['c', `printf -v HOME %s /tmp/x; ${hpLine}`, 'printf -v HOME'],
+        ['d', `for HOME in /tmp/x; do :; done; ${hpLine}`, 'for HOME in ...'],
+        ['e', `mapfile -t HOME <<< /tmp/x; ${hpLine}`, 'mapfile'],
+        ['f', `(( HOME = 1 )); ${hpLine}`, '(( HOME = 1 ))'],
+        ['g', `let HOME=1; ${hpLine}`, 'let HOME=1'],
+        ['h', `getopts a HOME; ${hpLine}`, 'getopts a HOME'],
+        ['i', `${COMPANY} || ${HP_PUSH}`, '|| before the push'],
+        ['j', `{ ${COMPANY}; } && ${HP_PUSH}`, 'a brace group'],
+        ['k', `echo x > out.txt; ${hpLine}`, 'echo with a redirection'],
+      ];
+      W6.forEach(([k, cmd, label]) => hpCase(`PV76${k}`, `2(c) ${label} on the line: refused at balanced and broad, factWhy words`, () => hpRefused(cmd, { cwd: allowedOk().dir, factWhy: 'words' })));
+      hpCase('PV76l', '2(c) true, : and echo on the line, joined by ; and &&: allowed with one hook-active line', () =>
+        hpAllowed(`true; : && echo start; ${hpLine}`, { cwd: allowedOk().dir, sub: 'add' }));
+      adviceCase('PV76m', 'the shape', `let HOME=1; ${hpLine}`, allowedOk,
+        (t) => (/does not read/.test(t) ? null : 'does not say the line holds a form the test does not read'));
+
+      // PV77: a directory change the shell may not make. From a clone without the hook, each line below moves the
+      // guard's reading into the fixture that has it while the shell stays put (a subshell, a pipe, a failed &&,
+      // a background job, a cd followed by ;): 2(c) follows a directory change only when it is joined by && to
+      // every command up to the push, so each refuses `words`.
+      const NOHOOK = () => hpFix('unset', { path: null });
+      const W7 = [
+        ['a', () => `(cd ${D()}); ${hpLine}`, 'a cd in a subshell'],
+        ['b', () => `cd ${D()} | cat; ${hpLine}`, 'a cd piped into cat'],
+        ['c', () => `false && cd ${D()}; ${hpLine}`, 'a cd after a failed &&'],
+        ['d', () => `test -d ../zz && cd ${D()}; ${hpLine}`, 'a cd after test -d &&'],
+        ['e', () => `cd ${D()} & ${hpLine}`, 'a cd in the background'],
+        ['f', () => `cd ${D()}; ${hpLine}`, 'a cd followed by ;'],
+        ['g', () => `cd ${D()} && git status; ${hpLine}`, 'a cd joined by && to a command, then ; before the push'],
+      ];
+      W7.forEach(([k, cmd, label]) => hpCase(`PV77${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words`, () => hpRefused(cmd(), { cwd: NOHOOK().dir, factWhy: 'words' })));
+
+      // PV78: a command in a substitution of a git word runs before the push, so 2(c) reads it too: only cat,
+      // echo, printf without -v and a read-only git word pass, with no redirection out (a nested substitution by
+      // the same rule). A cd in a Bash substitution moves nothing, and the guard no longer reads it as moving.
+      // a to c run from a clone without the hook, naming the fixture that has it; the rest from the fixture.
+      const W8 = [
+        ['a', () => `git commit -m "$(cd ${D()}; echo m)" && ${HP_PUSH}`, NOHOOK, 'a cd and echo in the message\'s substitution'],
+        ['b', () => `git commit -m "$(cd ${D()})m" && ${HP_PUSH}`, NOHOOK, 'a cd in the message\'s substitution'],
+        ['c', () => `git log -1 --format="$(cd ${D()})" && git commit -am x && ${HP_PUSH}`, NOHOOK, 'a cd in a read-only word\'s substitution'],
+        ['d', () => `git commit -m "$(printf '[core]\\n\\thooksPath = /nowhere\\n' >> .git/config; echo msg)" && ${HP_PUSH}`, allowedOk, 'printf >> .git/config in the substitution'],
+        ['e', () => `git commit -m "$(rm -r .claude/hooks; echo msg)" && ${HP_PUSH}`, allowedOk, 'rm -r of the hooks parent in the substitution'],
+        ['f', () => `git commit -m "\`rm -r .claude/hooks; echo msg\`" && ${HP_PUSH}`, allowedOk, 'the same in backticks'],
+        ['g', () => `git commit -m "$(echo $(rm -r .claude/hooks))" && ${HP_PUSH}`, allowedOk, 'rm in a substitution inside the substitution'],
+        ['h', () => `git commit -m "\${ cd ${D()}; echo m; }" && ${HP_PUSH}`, NOHOOK, 'a cd in \${ ...; } (runs in the shell itself)'],
+      ];
+      W8.forEach(([k, cmd, fx, label]) => hpCase(`PV78${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words`, () => hpRefused(cmd(), { cwd: fx().dir, factWhy: 'words' })));
+      hpCase('PV78i', '2(c) PowerShell, Add-Content .git\\config in the message\'s substitution: refused at balanced and broad, factWhy words', () =>
+        hpRefused('git commit -m $(Add-Content .git\\config "[core]`n`thooksPath = C:/nowhere"; \'m\'); git push origin main', { cwd: allowedOk().dir, tool: 'PowerShell', factWhy: 'words' }));
+      hpCase('PV78j', '2(c) echo $(cat m.txt) in the message (a substitution inside it, read by the same rule): allowed with one hook-active line', () =>
+        hpAllowed(`git commit -m "$(echo $(cat m.txt))" && ${HP_PUSH}`, { cwd: allowedOk().dir, sub: 'commit' }));
+      hpCase('PV78k', '2(c) git rev-parse in the message\'s substitution (a read-only word): allowed with one hook-active line', () =>
+        hpAllowed(`git commit -m "$(git rev-parse --short HEAD)" && ${HP_PUSH}`, { cwd: allowedOk().dir, sub: 'commit' }));
+      // Bash runs code in a word's expansion, in the shell itself: arithmetic that assigns ($[ ], a substring
+      // offset, a subscript) and a prompt expansion (${x@P}). In Bash, 2(c) passes only $NAME, ${NAME}, a special
+      // parameter, $( ) or backticks, and $'...'; any other $ form refuses. (Plain strings: the lines hold ${.)
+      const W10 = [
+        ['l', 'git commit -m "m$[HOME=1]" && git push origin main', '$[HOME=1] in a commit message'],
+        ['m', 'git tag -m "$[HOME=1]" v3 && git push origin main', '$[HOME=1] in a tag message'],
+        ['n', 'git log -1 --format="$[HOME=1]" && git commit -am x && git push origin main', '$[HOME=1] in a log format'],
+        ['o', 'git commit -m "$(echo $[HOME=1])" && git push origin main', '$[HOME=1] inside $(echo ...)'],
+        ['p', 'git commit -m "${x:HOME=3}" && git push origin main', 'a substring offset that assigns'],
+        ['q', 'git commit -m "${x:0:HOME=2}" && git push origin main', 'a substring length that assigns'],
+        ['r', 'git commit -m "${x[HOME=4]}" && git push origin main', 'a subscript that assigns'],
+        ['s', 'git commit -m "${#x[HOME=4]}" && git push origin main', 'a length of a subscript that assigns'],
+        ['t', 'git commit -m "${x:=\\$(rm -r .claude/hooks)}${x@P}" && git push origin main', '${x:=...} then ${x@P} (prompt expansion runs it)'],
+      ];
+      W10.forEach(([k, cmd, label]) => hpCase(`PV78${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words`, () => hpRefused(cmd, { cwd: allowedOk().dir, factWhy: 'words' })));
+      hpCase('PV78u', '2(c) a plain ${NAME} in the message: allowed with one hook-active line', () =>
+        hpAllowed('git commit -m "m ${HOME}" && git push origin main', { cwd: allowedOk().dir, sub: 'commit' }));
+      // Bash builds a refused $ form from other text before expanding: a backslash-newline is removed, and brace
+      // expansion leaves $ as the end of an alternative. Any backslash-newline refuses, and a $ passes only by the
+      // character after it, so each of these refuses too.
+      const W11 = [
+        ['v', 'git commit -m "m$\\\n[HOME=1]" && git push origin main', 'a backslash-newline between $ and [ (quoted)'],
+        ['w', 'git commit -m m$\\\n[HOME=1] && git push origin main', 'a backslash-newline between $ and [ (unquoted)'],
+        ['x', 'git commit -m "$\\\n{x:HOME=3}" && git push origin main', 'a backslash-newline before an offset that assigns'],
+        ['y', 'git commit -m "$\\\n{x:=\\$(echo r)}$\\\n{x@P}" && git push origin main', 'a backslash-newline before ${x:=...} and ${x@P}'],
+        ['z', 'git commit -m m{$,}[HOME=1] && git push origin main', 'brace expansion building $[ ({$,})'],
+        ['aa', 'git commit -m m{,$}[HOME=1] && git push origin main', 'brace expansion building $[ ({,$})'],
+        ['ab', 'git commit -m {$,}{x:HOME=3} && git push origin main', 'brace expansion building an offset that assigns'],
+        ['ac', 'git commit -m {$,}{x[HOME=4]} && git push origin main', 'brace expansion building a subscript that assigns'],
+        ['ad', 'git commit -m {$,}{x:=\\$\\(echo\\ r\\)}{$,}{x@P} && git push origin main', 'brace expansion building ${x:=...} and ${x@P}'],
+      ];
+      // Git Bash continues a line at a backslash, any CRs and a LF too.
+      W11.push(['af', 'git commit -m "m$(echo x\\\r\r\n)" && git push origin main', 'a backslash, two CRs and a LF inside the substitution']);
+      W11.forEach(([k, cmd, label]) => hpCase(`PV78${k}`, `2(c) ${label}: refused at balanced and broad, factWhy words`, () => hpRefused(cmd, { cwd: allowedOk().dir, factWhy: 'words' })));
+      hpCase('PV78ae', '2(c) "$$" (a special parameter) in the message: allowed with one hook-active line', () =>
+        hpAllowed('git commit -m "$$" && git push origin main', { cwd: allowedOk().dir, sub: 'commit' }));
+
+      // PV79: PowerShell's push pipes only into Select-Object -First or -Last <n> (cat is Get-Content there,
+      // head and tail are not its own).
+      hpCase('PV79a', '2(c) PowerShell, the push piped into Select-Object -Last 3: allowed with one hook-active line', () =>
+        hpAllowed('git commit -am x; git push origin main 2>&1 | Select-Object -Last 3', { cwd: allowedOk().dir, tool: 'PowerShell', sub: 'commit', dialect: 'powershell' }));
+      const W9 = [
+        ['b', 'git commit -am x; git push origin main | cat', '| cat'],
+        ['c', 'git commit -am x; git push origin main | tail -3', '| tail -3'],
+        ['d', 'git commit -am x; git push origin main | Select-Object -Skip 1', '| Select-Object -Skip 1'],
+      ];
+      W9.forEach(([k, cmd, label]) => hpCase(`PV79${k}`, `2(c) PowerShell, the push piped into ${label}: refused at balanced and broad, factWhy words`,
+        () => hpRefused(cmd, { cwd: allowedOk().dir, tool: 'PowerShell', factWhy: 'words' })));
     }
   }
 }
@@ -10830,6 +11420,155 @@ if (selected('CB1')) {
       }
     }
   }
+}
+
+// ---------- the hooks-path fitness line HP1 (group HP; ADR 0039 contract, section 8 item 10) ----------
+// HP1 reads this tree in the ADR 0013 line form, like A1 and CB1: the policy's git.hooksPath (null is the off
+// switch) against the clone's core.hooksPath, the value git uses. Equal, or the policy names none: PASS. Unset
+// or another directory: a WARN line, counted as a pass, never a fail; it names the policy's value, that a
+// terminal push from this clone runs no scan and test 2(c) is withheld, and that setting the path is the
+// owner's choice per clone; it never prints the clone's own value. Not a work tree, or a policy that does not
+// load: SKIP. It writes nothing. The cases below run this harness, copied into a scratch tree, with
+// `--only HP1` (as group SK does), under a scratch home and global config. HP2 to HP9 are numbered clear of
+// HP1, since a copy run with `--only HP1` would otherwise select them. The WARN line's wording is not
+// promised; phrases are marked (phrase).
+// HP1 itself: hooksPathCheck(root) gives [status, text] for the tree at root. The policy is root's own
+// .claude/hooks/policy.json, loaded as CB1 loads it (never HOOK_POLICY_FILE); the clone's value is the one
+// git uses (`git config --type=path --get core.hooksPath`, every scope); both are resolved against the top
+// level and compared as spelled (slashes one way, case folded on Windows), or as one directory by stat's
+// device and inode where both exist. Reads only; the text never holds the clone's value or a path of it.
+function hooksPathCheck(root) {
+  const loaded = require('./policy').load(path.join(root, '.claude', 'hooks', 'policy.json'));
+  if (loaded.error) return ['SKIP', 'hooks-path: .claude/hooks/policy.json does not load'];
+  const want = loaded.policy.git && loaded.policy.git.hooksPath;
+  if (want === null || want === undefined) return ['PASS', 'hooks-path'];
+  const gitAt = (args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 20000, windowsHide: true });
+  const top = gitAt(['rev-parse', '--show-toplevel']);
+  const t = top.status === 0 ? (top.stdout || '').replace(/\r?\n$/, '') : '';
+  if (t === '') return ['SKIP', 'hooks-path: not a git work tree'];
+  const got = gitAt(['config', '--type=path', '--get', 'core.hooksPath']);
+  const tail = `; the policy's git.hooksPath is ${want}. A terminal push from this clone runs no privacy scan, and git-guard ` +
+    'withholds test 2(c) (add, commit, commit-tree or tag beside a push); setting it is the owner\'s choice, per clone (ADR 0039)';
+  if (got.status === 1 && (got.stdout || '') === '') return ['WARN', `hooks-path: core.hooksPath is unset in this clone${tail}`];
+  if (got.status !== 0) return ['SKIP', 'hooks-path: git config could not be read'];
+  const value = (got.stdout || '').replace(/\r?\n$/, '');
+  const norm = (p) => { const r = path.resolve(t, p).replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const id = (p) => { try { const s = fs.statSync(path.resolve(t, p), { bigint: true }); return s.isDirectory() && s.ino !== 0n ? `${s.dev}:${s.ino}` : null; } catch (_) { return null; } };
+  if (value !== '' && (norm(value) === norm(want) || (id(value) !== null && id(value) === id(want)))) return ['PASS', 'hooks-path'];
+  return ['WARN', `hooks-path: core.hooksPath names another directory in this clone${tail}`];
+}
+{
+  if (selected('HP1')) {
+    const [status, rest] = hooksPathCheck(path.resolve(HOOKS, '..', '..'));
+    noteGroup('HP1');
+    process.stdout.write(`${status} HP1 ${rest}\n`);
+    if (status === 'FAIL') fail++; else if (status === 'SKIP') skipped++; else pass++;
+  }
+  const HP_POLICY_VALUE = '.claude/hooks/git';
+  const hpTree = (name, o) => {
+    const x = Object.assign({ repo: true, policy: JSON.stringify({ git: { hooksPath: HP_POLICY_VALUE } }), local: undefined, global: '' }, o || {});
+    const root = path.join(scratch, `hp1-${name}`);
+    fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
+    fs.cpSync(HOOKS, path.join(root, '.claude', 'hooks'), { recursive: true });
+    fs.copyFileSync(path.join(HOOKS, '..', 'statusline.js'), path.join(root, '.claude', 'statusline.js'));
+    fs.writeFileSync(path.join(root, '.claude', 'hooks', 'policy.json'), x.policy);
+    const home = path.join(scratch, `hp1-home-${name}`);
+    fs.mkdirSync(home, { recursive: true });
+    const globalFile = path.join(home, 'global.gitconfig');
+    fs.writeFileSync(globalFile, x.global);
+    const env = envWith({ HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_GLOBAL: globalFile, GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CEILING_DIRECTORIES: scratch, HOOK_POLICY_FILE: x.hookPolicyFile, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
+    if (x.repo) {
+      spawnSync('git', ['init', '-q', root], { encoding: 'utf8', env });
+      if (x.local !== undefined) spawnSync('git', ['-C', root, 'config', 'core.hooksPath', x.local === 'abs' ? fwd(path.join(root, '.claude', 'hooks', 'git')) : x.local], { encoding: 'utf8', env });
+    }
+    return { root, env, home, globalFile };
+  };
+  const hpChild = (t) => {
+    const r = spawnSync(NODE, [path.join(t.root, '.claude', 'hooks', 'test-hooks.js'), '--only', 'HP1'], { encoding: 'utf8', timeout: 300000, env: t.env, cwd: scratch });
+    const out = (r.stdout || '').replace(/\r\n/g, '\n');
+    const lines = out.split('\n');
+    const at = lines.findIndex((l) => /^(PASS|WARN|SKIP|FAIL) HP1 /.test(l));
+    // The HP1 report: its first line and the indented lines after it.
+    let text = '';
+    if (at >= 0) { text = lines[at]; for (let i = at + 1; i < lines.length && /^\s+\S/.test(lines[i]); i++) text += `\n${lines[i]}`; }
+    const totals = (/^(\d+) passed, (\d+) failed(?:, (\d+) skipped)?/m.exec(out) || []).slice(1).map((v) => Number(v || 0));
+    return { code: r.status, out, first: at >= 0 ? lines[at] : '', text, totals };
+  };
+  const hpReport = (id, label, check) => { if (selected(id)) { const p = check(); report(id, label, p === true, p); } };
+  const noClonePath = (t, c) => ![t.root, fwd(t.root), path.basename(t.root)].some((p) => c.text.includes(p)) || `the report holds a path of the clone: ${c.text}`;
+
+  hpReport('HP2', 'HP1 on this tree: one PASS, WARN or SKIP line (never FAIL), exit 0, no path of this clone in it', () => {
+    const r = spawnSync(NODE, [__filename, '--only', 'HP1'], { encoding: 'utf8', timeout: 300000, cwd: scratch });
+    const out = (r.stdout || '').replace(/\r\n/g, '\n');
+    const lines = out.split('\n').filter((l) => /^(PASS|WARN|SKIP|FAIL) HP1 /.test(l));
+    const root = path.resolve(HOOKS, '..', '..');
+    return (r.status === 0 && lines.length === 1 && /^(PASS|WARN|SKIP) HP1 hooks-path/.test(lines[0]) && !out.includes(root) && !out.includes(fwd(root)) && /^groups: .*\bHP\b/m.test(out)) ||
+      `exit ${r.status}, stdout ${out.slice(0, 500)}, stderr ${(r.stderr || '').slice(0, 200)}`;
+  });
+  hpReport('HP3a', 'the policy names no hooks path (null): PASS HP1 hooks-path, even where the clone has none', () => {
+    const t = hpTree('null-unset', { policy: JSON.stringify({ git: { hooksPath: null } }) });
+    const c = hpChild(t);
+    return (c.code === 0 && c.first === 'PASS HP1 hooks-path') || `exit ${c.code}: ${c.out.slice(0, 400)}`;
+  });
+  hpReport('HP3b', 'the policy names none (null) and the clone sets another directory: still PASS', () => {
+    const t = hpTree('null-set', { policy: JSON.stringify({ git: { hooksPath: null } }), local: 'elsewhere/hooks' });
+    const c = hpChild(t);
+    return (c.code === 0 && c.first === 'PASS HP1 hooks-path') || `exit ${c.code}: ${c.out.slice(0, 400)}`;
+  });
+  hpReport('HP4a', 'the policy names a path and core.hooksPath is unset: WARN naming "core.hooksPath is unset in this clone", then the policy\'s value, 2(c) withheld, the owner\'s choice (phrase)', () => {
+    const t = hpTree('unset', {});
+    const c = hpChild(t);
+    return (c.code === 0 && c.first.startsWith('WARN HP1 hooks-path: core.hooksPath is unset in this clone') && c.text.includes(HP_POLICY_VALUE) && /2\(c\)/.test(c.text) &&
+      /owner/i.test(c.text) && /scan/i.test(c.text) && noClonePath(t, c) === true) || `exit ${c.code}: ${c.text || c.out.slice(0, 400)}`;
+  });
+  hpReport('HP4b', 'WARN is counted as a pass: the child run reports 1 passed, 0 failed and exits 0', () => {
+    const c = hpChild(hpTree('unset-count', {}));
+    return (c.code === 0 && /^WARN HP1 /.test(c.first) && c.totals[0] === 1 && c.totals[1] === 0 && c.totals[2] === 0) || `exit ${c.code}, totals ${JSON.stringify(c.totals)}: ${c.out.slice(0, 400)}`;
+  });
+  hpReport('HP5a', 'the clone sets the policy\'s value: PASS HP1 hooks-path', () => {
+    const c = hpChild(hpTree('equal', { local: HP_POLICY_VALUE }));
+    return (c.code === 0 && c.first === 'PASS HP1 hooks-path') || `exit ${c.code}: ${c.out.slice(0, 400)}`;
+  });
+  hpReport('HP5b', 'the clone sets the same directory by an absolute path: PASS (both resolved against the top level)', () => {
+    const c = hpChild(hpTree('equal-abs', { local: 'abs' }));
+    return (c.code === 0 && c.first === 'PASS HP1 hooks-path') || `exit ${c.code}: ${c.text || c.out.slice(0, 400)}`;
+  });
+  hpReport('HP6', 'the clone sets another directory: WARN naming "names another directory" and the policy\'s value; the report holds no path of the clone and not the clone\'s own value (phrase)', () => {
+    const t = hpTree('other', { local: 'zz-other-hooks/dir' });
+    const c = hpChild(t);
+    return (c.code === 0 && c.first.startsWith('WARN HP1 hooks-path:') && /names another directory/.test(c.text) && c.text.includes(HP_POLICY_VALUE) && !c.text.includes('zz-other-hooks') &&
+      noClonePath(t, c) === true) || `exit ${c.code}: ${c.text || c.out.slice(0, 400)}`;
+  });
+  hpReport('HP7', 'core.hooksPath set in the global scope only, to the policy\'s value: the value git uses is read, PASS', () => {
+    const c = hpChild(hpTree('global', { global: `[core]\n\thooksPath = ${HP_POLICY_VALUE}\n` }));
+    return (c.code === 0 && c.first === 'PASS HP1 hooks-path') || `exit ${c.code}: ${c.text || c.out.slice(0, 400)}`;
+  });
+  hpReport('HP8a', 'not a work tree: SKIP HP1 hooks-path with the reason, exit 0, counted as skipped', () => {
+    const c = hpChild(hpTree('no-repo', { repo: false }));
+    return (c.code === 0 && /^SKIP HP1 hooks-path: \S/.test(c.first) && c.totals[0] === 0 && c.totals[1] === 0 && c.totals[2] === 1) || `exit ${c.code}, totals ${JSON.stringify(c.totals)}: ${c.out.slice(0, 400)}`;
+  });
+  hpReport('HP8b', 'a policy that does not load: SKIP HP1 hooks-path with the reason, exit 0', () => {
+    const c = hpChild(hpTree('bad-policy', { policy: '{not json', local: HP_POLICY_VALUE }));
+    return (c.code === 0 && /^SKIP HP1 hooks-path: \S/.test(c.first)) || `exit ${c.code}: ${c.out.slice(0, 400)}`;
+  });
+  hpReport('HP9a', 'HP1 reads the tree\'s own policy, never HOOK_POLICY_FILE: a variable naming a policy with another path changes nothing', () => {
+    const other = scratchPolicy('hp1-other', { git: { hooksPath: 'somewhere/else' } });
+    const c = hpChild(hpTree('env-policy', { local: HP_POLICY_VALUE, hookPolicyFile: other }));
+    return (c.code === 0 && c.first === 'PASS HP1 hooks-path') || `exit ${c.code}: ${c.text || c.out.slice(0, 400)}`;
+  });
+  hpReport('HP9b', 'HP1 writes nothing: the clone\'s config and the global config are byte for byte what they were, drift or not', () => {
+    for (const [name, o] of [['bytes-unset', {}], ['bytes-other', { local: 'zz-other' }], ['bytes-equal', { local: HP_POLICY_VALUE, global: '[user]\n\tname = hp\n' }]]) {
+      const t = hpTree(name, o);
+      const read = () => [path.join(t.root, '.git', 'config'), t.globalFile].map((f) => fs.readFileSync(f));
+      const before = read();
+      const c = hpChild(t);
+      if (!/^(PASS|WARN) HP1 /.test(c.first)) return `${name}: HP1 printed no PASS or WARN line: ${c.out.slice(0, 200)}`;
+      const after = read();
+      if (!before.every((b, i) => b.equals(after[i]))) return `${name}: a config file changed`;
+    }
+    return true;
+  });
 }
 
 // ---------- policy files themselves ----------

@@ -75,6 +75,10 @@ const VALUE_OPTS = {
   worktree: ['bB', ['--reason']],
   config: ['f', ['--file', '--blob', '--type', '--default', '--comment']],
   replay: ['', ['--onto', '--advance', '--revert', '--ref', '--ref-action']],
+  // No rule reads these two's arguments; their rows let test 2(c) of ADR 0039 read a message or a key
+  // from an expansion as an option's dropped value (valueOpaque), as commit's row does.
+  tag: ['mFu', ['--message', '--file', '--local-user']],
+  'commit-tree': ['mFp', []],
 };
 // Per subcommand, the long flags the rules look for. git accepts any unambiguous prefix of a long
 // option, from one letter after the dashes (--h for --hard, --m for push --mirror), so every prefix
@@ -766,12 +770,43 @@ const FETCH_PART = {
     'this one sends more, or could not be read so (a send-pack never is)',
     fix: 'Run the push on a line of its own, or push the current branch or existing branches it names, with no tags.' },
 };
+// Test 2(c) asked and failed (ADR 0039 contract, section 2(c); P10): the part that failed, in place of
+// "<sub> is not a read-only command", and what to do. No sentence names a command that sets the hooks path:
+// that is the owner's choice per clone. The log line adds fact hook-active and factWhy.
+const HOOK_PART = {
+  arguments: { why: 'add, commit, commit-tree and tag pass beside a push only when every word but an option\'s value can be seen, ' +
+    'and this one holds a word that cannot', fix: 'Write that word out, or run the push on a line of its own.' },
+  option: { why: 'add, commit, commit-tree and tag pass beside a push only with no option or variable that can run a program or ' +
+    'write a file, and no redirection or pipe; this one has one', fix: 'Drop that option, variable, redirection or pipe, or run the push on a line of its own.' },
+  'push-option': { why: 'the push itself carries an option or variable that can run a program or write a file, or a redirection or ' +
+    'pipe, so its pre-push hook cannot stand in for the scan', fix: 'Drop that from the push, or run the push on a line of its own.' },
+  'push-program': { why: 'the push names --receive-pack or --exec, a program that runs before its pre-push hook',
+    fix: 'Drop that option from the push, or run the push on a line of its own.' },
+  'push-send-pack': { why: 'a send-pack runs no pre-push hook', fix: 'Push with git push, or run the push on a line of its own.' },
+  'push-env': { why: 'the push passes this test only as a bare git push, and here a variable, a word before git or a command ' +
+    'that sets the environment can change the config git reads or the policy its pre-push hook\'s scan reads',
+    fix: 'Drop the variable, wrapper or environment change, or run the push on a line of its own.' },
+  cd: { why: 'a directory change on the line goes where the guard does not follow (cd or pushd with no directory, -, ~, or ' +
+    'popd), so it cannot tell which clone the push runs in', fix: 'Change to an absolute directory, or run the push on a line of its own.' },
+  shape: { why: 'the line holds a command or form this test does not read (it reads only git, a directory change joined by && ' +
+    'to the push, and true, :, echo or printf, joined by && or ;), so it cannot tell what runs before the push',
+    fix: 'Run the push on a line of its own.' },
+  'hook-file': { why: 'a word on the line names this clone\'s hooks path, so the hook the guard read may change before the push ' +
+    'runs it', fix: 'Drop that word, or run the push on a line of its own.' },
+  state: { why: 'this clone\'s hooks path does not hold the scan\'s pre-push hook, so nothing would scan what this line commits',
+    fix: 'Run the push on a line of its own.' },
+  probe: { why: 'git, or the pre-push file on this clone\'s hooks path, could not be read here, so the guard cannot tell that a hook ' +
+    'would scan what this line commits', fix: 'Run the push on a line of its own.' },
+};
 const clipTo = (t, n) => (t.length > n ? `${t.slice(0, n)}...` : t);
-// part: the part of test 2(b) that failed, when the test was asked at the pushed repository's level; else
-// the sentence is the one the line gets without the test.
-const sharedLine = (c, part) => `The push shares its line with \`${clipTo(c.text, 80)}\`, which can change what the push sends ` +
-  `(${FETCH_PART[part] ? FETCH_PART[part].why : SHARED_WHY[c.why](c)}); the scan reads only commits that exist when it runs. ` +
-  `${FETCH_PART[part] ? FETCH_PART[part].fix : 'Run the push on a line of its own.'}`;
+// part: the part of test 2(b) that failed (1 to 3), or of test 2(c) (a HOOK_PART key), when the test was
+// asked at the pushed repository's level; else the sentence is the one the line gets without the test.
+const sharedLine = (c, part) => {
+  const p = FETCH_PART[part] || HOOK_PART[part];
+  return `The push shares its line with \`${clipTo(c.text, 80)}\`, which can change what the push sends ` +
+    `(${p ? p.why : SHARED_WHY[c.why](c)}); the scan reads only commits that exist when it runs. ` +
+    `${p ? p.fix : 'Run the push on a line of its own.'}`;
+};
 // Who is asked (ADR 0039 contract, section 6). At broad no advice of the guard says to ask: the broad
 // question promises "you are never asked" (the owner, 2026-12-11). The level is the guard's own
 // (git.refusals of the policy it loaded), in the as-if and held readings too; a malformed policy has none.
@@ -835,6 +870,217 @@ function notReadOnly(inv, fetchOk) {
   // A fetch that can write a local ref or run a program is not read-only, as without the test.
   if (fetch && fetchWrites(inv)) return 'subcommand';
   return null;
+}
+// Test 2(c) of ADR 0039 (contract, section 2(c)): the subcommands that may stand beside a push whose clone's
+// hooks path holds the scan's pre-push, read as notReadOnly reads the list (every word seen but an option's
+// dropped value, and the list's option, variable, redirection and pipe tests).
+const HOOK_SUBS = new Set(['add', 'commit', 'commit-tree', 'tag']);
+const hookWordsWhy = (inv) => {
+  if (inv.sub === SUBST || inv.opaque) return 'arguments';
+  return runsOrWrites(inv) ? 'option' : null;
+};
+// Commands that write a file from what is piped into them: a push piped into one fails 2(c)'s pipe test.
+const PIPE_WRITERS = new Set(['tee', 'tee-object', 'out-file', 'set-content', 'sc', 'add-content', 'ac', 'sponge', 'dd']);
+// Commands that set, unset or load variables for what runs after them (Bash and PowerShell), any name.
+const ENV_SETTERS = new Set(['export', 'set', 'declare', 'typeset', 'unset', 'readonly', 'local', 'source', '.',
+  'set-item', 'si', 'new-item', 'ni']);
+// True when a command on the line can change the environment of a later command: an ENV_SETTERS word,
+// a statement of assignments alone (HOME=/x; ...), a PowerShell $env: assignment or dot-source, or a
+// word that names an env: item or [Environment]::SetEnvironmentVariable.
+function setsEnv(c) {
+  const w = c.words || [];
+  if (w.length === 0) return false;
+  if (ENV_SETTERS.has(w[0].toLowerCase()) || w.every(isEnvAssign) || /^\$\{?env:/i.test(w[0]) || c.dot) return true;
+  return w.some((x) => /^env:/i.test(x) || /setenvironmentvariable/i.test(x));
+}
+// The push's own words under test 2(c): null when they pass, else which part: 'send-pack' (it runs no
+// hook), 'program' (an option that is or abbreviates --receive-pack or --exec, whose program runs before
+// the hook), 'option' (the list's option, variable, redirection and pipe tests, and a pipe into a command
+// that writes a file) or 'env' (anything that can change the config git reads, the hooks path it finds or
+// the policy the hook's scan reads: a variable of any name prefixed to the push, any word before its git
+// word (env, sudo, nohup, command, exec, time and the like), a push in held text, or a command anywhere
+// on the line that sets the environment (setsEnv)). The push passes only as a bare git push word.
+function hookPushWhy(inv, ctx) {
+  if (inv.sub !== 'push') return 'send-pack';
+  if (inv.args.some((a) => abbreviates(a, PLAIN_OPTS))) return 'program';
+  if (runsOrWrites(inv)) return 'option';
+  for (let p = inv.cmd && inv.cmd.pipeInto; p; p = p.pipeInto) {
+    if (p.writes || ((p.words || []).length > 0 && PIPE_WRITERS.has(base(p.words[0])))) return 'option';
+  }
+  if (!inv.cmd || inv.at !== 0 || inv.cmd.fromData || Object.keys(inv.leadEnv || {}).length > 0) return 'env';
+  return ctx.cmds.some(({ cmd }) => setsEnv(cmd)) ? 'env' : null;
+}
+// A directory change on the line whose target the guard does not follow: cd or pushd with no directory,
+// with - or a word starting ~, and any popd. resolveDir reads these as staying put, so test 2(c) could
+// read the state of a clone the push does not run in; it refuses them instead.
+const DIR_BACK = new Set(['popd', 'pop-location']);
+function unsureDirChange(cmds) {
+  return cmds.some(({ cmd }) => {
+    const w = cmd.words || [];
+    if (w.length === 0) return false;
+    const head = w[0].toLowerCase();
+    if (DIR_BACK.has(head)) return true;
+    if (!DIR_CHANGES.bash.includes(head) && !DIR_CHANGES.powershell.includes(head)) return false;
+    const args = w.slice(1).filter((x) => !/^--?[A-Za-z]/.test(x));
+    return args.length === 0 || args.some((x) => x === '-' || x.startsWith('~'));
+  });
+}
+// Test 2(c)'s shape of the line (contract, section 2(c), part 1): the test reads a line only in one known
+// shape, and anything else refuses, so no list of what can change the push's environment or directory is
+// needed. null when the line holds that shape, else the part: 'cd' (a directory change the guard does not
+// follow, unsureDirChange's) or 'shape'. The shape:
+// - the line's own commands (none from held text, none in a parenthesis, brace group, script block or a
+//   substitution but one in a git word's own words), each ended by &&, ; or a newline, or by the end of the
+//   text; no ||, &, call or dot operator, no redirection with no command word, and in Bash only the $ forms
+//   shapeDollars passes, anywhere in the line's text; one pipe, from the push into tail,
+//   head or cat with no file argument (in Bash), or into Select-Object -First or -Last <n> (in PowerShell);
+// - each command in a substitution of a git word's own words (shapeNested): cat, echo, printf without -v
+//   (in PowerShell echo or Write-Output with no option), or a git word the read-only list accepts, with no
+//   redirection out, no call or dot operator; one in a substitution inside it is read by the same rule.
+//   Any other refuses: such a command runs before the push, and a cd, rm or write there is not read;
+// - each command: git opening its command (the push may carry more, which hookPushWhy reads); a directory
+//   change in 2(d) part 3's form (cdForm) before the push, joined by && to every command up to the push,
+//   so the push runs only where it moved; or true, :, echo or printf with every word seen, no redirection
+//   and no -v (in PowerShell echo, Write-Output or Write-Host with no option). Any other command refuses.
+const SHAPE_SINKS = new Set(['tail', 'head', 'cat']);
+const SHAPE_NESTED = { bash: new Set(['cat', 'echo', 'printf']), powershell: new Set(['cat', 'echo', 'write-output']) };
+const SHAPE_QUIET = { bash: new Set(['true', ':', 'echo', 'printf']), powershell: new Set(['echo', 'write-output', 'write-host']) };
+const SHAPE_JOINS = new Set(['&&', ';', '\n']);
+const SHAPE_COUNTS = new Set(['-n', '-c', '--lines', '--bytes']);
+const seen = (c) => !(c.opaque || []).some(Boolean) && !(c.unsure || []).some(Boolean) && !c.words.some((w) => w.includes(SUBST));
+function shapeSink(c, dialect) {
+  if (!c || c.nested || c.fromData || c.call || c.dot || c.redirected || !seen(c)) return false;
+  if (c.after !== undefined && !SHAPE_JOINS.has(c.after)) return false;
+  const a = c.words.slice(1);
+  // PowerShell: cat is Get-Content, and head and tail are not its own; Select-Object keeps the first or last lines.
+  if (dialect === 'powershell') return c.words[0].toLowerCase() === 'select-object' && a.length === 2 && /^-(first|last)$/i.test(a[0]) && /^\d+$/.test(a[1]);
+  if (!SHAPE_SINKS.has(c.words[0])) return false;
+  if (c.words[0].toLowerCase() === 'cat') return a.every((w) => /^-./.test(w));
+  return a.every((w, k) => /^-./.test(w) || (/^\d+$/.test(w) && k > 0 && SHAPE_COUNTS.has(a[k - 1])));
+}
+// Bash runs code inside a word's expansion, in the shell itself and unlisted by the parser: arithmetic that
+// assigns ($[HOME=1], a substring offset ${x:HOME=3}, a subscript ${x[HOME=4]}), an assignment (${x:=...}),
+// a prompt expansion (${x@P}, which runs substitutions), a ${ ...; } substitution. Bash also builds such a
+// form from other text before expanding it: a backslash-newline is removed ($\<newline>[HOME=1]), and brace
+// expansion leaves a $ as the end of an alternative ({$,}[HOME=1]). So test 2(c) reads the line's raw text,
+// quoted or not (a single-quoted or quoted-heredoc text holding another form refuses too), refuses any
+// backslash-newline (any CRs between them included: Git Bash continues a line so), and passes a $ only by the character after it (DOLLAR_NEXT): a name start or a digit
+// ($NAME, $1), a special parameter's (@*#?$!-; the second $ of $$ is skipped), ' ($'...'), ( not followed by
+// a second ( ($( ), whose commands shapeNested reads; backticks hold no $), or { when PLAIN_BRACE matches
+// (${NAME}, ${1}). Any other next character refuses: [, ", (( , a blank, the end, \, , or }.
+const PLAIN_BRACE = /^\$\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])\}/;
+const DOLLAR_NEXT = /^[A-Za-z_0-9@*#?$!\-']$/;
+function shapeDollars(text) {
+  if (/\\\r*\n/.test(text)) return false;
+  for (let i = text.indexOf('$'); i >= 0; i = text.indexOf('$', i + 1)) {
+    const n = text[i + 1] || '';
+    if (n === '$') { i++; continue; }
+    if (DOLLAR_NEXT.test(n)) continue;
+    if (n === '(' && text[i + 2] !== '(') continue;
+    if (n === '{' && PLAIN_BRACE.test(text.slice(i))) continue;
+    return false;
+  }
+  return true;
+}
+// A command in a substitution of a git word's own words: true when it is on the short list above.
+function shapeNested(c, ctx, dialect) {
+  if (!c.inSubst || c.fromData || c.call || c.dot || c.writes) return false;
+  const invs = ctx.invsByCmd.get(c) || [];
+  if (invs.length > 0) return invs.every((i) => i.at === 0 && notReadOnly(i) === null);
+  const head = dialect === 'powershell' ? c.words[0].toLowerCase() : c.words[0];
+  if (!SHAPE_NESTED[dialect].has(head)) return false;
+  if (dialect === 'powershell') return !c.words.slice(1).some((w) => /^-/.test(w));
+  return !(head === 'printf' && c.words.slice(1).some((w) => /^-v/.test(w)));
+}
+// Commands lexed from the substitutions in c's words (the parser lists them just before c).
+const subCount = (c, dialect) => (c.subs || []).reduce((n, texts) => n + (texts || []).reduce((m, t) => m + parse(t, dialect).commands.length, 0), 0);
+function hookShapeWhy(inv, ctx) {
+  const list = ctx.cmds;
+  const dialect = ctx.dialect === 'powershell' ? 'powershell' : 'bash';
+  if (list.bareRedirect || (dialect === 'bash' && !shapeDollars(String(ctx.line || '')))) return 'shape';
+  const top = list.map(({ cmd }) => cmd).filter((c) => !c.nested && !c.fromData);
+  const pushAt = top.indexOf(inv.cmd);
+  if (pushAt < 0 || list.some(({ cmd }) => cmd.fromData)) return 'shape';
+  const sink = inv.cmd.after === '|' ? inv.cmd.pipeInto : null;
+  if (inv.cmd.after === '|' && !(top[pushAt + 1] === sink && shapeSink(sink, dialect))) return 'shape';
+  let pending = 0;
+  for (const { cmd } of list) {
+    if (cmd.nested) { if (!shapeNested(cmd, ctx, dialect)) return 'shape'; pending++; continue; }
+    if (cmd === sink) { if (pending > 0) return 'shape'; continue; }
+    const invs = ctx.invsByCmd.get(cmd) || [];
+    if (pending !== (invs.length > 0 ? subCount(cmd, dialect) : 0)) return 'shape';
+    pending = 0;
+    if (cmd.call || cmd.dot) return 'shape';
+    if (cmd !== inv.cmd && cmd.after !== undefined && !SHAPE_JOINS.has(cmd.after)) return 'shape';
+    if (cmd === inv.cmd) continue;
+    if (invs.length > 0) {
+      if (!invs.every((i) => i.at === 0)) return 'shape';
+      continue;
+    }
+    const head = cmd.words[0].toLowerCase();
+    if (DIR_BACK.has(head) || DIR_CHANGES.bash.includes(head) || DIR_CHANGES.powershell.includes(head)) {
+      if (!cdForm(cmd)) return unsureDirChange([{ cmd }]) ? 'cd' : 'shape';
+      const k = top.indexOf(cmd);
+      if (k > pushAt || top.slice(k, pushAt).some((c) => c.after !== '&&')) return 'shape';
+      continue;
+    }
+    const quiet = SHAPE_QUIET[dialect].has(dialect === 'powershell' ? head : cmd.words[0]) && !cmd.redirected && seen(cmd) &&
+      !cmd.words.slice(1).some((w) => (dialect === 'powershell' ? /^-/.test(w) : head === 'printf' && /^-v/.test(w)));
+    if (!quiet) return 'shape';
+  }
+  return pending > 0 ? 'shape' : null;
+}
+// True when a word on the line, or a redirection's target, names a path in the hooks directory hooksDir
+// (the directory itself or anything under it), resolved against its command's directory: rm, : >, tee,
+// Remove-Item or Tee-Object aimed at the hook file the guard read. A word that holds an expansion is not
+// read; nor is a parent of the directory.
+const REDIRECT_TARGET = /(?:\d|&|\*)?>{1,2}\|?\s*(?:"([^"]*)"|'([^']*)'|([^\s;&|()<>]+))/g;
+function namesHookPath(cmds, hooksDir) {
+  const home = normPath(hooksDir);
+  const inside = (p) => { const n = normPath(p); return n === home || n.startsWith(`${home}/`); };
+  for (const { cmd, dir } of cmds) {
+    const words = (cmd.words || []).slice();
+    for (const m of (cmd.text || '').matchAll(REDIRECT_TARGET)) words.push(m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]);
+    for (const w of words) {
+      if (typeof w !== 'string' || w === '' || w.includes(SUBST)) continue;
+      for (const part of [w, ...w.split('=').slice(1)]) {
+        if (part === '') continue;
+        let p = part.replace(/\\/g, '/').replace(/^~(?=$|\/)/, process.env.HOME || process.env.USERPROFILE || '~');
+        if (process.platform === 'win32') p = p.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/');
+        if (inside(path.resolve(dir || '.', p))) return true;
+      }
+    }
+  }
+  return false;
+}
+// Test 2(c), the pushed repository's state, read in the push's scan context g: null when git would run the
+// scan's pre-push hook, else 'state' (no hooks path set; no regular file pre-push in it, resolved against
+// the top level; off Windows, not executable by this user; its text lacks privacy-scan.js or --pre-push)
+// or 'probe' (git failing or timing out, no top level, the file unreadable, over 64 KB or holding a NUL
+// byte). { why, dir }: dir is the hooks directory when the value was read (for namesHookPath). The value
+// is never logged or printed.
+function hookState(g) {
+  const hp = configGet(g, ['--type=path', '--get', 'core.hooksPath']);
+  if (hp === null) return { why: 'probe' };
+  if (!hp.set || hp.value === '') return { why: 'state' };
+  const top = gitProbe(g, ['rev-parse', '--show-toplevel']);
+  const t = top.status === 0 ? top.out.replace(/\r?\n$/, '') : '';
+  if (t === '') return { why: 'probe' };
+  const dir = path.resolve(t, hp.value);
+  const f = path.join(dir, 'pre-push');
+  const out = (why) => ({ why, dir });
+  let st;
+  try { st = fs.statSync(f); } catch (e) { return out(e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'state' : 'probe'); }
+  if (!st.isFile()) return out('state');
+  if (st.size > CFG_MAX) return out('probe');
+  if (process.platform !== 'win32') {
+    try { fs.accessSync(f, fs.constants.X_OK); } catch (_) { return out('state'); }
+  }
+  let buf;
+  try { buf = fs.readFileSync(f); } catch (_) { return out('probe'); }
+  if (buf.length > CFG_MAX || buf.includes(0)) return out('probe');
+  const text = buf.toString('latin1');
+  return out(text.includes('privacy-scan.js') && text.includes('--pre-push') ? null : 'state');
 }
 // Parts 2 and 3 of test 2(b) (ADR 0039; contract, section 2(b)). Each git they run is read-only and
 // has a timeout; a failure, a timeout or an answer they do not expect fails the part, and the line is
@@ -1674,7 +1920,67 @@ const RULES = [
       let known;
       let fetchPassed = false;
       let part = 0;
-      if (c) {
+      // Test 2(c) (ADR 0039 P10): asked when the company holds a word of HOOK_SUBS and nothing else that
+      // refuses but fetches test 2(b)'s part 1 accepts. hookSub: the pass line's sub when it held.
+      let hookSub = null;
+      let fact = null;
+      const hc = c ? ctx.hookCompany(inv) : null;
+      if (hc && !hc.other && (hc.words || hc.accepted.length > 0)) {
+        let scan;
+        try {
+          scan = require('./privacy-scan');
+          known = pushedPolicy(scan, inv, ctx.policy);
+          if (known.error) known = undefined;
+        } catch (_) { known = undefined; }
+        // Strict, or a level that cannot be read: the refusal the line gets without the test, with no fact.
+        if (known && known.pr.refusals !== 'strict') {
+          // Parts in order, the first that fails deciding: the line's shape (hookShapeWhy, its directory
+          // changes included), the company's words, the push's words, test 2(b)'s parts 2 and 3 for any fetch
+          // beside them, then the pushed
+          // repository's state and, once its hooks path is known, any word naming a path in it.
+          let shapeWhy;
+          try { shapeWhy = hookShapeWhy(inv, ctx); } catch (_) { shapeWhy = 'shape'; }
+          const pushWhy = shapeWhy ? null : hookPushWhy(inv, ctx);
+          const fetches = ctx.acceptedFetches(inv);
+          let failed = 0;
+          try {
+            failed = shapeWhy || hc.words || pushWhy ? 0 : fetches.length > 0 ? fetchTestFailed(scan, inv, known.g, ctx) : 0;
+          } catch (_) { failed = 2; }
+          // A refusal of 2(c) names a word of the four (the one that failed, else the first), never a fetch
+          // that 2(b)'s part 1 accepted: as for 2(b), the advice names the company that still refuses.
+          const hookWord = hc.words ? hc.words.inv : hc.accepted[0];
+          const named = { text: hookWord.text, why: notReadOnly(hookWord), sub: hookWord.sub };
+          if (shapeWhy) {
+            fact = 'words';
+            part = shapeWhy;
+            c = named;
+          } else if (hc.words) {
+            fact = 'words';
+            part = hc.words.why;
+            c = named;
+          } else if (pushWhy) {
+            fact = 'words';
+            part = `push-${pushWhy}`;
+            c = named;
+          } else if (failed > 0) {
+            // Test 2(b)'s failure decides, as without test 2(c): its sentence, no fact.
+            part = failed;
+            c = { text: fetches[0].text, why: 'subcommand', sub: 'fetch' };
+          } else {
+            let st;
+            try { st = hookState(known.g); } catch (_) { st = { why: 'probe' }; }
+            let state = st.why;
+            if (!state) {
+              try { if (namesHookPath(ctx.cmds, st.dir)) state = 'hook-file'; } catch (_) { state = 'probe'; }
+            }
+            if (state === 'hook-file') { fact = 'words'; part = state; c = named; } else if (state) { fact = state; part = state; c = named; } else {
+              c = null;
+              fetchPassed = fetches.length > 0;
+              hookSub = hc.accepted[0].sub;
+            }
+          }
+        }
+      } else if (c) {
         const loose = ctx.company(inv, true);
         const changes = !loose || loose.at !== c.at;
         // Part 1 failed: the company is a fetch that only its own words keep from read-only (fetchWrites, or
@@ -1691,7 +1997,10 @@ const RULES = [
           if (failed === 0) { c = loose; fetchPassed = !loose; } else if (failed > 0) part = failed;
         }
       }
-      if (c) return { advice: sharedLine(c, part), log: Object.assign({ test: 'shared', why: c.why }, c.sub ? { sub: c.sub } : {}) };
+      if (c) {
+        return { advice: sharedLine(c, part),
+          log: Object.assign({ test: 'shared', why: c.why }, c.sub ? { sub: c.sub } : {}, fact ? { fact: 'hook-active', factWhy: fact } : {}) };
+      }
       let s;
       try {
         s = privacyCheck(require('./privacy-scan'), inv, ctx.policy, known, !plainPush(inv, ctx, fetchPassed));
@@ -1705,6 +2014,8 @@ const RULES = [
         // whole line is allowed, so this pass line is the real invocation's. Keyed by the push's
         // word, so a push read in both dialects (held text) writes one line.
         if (fetchPassed) notePass(ctx, 20, 'fetch-readonly', 'fetch', wordKey(inv));
+        // Test 2(c): one line per push, with the sub of the first company word the test accepted.
+        if (hookSub) notePass(ctx, 20, 'hook-active', hookSub, wordKey(inv));
         // Test 2(g) (ADR 0039 section 3): a line of the identities file passed a field of this push.
         if (s.paired > 0) notePass(ctx, 20, 'paired-identity', 'push', wordKey(inv));
         return false;
@@ -2209,6 +2520,8 @@ function commandsOf(command, dialect, cwd, levels = 3, held = false) {
   let dir = cwd;
   const list = cmds.map((c) => {
     const at = dir;
+    // A Bash substitution is a subshell: its directory change moves nothing (PowerShell's $( ) shares scope).
+    if (c.inSubst && c.dialect !== 'powershell') return { cmd: c, dir: at };
     if (!c.fromData && ['cd', 'set-location', 'sl', 'chdir', 'pushd'].includes(c.words[0].toLowerCase())) dir = resolveDir(dir, c.words[1]);
     return { cmd: c, dir: at };
   });
@@ -2514,7 +2827,7 @@ const lineHash = (t) => require('crypto').createHash('sha256').update(t).digest(
 // Tests 2(b) to 2(g) of ADR 0039 (sibling, section 2) accept a command by a fact and record it here:
 // notePass(ctx, rule, test, sub) adds a pass line's own fields to ctx.passes, which the hook appends
 // to the log with outcome "passed" when the line is allowed (none is written for a refused line, and
-// --explain writes none). Callers: rule 20, test 2(b) (fetch-readonly) and test 2(g), the scan's
+// --explain writes none). Callers: rule 20, test 2(b) (fetch-readonly), test 2(c) (hook-active) and test 2(g), the scan's
 // (paired-identity, one per push whose fields a line of the identities file passed); rules 5 to 9, 16 and 17, test
 // 2(d) (clean-tree, reachable; discarding); rule 19, test 2(e) (config-read); rule 14, test 2(f) (config-file,
 // once per line). An unknown test name throws, which blocks the command (exit 2). key, when given, names what
@@ -2613,12 +2926,31 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
   // The fetches test 2(b)'s part 1 accepts beside push: other git words read-only only with the test.
   const acceptedFetches = (push) => items.filter((x) => x.inv && !x.inv.cw && x.inv.sub === 'fetch' && wordKey(x.inv) !== wordKey(push) &&
     notReadOnly(x.inv, true) === null && notReadOnly(x.inv) !== null).map((x) => x.inv);
+  // Test 2(c)'s reading of the company of push, over every reading of every other git word: other, true
+  // when a word is neither read-only, nor of HOOK_SUBS, nor a fetch test 2(b)'s part 1 accepts (or a
+  // command word is an expansion rule 20 counts); words, the first word of HOOK_SUBS whose own words fail
+  // ({ inv, why }); accepted, the words of HOOK_SUBS that pass, in source order.
+  const hookCompany = (push) => {
+    const out = { other: false, words: null, accepted: [] };
+    for (const x of items) {
+      if (x.inv) {
+        if (wordKey(x.inv) === wordKey(push) || (!x.inv.cw && notReadOnly(x.inv) === null)) continue;
+        if (x.inv.cw) out.other = true;
+        else if (HOOK_SUBS.has(x.inv.sub)) {
+          const why = hookWordsWhy(x.inv);
+          if (!why) out.accepted.push(x.inv);
+          else if (!out.words) out.words = { inv: x.inv, why };
+        } else if (!(x.inv.sub === 'fetch' && notReadOnly(x.inv, true) === null)) out.other = true;
+      } else if (x.counted || (x.asIf && x.count)) out.other = true;
+    }
+    return out;
+  };
   // Tests 2(d) and 2(e): the line's commands, each command's invocations, 2(d)'s answer per git word
   // (discards) and the words it passed (discardPassed, so one word writes one pass line).
   const invsByCmd = new Map();
   for (const x of items) if (x.inv && x.inv.cmd) invsByCmd.set(x.inv.cmd, (invsByCmd.get(x.inv.cmd) || []).concat([x.inv]));
   const ctx = {
-    agent, policy: loaded.policy, envConfig, company, acceptedFetches, fetchRepos: new Map(), passes,
+    agent, policy: loaded.policy, envConfig, company, acceptedFetches, hookCompany, fetchRepos: new Map(), passes,
     cmds, invsByCmd, discards: new Map(), discardPassed: new Set(), cfgNamed, cwd,
     // A plain line, part 1: the whole command text and the dialect it is read in (plainPush).
     line: command, dialect,
@@ -2740,7 +3072,10 @@ function denialsCli(args) {
   // The scan's own lines (ADR 0036 item 7) carry a mode in place of a rule. A line with no outcome
   // (the scan's, or the guard's written before ADR 0039) is a refusal.
   const outcomeOf = (o) => (o.outcome === 'passed' ? 'passed' : 'refused');
-  const keyOf = (o) => (o.hook === 'privacy-scan' ? `privacy-scan ${o.mode} ${o.test}` : `${o.hook || 'git-guard'} rule ${o.rule}${o.test ? ` ${o.test}` : ''}`);
+  // A shared-line refusal where test 2(c) was asked and a part failed is counted under its own key, by
+  // factWhy (ADR 0039 P10), so the main record's trigger (factWhy state) can be read.
+  const keyOf = (o) => (o.hook === 'privacy-scan' ? `privacy-scan ${o.mode} ${o.test}`
+    : `${o.hook || 'git-guard'} rule ${o.rule}${o.test ? ` ${o.test}` : ''}${o.fact ? ` fact ${o.fact} ${o.factWhy}` : ''}`);
   // A judge line (ADR 0039, contract section 7: --allow and --allow-owner) is neither a denial nor a
   // pass: it is left out of the head line's counts and listed under judge with its applied and refused.
   const isJudge = (o) => o.hook === 'judge';

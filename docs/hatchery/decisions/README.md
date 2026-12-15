@@ -304,7 +304,8 @@ Decisions so far:
 - [0039 A git-guard refusal has three outcomes, weighed by a level](0039-refusals-have-three-outcomes.md):
   refuse (a floor no agent lifts: force push, remote deletion, history rewrite, `--no-verify`, hooks
   path, aliases, rule 19's tests, a secret, the never list; and route refusals naming who acts),
-  accept by a fact the hook reads (commits by any agent, `fetch` read-only on a push line, a
+  accept by a fact the hook reads (commits by any agent, `fetch` read-only on a push line, `add`,
+  `commit`, `commit-tree` and `tag` beside a push whose clone's hooks path runs the scan, a
   discarding command only over work at stake, config reads, test config files, identities paired
   with a remote) or by a fresh `reviewer` judging `email`, `host` and `home` hits, applied by
   `privacy-scan.js --allow` (a tracked literal, or a machine-local fingerprint) with a binding first
