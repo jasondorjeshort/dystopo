@@ -39,6 +39,10 @@ process held it. Why?
   Its log was not kept, so this link is inferred, not observed; the judge of verify-2 had ruled the
   machine (about 80%) before the orphan was found. Main's commits between the two verifies were
   docs only.
+- Later the same day (verify-3, same head, a fresh verify worktree and emulator, the orphan stopped
+  before it): features-sky failed identically at `install-map`, with no orphan. So the orphan was not
+  the cause of verify-2's empty guest; that cause is open on the T500 lane. The orphan and the
+  wrong kill stand as observed.
 - Inference about the code: the program a part's ceiling kills (`tools/sweep.ps1` ~`:273`, `Stop-Tree`
   at ~`:718`) is the last one started through the timed runner, and the in-part reboot's `adb`
   calls replace the part's own program as that "last one".
