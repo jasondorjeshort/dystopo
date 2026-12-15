@@ -147,3 +147,12 @@ a path version (the first beta).
 - Prediction, check at the reroute task's PR: a hike replan inside one pack with the graph file built
   measures under 2 s on the API 35 emulator; if over 5 s, the 30 s limit and the banner's timing are
   reconsidered.
+
+## Amendment 2026-12-15: the frozen-route button is built first (T519)
+
+The coordinator, on the owner's alpha report ("at least a manual Reroute from here beside Snooze"): before the
+automatic policy, T519 builds the frozen-route branch alone. A route from the route card (no `stops` field) counts
+as frozen. The button reads "Reroute from here" (the owner's words) for "Route to the end from here"; it plans from
+the fix to the route's end, is hidden on a loop, a followed track and a trip with via points, and the new line lives
+in the navigation session only (a restart returns to the route as kept). The automatic replan, its setting and the
+past-track shape stay with the amendment the reroute idea plans.
