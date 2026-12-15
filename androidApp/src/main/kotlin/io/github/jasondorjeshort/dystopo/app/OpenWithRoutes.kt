@@ -18,11 +18,22 @@ package io.github.jasondorjeshort.dystopo.app
  *   `name`, or `failed` with `error`; `bytesDone`, `bytesTotal`).
  * - `importLine`: the Offline maps list's import line now ("Importing <file>: 3 of 9 MB", "Imported <name>", "Import failed: ...").
  * - `offlineMapsOpen`: the Offline maps list is up.
+ *
+ * `POST /openwith/hold?msPerMb=N` (0 to 10000): the next pack copy waits N ms at each MB it has copied, so a frame catches the
+ * list's import line mid-copy (an 8 MB pack copies in under a second on the emulator); used by one copy, then 0. Answers
+ * `{"holdMsPerMb"}`.
  */
 object OpenWithRoutes {
-    fun handle(@Suppress("UNUSED_PARAMETER") app: DystopoApp, r: Request): Response? {
-        if (r.path != "/openwith") return null
-        if (r.method != "GET") return Response.json(mapOf("error" to "GET /openwith"), 405)
-        return Response.json(OpenWith.json())
+    fun handle(@Suppress("UNUSED_PARAMETER") app: DystopoApp, r: Request): Response? = when (r.method to r.path) {
+        "GET" to "/openwith" -> Response.json(OpenWith.json())
+        "POST" to "/openwith/hold" -> {
+            val ms = r.query["msPerMb"]?.toLongOrNull()?.takeIf { it in 0..10_000 }
+            if (ms == null) Response.json(mapOf("error" to "msPerMb must be 0 to 10000"), 400)
+            else {
+                OpenWith.holdMsPerMb = ms
+                Response.json(mapOf("holdMsPerMb" to ms))
+            }
+        }
+        else -> null
     }
 }

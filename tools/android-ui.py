@@ -3667,8 +3667,8 @@ def part_horizonflights(args):
 # half starts with install-map, and every other step is in exactly one half (a new step named in neither FEATURES_SKY nor
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T497; T500
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views)
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "open-with")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T505
 
 
 def feature_half(half):
@@ -3977,6 +3977,7 @@ def part_features(args):
                      ("settings-search", lambda: settings_search_step(dev, args)),  # T503
                      ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
                      ("around-held", lambda: around_held_step(dev, args)),  # T475
+                     ("open-with", lambda: open_with_step(dev, args)),  # T505
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
                      ("horizon-down", lambda: horizon_down_step(dev)),  # T408
@@ -11361,6 +11362,193 @@ def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
     return {"ended": ended, "seconds": round(clock() - t0, 1)}
 # end T511
 
+
+
+# T505
+# --- features: Open with Dystopo (the idea of 2026-12-11) -------------------------------------------------------------------
+OPEN_WITH_DIR = "/sdcard/Download"
+OPEN_WITH_GPX = "paradise-out-and-back.gpx"  # the public fixture (shared/src/commonTest/resources/gpx): a route and a track
+OPEN_WITH_TEXT = "openwith-notes.txt"  # a file of neither kind
+OPEN_WITH_PACK = "openwith-sample.pmtiles"  # the pack's file on the phone: a name of its own, never an installed pack's
+OPEN_WITH_PACK_NAME = "openwith-sample"  # the pack it becomes (PackManager.importName)
+OPEN_WITH_UNSUPPORTED = "Not a GPX file or map pack: openwith-notes.txt"  # OpenWithRule.unsupportedLine
+OPEN_WITH_ADDED = "Added 1 route from paradise-out-and-back.gpx"  # ImportText.routes, on the opened route's card
+OPEN_WITH_HOLD_MS_PER_MB = 400  # POST /openwith/hold: the 8 MB small pack copies in about 3.5 s, long enough for a frame of its line
+
+
+def open_with_faults(j, kind, action, name):
+    """T505, pure (test_android_ui.py): the faults of one `GET /openwith` answer [j] after a file of [kind] (`gpx`, `pack`,
+    `unsupported`) named [name] was opened by [action] (`view` or `send`). A list."""
+    j = j or {}
+    last = j.get("last") or {}
+    faults = [f"{k} {last.get(k)!r}, not {want!r}" for k, want in (("kind", kind), ("action", action), ("name", name)) if last.get(k) != want]
+    if kind == "gpx":
+        r = last.get("result") or {}
+        if not r.get("imported"):
+            faults.append(f"no route imported ({r.get('message') or r.get('error')})")
+        if last.get("line") is not None:
+            faults.append(f"a route that opened says its line on the card, not in a toast ({last.get('line')!r})")
+    elif kind == "pack":
+        imp = j.get("packImport") or {}
+        if imp.get("state") != "done" or imp.get("name") != OPEN_WITH_PACK_NAME:
+            faults.append(f"the pack import is {imp.get('state')!r} ({imp.get('name') or imp.get('error')}), not done as {OPEN_WITH_PACK_NAME!r}")
+        if not j.get("offlineMapsOpen"):
+            faults.append("Offline maps is not open")
+    elif kind == "unsupported" and last.get("line") != OPEN_WITH_UNSUPPORTED:
+        faults.append(f"the line is {last.get('line')!r}, not {OPEN_WITH_UNSUPPORTED!r}")
+    return faults
+
+
+def media_file_id(dev, name):
+    """T505: the MediaStore id of OPEN_WITH_DIR/<name> (indexed as adb writes it; scanned too, so its size is known), or None."""
+    dev.shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{OPEN_WITH_DIR}/{name}", check_ok=False)
+    for _ in range(15):
+        text = dev.shell(f"content query --uri content://media/external/file --projection _id:_size --where \"_display_name='{name}'\"", check_ok=False)
+        m = re.search(r"_id=(\d+), _size=(\d+)", text)
+        if m:
+            return m.group(1)
+        time.sleep(1)
+    return None
+
+
+def open_with_step(dev, args):
+    """T505 (the idea of 2026-12-11; the owner, 2026-12-13, "GPX, packs + generic"): on the debug build, files opened the way
+    another app hands them over, from content URIs of files pushed to Downloads (the shell grants the read). (1) With the app
+    stopped, `am start -a android.intent.action.VIEW -t application/gpx+xml -d <uri>` of the public paradise-out-and-back.gpx
+    starts it and opens the route, the import's sentence on its card (frame `open-with-gpx`; `GET /openwith` kind gpx by its
+    content, a route imported, no toast). (2) The route deleted, a SEND of the same file (`application/octet-stream`, the URI
+    in EXTRA_STREAM; also as the data, which carries the shell's grant: `am` puts no ClipData) to the running app opens it again
+    (frame `open-with-send`). (3) A VIEW of a small public pack (`out/rainier-dem-small.pmtiles`, else --dem) as
+    openwith-sample.pmtiles opens Offline maps with the copy's line under way ("Importing openwith-sample.pmtiles: N of 9 MB",
+    slowed by `POST /openwith/hold`; frame `open-with-pack-job`), then the pack's row (frame `open-with-pack`; the import done
+    as openwith-sample). (4) A VIEW of a text file as `application/octet-stream` shows the unsupported line in a toast (frame
+    `open-with-unsupported`). Always after: the routes and the pack it added removed, the files deleted, the debug build
+    stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads Open with through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    act = debug.activity(pkg)
+    gpx_src = os.path.join(REPO, "shared", "src", "commonTest", "resources", "gpx", OPEN_WITH_GPX)
+    pack_src = next((p for p in (os.path.join(REPO, "out", "rainier-dem-small.pmtiles"), args.dem) if p and os.path.isfile(p)), None)
+    if not pack_src:
+        return fail(f"no pack to open: neither out/rainier-dem-small.pmtiles nor {args.dem}")
+    port = args.port or _free_port()
+    errors, out, frames, routes = [], {"packFile": os.path.basename(pack_src)}, {}, []
+    srv = None
+
+    def shot(name):
+        frames[name] = dev.screencap(name)[0]
+
+    def uri(name):
+        i = media_file_id(dev, name)
+        if not i:
+            raise _OpenWithStop(f"{name} is not in the media store after its push")
+        return f"content://media/external/file/{i}"
+
+    def start(action, mime, u, wait=True):
+        extra = ["--eu", "android.intent.extra.STREAM", u] if action == "SEND" else []
+        dev.shell("am", "start", *(["-W"] if wait else []), "-a", f"android.intent.action.{action}", "-t", mime, "-d", u, *extra,
+                  "--grant-read-uri-permission", "-n", act, timeout=60)
+
+    def last_n(n, timeout=90, done=None):
+        """GET /openwith once its `last` is the [n]th file and [done] holds of the answer (or the time is up)."""
+        end = time.time() + timeout
+        j = {}
+        while time.time() < end:
+            _, j = srv.call("GET", "/openwith")
+            j = j or {}
+            last = j.get("last") or {}
+            if last.get("n") == n and (done is None or done(j)):
+                break
+            time.sleep(1)
+        return j
+
+    def imported(j):
+        return ((j.get("last") or {}).get("result") or {}).get("imported") or []
+
+    try:
+        dev.shell("mkdir", "-p", OPEN_WITH_DIR, check_ok=False)
+        local_text = os.path.join(dev.out, OPEN_WITH_TEXT)
+        with open(local_text, "w", encoding="utf-8") as f:
+            f.write("Notes for the trip: water at the trailhead.\n")
+        for src, name in ((gpx_src, OPEN_WITH_GPX), (pack_src, OPEN_WITH_PACK), (local_text, OPEN_WITH_TEXT)):
+            dev.adb("push", src, f"{OPEN_WITH_DIR}/{name}", timeout=300)
+        os.remove(local_text)
+        gpx_uri, pack_uri, text_uri = uri(OPEN_WITH_GPX), uri(OPEN_WITH_PACK), uri(OPEN_WITH_TEXT)
+        # 1. VIEW of the GPX with the app stopped: it starts, the route opens.
+        dev.shell("am", "force-stop", pkg, check_ok=False)
+        start("VIEW", "application/gpx+xml", gpx_uri)
+        srv = DebugServer(port, args.serial)
+        j = out["view"] = last_n(1)  # `last` is written when the import has ended
+        errors += [f"VIEW gpx: {f}" for f in open_with_faults(j, "gpx", "view", OPEN_WITH_GPX)]
+        routes += imported(j)
+        card, _ = dev.wait_for("^" + re.escape(OPEN_WITH_ADDED) + "$", 30)
+        shot("open-with-gpx")
+        if not card:
+            errors.append(f"VIEW gpx: the route's card does not say {OPEN_WITH_ADDED!r}")
+        # 2. SEND of the same file, the route deleted first: it opens again.
+        for rid in routes:
+            srv.call("DELETE", f"/routes/{rid}")
+        start("SEND", "application/octet-stream", gpx_uri)
+        j = out["send"] = last_n(2)
+        errors += [f"SEND gpx: {f}" for f in open_with_faults(j, "gpx", "send", OPEN_WITH_GPX)]
+        routes += imported(j)
+        card, _ = dev.wait_for("^" + re.escape(OPEN_WITH_ADDED) + "$", 30)
+        shot("open-with-send")
+        if not card:
+            errors.append(f"SEND gpx: the route's card does not say {OPEN_WITH_ADDED!r}")
+        for rid in imported(j):
+            srv.call("DELETE", f"/routes/{rid}")
+        # 3. VIEW of the pack: Offline maps with the copy's line, then the pack's row.
+        srv.call("POST", f"/openwith/hold?msPerMb={OPEN_WITH_HOLD_MS_PER_MB}")
+        start("VIEW", "application/octet-stream", pack_uri)
+        job, _ = dev.wait_for(r"^Importing " + re.escape(OPEN_WITH_PACK) + r": \d+ of \d+ MB$", 20)
+        out["packJobLine"] = job and job["text"]
+        shot("open-with-pack-job")
+        if not job:
+            errors.append("VIEW pack: no 'Importing openwith-sample.pmtiles: N of M MB' line on Offline maps while it copied")
+        j = out["pack"] = last_n(3, timeout=120, done=lambda a: (a.get("packImport") or {}).get("state") in ("done", "failed"))
+        errors += [f"VIEW pack: {f}" for f in open_with_faults(j, "pack", "view", OPEN_WITH_PACK)]
+        row, _ = dev.wait_for("^" + re.escape(OPEN_WITH_PACK_NAME) + "$", 30)
+        shot("open-with-pack")
+        if not row:
+            errors.append(f"VIEW pack: no {OPEN_WITH_PACK_NAME!r} row in Offline maps")
+        srv.call("DELETE", f"/packs/{OPEN_WITH_PACK_NAME}")
+        srv.call("POST", "/packs/ui?show=false")
+        time.sleep(1.5)
+        # 4. VIEW of a text file: the line, in a toast (caught at once: a toast lasts 3.5 s).
+        start("VIEW", "application/octet-stream", text_uri, wait=False)
+        time.sleep(1.2)
+        shot("open-with-unsupported")
+        j = out["unsupported"] = last_n(4, timeout=30)
+        errors += [f"VIEW text: {f}" for f in open_with_faults(j, "unsupported", "view", OPEN_WITH_TEXT)]
+    except _OpenWithStop as e:
+        errors.append(str(e))
+    finally:
+        try:
+            if srv:
+                for rid in routes:
+                    srv.call("DELETE", f"/routes/{rid}")
+                srv.call("POST", "/packs/ui?show=false")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] open-with cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        dev.shell("rm", "-f", *(f"{OPEN_WITH_DIR}/{n}" for n in (OPEN_WITH_GPX, OPEN_WITH_PACK, OPEN_WITH_TEXT)), check_ok=False)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("open-with-gpx"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+
+class _OpenWithStop(Exception):
+    """T505: the open-with step stops early (the reason is its message)."""
+# end T505
 
 if __name__ == "__main__":
     main()

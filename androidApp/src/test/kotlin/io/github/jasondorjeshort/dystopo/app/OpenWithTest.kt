@@ -65,9 +65,9 @@ class OpenWithTest {
 
     @Test
     fun unsupportedLine() {
-        assertEquals("Could not open notes.txt. Dystopo opens GPX files and map packs.", OpenWithRule.unsupportedLine("notes.txt"))
-        assertEquals("Dystopo opens GPX files and map packs.", OpenWithRule.unsupportedLine(null))
-        assertEquals("Dystopo opens GPX files and map packs.", OpenWithRule.unsupportedLine(" "))
+        assertEquals("Not a GPX file or map pack: notes.txt", OpenWithRule.unsupportedLine("notes.txt"))
+        assertEquals("Not a GPX file or map pack", OpenWithRule.unsupportedLine(null))
+        assertEquals("Not a GPX file or map pack", OpenWithRule.unsupportedLine(" "))
     }
 
     @Test

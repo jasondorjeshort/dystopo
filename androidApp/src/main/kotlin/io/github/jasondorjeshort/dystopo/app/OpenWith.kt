@@ -35,7 +35,7 @@ import java.util.Locale
  *   main thread, after the download path's storage check, its progress on the list's import line ("Importing <file>: 3 of 9 MB"),
  *   paused while no screen of the app is up (ADR 0071: work the user can see; no notification is added), then installed as
  *   [PackManager.importFiles] installs a picked file: the list shows its row, the map moves to it.
- * - Anything else shows [OpenWithRule.unsupportedLine] ("Could not open notes.txt. Dystopo opens GPX files and map packs.").
+ * - Anything else shows [OpenWithRule.unsupportedLine] in a toast ("Not a GPX file or map pack: notes.txt").
  *
  * The stream is read at once, while the sender's grant lasts (a VIEW's grant lives with the activity). An intent is handled
  * once: a relaunch from Recents (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`) and a recreated activity's old intent are left alone.
@@ -51,6 +51,9 @@ object OpenWith {
         private set
 
     private val main = Handler(Looper.getMainLooper())
+
+    /** Debug (`POST /openwith/hold?msPerMb=`): the next pack copy waits this long at each MB, for a frame of its line; used once. */
+    @Volatile var holdMsPerMb = 0L
     private val seen = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Intent, Boolean>())
 
     /** The launch intent, then every intent that reaches the running activity. */
@@ -162,6 +165,7 @@ object OpenWith {
      */
     class VisibleCopy(input: InputStream, private val progress: (done: Long, paused: Boolean) -> Unit) : FilterInputStream(input) {
         private var done = 0L
+        private val hold = holdMsPerMb.also { holdMsPerMb = 0 }
 
         override fun read(): Int {
             gate()
@@ -183,7 +187,10 @@ object OpenWith {
         private fun moved(n: Long) {
             val before = done shr 20
             done += n
-            if (done shr 20 != before) progress(done, false)
+            if (done shr 20 != before) {
+                progress(done, false)
+                if (hold > 0) Thread.sleep(hold)
+            }
         }
     }
 }
@@ -249,9 +256,11 @@ internal object OpenWithRule {
         return buf.copyOf(n)
     }
 
-    /** The line for a file that is neither: "Could not open notes.txt. Dystopo opens GPX files and map packs." (ADR 0031). */
-    fun unsupportedLine(name: String?): String =
-        (if (name.isNullOrBlank()) "" else "Could not open $name. ") + "Dystopo opens GPX files and map packs."
+    /**
+     * The line for a file that is neither (ADR 0031): "Not a GPX file or map pack: notes.txt". What matters first: a toast shows two
+     * lines at most and cuts the rest, so a long name is what is cut.
+     */
+    fun unsupportedLine(name: String?): String = "Not a GPX file or map pack" + if (name.isNullOrBlank()) "" else ": $name"
 
     /** The import line while a pack copies: "Importing rainier-dem.pmtiles: 3 of 9 MB" ([total] unknown: "3 MB"), paused or not. */
     fun progressLine(file: String, done: Long, total: Long?, paused: Boolean = false): String {

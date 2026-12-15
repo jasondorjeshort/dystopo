@@ -1517,3 +1517,25 @@ class _ResetSock(_HeldSock):
 assert ui.linger_until_closed(_ResetSock(), 10)["ended"] == "reset"
 print("test_android_ui (T511): ok")
 # end T511
+
+# T505: the open-with step in the map half, before which the sweep may reboot (it cold-starts the debug build), and its check of
+# one `GET /openwith` answer per kind.
+assert "open-with" in ui.feature_half("map") and "open-with" in ui.REBOOT_BEFORE_STEPS
+assert ui.FEATURE_STEPS.index("open-with") == ui.FEATURE_STEPS.index("around-held") + 1
+_ow = {"last": {"n": 1, "action": "view", "kind": "gpx", "name": ui.OPEN_WITH_GPX, "line": None,
+                "result": {"imported": ["r1"], "message": ui.OPEN_WITH_ADDED}}}
+assert ui.open_with_faults(_ow, "gpx", "view", ui.OPEN_WITH_GPX) == []
+assert any("action 'view', not 'send'" in f for f in ui.open_with_faults(_ow, "gpx", "send", ui.OPEN_WITH_GPX))
+_ow2 = {"last": dict(_ow["last"], result={"imported": [], "message": "Already added"}, line="Already added")}
+assert len(ui.open_with_faults(_ow2, "gpx", "view", ui.OPEN_WITH_GPX)) == 2, ui.open_with_faults(_ow2, "gpx", "view", ui.OPEN_WITH_GPX)
+_owp = {"last": {"n": 3, "action": "view", "kind": "pack", "name": ui.OPEN_WITH_PACK, "import": "started", "line": None},
+        "packImport": {"state": "done", "name": ui.OPEN_WITH_PACK_NAME}, "offlineMapsOpen": True}
+assert ui.open_with_faults(_owp, "pack", "view", ui.OPEN_WITH_PACK) == []
+assert any("not done" in f for f in ui.open_with_faults(dict(_owp, packImport={"state": "failed", "error": "x"}), "pack", "view", ui.OPEN_WITH_PACK))
+assert any("Offline maps" in f for f in ui.open_with_faults(dict(_owp, offlineMapsOpen=False), "pack", "view", ui.OPEN_WITH_PACK))
+_owu = {"last": {"n": 4, "action": "view", "kind": "unsupported", "name": ui.OPEN_WITH_TEXT, "line": ui.OPEN_WITH_UNSUPPORTED}}
+assert ui.open_with_faults(_owu, "unsupported", "view", ui.OPEN_WITH_TEXT) == []
+assert any("the line is" in f for f in ui.open_with_faults({"last": dict(_owu["last"], line=None)}, "unsupported", "view", ui.OPEN_WITH_TEXT))
+assert any("kind" in f for f in ui.open_with_faults({}, "gpx", "view", ui.OPEN_WITH_GPX))
+print("test_android_ui (T505): ok")
+# end T505
