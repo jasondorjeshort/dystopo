@@ -22,3 +22,12 @@ the paper sheet and the download corridor all follow once it is a route.
   or a relation table written by the map build.
 - Where a stage may end: mapped camps, any junction, or the user's own points.
 - A trail longer than the downloaded area: what the card says, and the corridor download.
+
+Plan: a measurement and design pass first (Opus-class, read-only on the app; a devtool probe may be added). Measure on
+the public `rainier` pack whether the Wonderland Trail's member ways (`route_name`, `tilebuild/PROFILE.md`) join from
+the z14 tiles alone into one ordered line: the gaps (metres and count), branches and alternates, pieces cut at tile and
+pack edges, and the length against the published figure; the same for one named route in `montblanc`. Then a one-page
+design in the report: joined from tiles on the phone, or a relation table written by the map build (a pack format
+change, ADR 0033); how search finds a named route (`PlaceSearch`'s index); where stages may end (mapped camps first);
+and the build pass's brief. Deliverable: the figures, the design and the brief, which replaces this block. Out of
+scope: any app code, the corridor download.

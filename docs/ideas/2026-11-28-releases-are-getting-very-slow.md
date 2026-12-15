@@ -42,6 +42,16 @@ setup `features` needs on a fresh emulator (the debug build and its location gra
 folder), as v0.1.45-alpha's had been.
 
 Came up again: 2026-12-13, the owner (claude-opus-5-5), during wave 57's closing sweep: "file an idea to split the sweep across multiple emulators"; the closing sweeps of waves 54, 55 and 56 took 204, 199 and 203 minutes of part time over 31 parts, against 55 minutes over 25 parts at wave 22, so item (c) is still the open lever and the 90-minute target is further off than at the Plan.
-New: 2026-12-13, the owner (claude-opus-5-5): "This sort of testing is obviously good but we might be doing too much of it - or, it argues for larger waves to reduce the absolute overhead"; the tested set grows every wave (parts added: `features-sky`, `features-routes`, `startup`, `two-maps`; the a11y scan from about 21 screens to 114 at wave 56) while nothing retires a check, so weigh, beside the split: which parts a release needs whole and which can run only when the changed-files map (T401) reaches them, a part's cost against the defects it has caught (the sweep logs since wave 40), and the closing-sweep cost per task as a reason to size waves larger (the wave skill's 15-point floor, 2026-12-13).
 
-Plan: the owner's "Four tooling tasks" (2026-11-29; target one closing sweep under 90 minutes, six hours from the last merge to publication for fifteen tasks). Landed: (a) the draft's check as one sweep run (T400) and (b) the changed-files-to-parts map (T401); (d) the verifier judging the closing sweep's findings is largely T474 and T481 (ADR 0084). Left: (c) the six long device parts split over the two emulators ADR 0070 allows, one Opus-class pass in `tools/sweep.ps1`, with the next closing sweep's time against the target in its report.
+Plan: the owner's "Four tooling tasks" (2026-11-29; target one closing sweep under 90 minutes, six hours from the last
+merge to publication for fifteen tasks). Landed: (a) the draft's check as one sweep run (T400), (b) the
+changed-files-to-parts map (T401), (d) the verifier judging the closing sweep's findings, largely T474 and T481 (ADR
+0084). Left, one Opus-class pass in `tools/sweep.ps1` (after wave 58's T492, T498 and T511, which own that file now):
+(c) the long device parts split over the two emulators ADR 0070 allows, with the next closing sweep's time against the
+target in its report. Taken in from the owner's 2026-12-13 line (the tested set grows and nothing retires a check):
+the same pass writes a table into its report, read from the sweep folders and logs since wave 40 that are on the PC,
+of each part's median time against the defects it alone caught (a red later fixed in product code, not a flake or a
+tool fault), and marks the parts a release could run only when the changed-files map reaches them, with the
+closing-sweep cost per task at each wave's size. Which parts to retire or gate, and whether to size waves larger, are
+the owner's from that table; the pass changes no part's selection. Out of scope: cloud runners, the per-part
+ceilings.

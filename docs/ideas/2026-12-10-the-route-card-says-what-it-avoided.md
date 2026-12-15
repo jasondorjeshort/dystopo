@@ -24,3 +24,15 @@ the tap that plans through the road (a re-plan through it as a via), which waits
 (`docs/findings/2026-12-11-bike-weights-survey.md`); and on foot the lifted trunk at weight 1.0 is cheaper than the
 foot model's own road weights (minor 1.6, tertiary 2.5), so a foot route can name a trunk road that saves little
 distance (a Mont Blanc valley walk: 1.1 km of 8.2, ratio 0.65).
+
+Plan: one pass (Opus-class), after the bike and foot weights pass (`2026-12-10-bike-routes-shut-out-of-trunk-roads.md`,
+wave 59) has merged, since that pass changes which roads are closed and re-reads the `avoided` threshold (its item 5,
+which also settles the foot-weight follow-up above). (1) `Avoided.Check` (`shared/.../routing/Avoided.kt`) keeps the
+lifted `PlannedRoute` it found beside `avoided`; `SessionAvoided` (`app/routing/RouteSession.kt`) holds it. (2) The
+card's avoided line (`app/routing/RouteControls.kt`, the T480 row) gains a "Use <road> anyway" button beside the help
+icon; it shows the kept lifted plan as the plan (no second search), its card line reading "Uses <road>, closed to
+bikes here" (walkers, cars as T480's words), and a reroute from it keeps the lift; planning again from the start drops
+it. (3) `GET /route` reports `lifted: true` and the road; `POST /route/avoided/use` triggers it. Verify: a unit test
+that the kept route is the lifted one; the `route-avoided` step extended with the tap, frames of both card states at
+font 1.0 and 2.0, strings in the report (ADR 0031). Out of scope: several avoided roads, weighted-but-open roads,
+private ways, the web page. The pass deletes this file.

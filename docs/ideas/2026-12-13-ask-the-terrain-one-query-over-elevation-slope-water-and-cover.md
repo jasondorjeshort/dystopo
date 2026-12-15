@@ -23,3 +23,7 @@ Why carry it: one primitive in place of a finder per question, and the finders a
 - The cost over a large area on a phone: a coarse pass first, or terms precomputed by the server-built pack.
 - How a user writes a query: sliders per term, a few named presets, or words (the voice idea).
 - Whether the filed finders fold into this file as uses, or stay and call it.
+
+Waits: the owner, 2026-12-14: "Rest until a finder", as recommended. Trigger: one concrete finder (the campsite
+finder, which waits on land status) is built and a second use is in view; then the general query is designed from
+those two.

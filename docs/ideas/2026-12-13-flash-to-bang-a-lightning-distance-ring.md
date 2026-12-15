@@ -20,3 +20,15 @@ Lever: a safety figure that costs one small screen and works anywhere.
 - Where the two taps live (the readout, the way-down card, a tool of its own), and how large the targets are.
 - The wording of the result: a distance and "closing" or "moving away", and at what distance it says to go down now.
 - The speed of sound with temperature and height: worth the correction or not.
+
+Plan: (the owner, 2026-12-14: "Plain measure, glance", as recommended) one Opus-class implementer pass. (1) `shared`:
+a pure `FlashToBang` in `nav/` (beside `WayDown.kt`) taking the two tap times, giving the distance at 343 m/s (no
+temperature or height correction), and, from two or more counts, "closer" or "farther" with the rate in distance per
+minute; unit tests in `shared/src/commonTest` (one count, closing, receding, a count past 60 s refused as no thunder
+heard). (2) App: a "Flash to bang" entry reached from the glance view, two large targets (flash, then thunder), a
+result line in the user's units with the count's time, and a ring at that distance around the position on the map,
+cleared by a tap or after 30 minutes. No advice in the app's voice: no "go down now", no "safe" (`WayDownText`, the
+2026-10-31 survey). (3) A debug route that posts two counts and returns the JSON result, and the ring in a screenshot
+(`docs/reference/android-debug-routes.md`). Verify: the unit tests, the route, screenshots of the targets and the
+ring at font 1.0 and 2.0. Out of scope: counting the thunder by microphone
+(accepted as a later pass at the 2026-12-14 offer: one tap at the flash, the onset detected), any advice, weather data.

@@ -29,18 +29,20 @@ own task after it, and whether the view freezes at the tap or follows the aircra
 view lands, frozen at the tap (recommended; a moving observer at 10 km needs the downward band and the long range the
 window-seat idea also wants, and the two should share that work).
 
-New: 2026-12-13, the owner, in conversation (claude-opus-5-5): the observer typed in by hand, latitude, longitude and elevation, so the view from a known flight position can be opened today without the feed (and from the flight data later); one consistent "view from a location" entry point that the flight card, a typed position and the other places all feed, rather than a separate path per source. Waits behind, in the owner, 2026-12-13: marking the view location on the map (`2026-12-13-the-view-location-marked-on-the-map.md`) "really comes before any further expansion to the view-from-here tools".
-
-Plan: one pass, after the Panorama's pass three has merged (it works in the same files; the view itself landed in
-wave 45). `HorizonPoint` (`shared/.../horizon/HorizonPlace.kt`) gains a height above the ground and an "as of" time;
-the sweeps take that height (`Horizon.sweep` has the parameter) and a range that reaches the horizon from it over the
-coarse world layer, their time measured on the emulator and capped, the report saying what the cap costs in
-distance. The flight card (`app/aircraft/AircraftCard.kt`) gains "View from this flight": the Panorama opens at the
-aircraft's moved-up position and altitude as of the tap, facing its track, tilted below level, and stays there; the
-amber place line reads "From <flight>, <altitude>, as of <time>" with "Back to here"; Satellites and Flights are off
-as at any chosen point. Names below the horizon are placed (pass one made those angles placeable). `POST /panorama`
-takes the same from a replayed flight. Verify: `devtool panorama --area rainier` with `--eye-m` at a cruise height
-viewed; on the emulator a replay's flight tapped, the frame viewed at the default text and at font scale 2.0, the
-sweep's time in the report. Strings in the report (ADR 0031). Out of scope: following the aircraft, the round plot
-turned over (pass two of `2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md`), the ground drawn as a
-surface.
+Plan: one pass, after T510 (wave 58) has merged: the owner, 2026-12-13, put the current view's mark before any further
+view-from-here work, and wanted one "view from a location" entry that every source feeds. T510's holder
+(`app/horizon/ViewPlace.kt`, `ViewSource.At(point, via)`) is that entry; this pass adds two sources to it.
+`HorizonPoint` (`shared/.../horizon/HorizonPlace.kt`) already carries `altM` (the look-down view, T408); it gains an
+"as of" time, and the Panorama's sweep takes the height and a range that reaches the horizon from it over the coarse
+world layer, its time measured on the emulator and capped, the report saying what the cap costs in distance. (1) A
+typed position: search reads a query of the form "lat, lon" with an optional height ("..., 9500 m" or "ft") and offers
+"View from here", setting `At(point, via = typed)` with that height (a point at ground level when none is given).
+(2) The flight card (`app/aircraft/AircraftCard.kt`) gains "View from this flight": `At` at the aircraft's moved-up
+position and altitude as of the tap, `via = flight`, the Panorama facing its track, tilted below level, and staying
+there; the amber place line reads "From <flight>, <altitude>, as of <time>" with "Back to here"; Satellites and Flights
+are off as at any chosen point. T510's mark shows both places on the map. `POST /panorama` takes the same from a
+replayed flight and a typed position. Verify: `devtool panorama --area rainier` with `--eye-m` at a cruise height
+viewed; on the emulator a typed position at Paradise with a height and a replay's flight tapped, the frames viewed at
+the default text and at font scale 2.0, the sweep's time in the report; strings in the report (ADR 0031). Out of
+scope: following the aircraft, the round plot turned over (pass two of
+`2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md`), the ground drawn as a surface, a route scrub.

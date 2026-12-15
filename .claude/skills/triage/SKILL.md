@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Read every untriaged file in docs/ideas/ against the code it names and write one block into each — a Plan: where the work is settled and pass-sized, a Question: with a blank Answer: where a choice is the owner's. Also runs the ADR 0012 scan (fired triggers, due predictions, fitness lines). Ends with the brainstorm offer (the `brainstorm` skill). Writes no code, deletes only an idea the code already has, pushes nothing.
+description: Read every untriaged file in docs/ideas/ against the code it names and write one block into each — a Plan: where the work is settled and pass-sized, a Question: with a blank Answer: where a choice is the owner's. Also runs the ADR 0012 scan (fired triggers, due predictions, fitness lines). Ends with the brainstorm offer (the `brainstorm` skill). Writes no code, deletes only an idea the code already has; the coordinator requests the push.
 ---
 
 # Triage
@@ -62,7 +62,9 @@ and its three blocks is `docs/ideas/README.md`; read it first.
    takes them in and removes them, a first block included.
 7. Commit each file alone, through whoever the policy lets commit (`.claude/hooks/policy.json`;
    in the base that is the `runner`, via the `commit` skill), with a one-line subject naming the
-   idea and the block written; the body carries the reason a Question is the owner's. Do not push.
+   idea and the block written; the body carries the reason a Question is the owner's. Do not push
+   from this step: once the blocks are committed (step 10's too), the coordinator requests the push
+   at once, unless a push hold stands, and a pusher agent runs it.
 8. The brainstorm offer (`brainstorm` skill), once the blocks are committed: one prompted offer per
    session. Whoever ran steps 3 to 7 lists up to nine candidates the reading suggested, one line and
    an anchor each; a subagent puts them in its report, since only the coordinator can ask the owner.
