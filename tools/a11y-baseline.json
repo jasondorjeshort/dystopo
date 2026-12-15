@@ -178,6 +178,8 @@
 {"screen": "settings-navigation:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "settings-sync:1.0", "kind": "contrast", "label": "‹ Settings", "boundsDp": [16, 62, 333, 92]},
 {"screen": "settings-sync:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "settings-search:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "settings-search:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "settings-sync:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "settings:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "settings:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},

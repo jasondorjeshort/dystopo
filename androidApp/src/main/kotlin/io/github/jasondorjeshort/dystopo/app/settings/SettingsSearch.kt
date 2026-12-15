@@ -249,6 +249,7 @@ object SettingsSearchUi {
     fun clear() {
         query = ""
         pending = null
+        shown = emptyList()
     }
 }
 

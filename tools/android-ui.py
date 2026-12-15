@@ -11059,7 +11059,7 @@ def wait_download_step(dev, srv, area, name, out):
 SEARCH_BOX = "^Search settings$"  # SettingsScreen.kt SEARCH_PLACEHOLDER: the box's description
 SEARCH_KEYWORD_HIT = "row:trackFallback"  # "Recording: Network location": found for "gps" by its keyword
 SEARCH_TITLE_HIT = "row:navStale"  # "Navigation: GPS fix stale after": found by its title
-SEARCH_OPEN_HIT = ("row:gnssStatus", "Horizon view")  # "Check my GPS" (its screen's help title): the Horizon view row, low on its page
+SEARCH_OPEN_HIT = ("row:trackFallback", "Recording: Network location")  # the keyword hit, its row mid-page: scrolled to the top
 
 
 class _SearchStop(Exception):
@@ -11096,8 +11096,9 @@ def settings_search_step(dev, args):
     "miles" finds Spoken water's body ("3 mi") while in metres it does not. Then the screen: Settings opened from the map shows
     the box atop the list of groups (frame `settings-search-box`); a tap on it and "gps" typed (`input text`, the keyboard's
     Enter closing the keyboard) list the hits in place of the groups, the box's state matching the route's hits (frame
-    `settings-search-hits`); a tap on "Check my GPS" (the Horizon view row's) opens Navigation and tracking scrolled to that row, near the top
-    of the page (`opened`: scrolled by row, on screen; frame `settings-search-opened`). Back shows the hits again, Back empties
+    `settings-search-hits`); a tap on Recording: Network location (its keyword hit) opens Navigation and tracking scrolled to that
+    row, near the top of the page (`opened`: scrolled by row, on screen; frame `settings-search-opened`; a row near a page's end
+    stops where the page ends, `scrollPx` equal to `maxScrollPx`, as the Horizon view's does). Back shows the hits again, Back empties
     the box, Back closes Settings. Last `POST /settings/search/open?id=map.night` opens Map options scrolled to Night's
     question mark (`by` icon). Always after: Settings closed, the debug build stopped if it was not running."""
     t0 = time.time()
@@ -11174,7 +11175,7 @@ def settings_search_step(dev, args):
         # 4. A tap on the Horizon view's hit: its page, scrolled to the row.
         hit = next((h for h in j.get("hits") or [] if h.get("id") == SEARCH_OPEN_HIT[0]), {})
         out["tapped"] = hit
-        target = dev.find("^" + re.escape(hit.get("title") or "Check my GPS") + "$", nodes)
+        target = dev.find("^" + re.escape(hit.get("title") or SEARCH_OPEN_HIT[1]) + "$", nodes)
         if not target:
             errors.append(f"no hit {hit.get('title')!r} on screen to tap")
             raise _SearchStop
@@ -11189,7 +11190,8 @@ def settings_search_step(dev, args):
         shot("settings-search-opened")
         if st.get("group") != "navigation" or not op.get("scrolled") or op.get("by") != "row" or not op.get("onScreen") or not op.get("scrollPx"):
             errors.append(f"the hit did not open Navigation and tracking scrolled to its row: {st}")
-        if not row or row["bounds"][1] > h * 0.4:
+        at_end = bool(op.get("maxScrollPx")) and op.get("scrollPx") == op.get("maxScrollPx")
+        if not row or (row["bounds"][1] > h * 0.4 and not at_end):
             errors.append(f"the row is not near the page's top: {out['opened']['rowBounds']} on a {h} px screen")
         # 5. Back: the hits, the empty box, closed.
         back()
