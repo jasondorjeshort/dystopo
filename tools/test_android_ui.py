@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera")  # T378, T396, T403, T408, T425, T429, T431, T430, T497
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided
 try:
     ui.feature_half("both")
@@ -1279,3 +1279,12 @@ _s, _across = ui.camera_still(_r, (0, 20, 100, 180), 60.0, share=1.0)
 assert abs(_across - 60.0) < 1e-9 and _s.w == 100, (_across, _s.w)  # the whole width spans the plot's own angle
 print("test_android_ui (T497): ok")
 # end T497
+
+# T500: one_x_pressed, the panorama-1x step's check of one press: the field of view after it is the arc's, and it changed.
+assert ui.one_x_pressed(81.79, 40.0, {"fovDeg": 40.0}) == []
+assert ui.one_x_pressed(81.79, 40.0, {"fovDeg": 40.04}) == []
+assert len(ui.one_x_pressed(81.79, 41.0, {"fovDeg": 40.0})) == 1  # not the arc's
+assert len(ui.one_x_pressed(40.0, 40.0, {"fovDeg": 40.0})) == 1  # unchanged
+assert len(ui.one_x_pressed(60.0, None, {"fovDeg": 40.0})) == 1 and len(ui.one_x_pressed(60.0, 40.0, None)) == 1
+print("test_android_ui (T500): ok")
+# end T500

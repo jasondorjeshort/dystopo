@@ -143,4 +143,54 @@ object CameraLens {
      * drawn on a peak sits on the peak's pixel of the image.
      */
     fun boxFovDeg(boxW: Double, image: Rect, imageAcrossDeg: Double): Double = angleFor(boxW, image.width, imageAcrossDeg)
+
+    // T500 (ADR 0083 pass 0; idea 2026-12-05, its Plan): the "1x" zoom, the Panorama brought to the main camera's arc.
+
+    /**
+     * A stream's shape for the arc ([w] by [h] in the sensor's orientation, any size of that aspect): the sensor's own 4:3
+     * (a photo at 1x on most phones) or a 16:9 crop of it (a video; it keeps the long side and cuts the short).
+     */
+    enum class Aspect(val key: String, val w: Int, val h: Int) { FOUR_THREE("4:3", 4000, 3000), SIXTEEN_NINE("16:9", 1920, 1080) }
+
+    /** The aspect of the sensor's own frame: 16:9 for an active array at least 1.6 wide (as the backdrop binds), else 4:3. */
+    fun ownAspect(c: Characteristics?): Aspect {
+        if (c == null) return Aspect.FOUR_THREE
+        val w = c.activeW?.takeIf { it > 0 } ?: c.pixelW?.takeIf { it > 0 } ?: return Aspect.FOUR_THREE
+        val h = c.activeH?.takeIf { it > 0 } ?: c.pixelH?.takeIf { it > 0 } ?: return Aspect.FOUR_THREE
+        return if (w.toDouble() / h >= 1.6) Aspect.SIXTEEN_NINE else Aspect.FOUR_THREE
+    }
+
+    /** A back camera's sensor stands this far from the display's natural orientation when the camera does not say (most phones). */
+    const val DEFAULT_SENSOR_ORIENTATION_DEG = 90
+
+    /**
+     * Whether a back camera's image stands across its sensor on a display turned [displayRotationDeg] from its natural
+     * orientation (0, 90, 180, 270), the sensor [sensorOrientationDeg] from it ([DEFAULT_SENSOR_ORIENTATION_DEG] when null):
+     * then the display's width shows the sensor's height.
+     */
+    fun turnedOnDisplay(sensorOrientationDeg: Int?, displayRotationDeg: Int): Boolean =
+        turned((sensorOrientationDeg ?: DEFAULT_SENSOR_ORIENTATION_DEG) - displayRotationDeg)
+
+    /**
+     * The camera's arc as the phone is held: [acrossDeg] along the display's width and [downDeg] along its height, for the
+     * stream [aspect] ([Aspect.key]); [sideways] when the display is turned a quarter from its natural orientation (on a
+     * phone: held on its side); [source] as [fov]'s.
+     */
+    data class Arc(val acrossDeg: Double, val downDeg: Double, val sideways: Boolean, val aspect: String, val source: Source)
+
+    /**
+     * The main camera's arc on a display turned [displayRotationDeg] ([turnedOnDisplay]): [fov] of a stream of [aspect] (the
+     * sensor's own unless given) from [c], or [FALLBACK_LONG_DEG] across the long side without it; the axis that lies
+     * across the display is the one the "1x" zoom takes (upright the sensor's short side on most phones, on its side the
+     * long side).
+     */
+    fun arc(c: Characteristics?, sensorOrientationDeg: Int?, displayRotationDeg: Int, aspect: Aspect = ownAspect(c)): Arc {
+        val f = fov(aspect.w, aspect.h, c)
+        val shown = if (turnedOnDisplay(sensorOrientationDeg, displayRotationDeg)) f.turned() else f
+        return Arc(shown.acrossDeg, shown.downDeg, turned(displayRotationDeg), aspect.key, f.source)
+    }
+
+    /** The field of view the "1x" zoom sets: the [arc] across the display, held to the zoom's limits (`PanoramaAim`, 10 to 100). */
+    fun oneXFovDeg(arc: Arc): Double = arc.acrossDeg.coerceIn(PanoramaAim.MIN_FOV_DEG, PanoramaAim.MAX_FOV_DEG)
+    // end T500
 }

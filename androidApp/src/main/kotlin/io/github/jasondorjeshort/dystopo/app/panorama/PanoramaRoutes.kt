@@ -94,6 +94,15 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   angle across its width, or on the camera the override across the stream's width, source `override`), `freeze=1|0`
  *   (409 unless the camera's look shows), `filterRest=<deg>` and `filterLagMs=<ms>` (the filter's rest and its lag while
  *   turning). While the camera's look shows, `fov=`, `zoom=` and `pinch=` answer 409 with the reason.
+ * - T500 (ADR 0083 pass 0, "1x"): `GET` adds `oneX` (`shown`, whether "1x" stands beside Zoom in, and `buttonPx` in the
+ *   Compose root; `presses` and `last`, the last press's `cameraId`, `beforeDeg`, `arcDeg`, `fovDeg` after it, `sideways`,
+ *   `aspect`, `source`; `now`, the arc a press takes now: `cameraId` (the first back camera listed), `displayRotationDeg`,
+ *   `sideways`, `aspect` (the sensor's own, `4:3` or `16:9`), `acrossDeg` and `downDeg` (across the display's width and
+ *   down it), `fovDeg` (held to 10 to 100), `source` (`intrinsics`, `characteristics` or `fallback`); `fallbackDeg`;
+ *   `cameras`, each back camera as `backdrop.camera` plus `zoomRatioRange`, `keysNeedingPermission` (of the keys the arc
+ *   reads), `main`, `ownAspect` and `arcs`, by aspect, `upright` and `sideways` as [across, down] degrees with its
+ *   `source`), and `overlays.boxes.oneX`. `POST` adds `oneX=1`, a press of "1x" (409 while the camera's look shows or
+ *   while "1x" does not stand).
  */
 object PanoramaRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -137,8 +146,9 @@ object PanoramaRoutes {
             when (it) { "in" -> true; "out" -> false; else -> return bad("zoom must be in or out") }
         }
         // T497 (ADR 0083 item 6): no zoom while the camera's image sets the field of view.
-        if ((fov != null || pinch != null || zoom != null) && app.map.onMain { PanoramaCamera.showing }) {
-            return Response.json(mapOf("error" to "the camera is on: its image sets the field of view (no fov=, zoom= or pinch=); backdrop=none turns it off"), 409)
+        val oneX = q["oneX"]?.let { if (it == "1") true else return bad("oneX must be 1") } // T500
+        if ((fov != null || pinch != null || zoom != null || oneX != null) && app.map.onMain { PanoramaCamera.showing }) {
+            return Response.json(mapOf("error" to "the camera is on: its image sets the field of view (no fov=, zoom=, pinch= or oneX=); backdrop=none turns it off"), 409)
         }
         if ((bearing != null || tilt != null || fov != null || drag != null || pinch != null || zoom != null) && !waitAim(app)) {
             return Response.json(mapOf("error" to "the Panorama is not open (or its plot has no size yet)"), 409)
@@ -155,6 +165,13 @@ object PanoramaRoutes {
         }
         pinch?.let { f -> app.map.onMain { PanoramaUi.steer { a, (w, h, _) -> a.pinch(f, w / 2, h / 2, w, h) } } }
         zoom?.let { inward -> app.map.onMain { PanoramaUi.steer { a, (w, h, _) -> a.zoom(inward, w, h) } } }
+        if (oneX != null) { // T500: a press of "1x", as the tap
+            if (!waitAim(app)) return Response.json(mapOf("error" to "the Panorama is not open (or its plot has no size yet)"), 409)
+            val ok = app.map.onMain {
+                if (PanoramaUi.overlays?.get(PanoramaOverlays.Item.ONE_X) == null) false else { PanoramaOneX.press(app); true }
+            }
+            if (!ok) return Response.json(mapOf("error" to "\"1x\" does not stand (it stands beside the zoom buttons, which leave while the camera is on)"), 409)
+        }
         drag?.let { (dx, dy) ->
             app.map.onMain { PanoramaUi.resetSceneCost(); PanoramaUi.gesturing = true }
             for (i in 0 until steps) {
@@ -523,6 +540,7 @@ object PanoramaRoutes {
                 )
             },
             // end T497
+            "oneX" to PanoramaOneX.json(DystopoApp.instance), // T500
         )
     }
 }
