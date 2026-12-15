@@ -4,23 +4,33 @@ import io.github.jasondorjeshort.dystopo.aircraft.AircraftGeo
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftNow
 import io.github.jasondorjeshort.dystopo.dem.Horizon
 import io.github.jasondorjeshort.dystopo.dem.HorizonProfile
+import io.github.jasondorjeshort.dystopo.dem.RayMarch
+import io.github.jasondorjeshort.dystopo.dem.Terrain
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.tan
 
 /**
  * T312: the Horizon view's "Sky range" setting (ADR 0044: the apps split, the finding
  * `docs/findings/2026-11-20-aircraft-layer-sources-and-display.md` recommends it): which aircraft the Flights layer draws.
  * [OVERHEAD]: above [HorizonFlights.OVERHEAD_DEG] (the finding's 45°, one app's "Overhead" preset); [NEAR]: within
  * [HorizonFlights.NEAR_M] along the ground (50 km, a first guess); [ALL] (the default, the finding): every aircraft the feed
- * reports around the phone.
+ * reports around the phone. T499: looking down ([admits]' `down`) [OVERHEAD] mirrors below: 45° and more under the level.
  */
 enum class SkyRange(val key: String, val label: String) {
     OVERHEAD("overhead", "Overhead"),
     NEAR("near", "Near"),
     ALL("all", "All");
 
-    /** Whether an aircraft at [elevationDeg] above the horizontal and [distanceM] along the ground is in this range. */
-    fun admits(elevationDeg: Double, distanceM: Double): Boolean = when (this) {
-        OVERHEAD -> elevationDeg >= HorizonFlights.OVERHEAD_DEG
+    /**
+     * Whether an aircraft at [elevationDeg] above the horizontal and [distanceM] along the ground is in this range; T499:
+     * [down], the view looking down, where Overhead is its mirror (at least [HorizonFlights.OVERHEAD_DEG] below the level).
+     */
+    fun admits(elevationDeg: Double, distanceM: Double, down: Boolean = false): Boolean = when (this) {
+        OVERHEAD -> if (down) elevationDeg <= -HorizonFlights.OVERHEAD_DEG else elevationDeg >= HorizonFlights.OVERHEAD_DEG
         NEAR -> distanceM <= HorizonFlights.NEAR_M
         ALL -> true
     }
@@ -70,6 +80,11 @@ data class SkyFlight(
  * makes that angle (`HorizonProfile.distanceAt`): a helicopter below the ridge line but nearer than the ridge is in sight.
  * The profile's angles carry terrestrial refraction (`Horizon.REFRACTION_K`), so the aircraft's angle is raised by the same
  * bending ([refractionDeg], k θ / 2) for the test only; the dot stands at T311's geometric angle (0.02° apart at 30 km).
+ *
+ * **Looking down** (T499; the owner, 2026-12-07: "Should be able to see flights below me though"): the layer holds the
+ * aircraft below the level ([of]'s `down`; those above stay on the looking-up view), Sky range's Overhead mirrored. From the
+ * air the skyline is the far edge of the land, never the ridge in front of a low aircraft, so the profile cannot say what
+ * hides it: given the sweep's [Terrain], a target below the skyline is tested along its own ray ([hiddenOver]).
  */
 object HorizonFlights {
     /** The "Overhead" sky range: above this elevation angle (degrees; the finding's 45°). */
@@ -106,11 +121,41 @@ object HorizonFlights {
     }
 
     /**
+     * T499: whether a target at [elevationDeg] (geometric), [distanceM] along the ground toward [bearingDeg], is hidden by the
+     * ground in front of it in [terrain], the terrain [profile] was swept over, seen from the profile's eye: above the skyline
+     * nothing on the ray stands higher (in sight); below it, its own ray ([RayMarch], no refinement) up to a little short of
+     * it ([HIDE_MARGIN] of the distance, at least two of the finest cells: the ground under a low helicopter) must stay under
+     * its line of sight. Its angle is raised by the refraction as in [hiddenByTerrain].
+     */
+    fun hiddenOver(terrain: Terrain, profile: HorizonProfile, bearingDeg: Double, elevationDeg: Double, distanceM: Double): Boolean {
+        val apparent = elevationDeg + refractionDeg(distanceM)
+        if (apparent >= profile.angleAt(bearingDeg)) return false
+        val mpp = WebMercator.metersPerPixel(profile.lat, terrain.zoom, terrain.tileSize)
+        val stopAt = minOf(distanceM - max(distanceM * HIDE_MARGIN, 2 * mpp), profile.rangeM)
+        if (stopAt <= mpp) return false
+        val target = tan(apparent * PI / 180)
+        val b = bearingDeg * PI / 180
+        val march = RayMarch(terrain, profile.rangeM, Horizon.STEP_GROWTH, Horizon.REFRACTION_K)
+        val best = march.maxTangent(
+            terrain.gx(profile.lon), terrain.gy(profile.lat), profile.groundM + profile.observerHeightM, sin(b), cos(b), 1 / mpp, mpp,
+            stopTan = target, rangeM = stopAt,
+        )
+        return best >= target
+    }
+
+    /** T499: the share of a target's distance short of it the ray stops at ([hiddenOver]). */
+    const val HIDE_MARGIN = 0.02
+
+    /**
      * [aircraft] on the plot seen from [eye] (null: none drawn), hidden by [profile] (null: none hidden), within [range], at
      * [nowMs]: closest first. An aircraft on the ground is left out ([onGround]); one with no altitude has no angle and is left
-     * out too ([unplaced] counts them).
+     * out too ([unplaced] counts them). T499: [down], the view looking down: only those below the level, Overhead mirrored;
+     * with [terrain] (the sweep's, the profile's own) a target below the skyline is tested along its own ray ([hiddenOver]).
      */
-    fun of(aircraft: List<AircraftNow>, eye: Eye?, profile: HorizonProfile?, range: SkyRange, nowMs: Long): List<SkyFlight> {
+    fun of(
+        aircraft: List<AircraftNow>, eye: Eye?, profile: HorizonProfile?, range: SkyRange, nowMs: Long,
+        down: Boolean = false, terrain: Terrain? = null,
+    ): List<SkyFlight> {
         eye ?: return emptyList()
         val from = nowMs - (TAIL_S * 1000).toLong()
         return aircraft.mapNotNull { a ->
@@ -119,7 +164,8 @@ object HorizonFlights {
             val d = AircraftGeo.distanceM(eye.lat, eye.lon, a.lat, a.lon)
             val b = AircraftGeo.bearingDeg(eye.lat, eye.lon, a.lat, a.lon)
             val e = AircraftGeo.elevationAngleDeg(d, eye.heightM, h)
-            if (!range.admits(e, d)) return@mapNotNull null
+            if (down && e >= 0) return@mapNotNull null // T499: above the level it stays on the looking-up view
+            if (!range.admits(e, d, down)) return@mapNotNull null
             val pts = a.trail.filter { it.atMs >= from }
             val tail = pts.mapNotNull { p ->
                 val ph = p.altitudeM ?: h
@@ -127,7 +173,8 @@ object HorizonFlights {
                 SkyPoint(AircraftGeo.bearingDeg(eye.lat, eye.lon, p.lat, p.lon), AircraftGeo.elevationAngleDeg(pd, eye.heightM, ph))
             }
             SkyFlight(
-                a, b, e, d, profile?.angleAt(b), profile?.let { hiddenByTerrain(it, b, e, d) } ?: false, a.stale, label(a), tail,
+                a, b, e, d, profile?.angleAt(b),
+                profile?.let { p -> if (terrain != null) hiddenOver(terrain, p, b, e, d) else hiddenByTerrain(p, b, e, d) } ?: false, a.stale, label(a), tail,
                 pts.firstOrNull()?.let { (nowMs - it.atMs) / 1000.0 } ?: 0.0,
             )
         }.sortedWith(compareBy<SkyFlight> { it.distanceM }.thenBy { it.hex })

@@ -96,6 +96,17 @@ import java.time.LocalDate
  *   `firstFrames` (the plot's frames in the first 3 s after the view came on screen: `ms`, `down`, `land`, `pending`, `sky`,
  *   `beyondDeg`).
  *   `memory` (`GET /horizon?memory=1`): the process's Java heap in use and the native heap, MB, with `horizonsKept`.
+ * - T499, flights and the sun below you, a muted button says why: looking down only Satellites is muted
+ *   (`HorizonPlace.layers`/`disabled` with `down`), so `flights` is reported looking down too, holding the aircraft below the
+ *   level (Sky range's Overhead mirrored: 45° and more below), each `hidden` tested along its own ray over the sweep's
+ *   terrain (`HorizonFlights.hiddenOver`), and adds `down`. `disabled`: each muted button's reason by its case
+ *   (`HorizonPlace.reasons`: looking down, at a chosen point, both), keyed by layer. `sunBelow` (looking down, null up):
+ *   `state` (`shown` drawn below the level, `above` the line "The sun is above you: see Looking up." instead, `under`
+ *   past the land's edge), `altitudeDeg`, `azimuthDeg`, `edgeDeg` (the skyline's angle at its azimuth), `pathSamples` (the
+ *   path below the level, every minute), `line`. `POST /horizon?sunAt=<ISO instant, e.g. 2026-12-16T00:40:00Z>|none` pins
+ *   the Sun layer to one instant (the sun now and its day; debug, in memory) as the Panorama's `sunAt=` does; `sun` and
+ *   `sunBelow` answer for it. `drawn` adds `disabledReasons`, `layerReason` (the reason a tap on a muted button shows under
+ *   the toggles, tag `horizonLayerReason`; null when none), `sunBelow`, `sunBelowPathDrawn`, `sunAt` and `flightsDown`.
  */
 object HorizonRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -128,6 +139,11 @@ object HorizonRoutes {
                         ?: return Response.json(mapOf("error" to "no candidate peak named $name in the view as it stands"), 404)
                 }
                 val scroll = q["scroll"]?.let { it.toIntOrNull()?.takeIf { px -> px >= 0 } ?: return Response.json(mapOf("error" to "scroll must be a whole number of px"), 400) }
+                // T499: the Sun layer pinned to one instant (debug), as the Panorama's sunAt=.
+                val sunAt = q["sunAt"]?.let { v ->
+                    if (v == "none") null else runCatching { java.time.Instant.parse(v).toEpochMilli() }.getOrNull()
+                        ?: return Response.json(mapOf("error" to "sunAt must be an ISO instant (2026-12-16T00:40:00Z) or none"), 400)
+                }
                 for ((layer, on) in set) if (AppSettings.horizonLayer(layer).value != on) {
                     val latch = java.util.concurrent.CountDownLatch(1)
                     HorizonUi.setLayer(layer, on) { latch.countDown() }
@@ -135,6 +151,7 @@ object HorizonRoutes {
                 }
                 app.map.onMain {
                     if (q.containsKey("date")) HorizonUi.date = date
+                    if (q.containsKey("sunAt")) HorizonUi.sunAtMs = sunAt // T499
                     q["select"]?.let { name ->
                         HorizonUi.selected = if (name == "none") null else HorizonData.peaks?.candidates?.firstOrNull { it.peak.name.equals(name, ignoreCase = true) }?.let { HorizonUi.keyOf(it) }
                     }
@@ -229,8 +246,9 @@ object HorizonRoutes {
         val peaks = h?.let { if (wait > 0) HorizonData.awaitPeaks(it, wait) else HorizonData.peaksFor(it) }
         val pos = fix
         val now = System.currentTimeMillis()
-        val sun = src?.let { HorizonData.sunFor(h?.takeIf { s -> s.profile != null }, it.first, it.second, date, now) }
-        val sunNow = src?.let { io.github.jasondorjeshort.dystopo.nav.Sun.position(it.first, it.second, now) }
+        val sunMs = app.map.onMain { HorizonUi.sunAtMs } ?: now // T499: debug, pinned
+        val sun = src?.let { HorizonData.sunFor(h?.takeIf { s -> s.profile != null }, it.first, it.second, date, sunMs) }
+        val sunNow = src?.let { io.github.jasondorjeshort.dystopo.nav.Sun.position(it.first, it.second, sunMs) }
         val out = linkedMapOf<String, Any?>(
             "open" to HorizonUi.open, "layers" to layers.json(), "flightTracking" to tracking, "skyRange" to AppSettings.skyRange.key,
             "gnss" to linkedMapOf("held" to Gnss.held, "holders" to Gnss.holders(), "engine" to Gnss.engine),
@@ -259,13 +277,33 @@ object HorizonRoutes {
             "towns" to HorizonData.townsJson(peaks, HorizonUi.drawn?.let { HorizonUi.townNames.map { t -> HorizonData.townKey(t) }.toSet() }),
             "horizonSweeps" to Gnss.horizonSweeps.get(), "horizonsKept" to Gnss.horizonsKept, // T321: back to the fix sweeps nothing
             "pacing" to Gnss.pacingJson() + ("namesHeld" to HorizonUi.namesHeld.get()), // T415
-            "flights" to if (io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.layers(layers.effective(tracking), moved).flights) HorizonData.flightsJson(HorizonData.flightsFor(h, pos, AppSettings.skyRange, now), HorizonUi.drawn?.let { HorizonUi.flightMarks.filter { m -> m.box != null }.map { m -> m.hex } }) else null,
+            // T499: looking down too (the aircraft below the level), the reasons each muted button gives, and the sun below.
+            "flights" to if (io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.layers(layers.effective(tracking), moved, down).flights) HorizonData.flightsJson(HorizonData.flightsFor(h, pos, AppSettings.skyRange, now, down), HorizonUi.drawn?.let { HorizonUi.flightMarks.filter { m -> m.box != null }.map { m -> m.hex } })?.let { it + ("down" to down) } else null,
+            "disabled" to io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.reasons(moved, down).mapKeys { it.key.key },
+            "sunBelow" to if (!down || src == null) null else sunNow?.let { s -> sunBelowJson(s, h, sun, src.first, src.second) },
             "sun" to sun?.let { HorizonData.sunJson(it) + mapOf("nowAltitudeDeg" to sunNow?.apparentAltitudeDeg?.let { a -> Math.round(a * 10) / 10.0 }, "nowAzimuthDeg" to sunNow?.azimuthDeg?.let { a -> Math.round(a * 10) / 10.0 }) },
         )
         if (q["compare"] == "1" && sun != null && src != null) out["turnaround"] = compare(app, h, src.first, src.second, sun)
         if (q["memory"] == "1") out["memory"] = memory() // T408
         (out["peaks"] as? MutableMap<String, Any?>)?.put("rangeM", Math.round(HorizonData.namesRangeM(h))) // T408
         return Response.json(out)
+    }
+
+    /** T499: where the sun stands for the view looking down ([s] now, over [h]'s skyline), and its path below the level at [lat], [lon] (the profile's point when swept). */
+    private fun sunBelowJson(s: io.github.jasondorjeshort.dystopo.nav.Sun.Position, h: Gnss.HorizonState?, day: HorizonData.SunDay?, lat: Double, lon: Double): Map<String, Any?> {
+        val p = h?.profile
+        val edge = p?.angleAt(s.azimuthDeg)
+        val state = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.sunBelow(s.apparentAltitudeDeg, edge)
+        val path = day?.let { d -> io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.sunPathBelow(p?.lat ?: lat, p?.lon ?: lon, d.sun.terrain.flat.noonMs, p?.let { pr -> { az: Double -> pr.angleAt(az) } }) }
+        return linkedMapOf(
+            "state" to state.key, "altitudeDeg" to Math.round(s.apparentAltitudeDeg * 100) / 100.0, "azimuthDeg" to Math.round(s.azimuthDeg * 10) / 10.0,
+            "edgeDeg" to edge?.let { Math.round(it * 100) / 100.0 }, "pathSamples" to path?.size,
+            "line" to when (state) {
+                io.github.jasondorjeshort.dystopo.horizon.SunBelow.ABOVE -> HorizonText.SUN_ABOVE
+                io.github.jasondorjeshort.dystopo.horizon.SunBelow.SHOWN -> HorizonText.sunBelowLevel(s.apparentAltitudeDeg, s.azimuthDeg)
+                else -> null
+            },
+        )
     }
 
     /**

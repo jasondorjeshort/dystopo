@@ -1518,6 +1518,30 @@ assert ui.linger_until_closed(_ResetSock(), 10)["ended"] == "reset"
 print("test_android_ui (T511): ok")
 # end T511
 
+
+# T499: the horizon-down step's look-down part: its synthetic replay, the flights' check against GET /horizon, the sun's pin.
+_rep = json.loads(ui.below_replay())
+_ac = _rep["frames"][0]["ac"]
+assert [a["hex"] for a in _ac] == [a["hex"] for a in ui.BELOW_AIRCRAFT] and _rep["loopS"] == 0
+assert all(abs(a["alt_geom"] * 0.3048 - b["altM"]) < 0.2 for a, b in zip(_ac, ui.BELOW_AIRCRAFT)), _ac  # feet, as the feed sends
+assert all(len(a["flight"]) == 8 for a in _ac)
+_lat, _lon, _alt = ui.BELOW_FIX
+assert -121.86 <= _lon <= -121.66 and 46.78 <= _lat <= 46.93 and _alt == 5000  # inside areas.json's rainier box
+_good = {"flights": {"down": True, "aircraft": [
+    {"hex": "c0ffb1", "elevationDeg": -18.4, "hidden": False}, {"hex": "c0ffb2", "elevationDeg": -8.5, "hidden": True}]}}
+assert ui.below_flights_faults(_good) == []
+assert len(ui.below_flights_faults({"flights": {**_good["flights"], "down": None}})) == 1  # not reported looking down
+_bad = json.loads(json.dumps(_good))
+_bad["flights"]["aircraft"][1]["hidden"] = False  # the one past the summit drawn solid
+_bad["flights"]["aircraft"].append({"hex": "c0ffb3", "elevationDeg": 3.0, "hidden": False})  # the one above listed
+assert len(ui.below_flights_faults(_bad)) == 2, ui.below_flights_faults(_bad)
+assert len(ui.below_flights_faults({"flights": {"down": True, "aircraft": []}})) == 2  # neither below listed
+assert ui.below_flights_faults({"flights": None}) and ui.below_flights_faults(None)
+assert ui.below_sun_at(1_765_840_000_000, 8) == "2025-12-15T23:14:40Z", ui.below_sun_at(1_765_840_000_000, 8)
+assert ui.HORIZON_REASON_UP == "Satellites show only when looking up."  # HorizonPlace.UP_ONLY, as LookDownTest pins it
+print("test_android_ui (T499): ok")
+# end T499
+
 # T505: the open-with step in the map half, before which the sweep may reboot (it cold-starts the debug build), and its check of
 # one `GET /openwith` answer per kind.
 assert "open-with" in ui.feature_half("map") and "open-with" in ui.REBOOT_BEFORE_STEPS
