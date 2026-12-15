@@ -68,11 +68,20 @@ object SearchMarker {
     /** T321: the marker's place while it is on the map (a style reload drops its layers, and with them the selection). */
     fun selection(style: Style?): io.github.jasondorjeshort.dystopo.horizon.HorizonPoint? = shown?.takeIf { installed(style) }
 
+    /**
+     * T510: results shown since launch, counted in [show]: a result shown after the sky views' place was kept is the newer
+     * choice and wins the switch over it (`ViewPlace.keptAtSearch`, `HorizonPlace.switchFrom`).
+     */
+    @Volatile var shows = 0L
+        private set
+
     fun show(style: Style, lat: Double, lon: Double, name: String? = null) {
         val f = Feature.fromGeometry(Point.fromLngLat(lon, lat))
         if (name != null) f.addStringProperty("name", name)
         source(style).setGeoJson(f)
         shown = io.github.jasondorjeshort.dystopo.horizon.HorizonPoint(lat, lon, name) // T321
+        shows++ // T510
+        io.github.jasondorjeshort.dystopo.app.horizon.ViewPlaceOverlay.raise(style) // T510: the current view's mark stays above the result's
     }
 
     fun clear(style: Style) {

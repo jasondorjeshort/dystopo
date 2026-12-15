@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided
 try:
     ui.feature_half("both")
@@ -1563,3 +1563,42 @@ assert any("the line is" in f for f in ui.open_with_faults({"last": dict(_owu["l
 assert any("kind" in f for f in ui.open_with_faults({}, "gpx", "view", ui.OPEN_WITH_GPX))
 print("test_android_ui (T505): ok")
 # end T505
+
+# T510: the view-marker step's pure parts: the marker's checks, the pointer's box and its dark share, the route's midpoint.
+assert "view-marker" in ui.FEATURE_STEPS and "view-marker" in ui.FEATURES_SKY and "view-marker" in ui.feature_half("sky")
+assert "view-marker" not in ui.feature_half("map")
+_p = ui.vm_offset(*ui.VM_FIX, north_m=500)
+assert abs(ui.vm_distance_m(ui.VM_FIX, _p) - 500) < 1, ui.vm_distance_m(ui.VM_FIX, _p)
+assert abs(ui.vm_distance_m(ui.VM_FIX, ui.vm_offset(*ui.VM_FIX, east_m=300)) - 300) < 1
+for _lat, _lon in (ui.VM_FIX, ui.VM_POINT):
+    assert -121.86 <= _lon <= -121.66 and 46.78 <= _lat <= 46.93  # inside areas.json's rainier box
+_m = {"source": "here", "atFix": True, "via": None, "lat": ui.VM_FIX[0], "lon": ui.VM_FIX[1], "installedOnStyle": True,
+      "layer": "dystopo-view-place-fix", "drawn": {"lat": ui.VM_FIX[0], "lon": ui.VM_FIX[1]}, "screenPx": [540, 1200],
+      "tipOffsetDp": 12.0, "layerIndex": {"mark": 200, "puckDot": 199, "searchDot": -1, "above": []}}
+assert ui.view_marker_faults(_m, "here", ui.VM_FIX) == []
+assert len(ui.view_marker_faults(_m, "at", ui.VM_FIX)) == 2  # the source and atFix disagree with what the frame wants
+assert len(ui.view_marker_faults(_m, "here", _p)) == 1  # 500 m off
+assert ui.view_marker_faults(None, "here") == ["no marker (wanted here)"]
+_a = {**_m, "source": "at", "atFix": False, "via": "peak", "layer": "dystopo-view-place-mark",
+      "layerIndex": {"mark": 150, "puckDot": 199, "searchDot": 170, "above": ["dystopo-search-result-dot"]}, "drawn": None}
+_f = ui.view_marker_faults(_a, "at", ui.VM_FIX, via="search")
+assert len(_f) == 4, _f  # the via, nothing drawn, a layer over it, under the search dot
+assert ui.vm_brief(_m)["source"] == "here" and ui.vm_brief(None) is None
+# The box sits inside the fill, above the tip: 12 dp above the point at the fix, at a density of 2.625.
+_box = ui.vm_pointer_box((540, 1200), 12.0, 2.625)
+assert _box[2] - _box[0] <= 10 and _box[3] < 1200 - 12 * 2.625 - 4 * 2.625 and _box[1] > 1200 - 12 * 2.625 - 13 * 2.625, _box
+_r = ui.check.Raster(1080, 2400)
+for _y in range(_box[1], _box[3]):
+    for _x in range(_box[0], _box[2]):
+        _i = (_y * 1080 + _x) * 3
+        _r.data[_i:_i + 3] = b"\x1a\x1a\x1a"
+assert ui.vm_dark_share(_r, _box) == 1.0
+assert ui.vm_dark_share(ui.check.Raster(1080, 2400, bytearray(b"\xff" * (1080 * 2400 * 3))), _box) == 0.0
+assert ui.vm_dark_share(_r, (-5, 0, 3, 3)) is None
+# A route's line: GeoJSON [lon, lat] pairs, wherever they sit in the answer.
+assert ui.vm_route_mid({"route": {"geometry": {"coordinates": [[-121.73, 46.78], [-121.72, 46.79], [-121.71, 46.80]]}}}) == (46.79, -121.72)
+assert ui.vm_route_mid({"route": {"name": "x"}}) is None and ui.vm_route_mid(None) is None
+_rep = json.loads(ui.vm_replay((46.8, -121.73)))
+assert _rep["frames"][0]["ac"][0]["lat"] == 46.8 and len(_rep["frames"][0]["ac"][0]["flight"]) == 8
+print("test_android_ui (T510): ok")
+# end T510

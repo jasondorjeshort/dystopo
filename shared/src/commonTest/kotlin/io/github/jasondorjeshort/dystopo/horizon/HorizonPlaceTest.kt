@@ -129,7 +129,25 @@ class HorizonPlaceTest {
         // The card closed again (Cancel, an action, or the switch itself): back to the marker if one stands, else the fix.
         assertEquals(SwitchFrom.SEARCH, HorizonPlace.switchFrom(longPressOpen = false, searchMarker = marker))
         assertEquals(SwitchFrom.FIX, HorizonPlace.switchFrom(longPressOpen = false, searchMarker = null))
-        assertEquals(listOf("longPress", "search", "fix"), SwitchFrom.entries.map { it.key })
+        assertEquals(listOf("longPress", "search", "kept", "fix"), SwitchFrom.entries.map { it.key })
+    }
+
+    // T510: the kept place in the switch's order: the card, a search chosen after the place was kept, the kept place, the fix.
+    @Test
+    fun theSwitchReopensAtTheKeptPlace() {
+        val marker = HorizonPoint(46.8529, -121.7604, "Mount Rainier")
+        val kept = HorizonPoint(46.8496, -121.7123, "Little Tahoma", 3394.0)
+        // 1. An open long-press card wins over everything.
+        assertEquals(SwitchFrom.LONG_PRESS, HorizonPlace.switchFrom(true, marker, kept, searchNewer = true))
+        assertEquals(SwitchFrom.LONG_PRESS, HorizonPlace.switchFrom(true, null, kept, searchNewer = false))
+        // 2. A search result chosen after the place was kept.
+        assertEquals(SwitchFrom.SEARCH, HorizonPlace.switchFrom(false, marker, kept, searchNewer = true))
+        // 3. The kept place, over a search marker older than it.
+        assertEquals(SwitchFrom.KEPT, HorizonPlace.switchFrom(false, marker, kept, searchNewer = false))
+        assertEquals(SwitchFrom.KEPT, HorizonPlace.switchFrom(false, null, kept, searchNewer = false))
+        // 4. The fix, with nothing kept and nothing selected; with nothing kept a marker wins as before, however old.
+        assertEquals(SwitchFrom.FIX, HorizonPlace.switchFrom(false, null, null, searchNewer = false))
+        assertEquals(SwitchFrom.SEARCH, HorizonPlace.switchFrom(false, marker, null, searchNewer = false))
     }
 
     @Test
@@ -181,10 +199,19 @@ class HorizonPlaceTest {
     }
 
     @Test
-    fun theMapSegmentLetsBothGo() {
-        for (v in listOf(SkyView.HORIZON, SkyView.PANORAMA)) {
+    fun theMapSegmentKeepsThePlaceAndLetsThePickGo() {
+        for (v in listOf(SkyView.HORIZON, SkyView.PANORAMA, SkyView.LIST)) {
             assertEquals(SwitchAction.CLOSE, HorizonPlace.switchAction(v, SkyView.MAP))
-            assertEquals(SkyState(SkyView.MAP, null, null), HorizonPlace.switched(SkyState(v, summit, "Mount Rainier@3470"), SkyView.MAP, summit))
+            // T510: the place is kept on CLOSE (the map marks it, the switch reopens there); the pick goes.
+            assertEquals(SkyState(SkyView.MAP, summit, null), HorizonPlace.switched(SkyState(v, summit, "Mount Rainier@3470"), SkyView.MAP, null))
+            assertEquals(SkyState(SkyView.MAP, null, null), HorizonPlace.switched(SkyState(v, null, "Mount Rainier@3470"), SkyView.MAP, summit))
+            // And the switch from the map then reopens at the kept place (switchFrom's KEPT, passed as the selection).
+            val kept = HorizonPlace.switched(SkyState(v, summit, null), SkyView.MAP, null)
+            assertEquals(SkyState(SkyView.HORIZON, summit, null), HorizonPlace.switched(kept, SkyView.HORIZON, kept.point))
+            // An opening at the fix (the Settings row, the weak-signal line, debug open=1) lets the kept place go; Back keeps it.
+            val at = ViewSource.At(summit, ViewVia.LONG_PRESS)
+            assertEquals(ViewSource.Here, ViewMark.after(at, ViewEvent.OPEN_AT_FIX))
+            assertEquals(at, ViewMark.after(at, ViewEvent.SYSTEM_BACK))
             // The segment already shown does nothing.
             assertEquals(SwitchAction.NONE, HorizonPlace.switchAction(v, v))
             val s = SkyState(v, summit, "Mount Rainier@3470")

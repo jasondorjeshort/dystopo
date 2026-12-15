@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-15
-source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit; T468; T499 aloft west of the summit); moved from android-app.md in T308
+source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit; T468; T499 aloft west of the summit; T510 the current view on the map); moved from android-app.md in T308
 ---
 [length: reference; one section per layer or mode of the Horizon view, each read on its own from the headings]
 
@@ -44,12 +44,13 @@ on the Horizon view and on the Panorama view, whatever cards are up, in both ori
   card in portrait stands above it. `GET /horizon` `drawn`: `switchPx` (in the Compose root, as `GET /layout`'s), and
   `paneOverSwitch`, `switchRoomDp`.
 
-"Horizon" opens the view, "Map" closes it, as Back does once it has let go of a pick and a chosen point (T325: the view has no Close button; the owner, 2026-11-21: "it should just go away"). T321 (the owner, 2026-11-21: "If we select a different
+"Horizon" opens the view, "Map" closes it, as Back does once it has let go of a pick (T510: a chosen place is kept by both, below, The current view on the map) (T325: the view has no Close button; the owner, 2026-11-21: "it should just go away"). T321 (the owner, 2026-11-21: "If we select a different
 location on the map and switch to horizon view we want the horizon from THAT location, not ours"): "Horizon" opens the view
 at the map's selected place when there is one (`ViewSwitch.openAtSelection`, by `HorizonPlace.switchFrom`, one rule a
 Panorama segment calls too): an open long-press card first (as its "Sky from here": on a named feature within a fingertip,
 at the feature and named; the card closes), else a search result's marker while it is on the map (named; the marker
-stays), else the fix. A peak picked inside the view is not the map's selection. T326: "Panorama" from the map does the
+stays), else the fix. T510: a kept place comes after the card and before the fix, and a search marker wins over it only
+when the result was chosen after the place was kept (`SwitchFrom.KEPT`, `from` `kept`). A peak picked inside the view is not the map's selection. T326: "Panorama" from the map does the
 same; between Horizon and Panorama the view changes and keeps its place and a picked peak (`HorizonPlace.switchAction`).
 T344: the fourth segment, "List" (the List view, `android-panorama-view.md` › The List view), does the same.
 Each segment is a tab (`selectable`, `Role.Tab`), tags `horizonSwitch.map`, `horizonSwitch.horizon`,
@@ -402,9 +403,9 @@ them (T499: a tap on either says why, below, Below you); their synced settings a
   SSE of you" otherwise (16-point compass, units per ADR 0022; "At <name>" alone or the coordinates with no fix),
   recomputed every second as the fix moves (`HorizonPlace.line`, pure, `HorizonPlaceTest`). The plot's spoken label
   starts "Horizon from: <the line>".
-- **"Back to here"** (a filled button at the band's right, tag `horizonBackToHere`) returns to the fix; Back does the
-  same before it closes the view. A chosen point is held in memory only (`HorizonUi.point`): never snapped back on a
-  timer, let go by Back and by the switch's "Map", and gone when the app restarts.
+- **"Back to here"** (a filled button at the band's right, tag `horizonBackToHere`) returns to the fix. A chosen point is
+  held in memory only: never snapped back on a timer, gone when the app restarts. T510: Back and the switch's "Map" keep
+  it and the map marks it (below, The current view on the map); "Back to here" and an opening at the fix let it go.
 - **"View from here"** (T321): the picked peak's line under the heading carries a button of its own (at least 48 dp tall,
   tag `horizonViewFromHere`; the rest of the line still lets the peak go; above font scale 1.3 it stands under the line): the view moves to stand on the peak, named
   (`HorizonPlace.pointOf`, "At Little Tahoma, 7.3 km NNE of you"), the pick let go and the list scrolled to its top. From
@@ -417,6 +418,43 @@ them (T499: a tap on either says why, below, Below you); their synced settings a
   switch's "Horizon": frame `horizon-from-switch`, the card closed after) and `horizon_from_peak` (the switch with nothing
   selected at "Your location", frame `horizon-switch-here`; Mount Rainier's row picked, `horizon-peak-picked`; its "View from here": frame
   `horizon-from-peak`). `android-a11y.py` screen `horizon-elsewhere`: the view at the summit with a peak picked.
+
+## The current view on the map (T510)
+
+The owner, 2026-12-13: "if I do 'sky from here' it shows nothing at the location (inconsistent)... if it's our current
+position and the current view it shows one way, but if we move the current view somewhere else that ... follows the
+point we're viewing from and leaves the current location." A survey and two critic reads came before (wave 58); the
+owner's four choices of 2026-12-13 are built.
+
+- **One holder** (`app/horizon/ViewPlace.kt`): where the sky views look from is a `ViewSource` (`shared/.../horizon/ViewMark.kt`,
+  pure, `ViewMarkTest`): `Here` (the default: the views and the mark follow the fix as the phone moves) or `At(point, via)`, a
+  fixed place (`via` `longPress|search|peak|kept|debug`). `HorizonUi.point` reads it (null at `Here`), so the Horizon view,
+  the Panorama and the List are unchanged. A place chosen within `HorizonPlace.HERE_M` (50 m) of the fix with no height of
+  its own (no tag, no altitude) is stored as `Here`, so a point picked where you stand follows you. Later sources are
+  further cases: a point along a route or a replayed flight under a cursor, a live flight (the first with a facing of its
+  own), a typed position as an `At`.
+- **Its lifetime** (`ViewMark.after`, `HorizonPlace.switched`): kept after returning to the map, by the switch's "Map" and
+  by system Back (a view at a chosen place goes straight to the map); let go by "Back to here" (in a view, or on the
+  mark's card) and by an opening at the fix (the Settings row, the weak-signal line, the help's `show`, debug `open=1`;
+  debug `open=0` too, so a tour step starts clean). Never let go by itself; in memory only, so a restart returns to the fix.
+  The switch with nothing selected reopens at the kept place (`SwitchFrom.KEPT`, above, The switch).
+- **The mark** (`app/horizon/ViewPlaceOverlay.kt`): a locator, not a heading: a screen-aligned pointer standing above the
+  place, apex down, its tip on the point; its fill 10 by 20 dp near-black `#1a1a1a` with a white eye near the top, a
+  2.5 dp white halo and a 1 dp dark hairline outside it (18 by 28 dp in all); it never rotates (no facing in this pass).
+  Shown whenever a fix or a kept place exists, view open or not. At the fix it is drawn on the position puck's own source,
+  its tip resting on the top of the puck's white ring (12 dp above the point), so it follows the puck, Flying's moved
+  position and the grey stale puck included; away from the fix it stands at the place and the blue dot is plain. Its two
+  symbol layers (`dystopo-view-place-mark`, `dystopo-view-place-fix`) are kept above the search result's and the tracks'
+  marks (re-raised after a search result is shown and every 2 s while the app is in front); only the puck may stand over
+  them. Achromatic by construction (no colour carries the difference from the blue dot, the red search dot, the dark-brown
+  peak triangles, apex up, or the aircraft silhouettes).
+- **The card**: at the fix a press on the pointer names the position ("Your position (GPS, ±8 m)"). Away from it the
+  card reads "Current view, the sky views look from here" with its help ("Current view") and the action "Back to here"
+  (`MapMarks` `view`, before `search`; `POST /map/longpress/back-to-here`).
+- **Debug**: `GET /horizon` `marker` (`android-debug-routes.md`). Sweep: `android-ui.py features` step `view-marker`
+  (features-sky, the debug build beside the release one): its frames `view-marker-fix`, `-fix-moved`, `-stale`, `-flying`,
+  `-longpress`, `-reopen-kept`, `-system-back`, `-peak-z13`, `-peak-z15`, `-search`, `-z10`, `-trail`, `-flights`,
+  `-night`, `-card`, `-back-to-here`, each with its `marker` quoted and the pointer's fill found dark above the point.
 
 ## Looking down (T408)
 

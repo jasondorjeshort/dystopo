@@ -3668,8 +3668,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T497; T500
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "view-marker")  # T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T497; T500; T510
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "open-with")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T505
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505
 
 
 def feature_half(half):
@@ -3999,7 +3999,8 @@ def part_features(args):
                      ("route-fit", lambda: route_fit_step(dev, args)),  # T485: the routes half
                      ("route-avoided", lambda: route_avoided_step(dev, args)),  # T480: the routes half
                      ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
-                     ("panorama-1x", lambda: panorama_1x_step(dev, args))):  # T500: the sky half
+                     ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
+                     ("view-marker", lambda: view_marker_step(dev, args))):  # T510: the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -11776,6 +11777,406 @@ def open_with_step(dev, args):
 class _OpenWithStop(Exception):
     """T505: the open-with step stops early (the reason is its message)."""
 # end T505
+
+# T510
+# --- features-sky: the current view marked on the map (the owner, 2026-12-13) ---------------------------------------------
+# Public places only (areas.json `rainier`): the fix at Paradise; the long-pressed point a meadow 1.5 km NNE of it, below
+# Panorama Point; the peak Mount Rainier's summit (a candidate of the Horizon view at Paradise); the search "Paradise".
+VM_FIX = PARADISE
+VM_POINT = (46.7990, -121.7290)
+VM_PEAK = "Mount Rainier"
+VM_SEARCH = "Paradise"
+VM_MOVE_M = 500  # the fix moved this far north: the pointer moves with it
+VM_NEAR_M = 300  # the place this far east of the fix, at z10
+VM_PLACE_TOL_M = 150  # "Sky from here" may stand on a named feature within 100 m of the press
+VM_DARK = 60  # a pixel of the pointer's fill (#1a1a1a, anti-aliased): every channel under this
+VM_DARK_SHARE = 0.5  # of the box inside the fill (vm_pointer_box) at least this share dark
+VM_KEYS = ("source", "atFix", "via", "name", "lat", "lon", "drawn", "screenPx", "tipOffsetDp", "layer", "layerIndex", "lastChange")
+
+
+def vm_offset(lat, lon, north_m=0.0, east_m=0.0):
+    """T510, pure: the point north_m and east_m metres from lat, lon (flat-earth step, a few metres at these distances)."""
+    return (lat + north_m / 111_195.0, lon + east_m / (111_195.0 * math.cos(math.radians(lat))))
+
+
+def vm_distance_m(a, b):
+    """T510, pure: metres between two (lat, lon) (equirectangular; good to a metre over a few km)."""
+    x = math.radians(b[1] - a[1]) * math.cos(math.radians((a[0] + b[0]) / 2))
+    y = math.radians(b[0] - a[0])
+    return 6_371_000 * math.hypot(x, y)
+
+
+def vm_brief(m):
+    """T510, pure: the marker as the report quotes it (lat/lon to 5 places)."""
+    if not m:
+        return None
+    out = {k: m.get(k) for k in VM_KEYS}
+    for k in ("lat", "lon"):
+        if isinstance(out.get(k), float):
+            out[k] = round(out[k], 5)
+    if out.get("drawn"):
+        out["drawn"] = {k: round(v, 5) for k, v in out["drawn"].items()}
+    return out
+
+
+def view_marker_faults(m, source, at=None, tol_m=15.0, via=None):
+    """T510, pure (test_android_ui.py): the faults of GET /horizon `marker` against what a frame wants: its `source`
+    (`here|at`), `atFix` agreeing, near `at` (lat, lon) within tol_m, `via` when given, installed, drawn by the map in its
+    layer (at the fix the puck's point, so near `at` too), no layer but the puck's over it and above the search dot's."""
+    if not m:
+        return [f"no marker (wanted {source})"]
+    f = []
+    if m.get("source") != source:
+        f.append(f"source {m.get('source')!r}, not {source!r}")
+    if m.get("atFix") is not (source == "here"):
+        f.append(f"atFix {m.get('atFix')!r} with source {m.get('source')!r}")
+    if via is not None and m.get("via") != via:
+        f.append(f"via {m.get('via')!r}, not {via!r}")
+    if not m.get("installedOnStyle"):
+        f.append("not installed on the style")
+    d = m.get("drawn")
+    if not d:
+        f.append(f"nothing drawn in {m.get('layer')}")
+    if at is not None:
+        if m.get("lat") is None or vm_distance_m((m["lat"], m["lon"]), at) > tol_m:
+            f.append(f"marker at {m.get('lat')}, {m.get('lon')}, more than {tol_m:.0f} m from {at[0]:.5f}, {at[1]:.5f}")
+        if d and source == "at" and vm_distance_m((d["lat"], d["lon"]), at) > tol_m:
+            f.append(f"drawn at {d['lat']:.5f}, {d['lon']:.5f}, more than {tol_m:.0f} m from the place")
+    li = m.get("layerIndex") or {}
+    if li.get("above"):
+        f.append(f"layers over the mark: {li['above'][:5]}")
+    if (li.get("searchDot") or -1) >= 0 and (li.get("mark") or -1) < li["searchDot"]:
+        f.append(f"the mark ({li.get('mark')}) under the search dot ({li['searchDot']})")
+    return f
+
+
+def vm_pointer_box(px, tip_dp, density):
+    """T510, pure: the screen box (x0, y0, x1, y1) inside the pointer's fill, above the point px (x, y): 1.5 dp each side of
+    the centre line, from 5 to 12 dp above the tip, the tip tip_dp above the point (the fill is 10 by 20 dp, apex down)."""
+    x, y = px
+    tip = y - tip_dp * density
+    return (int(x - 1.5 * density), int(tip - 12 * density), int(x + 1.5 * density) + 1, int(tip - 5 * density) + 1)
+
+
+def vm_dark_share(raster, box):
+    """T510: the share of the box's pixels darker than VM_DARK in every channel (the pointer's fill), or None off screen."""
+    x0, y0, x1, y1 = box
+    if x0 < 0 or y0 < 0 or x1 > raster.w or y1 > raster.h or x1 <= x0 or y1 <= y0:
+        return None
+    n = dark = 0
+    for yy in range(y0, y1):
+        for xx in range(x0, x1):
+            r, g, b = raster.px(xx, yy)
+            n += 1
+            dark += max(r, g, b) < VM_DARK
+    return round(dark / n, 2)
+
+
+def view_marker_step(dev, args):
+    """T510 (the idea of 2026-12-13; the owner: "if I do 'sky from here' it shows nothing at the location"), on the debug
+    build beside the release one. The fix injected at Paradise (VM_FIX); each frame on the map after `POST
+    /horizon/switch?to=map` or system Back, its GET /horizon `marker` quoted and checked (view_marker_faults) and the pointer's
+    fill found dark in the frame above the point (vm_pointer_box): at the fix (`view-marker-fix`: the pointer on the dot),
+    the fix moved 500 m north (`view-marker-fix-moved`: the pointer moved with it), over the grey stale puck (a fix ten
+    minutes old, `view-marker-stale`), under Flying (the puck ahead of its fix, `view-marker-flying`); "Sky from here" on a
+    long-pressed point (`view-marker-longpress`: the pointer there, the blue dot plain); the switch with nothing selected
+    reopening at the kept place (`view-marker-reopen-kept`, the Horizon view's place line) and system Back keeping it
+    (`view-marker-system-back`); a peak's "View from here" at z13 and z15 (`view-marker-peak-z13`, `-z15`: the pointer
+    and the peak's triangle); a search made after keeping winning the switch (`view-marker-search`: the pointer on the red
+    dot); an older search marker losing it to a newer kept place; the place 300 m from the fix at z10 (`view-marker-z10`);
+    over the red trail (a planned route's midpoint, the route cleared; `view-marker-trail`), with Flights on beside it
+    (`view-marker-flights`), on the night map (`view-marker-night`); the card on the pointer ("Current view, ...", "Back to
+    here"; `view-marker-card`) and its "Back to here" tapped (`view-marker-back-to-here`: the pointer back on the dot).
+    GET /map/marks: the two layers present, `unnamed` empty. Always after: the place let go, search, route, night,
+    activity, flights and the device's fixes put back, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the marker through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    dev.adb("emu", "geo", "fix", str(VM_FIX[1]), str(VM_FIX[0]), "1629", check_ok=False)
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={VM_FIX[0]}&lon={VM_FIX[1]}&z=15'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    density = screen(dev)[2]
+    errors, out = [], {"frames": {}, "markers": {}}
+    before = {}
+
+    def inject(lat, lon, extra=""):
+        srv.call("POST", f"/location?lat={lat:.6f}&lon={lon:.6f}&accuracy=8{extra}")
+
+    def camera(lat, lon, z):
+        srv.call("POST", f"/camera?lat={lat:.6f}&lon={lon:.6f}&zoom={z}&bearing=0")
+        time.sleep(2.5)
+
+    def marker():
+        _, h = srv.call("GET", "/horizon")
+        return (h or {}).get("marker")
+
+    def to_map():
+        srv.call("POST", "/horizon/switch?to=map", timeout=30)
+
+    def frame(name, label, source, at=None, tol_m=15.0, via=None, pixels=True):
+        time.sleep(1.5)
+        m = marker()
+        path, raw = dev.screencap(name)
+        out["frames"][name] = path
+        b = vm_brief(m)
+        faults = view_marker_faults(m, source, at, tol_m, via)
+        if pixels and m and m.get("screenPx"):
+            share = vm_dark_share(check.decode_png(raw), vm_pointer_box(m["screenPx"], m.get("tipOffsetDp") or 0, density))
+            b["darkShare"] = share
+            if share is not None and share < VM_DARK_SHARE:
+                faults.append(f"the pointer's fill is not dark in the frame ({share} of the box)")
+        out["markers"][label] = b
+        errors.extend(f"{label}: {x}" for x in faults)
+        return m
+
+    def wait_open(seconds=20):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            _, h = srv.call("GET", "/horizon")
+            if (h or {}).get("open"):
+                return h
+            time.sleep(0.5)
+        return None
+
+    try:
+        time.sleep(2)
+        _, st = srv.call("GET", "/settings")
+        _, h0 = srv.call("GET", "/horizon")
+        before = {"activity": (st or {}).get("trackActivity") or "foot", "night": (st or {}).get("night"),
+                  "flights": ((h0 or {}).get("layers") or {}).get("flights"), "tracking": (h0 or {}).get("flightTracking")}
+        srv.call("POST", "/horizon/ui?open=0")  # T510: lets any kept place go, so the step starts at the fix
+        srv.call("POST", "/search/clear")
+        # 1. At the fix: the pointer on the dot; the marks table names both layers.
+        inject(*VM_FIX)
+        camera(*VM_FIX, 15)
+        m1 = frame("view-marker-fix", "fix", "here", VM_FIX)
+        _, mk = srv.call("GET", "/map/marks")
+        ids = [l.get("id") for l in (mk or {}).get("layers") or []]
+        out["mapMarks"] = {"layers": [i for i in ids if i and i.startswith("dystopo-view-place")], "unnamed": (mk or {}).get("unnamed")}
+        if "dystopo-view-place-mark" not in ids or "dystopo-view-place-fix" not in ids or (mk or {}).get("unnamed"):
+            errors.append(f"GET /map/marks: {out['mapMarks']}")
+        # 2. The fix moved 500 m north: the pointer moved with it.
+        moved = vm_offset(*VM_FIX, north_m=VM_MOVE_M)
+        inject(*moved)
+        camera(*moved, 15)
+        m2 = frame("view-marker-fix-moved", "fixMoved", "here", moved)
+        if m1 and m2 and m1.get("drawn") and m2.get("drawn"):
+            dm = vm_distance_m((m1["drawn"]["lat"], m1["drawn"]["lon"]), (m2["drawn"]["lat"], m2["drawn"]["lon"]))
+            out["fixMovedM"] = round(dm, 1)
+            if abs(dm - VM_MOVE_M) > 20:
+                errors.append(f"fixMoved: the drawn pointer moved {dm:.0f} m, not {VM_MOVE_M}")
+        # 3. The grey stale puck: a fix ten minutes old.
+        inject(*VM_FIX, "&lagMs=600000")
+        camera(*VM_FIX, 15)
+        mode = None
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            _, loc = srv.call("GET", "/location")
+            mode = (loc or {}).get("puckMode")
+            if mode == "stale":
+                break
+            time.sleep(1)
+        out["staleMode"] = mode
+        if mode != "stale":
+            errors.append(f"stale: the puck is {mode!r}, not grey")
+        frame("view-marker-stale", "stale", "here", VM_FIX)
+        # 4. Under Flying: the puck ahead of its fix (60 m/s east, 4 s old), the pointer on the puck.
+        srv.call("POST", "/settings?trackActivity=air")
+        inject(*VM_FIX, "&speed=60&bearing=90&lagMs=4000&altM=2500")
+        time.sleep(1.5)
+        _, loc = srv.call("GET", "/location")
+        out["flyingAheadM"] = (loc or {}).get("aheadM")
+        camera(*vm_offset(*VM_FIX, east_m=120), 16)
+        mf = frame("view-marker-flying", "flying", "here", VM_FIX, tol_m=400)
+        if mf and mf.get("drawn") and not (out["flyingAheadM"] or 0) > 0:
+            errors.append(f"flying: the puck is not ahead of its fix (aheadM {out['flyingAheadM']})")
+        srv.call("POST", f"/settings?trackActivity={before['activity']}")
+        inject(*VM_FIX)
+        # 5. "Sky from here" on a long-pressed point: the pointer there, the blue dot plain.
+        mid = ((VM_FIX[0] + VM_POINT[0]) / 2, (VM_FIX[1] + VM_POINT[1]) / 2)
+        camera(*mid, 14)
+        srv.call("POST", f"/map/longpress?lat={VM_POINT[0]}&lon={VM_POINT[1]}&wait=0")
+        sky, nodes = dev.wait_for("^Sky from here$", 10)
+        if not sky:
+            errors.append(f"longpress: no 'Sky from here' on the card (texts: {dev.texts(nodes)[:20]})")
+        else:
+            dev.tap(sky)
+            if not wait_open():
+                errors.append("longpress: Sky from here did not open the view")
+        to_map()
+        camera(*mid, 14)
+        ml = frame("view-marker-longpress", "longPress", "at", VM_POINT, VM_PLACE_TOL_M, "longPress")
+        kept = (ml["lat"], ml["lon"]) if ml and ml.get("lat") is not None else VM_POINT
+        if ml and ml.get("layer") != "dystopo-view-place-mark":
+            errors.append(f"longPress: drawn in {ml.get('layer')}, not the place's layer (the blue dot not plain)")
+        # 6. The switch with nothing selected reopens at the kept place; system Back keeps it.
+        _, sw = srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
+        out["reopen"] = {"from": (sw or {}).get("from"), "point": (sw or {}).get("point")}
+        if (sw or {}).get("from") != "kept" or not (sw or {}).get("point"):
+            errors.append(f"reopen: the switch with nothing selected opened from {out['reopen']}, not at the kept place")
+        time.sleep(3)
+        out["frames"]["view-marker-reopen-kept"] = dev.screencap("view-marker-reopen-kept")[0]
+        out["markers"]["reopenKept"] = vm_brief(marker())
+        dev.shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+        _, h = srv.call("GET", "/horizon")
+        if (h or {}).get("open"):
+            errors.append("systemBack: Back did not close the view at the kept place")
+        camera(*mid, 14)
+        frame("view-marker-system-back", "systemBack", "at", kept, 5, "kept")
+        # 7. A peak's "View from here" at z13 and z15: the pointer and the peak's triangle.
+        srv.call("POST", "/horizon/ui?open=1")
+        _, h = srv.call("GET", "/horizon?wait=180000", timeout=240)
+        code, h = srv.call("POST", f"/horizon?viewFrom={urllib.parse.quote(VM_PEAK)}")
+        if code != 200:
+            errors.append(f"peak: viewFrom {VM_PEAK}: {code} {str(h)[:200]}")
+        to_map()
+        pk = (h or {}).get("point") or {}
+        peak_at = (pk.get("lat"), pk.get("lon")) if pk.get("lat") is not None else SUMMIT
+        out["peak"] = {"name": pk.get("name"), "lat": peak_at[0], "lon": peak_at[1], "tagM": pk.get("tagM")}
+        camera(*peak_at, 13)
+        frame("view-marker-peak-z13", "peakZ13", "at", peak_at, 5, "peak")
+        camera(*peak_at, 15)
+        frame("view-marker-peak-z15", "peakZ15", "at", peak_at, 5, "peak")
+        # 8. A search made after keeping wins the switch: the views open at the result; the pointer on the red dot.
+        code, sr = srv.call("POST", f"/search/select?q={urllib.parse.quote(VM_SEARCH)}&i=0")
+        time.sleep(2)
+        _, ss = srv.call("GET", "/search/status")
+        _, sw = srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
+        out["searchSwitch"] = {"from": (sw or {}).get("from"), "point": (sw or {}).get("point")}
+        if (sw or {}).get("from") != "search":
+            errors.append(f"search: a search made after keeping did not win the switch: {out['searchSwitch']}")
+        to_map()
+        sp = (sw or {}).get("point") or {}
+        search_at = (sp.get("lat"), sp.get("lon")) if sp.get("lat") is not None else VM_FIX
+        camera(*search_at, 15)
+        frame("view-marker-search", "search", "at", search_at, 5, "search")
+        # 9. A newer kept place beats the older search marker; then 300 m from the fix at z10.
+        near = vm_offset(*VM_FIX, east_m=VM_NEAR_M)
+        srv.call("POST", f"/horizon/ui?lat={near[0]:.6f}&lon={near[1]:.6f}&radius=1")
+        to_map()
+        _, sw = srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
+        out["keptOverOldSearch"] = {"from": (sw or {}).get("from")}
+        if (sw or {}).get("from") != "kept":
+            errors.append(f"keptOverOldSearch: the switch opened from {(sw or {}).get('from')!r} with an older search marker, not the kept place")
+        to_map()
+        srv.call("POST", "/search/clear")
+        camera(*VM_FIX, 10)
+        frame("view-marker-z10", "z10", "at", near, 5, "kept", pixels=False)  # at z10 the 300 m are ~6 dp: the eye reads the frame
+        # 10. Over a red trail: the midpoint of a route planned from Paradise to Panorama Point (on the Skyline Trail).
+        code, rt = srv.call("POST", f"/route?from={PARADISE[0]},{PARADISE[1]}&to={PANORAMA[0]},{PANORAMA[1]}&mode=hike&wait=120000", timeout=200)
+        trail = vm_route_mid(rt) if code == 200 else None
+        srv.call("POST", "/route/clear")
+        out["trail"] = {"code": code, "at": trail}
+        if not trail:
+            errors.append(f"trail: no route midpoint ({code} {str(rt)[:200]})")
+            trail = PANORAMA
+        srv.call("POST", f"/horizon/ui?lat={trail[0]:.6f}&lon={trail[1]:.6f}&radius=1")
+        to_map()
+        camera(*trail, 16)
+        frame("view-marker-trail", "trail", "at", trail, 5, "debug")
+        # 11. Flights on beside it: a synthetic aircraft 400 m east of the place.
+        plane = vm_offset(*trail, east_m=400)
+        code, r = srv.call("POST", "/aircraft/replay?name=t510-beside&undulationM=0&wait=3000", body=vm_replay(plane).encode("utf-8"))
+        srv.call("POST", "/horizon?flights=1")
+        time.sleep(4)
+        camera(*vm_offset(*trail, east_m=200), 15)
+        frame("view-marker-flights", "flights", "at", trail, 5, "debug")
+        _, ac = srv.call("GET", "/aircraft")
+        out["flightsDrawn"] = (ac or {}).get("drawnCount")
+        srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
+        if before.get("flights") is False:
+            srv.call("POST", "/horizon?flights=0")
+        # 12. The night map.
+        srv.call("POST", "/settings?night=on")
+        time.sleep(3)
+        camera(*trail, 16)
+        frame("view-marker-night", "night", "at", trail, 5, "debug", pixels=False)  # the base is dark too: the halo carries it
+        srv.call("POST", f"/settings?night={'on' if before.get('night') in (True, 'on') else 'off'}")
+        time.sleep(2)
+        # 13. The card on the pointer: its line and "Back to here", tapped: the pointer back on the dot.
+        camera(*trail, 16)
+        _, lp = srv.call("POST", f"/map/longpress?lat={trail[0]:.6f}&lon={trail[1]:.6f}&wait=0")
+        out["card"] = {k: (lp or {}).get(k) for k in ("mark", "markKey", "markActions")}
+        b, nodes = dev.wait_for("^Back to here$", 10)
+        out["frames"]["view-marker-card"] = dev.screencap("view-marker-card")[0]
+        if (lp or {}).get("markKey") != "view" or (lp or {}).get("mark") != "Current view, the sky views look from here" or not b:
+            errors.append(f"card: {out['card']} (Back to here shown: {bool(b)})")
+        if b:
+            dev.tap(b)
+            time.sleep(1.5)
+        camera(*VM_FIX, 15)
+        frame("view-marker-back-to-here", "backToHere", "here", VM_FIX)
+    finally:
+        try:
+            srv.call("POST", "/horizon/ui?open=0")
+            srv.call("POST", "/search/clear")
+            srv.call("POST", "/route/clear")
+            srv.call("POST", "/map/longpress/cancel")
+            srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
+            if before.get("activity"):
+                srv.call("POST", f"/settings?trackActivity={before['activity']}")
+            if before.get("night") not in (None, True, "on"):
+                srv.call("POST", "/settings?night=off")
+            if before.get("flights") is False:
+                srv.call("POST", "/horizon?flights=0")
+            if before.get("tracking") is False:
+                srv.call("POST", "/aircraft?on=0")
+            srv.call("POST", "/location?device=1")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] view-marker (T510) cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        dev.adb("emu", "geo", "fix", str(PARADISE[1]), str(PARADISE[0]), "1629", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    frames = out.pop("frames")
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("view-marker-longpress"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+
+def vm_route_mid(rt):
+    """T510, pure (test_android_ui.py): the middle point (lat, lon) of a planned route's line in a POST /route answer: the
+    first list of [lon, lat] pairs found under a `coordinates`, `points` or `line` key (GeoJSON order), else None."""
+    def find(o):
+        if isinstance(o, dict):
+            for k in ("coordinates", "points", "line"):
+                v = o.get(k)
+                if isinstance(v, list) and len(v) >= 2 and all(isinstance(p, (list, tuple)) and len(p) >= 2 for p in v):
+                    return v
+            for v in o.values():
+                got = find(v)
+                if got:
+                    return got
+        elif isinstance(o, list):
+            for v in o:
+                got = find(v)
+                if got:
+                    return got
+        return None
+    line = find(rt)
+    if not line:
+        return None
+    p = line[len(line) // 2]
+    return (float(p[1]), float(p[0]))
+
+
+def vm_replay(at):
+    """T510, pure: one synthetic aircraft (a made-up hex and call sign) at `at`, 1,500 m up, as T311's replay file."""
+    lat, lon = at
+    ac = [{"hex": "c0ffd1", "type": "adsb_icao", "lat": lat, "lon": lon, "alt_baro": 4900, "alt_geom": 4900, "gs": 90,
+           "track": 45.0, "baro_rate": 0, "seen_pos": 0.5, "seen": 0.4, "flight": "TST510  ", "category": "A1", "squawk": "1200"}]
+    return json.dumps({"comment": "T510: a synthetic aircraft beside the current view's mark; made up.", "loopS": 0,
+                       "frames": [{"t": 0, "ac": ac}]})
+# end T510
+
 
 if __name__ == "__main__":
     main()
