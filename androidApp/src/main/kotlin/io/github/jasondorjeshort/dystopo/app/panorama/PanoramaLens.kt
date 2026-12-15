@@ -20,6 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable // T500
+import androidx.compose.ui.semantics.contentDescription // T500
+import androidx.compose.ui.semantics.semantics // T500
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -79,6 +82,7 @@ internal fun LensOverlays(plotW: Dp, plotH: Dp, switchBox: RimBox?, arrow: OffVi
             arrow = arrow?.let { a -> plate(Item.ARROW)?.let { PanoramaOverlays.Arrow(a.side, a.x, a.y, it) } },
             settings = plate(Item.SETTINGS), // T470: the gear
             cameraWidth = ms[Item.CAMERA]?.maxIntrinsicWidth(Constraints.Infinity)?.toDouble(), zoom = zoom, cameraLine = plate(Item.CAMERA_LINE), // T497
+            oneX = zoom && ms.containsKey(Item.ONE_X), // T500: "1x" beside Zoom in
         )
         val l = PanoramaOverlays.place(input)
         if (PanoramaUi.overlays != l) PanoramaUi.overlays = l
@@ -328,3 +332,115 @@ internal fun CameraLine(kind: CameraLineKind, pal: GnssPalette, cam: CameraFrame
     }
 }
 // end T497
+
+// T500
+/**
+ * T500 (ADR 0083 pass 0; idea 2026-12-05, its Plan): "1x", the Panorama zoomed to the main camera's arc across the display
+ * as the phone is held now ([CameraLens.arc]: the first back camera the camera manager lists, its own aspect, the axis
+ * across the display; the 65-degree fallback when its keys say nothing), held to the zoom's limits (10 to 100). The press
+ * changes the field of view about the centre as the zoom buttons do (a pinch: in Drag the direction at the centre stays; in
+ * Follow only the field of view changes). It stands beside the zoom buttons and leaves with them while the camera is on
+ * (ADR 0083 item 6). Reading the characteristics opens no camera.
+ */
+internal object PanoramaOneX {
+    const val LABEL = "1x"
+
+    /** The spoken label: the visible "1x" first (a11y: the name holds the text shown). */
+    const val SPOKEN = "1x, zoom to the camera's view"
+
+    @Volatile var buttonPx: List<Int>? = null
+    @Volatile var presses = 0
+    @Volatile var last: Map<String, Any?>? = null
+
+    /** The display's rotation from its natural orientation, degrees (0, 90, 180, 270). */
+    fun displayRotationDeg(): Int = runCatching {
+        val dm = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+        (dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: 0) * 90
+    }.getOrDefault(0)
+
+    /** The main camera (the first back camera listed) and the arc across the display now. */
+    fun arc(context: android.content.Context): Pair<io.github.jasondorjeshort.dystopo.app.camera.CameraCharacteristicsReader.Read?, io.github.jasondorjeshort.dystopo.horizon.CameraLens.Arc> {
+        val main = io.github.jasondorjeshort.dystopo.app.camera.CameraCharacteristicsReader.firstBack(context)
+            ?.let { io.github.jasondorjeshort.dystopo.app.camera.CameraCharacteristicsReader.read(context, it) }
+        return main to io.github.jasondorjeshort.dystopo.horizon.CameraLens.arc(main?.lens, main?.sensorOrientationDeg, displayRotationDeg())
+    }
+
+    /** The press (main thread): the aim's field of view to the arc's, about the plot's centre. */
+    fun press(context: android.content.Context) {
+        val a = PanoramaUi.aim ?: return
+        val (main, arc) = arc(context)
+        val want = io.github.jasondorjeshort.dystopo.horizon.CameraLens.oneXFovDeg(arc)
+        val factor = kotlin.math.tan(Math.toRadians(a.fovDeg / 2)) / kotlin.math.tan(Math.toRadians(want / 2))
+        PanoramaUi.steer { aim, (w, h, _) -> aim.pinch(factor, w / 2, h / 2, w, h) }
+        presses++
+        last = linkedMapOf(
+            "cameraId" to main?.id, "beforeDeg" to r2(a.fovDeg), "arcDeg" to r2(arc.acrossDeg), "fovDeg" to PanoramaUi.aim?.fovDeg?.let(::r2),
+            "sideways" to arc.sideways, "aspect" to arc.aspect, "source" to arc.source.key,
+        )
+    }
+
+    private fun r2(v: Double) = Math.round(v * 100) / 100.0
+
+    /**
+     * `GET /panorama` `oneX`: whether "1x" stands and its box, the presses and the last; `now`, the arc the button takes
+     * (the camera, the display's rotation, upright or sideways, the aspect, the angle across and down, the field it sets,
+     * the source); `cameras`, every back camera's figures and its arc for each aspect and axis with its source.
+     */
+    fun json(context: android.content.Context): Map<String, Any?> {
+        val (main, arc) = arc(context)
+        val lens = io.github.jasondorjeshort.dystopo.horizon.CameraLens
+        val o = PanoramaUi.overlays
+        return linkedMapOf(
+            "shown" to (o?.get(Item.ONE_X) != null), "buttonPx" to buttonPx.takeIf { o?.get(Item.ONE_X) != null },
+            "presses" to presses, "last" to last,
+            "now" to linkedMapOf(
+                "cameraId" to main?.id, "displayRotationDeg" to displayRotationDeg(), "sideways" to arc.sideways, "aspect" to arc.aspect,
+                "acrossDeg" to r2(arc.acrossDeg), "downDeg" to r2(arc.downDeg), "fovDeg" to r2(lens.oneXFovDeg(arc)), "source" to arc.source.key,
+            ),
+            "fallbackDeg" to lens.FALLBACK_LONG_DEG,
+            "cameras" to io.github.jasondorjeshort.dystopo.app.camera.CameraCharacteristicsReader.backs(context).map { c ->
+                c.json() + linkedMapOf(
+                    "main" to (c.id == main?.id),
+                    "arcs" to io.github.jasondorjeshort.dystopo.horizon.CameraLens.Aspect.entries.associate { asp ->
+                        // Upright: the display at 0; sideways: at 90 (the arc is the same at 180 and 270).
+                        val up = lens.arc(c.lens, c.sensorOrientationDeg, 0, asp)
+                        val side = lens.arc(c.lens, c.sensorOrientationDeg, 90, asp)
+                        asp.key to linkedMapOf(
+                            "upright" to listOf(r2(up.acrossDeg), r2(up.downDeg)), "sideways" to listOf(r2(side.acrossDeg), r2(side.downDeg)),
+                            "source" to up.source.key,
+                        )
+                    },
+                    "ownAspect" to lens.ownAspect(c.lens).key,
+                )
+            },
+        )
+    }
+}
+
+/**
+ * T500: "1x", a 48 dp square button beside Zoom in (the overlays' rule places it), drawn as the zoom buttons are; a tap
+ * zooms the Panorama to the camera's arc ([PanoramaOneX.press]).
+ */
+@Composable
+internal fun OneXButton(pal: GnssPalette) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.size(PanoramaOverlays.BUTTON_DP.dp)
+            .testTag("panoramaOneX")
+            .onGloballyPositioned { c ->
+                val at = c.positionInRoot()
+                PanoramaOneX.buttonPx = listOf(at.x, at.y, at.x + c.size.width, at.y + c.size.height).map { Math.round(it) }
+            }
+            .background(pal.card.copy(alpha = 0.9f), shape).border(1.dp, pal.line, shape)
+            .semantics { contentDescription = PanoramaOneX.SPOKEN }
+            .clickable(role = Role.Button) { PanoramaOneX.press(context) },
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        BasicText(
+            PanoramaOneX.LABEL, maxLines = 1, softWrap = false,
+            style = TextStyle(color = pal.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+        )
+    }
+}
+// end T500

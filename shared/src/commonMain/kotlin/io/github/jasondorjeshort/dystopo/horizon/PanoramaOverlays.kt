@@ -23,6 +23,7 @@ import kotlin.math.min
  * - at the **lower right**, the zoom buttons ([BUTTON_DP] square, [BUTTON_MARGIN_DP] from the edges and apart) and
  *   "Follow phone" above them, lifted above the switch when the switch reaches under them; T497: the Camera switch under
  *   Follow phone while following, and while the camera is on the zoom buttons leave the column (ADR 0083 items 5 and 6);
+ *   T500: "1x" (the camera's arc) beside "Zoom in", at its left, while the zoom buttons stand;
  * - at the **lower left**, the compass correction's line and then the flights' credit: in the band beside the switch
  *   while each fits whole there (as wide as it stands above it), else stacked above the switch, clear of the lower right
  *   column;
@@ -48,6 +49,7 @@ object PanoramaOverlays {
         // system dialog, the blocked permission's line, the frozen frame's line) in the upper left column.
         CAMERA("camera"), CAMERA_LINE("cameraLine"),
         // end T497
+        ONE_X("oneX"), // T500: "1x", the zoom to the camera's arc, beside "Zoom in" (ADR 0083 pass 0)
     }
 
     /** A plate's size, px. */
@@ -66,7 +68,7 @@ object PanoramaOverlays {
      * the two upper right buttons, "Follow phone"'s width ([followWidth] px; null: absent), and the plates shown now; T470:
      * [settings], the Settings gear (null: none). T497: [cameraWidth], the Camera switch's width (px; null: absent), under
      * "Follow phone"; [zoom] false while the camera is on (the zoom buttons leave the column, ADR 0083 item 6); [cameraLine],
-     * the camera's line in the upper left column.
+     * the camera's line in the upper left column. T500: [oneX], "1x" beside "Zoom in" (only while [zoom]).
      */
     class Input(
         val width: Double, val height: Double, val dp: Double,
@@ -75,6 +77,7 @@ object PanoramaOverlays {
         val credit: Plate? = null, val correction: Plate? = null, val arrow: Arrow? = null,
         val settings: Plate? = null,
         val cameraWidth: Double? = null, val zoom: Boolean = true, val cameraLine: Plate? = null, // T497
+        val oneX: Boolean = false, // T500
     )
 
     /** The boxes placed (plot px) and the free band between the upper and lower overlays. */
@@ -134,6 +137,8 @@ object PanoramaOverlays {
         if (i.zoom) {
             stack(Item.ZOOM_OUT, bs)
             stack(Item.ZOOM_IN, bs)
+            // T500: "1x" at Zoom in's left, a button's margin apart, the column's height unchanged.
+            if (i.oneX) boxes[Item.ONE_X] = boxes[Item.ZOOM_IN]!!.let { z -> RimBox(z.left - bm - bs, z.top, z.left - bm, z.bottom) }
         }
         i.cameraWidth?.let { stack(Item.CAMERA, it) }
         i.followWidth?.let { stack(Item.FOLLOW, it) }
@@ -241,10 +246,10 @@ object PanoramaOverlays {
     }
 
     private val UPPER = setOf(Item.TAPE, Item.LAYERS, Item.LIST, Item.SETTINGS, Item.PLACE, Item.PICKED, Item.HINT, Item.CAMERA_LINE)
-    private val LOWER = setOf(Item.SWITCH, Item.ZOOM_IN, Item.ZOOM_OUT, Item.FOLLOW, Item.CREDIT, Item.CORRECTION, Item.CAMERA)
+    private val LOWER = setOf(Item.SWITCH, Item.ZOOM_IN, Item.ZOOM_OUT, Item.FOLLOW, Item.CREDIT, Item.CORRECTION, Item.CAMERA, Item.ONE_X)
 
-    /** The lower right column's items (T497: the Camera switch among them). */
-    private val COLUMN = setOf(Item.ZOOM_IN, Item.ZOOM_OUT, Item.CAMERA, Item.FOLLOW)
+    /** The lower right column's items (T497: the Camera switch among them; T500: "1x" beside it). */
+    private val COLUMN = setOf(Item.ZOOM_IN, Item.ZOOM_OUT, Item.CAMERA, Item.FOLLOW, Item.ONE_X)
 
     /**
      * The arrow's plate where its edge point puts it (beside the point at the left or right edge, under or over it at the

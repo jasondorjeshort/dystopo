@@ -4,8 +4,14 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-15
+
+- T511: The network and update parts red only inside a full sweep: the bisect and the fix (the owner, 2026-12-13: "Release now", the red left for this wave; after T492 and T498; its runs with the PC alone)
+- T500: The "1x" button: zoom to the camera's arc (ADR 0083 pass 0; after T497)
+
 ### 2026-12-14
 
+- T498: The sweep's fixes from wave 55's close (idea 2026-12-11; after T492)
 - T497: The live camera under the Panorama, with the freeze (ADR 0083 pass 1)
 - T492: The sweep's emulator stop on the host's headroom, and a reboot between steps (the owner, 2026-12-13: "Adaptive stop"; the queued "After T486")
 - T513: The route-build count dip, the tool side (finding 2026-12-13; split from T508 by the paste's critic; lane A, early)

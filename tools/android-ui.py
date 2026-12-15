@@ -3668,8 +3668,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera")  # T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera")  # T497
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T497; T500
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera")  # T497: panorama-camera
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T497: panorama-camera; T500: panorama-1x
 
 
 def feature_half(half):
@@ -3996,7 +3996,8 @@ def part_features(args):
                      ("background-work", lambda: background_work_step(dev, args)),  # T478: the routes half
                      ("route-fit", lambda: route_fit_step(dev, args)),  # T485: the routes half
                      ("route-avoided", lambda: route_avoided_step(dev, args)),  # T480: the routes half
-                     ("panorama-camera", lambda: panorama_camera_step(dev, args))):  # T497: the sky half
+                     ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
+                     ("panorama-1x", lambda: panorama_1x_step(dev, args))):  # T500: the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -4572,7 +4573,12 @@ class StallProxy:
         self.release = threading.Event()
         self.conns = []
         self.closed = False
+        self.log = []  # T511: one entry per relayed connection, {at, up, down, error}: what reached the server and the phone
         threading.Thread(target=self._accept, daemon=True).start()
+
+    def stats(self, last=8):
+        """T511: the connections relayed so far (count) and the last few, each with its bytes up and down."""
+        return {"connections": len(self.log), "last": [dict(e) for e in self.log[-last:]]}
 
     def arm(self, prefix):
         self.stalled.clear()
@@ -4588,9 +4594,12 @@ class StallProxy:
             self.threading.Thread(target=self._serve, args=(c,), daemon=True).start()
 
     def _serve(self, c):
+        e = {"at": time.strftime("%H:%M:%S"), "up": 0, "down": 0, "first": None, "error": None}  # T511
+        self.log.append(e)
         try:
             u = self.socket.create_connection(self.target, timeout=30)
-        except OSError:
+        except OSError as x:
+            e["error"] = f"connect: {x}"
             c.close()
             return
         self.conns += [c, u]
@@ -4603,12 +4612,15 @@ class StallProxy:
                     if not b:
                         break
                     line = b.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+                    if e["first"] is None:
+                        e["first"] = line[:120]
+                    e["up"] += len(b)
                     parts = line.split(" ")
                     if self.armed and len(parts) >= 2 and parts[1].startswith(self.armed):
                         stall["on"], self.armed = True, None
                     u.sendall(b)
-            except OSError:
-                pass
+            except OSError as x:
+                e["error"] = e["error"] or f"up: {x}"
 
         def down():
             try:
@@ -4623,8 +4635,9 @@ class StallProxy:
                         self.release.wait()
                         return
                     c.sendall(b)
-            except OSError:
-                pass
+                    e["down"] += len(b)
+            except OSError as x:
+                e["error"] = e["error"] or f"down: {x}"
             finally:
                 for s in (c, u):
                     try:
@@ -4705,10 +4718,10 @@ def part_network(args):
     run = Run(dev)
     srv = Server(args.server_cmd, args.server, dev.out)
     proxy = None
+    target_port = json.load(open(args.server_config, encoding="utf-8-sig")).get("port") if args.server_config else args.target_port
     if args.proxy_port:
         # The phone talks to the proxy (--server names it); the proxy relays to the server's own port.
-        target = json.load(open(args.server_config, encoding="utf-8-sig"))["port"] if args.server_config else args.target_port
-        proxy = StallProxy(args.proxy_port, int(target))
+        proxy = StallProxy(args.proxy_port, int(target_port))
     st = {}
 
     def setup():
@@ -4750,8 +4763,9 @@ def part_network(args):
                 if mb >= args.kill_after_mb:
                     break
             time.sleep(0.5)
-        else:
-            return fail(f"the download did not reach {args.kill_after_mb} MB in 120 s (last: {seen})")
+        else:  # T511: the host's and the guest's state while it stalls, before the frame
+            return fail(f"the download did not reach {args.kill_after_mb} MB in 120 s (last: {seen})", proxy=proxy and proxy.stats(),
+                        stall=stall_evidence(dev, "download-killed", (args.proxy_port, target_port)))
         srv.kill()
         killed_at = seen
         n, nodes = dev.wait_for(FAILED, args.fail_timeout)
@@ -5140,22 +5154,36 @@ class MockReleases:
                 if body is None:
                     self.send_response(404)
                     self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")  # T511: the app never reuses a connection the mock lingers on
                     self.end_headers()
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body) if isinstance(body, bytes) else os.path.getsize(body)))
+                self.send_header("Connection", "close")  # T511: as above
                 self.end_headers()
                 if isinstance(body, bytes):
                     self.wfile.write(body)
                 else:
-                    with open(body, "rb") as f:
-                        while True:
-                            chunk = f.read(1 << 20)
-                            if not chunk:
-                                break
-                            self.wfile.write(chunk)
+                    sent = {"path": path, "at": time.strftime("%H:%M:%S"), "size": os.path.getsize(body), "sent": 0, "error": None}  # T511
+                    mock.served.append(sent)
+                    try:
+                        with open(body, "rb") as f:
+                            while True:
+                                chunk = f.read(1 << 20)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                                sent["sent"] += len(chunk)
+                        self.wfile.flush()
+                        # T511: the app closes first. Closed from here while the emulator still buffered the APK, the
+                        # guest got its end of stream early under host load (wave 57's red, reproduced in T511's loaded run).
+                        sent["linger"] = linger_until_closed(self.connection)
+                    except OSError as x:
+                        sent["error"] = f"{type(x).__name__}: {x}"
+                        raise
 
+        self.served = []  # T511: each file served, {path, at, size, sent, error}: did the host side send it all
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -5450,7 +5478,8 @@ def part_update(args):
         ok = refused and banner is not None  # T393: the map says so too, not only the Updates row
         if banner:
             dev.tap_text("^OK$", timeout=5)
-        return {"ok": ok, "announced": ann, "line": line, "rowPng": png, "png": map_png, "mapMessage": bool(banner),
+        stall = {} if refused else {"served": mock.served[-4:], "stall": stall_evidence(dev, "wrong-checksum", (args.mock_port,))}  # T511
+        return {"ok": ok, "announced": ann, "line": line, "rowPng": png, "png": map_png, "mapMessage": bool(banner), **stall,
                 **({} if ok else {"error": f"not refused for the checksum: {line}" if not refused else f"no refusal message on the map ({line})"})}
 
     def wrong_certificate():
@@ -5546,7 +5575,7 @@ def part_update(args):
                       offeredTags={"buildVersionName": cur_name, "previousVersionName": prev_name, **offered,
                                    "derived": derived_tags(offered, names)},
                       versions={"previous": [prev_code, prev_name], "current": [cur_code, cur_name], "new": [new_code, new_name]},
-                      updaterLog=log.path, updaterLines=log.lines()[-60:])
+                      updaterLog=log.path, updaterLines=log.lines()[-60:], served=mock.served)  # T511: each file's bytes and linger
 
 
 
@@ -10102,6 +10131,158 @@ def panorama_camera_step(dev, args):
 # end T497
 
 
+# T500
+# --- features-sky: "1x", the Panorama zoomed to the camera's arc (ADR 0083 pass 0) ---------------------------------------------
+ONE_X = "^1x"  # PanoramaOneX.LABEL (its spoken label starts with it)
+
+
+def one_x_pressed(before, after, now):
+    """T500, pure (test_android_ui.py): the faults of one press of "1x": the field of view [after] the press against the arc
+    the route said it takes ([now], `GET /panorama` `oneX.now`), and that it changed from [before]. A list of strings."""
+    faults = []
+    want = (now or {}).get("fovDeg")
+    if after is None or want is None:
+        return [f"no field of view after the press ({after}) or no arc ({want})"]
+    if abs(after - want) > 0.05:
+        faults.append(f"the field of view {after} is not the arc's {want}")
+    if before is not None and abs(after - before) < 1:
+        faults.append(f"the field of view did not change ({before} to {after})")
+    return faults
+
+
+def panorama_1x_step(dev, args):
+    """T500 (ADR 0083 pass 0; the idea of 2026-12-05, its Plan): on the debug build at Paradise, the Panorama in Drag (the Sun
+    layer pinned to one instant and Satellites off, so nothing depends on the clock or the GNSS), zoomed out once from the
+    opening's 60 degrees: "1x" stands at Zoom in's left, and a tap on it sets `aim.fovDeg` to the arc `oneX.now` gives (the
+    first back camera's angle across the display upright: the sensor's short side; `panorama-1x-upright`). Turned on its side
+    (`emu rotate`, auto-rotate off), zoomed out and tapped again: the long side's arc (`panorama-1x-sideways`). Then Follow
+    phone on a simulated attitude with the camera on (`backdrop=camera`): "1x" and the zoom buttons are gone and
+    `POST /panorama?oneX=1` answers 409 (`panorama-1x-camera`). The arc per camera, aspect and axis is in `cameras`; the
+    emulator's camera reports made-up figures, so the values only check the arithmetic and the button, not a phone.
+    Always after: the camera off, the attitude and the pins let go, the rotation lock, the steering and the layers as found,
+    the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step presses 1x through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    before = {}
+
+    def pano(wait=0):
+        _, j = srv.call("GET", f"/panorama?wait={wait}" if wait else "/panorama")
+        return j or {}
+
+    def shot(name):
+        out["frames"][name] = dev.screencap(name)[0]
+
+    def press(label):
+        """Zoomed out once, then "1x" tapped: the field of view before and after, the arc, the boxes."""
+        srv.call("POST", "/panorama?zoom=out")
+        time.sleep(1.0)
+        p = pano(30000)
+        fov0 = (p.get("aim") or {}).get("fovDeg")
+        n, nodes = dev.wait_for(ONE_X, 10)
+        if not n:
+            errors.append(f"{label}: no 1x button (texts: {dev.texts(nodes)[:20]})")
+            return {"before": fov0}
+        dev.tap(n)
+        time.sleep(1.5)
+        p = pano(30000)
+        o = p.get("oneX") or {}
+        boxes = (p.get("overlays") or {}).get("boxes") or {}
+        r = {"before": fov0, "after": (p.get("aim") or {}).get("fovDeg"), "now": o.get("now"), "last": o.get("last"),
+             "presses": o.get("presses"), "oneXPx": boxes.get("oneX"), "zoomInPx": boxes.get("zoomIn"), "overlap": (p.get("overlays") or {}).get("overlap")}
+        errors.extend(f"{label}: {f}" for f in one_x_pressed(r["before"], r["after"], r["now"]))
+        x, z = r["oneXPx"], r["zoomInPx"]
+        if not (x and z and x[2] <= z[0] and abs(x[1] - z[1]) <= 1 and abs(x[3] - z[3]) <= 1):
+            errors.append(f"{label}: 1x {x} does not stand at Zoom in's left {z}")
+        if r["overlap"]:
+            errors.append(f"{label}: overlays overlap {r['overlap']}")
+        return r
+
+    try:
+        time.sleep(3)
+        _, st = srv.call("GET", "/settings")
+        before["steering"] = (st or {}).get("panoramaSteering")
+        before["satellites"] = (st or {}).get("horizonSatellites")
+        srv.call("POST", "/settings?panoramaSteering=drag&horizonSatellites=0&panoramaCamera=0")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        srv.call("POST", f"/panorama?sunAt={CAMERA_SUN_AT}&bearing=350&tilt=5")
+        p = pano(60000)
+        out["openingFovDeg"] = (p.get("aim") or {}).get("fovDeg")
+        out["cameras"] = (p.get("oneX") or {}).get("cameras")
+        out["fallbackDeg"] = (p.get("oneX") or {}).get("fallbackDeg")
+        if not (p.get("oneX") or {}).get("shown"):
+            errors.append(f"1x does not stand in Drag: {p.get('oneX')}")
+        # 1. Upright.
+        out["upright"] = press("upright")
+        shot("panorama-1x-upright")
+        # 2. On its side.
+        before["lock"] = dev.shell("settings", "get", "system", "accelerometer_rotation", check_ok=False).strip()
+        dev.shell("settings", "put", "system", "accelerometer_rotation", "0")
+        if emu_turn_upright(dev) is not None:
+            dev.adb("emu", "rotate", check_ok=False)
+            time.sleep(4)
+            out["sideways"] = press("sideways")
+            shot("panorama-1x-sideways")
+            if not (out["sideways"].get("now") or {}).get("sideways"):
+                errors.append(f"sideways: the arc is not the sideways one: {out['sideways'].get('now')}")
+            up, side = (out["upright"].get("now") or {}).get("acrossDeg"), (out["sideways"].get("now") or {}).get("acrossDeg")
+            if up is not None and side is not None and not side > up:
+                errors.append(f"the arc on its side ({side}) is not wider than upright ({up}): the axes are not the sensor's long and short sides")
+            emu_turn_upright(dev)
+            time.sleep(3)
+        else:
+            out["sideways"] = {"skipped": "no emulator console"}
+        # 3. Following with the camera on: 1x leaves with the zoom buttons (ADR 0083 item 6), and its route answers 409.
+        srv.call("POST", "/settings?panoramaSteering=follow")
+        srv.call("POST", f"/panorama?attitude={CAMERA_AIM}&attitudeNoise=0&backdrop=camera")
+        deadline = time.time() + 15
+        while time.time() < deadline and not ((pano().get("backdrop") or {}).get("showing")):
+            time.sleep(0.5)
+        time.sleep(1.5)
+        p = pano()
+        nodes = dev.nodes()
+        code, j = srv.call("POST", "/panorama?oneX=1")
+        boxes = (p.get("overlays") or {}).get("boxes") or {}
+        out["camera"] = {"showing": (p.get("backdrop") or {}).get("showing"), "shown": (p.get("oneX") or {}).get("shown"),
+                         "oneXOnScreen": dev.find(ONE_X, nodes) is not None, "zoomBoxes": [k for k in ("zoomIn", "zoomOut", "oneX") if k in boxes],
+                         "post": code, "postError": (j or {}).get("error")}
+        shot("panorama-1x-camera")
+        if not out["camera"]["showing"]:
+            errors.append(f"the camera's look did not show: {p.get('backdrop', {}).get('error')}")
+        elif out["camera"]["shown"] or out["camera"]["oneXOnScreen"] or out["camera"]["zoomBoxes"] or code != 409:
+            errors.append(f"with the camera on, 1x or the zoom buttons stand, or oneX=1 did not answer 409: {out['camera']}")
+    finally:
+        try:
+            srv.call("POST", "/panorama?backdrop=none&attitude=none&sunAt=none")
+            dev.shell("settings", "put", "system", "accelerometer_rotation", before.get("lock") if before.get("lock") in ("0", "1") else "1", check_ok=False)
+            srv.call("POST", "/horizon/switch?to=map")
+            if before.get("steering"):
+                srv.call("POST", f"/settings?panoramaSteering={before['steering']}")
+            if before.get("satellites") is not None:
+                srv.call("POST", f"/settings?horizonSatellites={1 if before['satellites'] else 0}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] panorama-1x cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    frames = out.pop("frames")
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("panorama-1x-upright"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T500
+
+
 # T479
 # --- features: the route-planning screen leaves the map visible (T479, the idea of 2026-12-10, first half) -------------------
 # On the debug build: a long drive on `rainier` (Paradise to Sunrise) and a short walk (on `montblanc`, Chamonix to Les Praz,
@@ -10898,6 +11079,111 @@ def wait_download_step(dev, srv, area, name, out):
     out["logcat"] = download_failure(dev, srv.call, dl, dev.out, name)
     return fail(f"the rainier download did not end done: {out['download']}", **out)
 # end T489
+
+
+# T511
+# --- network and update: what the host and the guest held at a stall ------------------------------------------------------
+# The network part's download-killed (0.0 MB in 120 s) and the update part's wrong-checksum ("unexpected end of stream" from
+# the mock) went red only inside a full sweep (finding docs/findings/2026-12-13-network-and-update-red-only-inside-a-full-sweep.md),
+# and the failed frame shows only "Downloading 0%". At such a failure the part saves, beside its frames: the host's TCP lines
+# for its ports (`netstat -ano`), the guest's sockets, doze and background-data state and the app's services, the emulator's
+# throttle, and `logcat -d`; the step's JSON names the files and quotes the netstat lines. Never raises.
+STALL_GUEST = (
+    ("netstat", ("netstat", "-tn")),
+    ("proc-net-tcp", ("cat", "/proc/net/tcp", "/proc/net/tcp6")),
+    ("deviceidle", ("dumpsys", "deviceidle")),
+    ("restrict-background", ("cmd", "netpolicy", "get", "restrict-background")),
+    ("app-services", ("dumpsys", "activity", "services", PACKAGE)),
+    ("app-jobs", ("dumpsys", "jobscheduler", PACKAGE)),
+)
+
+
+def netstat_lines(text, ports):
+    """The lines of Windows' `netstat -ano` whose local or foreign address ends in one of `ports`, spaces squeezed."""
+    want = {str(p) for p in ports if p}
+    out = []
+    for line in (text or "").splitlines():
+        f = line.split()
+        if len(f) >= 3 and f[0] in ("TCP", "UDP") and any(a.rsplit(":", 1)[-1] in want for a in f[1:3]):
+            out.append(" ".join(f))
+    return out
+
+
+def host_netstat(ports, runner=None):
+    """(lines for `ports`, the whole output) of the host's `netstat -ano -p TCP`; ([], error text) when it cannot run."""
+    try:
+        r = (runner or debug.run_bounded)(["netstat", "-ano", "-p", "TCP"], 60)
+        text = (r.stdout or b"").decode("utf-8", "replace") if isinstance(r.stdout, bytes) else (r.stdout or "")
+    except (OSError, subprocess.SubprocessError) as e:
+        return [], f"netstat did not run: {type(e).__name__}: {e}"
+    return netstat_lines(text, ports), text
+
+
+def stall_evidence(dev, name, ports, runner=None):
+    """Saves `<name>-netstat.txt` (the host's whole TCP table, the ports' lines first), `<name>-guest.txt` (STALL_GUEST and the
+    emulator's `network status`) and `<name>-logcat.txt` in the part's folder. Returns {ports, netstat, files}."""
+    lines, text = host_netstat(ports, runner)
+    files = {}
+
+    def save(kind, body):
+        path = os.path.join(dev.out, f"{name}-{kind}.txt")
+        try:
+            with open(path, "w", encoding="utf-8", errors="replace") as f:
+                f.write(body)
+            files[kind] = path
+        except OSError as e:
+            print(f"[ui] {name}: {kind} not saved: {e}", file=sys.stderr)
+
+    save("netstat", f"# {time.strftime('%Y-%m-%dT%H:%M:%S')} ports {list(ports)}\n" + "\n".join(lines) + "\n\n# the whole table\n" + text)
+    guest = []
+    for label, cmd in STALL_GUEST:
+        try:
+            body = dev.shell(*cmd, timeout=60, check_ok=False) or ""
+        except Exception as e:  # a guest that does not answer is evidence too
+            body = f"{type(e).__name__}: {e}"
+        guest.append(f"## {label}: {' '.join(cmd)}\n{body.rstrip()}\n")
+    try:
+        guest.append(f"## emu network status\n{(dev.adb('emu', 'network', 'status', check_ok=False) or '').rstrip()}\n")
+    except Exception as e:
+        guest.append(f"## emu network status\n{type(e).__name__}: {e}\n")
+    save("guest", "\n".join(guest))
+    try:
+        save("logcat", dev.shell("logcat", "-d", timeout=120, check_ok=False) or "")
+    except Exception as e:
+        save("logcat", f"{type(e).__name__}: {e}")
+    print(f"[ui] {name}: at the stall, host TCP lines for {list(ports)}: {lines[:12]}", file=sys.stderr)
+    return {"ports": list(ports), "netstat": lines[:40], "files": files}
+
+
+# The update part's red, found: under host load the emulator's user-mode network ended the guest's stream of the 68 MB APK
+# early when the mock closed the connection first, though the mock had written every byte (T511's loaded run: `served`
+# 68400096 of 68400096, no write error, only TIME_WAIT on the mock's side; "unexpected end of stream" 4 s in). So the mock
+# lets the app close first: after a body it reads until the app's end of stream, bounded by MOCK_LINGER_S.
+MOCK_LINGER_S = 120
+
+
+def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
+    """Waits for the peer to close `sock` (recv returns b"") or a reset, at most timeout_s. A peer that sends more (a request
+    on the same connection, though every answer says Connection: close) ends the wait at once: the handler then closes and
+    the client sends it again on a new connection. Returns {ended: "peer closed" | "peer sent more" | "reset" | "timeout",
+    seconds}."""
+    t0 = clock()
+    ended = "timeout"
+    try:
+        while True:
+            left = timeout_s - (clock() - t0)
+            if left <= 0:
+                break
+            sock.settimeout(min(left, 5.0))
+            try:
+                ended = "peer sent more" if sock.recv(65536) else "peer closed"
+                break
+            except TimeoutError:
+                continue
+    except OSError:
+        ended = "reset"
+    return {"ended": ended, "seconds": round(clock() - t0, 1)}
+# end T511
 
 
 if __name__ == "__main__":

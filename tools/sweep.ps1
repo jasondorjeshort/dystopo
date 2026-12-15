@@ -185,6 +185,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -PartTimeouts update=2000      # T191: one part's ceiling in seconds
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -Only server,notices -InjectHang server -PartTimeouts server=30   # T191: test the ceiling
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -FromDraft v0.1.46-alpha -Avd dystopo35-draft   # T400: the release's draft check
+#   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -Out out\sweep-20261214-w58 -DryRun   # T498: the data plan and the closing rule, nothing run
 #
 # Time limits (T191, finding 2026-10-31: one stuck child once held the sweep 9.5 h). Every part has a ceiling,
 # -PartTimeout (900 s) unless the table $ceilings below (device-tour 1200 s a run, device-boot 1500, update 1500, check
@@ -213,6 +214,17 @@
 # -DataDir has them and out\ does not, so route-sheet's drives and the features drive step run on a copy: devtool
 # route writes graph and overlay files beside a pack, and a worktree's code must never write into the main out\.
 # Only those files are copied, so packs of other places in the main out\ never reach a worktree.
+# T498: rainier-dem-small.pmtiles is copied the same way when present (optional, never warned about). The plan (each file
+# present, copied from where, or absent) is made before the sweep's folder: -DryRun prints it with the closing rule's answer
+# and the parts as one JSON object and exits. A closing sweep (-Closing, or an -Out folder named -w<n>) whose parts hold
+# features refuses to start, "refused: driveFixtureMissing: ...", while the Mont Blanc pair is in none of those folders (the
+# owner, 2026-12-11; built once per PC by hand, docs/reference/machines.md); any other sweep warns and drives on rainier.
+# T498, before each device part (after its reboot check): another app's error dialog on the sweep's emulator (an ANR, "keeps
+# stopping", "has stopped") is closed by its Close app button and named on the part's steps.tsv line, never a red; the app's
+# own is left and named (device\system-dialogs.log). After features' sync step or network's setup or sync-retry fails, the
+# part's lan log (<part>-lan.log) gets the host's adapters and addresses, the host's and the guest's GET of the server's
+# /healthz (the guest by toybox nc, at the LAN address and at 10.0.2.2) and a ping; when the server answers on the host and
+# the guest gets nothing at the LAN address, the note says so as a device-class line and the part is retried once (T292).
 # DYSTOPO_CACHE defaults to the main checkout's cache\ and JAVA_HOME to the JDK 21 named in docs/reference/machines.md.
 # T292 (the coordinator's ask): an unknown parameter is refused before anything runs (exit 1, no sweep folder made); before,
 # it fell into $args and a real sweep started. No positional arguments either (a stray word bound to -Date).
@@ -299,6 +311,14 @@ param(
     [string]$RerunOf = '',
     # T292: print the parts in the order they run as JSON and exit (the shape is in the header).
     [switch]$ListParts,
+    # T498: a closing sweep (a wave's close or its counted rerun): -Closing, or an -Out folder named -w<n> as the closing
+    # sweeps' are (out\sweep-<date>-w57; sweep-summary.py reads the wave there too). One whose parts hold features refuses
+    # to start, driveFixtureMissing, while the Mont Blanc drive pair is in none of the folders the data step looks in (the
+    # owner, 2026-12-11: the pair is built once per PC by hand; docs/reference/machines.md).
+    [switch]$Closing,
+    # T498: print the data step's plan (each file copied, present or absent), the closing rule's answer and the parts as one
+    # JSON object and exit: nothing copied, run or made. Exit 1 when the run would be refused (driveFixtureMissing).
+    [switch]$DryRun,
     # Playwright browser channel for demo-check.py and the sheet ('' = bundled chromium).
     [string]$Channel = 'chrome',
     # T105: the server the debug build's device parts use, set in the app before its first start (android-emu.ps1 -Server)
@@ -408,7 +428,9 @@ $ceilings['features-routes'] = 1500
 # T488: per machine as T481's a11y (the label read above): T470's mapped verification stopped features at 2100 s during drive
 # with 16 steps unrun (T475's needed about 2200 s, settings-from-views adds about 110 s), and the later tasks' route steps go
 # to features-routes (FEATURES_ROUTES in tools/android-ui.py): 2700 s and 2100 s on dorje-pc; any other PC keeps 2100 and 1500.
-$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100 } }
+# T500: features-sky counted about 2060 s at T497's verify with 4 reboots (their time moves the deadline on, not counted)
+# and panorama-1x adds about 110 s plus a reboot, so 2700 s on dorje-pc too; any other PC keeps 2100.
+$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100; 'features-sky' = 2700 } }
 if ($machineLabel -and $featuresCeilingByMachine.ContainsKey($machineLabel)) { foreach ($k in $featuresCeilingByMachine[$machineLabel].Keys) { $ceilings[$k] = $featuresCeilingByMachine[$machineLabel][$k] } }
 # end T488
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
@@ -618,6 +640,75 @@ if ($SummaryOnly) {
     }
     exit (Write-Summary)
 }
+$script:bootImplied = $false
+$script:planned = @{} # T454: a part decided before the device parts (startup's budget plan): skipped or red, never run
+function Want([string]$part) {
+    if ($script:planned.ContainsKey($part)) { return $false } # T454: Part reports it; nothing boots for it
+    if ($part -eq 'device-boot' -and $script:bootImplied) { return -not $NoDevice } # T79: implied by device parts
+    if ($part -eq 'matrix' -and -not $Matrix -and $Only -notcontains 'matrix') { return $false } # T81: opt-in
+    if ($part -eq 'bothunits' -and $NoBothUnits) { return $false } # T139, T147: on unless -NoBothUnits (a second emulator)
+    if ($phoneParts -contains $part) {
+        # T303: only with -Phone; -Only filters them only when it names one of them (-Only device-tour -Phone x runs both).
+        if (-not $Phone -or $Skip -contains $part) { return $false }
+        if ($Only.Count -and @($Only | Where-Object { $phoneParts -contains $_ }).Count -and $Only -notcontains $part -and $part -ne 'phone-attach') { return $false }
+        return $true
+    }
+    if ($Only.Count -and $Only -notcontains $part) { return $false }
+    if ($Skip -contains $part) { return $false }
+    if ($NoDevice -and $deviceParts -contains $part) { return $false }
+    $true
+}
+
+# --- T498: the data step's plan and the closing rule, before the sweep's folder is made ---------------------------------
+# T87: rainier-osm.pmtiles (the OpenMapTiles profile) is optional: copied when present, never warned about, because no part
+# needs it (the demo page reads it only with ?osm=openmaptiles). T299: the montblanc pair and its graph (the route sheet's
+# drives, the features drive step) are optional too. T498: so is rainier-dem-small.pmtiles, the by-hand small DEM pack
+# (machines.md, The Rainier DEM pack) a worktree's out\ lacked in T467's runs.
+$packs = @('rainier-dem.pmtiles', 'rainier-outdoors.pmtiles')
+$optionalPacks = @('rainier-osm.pmtiles', 'rainier-dem-small.pmtiles', 'montblanc-outdoors.pmtiles', 'montblanc-dem.pmtiles', 'montblanc-outdoors-graph.idx')
+$drivePair = @('montblanc-outdoors.pmtiles', 'montblanc-dem.pmtiles')
+$localOut = Join-Path $repo 'out'
+# T441: the montblanc files are also looked for in the main checkout's out\ and in the out\ beside DYSTOPO_CACHE (the
+# checkout whose cache the sweep shares), after -DataDir: the v0.1.53 draft sweep's -DataDir held only the Rainier
+# pair, so the features drive step fell back to rainier, a drive no sweep had run before.
+$extraDirs = @((Join-Path $mainCheckout 'out')) + $(if ($env:DYSTOPO_CACHE) { @(Join-Path (Split-Path -Parent $env:DYSTOPO_CACHE) 'out') } else { @() })
+# Per file: present (in out\ already), copy (from the first folder that has it; never linked, and never a file onto itself)
+# or absent. The data step below runs the copies; -DryRun prints the plan.
+function Get-DataPlan([string]$outDir, [string]$dataDir, [string[]]$extra, [string[]]$needed, [string[]]$optional) {
+    foreach ($f in @($needed) + @($optional)) {
+        $dst = Join-Path $outDir $f
+        $e = [ordered]@{ file = $f; needed = ($needed -contains $f); action = 'absent'; from = $null }
+        if (Test-Path -LiteralPath $dst) { $e.action = 'present' }
+        else {
+            $dirs = @($dataDir) + $(if ($f -like 'montblanc-*') { @($extra) } else { @() })
+            foreach ($dir in $dirs | Where-Object { $_ }) {
+                $src = Join-Path $dir $f
+                if ((Test-Path -LiteralPath $src) -and ([IO.Path]::GetFullPath($src) -ne [IO.Path]::GetFullPath($dst))) { $e.action = 'copy'; $e.from = $dir; break }
+            }
+        }
+        [pscustomobject]$e
+    }
+}
+$dataPlan = @(Get-DataPlan $localOut $DataDir $extraDirs $packs $optionalPacks)
+$noDrive = @($dataPlan | Where-Object { $drivePair -contains $_.file -and $_.action -eq 'absent' } | ForEach-Object { $_.file })
+# A closing sweep: -Closing, or the -Out folder's -w<n> (sweep-summary.py's sweep_wave reads the same).
+$closingWhy = if ($Closing) { '-Closing' } elseif ((Split-Path -Leaf $Out) -match '-w(\d+)(?:\D|$)') { "-Out $(Split-Path -Leaf $Out), wave $($Matches[1])" } else { '' }
+$refusal = ''
+if ($closingWhy -and $noDrive.Count -and (Want 'features')) {
+    $looked = @(); foreach ($d in @($localOut, $DataDir) + $extraDirs) { if ($d -and @($looked | Where-Object { $_ -eq [IO.Path]::GetFullPath($d) }).Count -eq 0) { $looked += [IO.Path]::GetFullPath($d) } }
+    $refusal = "refused: driveFixtureMissing: this closing sweep ($closingWhy) runs features, whose drive step needs the Mont Blanc pair; " +
+        "$($noDrive -join ', ') found in none of $($looked -join ', '). Build the pair once on this PC (docs/reference/machines.md, " +
+        'The Mont Blanc drive pair), or pass -Skip features and say so in the log'
+}
+if ($DryRun) {
+    [ordered]@{ dryRun = $true; out = $Out; closing = [bool]$closingWhy; closingWhy = $closingWhy; data = $dataPlan
+        driveFixtureMissing = $noDrive; refused = $(if ($refusal) { $refusal } else { $null })
+        parts = @($runOrder | ForEach-Object { [ordered]@{ name = $_; run = [bool](Want $_) } }) } | ConvertTo-Json -Depth 4 -Compress
+    exit $(if ($refusal) { 1 } else { 0 })
+}
+if ($refusal) { throw $refusal }
+# end T498
+
 New-Item -ItemType Directory -Force $Out | Out-Null
 $steps = Join-Path $Out 'steps.tsv'
 # T99: steps.tsv is written through Write-Steps (below), never Add-Content: Add-Content opens the file without read
@@ -654,25 +745,6 @@ if (-not $NoDevice -and $EmuPort -eq 5554) { throw "-EmuPort 5554 is the coordin
 if (-not $MatrixEmuPort) { $MatrixEmuPort = $EmuPort + 2 }
 if (($Matrix -or -not $NoBothUnits) -and -not $NoDevice -and $MatrixEmuPort -eq 5554) { throw "-MatrixEmuPort 5554 is the coordinator's emulator; pick another" }
 if ($BothUnits -and $NoBothUnits) { throw '-BothUnits and -NoBothUnits together' }
-
-$script:bootImplied = $false
-$script:planned = @{} # T454: a part decided before the device parts (startup's budget plan): skipped or red, never run
-function Want([string]$part) {
-    if ($script:planned.ContainsKey($part)) { return $false } # T454: Part reports it; nothing boots for it
-    if ($part -eq 'device-boot' -and $script:bootImplied) { return -not $NoDevice } # T79: implied by device parts
-    if ($part -eq 'matrix' -and -not $Matrix -and $Only -notcontains 'matrix') { return $false } # T81: opt-in
-    if ($part -eq 'bothunits' -and $NoBothUnits) { return $false } # T139, T147: on unless -NoBothUnits (a second emulator)
-    if ($phoneParts -contains $part) {
-        # T303: only with -Phone; -Only filters them only when it names one of them (-Only device-tour -Phone x runs both).
-        if (-not $Phone -or $Skip -contains $part) { return $false }
-        if ($Only.Count -and @($Only | Where-Object { $phoneParts -contains $_ }).Count -and $Only -notcontains $part -and $part -ne 'phone-attach') { return $false }
-        return $true
-    }
-    if ($Only.Count -and $Only -notcontains $part) { return $false }
-    if ($Skip -contains $part) { return $false }
-    if ($NoDevice -and $deviceParts -contains $part) { return $false }
-    $true
-}
 
 # T105: only the ports of the parts that will run are checked, so a -BasePort range may hold a reserved or busy port that
 # no selected part uses (-BasePort 8760 puts the network part's server on 8765, the coordinator's viewer).
@@ -999,6 +1071,117 @@ function Answer-RebootRequest {
     $true
 }
 
+# T498 (finding 2026-12-07, item 6): another app's error dialog left on the sweep's emulator ("Messages isn't responding",
+# "Bluetooth keeps stopping") covers the screen until it is answered, so before each device part it is closed by its Close
+# app button and named on the part's steps.tsv line, never a red; the app's own (Dystopo's, either build) is left for the
+# part to meet and only named. The focused window says whether one is up (Android titles the dialogs "Application Not
+# Responding: <process>" and "Application Error: <process>"); the dump gives the dialog's title and the button.
+$ownPackage = 'io.github.jasondorjeshort.dystopo'
+$dialogFocusRx = 'mCurrentFocus=Window\{\S+ u\d+ (Application (?:Not Responding|Error)): ([\w.:]+)\}'
+# Pure: the dialog from `dumpsys window`'s focus line and a uiautomator dump, or $null when the focus is no error dialog.
+function Find-SystemDialog([string]$focus, [string]$xml, [string]$own) {
+    if ($focus -notmatch $dialogFocusRx) { return $null }
+    $process = $Matches[2]
+    $kind = if ($Matches[1] -eq 'Application Not Responding') { 'anr' } else { 'crash' }
+    $title = ''; $tap = $null
+    foreach ($m in [regex]::Matches("$xml", '<node [^>]*>')) {
+        $a = @{}
+        foreach ($kv in [regex]::Matches($m.Value, '([\w-]+)="([^"]*)"')) { $a[$kv.Groups[1].Value] = [Net.WebUtility]::HtmlDecode($kv.Groups[2].Value) }
+        if ($a['resource-id'] -eq 'android:id/alertTitle') { $title = $a['text'] }
+        $close = ($a['resource-id'] -eq 'android:id/aerr_close') -or ($a['text'] -eq 'Close app' -and $a['package'] -eq 'android')
+        if ($close -and -not $tap -and $a['bounds'] -match '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
+            $tap = '{0} {1}' -f [int](([int]$Matches[1] + [int]$Matches[3]) / 2), [int](([int]$Matches[2] + [int]$Matches[4]) / 2)
+        }
+    }
+    $package = ($process -split ':')[0]
+    [ordered]@{ kind = $kind; process = $process; title = $(if ($title) { $title } else { "$process ($kind)" }); ours = ($package -eq $own -or $package -like "$own.*"); tap = $tap }
+}
+# Up to three dialogs, one after another; returns the note for the part's line ('' when none was up). Each is logged in
+# device\system-dialogs.log.
+function Close-SystemDialogs([string]$before) {
+    $notes = @()
+    for ($i = 0; $i -lt 3; $i++) {
+        $focus = Tool-Text $adbExe @('-s', $serial, 'shell', 'dumpsys window | grep mCurrentFocus') 30 -Cleanup
+        if ($focus -notmatch $dialogFocusRx) { break }
+        $xml = Tool-Text $adbExe @('-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty') 60 -Cleanup
+        $d = Find-SystemDialog $focus $xml $ownPackage
+        if (-not $d) { break }
+        if ($d.ours) { $notes += "left the app's own dialog '$($d.title)' ($($d.process)) for the part"; break }
+        if (-not $d.tap) { $notes += "a system dialog '$($d.title)' ($($d.process)) had no Close app button to tap"; break }
+        $null = Tool-Text $adbExe (@('-s', $serial, 'shell', 'input', 'tap') + ($d.tap -split ' ')) 30 -Cleanup
+        Start-Sleep -Seconds 1
+        $notes += "closed a system dialog '$($d.title)' ($($d.process), $($d.kind)) by Close app"
+    }
+    if (-not $notes.Count) { return '' }
+    $line = "before ${before}: $($notes -join '; ')"
+    Add-Content -Encoding utf8 (Join-Path $dev 'system-dialogs.log') "$(Get-Date -Format s) $line"
+    Write-Host "[sweep] $line"
+    $line
+}
+
+# T498 (finding 2026-12-07, item 5): the emulator lost the host's LAN address in network and features once (a coordinator's
+# note; cause unknown). When the step of such a part that needs the sweep's server over the LAN fails (Part's -LanSync), the
+# part's lan log gets the host's IPv4 addresses, its adapters, the host's own GET of the server's /healthz at the LAN URL,
+# and at 127.0.0.1, and the guest's ping and HTTP request (toybox nc) to the LAN address and to 10.0.2.2. When the server
+# answers on the host and the guest gets nothing at the LAN address, the note says "the emulator could not reach the sweep's server", a device-class line (DEVICE_LINES in
+# tools/sweep-summary.py), so the part is retried once after a reboot as T292 retries any; otherwise the failure is the
+# part's own and stands (the log still says what was seen).
+# Pure: the failed step of the part's report (android-ui.py's JSON) that is one of $steps, as @{ step; error }, or $null.
+function Get-LanFailedStep([string]$text, [string[]]$steps) {
+    $r = $null
+    try { $r = "$text" | ConvertFrom-Json } catch { }
+    if (-not $r) { foreach ($l in @("$text" -split "`n") | Where-Object { $_.Trim().StartsWith('{') }) { try { $r = $l | ConvertFrom-Json } catch { } } }
+    foreach ($s in @($r.steps)) {
+        if ($s -and $s.ok -eq $false -and $steps -contains "$($s.step)") { return [ordered]@{ step = "$($s.step)"; error = "$($s.error)" } }
+    }
+    $null
+}
+# Pure: the verdict from what was seen, each $true when it got an HTTP status line from the server: the host at the LAN URL
+# and at 127.0.0.1, the guest at the LAN address and at 10.0.2.2 (the emulator's alias for the host).
+function Get-LanVerdict([bool]$hostLan, [bool]$hostLoop, [bool]$guestLan, [bool]$guestAlias, [string]$where) {
+    if ($guestLan) { return "the emulator reached $where afterwards: the failure stands as the part's" }
+    if (-not $hostLan -and -not $hostLoop) { return "the server answered neither at $where nor at 127.0.0.1 on the host: the server's, not the network's" }
+    "the emulator could not reach the sweep's server at $where (the host $(if ($hostLan) { 'could' } else { 'could only at 127.0.0.1: the LAN address did not answer' }); " +
+        "10.0.2.2 from the emulator $(if ($guestAlias) { 'answered' } else { 'did not answer either' }))"
+}
+function Test-LanSync([string]$name, [hashtable]$lan, [int]$attempt) {
+    $rep = Join-Path $Out "$name.json"
+    $failed = Get-LanFailedStep "$(Get-Content -Raw -LiteralPath $rep -ErrorAction SilentlyContinue)" $lan.Steps
+    if (-not $failed) { return '' }
+    $log = Join-Path $Out "$name-lan$(if ($attempt -gt 1) { "-$attempt" }).log"
+    $say = { param($t) Add-Content -Encoding utf8 $log $t }
+    & $say "$(Get-Date -Format s) $name, step $($failed.step) failed: $($failed.error)"
+    $probe = $null
+    try {
+        $probe = & $lan.Probe
+        $url = "$($probe.Url)".TrimEnd('/')
+        $u = [Uri]$url
+        & $say "server: $url"
+        & $say '--- host adapters and their IPv4 addresses'
+        & $say ((@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) | ForEach-Object {
+                    $v4 = @($_.GetIPProperties().UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | ForEach-Object { "$($_.Address)/$($_.PrefixLength)" })
+                    "$($_.Name) ($($_.NetworkInterfaceType)): $($_.OperationalStatus), $([math]::Round($_.Speed / 1e6)) Mbps, IPv4 $(if ($v4.Count) { $v4 -join ' ' } else { 'none' })" }) -join "`r`n")
+        $hget = { param($b) try { "HTTP $((Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "$b/healthz").StatusCode)" } catch { "no answer: $($_.Exception.Message)" } }
+        $hostLine = & $hget $url
+        & $say "--- host GET $url/healthz: $hostLine"
+        $loopLine = & $hget "http://127.0.0.1:$($u.Port)"
+        & $say "--- host GET http://127.0.0.1:$($u.Port)/healthz: $loopLine"
+        $get = { param($h) Tool-Text $adbExe @('-s', $serial, 'shell', "printf 'GET /healthz HTTP/1.0\r\n\r\n' | nc -w 5 $h $($u.Port) 2>&1 | head -1") 30 -Cleanup }
+        $ping = Tool-Text $adbExe @('-s', $serial, 'shell', "ping -c 1 -W 3 $($u.Host) 2>&1 | tail -2") 30 -Cleanup
+        & $say "--- guest ping $($u.Host): $ping"
+        $gLan = & $get $u.Host
+        & $say "--- guest GET http://$($u.Host):$($u.Port)/healthz (nc): $gLan"
+        $gAlias = & $get '10.0.2.2'
+        & $say "--- guest GET http://10.0.2.2:$($u.Port)/healthz (nc): $gAlias"
+        # The note names the port, not the address (notes reach summary.json and the log; the address stays in the lan log).
+        $verdict = Get-LanVerdict ($hostLine -match '^HTTP 200') ($loopLine -match '^HTTP 200') ("$gLan" -match '^HTTP/1\.\d \d{3}') ("$gAlias" -match '^HTTP/1\.\d \d{3}') "the host's LAN address, port $($u.Port)"
+    } catch { $verdict = "the LAN check failed: $($_.Exception.Message)" }
+    finally { if ($probe -and $probe.Stop) { try { & $probe.Stop } catch { } } }
+    & $say "verdict: $verdict"
+    "LAN check after $($failed.step) ($([IO.Path]::GetFileName($log))): $verdict"
+}
+# end T498
+
 # T91: the previous release's APK, pinned and checked: downloads the first asset matching $patterns plus the release's
 # SHA256SUMS.txt into $dir, and stops unless the APK's SHA-256 is the one SHA256SUMS.txt lists for it. Writes
 # previous.json (tag, file, sha256, expected, verified) next to it and returns the file.
@@ -1045,9 +1228,11 @@ function Get-RetryReason([string]$name, $code, [string]$note, [datetime]$t0, [do
 
 # T454: -Before runs after the reboot check and before the body (and before a retry's body); -After runs once the
 # part's last run has ended, whatever its exit (a timeout and a guard stop included), but not before a retry (whose
-# -Before follows its reboot). Each returns @{ Ok; Note }; a failed -After turns a green part red. -InjectHang replaces
+# -Before follows its reboot). Each returns @{ Ok; Note }; a failed -After turns a green part red. T498: -LanSync @{ Steps;
+# Probe } names the report's steps that need the sweep's server over the LAN and a block giving @{ Url; Stop } (Test-LanSync).
+# -InjectHang replaces
 # only the body. A planned part ($script:planned, the startup budget's plan) is skipped or red here without running.
-function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [scriptblock]$After = $null) {
+function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [scriptblock]$After = $null, [hashtable]$LanSync = $null) {
     if ($script:planned.ContainsKey($name)) { $pl = $script:planned[$name]; if ($pl.action -eq 'skip') { Skipped $name $pl.reason } else { Step $name $pl.action 0 $pl.reason }; return $false } # T454
     if (-not (Want $name)) { Skipped $name $(if ($NoDevice -and $deviceParts -contains $name) { 'no device' } elseif ($name -eq 'matrix' -and -not $Matrix) { 'needs -Matrix' } elseif ($name -eq 'bothunits' -and $NoBothUnits) { '-NoBothUnits' } elseif ($phoneParts -contains $name -and -not $Phone) { 'needs -Phone' } else { 'not selected' }); return $false }
     # T233: a device part runs on an emulator under the sweep's threshold (rebooted first when past it or gone), and its
@@ -1058,10 +1243,13 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
     $retry = $null
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $rebootNote = ''
+        $dialogNote = ''
         if ($device -and $name -ne 'device-boot') {
             $r = Ensure-Emulator $name $(if ($retry) { $retry.reason } else { '' })
             if (-not $r.Ok) { Step $name 'error' 0 $r.Note; return $false }
             $rebootNote = $r.Note
+            # T498: another app's error dialog closed first (a note, never a red; a check that fails is a note too).
+            try { $dialogNote = Close-SystemDialogs $name } catch { $dialogNote = "the system dialog check before $name failed: $($_.Exception.Message)" }
         }
         if ($device) {
             $script:guardSkip = Get-GuardLineCount
@@ -1110,7 +1298,7 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             $peak = if ($script:emuSeen) { $script:emuPeak } else { $null }
             $mem = "emulator private $(Format-Gb $emuStart) at the start, peak $(Format-Gb $peak), $(Format-Gb $emuEnd) at the end" +
                 $(if ($null -ne $emuStart -and $null -ne $peak) { " (+$(Format-Gb ($peak - $emuStart)) to the peak)" } else { '' })
-            $script:partNote = (@($rebootNote, $script:partNote, $mem) | Where-Object { $_ }) -join '; '
+            $script:partNote = (@($rebootNote, $dialogNote, $script:partNote, $mem) | Where-Object { $_ }) -join '; '
             $tsv = Join-Path $dev 'emu-private.tsv'
             if (-not (Test-Path $tsv)) { Set-Content -Encoding ascii $tsv "part`tstartGB`tpeakGB`tendGB`trebooted`tlost" }
             $g = { param($v) if ($null -eq $v) { '' } else { '{0:f2}' -f ($v / 1GB) } }
@@ -1131,6 +1319,12 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
         if ($counts) { $script:partNote = (@($script:partNote, $counts) | Where-Object { $_ }) -join '; ' }
         if ($script:partNote) { $note = (@($script:partNote, $note) | Where-Object { $_ }) -join '; ' }
         if ($beforeNote) { $note = (@($beforeNote, $note) | Where-Object { $_ }) -join '; ' } # T454
+        # T498: a step that needs the sweep's server over the LAN failed (a plain failure: not a lost emulator, a timeout or a
+        # skip): the LAN check's line joins the note, where the retry check reads it.
+        if ($LanSync -and $device -and "$code" -match '^-?\d+$' -and "$code" -ne '0') {
+            $lanNote = try { Test-LanSync $name $LanSync $attempt } catch { "the LAN check failed: $($_.Exception.Message)" }
+            if ($lanNote) { $note = (@($note, $lanNote) | Where-Object { $_ }) -join '; ' }
+        }
         if ($attempt -eq 1 -and $device -and "$code" -ne '0') { $retry = Get-RetryReason $name $code $note $t0 $sw.Elapsed.TotalSeconds }
         if ($attempt -eq 1 -and $retry) {
             Step $name $code $sw.Elapsed.TotalSeconds "retried once ($($retry.reason): $($retry.line) [$($retry.file)]; the first run's logs in retry\$name\); $note"
@@ -1382,7 +1576,8 @@ $devtool = Join-Path $repo 'devtool\build\install\devtool\bin\devtool.bat'
 $meta = [ordered]@{ host = 'windows'; startedAt = (Get-Date).ToString('s'); noDevice = [bool]$NoDevice; noDaemon = [bool]$NoDaemon; emuMemoryMb = $EmuMemory
     commit = "$(& git rev-parse --short HEAD 2>$null)".Trim(); partTimeoutS = $PartTimeout; partTimeoutsS = $ceilings
     emuLimitGB = $EmuLimitGB; emuRebootGB = $EmuRebootGB # T233
-    machine = $machineLabel } # T486: the PC's label, so a later sweep's -Prev compares times only on the same machine
+    machine = $machineLabel # T486: the PC's label, so a later sweep's -Prev compares times only on the same machine
+    closing = $(if ($closingWhy) { $closingWhy } else { $null }) } # T498: why this is a closing sweep (-Closing, the folder's -w<n>), or null
 if ($RerunOf) { $meta['rerunOf'] = $RerunOf } # T292
 # T400: the draft's APKs fetched and checked before anything runs (a refusal ends the run here, exit 1, no part run).
 if ($draftMode) { $drafted = Get-DraftApks; $meta['apkFrom'] = $drafted.from; $meta['apkVersion'] = $drafted.version; $meta['parts'] = @($Only) }
@@ -1405,30 +1600,18 @@ $meta | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Out 'meta.json')
 $emulatorStarted = $false
 try {
     # --- data ----------------------------------------------------------------------------------------------
-    # T87: rainier-osm.pmtiles (the OpenMapTiles profile) is optional: copied when present, never warned about,
-    # because no part needs it (the demo page reads it only with ?osm=openmaptiles).
-    $packs = @('rainier-dem.pmtiles', 'rainier-outdoors.pmtiles')
-    # T299: the montblanc pair and its graph (the route sheet's drives, the features drive step) are optional too.
-    $optionalPacks = @('rainier-osm.pmtiles', 'montblanc-outdoors.pmtiles', 'montblanc-dem.pmtiles', 'montblanc-outdoors-graph.idx')
-    $localOut = Join-Path $repo 'out'
-    # T441: the montblanc files are also looked for in the main checkout's out\ and in the out\ beside DYSTOPO_CACHE (the
-    # checkout whose cache the sweep shares), after -DataDir: the v0.1.53 draft sweep's -DataDir held only the Rainier
-    # pair, so the features drive step fell back to rainier, a drive no sweep had run before.
-    $extraDirs = @((Join-Path $mainCheckout 'out')) + $(if ($env:DYSTOPO_CACHE) { @(Join-Path (Split-Path -Parent $env:DYSTOPO_CACHE) 'out') } else { @() })
-    foreach ($f in $packs + $optionalPacks) {
-        $dst = Join-Path $localOut $f
-        $dirs = @($DataDir) + $(if ($f -like 'montblanc-*') { $extraDirs } else { @() })
-        foreach ($dir in $dirs) {
-            $src = Join-Path $dir $f
-            if (-not (Test-Path $dst) -and (Test-Path $src) -and ([IO.Path]::GetFullPath($src) -ne [IO.Path]::GetFullPath($dst))) {
-                Copy-Item -LiteralPath $src -Destination $dst
-                Write-Host "[sweep] copied $f from $dir"
-            }
+    # The plan made before the folder (T498, above: which files, from where, the optional ones never warned about).
+    foreach ($e in $dataPlan | Where-Object { $_.action -eq 'copy' }) {
+        $dst = Join-Path $localOut $e.file
+        if (-not (Test-Path -LiteralPath $dst)) {
+            New-Item -ItemType Directory -Force $localOut | Out-Null
+            Copy-Item -LiteralPath (Join-Path $e.from $e.file) -Destination $dst
+            Write-Host "[sweep] copied $($e.file) from $($e.from)"
         }
     }
     $missing = @($packs | Where-Object { -not (Test-Path (Join-Path $localOut $_)) })
     if ($missing.Count) { Write-Host "[sweep] missing in out\: $($missing -join ', ') (demo and device parts will fail)" }
-    $noDrive = @('montblanc-outdoors.pmtiles', 'montblanc-dem.pmtiles' | Where-Object { -not (Test-Path (Join-Path $localOut $_)) })
+    $noDrive = @($drivePair | Where-Object { -not (Test-Path (Join-Path $localOut $_)) })
     if ($noDrive.Count) {
         Write-Host "[sweep] WARNING: missing in out\ and in -DataDir, $($extraDirs -join ', '): $($noDrive -join ', '); the features drive step drives on rainier (no fuel line)"
         $meta['driveFixtureMissing'] = $noDrive
@@ -1783,7 +1966,7 @@ try {
                 $driveArgs = @('--drive-osm', (Join-Path $driveDir 'montblanc-outdoors.pmtiles'), '--drive-dem', (Join-Path $driveDir 'montblanc-dem.pmtiles'))
                 Run $py (@('-I', 'tools/android-ui.py', 'features', '--features-half', 'map', '--serial', $serial, '--apk', (Release-Apk $serial), '--server', $uiServer,
                         '--dem', $dem, '--osm', $osm, '--out', (Join-Path $ui 'features')) + $driveArgs + $knownArgs) (Join-Path $Out 'features.json') (Join-Path $Out 'features.err.log')
-            }
+            } -LanSync @{ Steps = @('sync'); Probe = { @{ Url = $uiServer } } } # T498: the UI parts' server still runs
             # T353: the features part's second half, the sky views (no server: none of its steps syncs).
             $null = Part 'features-sky' {
                 Run $py (@('-I', 'tools/android-ui.py', 'features', '--features-half', 'sky', '--serial', $serial, '--apk', (Release-Apk $serial),
@@ -1835,7 +2018,9 @@ try {
             $cfg = Server-Config (Join-Path $ui 'network-server') ($BasePort + 5) @($dem, $osm)
             Run $py (@('-I', 'tools/android-ui.py', 'network', '--serial', $serial, '--apk', (Release-Apk $serial), '--server', "http://$(Lan-Address):$($BasePort + 6)",
                     '--proxy-port', "$($BasePort + 6)", '--server-config', $cfg, '--out', (Join-Path $ui 'network')) + $knownArgs) (Join-Path $Out 'network.json') (Join-Path $Out 'network.err.log')
-        }
+        } -LanSync @{ Steps = @('setup', 'sync-retry'); Probe = { # T498: the part's own server is gone with it, so the check starts it again
+                Start-Server 'lan-probe' (Join-Path $repo 'server\build\install\server\bin\server.bat') @('--config', (Join-Path $ui 'network-server\server.json')) ($BasePort + 5) '/healthz' 180
+                @{ Url = "http://$(Lan-Address):$($BasePort + 5)"; Stop = { Stop-Server 'lan-probe' } } } }
         $null = Part 'update' {
             # T83: this build (A) and a second build of the same commit with versionCode +1 (B), both with this machine's
             # release key (from a worktree, B re-signed by tools\sign-release.ps1 as Build-Release's copies are), and the previous published release's universal APK (the start of the user's path).

@@ -274,6 +274,7 @@ fun PanoramaScreen() {
                 if (!cam.showing) { // T497: the zoom buttons leave the column while the camera is on (ADR 0083 item 6)
                     slots[Item.ZOOM_IN] = { ZoomButton(true, pal) }
                     slots[Item.ZOOM_OUT] = { ZoomButton(false, pal) }
+                    slots[Item.ONE_X] = { OneXButton(pal) } // T500: "1x", the camera's arc, beside Zoom in
                 }
                 if (sensor) slots[Item.FOLLOW] = { FollowButton(PanoramaFollow.following, pal) }
                 if (sensor && follow) slots[Item.CAMERA] = { CameraButton(cam.showing, pal, cam.toggle) } // T497: only while following

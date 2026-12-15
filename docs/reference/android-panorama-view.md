@@ -61,7 +61,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   "Back to here" (at a chosen point only; at the fix the lens shows no place line, the plot's spoken label still starts
   with it), a picked peak's line with "View from here" and the weak-compass line, beside the upper right buttons while
   280 dp is left there, else under them across the width (a plate that would run into a lower one goes under the upper
-  right buttons when it fits there); at the lower right the zoom buttons and "Follow phone" above them (lifted above
+  right buttons when it fits there); at the lower right the zoom buttons, "1x" at Zoom in's left (T500), and "Follow phone" above them (lifted above
   the switch when the switch reaches under them, as on a 360 dp phone at font 2.0); at the lower left the compass
   correction's line and then the flights' credit, in the band beside the switch while each fits there whole, else
   stacked above it; the edge arrow at its edge point, else the nearest place clear of every box (a move along its edge
@@ -108,7 +108,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   "Working out the skyline...": T340).
 - **Steering** (choice d): a horizontal drag turns without end, a vertical drag tilts (45 degrees below the level to
   straight up), a pinch and the "Zoom in" and "Zoom out" buttons (48 dp, `PanoramaScene.zoomButtons`) zoom from 100 to 10
-  degrees, all through `PanoramaAim`; during a drag or a pinch each name keeps its offset from its mark and the names are
+  degrees, and "1x" (T500, below) zooms to the camera's arc, all through `PanoramaAim`; during a drag or a pinch each name keeps its offset from its mark and the names are
   placed again when it ends (choice g). The plot's node says "Panorama from: <place line>; Facing <compass> <bearing>°,
   <field of view>° across; Peaks: ..." and carries four actions: Turn left and Turn right (half the field of view), Look
   up and Look down (10 degrees).
@@ -230,6 +230,25 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
 - **Measured on the emulator** (T497; the emulated camera, 51.7 by 40.0 degrees): upright the image fills 0.65 of the
   1080 by 2209 px box (1080 by 1440 px, centred), the box 40.0 degrees across; on its side 0.56 of the box (1272 by
   954 px in 2272 by 954), the box 81.8 degrees across.
+
+## "1x": the camera's arc (T500; ADR 0083 pass 0)
+
+- **The button**: "1x" (48 dp square, drawn as the zoom buttons, `panoramaOneX` test tag, spoken "1x, zoom to the
+  camera's view") stands at Zoom in's left, a button's margin apart (`PanoramaOverlays` `ONE_X`; the column's height
+  unchanged), in Drag and in Follow, and leaves with the zoom buttons while the camera is on (ADR 0083 item 6).
+- **What it does** (`PanoramaOneX`, `shared/.../horizon/CameraLens.kt` `arc`): the field of view becomes the main camera's
+  angle across the display as the phone is held now, about the plot's centre (a pinch's change: in Drag the direction at
+  the centre stays; in Follow only the field of view changes), held to the zoom's 10 to 100 degrees. The main camera is
+  the first back camera the camera manager lists; its stream the sensor's own aspect (4:3, or 16:9 for a sensor that
+  wide); the axis across the display follows the sensor's orientation against the display's rotation (upright the
+  sensor's short side on a phone, on its side the long side); the angles come from the intrinsics, else the
+  characteristics, else 65 degrees across the long side. Reading the characteristics opens no camera. The opening stays
+  60 degrees; back camera only; no 360 (that needs another projection).
+- **Measured on the emulator** (T500; the emulated camera's figures are made up, so these check the arithmetic and the
+  button only, a phone's figure is still wanted): camera "1", focal 3.3 mm on a 3.2 by 2.4 mm sensor, orientation 90,
+  zoom ratio 1 to 10, no key withheld: upright 39.97 degrees across (51.73 down), on its side 51.73 (16:9: 30.51
+  upright). The step `panorama-1x` (features-sky) presses it upright (81.79 to 39.97) and on its side (57.22 to 51.73),
+  then checks it is gone with the camera on.
 
 ## The terrain, the sweeps and what is kept (choice f)
 
