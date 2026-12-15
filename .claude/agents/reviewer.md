@@ -40,6 +40,10 @@ Rules:
   the repository's tree or another checkout, never with a destructive step pointed at anything
   real. A destructive or safety-relevant step the change documents (a delete, a removal
   procedure, a guard) is the first claim to test, and the brief need not ask.
+- A boundary that decides on paths or names (a hook, a guard, a sandbox list) is tried with each
+  escape class: short names, link and junction, UNC and device prefixes, streams, drive-relative,
+  `~` and shell-style prefixes, whitespace, case, glob or regex metacharacters; and against how the
+  other side (the engine, the shell) resolves the same string before the boundary compares it.
 - Write is for three kinds of file only: the review file at the exact path the brief names, in the
   scratchpad; experiment files in the scratchpad; and, as the judge, the one verdict file
   `judge.md` names in `~/.claude/git-guard-verdicts/`. Never write any file in the repository's
