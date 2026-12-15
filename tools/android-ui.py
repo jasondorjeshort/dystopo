@@ -3667,8 +3667,8 @@ def part_horizonflights(args):
 # half starts with install-map, and every other step is in exactly one half (a new step named in neither FEATURES_SKY nor
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T497; T500
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T497: panorama-camera; T500: panorama-1x
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views)
 
 
 def feature_half(half):
@@ -3974,6 +3974,7 @@ def part_features(args):
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
                      ("settings-from-views", lambda: settings_from_views_step(dev, args)),  # T470
+                     ("settings-search", lambda: settings_search_step(dev, args)),  # T503
                      ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
                      ("around-held", lambda: around_held_step(dev, args)),  # T475
                      ("drive", lambda: drive_step(dev, args)),
@@ -11079,6 +11080,181 @@ def wait_download_step(dev, srv, area, name, out):
     out["logcat"] = download_failure(dev, srv.call, dl, dev.out, name)
     return fail(f"the rainier download did not end done: {out['download']}", **out)
 # end T489
+
+
+# T503
+# --- features: search in Settings (the idea of 2026-12-11) ------------------------------------------------------------------
+SEARCH_BOX = "^Search settings$"  # SettingsScreen.kt SEARCH_PLACEHOLDER: the box's description
+SEARCH_KEYWORD_HIT = "row:trackFallback"  # "Recording: Network location": found for "gps" by its keyword
+SEARCH_TITLE_HIT = "row:navStale"  # "Navigation: GPS fix stale after": found by its title
+SEARCH_OPEN_HIT = ("row:trackFallback", "Recording: Network location")  # the keyword hit, its row mid-page: scrolled to the top
+
+
+class _SearchStop(Exception):
+    """T503: the settings-search step stops early (the reason is in its errors)."""
+
+
+def settings_search_faults(j, title_id=SEARCH_TITLE_HIT, keyword_id=SEARCH_KEYWORD_HIT):
+    """T503, pure (test_android_ui.py): the faults of one `GET /settings/search?q=gps` answer [j]: the hits ordered title, then
+    keyword, then body, with each kind there; [title_id] among the title hits and [keyword_id] among the keyword hits. A list."""
+    hits = (j or {}).get("hits") or []
+    if not hits:
+        return [f"no hits for {(j or {}).get('query')!r}"]
+    faults = []
+    order = {"title": 0, "keyword": 1, "body": 2}
+    ranks = [order.get(h.get("field"), 9) for h in hits]
+    if ranks != sorted(ranks):
+        faults.append(f"the hits are not title, then keyword, then body: {[h.get('field') for h in hits]}")
+    for kind in order:
+        if kind not in {h.get("field") for h in hits}:
+            faults.append(f"no {kind} hit")
+    by_id = {h.get("id"): h.get("field") for h in hits}
+    if by_id.get(title_id) != "title":
+        faults.append(f"{title_id} is not a title hit ({by_id.get(title_id)})")
+    if by_id.get(keyword_id) != "keyword":
+        faults.append(f"{keyword_id} is not a keyword hit ({by_id.get(keyword_id)})")
+    if (j or {}).get("count") != len(hits):
+        faults.append(f"count {(j or {}).get('count')} is not the {len(hits)} hits")
+    return faults
+
+
+def settings_search_step(dev, args):
+    """T503 (the idea of 2026-12-11): on the debug build at Paradise z13. `GET /settings/search?q=gps` answers its hits title,
+    then keyword, then body (`navStale` by title, Network location by its keyword GPS; `query` in the result), and in feet
+    "miles" finds Spoken water's body ("3 mi") while in metres it does not. Then the screen: Settings opened from the map shows
+    the box atop the list of groups (frame `settings-search-box`); a tap on it and "gps" typed (`input text`, the keyboard's
+    Enter closing the keyboard) list the hits in place of the groups, the box's state matching the route's hits (frame
+    `settings-search-hits`); a tap on Recording: Network location (its keyword hit) opens Navigation and tracking scrolled to that
+    row, near the top of the page (`opened`: scrolled by row, on screen; frame `settings-search-opened`; a row near a page's end
+    stops where the page ends, `scrollPx` equal to `maxScrollPx`, as the Horizon view's does). Back shows the hits again, Back empties
+    the box, Back closes Settings. Last `POST /settings/search/open?id=map.night` opens Map options scrolled to Night's
+    question mark (`by` icon). Always after: Settings closed, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads Settings' search through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    uri = f"'dystopo://map?lat={lat}&lon={lon}&z=13'"
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out, frames = [], {}, {}
+
+    def back():
+        dev.shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
+    def box_state():
+        _, j = srv.call("GET", "/settings/search")
+        _, lay = srv.call("GET", "/settings/layout")
+        j, lay = j or {}, lay or {}
+        return {**(j.get("box") or {}), "group": (lay or {}).get("group"), "open": (lay or {}).get("open"), "opened": j.get("opened")}
+
+    def shot(name):
+        frames[name] = dev.screencap(name)[0]
+
+    try:
+        time.sleep(3)
+        srv.call("POST", "/settings/ui?open=0")
+        # 1. The route: its hits in order, and units that match their words.
+        code, j = srv.call("GET", "/settings/search?q=gps")
+        j = j or {}
+        out["route"] = {"code": code, "query": j.get("query"), "units": j.get("units"), "entries": j.get("entries"), "count": j.get("count"),
+                        "first": (j.get("hits") or [])[:4], "fields": [h.get("field") for h in j.get("hits") or []]}
+        errors += [f"GET /settings/search?q=gps: {f}" for f in settings_search_faults(j)]
+        want_ids = [h.get("id") for h in j.get("hits") or []]
+        _, ft = srv.call("GET", "/settings/search?q=miles&units=ft")
+        _, me = srv.call("GET", "/settings/search?q=miles&units=m")
+        water = {u: next((h.get("field") for h in (r or {}).get("hits") or [] if h.get("id") == "row:waterSpoken"), None) for u, r in (("ft", ft), ("m", me))}
+        out["units"] = water
+        if water != {"ft": "body", "m": None}:
+            errors.append(f"'miles' should find Spoken water's body in feet only: {water}")
+        # 2. The box atop the list.
+        srv.call("POST", "/settings/open?group=list&origin=map")
+        n, nodes = dev.wait_for(SEARCH_BOX, 10)
+        first_group = dev.find("^Data and storage$", nodes)
+        out["box"] = {"bounds": n and n["bounds"], "firstGroup": first_group and first_group["bounds"]}
+        shot("settings-search-box")
+        if not n or not first_group or n["bounds"][3] > first_group["bounds"][1]:
+            errors.append(f"no search box above the list of groups: {out['box']}")
+            raise _SearchStop
+        # 3. Typed in: the hits in place of the groups.
+        dev.tap(n)
+        time.sleep(1.0)
+        dev.shell("input", "text", "gps")
+        time.sleep(1.0)
+        dev.shell("input", "keyevent", "KEYCODE_ENTER")  # the keyboard's search key: closes the keyboard
+        time.sleep(1.5)
+        out["keyboardAfterEnter"] = "mInputShown=true" in dev.shell("dumpsys", "input_method", check_ok=False)
+        if out["keyboardAfterEnter"]:
+            back()  # the keyboard took Enter as a key of its own: Back closes it (and only it)
+        st = out["typed"] = box_state()
+        nodes = dev.nodes()
+        texts = dev.texts(nodes)
+        out["typed"]["groupsShown"] = "Data and storage" in texts
+        shot("settings-search-hits")
+        if st.get("query") != "gps" or st.get("shown") != want_ids:
+            errors.append(f"the box's hits ({st.get('query')!r}: {st.get('shown')}) are not the route's ({want_ids})")
+        if "Navigation: GPS fix stale after" not in texts or out["typed"]["groupsShown"]:
+            errors.append(f"the hit list does not show in place of the groups: {texts[:20]}")
+        # 4. A tap on the Horizon view's hit: its page, scrolled to the row.
+        hit = next((h for h in j.get("hits") or [] if h.get("id") == SEARCH_OPEN_HIT[0]), {})
+        out["tapped"] = hit
+        target = dev.find("^" + re.escape(hit.get("title") or SEARCH_OPEN_HIT[1]) + "$", nodes)
+        if not target:
+            errors.append(f"no hit {hit.get('title')!r} on screen to tap")
+            raise _SearchStop
+        dev.tap(target)
+        time.sleep(2.5)
+        st = out["opened"] = box_state()
+        op = st.get("opened") or {}
+        _w, h, _d = screen(dev)
+        nodes = dev.nodes()
+        row = next((x for x in nodes if x["text"] == SEARCH_OPEN_HIT[1] and x["bounds"]), None)
+        out["opened"]["rowBounds"] = row and row["bounds"]
+        shot("settings-search-opened")
+        if st.get("group") != "navigation" or not op.get("scrolled") or op.get("by") != "row" or not op.get("onScreen") or not op.get("scrollPx"):
+            errors.append(f"the hit did not open Navigation and tracking scrolled to its row: {st}")
+        at_end = bool(op.get("maxScrollPx")) and op.get("scrollPx") == op.get("maxScrollPx")
+        if not row or (row["bounds"][1] > h * 0.4 and not at_end):
+            errors.append(f"the row is not near the page's top: {out['opened']['rowBounds']} on a {h} px screen")
+        # 5. Back: the hits, the empty box, closed.
+        back()
+        out["back1"] = b1 = box_state()
+        back()
+        out["back2"] = b2 = box_state()
+        back()
+        out["back3"] = b3 = box_state()
+        if not (b1.get("open") and b1.get("group") is None and b1.get("query") == "gps"):
+            errors.append(f"Back from the page did not show the hits: {b1}")
+        if not (b2.get("open") and b2.get("query") == ""):
+            errors.append(f"Back on the hits did not empty the box: {b2}")
+        if b3.get("open") is not False:
+            errors.append(f"Back on the list did not close Settings: {b3}")
+        # 6. A Map options row by its question mark.
+        _, nj = srv.call("POST", "/settings/search/open?id=map.night")
+        op = out["night"] = (nj or {}).get("opened") or {}
+        if not (op.get("group") == "map" and op.get("scrolled") and op.get("by") == "icon" and op.get("onScreen")):
+            errors.append(f"POST /settings/search/open?id=map.night did not scroll Map options to Night's question mark: {op}")
+    except _SearchStop:
+        pass
+    finally:
+        try:
+            srv.call("POST", "/settings/ui?open=0")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] settings-search cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("settings-search-hits"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T503
 
 
 # T511
