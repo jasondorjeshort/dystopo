@@ -47,6 +47,7 @@ Then `sweep.ps1 -Only` runs, each with free RAM, CPU and the other lane's proces
 | 4 | features-routes to update | loaded: another task's `gradlew check`, then its emulator (7.0 GB, 68 %) | ok, rebooted before | **red**, no reboot before |
 | 5 | update, first fix | load ending (8.4 GB, 72 %) | | ok, two steps 120 s slow (connection reused) |
 | 6, 7 | update, fixed | loaded: a `gradlew check` loop and a second emulator (6.7 GB, 80 %; 7.6 GB, 77 %) | | ok, 422 s and 428 s of steps |
+| 8 | features-routes to update, fixed | quiet (13.7 GB, 43 %) | ok, no reboot before | ok, rebooted before; 383 s of steps |
 
 Wave 56's sweep, the T498 verification (`network` ok after a reboot) and runs 1 to 3 had `network` green with and
 without a reboot before it, and the reds in runs 2 and 3 (`features-sky`'s known `sky-agree`, `a11y`'s flaky
