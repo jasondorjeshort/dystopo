@@ -11290,7 +11290,9 @@ def horizon_down_below(dev, args):
     lat, lon, alt = BELOW_FIX
     dev.adb("emu", "geo", "fix", str(lon), str(lat), str(alt), check_ok=False)
     dev.shell("am", "force-stop", pkg, check_ok=False)
-    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    # The map behind the view stays at Paradise, where the other steps hold it: a map shown at the fix would keep online
+    # tiles around Liberty Cap that peaks-online's first press counts on fetching.
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={PARADISE[0]}&lon={PARADISE[1]}&z=13'", "-n", debug.activity(pkg), timeout=60)
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors, out = [], {"frames": {}}
@@ -11372,7 +11374,6 @@ def horizon_down_below(dev, args):
         try:
             srv.call("POST", "/horizon?sunAt=none&down=auto")
             srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
-            srv.call("POST", "/horizon/switch?to=map")
             srv.call("POST", "/horizon/ui?open=0")
             layers = before.get("layers") or {}
             restore = "&".join(f"{k}={1 if layers[k] else 0}" for k in ("flights", "sun") if k in layers)
