@@ -1,7 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.firstrun
 
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -45,16 +44,7 @@ object ImportPicker {
         if (uris.isEmpty()) return
         val app = DystopoApp.instance
         val sources = uris.map { uri ->
-            var name: String? = null
-            var size: Long? = null
-            runCatching {
-                app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        name = c.getString(0)
-                        size = if (c.isNull(1)) null else c.getLong(1)
-                    }
-                }
-            }
+            val (name, size) = io.github.jasondorjeshort.dystopo.app.OpenWith.nameAndSize(uri) // T505: the reader Open with shares
             PackManager.ImportSource(name ?: uri.lastPathSegment ?: "file.pmtiles", size) {
                 app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open $name")
             }
@@ -74,11 +64,31 @@ object ImportPicker {
         return PackManager.get(app).importFiles(files.map { f -> PackManager.ImportSource(f.name, f.length()) { FileInputStream(f) } }, name)
     }
 
+    /**
+     * T505: the one entry for files from the picker and from Open with: on a thread of its own, the download path's storage check
+     * on the known sizes ([io.github.jasondorjeshort.dystopo.app.packs.PackDownloader.shortBy]), then the copy as a job the user
+     * sees ([io.github.jasondorjeshort.dystopo.app.OpenWith.VisibleCopy]: its figures on the import line, paused while no screen
+     * of the app is up, ADR 0071), then [PackManager.importFiles].
+     */
+    fun importSources(sources: List<PackManager.ImportSource>) = start(sources)
+
     private fun start(sources: List<PackManager.ImportSource>) {
         FirstRun.message = "Importing ${sources.joinToString { it.displayName }}..."
         Thread({
             FirstRun.message = try {
-                val r = PackManager.get(DystopoApp.instance).importFiles(sources)
+                val manager = PackManager.get(DystopoApp.instance)
+                val need = sources.sumOf { it.size ?: 0L } // T505
+                manager.downloads.shortBy(need)?.takeIf { need > 0 }?.let { short ->
+                    throw java.io.IOException(io.github.jasondorjeshort.dystopo.app.packs.DownloadStatus.spaceSentence(short))
+                }
+                val seen = sources.map { s ->
+                    PackManager.ImportSource(s.displayName, s.size) {
+                        io.github.jasondorjeshort.dystopo.app.OpenWith.VisibleCopy(s.open()) { done, paused ->
+                            FirstRun.message = io.github.jasondorjeshort.dystopo.app.OpenWithRule.progressLine(s.displayName, done, s.size, paused)
+                        }
+                    }
+                }
+                val r = manager.importFiles(seen)
                 "Imported ${r["name"]}" + if (r["labels"] == false) " (no label fonts on this phone yet: set a server in ${Screens.SETTINGS} › ${Screens.SOURCES} to fetch them)" else ""
             } catch (e: Exception) {
                 "Import failed: ${e.message ?: e.javaClass.simpleName}"
