@@ -15,6 +15,9 @@ import kotlin.math.roundToLong
  */
 data class HorizonPoint(val lat: Double, val lon: Double, val name: String? = null, val tagM: Double? = null, val altM: Double? = null)
 
+/** T499: where the sun stands for the Horizon view looking down ([HorizonPlace.sunBelow]); [key] as `GET /horizon` reports it. */
+enum class SunBelow(val key: String) { SHOWN("shown"), ABOVE("above"), UNDER("under") }
+
 /** T321: what a view opened by the switch stands on ([HorizonPlace.switchFrom]); [key] as `GET /horizon` reports it. */
 enum class SwitchFrom(val key: String) { LONG_PRESS("longPress"), SEARCH("search"), FIX("fix") }
 
@@ -50,7 +53,8 @@ data class PlaceLine(val text: String, val moved: Boolean, val kind: String, val
  *
  * - **The point source** ([source], [layers]): the view's point is the chosen [HorizonPoint] while there is one, else the
  *   fix; at a chosen point the Satellites and Flights layers do not draw (both are about the phone's own sky: the GNSS it
- *   hears, the poll centred on its fix) and their buttons are disabled, the synced settings untouched.
+ *   hears, the poll centred on its fix) and their buttons are disabled, the synced settings untouched. T499: a muted
+ *   button says why when tapped ([reason]).
  * - **The place line** ([line]): "Your location" when the point is the fix or within [HERE_M] of it; "At <name>, <distance>
  *   <compass> of you" on a named feature ("At <name>" with no fix); "<distance> <compass> of you" otherwise (16-point
  *   compass, the distance in the user's units, ADR 0022); without a fix, the point's coordinates. T429: at the fix on a
@@ -80,21 +84,89 @@ object HorizonPlace {
         point?.let { io.github.jasondorjeshort.dystopo.dem.SummitRule(it.tagM, it.name) }
 
     /**
-     * The layers that draw: at a chosen point ([moved]) Satellites and Flights off, the rest as set. T408: looking down
-     * ([down]) the peaks alone (the satellites, the sun and the aircraft stand above the level, off the flipped plot), and
-     * T419's towns and cities below.
+     * The layers that draw: at a chosen point ([moved]) Satellites and Flights off, the rest as set. T408 made looking down
+     * ([down]) the peaks alone; T499 (the owner, 2026-12-07: "Should be able to see flights below me though", and of the sun
+     * "No need to gray it out anyway"): looking down only Satellites is off (the GNSS the phone hears is the sky above it);
+     * the sun and the aircraft draw where they stand below the level ([sunBelow], `HorizonFlights.of`'s `down`).
      */
-    fun layers(effective: HorizonLayers, moved: Boolean, down: Boolean = false): HorizonLayers = when {
-        down -> effective.copy(satellites = false, sun = false, flights = false)
-        moved -> effective.copy(satellites = false, flights = false)
-        else -> effective
+    fun layers(effective: HorizonLayers, moved: Boolean, down: Boolean = false): HorizonLayers {
+        val off = disabled(moved, down)
+        return effective.copy(satellites = effective.satellites && HorizonLayer.SATELLITES !in off, flights = effective.flights && HorizonLayer.FLIGHTS !in off)
     }
 
-    /** The layers whose buttons are disabled at a chosen point ([moved]); T408: all but Peaks looking down ([down]). */
-    fun disabled(moved: Boolean, down: Boolean = false): Set<HorizonLayer> = when {
-        down -> setOf(HorizonLayer.SATELLITES, HorizonLayer.SUN, HorizonLayer.FLIGHTS)
-        moved -> setOf(HorizonLayer.SATELLITES, HorizonLayer.FLIGHTS)
-        else -> emptySet()
+    /** The layers whose buttons are disabled at a chosen point ([moved]); T499: Satellites looking down ([down]). */
+    fun disabled(moved: Boolean, down: Boolean = false): Set<HorizonLayer> = buildSet {
+        if (down || moved) add(HorizonLayer.SATELLITES)
+        if (moved) add(HorizonLayer.FLIGHTS)
+    }
+
+    // ---- T499: a muted button says why ----
+
+    /** T499: the reason a muted Satellites button gives looking down. */
+    const val UP_ONLY = "Satellites show only when looking up."
+
+    /** T317's sentence under the toggles at a chosen point; T499: also the reason a muted Satellites or Flights button gives there. */
+    const val HERE_ONLY = "Satellites and flights show only at your location."
+
+    /**
+     * T499 (the owner, 2026-12-07: "Clicking on them should tell you"): why [layer]'s button is muted, by its case: looking
+     * down ([down]) [UP_ONLY], at a chosen point ([moved]) [HERE_ONLY], both when both apply; null when it is not muted. The
+     * same words in every sky view (the Horizon view, the Panorama's Layers panel, the List) and to screen readers.
+     */
+    fun reason(layer: HorizonLayer, moved: Boolean, down: Boolean = false): String? = when (layer) {
+        HorizonLayer.SATELLITES -> listOfNotNull(UP_ONLY.takeIf { down }, HERE_ONLY.takeIf { moved }).joinToString(" ").ifEmpty { null }
+        HorizonLayer.FLIGHTS -> HERE_ONLY.takeIf { moved }
+        else -> null
+    }
+
+    /** T499: each muted layer's reason ([reason]), in button order: `GET /horizon` `disabled`. */
+    fun reasons(moved: Boolean, down: Boolean = false): Map<HorizonLayer, String> =
+        HorizonLayer.entries.mapNotNull { l -> reason(l, moved, down)?.let { l to it } }.toMap()
+
+    // ---- T499: the sun looking down ----
+
+    /**
+     * T499: the sun looking down is drawn this far (degrees) below the land's edge at its azimuth, its upper limb still in
+     * view; the looking-up mark's half a degree below the flat horizon, mirrored.
+     */
+    const val SUN_EDGE_MARGIN_DEG = 0.5
+
+    /** T499: the path looking down runs from a degree below the land's edge to a degree above the level (as `SunPath.LOWEST_DEG`). */
+    const val SUN_PATH_PAST_DEG = 1.0
+
+    /** T499: the path looking down is sampled every minute: the sun crosses the few degrees under the level in a quarter hour. */
+    const val SUN_BELOW_STEP_MS = 60_000L
+
+    /**
+     * T499: where the sun at [altDeg] (apparent) stands for the view looking down, the land's edge at its azimuth at
+     * [edgeDeg] (the skyline's angle there; null without one: the level): [SunBelow.ABOVE] at or above the level (a line
+     * says so; it is the looking-up view's), [SunBelow.SHOWN] below the level and no more than [SUN_EDGE_MARGIN_DEG] under
+     * the edge (drawn where it stands), else [SunBelow.UNDER] (below the land's edge: the night, nothing drawn).
+     */
+    fun sunBelow(altDeg: Double, edgeDeg: Double?): SunBelow = when {
+        altDeg >= 0.0 -> SunBelow.ABOVE
+        altDeg >= (edgeDeg ?: 0.0) - SUN_EDGE_MARGIN_DEG -> SunBelow.SHOWN
+        else -> SunBelow.UNDER
+    }
+
+    /**
+     * T499: the sun's path looking down at [lat], [lon] over the 24 hours around [noonMs] (the day's solar noon, the up
+     * path's day), every [stepMs]: the samples from [SUN_PATH_PAST_DEG] under the land's edge ([edgeDeg] at the azimuth, a
+     * `HorizonProfile::angleAt`; null: the level) to as far above the level, each [SunSample.clear] when at or above the
+     * edge. Sunset's and sunrise's runs are apart in time: a gap over one step is a break in the line.
+     */
+    fun sunPathBelow(lat: Double, lon: Double, noonMs: Long, edgeDeg: ((Double) -> Double)?, stepMs: Long = SUN_BELOW_STEP_MS): List<SunSample> {
+        val out = ArrayList<SunSample>()
+        var t = noonMs - 43_200_000L
+        while (t <= noonMs + 43_200_000L) {
+            val p = io.github.jasondorjeshort.dystopo.nav.Sun.position(lat, lon, t)
+            val edge = edgeDeg?.invoke(p.azimuthDeg) ?: 0.0
+            if (p.apparentAltitudeDeg <= SUN_PATH_PAST_DEG && p.apparentAltitudeDeg >= edge - SUN_PATH_PAST_DEG) {
+                out += SunSample(t, p.azimuthDeg, p.apparentAltitudeDeg, p.apparentAltitudeDeg >= edge)
+            }
+            t += stepMs
+        }
+        return out
     }
 
     /**
