@@ -46,6 +46,7 @@ import java.io.File
  *   `injecting`, `flying`, `offered` (fixes offered per listener) and `rule` (`gpsPrecedenceMs`, `coarseM`, `oldMs`).
  * - T430 `GET /agree[?lat=&lon=][&altM=][&names=0]`: what each view reads at one point and every disagreement with its
  *   documented reason or "no reason" ([AgreeRoutes], ADR 0077 decision 4).
+ * - T505 `GET /openwith`: what Open with Dystopo did with the last file another app handed over ([OpenWithRoutes]).
  * - `GET /settings`, `POST /settings?textScale=1.5&units=m&warmup=0`, `POST /settings/ui`, T103 `GET /settings/layout` and `POST /settings/open?group=`: user settings and the sheet's groups ([SettingsRoutes]).
  * - `GET /features` (alias `/labels`), `GET /features/text`: what the map drew ([FeatureRoutes]).
  * - T341 `GET /why[?z=&lat=&lon=]`: why a view is sparse: the maps, the overview and the online source at the point, the
@@ -214,6 +215,7 @@ class Routes(private val app: DystopoApp) {
         // T311
         io.github.jasondorjeshort.dystopo.app.aircraft.AircraftRoutes.handle(app, r)?.let { return it } // GET|POST /aircraft, POST /aircraft/replay
         // end T311
+        OpenWithRoutes.handle(app, r)?.let { return it } // T505: GET /openwith
         return when (r.method to r.path) {
             "GET" to "/health", "GET" to "/" -> Response.json(health())
             "GET" to "/stats" -> Response.json(stats())

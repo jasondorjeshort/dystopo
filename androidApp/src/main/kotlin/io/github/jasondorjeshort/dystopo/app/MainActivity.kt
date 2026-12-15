@@ -54,6 +54,9 @@ class MainActivity : ComponentActivity() {
         app.map.onLocationPermissionChanged()
     }
 
+    /** T505: this activity was recreated from saved state, so its intent was handled before ([OpenWith]). */
+    private var restored = false
+
     /** T219: the system's save dialog, for Export GPX ([SaveFile]). */
     val saveFile = registerForActivityResult(SaveFile.contract()) { SaveFile.finished(it) }
 
@@ -95,6 +98,7 @@ class MainActivity : ComponentActivity() {
             app.map.attach(mapView, styleJson = { app.tiles.style() })
             afterFirstFrame { prepareAfterFirstFrame() } // T347
         }
+        restored = savedInstanceState != null // T505
         launch.run(Launch.ACTIVITY) { links() }
     }
 
@@ -118,6 +122,9 @@ class MainActivity : ComponentActivity() {
         addOnNewIntentListener { io.github.jasondorjeshort.dystopo.app.share.ShareLink.handle(it) }
         io.github.jasondorjeshort.dystopo.app.tracking.TrackNotification.handle(intent) // T159: the recording notification's tap
         addOnNewIntentListener { io.github.jasondorjeshort.dystopo.app.tracking.TrackNotification.handle(it) }
+        // T505: a GPX or a map pack opened from another app (VIEW of a content: URI, SEND with EXTRA_STREAM); not a recreated activity's old intent
+        OpenWith.install(this, restored)
+        // end T505
 
         // Dark status-bar icons: the map, the pack list and the sheets are all light (paper) under the bar.
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true

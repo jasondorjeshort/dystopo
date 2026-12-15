@@ -3,7 +3,6 @@ package io.github.jasondorjeshort.dystopo.app.routing
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.provider.OpenableColumns
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,12 +48,10 @@ object RouteImportPicker {
 
     private val main = Handler(Looper.getMainLooper())
 
-    /** Reads [uri] and imports it as routes (background thread). */
+    /** Reads [uri] and imports it as routes (background thread). T505: also a GPX opened from another app (`app/OpenWith.kt`). */
     fun importUri(uri: Uri) {
         val app = DystopoApp.instance
-        val name = runCatching {
-            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }.getOrNull()
+        val name = io.github.jasondorjeshort.dystopo.app.OpenWith.nameAndSize(uri).first // T505: the reader Open with shares
         val file = name ?: ImportText.THE_FILE
         say(ImportText.start(file))
         ImportText.hold()
