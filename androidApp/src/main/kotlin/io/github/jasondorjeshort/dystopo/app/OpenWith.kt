@@ -35,7 +35,7 @@ import java.util.Locale
  *   main thread, after the download path's storage check, its progress on the list's import line ("Importing <file>: 3 of 9 MB"),
  *   paused while no screen of the app is up (ADR 0071: work the user can see; no notification is added), then installed as
  *   [PackManager.importFiles] installs a picked file: the list shows its row, the map moves to it.
- * - Anything else shows [OpenWithRule.unsupportedLine] in a toast ("Not a GPX file or map pack: notes.txt").
+ * - Anything else shows [OpenWithRule.unsupportedLine] in a toast ("Not a GPX file or offline map: notes.txt").
  *
  * The stream is read at once, while the sender's grant lasts (a VIEW's grant lives with the activity). An intent is handled
  * once: a relaunch from Recents (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`) and a recreated activity's old intent are left alone.
@@ -257,10 +257,10 @@ internal object OpenWithRule {
     }
 
     /**
-     * The line for a file that is neither (ADR 0031): "Not a GPX file or map pack: notes.txt". What matters first: a toast shows two
+     * The line for a file that is neither (ADR 0031): "Not a GPX file or offline map: notes.txt". What matters first: a toast shows two
      * lines at most and cuts the rest, so a long name is what is cut.
      */
-    fun unsupportedLine(name: String?): String = "Not a GPX file or map pack" + if (name.isNullOrBlank()) "" else ": $name"
+    fun unsupportedLine(name: String?): String = "Not a GPX file or offline map" + if (name.isNullOrBlank()) "" else ": $name"
 
     /** The import line while a pack copies: "Importing rainier-dem.pmtiles: 3 of 9 MB" ([total] unknown: "3 MB"), paused or not. */
     fun progressLine(file: String, done: Long, total: Long?, paused: Boolean = false): String {

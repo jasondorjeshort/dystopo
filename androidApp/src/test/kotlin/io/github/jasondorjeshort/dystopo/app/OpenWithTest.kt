@@ -65,9 +65,9 @@ class OpenWithTest {
 
     @Test
     fun unsupportedLine() {
-        assertEquals("Not a GPX file or map pack: notes.txt", OpenWithRule.unsupportedLine("notes.txt"))
-        assertEquals("Not a GPX file or map pack", OpenWithRule.unsupportedLine(null))
-        assertEquals("Not a GPX file or map pack", OpenWithRule.unsupportedLine(" "))
+        assertEquals("Not a GPX file or offline map: notes.txt", OpenWithRule.unsupportedLine("notes.txt"))
+        assertEquals("Not a GPX file or offline map", OpenWithRule.unsupportedLine(null))
+        assertEquals("Not a GPX file or offline map", OpenWithRule.unsupportedLine(" "))
     }
 
     @Test

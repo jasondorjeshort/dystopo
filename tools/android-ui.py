@@ -11371,7 +11371,7 @@ OPEN_WITH_GPX = "paradise-out-and-back.gpx"  # the public fixture (shared/src/co
 OPEN_WITH_TEXT = "openwith-notes.txt"  # a file of neither kind
 OPEN_WITH_PACK = "openwith-sample.pmtiles"  # the pack's file on the phone: a name of its own, never an installed pack's
 OPEN_WITH_PACK_NAME = "openwith-sample"  # the pack it becomes (PackManager.importName)
-OPEN_WITH_UNSUPPORTED = "Not a GPX file or map pack: openwith-notes.txt"  # OpenWithRule.unsupportedLine
+OPEN_WITH_UNSUPPORTED = "Not a GPX file or offline map: openwith-notes.txt"  # OpenWithRule.unsupportedLine
 OPEN_WITH_ADDED = "Added 1 route from paradise-out-and-back.gpx"  # ImportText.routes, on the opened route's card
 OPEN_WITH_HOLD_MS_PER_MB = 400  # POST /openwith/hold: the 8 MB small pack copies in about 3.5 s, long enough for a frame of its line
 
