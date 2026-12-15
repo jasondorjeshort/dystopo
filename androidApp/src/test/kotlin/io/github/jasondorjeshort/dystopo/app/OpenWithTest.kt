@@ -44,7 +44,7 @@ class OpenWithTest {
         assertEquals(OpenWithRule.Decision(Kind.PACK, "content"), OpenWithRule.decide(null, "application/xml", pmtiles))
         assertEquals(OpenWithRule.Decision(Kind.PACK, "content"), OpenWithRule.decide("walk.gpx", null, pmtiles)) // the bytes win
         // A prefixed root, a byte-order mark, a bare root.
-        assertEquals(Kind.ROUTE, OpenWithRule.sniff("﻿<?xml version=\"1.0\"?><g:gpx xmlns:g=\"x\">".toByteArray()))
+        assertEquals(Kind.ROUTE, OpenWithRule.sniff("\uFEFF<?xml version=\"1.0\"?><g:gpx xmlns:g=\"x\">".toByteArray()))
         assertEquals(Kind.ROUTE, OpenWithRule.sniff("<gpx>".toByteArray()))
         // Other XML, text, a graph file: nothing from the bytes, so the name or the type decides.
         assertNull(OpenWithRule.sniff("<?xml version=\"1.0\"?><kml><Document/></kml>".toByteArray()))

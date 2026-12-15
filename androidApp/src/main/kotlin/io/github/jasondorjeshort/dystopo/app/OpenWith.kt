@@ -239,7 +239,7 @@ internal object OpenWithRule {
     fun sniff(head: ByteArray?): Kind? {
         if (head == null || head.isEmpty()) return null
         if (head.size >= PMTILES_MAGIC.size && head.copyOfRange(0, PMTILES_MAGIC.size).contentEquals(PMTILES_MAGIC)) return Kind.PACK
-        val text = head.decodeToString().removePrefix("﻿")
+        val text = head.decodeToString().removePrefix("\uFEFF")
         if (!text.trimStart().startsWith("<")) return null
         return if (Regex("<(?:[A-Za-z_][\\w.-]*:)?gpx[\\s>/]").containsMatchIn(text)) Kind.ROUTE else null
     }
