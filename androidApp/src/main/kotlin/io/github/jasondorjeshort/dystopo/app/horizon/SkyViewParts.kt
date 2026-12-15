@@ -23,7 +23,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -44,6 +47,7 @@ import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.dem.PeakView
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayer
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
+import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.PlaceLine
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
@@ -132,11 +136,15 @@ fun PickedPeak(p: PeakView, pal: GnssPalette, units: ContourUnits) {
 
 /**
  * "Show:" and the layer toggles: one row of toggle buttons (the owner's words), wrapping at large text; T312: [buttons]
- * those the host offers, in order; T317: those in [disabled] muted and not tappable (their settings kept), and with
- * [moved] the sentence saying why under the row. A toggle turns its synced setting ([HorizonUi.setLayer]).
+ * those the host offers, in order; T317: those in [disabled] muted (their settings kept), and with [moved] the sentence
+ * saying why under the row. A toggle turns its synced setting ([HorizonUi.setLayer]). T499 (the owner, 2026-12-07:
+ * "Clicking on them should tell you"): a muted button still takes a tap and says why in the line under the row
+ * (`HorizonPlace.reason` by its case: [down], the Horizon view looking down, and [moved]; tag `horizonLayerReason`, read
+ * out as it changes), a second tap lets it go; its reason is also its state to screen readers. Every sky view hosts it.
  */
 @Composable
-fun LayerToggles(layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: Set<HorizonLayer>, moved: Boolean, pal: GnssPalette) {
+fun LayerToggles(layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: Set<HorizonLayer>, moved: Boolean, pal: GnssPalette, down: Boolean = false) {
+    val reasonOf = { l: HorizonLayer -> HorizonPlace.reason(l, moved, down) ?: HorizonPlace.HERE_ONLY.takeIf { l in disabled } }
     @OptIn(ExperimentalLayoutApi::class)
     // Round 2 (T312): 6 dp gaps and 10 dp padding, so "Show:" and the four buttons fit one row at the default font on a
     // 411 dp phone (14 dp and 8 dp wrapped Flights onto a row of its own); larger text still wraps.
@@ -146,10 +154,15 @@ fun LayerToggles(layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: S
         }
         for (l in buttons) {
             val on = layers[l]
-            // T317: at a chosen point Satellites and Flights are disabled: no tick, muted, not tappable (their settings kept).
+            // T317: at a chosen point Satellites and Flights are disabled: no tick, muted (their settings kept). T499: a tap says why.
             val enabled = l !in disabled
+            val why = if (enabled) null else reasonOf(l)
             Box(
-                Modifier.heightIn(min = 48.dp).semantics { this.selected = on }.clickable(enabled = enabled, role = Role.Switch) { HorizonUi.setLayer(l, !on) },
+                Modifier.heightIn(min = 48.dp).testTag("horizonLayer.${l.key}")
+                    .semantics { this.selected = on; why?.let { stateDescription = it } }
+                    .clickable(role = if (enabled) Role.Switch else Role.Button) {
+                        if (enabled) HorizonUi.setLayer(l, !on) else HorizonUi.layerReason = l.takeIf { it != HorizonUi.layerReason }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(
@@ -162,7 +175,12 @@ fun LayerToggles(layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: S
             }
         }
     }
-    if (moved) BasicText(HorizonText.MOVED_LAYERS, Modifier.testTag("horizonMovedLayers"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
+    // T499: the reason a tap on a muted button asked for, in place of T317's sentence (the same words at a chosen point);
+    // gone once the button is no longer muted.
+    val asked = HorizonUi.layerReason?.takeIf { it in disabled && it in buttons }?.let(reasonOf)
+    if (asked != null) {
+        BasicText(asked, Modifier.testTag("horizonLayerReason").semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = pal.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+    } else if (moved) BasicText(HorizonText.MOVED_LAYERS, Modifier.testTag("horizonMovedLayers"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
 }
 
 /**

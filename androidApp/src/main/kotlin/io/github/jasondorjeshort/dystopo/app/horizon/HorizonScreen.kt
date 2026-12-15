@@ -67,6 +67,7 @@ import io.github.jasondorjeshort.dystopo.app.gnss.PlotGeometry
 import io.github.jasondorjeshort.dystopo.app.gnss.SatellitesSection
 import io.github.jasondorjeshort.dystopo.app.gnss.SkyPlot
 import io.github.jasondorjeshort.dystopo.app.gnss.plotSats
+import io.github.jasondorjeshort.dystopo.app.gnss.sunMark
 import io.github.jasondorjeshort.dystopo.app.help.HelpText
 import io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup
 import io.github.jasondorjeshort.dystopo.dem.PeakView
@@ -108,6 +109,7 @@ object HorizonUi {
     fun show(v: io.github.jasondorjeshort.dystopo.horizon.SkyView) {
         if (v == io.github.jasondorjeshort.dystopo.horizon.SkyView.MAP || v == view) return
         view = v
+        layerReason = null // T499
         drawn = null
         names = emptyList()
         townNames = emptyList()
@@ -123,6 +125,18 @@ object HorizonUi {
 
     /** A scroll of the control area a debug route asked for (px from its top), done once. */
     var scrollTo by objectStateOf<Int?>(null)
+
+    /**
+     * T499: the muted layer button a tap asked about (its reason shows under the toggles, `LayerToggles`), or null. Every sky
+     * view's toggles read it; let go by a second tap, and when the view opens, moves or closes.
+     */
+    var layerReason by objectStateOf<HorizonLayer?>(null)
+
+    /**
+     * T499, debug only (`POST /horizon?sunAt=`): the instant the Horizon view's Sun layer is drawn for (the sun now and its
+     * day), or null for the clock; as the Panorama's `PanoramaUi.sunAtMs`. In memory only.
+     */
+    var sunAtMs by objectStateOf<Long?>(null)
 
     @Volatile var drawn: Map<String, Any?>? = null
 
@@ -240,11 +254,12 @@ object HorizonUi {
 
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before a debug route's thread reads it (T226). */
     fun prepare() {
-        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride
+        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs
     }
 
     fun open() {
         GnssUi.resetUi()
+        layerReason = null // T499
         selected = null
         point = null // T317: the settings row, and the switch with nothing selected on the map (T321), open at the fix
         open = true
@@ -253,6 +268,7 @@ object HorizonUi {
     /** T317: opens the view at [p] (main thread): the satellites and flights hidden, the place line saying where it stands. */
     fun openAt(p: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint) {
         GnssUi.resetUi()
+        layerReason = null // T499
         selected = null
         selectedFlight = null
         flightMarks = emptyList()
@@ -288,12 +304,14 @@ object HorizonUi {
     /** T317: "Back to here": the view returns to the phone's fix (main thread). */
     fun back() {
         selected = null
+        layerReason = null // T499
         point = null
         scrollTo = 0
     }
 
     fun close() {
         open = false
+        layerReason = null // T499
         view = io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON // T326: the next opening by the settings row is the Horizon view's
         point = null // T317
         selected = null
@@ -346,7 +364,7 @@ fun HorizonScreen() {
     // T317: at a chosen point the Satellites and Flights layers do not draw (the phone's own sky), their settings untouched.
     val point = HorizonUi.point
     val moved = point != null
-    // T408: turned over (looking down) while Flying or by the session's toggle: the peaks alone draw.
+    // T408: turned over (looking down) while Flying or by the session's toggle. T499: all but Satellites draw, below the level.
     val down = HorizonUi.lookingDown()
     remember { android.os.SystemClock.elapsedRealtime().also { HorizonUi.markOpened(it) } } // T424: the first frames count from here
     val layers = HorizonPlace.layers(AppSettings.horizonLayers.effective(tracking), moved, down)
@@ -383,11 +401,17 @@ fun HorizonScreen() {
     val heading = GnssUi.headingDeg()
     val rotation = GnssUi.rotationDeg(orientation)
     val now = System.currentTimeMillis()
-    val sunNow = pos?.let { io.github.jasondorjeshort.dystopo.nav.Sun.position(it.first, it.second, now) }
-    val sunDay = if (layers.sun && pos != null) HorizonData.sunFor(h?.takeIf { it.profile != null }, pos.first, pos.second, HorizonUi.date, now) else null
+    val sunMs = HorizonUi.sunAtMs ?: now // T499: debug, the Sun layer pinned to one instant
+    val sunNow = pos?.let { io.github.jasondorjeshort.dystopo.nav.Sun.position(it.first, it.second, sunMs) }
+    val sunDay = if (layers.sun && pos != null) HorizonData.sunFor(h?.takeIf { it.profile != null }, pos.first, pos.second, HorizonUi.date, sunMs) else null
+    // T499: looking down, the sun where it stands below the level (to the land's edge at its azimuth) and its path there.
+    val sunBelow = if (down && layers.sun) sunNow?.let { s -> HorizonPlace.sunBelow(s.apparentAltitudeDeg, fn?.invoke(s.azimuthDeg)) } else null
+    val belowPath = if (down && sunDay != null && pos != null) remember(sunDay.key, horizon) {
+        HorizonPlace.sunPathBelow(horizon?.lat ?: pos.first, horizon?.lon ?: pos.second, sunDay.sun.terrain.flat.noonMs, fn)
+    } else null
     val peaks = settledNames?.takeIf { layers.peaks }
     val towns = settledNames?.takeIf { layers.towns }
-    val flights = if (layers.flights) HorizonData.flightsFor(h, fix, skyRange, now) else null
+    val flights = if (layers.flights) HorizonData.flightsFor(h, fix, skyRange, now, down) else null // T499: below the level looking down
     val pickedFlight = pickedFlight()
     val selected = HorizonUi.selected
     val picked = peaks?.candidates?.firstOrNull { HorizonUi.keyOf(it) == selected }
@@ -409,7 +433,7 @@ fun HorizonScreen() {
             val switchRoom = io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.reserveDp.dp + SWITCH_GAP
             val side = if (landscape) minOf(maxWidth, maxHeight - switchRoom) else minOf(maxWidth, maxHeight)
             val paneOverSwitch = !landscape || side < switchW + io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.EDGE_DP.dp + SWITCH_GAP
-            val sunDrawn = layers.sun && sunNow != null && sunNow.apparentAltitudeDeg >= -0.5
+            val sunDrawn = if (down) sunBelow == io.github.jasondorjeshort.dystopo.horizon.SunBelow.SHOWN else layers.sun && sunNow != null && sunNow.apparentAltitudeDeg >= -0.5
             val description = HorizonText.plotLabel(
                 listOfNotNull(
                     "${HorizonText.PLACE_LABEL}: ${place.text}", // T317: where the plot stands, first
@@ -417,7 +441,13 @@ fun HorizonScreen() {
                     horizon?.let { p -> GnssText.horizonLine(p.angleDeg[p.highest], p.bearingDeg(p.highest), p.distanceM[p.highest], h.source, units) },
                     peaks?.ranked?.takeIf { it.isNotEmpty() }?.let { l -> "${HorizonText.PEAKS}: " + l.take(5).joinToString(", ") { it.label.name } },
                     towns?.townsRanked?.takeIf { it.isNotEmpty() }?.let { l -> "${HorizonText.TOWNS}: " + l.take(TownRim.MAX_NAMED).joinToString(", ") { it.label.name } }, // T419
-                    sunNow?.takeIf { layers.sun }?.let { s -> HorizonText.sunNow(s.apparentAltitudeDeg, s.azimuthDeg, fn?.let { f -> s.apparentAltitudeDeg < f(s.azimuthDeg) } ?: false) },
+                    sunNow?.takeIf { layers.sun }?.let { s ->
+                        when (sunBelow) { // T499: looking down, where it stands for the flipped plot
+                            io.github.jasondorjeshort.dystopo.horizon.SunBelow.SHOWN -> HorizonText.sunBelowLevel(s.apparentAltitudeDeg, s.azimuthDeg)
+                            io.github.jasondorjeshort.dystopo.horizon.SunBelow.ABOVE -> HorizonText.SUN_ABOVE
+                            else -> HorizonText.sunNow(s.apparentAltitudeDeg, s.azimuthDeg, fn?.let { f -> s.apparentAltitudeDeg < f(s.azimuthDeg) } ?: false)
+                        }
+                    },
                     flights?.let { f -> "${HorizonText.FLIGHTS}: " + (f.list.take(5).joinToString(", ") { it.label }.ifEmpty { "0" }) },
                     if (layers.satellites) "${GnssText.SATELLITES}: ${GnssText.usedOf(summary.used, summary.inView)}" else null,
                 ),
@@ -425,7 +455,8 @@ fun HorizonScreen() {
             val plot: @Composable () -> Unit = {
                 Box(Modifier.size(side)) {
                     SkyPlot(
-                        plotted, horizon, rotation, sunNow?.azimuthDeg?.takeIf { layers.sun }, sunNow?.apparentAltitudeDeg?.takeIf { layers.sun }, pal, description,
+                        // T499: looking down the sun is drawn below the level by `extra` (SkyPlot's own mark stands above it).
+                        plotted, horizon, rotation, sunNow?.azimuthDeg?.takeIf { layers.sun && !down }, sunNow?.apparentAltitudeDeg?.takeIf { layers.sun && !down }, pal, description,
                         down = down, // T408: turned over, the centre the nadir
                         beyondDeg = beyond, landPending = landPending, noLand = noLand, // T424
                         modifier = Modifier.fillMaxSize().pointerInput(Unit) {
@@ -445,10 +476,16 @@ fun HorizonScreen() {
                                 }
                             }
                         },
-                        extra = { g -> sunDay?.let { drawSunPath(g, it, pal, night) } },
+                        extra = { g ->
+                            if (!down) sunDay?.let { drawSunPath(g, it.sun.path, it.marks, pal, night) }
+                            else { // T499: the sun's path below the level (sunset's run and sunrise's) and the sun where it stands
+                                belowPath?.let { drawSunPath(g, it, emptyList(), pal, night, breakMs = HorizonPlace.SUN_BELOW_STEP_MS) }
+                                if (sunDrawn) sunNow?.let { s -> sunMark(g.at(s.apparentAltitudeDeg, s.azimuthDeg), pal) }
+                            }
+                        },
                         // T309: the names placed by rank and density, the picked peak first (a row of the list may pick one the plot did not name).
                         // T312: the flights' tails and dots, then the names in two passes (peaks as before, flights around them).
-                        over = { g -> drawNames(g, peaks, picked, selected, sunDay, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty()) },
+                        over = { g -> drawNames(g, peaks, picked, selected, sunDay?.takeIf { !down }, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty()) },
                     )
                     // T470: the Settings gear upright in the square's upper right corner (outside the circle), the view's top right.
                     if (!landscape) io.github.jasondorjeshort.dystopo.app.SettingsGear(
@@ -487,8 +524,16 @@ fun HorizonScreen() {
                     ) {
                         // T408: "Looking up | Looking down" first: the view follows the activity, this overrides it for the session.
                         LookToggle(down, pal)
-                        LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved, down), moved && !down, pal)
+                        LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved, down), moved, pal, down) // T499: a muted button says why
                         if (down) BasicText(HorizonText.lookLine(h, altM, point != null, units), Modifier.testTag("horizonLookLine"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
+                        // T499: looking down, where the sun stands: drawn below the level, or above you (the looking-up view's).
+                        sunNow?.let { s ->
+                            when (sunBelow) {
+                                io.github.jasondorjeshort.dystopo.horizon.SunBelow.ABOVE -> HorizonText.SUN_ABOVE
+                                io.github.jasondorjeshort.dystopo.horizon.SunBelow.SHOWN -> HorizonText.sunBelowLevel(s.apparentAltitudeDeg, s.azimuthDeg)
+                                else -> null
+                            }
+                        }?.let { BasicText(it, Modifier.testTag("horizonSunBelowLine"), style = TextStyle(color = pal.ink, fontSize = 13.sp)) }
                         OrientationRow(orientation, pal)
                         if (orientation == SkyPlotOrientation.PHONE && heading == null) BasicText(GnssText.NORTH_UP_NO_COMPASS, style = TextStyle(color = pal.muted, fontSize = 13.sp))
                         TerrainLine(h, pos, units, pal)
@@ -547,6 +592,12 @@ fun HorizonScreen() {
                     "placeKind" to place.kind, "moved" to place.moved, "backShown" to moved,
                     "placeNote" to place.note, "position" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429
                     "disabledButtons" to HorizonPlace.disabled(moved, down).map { it.key },
+                    // T499: each muted button's reason, the one a tap asked for (shown under the toggles), and the sun looking down.
+                    "disabledReasons" to HorizonPlace.reasons(moved, down).mapKeys { it.key.key },
+                    "layerReason" to HorizonUi.layerReason?.takeIf { it in HorizonPlace.disabled(moved, down) }?.let { HorizonPlace.reason(it, moved, down) },
+                    "sunBelow" to sunBelow?.key, "sunBelowPathDrawn" to (belowPath?.size ?: 0),
+                    "sunAt" to HorizonUi.sunAtMs?.let { java.time.Instant.ofEpochMilli(it).toString() },
+                    "flightsDown" to (flights?.down == true),
                     // T408: which way the view looks and why, and the altitude it stands at.
                     "down" to down, "lookOverride" to HorizonUi.lookOverride, "flying" to HorizonUi.flying(),
                     "altM" to altM?.let { Math.round(it) }, "aloft" to (h?.aloft == true), "heightM" to h?.heightM?.let { Math.round(it) },
@@ -706,8 +757,14 @@ internal fun DrawScope.drawTownNames(placed: List<HorizonLabels.Placed>, text: a
     text.textAlign = align
 }
 
-private fun DrawScope.drawSunPath(g: PlotGeometry, day: HorizonData.SunDay, pal: GnssPalette, night: Boolean) {
-    val path = day.sun.path
+/**
+ * The sun's [path] on the plot, solid in view and dashed behind the terrain, with its hour [marks]. T499: [breakMs], a gap
+ * between two samples longer than this breaks the line (the path below the level is two runs, sunset's and sunrise's).
+ */
+private fun DrawScope.drawSunPath(
+    g: PlotGeometry, path: List<io.github.jasondorjeshort.dystopo.horizon.SunSample>, marks: List<io.github.jasondorjeshort.dystopo.horizon.SunSample>,
+    pal: GnssPalette, night: Boolean, breakMs: Long? = null,
+) {
     if (path.size < 2) return
     val colour = sunColour(night)
     val solid = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round)
@@ -717,8 +774,9 @@ private fun DrawScope.drawSunPath(g: PlotGeometry, day: HorizonData.SunDay, pal:
     var i = 0
     while (i < path.size - 1) {
         val clear = path[i].clear
+        if (breakMs != null && path[i + 1].timeMs - path[i].timeMs > breakMs) { i++; continue } // T499: a break, not a line across the plot
         var j = i
-        while (j < path.size - 1 && path[j].clear == clear) j++
+        while (j < path.size - 1 && path[j].clear == clear && (breakMs == null || path[j + 1].timeMs - path[j].timeMs <= breakMs)) j++
         val line = Path()
         for (k in i..j) {
             val p = g.at(path[k].altitudeDeg, path[k].azimuthDeg)
@@ -729,7 +787,7 @@ private fun DrawScope.drawSunPath(g: PlotGeometry, day: HorizonData.SunDay, pal:
     }
     val label = android.graphics.Paint().apply { isAntiAlias = true; textSize = 10.dp.toPx(); color = pal.muted.toArgb(); textAlign = android.graphics.Paint.Align.CENTER }
     val cal = java.util.Calendar.getInstance()
-    for (m in day.marks) {
+    for (m in marks) {
         val p = g.at(m.altitudeDeg, m.azimuthDeg)
         drawCircle(if (m.clear) colour else pal.muted, 3.dp.toPx(), p)
         cal.timeInMillis = m.timeMs
@@ -838,7 +896,8 @@ internal val HORIZON_HELP: List<HelpText> = run {
         HelpText("horizon.look", HorizonText.LOOKING_DOWN, "$placed › ${HorizonText.LOOKING_DOWN}", show = show) { units ->
             "While Flying the plot looks down: the centre straight below, the rings angles below the level, the land to " +
                 "${HorizonText.range(units, LookDown.RANGE_M)} and the named peaks to ${HorizonText.range(units, LookDown.NAMES_M)} from the GPS's altitude " +
-                "(names from offline maps and downloaded areas). The two buttons change it until the app restarts."
+                "(names from offline maps and downloaded areas). Flights and the sun below the level show; satellites only looking up. " +
+                "The buttons change it until a restart." // T499
         },
         HelpText("horizon.peaks", HorizonText.PEAKS, "$placed › ${HorizonText.PEAKS}", show = show) { units ->
             "Named peaks within ${HorizonText.range(units, HorizonData.viewRangeM())} in view, or just out of sight (hidden by under " +

@@ -1,6 +1,6 @@
 ---
-verified: 2026-12-07
-source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit; T468); moved from android-app.md in T308
+verified: 2026-12-15
+source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit; T468; T499 aloft west of the summit); moved from android-app.md in T308
 ---
 [length: reference; one section per layer or mode of the Horizon view, each read on its own from the headings]
 
@@ -304,6 +304,49 @@ one rule, measured; the depth follows the skyline).
   the plot's inner disc as sky (`firstFrames`, `skyFrames`; frame `horizon-down-first`). The summit's land below 0° is in
   step `horizon`'s frame `horizon-point` (the view at the summit by "Sky from here").
 
+## Below you, and a muted button says why (T499)
+
+The owner, 2026-12-07: "In horizon view, satellites sun and flights are all grayed out. Why is that? Clicking on them should
+tell you. This is a major UI failing", then "Should be able to see flights below me though", and of the sun "No need to
+gray it out anyway". Code: `shared/.../horizon/HorizonPlace.kt` (`layers`, `disabled`, `reason`, `sunBelow`,
+`sunPathBelow`), `HorizonFlights.kt` (`of`'s `down` and `terrain`, `hiddenOver`, `SkyRange.admits`' `down`),
+`app/horizon/SkyViewParts.kt` (`LayerToggles`), `HorizonScreen.kt`.
+
+- **Flights below you.** Looking down the Flights button is live and the layer holds the aircraft below the level, at their
+  angle down on the flipped plot (dots, tails, names, a tap opens the card); those above the level stay on the looking-up
+  view. Sky range's Overhead mirrors: 45° and more below the level. From the air the skyline is the far edge of the land
+  (200 km out), never the ridge in front of a low aircraft, so T312's test on the profile cannot hide anything; looking down
+  an aircraft below the skyline is tested along its own ray over the sweep's terrain (`HorizonFlights.hiddenOver`, a
+  `RayMarch` stopping 2 % short of it), hollow when the ground stands in its line of sight. Looking up the rule is T312's,
+  unchanged. The section's count reads "3 flights below you, closest first." ("... straight below (more than 45° down)
+  ...", "... below you within 50 km ..."; none: "No flight below you now.").
+- **The sun below the level.** The Sun button is live. Looking down the sun is drawn where it stands while it is below the
+  level and no more than half a degree under the land's edge at its azimuth (the skyline's angle there; `sunBelow`
+  `shown`): from 10 km the edge is about 3° down, so the sun just set over the flat horizon is still in view. Its path is
+  drawn there too, every minute from a degree under the edge to a degree over the level: sunset's run and sunrise's, apart,
+  solid over the edge and dashed under it, no hour marks. A line under the look line says "The sun is 2.1° below the level,
+  toward SW."; with the sun at or above the level (`above`) it says "The sun is above you: see Looking up." and nothing is
+  drawn; under the land's edge (`under`, the night) neither. On the ground the edge stands above the level, so nothing of
+  the sun is drawn looking down.
+- **Satellites** stay muted looking down (the GNSS the phone hears is the sky above it).
+- **A muted button says why.** In every sky view (the Horizon view, the Panorama's Layers panel, the List: all host
+  `LayerToggles`) a muted button still takes a tap: its reason shows in the line under the toggles (tag
+  `horizonLayerReason`, read out as it changes; in place of "Satellites and flights show only at your location." at a chosen
+  point), and a second tap lets it go. By its case (`HorizonPlace.reason`): looking down "Satellites show only when looking
+  up.", at a chosen point "Satellites and flights show only at your location.", both sentences when both apply. The button
+  stays muted, without a tick; its reason is its state to screen readers. The reason held is `HorizonUi.layerReason`, let go
+  when the view opens, moves or closes.
+- **Routes**: `GET /horizon` `flights` looking down too (with `down`), `disabled` (the reasons by layer), `sunBelow`
+  (`state`, `altitudeDeg`, `azimuthDeg`, `edgeDeg`, `pathSamples`, `line`); `POST /horizon?sunAt=<ISO instant>|none`
+  pins the Sun layer to one instant (debug; as the Panorama's `sunAt=`); `drawn` adds `disabledReasons`, `layerReason`,
+  `sunBelow`, `sunBelowPathDrawn`, `sunAt`, `flightsDown` (the KDoc atop `HorizonRoutes.kt`).
+- **Sweep**: `android-ui.py features` (half `sky`) step `horizon-down`, after T408's part: by taps, "Looking down" and the
+  muted Satellites tapped at the fix (frame `horizon-down-reason-here`); then on the debug build beside the release one, at
+  5,000 m 6 km west of Mount Rainier's summit with a synthetic replay (an aircraft below in sight, one low behind the
+  mountain, one above the level): frame `horizon-down-flights`; the Sun layer pinned to just after sunset: frame
+  `horizon-down-sun`; at a chosen point the muted Satellites tapped in the Horizon view (`horizon-down-reason-point`), the
+  Panorama's Layers panel (`panorama-layers-reason`) and the List (`panorama-list-reason`).
+
 ## Towns and cities (T419)
 
 The owner, 2026-12-01: "the option for towns and cities to show on the horizon and pano views". A layer of its own in
@@ -350,8 +393,8 @@ DEM; `horizon.observer` says how the ground was chosen). The viewshed's press st
 horizon, the peaks and the sun are the point's (`Gnss.horizonAt(lat, lon)`; T321: up to `Gnss.HORIZON_KEEP`, 3, horizons
 are kept, the least recently used dropped first but never the one at the fix, so "Back to here" and a hop between points
 sweep nothing again); the Satellites and Flights layers do not draw there (the GNSS the phone hears, the poll centred on its fix),
-their buttons shown without a tick, muted and disabled, with "Satellites and flights show only at your location." under
-them; their synced settings are not touched (`shared/.../horizon/HorizonPlace.kt`: `source`, `layers`, `disabled`).
+their buttons shown without a tick and muted, with "Satellites and flights show only at your location." under
+them (T499: a tap on either says why, below, Below you); their synced settings are not touched (`shared/.../horizon/HorizonPlace.kt`: `source`, `layers`, `disabled`, `reason`).
 
 - **The place line**, always shown: just below the plot in portrait, at the top of the right pane in landscape, above the
   heading. At the fix (or within 50 m of it, `HorizonPlace.HERE_M`): "Your location" beside a dot in the link colour.
@@ -388,9 +431,10 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
 - **The plot turned over.** The rim is the level, the centre the nadir, the rings 30 and 60 degrees below the level,
   labelled "−30°" and "−60°" (`LookDown.plotFraction`, `plotAngle`, `ringLabel`); north and east stand as on the map below.
   The land is the shaded area inside the skyline (the whole disc where the skyline stands above the level) and the sky the
-  ring between it and the rim; T424: the rim stands past the level (below, Past the level). Only the Peaks layer draws (`HorizonPlace.layers`
-  with `down`): Satellites, Sun and Flights are muted and disabled, with the look line in place of the chosen point's
-  sentence. Each peak row adds its angle below the level ("8° below"). The plot's spoken label adds "Looking down".
+  ring between it and the rim; T424: the rim stands past the level (below, Past the level). T499: only Satellites is muted
+  (`HorizonPlace.layers` and `disabled` with `down`); the sun and the flights draw where they stand below the level (below,
+  Below you). Before T499 Satellites, Sun and Flights were all muted and a tap on them did nothing. The look line stands
+  under the toggles. Each peak row adds its angle below the level ("8° below"). The plot's spoken label adds "Looking down".
 - **The observer aloft.** At the fix the view stands at the fix's altitude (the receiver's mean-sea-level figure on API 34,
   else its altitude, `Gnss.altitudeM`) while Flying or looking down; at a chosen point at the point's `altM` (debug only).
   The height is the altitude less the ground there (the fine window's bilinear value, at least eye height). From 300 m above
@@ -439,7 +483,8 @@ Code: `shared/.../horizon/HorizonFlights.kt` (pure: the sky position, the terrai
   the view is open (T311), so one query is polled.
 - **Where:** each aircraft at its bearing and elevation angle from the profile's own point and eye height (`groundM +
   observerHeightM`; the phone's fix without a profile) by T311's `AircraftGeo.elevationAngleDeg` (the earth's curvature,
-  no refraction). Below 0° it stands at its angle down to the rim, past which it sits on the rim (T424). Aircraft on the ground are left out of the layer and the list (the owner,
+  no refraction). Below 0° it stands at its angle down to the rim, past which it sits on the rim (T424). T499: looking down
+  the layer holds the aircraft below the level (above, Below you). Aircraft on the ground are left out of the layer and the list (the owner,
   2026-11-20); one with no altitude has no angle and is left out (`noAltitude`).
 - **Hollow** when hidden by the terrain, meaning below `HorizonProfile.angleAt(bearing)` **and** farther than the ridge's
   `distanceAt(bearing)` (a helicopter below the ridge line but in front of the ridge is in sight; the profile's refraction,

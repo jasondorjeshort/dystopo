@@ -3978,7 +3978,7 @@ def part_features(args):
                      ("around-held", lambda: around_held_step(dev, args)),  # T475
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
-                     ("horizon-down", lambda: horizon_down_step(dev)),  # T408
+                     ("horizon-down", lambda: horizon_down_step_t499(dev, args)),  # T408; T499: the debug build's part after it
                      ("panorama", lambda: panorama_step(dev)),  # T326
                      ("panorama-list", lambda: panorama_list_step(dev)),  # T344
                      ("flights", lambda: flights_step(dev)),  # T311: flights
@@ -11184,6 +11184,230 @@ def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
         ended = "reset"
     return {"ended": ended, "seconds": round(clock() - t0, 1)}
 # end T511
+
+
+# T499
+# --- features-sky: flights and the sun below you, and a muted button says why (the idea of 2026-12-07) ----------------------
+HORIZON_REASON_UP = "Satellites show only when looking up."  # HorizonPlace.UP_ONLY
+HORIZON_REASON_HERE = "Satellites and flights show only at your location."  # HorizonPlace.HERE_ONLY
+SATELLITES_MUTED = "^Satellites$"  # a muted toggle: no tick
+# 6 km west of Mount Rainier's summit (a public place, inside areas.json's rainier box) at 5,000 m: the summit stands between
+# the eye and the low aircraft to its east. The summit is the chosen point for the reasons.
+BELOW_FIX = (46.8529, -121.8400, 5000)
+BELOW_SUMMIT = (46.8529, -121.7604)
+# A synthetic replay (made-up hexes and call signs, no real flight): one below in sight, one low behind the summit, one above.
+BELOW_AIRCRAFT = (
+    {"hex": "c0ffb1", "flight": "TST1", "lat": 46.9200, "lon": -121.8400, "altM": 2500, "want": "shown"},  # 7.5 km north, 18° down
+    {"hex": "c0ffb2", "flight": "TST2", "lat": 46.8529, "lon": -121.6650, "altM": 3000, "want": "hidden"},  # 13 km east, past the summit
+    {"hex": "c0ffb3", "flight": "TST3", "lat": 46.8000, "lon": -121.7000, "altM": 9000, "want": "absent"},  # above the level
+)
+BELOW_SUN_MIN = (5, 8, 11, 14)  # minutes after the flat sunset tried until the sun stands below the level and in view
+
+
+def below_replay():
+    """T499, pure (test_android_ui.py): BELOW_AIRCRAFT as a replay file (T311's format, one frame, geometric heights in feet:
+    the step sets the undulation to 0, so they are the heights above EGM2008 the view uses)."""
+    ac = [{"hex": a["hex"], "type": "adsb_icao", "lat": a["lat"], "lon": a["lon"], "alt_baro": round(a["altM"] / 0.3048),
+           "alt_geom": round(a["altM"] / 0.3048), "gs": 120, "track": 90.0, "baro_rate": 0, "seen_pos": 0.5, "seen": 0.4,
+           "flight": a["flight"].ljust(8), "category": "A1", "squawk": "1200"} for a in BELOW_AIRCRAFT]
+    return json.dumps({"comment": "T499: synthetic aircraft around Mount Rainier for the look-down view; made up.", "loopS": 0,
+                       "frames": [{"t": 0, "ac": ac}]})
+
+
+def below_flights_faults(h):
+    """T499, pure (test_android_ui.py): the faults of GET /horizon looking down at BELOW_FIX against BELOW_AIRCRAFT: the layer
+    reported with `down`, each aircraft below the level listed (solid or hollow as it wants), the one above not listed."""
+    f = (h or {}).get("flights")
+    if not f:
+        return [f"no flights block looking down: {(h or {}).get('layers')}"]
+    faults = [] if f.get("down") is True else [f"flights.down is {f.get('down')!r}"]
+    listed = {a.get("hex"): a for a in f.get("aircraft") or []}
+    for a in BELOW_AIRCRAFT:
+        got = listed.get(a["hex"])
+        if a["want"] == "absent":
+            if got:
+                faults.append(f"{a['flight']} above the level is listed looking down ({got.get('elevationDeg')}°)")
+            continue
+        if not got:
+            faults.append(f"{a['flight']} below the level is not listed (listed: {sorted(listed)})")
+            continue
+        if not (got.get("elevationDeg") or 0) < 0:
+            faults.append(f"{a['flight']} is not below the level: {got.get('elevationDeg')}°")
+        if got.get("hidden") != (a["want"] == "hidden"):
+            faults.append(f"{a['flight']} hidden is {got.get('hidden')}, wanted {a['want']}")
+    return faults
+
+
+def below_sun_at(sunset_ms, minutes):
+    """T499, pure: the ISO instant `minutes` after the flat sunset (ms), as `POST /horizon?sunAt=` takes it."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sunset_ms / 1000 + minutes * 60))
+
+
+def tap_reason(dev, want, frame, out, errors, label):
+    """T499: taps the muted Satellites toggle on the screen as it stands and waits for `want` (the reason's text) in the line
+    under the toggles; frame `frame`; a second tap lets the line go. Records out[label] = {seen, gone}."""
+    n, nodes = dev.wait_for(SATELLITES_MUTED, 15)
+    if not n:
+        errors.append(f"{label}: no muted Satellites toggle (texts: {dev.texts(nodes)[:25]})")
+        out[label] = {"seen": None}
+        return
+    dev.tap(n)
+    r, nodes = dev.wait_for("^" + re.escape(want) + "$", 6)
+    out["frames"][frame] = dev.screencap(frame)[0]
+    seen = bool(r)
+    gone = None
+    if seen:
+        n = dev.find(SATELLITES_MUTED, nodes)
+        if n:
+            dev.tap(n)
+            time.sleep(0.8)
+            gone = dev.find("^" + re.escape(want) + "$") is None if want != HORIZON_REASON_HERE else None  # T317's line stays at a point
+    else:
+        errors.append(f"{label}: a tap on the muted Satellites did not say {want!r} (texts: {dev.texts(nodes)[:25]})")
+    out[label] = {"seen": seen, "gone": gone}
+    if gone is False:
+        errors.append(f"{label}: a second tap did not let the reason go")
+
+
+def horizon_down_below(dev, args):
+    """T499 (the idea of 2026-12-07; the owner: "Clicking on them should tell you", "Should be able to see flights below me
+    though"), after T408's part, on the debug build beside the release one. The emulator's fix at BELOW_FIX, 5,000 m up 6 km
+    west of Mount Rainier's summit; Flight tracking on with a synthetic replay (BELOW_AIRCRAFT, the undulation 0), Flights and
+    Sun on, Sky range All; the Horizon view open looking down. The muted Satellites toggle tapped: "Satellites show only when
+    looking up." under the toggles (`horizon-down-reason-here`), a second tap lets it go; GET /horizon `flights` (`down`) lists
+    the aircraft below the level, the one past the summit hollow, the one above left out (`horizon-down-flights`). The Sun
+    layer pinned a few minutes after the flat sunset until `sunBelow.state` is `shown` (`horizon-down-sun`: the sun and its
+    path below the level). Then at the summit as a chosen point, still looking down, the tap says both sentences
+    (`horizon-down-reason-point`); the Panorama there, its Layers panel and the tap (`panorama-layers-reason`); the List and
+    the tap (`panorama-list-reason`). Always after: the replay stopped, the pins and the look let go, the layers, Sky range
+    and Flight tracking as found, the view closed, the fix back at Paradise, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step sets the replay and the sun through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon, alt = BELOW_FIX
+    dev.adb("emu", "geo", "fix", str(lon), str(lat), str(alt), check_ok=False)
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    before = {}
+    try:
+        time.sleep(2)
+        _, h0 = srv.call("GET", "/horizon")
+        before = {"layers": (h0 or {}).get("layers") or {}, "skyRange": (h0 or {}).get("skyRange"), "tracking": (h0 or {}).get("flightTracking")}
+        code, r = srv.call("POST", "/aircraft/replay?name=t499-below&undulationM=0&wait=3000", body=below_replay().encode("utf-8"))
+        if code != 200:
+            return fail(f"replay: {code} {str(r)[:300]}", **out)
+        srv.call("POST", "/horizon?flights=1&sun=1&skyRange=all&down=1")
+        srv.call("POST", "/horizon/ui?open=1&down=1")
+        # From 5,000 m the sweep reads 200 km of terrain (a cold debug build fetches it): wait for it and the peaks.
+        _, h = srv.call("GET", "/horizon?wait=240000", timeout=300)
+        deadline = time.time() + 30
+        while time.time() < deadline and len(((h or {}).get("drawn") or {}).get("flightsDrawn") or []) < 2:
+            time.sleep(2)
+            _, h = srv.call("GET", "/horizon")
+        h = h or {}
+        out["look"] = {k: (h.get("look") or {}).get(k) for k in ("down", "altM")}
+        out["aloft"] = (h.get("horizon") or {}).get("aloft")
+        out["disabled"] = h.get("disabled")
+        out["flights"] = [{k: a.get(k) for k in ("label", "elevationDeg", "distanceM", "horizonDeg", "hidden")} for a in (h.get("flights") or {}).get("aircraft") or []]
+        out["flightsDrawn"] = (h.get("drawn") or {}).get("flightsDrawn")
+        if out["look"].get("down") is not True:
+            errors.append(f"the view is not looking down: {out['look']}")
+        if (out["disabled"] or {}) != {"satellites": HORIZON_REASON_UP}:
+            errors.append(f"looking down at the fix, disabled is {out['disabled']}, not Satellites alone with its reason")
+        errors.extend(below_flights_faults(h))
+        # 1. The muted Satellites at the fix says why.
+        tap_reason(dev, HORIZON_REASON_UP, "horizon-down-reason-here", out, errors, "reasonHere")
+        out["frames"]["horizon-down-flights"] = dev.screencap("horizon-down-flights")[0]
+        # 2. The sun just after sunset, below the level and still in view from 5,000 m.
+        sunset = ((h.get("sun") or {}).get("flatSunsetMs"))
+        sun = None
+        for m in BELOW_SUN_MIN if sunset else ():
+            srv.call("POST", f"/horizon?sunAt={below_sun_at(sunset, m)}")
+            _, hs = srv.call("GET", "/horizon")
+            sun = (hs or {}).get("sunBelow") or {}
+            sun["minutesAfterSunset"] = m
+            if sun.get("state") == "shown":
+                break
+        out["sun"] = sun
+        drawn_sun = None
+        if not sun or sun.get("state") != "shown":
+            errors.append(f"the sun after sunset never stood below the level in view: {sun} (flatSunsetMs {sunset})")
+        else:
+            line, nodes = dev.wait_for(r"^The sun is .+ below the level, toward ", 8)
+            time.sleep(1.0)
+            out["frames"]["horizon-down-sun"] = dev.screencap("horizon-down-sun")[0]
+            _, hs = srv.call("GET", "/horizon")
+            drawn = (hs or {}).get("drawn") or {}
+            drawn_sun = {k: drawn.get(k) for k in ("sunBelow", "sunBelowPathDrawn", "sunNowDrawn", "sunAt")}
+            if not line or drawn.get("sunBelow") != "shown" or not drawn.get("sunNowDrawn") or not drawn.get("sunBelowPathDrawn"):
+                errors.append(f"the sun below the level is not drawn with its line: {drawn_sun} (line {bool(line)})")
+        out["sunDrawn"] = drawn_sun
+        srv.call("POST", "/horizon?sunAt=none")
+        # 3. At a chosen point (the summit), still looking down: both sentences; then the Panorama's Layers panel and the List.
+        slat, slon = BELOW_SUMMIT
+        srv.call("POST", f"/horizon/ui?lat={slat}&lon={slon}&down=1")
+        time.sleep(2)
+        tap_reason(dev, f"{HORIZON_REASON_UP} {HORIZON_REASON_HERE}", "horizon-down-reason-point", out, errors, "reasonPoint")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        b, nodes = dev.wait_for(LAYERS_BUTTON, 30)
+        if not b:
+            errors.append(f"no Layers button on the Panorama at the point (texts: {dev.texts(nodes)[:25]})")
+        else:
+            dev.tap(b)
+            dev.wait_for(PANORAMA_TITLE, 5)
+            tap_reason(dev, HORIZON_REASON_HERE, "panorama-layers-reason", out, errors, "reasonPanorama")
+            b = dev.find(LAYERS_BUTTON)
+            if b:
+                dev.tap(b)
+        srv.call("POST", "/horizon/switch?to=list", timeout=30)
+        dev.wait_for(LIST_TITLE, 15)
+        tap_reason(dev, HORIZON_REASON_HERE, "panorama-list-reason", out, errors, "reasonList")
+    finally:
+        try:
+            srv.call("POST", "/horizon?sunAt=none&down=auto")
+            srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
+            srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/horizon/ui?open=0")
+            layers = before.get("layers") or {}
+            restore = "&".join(f"{k}={1 if layers[k] else 0}" for k in ("flights", "sun") if k in layers)
+            if before.get("skyRange"):
+                restore += ("&" if restore else "") + f"skyRange={before['skyRange']}"
+            if restore:
+                srv.call("POST", f"/horizon?{restore}")
+            if before.get("tracking") is False:
+                srv.call("POST", "/aircraft?on=0")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] horizon-down (T499) cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        dev.adb("emu", "geo", "fix", str(PARADISE[1]), str(PARADISE[0]), "1629", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    frames = out.pop("frames")
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("horizon-down-flights"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+
+def horizon_down_step_t499(dev, args):
+    """The step `horizon-down`: T408's part on the release build by taps (horizon_down_step), then T499's on the debug build
+    beside it (horizon_down_below). One result: T408's keys, T499's under `below`, ok when both are."""
+    res = horizon_down_step(dev)
+    below = horizon_down_below(dev, args)
+    res["below"] = below
+    if not below.get("ok"):
+        res["ok"] = False
+        res["error"] = "; ".join(e for e in (res.get("error"), f"T499: {below.get('error')}") if e)
+    res["seconds"] = round((res.get("seconds") or 0) + (below.get("seconds") or 0), 1)
+    return res
+# end T499
 
 
 if __name__ == "__main__":
