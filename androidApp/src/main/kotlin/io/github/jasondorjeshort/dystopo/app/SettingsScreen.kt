@@ -23,7 +23,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,13 +45,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,8 +70,10 @@ import io.github.jasondorjeshort.dystopo.app.settings.Line
 import io.github.jasondorjeshort.dystopo.app.settings.Muted
 import io.github.jasondorjeshort.dystopo.app.settings.Option
 import io.github.jasondorjeshort.dystopo.app.settings.Paper
+import io.github.jasondorjeshort.dystopo.app.settings.SearchHits
 import io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup
 import io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout
+import io.github.jasondorjeshort.dystopo.app.settings.SettingsSearchUi
 import io.github.jasondorjeshort.dystopo.horizon.SkyView
 import kotlin.concurrent.thread
 
@@ -84,6 +96,7 @@ object SettingsUi {
             if (!v) {
                 group = null
                 pageFromList = false
+                SettingsSearchUi.clear() // T503: the box starts empty on the next open
             }
             behind = false
             shown = v
@@ -128,9 +141,13 @@ object SettingsUi {
         pageFromList = g != null
     }
 
-    /** T470: Back on the screen: from a page reached from the list to the list (one pane), else closed, showing [origin]. */
+    /**
+     * T470: Back on the screen: from a page reached from the list to the list (one pane), else closed, showing [origin]. T503:
+     * where the list (or, one pane, the search's hits) shows with words in the search box, Back empties the box first.
+     */
     internal fun back(wide: Boolean) {
-        if (group != null && !wide && pageFromList) showPage(null) else visible = false
+        if ((wide || group == null) && SettingsSearchUi.query.isNotEmpty()) SettingsSearchUi.clear()
+        else if (group != null && !wide && pageFromList) showPage(null) else visible = false
     }
 
     /**
@@ -168,6 +185,7 @@ object SettingsUi {
         behind = false
         group = null
         pageFromList = false
+        SettingsSearchUi.clear() // T503
     }
 
     /** Bumped after a change is applied, so the screen re-reads [AppSettings]. Main thread: [bump] from any other. */
@@ -260,19 +278,25 @@ fun SettingsScreen() {
                 if (SettingsUi.busy) BasicText("applying...", Modifier.padding(end = 12.dp), style = TextStyle(color = Muted, fontSize = 12.sp))
                 Option("Close", false) { SettingsUi.visible = false }
             }
+            // T503: the search box atop the list of groups; with words in it the hits take the list's place.
+            val searching = SettingsSearchUi.query.isNotBlank()
             if (wide) {
                 val shown = group ?: SettingsLayout.SERVER_GROUP
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.width(300.dp).verticalScroll(rememberScrollState())) {
-                        GroupList(shown) { SettingsUi.showPage(it) }
+                    Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SearchBox()
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            if (searching) SearchHits() else GroupList(shown) { SettingsUi.showPage(it) }
+                        }
                     }
                     Column(Modifier.weight(1f)) { key(shown) { Page(shown, ::change) } }
                 }
             } else if (group != null) {
                 Column(Modifier.weight(1f)) { key(group) { Page(group, ::change) } }
             } else {
+                SearchBox()
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    GroupList(null) { SettingsUi.showPage(it) }
+                    if (searching) SearchHits() else GroupList(null) { SettingsUi.showPage(it) }
                 }
             }
         }
@@ -294,14 +318,66 @@ private fun WatchBehind() {
     LaunchedEffect(open) { if (!open && SettingsUi.behind && !SettingsUi.visible) SettingsUi.forgetBehind() }
 }
 
-/** A group's title and its rows, scrolling under the screen's header. */
+/** A group's title and its rows, scrolling under the screen's header; T503: scrolled to a search hit's row when one waits. */
 @Composable
 private fun Page(group: SettingsGroup, change: (SettingsRoutes.Parsed.Ok) -> Unit) {
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val scroll = rememberScrollState()
+    val top = remember { FloatArray(1) } // the page's top in the window (px), where a hit's row is scrolled to
+    Column(
+        Modifier.onGloballyPositioned { top[0] = it.positionInWindow().y }.verticalScroll(scroll),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         BasicText(group.title, style = TextStyle(color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold))
         GroupPage(group, change)
     }
+    io.github.jasondorjeshort.dystopo.app.settings.ScrollToHit(group, scroll) { top[0] } // T503
 }
+
+/**
+ * T503: the search box atop Settings' list of groups (ADR 0031: built from the idea of 2026-12-11; the words are the
+ * coordinator's, for the owner to adjust): "Search settings" until typed in, and × to empty it. Typing lists the hits in
+ * place of the groups ([io.github.jasondorjeshort.dystopo.app.settings.SearchHits]); the keyboard's search key only
+ * closes the keyboard, so the whole list shows.
+ */
+@Composable
+private fun SearchBox() {
+    val focus = LocalFocusManager.current
+    val query = SettingsSearchUi.query
+    Row(
+        Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(20.dp)).border(1.dp, Line, RoundedCornerShape(20.dp))
+            .padding(start = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            // The words drawn as a hint only: the field itself carries them as its description, read once.
+            if (query.isEmpty()) BasicText(SEARCH_PLACEHOLDER, Modifier.clearAndSetSemantics {}, style = TextStyle(color = Muted, fontSize = 15.sp))
+            BasicTextField(
+                query,
+                { SettingsSearchUi.query = it },
+                singleLine = true,
+                textStyle = TextStyle(color = Ink, fontSize = 15.sp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = SEARCH_PLACEHOLDER }.testTag("settingsSearch"),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Box(
+                Modifier.size(48.dp).clickable(role = Role.Button) { SettingsSearchUi.clear(); focus.clearFocus() }
+                    .semantics { contentDescription = CLEAR_SEARCH },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText("×", style = TextStyle(color = Muted, fontSize = 20.sp))
+            }
+        } else {
+            Box(Modifier.size(width = 14.dp, height = 48.dp))
+        }
+    }
+}
+
+/** T503: the box's words (ADR 0031 strings). */
+internal const val SEARCH_PLACEHOLDER = "Search settings"
+internal const val CLEAR_SEARCH = "Clear search"
 
 /** T470: the gear's size: about the height of the map's chips (Compose gives a clickable a 48 dp touch area). */
 val SETTINGS_GEAR_SIZE: Dp = 40.dp

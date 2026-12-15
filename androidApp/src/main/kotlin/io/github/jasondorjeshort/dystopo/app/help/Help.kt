@@ -25,6 +25,9 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  *
  * Each screen declares its texts in a list next to the controls that show them (the same file, `HelpRegistryTest`
  * checks it), so a removed control takes its text with it; [HelpRegistry] only gathers the lists.
+ *
+ * T503: [keywords], the few words a user may type for a control whose title and text say it otherwise ("GPS" for the
+ * Horizon view's satellites, "font" for Text size); search in Settings ranks them after the title, before the text.
  */
 class HelpText(
     val key: String,
@@ -32,6 +35,7 @@ class HelpText(
     val placed: String,
     val needs: String? = null,
     val show: () -> Unit = {},
+    val keywords: List<String> = emptyList(),
     private val body: (ContourUnits) -> String,
 ) {
     fun text(units: ContourUnits): String = body(units)

@@ -2257,6 +2257,17 @@ def prune_baseline(baseline_path, report, today=None):
 # end T491
 
 
+# T503: search in Settings: the box with "gps" typed (`POST /settings/search?q=`, which opens Settings on its list), the hits in
+# place of the groups (title hits, then keyword, then body), the keyboard not up.
+def scr_settings_search(c):
+    c.srv.ok("POST", "/settings/search?q=gps")
+    time.sleep(1.0)
+
+
+SCREENS = SCREENS + [("settings-search", scr_settings_search, None, "screen")]
+# end T503
+
+
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
         for n in w.get("merged") or []:

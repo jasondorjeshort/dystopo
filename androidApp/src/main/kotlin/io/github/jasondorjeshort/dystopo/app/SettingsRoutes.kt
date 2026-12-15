@@ -133,10 +133,21 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   (`list` or no `group`: the list of groups), for tours and screenshots; an unknown group is a 400 naming the ids.
  *   T470: `origin=map|horizon|panorama|list` as above; with an origin and no `group` it opens the page the gear on that
  *   view opens (the list from the map, Navigation and tracking from a sky view). The answer adds `origin`.
+ * - T503 `GET /settings/search?q=gps[&units=ft|m]`: what search in Settings finds for `q` (the box's words when no `q`), in
+ *   the units given (else the user's): `query`, `words`, `units`, `entries` (how many things it searches: a row each, plus the
+ *   Map options rows' help texts), `count` and `hits` in order (title hits, then keyword, then body; each `id`, `row:<row id>`
+ *   or a help key, `title` and `where` as the list draws them, `group`, `row`, `icon` the help key scrolled to for an entry of
+ *   its own, `field` `title`, `keyword` or `body`, `matched` the title, the keyword or a snippet of the body); `box`, the
+ *   screen now (`query`, `shown` the hit ids drawn, `open`, `group`); `opened`, the last hit opened (`id`, `group`, `row`,
+ *   `icon`, then `scrolled`, `by` `icon` or `row`, `scrollPx`, `maxScrollPx`, `targetTopPx`, `viewportTopPx`, `onScreen`).
+ *   `POST /settings/search?q=` puts the words in the box (opening Settings on its list; an empty `q` empties it) and answers
+ *   the same. `POST /settings/search/open?id=` opens that hit's page as a tap does (from the list, so Back returns to the
+ *   hits) and answers once the page has scrolled to it (up to 5 s): `opened`, `box`; an unknown id is a 400. end T503
  */
 class SettingsRoutes(private val app: DystopoApp) {
     /** The response for `/settings`, or null for any other path. */
     fun handle(r: Request): Response? {
+        if (r.path.startsWith("/settings/search")) return search(r) // T503
         if (r.path == "/settings/ui" && r.method == "POST") {
             // Opens (open=1, default) or closes (open=0) the Settings screen, for screenshots; T470: from the view `origin` names.
             val open = r.query["open"] != "0"
@@ -179,6 +190,50 @@ class SettingsRoutes(private val app: DystopoApp) {
         while (app.map.onMain { io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.showing } != view && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
         Thread.sleep(800)
     }
+
+    // T503: search in Settings (the KDoc above).
+    private fun search(r: Request): Response {
+        val ui = io.github.jasondorjeshort.dystopo.app.settings.SettingsSearchUi
+        val search = io.github.jasondorjeshort.dystopo.app.settings.SettingsSearch
+        fun box(): Map<String, Any?> = app.map.onMain {
+            linkedMapOf("query" to ui.query, "shown" to ui.shown, "open" to SettingsUi.visible, "group" to SettingsUi.group?.id)
+        }
+        val units = when (r.query["units"]?.trim()?.lowercase()) {
+            null, "" -> AppSettings.units
+            "ft", "feet" -> ContourUnits.FEET
+            "m", "metres", "meters" -> ContourUnits.METERS
+            else -> return Response.json(mapOf("error" to "units must be ft or m (got ${r.query["units"]})"), 400)
+        }
+        if (r.path == "/settings/search/open" && r.method == "POST") {
+            val id = r.query["id"]?.trim().orEmpty()
+            val entry = search.entries(units).firstOrNull { it.id == id }
+                ?: return Response.json(mapOf("error" to "no hit with id '$id': an id is row:<row id> or a Settings help key (GET /settings/search?q= lists them)"), 400)
+            app.map.onMain {
+                if (!SettingsUi.visible) SettingsUi.open(null)
+                ui.open(entry)
+            }
+            val until = android.os.SystemClock.elapsedRealtime() + 5_000
+            while (app.map.onMain { ui.pending } != null && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+            Thread.sleep(300) // the scrolled frame drawn
+            return Response.json(linkedMapOf("opened" to ui.opened, "box" to box()))
+        }
+        if (r.path != "/settings/search") return Response.notFound()
+        when (r.method) {
+            "GET" -> {}
+            "POST" -> {
+                val q = r.query["q"].orEmpty()
+                app.map.onMain {
+                    if (!SettingsUi.visible || (SettingsUi.group != null && SettingsUi.twoPane != true)) SettingsUi.open(null)
+                    ui.query = q
+                }
+                Thread.sleep(500) // the hits drawn
+            }
+            else -> return Response.json(mapOf("error" to "GET or POST"), 405)
+        }
+        val q = r.query["q"] ?: app.map.onMain { ui.query }
+        return Response.json(search.json(q, units) + linkedMapOf("box" to box(), "opened" to ui.opened))
+    }
+    // end T503
 
     private fun post(r: Request): Response {
         val params = HashMap<String, Any?>(r.query)
