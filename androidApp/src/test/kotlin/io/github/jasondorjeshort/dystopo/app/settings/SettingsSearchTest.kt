@@ -45,9 +45,15 @@ class SettingsSearchTest {
         assertEquals(fields.sorted(), fields, "title hits, then keyword, then body: $fields")
         assertEquals(SettingsSearch.Field.TITLE, hit("gps", "row:navStale")?.field)
         assertEquals("Navigation: GPS fix stale after", hit("gps", "row:navStale")?.title)
-        val horizon = assertNotNull(hit("gps", "row:gnssStatus"), "the Horizon view answers to GPS by its keyword")
-        assertEquals(SettingsSearch.Field.KEYWORD, horizon.field)
-        assertEquals("GPS", horizon.matched)
+        // The Horizon view's row answers by its screen's "Check my GPS", and says where that is.
+        val horizon = assertNotNull(hit("gps", "row:gnssStatus"))
+        assertEquals(SettingsSearch.Field.TITLE, horizon.field)
+        assertEquals("Check my GPS", horizon.title)
+        assertEquals("${SettingsGroup.NAVIGATION.title} › Horizon view", horizon.where)
+        val network = assertNotNull(hit("gps", "row:trackFallback"), "Network location answers to GPS by its keyword")
+        assertEquals(SettingsSearch.Field.KEYWORD, network.field)
+        assertEquals("GPS", network.matched)
+        assertEquals("Recording: Network location", network.title)
         assertTrue(fields.contains(SettingsSearch.Field.BODY), "some help text says GPS: $fields")
         assertEquals(hits.size, hits.map { it.entry.id }.toSet().size, "one hit per entry")
     }

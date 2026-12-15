@@ -1292,13 +1292,13 @@ print("test_android_ui (T500): ok")
 # T503: the settings-search step in the map half, and its check of `GET /settings/search?q=gps`: title, keyword, body in order.
 assert "settings-search" in ui.feature_half("map") and "settings-search" in ui.REBOOT_BEFORE_STEPS
 assert ui.FEATURE_STEPS.index("settings-search") == ui.FEATURE_STEPS.index("settings-from-views") + 1
-_sj = {"query": "gps", "count": 4, "hits": [{"id": "row:navStale", "field": "title"}, {"id": "row:gnssStatus", "field": "keyword"},
+_sj = {"query": "gps", "count": 4, "hits": [{"id": "row:navStale", "field": "title"}, {"id": "row:gnssStatus", "field": "title"},
                                             {"id": "row:trackFallback", "field": "keyword"}, {"id": "row:skyPlot", "field": "body"}]}
 assert ui.settings_search_faults(_sj) == [], ui.settings_search_faults(_sj)
-_sj2 = dict(_sj, hits=[_sj["hits"][1], _sj["hits"][0]] + _sj["hits"][2:])  # a keyword hit before a title hit
+_sj2 = dict(_sj, hits=[_sj["hits"][2], _sj["hits"][0], _sj["hits"][1], _sj["hits"][3]])  # a keyword hit before a title hit
 assert any("not title, then keyword" in f for f in ui.settings_search_faults(_sj2)), ui.settings_search_faults(_sj2)
 assert any("no body hit" in f for f in ui.settings_search_faults(dict(_sj, count=3, hits=_sj["hits"][:3])))
-assert any("row:gnssStatus is not a keyword hit" in f for f in ui.settings_search_faults(dict(_sj, hits=[_sj["hits"][0], dict(_sj["hits"][1], field="body")] + _sj["hits"][2:])))
+assert any("row:trackFallback is not a keyword hit" in f for f in ui.settings_search_faults(dict(_sj, hits=_sj["hits"][:2] + [dict(_sj["hits"][2], field="body"), _sj["hits"][3]])))
 assert any("count" in f for f in ui.settings_search_faults(dict(_sj, count=5)))
 assert ui.settings_search_faults({"query": "gps", "hits": []}) == ["no hits for 'gps'"]
 print("test_android_ui (T503): ok")
