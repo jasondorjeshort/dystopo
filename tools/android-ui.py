@@ -5173,6 +5173,10 @@ class MockReleases:
                                     break
                                 self.wfile.write(chunk)
                                 sent["sent"] += len(chunk)
+                        self.wfile.flush()
+                        # T511: the app closes first. Closed from here while the emulator still buffered the APK, the
+                        # guest got its end of stream early under host load (wave 57's red, reproduced in T511's loaded run).
+                        sent["linger"] = linger_until_closed(self.connection)
                     except OSError as x:
                         sent["error"] = f"{type(x).__name__}: {x}"
                         raise
@@ -11147,6 +11151,35 @@ def stall_evidence(dev, name, ports, runner=None):
         save("logcat", f"{type(e).__name__}: {e}")
     print(f"[ui] {name}: at the stall, host TCP lines for {list(ports)}: {lines[:12]}", file=sys.stderr)
     return {"ports": list(ports), "netstat": lines[:40], "files": files}
+
+
+# The update part's red, found: under host load the emulator's user-mode network ended the guest's stream of the 68 MB APK
+# early when the mock closed the connection first, though the mock had written every byte (T511's loaded run: `served`
+# 68400096 of 68400096, no write error, only TIME_WAIT on the mock's side; "unexpected end of stream" 4 s in). So the mock
+# lets the app close first: after a body it reads until the app's end of stream, bounded by MOCK_LINGER_S.
+MOCK_LINGER_S = 120
+
+
+def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
+    """Waits for the peer to close `sock` (recv returns b"") or a reset, at most timeout_s; anything it sends is read and
+    dropped. Returns {ended: "peer closed" | "reset" | "timeout", seconds}."""
+    t0 = clock()
+    ended = "timeout"
+    try:
+        while True:
+            left = timeout_s - (clock() - t0)
+            if left <= 0:
+                break
+            sock.settimeout(min(left, 5.0))
+            try:
+                if not sock.recv(65536):
+                    ended = "peer closed"
+                    break
+            except TimeoutError:
+                continue
+    except OSError:
+        ended = "reset"
+    return {"ended": ended, "seconds": round(clock() - t0, 1)}
 # end T511
 
 

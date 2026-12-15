@@ -1436,11 +1436,63 @@ try:
         import urllib.request as _ur
         with _ur.urlopen(f"http://127.0.0.1:{_mport}/dl/v9.9.9-alpha/dystopo-v9.9.9-alpha-universal.apk", timeout=30) as _resp:
             assert len(_resp.read()) == 3 << 20
+        for _ in range(100):  # the handler records the linger once the client has closed
+            if _m.served and _m.served[-1].get("linger"):
+                break
+            time.sleep(0.05)
         _sv = _m.served[-1]
         assert _sv["size"] == _sv["sent"] == 3 << 20 and _sv["error"] is None and _sv["path"].endswith("universal.apk"), _sv
+        assert _sv["linger"]["ended"] == "peer closed" and _sv["linger"]["seconds"] < 5, _sv  # the client closed first
+        # A client that holds the connection after the body: its thread waits, and another request is served meanwhile.
+        _url = "/dl/v9.9.9-alpha/dystopo-v9.9.9-alpha-universal.apk"
+        _h = _so.create_connection(("127.0.0.1", _mport), timeout=30)
+        _h.sendall(f"GET {_url} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        _got = 0
+        while _got < (3 << 20):  # headers and the whole body, then the socket stays open
+            _b = _h.recv(1 << 16)
+            assert _b, "the mock closed before the client"
+            _got += len(_b)
+        _t0 = time.time()
+        with _ur.urlopen(f"http://127.0.0.1:{_mport}/dl/v9.9.9-alpha/SHA256SUMS.txt", timeout=10) as _resp:
+            assert b"universal.apk" in _resp.read()
+        assert time.time() - _t0 < 5, "a held connection stalled the next request"
+        _h.close()
     finally:
         _m.close()
 finally:
     shutil.rmtree(_d, ignore_errors=True)
+
+# linger_until_closed: the peer closes (at once), the peer holds (the bound fires on a fake clock), the peer resets.
+_a, _b2 = _so.socketpair()
+_b2.sendall(b"stray bytes")
+_b2.close()
+_r = ui.linger_until_closed(_a, 10)
+assert _r["ended"] == "peer closed" and _r["seconds"] < 2, _r
+_a.close()
+
+
+class _HeldSock:
+    def __init__(self):
+        self.now = 0.0
+
+    def settimeout(self, t):
+        self.t = t
+
+    def recv(self, n):
+        self.now += self.t  # nothing arrives: each wait runs to its timeout
+        raise TimeoutError()
+
+
+_hs = _HeldSock()
+_r = ui.linger_until_closed(_hs, 12, clock=lambda: _hs.now)
+assert _r == {"ended": "timeout", "seconds": 12.0} or (_r["ended"] == "timeout" and 12 <= _r["seconds"] <= 15), _r
+
+
+class _ResetSock(_HeldSock):
+    def recv(self, n):
+        raise ConnectionResetError("reset by peer")
+
+
+assert ui.linger_until_closed(_ResetSock(), 10)["ended"] == "reset"
 print("test_android_ui (T511): ok")
 # end T511
