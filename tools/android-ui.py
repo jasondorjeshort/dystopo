@@ -5154,11 +5154,13 @@ class MockReleases:
                 if body is None:
                     self.send_response(404)
                     self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")  # T511: the app never reuses a connection the mock lingers on
                     self.end_headers()
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body) if isinstance(body, bytes) else os.path.getsize(body)))
+                self.send_header("Connection", "close")  # T511: as above
                 self.end_headers()
                 if isinstance(body, bytes):
                     self.wfile.write(body)
@@ -5573,7 +5575,7 @@ def part_update(args):
                       offeredTags={"buildVersionName": cur_name, "previousVersionName": prev_name, **offered,
                                    "derived": derived_tags(offered, names)},
                       versions={"previous": [prev_code, prev_name], "current": [cur_code, cur_name], "new": [new_code, new_name]},
-                      updaterLog=log.path, updaterLines=log.lines()[-60:])
+                      updaterLog=log.path, updaterLines=log.lines()[-60:], served=mock.served)  # T511: each file's bytes and linger
 
 
 
@@ -11161,8 +11163,10 @@ MOCK_LINGER_S = 120
 
 
 def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
-    """Waits for the peer to close `sock` (recv returns b"") or a reset, at most timeout_s; anything it sends is read and
-    dropped. Returns {ended: "peer closed" | "reset" | "timeout", seconds}."""
+    """Waits for the peer to close `sock` (recv returns b"") or a reset, at most timeout_s. A peer that sends more (a request
+    on the same connection, though every answer says Connection: close) ends the wait at once: the handler then closes and
+    the client sends it again on a new connection. Returns {ended: "peer closed" | "peer sent more" | "reset" | "timeout",
+    seconds}."""
     t0 = clock()
     ended = "timeout"
     try:
@@ -11172,9 +11176,8 @@ def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
                 break
             sock.settimeout(min(left, 5.0))
             try:
-                if not sock.recv(65536):
-                    ended = "peer closed"
-                    break
+                ended = "peer sent more" if sock.recv(65536) else "peer closed"
+                break
             except TimeoutError:
                 continue
     except OSError:

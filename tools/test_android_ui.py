@@ -1443,6 +1443,7 @@ try:
         _sv = _m.served[-1]
         assert _sv["size"] == _sv["sent"] == 3 << 20 and _sv["error"] is None and _sv["path"].endswith("universal.apk"), _sv
         assert _sv["linger"]["ended"] == "peer closed" and _sv["linger"]["seconds"] < 5, _sv  # the client closed first
+        assert _resp.headers.get("Connection") == "close", dict(_resp.headers)  # so a client never reuses it
         # A client that holds the connection after the body: its thread waits, and another request is served meanwhile.
         _url = "/dl/v9.9.9-alpha/dystopo-v9.9.9-alpha-universal.apk"
         _h = _so.create_connection(("127.0.0.1", _mport), timeout=30)
@@ -1464,11 +1465,16 @@ finally:
 
 # linger_until_closed: the peer closes (at once), the peer holds (the bound fires on a fake clock), the peer resets.
 _a, _b2 = _so.socketpair()
-_b2.sendall(b"stray bytes")
 _b2.close()
 _r = ui.linger_until_closed(_a, 10)
 assert _r["ended"] == "peer closed" and _r["seconds"] < 2, _r
 _a.close()
+_a, _b2 = _so.socketpair()
+_b2.sendall(b"GET /repos/x/releases HTTP/1.1\r\n\r\n")  # a client reusing the connection: no 120 s wait for it
+_r = ui.linger_until_closed(_a, 10)
+assert _r["ended"] == "peer sent more" and _r["seconds"] < 2, _r
+_a.close()
+_b2.close()
 
 
 class _HeldSock:
