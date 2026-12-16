@@ -610,6 +610,8 @@ class CheckFirst(unittest.TestCase):
         self.assertNotIn("flights", parts)
         r = diff.check_first(["flights-slow", "horizon-point"], None, here, parts=parts)
         self.assertEqual(r["missing"], ["flights-slow"])
+        # T516: the exact frame's part, not the drive step's "drive-*" wildcard.
+        self.assertEqual(diff.check_first(["nav-drive-time"], None, here, parts=parts)["names"][0]["part"], "features-routes")
 
     def test_command_line(self):
         p = subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-diff.py"), "--check-first", "flights-slow",

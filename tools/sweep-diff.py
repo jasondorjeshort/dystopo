@@ -807,7 +807,9 @@ def check_first(names, sweep=None, tools_dir=HERE, parts=None):
         for w in static:
             if name_hits(n, w["frame"]):
                 writers.append({**w, "inSweep": w["part"] in runs})
-        best = next((w for w in writers if w["inSweep"]), writers[0] if writers else None)
+        # T516: a frame named exactly so beats a wildcard's hit ("nav-drive-time" is no frame of the drive step's "drive-*").
+        exact = [w for w in writers if w["source"] != "sweep" and _key(w["frame"]) == _key(n)]
+        best = next((w for w in exact + writers if w["inSweep"]), writers[0] if writers else None)
         out.append({"name": n, "part": best and best["part"], "step": best and best["step"],
                     "inSweep": bool(best and best["inSweep"]),
                     "sweepFrames": [w["frame"] for w in writers if w["source"] == "sweep"][:8],
