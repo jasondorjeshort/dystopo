@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-16
+
+- T508: A restarted download keeps its notification: a user-initiated transfer job (idea 2026-12-11; a bug)
+
 ### 2026-12-15
 
 - T505: Open with Dystopo (idea 2026-12-11)
