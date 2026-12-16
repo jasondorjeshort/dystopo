@@ -557,6 +557,11 @@ data class PlannedRoute(
     val avoided: Avoided? = null,
     /** T480: on a plan with the mode's closures lifted ([CostModel.lift]), the closed stretches it used, in travel order. Not in [json]. */
     val closedRuns: List<ClosedRun> = emptyList(),
+    /**
+     * T502: the trails' `sac_scale` grades, poor visibility and informal metres along the route, and their stretches in route
+     * order ([TrailGrades], from the step loop); [TrailGrades.NONE] on a drive, a line, a server's or a restored route.
+     */
+    val grades: TrailGrades = TrailGrades.NONE,
 ) {
     /** T435: the layer of point [i] of [route] (a point shared by two spans reads as the later one's). */
     fun layerAt(i: Int): RouteLayer = layers.lastOrNull { i >= it.first && i <= it.last }?.layer ?: RouteLayer.DETAIL
@@ -589,6 +594,7 @@ data class PlannedRoute(
         }
         join?.let { m["join"] = it.json() }
         avoided?.let { m["avoided"] = it.json() } // T480
+        if (mode == TravelMode.HIKE || mode == TravelMode.BIKE) m["grades"] = grades.json() // T502: on foot and on a bike
     }
 
     companion object {
@@ -1453,6 +1459,7 @@ class TileRouter(
         val closed = ArrayList<ClosedRun>() // T480: a lifted plan's closed stretches
         var prevClosed = false
         val spanFirst = IntList()
+        val grades = if (model.mode == TravelMode.DRIVE) null else TrailGrades.Builder() // T502: per step, in travel order
         for (st in steps) {
             if (layerOf != null) {
                 val l = layerOf(st)
@@ -1478,11 +1485,13 @@ class TileRouter(
             descent += model.dropM(g, st.e, st.f0, st.f1)
             byClass[g.wayClass(st.e)] = (byClass[g.wayClass(st.e)] ?: 0.0) + g.edgeLength[st.e] * part
             if (g.sac(st.e) > 0) graded[g.wayClass(st.e)] = (graded[g.wayClass(st.e)] ?: 0.0) + g.edgeLength[st.e] * part // T276
+            val firstPt = maxOf(0, pts.size - 1) // T502: the step's first point (shared with the step before)
             for (p in subPoints(g, st.e, st.f0, st.f1)) {
                 val last = pts.lastOrNull()
                 if (last != null && last.lat == p.lat && last.lon == p.lon) continue
                 pts += p
             }
+            grades?.add(g.sac(st.e), g.flags(st.e), g.edgeLength[st.e] * part, firstPt, maxOf(0, pts.size - 1)) // T502
         }
         if (pts.isEmpty()) pts += RoutePoint(s.snap.lat, s.snap.lon)
         if (pts.size == 1) pts += pts[0]
@@ -1517,6 +1526,7 @@ class TileRouter(
             trace, // T290
             layers, join, // T435
             closedRuns = closed, // T480
+            grades = grades?.build() ?: TrailGrades.NONE, // T502
         )
     }
 
