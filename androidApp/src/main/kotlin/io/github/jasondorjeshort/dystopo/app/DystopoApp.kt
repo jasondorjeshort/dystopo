@@ -12,7 +12,17 @@ import org.maplibre.android.MapLibre
  * Process-wide state: the opened region pack, the tile service and the loopback server. The server
  * starts with the process so MapLibre can load the style the moment the map view exists.
  */
-class DystopoApp : Application() {
+class DystopoApp : Application(), androidx.work.Configuration.Provider {
+    /**
+     * T508 (ADR 0046's amendment): WorkManager's configuration, its job ids at or below [DownloadJobService.WORK_MANAGER_MAX_ID] so
+     * the area download's user-initiated job ([DownloadJobService.JOB_ID], above it) never clashes with one; otherwise the defaults.
+     * WorkManager initialises on demand from this (the manifest removes its `androidx.startup` initializer).
+     */
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder()
+            .setJobSchedulerJobIdRange(0, io.github.jasondorjeshort.dystopo.app.areas.DownloadJobService.WORK_MANAGER_MAX_ID)
+            .build()
+
     /**
      * T144: the published tile service, swapped by [reload]; read without a lock from any thread (the UI thread included).
      * Inside a loopback request it is the service that request holds ([leaseTiles]), so one request reads one service.

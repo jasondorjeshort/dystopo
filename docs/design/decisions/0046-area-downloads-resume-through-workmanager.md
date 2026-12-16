@@ -1,7 +1,7 @@
 # 0046. Area downloads survive the background and the process through one WorkManager chain
 
 Date: 2026-10-27
-Status: accepted (T156; auto-resume without a toggle is the owner's requirement of 2026-10-26; amended 2026-12-11, T473)
+Status: accepted (T156; auto-resume without a toggle is the owner's requirement of 2026-10-26; amended 2026-12-11, T473; amended 2026-12-15, T508)
 
 Record: task T156 (`docs/TASKS.md`, wave 21), the idea of 2026-10-26 on interrupted area downloads (deleted on
 the T156 branch; its in-process half is T151), the wave 21 research on long resumable downloads on Android 12 to
@@ -71,7 +71,8 @@ a download started in that window failed every tile in three seconds.
 7. **Initialisation**: WorkManager's default `androidx.startup` initializer. A process the system starts for the
    job runs `DystopoApp.onCreate` either way (the loopback server, the records), and the default configuration
    is all the chain needs, so a `Configuration.Provider` on `DystopoApp` would be code with nothing to configure.
-   Revisit if a custom executor, logging level or on-demand initialisation is wanted.
+   Revisit if a custom executor, logging level or on-demand initialisation is wanted. (Revised 2026-12-15, T508: a
+   `Configuration.Provider` now caps WorkManager's job ids; see the amendment.)
 8. **The manifest**: `FOREGROUND_SERVICE_DATA_SYNC`; WorkManager's `SystemForegroundService` merged with
    `foregroundServiceType="dataSync"` (`tools:node="merge"`); the receiver. WorkManager's own manifest brings
    `RECEIVE_BOOT_COMPLETED`, `FOREGROUND_SERVICE` and its job service.
@@ -134,3 +135,44 @@ Predictions (the trigger scan reads these).
 - Prediction, check when the owner's phone next runs a large area download over a day with the app closed: the
   record advances without the app being opened, and `GET /areas/resume` `chain` shows runs with stop reasons.
 - Prediction, check by 2027-04-30: no report of a download resumed after the user cancelled it.
+
+## Amendment 2026-12-15: the user-initiated job runs the download on API 34+ (T508)
+
+The finding of 2026-11-27 (`docs/findings/2026-11-27-a-download-restarted-in-the-background-waits-for-the-screen.md`): a
+worker the system restarts after a process death in the background is refused the foreground on API 35, so the tile
+cache's gate stays shut (ADR 0071) and the download waits for an opening while its row said "Continues by itself". The
+owner, 2026-12-11: "We want all downloads to have a notification... We also want downloads to be automatic ... to whatever
+degree possible." The survey of 2026-12-13 found no source on whether a killed user-initiated job comes back and may post
+its notification from the background, so T508 measured it first (API 35 emulator, a probe job holding only its notification):
+
+- Scheduled on screen: `RESULT_SUCCESS`, started at once, `started as UIJ: true`, priority MAX, the notification flagged
+  `USER_INITIATED_JOB`. After Home the process stays perceptible (`IMPF`) and `am kill` leaves it alone.
+- After `kill -9`: the job is pending again (`STOP ... unexpectedly disconnected`, `Ready: true`, `Num system stops: 1`) but
+  not started at once; it started at the system's next look at the queue (a network change, the screen going off: within
+  4 s), from the background, as a user-initiated job (`started as UIJ: true`) with its notification set and the process
+  perceptible again. On a quiet emulator nothing restarted it for 10.5 minutes.
+- The running job's execution limit rolls forward (no stop at the slot's first timeout in 7 minutes).
+
+So, changing items 1, 3 and 7 for API 34 and above:
+
+- **The runner.** A download started with the app on screen (a tap, Retry, the resume check at an opening) is scheduled as
+  a user-initiated data transfer job (`app/areas/DownloadJobService.kt`, `RUN_USER_INITIATED_JOBS`, network any per ADR
+  0023, not persisted across a reboot: the boot's check and the chain keep that case). Its first act is `setNotification`
+  with the download's notification (same id, words and Cancel); then it runs the worker's body (`DownloadWorker.runDownloads`,
+  T151's check and cursor, T473's build stage) under that notification. Its end: nothing left, finished; a record to resume
+  after a run that watched one, the system's retry; anything else, the chain's step as item 1 has it.
+- **One runner.** While the job runs in the process a new start joins it; while it runs or is pending the chain's run ends at
+  once and the resume check keeps no chain for it. A schedule the platform refuses (`RESULT_FAILURE`, off the screen) leaves
+  the chain to run it as before, as does API 33 and below.
+- **A stop.** `onStopJob` pauses the walk as item 3's system stop does and asks the system to run it again, except after the
+  user's Stop in the system's task manager (`STOP_REASON_USER`: the platform never reschedules it); the next opening resumes
+  it on screen.
+- **Item 7 revised.** `DystopoApp` is the `Configuration.Provider` (the `androidx.startup` initializer removed in the manifest)
+  only to cap WorkManager's job ids at `Int.MAX_VALUE - 1000` (`setJobSchedulerJobIdRange`); the job takes
+  `Int.MAX_VALUE - 156`, which no WorkManager job can take.
+- **The row.** An unfinished download's row says "Continues by itself" only while the job holds it (pending or running) or
+  below API 31 (where the worker's restart keeps its foreground); otherwise "Continues while Dystopo is open" (ADR 0031: built
+  and shown in T508's report).
+
+Prediction (the trigger scan reads it): check when the owner's phone next runs an area download that the system kills in
+the background: `GET /areas/download` `job.starts` above 1 with the notification shown, without an opening.

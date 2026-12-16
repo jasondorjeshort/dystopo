@@ -62,6 +62,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * what brings it back. The worker's own check ([TRIGGER_WORKER]) skips the backoff's wait like the user's triggers: the
  * chain's delay and its network constraint are the wait when it runs.
  *
+ * T508 (ADR 0046's amendment): on API 34+ a start this check makes with the app on screen runs as the user-initiated job
+ * ([DownloadJobService], through [AreaDownload.start]'s hand-over), and the job's own run checks with [TRIGGER_JOB]; while the job
+ * holds the download (running, or pending with the system) a check that starts nothing keeps no chain: the job's end decides.
+ *
  * T473 (ADR 0071): an opening ([TRIGGER_FOREGROUND], a start with the screen on, a debug check) also asks for the route networks
  * owed by the areas held ([graphTrigger], [DownloadWorker.askBuild]: the build-only work, under the download's notification);
  * a start without a screen asks nothing (ADR 0071 rule 2).
@@ -78,12 +82,14 @@ object ResumeCheck {
     const val TRIGGER_DEBUG = "debug"
     /** T156: the WorkManager chain's run ([DownloadWorker]). */
     const val TRIGGER_WORKER = "worker"
+    /** T508: the user-initiated job's run ([DownloadJobService]). */
+    const val TRIGGER_JOB = "job"
 
     /** Triggers that mean the user is there: they skip the backoff's wait. */
     val USER_PRESENT = setOf(TRIGGER_START, TRIGGER_FOREGROUND, TRIGGER_DEBUG)
 
-    /** T156: triggers that skip the backoff's wait: the user's, and the chain's run (its delay and constraint were the wait). */
-    val SKIP_WAIT = USER_PRESENT + TRIGGER_WORKER
+    /** T156: triggers that skip the backoff's wait: the user's, and the chain's run (its delay and constraint were the wait); T508: and the job's (its backoff and network). */
+    val SKIP_WAIT = USER_PRESENT + TRIGGER_WORKER + TRIGGER_JOB
 
     private const val TAG = "DystopoResume"
     private val worker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "area-resume").apply { isDaemon = true } }
@@ -166,7 +172,9 @@ object ResumeCheck {
         val note = notes.joinToString("; ").ifEmpty { null }
         d.nextAt?.let { schedule(it, now) }
         // T156: an unfinished record that may resume keeps the chain enqueued (a start hands over by itself).
-        val chain = if (started == null) chainDelay(d, now)?.let { delay -> runCatching { DownloadWorker.ensure(delay) }.exceptionOrNull()?.let { "not enqueued: ${it.message}" } ?: "kept, ${delay / 1000} s" } else null
+        // T508: not while the user-initiated job holds the download (running, or pending with the system): one runner, its end decides
+        val held = if (started == null) runCatching { DownloadJobService.heldBy(DystopoApp.instance) }.getOrNull() else null
+        val chain = if (started == null) chainDelay(d, now)?.let { delay -> held?.let { "held by the job ($it)" } ?: runCatching { DownloadWorker.ensure(delay) }.exceptionOrNull()?.let { "not enqueued: ${it.message}" } ?: "kept, ${delay / 1000} s" } else null
         return linkedMapOf<String, Any?>(
             "run" to runs.incrementAndGet(), "at" to now, "triggers" to triggers, "checkMs" to Math.round(checkMs * 1000) / 1000.0,
             "records" to records.size, "unfinished" to d.unfinished, "started" to started, "waitingFor" to d.waitingFor, "note" to note,
@@ -414,13 +422,20 @@ internal fun graphTrigger(triggers: List<String>, appOnScreen: Boolean): Boolean
 /**
  * T151: the card's line for an unfinished download that continues by itself, "Continues by itself" or "... in about N min"
  * during a backoff; null when it does not (finished, cancelled, stopped, or running). Pure, tested.
+ * T508 (ADR 0031, listed for the owner): "by itself" only when it goes on with the app closed ([byItself]: [continuesByItself], the
+ * user-initiated job holds it); otherwise "Continues while Dystopo is open" or "Continues in about N min while Dystopo is open".
  */
-internal fun resumeLine(r: Areas.Record, now: Long): String? {
+internal fun resumeLine(r: Areas.Record, now: Long, byItself: Boolean = true): String? {
     if (r.pack != null || r.opaque != null || r.cancelled || r.state != "partial" || r.autoResume?.stopped != null) return null
     if (r.parts?.started == false) return null // T417: the next part waits for its tap
     val wait = (r.autoResume?.nextAt ?: 0L) - now
-    return if (wait > 60_000) "Continues by itself in about ${(wait + 59_999) / 60_000} min" else "Continues by itself"
+    val min = (wait + 59_999) / 60_000
+    return if (byItself) { if (wait > 60_000) "Continues by itself in about $min min" else "Continues by itself" }
+    else if (wait > 60_000) "Continues in about $min min while Dystopo is open" else RESUME_WHILE_OPEN
 }
+
+/** T508 (ADR 0031, listed for the owner): the row's line for a download that goes on only while the app is open (no job holds it). */
+internal const val RESUME_WHILE_OPEN = "Continues while Dystopo is open"
 
 /**
  * T151: one run for any number of requests that arrive while one is queued: [request] queues a run on [execute] unless one
