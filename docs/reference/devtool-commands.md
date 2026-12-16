@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-13
+verified: 2026-12-16
 source: moved verbatim from CLAUDE.md in T84 (text as of 059b2c3); observed in the tasks named in each paragraph
 ---
 
@@ -346,3 +346,11 @@ outdoors pack, 24,266 z14 tiles, 421 partitions) in 53 s, peak heap 303 MB (medi
 420 z14 tiles, 12 partitions) in 17 s, peak 313 MB, the densest 326,573 vertices, 4.46 MB, 17.7 MB. The one pass of the
 box needed 4.3 GB of heap.
 <!-- end T456 -->
+<!-- T516 -->
+`nav replay --plan-time-s <s>` (T516): the plan's own time for the line (the route card's, as the phone passes it to
+navigation). With `--mode drive`, `path.plannedTimeS` is it and each progress sample's `endS` runs at its mean speed over
+the line, the way back off route at the same speed (`options.planTimeS`, `options.planSpeedKmh`); without it, or for hike
+and bike, the model's time as before (a drive at a flat 45 km/h). The Paradise to Sunrise drive on the rainier pack
+(`route --mode drive --gpx`, 82,069 m, 1:26), its points as fixes at the plan's speed: `plannedTimeS` 5,173, `endS` 5,173 at
+the first sample and 0 at the last, `etaVsPlanAtEnd` 1.0; without `--plan-time-s` 6,566 (1:49) and 0.788.
+<!-- end T516 -->

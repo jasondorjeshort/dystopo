@@ -45,6 +45,20 @@ class NavPolishTest {
         assertEquals(summary.timeS, n.plannedTimeS, 1e-6)
     }
 
+    /** T516: a drive navigated with its plan's time reads the route card's time at the start, not the flat 45 km/h. */
+    @Test
+    fun aDrivesNavigationTimeIsTheRouteCardsTime() {
+        val pts = (0..200).map { i -> RoutePoint(i * 100.0 / mPerDegLat, 0.0, 1000.0) } // 20 km
+        val path = RoutePath("drive", listOf(ViaPoint(pts.first().lat, 0.0), ViaPoint(pts.last().lat, 0.0)), listOf(RouteLeg(LegKind.TRAIL, pts, timeS = 900.0)))
+        val summary = RouteSummary.of(path, emptyList())
+        assertEquals(900.0, summary.timeS, 1e-6, "the router's time, 80 km/h")
+        val nav = NavPath.of(Route("r", "R", pts))
+        val n = Navigator(nav, NavOptions(mode = io.github.jasondorjeshort.dystopo.routing.TravelMode.DRIVE, planTimeS = summary.timeS))
+        assertEquals(summary.timeS, n.plannedTimeS, 1e-6)
+        assertEquals(summary.timeS, n.onFix(0.0, 0.0, 0L).end.timeS, 1.0)
+        assertEquals(1.0, n.etaVsPlan(summary.timeS)!!, 1e-3)
+    }
+
     @Test
     fun etaVsPlanIsThePaceRatio() {
         val pts = (0..20).map { RoutePoint(it * 100.0 / mPerDegLat, 0.0, 1000.0) }

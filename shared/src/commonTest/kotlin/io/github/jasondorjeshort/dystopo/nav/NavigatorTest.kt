@@ -102,6 +102,51 @@ class NavigatorTest {
         assertTrue(nav.events.any { it.type == "waypoint:Half" })
     }
 
+    /** T516: a drive with the plan's time runs at the plan's mean speed: 5,820 s at the start, half at half the line. */
+    @Test
+    fun aDriveWithAPlanTimeFollowsThePlansMeanSpeed() {
+        val path = northLine(km = 101.2, climbM = 0.0) // the owner's 62.9 mi drive, 1:37 on the route card
+        val nav = Navigator(path, NavOptions(mode = TravelMode.DRIVE, planTimeS = 5820.0))
+        val speed = path.totalM / 5820.0
+        assertEquals(speed, nav.planSpeedMps!!, 1e-9)
+        assertEquals(5820.0, nav.plannedTimeS, 1e-9)
+        val s0 = nav.onFix(0.0, 0.0, 0L)
+        assertEquals(5820.0, s0.end.timeS, 1.0)
+        assertEquals(1.0, nav.etaVsPlan()!!, 1e-3)
+        // Next ("Half", 1 km ahead) at the same mean speed.
+        assertEquals(1000.0 / speed, s0.next!!.timeS, 1.0)
+        val half = path.totalM / 2
+        val lat = half / mPerDegLat
+        val s1 = nav.onFix(lat, 0.0, 2_910_000L)
+        assertEquals(2910.0, s1.end.timeS, 2.0)
+        // Off route 200 m east of the half-way point: the rejoin stretch at the same speed, no jump to the flat model.
+        var t = 2_910_000L
+        var s2 = s1
+        repeat(12) { t += 1000; s2 = nav.onFix(lat, east(200.0, lat), t) }
+        assertTrue(s2.offRoute)
+        assertEquals((path.totalM - s2.progress + s2.projection.distanceM) / speed, s2.end.timeS, 1.0)
+        assertEquals(2910.0 + 200.0 / speed, s2.end.timeS, 3.0)
+    }
+
+    /** T516: without a plan time a drive keeps the flat 45 km/h; hike and bike ignore a plan time. */
+    @Test
+    fun aDriveWithoutAPlanTimeAndHikeAndBikeKeepTheirModel() {
+        val path = northLine(km = 101.2, climbM = 0.0)
+        val drive = Navigator(path, NavOptions(mode = TravelMode.DRIVE))
+        assertNull(drive.planSpeedMps)
+        assertEquals(path.totalM / (CostModel.DRIVE_SUMMARY_KMH / 3.6), drive.plannedTimeS, 1.0)
+        assertEquals(drive.plannedTimeS, drive.onFix(0.0, 0.0, 0L).end.timeS, 1.0)
+        val hilly = northLine(km = 4.0, climbM = 600.0)
+        for (mode in listOf(TravelMode.HIKE, TravelMode.BIKE)) {
+            val nav = Navigator(hilly, NavOptions(mode = mode, planTimeS = 999.0))
+            assertNull(nav.planSpeedMps, "$mode")
+            assertEquals(CostModel(mode).timeS(4000.0, 600.0), nav.plannedTimeS, 1.0)
+            assertEquals(CostModel(mode).timeS(4000.0, 600.0), nav.onFix(0.0, 0.0, 0L).end.timeS, 1.0)
+        }
+        // A non-positive plan time is no plan time.
+        assertNull(Navigator(path, NavOptions(mode = TravelMode.DRIVE, planTimeS = 0.0)).planSpeedMps)
+    }
+
     @Test
     fun loopKeepsProgressOnTheRightLeg() {
         // A square loop 1 km a side starting and ending at 0,0, walked anticlockwise from the south-west corner.

@@ -213,7 +213,8 @@ object NavSession {
         stop()
         hookInjected()
         synchronized(this) {
-            navigator = Navigator(path, options)
+            // T516: the plan's time goes into the options, so a drive's End and Next follow the plan's mean speed.
+            navigator = Navigator(path, if (options.planTimeS == null && planTimeS != null) options.copy(planTimeS = planTimeS) else options)
             onRoadsSkipped.clear() // T448
             source = src
             this.planTimeS = planTimeS

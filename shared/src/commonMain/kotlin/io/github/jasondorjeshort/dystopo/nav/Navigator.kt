@@ -30,6 +30,13 @@ data class NavOptions(
     val approximateOffRouteM: Double = APPROXIMATE_OFF_ROUTE_M,
     /** T448: back on an approximate stretch within this (the same gap below the threshold as 30 against 50). */
     val approximateBackOnRouteM: Double = APPROXIMATE_BACK_ON_ROUTE_M,
+    /**
+     * T516: the plan's own total time for the line, seconds (the route card's time: [io.github.jasondorjeshort.dystopo.model.RouteSummary],
+     * summed from each road's speed), or null without one (a saved GPX route, a followed track). For a drive with one, the
+     * line's time is priced at the plan's mean speed (this over the line's length) instead of the flat summary speed of
+     * [CostModel.timeS]; hike and bike keep their model. T519: a rerouted line passes its new plan's time here.
+     */
+    val planTimeS: Double? = null,
 ) {
     init {
         require(offRouteM > 0 && backOnRouteM in 0.0..offRouteM && offRouteSeconds >= 0 && arriveM > 0) { "bad navigation options" }
@@ -157,7 +164,9 @@ data class NavState(
  *   [NavOptions.backOnRouteM] again (the gap between the two thresholds stops flapping on the edge).
  * - Time: the routing hike (or bike) model ([CostModel.timeS], Naismith for hiking) over the
  *   remaining distance and remaining climb of the line, so the ETA at the start is the planned time.
- *   Off route, the straight-line way back is added.
+ *   Off route, the straight-line way back is added. T516: a drive with the plan's time ([NavOptions.planTimeS])
+ *   runs at the plan's mean speed ([planSpeedMps]) over the remaining line and the way back alike, so the card at
+ *   the start reads the route card's time and does not jump off route; without one, the model's flat drive speed.
  * - T180, the retrace fix: progress comes from a [PathTracker] (sequential, the ahead tie-break, the jump to the way
  *   back after a sustained backward stretch, the full search only after a long gap or off route), so an out-and-back
  *   line's progress runs forward on both legs and "arrived" fires at its end. On a loop or out-and-back line ([loop])
@@ -199,8 +208,19 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
     var firstFixMs: Long? = null
         private set
 
-    /** Total time of the line by the model (what a route plan would say). */
-    val plannedTimeS: Double get() = model.timeS(path.totalM, path.totalAscentM)
+    /**
+     * T516: a drive's mean speed over the line by its plan (m/s): [NavOptions.planTimeS] over the line's length; null for
+     * hike, bike and crow, without a plan time, or on a line of no length.
+     */
+    val planSpeedMps: Double? = options.planTimeS
+        ?.takeIf { options.mode == TravelMode.DRIVE && it > 0 && it.isFinite() && path.totalM > 0 }
+        ?.let { path.totalM / it }
+
+    /**
+     * Total time of the line: for a drive with a plan time ([planSpeedMps]) the plan's own time (T516), else by the model
+     * (what a route plan would say for hike and bike; the flat summary speed for a drive without one).
+     */
+    val plannedTimeS: Double get() = if (planSpeedMps != null) options.planTimeS!! else model.timeS(path.totalM, path.totalAscentM)
 
     /**
      * T65: the projected total time over the planned time, a pace ratio: (fix time elapsed since the first
@@ -296,7 +316,8 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
     private fun leg(name: String, toAlongM: Double, fromAlongM: Double, rejoinM: Double, nowMs: Long): NavLeg {
         val dist = max(0.0, toAlongM - fromAlongM) + rejoinM
         val climb = max(0.0, path.ascentAt(toAlongM) - path.ascentAt(fromAlongM))
-        val t = model.timeS(dist, climb)
+        // T516: a drive with a plan time at the plan's mean speed, the rejoin stretch included.
+        val t = planSpeedMps?.let { dist / it } ?: model.timeS(dist, climb)
         return NavLeg(name, dist, climb, t, nowMs + (t * 1000).roundToLong())
     }
 

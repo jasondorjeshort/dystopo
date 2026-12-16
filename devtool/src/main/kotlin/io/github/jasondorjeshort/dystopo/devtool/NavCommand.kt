@@ -66,6 +66,10 @@ import kotlin.math.roundToLong
  * in each progress sample, `next` (the direction navigation shows there) and `aheadM`; `directionsPassed` counts
  * those behind the walker at the end. `--expect-directions N` exits 1 unless N are shown.
  *
+ * T516: `--plan-time-s <s>` is the plan's own time for the line (the route card's), as the phone passes it to navigation;
+ * with `--mode drive`, `path.plannedTimeS` is it and each sample's `endS` runs at its mean speed over the line
+ * (`options.planSpeedKmh`); without it, or for hike and bike, the model's time as before.
+ *
  * T163: `devtool nav --turn-around --path <gpx> [--path-track] --deadline sunset|civil|<ISO instant> --margin-min 30`
  * prints the turn-around clock ([TurnAround]) at readings along the line (`--along-m` for one), at `--now` (default the
  * line's first track time): the day's sun times at the line's end, and per reading the state, the turn-back time, the
@@ -363,8 +367,10 @@ class NavReplayCommand : CliktCommand(name = "replay") {
     private val samples by option("--samples", help = "Progress samples in the report").int().default(20)
     private val expectOff by option("--expect-off", help = "Exit 1 unless exactly this many off-route events happen").int()
     private val expectArrive by option("--expect-arrive", help = "Exit 1 unless the walk arrives").flag()
+    private val planTimeS by option("--plan-time-s", help = "T516: the plan's own time for the line (s), as the phone gets it from the route card; with --mode drive, End and Next run at its mean speed over the line").double()
 
     override fun run() {
+        planTimeS?.let { if (!(it > 0)) throw UsageError("--plan-time-s must be above 0") }
         val doc = parse(pathFile)
         val route = doc.routes.firstOrNull()
         val track = doc.tracks.firstOrNull()
@@ -380,7 +386,7 @@ class NavReplayCommand : CliktCommand(name = "replay") {
         val options = NavOptions(
             offRouteM = offRouteM, offRouteSeconds = offRouteS,
             backOnRouteM = backOnRouteM ?: minOf(defaults.backOnRouteM, offRouteM), arriveM = arriveM,
-            mode = TravelMode.of(mode)!!,
+            mode = TravelMode.of(mode)!!, planTimeS = planTimeS,
         )
         val t0 = System.nanoTime()
         val report = linkedMapOf<String, Any?>("command" to "nav replay", "pathFile" to pathFile.path, "fixesFile" to (fixesFile ?: pathFile).path)

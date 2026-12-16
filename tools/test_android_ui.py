@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T516: nav-drive-time
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -975,8 +975,8 @@ assert ui.rf_clearance([[500, 600], [1000, 190]], _els) == [580, 10] and ui.rf_c
 print("test_android_ui (T485): ok")
 # end T485
 
-# T480: the route-avoided step last in the routes half.
-assert ui.feature_half("routes")[-1] == "route-avoided" and "route-avoided" not in ui.feature_half("map")
+# T480: the route-avoided step in the routes half (T516: nav-drive-time follows it).
+assert "route-avoided" in ui.feature_half("routes") and "route-avoided" not in ui.feature_half("map")
 assert ui.AV_LINE == "Avoids US 12 (closed to bikes here)"
 print("test_android_ui (T480): ok")
 # end T480
@@ -1608,3 +1608,33 @@ assert ui.vm_stale_lag(150, 300) == (330000, 186.0)  # just rebooted: wait until
 assert ui.vm_stale_lag(None, 300) == (330000, 335.0)
 print("test_android_ui (T510): ok")
 # end T510
+
+# T516: the nav-drive-time step last in the routes half, before which the sweep may reboot (it cold-starts the debug build),
+# and its check of a drive's navigation against its route card: the card's End within a minute, plannedTimeS the plan's.
+assert ui.feature_half("routes")[-1] == "nav-drive-time" and "nav-drive-time" in ui.REBOOT_BEFORE_STEPS
+assert ui.hm_seconds("1:37") == 5820 and ui.hm_seconds("0:05") == 300 and ui.hm_seconds("12:00") == 43200 and ui.hm_seconds("") is None and ui.hm_seconds(None) is None
+_ndt_route = {"timeS": 5820, "time": "1:37"}
+_ndt_nav = {"active": True, "options": {"mode": "drive"}, "ui": {"endTime": "1:37"}, "path": {"plannedTimeS": 5820}, "routePlanTimeS": 5820}
+assert ui.nav_drive_time_faults(_ndt_route, _ndt_nav) == []
+assert ui.nav_drive_time_faults(_ndt_route, {**_ndt_nav, "ui": {"endTime": "1:38"}}) == []  # the card rounds to the minute
+_f = ui.nav_drive_time_faults(_ndt_route, {**_ndt_nav, "ui": {"endTime": "2:15"}, "path": {"plannedTimeS": 8095}})  # the flat 45 km/h
+assert len(_f) == 2 and _f[0].startswith("the nav card's End time '2:15'") and _f[1] == "path.plannedTimeS 8095 is not routePlanTimeS 5820", _f
+assert ui.nav_drive_time_faults(_ndt_route, {**_ndt_nav, "options": {"mode": "hike"}})[0] == "navigation's mode is 'hike', not drive"
+assert ui.nav_drive_time_faults(_ndt_route, {"active": False}) == ["navigation is not active"]
+# The fix round: the part's build up again before `alive`. A fake clock: each poll and sleep moves it.
+def _ndt_back(pids, wait_s=2):
+    _t, _opened = [0.0], []
+    def _sleep(s): _t[0] += s
+    _it = iter(pids)
+    return ui.ndt_part_back(None, "111", wait_s=wait_s, opener=_opened.append, pid_of=lambda: next(_it, None),
+                            clock=lambda: _t[0], sleep=_sleep), _opened
+_b, _o = _ndt_back(["222"])  # up at once
+assert _b == {"pidBefore": "111", "pid": "222", "waitS": 0.0, "cold": False} and _o == [False], (_b, _o)
+_b, _o = _ndt_back([None, None, "333"])  # the restart's process carries its name a second later
+assert _b["pid"] == "333" and _b["cold"] is False and _b["waitS"] == 1.0 and _o == [False], (_b, _o)
+_b, _o = _ndt_back([None] * 5 + ["444"])  # none within the wait: a cold open, then up
+assert _b["pid"] == "444" and _b["cold"] is True and _o == [False, True], (_b, _o)
+_b, _o = _ndt_back([])  # never: both opens, no pid (the step names it)
+assert _b["pid"] is None and _b["cold"] is True and _o == [False, True] and _b["waitS"] == 4.0, (_b, _o)
+print("test_android_ui (T516): ok")
+# end T516

@@ -50,6 +50,8 @@ object NavReplay {
             "options" to linkedMapOf(
                 "offRouteM" to options.offRouteM, "offRouteSeconds" to options.offRouteSeconds, "backOnRouteM" to options.backOnRouteM,
                 "arriveM" to options.arriveM, "maxAccuracyM" to options.maxAccuracyM, "mode" to options.mode.label,
+                // T516: the plan's time and, for a drive, the mean speed End and Next run at (null: the model's time).
+                "planTimeS" to options.planTimeS?.roundToLong(), "planSpeedKmh" to nav.planSpeedMps?.let { r1(it * 3.6) },
             ),
             "fixes" to fixes.size,
             "offRouteFixes" to offFixes,
