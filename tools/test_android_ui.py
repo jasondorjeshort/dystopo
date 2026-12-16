@@ -1655,8 +1655,9 @@ assert _tops == {"waypointAndTracks": 160, "routesChip": 300}
 assert ui.layout_tops({"elements": [{"name": "routesChip", "rectPx": None}]}) == {"waypointAndTracks": None, "routesChip": None}
 _nav = {"active": True, "layout": {"navCard": {"side": "start", "widthDp": 320}, "tracksClearOfNavCard": True, "navCardPx": [21, 200, 861, 900]}}
 assert ui.nav_landscape_faults(_nav, _lay, {"shown": True, "clearOfNavCard": True}, _tops) == []
-assert ui.nav_landscape_faults(_nav, _lay, {"shown": False}, _tops) == []  # a hidden bar is not judged
-_f = ui.nav_landscape_faults({**_nav, "layout": {**_nav["layout"], "navCard": {"side": "top", "widthDp": 898}}}, _lay, {}, _tops)
+_f = ui.nav_landscape_faults(_nav, _lay, {"shown": False, "hiddenBecause": "noRoom"}, _tops)  # beside the card, never hidden
+assert _f == ["the scale bar is hidden ('noRoom') beside a start-side card"], _f
+_f = ui.nav_landscape_faults({**_nav, "layout": {**_nav["layout"], "navCard": {"side": "top", "widthDp": 898}}}, _lay, {"shown": True, "clearOfNavCard": True}, _tops)
 assert _f == ["layout.navCard.side is 'top', not 'start'", "the card's width 898 dp is not within 35% to 45% of 914 dp (at least 280)"], _f
 _f = ui.nav_landscape_faults({**_nav, "layout": {**_nav["layout"], "tracksClearOfNavCard": False}}, _lay, {"shown": True, "clearOfNavCard": False}, {"waypointAndTracks": 160, "routesChip": 420})
 assert _f == ["layout.tracksClearOfNavCard is False", "routesChip top 300 px is not its no-card place 420 px", "the scale bar's clearOfNavCard is False"], _f

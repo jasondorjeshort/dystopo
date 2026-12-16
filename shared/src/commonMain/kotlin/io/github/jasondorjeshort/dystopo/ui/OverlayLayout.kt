@@ -712,8 +712,8 @@ object OverlayLayout {
         return OverlayPlacement(out, r.buttons, entries, side, if (two) 2 else 1, stripRoom = if (entries > 0) ln.stripWidth else 0f)
     }
 
-    /** A lower column's line at a rung: the [rung], the [line] and the top it may reach up to. */
-    private class Choice(val rung: Rung, val line: Line, val top: Float)
+    /** A lower column's line at a rung: the [rung], the [line] and the top it may reach up to; T518: [x], its left edge (null: the column's). */
+    private class Choice(val rung: Rung, val line: Line, val top: Float, val x: Float? = null)
 
     /**
      * T239 (Layout B): the placement with the cards [OverlayCard.drawn] where their own code drew them
@@ -835,6 +835,8 @@ object OverlayLayout {
 
         // The lower columns at each rung.
         val lineW = if (side) columnLeft - safeL - EDGE * 2 else safeR - safeL - EDGE - STRIP_RESERVE
+        // T518: a navigation card at the start side: at the left edge, short of the window's middle, clear of the chips' column.
+        val startNav = nav?.takeIf { it.left <= xA + EDGE && it.right < (safeL + safeR) / 2 && !crossesRight(it) }
         fun reach(ln: Line) = xA + ln.reach()
         fun leftTop(ln: Line): Float {
             val right = reach(ln)
@@ -851,6 +853,13 @@ object OverlayLayout {
             if (!side && chips.isNotEmpty() && shortW > 0f && shortW < lineW) {
                 val ln = line(i, r, shortW)
                 if (ln.height < NO_FIT) leftTop(ln).let { t -> if (yb - ln.height >= t) return Choice(r, ln, t) }
+            }
+            // T518: a navigation card at the start side that leaves no room under it (a phone on its side): beside it.
+            if (startNav != null) {
+                val x0 = startNav.right + GAP
+                val ln = line(i, r, xA + lineW - x0)
+                val t = max(f.bodyTop, warning?.takeIf { it.left < x0 + ln.reach() && it.right > x0 }?.let { it.bottom + GAP } ?: 0f)
+                if (xA + lineW > x0 && ln.height < NO_FIT && yb - ln.height >= t) return Choice(r, ln, t, x0)
             }
             return null
         }
@@ -891,11 +900,12 @@ object OverlayLayout {
         }
         val ln = pick.line
         val leftWhy = if (stripPossible) REASON_ORDER else REASON_NO_ROOM
-        ln.bar?.let { b -> shown(OverlayIds.SCALE_BAR, OverlayRect(xA, yb - b.height, xA + b.width, yb)) }
+        val lx = pick.x ?: xA // T518: beside a start-side navigation card
+        ln.bar?.let { b -> shown(OverlayIds.SCALE_BAR, OverlayRect(lx, yb - b.height, lx + b.width, yb)) }
         if (i.scaleBar != null && ln.bar == null) hidden(OverlayIds.SCALE_BAR, leftWhy)
         var entries = 0
         ln.strip?.let { s ->
-            val x = xA + (ln.beside ?: 0f)
+            val x = lx + (ln.beside ?: 0f)
             val bottom = if (ln.beside != null || ln.bar == null) yb else yb - ln.bar.height - GAP
             val whole = pick.rung.entries == i.strip.size
             out += OverlayElement(OverlayIds.STRIP, OverlayRect(x, bottom - s.height, x + s.width, bottom), if (whole) OverlayState.SHOWN else OverlayState.COMPACT, if (whole) null else REASON_ENTRIES)

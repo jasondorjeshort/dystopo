@@ -525,6 +525,11 @@ class OverlayLayoutTest {
         val wide = OverlayLayout.place(side.copy(navigation = OverlayCard(200f, 150f, 70f, 700f, drawn = OverlayRect(50f, 90f, 750f, 230f))))
         assertTrue(wide[OverlayIds.TRACK_BAR]!!.rect!!.top >= 236f, "under a card that reaches it")
         assertEquals(emptyList(), wide.overlaps())
+        // T518: a card at the start side down to the map row: the scale bar's line stands beside it, not hidden.
+        val start = OverlayLayout.place(side.copy(navigation = OverlayCard(200f, 150f, 70f, 280f, drawn = OverlayRect(8f, 90f, 288f, 300f))))
+        val bar = start[OverlayIds.SCALE_BAR]!!.rect!!
+        assertTrue(bar.left >= 288f, "beside the card, not under it: $bar")
+        assertEquals(emptyList(), start.overlaps())
     }
 
     @Test

@@ -12387,6 +12387,7 @@ def ndt_part_back(dev, pid_before, wait_s=None, opener=None, pid_of=None, clock=
 # track deleted, the route cleared, the device's location given back, the part's build in front again (T516's wait).
 NL_SHARE_MIN, NL_SHARE_MAX, NL_MIN_DP = 0.35, 0.45, 280.0  # app/nav/NavCardSide.kt: SHARE, MAX_SHARE, MIN_DP
 NL_FIXES = 10  # the fixes along the line the camera must follow
+NL_ZOOM = 14  # the camera's zoom as navigation starts: the road and the line ahead legible in the frames
 NL_STEP_M = 60.0  # their spacing
 NL_OFF_DLAT = 0.0025  # the off-route fix: about 280 m north of the last one on the line (OFF ROUTE past 50 m for 10 s)
 NL_OFF_S = 30  # how long the step waits for the banner
@@ -12451,7 +12452,9 @@ def nav_landscape_faults(nav, layout, scalebar, before_tops, side="start"):
     for name, top in (before_tops or {}).items():
         if top is not None and (now.get(name) is None or abs(now[name] - top) > NL_CHIP_SLACK_PX):
             faults.append(f"{name} top {now.get(name)} px is not its no-card place {top} px")
-    if scalebar.get("shown") and scalebar.get("clearOfNavCard") is not True:
+    if not scalebar.get("shown"):  # beside the card (OverlayLayout's start-side line), not hidden under it
+        faults.append(f"the scale bar is hidden ({scalebar.get('hiddenBecause')!r}) beside a start-side card")
+    elif scalebar.get("clearOfNavCard") is not True:
         faults.append(f"the scale bar's clearOfNavCard is {scalebar.get('clearOfNavCard')!r}")
     return faults
 
@@ -12556,6 +12559,7 @@ def nav_landscape_step(dev, args):
         for _ in range(3):  # a fix at the start, so navigation starts there and the card has a state
             _nl_fix(srv, fixes[0])
             time.sleep(1.0)
+        srv.call("POST", f"/camera?lat={fixes[0][0]}&lon={fixes[0][1]}&zoom={NL_ZOOM}&bearing=0")  # close enough to see the road
         code, _s = srv.call("POST", "/nav/start?route=current", timeout=60)
         if code != 200:
             return fail(f"POST /nav/start?route=current {code} {str(_s)[:200]}", **out)
@@ -12607,10 +12611,12 @@ def nav_landscape_step(dev, args):
         shot("nav-landscape-portrait")
         # The free-tracking card on its side: navigation stopped, a track recording.
         srv.call("POST", "/nav/stop", timeout=60)
+        srv.call("POST", "/route/clear")  # no route card under the free card
         _nl_rotate(dev, 1)
         _nl_fix(srv, fixes[0])
         _, rec = srv.call("POST", "/tracks/record?activity=foot", timeout=60)
-        recorded = ((rec or {}).get("recording") or {}).get("id") or (rec or {}).get("id")
+        recorded = ((rec or {}).get("started") or (rec or {}).get("recording") or {}).get("id") or (rec or {}).get("id")
+        srv.call("POST", "/tracks/wayback?on=1", timeout=60)  # T252: the card is off until turned on for the recording
         free, deadline = None, time.time() + 20
         for at in fixes[:6]:
             _nl_fix(srv, at, speed=1.5)
