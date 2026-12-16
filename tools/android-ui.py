@@ -12347,7 +12347,10 @@ def route_grade_step(dev, args):
                 continue
             n = _rg_into_card(dev, "^" + re.escape(line) + "$")
             time.sleep(1.0)
-            out["frames"]["line" if mode == "hike" else "bike"] = dev.screencap("route-grade" if mode == "hike" else "route-grade-bike")[0]
+            if mode == "hike":
+                out["frames"]["line"] = dev.screencap("route-grade")[0]
+            else:
+                out["frames"]["bike"] = dev.screencap("route-grade-bike")[0]
             if not n:
                 errors.append(f"the {mode}'s card does not show {line!r}")
                 continue
