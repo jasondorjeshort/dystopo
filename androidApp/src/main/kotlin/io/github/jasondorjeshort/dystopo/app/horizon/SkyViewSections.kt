@@ -157,9 +157,9 @@ fun FlightsSection(f: HorizonData.Flights, havePosition: Boolean, selected: Stri
         SectionHead(HorizonText.FLIGHTS, pal) { HelpIcon(help) }
         val line = when {
             !havePosition -> HorizonText.FLIGHTS_NO_POSITION
-            f.list.isNotEmpty() -> HorizonText.flightsCount(f.list.size, f.range, units)
+            f.list.isNotEmpty() -> HorizonText.flightsCount(f.list.size, f.range, units, f.down) // T499: below you, looking down
             f.message != null -> f.message
-            else -> HorizonText.flightsNone(f.range, units)
+            else -> HorizonText.flightsNone(f.range, units, f.down)
         }
         BasicText(line, style = TextStyle(color = pal.ink, fontSize = 14.sp))
         // A feed that is offline, stopped or limited says so above the rows it still holds.

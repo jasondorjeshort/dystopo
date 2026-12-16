@@ -80,7 +80,8 @@ internal fun GroupList(selected: SettingsGroup?, onOpen: (SettingsGroup) -> Unit
 @Composable
 internal fun GroupPage(group: SettingsGroup, change: (SettingsRoutes.Parsed.Ok) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        for (row in SettingsLayout.rows(group)) RowContent(row, change)
+        // T503: each row in a column of its own that notes where it is, so a search hit's page can scroll to it.
+        for (row in SettingsLayout.rows(group)) Column(Modifier.searchRow(row), verticalArrangement = Arrangement.spacedBy(14.dp)) { RowContent(row, change) }
     }
 }
 
@@ -767,17 +768,17 @@ internal val SETTINGS_HELP: List<HelpText> = run {
     fun page(g: SettingsGroup): () -> Unit = { SettingsUi.open(g) }
     fun at(g: SettingsGroup, row: String) = "${Screens.SETTINGS} › ${g.title} › $row" // T115: groups are sections (Screens)
     listOf(
-        HelpText("settings.sources", "Server", at(SettingsGroup.DATA, Screens.SOURCES), show = page(SettingsGroup.DATA)) {
+        HelpText("settings.sources", "Server", at(SettingsGroup.DATA, Screens.SOURCES), show = page(SettingsGroup.DATA), keywords = listOf("offline", "online", "download")) { // T503: keywords
             "A Dystopo server (your own computer, or one you trust) sends map tiles where no offline map covers the view, " +
                 "offline maps to download, and Download the map around me. Test checks an address; Save keeps it. Plain http " +
                 "works only on your home network, https anywhere. With no server, the phone reads the public sources itself."
         },
-        HelpText("settings.units", "Units", at(SettingsGroup.DISPLAY, "Units"), show = page(SettingsGroup.DISPLAY)) { units ->
+        HelpText("settings.units", "Units", at(SettingsGroup.DISPLAY, "Units"), show = page(SettingsGroup.DISPLAY), keywords = listOf("feet", "miles", "metres", "meters", "kilometres", "imperial", "metric")) { units -> // T503: keywords
             "Feet or metres for elevations and contours everywhere in the app; long distances read in " +
                 "${if (units == ContourUnits.FEET) "miles" else "kilometres"}. Until you choose, the units come from the " +
                 "region of your first map or GPS fix, and they do not change when you travel."
         },
-        HelpText("settings.textSize", "Text size", at(SettingsGroup.DISPLAY, "Text size"), show = page(SettingsGroup.DISPLAY)) {
+        HelpText("settings.textSize", "Text size", at(SettingsGroup.DISPLAY, "Text size"), show = page(SettingsGroup.DISPLAY), keywords = listOf("font", "larger", "bigger", "smaller")) { // T503: keywords
             "Makes the map's labels and markers larger or smaller. Menus and sheets follow the phone's own font size " +
                 "setting instead."
         },
@@ -793,7 +794,7 @@ internal val SETTINGS_HELP: List<HelpText> = run {
         },
         // end T282
         // T307
-        HelpText("settings.gnssStatus", io.github.jasondorjeshort.dystopo.app.gnss.GnssText.TITLE, at(SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.gnss.GnssText.TITLE), show = page(SettingsGroup.NAVIGATION)) {
+        HelpText("settings.gnssStatus", io.github.jasondorjeshort.dystopo.app.gnss.GnssText.TITLE, at(SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.gnss.GnssText.TITLE), show = page(SettingsGroup.NAVIGATION), keywords = listOf("GPS", "satellites", "GNSS", "signal")) { // T503: keywords
             "The sky around you on one plot with the land's skyline: the named peaks on it, the sun's path today with when it " +
                 "goes behind the terrain, and the satellites your phone hears. Check my GPS there says whether the GPS looks healthy."
         },
@@ -807,7 +808,7 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             io.github.jasondorjeshort.dystopo.app.horizon.HorizonText.skyRangeHelp(units)
         },
         // end T312
-        HelpText("settings.navSpeech", "Spoken directions", at(SettingsGroup.NAVIGATION, "Navigation: Spoken directions"), show = page(SettingsGroup.NAVIGATION)) { units ->
+        HelpText("settings.navSpeech", "Spoken directions", at(SettingsGroup.NAVIGATION, "Navigation: Spoken directions"), show = page(SettingsGroup.NAVIGATION), keywords = listOf("voice", "audio", "aloud")) { units -> // T503: keywords
             "While you navigate a route, the phone says each turn aloud once, as the card shows it, with the distance " +
                 "in your units: \"In ${if (units == ContourUnits.FEET) "500 ft" else "150 m"}, turn left onto the trail\". Other audio is turned down while it speaks. It " +
                 "uses the phone's own text-to-speech voice, which works with no signal once it is installed."
@@ -844,7 +845,7 @@ internal val SETTINGS_HELP: List<HelpText> = run {
                 "the height. Long-press a summit or pass you stand on to set it from the map."
         },
         // end T197
-        HelpText("settings.syncStatus", "Sync status", at(SettingsGroup.SYNC, "Sync status"), show = page(SettingsGroup.SYNC)) {
+        HelpText("settings.syncStatus", "Sync status", at(SettingsGroup.SYNC, "Sync status"), show = page(SettingsGroup.SYNC), keywords = listOf("backup")) { // T503: keywords
             "Tracks, waypoints, routes and your settings sync with your server when one is set, and with the phones " +
                 "you share with. This shows when the last sync ran, what it sent and received, and what is still waiting."
         },
@@ -886,7 +887,7 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             "When on, the recording holds by itself while you stand still and goes on when you move again, so a stop at a " +
                 "light or a long lunch adds no wandering points. The pause is kept in the track as a gap."
         },
-        HelpText("settings.trackFallback", "Network location", at(SettingsGroup.NAVIGATION, "Recording: Network location"), show = page(SettingsGroup.NAVIGATION)) {
+        HelpText("settings.trackFallback", "Network location", at(SettingsGroup.NAVIGATION, "Recording: Network location"), show = page(SettingsGroup.NAVIGATION), keywords = listOf("GPS", "Wi-Fi", "cell towers")) { // T503: keywords
             "When the GPS goes quiet, in a building or a deep valley, the phone's rough position from mobile networks and " +
                 "Wi-Fi is recorded instead, marked as less accurate, until the GPS answers again. Off leaves a gap instead."
         },
@@ -894,7 +895,7 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             "How often a point is recorded. Every second follows each bend; a longer interval makes smaller tracks for long " +
                 "drives or flights. It saves little battery, since the GPS stays on either way."
         },
-        HelpText("settings.trackBattery", "Battery", at(SettingsGroup.NAVIGATION, "Recording: Battery"), show = page(SettingsGroup.NAVIGATION)) {
+        HelpText("settings.trackBattery", "Battery", at(SettingsGroup.NAVIGATION, "Recording: Battery"), show = page(SettingsGroup.NAVIGATION), keywords = listOf("battery saver", "power", "optimisation", "optimization", "background")) { // T503: keywords
             "Android may stop an app working with the screen off to save battery. In the list this opens, choose Dystopo and " +
                 "allow it unrestricted battery use. Some phones also have their own setting for sleeping apps under Battery or Apps."
         },
@@ -915,7 +916,7 @@ internal val SETTINGS_HELP: List<HelpText> = run {
                 "first when the bar is short of room. Degrees are from true north; Magnetic counts from magnetic north, marked " +
                 "M (T where the magnetic model has no answer). It holds the last direction while you stand still."
         },
-        HelpText("settings.readoutElevation", "Elevation", at(SettingsGroup.NAVIGATION, "Readout: Elevation"), show = page(SettingsGroup.NAVIGATION)) {
+        HelpText("settings.readoutElevation", "Elevation", at(SettingsGroup.NAVIGATION, "Readout: Elevation"), show = page(SettingsGroup.NAVIGATION), keywords = listOf("altitude", "height")) { // T503: keywords
             "Your height above sea level, from the GPS, the elevation map on foot, and the barometer when the phone has one. " +
                 "± shows how far off it may be. The GPS alone can be off by tens of metres in a canyon."
         },
@@ -926,14 +927,14 @@ internal val SETTINGS_HELP: List<HelpText> = run {
                 "arrow while a track records, whether or not the elevation uses it. These go first when the bar is short of room."
         },
         // end T257
-        HelpText("settings.readoutBarometer", "Barometer", at(SettingsGroup.NAVIGATION, "Readout: Barometer"), show = page(SettingsGroup.NAVIGATION)) { units ->
+        HelpText("settings.readoutBarometer", "Barometer", at(SettingsGroup.NAVIGATION, "Readout: Barometer"), show = page(SettingsGroup.NAVIGATION), keywords = listOf("altimeter", "air pressure")) { units -> // T503: keywords
             "Air pressure falls about ${pressurePerClimb(AppSettings.pressureUnit, units)} you climb. Automatic uses the " + // T337: in the pressure unit
                 "barometer on foot, by bike and by boat, not in a car, train or aircraft, and drops it at once while it disagrees " +
                 "with the GPS. Always uses it whatever you do: in a pressurised cabin it is wrong by design. Never uses the GPS " +
                 "and the elevation map."
         },
         // T176: the position button's rows.
-        HelpText("settings.mapControls", "Position button", at(SettingsGroup.MAP, "Position button"), show = page(SettingsGroup.MAP)) {
+        HelpText("settings.mapControls", "Position button", at(SettingsGroup.MAP, "Position button"), show = page(SettingsGroup.MAP), keywords = listOf("my location", "recenter", "locate")) { // T503: keywords
             "A tap on the position button brings the map onto you and zooms in. With one button, a tap on a map already on " +
                 "you turns it to face the way you point and back. Two buttons put that on its own button; three add a lock. " +
                 "With one or two, a long press locks the orientation."
@@ -942,7 +943,7 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             "The zoom level a tap on the position button brings the map to: 14 shows trails and contours around you. " +
                 "A map you zoomed in closer stays as it is, and the map keeps its own zoom while you navigate a route."
         },
-        HelpText("settings.orientationLock", "Keep north up", at(SettingsGroup.MAP, "Keep north up"), show = page(SettingsGroup.MAP)) {
+        HelpText("settings.orientationLock", "Keep north up", at(SettingsGroup.MAP, "Keep north up"), show = page(SettingsGroup.MAP), keywords = listOf("rotate", "rotation", "compass")) { // T503: keywords
             "Keeps the map the way you set it, north up unless you chose heading up: two-finger turns no longer rotate it, and " +
                 "a tap on the position button no longer turns it. The orientation button still changes it; a padlock shows the lock."
         },

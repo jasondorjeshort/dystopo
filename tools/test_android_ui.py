@@ -1289,6 +1289,21 @@ assert len(ui.one_x_pressed(60.0, None, {"fovDeg": 40.0})) == 1 and len(ui.one_x
 print("test_android_ui (T500): ok")
 # end T500
 
+# T503: the settings-search step in the map half, and its check of `GET /settings/search?q=gps`: title, keyword, body in order.
+assert "settings-search" in ui.feature_half("map") and "settings-search" in ui.REBOOT_BEFORE_STEPS
+assert ui.FEATURE_STEPS.index("settings-search") == ui.FEATURE_STEPS.index("settings-from-views") + 1
+_sj = {"query": "gps", "count": 4, "hits": [{"id": "row:navStale", "field": "title"}, {"id": "row:gnssStatus", "field": "title"},
+                                            {"id": "row:trackFallback", "field": "keyword"}, {"id": "row:skyPlot", "field": "body"}]}
+assert ui.settings_search_faults(_sj) == [], ui.settings_search_faults(_sj)
+_sj2 = dict(_sj, hits=[_sj["hits"][2], _sj["hits"][0], _sj["hits"][1], _sj["hits"][3]])  # a keyword hit before a title hit
+assert any("not title, then keyword" in f for f in ui.settings_search_faults(_sj2)), ui.settings_search_faults(_sj2)
+assert any("no body hit" in f for f in ui.settings_search_faults(dict(_sj, count=3, hits=_sj["hits"][:3])))
+assert any("row:trackFallback is not a keyword hit" in f for f in ui.settings_search_faults(dict(_sj, hits=_sj["hits"][:2] + [dict(_sj["hits"][2], field="body"), _sj["hits"][3]])))
+assert any("count" in f for f in ui.settings_search_faults(dict(_sj, count=5)))
+assert ui.settings_search_faults({"query": "gps", "hits": []}) == ["no hits for 'gps'"]
+print("test_android_ui (T503): ok")
+# end T503
+
 # T511: the stall's evidence (network download-killed, update wrong-checksum): the host's netstat lines for the part's ports,
 # the files saved with a guest that answers and one that does not, the proxy's per-connection counts, the mock's sent bytes.
 _ns = """
@@ -1502,3 +1517,49 @@ class _ResetSock(_HeldSock):
 assert ui.linger_until_closed(_ResetSock(), 10)["ended"] == "reset"
 print("test_android_ui (T511): ok")
 # end T511
+
+
+# T499: the horizon-down step's look-down part: its synthetic replay, the flights' check against GET /horizon, the sun's pin.
+_rep = json.loads(ui.below_replay())
+_ac = _rep["frames"][0]["ac"]
+assert [a["hex"] for a in _ac] == [a["hex"] for a in ui.BELOW_AIRCRAFT] and _rep["loopS"] == 0
+assert all(abs(a["alt_geom"] * 0.3048 - b["altM"]) < 0.2 for a, b in zip(_ac, ui.BELOW_AIRCRAFT)), _ac  # feet, as the feed sends
+assert all(len(a["flight"]) == 8 for a in _ac)
+_lat, _lon, _alt = ui.BELOW_FIX
+assert -121.86 <= _lon <= -121.66 and 46.78 <= _lat <= 46.93 and _alt == 5000  # inside areas.json's rainier box
+_good = {"flights": {"down": True, "aircraft": [
+    {"hex": "c0ffb1", "elevationDeg": -18.4, "hidden": False}, {"hex": "c0ffb2", "elevationDeg": -8.5, "hidden": True}]}}
+assert ui.below_flights_faults(_good) == []
+assert len(ui.below_flights_faults({"flights": {**_good["flights"], "down": None}})) == 1  # not reported looking down
+_bad = json.loads(json.dumps(_good))
+_bad["flights"]["aircraft"][1]["hidden"] = False  # the one past the summit drawn solid
+_bad["flights"]["aircraft"].append({"hex": "c0ffb3", "elevationDeg": 3.0, "hidden": False})  # the one above listed
+assert len(ui.below_flights_faults(_bad)) == 2, ui.below_flights_faults(_bad)
+assert len(ui.below_flights_faults({"flights": {"down": True, "aircraft": []}})) == 2  # neither below listed
+assert ui.below_flights_faults({"flights": None}) and ui.below_flights_faults(None)
+assert ui.below_sun_at(1_765_840_000_000, 8) == "2025-12-15T23:14:40Z", ui.below_sun_at(1_765_840_000_000, 8)
+assert ui.HORIZON_REASON_UP == "Satellites show only when looking up."  # HorizonPlace.UP_ONLY, as LookDownTest pins it
+print("test_android_ui (T499): ok")
+# end T499
+
+# T505: the open-with step in the map half, before which the sweep may reboot (it cold-starts the debug build), and its check of
+# one `GET /openwith` answer per kind.
+assert "open-with" in ui.feature_half("map") and "open-with" in ui.REBOOT_BEFORE_STEPS
+assert ui.FEATURE_STEPS.index("open-with") == ui.FEATURE_STEPS.index("around-held") + 1
+_ow = {"last": {"n": 1, "action": "view", "kind": "gpx", "name": ui.OPEN_WITH_GPX, "line": None,
+                "result": {"imported": ["r1"], "message": ui.OPEN_WITH_ADDED}}}
+assert ui.open_with_faults(_ow, "gpx", "view", ui.OPEN_WITH_GPX) == []
+assert any("action 'view', not 'send'" in f for f in ui.open_with_faults(_ow, "gpx", "send", ui.OPEN_WITH_GPX))
+_ow2 = {"last": dict(_ow["last"], result={"imported": [], "message": "Already added"}, line="Already added")}
+assert len(ui.open_with_faults(_ow2, "gpx", "view", ui.OPEN_WITH_GPX)) == 2, ui.open_with_faults(_ow2, "gpx", "view", ui.OPEN_WITH_GPX)
+_owp = {"last": {"n": 3, "action": "view", "kind": "pack", "name": ui.OPEN_WITH_PACK, "import": "started", "line": None},
+        "packImport": {"state": "done", "name": ui.OPEN_WITH_PACK_NAME}, "offlineMapsOpen": True}
+assert ui.open_with_faults(_owp, "pack", "view", ui.OPEN_WITH_PACK) == []
+assert any("not done" in f for f in ui.open_with_faults(dict(_owp, packImport={"state": "failed", "error": "x"}), "pack", "view", ui.OPEN_WITH_PACK))
+assert any("Offline maps" in f for f in ui.open_with_faults(dict(_owp, offlineMapsOpen=False), "pack", "view", ui.OPEN_WITH_PACK))
+_owu = {"last": {"n": 4, "action": "view", "kind": "unsupported", "name": ui.OPEN_WITH_TEXT, "line": ui.OPEN_WITH_UNSUPPORTED}}
+assert ui.open_with_faults(_owu, "unsupported", "view", ui.OPEN_WITH_TEXT) == []
+assert any("the line is" in f for f in ui.open_with_faults({"last": dict(_owu["last"], line=None)}, "unsupported", "view", ui.OPEN_WITH_TEXT))
+assert any("kind" in f for f in ui.open_with_faults({}, "gpx", "view", ui.OPEN_WITH_GPX))
+print("test_android_ui (T505): ok")
+# end T505

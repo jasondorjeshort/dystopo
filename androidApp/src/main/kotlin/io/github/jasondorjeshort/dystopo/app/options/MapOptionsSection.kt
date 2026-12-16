@@ -418,7 +418,7 @@ internal val MAP_OPTIONS_HELP: List<HelpText> = run {
                 "the named peaks in view. Long-press the map for the same from any point. It uses the offline elevation " +
                 "data; past its edge the ground is hatched."
         },
-        HelpText("map.contours", "Contours", "$place › Contours", show = show) {
+        HelpText("map.contours", "Contours", "$place › Contours", show = show, keywords = listOf("elevation lines", "topographic")) { // T503: keywords
             "Lines of equal elevation, in your units. Auto picks the interval from the zoom. A fixed interval applies " +
                 "from map zoom ${MapOptions.FIXED_INTERVAL_FROM_ZOOM} in; zoomed out, coarser lines keep the map readable. " +
                 "The thicker index lines carry the elevation labels."
@@ -442,7 +442,7 @@ internal val MAP_OPTIONS_HELP: List<HelpText> = run {
                 "a gate by its number whether this is on or off. An offline map made before gates were added has " +
                 "none until it is updated. A wrong or missing number is fixed in the map data, not in this app."
         },
-        HelpText("map.night", "Night", "$place › Night", show = show) {
+        HelpText("map.night", "Night", "$place › Night", show = show, keywords = listOf("dark mode", "dark")) { // T503: keywords
             "A dark map for use in the dark: a dark base with dimmed relief, easier on your eyes than a bright screen."
         },
         HelpText("map.scaleBar", "Scale bar", "$place › Scale bar: Both units", show = show) {

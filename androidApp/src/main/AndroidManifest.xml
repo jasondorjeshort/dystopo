@@ -72,6 +72,35 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dystopo" android:host="share" />
             </intent-filter>
+            <!-- T505: Open with Dystopo (OpenWith.kt; the owner, 2026-12-13: "GPX, packs + generic"): a GPX file or a map pack
+                 tapped in another app, or sent from a share sheet (EXTRA_STREAM). GPX's type and its common mislabels, the pack's,
+                 and the generic types many apps send instead; OpenWith tells the file by its first bytes, its name, then its type,
+                 and says a line for anything else. The same list as OpenWithRule.TYPES (OpenWithTest holds them together). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/gpx+xml" />
+                <data android:mimeType="application/gpx" />
+                <data android:mimeType="application/x-gpx+xml" />
+                <data android:mimeType="application/x-gpx" />
+                <data android:mimeType="application/vnd.pmtiles" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="text/xml" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gpx+xml" />
+                <data android:mimeType="application/gpx" />
+                <data android:mimeType="application/x-gpx+xml" />
+                <data android:mimeType="application/x-gpx" />
+                <data android:mimeType="application/vnd.pmtiles" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="text/xml" />
+            </intent-filter>
         </activity>
         <activity android:name=".about.AboutActivity" android:exported="false" />
         <service

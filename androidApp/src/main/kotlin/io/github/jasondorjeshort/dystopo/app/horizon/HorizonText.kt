@@ -124,23 +124,27 @@ object HorizonText {
     private val overheadDeg get() = Math.round(io.github.jasondorjeshort.dystopo.horizon.HorizonFlights.OVERHEAD_DEG)
 
     fun skyRangeHelp(units: ContourUnits) =
-        "Which flights the Horizon view shows while Flight tracking is on. Overhead: only those more than ${overheadDeg}° up. " +
-            "Near: those within ${near(units)} of you. All: every flight the feed reports around you."
+        "Which flights the Horizon view shows while Flight tracking is on. Overhead: only those more than ${overheadDeg}° up " +
+            "(looking down, more than ${overheadDeg}° below). Near: those within ${near(units)} of you. All: every flight the feed reports around you."
 
-    /** "3 flights in the air around you, closest first."; with Overhead or Near the range in place of "in the air around you". */
-    fun flightsCount(n: Int, range: io.github.jasondorjeshort.dystopo.horizon.SkyRange, units: ContourUnits): String {
+    /**
+     * "3 flights in the air around you, closest first."; with Overhead or Near the range in place of "in the air around you".
+     * T499: looking down ([down]) the layer holds the flights below you: "3 flights below you, closest first.", "... straight
+     * below (more than 45° down) ...", "... below you within 50 km ...".
+     */
+    fun flightsCount(n: Int, range: io.github.jasondorjeshort.dystopo.horizon.SkyRange, units: ContourUnits, down: Boolean = false): String {
         val what = "$n ${if (n == 1) "flight" else "flights"}"
         return when (range) {
-            io.github.jasondorjeshort.dystopo.horizon.SkyRange.OVERHEAD -> "$what overhead (above ${overheadDeg}°), closest first."
-            io.github.jasondorjeshort.dystopo.horizon.SkyRange.NEAR -> "$what within ${near(units)}, closest first."
-            io.github.jasondorjeshort.dystopo.horizon.SkyRange.ALL -> "$what in the air around you, closest first."
+            io.github.jasondorjeshort.dystopo.horizon.SkyRange.OVERHEAD -> if (down) "$what straight below (more than ${overheadDeg}° down), closest first." else "$what overhead (above ${overheadDeg}°), closest first."
+            io.github.jasondorjeshort.dystopo.horizon.SkyRange.NEAR -> if (down) "$what below you within ${near(units)}, closest first." else "$what within ${near(units)}, closest first."
+            io.github.jasondorjeshort.dystopo.horizon.SkyRange.ALL -> if (down) "$what below you, closest first." else "$what in the air around you, closest first."
         }
     }
 
-    fun flightsNone(range: io.github.jasondorjeshort.dystopo.horizon.SkyRange, units: ContourUnits): String = when (range) {
-        io.github.jasondorjeshort.dystopo.horizon.SkyRange.OVERHEAD -> "No flight overhead now (above ${overheadDeg}°)."
-        io.github.jasondorjeshort.dystopo.horizon.SkyRange.NEAR -> "No flight within ${near(units)} now."
-        io.github.jasondorjeshort.dystopo.horizon.SkyRange.ALL -> "No flight in the air around you now."
+    fun flightsNone(range: io.github.jasondorjeshort.dystopo.horizon.SkyRange, units: ContourUnits, down: Boolean = false): String = when (range) {
+        io.github.jasondorjeshort.dystopo.horizon.SkyRange.OVERHEAD -> if (down) "No flight straight below now (more than ${overheadDeg}° down)." else "No flight overhead now (above ${overheadDeg}°)."
+        io.github.jasondorjeshort.dystopo.horizon.SkyRange.NEAR -> if (down) "No flight below you within ${near(units)} now." else "No flight within ${near(units)} now."
+        io.github.jasondorjeshort.dystopo.horizon.SkyRange.ALL -> if (down) "No flight below you now." else "No flight in the air around you now."
     }
 
     /** A row's second line: "12.4 mi · NE 45° · 11° up · 35,000 ft", then "behind the terrain" or the stale age. */
@@ -170,8 +174,8 @@ object HorizonText {
     /** The long-press card's action, beside "What can I see from here". */
     const val SKY_FROM_HERE = "Sky from here"
     const val BACK = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.BACK
-    /** Under the toggles at a chosen point, where Satellites and Flights are disabled. */
-    const val MOVED_LAYERS = "Satellites and flights show only at your location."
+    /** Under the toggles at a chosen point, where Satellites and Flights are disabled (T499: shared, a muted button's reason too). */
+    const val MOVED_LAYERS = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.HERE_ONLY
     /** T321: a picked peak's action: the view moves to stand on the peak. */
     const val VIEW_FROM_HERE = "View from here"
     /** The place line's label for screen readers, before its text ("Horizon from: At Mount Rainier, ..."). */
@@ -193,6 +197,14 @@ object HorizonText {
     const val LOOK_NO_ALTITUDE = "No altitude from the GPS yet: looking down from eye height."
     const val LOOK_FROM_GROUND = "Looking down from eye height: the centre is straight down."
     const val LOOK_WORKING = "Working out the land below..."
+
+    // ---- T499: the sun looking down ----
+
+    /** T499: looking down with the Sun layer on and the sun at or above the level (it is not drawn on the flipped plot). */
+    const val SUN_ABOVE = "The sun is above you: see Looking up."
+
+    /** T499: looking down with the sun drawn below the level: "The sun is 2.1° below the level, toward SW." */
+    fun sunBelowLevel(altDeg: Double, azDeg: Double): String = "The sun is ${angle(-altDeg)}° below the level, toward ${GnssText.compassPoint(azDeg)}."
 
     /** T424: drawn in the plot's centre when the sweep found no land to draw (the terrain line says why). */
     const val NO_LAND = "No land data here"

@@ -3667,8 +3667,8 @@ def part_horizonflights(args):
 # half starts with install-map, and every other step is in exactly one half (a new step named in neither FEATURES_SKY nor
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
-                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "refresh-limit", "around-held", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x")  # T497; T500
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x")  # T497: panorama-camera; T500: panorama-1x
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "open-with")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T505
 
 
 def feature_half(half):
@@ -3974,11 +3974,13 @@ def part_features(args):
                      ("cells-resume", lambda: cells_resume_step(dev, args)),  # T443b
                      ("volume-zoom", lambda: volume_zoom_step(dev, args)),  # T471
                      ("settings-from-views", lambda: settings_from_views_step(dev, args)),  # T470
+                     ("settings-search", lambda: settings_search_step(dev, args)),  # T503
                      ("refresh-limit", lambda: refresh_limit_step(dev)),  # T443d
                      ("around-held", lambda: around_held_step(dev, args)),  # T475
+                     ("open-with", lambda: open_with_step(dev, args)),  # T505
                      ("drive", lambda: drive_step(dev, args)),
                      ("horizon", lambda: horizon_step(dev)),
-                     ("horizon-down", lambda: horizon_down_step(dev)),  # T408
+                     ("horizon-down", lambda: horizon_down_step_t499(dev, args)),  # T408; T499: the debug build's part after it
                      ("panorama", lambda: panorama_step(dev)),  # T326
                      ("panorama-list", lambda: panorama_list_step(dev)),  # T344
                      ("flights", lambda: flights_step(dev)),  # T311: flights
@@ -11081,6 +11083,181 @@ def wait_download_step(dev, srv, area, name, out):
 # end T489
 
 
+# T503
+# --- features: search in Settings (the idea of 2026-12-11) ------------------------------------------------------------------
+SEARCH_BOX = "^Search settings$"  # SettingsScreen.kt SEARCH_PLACEHOLDER: the box's description
+SEARCH_KEYWORD_HIT = "row:trackFallback"  # "Recording: Network location": found for "gps" by its keyword
+SEARCH_TITLE_HIT = "row:navStale"  # "Navigation: GPS fix stale after": found by its title
+SEARCH_OPEN_HIT = ("row:trackFallback", "Recording: Network location")  # the keyword hit, its row mid-page: scrolled to the top
+
+
+class _SearchStop(Exception):
+    """T503: the settings-search step stops early (the reason is in its errors)."""
+
+
+def settings_search_faults(j, title_id=SEARCH_TITLE_HIT, keyword_id=SEARCH_KEYWORD_HIT):
+    """T503, pure (test_android_ui.py): the faults of one `GET /settings/search?q=gps` answer [j]: the hits ordered title, then
+    keyword, then body, with each kind there; [title_id] among the title hits and [keyword_id] among the keyword hits. A list."""
+    hits = (j or {}).get("hits") or []
+    if not hits:
+        return [f"no hits for {(j or {}).get('query')!r}"]
+    faults = []
+    order = {"title": 0, "keyword": 1, "body": 2}
+    ranks = [order.get(h.get("field"), 9) for h in hits]
+    if ranks != sorted(ranks):
+        faults.append(f"the hits are not title, then keyword, then body: {[h.get('field') for h in hits]}")
+    for kind in order:
+        if kind not in {h.get("field") for h in hits}:
+            faults.append(f"no {kind} hit")
+    by_id = {h.get("id"): h.get("field") for h in hits}
+    if by_id.get(title_id) != "title":
+        faults.append(f"{title_id} is not a title hit ({by_id.get(title_id)})")
+    if by_id.get(keyword_id) != "keyword":
+        faults.append(f"{keyword_id} is not a keyword hit ({by_id.get(keyword_id)})")
+    if (j or {}).get("count") != len(hits):
+        faults.append(f"count {(j or {}).get('count')} is not the {len(hits)} hits")
+    return faults
+
+
+def settings_search_step(dev, args):
+    """T503 (the idea of 2026-12-11): on the debug build at Paradise z13. `GET /settings/search?q=gps` answers its hits title,
+    then keyword, then body (`navStale` by title, Network location by its keyword GPS; `query` in the result), and in feet
+    "miles" finds Spoken water's body ("3 mi") while in metres it does not. Then the screen: Settings opened from the map shows
+    the box atop the list of groups (frame `settings-search-box`); a tap on it and "gps" typed (`input text`, the keyboard's
+    Enter closing the keyboard) list the hits in place of the groups, the box's state matching the route's hits (frame
+    `settings-search-hits`); a tap on Recording: Network location (its keyword hit) opens Navigation and tracking scrolled to that
+    row, near the top of the page (`opened`: scrolled by row, on screen; frame `settings-search-opened`; a row near a page's end
+    stops where the page ends, `scrollPx` equal to `maxScrollPx`, as the Horizon view's does). Back shows the hits again, Back empties
+    the box, Back closes Settings. Last `POST /settings/search/open?id=map.night` opens Map options scrolled to Night's
+    question mark (`by` icon). Always after: Settings closed, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads Settings' search through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    uri = f"'dystopo://map?lat={lat}&lon={lon}&z=13'"
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out, frames = [], {}, {}
+
+    def back():
+        dev.shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
+    def box_state():
+        _, j = srv.call("GET", "/settings/search")
+        _, lay = srv.call("GET", "/settings/layout")
+        j, lay = j or {}, lay or {}
+        return {**(j.get("box") or {}), "group": (lay or {}).get("group"), "open": (lay or {}).get("open"), "opened": j.get("opened")}
+
+    def shot(name):
+        frames[name] = dev.screencap(name)[0]
+
+    try:
+        time.sleep(3)
+        srv.call("POST", "/settings/ui?open=0")
+        # 1. The route: its hits in order, and units that match their words.
+        code, j = srv.call("GET", "/settings/search?q=gps")
+        j = j or {}
+        out["route"] = {"code": code, "query": j.get("query"), "units": j.get("units"), "entries": j.get("entries"), "count": j.get("count"),
+                        "first": (j.get("hits") or [])[:4], "fields": [h.get("field") for h in j.get("hits") or []]}
+        errors += [f"GET /settings/search?q=gps: {f}" for f in settings_search_faults(j)]
+        want_ids = [h.get("id") for h in j.get("hits") or []]
+        _, ft = srv.call("GET", "/settings/search?q=miles&units=ft")
+        _, me = srv.call("GET", "/settings/search?q=miles&units=m")
+        water = {u: next((h.get("field") for h in (r or {}).get("hits") or [] if h.get("id") == "row:waterSpoken"), None) for u, r in (("ft", ft), ("m", me))}
+        out["units"] = water
+        if water != {"ft": "body", "m": None}:
+            errors.append(f"'miles' should find Spoken water's body in feet only: {water}")
+        # 2. The box atop the list.
+        srv.call("POST", "/settings/open?group=list&origin=map")
+        n, nodes = dev.wait_for(SEARCH_BOX, 10)
+        first_group = dev.find("^Data and storage$", nodes)
+        out["box"] = {"bounds": n and n["bounds"], "firstGroup": first_group and first_group["bounds"]}
+        shot("settings-search-box")
+        if not n or not first_group or n["bounds"][3] > first_group["bounds"][1]:
+            errors.append(f"no search box above the list of groups: {out['box']}")
+            raise _SearchStop
+        # 3. Typed in: the hits in place of the groups.
+        dev.tap(n)
+        time.sleep(1.0)
+        dev.shell("input", "text", "gps")
+        time.sleep(1.0)
+        dev.shell("input", "keyevent", "KEYCODE_ENTER")  # the keyboard's search key: closes the keyboard
+        time.sleep(1.5)
+        out["keyboardAfterEnter"] = "mInputShown=true" in dev.shell("dumpsys", "input_method", check_ok=False)
+        if out["keyboardAfterEnter"]:
+            back()  # the keyboard took Enter as a key of its own: Back closes it (and only it)
+        st = out["typed"] = box_state()
+        nodes = dev.nodes()
+        texts = dev.texts(nodes)
+        out["typed"]["groupsShown"] = "Data and storage" in texts
+        shot("settings-search-hits")
+        if st.get("query") != "gps" or st.get("shown") != want_ids:
+            errors.append(f"the box's hits ({st.get('query')!r}: {st.get('shown')}) are not the route's ({want_ids})")
+        if "Navigation: GPS fix stale after" not in texts or out["typed"]["groupsShown"]:
+            errors.append(f"the hit list does not show in place of the groups: {texts[:20]}")
+        # 4. A tap on the Horizon view's hit: its page, scrolled to the row.
+        hit = next((h for h in j.get("hits") or [] if h.get("id") == SEARCH_OPEN_HIT[0]), {})
+        out["tapped"] = hit
+        target = dev.find("^" + re.escape(hit.get("title") or SEARCH_OPEN_HIT[1]) + "$", nodes)
+        if not target:
+            errors.append(f"no hit {hit.get('title')!r} on screen to tap")
+            raise _SearchStop
+        dev.tap(target)
+        time.sleep(2.5)
+        st = out["opened"] = box_state()
+        op = st.get("opened") or {}
+        _w, h, _d = screen(dev)
+        nodes = dev.nodes()
+        row = next((x for x in nodes if x["text"] == SEARCH_OPEN_HIT[1] and x["bounds"]), None)
+        out["opened"]["rowBounds"] = row and row["bounds"]
+        shot("settings-search-opened")
+        if st.get("group") != "navigation" or not op.get("scrolled") or op.get("by") != "row" or not op.get("onScreen") or not op.get("scrollPx"):
+            errors.append(f"the hit did not open Navigation and tracking scrolled to its row: {st}")
+        at_end = bool(op.get("maxScrollPx")) and op.get("scrollPx") == op.get("maxScrollPx")
+        if not row or (row["bounds"][1] > h * 0.4 and not at_end):
+            errors.append(f"the row is not near the page's top: {out['opened']['rowBounds']} on a {h} px screen")
+        # 5. Back: the hits, the empty box, closed.
+        back()
+        out["back1"] = b1 = box_state()
+        back()
+        out["back2"] = b2 = box_state()
+        back()
+        out["back3"] = b3 = box_state()
+        if not (b1.get("open") and b1.get("group") is None and b1.get("query") == "gps"):
+            errors.append(f"Back from the page did not show the hits: {b1}")
+        if not (b2.get("open") and b2.get("query") == ""):
+            errors.append(f"Back on the hits did not empty the box: {b2}")
+        if b3.get("open") is not False:
+            errors.append(f"Back on the list did not close Settings: {b3}")
+        # 6. A Map options row by its question mark.
+        _, nj = srv.call("POST", "/settings/search/open?id=map.night")
+        op = out["night"] = (nj or {}).get("opened") or {}
+        if not (op.get("group") == "map" and op.get("scrolled") and op.get("by") == "icon" and op.get("onScreen")):
+            errors.append(f"POST /settings/search/open?id=map.night did not scroll Map options to Night's question mark: {op}")
+    except _SearchStop:
+        pass
+    finally:
+        try:
+            srv.call("POST", "/settings/ui?open=0")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] settings-search cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("settings-search-hits"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T503
+
+
 # T511
 # --- network and update: what the host and the guest held at a stall ------------------------------------------------------
 # The network part's download-killed (0.0 MB in 120 s) and the update part's wrong-checksum ("unexpected end of stream" from
@@ -11185,6 +11362,418 @@ def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
     return {"ended": ended, "seconds": round(clock() - t0, 1)}
 # end T511
 
+
+# T499
+# --- features-sky: flights and the sun below you, and a muted button says why (the idea of 2026-12-07) ----------------------
+HORIZON_REASON_UP = "Satellites show only when looking up."  # HorizonPlace.UP_ONLY
+HORIZON_REASON_HERE = "Satellites and flights show only at your location."  # HorizonPlace.HERE_ONLY
+SATELLITES_MUTED = "^Satellites$"  # a muted toggle: no tick
+# 6 km west of Mount Rainier's summit (a public place, inside areas.json's rainier box) at 5,000 m: the summit stands between
+# the eye and the low aircraft to its east. The summit is the chosen point for the reasons.
+BELOW_FIX = (46.8529, -121.8400, 5000)
+BELOW_SUMMIT = (46.8529, -121.7604)
+# A synthetic replay (made-up hexes and call signs, no real flight): one below in sight, one low behind the summit, one above.
+BELOW_AIRCRAFT = (
+    {"hex": "c0ffb1", "flight": "TST1", "lat": 46.9200, "lon": -121.8400, "altM": 2500, "want": "shown"},  # 7.5 km north, 18° down
+    {"hex": "c0ffb2", "flight": "TST2", "lat": 46.8529, "lon": -121.6650, "altM": 3000, "want": "hidden"},  # 13 km east, past the summit
+    {"hex": "c0ffb3", "flight": "TST3", "lat": 46.8000, "lon": -121.7000, "altM": 9000, "want": "absent"},  # above the level
+)
+BELOW_SUN_MIN = (5, 8, 11, 14)  # minutes after the flat sunset tried until the sun stands below the level and in view
+
+
+def below_replay():
+    """T499, pure (test_android_ui.py): BELOW_AIRCRAFT as a replay file (T311's format, one frame, geometric heights in feet:
+    the step sets the undulation to 0, so they are the heights above EGM2008 the view uses)."""
+    ac = [{"hex": a["hex"], "type": "adsb_icao", "lat": a["lat"], "lon": a["lon"], "alt_baro": round(a["altM"] / 0.3048),
+           "alt_geom": round(a["altM"] / 0.3048), "gs": 120, "track": 90.0, "baro_rate": 0, "seen_pos": 0.5, "seen": 0.4,
+           "flight": a["flight"].ljust(8), "category": "A1", "squawk": "1200"} for a in BELOW_AIRCRAFT]
+    return json.dumps({"comment": "T499: synthetic aircraft around Mount Rainier for the look-down view; made up.", "loopS": 0,
+                       "frames": [{"t": 0, "ac": ac}]})
+
+
+def below_flights_faults(h):
+    """T499, pure (test_android_ui.py): the faults of GET /horizon looking down at BELOW_FIX against BELOW_AIRCRAFT: the layer
+    reported with `down`, each aircraft below the level listed (solid or hollow as it wants), the one above not listed."""
+    f = (h or {}).get("flights")
+    if not f:
+        return [f"no flights block looking down: {(h or {}).get('layers')}"]
+    faults = [] if f.get("down") is True else [f"flights.down is {f.get('down')!r}"]
+    listed = {a.get("hex"): a for a in f.get("aircraft") or []}
+    for a in BELOW_AIRCRAFT:
+        got = listed.get(a["hex"])
+        if a["want"] == "absent":
+            if got:
+                faults.append(f"{a['flight']} above the level is listed looking down ({got.get('elevationDeg')}°)")
+            continue
+        if not got:
+            faults.append(f"{a['flight']} below the level is not listed (listed: {sorted(listed)})")
+            continue
+        if not (got.get("elevationDeg") or 0) < 0:
+            faults.append(f"{a['flight']} is not below the level: {got.get('elevationDeg')}°")
+        if got.get("hidden") != (a["want"] == "hidden"):
+            faults.append(f"{a['flight']} hidden is {got.get('hidden')}, wanted {a['want']}")
+    return faults
+
+
+def below_sun_at(sunset_ms, minutes):
+    """T499, pure: the ISO instant `minutes` after the flat sunset (ms), as `POST /horizon?sunAt=` takes it."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sunset_ms / 1000 + minutes * 60))
+
+
+def tap_reason(dev, want, frame, out, errors, label):
+    """T499: taps the muted Satellites toggle on the screen as it stands and waits for `want` (the reason's text) in the line
+    under the toggles; frame `frame`; a second tap lets the line go. Records out[label] = {seen, gone}."""
+    n, nodes = dev.wait_for(SATELLITES_MUTED, 15)
+    if not n:
+        errors.append(f"{label}: no muted Satellites toggle (texts: {dev.texts(nodes)[:25]})")
+        out[label] = {"seen": None}
+        return
+    dev.tap(n)
+    r, nodes = dev.wait_for("^" + re.escape(want) + "$", 6)
+    out["frames"][frame] = dev.screencap(frame)[0]
+    seen = bool(r)
+    gone = None
+    if seen:
+        n = dev.find(SATELLITES_MUTED, nodes)
+        if n:
+            dev.tap(n)
+            time.sleep(0.8)
+            gone = dev.find("^" + re.escape(want) + "$") is None if want != HORIZON_REASON_HERE else None  # T317's line stays at a point
+    else:
+        errors.append(f"{label}: a tap on the muted Satellites did not say {want!r} (texts: {dev.texts(nodes)[:25]})")
+    out[label] = {"seen": seen, "gone": gone}
+    if gone is False:
+        errors.append(f"{label}: a second tap did not let the reason go")
+
+
+def horizon_down_below(dev, args):
+    """T499 (the idea of 2026-12-07; the owner: "Clicking on them should tell you", "Should be able to see flights below me
+    though"), after T408's part, on the debug build beside the release one. The emulator's fix at BELOW_FIX, 5,000 m up 6 km
+    west of Mount Rainier's summit; Flight tracking on with a synthetic replay (BELOW_AIRCRAFT, the undulation 0), Flights and
+    Sun on, Sky range All; the Horizon view open looking down. The muted Satellites toggle tapped: "Satellites show only when
+    looking up." under the toggles (`horizon-down-reason-here`), a second tap lets it go; GET /horizon `flights` (`down`) lists
+    the aircraft below the level, the one past the summit hollow, the one above left out (`horizon-down-flights`). The Sun
+    layer pinned a few minutes after the flat sunset until `sunBelow.state` is `shown` (`horizon-down-sun`: the sun and its
+    path below the level). Then at the summit as a chosen point, still looking down, the tap says both sentences
+    (`horizon-down-reason-point`); the Panorama there, its Layers panel and the tap (`panorama-layers-reason`); the List and
+    the tap (`panorama-list-reason`). Always after: the replay stopped, the pins and the look let go, the layers, Sky range
+    and Flight tracking as found, the view closed, the fix back at Paradise, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step sets the replay and the sun through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon, alt = BELOW_FIX
+    dev.adb("emu", "geo", "fix", str(lon), str(lat), str(alt), check_ok=False)
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    # The map behind the view stays at Paradise, where the other steps hold it: a map shown at the fix would keep online
+    # tiles around Liberty Cap that peaks-online's first press counts on fetching.
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={PARADISE[0]}&lon={PARADISE[1]}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    before = {}
+    try:
+        time.sleep(2)
+        _, h0 = srv.call("GET", "/horizon")
+        before = {"layers": (h0 or {}).get("layers") or {}, "skyRange": (h0 or {}).get("skyRange"), "tracking": (h0 or {}).get("flightTracking")}
+        code, r = srv.call("POST", "/aircraft/replay?name=t499-below&undulationM=0&wait=3000", body=below_replay().encode("utf-8"))
+        if code != 200:
+            return fail(f"replay: {code} {str(r)[:300]}", **out)
+        srv.call("POST", "/horizon?flights=1&sun=1&skyRange=all&down=1")
+        srv.call("POST", "/horizon/ui?open=1&down=1")
+        # From 5,000 m the sweep reads 200 km of terrain (a cold debug build fetches it): wait for it and the peaks.
+        _, h = srv.call("GET", "/horizon?wait=240000", timeout=300)
+        deadline = time.time() + 30
+        while time.time() < deadline and len(((h or {}).get("drawn") or {}).get("flightsDrawn") or []) < 2:
+            time.sleep(2)
+            _, h = srv.call("GET", "/horizon")
+        h = h or {}
+        out["look"] = {k: (h.get("look") or {}).get(k) for k in ("down", "altM")}
+        out["aloft"] = (h.get("horizon") or {}).get("aloft")
+        out["disabled"] = h.get("disabled")
+        out["flights"] = [{k: a.get(k) for k in ("label", "elevationDeg", "distanceM", "horizonDeg", "hidden")} for a in (h.get("flights") or {}).get("aircraft") or []]
+        out["flightsDrawn"] = (h.get("drawn") or {}).get("flightsDrawn")
+        if out["look"].get("down") is not True:
+            errors.append(f"the view is not looking down: {out['look']}")
+        if (out["disabled"] or {}) != {"satellites": HORIZON_REASON_UP}:
+            errors.append(f"looking down at the fix, disabled is {out['disabled']}, not Satellites alone with its reason")
+        errors.extend(below_flights_faults(h))
+        # 1. The muted Satellites at the fix says why.
+        tap_reason(dev, HORIZON_REASON_UP, "horizon-down-reason-here", out, errors, "reasonHere")
+        out["frames"]["horizon-down-flights"] = dev.screencap("horizon-down-flights")[0]
+        # 2. The sun just after sunset, below the level and still in view from 5,000 m.
+        sunset = ((h.get("sun") or {}).get("flatSunsetMs"))
+        sun = None
+        for m in BELOW_SUN_MIN if sunset else ():
+            srv.call("POST", f"/horizon?sunAt={below_sun_at(sunset, m)}")
+            _, hs = srv.call("GET", "/horizon")
+            sun = (hs or {}).get("sunBelow") or {}
+            sun["minutesAfterSunset"] = m
+            if sun.get("state") == "shown":
+                break
+        out["sun"] = sun
+        drawn_sun = None
+        if not sun or sun.get("state") != "shown":
+            errors.append(f"the sun after sunset never stood below the level in view: {sun} (flatSunsetMs {sunset})")
+        else:
+            line, nodes = dev.wait_for(r"^The sun is .+ below the level, toward ", 8)
+            time.sleep(1.0)
+            out["frames"]["horizon-down-sun"] = dev.screencap("horizon-down-sun")[0]
+            _, hs = srv.call("GET", "/horizon")
+            drawn = (hs or {}).get("drawn") or {}
+            drawn_sun = {k: drawn.get(k) for k in ("sunBelow", "sunBelowPathDrawn", "sunNowDrawn", "sunAt")}
+            if not line or drawn.get("sunBelow") != "shown" or not drawn.get("sunNowDrawn") or not drawn.get("sunBelowPathDrawn"):
+                errors.append(f"the sun below the level is not drawn with its line: {drawn_sun} (line {bool(line)})")
+        out["sunDrawn"] = drawn_sun
+        srv.call("POST", "/horizon?sunAt=none")
+        # 3. At a chosen point (the summit), still looking down: both sentences; then the Panorama's Layers panel and the List.
+        slat, slon = BELOW_SUMMIT
+        srv.call("POST", f"/horizon/ui?lat={slat}&lon={slon}&down=1")
+        time.sleep(2)
+        tap_reason(dev, f"{HORIZON_REASON_UP} {HORIZON_REASON_HERE}", "horizon-down-reason-point", out, errors, "reasonPoint")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        b, nodes = dev.wait_for(LAYERS_BUTTON, 30)
+        if not b:
+            errors.append(f"no Layers button on the Panorama at the point (texts: {dev.texts(nodes)[:25]})")
+        else:
+            dev.tap(b)
+            dev.wait_for(PANORAMA_TITLE, 5)
+            tap_reason(dev, HORIZON_REASON_HERE, "panorama-layers-reason", out, errors, "reasonPanorama")
+            b = dev.find(LAYERS_BUTTON)
+            if b:
+                dev.tap(b)
+        srv.call("POST", "/horizon/switch?to=list", timeout=30)
+        dev.wait_for(LIST_TITLE, 15)
+        tap_reason(dev, HORIZON_REASON_HERE, "panorama-list-reason", out, errors, "reasonList")
+    finally:
+        try:
+            srv.call("POST", "/horizon?sunAt=none&down=auto")
+            srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
+            srv.call("POST", "/horizon/ui?open=0")
+            layers = before.get("layers") or {}
+            restore = "&".join(f"{k}={1 if layers[k] else 0}" for k in ("flights", "sun") if k in layers)
+            if before.get("skyRange"):
+                restore += ("&" if restore else "") + f"skyRange={before['skyRange']}"
+            if restore:
+                srv.call("POST", f"/horizon?{restore}")
+            if before.get("tracking") is False:
+                srv.call("POST", "/aircraft?on=0")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] horizon-down (T499) cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        dev.adb("emu", "geo", "fix", str(PARADISE[1]), str(PARADISE[0]), "1629", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    frames = out.pop("frames")
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("horizon-down-flights"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+
+def horizon_down_step_t499(dev, args):
+    """The step `horizon-down`: T408's part on the release build by taps (horizon_down_step), then T499's on the debug build
+    beside it (horizon_down_below). One result: T408's keys, T499's under `below`, ok when both are."""
+    res = horizon_down_step(dev)
+    below = horizon_down_below(dev, args)
+    res["below"] = below
+    if not below.get("ok"):
+        res["ok"] = False
+        res["error"] = "; ".join(e for e in (res.get("error"), f"T499: {below.get('error')}") if e)
+    res["seconds"] = round((res.get("seconds") or 0) + (below.get("seconds") or 0), 1)
+    return res
+# end T499
+
+
+
+# T505
+# --- features: Open with Dystopo (the idea of 2026-12-11) -------------------------------------------------------------------
+OPEN_WITH_DIR = "/sdcard/Download"
+OPEN_WITH_GPX = "paradise-out-and-back.gpx"  # the public fixture (shared/src/commonTest/resources/gpx): a route and a track
+OPEN_WITH_TEXT = "openwith-notes.txt"  # a file of neither kind
+OPEN_WITH_PACK = "openwith-sample.pmtiles"  # the pack's file on the phone: a name of its own, never an installed pack's
+OPEN_WITH_PACK_NAME = "openwith-sample"  # the pack it becomes (PackManager.importName)
+OPEN_WITH_UNSUPPORTED = "Not a GPX file or offline map: openwith-notes.txt"  # OpenWithRule.unsupportedLine
+OPEN_WITH_ADDED = "Added 1 route from paradise-out-and-back.gpx"  # ImportText.routes, on the opened route's card
+OPEN_WITH_HOLD_MS_PER_MB = 400  # POST /openwith/hold: the 8 MB small pack copies in about 3.5 s, long enough for a frame of its line
+
+
+def open_with_faults(j, kind, action, name):
+    """T505, pure (test_android_ui.py): the faults of one `GET /openwith` answer [j] after a file of [kind] (`gpx`, `pack`,
+    `unsupported`) named [name] was opened by [action] (`view` or `send`). A list."""
+    j = j or {}
+    last = j.get("last") or {}
+    faults = [f"{k} {last.get(k)!r}, not {want!r}" for k, want in (("kind", kind), ("action", action), ("name", name)) if last.get(k) != want]
+    if kind == "gpx":
+        r = last.get("result") or {}
+        if not r.get("imported"):
+            faults.append(f"no route imported ({r.get('message') or r.get('error')})")
+        if last.get("line") is not None:
+            faults.append(f"a route that opened says its line on the card, not in a toast ({last.get('line')!r})")
+    elif kind == "pack":
+        imp = j.get("packImport") or {}
+        if imp.get("state") != "done" or imp.get("name") != OPEN_WITH_PACK_NAME:
+            faults.append(f"the pack import is {imp.get('state')!r} ({imp.get('name') or imp.get('error')}), not done as {OPEN_WITH_PACK_NAME!r}")
+        if not j.get("offlineMapsOpen"):
+            faults.append("Offline maps is not open")
+    elif kind == "unsupported" and last.get("line") != OPEN_WITH_UNSUPPORTED:
+        faults.append(f"the line is {last.get('line')!r}, not {OPEN_WITH_UNSUPPORTED!r}")
+    return faults
+
+
+def media_file_id(dev, name):
+    """T505: the MediaStore id of OPEN_WITH_DIR/<name> (indexed as adb writes it; scanned too, so its size is known), or None."""
+    dev.shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{OPEN_WITH_DIR}/{name}", check_ok=False)
+    for _ in range(15):
+        text = dev.shell(f"content query --uri content://media/external/file --projection _id:_size --where \"_display_name='{name}'\"", check_ok=False)
+        m = re.search(r"_id=(\d+), _size=(\d+)", text)
+        if m:
+            return m.group(1)
+        time.sleep(1)
+    return None
+
+
+def open_with_step(dev, args):
+    """T505 (the idea of 2026-12-11; the owner, 2026-12-13, "GPX, packs + generic"): on the debug build, files opened the way
+    another app hands them over, from content URIs of files pushed to Downloads (the shell grants the read). (1) With the app
+    stopped, `am start -a android.intent.action.VIEW -t application/gpx+xml -d <uri>` of the public paradise-out-and-back.gpx
+    starts it and opens the route, the import's sentence on its card (frame `open-with-gpx`; `GET /openwith` kind gpx by its
+    content, a route imported, no toast). (2) The route deleted, a SEND of the same file (`application/octet-stream`, the URI
+    in EXTRA_STREAM; also as the data, which carries the shell's grant: `am` puts no ClipData) to the running app opens it again
+    (frame `open-with-send`). (3) A VIEW of a small public pack (`out/rainier-dem-small.pmtiles`, else --dem) as
+    openwith-sample.pmtiles opens Offline maps with the copy's line under way ("Importing openwith-sample.pmtiles: N of 9 MB",
+    slowed by `POST /openwith/hold`; frame `open-with-pack-job`), then the pack's row (frame `open-with-pack`; the import done
+    as openwith-sample). (4) A VIEW of a text file as `application/octet-stream` shows the unsupported line in a toast (frame
+    `open-with-unsupported`). Always after: the routes and the pack it added removed, the files deleted, the debug build
+    stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads Open with through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    act = debug.activity(pkg)
+    gpx_src = os.path.join(REPO, "shared", "src", "commonTest", "resources", "gpx", OPEN_WITH_GPX)
+    pack_src = next((p for p in (os.path.join(REPO, "out", "rainier-dem-small.pmtiles"), args.dem) if p and os.path.isfile(p)), None)
+    if not pack_src:
+        return fail(f"no pack to open: neither out/rainier-dem-small.pmtiles nor {args.dem}")
+    port = args.port or _free_port()
+    errors, out, frames, routes = [], {"packFile": os.path.basename(pack_src)}, {}, []
+    srv = None
+
+    def shot(name):
+        frames[name] = dev.screencap(name)[0]
+
+    def uri(name):
+        i = media_file_id(dev, name)
+        if not i:
+            raise _OpenWithStop(f"{name} is not in the media store after its push")
+        return f"content://media/external/file/{i}"
+
+    def start(action, mime, u, wait=True):
+        extra = ["--eu", "android.intent.extra.STREAM", u] if action == "SEND" else []
+        dev.shell("am", "start", *(["-W"] if wait else []), "-a", f"android.intent.action.{action}", "-t", mime, "-d", u, *extra,
+                  "--grant-read-uri-permission", "-n", act, timeout=60)
+
+    def last_n(n, timeout=90, done=None):
+        """GET /openwith once its `last` is the [n]th file and [done] holds of the answer (or the time is up)."""
+        end = time.time() + timeout
+        j = {}
+        while time.time() < end:
+            _, j = srv.call("GET", "/openwith")
+            j = j or {}
+            last = j.get("last") or {}
+            if last.get("n") == n and (done is None or done(j)):
+                break
+            time.sleep(1)
+        return j
+
+    def imported(j):
+        return ((j.get("last") or {}).get("result") or {}).get("imported") or []
+
+    try:
+        dev.shell("mkdir", "-p", OPEN_WITH_DIR, check_ok=False)
+        local_text = os.path.join(dev.out, OPEN_WITH_TEXT)
+        with open(local_text, "w", encoding="utf-8") as f:
+            f.write("Notes for the trip: water at the trailhead.\n")
+        for src, name in ((gpx_src, OPEN_WITH_GPX), (pack_src, OPEN_WITH_PACK), (local_text, OPEN_WITH_TEXT)):
+            dev.adb("push", src, f"{OPEN_WITH_DIR}/{name}", timeout=300)
+        os.remove(local_text)
+        gpx_uri, pack_uri, text_uri = uri(OPEN_WITH_GPX), uri(OPEN_WITH_PACK), uri(OPEN_WITH_TEXT)
+        # 1. VIEW of the GPX with the app stopped: it starts, the route opens.
+        dev.shell("am", "force-stop", pkg, check_ok=False)
+        start("VIEW", "application/gpx+xml", gpx_uri)
+        srv = DebugServer(port, args.serial)
+        j = out["view"] = last_n(1)  # `last` is written when the import has ended
+        errors += [f"VIEW gpx: {f}" for f in open_with_faults(j, "gpx", "view", OPEN_WITH_GPX)]
+        routes += imported(j)
+        card, _ = dev.wait_for("^" + re.escape(OPEN_WITH_ADDED) + "$", 30)
+        shot("open-with-gpx")
+        if not card:
+            errors.append(f"VIEW gpx: the route's card does not say {OPEN_WITH_ADDED!r}")
+        # 2. SEND of the same file, the route deleted first: it opens again.
+        for rid in routes:
+            srv.call("DELETE", f"/routes/{rid}")
+        start("SEND", "application/octet-stream", gpx_uri)
+        j = out["send"] = last_n(2)
+        errors += [f"SEND gpx: {f}" for f in open_with_faults(j, "gpx", "send", OPEN_WITH_GPX)]
+        routes += imported(j)
+        card, _ = dev.wait_for("^" + re.escape(OPEN_WITH_ADDED) + "$", 30)
+        shot("open-with-send")
+        if not card:
+            errors.append(f"SEND gpx: the route's card does not say {OPEN_WITH_ADDED!r}")
+        for rid in imported(j):
+            srv.call("DELETE", f"/routes/{rid}")
+        # 3. VIEW of the pack: Offline maps with the copy's line, then the pack's row.
+        srv.call("POST", f"/openwith/hold?msPerMb={OPEN_WITH_HOLD_MS_PER_MB}")
+        start("VIEW", "application/octet-stream", pack_uri)
+        job, _ = dev.wait_for(r"^Importing " + re.escape(OPEN_WITH_PACK) + r": \d+ of \d+ MB$", 20)
+        out["packJobLine"] = job and job["text"]
+        shot("open-with-pack-job")
+        if not job:
+            errors.append("VIEW pack: no 'Importing openwith-sample.pmtiles: N of M MB' line on Offline maps while it copied")
+        j = out["pack"] = last_n(3, timeout=120, done=lambda a: (a.get("packImport") or {}).get("state") in ("done", "failed"))
+        errors += [f"VIEW pack: {f}" for f in open_with_faults(j, "pack", "view", OPEN_WITH_PACK)]
+        row, _ = dev.wait_for("^" + re.escape(OPEN_WITH_PACK_NAME) + "$", 30)
+        shot("open-with-pack")
+        if not row:
+            errors.append(f"VIEW pack: no {OPEN_WITH_PACK_NAME!r} row in Offline maps")
+        srv.call("DELETE", f"/packs/{OPEN_WITH_PACK_NAME}")
+        srv.call("POST", "/packs/ui?show=false")
+        time.sleep(1.5)
+        # 4. VIEW of a text file: the line, in a toast (caught at once: a toast lasts 3.5 s).
+        start("VIEW", "application/octet-stream", text_uri, wait=False)
+        time.sleep(1.2)
+        shot("open-with-unsupported")
+        j = out["unsupported"] = last_n(4, timeout=30)
+        errors += [f"VIEW text: {f}" for f in open_with_faults(j, "unsupported", "view", OPEN_WITH_TEXT)]
+    except _OpenWithStop as e:
+        errors.append(str(e))
+    finally:
+        try:
+            if srv:
+                for rid in routes:
+                    srv.call("DELETE", f"/routes/{rid}")
+                srv.call("POST", "/packs/ui?show=false")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] open-with cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        dev.shell("rm", "-f", *(f"{OPEN_WITH_DIR}/{n}" for n in (OPEN_WITH_GPX, OPEN_WITH_PACK, OPEN_WITH_TEXT)), check_ok=False)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("open-with-gpx"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+
+class _OpenWithStop(Exception):
+    """T505: the open-with step stops early (the reason is its message)."""
+# end T505
 
 if __name__ == "__main__":
     main()
