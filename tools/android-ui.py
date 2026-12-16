@@ -10293,7 +10293,7 @@ def panorama_1x_step(dev, args):
 
 # T479
 # --- features: the route-planning screen leaves the map visible (T479, the idea of 2026-12-10, first half) -------------------
-# On the debug build: a long drive on `rainier` (Paradise to Sunrise) and a short walk (on `montblanc`, Chamonix to Les Praz,
+# On the debug build: a long drive on `rainier` (Paradise to Sunrise) and a short walk (on `montblanc`, Chamonix south along the valley,
 # when the Mont Blanc pair is there, as sky-agree finds it; else Paradise to Panorama Point on `rainier`, said in `note`), each
 # planned at phone width, at font scale 2.0 and at 720 dp (`wm density`), framed compact (`route-screen-<route>-<config>`) and
 # expanded (`...-expanded`, by `POST /route/card?expanded=1`), with the share of the window's height left to the map between the
@@ -10306,7 +10306,7 @@ def panorama_1x_step(dev, args):
 # `...-before`, for the before and after pictures. Always after: the font scale and density put back, the area removed, the
 # pack on again, the route cleared, the debug build stopped if it was not running.
 RS_DRIVE = ("drive", (46.7864, -121.7366), (46.9145, -121.6425), "drive")  # Paradise to Sunrise (devtool-commands.md)
-RS_WALK_MB = ("walk", (45.9230, 6.8690), (45.9395, 6.8890), "hike")  # Chamonix to Les Praz
+RS_WALK_MB = ("walk", (45.9230, 6.8690), (45.9080, 6.8620), "hike")  # Chamonix south along the valley, 2,301.5 m by devtool route --mode hike (T502: Les Praz, 45.9395 N, lies past the mont-blanc box's north edge, 45.93, so the pack clips it, end_off_network; a pair that runs north and south keeps both ends clear of the right column's chips in route-fit, as the rainier walk does)
 RS_WALK_RAINIER = ("walk", PARADISE, PANORAMA, "hike")
 RS_AREA = "Route screen tiles"
 RS_RING = "46.775,-121.755;46.775,-121.715;46.810,-121.715;46.810,-121.755"  # around Paradise and Panorama Point
