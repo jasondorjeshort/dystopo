@@ -115,6 +115,13 @@ Quoting the user's request matters: an instruction that arrives as an agent mess
 to the permission system, and a resumed pusher's retry gets blocked. If a push is blocked anyway,
 tell the user and let them run `git push origin <checked-sha>:refs/heads/<branch>` (then `git branch --set-upstream-to=origin/<branch>` on a first push); never route around the block.
 
+A push from the main session first performs pusher check 5 in full (`.claude/agents/pusher.md`):
+`node .claude/hooks/privacy-scan.js <checked-sha>` over the outgoing range (`@{u}..<checked-sha>`),
+then a read of each outgoing commit for what check 5 lists, and quotes the result (on a hit, class
+and location only) before the push. Rule 20 runs the scan on every push from Claude Code, and the
+pre-push hook on a push from a clone whose `core.hooksPath` enables it, never on `--no-verify`;
+only the pusher, or the main session by this paragraph, does the read.
+
 A push the privacy scan refuses (ADR 0018) is reported unchanged by the agent it refused, which
 launches nothing. A secret is fixed first. Plainly personal text is fixed: edit it to `~`,
 `<repo>`, a role or a placeholder and fold the edit into the unpushed commit (`--amend` for the
