@@ -1,7 +1,7 @@
 ---
 date: 2026-11-20
 kind: feature
-related: [2026-11-19-the-horizon-view-beside-the-map-view.md, 2026-12-13-the-view-location-marked-on-the-map.md]
+related: [2026-11-19-the-horizon-view-beside-the-map-view.md, ../reference/android-horizon-view.md]
 ---
 
 # The Horizon view from another place: what is left

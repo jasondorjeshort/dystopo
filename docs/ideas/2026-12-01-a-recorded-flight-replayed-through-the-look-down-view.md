@@ -1,7 +1,7 @@
 ---
 date: 2026-12-01
 kind: feature
-related: [2026-12-13-the-view-location-marked-on-the-map.md, 2026-12-01-a-flight-corridor-download.md, 2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-22-peaks-you-saw-today-in-the-trip-report.md]
+related: [../reference/android-horizon-view.md, 2026-12-01-a-flight-corridor-download.md, 2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-22-peaks-you-saw-today-in-the-trip-report.md]
 ---
 
 # A recorded flight replayed through the look-down view

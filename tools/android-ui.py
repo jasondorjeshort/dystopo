@@ -11785,7 +11785,8 @@ class _OpenWithStop(Exception):
 VM_FIX = PARADISE
 VM_POINT = (46.7990, -121.7290)
 VM_PEAK = "Mount Rainier"
-VM_SEARCH = "Paradise"
+VM_PEAK_ELSE = ("Pinnacle Peak", "Panorama Point", "Alta Vista")  # in the view at Paradise when the summit is not a candidate
+VM_SEARCH = "Myrtle Falls"
 VM_MOVE_M = 500  # the fix moved this far north: the pointer moves with it
 VM_NEAR_M = 300  # the place this far east of the fix, at z10
 VM_PLACE_TOL_M = 150  # "Sky from here" may stand on a named feature within 100 m of the press
@@ -11971,17 +11972,21 @@ def view_marker_step(dev, args):
             if abs(dm - VM_MOVE_M) > 20:
                 errors.append(f"fixMoved: the drawn pointer moved {dm:.0f} m, not {VM_MOVE_M}")
         # 3. The grey stale puck: a fix ten minutes old.
-        inject(*VM_FIX, "&lagMs=600000")
         camera(*VM_FIX, 15)
-        mode = None
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            _, loc = srv.call("GET", "/location")
-            mode = (loc or {}).get("puckMode")
+        mode, loc = None, None
+        for _ in range(3):  # the injection again if the puck is not grey a few seconds on
+            inject(*VM_FIX, "&lagMs=600000")
+            deadline = time.time() + 6
+            while time.time() < deadline:
+                _, loc = srv.call("GET", "/location")
+                mode = (loc or {}).get("puckMode")
+                if mode == "stale":
+                    break
+                time.sleep(1)
             if mode == "stale":
                 break
-            time.sleep(1)
         out["staleMode"] = mode
+        out["stalePuck"] = {k: ((loc or {}).get("puck") or {}).get(k) for k in ("mode", "source", "ageS", "staleAfterS")}
         if mode != "stale":
             errors.append(f"stale: the puck is {mode!r}, not grey")
         frame("view-marker-stale", "stale", "here", VM_FIX)
@@ -11990,11 +11995,14 @@ def view_marker_step(dev, args):
         inject(*VM_FIX, "&speed=60&bearing=90&lagMs=4000&altM=2500")
         time.sleep(1.5)
         _, loc = srv.call("GET", "/location")
-        out["flyingAheadM"] = (loc or {}).get("aheadM")
+        out["flyingAheadM"] = ((loc or {}).get("puck") or {}).get("aheadM")
         camera(*vm_offset(*VM_FIX, east_m=120), 16)
-        mf = frame("view-marker-flying", "flying", "here", VM_FIX, tol_m=400)
-        if mf and mf.get("drawn") and not (out["flyingAheadM"] or 0) > 0:
-            errors.append(f"flying: the puck is not ahead of its fix (aheadM {out['flyingAheadM']})")
+        mf = frame("view-marker-flying", "flying", "here")  # the puck keeps moving east: where it is drawn is checked below
+        d = (mf or {}).get("drawn")
+        east = vm_distance_m(VM_FIX, (VM_FIX[0], d["lon"])) if d and d["lon"] > VM_FIX[1] else 0.0
+        out["flyingDrawnEastM"] = round(east)
+        if not (out["flyingAheadM"] or 0) > 0 or east < 100 or abs(d["lat"] - VM_FIX[0]) > 0.0005:
+            errors.append(f"flying: the pointer is not on the puck moved ahead of its fix (aheadM {out['flyingAheadM']}, drawn {d})")
         srv.call("POST", f"/settings?trackActivity={before['activity']}")
         inject(*VM_FIX)
         # 5. "Sky from here" on a long-pressed point: the pointer there, the blue dot plain.
@@ -12030,10 +12038,29 @@ def view_marker_step(dev, args):
         camera(*mid, 14)
         frame("view-marker-system-back", "systemBack", "at", kept, 5, "kept")
         # 7. A peak's "View from here" at z13 and z15: the pointer and the peak's triangle.
+        inject(*VM_FIX)  # fresh: a fix a few minutes old hands the puck to the terrain estimate (T203)
         srv.call("POST", "/horizon/ui?open=1")
         _, h = srv.call("GET", "/horizon?wait=180000", timeout=240)
-        code, h = srv.call("POST", f"/horizon?viewFrom={urllib.parse.quote(VM_PEAK)}")
+        deadline = time.time() + 120
+        while True:  # the peaks of the view at the fix come after the horizon (the kept place's lack the summit)
+            names = [x.get("name") for x in (((h or {}).get("peaks") or {}).get("peaks") or [])]
+            if VM_PEAK in names and not (h or {}).get("point") or time.time() > deadline:
+                break
+            time.sleep(2)
+            _, h = srv.call("GET", "/horizon")
+        out["peakWaitS"] = round(time.time() - deadline + 120, 1)
+        tried = []
+        for name in (VM_PEAK,) + VM_PEAK_ELSE:  # the summit can be listed from the online peaks yet not a candidate (404)
+            code, h = srv.call("POST", f"/horizon?viewFrom={urllib.parse.quote(name)}")
+            tried.append(f"{name}: {code}")
+            if code == 200:
+                break
+        out["peakTried"] = tried
         if code != 200:
+            _, hd = srv.call("GET", "/horizon")
+            pk = (hd or {}).get("peaks") or {}
+            out["peakDiag"] = {"point": (hd or {}).get("point"), "reason": pk.get("reason"), "candidates": pk.get("candidates"),
+                               "names": [x.get("name") for x in pk.get("peaks") or []][-6:], "puck": (srv.call("GET", "/location")[1] or {}).get("puck")}
             errors.append(f"peak: viewFrom {VM_PEAK}: {code} {str(h)[:200]}")
         to_map()
         pk = (h or {}).get("point") or {}
@@ -12044,7 +12071,14 @@ def view_marker_step(dev, args):
         camera(*peak_at, 15)
         frame("view-marker-peak-z15", "peakZ15", "at", peak_at, 5, "peak")
         # 8. A search made after keeping wins the switch: the views open at the result; the pointer on the red dot.
-        code, sr = srv.call("POST", f"/search/select?q={urllib.parse.quote(VM_SEARCH)}&i=0")
+        deadline = time.time() + 90
+        while True:  # 503 while the search index loads
+            code, sr = srv.call("POST", f"/search/select?q={urllib.parse.quote(VM_SEARCH)}&i=0")
+            if code != 503 or time.time() > deadline:
+                break
+            time.sleep(2)
+        if code != 200:
+            errors.append(f"search: select {VM_SEARCH}: {code} {str(sr)[:200]}")
         time.sleep(2)
         _, ss = srv.call("GET", "/search/status")
         _, sw = srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
@@ -12088,7 +12122,7 @@ def view_marker_step(dev, args):
         camera(*vm_offset(*trail, east_m=200), 15)
         frame("view-marker-flights", "flights", "at", trail, 5, "debug")
         _, ac = srv.call("GET", "/aircraft")
-        out["flightsDrawn"] = (ac or {}).get("drawnCount")
+        out["flightsDrawn"] = (ac or {}).get("count")
         srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
         if before.get("flights") is False:
             srv.call("POST", "/horizon?flights=0")
@@ -12143,35 +12177,22 @@ def view_marker_step(dev, args):
 
 
 def vm_route_mid(rt):
-    """T510, pure (test_android_ui.py): the middle point (lat, lon) of a planned route's line in a POST /route answer: the
-    first list of [lon, lat] pairs found under a `coordinates`, `points` or `line` key (GeoJSON order), else None."""
-    def find(o):
-        if isinstance(o, dict):
-            for k in ("coordinates", "points", "line"):
-                v = o.get(k)
-                if isinstance(v, list) and len(v) >= 2 and all(isinstance(p, (list, tuple)) and len(p) >= 2 for p in v):
-                    return v
-            for v in o.values():
-                got = find(v)
-                if got:
-                    return got
-        elif isinstance(o, list):
-            for v in o:
-                got = find(v)
-                if got:
-                    return got
+    """T510, pure (test_android_ui.py): a point on a planned route's line near its middle, from a POST /route answer: the
+    turn instruction (each has `lat`, `lon` on the line and `alongM`) nearest half the route's `distanceM`, else None.
+    The answer carries no line geometry, only the instructions' points."""
+    r = (rt or {}).get("route") if isinstance(rt, dict) else None
+    steps = [i for i in (r or {}).get("instructions") or [] if isinstance(i, dict) and i.get("lat") is not None and i.get("alongM") is not None]
+    if not steps:
         return None
-    line = find(rt)
-    if not line:
-        return None
-    p = line[len(line) // 2]
-    return (float(p[1]), float(p[0]))
+    half = float(r.get("distanceM") or max(i["alongM"] for i in steps)) / 2
+    best = min(steps, key=lambda i: abs(float(i["alongM"]) - half))
+    return (float(best["lat"]), float(best["lon"]))
 
 
 def vm_replay(at):
-    """T510, pure: one synthetic aircraft (a made-up hex and call sign) at `at`, 1,500 m up, as T311's replay file."""
+    """T510, pure: one synthetic aircraft (a made-up hex and call sign) at `at`, 11,000 ft up (above the ground at Paradise), as T311's replay file."""
     lat, lon = at
-    ac = [{"hex": "c0ffd1", "type": "adsb_icao", "lat": lat, "lon": lon, "alt_baro": 4900, "alt_geom": 4900, "gs": 90,
+    ac = [{"hex": "c0ffd1", "type": "adsb_icao", "lat": lat, "lon": lon, "alt_baro": 11000, "alt_geom": 11000, "gs": 15,
            "track": 45.0, "baro_rate": 0, "seen_pos": 0.5, "seen": 0.4, "flight": "TST510  ", "category": "A1", "squawk": "1200"}]
     return json.dumps({"comment": "T510: a synthetic aircraft beside the current view's mark; made up.", "loopS": 0,
                        "frames": [{"t": 0, "ac": ac}]})

@@ -1596,7 +1596,8 @@ assert ui.vm_dark_share(_r, _box) == 1.0
 assert ui.vm_dark_share(ui.check.Raster(1080, 2400, bytearray(b"\xff" * (1080 * 2400 * 3))), _box) == 0.0
 assert ui.vm_dark_share(_r, (-5, 0, 3, 3)) is None
 # A route's line: GeoJSON [lon, lat] pairs, wherever they sit in the answer.
-assert ui.vm_route_mid({"route": {"geometry": {"coordinates": [[-121.73, 46.78], [-121.72, 46.79], [-121.71, 46.80]]}}}) == (46.79, -121.72)
+assert ui.vm_route_mid({"route": {"distanceM": 2000, "instructions": [{"lat": 46.78, "lon": -121.73, "alongM": 0},
+       {"lat": 46.79, "lon": -121.72, "alongM": 900}, {"lat": 46.80, "lon": -121.71, "alongM": 1800}]}}) == (46.79, -121.72)
 assert ui.vm_route_mid({"route": {"name": "x"}}) is None and ui.vm_route_mid(None) is None
 _rep = json.loads(ui.vm_replay((46.8, -121.73)))
 assert _rep["frames"][0]["ac"][0]["lat"] == 46.8 and len(_rep["frames"][0]["ac"][0]["flight"]) == 8
