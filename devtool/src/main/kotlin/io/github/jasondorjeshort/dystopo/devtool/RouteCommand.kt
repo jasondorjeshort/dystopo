@@ -95,6 +95,8 @@ import kotlin.math.cos
  *   lead distance, the stretch after it) and, as text with the stretch each one starts, in `directions`
  *   (in `--units`, ft by default as for the render; every priority, the default level's count in `shown`).
  *   T116: the texts carry the default level's "then" cues ([Directions.cued]; `thenCues` counts them).
+ *   T502: `route.grades` (the trails' sac_scale grades, poorly visible and informal metres, the stretches) and, on foot
+ *   and on a bike, `gradeText`: the card's grade line, the sheet's totals and rows, in `--units`.
  *   T108: `trip` follows the route as a phone keeps it: saved as a trip with its directions (the phone's Keep) in one
  *   store, synced as a sync bundle (encoded, gzipped, decoded) into a second store with no graph (the stores
  *   `sync-sim --store sql` uses: SqlTrackStore over in-memory SQLite) and loaded there; `same` says the directions
@@ -290,6 +292,8 @@ class RouteCommand : CliktCommand(name = "route") {
                 // T116: with the default level's "then" cues, as the phone's lists say them (Directions.cued).
                 val u = if (style.units == "ft") ContourUnits.FEET else ContourUnits.METERS // the render's --units
                 val cued = Directions.cued(plan.instructions)
+                // T502: the card's grade line, the sheet's totals and stretches in words (`route.grades` holds the figures).
+                if (io.github.jasondorjeshort.dystopo.routing.TrailGradeText.applies(plan.mode)) report["gradeText"] = io.github.jasondorjeshort.dystopo.routing.TrailGradeText.json(plan.grades, plan.mode, u)
                 report["directions"] = linkedMapOf(
                     "count" to plan.instructions.size, "shown" to Directions.shown(plan.instructions).size,
                     "byPriority" to plan.instructions.groupingBy { "P${it.priority}" }.eachCount().toSortedMap(),

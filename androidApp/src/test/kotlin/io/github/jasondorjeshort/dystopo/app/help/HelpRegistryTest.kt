@@ -262,6 +262,9 @@ class HelpRegistryTest {
             // T480: the expanded route card's line naming the closed road a route avoided.
             "route.avoided",
             // end T480
+            // T502: the trail's grade line under Trip details.
+            "route.grade",
+            // end T502
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])

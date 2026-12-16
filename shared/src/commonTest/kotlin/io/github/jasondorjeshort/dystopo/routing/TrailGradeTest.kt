@@ -87,6 +87,10 @@ class TrailGradeTest {
         val rows = TrailGradeText.shownStretches(p.grades, TravelMode.BIKE).map { TrailGradeText.row(it, TravelMode.BIKE, m) }
         assertEquals(listOf("At 111 m: 111 m poorly visible", "At 222 m: 111 m informal"), rows)
         assertFalse((listOf(TrailGradeText.cardLine(p.grades, TravelMode.BIKE, m)!!) + totals + rows).any { "(T" in it || "hiking" in it })
+        // Two poorly visible stretches that meet where the grade changes are one on a bike, two on foot.
+        val joined = graph(line(path(sac = 1, flags = WayAttrs.POOR_VISIBILITY), 0.0, 0.001), line(path(sac = 5, flags = WayAttrs.POOR_VISIBILITY), 0.001, 0.002))
+        assertEquals(listOf("At 0 m: 222 m poorly visible"), TrailGradeText.shownStretches(plan(joined, TravelMode.BIKE, 0.002).grades, TravelMode.BIKE).map { TrailGradeText.row(it, TravelMode.BIKE, m) })
+        assertEquals(2, TrailGradeText.shownStretches(plan(joined, TravelMode.HIKE, 0.002).grades, TravelMode.HIKE).size)
         // Graded alone, a bike has no line at all.
         val graded = plan(graph(line(path(sac = 5), 0.0, 0.002)), TravelMode.BIKE, 0.002)
         assertNull(TrailGradeText.cardLine(graded.grades, TravelMode.BIKE, m))
@@ -110,8 +114,8 @@ class TrailGradeTest {
         val p = plan(graph(line(path(sac = 4), 0.0, 0.001), line(path(sac = 4), 0.001, 0.002), line(path(sac = 3), 0.002, 0.003)), TravelMode.HIKE)
         assertEquals(listOf(4, 3), p.grades.stretches.map { it.sac })
         assertEquals(2 * stepM, p.grades.stretches[0].distanceM, 1.0)
-        // The card names the highest grade's metres alone; the sheet has both.
-        assertEquals("222 m of alpine hiking (T4)", TrailGradeText.cardLine(p.grades, TravelMode.HIKE, m))
+        // The card names each grade from T3, highest first; T1 and T2 only in the sheet (the first test).
+        assertEquals("222 m of alpine hiking (T4), 111 m of demanding mountain hiking (T3)", TrailGradeText.cardLine(p.grades, TravelMode.HIKE, m))
         assertEquals(listOf("Alpine hiking (T4): 222 m", "Demanding mountain hiking (T3): 111 m"), TrailGradeText.totals(p.grades, TravelMode.HIKE, m))
     }
 

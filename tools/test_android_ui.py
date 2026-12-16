@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time", "nav-landscape")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T516: nav-drive-time; T518: nav-landscape
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -975,7 +975,7 @@ assert ui.rf_clearance([[500, 600], [1000, 190]], _els) == [580, 10] and ui.rf_c
 print("test_android_ui (T485): ok")
 # end T485
 
-# T480: the route-avoided step in the routes half (T516: nav-drive-time follows it).
+# T480: the route-avoided step in the routes half (T502: route-grade, then T516: nav-drive-time, follow it).
 assert "route-avoided" in ui.feature_half("routes") and "route-avoided" not in ui.feature_half("map")
 assert ui.AV_LINE == "Avoids US 12 (closed to bikes here)"
 print("test_android_ui (T480): ok")
@@ -1669,3 +1669,28 @@ _f = ui.nav_landscape_camera_faults({"orientation": {"following": False, "lastFo
 assert len(_f) == 2 and _f[0].startswith("following stopped") and _f[1].startswith("the fix on screen [540, 540]"), _f
 print("test_android_ui (T518): ok")
 # end T518
+
+# T502: the route-grade step in the routes half right after route-avoided (T516's and T518's steps after it), a cold start (REBOOT_BEFORE_STEPS), and its check of `GET /route`
+# `tripDetails.grade` on foot (the grade and the poorly visible metres), on a bike (no grade) and on an easy walk (no line).
+assert ui.feature_half("routes")[ui.feature_half("routes").index("route-avoided") + 1] == "route-grade" and "route-grade" not in ui.feature_half("map") and "route-grade" in ui.REBOOT_BEFORE_STEPS
+assert ui.FEATURE_STEPS.index("route-grade") == ui.FEATURE_STEPS.index("route-avoided") + 1
+_rgh = {"line": "0.62 mi of demanding alpine hiking (T5), 1.66 mi poorly visible",
+        "totals": ["Demanding alpine hiking (T5): 0.62 mi", "Hiking (T1): 2.24 mi", "Poorly visible: 1.66 mi. Path hard to see in places"],
+        "rows": ["At 148 ft: 1.20 mi of hiking (T1)", "At 1.60 mi: 1.04 mi of hiking (T1), poorly visible",
+                 "At 2.64 mi: 0.62 mi of demanding alpine hiking (T5), poorly visible"], "help": ui.RG_HELP, "open": False}
+assert ui.route_grade_faults(_rgh, "hike") == [], ui.route_grade_faults(_rgh, "hike")
+assert any("does not name" in f for f in ui.route_grade_faults(dict(_rgh, line="1.66 mi poorly visible"), "hike"))
+assert any("first total" in f for f in ui.route_grade_faults(dict(_rgh, totals=_rgh["totals"][1:]), "hike"))
+assert any("do not end" in f for f in ui.route_grade_faults(dict(_rgh, rows=_rgh["rows"][:2]), "hike"))
+assert any("the help" in f for f in ui.route_grade_faults(dict(_rgh, help="x"), "hike"))
+_rgb = {"line": "1.66 mi poorly visible", "totals": ["Poorly visible: 1.66 mi. Path hard to see in places"],
+        "rows": ["At 1.53 mi: 1.66 mi poorly visible"], "help": ui.RG_HELP, "open": False}
+assert ui.route_grade_faults(_rgb, "bike") == [], ui.route_grade_faults(_rgb, "bike")
+assert any("a grade on a bike" in f for f in ui.route_grade_faults(_rgh, "bike"))
+assert any("no poorly visible" in f for f in ui.route_grade_faults(dict(_rgb, line="0.62 mi"), "bike"))
+assert ui.route_grade_faults({"line": None, "totals": ["Hiking (T1): 1.43 mi"]}, "none") == [] and ui.route_grade_faults(None, "none") == []
+assert ui.route_grade_faults(_rgh, "none") and ui.route_grade_faults(None, "hike") == ["no tripDetails.grade"]
+for _lat, _lon in (ui.RG_FROM, ui.RG_TO):
+    assert -121.86 <= _lon <= -121.66 and 46.74 <= _lat <= 46.93  # inside the rainier pack
+print("test_android_ui (T502): ok")
+# end T502

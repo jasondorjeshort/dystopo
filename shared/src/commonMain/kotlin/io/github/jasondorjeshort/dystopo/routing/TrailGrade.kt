@@ -130,16 +130,17 @@ object TrailGradeText {
     fun applies(mode: TravelMode): Boolean = mode == TravelMode.HIKE || mode == TravelMode.BIKE
 
     /**
-     * The card's line: "1.4 km of alpine hiking (T4), 300 m poorly visible, 120 m informal": the highest grade from
-     * [CARD_FROM] on foot with its metres, then the two flags' metres; null when there is none of these (every grade
-     * under T3 on foot, any grade on a bike, a drive, a line).
+     * The card's line: "1.4 km of alpine hiking (T4), 300 m poorly visible, 120 m informal": on foot each grade from
+     * [CARD_FROM] up with its metres, highest first ("110 m of alpine hiking (T4), 1.99 km of demanding mountain hiking
+     * (T3)": the highest alone would hide the long stretch under it), then the two flags' metres; null when there is none
+     * of these (every grade under T3 on foot, any grade on a bike, a drive, a line).
      */
     fun cardLine(g: TrailGrades, mode: TravelMode, units: ContourUnits): String? {
         if (!applies(mode)) return null
         val parts = ArrayList<String>()
-        val top = g.maxSac
-        val topM = g.metersBySac[top] ?: 0.0
-        if (namesGrades(mode) && top >= CARD_FROM && topM >= MIN_M) parts += "${UnitFormat.distance(topM, units)} of ${words(top)}"
+        if (namesGrades(mode)) for ((sac, m) in g.metersBySac.entries.sortedByDescending { it.key }) {
+            if (sac >= CARD_FROM && m >= MIN_M) parts += "${UnitFormat.distance(m, units)} of ${words(sac)}"
+        }
         if (g.poorlyVisibleM >= MIN_M) parts += "${UnitFormat.distance(g.poorlyVisibleM, units)} poorly visible"
         if (g.informalM >= MIN_M) parts += "${UnitFormat.distance(g.informalM, units)} informal"
         return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
@@ -163,12 +164,18 @@ object TrailGradeText {
 
     /**
      * The stretches the sheet lists in route order ([row] each): on foot every graded or flagged one; on a bike only the
-     * flagged ones (no grade named).
+     * flagged ones, their grade dropped (so two flagged stretches that met where the grade changed are one).
      */
     fun shownStretches(g: TrailGrades, mode: TravelMode): List<GradeStretch> = when {
         !applies(mode) -> emptyList()
         namesGrades(mode) -> g.stretches.filter { it.distanceM >= MIN_M }
-        else -> g.stretches.filter { (it.poorlyVisible || it.informal) && it.distanceM >= MIN_M }
+        else -> g.stretches.filter { it.poorlyVisible || it.informal }.map { it.copy(sac = 0) }
+            .fold(ArrayList<GradeStretch>()) { acc, s ->
+                val l = acc.lastOrNull()
+                if (l != null && l.last == s.first && l.poorlyVisible == s.poorlyVisible && l.informal == s.informal) acc[acc.size - 1] = l.copy(last = s.last, distanceM = l.distanceM + s.distanceM)
+                else acc += s
+                acc
+            }.filter { it.distanceM >= MIN_M }
     }
 
     /**
