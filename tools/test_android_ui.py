@@ -1621,5 +1621,20 @@ _f = ui.nav_drive_time_faults(_ndt_route, {**_ndt_nav, "ui": {"endTime": "2:15"}
 assert len(_f) == 2 and _f[0].startswith("the nav card's End time '2:15'") and _f[1] == "path.plannedTimeS 8095 is not routePlanTimeS 5820", _f
 assert ui.nav_drive_time_faults(_ndt_route, {**_ndt_nav, "options": {"mode": "hike"}})[0] == "navigation's mode is 'hike', not drive"
 assert ui.nav_drive_time_faults(_ndt_route, {"active": False}) == ["navigation is not active"]
+# The fix round: the part's build up again before `alive`. A fake clock: each poll and sleep moves it.
+def _ndt_back(pids, wait_s=2):
+    _t, _opened = [0.0], []
+    def _sleep(s): _t[0] += s
+    _it = iter(pids)
+    return ui.ndt_part_back(None, "111", wait_s=wait_s, opener=_opened.append, pid_of=lambda: next(_it, None),
+                            clock=lambda: _t[0], sleep=_sleep), _opened
+_b, _o = _ndt_back(["222"])  # up at once
+assert _b == {"pidBefore": "111", "pid": "222", "waitS": 0.0, "cold": False} and _o == [False], (_b, _o)
+_b, _o = _ndt_back([None, None, "333"])  # the restart's process carries its name a second later
+assert _b["pid"] == "333" and _b["cold"] is False and _b["waitS"] == 1.0 and _o == [False], (_b, _o)
+_b, _o = _ndt_back([None] * 5 + ["444"])  # none within the wait: a cold open, then up
+assert _b["pid"] == "444" and _b["cold"] is True and _o == [False, True], (_b, _o)
+_b, _o = _ndt_back([])  # never: both opens, no pid (the step names it)
+assert _b["pid"] is None and _b["cold"] is True and _o == [False, True] and _b["waitS"] == 4.0, (_b, _o)
 print("test_android_ui (T516): ok")
 # end T516

@@ -12240,6 +12240,11 @@ def vm_replay(at):
 # the route cleared, the device's location given back.
 NDT_TOLERANCE_S = 60  # the card shows minutes; the plan's own time to within one
 NDT_FLAT_KMH = 45.0  # CostModel.DRIVE_SUMMARY_KMH: what the card read for a drive before T516
+# The fix round (the verify of 2026-12-16): the part's build (PACKAGE) can lose its process in the background while the
+# debug build plans and navigates the 82 km drive; the cleanup's `open_map` then restarts it, and `am start -W` may answer
+# before the new process carries its name ("brought to the front"), so `alive` read no pid over a map on screen (the
+# task's snapshot). The step waits for the pid after `open_map`, a cold `open_map` once if none comes, and reports it.
+NDT_BACK_S = 30  # each wait for the part's build to be running again
 
 
 def hm_seconds(text):
@@ -12330,14 +12335,39 @@ def nav_drive_time_step(dev, args):
             srv.call("POST", "/location?device=1")
         except Exception as e:
             print(f"[ui] nav-drive-time cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        part_pid_before = app_pid(dev)  # the part's build (the release one in features) before the cleanup
         if not was_running:
             dev.shell("am", "force-stop", pkg, check_ok=False)
         if not args.port:
             dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
         if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
-            open_map(dev, *PARADISE, 13)
+            out["partBack"] = ndt_part_back(dev, part_pid_before)
+            if not out["partBack"]["pid"]:
+                errors.append(f"{PACKAGE} is not running after the cleanup's open_map and a cold one ({out['partBack']})")
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+
+
+def ndt_part_back(dev, pid_before, wait_s=None, opener=None, pid_of=None, clock=None, sleep=None):
+    """T516's fix round: the part's build in front at Paradise and its process up before the step hands on: `open_map`,
+    then `pidof` polled for up to [wait_s] (NDT_BACK_S); none, a cold `open_map` and the poll again. Returns {pidBefore
+    (its pid before the cleanup, None when it had lost its process), pid, waitS, cold}. `opener`, `pid_of`, `clock` and
+    `sleep` are the tests'."""
+    wait_s = NDT_BACK_S if wait_s is None else wait_s
+    opener = opener or (lambda cold: open_map(dev, *PARADISE, 13, cold=cold))
+    pid_of, clock, sleep = pid_of or (lambda: app_pid(dev)), clock or time.time, sleep or time.sleep
+    t0 = clock()
+    for cold in (False, True):
+        opener(cold)
+        deadline = clock() + wait_s
+        while True:
+            pid = pid_of()
+            if pid or clock() >= deadline:
+                break
+            sleep(0.5)
+        if pid:
+            break
+    return {"pidBefore": pid_before, "pid": pid, "waitS": round(clock() - t0, 1), "cold": cold}
 # end T516
 
 
