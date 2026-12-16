@@ -3668,9 +3668,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "view-marker")  # T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time")  # T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T497; T500; T510
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided")  # T473; T476; T479; T478; T485; T480
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time")  # T473; T476; T479; T478; T485; T480; T516
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
 # (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516
 
 
 def feature_half(half):
@@ -4000,7 +4000,8 @@ def part_features(args):
                      ("route-avoided", lambda: route_avoided_step(dev, args)),  # T480: the routes half
                      ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
                      ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
-                     ("view-marker", lambda: view_marker_step(dev, args))):  # T510: the sky half
+                     ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
+                     ("nav-drive-time", lambda: nav_drive_time_step(dev, args))):  # T516: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -12228,6 +12229,113 @@ def vm_replay(at):
     return json.dumps({"comment": "T510: a synthetic aircraft beside the current view's mark; made up.", "loopS": 0,
                        "frames": [{"t": 0, "ac": ac}]})
 # end T510
+
+
+# T516
+# --- features: the drive navigation card's time follows the plan (the idea of 2026-12-15) ------------------------------------
+# On the debug build and the rainier pack: T479's Paradise to Sunrise drive planned (`POST /route`), its card time read
+# (`GET /route` `route.timeS` and `time`), a fix at Paradise, `POST /nav/start?route=current`, then `GET /nav`: the card's
+# `ui.endTime` within a minute of the route card's time and `path.plannedTimeS` equal to `routePlanTimeS` (before T516 the card
+# ran at a flat 45 km/h, `flatModelS` in the report). Frame `nav-drive-time` (the nav card). Always after: navigation stopped,
+# the route cleared, the device's location given back.
+NDT_TOLERANCE_S = 60  # the card shows minutes; the plan's own time to within one
+NDT_FLAT_KMH = 45.0  # CostModel.DRIVE_SUMMARY_KMH: what the card read for a drive before T516
+
+
+def hm_seconds(text):
+    """T516, pure (test_android_ui.py): "1:37" (RouteSummary.hm) as seconds, or None."""
+    m = re.match(r"^\s*(\d+):(\d\d)\s*$", text or "")
+    return (int(m.group(1)) * 60 + int(m.group(2))) * 60 if m else None
+
+
+def nav_drive_time_faults(route, nav):
+    """T516, pure (test_android_ui.py): the faults of a drive's navigation against its route card: [route] is `GET /route`'s
+    `route`, [nav] `GET /nav`. A list."""
+    route, nav = route or {}, nav or {}
+    faults = []
+    plan = route.get("timeS")
+    if not nav.get("active"):
+        return ["navigation is not active"]
+    if ((nav.get("options") or {}).get("mode")) != "drive":
+        faults.append(f"navigation's mode is {(nav.get('options') or {}).get('mode')!r}, not drive")
+    card = hm_seconds((nav.get("ui") or {}).get("endTime"))
+    if plan is None or card is None or abs(card - plan) > NDT_TOLERANCE_S:
+        faults.append(f"the nav card's End time {(nav.get('ui') or {}).get('endTime')!r} is not the route card's {route.get('time')!r} ({plan} s) within {NDT_TOLERANCE_S} s")
+    planned, rpt = (nav.get("path") or {}).get("plannedTimeS"), nav.get("routePlanTimeS")
+    if planned is None or rpt is None or abs(planned - rpt) > 1:
+        faults.append(f"path.plannedTimeS {planned} is not routePlanTimeS {rpt}")
+    return faults
+
+
+def nav_drive_time_step(dev, args):
+    """T516: a drive's navigation card at the start reads the route card's time (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads navigation through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {}
+    try:
+        srv.call("POST", "/nav/stop", timeout=60)
+        srv.call("POST", "/route/clear")
+        if not _paradise_pack(srv):
+            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        _name, a, b, mode = RS_DRIVE
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+        if code != 200:
+            return fail(f"POST /route {code} {str(r)[:200]}")
+        _, g = srv.call("GET", "/route?wait=0", timeout=60)
+        route = (g or {}).get("route") or {}
+        dist = route.get("distanceM")
+        out["route"] = {"timeS": route.get("timeS"), "time": route.get("time"), "distanceM": dist,
+                        "flatModelS": round(dist / (NDT_FLAT_KMH / 3.6)) if dist else None}
+        for _ in range(3):  # a fix at the start, so navigation starts there (navStartM) and the card has a state
+            srv.call("POST", f"/location?lat={a[0]:.6f}&lon={a[1]:.6f}&speed=0&accuracy=5&alt=1650")
+            time.sleep(1.0)
+        code, _s = srv.call("POST", "/nav/start?route=current", timeout=60)
+        if code != 200:
+            return fail(f"POST /nav/start?route=current {code} {str(_s)[:200]}", **out)
+        for _ in range(2):
+            srv.call("POST", f"/location?lat={a[0]:.6f}&lon={a[1]:.6f}&speed=0&accuracy=5&alt=1650")
+            time.sleep(1.0)
+        time.sleep(1.5)
+        _, nav = srv.call("GET", "/nav", timeout=60)
+        nav = nav or {}
+        ui_ = nav.get("ui") or {}
+        out["nav"] = {"endTime": ui_.get("endTime"), "endDistance": ui_.get("endDistance"),
+                      "plannedTimeS": (nav.get("path") or {}).get("plannedTimeS"), "routePlanTimeS": nav.get("routePlanTimeS"),
+                      "etaVsPlan": nav.get("etaVsPlan"), "mode": (nav.get("options") or {}).get("mode")}
+        errors += nav_drive_time_faults(route, nav)
+        out["png"] = dev.screencap("nav-drive-time")[0]
+        texts = dev.texts(dev.nodes())
+        out["cardShowsEndTime"] = any(ui_.get("endTime") and ui_.get("endTime") in t for t in texts)
+        if not out["cardShowsEndTime"]:
+            errors.append(f"the nav card on screen does not show {ui_.get('endTime')!r} (texts: {texts[:30]})")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/nav/stop", timeout=60)
+            srv.call("POST", "/route/clear")
+            srv.call("POST", "/location?device=1")
+        except Exception as e:
+            print(f"[ui] nav-drive-time cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T516
 
 
 if __name__ == "__main__":

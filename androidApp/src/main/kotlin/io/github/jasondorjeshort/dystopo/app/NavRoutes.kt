@@ -24,6 +24,8 @@ import io.github.jasondorjeshort.dystopo.routing.TravelMode
  * - T65: `POST /nav/snooze?min=10` (alerts silent for 10 minutes, at most 240), `?until=back` (silent until back on the
  *   route, so the next excursion sounds again), `?off=1`; events are still detected and listed; `snooze` in `/nav` and
  *   `/nav/status` (`suppressed` counts silenced alerts). The off-route banner has the same two buttons.
+ * - T516: `path.plannedTimeS` is the line's time as navigation prices it: for a drive with a route plan, the plan's own
+ *   time (equal to `routePlanTimeS`; End and Next run at its mean speed over the line, the way back too), else the model's.
  * - T65 `GET /nav` also has `etaVsPlan`, a pace ratio: (fix time since the first fix + the model's time still to go to
  *   the end, the way back included when off route) / the planned time (the route's [io.github.jasondorjeshort.dystopo.model.RouteSummary]
  *   time for routes, the line's model time for tracks and files); 1.0 at the start, above 1 behind plan, below 1 ahead;
