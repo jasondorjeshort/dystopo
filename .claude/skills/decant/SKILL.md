@@ -16,7 +16,8 @@ ideas, findings and reference. Everything below runs in the new project's clone.
    hooks fail to start (git-guard then blocks every Bash call, and the pre-push hook every push);
    without `gh` the pusher cannot authenticate. Stop and tell the user if either is missing; do
    not continue with hooks disabled.
-2. Remotes. `git remote -v`. If `origin` still points at Hatchery, rename it:
+2. Remotes, run by the main session, not delegated: git-guard rule 21 refuses a subagent a remote
+   rename and a change to where a remote leads. `git remote -v`. If `origin` still points at Hatchery, rename it:
    `git remote rename origin hatchery`, then `git remote add origin <new project remote>`. If
    `origin` is already the project, add `git remote add hatchery https://github.com/jasondorjeshort/hatchery.git`.
    The second remote is always named `hatchery`; the `update-from-hatchery` skill relies on it.

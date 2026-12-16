@@ -258,6 +258,7 @@ const PREFIX = {
   18: 'forced branch reset',
   19: 'unexpanded argument',
   20: 'personal data in the outgoing commits',
+  21: 'remote URL change',
   policy: 'policy file is malformed (',
 };
 // Rule 20's error path has a prefix of its own (ADR 0035 item 4); the harness reads either prefix as
@@ -409,6 +410,37 @@ const GN = [
   ['GN36', 'git --some-new-option reset --hard', null, 5],
   ['GN37', 'git --some-new-option v status', 'coder', 'allow'],
   ['GN38', 'git --o1 --o2 --o3 --o4 --o5 --o6 --o7 --o8 --o9 --o10 status', 'coder', 19, CAPPED], // past MAX_READINGS
+  // Rule 21: a subagent does not change where a remote leads; the main session may. The scratch
+  // repository on main has the remote origin.
+  ['GN52', 'git remote set-url origin https://example.invalid/other.git', 'coder', 21,
+    (d) => d.reason.includes("The change is the main session's, on the owner's word") || 'reason should name who holds the change'],
+  ['GN53', 'git remote set-url --push origin https://example.invalid/other.git', 'pusher', 21],
+  ['GN54', 'git remote add origin https://example.invalid/other.git', 'coder', 21], // an existing name
+  ['GN55', 'git remote add -t main upstream https://example.invalid/up.git', 'coder', 'allow'], // a new name
+  ['GN56', 'git remote rename origin old', 'coder', 21],
+  ['GN57', 'git remote remove origin', 'runner', 21],
+  ['GN58', 'git remote rm origin', 'runner', 21],
+  ['GN59', 'git remote add "$N" https://example.invalid/up.git', 'coder', 21],
+  ['GN60', 'git config remote.origin.url https://example.invalid/other.git', 'coder', 21],
+  ['GN61', 'git config --unset remote.origin.pushurl', 'coder', 21],
+  ['GN62', 'git config set remote.origin.url https://example.invalid/other.git', 'coder', 21],
+  ['GN63', 'git config --rename-section remote.upstream remote.origin', 'coder', 21],
+  ['GN64', 'git config --remove-section remote.origin', 'coder', 21],
+  ['GN65', 'git config --global url.https://example.invalid/.insteadOf https://github.com/', 'coder', 21],
+  ['GN66', 'git -c remote.origin.url=https://example.invalid/other.git fetch origin', 'coder', 21],
+  ['GN67', 'git --config-env=remote.origin.pushurl=U push origin main', 'pusher', 21],
+  ['GN68', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0=x git fetch', 'coder', 21],
+  ['GN69', 'git -c "$X" fetch origin', 'coder', 21],
+  ['GN70', 'git remote -v', 'coder', 'allow'],
+  ['GN71', 'git remote get-url origin', 'coder', 'allow'],
+  ['GN72', 'git remote show "$R"', 'coder', 'allow'],
+  ['GN73', 'git config --get remote.origin.url', 'coder', 'allow'],
+  ['GN74', 'git config remote.origin.url', 'coder', 'allow'], // a read
+  ['GN75', "git config --get-regexp 'remote\\..*\\.url' x", 'coder', 'allow'],
+  ['GN76', 'git config get remote.origin.url', 'coder', 'allow'],
+  ['GN77', 'git -c core.quotePath=false fetch origin', 'coder', 'allow'],
+  ['GN78', 'git remote set-url origin https://example.invalid/other.git', null, 'allow'], // the main session
+  ['GN79', 'git -c remote.origin.url=https://example.invalid/other.git fetch origin', null, 'allow'],
 ];
 for (const [id, command, agent, expect, extra] of GN) guardCase(id, { command, agent, policy: STRICT_IDS.has(id) ? STRICT_POLICY : undefined }, expect, extra);
 
@@ -442,6 +474,55 @@ if (selected('GN51')) {
   report('GN51', `4000 unknown global options before status [coder] -> deny rule 19 within 5 s (${ms} ms)`, ok,
     `exit ${r.code}, ${ms} ms; stderr ${r.stderr.trim().slice(0, 200)}`, r.stdout.slice(0, 300));
 }
+
+guardCase('GN80', { command: 'git remote set-url origin https://example.invalid/other.git', tool: 'PowerShell', agent: 'coder' }, 21);
+// A -c value with an expansion is judged by its key: hidden only when the key is (review of rule 21).
+const GN2 = [
+  ['GN81', 'git -c safe.directory="$PWD" status', 'Bash', 'coder', 'allow'],
+  ['GN82', 'git -c safe.directory="$(pwd)" log', 'Bash', 'coder', 'allow'],
+  ['GN83', 'git -c "core.sshCommand=ssh -i $KEY" fetch origin', 'Bash', 'coder', 'allow'],
+  ['GN84', 'git -c user.email="$E" log', 'Bash', 'coder', 'allow'],
+  ['GN85', 'git -c safe.directory="$PWD" status', 'PowerShell', 'coder', 'allow'],
+  ['GN86', 'git -c "$K=x" fetch origin', 'Bash', 'coder', 21],
+  ['GN87', 'git -c "remote.origin.url=$U" fetch origin', 'Bash', 'coder', 21],
+  ['GN88', 'git config --edit', 'Bash', 'coder', 21], // a scripted editor writes what the guard never sees
+  ['GN89', 'git config -e', 'Bash', 'coder', 21],
+  ['GN90', 'git config edit', 'Bash', 'coder', 21],
+  ['GN91', 'git config --edit', 'Bash', null, 'allow'],
+  // Which remote a branch or a push goes to.
+  ['GN92', 'git config branch.main.remote upstream', 'Bash', 'coder', 21],
+  ['GN93', 'git config branch.main.pushRemote upstream', 'Bash', 'coder', 21],
+  ['GN94', 'git config remote.pushDefault upstream', 'Bash', 'coder', 21],
+  ['GN95', 'git -c remote.pushDefault=upstream push', 'Bash', 'pusher', 21],
+  ['GN96', 'git config --remove-section branch.main', 'Bash', 'coder', 21],
+  ['GN97', 'git config --get branch.main.remote', 'Bash', 'coder', 'allow'],
+  // The config words as git reads them (configWords, rules 14 and 15): a read option after the key is the
+  // value it sets (git 2.56.1: config remote.origin.url --get sets the url to --get), abbreviations, the
+  // write options, and the section names.
+  ['GN98', 'git config remote.origin.url --get', 'Bash', 'coder', 21],
+  ['GN99', 'git config remote.origin.url -l', 'Bash', 'coder', 21],
+  ['GN100', 'git config --add remote.origin.pushurl https://example.invalid/p.git', 'Bash', 'coder', 21],
+  ['GN101', 'git config --replace-all remote.origin.url https://example.invalid/other.git', 'Bash', 'coder', 21],
+  ['GN102', 'git config set --append remote.origin.pushurl https://example.invalid/p.git', 'Bash', 'coder', 21],
+  ['GN103', 'git config --unset-a remote.origin.url', 'Bash', 'coder', 21],
+  ['GN104', 'git config --rename-s remote.origin remote.old', 'Bash', 'coder', 21],
+  ['GN105', 'git config --remove-section url.https://example.invalid/', 'Bash', 'coder', 21],
+  ['GN106', 'git config url.https://example.invalid/.pushInsteadOf https://github.com/', 'Bash', 'coder', 21],
+  ['GN107', 'git config --file x.cfg remote.origin.url https://example.invalid/other.git', 'Bash', 'coder', 21],
+  ['GN108', 'git config --ed', 'Bash', 'coder', 21],
+  ['GN109', 'git config --global -e', 'Bash', 'coder', 21],
+  ['GN110', 'git --some-new-option v remote set-url origin https://example.invalid/other.git', 'Bash', 'coder', 21],
+  ['GN111', 'git config --get-urlmatch http.proxy https://example.invalid/', 'Bash', 'coder', 'allow'],
+  ['GN112', 'git config -l', 'Bash', 'coder', 'allow'],
+  ['GN113', 'git config --list --show-origin', 'Bash', 'coder', 'allow'],
+  ['GN114', 'git config --get-all remote.origin.pushurl', 'Bash', 'coder', 'allow'],
+  ['GN115', 'git config core.editor vim', 'Bash', 'coder', 'allow'], // a key rule 21 does not name
+  ['GN116', 'git config --rename-section foo.bar foo.baz', 'Bash', 'coder', 'allow'],
+  // An @ inside a written key is text, not an expansion (review of the landing, 1-3).
+  ['GN117', 'git -c http.https://u@example.invalid/.extraHeader="$H" fetch origin', 'Bash', 'coder', 'allow'],
+  ['GN118', 'git -c "remote.origin.url=$U" fetch origin', 'PowerShell', 'coder', 21],
+];
+for (const [id, command, tool, agent, expect] of GN2) guardCase(id, { command, tool, agent }, expect);
 
 // Quote-aware parsing: quoted text and heredoc bodies are data unless handed to a shell.
 // [id, command, tool, agent, expect, extra]
@@ -1325,6 +1406,7 @@ const GV = [
     ['rule 10 interactive rebase', 'git rebase -i HEAD~2', null, PREFIX[10], 'non-interactive rebase', undefined],
     ['rule 11 stash drop', 'git stash drop', null, PREFIX[11], 'git stash pop', undefined],
     ['rule 18 forced branch reset', 'git checkout -B main', null, PREFIX[18], 'new branch', undefined],
+    ['rule 21 remote URL change', 'git remote set-url origin https://example.invalid/other.git', 'coder', PREFIX[21], 'main session', undefined],
     ['rule 20 the scan error', 'git push nosuch main', 'pusher', SCAN_ERROR, 'privacy-scan.js', undefined],
   ];
   for (const [name, command, agent, prefix, way, g] of NOASK) {
@@ -5687,11 +5769,11 @@ for (const [n, command, agent, cwd, want] of GP) {
     const both = (...checks) => (d) => { for (const f of checks) { const e = f(d); if (e !== true) return e; } return true; };
     const FORM = (d) => d.reason.includes('<Name> <email>') || d.reason.includes(`${kk} ${A.name} ${A.email}`) || `no line form in the advice: ${d.reason}`;
     const newAdvice = (d) => !d.reason.includes(TODAY) || 'the advice is today\'s sentence whole';
-    const guardGo = (label, command, policy, home, expect, extra, fix) => {
+    const guardGo = (label, command, policy, home, expect, extra, fix, agent) => {
       const id = goId();
       if (!selected(id)) return;
       if (UNREAD_ROOT) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} the scratch root holds a blank, ?, # or %\n`); return; }
-      guardCase(id, { command, agent: 'pusher', cwd: (fix || FX).dir, policy, home, policyName: label }, expect, extra);
+      guardCase(id, { command, agent: agent === undefined ? 'pusher' : agent, cwd: (fix || FX).dir, policy, home, policyName: label }, expect, extra);
     };
     const PUSH = 'git push origin main';
     const withLine = mkHome(file(good));
@@ -5740,10 +5822,11 @@ for (const [n, command, agent, cwd, want] of GP) {
     guardGo('git send-pack <o> main, the line present: refused, and the advice offers no line to write', `git send-pack ${fwd(FX.o)} main`, POL.balanced, withLine, 20, noPlace(`git send-pack ${fwd(FX.o)} main`));
     guardGo('git send-pack origin main, the line present: refused, and the advice offers no line to write', 'git send-pack origin main', POL.balanced, withLine, 20, noPlace('git send-pack origin main'));
     const pu = `git -c remote.origin.pushurl=${fwd(FX.o2)} push origin main`;
-    // From the review of P7's build: a -c on the line is not plain, whatever the key, so it pairs nothing.
+    // From the review of P7's build: a -c on the line is not plain, whatever the key, so it pairs nothing. Run as the
+    // main session: from a subagent rule 21 refuses a -c remote.<name>.pushurl first (GN67, GN95).
     const notPlain = (cmd, values) => unquoted(cmd, both(says('Every hit is an author, committer or tagger', 'not plain'), newAdvice, lacks(kk, '<Name> <email>', ...(values || []))));
-    guardGo('-c remote.origin.pushurl=<o2> on the line, a line under <k>/ only: refused, the line not plain, no line to write', pu, POL.balanced, withLine, 20, notPlain(pu, [FX.k2]));
-    guardGo('-c remote.origin.pushurl=<o2> on the line, a line under <k2>/: refused, the line not plain, no line to write', pu, POL.balanced, mkHome(file(L(`${FX.k2}/`))), 20, notPlain(pu, [FX.k2]));
+    guardGo('-c remote.origin.pushurl=<o2> on the line, a line under <k>/ only: refused, the line not plain, no line to write', pu, POL.balanced, withLine, 20, notPlain(pu, [FX.k2]), undefined, null);
+    guardGo('-c remote.origin.pushurl=<o2> on the line, a line under <k2>/: refused, the line not plain, no line to write', pu, POL.balanced, mkHome(file(L(`${FX.k2}/`))), 20, notPlain(pu, [FX.k2]), undefined, null);
     guardGo('the file a directory, balanced: a scan error refusal that names the file, not a hits refusal', PUSH, POL.balanced, mkHome(DIRF), 20, says(IDFILE));
     guardGo('the file a directory, strict: the hits\' refusal with today\'s sentence', PUSH, POL.strict, mkHome(DIRF), 20, says(TODAY));
 

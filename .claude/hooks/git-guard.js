@@ -3,7 +3,8 @@
 // PreToolUse hook for the Bash and PowerShell tools ("onFailure": "block" in .claude/settings.json).
 // Denies destructive git commands and hook bypasses for every caller, and limits who commits,
 // pushes and deletes branches by the project's policy (.claude/hooks/policy.json, read through
-// policy.js). The main session (no agent_type) is limited only where the policy says so. Rule 20
+// policy.js), and keeps subagents from changing where a remote leads (rule 21). The main session
+// (no agent_type) is limited only where the policy says so. Rule 20
 // reads what every push sends through privacy-scan.js (ADR 0018), required inside that rule only.
 // Spec: docs/hatchery/decisions/0002-hook-specs.md section 1; policy: ADR 0006; rules 19 and 20 and
 // the deny log: ADR 0035 and its sibling 0035-guard-tests.md.
@@ -79,6 +80,7 @@ const VALUE_OPTS = {
   // from an expansion as an option's dropped value (valueOpaque), as commit's row does.
   tag: ['mFu', ['--message', '--file', '--local-user']],
   'commit-tree': ['mFp', []],
+  remote: ['tm', ['--track', '--master']],
 };
 // Per subcommand, the long flags the rules look for. git accepts any unambiguous prefix of a long
 // option, from one letter after the dashes (--h for --hard, --m for push --mirror), so every prefix
@@ -238,20 +240,26 @@ function isWholeTree(p) {
   return stack.length === 0 || (stack.length === 1 && stack[0] === '*');
 }
 
-// The ways the options after the git word at i can be read: [{ j, globals, dir, hidden, split }], j
-// the index of the subcommand (w.length when there is none). One reading unless an option is
+// A -c or --config-env value (or the text after --config-env=) whose key, the text before its first =,
+// holds an expansion, starts with @ (PowerShell splatting) or is empty: the guard cannot see which key it
+// sets (rule 21). An @ inside a written key (http.https://u@host/.extraHeader) is text.
+const keyHidden = (v) => { const k = v.includes('=') ? v.slice(0, v.indexOf('=')) : v; return k === '' || k.includes(SUBST) || /[$`{}]/.test(k) || k.startsWith('@'); };
+
+// The ways the options after the git word at i can be read: [{ j, globals, dir, hidden, hiddenKey, split }],
+// j the index of the subcommand (w.length when there is none). One reading unless an option is
 // unknown (neither table, no =), which forks: a flag, and an option taking the next word. split is
 // true when a word read as an option's value is an expansion, which the shell may split into
-// several words, the subcommand among them. null past MAX_READINGS; the walk stops there.
+// several words, the subcommand among them. hidden: a -c or --config-env value is an expansion;
+// hiddenKey: one whose key is (keyHidden). null past MAX_READINGS; the walk stops there.
 function globalReadings(w, o, i, dir) {
   const out = [];
   const full = () => out.length > MAX_READINGS;
-  const walk = (j, globals, d, hidden, split) => {
+  const walk = (j, globals, d, hidden, hiddenKey, split) => {
     while (!full() && j < w.length && w[j].startsWith('-')) {
       if (GLOBAL_OPTS_WITH_VALUE.has(w[j])) {
         globals.push([w[j], w[j + 1] || '']);
         if (w[j] === '-C') d = resolveDir(d, w[j + 1]);
-        if ((w[j] === '-c' || w[j] === '--config-env') && o[j + 1]) hidden = true;
+        if ((w[j] === '-c' || w[j] === '--config-env') && o[j + 1]) { hidden = true; hiddenKey = hiddenKey || keyHidden(w[j + 1] || ''); }
         if (o[j + 1]) split = true;
         j += 2;
         continue;
@@ -259,24 +267,25 @@ function globalReadings(w, o, i, dir) {
       const eq = w[j].indexOf('=');
       if (eq < 0 && !GLOBAL_FLAGS.has(w[j]) && j + 1 < w.length) {
         // The unknown option takes a value.
-        walk(j + 2, globals.concat([[w[j], w[j + 1]]]), d, hidden, split || !!o[j + 1]);
+        walk(j + 2, globals.concat([[w[j], w[j + 1]]]), d, hidden, hiddenKey, split || !!o[j + 1]);
         if (full()) return;
       }
       globals.push(eq > 0 ? [w[j].slice(0, eq), w[j].slice(eq + 1)] : [w[j], null]);
-      if (w[j].startsWith('--config-env') && o[j]) hidden = true;
+      if (w[j].startsWith('--config-env') && o[j]) { hidden = true; hiddenKey = hiddenKey || eq < 0 || keyHidden(w[j].slice(eq + 1)); }
       j++;
     }
-    if (!full()) out.push({ j, globals, dir: d, hidden, split });
+    if (!full()) out.push({ j, globals, dir: d, hidden, hiddenKey, split });
   };
-  walk(i + 1, [], dir, false, false);
+  walk(i + 1, [], dir, false, false, false);
   return full() ? null : out;
 }
 
 // The git invocations in one simple command: { sub, args, values, every, opaque, globals, dir, first,
-// text, seq, at, writes, cmd, j, rawArgs, rawOpaque, valueOpaque, hiddenConfig, viaXargs } (cmd: the
-// parsed command; j: the subcommand's index in its words; rawArgs and rawOpaque: the words after it as
-// written, and their opacity; hiddenConfig: a -c or --config-env value is an expansion; the last five
-// are read by tests 2(d) and 2(e) of ADR 0039). A git word whose options read more than one way gives one invocation per
+// text, seq, at, writes, cmd, j, rawArgs, rawOpaque, valueOpaque, hiddenConfig, hiddenConfigKey, viaXargs }
+// (cmd: the parsed command; j: the subcommand's index in its words; rawArgs and rawOpaque: the words after
+// it as written, and their opacity; hiddenConfig: a -c or --config-env value is an expansion;
+// hiddenConfigKey: its key is, read by rule 21; rawArgs to hiddenConfig, and viaXargs, are read by tests
+// 2(d) and 2(e) of ADR 0039). A git word whose options read more than one way gives one invocation per
 // reading; seq (the command's place in the line) and at (the index of its git word) key the readings
 // of one word together (rule 20 counts words). writes: the command redirects its output to a file or
 // pipes it into a command that runs text (rule 20's read-only test).
@@ -296,7 +305,7 @@ function invocations(cmd, dir) {
       out.push({ sub: SUBST, args: [], values: {}, every: {}, opaque: true, globals: [], dir, text: cmd.text, seq, at: i, first, capped: true, cmd });
       continue;
     }
-    for (const { j, globals, dir: d, hidden, split } of readings) {
+    for (const { j, globals, dir: d, hidden, hiddenKey, split } of readings) {
       if (j >= w.length) {
         // No subcommand in sight: xargs may append one, and an option's value that is an expansion
         // may split into one (git -C $V --hard).
@@ -310,7 +319,8 @@ function invocations(cmd, dir) {
       out.push({
         sub: o[j] ? SUBST : w[j], args: n.args, values: n.values, every: n.every, opaque: n.opaque || hidden || viaXargs,
         globals, dir: d, text: cmd.text, seq, at: i, leadEnv, first, writes,
-        cmd, j, rawArgs: w.slice(j + 1), rawOpaque: o.slice(j + 1), valueOpaque: n.valueOpaque, hiddenConfig: hidden, viaXargs,
+        cmd, j, rawArgs: w.slice(j + 1), rawOpaque: o.slice(j + 1), valueOpaque: n.valueOpaque, hiddenConfig: hidden,
+        hiddenConfigKey: hiddenKey, viaXargs,
       });
     }
   }
@@ -1294,6 +1304,41 @@ function listsReplaceRefs(args, opaque) {
   const rest = args.filter((a) => a !== '-l' && a !== '--list');
   return !opaque && args.length - rest.length === 1 && rest.length <= 1 && positionals(rest).length === rest.length;
 }
+// Rule 21: config that changes where a remote's URL leads or which remote a branch or push goes to,
+// and the sections that hold it.
+const REMOTE_URL_KEY = /^(remote\..+\.(url|pushurl)|url\..+\.(insteadof|pushinsteadof)|branch\..+\.(remote|pushremote)|remote\.pushdefault)(=|$)/i;
+const REMOTE_SECTIONS = ['remote', 'url', 'branch'];
+// A git config invocation's one action, from its words as git reads them (configWords): 'read' for get or
+// list as the first positional, or a read option (--get, --get-all, --get-regexp, --get-urlmatch, --list in
+// any abbreviation, -l in a short cluster); 'edit' for edit, --edit in any abbreviation or -e in a short
+// cluster; else null. A read option after the first positional is a value: git config k --get sets k.
+function configAction(inv) {
+  const { opts, pos } = configWords(inv);
+  if (pos[0] === 'get' || pos[0] === 'list') return 'read';
+  if (pos[0] === 'edit') return 'edit';
+  let edit = false;
+  for (const a of opts) {
+    if (a.startsWith('--')) {
+      if (abbreviates(a, ['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list'])) return 'read';
+      if (abbreviates(a, ['--edit'])) edit = true;
+      continue;
+    }
+    for (let c = 1; c < a.length; c++) {
+      if (a[c] === 'l') return 'read';
+      if (a[c] === 'e') edit = true;
+      if (CONFIG_VALUED_SHORT.includes(a[c])) break;
+    }
+  }
+  return edit ? 'edit' : null;
+}
+// git remote subcommands that leave every URL as it is (add is judged by its name).
+const REMOTE_KEEPS = new Set([undefined, 'show', 'get-url', 'prune', 'update', 'set-head', 'set-branches']);
+// True when the repository at dir already has a remote of this name; false when that cannot be
+// read (git remote add then refuses a name that exists by itself).
+function remoteExists(dir, name) {
+  const r = spawnSync('git', ['-C', dir, 'remote'], { encoding: 'utf8', timeout: 5000 });
+  return !r.error && r.status === 0 && r.stdout.split(/\r?\n/).includes(name);
+}
 const HOOKS_KEY = /^core\.hookspath(=|$)/i;
 const INCLUDE_KEY = /^include(if\..*)?\.path(=|$)|^include\./i;
 const ALIAS_KEY = /^alias\./i;
@@ -1899,7 +1944,38 @@ const RULES = [
     },
   },
   {
-    // Tried right after rule 3, so a caller who may not push is told that first. The scan is
+    // The main session and other agents fetch, pull and push by a remote's name, so a subagent does
+    // not change where a name leads. The main session is not limited, as for rules 3 and 4 (it runs
+    // decant's remote rename). Tried right after rule 3, so a push that repoints its remote is told
+    // this before rule 20 reads it.
+    n: 21, prefix: 'remote URL change',
+    // A Route (ADR 0039 contract, section 1): the advice names the main session; at broad it asks no one (A8).
+    advice: (ctx) => 'Where a remote leads is shared: the main session and other agents fetch, pull and push by its name. ' +
+      'Subagents do not change it (git remote set-url, rename, remove, add over an existing name; remote.<name>.url ' +
+      'or pushurl, url.<base>.insteadOf, branch.<name>.remote or pushRemote, remote.pushDefault, in config or -c; ' +
+      `git config --edit). ${atBroad(ctx) ? 'The change is the main session\'s: report what you need.' : 'The change is the main session\'s, on the owner\'s word: report what you need, or ask the user.'}`,
+    test: (inv, ctx) => {
+      if (ctx.agent === null) return false;
+      if (configKeys(inv, ctx).some((k) => REMOTE_URL_KEY.test(k))) return true;
+      if (inv.hiddenConfigKey) return 'The guard cannot see which key a -c or --config-env sets here, and one can change where a remote leads. Write the key out.';
+      const pos = positionals(inv.args);
+      if (inv.sub === 'remote') {
+        if (['set-url', 'rename', 'remove', 'rm'].includes(pos[0])) return true;
+        if (pos[0] === 'add') return inv.opaque || pos[1] === undefined || remoteExists(inv.dir, pos[1]);
+        return inv.opaque && !REMOTE_KEEPS.has(pos[0]);
+      }
+      if (inv.sub !== 'config') return false;
+      // The words as git reads them (configWords), as rules 14 and 15 read them.
+      const action = configAction(inv);
+      if (action === 'read') return false;
+      // An editor (core.editor, GIT_EDITOR) can be a script: what it writes is not seen.
+      if (action === 'edit') return true;
+      if (sectionsChanged(inv).names.some((s) => REMOTE_SECTIONS.includes(s))) return true;
+      return configWrite(inv, REMOTE_URL_KEY) !== null;
+    },
+  },
+  {
+    // Tried right after rules 3 and 21, so a caller who may not push is told that first. The scan is
     // required here, not at the top, so no other rule or command depends on it; any throw is this
     // rule's deny.
     n: 20, prefix: 'personal data in the outgoing commits',
