@@ -126,6 +126,12 @@ object NavSession {
         val water: String? = null,
         /** T194: the next terrain shade ("Terrain shade in 400 m for 10 min"); null before the first answer or with the sun down. */
         val shade: String? = null,
+        /** T519: the off-route banner offers "Reroute from here" ([io.github.jasondorjeshort.dystopo.nav.Reroute.offered], off route). */
+        val reroute: Boolean = false,
+        /** T519: a replan runs: the banner says "Replanning..." in the button's place. */
+        val replanning: Boolean = false,
+        /** T519: the last replan of this excursion failed: its one notice ("No road near you to replan from"); null otherwise. */
+        val replanNotice: String? = null,
     )
 
     /** T86: backed by [NavUiState], so touching [NavSession] from a background thread never creates Compose state. */
@@ -209,6 +215,7 @@ object NavSession {
         planTimeS: Double? = null,
         directions: List<Instruction> = emptyList(),
         tripKind: io.github.jasondorjeshort.dystopo.routing.TripKind? = null,
+        routeMode: TravelMode? = null,
     ): Map<String, Any?> {
         stop()
         hookInjected()
@@ -218,6 +225,7 @@ object NavSession {
             onRoadsSkipped.clear() // T448
             source = src
             this.planTimeS = planTimeS
+            rerouteStart(routeMode, (src["viaPoints"] as? Number)?.toInt() ?: 0, planTimeS) // T519
             this.directions = directions
             shownDirections = Directions.shown(directions)
             travel = options.mode
@@ -381,7 +389,7 @@ object NavSession {
     private fun startFrom(resolve: () -> NavSources.Resolved) {
         runCatching { resolve() }
             // T448: a route across the major roads is off route at 150 m there (ADR 0073).
-            .onSuccess { r -> start(r.path, r.source, NavOptions(mode = r.mode ?: io.github.jasondorjeshort.dystopo.routing.TravelMode.HIKE, approximateAlongM = r.approximateAlongM), planTimeS = r.planTimeS, directions = r.directions, tripKind = r.tripKind) }
+            .onSuccess { r -> start(r.path, r.source, NavOptions(mode = r.mode ?: io.github.jasondorjeshort.dystopo.routing.TravelMode.HIKE, approximateAlongM = r.approximateAlongM), planTimeS = r.planTimeS, directions = r.directions, tripKind = r.tripKind, routeMode = r.mode) } // T519: routeMode
             .onFailure { Log.w(TAG, "cannot navigate", it) }
     }
 
@@ -527,6 +535,7 @@ object NavSession {
                 NavEvent.BACK_ON_ROUTE -> alerts.backOnRoute(sound)
             }
             Log.i(TAG, "event ${e.json()}" + if (!loud && (e.type == NavEvent.OFF_ROUTE || e.type == NavEvent.BACK_ON_ROUTE)) " (snoozed)" else "")
+            if (e.type == NavEvent.BACK_ON_ROUTE || e.type == NavEvent.OFF_ROUTE) replanNotice = null // T519: a failed replan's notice is this excursion's
         }
         val rejoin = s.rejoin
         layer.setRejoin(
@@ -721,6 +730,7 @@ object NavSession {
             headingBack = s.headingBack, // T180
             water = waterLine(s), // T187
             shade = if (s.arrived) null else NavShade.cardLine(s.progress), // T194
+            reroute = s.offRoute && !s.arrived && rerouteOffered, replanning = replanning, replanNotice = replanNotice, // T519
         ).let { ui ->
             // T102: the next turn direction and how far ahead it is.
             val k = if (s.arrived) -1 else nextTurn(s.progress)
@@ -744,7 +754,7 @@ object NavSession {
         val nav = navigator ?: return linkedMapOf("active" to false, "alerts" to alerts.json())
         val p = nav.path
         val s = nav.state
-        val planTime = planTimeS
+        val planTime = basePlanTimeS ?: planTimeS // T519: the pace counts against the plan as navigation started, rerouted or not
         val now = System.currentTimeMillis()
         return linkedMapOf(
             "active" to true,
@@ -756,7 +766,7 @@ object NavSession {
                 "waypoints" to p.waypoints.map { linkedMapOf("name" to it.name, "alongM" to r1(it.alongM)) },
             ),
             // T65: the route's planned time (its RouteSummary, as the route card and the trip card show it); null for tracks.
-            "routePlanTimeS" to planTime?.let { Math.round(it) },
+            "routePlanTimeS" to planTimeS?.let { Math.round(it) }, // T519: the line's plan now (a reroute's new plan)
             // T65: Navigator.etaVsPlan, a pace ratio: (elapsed fix time + time still to go) / planned time. 1.0 at the
             // start; above 1 behind plan (slower, or off route), below 1 ahead. Against the route's plan, else the line's model time.
             "etaVsPlan" to nav.etaVsPlan(planTime ?: nav.plannedTimeS)?.let { Math.round(it * 1000) / 1000.0 },
@@ -782,7 +792,8 @@ object NavSession {
             "alerts" to alerts.json(),
             "snooze" to synchronized(this) { snooze.json(now) }, // T65
             "fix" to synchronized(this) { freshness.json(now, startedAt) }, // T65: stale-fix handling
-            "ui" to ui?.let { linkedMapOf("next" to it.next, "nextDistance" to it.nextDistance, "endDistance" to it.endDistance, "endTime" to it.endTime, "rejoin" to it.rejoin, "offRoute" to it.offRoute, "heading" to it.heading, "fixAge" to it.fixAge, "snoozed" to it.snoozed, "turn" to it.turn, "turnDistance" to it.turnDistance, "turnSoon" to it.turnSoon, "water" to it.water, "shade" to it.shade) }, // T187: water; T194: shade
+            "ui" to ui?.let { linkedMapOf("next" to it.next, "nextDistance" to it.nextDistance, "endDistance" to it.endDistance, "endTime" to it.endTime, "rejoin" to it.rejoin, "offRoute" to it.offRoute, "heading" to it.heading, "fixAge" to it.fixAge, "snoozed" to it.snoozed, "turn" to it.turn, "turnDistance" to it.turnDistance, "turnSoon" to it.turnSoon, "water" to it.water, "shade" to it.shade,
+                "reroute" to it.reroute, "replanning" to it.replanning, "replanNotice" to it.replanNotice) }, // T187: water; T194: shade; T519
             "directions" to linkedMapOf("count" to directions.size, "shown" to shownDirections.size, "level" to Directions.DEFAULT_LEVEL), // T102
             "speech" to NavSpeech.navJson(), // T137: the mute and the no-voice notice
             "tripKind" to tripKind?.key, // T276
@@ -790,7 +801,7 @@ object NavSession {
             "water" to if (everyday) null else waterJson(s), // T187; T276: none on an everyday route
             "shadeAlong" to if (everyday) null else shadeJson(), // T194; T276: none on an everyday route
             "layout" to io.github.jasondorjeshort.dystopo.app.TopChips.json() + mapOf("routeCardHidden" to io.github.jasondorjeshort.dystopo.app.routing.RouteSession.json()["cardHidden"], "tripEditorOpen" to (io.github.jasondorjeshort.dystopo.app.trips.Trips.editingId != null), "navCard" to navCardJson()), // T65; T212: the card's band, font scale and scroll
-        )
+        ) + rerouteJson(nav) + linkedMapOf("basePlanTimeS" to basePlanTimeS?.let { Math.round(it) }, "replan" to replanJson()) // T519
     }
 
     /** T194: `GET /nav` `shadeAlong` and `GET /nav/shade`: [NavShade]'s state at the walker's progress. */
@@ -822,7 +833,7 @@ object NavSession {
             "events" to ev.map { it.json() },
             "alerts" to alerts.json(),
             "snooze" to synchronized(this) { snooze.json(System.currentTimeMillis()) }, // T65
-        ) + directionsJson(s?.progress, s?.arrived == true)
+        ) + rerouteJson(nav) + directionsJson(s?.progress, s?.arrived == true) // T519: rerouteJson
     }
 
     /**
@@ -865,4 +876,152 @@ object NavSession {
             )
         }
     }.getOrElse { mapOf("error" to it.message) }
+
+    // T519
+    // ---- "Reroute from here" (ADR 0040's frozen-route branch, its Amendment 2026-12-15) ----
+
+    /** T519: the mode the line was planned in (null for a followed track or a GPX file) and a kept trip's via points. */
+    @Volatile private var routeMode: TravelMode? = null
+    @Volatile private var viaPoints = 0
+    /** T519: the route's plan time as navigation started (`etaVsPlan` and `pace` count against it after a reroute too). */
+    @Volatile private var basePlanTimeS: Double? = null
+    /** T519: a replan runs ([replan] to its answer on navigation's worker); the banner says "Replanning...". */
+    @Volatile var replanning = false
+        private set
+    /** T519: the last failed replan's notice, shown under the rejoin hint until the excursion ends or a replan starts. */
+    @Volatile private var replanNotice: String? = null
+    @Volatile private var lastReplan: Map<String, Any?>? = null
+    private val replanDone = Any()
+
+    /** T519: [start]'s part: the rule's inputs, and no replan or notice left from a navigation before. */
+    private fun rerouteStart(mode: TravelMode?, via: Int, planTimeS: Double?) {
+        routeMode = mode
+        viaPoints = via
+        basePlanTimeS = planTimeS
+        replanning = false
+        replanNotice = null
+        lastReplan = null
+    }
+
+    /** T519: whether the line has "Reroute from here" ([io.github.jasondorjeshort.dystopo.nav.Reroute.offered]). */
+    val rerouteOffered: Boolean
+        get() = navigator?.let { io.github.jasondorjeshort.dystopo.nav.Reroute.offered(routeMode, it.loop, viaPoints) } ?: false
+
+    /** T519: why the line has none, for `POST /nav/replan`'s 409. */
+    private fun notOfferedReason(nav: Navigator): String = when {
+        routeMode == null -> "a followed track or GPX file has no Reroute from here"
+        nav.loop -> "a loop or out-and-back has no Reroute from here (its end is its start)"
+        else -> "a kept trip with via points has no Reroute from here"
+    }
+
+    /**
+     * T519: "Reroute from here" ([via] `banner` or `api`): from the last fix to the line's end in its mode on the route
+     * planner's worker ([io.github.jasondorjeshort.dystopo.app.routing.RouteSession.replanAside]: the card's route and its
+     * file untouched); the banner says "Replanning..." with the rejoin hint while fixes keep coming; the answer is swapped in
+     * on navigation's worker ([applyReplan]). Any thread. An `error` (not navigating, not offered, no fix yet) or the state.
+     */
+    fun replan(via: String): Map<String, Any?> {
+        val nav = navigator ?: return mapOf("error" to "not navigating")
+        if (!rerouteOffered) return mapOf("error" to notOfferedReason(nav))
+        if (nav.state?.arrived == true) return mapOf("error" to "arrived: the route's end is reached, Reroute from here has nowhere to plan to")
+        val fix = lastFix ?: return mapOf("error" to "no fix yet: Reroute from here plans from the walker's position")
+        synchronized(replanDone) {
+            if (replanning) return mapOf("replanning" to true, "already" to true)
+            replanning = true
+        }
+        replanNotice = null
+        val end = nav.path.points.last()
+        val started = System.currentTimeMillis()
+        lastReplan = linkedMapOf("via" to via, "fromLat" to r6(fix.lat), "fromLon" to r6(fix.lon), "startedAtMs" to started, "outcome" to "running")
+        main.post { if (navigator === nav) ui = ui?.copy(replanning = true, replanNotice = null) }
+        Log.i(TAG, "reroute from here ($via): ${fix.lat},${fix.lon} to the end in ${nav.options.mode.label}")
+        io.github.jasondorjeshort.dystopo.app.routing.RouteSession.replanAside(fix.lat, fix.lon, end.lat, end.lon, nav.options.mode, nav.path.name) { r ->
+            worker.execute { applyReplan(nav, r, via, fix, started) }
+        }
+        return mapOf("replanning" to true)
+    }
+
+    /**
+     * T519, navigation's worker: the replan's answer. Found: the new line in for this navigation only ([Navigator.rerouted]:
+     * events, first-fix time and fix count carried over, `rerouted` added, the off-route state clear at the latest fix), the
+     * new plan's directions, shown directions, turn-around clock, approximate stretches and time (T516's option: the card's
+     * End), the map's line, water and shade along it; the source, the snooze and the speech settings kept; the new first
+     * direction said once. Failed: the old line and the hint kept, the one notice. A navigation stopped or started meanwhile
+     * drops it.
+     */
+    private fun applyReplan(nav: Navigator, r: io.github.jasondorjeshort.dystopo.app.routing.RouteSession.Replan, via: String, from: LocationFix, started: Long) {
+        val base = linkedMapOf<String, Any?>("via" to via, "fromLat" to r6(from.lat), "fromLon" to r6(from.lon), "startedAtMs" to started, "ms" to r.ms)
+        if (navigator !== nav) {
+            lastReplan = base + mapOf("outcome" to "dropped")
+            finishReplan()
+            return
+        }
+        val plan = r.plan
+        if (plan == null) {
+            lastReplan = base + linkedMapOf("outcome" to "failed", "notice" to r.notice, "reason" to r.reason)
+            replanNotice = r.notice
+            finishReplan()
+            nav.state?.let { s -> val u = uiOf(nav, s); main.post { if (navigator === nav) ui = u } }
+                ?: main.post { if (navigator === nav) ui = ui?.copy(replanning = false, replanNotice = r.notice) }
+            Log.i(TAG, "reroute failed in ${r.ms} ms: ${r.notice} (${r.reason})")
+            return
+        }
+        val line = io.github.jasondorjeshort.dystopo.nav.Reroute.lineOf(plan, nav.path.name)
+        val dirs = NavSources.onto(line.path, line.directions)
+        val fix = lastFix ?: from // the latest fix: the car has moved on while the plan ran
+        val oldPlan = planTimeS
+        val next = synchronized(this) {
+            val n = nav.rerouted(line.path, nav.options.copy(planTimeS = line.planTimeS, approximateAlongM = line.approximateAlongM), fix.lat, fix.lon, fix.time, fix.accuracyM, headingDeg)
+            alerted = nav.events.size // the carried events were handled; `rerouted` is logged by the next fix's loop
+            navigator = n
+            planTimeS = line.planTimeS
+            directions = dirs
+            shownDirections = Directions.shown(dirs)
+            onRoadsSkipped.clear()
+            turn = if (everyday) null else TurnAround(line.path, TurnPace.of(CostModel(n.options.mode)))
+            synchronized(turnAlerts) { turnAlerts.reset(); turnEvents.clear() }
+            turnClock = null
+            turnSpoken = null
+            turnFarthestM = 0.0
+            n
+        }
+        replanNotice = null
+        lastReplan = base + linkedMapOf(
+            "outcome" to "rerouted", "oldPlanTimeS" to oldPlan?.let { Math.round(it) }, "newPlanTimeS" to Math.round(line.planTimeS),
+            "oldTotalM" to r1(nav.path.totalM), "newTotalM" to r1(line.path.totalM), "points" to line.path.points.size, "directions" to shownDirections.size,
+        )
+        finishReplan()
+        NavSpeech.rerouted() // the new directions are said once each, the first one now
+        layer.show(line.path.points, null, null)
+        startWater(line.path) // T187: along the new line
+        NavShade.end()
+        startShade(line.path) // T194
+        Log.i(TAG, "rerouted in ${r.ms} ms: ${line.path.points.size} points, ${line.path.totalM.toInt()} m, plan ${Math.round(line.planTimeS)} s (was ${oldPlan?.let { Math.round(it) }} s)")
+        // The latest fix again on the new line: the card, the camera and the speech as after any fix.
+        onFix(fix, lastFixOrigin ?: "injected", repeat = true)
+        next.state?.let { s -> val u = uiOf(next, s); main.post { if (navigator === next) ui = u } }
+    }
+
+    private fun r6(v: Double) = Math.round(v * 1e6) / 1e6
+
+    private fun finishReplan() {
+        synchronized(replanDone) { replanning = false }
+    }
+
+    /** T519: `POST /nav/replan?wait=`: blocks until the replan has ended, at most [ms]. Not the main thread. */
+    fun awaitReplan(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        while (replanning && System.currentTimeMillis() < until) Thread.sleep(50)
+        runCatching { worker.submit { }.get(5, java.util.concurrent.TimeUnit.SECONDS) } // the swap's own fix has run
+        runCatching { app.map.onMain { } } // and the card has taken it
+    }
+
+    /** T519: `GET /nav` `replan`: the last replan (null before one). */
+    fun replanJson(): Map<String, Any?>? = lastReplan
+
+    /** T519: `GET /nav` and `/nav/status`: `rerouteOffered`, `reroutes`, `replanning` and the last replan's `replanMs`. */
+    private fun rerouteJson(nav: Navigator): Map<String, Any?> = linkedMapOf(
+        "rerouteOffered" to rerouteOffered, "reroutes" to nav.reroutes, "replanning" to replanning, "replanMs" to lastReplan?.get("ms"),
+    )
+    // end T519
 }

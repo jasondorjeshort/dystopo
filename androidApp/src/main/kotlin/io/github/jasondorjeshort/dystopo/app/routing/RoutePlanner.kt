@@ -675,4 +675,22 @@ object RoutePlanner {
         }
 
     const val TAG = "DystopoRouting"
+
+    // T519
+    /**
+     * T519, "Reroute from here" ([RouteSession.replanAside]): [plan] whose answer is not counted as the last route
+     * (`GET /route/status` `lastRoute` and `roadNames` stay the card's, as [planLeastTime] and [avoidedCheck] keep them).
+     * Blocking; off the main thread.
+     */
+    fun planAside(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, name: String, waitMs: Long): RouteResult {
+        val keepRoute = lastRoute
+        val keepNames = lastRoadNames
+        try {
+            return plan(fromLat, fromLon, toLat, toLon, mode, name, waitMs)
+        } finally {
+            lastRoute = keepRoute
+            lastRoadNames = keepNames
+        }
+    }
+    // end T519
 }

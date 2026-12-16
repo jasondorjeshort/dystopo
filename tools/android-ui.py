@@ -3668,9 +3668,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape")  # T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape", "nav-reroute")  # T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T497; T500; T510
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape")  # T473; T476; T479; T478; T485; T480; T502; T516; T518
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
 # (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape")  # T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute")  # T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4003,7 +4003,8 @@ def part_features(args):
                      ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
                      ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
                      ("nav-drive-time", lambda: nav_drive_time_step(dev, args)),  # T516: the routes half
-                     ("nav-landscape", lambda: nav_landscape_step(dev, args))):  # T518: the routes half
+                     ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
+                     ("nav-reroute", lambda: nav_reroute_step(dev, args))):  # T519: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -12850,6 +12851,286 @@ def nav_landscape_step(dev, args):
     png = out["frames"].get("nav-landscape")
     return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
 # end T518
+
+
+# T519
+# --- features: Reroute from here on the off-route banner (ADR 0040's frozen-route branch, its Amendment 2026-12-15) ----------
+# On the debug build and the rainier pack: T479's Paradise to Sunrise drive (RS_DRIVE) planned, navigation started at the
+# line's start, then the fix moved onto the road at Longmire (DRIVES' rainier end, 46.7500,-121.8120) once a second until the
+# banner reads OFF ROUTE with Reroute from here (frame `nav-reroute-banner`). The button tapped: `GET /nav` `replanning` polled
+# true then false (frame `nav-reroute-replanning`, best effort: the plan may end first), then `reroutes` 1, `replan.outcome`
+# `rerouted`, the new `routePlanTimeS` and the card's End against the old, `replanMs`, back on route, and the route card's
+# route (`GET /route`) and the kept routes (`GET /routes`) as before (frame `nav-reroute-new`: the new line from the fix).
+# The failure: the fix on the summit, far from any road, until off route, the button tapped: `replan.outcome` `failed`, the
+# banner's notice, the line as it was (frame `nav-reroute-failed`); `POST /nav/replan?wait=` there the same. On its side at
+# font scale 2.0: the banner with its three actions on the start-side card (frame `nav-reroute-landscape-font2`). Then a hike
+# (RS_WALK_RAINIER, Paradise to Panorama Point) off route 200 m west of Paradise and `POST /nav/replan?wait=`: its
+# `replanMs` (ADR 0040's prediction: a hike replan inside one pack under 2 s). Always after: the rotation and the font scale as
+# before, navigation stopped, the route cleared, the device's location given back, the part's build in front (T516's wait).
+NR_LONGMIRE = (46.7500, -121.8120)  # DRIVES["rainier"]["to"]: on the road, about 7 km off the Paradise to Sunrise line
+NR_SUMMIT = (46.8529, -121.7603)  # Columbia Crest: kilometres from any road
+NR_HIKE_OFF = (46.7864, -121.7392)  # about 200 m west of Paradise, off the hike's line (android-a11y.py's NAV_OFF)
+NR_OFF_S = 40  # how long the step waits for OFF ROUTE (10 s of fix time on the line's rule)
+NR_REPLAN_S = 300  # how long it waits for a replan to end
+NR_NOTICES = ("No map data here to replan from", "No trail near you to replan from", "No road near you to replan from")  # nav/Reroute
+
+
+def nav_reroute_faults(before, after, card_before, card_after, kept_before, kept_after):
+    """T519, pure (test_android_ui.py): the faults of a reroute: [before] and [after] are `GET /nav` before the tap and after
+    the replan, [card_*] `GET /route` `route` (the route card's), [kept_*] the kept routes' count (`GET /routes`). A list."""
+    before, after = before or {}, after or {}
+    faults = []
+    if not after.get("active"):
+        return ["navigation is not active after the replan"]
+    if after.get("reroutes") != (before.get("reroutes") or 0) + 1:
+        faults.append(f"reroutes {after.get('reroutes')}, not {(before.get('reroutes') or 0) + 1}")
+    rp = after.get("replan") or {}
+    if rp.get("outcome") != "rerouted":
+        faults.append(f"replan.outcome {rp.get('outcome')!r} ({rp.get('notice')!r}), not 'rerouted'")
+    if not isinstance(after.get("replanMs"), (int, float)):
+        faults.append(f"replanMs {after.get('replanMs')!r}")
+    if after.get("replanning"):
+        faults.append("still replanning")
+    old_t, new_t = before.get("routePlanTimeS"), after.get("routePlanTimeS")
+    if old_t is None or new_t is None or old_t == new_t:
+        faults.append(f"routePlanTimeS {old_t} -> {new_t}: not the new plan's")
+    old_end, new_end = (before.get("ui") or {}).get("endTime"), (after.get("ui") or {}).get("endTime")
+    if not new_end or old_end == new_end:
+        faults.append(f"the card's End {old_end!r} -> {new_end!r}: unchanged")
+    if (after.get("ui") or {}).get("offRoute"):
+        faults.append("still off route on the new line")
+    if (card_before or {}).get("timeS") != (card_after or {}).get("timeS") or (card_before or {}).get("distanceM") != (card_after or {}).get("distanceM"):
+        faults.append(f"the route card's route changed: {card_before} -> {card_after}")
+    if kept_before != kept_after:
+        faults.append(f"the kept routes went from {kept_before} to {kept_after}")
+    return faults
+
+
+def nav_reroute_failure_faults(before, after):
+    """T519, pure (test_android_ui.py): a failed replan keeps the old line and the hint with one notice. [before] and [after]
+    are `GET /nav` before the tap and after the replan ended. A list."""
+    before, after = before or {}, after or {}
+    faults = []
+    rp = after.get("replan") or {}
+    if rp.get("outcome") != "failed":
+        faults.append(f"replan.outcome {rp.get('outcome')!r}, not 'failed'")
+    u = after.get("ui") or {}
+    if u.get("replanNotice") not in NR_NOTICES:
+        faults.append(f"the banner's notice {u.get('replanNotice')!r} is not one of {NR_NOTICES}")
+    if not u.get("rejoin"):
+        faults.append("the rejoin hint is gone")
+    if after.get("reroutes") != before.get("reroutes"):
+        faults.append(f"reroutes {before.get('reroutes')} -> {after.get('reroutes')} on a failure")
+    if (after.get("path") or {}).get("totalM") != (before.get("path") or {}).get("totalM"):
+        faults.append(f"the line changed on a failure: {(before.get('path') or {}).get('totalM')} -> {(after.get('path') or {}).get('totalM')} m")
+    return faults
+
+
+def nav_reroute_step(dev, args):
+    """T519: Reroute from here (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads navigation through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    before_settings = {k: dev.shell("settings", "get", "system", k, check_ok=False).strip()
+                       for k in ("user_rotation", "accelerometer_rotation", "font_scale")}
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}, "checks": {}}
+
+    def check(name, faults, **seen):
+        out["checks"][name] = {"faults": faults, **seen}
+        errors.extend(f"{name}: {f}" for f in faults)
+
+    def shot(name):
+        time.sleep(1.0)
+        out["frames"][name] = dev.screencap(name)[0]
+
+    def nav():
+        return srv.call("GET", "/nav", timeout=60)[1] or {}
+
+    def off_until_banner(at):
+        deadline = time.time() + NR_OFF_S
+        while time.time() < deadline:
+            _nl_fix(srv, at, speed=10)
+            time.sleep(1.0)
+            u = nav().get("ui") or {}
+            if u.get("offRoute"):
+                return u
+        return None
+
+    def tap_reroute():
+        n, nodes = dev.wait_for("^Reroute from here$", 10)
+        if not n:
+            raise RuntimeError(f"no Reroute from here on screen (texts: {dev.texts(nodes)[:30]})")
+        dev.tap(n)
+
+    def poll_replan(frame=None):
+        seen, shot_taken, t_tap = False, False, time.time()
+        deadline = t_tap + NR_REPLAN_S
+        while time.time() < deadline:
+            j = nav()
+            if j.get("replanning"):
+                seen = True
+                if frame and not shot_taken:
+                    out["frames"][frame] = dev.screencap(frame)[0]
+                    shot_taken = True
+            elif seen or (j.get("replan") or {}).get("outcome") not in (None, "running"):
+                return {"sawReplanning": seen, "waitS": round(time.time() - t_tap, 1)}
+            time.sleep(0.2)
+        raise RuntimeError(f"the replan did not end within {NR_REPLAN_S} s")
+
+    def kept():
+        return len((srv.call("GET", "/routes", timeout=60)[1] or {}).get("routes") or [])
+
+    def card_route():
+        r = (srv.call("GET", "/route?wait=0", timeout=60)[1] or {}).get("route") or {}
+        return {"timeS": r.get("timeS"), "distanceM": r.get("distanceM")}
+
+    def brief(j):
+        u = j.get("ui") or {}
+        return {"reroutes": j.get("reroutes"), "replanning": j.get("replanning"), "replanMs": j.get("replanMs"),
+                "routePlanTimeS": j.get("routePlanTimeS"), "basePlanTimeS": j.get("basePlanTimeS"), "totalM": (j.get("path") or {}).get("totalM"),
+                "endTime": u.get("endTime"), "endDistance": u.get("endDistance"), "offRoute": u.get("offRoute"), "reroute": u.get("reroute"),
+                "replanNotice": u.get("replanNotice"), "rejoin": u.get("rejoin"), "replan": j.get("replan"), "etaVsPlan": j.get("etaVsPlan")}
+
+    try:
+        srv.call("POST", "/nav/stop", timeout=60)
+        srv.call("POST", "/route/clear")
+        if not _paradise_pack(srv):
+            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        kept_before = kept()
+        _name, a, b, mode = RS_DRIVE
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+        if code != 200:
+            return fail(f"POST /route {code} {str(r)[:200]}")
+        card_before = card_route()
+        line = gpx_points(_nl_gpx(srv))
+        fixes = along_line(line, NL_STEP_M, 4, skip_m=20.0)
+        if len(fixes) < 2:
+            return fail(f"GET /route/gpx gave {len(line)} points")
+        for _ in range(3):  # a fix at the start, so navigation starts there and the card has a state
+            _nl_fix(srv, fixes[0])
+            time.sleep(1.0)
+        srv.call("POST", f"/camera?lat={fixes[0][0]}&lon={fixes[0][1]}&zoom=12&bearing=0")
+        code, _s = srv.call("POST", "/nav/start?route=current", timeout=60)
+        if code != 200:
+            return fail(f"POST /nav/start?route=current {code} {str(_s)[:200]}", **out)
+        for at in fixes[1:]:
+            _nl_fix(srv, at, speed=12)
+            time.sleep(1.0)
+        # Off route on the road at Longmire: the banner with Reroute from here.
+        banner = off_until_banner(NR_LONGMIRE)
+        if not banner:
+            raise RuntimeError(f"no OFF ROUTE banner within {NR_OFF_S} s of the fix at {NR_LONGMIRE}")
+        if not banner.get("reroute"):
+            errors.append(f"the banner has no Reroute from here: {banner}")
+        shot("nav-reroute-banner")
+        before = nav()
+        out["before"] = brief(before)
+        # The button: replanning true, then false; the new line.
+        tap_reroute()
+        out["poll"] = poll_replan("nav-reroute-replanning")
+        for _ in range(2):  # the next fixes along: on the new line now
+            _nl_fix(srv, NR_LONGMIRE, speed=10)
+            time.sleep(1.0)
+        after = nav()
+        out["after"] = brief(after)
+        card_after = card_route()
+        kept_after = kept()
+        check("rerouted", nav_reroute_faults(before, after, card_before, card_after, kept_before, kept_after),
+              card=[card_before, card_after], kept=[kept_before, kept_after])
+        _, status = srv.call("GET", "/nav/status", timeout=60)
+        out["status"] = {"reroutes": (status or {}).get("reroutes"), "replanning": (status or {}).get("replanning"),
+                         "replanMs": (status or {}).get("replanMs"), "counts": (status or {}).get("counts")}
+        srv.call("POST", f"/camera?lat={NR_LONGMIRE[0]}&lon={NR_LONGMIRE[1]}&zoom=11&bearing=0")
+        time.sleep(1.0)
+        shot("nav-reroute-new")
+        # The failure: the summit, far from any road.
+        if not off_until_banner(NR_SUMMIT):
+            raise RuntimeError(f"no OFF ROUTE banner within {NR_OFF_S} s of the fix at {NR_SUMMIT}")
+        fb = nav()
+        tap_reroute()
+        poll_replan()
+        time.sleep(1.0)
+        fa = nav()
+        out["failure"] = brief(fa)
+        check("failed", nav_reroute_failure_faults(fb, fa))
+        srv.call("POST", f"/camera?lat={NR_SUMMIT[0]}&lon={NR_SUMMIT[1]}&zoom=11&bearing=0")
+        shot("nav-reroute-failed")
+        code, api = srv.call("POST", "/nav/replan?wait=240000", timeout=300)
+        out["apiFailure"] = {"code": code, "replan": (api or {}).get("replan"), "notice": ((api or {}).get("ui") or {}).get("replanNotice")}
+        check("api-failed", nav_reroute_failure_faults(fb, api or {}))
+        # On its side at font scale 2.0: the banner's three actions on the start-side card.
+        _nl_rotate(dev, 1)
+        _nl_font(dev, 2.0)
+        _nl_fix(srv, NR_SUMMIT, speed=10)
+        time.sleep(2.0)
+        land = nav()
+        texts = dev.texts(dev.nodes())
+        want = ("Reroute from here", "Quiet until back")
+        missing = [t for t in want if t not in texts] + ([] if any(str(t).startswith("Snooze ") for t in texts) else ["Snooze N min"])
+        side = ((land.get("layout") or {}).get("navCard") or {}).get("side")
+        check("landscape-2.0", ([f"the banner's actions not on screen: {missing}"] if missing else []) + ([] if side == "start" else [f"the card's side {side!r}"]),
+              side=side, reroute=(land.get("ui") or {}).get("reroute"))
+        shot("nav-reroute-landscape-font2")
+        _nl_font(dev, 1.0)
+        _nl_rotate(dev, before_settings["user_rotation"] if before_settings["user_rotation"] not in ("", "null") else "0")
+        # A hike: its replan time.
+        srv.call("POST", "/nav/stop", timeout=60)
+        _hn, ha, hb, hmode = RS_WALK_RAINIER
+        code, r = srv.call("POST", f"/route?from={ha[0]},{ha[1]}&to={hb[0]},{hb[1]}&mode={hmode}&wait=240000", timeout=300)
+        if code != 200:
+            raise RuntimeError(f"POST /route (the hike) {code} {str(r)[:200]}")
+        hline = gpx_points(_nl_gpx(srv))
+        _nl_fix(srv, hline[0])
+        time.sleep(1.0)
+        srv.call("POST", "/nav/start?route=current", timeout=60)
+        if not off_until_banner(NR_HIKE_OFF):
+            raise RuntimeError(f"no OFF ROUTE banner on the hike within {NR_OFF_S} s of {NR_HIKE_OFF}")
+        hb_nav = nav()
+        code, hike = srv.call("POST", "/nav/replan?wait=240000", timeout=300)
+        hike = hike or {}
+        out["hike"] = {"code": code, **brief(hike), "before": {"routePlanTimeS": hb_nav.get("routePlanTimeS"), "totalM": (hb_nav.get("path") or {}).get("totalM")}}
+        if (hike.get("replan") or {}).get("outcome") != "rerouted":
+            errors.append(f"hike: replan.outcome {(hike.get('replan') or {}).get('outcome')!r} ({(hike.get('replan') or {}).get('notice')!r})")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            for k in ("user_rotation", "accelerometer_rotation", "font_scale"):
+                v = before_settings.get(k)
+                if v in ("", "null", None):
+                    if k == "font_scale":
+                        dev.shell("settings", "delete", "system", k, check_ok=False)
+                    elif k == "user_rotation":
+                        dev.shell("settings", "put", "system", k, "0", check_ok=False)
+                else:
+                    dev.shell("settings", "put", "system", k, v, check_ok=False)
+            srv.call("POST", "/nav/stop", timeout=60)
+            srv.call("POST", "/route/clear")
+            srv.call("POST", "/location?device=1")
+        except Exception as e:
+            print(f"[ui] nav-reroute cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        part_pid_before = app_pid(dev)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            out["partBack"] = ndt_part_back(dev, part_pid_before)
+            if not out["partBack"]["pid"]:
+                errors.append(f"{PACKAGE} is not running after the cleanup's open_map and a cold one ({out['partBack']})")
+    out["seconds"] = round(time.time() - t0, 1)
+    png = out["frames"].get("nav-reroute-new")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
+# end T519
 
 
 if __name__ == "__main__":

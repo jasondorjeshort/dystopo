@@ -119,6 +119,10 @@ object NavSpeech {
         publish()
     }
 
+    /** T519: the line was replaced (Reroute from here): its directions are new, so each is said once again; the list, the mute and the notice stay. */
+    @Synchronized
+    fun rerouted() = gate.reset()
+
     /** Navigation stopped: the engine is released; the list stays for `GET /nav/speech` until the next start. */
     @Synchronized
     fun end() {

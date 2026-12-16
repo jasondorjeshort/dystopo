@@ -355,3 +355,14 @@ and bike, the model's time as before (a drive at a flat 45 km/h). The Paradise t
 (`route --mode drive --gpx`, 82,069 m, 1:26), its points as fixes at the plan's speed: `plannedTimeS` 5,173, `endS` 5,173 at
 the first sample and 0 at the last, `etaVsPlanAtEnd` 1.0; without `--plan-time-s` 6,566 (1:49) and 0.788.
 <!-- end T516 -->
+<!-- T519 -->
+`nav replay --reroute --pack <pack>` (T519, the app's Reroute from here, ADR 0040's Amendment 2026-12-15): at each new
+off-route event the replay plans from that fix to the line's end in `--mode` on the pack's graph (`--snap-m`, default the
+router's), swaps the navigator for one on the new line (`Navigator.rerouted`: the events and the first fix carried over, a
+`rerouted` event added; the plan's time as `planTimeS`) and goes on with the next fix. Only where the button would show: a
+route's line in a mode (not `--path-track`, a track, a loop or a plan with via points), so on a hike loop `rerouteOffered`
+is false and nothing replans. The report adds `rerouteOffered`, `loop`, `reroutes`, `replans` (each: `fix`, `timeMs`, `ms`,
+`found`, `notice`, `fromAlongM`, `offM`, `oldRemainingM`, `newTotalM`, `newPlanTimeS`) and `finalPath`; `--expect-reroutes N`
+fails the run otherwise. Fixture: `shared/src/commonTest/resources/gpx/rainier-reroute-drive.gpx` (a drive planned on the
+rainier pack, the fixes leaving it along another road, made from the router's own output).
+<!-- end T519 -->

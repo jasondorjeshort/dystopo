@@ -26,6 +26,16 @@ import io.github.jasondorjeshort.dystopo.routing.TravelMode
  *   `/nav/status` (`suppressed` counts silenced alerts). The off-route banner has the same two buttons.
  * - T516: `path.plannedTimeS` is the line's time as navigation prices it: for a drive with a route plan, the plan's own
  *   time (equal to `routePlanTimeS`; End and Next run at its mean speed over the line, the way back too), else the model's.
+ * - T519, "Reroute from here" (ADR 0040's frozen-route branch, its Amendment 2026-12-15): `POST /nav/replan[?wait=<ms>]` does
+ *   what the off-route banner's button does: plans from the last fix to the line's end in its mode on the route planner's
+ *   worker (the route card, `route-session.json` and the store untouched) and swaps the new line in for this navigation only
+ *   (events, first-fix time and fix count carried over, an event `rerouted`, the new plan's directions and time; a restart
+ *   returns to the route as kept). 409 with `error` when not navigating, before a fix, or when the line has none (a loop,
+ *   a followed track or GPX file, a kept trip with via points). `GET /nav` and `GET /nav/status` have `reroutes`,
+ *   `replanning`, `replanMs` (the last replan's) and `rerouteOffered`; `GET /nav` also `replan` (the last one: `via`,
+ *   `fromLat`/`fromLon`, `startedAtMs`, `ms`, `outcome` `rerouted|failed|dropped`, `notice`, `reason`, `oldPlanTimeS`,
+ *   `newPlanTimeS`, `oldTotalM`, `newTotalM`), `basePlanTimeS` (the plan as navigation started: `etaVsPlan` and `pace`
+ *   keep counting against it) and `ui.reroute`, `ui.replanning`, `ui.replanNotice` (the banner's failure line).
  * - T65 `GET /nav` also has `etaVsPlan`, a pace ratio: (fix time since the first fix + the model's time still to go to
  *   the end, the way back included when off route) / the planned time (the route's [io.github.jasondorjeshort.dystopo.model.RouteSummary]
  *   time for routes, the line's model time for tracks and files); 1.0 at the start, above 1 behind plan, below 1 ahead;
@@ -156,6 +166,7 @@ object NavRoutes {
                     bad(e.message ?: "bad snooze")
                 }
             }
+            "POST" to "/nav/replan" -> replan(r) // T519
             "GET" to "/nav/shade" -> Response.json(NavSession.shadeJson()) // T194
             "POST" to "/nav/shade" -> shade(r)
             "POST" to "/nav/heading" -> {
@@ -192,7 +203,8 @@ object NavRoutes {
             )
             val cam = camera(q["camera"] ?: "follow") ?: return bad("camera must be follow, heading or free")
             val zoom = if (q["zoom"] == "keep") null else d("zoom") ?: 15.0
-            Response.json(NavSession.start(res.path, res.source, opts, cam, q["sound"] != "0", q["vibrate"] != "0", zoom, res.planTimeS, res.directions, res.tripKind))
+            // T519: Reroute from here in the mode the line was planned in (none for a track or a GPX file).
+            Response.json(NavSession.start(res.path, res.source, opts, cam, q["sound"] != "0", q["vibrate"] != "0", zoom, res.planTimeS, res.directions, res.tripKind, routeMode = res.mode?.let { mode }))
         } catch (e: NavSources.NotFound) {
             Response.json(mapOf("error" to e.message), 404)
         } catch (e: IllegalArgumentException) {
@@ -271,4 +283,20 @@ object NavRoutes {
     }
 
     private fun bad(message: String) = Response.json(mapOf("error" to message), 400)
+
+    // T519
+    /**
+     * T519: `POST /nav/replan[?wait=<ms>]`: the banner's "Reroute from here" (any time it is offered, on route too). Answers
+     * at once with `replanning` true (poll `GET /nav`), or with `wait` once the replan has ended (at most 300 000 ms; `replan`
+     * then has its outcome); 409 when not navigating, when the line has no Reroute from here (`reason`: a loop, a followed
+     * track, a trip with via points) or before the first fix, with the reason.
+     */
+    private fun replan(r: Request): Response {
+        val wait = r.query["wait"]?.let { it.toLongOrNull()?.takeIf { w -> w in 0..300_000 } ?: return bad("wait must be 0 to 300000 ms") } ?: 0L
+        val answer = NavSession.replan("api")
+        (answer["error"] as? String)?.let { return Response.json(answer, 409) }
+        if (wait > 0) NavSession.awaitReplan(wait)
+        return Response.json(mapOf("replan" to NavSession.replanJson()) + NavSession.json())
+    }
+    // end T519
 }

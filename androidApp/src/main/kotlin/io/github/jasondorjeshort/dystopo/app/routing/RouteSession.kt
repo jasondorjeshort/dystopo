@@ -893,6 +893,54 @@ object RouteSession {
     /** T114: how long after a plan the camera fits it, so the route card has recomposed and been measured. */
     const val FIT_AFTER_MS = 250L
     const val CARD_MIN_DP = 150f
+
+    // T519
+    /** T519: a replan's answer: the plan (null on a failure), the failure's notice and reason code, and how long it took. */
+    class Replan(val plan: PlannedRoute?, val notice: String?, val reason: String?, val ms: Long)
+
+    /**
+     * T519 (ADR 0040's frozen-route branch, its Amendment 2026-12-15): "Reroute from here": a route from the fix
+     * ([fromLat], [fromLon]) to the followed line's end ([toLat], [toLon]) in [travel], on this session's planning worker
+     * (queued behind a card plan, never beside one), handed to [done] on that worker. Nothing of the card's is touched: no
+     * `ui {}`, no ends, no persist, no comparison (the card's route and `route-session.json` stay as they were, so a restart
+     * returns to the route as kept; ADR 0040: "A replan writes nothing to the store"), and the planner's last route stays the
+     * card's ([RoutePlanner.planAside]). A failure's notice ([io.github.jasondorjeshort.dystopo.nav.Reroute.notice]): no
+     * offline map with a vector archive under the fix, or no graph there, "No map data here to replan from"; the fix off the
+     * network, "No road near you to replan from" for a drive, "No trail near you to replan from" otherwise; else the card's
+     * own sentence for the failure.
+     */
+    fun replanAside(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, travel: TravelMode, name: String, done: (Replan) -> Unit) {
+        worker.execute {
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val reroute = io.github.jasondorjeshort.dystopo.nav.Reroute
+            val r = runCatching { RoutePlanner.planAside(fromLat, fromLon, toLat, toLon, travel, name, WAIT_MS) }
+            val ms = android.os.SystemClock.elapsedRealtime() - t0
+            val res = r.getOrNull()
+            val noMap = res !is RouteResult.Found && travel != TravelMode.CROW && runCatching {
+                val app = DystopoApp.instance
+                val zoom = runCatching { app.map.onMain { app.map.map?.cameraPosition?.zoom } }.getOrNull() ?: 12.0
+                PlaceSearch.routeCoverage(app, fromLat, fromLon, zoom) != MapCoverage.VECTOR
+            }.getOrDefault(false)
+            val answer = when {
+                res is RouteResult.Found -> Replan(res.plan, null, null, ms)
+                noMap -> Replan(null, reroute.NO_MAP, "noMap", ms)
+                res is RouteResult.Failed -> Replan(null, reroute.notice(res.reason, travel, res.message), res.reason.code, ms)
+                else -> when (val e = r.exceptionOrNull()) { // the plan's refusals, worded as the card words them
+                    is RoutePlanner.NotReady -> Replan(null, if (e.state == null) reroute.NO_MAP else when (e.state?.status) {
+                        "refused" -> GRAPH_TOO_LARGE; "downloading" -> GRAPH_DOWNLOADING; else -> AREA_BUILDING
+                    }, "notReady", ms)
+                    is AreaRouting.Building -> Replan(null, AREA_BUILDING, "area-building", ms)
+                    is AreaRouting.DiscRefused -> Replan(null, DISC_TOO_DENSE, "disc-refused", ms)
+                    is LongRoutes.RoadsBuilding -> Replan(null, LongRoutes.ROADS_BUILDING, ROADS_BUILDING_REASON, ms)
+                    is LongRoutes.RoadsRefused -> Replan(null, LongRoutes.refusedSentence(e.needBytes), "roads-refused", ms)
+                    else -> Replan(null, reroute.NO_MAP, "error: ${e?.message}", ms)
+                }
+            }
+            Log.i(RoutePlanner.TAG, "replan from $fromLat,$fromLon in ${travel.label}: ${answer.plan?.let { "${it.route.points.size} points" } ?: answer.notice} ($ms ms)")
+            runCatching { done(answer) }.onFailure { Log.w(RoutePlanner.TAG, "replan's answer", it) }
+        }
+    }
+    // end T519
 }
 
 /**

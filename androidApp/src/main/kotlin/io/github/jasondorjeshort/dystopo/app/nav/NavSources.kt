@@ -81,7 +81,8 @@ object NavSources {
         val directions = if (saved != null) onto(path, saved) else Directions.ofPath(p.path, RoutePlanner.localJunctions(p.path.points.map { it.lat to it.lon }), RoutePlanner.roadNames()) // T476: names
         return Resolved(
             path,
-            linkedMapOf("kind" to "trip", "route" to key, "id" to p.id, "name" to p.name, "mode" to p.path.mode, "directions" to if (saved != null) "saved" else "packs", "tripKind" to p.tripKind?.key),
+            linkedMapOf("kind" to "trip", "route" to key, "id" to p.id, "name" to p.name, "mode" to p.path.mode, "directions" to if (saved != null) "saved" else "packs", "tripKind" to p.tripKind?.key,
+                "viaPoints" to (p.path.via.size - 2).coerceAtLeast(0)), // T519: a trip with via points has no Reroute from here
             s.timeS, TravelMode.of(p.path.mode), directions,
             tripKind = io.github.jasondorjeshort.dystopo.routing.TripKinds.navKind(TravelMode.of(p.path.mode), p.tripKind), // T278
             approximateAlongM = p.path.approximateAlongM, // T448: kept with the trip
