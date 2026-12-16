@@ -10533,6 +10533,46 @@ function templateCheck(root) {
     const want = [['~/.claude/mine.md', true, null], ['/etc/hosts', true, null], ['C:/x.md', true, null], ['../up.md', true, null]];
     report('IM13', 'resolve: targets outside the root are marked outside, never stat\'ed (exists null) or followed', JSON.stringify(r) === JSON.stringify(want), `got ${JSON.stringify(r)}`);
   }
+  if (selected('IM14')) {
+    // outside.md sits beside the root: a backslash is a separator on every host, so the token climbs to it.
+    fs.writeFileSync(path.join(path.dirname(root), 'outside.md'), '# outside\n@beyond.md\n');
+    put('bs.md', String.raw`@.claude\..\..\outside.md` + '\n');
+    const r = resolve(root, 'bs.md').map((i) => [i.target, i.outside, i.exists]);
+    const want = [['../outside.md', true, null]];
+    report('IM14', 'resolve: a backslash is a separator on every host; a token that climbs with it is outside, never stat\'ed or followed', JSON.stringify(r) === JSON.stringify(want), `got ${JSON.stringify(r)}`);
+  }
+  if (selected('IM15')) {
+    put('dev/a.md', '@a:b.md @x/C:y.md @nullable.md @con-notes.md\n');
+    const r = resolve(root, 'dev/a.md').map((i) => [i.target, i.outside, i.exists]);
+    const want = [['dev/a:b.md', true, null], ['dev/x/C:y.md', true, null], ['dev/nullable.md', false, false], ['dev/con-notes.md', false, false]];
+    report('IM15', 'resolve: a target with a colon in any segment is outside on every host; a name only starting with a device name is in the tree', JSON.stringify(r) === JSON.stringify(want), `got ${JSON.stringify(r)}`);
+  }
+  if (process.platform === 'win32') {
+    if (selected('IM16')) {
+      put('win/a.md', '@nul.md @x/AUX.Txt @conin$.md @COM¹.txt\n');
+      const r = resolve(root, 'win/a.md').map((i) => [i.target, i.outside, i.exists]);
+      const want = [['win/nul.md', true, null], ['win/x/AUX.Txt', true, null], ['win/conin$.md', true, null], ['win/COM¹.txt', true, null]];
+      report('IM16', 'resolve: on Windows a device-name segment (any extension or case) is outside, never stat\'ed', JSON.stringify(r) === JSON.stringify(want), `got ${JSON.stringify(r)}`);
+    }
+    if (selected('IM17')) skipCase('IM17', 'a device name is an ordinary file off Windows only');
+  } else {
+    if (selected('IM16')) skipCase('IM16', 'a device name is outside on Windows only');
+    if (selected('IM17')) {
+      put('posix/nul.md', '# nul\n');
+      put('posix/a.md', '@nul.md @AUX.Txt\n');
+      const r = resolve(root, 'posix/a.md').map((i) => [i.target, i.outside, i.exists]);
+      const want = [['posix/nul.md', false, true], ['posix/AUX.Txt', false, false]];
+      report('IM17', 'resolve: off Windows a device-like name is an ordinary file in the tree', JSON.stringify(r) === JSON.stringify(want), `got ${JSON.stringify(r)}`);
+    }
+  }
+  if (selected('IM18')) {
+    put('in/sub/x.md', '# x\n@y.md\n');
+    put('in/sub/y.md', '# y\n');
+    put('in/a.md', String.raw`@sub\x.md @sub\gone.md` + '\n');
+    const r = resolve(root, 'in/a.md').map((i) => [i.target, i.outside, i.exists, i.hop]);
+    const want = [['in/sub/x.md', false, true, 1], ['in/sub/gone.md', false, false, 1], ['in/sub/y.md', false, true, 2]];
+    report('IM18', 'resolve: a backslash import inside the tree is the forward-slash target, stat\'ed and followed', JSON.stringify(r) === JSON.stringify(want), `got ${JSON.stringify(r)}`);
+  }
 }
 
 // ---------- policy.js --claude-check and post-edit on the agreement files (group CL; ADR 0016) ----------
@@ -10573,6 +10613,10 @@ function templateCheck(root) {
       POLICIES.hatchery, 0, 'info: 2 imports outside the repository, not counted: ~/.claude/mine.md, ../other/x.md\nclaude-check: 2 files, 0 FAIL\n'],
     ['CL16', 'a directory target is a FAIL (it loads nothing)', { 'CLAUDE.md': '# T\n@docs\n', 'docs/x.md': 'x\n' },
       POLICIES.hatchery, 1, 'FAIL CLAUDE.md: @docs resolves to docs, which is a directory\nclaude-check: 1 files, 1 FAIL\n'],
+    ['CL22', 'backslash imports in the tree count as forward-slash ones: the section is imported, its lines count toward 190, a missing one FAILs', {
+      'CLAUDE.md': String.raw`@.claude\agreement\a.md` + '\n' + String.raw`See @docs\GONE.md.` + '\n', '.claude/agreement/a.md': lines(189) },
+      POLICIES.hatchery, 1, 'FAIL CLAUDE.md: @docs\\GONE.md resolves to docs/GONE.md, which does not exist\n' +
+        'WARN CLAUDE.md: loads 191 lines; guideline 190. Move a procedure to a skill, a mechanism to docs/reference/, one pointer each; silence: edit.capExempt naming CLAUDE.md\nclaude-check: 2 files, 1 FAIL\n'],
     // ADR 0030 item 7: structure still fails, a size only warns; the last line counts FAIL lines only.
     ['CL20', 'an unimported section and a 41-line CLAUDE.md: one FAIL, one WARN', { 'CLAUDE.md': `@.claude/agreement/a.md\n${lines(40)}`, '.claude/agreement/a.md': AG('a'), '.claude/agreement/b.md': AG('b') },
       POLICIES.hatchery, 1, `${FIX} b neither imported nor replaced\nWARN CLAUDE.md: 41 lines; guideline 40. Move a rule to the agreement or project file it belongs in, a fact to docs/reference/; silence: edit.capExempt naming CLAUDE.md\nclaude-check: 2 files, 1 FAIL\n`],

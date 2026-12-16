@@ -603,8 +603,9 @@ function capCheck(listFile) {
 // The --claude-check lines for the tree at root, under the policy's edit block. Returns { lines,
 // warns, info, files, code }: lines are the FAIL lines (structure), warns the WARN lines (sizes, ADR
 // 0030; post-edit.js prints both as they are), code 1 only when lines is not empty, info the one
-// "info: <n> imports outside the repository, not counted: ..." line or null (imports of ~/, absolute or ../ paths above the root
-// are never read, counted or failed), files the count of files read. imports.js is required here, not at the top, so the guard, which needs only load(),
+// "info: <n> imports outside the repository, not counted: ..." line or null (the imports imports.js marks outside: ~/, absolute,
+// climbing above the root, with a backslash read as a separator, a ':' in any segment, or on Windows a device-name segment;
+// never read, counted or failed), files the count of files read. imports.js is required here, not at the top, so the guard, which needs only load(),
 // never depends on it.
 function claudeCheck(root, edit) {
   const { resolve, absOf } = require('./imports');
