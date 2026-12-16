@@ -2298,20 +2298,31 @@ SCREENS = SCREENS + [("navigation-landscape", scr_nav_landscape, end_nav_landsca
 # end T518
 
 
-# T519: the navigation card off route on a route planned on the phone (the route screens' Paradise to Panorama Point hike,
-# not a loop): the red banner with Reroute from here, Snooze and Quiet until back. The fixes: Paradise (the line's start),
-# then a point about 200 m west of it, once a second until `GET /nav` `ui.offRoute` (off route after 10 s of fix time).
-NAV_OFF = (46.7864, -121.7392)  # about 200 m west of Paradise, off the hike's line
-NAV_OFF_S = 30.0  # how long the screen waits for the banner
+# T519: the navigation card off route on a route planned on the phone, not a loop: the red banner with Reroute from here,
+# Snooze and Quiet until back. The route: a hike from Glacier Vista over Panorama Point to the Golden Gate Trail junction
+# (the Skyline Trail fixture's waypoints), about 1.7 km from Paradise, where every fix of this tool is (snapshot() sends one
+# before the frame), so the walker stays off route through the frame; the fixes at Paradise once a second until
+# `GET /nav` `ui.offRoute` (off route after 10 s of fix time).
+NAV_OFF_FROM = (46.8016, -121.7355)  # Glacier Vista
+NAV_OFF_TO = (46.7989, -121.7227)  # the Golden Gate Trail junction
+NAV_OFF_S = 40.0  # how long the screen waits for the banner
 
 
 def scr_nav_offroute(c):
     pin_nav_state(c)
-    plan_route(c.srv)
+    a, b = NAV_OFF_FROM, NAV_OFF_TO
+    deadline = time.time() + 400
+    while True:  # as plan_route: a graph still building answers 503
+        code, j = c.srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=60000", timeout=120)
+        if code == 200:
+            break
+        if code != 503 or time.time() > deadline:
+            raise RuntimeError(f"POST /route: {code} {json.dumps(j)[:200]}")
+        time.sleep(5)
     c.srv.ok("POST", "/nav/start?route=current")
     deadline, u = time.time() + NAV_OFF_S, {}
     while time.time() < deadline:
-        c.srv.ok("POST", f"/location?lat={NAV_OFF[0]}&lon={NAV_OFF[1]}&accuracy=8")
+        c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
         time.sleep(1.0)
         u = (c.srv.ok("GET", "/nav") or {}).get("ui") or {}
         if u.get("offRoute"):
@@ -2319,7 +2330,6 @@ def scr_nav_offroute(c):
     if not u.get("offRoute") or not u.get("reroute"):
         raise RuntimeError(f"no off-route banner with Reroute from here within {NAV_OFF_S:.0f} s: {json.dumps(u)[:300]}")
     time.sleep(1.0)
-
 
 def end_nav_offroute(c):
     c.srv.call("POST", "/nav/stop")

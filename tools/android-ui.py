@@ -12869,9 +12869,10 @@ def nav_landscape_step(dev, args):
 # before, navigation stopped, the route cleared, the device's location given back, the part's build in front (T516's wait).
 NR_LONGMIRE = (46.7500, -121.8120)  # DRIVES["rainier"]["to"]: on the road, about 7 km off the Paradise to Sunrise line
 NR_SUMMIT = (46.8529, -121.7603)  # Columbia Crest: kilometres from any road
-NR_HIKE_OFF = (46.7864, -121.7392)  # about 200 m west of Paradise, off the hike's line (android-a11y.py's NAV_OFF)
+NR_HIKE_OFF = (46.7864, -121.7392)  # about 200 m west of Paradise, off the hike's line
 NR_OFF_S = 40  # how long the step waits for OFF ROUTE (10 s of fix time on the line's rule)
 NR_REPLAN_S = 300  # how long it waits for a replan to end
+NR_ACTIONS = ("Reroute from here", "Quiet until back")  # with "Snooze N min" the banner's three actions
 NR_NOTICES = ("No map data here to replan from", "No trail near you to replan from", "No road near you to replan from")  # nav/Reroute
 
 
@@ -12969,10 +12970,14 @@ def nav_reroute_step(dev, args):
         n, nodes = dev.wait_for("^Reroute from here$", 10)
         if not n:
             raise RuntimeError(f"no Reroute from here on screen (texts: {dev.texts(nodes)[:30]})")
-        dev.tap(n)
+        x0, y0, x1, y1 = n["bounds"]  # no settle after the tap: the poll watches "Replanning..." from the start
+        dev.shell("input", "tap", str((x0 + x1) // 2), str((y0 + y1) // 2))
 
-    def poll_replan(frame=None):
+    def poll_replan(prev, frame=None):
+        """Until the replan the tap started has ended: [prev] is `GET /nav` `replan` before the tap (a new one has its own
+        startedAtMs)."""
         seen, shot_taken, t_tap = False, False, time.time()
+        prev_at = (prev or {}).get("startedAtMs")
         deadline = t_tap + NR_REPLAN_S
         while time.time() < deadline:
             j = nav()
@@ -12981,7 +12986,7 @@ def nav_reroute_step(dev, args):
                 if frame and not shot_taken:
                     out["frames"][frame] = dev.screencap(frame)[0]
                     shot_taken = True
-            elif seen or (j.get("replan") or {}).get("outcome") not in (None, "running"):
+            elif seen or ((j.get("replan") or {}).get("startedAtMs") != prev_at and (j.get("replan") or {}).get("outcome") not in (None, "running")):
                 return {"sawReplanning": seen, "waitS": round(time.time() - t_tap, 1)}
             time.sleep(0.2)
         raise RuntimeError(f"the replan did not end within {NR_REPLAN_S} s")
@@ -13036,7 +13041,7 @@ def nav_reroute_step(dev, args):
         out["before"] = brief(before)
         # The button: replanning true, then false; the new line.
         tap_reroute()
-        out["poll"] = poll_replan("nav-reroute-replanning")
+        out["poll"] = poll_replan(before.get("replan"), "nav-reroute-replanning")
         for _ in range(2):  # the next fixes along: on the new line now
             _nl_fix(srv, NR_LONGMIRE, speed=10)
             time.sleep(1.0)
@@ -13057,7 +13062,7 @@ def nav_reroute_step(dev, args):
             raise RuntimeError(f"no OFF ROUTE banner within {NR_OFF_S} s of the fix at {NR_SUMMIT}")
         fb = nav()
         tap_reroute()
-        poll_replan()
+        out["failurePoll"] = poll_replan(fb.get("replan"))
         time.sleep(1.0)
         fa = nav()
         out["failure"] = brief(fa)
@@ -13073,13 +13078,38 @@ def nav_reroute_step(dev, args):
         _nl_fix(srv, NR_SUMMIT, speed=10)
         time.sleep(2.0)
         land = nav()
-        texts = dev.texts(dev.nodes())
-        want = ("Reroute from here", "Quiet until back")
-        missing = [t for t in want if t not in texts] + ([] if any(str(t).startswith("Snooze ") for t in texts) else ["Snooze N min"])
+        # At 2.0 on its side the banner is taller than the card's band and scrolls within it (T212: one dimension): each
+        # action is checked on screen at some scroll position, up within the banner as a user does, a frame at each.
+        seen, swipes = set(), 0
+
+        def banner_seen():
+            nodes = dev.nodes()
+            low = dev.find(r"^(Heading up|North up|Recenter|Free rotate)$", nodes)  # the card's bottom row, below its band
+            floor = low["bounds"][1] if low else 10 ** 6
+            vis = [str(n.get("text") or "") for n in nodes  # whole (not clipped by the band's edges: a line at 2.0 is about 84 px) and above the row
+                   if n.get("bounds") and n["bounds"][3] <= floor - 10 and n["bounds"][3] - n["bounds"][1] >= 60]
+            got = {t for t in NR_ACTIONS if t in vis} | ({"Snooze N min"} if any(t.startswith("Snooze ") for t in vis) else set())
+            new = got - seen
+            seen.update(got)
+            return new, low
+
+        new, low = banner_seen()
+        if new:
+            shot("nav-reroute-landscape-font2")
+        while len(seen) < 3 and swipes < 6 and low:
+            b = low["bounds"]  # from just above the bottom row, up 300 px: the band scrolls about that far
+            x, y0 = (b[0] + b[2]) // 2, b[1] - 40
+            dev.shell("input", "swipe", str(x), str(y0), str(x), str(max(0, y0 - 300)), "700")
+            swipes += 1
+            time.sleep(1.0)
+            new, low = banner_seen()
+            if new:
+                shot(f"nav-reroute-landscape-font2-{swipes}")
+        out["landscapeSwipes"] = swipes
+        missing = sorted((set(NR_ACTIONS) | {"Snooze N min"}) - seen)
         side = ((land.get("layout") or {}).get("navCard") or {}).get("side")
-        check("landscape-2.0", ([f"the banner's actions not on screen: {missing}"] if missing else []) + ([] if side == "start" else [f"the card's side {side!r}"]),
-              side=side, reroute=(land.get("ui") or {}).get("reroute"))
-        shot("nav-reroute-landscape-font2")
+        check("landscape-2.0", ([f"the banner's actions never on screen: {missing}"] if missing else []) + ([] if side == "start" else [f"the card's side {side!r}"]),
+              side=side, reroute=(land.get("ui") or {}).get("reroute"), seen=sorted(seen), swipes=swipes)
         _nl_font(dev, 1.0)
         _nl_rotate(dev, before_settings["user_rotation"] if before_settings["user_rotation"] not in ("", "null") else "0")
         # A hike: its replan time.
