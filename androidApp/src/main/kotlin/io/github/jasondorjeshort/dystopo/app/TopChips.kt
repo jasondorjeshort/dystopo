@@ -38,6 +38,16 @@ object TopChips {
     /** Bottom edge of the navigation stats card. */
     var navCardBottom by objectStateOf(0.dp)
 
+    /**
+     * T518: the navigation card (or the free-tracking card) stands at the start side, in a window wider than tall
+     * (`nav/NavCardSide.kt`): the right-hand column keeps its no-card place beside it, so [topRightBottom] leaves the card
+     * out, and what clears the card clears its rectangle ([clearOfNavCard]), not its bottom edge.
+     */
+    var navCardAtStart by objectStateOf(false)
+
+    /** T518: the start-side card's right edge from the window's left (0 upright or hidden): the update offer stands right of it. */
+    var navCardRight by objectStateOf(0.dp)
+
     /** T128: the navigation card's header row height (0 when not navigating); not Compose state, only reported. */
     @Volatile var navHeaderDp = 0f
 
@@ -75,9 +85,21 @@ object TopChips {
 
     /**
      * T110: the lowest bottom edge of what sits at the top right (the track controls with their open list, the Routes
-     * chip, the navigation card), from the window top; 0 before anything was measured.
+     * chip, the navigation card), from the window top; 0 before anything was measured. T518: the card at the start side
+     * is not at the right.
      */
-    val topRightBottom: Dp get() = maxOf(trackColumnBottom, routesChipBottom, navCardBottom)
+    val topRightBottom: Dp get() = maxOf(trackColumnBottom, routesChipBottom, if (navCardAtStart) 0.dp else navCardBottom)
+
+    /**
+     * T518: whether an element drawn at [rectPx] (px, left, top, right, bottom) clears the navigation card: no card, or
+     * upright its top at or below the card's bottom edge (T128's rule, [density] px per dp), or at the start side no
+     * overlap with the card's rectangle (beside it or under it). Null without a rectangle.
+     */
+    fun clearOfNavCard(rectPx: FloatArray?, density: Float): Boolean? {
+        val r = rectPx ?: return null
+        if (navCardBottom <= 0.dp) return true
+        return if (navCardAtStart) !overlap(navCardPx, r) else r[1] / density >= navCardBottom.value
+    }
 
     /** T91: left edge of the Settings and Packs row, and bottom edge of the search column (0 until measured). */
     var topRowLeft by objectStateOf(0.dp)
@@ -180,7 +202,7 @@ object TopChips {
     fun json(): Map<String, Any?> = linkedMapOf(
         "topRowLeftDp" to topRowLeft.value, "searchBottomDp" to searchBottom.value, "searchWidthDp" to searchWidth().value,
         "onlineBottomPx" to onlineBottomPx, // T115
-        "navCardBottomDp" to navCardBottom.value, "navHeaderDp" to navHeaderDp /* T128 */, "trackColumnTopDp" to trackColumnTop.value, "trackColumnBottomDp" to trackColumnBottom.value,
+        "navCardBottomDp" to navCardBottom.value, "navCardAtStart" to navCardAtStart /* T518 */, "navHeaderDp" to navHeaderDp /* T128 */, "trackColumnTopDp" to trackColumnTop.value, "trackColumnBottomDp" to trackColumnBottom.value,
         "routesChipTopDp" to if (trackColumnBottom > 0.dp) (trackColumnBottom + GAP).value else null,
         "routesChipBottomDp" to routesChipBottom.value, "topRightBottomDp" to topRightBottom.value, // T110
         // The track controls clear the navigation card when they do not reach under it (T239: beside it on a phone on its side

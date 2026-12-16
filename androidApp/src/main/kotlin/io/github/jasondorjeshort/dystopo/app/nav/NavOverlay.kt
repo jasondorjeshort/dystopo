@@ -10,6 +10,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -69,7 +77,9 @@ private val Link = Color(0xFF2C7BB6)
  * colour once it is within its lead distance. T163: the turn-around clock under the end ([TurnBack]). T180: "Heading
  * back" under it once the direction flips; and while a track records with no route navigated, the free-tracking clock
  * in the card's place ([WayBackCard], [WayBackClock]). T187: the next water ahead on one line under them ([WaterNext]).
- * T194: the next terrain shade on one line under the end ([ShadeNext]).
+ * T194: the next terrain shade on one line under the end ([ShadeNext]). T518: in a window wider than tall both cards stand
+ * at the start side instead, a share of the width ([NavCardSide]), the right-hand chips at their own place beside them and
+ * the follow camera centring the fix in the map they leave ([MapOrientation.cardInset]).
  */
 @Composable
 fun NavOverlay() {
@@ -82,7 +92,13 @@ fun NavOverlay() {
             SideEffect { chips.navHeaderDp = 0f; SpeakerLayout.boundsPx = null }
             return
         }
-        SideEffect { if (chips.navCardBottom != 0.dp) chips.navCardBottom = 0.dp; chips.navHeaderDp = 0f; chips.navCardPx = null; SpeakerLayout.boundsPx = null; WayBackLayout.boundsPx = null; NavCardBand.bandDp = 0f }
+        SideEffect {
+            if (chips.navCardBottom != 0.dp) chips.navCardBottom = 0.dp; chips.navHeaderDp = 0f; chips.navCardPx = null; SpeakerLayout.boundsPx = null; WayBackLayout.boundsPx = null; NavCardBand.bandDp = 0f
+            // T518: no card: the right-hand column's edges and the follow camera as without one.
+            if (chips.navCardAtStart) chips.navCardAtStart = false
+            if (chips.navCardRight != 0.dp) chips.navCardRight = 0.dp
+            MapOrientation.cardInset(0)
+        }
         return
     }
     // T122 capped the card's font scale at 1.5 (at 2.0 the card with the off-route banner covered the whole screen). T212
@@ -97,10 +113,12 @@ fun NavOverlay() {
  * top chip row) down to the bottom chrome (the credit line, the track panels, the trip card and the update offer, as the
  * scale bar reads them), less what stacks under the card: on the left the online indicator and the scale bar's line
  * ([BottomPanels.mapRowDp]), on the right the chips that follow the card (Waypoint, Tracks, Routes; measured from the
- * card's bottom to the lowest of them). Measured, never a fixed height; [NavCardBand] reports the parts.
+ * card's bottom to the lowest of them). Measured, never a fixed height; [NavCardBand] reports the parts. T518: at the start
+ * side ([side], a window wider than tall) the right-hand chips stand beside the card, so only the left-hand stack counts
+ * ([NavCardSide.band]): the card reaches down to the online column and the scale bar's line under it.
  */
 @Composable
-private fun navCardCap(maxHeight: Dp, top: Dp): Dp {
+private fun navCardCap(maxHeight: Dp, top: Dp, side: String): Dp {
     val density = LocalDensity.current
     val chips = io.github.jasondorjeshort.dystopo.app.TopChips
     val panels = io.github.jasondorjeshort.dystopo.app.routing.BottomPanels
@@ -117,9 +135,9 @@ private fun navCardCap(maxHeight: Dp, top: Dp): Dp {
     val lowestRight = maxOf(chips.routesChipBottom, chips.trackColumnBottom)
     val below = if (chips.navCardBottom > 0.dp && lowestRight > chips.navCardBottom) lowestRight - chips.navCardBottom else 0.dp
     val own = with(density) { chips.rightStackPx(density.density).toDp() }
-    val right = maxOf(below, own).let { if (it > 0.dp) it + 8.dp else 0.dp }
+    val right = if (side == NavCardSide.START) 0.dp else maxOf(below, own).let { if (it > 0.dp) it + 8.dp else 0.dp }
     val bands = io.github.jasondorjeshort.dystopo.app.routing.CardBands
-    val measured = bands.navBand(maxHeight.value, top.value, bottomPad.value, left.value, right.value)
+    val measured = NavCardSide.band(side, maxHeight.value, top.value, bottomPad.value, left.value, right.value)
     // The least the card keeps (landscape at font scale 2.0 leaves no band at all under it): its header, actions and two
     // lines, within the window down to the bottom chrome; the chips that follow it then move down with it.
     val l = NavCardBand.layout
@@ -146,10 +164,16 @@ internal object NavCardBand {
     @Volatile var belowRightDp = 0f
     @Volatile var bottomPadDp = 0f
     @Volatile var fontScale = 1f
+
+    /** T518: where the card stands ([NavCardSide.TOP] or [NavCardSide.START]), its own width and, at the start side, its share of the window. */
+    @Volatile var side = NavCardSide.TOP
+    @Volatile var widthDp = 0f
+    @Volatile var share: Float? = null
     val layout = io.github.jasondorjeshort.dystopo.app.routing.CardLayout()
 
     fun json(): Map<String, Any?> = linkedMapOf(
         "fontScale" to fontScale, "bandDp" to bandDp, "measuredBandDp" to measuredBandDp,
+        "side" to side, "widthDp" to Math.round(widthDp * 10) / 10.0, "share" to share?.let { Math.round(it * 1000) / 1000.0 }, // T518
         // T212: the card's top and the search column's bottom it stays under (dp from the window top).
         "topDp" to topDp, "searchBottomDp" to searchBottomDp, "clearOfSearch" to (searchBottomDp <= 0f || topDp >= searchBottomDp - 0.5f), "belowLeftDp" to belowLeftDp, "belowRightDp" to belowRightDp,
         "bottomPadDp" to bottomPadDp,
@@ -174,19 +198,24 @@ private fun NavCard(u: NavSession.Ui, chips: io.github.jasondorjeshort.dystopo.a
         val statusBar = with(density) { androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(this).toDp() }
         val padV = 10.dp
         val topPad = navCardTop(statusBar)
-        val cap = navCardCap(maxHeight, statusBar + topPad)
+        val (place, placed) = navCardPlace(topPad)
+        val cap = navCardCap(maxHeight, statusBar + topPad, place.side)
+        val mapWidthPx = constraints.maxWidth
         io.github.jasondorjeshort.dystopo.app.routing.CappedCard(
             cap = (cap - padV * 2).coerceAtLeast(0.dp), layout = NavCardBand.layout, scroll = scroll, description = NAV_DETAILS,
             paper = PaperOpaque, spacing = 4.dp,
             // Below the top chip row (search, Settings, Packs), which stays usable while navigating; T65: the Tracks
-            // and Routes chips move below this card (TopChips), so they stay reachable.
-            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 8.dp, end = 8.dp, top = topPad)
-                .widthIn(max = 520.dp).fillMaxWidth()
+            // and Routes chips move below this card (TopChips), so they stay reachable. T518: wider than tall, at the start
+            // side, the chips at their own place beside it.
+            modifier = placed
                 .navCardEdge() // T146: the chips below it move in the same layout pass (TopChips.followNavCard)
                 .control("navigationCard") // T238
                 .onGloballyPositioned { c ->
                     chips.edge(c, density).let { if (it != chips.navCardBottom) chips.navCardBottom = it }
-                    c.boundsInRoot().let { b -> chips.navCardPx = floatArrayOf(b.left, b.top, b.right, b.bottom) } // T137: `GET /nav` `layout.navCardPx`
+                    c.boundsInRoot().let { b ->
+                        chips.navCardPx = floatArrayOf(b.left, b.top, b.right, b.bottom) // T137: `GET /nav` `layout.navCardPx`
+                        cardSides(place, b.right, mapWidthPx, density.density)
+                    }
                 }
                 .drawWithContent { drawContent(); chips.navCardDrawn(density.density) } // T146: `GET /nav` `layout.drawCheck`
                 .background(Paper, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = padV),
@@ -311,6 +340,49 @@ private fun navCardTop(statusBar: Dp): Dp {
 }
 
 /**
+ * T518: where the card stands in this window ([NavCardSide.place]) and its outer modifier, under the top row [topPad]
+ * below the status bar: upright across the top, at most 520 dp (T61's); wider than tall at the start side, clear of the
+ * system bars and the cutout there, at the share's width. The place goes to [NavCardBand] (`GET /nav` `layout.navCard`
+ * `side`, `widthDp`, `share`) and [io.github.jasondorjeshort.dystopo.app.TopChips.navCardAtStart].
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxWithConstraintsScope.navCardPlace(topPad: Dp): Pair<NavCardSide.Place, Modifier> {
+    val density = LocalDensity.current
+    val place = NavCardSide.place(maxWidth.value, maxHeight.value, density.fontScale)
+    val chips = io.github.jasondorjeshort.dystopo.app.TopChips
+    val start = place.side == NavCardSide.START
+    SideEffect {
+        NavCardBand.side = place.side; NavCardBand.widthDp = place.widthDp; NavCardBand.share = place.share
+        if (chips.navCardAtStart != start) chips.navCardAtStart = start
+    }
+    val m = if (start) {
+        Modifier.align(Alignment.TopStart).statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start))
+            .padding(start = 8.dp, top = topPad).width(place.widthDp.dp)
+    } else {
+        Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 8.dp, end = 8.dp, top = topPad)
+            .widthIn(max = 520.dp).fillMaxWidth()
+    }
+    return place to m
+}
+
+/** T518: the follow camera's gap between the start-side card and the map it centres the fix in. */
+private val CAMERA_GAP = 12.dp
+
+/**
+ * T518 (in the card's position callback): the card's right edge [rightPx] to what sits beside it: the update offer
+ * ([io.github.jasondorjeshort.dystopo.app.TopChips.navCardRight]) and the follow camera's padding
+ * ([MapOrientation.cardInset]: the fix centres in the map the card leaves); upright, none.
+ */
+private fun cardSides(place: NavCardSide.Place, rightPx: Float, mapWidthPx: Int, density: Float) {
+    val chips = io.github.jasondorjeshort.dystopo.app.TopChips
+    val start = place.side == NavCardSide.START
+    val right = if (start) (rightPx / density).dp else 0.dp
+    if (chips.navCardRight != right) chips.navCardRight = right
+    MapOrientation.cardInset(NavCardSide.cameraInsetPx(place.side, rightPx, CAMERA_GAP.value * density, mapWidthPx))
+}
+
+/**
  * T180: the free-tracking turn-around clock in the navigation card's place, while a track records and no route is
  * navigated: the clock's line and its label in [TurnBack]'s colours, and "Heading back" once the direction flips. The
  * chips below move under it as under the navigation card ([TopChips]); `GET /nav/turnaround` `ui` and `layout`. T212: at
@@ -324,17 +396,21 @@ private fun WayBackCard(w: WayBackClock.Ui, chips: io.github.jasondorjeshort.dys
         val statusBar = with(density) { androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(this).toDp() }
         val padV = 8.dp
         val topPad = navCardTop(statusBar)
-        val cap = navCardCap(maxHeight, statusBar + topPad)
+        val (place, placed) = navCardPlace(topPad) // T518: the same place as the navigation card's
+        val cap = navCardCap(maxHeight, statusBar + topPad, place.side)
+        val mapWidthPx = constraints.maxWidth
         io.github.jasondorjeshort.dystopo.app.routing.CappedCard(
             cap = (cap - padV * 2).coerceAtLeast(0.dp), layout = NavCardBand.layout, scroll = scroll, description = NAV_DETAILS,
             paper = PaperOpaque, spacing = 4.dp,
-            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 8.dp, end = 8.dp, top = topPad)
-                .widthIn(max = 520.dp).fillMaxWidth()
+            modifier = placed
                 .navCardEdge()
                 .control("navigationCard") // T238: the way-back card stands in the navigation card's place
                 .onGloballyPositioned { c ->
                     chips.edge(c, density).let { if (it != chips.navCardBottom) chips.navCardBottom = it }
-                    c.boundsInRoot().let { b -> floatArrayOf(b.left, b.top, b.right, b.bottom).let { px -> chips.navCardPx = px; WayBackLayout.boundsPx = px } }
+                    c.boundsInRoot().let { b ->
+                        floatArrayOf(b.left, b.top, b.right, b.bottom).let { px -> chips.navCardPx = px; WayBackLayout.boundsPx = px }
+                        cardSides(place, b.right, mapWidthPx, density.density)
+                    }
                 }
                 .background(Paper, RoundedCornerShape(12.dp))
                 .clickable(enabled = w.basis != null, onClickLabel = WAY_BACK_BASIS) { WayBackClock.basisOpen = !WayBackClock.basisOpen } // T252

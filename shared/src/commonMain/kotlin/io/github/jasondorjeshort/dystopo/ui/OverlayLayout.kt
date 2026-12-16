@@ -766,7 +766,9 @@ object OverlayLayout {
         // The main column's top (under the navigation card) and bottom; the right column's on a phone on its side.
         val topY = max(f.bodyTop, nav?.let { it.bottom + GAP } ?: 0f)
         val yb = min(f.bodyBottom, below.minOfOrNull { it.top - GAP } ?: f.bodyBottom)
-        val colTop = if (side) max(f.bodyTop, nav?.takeIf(::crossesRight)?.let { it.bottom + GAP } ?: 0f) else topY
+        // T518: upright too, only a card that reaches the chips' column pushes them down (a navigation card at the start side
+        // of a window wider than tall but too tall for the side column, a tablet's, leaves them at their place).
+        val colTop = max(f.bodyTop, nav?.takeIf(::crossesRight)?.let { it.bottom + GAP } ?: 0f)
         val by = if (side) min(f.bodyBottom, below.filter(::crossesRight).minOfOrNull { it.top - GAP } ?: f.bodyBottom) else yb
 
         // The chips keep their size while they fit (the track bar by its row) and hide rather than reach below [by].

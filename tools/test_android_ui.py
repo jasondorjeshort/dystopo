@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T516: nav-drive-time
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time", "nav-landscape")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T516: nav-drive-time; T518: nav-landscape
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -1611,7 +1611,7 @@ print("test_android_ui (T510): ok")
 
 # T516: the nav-drive-time step last in the routes half, before which the sweep may reboot (it cold-starts the debug build),
 # and its check of a drive's navigation against its route card: the card's End within a minute, plannedTimeS the plan's.
-assert ui.feature_half("routes")[-1] == "nav-drive-time" and "nav-drive-time" in ui.REBOOT_BEFORE_STEPS
+assert ui.feature_half("routes")[-2] == "nav-drive-time" and "nav-drive-time" in ui.REBOOT_BEFORE_STEPS  # T518: nav-landscape follows it
 assert ui.hm_seconds("1:37") == 5820 and ui.hm_seconds("0:05") == 300 and ui.hm_seconds("12:00") == 43200 and ui.hm_seconds("") is None and ui.hm_seconds(None) is None
 _ndt_route = {"timeS": 5820, "time": "1:37"}
 _ndt_nav = {"active": True, "options": {"mode": "drive"}, "ui": {"endTime": "1:37"}, "path": {"plannedTimeS": 5820}, "routePlanTimeS": 5820}
@@ -1638,3 +1638,33 @@ _b, _o = _ndt_back([])  # never: both opens, no pid (the step names it)
 assert _b["pid"] is None and _b["cold"] is True and _o == [False, True] and _b["waitS"] == 4.0, (_b, _o)
 print("test_android_ui (T516): ok")
 # end T516
+
+# T518: the nav-landscape step last in the routes half (it cold-starts the debug build, so the sweep may reboot before it);
+# its GPX reading, the points along the line, and its checks of the card's place and the camera.
+assert ui.feature_half("routes")[-1] == "nav-landscape" and "nav-landscape" in ui.REBOOT_BEFORE_STEPS
+_gpx = '<gpx><trk><trkseg><trkpt lat="46.78" lon="-121.73"><ele>1600</ele></trkpt>\n<trkpt  lat="46.79" lon="-121.73"/></trkseg></trk></gpx>'
+assert ui.gpx_points(_gpx) == [(46.78, -121.73), (46.79, -121.73)] and ui.gpx_points("") == []
+_al = ui.along_line([(46.78, -121.73), (46.79, -121.73)], 100.0, 5, skip_m=20.0)  # about 1113 m north
+assert len(_al) == 5 and _al[0][1] == -121.73 and abs((_al[0][0] - 46.78) * 111320 - 20) < 0.01
+assert all(abs((b[0] - a[0]) * 111320 - 100) < 0.01 for a, b in zip(_al, _al[1:]))
+assert len(ui.along_line([(46.78, -121.73), (46.781, -121.73)], 50.0, 10)) == 3  # 111 m holds 0, 50 and 100 m
+_lay = {"window": {"widthDp": 914, "heightDp": 411}, "elements": [{"name": "waypointAndTracks", "rectPx": [2100, 160, 2390, 280]},
+                                                                  {"name": "routesChip", "rectPx": [2200, 300, 2390, 400]}]}
+_tops = ui.layout_tops(_lay)
+assert _tops == {"waypointAndTracks": 160, "routesChip": 300}
+assert ui.layout_tops({"elements": [{"name": "routesChip", "rectPx": None}]}) == {"waypointAndTracks": None, "routesChip": None}
+_nav = {"active": True, "layout": {"navCard": {"side": "start", "widthDp": 320}, "tracksClearOfNavCard": True, "navCardPx": [21, 200, 861, 900]}}
+assert ui.nav_landscape_faults(_nav, _lay, {"shown": True, "clearOfNavCard": True}, _tops) == []
+assert ui.nav_landscape_faults(_nav, _lay, {"shown": False}, _tops) == []  # a hidden bar is not judged
+_f = ui.nav_landscape_faults({**_nav, "layout": {**_nav["layout"], "navCard": {"side": "top", "widthDp": 898}}}, _lay, {}, _tops)
+assert _f == ["layout.navCard.side is 'top', not 'start'", "the card's width 898 dp is not within 35% to 45% of 914 dp (at least 280)"], _f
+_f = ui.nav_landscape_faults({**_nav, "layout": {**_nav["layout"], "tracksClearOfNavCard": False}}, _lay, {"shown": True, "clearOfNavCard": False}, {"waypointAndTracks": 160, "routesChip": 420})
+assert _f == ["layout.tracksClearOfNavCard is False", "routesChip top 300 px is not its no-card place 420 px", "the scale bar's clearOfNavCard is False"], _f
+assert ui.nav_landscape_faults({"active": True, "layout": {"navCard": {"side": "top"}}}, _lay, {}, None, side="top") == []
+assert ui.nav_landscape_faults({"active": False}, _lay, {}, _tops) == ["navigation is not active"]
+_cam = {"orientation": {"following": True, "card": {"fixPx": [1650, 540]}}}
+assert ui.nav_landscape_camera_faults(_cam, _nav) == []
+_f = ui.nav_landscape_camera_faults({"orientation": {"following": False, "lastFollowEnd": {"reason": "cameraMoved"}, "card": {"fixPx": [540, 540]}}}, _nav)
+assert len(_f) == 2 and _f[0].startswith("following stopped") and _f[1].startswith("the fix on screen [540, 540]"), _f
+print("test_android_ui (T518): ok")
+# end T518

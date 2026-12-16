@@ -25,6 +25,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -49,6 +50,10 @@ object UpdateOverlayLayout {
     @Volatile var topDp: Float? = null
     @Volatile var maxHeightDp: Float? = null
 
+    /** T518: the offer's rectangle (px) and the density it was drawn at, to clear a start-side navigation card by rectangle. */
+    @Volatile var boundsPx: FloatArray? = null
+    @Volatile var density = 1f
+
     fun hide(reason: String) {
         shown = false
         hiddenBecause = reason
@@ -64,7 +69,8 @@ object UpdateOverlayLayout {
             "topDp" to top?.let { Math.round(it * 10) / 10.0 }, "maxHeightDp" to maxHeightDp?.let { Math.round(it * 10) / 10.0 },
             "navCardBottomDp" to nav,
             // The offer's top edge is below the navigation card's bottom edge (or no navigation card shows).
-            "clearOfNavCard" to if (!shown || top == null) null else nav == 0f || top >= nav,
+            // T518: beside a start-side card, clear of its rectangle.
+            "clearOfNavCard" to if (!shown || top == null) null else if (TopChips.navCardAtStart) TopChips.clearOfNavCard(boundsPx, density) == true else nav == 0f || top >= nav,
         )
     }
 }
@@ -114,7 +120,10 @@ fun UpdateOverlay() {
         val navBar = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
         val credit = io.github.jasondorjeshort.dystopo.app.about.AttributionInsets.bottom
         val bottom = maxOf(navBar + 34.dp, credit + 4.dp)
-        val room = if (navigating && navBottom > 0.dp) maxHeight - bottom - navBottom - 8.dp else maxHeight
+        // T518: beside a card at the start side (a window wider than tall) the offer stands right of it at full height.
+        val beside = navigating && TopChips.navCardAtStart && TopChips.navCardRight > 0.dp
+        val room = if (navigating && navBottom > 0.dp && !beside) maxHeight - bottom - navBottom - 8.dp else maxHeight
+        val startPad = if (beside) TopChips.navCardRight + 12.dp else 12.dp
         if (navigating && room < MIN_ROOM) {
             SideEffect {
                 if (MapInsets.updateCardTop != 0.dp) MapInsets.updateCardTop = 0.dp
@@ -123,13 +132,15 @@ fun UpdateOverlay() {
             return@BoxWithConstraints
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = bottom).widthIn(max = 420.dp)
+            Modifier.align(Alignment.BottomCenter).padding(start = startPad, end = 12.dp, bottom = bottom).widthIn(max = 420.dp)
                 .heightIn(max = room)
                 .control("updateCard") // T238
                 .onGloballyPositioned { c ->
                     MapInsets.topFromWindowBottom(c, density).let { if (it != MapInsets.updateCardTop) MapInsets.updateCardTop = it }
                     UpdateOverlayLayout.topDp = with(density) { c.positionInRoot().y.toDp().value }
                     UpdateOverlayLayout.maxHeightDp = room.value
+                    UpdateOverlayLayout.boundsPx = c.boundsInRoot().let { b -> floatArrayOf(b.left, b.top, b.right, b.bottom) } // T518
+                    UpdateOverlayLayout.density = density.density
                     UpdateOverlayLayout.duringNavigation = navigating
                     UpdateOverlayLayout.shown = true
                     UpdateOverlayLayout.hiddenBecause = null

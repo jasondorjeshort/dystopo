@@ -1393,4 +1393,58 @@ finally:
     shutil.rmtree(_tmp, ignore_errors=True)
 # end T491
 
+# T518: navigation-landscape turns the phone on its side, starts the pinned navigation and wants the card at the start side;
+# its end stops navigation and puts the rotation back as found.
+nl = [s for s in a11y.SCREENS if s[0] == "navigation-landscape"]
+assert len(nl) == 1 and nl[0][3] == "map" and nl[0][2] is a11y.end_nav_landscape, nl
+
+
+class _RotDev:
+    def __init__(self):
+        self.puts = []
+
+    def shell(self, *a, **kw):
+        if a[:2] == ("settings", "get"):
+            return {"user_rotation": "0", "accelerometer_rotation": "1"}[a[3]]
+        self.puts.append(a[1:])
+        return ""
+
+
+class _NavSrv:
+    def __init__(self, side):
+        self.side, self.calls = side, []
+
+    def ok(self, method, path, **kw):
+        self.calls.append((method, path))
+        if path == "/nav":
+            return {"heading": {}, "layout": {"navCard": {"side": self.side}}}
+        if path == "/camera":
+            return {"orientation": {"mode": "north-up"}}
+        return {}
+
+    def call(self, method, path, **kw):
+        self.calls.append((method, path))
+        return 200, {}
+
+
+_sleep = a11y.time.sleep
+a11y.time.sleep = lambda s: None
+try:
+    _d, _s = _RotDev(), _NavSrv("start")
+    ctx = type("C", (), {"srv": _s, "dev": _d, "track_id": "t1"})()
+    nl[0][1](ctx)
+    assert _d.puts == [("put", "system", "accelerometer_rotation", "0"), ("put", "system", "user_rotation", "1")], _d.puts
+    assert ("POST", "/nav/start?track=t1") in _s.calls
+    nl[0][2](ctx)
+    assert _d.puts[2:] == [("put", "system", "user_rotation", "0"), ("put", "system", "accelerometer_rotation", "1")], _d.puts
+    assert _s.calls[-1] == ("POST", "/nav/stop")
+    try:
+        nl[0][1](type("C", (), {"srv": _NavSrv("top"), "dev": _RotDev(), "track_id": "t1"})())
+        raise AssertionError("a card across the top on its side must skip the screen")
+    except RuntimeError as e:
+        assert "start side" in str(e)
+finally:
+    a11y.time.sleep = _sleep
+# end T518
+
 print("test_android_a11y: ok")

@@ -193,7 +193,7 @@ object StripLayout {
             // Clear of the scale bar, the recentre button, the navigation card, and the bottom panels and the credit line.
             "clearOfScaleBar" to overlaps(b, ScaleBarLayout.boundsPx)?.not(),
             "clearOfRecentre" to overlaps(b, RecenterLayout.boundsPx)?.not(),
-            "clearOfNavCard" to b?.let { navBottom <= 0f || it[1] / d >= navBottom },
+            "clearOfNavCard" to b?.let { io.github.jasondorjeshort.dystopo.app.TopChips.clearOfNavCard(it, d) }, // T518: by its rectangle at the start side
             "clearOfBottomPanels" to bottomDp?.let { it >= floor - 0.5f },
             // T371: the times the bar's measure capped its entries' width to end an exchange with the rule that went round.
             "exchangeCaps" to exchange.caps, "exchangeLastCapPx" to exchange.lastCapPx,
