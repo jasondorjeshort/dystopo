@@ -12296,14 +12296,17 @@ def nav_drive_time_step(dev, args):
         dist = route.get("distanceM")
         out["route"] = {"timeS": route.get("timeS"), "time": route.get("time"), "distanceM": dist,
                         "flatModelS": round(dist / (NDT_FLAT_KMH / 3.6)) if dist else None}
+        # The fixes on the line's start (the router's snap; Paradise itself is about 60 m off the road, "Leaving the route").
+        start = route.get("start") or {}
+        fx = (start.get("lat") or a[0], start.get("lon") or a[1])
         for _ in range(3):  # a fix at the start, so navigation starts there (navStartM) and the card has a state
-            srv.call("POST", f"/location?lat={a[0]:.6f}&lon={a[1]:.6f}&speed=0&accuracy=5&alt=1650")
+            srv.call("POST", f"/location?lat={fx[0]:.6f}&lon={fx[1]:.6f}&speed=0&accuracy=5&alt=1650")
             time.sleep(1.0)
         code, _s = srv.call("POST", "/nav/start?route=current", timeout=60)
         if code != 200:
             return fail(f"POST /nav/start?route=current {code} {str(_s)[:200]}", **out)
         for _ in range(2):
-            srv.call("POST", f"/location?lat={a[0]:.6f}&lon={a[1]:.6f}&speed=0&accuracy=5&alt=1650")
+            srv.call("POST", f"/location?lat={fx[0]:.6f}&lon={fx[1]:.6f}&speed=0&accuracy=5&alt=1650")
             time.sleep(1.0)
         time.sleep(1.5)
         _, nav = srv.call("GET", "/nav", timeout=60)
