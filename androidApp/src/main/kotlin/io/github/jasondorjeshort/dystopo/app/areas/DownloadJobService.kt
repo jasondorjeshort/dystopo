@@ -51,6 +51,8 @@ class DownloadJobService : JobService() {
     @Volatile private var work: kotlinx.coroutines.Job? = null
     @Volatile private var run: DownloadWorker.Run? = null
 
+    // scheduled only on API 34+ ([handOverWay]), so the system calls these only there
+    @androidx.annotation.RequiresApi(34)
     override fun onStartJob(params: JobParameters): Boolean {
         val n = starts.incrementAndGet()
         val name = params.extras.getString(KEY_NAME)
@@ -107,6 +109,7 @@ class DownloadJobService : JobService() {
         return true
     }
 
+    @androidx.annotation.RequiresApi(34)
     override fun onStopJob(params: JobParameters): Boolean {
         val reason = params.stopReason
         lastStop = stopReasonName(reason)
@@ -221,7 +224,7 @@ class DownloadJobService : JobService() {
             val p = pending(context)
             return linkedMapOf(
                 "eligible" to (Build.VERSION.SDK_INT >= 34), "id" to JOB_ID, "runningHere" to runningHere,
-                "pending" to p?.let { linkedMapOf("userInitiated" to (Build.VERSION.SDK_INT >= 34 && it.isUserInitiated), "network" to it.requiredNetwork?.toString(), "persisted" to it.isPersisted, "name" to it.extras.getString(KEY_NAME), "probe" to it.extras.getLong(KEY_PROBE, 0L).takeIf { s -> s > 0 }) },
+                "pending" to p?.let { linkedMapOf("userInitiated" to (Build.VERSION.SDK_INT >= 34 && it.isUserInitiated), "network" to (if (Build.VERSION.SDK_INT >= 28) it.requiredNetwork?.toString() else null), "persisted" to it.isPersisted, "name" to it.extras.getString(KEY_NAME), "probe" to it.extras.getLong(KEY_PROBE, 0L).takeIf { s -> s > 0 }) },
                 "heldBy" to heldBy(context), "starts" to starts.get(), "stops" to stops.get(), "lastStop" to lastStop, "lastEnd" to lastEnd,
                 "joins" to joins.get(), "failures" to failures.get(), "forceFailure" to forceFailure, "lastSchedule" to lastSchedule, "last" to last?.json(),
             )
