@@ -14,7 +14,8 @@ Your ports: <...>; your emulator: <AVD, AVD home, console port, host port, guard
 Files the coordinator wrote: the report `<report.txt>`, the Checks `<checks.json>` or "none", the scenario `<file>` or "none".
 
 1. Your first tool call, before reading anything (not `CLAUDE.md`, the task, the diff): start the run with
-   `run_in_background` (a subagent's prompt cache lasts 5 minutes, so each wake after a long wait writes the whole
+   the PowerShell tool's `run_in_background` (never Bash: Git Bash strips the backslashes of an unquoted Windows path,
+   and a runner's `-WorktreeRoot C:\Users\...` became a worktree inside the main checkout, 2026-12-16; a subagent's prompt cache lasts 5 minutes, so each wake after a long wait writes the whole
    context again; the context the wait holds must stay small):
    `powershell -ExecutionPolicy Bypass -File <main>\tools\verify-task.ps1 -Task Tnn -WorktreeRoot <worktrees> -Avd <avd>
    -AvdHome <avd home> -EmuPort <n> -Port <p> -Out <scratchpad>\Tnn-verify -ReportFile <report.txt> -JavaHome <jdk>
