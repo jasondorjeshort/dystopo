@@ -17,7 +17,9 @@ import java.util.concurrent.TimeUnit
  *   `follow`, `heading_up`), `compass` (the phone has one), `heading` (`deg`, `source` `simulated` | `course` |
  *   `compass`, `simulated`, `courseDeg`, `speedMps`, and `compass` with `running`, `fresh`, `trueDeg`),
  *   `lastChange` (from, to, reason: `tap`, `rotateGesture`, `bearingChanged`, `route`, `navCard`, ...),
- *   `lastFollowEnd` (why following stopped: `pan`, `fling`, `cameraMoved`, ...) and counters.
+ *   `lastFollowEnd` (why following stopped: `pan`, `fling`, `cameraMoved`, ...) and counters. T518: `card`, the camera
+ *   beside a navigation card at the start side (`insetPx`, `changes`, `paddingPx`, `centrePx`, `focalPx`, `fixPx`);
+ *   `fixOffsetPx` is measured from `centrePx`, the centre within the camera's padding.
  *   T162: `openView`, what the map opened at (`OpenView` in `MapViewport.kt`): `won` (`fix`, `saved`, `pack`,
  *   `deepLink`, `restored`, `world`), `openedAt`, `view`, the three candidates' times `fixAt` (when the fix last moved),
  *   `savedAt`, `packAt` (epoch ms; 0 for a pack never activated) and the candidates themselves (`fix`, `saved`, `pack`);
