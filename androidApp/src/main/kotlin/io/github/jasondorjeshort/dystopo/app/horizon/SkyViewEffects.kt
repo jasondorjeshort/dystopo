@@ -46,8 +46,8 @@ class SkyViewClock internal constructor(private val state: MutableState<Int>, va
 /**
  * T325: the effects of an open sky view, in one call a host makes from its own body (cut from `HorizonScreen()`, no
  * change in behaviour): whether the activity is started; [holds] while started (the compass, the GNSS, the flights'
- * poller); Back's ladder (the satellites' menu's confirmation, the menu, a picked flight, a picked peak, a chosen point
- * (as "Back to here"), then the view closes); a tick each second; the status bar's icons light over the [night] paper
+ * poller); Back's ladder (the satellites' menu's confirmation, the menu, a picked flight, a picked peak, then the view
+ * closes; T510: at a chosen place it closes too, the place kept, as the switch's "Map" does); a tick each second; the status bar's icons light over the [night] paper
  * (the activity keeps dark ones for the light map). The host reads the returned clock's [SkyViewClock.tick] in its own
  * body, so the whole view is read again each second.
  */
@@ -83,8 +83,7 @@ fun SkyViewEffects(
             back?.invoke() == true -> {}
             HorizonUi.selectedFlight != null -> HorizonUi.selectedFlight = null
             HorizonUi.selected != null -> HorizonUi.selected = null
-            HorizonUi.point != null -> HorizonUi.back() // T317: Back first returns to the fix, as "Back to here"
-            else -> HorizonUi.close()
+            else -> HorizonUi.close() // T510 (the owner, 2026-12-13): at a chosen place too, to the map with the place kept; "Back to here" lets it go
         }
     }
     LaunchedEffect(Unit) {

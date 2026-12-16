@@ -1,7 +1,7 @@
 ---
 date: 2026-12-01
 kind: feature
-related: [2026-12-13-the-view-location-marked-on-the-map.md, 2026-12-01-a-flight-corridor-download.md, 2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-22-peaks-you-saw-today-in-the-trip-report.md]
+related: [../reference/android-horizon-view.md, 2026-12-01-a-flight-corridor-download.md, 2026-11-10-window-seat-mode-with-the-fix-moved-up-to-now.md, 2026-11-22-peaks-you-saw-today-in-the-trip-report.md]
 ---
 
 # A recorded flight replayed through the look-down view
@@ -19,5 +19,5 @@ design into the report: where the scrubber over a saved track lives, whether the
 line, and how it relates to `2026-11-22-peaks-you-saw-today-in-the-trip-report.md`. Taken in from 2026-12-13: the same
 scrubber over a flight route downloaded from public flight data (its terms: the research in
 `2026-12-01-a-flight-corridor-download.md`), dragged forward and back along the line on the map to move the view
-location; the scrub feeds T510's holder (`app/horizon/ViewPlace.kt`) as the moving-cursor source T510's report
+location; the scrub feeds T510's holder (`app/horizon/ViewLocationHolder.kt`) as the moving-cursor source T510's report
 sketches, not a path of its own, and T510's mark follows the cursor. The owner's picks then become the build pass.

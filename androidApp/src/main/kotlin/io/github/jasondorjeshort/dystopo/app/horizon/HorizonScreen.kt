@@ -163,12 +163,14 @@ object HorizonUi {
 
     /**
      * T317: the point the view is drawn for in place of the fix ("Sky from here" on the long-press card, `POST /horizon/ui?lat=&lon=`),
-     * or null at the fix. In memory only (the app reopens at the fix), never snapped back on a timer; "Back to here" and
-     * the switch's "Map" let it go. T321: also a picked peak's "View from here" ([viewFrom]) and the switch's "Horizon" with a place
-     * selected on the map (`ViewSwitch.openAtSelection`); with nothing selected the switch opens at the fix.
+     * or null at the fix. In memory only (the app reopens at the fix), never snapped back on a timer. T321: also a picked
+     * peak's "View from here" ([viewFrom]) and the switch's "Horizon" with a place selected on the map
+     * (`ViewSwitch.openAtSelection`). T510: read from the one holder, [ViewLocationHolder] (written through [openAt], [back], [open]
+     * and [setAltitude]): the place outlives the view, so the switch's "Map" and system Back keep it (the map marks it,
+     * `ViewLocationOverlay`, and the switch with nothing selected reopens there); "Back to here" and an opening at the fix let it go.
      */
-    var point by objectStateOf<io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?>(null)
-        private set
+    val point: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint?
+        get() = ViewLocationHolder.point
 
     /**
      * T408: the session's choice of "Looking up" (false) or "Looking down" (true) made on the view, or null to follow the
@@ -249,30 +251,38 @@ object HorizonUi {
 
     /** T408: sets the chosen point's altitude (debug `altM=`; null: on the ground), the view staying where it stands. Main thread. */
     fun setAltitude(altM: Double?) {
-        point?.let { point = it.copy(altM = altM) }
+        ViewLocationHolder.setAltitude(altM) // T510
     }
 
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before a debug route's thread reads it (T226). */
     fun prepare() {
         open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs
+        ViewLocationHolder.prepare() // T510
     }
 
+    /**
+     * Opens the view at the fix: the Settings row, the weak-signal line (the phone's own sky), the help's `show`, debug
+     * `open=1`. T510: an opening at the fix lets a kept place go ([ViewLocationHolder.release]).
+     */
     fun open() {
         GnssUi.resetUi()
         layerReason = null // T499
         selected = null
-        point = null // T317: the settings row, and the switch with nothing selected on the map (T321), open at the fix
+        ViewLocationHolder.release(io.github.jasondorjeshort.dystopo.horizon.ViewEvent.OPEN_AT_FIX) // T317: at the fix; T510: the kept place let go
         open = true
     }
 
-    /** T317: opens the view at [p] (main thread): the satellites and flights hidden, the place line saying where it stands. */
-    fun openAt(p: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint) {
+    /**
+     * T317: opens the view at [p] (main thread): the satellites and flights hidden, the place line saying where it stands.
+     * T510: [via] the way in (`GET /horizon` `marker.via`); a point within 50 m of the fix with no height of its own is the fix.
+     */
+    fun openAt(p: io.github.jasondorjeshort.dystopo.horizon.HorizonPoint, via: io.github.jasondorjeshort.dystopo.horizon.ViewVia) {
         GnssUi.resetUi()
         layerReason = null // T499
         selected = null
         selectedFlight = null
         flightMarks = emptyList()
-        point = p
+        ViewLocationHolder.set(p, via) // T510
         open = true
     }
 
@@ -285,7 +295,7 @@ object HorizonUi {
         Thread({
             val p = HorizonData.pointFor(lat, lon, radiusM)
             app.map.onMain {
-                openAt(p)
+                openAt(p, io.github.jasondorjeshort.dystopo.horizon.ViewVia.LONG_PRESS) // T510
                 then()
             }
         }, "dystopo-horizon-point").apply { isDaemon = true }.start()
@@ -297,23 +307,23 @@ object HorizonUi {
      * tag (`HorizonPlace.pointOf`), so the summit rule may stand the view on it (`chosenBy` `tag`), as "Sky from here" does.
      */
     fun viewFrom(p: PeakView) {
-        openAt(HorizonPlace.pointOf(p.peak))
+        openAt(HorizonPlace.pointOf(p.peak), io.github.jasondorjeshort.dystopo.horizon.ViewVia.PEAK) // T510
         scrollTo = 0
     }
 
-    /** T317: "Back to here": the view returns to the phone's fix (main thread). */
+    /** T317: "Back to here": the view returns to the phone's fix (main thread). T510: the kept place let go. */
     fun back() {
         selected = null
         layerReason = null // T499
-        point = null
+        ViewLocationHolder.release(io.github.jasondorjeshort.dystopo.horizon.ViewEvent.BACK_TO_HERE)
         scrollTo = 0
     }
 
+    /** Closes the sky views (the switch's "Map", system Back). T510: the place is kept ([ViewLocationHolder]); the map marks it. */
     fun close() {
         open = false
         layerReason = null // T499
         view = io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON // T326: the next opening by the settings row is the Horizon view's
-        point = null // T317
         selected = null
         selectedFlight = null // T312
         flightMarks = emptyList()

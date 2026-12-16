@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.tracking
 import io.github.jasondorjeshort.dystopo.app.LocationPuck
 import io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer
 import io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer
+import io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay
 import io.github.jasondorjeshort.dystopo.app.nav.NavMapLayer
 import io.github.jasondorjeshort.dystopo.app.packs.CatalogOverlay
 import io.github.jasondorjeshort.dystopo.app.readout.WayDownWatch
@@ -38,6 +39,7 @@ class MapMarksTest {
         DivergenceLayer.DOTS,
         AircraftLayer.PLANES, AircraftLayer.RING, AircraftLayer.RING_OUTER,
         CatalogOverlay.LABEL,
+        ViewLocationOverlay.PLACE, ViewLocationOverlay.AT_FIX, // T510
     )
 
     @Test
@@ -97,6 +99,7 @@ class MapMarksTest {
         assertEquals("Lower ground, where the way down ends", line("wayDown"))
         assertEquals("Viewpoint, the view is worked out from here", line("viewshed.observer", "kind" to "observer"))
         assertEquals("Peak in view, Mount Rainier", line("viewshed.peak", "name" to "Mount Rainier"))
+        assertEquals("Current view, the sky views look from here", line(MapMarks.VIEW, "kind" to "place")) // T510
         for (m in MapMarks.MARKS) assertTrue(m.name.isNotBlank() && m.colour.startsWith("#"), m.key)
         assertEquals(WaterMarkers.ICONS.toSet(), MapMarks.WATER_FACT.keys, "every water icon has its fact")
     }
@@ -114,7 +117,7 @@ class MapMarksTest {
     fun theOrderOfPrecedence() {
         assertEquals(
             listOf(
-                "position", "search", "nav.target", "wayDown", "viewshed.observer", "viewshed.peak", "waypoint", "trip.waypoint",
+                "position", "view", "search", "nav.target", "wayDown", "viewshed.observer", "viewshed.peak", "waypoint", "trip.waypoint",
                 "track.head", "track.start", "track.end", "trip.point", "route.end", "water", "divergence", "track.gap", "nav.rejoin",
             ),
             MapMarks.ALL.map { it.key },
@@ -144,6 +147,29 @@ class MapMarksTest {
         assertEquals(emptyList(), markActionsFor("track.start", "t1", null))
         assertEquals(emptyList(), markActionsFor(MapMarks.POSITION.key, null, null))
         assertEquals(emptyList(), markActionsFor(null, null, null))
+    }
+
+    /**
+     * T510: the current view's mark away from the fix comes before the search result (a place opened from a search result is
+     * the result's own point, and the card names the first mark only) and its card offers "Back to here" with no id; at the
+     * fix its pointer is one of the position's layers, so the card stays the position's.
+     */
+    @Test
+    fun theCurrentViewsMarkAndItsBackToHere() {
+        val view = MapMarks.MARKS.first()
+        assertEquals(MapMarks.VIEW, view.key)
+        assertEquals(listOf(ViewLocationOverlay.PLACE), view.layers)
+        assertEquals("#1a1a1a", view.colour)
+        assertEquals("map.marks.view", view.help)
+        assertTrue(ViewLocationOverlay.AT_FIX in MapMarks.POSITION.layers)
+        assertEquals("Current view", MapMarks.nameOf(ViewLocationOverlay.PLACE))
+        assertEquals("Your position", MapMarks.nameOf(ViewLocationOverlay.AT_FIX))
+        assertEquals(listOf("Back to here"), markActionsFor(MapMarks.VIEW, null, null))
+        assertEquals(listOf(BACK_TO_HERE), markActionsFor(MapMarks.VIEW, "", "trip1"))
+        // On the search result standing at the same place, the view is named first.
+        val search = MapMarks.MARKS.single { it.key == "search" }
+        val got = MapMarks.ordered(listOf(MapMarks.Hit(search, "Search result, Paradise", SearchMarker.DOT, 0f), MapMarks.Hit(view, "Current view, the sky views look from here", ViewLocationOverlay.PLACE, 6f)))
+        assertEquals(listOf(MapMarks.VIEW, "search"), got.map { it.mark.key })
     }
 
     /** T399: two waypoints of one name under one press stay two hits (their ids differ); one waypoint's dot and label, one. */

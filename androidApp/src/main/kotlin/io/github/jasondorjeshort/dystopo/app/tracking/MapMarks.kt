@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer
 import io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.app.help.HelpText
+import io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay
 import io.github.jasondorjeshort.dystopo.app.nav.NavMapLayer
 import io.github.jasondorjeshort.dystopo.app.packs.CatalogOverlay
 import io.github.jasondorjeshort.dystopo.app.readout.WayDownWatch
@@ -28,7 +29,9 @@ import io.github.jasondorjeshort.dystopo.app.viewshed.ViewshedOverlay
  * layers are never asked here.
  *
  * **Order of precedence** (a press can land on several marks, a waypoint on the track's head): the card names the first
- * only, in [MARKS]' order. First the position (the owner's question, and while a track records it sits on the head); then
+ * only, in [MARKS]' order. First the position (the owner's question, and while a track records it sits on the head; T510:
+ * the current view's pointer standing on it is the position's too); then the current view's place away from the fix (T510:
+ * the pointer drawn over everything but the puck); then
  * what the user just asked for, short-lived and drawn on top: the search result, the navigation's rejoin point, the
  * pressure warning's way down, the viewshed's marks; then what the user placed by hand (waypoints) before what the app
  * placed for them (a track's ends and head, a trip's points, a route's ends); then what the app reads from the map (water,
@@ -82,8 +85,11 @@ object MapMarks {
     val ROUTE_WATER = RouteOverlay.SOURCE + WATER_SUFFIX
     val TRIP_WATER = TripOverlay.SOURCE + WATER_SUFFIX
 
-    /** The position puck's layers, named by [LongPressMenu]'s `puckMark` before this table is asked. */
-    val POSITION = Mark("position", "Your position", listOf(LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT, LocationPuck.FIX_DOT), "#1a66d9", "map.marks")
+    /**
+     * The position puck's layers, named by [LongPressMenu]'s `puckMark` before this table is asked. T510: with the current
+     * view's pointer at the fix ([ViewLocationOverlay.AT_FIX], drawn on the puck's source): a press on it names the position.
+     */
+    val POSITION = Mark("position", "Your position", listOf(LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT, LocationPuck.FIX_DOT, ViewLocationOverlay.AT_FIX), "#1a66d9", "map.marks")
 
     private fun trackMark(key: String, name: String, kinds: Set<String>, layers: List<String>, colour: String) =
         Mark(key, name, layers, colour, "map.marks.track", "kind", kinds) { p, f -> named(name, p("id")?.let(f.trackName)) }
@@ -92,8 +98,13 @@ object MapMarks {
     const val WAYPOINT = "waypoint"
     const val TRIP_WAYPOINT = "trip.waypoint"
 
+    /** T510: the current view's place away from the fix, whose card offers "Back to here" ([markActionsFor]). */
+    const val VIEW = "view"
+
     /** The marks after the position, in their order of precedence (see the KDoc above). */
     val MARKS: List<Mark> = listOf(
+        // T510: where the sky views look from, away from the fix (at the fix the pointer is the position's, above).
+        Mark(VIEW, "Current view", listOf(ViewLocationOverlay.PLACE), ViewLocationOverlay.FILL, "map.marks.view") { _, _ -> "Current view, the sky views look from here" },
         Mark("search", "Search result", listOf(SearchMarker.DOT, SearchMarker.HALO, SearchMarker.LABEL), "#d0352b", "map.marks.search") { p, _ -> named("Search result", p("name")) },
         Mark("nav.target", "Rejoin point", listOf(NavMapLayer.TARGET), NavMapLayer.ALERT, "map.marks.nav", "kind", setOf("target")) { _, _ -> "Rejoin point, where you get back on the route" },
         Mark("wayDown", "Lower ground", listOf(WayDownWatch.END), "#1f4fa8", "map.marks.wayDown") { _, _ -> "Lower ground, where the way down ends" },
@@ -266,6 +277,7 @@ internal fun MarkHelpIcon(key: String?) {
         "map.marks.search" -> HelpIcon("map.marks.search")
         "map.marks.viewshed" -> HelpIcon("map.marks.viewshed")
         "map.marks.wayDown" -> HelpIcon("map.marks.wayDown")
+        "map.marks.view" -> HelpIcon("map.marks.view") // T510
         else -> Unit
     }
 }
@@ -298,6 +310,12 @@ internal val MAP_MARK_KINDS_HELP: List<HelpText> = listOf(
     HelpText("map.marks.viewshed", "Viewpoint and peak", "The map: long-press the green or yellow dot of What can I see from here") {
         "While What can I see from here is open, the green dot is where the view is worked out from, and a yellow dot " +
             "is the peak picked in its list."
+    },
+    // T510: the current view's pointer.
+    HelpText("map.marks.view", "Current view", "The map: long-press the dark pointer away from your position") {
+        "The dark pointer marks where the Horizon, Panorama and List views look from. At your position it stands on the " +
+            "blue dot and follows you. After Sky from here, a search result or a peak's View from here it stays at that " +
+            "place, and the views open there again from the map, until you tap Back to here."
     },
     HelpText("map.marks.wayDown", "Way down", "The map: long-press the dark blue dot of the pressure warning") {
         "When the pressure warning finds lower ground nearby, a dashed dark blue line runs from you to the dot where it ends."

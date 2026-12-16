@@ -18,8 +18,11 @@ data class HorizonPoint(val lat: Double, val lon: Double, val name: String? = nu
 /** T499: where the sun stands for the Horizon view looking down ([HorizonPlace.sunBelow]); [key] as `GET /horizon` reports it. */
 enum class SunBelow(val key: String) { SHOWN("shown"), ABOVE("above"), UNDER("under") }
 
-/** T321: what a view opened by the switch stands on ([HorizonPlace.switchFrom]); [key] as `GET /horizon` reports it. */
-enum class SwitchFrom(val key: String) { LONG_PRESS("longPress"), SEARCH("search"), FIX("fix") }
+/**
+ * T321: what a view opened by the switch stands on ([HorizonPlace.switchFrom]); [key] as `GET /horizon` reports it. T510:
+ * [KEPT], the place the views last stood at, kept after returning to the map.
+ */
+enum class SwitchFrom(val key: String) { LONG_PRESS("longPress"), SEARCH("search"), KEPT("kept"), FIX("fix") }
 
 /**
  * T326: the views of the switch, left to right ("Map | Horizon | Panorama"): [key] as the debug routes name them,
@@ -201,10 +204,16 @@ object HorizonPlace {
      * long-press card ([longPressOpen]; on a named peak it is that peak, as "Sky from here" finds it), else a search result's
      * marker ([searchMarker]); with neither, the fix. The card wins: it is the newer, deliberate choice, and the marker
      * stays on the map until the search is cleared. One rule for every view the switch opens (the Panorama view later).
+     *
+     * T510 (the owner, 2026-12-13: the place is kept after returning to the map, and the switch with nothing selected
+     * reopens there): a [kept] place (null: the views stand at the fix) comes after the card and before the fix; a search
+     * marker wins over it only when the result was chosen after the place was kept ([searchNewer]), so an older marker
+     * left on the map does not take the views away from the place they were left at.
      */
-    fun switchFrom(longPressOpen: Boolean, searchMarker: HorizonPoint?): SwitchFrom = when {
+    fun switchFrom(longPressOpen: Boolean, searchMarker: HorizonPoint?, kept: HorizonPoint? = null, searchNewer: Boolean = true): SwitchFrom = when {
         longPressOpen -> SwitchFrom.LONG_PRESS
-        searchMarker != null -> SwitchFrom.SEARCH
+        searchMarker != null && (kept == null || searchNewer) -> SwitchFrom.SEARCH
+        kept != null -> SwitchFrom.KEPT
         else -> SwitchFrom.FIX
     }
 
@@ -212,7 +221,7 @@ object HorizonPlace {
 
     /**
      * T326: what a tap on the switch's segment [to] does with [from] showing (wave 45's choices (a) and (b)): nothing on
-     * the segment already shown; "Map" closes either sky view (the place and a pick let go); from the map a sky view opens
+     * the segment already shown; "Map" closes either sky view (a pick let go; T510: the place kept); from the map a sky view opens
      * at the map's selection ([switchFrom], `ViewSwitch.openAtSelection`); between the two sky views the view changes and
      * keeps the place it stands on and a picked peak (the long-press card is not read again).
      */
@@ -226,10 +235,11 @@ object HorizonPlace {
     /**
      * T326: the sky views' state after a tap on [to], from [state]: [selection] is where the map's selection stands (the
      * point [switchFrom] picks, null for the fix), read only when a sky view opens from the map. Pure, as the app applies it.
+     * T510: "Map" keeps the place ([ViewLocationRule.after]), so the map marks it and the switch can reopen there.
      */
     fun switched(state: SkyState, to: SkyView, selection: HorizonPoint?): SkyState = when (switchAction(state.view, to)) {
         SwitchAction.NONE -> state
-        SwitchAction.CLOSE -> SkyState(SkyView.MAP, null, null)
+        SwitchAction.CLOSE -> SkyState(SkyView.MAP, state.point, null)
         SwitchAction.OPEN_AT_SELECTION -> SkyState(to, selection, null)
         SwitchAction.KEEP_PLACE -> state.copy(view = to)
     }

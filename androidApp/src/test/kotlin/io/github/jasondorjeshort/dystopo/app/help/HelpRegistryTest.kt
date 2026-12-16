@@ -239,6 +239,9 @@ class HelpRegistryTest {
             "map.marks.track", "map.marks.trip", "map.marks.route", "map.marks.water", "map.marks.nav", "map.marks.search",
             "map.marks.viewshed", "map.marks.wayDown",
             // end T383
+            // T510: the current view's mark.
+            "map.marks.view",
+            // end T510
             // T388: Coordinate format.
             "settings.coordinateFormat",
             // end T388

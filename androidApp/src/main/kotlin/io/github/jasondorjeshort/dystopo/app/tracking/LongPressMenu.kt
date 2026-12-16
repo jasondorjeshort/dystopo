@@ -80,6 +80,10 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * drawn while its trip is open in the editor, gets Delete alone (it removes the waypoint from that trip; trips have no
  * waypoint rename). `GET /map/longpress` › `markId`, `markActions`, `markTrip`; `POST /map/longpress/rename|delete`.
  *
+ * T510: on the current view's pointer away from the fix the card reads "Current view, the sky views look from here" with
+ * "Back to here" under it ([backToHere]: the sky views' kept place let go, the pointer back on the dot);
+ * `POST /map/longpress/back-to-here`. On the pointer at the fix the card stays the position's.
+ *
  * T334: with a fresh fix, a line under the coordinates says whether the place is in view from it ([sight],
  * shared `horizon/SightLine`): "In view, 12.4 mi NNW", "Hidden by a ridge 3.1 mi away, 40 m below the line of sight",
  * "Cannot tell from here"; worked out off the main thread. `GET /map/longpress` › `sight` has the answer and its figures.
@@ -159,6 +163,8 @@ object LongPressMenu {
         val hits = runCatching { MapMarks.at(lat, lon, (FINGER_DP * app.resources.displayMetrics.density).toFloat()) }.getOrDefault(emptyList())
         marksUnder = hits
         val puck = app.map.puckMark(lat, lon, metersPerDp * FINGER_DP)
+            ?: io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay.fixPointerUnder(lat, lon, (FINGER_DP * app.resources.displayMetrics.density).toFloat())
+                ?.let { (pl, po) -> app.map.puckMark(pl, po, metersPerDp * FINGER_DP) } // T510: the current view's pointer at the fix is the position's
         markHelp = if (puck != null) MapMarks.POSITION.help else hits.firstOrNull()?.mark?.help
         markKey = if (puck != null) MapMarks.POSITION.key else hits.firstOrNull()?.mark?.key
         if (puck == null) { // T399
@@ -180,6 +186,14 @@ object LongPressMenu {
     // T399: the waypoint's own actions on its card (the owner reached this card on a waypoint and found no Delete).
     /** The actions of the mark the card is open on, drawn under its name: a waypoint's Rename and Delete, a trip waypoint's Delete. */
     fun markActions(): List<String> = markActionsFor(markKey, markId, markTrip)
+
+    /** T510: "Back to here" on the current view's card: the sky views' place let go, the mark back on the dot. Main thread. */
+    fun backToHere() {
+        if (markKey != MapMarks.VIEW) return
+        io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.release(io.github.jasondorjeshort.dystopo.horizon.ViewEvent.BACK_TO_HERE)
+        point = null
+        lastAction = "backToHere"
+    }
 
     /**
      * Rename: the card closes and the waypoint's sheet opens, the one a tap on the dot opens, with its name field (and,
@@ -498,11 +512,16 @@ internal const val RENAME = "Rename"
 internal const val DELETE = "Delete"
 internal const val WAYPOINT_DELETED = "Waypoint deleted"
 
+/** T510: the current view's card action, the sky views' own words. */
+internal const val BACK_TO_HERE = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.BACK
+
 /**
  * T399: the actions of the mark named [markKey] with its own [markId] (pure): a waypoint's Rename and Delete; a trip
- * waypoint's Delete while its trip [tripId] is open (a trip's waypoints have no rename); none for any other mark.
+ * waypoint's Delete while its trip [tripId] is open (a trip's waypoints have no rename); none for any other mark. T510: the
+ * current view's "Back to here" (it needs no id: there is one current view).
  */
 internal fun markActionsFor(markKey: String?, markId: String?, tripId: String?): List<String> = when {
+    markKey == MapMarks.VIEW -> listOf(BACK_TO_HERE)
     markId.isNullOrBlank() -> emptyList()
     markKey == MapMarks.WAYPOINT -> listOf(RENAME, DELETE)
     markKey == MapMarks.TRIP_WAYPOINT && tripId != null -> listOf(DELETE)
@@ -537,6 +556,7 @@ internal fun LongPressCard() {
             if (own.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (RENAME in own) MenuAction(RENAME) { LongPressMenu.renameMark() }
                 if (DELETE in own) MenuAction(DELETE, DeleteRed) { LongPressMenu.deleteMark() }
+                if (BACK_TO_HERE in own) MenuAction(BACK_TO_HERE) { LongPressMenu.backToHere() } // T510
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

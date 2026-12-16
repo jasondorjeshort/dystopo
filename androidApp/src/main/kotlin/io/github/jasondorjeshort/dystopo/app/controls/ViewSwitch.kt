@@ -182,14 +182,21 @@ object ViewSwitch {
      * an open long-press card (as its "Sky from here": on a named peak within a fingertip, that peak, named; the card
      * closes), else a search result's marker (named; it stays on the map), else the fix. The one call a third segment (the
      * Panorama view) makes too. Main thread.
+     *
+     * T510 (the owner, 2026-12-13): the place the views last stood at is kept after returning to the map, and the switch
+     * with nothing selected reopens there: after the card, a search result shown after the place was kept, then the kept
+     * place ([io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder]), then the fix.
      */
     fun openAtSelection() {
         val marker = SearchMarker.selection(DystopoApp.instance.map.map?.style)
-        val from = HorizonPlace.switchFrom(LongPressMenu.point != null, marker)
+        val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder
+        val kept = place.point
+        val from = HorizonPlace.switchFrom(LongPressMenu.point != null, marker, kept, SearchMarker.shows > place.keptAtSearch)
         lastFrom = from
         when (from) {
             SwitchFrom.LONG_PRESS -> LongPressMenu.skyFromHere(via = "switch")
-            SwitchFrom.SEARCH -> HorizonUi.openAt(marker!!)
+            SwitchFrom.SEARCH -> HorizonUi.openAt(marker!!, io.github.jasondorjeshort.dystopo.horizon.ViewVia.SEARCH)
+            SwitchFrom.KEPT -> HorizonUi.openAt(kept!!, io.github.jasondorjeshort.dystopo.horizon.ViewVia.KEPT) // T510
             SwitchFrom.FIX -> HorizonUi.open()
         }
     }
