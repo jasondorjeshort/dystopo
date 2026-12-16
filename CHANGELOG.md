@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-16
 
+- T516: The drive navigation card's time follows the plan, not a flat 45 km/h (idea 2026-12-15; the owner's alpha report; added 2026-12-15)
 - T510: The current view marked on the map: a locator that follows the place the sky views look from (the owner's add, 2026-12-13; after T499 merges)
 - T508: A restarted download keeps its notification: a user-initiated transfer job (idea 2026-12-11; a bug)
 
