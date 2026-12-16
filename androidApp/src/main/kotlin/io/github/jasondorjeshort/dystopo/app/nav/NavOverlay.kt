@@ -557,8 +557,7 @@ internal val NAV_HELP: List<HelpText> = listOf(
     },
     HelpText("nav.offRoute", "Off route", "The map: navigation card, off the route", needs = "navigating, off the route") {
         "You have left the route. The arrow points the shortest way back to it, with the direction and distance below. " +
-            "Reroute from here plans a new way from where you are to the route's end and follows it for this trip; the route " +
-            "itself is not changed. " + // T519
+            "Reroute from here plans a new way from where you are to the end, for this trip only. " + // T519
             "Snooze silences the warning for a while, for a detour on purpose; Quiet until back silences it until you rejoin."
     },
 )
