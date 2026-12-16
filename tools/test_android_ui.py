@@ -1601,5 +1601,10 @@ assert ui.vm_route_mid({"route": {"distanceM": 2000, "instructions": [{"lat": 46
 assert ui.vm_route_mid({"route": {"name": "x"}}) is None and ui.vm_route_mid(None) is None
 _rep = json.loads(ui.vm_replay((46.8, -121.73)))
 assert _rep["frames"][0]["ac"][0]["lat"] == 46.8 and len(_rep["frames"][0]["ac"][0]["flight"]) == 8
+assert ui.vm_uptime_s("1234.56 4321.0\n") == 1234.56 and ui.vm_uptime_s("") is None
+assert ui.vm_stale_lag(3600, 300) == (600000, 0.0)  # up an hour: ten minutes
+assert ui.vm_stale_lag(400, 300) == (395000, 0.0)  # inside the uptime, past the rule
+assert ui.vm_stale_lag(150, 300) == (330000, 186.0)  # just rebooted: wait until the uptime holds the least lag
+assert ui.vm_stale_lag(None, 300) == (330000, 335.0)
 print("test_android_ui (T510): ok")
 # end T510

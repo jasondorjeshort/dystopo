@@ -11878,8 +11878,7 @@ def view_marker_step(dev, args):
     build beside the release one. The fix injected at Paradise (VM_FIX); each frame on the map after `POST
     /horizon/switch?to=map` or system Back, its GET /horizon `marker` quoted and checked (view_marker_faults) and the pointer's
     fill found dark in the frame above the point (vm_pointer_box): at the fix (`view-marker-fix`: the pointer on the dot),
-    the fix moved 500 m north (`view-marker-fix-moved`: the pointer moved with it), over the grey stale puck (a fix ten
-    minutes old, `view-marker-stale`), under Flying (the puck ahead of its fix, `view-marker-flying`); "Sky from here" on a
+    the fix moved 500 m north (`view-marker-fix-moved`: the pointer moved with it), under Flying (the puck ahead of its fix, `view-marker-flying`); "Sky from here" on a
     long-pressed point (`view-marker-longpress`: the pointer there, the blue dot plain); the switch with nothing selected
     reopening at the kept place (`view-marker-reopen-kept`, the Horizon view's place line) and system Back keeping it
     (`view-marker-system-back`); a peak's "View from here" at z13 and z15 (`view-marker-peak-z13`, `-z15`: the pointer
@@ -11887,7 +11886,8 @@ def view_marker_step(dev, args):
     dot); an older search marker losing it to a newer kept place; the place 300 m from the fix at z10 (`view-marker-z10`);
     over the red trail (a planned route's midpoint, the route cleared; `view-marker-trail`), with Flights on beside it
     (`view-marker-flights`), on the night map (`view-marker-night`); the card on the pointer ("Current view, ...", "Back to
-    here"; `view-marker-card`) and its "Back to here" tapped (`view-marker-back-to-here`: the pointer back on the dot).
+    here"; `view-marker-card`) and its "Back to here" tapped (`view-marker-back-to-here`: the pointer back on the dot);
+    last, over the grey stale puck (a fix older than the gap rule, its lag inside the emulator's uptime; `view-marker-stale`).
     GET /map/marks: the two layers present, `unnamed` empty. Always after: the place let go, search, route, night,
     activity, flights and the device's fixes put back, the debug build stopped if it was not running."""
     t0 = time.time()
@@ -11971,25 +11971,6 @@ def view_marker_step(dev, args):
             out["fixMovedM"] = round(dm, 1)
             if abs(dm - VM_MOVE_M) > 20:
                 errors.append(f"fixMoved: the drawn pointer moved {dm:.0f} m, not {VM_MOVE_M}")
-        # 3. The grey stale puck: a fix ten minutes old.
-        camera(*VM_FIX, 15)
-        mode, loc = None, None
-        for _ in range(3):  # the injection again if the puck is not grey a few seconds on
-            inject(*VM_FIX, "&lagMs=600000")
-            deadline = time.time() + 6
-            while time.time() < deadline:
-                _, loc = srv.call("GET", "/location")
-                mode = (loc or {}).get("puckMode")
-                if mode == "stale":
-                    break
-                time.sleep(1)
-            if mode == "stale":
-                break
-        out["staleMode"] = mode
-        out["stalePuck"] = {k: ((loc or {}).get("puck") or {}).get(k) for k in ("mode", "source", "ageS", "staleAfterS")}
-        if mode != "stale":
-            errors.append(f"stale: the puck is {mode!r}, not grey")
-        frame("view-marker-stale", "stale", "here", VM_FIX)
         # 4. Under Flying: the puck ahead of its fix (60 m/s east, 4 s old), the pointer on the puck.
         srv.call("POST", "/settings?trackActivity=air")
         inject(*VM_FIX, "&speed=60&bearing=90&lagMs=4000&altM=2500")
@@ -12146,6 +12127,32 @@ def view_marker_step(dev, args):
             time.sleep(1.5)
         camera(*VM_FIX, 15)
         frame("view-marker-back-to-here", "backToHere", "here", VM_FIX)
+        # 14. The grey stale puck, last: a fix older than the gap rule. Its age is stamped in elapsed realtime, which starts at
+        # the emulator's boot: a lag past the uptime gave a negative stamp, which the map reads as "now" (fixElapsedMs), so
+        # right after a sweep reboot a ten-minute lag showed a fresh blue puck. The lag stays inside the uptime (vm_stale_lag).
+        camera(*VM_FIX, 15)
+        _, loc = srv.call("GET", "/location")
+        stale_after = float(((loc or {}).get("puck") or {}).get("staleAfterS") or 300)
+        up = vm_uptime_s(dev.shell("cat", "/proc/uptime", check_ok=False))
+        lag_ms, wait_s = vm_stale_lag(up, stale_after)
+        out["staleSetup"] = {"uptimeS": up, "staleAfterS": stale_after, "lagMs": lag_ms, "waitedS": wait_s}
+        if wait_s:
+            time.sleep(wait_s)
+        mode = None
+        inject(*VM_FIX, f"&lagMs={lag_ms}")
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            _, loc = srv.call("GET", "/location")
+            mode = (loc or {}).get("puckMode")
+            if mode == "stale":
+                break
+            time.sleep(1)
+        pk = (loc or {}).get("puck") or {}
+        out["staleMode"] = mode
+        out["stalePuck"] = {k: pk.get(k) for k in ("mode", "source", "ageS", "staleAfterS")}
+        if mode != "stale" or not (pk.get("ageS") or 0) > stale_after:
+            errors.append(f"stale: the puck is {mode!r} at age {pk.get('ageS')} s, not grey past {stale_after:.0f} s ({out['staleSetup']})")
+        frame("view-marker-stale", "stale", "here", VM_FIX)
     finally:
         try:
             srv.call("POST", "/horizon/ui?open=0")
@@ -12187,6 +12194,30 @@ def vm_route_mid(rt):
     half = float(r.get("distanceM") or max(i["alongM"] for i in steps)) / 2
     best = min(steps, key=lambda i: abs(float(i["alongM"]) - half))
     return (float(best["lat"]), float(best["lon"]))
+
+
+def vm_uptime_s(text):
+    """T510, pure: the seconds since boot from `/proc/uptime` (its first number), else None."""
+    try:
+        return float(str(text).split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def vm_stale_lag(uptime_s, stale_after_s, margin_s=30.0, want_ms=600000):
+    """T510, pure (test_android_ui.py): (lagMs, seconds to wait first) for an injected fix older than the gap rule's
+    `stale_after_s` by `margin_s`. A fix's elapsed-realtime stamp cannot be before the boot (a negative one reads as now), so
+    the lag stays 5 s inside the uptime: ten minutes when the emulator has been up that long, else the least lag past the
+    rule, after waiting until the uptime holds it. An unknown uptime waits the whole least lag."""
+    least = (stale_after_s + margin_s) * 1000
+    if uptime_s is None:
+        return int(least), round(stale_after_s + margin_s + 5, 1)
+    room = (uptime_s - 5) * 1000
+    if room >= want_ms:
+        return int(want_ms), 0.0
+    if room >= least:
+        return int(room), 0.0
+    return int(least), round((least - room) / 1000 + 1, 1)
 
 
 def vm_replay(at):
