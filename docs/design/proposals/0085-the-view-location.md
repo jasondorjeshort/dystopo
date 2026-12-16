@@ -1,7 +1,7 @@
 # 0085. The view location: one tracked place the sky views stand at, its source, height and mark
 
 Date: 2026-12-15
-Status: under review (revised on the critic's 10 objections, `0085-critic-review.md`)
+Status: promoted to ADR 0085
 
 ## Question
 
