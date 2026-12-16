@@ -9400,7 +9400,9 @@ def route_build_notified_step(dev, args):
             w = _rb_watch(dev, srv, on_running=drop_net, timeout=600)
             _, rsm = srv.call("GET", "/areas/resume")
             chain = (rsm or {}).get("chain") or {}
-            out["networkDropped"] = {**w, **drop, "downloadRun": ((chain.get("last") or {}).get("outcome")),
+            _, dlj = srv.call("GET", "/areas/download/job")  # T508: on API 34+ the user-initiated job runs the download, not the chain
+            ran = max([chain.get("last") or {}, (dlj or {}).get("last") or {}], key=lambda r: r.get("startedAt") or 0)
+            out["networkDropped"] = {**w, **drop, "downloadRun": ran.get("outcome"), "runner": ran.get("kind"),
                                      "buildRun": (((chain.get("build") or {}).get("last") or {}).get("outcome"))}
             if w["last"].get("state") != "done" or "handed" not in (out["networkDropped"]["downloadRun"] or ""):
                 errors.append(f"(7) the network dropped during the download's build: {out['networkDropped']}")

@@ -1,6 +1,6 @@
 ---
 date: 2026-11-27
-status: open
+status: resolved
 area: android / area downloads, background resume
 ---
 
@@ -45,3 +45,23 @@ request was granted, and the download went on from its cursor under its notifica
    that the download goes on when the app is opened (wording for the owner, ADR 0031).
 3. On a real phone: kill a long download with the app closed and read whether it resumes, with
    `dumpsys jobscheduler` and the notification shade.
+
+## Resolved (T508, 2026-12-15)
+
+Next 1 and 2 landed; ADR 0046's amendment of 2026-12-15 is the durable record. On API 34+ a download started on screen
+runs as a user-initiated data transfer job (`app/areas/DownloadJobService.kt`), which sets its notification first, so the
+tile cache's gate opens in a restart too. Measured on the API 35 emulator (T508's scenario, Rainier's box, 2,406 tiles):
+
+- On screen: `runner` `job`, `dumpsys jobscheduler` `userInitiatedApproved: true (started as UIJ: true)`, notification 156
+  flags `ONGOING_EVENT|ONLY_ALERT_ONCE|USER_INITIATED_JOB`, "Downloading T508 job", "1,339 of 2,406 tiles".
+- Home: the count went on (1,550 to 1,757 in 6 s), the process perceptible (`prcp F/`); `am kill` left the pid alone.
+- `kill -9`: the job pending again (`started as UIJ: false`, `Num system stops: 1`, `Ready: true`), no restart in 60 s on
+  the quiet emulator; at the screen going off and on it started at once from the background (new pid, `started as UIJ:
+  true`, notification 156 `USER_INITIATED_JOB`, "2,116 of 2,406 tiles"), resumed from the record's cursor (90 whole rows,
+  trigger `job`) and finished the download (2,406 of 2,406) with the app still in the background.
+- The row: "Continues by itself" with the job pending after a lost network; "Continues while Dystopo is open" when the
+  schedule was refused (`POST /areas/download/job?fail=1`, the chain's worker ran it).
+
+Still open, for a real phone (Next 3): how soon the system looks at a ready job after a kill outside the emulator (here a
+network change or the screen going off started it; nothing did for 10.5 minutes otherwise), and a reboot (the job is not
+persisted; the boot's check and the chain keep that case, with today's words).

@@ -184,6 +184,8 @@ object OfflineMapList {
          * `not built` for every other area a route plans on ([io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes]).
          */
         val routeBuilds: Map<String, RouteBuild> = emptyMap(),
+        /** T508: an unfinished download goes on with the app closed ([continuesByItself]): its row says "Continues by itself", else [RESUME_WHILE_OPEN]. */
+        val byItself: Boolean = true,
     )
 
     // T473
@@ -606,7 +608,7 @@ object OfflineMapList {
             // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
             r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += if (capWaits(r)) capContinueLine(continueAction(r)) else it } // T464: the line names the row's button
             if (queued && i.indexing) detail += QUEUED_FOR_COUNT // T416: why a start waits that no other download holds up
-            resumeLine(r, i.now)?.let { detail += it }
+            resumeLine(r, i.now, i.byItself)?.let { detail += it } // T508
             if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
             val failed = state == STOPPED || state == PART_SAVED
             actions += SHOW_ON_MAP

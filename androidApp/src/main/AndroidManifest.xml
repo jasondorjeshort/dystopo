@@ -16,6 +16,9 @@
     <!-- T156 (ADR 0046): an area download runs in WorkManager's foreground service, type dataSync, while a tap started it;
          WorkManager's own manifest adds RECEIVE_BOOT_COMPLETED and FOREGROUND_SERVICE so its chain survives a reboot. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- T508 (ADR 0046's amendment): on API 34+ a download started on screen runs as a user-initiated data transfer job
+         (areas/DownloadJobService.kt), which keeps its notification when the system runs it again; install-time, no prompt. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- T57: the Share screen's QR scanner (asked for when the scanner opens; the app works without it). -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -118,6 +121,22 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
         <receiver android:name=".areas.DownloadCancelReceiver" android:exported="false" />
+        <!-- T508: the user-initiated job's service (only JobScheduler binds it). WorkManager initialises on demand from
+             DystopoApp's configuration (its job ids kept below the job's), so its androidx.startup initializer is removed. -->
+        <service
+            android:name=".areas.DownloadJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
         <!-- T272: Share GPX hands the share sheet's app a content URI for a GPX file in cacheDir/share/ (app/SaveFile.kt,
              ShareGpx); T301: Send diagnostics' Share, the dump's copy in cacheDir/share/diagnostics/ (reports/DiagnosticDump.kt).
              The app's only FileProvider (the manifest merger refuses a second of the class); not exported, read permission

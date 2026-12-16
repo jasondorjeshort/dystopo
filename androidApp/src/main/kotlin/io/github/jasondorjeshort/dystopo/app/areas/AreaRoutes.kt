@@ -286,6 +286,10 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   build that long before each partition, so a test sees one under way (0 ends it). Answers `deleted`, `holdMs`, `owed` and `ask`.
  *   `GET /areas/resume` `chain.build` is the build-only work (`enqueued`, `running`, `work`, `runs`, `last`, `lastAsk`,
  *   `building`, `pendingBuild`); `last.graphs` the check's ask on an opening.
+ * - T508 (the user-initiated job, [DownloadJobService]): `GET /areas/download` adds `runner` (`job`, `worker` or null), `jobId`,
+ *   `jobPending` and `job` ([DownloadJobService.json]; also `GET /areas/download/job`). `POST /areas/download/job` (debug builds):
+ *   `fail=1|0` forces `RESULT_FAILURE` on every schedule (the fallback to the chain) or not, `probe=N` a job that only holds its
+ *   notification N seconds, `cancel=1` cancels the job with the system.
  */
 object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
@@ -311,9 +315,10 @@ object AreaRoutes {
         ledgerRoutes(r)?.let { return it } // T443j
         wantRoutes(r)?.let { return it } // T444c
         picker(app, r)?.let { return it } // T142
+        jobRoutes(app, r)?.let { return it } // T508
         when (r.method to r.path) {
             "GET" to "/areas" -> return Response.json(Areas.json() + ("budget" to budgetJson(OfflineMapList.rows(offlineMapInputs())))) // T421
-            "GET" to "/areas/download" -> return Response.json(AreaDownload.json() ?: mapOf("state" to "idle"))
+            "GET" to "/areas/download" -> return Response.json((AreaDownload.json() ?: mapOf("state" to "idle")) + jobJson(app)) // T508: the runner
             "DELETE" to "/areas/download", "POST" to "/areas/download/cancel" -> return Response.json(mapOf("cancelled" to AreaDownload.cancel(), "download" to AreaDownload.json()))
             "POST" to "/areas/download" -> return Response.json(download(r), 202)
             "POST" to "/areas/plan" -> return Response.json(AreaDownload.plan(planArea(area(r).second)).json())
@@ -1009,3 +1014,28 @@ private fun graphStaleRoutes(app: DystopoApp, r: Request): Response? {
     return Response.json(linkedMapOf("id" to rec?.id, "deleted" to deleted, "holdMs" to routing.holdMs, "owed" to routing.owed(app).map { it.first.id }, "ask" to ask))
 }
 // end T473
+
+// T508
+/** T508: `GET /areas/download`'s runner fields: `runner` (`job`, `worker` or null), `jobId`, `jobPending`, and `job` ([DownloadJobService.json]). */
+private fun jobJson(app: DystopoApp): Map<String, Any?> {
+    val job = DownloadJobService.json(app)
+    return linkedMapOf("runner" to DownloadJobService.runner(), "jobId" to DownloadJobService.JOB_ID, "jobPending" to (job["pending"] != null), "job" to job)
+}
+
+/**
+ * T508: `GET /areas/download/job` ([DownloadJobService.json]); `POST /areas/download/job`: `fail=1|0` makes every schedule answer
+ * `RESULT_FAILURE` (the fallback to the chain) or not; `probe=N` schedules a job that only holds its notification N seconds (the
+ * platform's behaviour after a kill; on screen only); `cancel=1` cancels the job with the system. Debug builds; null for any other path.
+ */
+private fun jobRoutes(app: DystopoApp, r: Request): Response? {
+    if (r.path != "/areas/download/job") return null
+    if (r.method == "GET") return Response.json(DownloadJobService.json(app))
+    if (r.method != "POST") return null
+    if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) return Response.json(mapOf("error" to "debug builds only"), 403)
+    r.query["fail"]?.let { DownloadJobService.forceFailure = it == "1" }
+    val probe = r.query["probe"]?.let { v -> v.toLongOrNull()?.takeIf { it in 1..86_400 } ?: throw IllegalArgumentException("probe=<seconds, 1..86400>") }
+    val scheduled = probe?.let { s -> DownloadJobService.schedule(app, null, 0L, s).let { if (scheduled(it)) "success" else "failure" } }
+    if (r.query["cancel"] == "1" && android.os.Build.VERSION.SDK_INT >= 34) app.getSystemService(android.app.job.JobScheduler::class.java).cancel(DownloadJobService.JOB_ID)
+    return Response.json(linkedMapOf("probe" to scheduled) + DownloadJobService.json(app))
+}
+// end T508

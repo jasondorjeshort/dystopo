@@ -1,6 +1,6 @@
 ---
 date: 2026-12-13
-status: open
+status: resolved
 area: android routing, sweep features-routes
 ---
 
@@ -50,3 +50,16 @@ as known-red until wave 58.
 - `_rb_notes(dev, keyed=True)` keeps each notification's key (`key=` of its `NotificationRecord(` line); `_rb_watch` keeps `counts` (the series of the key with the highest count) and adds `countsByKey`; `route_build_notified_step` judges each key's own series, so two ids at once no longer read as a dip; a real dip inside one key still fails.
 - On a failed rise check the step saves `dumpsys notification` and the DystopoRouting log to `route-build-dumpsys-notification.txt` in the run's out dir (`out.dumpsys`), so T508 can tell which id carried the 0.
 - Still open: the app half (`DownloadWorker.kt` `buildOnly`), T508. Status stays open until it lands.
+
+## App half done (T508)
+
+T513's saved `dumpsys notification` was never written (the step was green in its runs), so which id carried the 0 stays
+unread; T508 did both halves of the Next line anyway, as the coordinator asked at T513's merge:
+
+- `buildOnly` looks for an owed area that no other run is building (`builtElsewhere`, a pure check with a unit test)
+  before it posts anything; when every owed area is under way elsewhere it ends with "another run builds what is owed:
+  nothing posted".
+- A build-only run that did post cancels its notification (id 157) when it ends, so no "N of M" line lingers into the
+  next build.
+- Left as it is: a rebuild after `graph-stale` starts at 0 under the same id; a watch over two builds of one area reads
+  that as a dip, which is a real restart and not this finding's case.
