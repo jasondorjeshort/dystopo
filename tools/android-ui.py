@@ -3668,9 +3668,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time")  # T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape")  # T518: nav-landscape; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T497; T500; T510
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time")  # T473; T476; T479; T478; T485; T480; T516
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time", "nav-landscape")  # T473; T476; T479; T478; T485; T480; T516; T518
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
 # (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516
+                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518
 
 
 def feature_half(half):
@@ -4001,7 +4001,8 @@ def part_features(args):
                      ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
                      ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
                      ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
-                     ("nav-drive-time", lambda: nav_drive_time_step(dev, args))):  # T516: the routes half
+                     ("nav-drive-time", lambda: nav_drive_time_step(dev, args)),  # T516: the routes half
+                     ("nav-landscape", lambda: nav_landscape_step(dev, args))):  # T518: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -12369,6 +12370,309 @@ def ndt_part_back(dev, pid_before, wait_s=None, opener=None, pid_of=None, clock=
             break
     return {"pidBefore": pid_before, "pid": pid, "waitS": round(clock() - t0, 1), "cold": cold}
 # end T516
+
+
+# T518
+# --- features: in landscape the navigation card keeps to the start side (the idea of 2026-12-15) --------------------------
+# On the debug build and the rainier pack: T479's Paradise to Sunrise drive (RS_DRIVE) planned and its line read (`GET
+# /route/gpx`); the phone on its side (`user_rotation` 1, as flights-card-landscape does) and the chips' places read with no
+# card (`GET /layout`, at font scale 1.0 and 2.0); navigation started at the line's start. At 1.0 and 2.0: `GET /nav`
+# `layout.navCard.side` `start`, its width within NavCardSide's bounds, `tracksClearOfNavCard`, the Tracks and Routes chips
+# at their no-card place, `GET /scalebar` `clearOfNavCard`; at 1.0 ten fixes along the line, one a second: `GET /camera`
+# `orientation.following` still on and the fix on screen (`orientation.card.fixPx`) right of the card's right edge
+# (`layout.navCardPx`). Frames `nav-landscape` and `nav-landscape-font2`, `nav-landscape-offroute` (the fix moved off the
+# line until the banner shows), `nav-landscape-portrait` (the rotation put back: side `top`, no camera padding) and
+# `nav-landscape-free` (navigation stopped, a track recording: the free-tracking card, `GET /nav/turnaround`, at the start
+# side again). Always after: the rotation and the font scale as before, navigation stopped, the recording stopped and its
+# track deleted, the route cleared, the device's location given back, the part's build in front again (T516's wait).
+NL_SHARE_MIN, NL_SHARE_MAX, NL_MIN_DP = 0.35, 0.45, 280.0  # app/nav/NavCardSide.kt: SHARE, MAX_SHARE, MIN_DP
+NL_FIXES = 10  # the fixes along the line the camera must follow
+NL_ZOOM = 14  # the camera's zoom as navigation starts: the road and the line ahead legible in the frames
+NL_STEP_M = 60.0  # their spacing
+NL_OFF_DLAT = 0.0025  # the off-route fix: about 280 m north of the last one on the line (OFF ROUTE past 50 m for 10 s)
+NL_OFF_S = 30  # how long the step waits for the banner
+NL_CHIP_SLACK_PX = 3  # the chips' tops against their no-card place
+NL_CHIPS = ("waypointAndTracks", "routesChip")  # GET /layout names of the Tracks and Routes columns
+
+
+def gpx_points(text):
+    """T518, pure (test_android_ui.py): the (lat, lon) of every trkpt or rtept in a GPX text, in order."""
+    return [(float(a), float(b)) for a, b in re.findall(r'<(?:trkpt|rtept)\s+lat="([-0-9.]+)"\s+lon="([-0-9.]+)"', text or "")]
+
+
+def _metres(a, b):
+    dy = (b[0] - a[0]) * 111320.0
+    dx = (b[1] - a[1]) * 111320.0 * math.cos(math.radians((a[0] + b[0]) / 2))
+    return math.hypot(dx, dy)
+
+
+def along_line(points, every_m, n, skip_m=0.0):
+    """T518, pure (test_android_ui.py): [n] points on the line [points], [every_m] metres apart, from [skip_m] along it
+    (interpolated between the line's own points); fewer when the line ends first."""
+    out, want, run = [], skip_m, 0.0
+    for a, b in zip(points, points[1:]):
+        seg = _metres(a, b)
+        while seg > 0 and run + seg >= want and len(out) < n:
+            t = (want - run) / seg
+            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+            want += every_m
+        run += seg
+        if len(out) >= n:
+            break
+    return out
+
+
+def layout_tops(layout, names=NL_CHIPS):
+    """T518, pure: the top (px) of each named element `GET /layout` lists, None while it is hidden."""
+    els = {e.get("name"): e for e in (layout or {}).get("elements") or []}
+    return {n: ((els.get(n) or {}).get("rectPx") or [None, None])[1] for n in names}
+
+
+def nav_landscape_faults(nav, layout, scalebar, before_tops, side="start"):
+    """T518, pure (test_android_ui.py): the faults of the navigation card's place: [nav] `GET /nav`, [layout] `GET /layout`,
+    [scalebar] `GET /scalebar`, [before_tops] the chips' tops with no card (layout_tops), [side] the side expected. A list."""
+    nav, layout, scalebar = nav or {}, layout or {}, scalebar or {}
+    lay = nav.get("layout") or {}
+    card = lay.get("navCard") or {}
+    faults = []
+    if not nav.get("active"):
+        return ["navigation is not active"]
+    if card.get("side") != side:
+        faults.append(f"layout.navCard.side is {card.get('side')!r}, not {side!r}")
+    if side != "start":
+        return faults
+    w = (layout.get("window") or {}).get("widthDp") or 0
+    width = card.get("widthDp") or 0
+    lo, hi = min(NL_MIN_DP, w * NL_SHARE_MAX), w * NL_SHARE_MAX
+    if not w or not (lo - 0.5 <= width <= hi + 0.5) or width < w * NL_SHARE_MIN - 0.5:
+        faults.append(f"the card's width {width} dp is not within {NL_SHARE_MIN:.0%} to {NL_SHARE_MAX:.0%} of {w} dp (at least {NL_MIN_DP:.0f})")
+    if lay.get("tracksClearOfNavCard") is not True:
+        faults.append(f"layout.tracksClearOfNavCard is {lay.get('tracksClearOfNavCard')!r}")
+    now = layout_tops(layout)
+    for name, top in (before_tops or {}).items():
+        if top is not None and (now.get(name) is None or abs(now[name] - top) > NL_CHIP_SLACK_PX):
+            faults.append(f"{name} top {now.get(name)} px is not its no-card place {top} px")
+    if not scalebar.get("shown"):  # beside the card (OverlayLayout's start-side line), not hidden under it
+        faults.append(f"the scale bar is hidden ({scalebar.get('hiddenBecause')!r}) beside a start-side card")
+    elif scalebar.get("clearOfNavCard") is not True:
+        faults.append(f"the scale bar's clearOfNavCard is {scalebar.get('clearOfNavCard')!r}")
+    return faults
+
+
+def nav_landscape_camera_faults(cam, nav):
+    """T518, pure (test_android_ui.py): [cam] `GET /camera` after the fixes, [nav] `GET /nav`: following still on and the
+    fix on screen right of the card's right edge. A list."""
+    o = (cam or {}).get("orientation") or {}
+    card_px = ((nav or {}).get("layout") or {}).get("navCardPx")
+    fix_px = (o.get("card") or {}).get("fixPx")
+    faults = []
+    if o.get("following") is not True:
+        faults.append(f"following stopped: {o.get('lastFollowEnd')}")
+    if not card_px or not fix_px or fix_px[0] <= card_px[2]:
+        faults.append(f"the fix on screen {fix_px} is not right of the card {card_px}")
+    return faults
+
+
+def _nl_rotate(dev, rotation):
+    dev.shell("settings", "put", "system", "accelerometer_rotation", "0")
+    dev.shell("settings", "put", "system", "user_rotation", str(rotation))
+    time.sleep(4)
+
+
+def _nl_font(dev, scale):
+    dev.shell("settings", "put", "system", "font_scale", str(scale))
+    time.sleep(3)
+
+
+def _nl_gpx(srv):
+    """The planned route's GPX text (`GET /route/gpx`; DebugServer.call reads JSON only)."""
+    req = urllib.request.Request(srv.base + "/route/gpx", headers={"X-Dystopo-Token": srv.token})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read().decode("utf-8")
+
+
+def _nl_fix(srv, at, speed=0):
+    srv.call("POST", f"/location?lat={at[0]:.6f}&lon={at[1]:.6f}&speed={speed}&accuracy=5&alt=1650")
+
+
+def nav_landscape_step(dev, args):
+    """T518: the navigation card at the start side in landscape (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads navigation through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    before = {k: dev.shell("settings", "get", "system", k, check_ok=False).strip()
+              for k in ("user_rotation", "accelerometer_rotation", "font_scale")}
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out, recorded = [], {"frames": {}, "checks": {}}, None
+
+    def check(name, faults, **seen):
+        out["checks"][name] = {"faults": faults, **seen}
+        errors.extend(f"{name}: {f}" for f in faults)
+
+    def shot(name):
+        time.sleep(1.0)
+        out["frames"][name] = dev.screencap(name)[0]
+
+    def card_read(name, before_tops, side="start"):
+        _, nav = srv.call("GET", "/nav", timeout=60)
+        _, lay = srv.call("GET", "/layout", timeout=60)
+        _, sb = srv.call("GET", "/scalebar", timeout=60)
+        lay_nav = (nav or {}).get("layout") or {}
+        card = lay_nav.get("navCard") or {}
+        check(name, nav_landscape_faults(nav, lay, sb, before_tops, side),
+              side=card.get("side"), widthDp=card.get("widthDp"), share=card.get("share"), bandDp=card.get("bandDp"),
+              windowDp=[(lay or {}).get("window", {}).get("widthDp"), (lay or {}).get("window", {}).get("heightDp")],
+              navCardPx=lay_nav.get("navCardPx"), tracksClearOfNavCard=lay_nav.get("tracksClearOfNavCard"),
+              chipTops=layout_tops(lay), chipTopsNoCard=before_tops, scaleBarClearOfNavCard=(sb or {}).get("clearOfNavCard"),
+              mode=(nav or {}).get("ui", {}).get("offRoute"))
+        return nav or {}
+
+    try:
+        srv.call("POST", "/nav/stop", timeout=60)
+        srv.call("POST", "/route/clear")
+        if not _paradise_pack(srv):
+            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        _name, a, b, mode = RS_DRIVE
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+        if code != 200:
+            return fail(f"POST /route {code} {str(r)[:200]}")
+        line = gpx_points(_nl_gpx(srv))
+        out["linePoints"] = len(line)
+        if len(line) < 2:
+            return fail(f"GET /route/gpx gave {len(line)} points")
+        fixes = along_line(line, NL_STEP_M, NL_FIXES + 1, skip_m=20.0)
+        _nl_rotate(dev, 1)
+        no_card = {}
+        for scale in (1.0, 2.0):
+            _nl_font(dev, scale)
+            no_card[scale] = layout_tops(srv.call("GET", "/layout", timeout=60)[1])
+        _nl_font(dev, 1.0)
+        out["chipTopsNoCard"] = {str(k): v for k, v in no_card.items()}
+        for _ in range(3):  # a fix at the start, so navigation starts there and the card has a state
+            _nl_fix(srv, fixes[0])
+            time.sleep(1.0)
+        srv.call("POST", f"/camera?lat={fixes[0][0]}&lon={fixes[0][1]}&zoom={NL_ZOOM}&bearing=0")  # close enough to see the road
+        code, _s = srv.call("POST", "/nav/start?route=current", timeout=60)
+        if code != 200:
+            return fail(f"POST /nav/start?route=current {code} {str(_s)[:200]}", **out)
+        time.sleep(2.0)
+        # 1.0: the place, then ten fixes along the line, one a second, and the camera after them.
+        card_read("landscape-1.0", no_card[1.0])
+        for at in fixes[1:]:
+            _nl_fix(srv, at, speed=12)
+            time.sleep(1.0)
+        time.sleep(1.5)
+        _, cam = srv.call("GET", "/camera", timeout=60)
+        _, nav = srv.call("GET", "/nav", timeout=60)
+        o = (cam or {}).get("orientation") or {}
+        check("camera", nav_landscape_camera_faults(cam, nav), following=o.get("following"), card=o.get("card"),
+              navCardPx=((nav or {}).get("layout") or {}).get("navCardPx"), followMoves=o.get("followMoves"),
+              fixOffsetPx=(cam or {}).get("fixOffsetPx"), lastFollowEnd=o.get("lastFollowEnd"))
+        shot("nav-landscape")
+        # 2.0: the same place, the card wider.
+        _nl_font(dev, 2.0)
+        card_read("landscape-2.0", no_card[2.0])
+        shot("nav-landscape-font2")
+        _nl_font(dev, 1.0)
+        # Off the line until the banner shows.
+        last = fixes[-1]
+        off = (last[0] + NL_OFF_DLAT, last[1])
+        deadline, banner = time.time() + NL_OFF_S, None
+        while time.time() < deadline:
+            _nl_fix(srv, off)
+            time.sleep(1.0)
+            u = (srv.call("GET", "/nav", timeout=60)[1] or {}).get("ui") or {}
+            if u.get("offRoute"):
+                banner = u
+                break
+        out["offRoute"] = {"shown": bool(banner), "rejoin": (banner or {}).get("rejoin")}
+        if not banner:
+            errors.append(f"no OFF ROUTE banner within {NL_OFF_S} s of the fix {off}")
+        time.sleep(1.0)
+        nav = card_read("offroute-1.0", no_card[1.0])
+        shot("nav-landscape-offroute")
+        # Upright again: across the top, no camera padding.
+        _nl_rotate(dev, before["user_rotation"] if before["user_rotation"] not in ("", "null") else "0")
+        _nl_fix(srv, off)
+        time.sleep(1.5)
+        card_read("portrait", None, side="top")
+        inset = (((srv.call("GET", "/camera", timeout=60)[1] or {}).get("orientation") or {}).get("card") or {}).get("insetPx")
+        out["checks"]["portrait"]["cameraInsetPx"] = inset
+        if inset != 0:
+            errors.append(f"portrait: the camera's card padding is {inset} px, not 0")
+        shot("nav-landscape-portrait")
+        # The free-tracking card on its side: navigation stopped, a track recording.
+        srv.call("POST", "/nav/stop", timeout=60)
+        srv.call("POST", "/route/clear")  # no route card under the free card
+        _nl_rotate(dev, 1)
+        _nl_fix(srv, fixes[0])
+        _, rec = srv.call("POST", "/tracks/record?activity=foot", timeout=60)
+        recorded = ((rec or {}).get("started") or (rec or {}).get("recording") or {}).get("id") or (rec or {}).get("id")
+        srv.call("POST", "/tracks/wayback?on=1", timeout=60)  # T252: the card is off until turned on for the recording
+        free, deadline = None, time.time() + 20
+        for at in fixes[:6]:
+            _nl_fix(srv, at, speed=1.5)
+            time.sleep(1.0)
+        while time.time() < deadline:
+            _, ta = srv.call("GET", "/nav/turnaround", timeout=60)
+            if (ta or {}).get("active") and ((ta.get("layout") or {}).get("cardPx")):
+                free = ta
+                break
+            time.sleep(1.0)
+        _, lay = srv.call("GET", "/layout", timeout=60)
+        o = ((srv.call("GET", "/camera", timeout=60)[1] or {}).get("orientation") or {})
+        cpx = ((free or {}).get("layout") or {}).get("cardPx")
+        w = ((lay or {}).get("window") or {}).get("widthPx") or 0
+        f_faults = []
+        if not cpx:
+            f_faults.append("no free-tracking card (GET /nav/turnaround layout.cardPx) within 20 s of recording")
+        elif not w or cpx[2] > w * NL_SHARE_MAX + 40 or cpx[0] > w * 0.1:
+            f_faults.append(f"the free-tracking card {cpx} is not at the start side of a {w} px window")
+        check("free", f_faults, cardPx=cpx, windowPx=w, cameraInsetPx=(o.get("card") or {}).get("insetPx"))
+        shot("nav-landscape-free")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            for k in ("user_rotation", "accelerometer_rotation", "font_scale"):
+                v = before.get(k)
+                if v in ("", "null", None):
+                    if k == "font_scale":
+                        dev.shell("settings", "delete", "system", k, check_ok=False)
+                    elif k == "user_rotation":
+                        dev.shell("settings", "put", "system", k, "0", check_ok=False)
+                else:
+                    dev.shell("settings", "put", "system", k, v, check_ok=False)
+            srv.call("POST", "/nav/stop", timeout=60)
+            code, j = srv.call("POST", "/tracks/stop", timeout=60)
+            tid = recorded or ((j or {}).get("track") or {}).get("id")
+            if tid:
+                srv.call("DELETE", f"/tracks/{tid}", timeout=60)
+            srv.call("POST", "/route/clear")
+            srv.call("POST", "/location?device=1")
+        except Exception as e:
+            print(f"[ui] nav-landscape cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        part_pid_before = app_pid(dev)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            out["partBack"] = ndt_part_back(dev, part_pid_before)
+            if not out["partBack"]["pid"]:
+                errors.append(f"{PACKAGE} is not running after the cleanup's open_map and a cold one ({out['partBack']})")
+    out["seconds"] = round(time.time() - t0, 1)
+    png = out["frames"].get("nav-landscape")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
+# end T518
 
 
 if __name__ == "__main__":

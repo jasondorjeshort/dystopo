@@ -1108,7 +1108,8 @@ class MapController {
         val v = mapView ?: return@onMain null
         val fix = lastLocation ?: return@onMain null
         val p = m.projection.toScreenLocation(LatLng(fix.latitude, fix.longitude))
-        Math.hypot((p.x - v.width / 2f).toDouble(), (p.y - v.height / 2f).toDouble())
+        val c = io.github.jasondorjeshort.dystopo.app.controls.MapOrientation.centrePx(m, v.width, v.height) // T518: within the camera's padding
+        Math.hypot((p.x - c.x).toDouble(), (p.y - c.y).toDouble())
     }
 
     // ---- T61: camera modes for navigation; T100: a view of the app's one orientation state ----

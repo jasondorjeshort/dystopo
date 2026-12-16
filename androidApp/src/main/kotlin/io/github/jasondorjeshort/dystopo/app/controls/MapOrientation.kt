@@ -99,6 +99,59 @@ object MapOrientation {
     /** T176: "Keep north up" ([AppSettings.orientationLock]). */
     val locked: Boolean get() = AppSettings.orientationLock
 
+    /**
+     * T518: the camera's padding at the left, px, while the navigation card (or the free-tracking card) stands at the start
+     * side of a window wider than tall (`nav/NavCardSide.kt`); 0 otherwise. Our moves to the fix carry it, so the followed
+     * fix centres in the map the card leaves; the focal point of pinches and turns is that padded centre ([focal]), and the
+     * follow-end offset is measured from it (`MapController.fixOffsetPx`, [centrePx]).
+     */
+    @Volatile var cardInsetPx = 0
+        private set
+    @Volatile var cardInsetChanges = 0L
+        private set
+
+    /** T518: the card's place set the camera's left padding to [px] (main thread, the card's position callback). */
+    fun cardInset(px: Int) {
+        if (px == cardInsetPx) return
+        cardInsetPx = px
+        cardInsetChanges++
+        main.post { runCatching { applyCardInset() } }
+    }
+
+    /**
+     * T518: following, the camera eases to the fix with the new padding; not following, the view stays where it is (the
+     * place under the new padded centre becomes the target), so a map the user moved away does not jump.
+     */
+    private fun applyCardInset() {
+        val m = app.map.map ?: return
+        val v = app.map.mapView ?: return
+        val fix = app.map.lastLocation
+        if (following && fix != null) {
+            move(LatLng(fix.latitude, fix.longitude), targetBearing(), null, FOLLOW_MS)
+            followMoves++
+        } else if (v.width > 0) {
+            val c = paddedCentre(v.width, v.height, cardInsetPx)
+            val target = m.projection.fromScreenLocation(c)
+            m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(target).padding(cardInsetPx.toDouble(), 0.0, 0.0, 0.0).build()))
+        }
+        focal()
+    }
+
+    private fun paddedCentre(w: Int, h: Int, left: Int) = PointF(left + (w - left) / 2f, h / 2f)
+
+    /**
+     * T518: the camera's centre on the map view (px): the view's centre within the camera's padding as it is now (the
+     * start-side card's, or a fit's while it lands), where a followed fix is drawn.
+     */
+    fun centrePx(m: MapLibreMap, w: Int, h: Int): PointF {
+        val p = m.cameraPosition.padding
+        val l = p?.getOrNull(0) ?: 0.0
+        val t = p?.getOrNull(1) ?: 0.0
+        val r = p?.getOrNull(2) ?: 0.0
+        val b = p?.getOrNull(3) ?: 0.0
+        return PointF(((l + w - r) / 2).toFloat(), ((t + h - b) / 2).toFloat())
+    }
+
     /** The persisted mode, once (main thread, first map). */
     private fun load() {
         if (loaded) return
@@ -115,6 +168,7 @@ object MapOrientation {
         ownTarget = null
         gestures = 0
         multiMove = false
+        cardInsetPx = 0 // T518: a new map's camera has no padding; the card's next layout sets it again
         m.addOnMoveListener(object : MapLibreMap.OnMoveListener {
             // One finger dragging is a pan. Two fingers start a move too when they only turn or pinch the map (each
             // finger moves while their centre stays), so for those the map at rest decides ([onCameraIdle]): following
@@ -372,7 +426,7 @@ object MapOrientation {
     private fun move(target: LatLng?, bearingDeg: Double?, zoom: Double?, ms: Int, done: () -> Unit = {}) {
         val m = app.map.map ?: return done()
         val b = CameraPosition.Builder(m.cameraPosition)
-        target?.let { b.target(it) }
+        target?.let { b.target(it).padding(cardInsetPx.toDouble(), 0.0, 0.0, 0.0) } // T518: the fix beside a start-side card
         bearingDeg?.let { b.bearing(it) }
         zoom?.let { b.zoom(it) }
         val update = CameraUpdateFactory.newCameraPosition(b.build())
@@ -424,11 +478,11 @@ object MapOrientation {
         done()
     }
 
-    /** While following, zoom and rotation gestures act about the map's centre (the fix). */
+    /** While following, zoom and rotation gestures act about the map's centre (the fix); T518: the padded centre beside a start-side card. */
     private fun focal() {
         val m = app.map.map ?: return
         val v = app.map.mapView ?: return
-        m.uiSettings.focalPoint = if (following && v.width > 0) PointF(v.width / 2f, v.height / 2f) else null
+        m.uiSettings.focalPoint = if (following && v.width > 0) paddedCentre(v.width, v.height, cardInsetPx) else null
     }
 
     /** Screen distance (px) from where our last move put the camera's centre to where it is; null before any. */
@@ -471,8 +525,29 @@ object MapOrientation {
             "rotateGestures" to runCatching { app.map.onMain { app.map.map?.uiSettings?.isRotateGesturesEnabled } }.getOrNull(),
             "ownMoveInFlight" to ownInFlight,
             "saved" to AppSettings.mapOrientation,
+            "card" to cardJson(), // T518
         )
     }
+
+    /**
+     * T518: the camera beside a start-side card: `insetPx` (the left padding our moves carry), `changes`, the camera's
+     * `paddingPx` as it is (left, top, right, bottom), `centrePx` (where a followed fix is drawn and the follow-end offset is
+     * measured from), `focalPx` (pinches and turns while following; null when not) and `fixPx` (the last fix on screen).
+     */
+    private fun cardJson(): Map<String, Any?>? = runCatching {
+        app.map.onMain {
+            val m = app.map.map
+            val v = app.map.mapView
+            fun px(p: PointF?) = p?.let { listOf(Math.round(it.x), Math.round(it.y)) }
+            linkedMapOf(
+                "insetPx" to cardInsetPx, "changes" to cardInsetChanges,
+                "paddingPx" to m?.cameraPosition?.padding?.map { Math.round(it) },
+                "centrePx" to if (m != null && v != null && v.width > 0) px(centrePx(m, v.width, v.height)) else null,
+                "focalPx" to px(m?.uiSettings?.focalPoint),
+                "fixPx" to app.map.lastLocation?.let { f -> m?.projection?.toScreenLocation(LatLng(f.latitude, f.longitude)) }?.let { px(it) },
+            )
+        }
+    }.getOrNull()
 }
 
 /**

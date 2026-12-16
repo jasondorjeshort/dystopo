@@ -2268,6 +2268,36 @@ SCREENS = SCREENS + [("settings-search", scr_settings_search, None, "screen")]
 # end T503
 
 
+# T518: the navigation screen on a phone on its side: the card at the start side (a share of the width), the chips at their
+# own place beside it. The rotation as android-ui.py's flights-card-landscape sets it (`user_rotation` 1, auto-rotate off),
+# put back in the teardown; the navigation as the navigation screen pins it (scr_nav).
+def scr_nav_landscape(c):
+    c.rotation_before = {k: (c.dev.shell("settings", "get", "system", k, check_ok=False) or "").strip()
+                         for k in ("user_rotation", "accelerometer_rotation")}
+    c.dev.shell("settings", "put", "system", "accelerometer_rotation", "0")
+    c.dev.shell("settings", "put", "system", "user_rotation", "1")
+    time.sleep(4.0)
+    scr_nav(c)
+    side = (((c.srv.ok("GET", "/nav") or {}).get("layout") or {}).get("navCard") or {}).get("side")
+    if side != "start":
+        raise RuntimeError(f"the navigation card is not at the start side on its side: {side!r}")
+
+
+def end_nav_landscape(c):
+    c.srv.call("POST", "/nav/stop")
+    before = getattr(c, "rotation_before", None) or {}
+    rot = before.get("user_rotation")
+    c.dev.shell("settings", "put", "system", "user_rotation", rot if rot not in ("", "null", None) else "0", check_ok=False)
+    acc = before.get("accelerometer_rotation")
+    if acc not in ("", "null", None):
+        c.dev.shell("settings", "put", "system", "accelerometer_rotation", acc, check_ok=False)
+    time.sleep(3.0)
+
+
+SCREENS = SCREENS + [("navigation-landscape", scr_nav_landscape, end_nav_landscape, "map")]
+# end T518
+
+
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
         for n in w.get("merged") or []:

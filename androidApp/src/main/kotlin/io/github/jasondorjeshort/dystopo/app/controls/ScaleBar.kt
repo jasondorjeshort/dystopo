@@ -257,7 +257,8 @@ object ScaleBarLayout {
             "creditTopDp" to credit, "routeCardTopDp" to routeCard, "trackPanelsTopDp" to trackPanels, "bottomCardsTopDp" to cards, // T106
             "topLeftBottomDp" to topLeftBottomDp, // T115: the search box and the online indicator, from the window top
             "navCardBottomDp" to navCardBottomDp, // T128: the navigation card, from the window top (0 when not navigating)
-            "clearOfNavCard" to if (!visible || b == null) null else navCardBottomDp <= 0f || b[1] / d >= navCardBottomDp,
+            // T518: by the card's rectangle while it stands at the start side (the bar is under it or beside it), else below its bottom edge.
+            "clearOfNavCard" to if (!visible || b == null) null else TopChips.clearOfNavCard(b, d),
             "warningCardBottomDp" to warningCardBottomDp, // T212
             "clearOfWarningCard" to if (!visible || b == null) null else warningCardBottomDp <= 0f || b[1] / d >= warningCardBottomDp - 0.5f,
             "topDp" to b?.let { round((it[1] / d).toDouble(), 1) }, // T115: the bar's top edge, from the window top
