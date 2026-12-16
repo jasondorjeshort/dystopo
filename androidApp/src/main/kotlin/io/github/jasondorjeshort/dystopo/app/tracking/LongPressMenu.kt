@@ -163,7 +163,7 @@ object LongPressMenu {
         val hits = runCatching { MapMarks.at(lat, lon, (FINGER_DP * app.resources.displayMetrics.density).toFloat()) }.getOrDefault(emptyList())
         marksUnder = hits
         val puck = app.map.puckMark(lat, lon, metersPerDp * FINGER_DP)
-            ?: io.github.jasondorjeshort.dystopo.app.horizon.ViewPlaceOverlay.fixPointerUnder(lat, lon, (FINGER_DP * app.resources.displayMetrics.density).toFloat())
+            ?: io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay.fixPointerUnder(lat, lon, (FINGER_DP * app.resources.displayMetrics.density).toFloat())
                 ?.let { (pl, po) -> app.map.puckMark(pl, po, metersPerDp * FINGER_DP) } // T510: the current view's pointer at the fix is the position's
         markHelp = if (puck != null) MapMarks.POSITION.help else hits.firstOrNull()?.mark?.help
         markKey = if (puck != null) MapMarks.POSITION.key else hits.firstOrNull()?.mark?.key
@@ -190,7 +190,7 @@ object LongPressMenu {
     /** T510: "Back to here" on the current view's card: the sky views' place let go, the mark back on the dot. Main thread. */
     fun backToHere() {
         if (markKey != MapMarks.VIEW) return
-        io.github.jasondorjeshort.dystopo.app.horizon.ViewPlace.release(io.github.jasondorjeshort.dystopo.horizon.ViewEvent.BACK_TO_HERE)
+        io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.release(io.github.jasondorjeshort.dystopo.horizon.ViewEvent.BACK_TO_HERE)
         point = null
         lastAction = "backToHere"
     }

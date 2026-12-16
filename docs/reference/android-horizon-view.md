@@ -426,19 +426,19 @@ position and the current view it shows one way, but if we move the current view 
 point we're viewing from and leaves the current location." A survey and two critic reads came before (wave 58); the
 owner's four choices of 2026-12-13 are built.
 
-- **One holder** (`app/horizon/ViewPlace.kt`): where the sky views look from is a `ViewSource` (`shared/.../horizon/ViewMark.kt`,
-  pure, `ViewMarkTest`): `Here` (the default: the views and the mark follow the fix as the phone moves) or `At(point, via)`, a
+- **One holder** (`app/horizon/ViewLocationHolder.kt`): where the sky views look from is a `ViewSource` (`shared/.../horizon/ViewLocation.kt`,
+  pure, `ViewLocationTest`): `Here` (the default: the views and the mark follow the fix as the phone moves) or `At(point, via)`, a
   fixed place (`via` `longPress|search|peak|kept|debug`). `HorizonUi.point` reads it (null at `Here`), so the Horizon view,
   the Panorama and the List are unchanged. A place chosen within `HorizonPlace.HERE_M` (50 m) of the fix with no height of
   its own (no tag, no altitude) is stored as `Here`, so a point picked where you stand follows you. Later sources are
   further cases: a point along a route or a replayed flight under a cursor, a live flight (the first with a facing of its
   own), a typed position as an `At`.
-- **Its lifetime** (`ViewMark.after`, `HorizonPlace.switched`): kept after returning to the map, by the switch's "Map" and
+- **Its lifetime** (`ViewLocationRule.after`, `HorizonPlace.switched`): kept after returning to the map, by the switch's "Map" and
   by system Back (a view at a chosen place goes straight to the map); let go by "Back to here" (in a view, or on the
   mark's card) and by an opening at the fix (the Settings row, the weak-signal line, the help's `show`, debug `open=1`;
   debug `open=0` too, so a tour step starts clean). Never let go by itself; in memory only, so a restart returns to the fix.
   The switch with nothing selected reopens at the kept place (`SwitchFrom.KEPT`, above, The switch).
-- **The mark** (`app/horizon/ViewPlaceOverlay.kt`): a locator, not a heading: a screen-aligned pointer standing above the
+- **The mark** (`app/horizon/ViewLocationOverlay.kt`): a locator, not a heading: a screen-aligned pointer standing above the
   place, apex down, its tip on the point; its fill 10 by 20 dp near-black `#1a1a1a` with a white eye near the top, a
   2.5 dp white halo and a 1 dp dark hairline outside it (18 by 28 dp in all); it never rotates (no facing in this pass).
   Shown whenever a fix or a kept place exists, view open or not. At the fix it is drawn on the position puck's own source,

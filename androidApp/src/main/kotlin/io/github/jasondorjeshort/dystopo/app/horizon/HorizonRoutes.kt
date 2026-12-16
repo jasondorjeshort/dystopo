@@ -108,9 +108,9 @@ import java.time.LocalDate
  *   the Sun layer to one instant (the sun now and its day; debug, in memory) as the Panorama's `sunAt=` does; `sun` and
  *   `sunBelow` answer for it. `drawn` adds `disabledReasons`, `layerReason` (the reason a tap on a muted button shows under
  *   the toggles, tag `horizonLayerReason`; null when none), `sunBelow`, `sunBelowPathDrawn`, `sunAt` and `flightsDown`.
- * - T510, the current view marked on the map: the views' place is [ViewPlace]'s (`Here` follows the fix, `At` a fixed
+ * - T510, the current view marked on the map: the views' place is [ViewLocationHolder]'s (`Here` follows the fix, `At` a fixed
  *   place), kept after the switch's "Map" and system Back, let go by "Back to here", by an opening at the fix and by
- *   `open=0`. `GET /horizon` and `POST /horizon/switch` add `marker` (`ViewPlaceOverlay.json`; null with no mark, the source
+ *   `open=0`. `GET /horizon` and `POST /horizon/switch` add `marker` (`ViewLocationOverlay.json`; null with no mark, the source
  *   `here` and no fix): `lat`, `lon`, `source` (`here|at`), `atFix`, `via` (`longPress|search|peak|kept|debug`, null at the
  *   fix), `name`, `installedOnStyle`, `layer`, `layerIndex` (`mark`, `puckDot`, `puckRing`, `searchDot`, `above`: the
  *   layers other than the puck's drawn over the mark), `drawn` (the rendered feature's `lat`, `lon`; null when nothing is
@@ -204,7 +204,7 @@ object HorizonRoutes {
                     q["open"] == "1" || q["open"] == "true" -> app.map.onMain { HorizonUi.open() }
                     q["open"] == "0" || q["open"] == "false" -> app.map.onMain {
                         HorizonUi.close()
-                        ViewPlace.release(io.github.jasondorjeshort.dystopo.horizon.ViewEvent.DEBUG_CLOSE) // T510: a tour step starts clean
+                        ViewLocationHolder.release(io.github.jasondorjeshort.dystopo.horizon.ViewEvent.DEBUG_CLOSE) // T510: a tour step starts clean
                     }
                     else -> return Response.json(mapOf("error" to "open=1, open=0, lat=&lon= or back=1"), 400)
                 }
@@ -225,7 +225,7 @@ object HorizonRoutes {
             // T321: what the last "Horizon" stood on (`longPress`, `search` or `fix`) and the view's point (null at the fix).
             "from" to io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.lastFrom?.key,
             "point" to HorizonUi.point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) },
-            "marker" to ViewPlaceOverlay.json(), // T510
+            "marker" to ViewLocationOverlay.json(), // T510
             "map" to map?.let { s -> linkedMapOf("rectPx" to s.rectPx?.map { Math.round(it) }, "state" to s.state, "reason" to s.reason) },
             "view" to if (HorizonUi.open) HorizonUi.switchPx else null,
             // T326: the view showing and the sky view's own switch (the Horizon view's or the Panorama's).
@@ -279,7 +279,7 @@ object HorizonRoutes {
                 "sweptFromViewM" to h?.let { s -> fix?.takeIf { point == null }?.let { f -> Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(s.lat, s.lon, f.latitude, f.longitude)) } },
             ),
             "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name, "tagM" to p.tagM, "altM" to p.altM) },
-            "marker" to app.map.onMain { ViewPlaceOverlay.json() }, // T510: the current view's mark on the map
+            "marker" to app.map.onMain { ViewLocationOverlay.json() }, // T510: the current view's mark on the map
             "placeLine" to linkedMapOf(
                 "text" to place.text, "moved" to place.moved, "kind" to place.kind, "note" to place.note, // T429
                 "distanceM" to place.distanceM?.let { Math.round(it) }, "bearingDeg" to place.bearingDeg?.let { Math.round(it * 10) / 10.0 },

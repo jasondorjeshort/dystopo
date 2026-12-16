@@ -11,7 +11,7 @@ enum class ViewVia(val key: String) { LONG_PRESS("longPress"), SEARCH("search"),
 
 /**
  * T510: where the sky views (Horizon, Panorama, List) look from, and so where the map's current-view mark stands: a closed
- * type, so each later source is a further case, not a new holder (the app's one holder is `app/horizon/ViewPlace.kt`).
+ * type, so each later source is a further case, not a new holder (the app's one holder is `app/horizon/ViewLocationHolder.kt`).
  *
  * - [Here], the default: the views and the mark follow the phone's fix as it moves (the owner, 2026-12-13: "When we are on
  *   'here' it's going to follow us when we move, right?").
@@ -34,10 +34,10 @@ sealed interface ViewSource {
     }
 }
 
-/** T510: where the current-view mark stands ([ViewMark.mark]): at [lat], [lon]; [atFix] when the source is [ViewSource.Here]. */
+/** T510: where the current-view mark stands ([ViewLocationRule.mark]): at [lat], [lon]; [atFix] when the source is [ViewSource.Here]. */
 data class ViewMarkAt(val lat: Double, val lon: Double, val atFix: Boolean, val source: String, val via: String?)
 
-/** T510: what happens to the views' place ([ViewMark.after]). */
+/** T510: what happens to the views' place ([ViewLocationRule.after]). */
 enum class ViewEvent {
     /** The switch's "Map": the place is kept (the owner, 2026-12-13). */
     SWITCH_TO_MAP,
@@ -56,10 +56,10 @@ enum class ViewEvent {
 }
 
 /**
- * T510: the current view's place and its lifetime, pure (`ViewMarkTest`). A kept place is never let go by itself (no timer,
+ * T510: the current view's place and its lifetime, pure (`ViewLocationTest`). A kept place is never let go by itself (no timer,
  * no distance): only by "Back to here", an opening at the fix, or the process ending (it is held in memory only).
  */
-object ViewMark {
+object ViewLocationRule {
     /**
      * The source a place [point] chosen [via] one of the ways in is stored as, with the fix at [fixLat], [fixLon] (null without
      * one): within [HorizonPlace.HERE_M] of the fix and with no height of its own (no tagged height, no altitude) it is the fix

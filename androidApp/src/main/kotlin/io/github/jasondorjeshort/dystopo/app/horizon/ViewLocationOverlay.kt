@@ -10,7 +10,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.LocationPuck
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
-import io.github.jasondorjeshort.dystopo.horizon.ViewMark
+import io.github.jasondorjeshort.dystopo.horizon.ViewLocationRule
 import io.github.jasondorjeshort.dystopo.horizon.ViewSource
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -30,7 +30,7 @@ import org.maplibre.geojson.Point
  * (apex up, 8 dp) or an aircraft (a silhouette turned to its course). It never rotates: no facing in this pass (a wedge
  * later, when a source has a heading of its own). Achromatic by construction: no colour carries the difference.
  *
- * Shown whenever a fix or a kept place exists, whether or not a sky view is open ([ViewPlace]):
+ * Shown whenever a fix or a kept place exists, whether or not a sky view is open ([ViewLocationHolder]):
  * - **At the fix** (`ViewSource.Here`) in layer [AT_FIX], drawn on the position puck's own source
  *   ([LocationPuck.SOURCE]), so it stands wherever the puck stands (Flying's moved position and the grey stale puck
  *   included) with the puck's files untouched; its tip rests on the top of the puck's white ring ([RING_TOP_DP]). A press
@@ -42,7 +42,7 @@ import org.maplibre.geojson.Point
  * result is shown and every [CHECK_MS] while the app is in front); only the puck may stand over them. `GET /horizon`
  * `marker` reports it ([json]). Main thread.
  */
-object ViewPlaceOverlay {
+object ViewLocationOverlay {
     const val SOURCE = "dystopo-view-place"
     const val PLACE = "dystopo-view-place-mark"
     const val AT_FIX = "dystopo-view-place-fix"
@@ -137,7 +137,7 @@ object ViewPlaceOverlay {
         if (style.getLayer(PLACE) == null || style.getLayer(AT_FIX) == null) addTo(style) else raise(style)
     }
 
-    /** Draws [ViewPlace]'s source now: at the fix on the puck, else at the place (main thread). */
+    /** Draws [ViewLocationHolder]'s source now: at the fix on the puck, else at the place (main thread). */
     fun refresh() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { refresh() }
@@ -145,7 +145,7 @@ object ViewPlaceOverlay {
         }
         val style = DystopoApp.instance.map.map?.style ?: return
         if (!style.isFullyLoaded) return
-        val at = ViewPlace.source as? ViewSource.At
+        val at = ViewLocationHolder.source as? ViewSource.At
         style.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(
             if (at == null) FeatureCollection.fromFeatures(emptyList())
             else FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(at.point.lon, at.point.lat)).apply {
@@ -181,7 +181,7 @@ object ViewPlaceOverlay {
      * for its card line), else null: at the fix the card stays the position's. Main thread.
      */
     fun fixPointerUnder(lat: Double, lon: Double, radiusPx: Float): Pair<Double, Double>? {
-        if (ViewPlace.source != ViewSource.Here) return null
+        if (ViewLocationHolder.source != ViewSource.Here) return null
         val map = DystopoApp.instance.map.map ?: return null
         if (map.style?.getLayer(AT_FIX) == null) return null
         val p = map.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(lat, lon))
@@ -200,8 +200,8 @@ object ViewPlaceOverlay {
      */
     fun json(): Map<String, Any?>? {
         val fix = Gnss.position()
-        val src = ViewPlace.source
-        val m = ViewMark.mark(src, fix?.latitude, fix?.longitude) ?: return null
+        val src = ViewLocationHolder.source
+        val m = ViewLocationRule.mark(src, fix?.latitude, fix?.longitude) ?: return null
         val map = DystopoApp.instance.map.map
         val style = map?.style
         val layer = if (m.atFix) AT_FIX else PLACE
@@ -228,7 +228,7 @@ object ViewPlaceOverlay {
             "screenPx" to px?.let { listOf(Math.round(it.x), Math.round(it.y)) },
             "tipOffsetDp" to if (m.atFix) RING_TOP_DP else 0f,
             "sizeDp" to listOf(FILL_W_DP + 2 * PAD_DP, FILL_H_DP + 2 * PAD_DP),
-            "raised" to raised, "lastChange" to ViewPlace.lastChange,
+            "raised" to raised, "lastChange" to ViewLocationHolder.lastChange,
         )
     }
 

@@ -199,7 +199,7 @@ class MapController {
             if (mapView !== view) return@afterFirstFrame // a later activity's view took over meanwhile
             runCatching { io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer.bind(view) } // T213: the trail disagreements, on every style load
             runCatching { io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.bind(view) } // T311: the Flights layer, on every style load
-            runCatching { io.github.jasondorjeshort.dystopo.app.horizon.ViewPlaceOverlay.bind(view) } // T510: the current view's mark, on every style load
+            runCatching { io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay.bind(view) } // T510: the current view's mark, on every style load
         }
         StartupTrace.mark("map.attach: listeners") // T347
         view.addOnWillStartRenderingFrameListener { mapLibreIdle = false }

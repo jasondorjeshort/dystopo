@@ -29,7 +29,7 @@ What T321 left:
 tap), so the owner's "tapped peak" is the long-press card on a peak, which counts already.
 
 Plan: one pass, the two settled bullets, after T510 (wave 58: the current view's mark and one holder of the place the
-sky views stand at, `app/horizon/ViewPlace.kt` with a closed `ViewSource` of `Here` or `At`) has merged; the owner,
+sky views stand at, `app/horizon/ViewLocationHolder.kt` with a closed `ViewSource` of `Here` or `At`) has merged; the owner,
 2026-12-13, put the mark before any further view-from-here work. (1) A tapped waypoint counts as the map's selection:
 `HorizonPlace.switchFrom` (`shared/.../horizon/HorizonPlace.kt`, with its test) gains a waypoint case between the
 long-press card and the search marker (T510's order: card, search after keeping, kept place, fix; the waypoint goes
@@ -43,4 +43,4 @@ emulator at Paradise, a waypoint tapped and then each segment, and two "View fro
 frames viewed with the place line and T510's mark at each step and `horizonSweeps` unchanged by the steps back. Docs:
 `docs/reference/android-horizon-view.md`. Out of scope: "View from map centre" (the owner's: whether it is still wanted
 beside the switch); the pass cuts this file down to that bullet and leaves it without a block. Not in a wave beside a
-task that edits `app/horizon/SkyViewEffects.kt` or `ViewPlace.kt`.
+task that edits `app/horizon/SkyViewEffects.kt` or `ViewLocationHolder.kt`.

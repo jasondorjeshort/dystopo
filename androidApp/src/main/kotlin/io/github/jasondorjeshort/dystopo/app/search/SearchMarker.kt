@@ -70,7 +70,7 @@ object SearchMarker {
 
     /**
      * T510: results shown since launch, counted in [show]: a result shown after the sky views' place was kept is the newer
-     * choice and wins the switch over it (`ViewPlace.keptAtSearch`, `HorizonPlace.switchFrom`).
+     * choice and wins the switch over it (`ViewLocationHolder.keptAtSearch`, `HorizonPlace.switchFrom`).
      */
     @Volatile var shows = 0L
         private set
@@ -81,7 +81,7 @@ object SearchMarker {
         source(style).setGeoJson(f)
         shown = io.github.jasondorjeshort.dystopo.horizon.HorizonPoint(lat, lon, name) // T321
         shows++ // T510
-        io.github.jasondorjeshort.dystopo.app.horizon.ViewPlaceOverlay.raise(style) // T510: the current view's mark stays above the result's
+        io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay.raise(style) // T510: the current view's mark stays above the result's
     }
 
     fun clear(style: Style) {

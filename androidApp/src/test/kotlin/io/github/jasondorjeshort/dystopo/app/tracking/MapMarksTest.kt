@@ -3,7 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.tracking
 import io.github.jasondorjeshort.dystopo.app.LocationPuck
 import io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer
 import io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer
-import io.github.jasondorjeshort.dystopo.app.horizon.ViewPlaceOverlay
+import io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay
 import io.github.jasondorjeshort.dystopo.app.nav.NavMapLayer
 import io.github.jasondorjeshort.dystopo.app.packs.CatalogOverlay
 import io.github.jasondorjeshort.dystopo.app.readout.WayDownWatch
@@ -39,7 +39,7 @@ class MapMarksTest {
         DivergenceLayer.DOTS,
         AircraftLayer.PLANES, AircraftLayer.RING, AircraftLayer.RING_OUTER,
         CatalogOverlay.LABEL,
-        ViewPlaceOverlay.PLACE, ViewPlaceOverlay.AT_FIX, // T510
+        ViewLocationOverlay.PLACE, ViewLocationOverlay.AT_FIX, // T510
     )
 
     @Test
@@ -158,17 +158,17 @@ class MapMarksTest {
     fun theCurrentViewsMarkAndItsBackToHere() {
         val view = MapMarks.MARKS.first()
         assertEquals(MapMarks.VIEW, view.key)
-        assertEquals(listOf(ViewPlaceOverlay.PLACE), view.layers)
+        assertEquals(listOf(ViewLocationOverlay.PLACE), view.layers)
         assertEquals("#1a1a1a", view.colour)
         assertEquals("map.marks.view", view.help)
-        assertTrue(ViewPlaceOverlay.AT_FIX in MapMarks.POSITION.layers)
-        assertEquals("Current view", MapMarks.nameOf(ViewPlaceOverlay.PLACE))
-        assertEquals("Your position", MapMarks.nameOf(ViewPlaceOverlay.AT_FIX))
+        assertTrue(ViewLocationOverlay.AT_FIX in MapMarks.POSITION.layers)
+        assertEquals("Current view", MapMarks.nameOf(ViewLocationOverlay.PLACE))
+        assertEquals("Your position", MapMarks.nameOf(ViewLocationOverlay.AT_FIX))
         assertEquals(listOf("Back to here"), markActionsFor(MapMarks.VIEW, null, null))
         assertEquals(listOf(BACK_TO_HERE), markActionsFor(MapMarks.VIEW, "", "trip1"))
         // On the search result standing at the same place, the view is named first.
         val search = MapMarks.MARKS.single { it.key == "search" }
-        val got = MapMarks.ordered(listOf(MapMarks.Hit(search, "Search result, Paradise", SearchMarker.DOT, 0f), MapMarks.Hit(view, "Current view, the sky views look from here", ViewPlaceOverlay.PLACE, 6f)))
+        val got = MapMarks.ordered(listOf(MapMarks.Hit(search, "Search result, Paradise", SearchMarker.DOT, 0f), MapMarks.Hit(view, "Current view, the sky views look from here", ViewLocationOverlay.PLACE, 6f)))
         assertEquals(listOf(MapMarks.VIEW, "search"), got.map { it.mark.key })
     }
 

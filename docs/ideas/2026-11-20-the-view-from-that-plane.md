@@ -31,7 +31,7 @@ window-seat idea also wants, and the two should share that work).
 
 Plan: one pass, after T510 (wave 58) has merged: the owner, 2026-12-13, put the current view's mark before any further
 view-from-here work, and wanted one "view from a location" entry that every source feeds. T510's holder
-(`app/horizon/ViewPlace.kt`, `ViewSource.At(point, via)`) is that entry; this pass adds two sources to it.
+(`app/horizon/ViewLocationHolder.kt`, `ViewSource.At(point, via)`) is that entry; this pass adds two sources to it.
 `HorizonPoint` (`shared/.../horizon/HorizonPlace.kt`) already carries `altM` (the look-down view, T408); it gains an
 "as of" time, and the Panorama's sweep takes the height and a range that reaches the horizon from it over the coarse
 world layer, its time measured on the emulator and capped, the report saying what the cap costs in distance. (1) A

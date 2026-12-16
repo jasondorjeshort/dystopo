@@ -9,7 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer
 import io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.app.help.HelpText
-import io.github.jasondorjeshort.dystopo.app.horizon.ViewPlaceOverlay
+import io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationOverlay
 import io.github.jasondorjeshort.dystopo.app.nav.NavMapLayer
 import io.github.jasondorjeshort.dystopo.app.packs.CatalogOverlay
 import io.github.jasondorjeshort.dystopo.app.readout.WayDownWatch
@@ -87,9 +87,9 @@ object MapMarks {
 
     /**
      * The position puck's layers, named by [LongPressMenu]'s `puckMark` before this table is asked. T510: with the current
-     * view's pointer at the fix ([ViewPlaceOverlay.AT_FIX], drawn on the puck's source): a press on it names the position.
+     * view's pointer at the fix ([ViewLocationOverlay.AT_FIX], drawn on the puck's source): a press on it names the position.
      */
-    val POSITION = Mark("position", "Your position", listOf(LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT, LocationPuck.FIX_DOT, ViewPlaceOverlay.AT_FIX), "#1a66d9", "map.marks")
+    val POSITION = Mark("position", "Your position", listOf(LocationPuck.ACCURACY, LocationPuck.RING, LocationPuck.DOT, LocationPuck.FIX_DOT, ViewLocationOverlay.AT_FIX), "#1a66d9", "map.marks")
 
     private fun trackMark(key: String, name: String, kinds: Set<String>, layers: List<String>, colour: String) =
         Mark(key, name, layers, colour, "map.marks.track", "kind", kinds) { p, f -> named(name, p("id")?.let(f.trackName)) }
@@ -104,7 +104,7 @@ object MapMarks {
     /** The marks after the position, in their order of precedence (see the KDoc above). */
     val MARKS: List<Mark> = listOf(
         // T510: where the sky views look from, away from the fix (at the fix the pointer is the position's, above).
-        Mark(VIEW, "Current view", listOf(ViewPlaceOverlay.PLACE), ViewPlaceOverlay.FILL, "map.marks.view") { _, _ -> "Current view, the sky views look from here" },
+        Mark(VIEW, "Current view", listOf(ViewLocationOverlay.PLACE), ViewLocationOverlay.FILL, "map.marks.view") { _, _ -> "Current view, the sky views look from here" },
         Mark("search", "Search result", listOf(SearchMarker.DOT, SearchMarker.HALO, SearchMarker.LABEL), "#d0352b", "map.marks.search") { p, _ -> named("Search result", p("name")) },
         Mark("nav.target", "Rejoin point", listOf(NavMapLayer.TARGET), NavMapLayer.ALERT, "map.marks.nav", "kind", setOf("target")) { _, _ -> "Rejoin point, where you get back on the route" },
         Mark("wayDown", "Lower ground", listOf(WayDownWatch.END), "#1f4fa8", "map.marks.wayDown") { _, _ -> "Lower ground, where the way down ends" },

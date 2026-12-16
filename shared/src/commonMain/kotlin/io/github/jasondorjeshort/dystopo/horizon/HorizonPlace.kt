@@ -235,7 +235,7 @@ object HorizonPlace {
     /**
      * T326: the sky views' state after a tap on [to], from [state]: [selection] is where the map's selection stands (the
      * point [switchFrom] picks, null for the fix), read only when a sky view opens from the map. Pure, as the app applies it.
-     * T510: "Map" keeps the place ([ViewMark.after]), so the map marks it and the switch can reopen there.
+     * T510: "Map" keeps the place ([ViewLocationRule.after]), so the map marks it and the switch can reopen there.
      */
     fun switched(state: SkyState, to: SkyView, selection: HorizonPoint?): SkyState = when (switchAction(state.view, to)) {
         SwitchAction.NONE -> state

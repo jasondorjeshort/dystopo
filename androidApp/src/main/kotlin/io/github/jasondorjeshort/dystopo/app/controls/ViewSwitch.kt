@@ -185,11 +185,11 @@ object ViewSwitch {
      *
      * T510 (the owner, 2026-12-13): the place the views last stood at is kept after returning to the map, and the switch
      * with nothing selected reopens there: after the card, a search result shown after the place was kept, then the kept
-     * place ([io.github.jasondorjeshort.dystopo.app.horizon.ViewPlace]), then the fix.
+     * place ([io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder]), then the fix.
      */
     fun openAtSelection() {
         val marker = SearchMarker.selection(DystopoApp.instance.map.map?.style)
-        val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewPlace
+        val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder
         val kept = place.point
         val from = HorizonPlace.switchFrom(LongPressMenu.point != null, marker, kept, SearchMarker.shows > place.keptAtSearch)
         lastFrom = from
