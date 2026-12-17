@@ -521,7 +521,7 @@ fun RouteControls() {
             androidx.compose.runtime.snapshotFlow { upper.value to upper.maxValue }.collect { (v, m) -> BottomPanels.routeCardScrollPx = v; BottomPanels.routeCardScrollMaxPx = m }
         }
         val plan = RouteSession.plan
-        // T479: the card opens compact (the headline, one line for the approximate middle, the chips, Go and Save); More, or a
+        // T479: the card opens compact (the headline, one line for the approximate middle, the chips, Go, Save, Clear); More, or a
         // drag up on its top, shows the rest; Less, or a drag down, folds it again. Open directions keep it open.
         // The name field keeps the whole card, as before T479 (a compact card under the keyboard put Recenter under Cancel).
         val naming0 = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
@@ -639,7 +639,7 @@ fun RouteControls() {
                 // T423: Save opens the name bar ([RouteSaveUiState], [RouteNameBar]), which holds the field's Save and Cancel.
                 val naming = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
                 val all = CardActions.of(phase, RouteSession.canTryCrow(), naming, RouteSession.canTryAgain(), LongRoutes.offersDrive(RouteSession.mode, RouteSession.failure)).takeUnless { naming }.orEmpty()
-                val actions = RouteCardLayout.actions(all, phase, compact, naming) // T479: compact keeps Go and Save, and More
+                val actions = RouteCardLayout.actions(all, phase, compact, naming) // T479: compact keeps Go and Save, and More; T517: and Clear
                 SideEffect { RouteCardUi.drawn(compact, actions) }
                 val more = actions.firstOrNull { it.id == CardActions.MORE.id }
                 if (more != null && RouteSession.moreOpen) {
@@ -720,9 +720,9 @@ internal val ROUTE_KIND_HELP: List<io.github.jasondorjeshort.dystopo.app.help.He
  * T479 (the owner, 2026-12-10, on a long drive: "once all this is on the screen it's too much"; ADR 0031, built in alpha):
  * the route card's compact and expanded states and the left column's fold, as rules (pure, `RouteCardLayoutTest`). A card
  * that is planning or shows a route opens compact: its headline, one [APPROXIMATE] line whose ? holds the caveats, the
- * build and status lines, the mode chips (their ? holds the drive notice on a drive), Go and Save, and [MORE]; expanded
- * it shows the rest (the basis and fuel lines, the caveats whole, From and To, the trails, "Show N directions", Trip
- * details, Fit, Clear and the overflow) and [LESS]. Open directions keep it expanded. Other phases (start set, waiting,
+ * build and status lines, the mode chips (their ? holds the drive notice on a drive), Go, Save, Clear (T517) and [MORE];
+ * expanded it shows the rest (the basis and fuel lines, the caveats whole, From and To, the trails, "Show N directions",
+ * Trip details, Fit and the overflow) and [LESS]. Open directions keep it expanded. Other phases (start set, waiting,
  * failed) are short and draw whole. While any card shows, the left column folds to the search box.
  */
 internal object RouteCardLayout {
@@ -736,8 +736,8 @@ internal object RouteCardLayout {
     val SHOW_MORE = CardActions.Item("cardMore", MORE, CardActions.TEXT)
     val SHOW_LESS = CardActions.Item("cardLess", LESS, CardActions.TEXT)
 
-    /** The actions only the expanded card draws. */
-    private val REST = setOf(CardActions.FIT.id, CardActions.CLEAR.id, CardActions.MORE.id)
+    /** The actions only the expanded card draws. T517: Clear left it, so the compact card has a visible way out. */
+    private val REST = setOf(CardActions.FIT.id, CardActions.MORE.id)
 
     /** A drag on the card's top past this (dp) expands it (up) or folds it (down). */
     const val DRAG_DP = 24f
@@ -750,7 +750,7 @@ internal object RouteCardLayout {
         hasCompact(phase) && !expanded && !directionsOpen && !naming
 
     /**
-     * The actions drawn from [all] ([CardActions.of]): compact, those not in the rest (Go, Save; Cancel while planning) and
+     * The actions drawn from [all] ([CardActions.of]): compact, those not in the rest (Go, Save, Clear; Cancel while planning) and
      * [SHOW_MORE]; expanded, all of them with [SHOW_LESS] before the overflow. The name field's two ([naming]) as they are.
      */
     fun actions(all: List<CardActions.Item>, phase: String, compact: Boolean, naming: Boolean = false): List<CardActions.Item> = when {

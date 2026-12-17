@@ -260,7 +260,8 @@
 {"screen": "route-details:1.0", "kind": "contrast", "label": "Less", "boundsDp": [277, 750, 306, 767]},
 {"screen": "route-card-compact:1.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 214, 84]},
 {"screen": "route-card-compact:1.0", "kind": "contrast", "label": "Save", "boundsDp": [117, 750, 147, 767]},
-{"screen": "route-card-compact:1.0", "kind": "contrast", "label": "More", "boundsDp": [181, 750, 213, 767]},
+{"screen": "route-card-compact:1.0", "kind": "contrast", "label": "Clear", "boundsDp": [181, 750, 213, 767]},
+{"screen": "route-card-compact:1.0", "kind": "contrast", "label": "More", "boundsDp": [237, 750, 269, 767]},
 {"screen": "route-card-compact:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 199, 88]},
 {"screen": "route-naming:2.0", "kind": "overlap", "label": "Show # directions", "boundsDp": [22, 532, 221, 570]},
 {"screen": "route-naming:2.0", "kind": "textOutside", "label": "?", "boundsDp": [355, 596, 368, 627]}
