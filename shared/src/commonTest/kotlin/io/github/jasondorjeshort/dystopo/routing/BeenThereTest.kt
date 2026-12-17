@@ -125,6 +125,9 @@ class BeenThereTest {
         val top = listOf(at(0.0, 0.0, 0))
         assertTrue(match(top, peaks = listOf(crest.copy(kind = "saddle"))).isEmpty())
         assertTrue(match(top, peaks = listOf(crest.copy(name = ""))).isEmpty())
+        // A flight over a summit is never matched; every other way of travel is, and an unsaid one.
+        assertTrue(!BeenThere.counts(io.github.jasondorjeshort.dystopo.model.Activity.AIR))
+        assertTrue(BeenThere.counts(io.github.jasondorjeshort.dystopo.model.Activity.FOOT) && BeenThere.counts(null))
     }
 
     @Test

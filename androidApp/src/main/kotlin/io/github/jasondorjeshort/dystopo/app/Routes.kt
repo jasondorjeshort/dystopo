@@ -195,6 +195,7 @@ class Routes(private val app: DystopoApp) {
         // T213: GET /divergence, POST /divergence/run|dismiss|undismiss
         io.github.jasondorjeshort.dystopo.app.divergence.DivergenceRoutes.handle(app, r)?.let { return it }
         // end T213
+        io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereRoutes.handle(app, r)?.let { return it } // T506: GET /beenthere, POST /beenthere/run
         // T224
         LayoutRoutes.handle(app, r)?.let { return it } // GET /layout
         // end T224

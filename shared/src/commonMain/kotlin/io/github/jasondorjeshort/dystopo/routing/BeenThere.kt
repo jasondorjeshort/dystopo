@@ -88,6 +88,9 @@ object BeenThere {
         fun json(): Map<String, Any?> = summit.json() + linkedMapOf("first" to first, "last" to last, "count" to count, "trackIds" to trackIds)
     }
 
+    /** Whether a track travelled as [activity] is matched at all: not a flight (a plane over a summit has not been there). */
+    fun counts(activity: io.github.jasondorjeshort.dystopo.model.Activity?): Boolean = activity != io.github.jasondorjeshort.dystopo.model.Activity.AIR
+
     /** The summit's key: its name and its position rounded to 1e-4 degree (about 10 m). */
     fun key(name: String, lat: Double, lon: Double): String = "$name@${fmt4(lat)},${fmt4(lon)}"
 
