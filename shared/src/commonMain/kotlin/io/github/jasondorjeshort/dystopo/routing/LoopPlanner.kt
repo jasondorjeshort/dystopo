@@ -100,7 +100,14 @@ class LoopPlanner(
         fun json(): Map<String, Any?> = linkedMapOf(
             "target" to linkedMapOf(target.key to r1(target.value)), "mode" to mode.label,
             "start" to start?.let { listOf(r6(it.lat), r6(it.lon)) }, "failure" to failure,
-            "count" to loops.size, "loops" to loops.map { it.json() }, "tried" to tried.size,
+            "count" to loops.size, "loops" to loops.map { it.json() },
+            "tried" to tried.map { c ->
+                linkedMapOf(
+                    "heading" to c.heading, "attempt" to c.attempt, "perimeterM" to r1(c.perimeterM), "distanceM" to c.plan?.let { r1(it.distanceM) },
+                    "timeS" to c.plan?.let { it.timeS.roundToLong() }, "ratio" to c.ratio?.let(::r3), "reusedShare" to c.reusedShare?.let(::r3),
+                    "kept" to c.kept, "rank" to c.rank, "why" to c.why, "failure" to c.failure,
+                )
+            },
             "memory" to linkedMapOf(
                 "searches" to legs.size, "settledTotal" to settledTotal, "peakLegSettled" to peakLegSettled,
                 "peakSearchBytes" to peakSearchBytes, "peakGraphBytes" to peakGraphBytes,
@@ -197,28 +204,33 @@ class LoopPlanner(
         // The start lies at bearing h + 180 from the centre; the waypoints a third and two thirds of the way round.
         val snapM = max(Router.DEFAULT_SNAP_M, r / 2)
         val wps = ArrayList<Pair<Double, Double>>()
-        for (k in 1..2) {
-            val b = (h + 180 + 120 * k) * PI / 180
-            val (wLat, wLon) = RidgeRule.offset(cLat, cLon, r * sin(b), r * cos(b))
-            val w = router.nearest(wLat, wLon, snapM, mode)
-                ?: return Candidate(h, attempt, perimeterM, wps, null, "waypoint $k: no line within ${snapM.roundToLong()} m", 0.0, null)
-            wps += w.lat to w.lon
-        }
         val used = Coverage()
         val legs = ArrayList<TileRouter.Leg>()
-        val ends = listOf(start.lat to start.lon) + wps + listOf(start.lat to start.lon)
-        for (i in 0 until 3) {
-            val (aLat, aLon) = if (i == 0) ends[0] else legs.last().t!!.snap.let { it.lat to it.lon }
-            val (bLat, bLon) = ends[i + 1]
-            val factor = if (i == 0) null else EdgeFactor { g, e -> if (used.has(EdgeKey.of(g, e))) reuseFactor else 1.0 }
-            val leg = router.leg(aLat, aLon, bLat, bLon, mode, LEG_SNAP_M, factor, "$name leg ${i + 1}", ids)
-            if (leg.plan == null) {
-                val f = leg.result as RouteResult.Failed
-                return Candidate(h, attempt, perimeterM, wps, null, "leg ${i + 1}: ${f.reason.code}", 0.0, null)
-            }
+        val factor = EdgeFactor { g, e -> if (used.has(EdgeKey.of(g, e))) reuseFactor else 1.0 }
+        fun add(leg: TileRouter.Leg) {
             for (st in leg.steps) used.add(EdgeKey.of(st.piece.graph, st.e), st.f0, st.f1, st.piece.graph.edgeLength[st.e].toDouble())
             legs += leg
         }
+        for (k in 1..2) {
+            val b = (h + 180 + 120 * k) * PI / 180
+            val (wLat, wLon) = RidgeRule.offset(cLat, cLon, r * sin(b), r * cos(b))
+            val (aLat, aLon) = legs.lastOrNull()?.t?.snap?.let { it.lat to it.lon } ?: (start.lat to start.lon)
+            // The waypoint where it falls, else nearer the start along the same line: the first that snaps and is reachable.
+            var why = "no line within ${snapM.roundToLong()} m"
+            var leg: TileRouter.Leg? = null
+            for (f in WAYPOINT_FALLBACK) {
+                val w = router.nearest(start.lat + f * (wLat - start.lat), start.lon + f * (wLon - start.lon), snapM, mode) ?: continue
+                val l = router.leg(aLat, aLon, w.lat, w.lon, mode, LEG_SNAP_M, if (k == 1) null else factor, "$name leg $k", ids)
+                if (l.plan != null) { leg = l; wps += w.lat to w.lon; break }
+                why = (l.result as RouteResult.Failed).reason.code
+            }
+            if (leg == null) return Candidate(h, attempt, perimeterM, wps, null, "waypoint $k: $why", 0.0, null)
+            add(leg)
+        }
+        val (aLat, aLon) = legs.last().t!!.snap.let { it.lat to it.lon }
+        val back = router.leg(aLat, aLon, start.lat, start.lon, mode, LEG_SNAP_M, factor, "$name leg 3", ids)
+        if (back.plan == null) return Candidate(h, attempt, perimeterM, wps, null, "leg 3: ${(back.result as RouteResult.Failed).reason.code}", 0.0, null)
+        add(back)
         val plan = router.joinLegs(legs, name, ids)
         val measure = when (target) {
             is Target.Distance -> plan.distanceM
@@ -279,6 +291,11 @@ class LoopPlanner(
         const val ATTEMPTS = 3
         /** The headings, a first round and a second while fewer than [COUNT] distinct loops are kept. */
         val HEADINGS: List<List<Double>> = listOf(listOf(0.0, 120.0, 240.0), listOf(60.0, 180.0, 300.0))
+        /**
+         * Where a waypoint is looked for, as a share of the way from the start to its place on the circle: there first,
+         * then nearer the start (a waypoint on a glacier or a lake, or on a line no trail joins to the start's).
+         */
+        val WAYPOINT_FALLBACK: List<Double> = listOf(1.0, 0.75, 0.5)
         /** A leg's ends are points already on lines (the snapped start, waypoints and leg ends). */
         const val LEG_SNAP_M = 5.0
 
