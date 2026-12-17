@@ -368,9 +368,14 @@ class NavReplayCommand : CliktCommand(name = "replay") {
     private val expectOff by option("--expect-off", help = "Exit 1 unless exactly this many off-route events happen").int()
     private val expectArrive by option("--expect-arrive", help = "Exit 1 unless the walk arrives").flag()
     private val planTimeS by option("--plan-time-s", help = "T516: the plan's own time for the line (s), as the phone gets it from the route card; with --mode drive, End and Next run at its mean speed over the line").double()
+    // T519: "Reroute from here" at each off-route event, planned on --pack's graph.
+    private val reroute by option("--reroute", help = "T519: at each off-route event tap Reroute from here: plan from the fix to the line's end in --mode on --pack's graph and follow the new line (not on a loop or a followed track, as the phone's button)").flag()
+    private val snapM by option("--snap-m", help = "T519: with --reroute, how far (m) the fix may be from the nearest trail or road (the phone's routeSnapM)").double().default(Router.DEFAULT_SNAP_M)
+    private val expectReroutes by option("--expect-reroutes", help = "T519: exit 1 unless exactly this many reroutes happen").int()
 
     override fun run() {
         planTimeS?.let { if (!(it > 0)) throw UsageError("--plan-time-s must be above 0") }
+        if (reroute && pack == null && mode != "crow") throw UsageError("--reroute needs --pack (the graph the replan runs on)")
         val doc = parse(pathFile)
         val route = doc.routes.firstOrNull()
         val track = doc.tracks.firstOrNull()
@@ -390,10 +395,15 @@ class NavReplayCommand : CliktCommand(name = "replay") {
         )
         val t0 = System.nanoTime()
         val report = linkedMapOf<String, Any?>("command" to "nav replay", "pathFile" to pathFile.path, "fixesFile" to (fixesFile ?: pathFile).path)
-        report += NavReplay.run(path, walk.map { NavReplay.Fix(it.lat, it.lon, it.time!!) }, options, samples)
+        // T102: the pack's graph (the directions); T519: the replans run on it too.
+        val graph = pack?.let { f -> RouteGraphs.openOrBuild(f, RouteGraphs.defaultDem(f), null).first }
+        report += NavReplay.run(
+            path, walk.map { NavReplay.Fix(it.lat, it.lon, it.time!!) }, options, samples,
+            replanner = if (reroute) replanner(graph, path.name) else null,
+            routeMode = if (pathTrack || route == null || route.points.size < 2) null else options.mode, // a followed track has no mode
+        )
         // T102: the directions along the line from the pack's graph, and which one navigation shows at each sample.
-        val shown = pack?.let { f ->
-            val (graph, _) = RouteGraphs.openOrBuild(f, RouteGraphs.defaultDem(f), null)
+        val shown = graph?.let { graph ->
             val points = path.points.map { RoutePoint(it.lat, it.lon, it.ele) }
             Directions.shown(Directions.of(points, options.mode, Router(graph).junctions))
         }
@@ -415,6 +425,7 @@ class NavReplayCommand : CliktCommand(name = "replay") {
             expectOff?.let { if (offEvents != it) add("expected $it off-route events, got $offEvents") }
             if (expectArrive && report["arrived"] != true) add("expected to arrive")
             expectDirections?.let { n -> val got = (report["directions"] as List<*>?)?.size; if (got != n) add("expected $n directions, got $got") }
+            expectReroutes?.let { n -> val got = report["reroutes"] as Int? ?: 0; if (got != n) add("expected $n reroutes, got $got") } // T519
         }
         report["ok"] = failures.isEmpty()
         report["failures"] = failures
@@ -423,6 +434,29 @@ class NavReplayCommand : CliktCommand(name = "replay") {
     }
 
     private fun parse(f: File): GpxDocument = Gpx.parse(f.readText(Charsets.UTF_8))
+
+    /**
+     * T519: "Reroute from here" on the JVM: a route from the fix to the line's end on [graph] (the pack's, as the phone's
+     * planner reads it) in the line's mode, timed (the plan only; the graph is opened and its lookups made once before),
+     * made into the new line as the phone makes it ([Reroute.lineOf]); a failure's notice as the banner words it. Crow is
+     * the straight line, no graph.
+     */
+    private fun replanner(graph: io.github.jasondorjeshort.dystopo.routing.RoutingGraph?, name: String): NavReplay.Replanner {
+        val router = graph?.let { g ->
+            g.adjStart; g.component // the lookups the first plan would otherwise make inside its time (as `route` times them apart)
+            io.github.jasondorjeshort.dystopo.routing.TileRouter(io.github.jasondorjeshort.dystopo.routing.WholeGraph(g))
+        }
+        return NavReplay.Replanner { la, lo, toLat, toLon, m ->
+            val t = System.nanoTime()
+            val r = if (m == TravelMode.CROW) io.github.jasondorjeshort.dystopo.routing.RouteResult.Found(io.github.jasondorjeshort.dystopo.routing.Crow.plan(la, lo, toLat, toLon, null, name))
+                else router!!.route(la, lo, toLat, toLon, m, snapM, name)
+            val ms = (System.nanoTime() - t) / 1_000_000
+            when (r) {
+                is io.github.jasondorjeshort.dystopo.routing.RouteResult.Found -> NavReplay.Replanned(io.github.jasondorjeshort.dystopo.nav.Reroute.lineOf(r.plan, name), ms)
+                is io.github.jasondorjeshort.dystopo.routing.RouteResult.Failed -> NavReplay.Replanned(null, ms, io.github.jasondorjeshort.dystopo.nav.Reroute.notice(r.reason, m, r.message))
+            }
+        }
+    }
 }
 
 private fun pretty(value: Any?): String = reportJson.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(MiniJson.encode(value)))

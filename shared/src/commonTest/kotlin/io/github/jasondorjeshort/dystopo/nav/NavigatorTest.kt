@@ -267,3 +267,153 @@ class NavigatorOnRoadsLayerTest {
         assertEquals(2, nav.events.count { it.type == NavEvent.OFF_ROUTE })
     }
 }
+
+// T519
+/** T519 (ADR 0040, its Amendment 2026-12-15): "Reroute from here": the swap onto a new line and the button's rule. */
+class NavigatorRerouteTest {
+    private val mPerDegLat = 111_195.0
+    private fun east(m: Double, lat: Double) = m / (mPerDegLat * cos(lat * PI / 180))
+
+    /** 2 km due north from 0,0, a point every 100 m. */
+    private val north = NavPath("north", (0..20).map { i -> NavPoint(i * 100.0 / mPerDegLat, 0.0) })
+
+    /** A straight line from ([lat], [lon]) to the end of [north], a point about every 50 m: the "router's" new line. */
+    private fun straightToEnd(lat: Double, lon: Double): NavPath {
+        val end = north.points.last()
+        val n = 40
+        return NavPath("north", (0..n).map { i -> NavPoint(lat + (end.lat - lat) * i / n, lon + (end.lon - lon) * i / n) })
+    }
+
+    /** A walker 500 m up the line, then 200 m east of it for 15 s: off route. Returns the last fix time. */
+    private fun leave(nav: Navigator): Long {
+        var t = 1_000_000L
+        for (i in 0..5) { t += 1000; nav.onFix(i * 100.0 / mPerDegLat, 0.0, t) }
+        val lat = 500.0 / mPerDegLat
+        for (i in 0 until 15) { t += 1000; nav.onFix(lat, east(200.0, lat), t) }
+        return t
+    }
+
+    @Test
+    fun theSwapKeepsEventsAndTheFirstFixAndAddsRerouted() {
+        val nav = Navigator(north, NavOptions(mode = TravelMode.DRIVE, planTimeS = 200.0))
+        val t = leave(nav)
+        assertTrue(nav.state!!.offRoute)
+        val firstFix = nav.firstFixMs
+        val fixes = nav.fixes
+        val before = nav.events.map { it.type }
+        assertEquals(listOf(NavEvent.OFF_ROUTE), before)
+        val lat = 500.0 / mPerDegLat
+        val lon = east(200.0, lat)
+        val line = straightToEnd(lat, lon)
+        val next = nav.rerouted(line, nav.options.copy(planTimeS = 150.0), lat, lon, t)
+        // The events carried over, one `rerouted` added at the fix: 200 m off the old line, 500 m along it, off route for
+        // 14 s (counted from the first fix off the line, as `offForS` is).
+        assertEquals(before + NavEvent.REROUTED, next.events.map { it.type })
+        val ev = next.events.last()
+        assertEquals(t, ev.timeMs)
+        assertEquals(200.0, ev.distanceM, 1.0)
+        assertEquals(500.0, ev.alongM, 1.0)
+        assertEquals(14.0, ev.afterS!!, 1e-9)
+        assertEquals(firstFix, next.firstFixMs, "the first-fix time carries over")
+        assertEquals(fixes, next.fixes, "the swap's fix is not counted again")
+        assertEquals(1, next.reroutes)
+        assertEquals(0, nav.reroutes, "the old navigator is unchanged")
+        // The fix placed on the new line: on route, at its start; the new plan's time prices the end.
+        val s = next.state!!
+        assertFalse(s.offRoute)
+        assertNull(s.rejoin)
+        assertEquals(0.0, s.progress, 1.0)
+        assertEquals(150.0, next.plannedTimeS, 1e-9)
+        assertEquals(150.0, s.end.timeS, 1.0)
+        // The next fix along the new line reads on route, with progress along it.
+        val q = line.pointAt(100.0)
+        val after = next.onFix(q.lat, q.lon, t + 1000)
+        assertFalse(after.offRoute)
+        assertEquals(100.0, after.progress, 2.0)
+        assertEquals(fixes + 1, next.fixes)
+        // A second reroute counts on.
+        assertEquals(2, next.rerouted(line, next.options, q.lat, q.lon, t + 2000).reroutes)
+    }
+
+    @Test
+    fun theButtonsRule() {
+        assertTrue(Reroute.offered(TravelMode.DRIVE, loop = false, viaPoints = 0))
+        assertTrue(Reroute.offered(TravelMode.HIKE, loop = false, viaPoints = 0), "any mode on a line that is not a loop")
+        assertTrue(Reroute.offered(TravelMode.CROW, loop = false, viaPoints = 0))
+        assertFalse(Reroute.offered(null, loop = false, viaPoints = 0), "a followed track has no mode")
+        assertFalse(Reroute.offered(TravelMode.HIKE, loop = true, viaPoints = 0), "a loop's end is its start")
+        assertFalse(Reroute.offered(TravelMode.DRIVE, loop = false, viaPoints = 1), "a kept trip's via points would be dropped")
+        assertEquals(Reroute.NO_ROAD, Reroute.offNetwork(TravelMode.DRIVE))
+        assertEquals(Reroute.NO_TRAIL, Reroute.offNetwork(TravelMode.HIKE))
+        assertEquals(Reroute.NO_TRAIL, Reroute.offNetwork(TravelMode.BIKE))
+    }
+
+    private fun walkOffThenOnToTheEnd(): List<NavReplay.Fix> {
+        val out = ArrayList<NavReplay.Fix>()
+        var t = 0L
+        for (i in 0..5) { t += 1000; out += NavReplay.Fix(i * 100.0 / mPerDegLat, 0.0, t) }
+        val lat = 500.0 / mPerDegLat
+        for (i in 1..15) { t += 1000; out += NavReplay.Fix(lat, east(i * 15.0, lat), t) } // 225 m east, off route by fix 11 or so
+        // Then straight for the end from wherever the walker is, 50 m a second.
+        val from = out.last()
+        val line = straightToEnd(from.lat, from.lon)
+        var a = 50.0
+        while (a < line.totalM) { t += 1000; val p = line.pointAt(a); out += NavReplay.Fix(p.lat, p.lon, t); a += 50.0 }
+        t += 1000
+        out += NavReplay.Fix(north.points.last().lat, north.points.last().lon, t)
+        return out
+    }
+
+    @Test
+    fun theReplayReroutesAtTheOffRouteEventAndArrivesOnTheNewLine() {
+        val asked = ArrayList<Pair<Double, Double>>()
+        val replanner = NavReplay.Replanner { la, lo, toLat, toLon, mode ->
+            assertEquals(north.points.last().lat, toLat, 1e-9)
+            assertEquals(north.points.last().lon, toLon, 1e-9)
+            assertEquals(TravelMode.HIKE, mode)
+            asked += la to lo
+            NavReplay.Replanned(Reroute.Line(straightToEnd(la, lo), 1234.0, emptyList(), emptyList()), 7)
+        }
+        val r = NavReplay.run(north, walkOffThenOnToTheEnd(), NavOptions(), replanner = replanner)
+        assertEquals(true, r["rerouteOffered"])
+        assertEquals(1, r["reroutes"])
+        assertEquals(1, asked.size)
+        @Suppress("UNCHECKED_CAST") val counts = r["counts"] as Map<String, Int>
+        assertEquals(1, counts[NavEvent.OFF_ROUTE])
+        assertEquals(1, counts[NavEvent.REROUTED])
+        assertNull(counts[NavEvent.BACK_ON_ROUTE], "the walker never comes back to the old line")
+        assertEquals(true, r["arrived"])
+        @Suppress("UNCHECKED_CAST") val replan = (r["replans"] as List<Map<String, Any?>>).single()
+        assertEquals(7L, replan["ms"])
+        assertEquals(true, replan["found"])
+        assertEquals(1234L, replan["newPlanTimeS"])
+    }
+
+    @Test
+    fun aFailedReplanKeepsTheOldLine() {
+        val replanner = NavReplay.Replanner { _, _, _, _, mode -> NavReplay.Replanned(null, 3, Reroute.offNetwork(mode)) }
+        val r = NavReplay.run(north, walkOffThenOnToTheEnd(), NavOptions(mode = TravelMode.DRIVE), replanner = replanner)
+        assertEquals(0, r["reroutes"])
+        @Suppress("UNCHECKED_CAST") val replan = (r["replans"] as List<Map<String, Any?>>).single()
+        assertEquals(Reroute.NO_ROAD, replan["notice"])
+        @Suppress("UNCHECKED_CAST") val fp = r["finalPath"] as Map<String, Any?>
+        assertEquals(r1(north.totalM), fp["totalM"], "the old line is still followed")
+    }
+
+    @Test
+    fun aLoopIsNotRerouted() {
+        // Out 1 km north and back the same way: a line whose end is its start.
+        val pts = (0..10).map { i -> NavPoint(i * 100.0 / mPerDegLat, 0.0) } + (9 downTo 0).map { i -> NavPoint(i * 100.0 / mPerDegLat, east(5.0, 0.0)) }
+        val loop = NavPath("loop", pts)
+        val fixes = (0..20).map { i -> NavReplay.Fix(300.0 / mPerDegLat, east(200.0, 0.0), 1000L * i) }
+        var calls = 0
+        val r = NavReplay.run(loop, fixes, NavOptions(), replanner = { _, _, _, _, _ -> calls++; NavReplay.Replanned(null, 0) })
+        assertEquals(false, r["rerouteOffered"])
+        assertEquals(true, r["loop"])
+        assertEquals(0, r["reroutes"])
+        assertEquals(0, calls)
+        @Suppress("UNCHECKED_CAST") val counts = r["counts"] as Map<String, Int>
+        assertEquals(1, counts[NavEvent.OFF_ROUTE])
+    }
+}
+// end T519

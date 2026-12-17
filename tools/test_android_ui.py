@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -1611,7 +1611,7 @@ print("test_android_ui (T510): ok")
 
 # T516: the nav-drive-time step last in the routes half, before which the sweep may reboot (it cold-starts the debug build),
 # and its check of a drive's navigation against its route card: the card's End within a minute, plannedTimeS the plan's.
-assert ui.feature_half("routes")[-2] == "nav-drive-time" and "nav-drive-time" in ui.REBOOT_BEFORE_STEPS  # T518: nav-landscape follows it
+assert ui.feature_half("routes")[-3] == "nav-drive-time" and "nav-drive-time" in ui.REBOOT_BEFORE_STEPS  # T518: nav-landscape follows it; T519: nav-reroute
 assert ui.hm_seconds("1:37") == 5820 and ui.hm_seconds("0:05") == 300 and ui.hm_seconds("12:00") == 43200 and ui.hm_seconds("") is None and ui.hm_seconds(None) is None
 _ndt_route = {"timeS": 5820, "time": "1:37"}
 _ndt_nav = {"active": True, "options": {"mode": "drive"}, "ui": {"endTime": "1:37"}, "path": {"plannedTimeS": 5820}, "routePlanTimeS": 5820}
@@ -1641,7 +1641,7 @@ print("test_android_ui (T516): ok")
 
 # T518: the nav-landscape step last in the routes half (it cold-starts the debug build, so the sweep may reboot before it);
 # its GPX reading, the points along the line, and its checks of the card's place and the camera.
-assert ui.feature_half("routes")[-1] == "nav-landscape" and "nav-landscape" in ui.REBOOT_BEFORE_STEPS
+assert ui.feature_half("routes")[-2] == "nav-landscape" and "nav-landscape" in ui.REBOOT_BEFORE_STEPS  # T519: nav-reroute follows it
 _gpx = '<gpx><trk><trkseg><trkpt lat="46.78" lon="-121.73"><ele>1600</ele></trkpt>\n<trkpt  lat="46.79" lon="-121.73"/></trkseg></trk></gpx>'
 assert ui.gpx_points(_gpx) == [(46.78, -121.73), (46.79, -121.73)] and ui.gpx_points("") == []
 _al = ui.along_line([(46.78, -121.73), (46.79, -121.73)], 100.0, 5, skip_m=20.0)  # about 1113 m north
@@ -1694,3 +1694,25 @@ for _lat, _lon in (ui.RG_FROM, ui.RG_TO):
     assert -121.86 <= _lon <= -121.66 and 46.74 <= _lat <= 46.93  # inside the rainier pack
 print("test_android_ui (T502): ok")
 # end T502
+
+# T519: the nav-reroute step last in the routes half (it cold-starts the debug build, so the sweep may reboot before it); its
+# checks of a reroute (the new plan in, the card's route and the kept routes untouched) and of a failure (the old line kept).
+assert ui.feature_half("routes")[-1] == "nav-reroute" and "nav-reroute" in ui.REBOOT_BEFORE_STEPS
+_nr_before = {"active": True, "reroutes": 0, "routePlanTimeS": 5173, "ui": {"endTime": "1:26", "offRoute": True}, "path": {"totalM": 82069.0}}
+_nr_after = {"active": True, "reroutes": 1, "replanning": False, "replanMs": 2140, "routePlanTimeS": 6011, "replan": {"outcome": "rerouted"},
+             "ui": {"endTime": "1:40", "offRoute": False}, "path": {"totalM": 95000.0}}
+_nr_card = {"timeS": 5173, "distanceM": 82069}
+assert ui.nav_reroute_faults(_nr_before, _nr_after, _nr_card, dict(_nr_card), 2, 2) == []
+_f = ui.nav_reroute_faults(_nr_before, {**_nr_after, "reroutes": 0, "replan": {"outcome": "failed", "notice": "No road near you to replan from"}, "routePlanTimeS": 5173,
+                                        "ui": {"endTime": "1:26", "offRoute": True}}, _nr_card, {"timeS": 6011, "distanceM": 95000}, 2, 3)
+assert len(_f) == 7 and _f[0] == "reroutes 0, not 1" and _f[1].startswith("replan.outcome 'failed'") and _f[2] == "routePlanTimeS 5173 -> 5173: not the new plan's", _f
+assert _f[3] == "the card's End '1:26' -> '1:26': unchanged" and _f[4] == "still off route on the new line" and _f[5].startswith("the route card's route changed") and _f[6] == "the kept routes went from 2 to 3", _f
+assert ui.nav_reroute_faults(_nr_before, {**_nr_after, "replanning": True, "replanMs": None}, _nr_card, _nr_card, 0, 0) == ["replanMs None", "still replanning"]
+assert ui.nav_reroute_faults(_nr_before, {"active": False}, _nr_card, _nr_card, 0, 0) == ["navigation is not active after the replan"]
+_nf_after = {"reroutes": 1, "replan": {"outcome": "failed"}, "ui": {"replanNotice": "No road near you to replan from", "rejoin": "Head S 9 km to rejoin"}, "path": {"totalM": 95000.0}}
+assert ui.nav_reroute_failure_faults({"reroutes": 1, "path": {"totalM": 95000.0}}, _nf_after) == []
+_f = ui.nav_reroute_failure_faults({"reroutes": 1, "path": {"totalM": 95000.0}}, {"reroutes": 2, "replan": {"outcome": "rerouted"}, "ui": {"replanNotice": "Could not"}, "path": {"totalM": 1.0}})
+assert len(_f) == 5 and _f[0] == "replan.outcome 'rerouted', not 'failed'" and _f[2] == "the rejoin hint is gone" and _f[3] == "reroutes 1 -> 2 on a failure", _f
+assert set(ui.NR_NOTICES) == {"No map data here to replan from", "No trail near you to replan from", "No road near you to replan from"}
+print("test_android_ui (T519): ok")
+# end T519

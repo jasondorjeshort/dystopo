@@ -257,13 +257,25 @@ private fun NavCard(u: NavSession.Ui, chips: io.github.jasondorjeshort.dystopo.a
                                 style = TextStyle(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold),
                             )
                             BasicText(u.rejoin, style = TextStyle(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold))
-                            // T65: silence the alert for a while, or until back on the route.
-                            if (u.offRoute && u.snoozed == null) {
+                            // T65: silence the alert for a while, or until back on the route. T519: Reroute from here first,
+                            // snoozed too, "Replanning..." in its place while the plan runs.
+                            if (u.offRoute && (u.snoozed == null || u.reroute)) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) { // T122: each action whole, wrapping
-                                    Action("Snooze ${io.github.jasondorjeshort.dystopo.app.AppSettings.navSnoozeMin} min", Color.White) { NavSession.snooze(io.github.jasondorjeshort.dystopo.app.AppSettings.navSnoozeMin.toDouble()) } // T91: a setting
-                                    Action("Quiet until back", Color.White) { NavSession.snooze(null) }
+                                    if (u.reroute) {
+                                        if (u.replanning) BasicText(
+                                            io.github.jasondorjeshort.dystopo.nav.Reroute.REPLANNING, softWrap = false,
+                                            style = TextStyle(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold), modifier = Modifier.padding(vertical = 6.dp),
+                                        )
+                                        else Action(io.github.jasondorjeshort.dystopo.nav.Reroute.BUTTON, Color.White) { NavSession.replan("banner") }
+                                    }
+                                    if (u.snoozed == null) {
+                                        Action("Snooze ${io.github.jasondorjeshort.dystopo.app.AppSettings.navSnoozeMin} min", Color.White) { NavSession.snooze(io.github.jasondorjeshort.dystopo.app.AppSettings.navSnoozeMin.toDouble()) } // T91: a setting
+                                        Action("Quiet until back", Color.White) { NavSession.snooze(null) }
+                                    }
                                 }
                             }
+                            // T519: a failed replan's one notice ("No road near you to replan from"); the old line and the hint stay.
+                            if (u.rejoin != null) u.replanNotice?.let { BasicText(it, style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)) }
                         }
                         HelpIcon("nav.offRoute") // T122: what the banner means and what Snooze does
                     }
@@ -545,6 +557,7 @@ internal val NAV_HELP: List<HelpText> = listOf(
     },
     HelpText("nav.offRoute", "Off route", "The map: navigation card, off the route", needs = "navigating, off the route") {
         "You have left the route. The arrow points the shortest way back to it, with the direction and distance below. " +
+            "Reroute from here plans a new way from where you are to the end, for this trip only. " + // T519
             "Snooze silences the warning for a while, for a detour on purpose; Quiet until back silences it until you rejoin."
     },
 )

@@ -86,6 +86,9 @@ data class NavEvent(
 
         /** T180: the direction flipped to the way back (once per flip; the card's "Heading back"). */
         const val HEADING_BACK = "headingBack"
+
+        /** T519: the line was replaced by a route from the fix to its end ([Navigator.rerouted]); afterS is how long off route then. */
+        const val REROUTED = "rerouted"
     }
 }
 
@@ -313,6 +316,35 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
         }
     }
 
+    /** T519: how many times this navigation's line was replaced ([rerouted]), carried from navigator to navigator. */
+    var reroutes = 0
+        private set
+
+    /**
+     * T519 (ADR 0040, Consequences: "a navigation session that takes a replaced path without losing its events"): a
+     * navigator on [newPath] with [newOptions] (the new plan's time and approximate stretches) that carries this one's
+     * events, its first-fix time, its fix count and its reroute count over, adds one [NavEvent.REROUTED] at the fix
+     * ([lat], [lon], [timeMs]; its distance off the old line and progress along it, `afterS` how long off route) and places
+     * that same fix on the new line without counting it again, so the off-route state starts clear and the next fix reads
+     * on route. The one helper the phone's session and [NavReplay] both use.
+     */
+    fun rerouted(
+        newPath: NavPath, newOptions: NavOptions, lat: Double, lon: Double, timeMs: Long, accuracyM: Double? = null, headingDeg: Double? = null,
+    ): Navigator {
+        val old = state
+        val n = Navigator(newPath, newOptions)
+        n._events.addAll(_events)
+        n._events += NavEvent(
+            NavEvent.REROUTED, timeMs, lat, lon, old?.projection?.distanceM ?: path.project(lat, lon).distanceM, old?.progress ?: 0.0,
+            afterS = old?.offForS?.takeIf { it > 0 },
+        )
+        n.firstFixMs = firstFixMs ?: timeMs
+        n.reroutes = reroutes + 1
+        n.onFix(lat, lon, timeMs, accuracyM, headingDeg)
+        n.fixes = fixes
+        return n
+    }
+
     private fun leg(name: String, toAlongM: Double, fromAlongM: Double, rejoinM: Double, nowMs: Long): NavLeg {
         val dist = max(0.0, toAlongM - fromAlongM) + rejoinM
         val climb = max(0.0, path.ascentAt(toAlongM) - path.ascentAt(fromAlongM))
@@ -354,6 +386,68 @@ class Navigator(val path: NavPath, val options: NavOptions = NavOptions()) {
             if (d > 180) d -= 360
             return d
         }
+    }
+}
+
+/**
+ * T519 (ADR 0040's frozen-route branch, its Amendment 2026-12-15): "Reroute from here" on the off-route banner. A route
+ * from the fix to the followed line's end in the line's mode replaces the line for this navigation only (the store and the
+ * route card are not written; a restart returns to the route as kept). Pure: the button's rule, the words and the new line
+ * made from a [PlannedRoute], shared by the phone's session and `devtool nav replay --reroute`.
+ */
+object Reroute {
+    /** The banner's button (the owner's words, 2026-12-15). */
+    const val BUTTON = "Reroute from here"
+
+    /** The banner's line while the replan runs (with the rejoin hint under it). */
+    const val REPLANNING = "Replanning..."
+
+    /** A failure's notice: no graph tile under the walker. */
+    const val NO_MAP = "No map data here to replan from"
+
+    /** A failure's notice: nothing to snap the fix to within the snap distance, on foot or a bike. */
+    const val NO_TRAIL = "No trail near you to replan from"
+
+    /** The same for a drive. */
+    const val NO_ROAD = "No road near you to replan from"
+
+    /** The off-network notice in [mode]. */
+    fun offNetwork(mode: TravelMode): String = if (mode == TravelMode.DRIVE) NO_ROAD else NO_TRAIL
+
+    /**
+     * A failed replan's one notice: no graph under the walker ([NO_MAP]), the fix off the network ([offNetwork]), else the
+     * router's own sentence ([message], as the route card words it: the end off the network, not connected, a limit).
+     */
+    fun notice(reason: io.github.jasondorjeshort.dystopo.routing.RouteFailure, mode: TravelMode, message: String): String = when (reason) {
+        io.github.jasondorjeshort.dystopo.routing.RouteFailure.EMPTY_GRAPH -> NO_MAP
+        io.github.jasondorjeshort.dystopo.routing.RouteFailure.START_OFF_NETWORK -> offNetwork(mode)
+        else -> message
+    }
+
+    /**
+     * Whether the button is offered: a line with a travel mode ([mode], null for a followed track or a GPX file) that is
+     * not a loop or an out-and-back ([Navigator.loop]: its end is its start, so a route to the end would lead straight
+     * back to the trailhead) and has no via points between its ends ([viaPoints]: a kept trip's would be dropped by a
+     * route to the end; plans with stops are a follow-up). Any mode otherwise.
+     */
+    fun offered(mode: TravelMode?, loop: Boolean, viaPoints: Int): Boolean = mode != null && !loop && viaPoints <= 0
+
+    /** The new line for a found plan: as the route card hands its route to navigation. */
+    class Line(val path: NavPath, val planTimeS: Double, val approximateAlongM: List<Pair<Double, Double>>, val directions: List<io.github.jasondorjeshort.dystopo.routing.Instruction>)
+
+    /**
+     * [plan] made a navigation line named [name]: its points quantised as a kept route's ([io.github.jasondorjeshort.dystopo.model.RoutePath.fixed],
+     * the app's `unifiedRoute`), its time as the route card's ([io.github.jasondorjeshort.dystopo.model.RouteSummary] of the
+     * planned path; a drive keeps the router's time), the stretches on the major-roads layer (T448) and the plan's directions
+     * as the router placed them (the caller moves them onto the line).
+     */
+    fun lineOf(plan: io.github.jasondorjeshort.dystopo.routing.PlannedRoute, name: String): Line {
+        val fixed = io.github.jasondorjeshort.dystopo.model.RoutePath.fixed(plan.route.points, plan.mode.label)
+        val path = NavPath.of(plan.route.copy(points = fixed.points, name = name))
+        val planned = io.github.jasondorjeshort.dystopo.model.RoutePath.planned(plan.route.points, plan.mode.label, plan.timeS)
+        val time = io.github.jasondorjeshort.dystopo.model.RouteSummary.of(planned, emptyList(), samples = 0).timeS
+        val approx = io.github.jasondorjeshort.dystopo.model.RoutePath.planned(plan.route.points, plan.mode.label, plan.timeS, plan.layers).approximateAlongM
+        return Line(path, time, approx, plan.instructions)
     }
 }
 
