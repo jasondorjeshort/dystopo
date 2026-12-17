@@ -1140,7 +1140,11 @@ class TileRouter(
      * best cost, the parent and how it was reached ([via]: `edge * 2 + reversed` for an edge
      * travelled from the parent, -1 for a step to a twin, -2/-3 for the partial edge of an end).
      */
-    private inner class Search(val view: View, val model: CostModel, val s: End, val t: End, val traceSide: DrivingSide? = null) {
+    private inner class Search(
+        val view: View, val model: CostModel, val s: End, val t: End, val traceSide: DrivingSide? = null,
+        /** T504: a loop's later legs' factor on each edge's cost ([EdgeFactor]); null (A to B): costs unchanged. */
+        val edgeFactor: EdgeFactor? = null,
+    ) {
         private val pieces = ArrayList<GraphPiece>()
         private val bases = IntList()
         private val baseOf = HashMap<GraphPiece, Int>()
@@ -1172,7 +1176,9 @@ class TileRouter(
         /** [stepCost], and for drive mode infinite on a `destination` edge outside the ends' zones. */
         private fun cost(p: GraphPiece, e: Int, f0: Double, f1: Double): Double {
             if (drive && p.graph.flags(e) and WayAttrs.MOTOR_DESTINATION != 0 && key(p, e) !in destOk) return Double.POSITIVE_INFINITY
-            return stepCost(model, p, e, f0, f1)
+            val c = stepCost(model, p, e, f0, f1)
+            // T504: a loop's later legs pay more on the edges its earlier legs used; a factor of 1 or more keeps the potentials admissible.
+            return if (edgeFactor == null || p.overlay != null) c else c * edgeFactor.factor(p.graph, e)
         }
 
         /**
@@ -1408,8 +1414,14 @@ class TileRouter(
                 if (o == null) expandedSteps += st
                 else for ((p, e, fwd) in o.expand(st.e)) expandedSteps += if (fwd) Step(p, e, 0.0, 1.0) else Step(p, e, 1.0, 0.0)
             }
-            return RouteResult.Found(plan(model, expandedSteps.filter { it.f0 != it.f1 }, mu, s, t, expanded, name, ids, memory, trace = trace(view, steps, s, t, traceSide)))
+            val kept = expandedSteps.filter { it.f0 != it.f1 }
+            planSteps = kept // T504: a loop's leg joins its steps to the others'
+            return RouteResult.Found(plan(model, kept, mu, s, t, expanded, name, ids, memory, trace = trace(view, steps, s, t, traceSide)))
         }
+
+        /** T504: the found route's steps, in travel order (empty until [run] finds one). */
+        var planSteps: List<Step> = emptyList()
+            private set
 
         /** The step that reached [v] in direction [d], in travel order; null for a twin. */
         private fun step(d: Int, v: Int): Step? {
@@ -1568,6 +1580,52 @@ class TileRouter(
         return out
     }
 
+    // T504: a loop's legs ([LoopPlanner]).
+    /**
+     * One leg of a loop: the search's [result], and when found its [steps] and snapped ends ([s], [t]) so [joinLegs] can
+     * plan the legs as one route; [model] the leg's cost model.
+     */
+    internal class Leg(val result: RouteResult, val model: CostModel, val steps: List<Step> = emptyList(), val s: End? = null, val t: End? = null) {
+        val plan: PlannedRoute? get() = (result as? RouteResult.Found)?.plan
+    }
+
+    /**
+     * T504: a hike or bike route on the node search, as [route] plans it with no overlay (the same snap, the component
+     * summary, [maxSettled] and its [RouteFailure.SEARCH_LIMIT]), each edge's cost times [edgeFactor] (null: exactly
+     * [route]'s costs). [LoopPlanner]'s later legs pass the edges the earlier ones used.
+     */
+    internal fun leg(
+        fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double,
+        edgeFactor: EdgeFactor?, name: String, ids: UuidGenerator,
+    ): Leg {
+        require(mode == TravelMode.HIKE || mode == TravelMode.BIKE) { "a loop plans on foot or by bike, not ${mode.label}" }
+        val model = CostModel(mode, lift = liftClosures)
+        if (tiles.isEmpty) return Leg(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, "the map has no trails or roads to route on"), model)
+        val view = View(tiles)
+        val s = snap(view, fromLat, fromLon, maxSnapM) ?: return Leg(offNetwork(view, model, RouteFailure.START_OFF_NETWORK, "start", fromLat, fromLon, maxSnapM), model)
+        val t = snap(view, toLat, toLon, maxSnapM) ?: return Leg(offNetwork(view, model, RouteFailure.END_OFF_NETWORK, "end", toLat, toLon, maxSnapM), model)
+        separate(model, s, t)?.let { return Leg(it, model) }
+        val search = Search(view, model, s, t, null, edgeFactor)
+        val r = search.run(name, ids)
+        return if (r is RouteResult.Found) Leg(r, model, search.planSteps, s, t) else Leg(r, model)
+    }
+
+    /**
+     * T504: found [legs], end to end, planned as one route (one [plan] over their steps: points, climb, time, via names,
+     * directions and grades as for any route). Its `cost` is the legs' sum as their searches priced them (with the reuse
+     * factor), `expanded` their settles summed; `memory` holds the largest leg's figures (the legs search one at a time).
+     */
+    internal fun joinLegs(legs: List<Leg>, name: String, ids: UuidGenerator): PlannedRoute {
+        val plans = legs.map { requireNotNull(it.plan) { "a leg without a route" } }
+        fun max(key: String): Long = plans.maxOf { (it.memory[key] as? Number)?.toLong() ?: 0L }
+        val memory = linkedMapOf<String, Any?>(
+            "tiles" to max("tiles").toInt(), "graphBytes" to max("graphBytes"), "searchBytes" to max("searchBytes"),
+            "searchNodes" to max("searchNodes").toInt(), "legs" to plans.size, "legSettled" to plans.map { it.expanded },
+        )
+        return plan(legs[0].model, legs.flatMap { it.steps }, plans.sumOf { it.cost }, legs.first().s!!, legs.last().t!!, plans.sumOf { it.expanded }, name, ids, memory)
+    }
+    // end T504
+
     /** A binary min-heap of (priority, node) with lazy deletion (stale entries are skipped by the caller). */
     private class Heap {
         private var pri = DoubleArray(256)
@@ -1624,3 +1682,30 @@ class TileRouter(
         const val LINE_TOLERANCE_M = 0.5
     }
 }
+
+// T504: the router's optional per-edge hook (a loop's reuse factor).
+/**
+ * A factor on each edge's cost for one search ([TileRouter.leg]): 1 leaves an edge as the cost model prices it; a factor
+ * must be 1 or more, so the search's potentials stay admissible and the route stays optimal for the factored costs. The
+ * router asks it for every edge it prices, with the edge's graph ([EdgeKey] names an edge across searches).
+ */
+fun interface EdgeFactor {
+    fun factor(g: RoutingGraph, e: Int): Double
+}
+
+/**
+ * T504: a key for edge [e] of [g] that is the same in every search over the same graph file (a piece object may be a
+ * reloaded copy): its two end nodes' coordinates, its point count and its length.
+ */
+object EdgeKey {
+    fun of(g: RoutingGraph, e: Int): Long {
+        val a = g.edgeFrom[e]
+        val b = g.edgeTo[e]
+        var h = 1469598103934665603L
+        for (v in intArrayOf(g.nodeLon[a], g.nodeLat[a], g.nodeLon[b], g.nodeLat[b], g.pointCount(e), g.edgeLength[e].toBits())) {
+            h = (h xor v.toLong()) * 1099511628211L
+        }
+        return h
+    }
+}
+// end T504
