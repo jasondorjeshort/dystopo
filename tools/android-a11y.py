@@ -2222,7 +2222,7 @@ SCREENS = SCREENS + [("storage-refresh", scr_storage_refresh, end_storage_refres
 # end T443d
 
 
-# T479: the route card as it opens, compact (the headline, the chips with their ?, Go, Save and More), the left column folded
+# T479: the route card as it opens, compact (the headline, the chips with their ?, Go, Save, Clear and More), the left column folded
 # to the search box; the same route as the route screens (Paradise to Panorama Point, the clock pinned).
 def scr_route_card_compact(c):
     pin_clock(c)

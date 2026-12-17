@@ -27,8 +27,8 @@ class RouteCardLayoutTest {
     }
 
     @Test
-    fun compactKeepsGoAndSaveAndOffersMore() {
-        assertEquals(listOf("go", "save", "cardMore"), ids("route", compact = true))
+    fun compactKeepsGoSaveAndClearAndOffersMore() {
+        assertEquals(listOf("go", "save", "clear", "cardMore"), ids("route", compact = true)) // T517: Clear visible, Fit behind More
         assertEquals(listOf("cancel", "cardMore"), ids("planning", compact = true))
     }
 

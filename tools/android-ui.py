@@ -1841,8 +1841,7 @@ def set_drive_pref(dev, key, label, line):
 
 
 def clear_route(dev):
-    card_more(dev)  # T479: Clear is in the compact card's rest
-    n = dev.find("^Clear$")
+    n = dev.find("^Clear$")  # T517: Clear is on the compact card and the expanded one alike
     if n:
         dev.tap(n)
         time.sleep(1)
@@ -10298,7 +10297,8 @@ def panorama_1x_step(dev, args):
 # planned at phone width, at font scale 2.0 and at 720 dp (`wm density`), framed compact (`route-screen-<route>-<config>`) and
 # expanded (`...-expanded`, by `POST /route/card?expanded=1`), with the share of the window's height left to the map between the
 # top overlays and the card (`mapShare`, from `GET /route` `ui.layout`). At phone width: a chosen search result's offer shows,
-# the card folds it away (`ui.layout.card.columnFolded`, the offer's words gone) and it comes back after Clear; the compact
+# the card folds it away (`ui.layout.card.columnFolded`, the offer's words gone) and it comes back after the compact card's
+# own Clear (T517: tapped, `GET /route` phase `idle`); the compact
 # card's More and a drag up on its top each expand it, Less and a drag down fold it. Then a route network building: an area of
 # the pack's tiles around Paradise (`POST /areas/fixture/tiles`), its graph dropped and held (T473's
 # `POST /areas/fixture/graph-stale`), the Rainier pack off, and a walk asked in it: the compact card with "Building routes for
@@ -10316,7 +10316,7 @@ RS_MORE, RS_LESS = "^More$", "^Less$"  # RouteCardLayout.MORE, LESS
 
 def card_more(dev):
     """T479: the route card's More tapped when the compact card shows it (the rest: From and To, the trails, the directions,
-    Fit, Clear, the overflow); nothing on a build before T479 or an expanded card."""
+    Fit, the overflow); nothing on a build before T479 or an expanded card."""
     n = dev.find(RS_MORE)
     if n:
         dev.tap(n)
@@ -10418,7 +10418,7 @@ def route_screen_step(dev, args):
                     continue
                 if not card.get("compact"):
                     errors.append(f"{key}: the card did not open compact: {card}")
-                if card.get("actions") != ["go", "save", "cardMore"]:
+                if card.get("actions") != ["go", "save", "clear", "cardMore"]:  # T517: Clear on the compact card
                     errors.append(f"{key}: the compact card's actions {card.get('actions')}")
                 if not card.get("columnFolded"):
                     errors.append(f"{key}: the left column is not folded under the card")
@@ -10462,8 +10462,18 @@ def route_screen_step(dev, args):
                     if bad:
                         errors.append(f"More, Less and the drag: {bad} ({taps})")
                 if offer is not None:
-                    srv.call("POST", "/route/clear")
+                    # T517: the compact card's own Clear tapped (no confirm), the phase idle after it
+                    cc = _rs_layout(srv).get("card") or {}
+                    n = dev.find("^Clear$") if cc.get("compact") else None
+                    if n:
+                        dev.tap(n)
+                    else:
+                        srv.call("POST", "/route/clear")
                     time.sleep(2)
+                    _, rc = srv.call("GET", "/route?wait=0", timeout=60)
+                    out["compactClear"] = {"tapped": bool(n), "compact": cc.get("compact"), "phaseAfter": (rc or {}).get("phase")}
+                    if not n or out["compactClear"]["phaseAfter"] != "idle":
+                        errors.append(f"the compact card's Clear: {out['compactClear']}")
                     back = bool(dev.wait_for(re.escape(offer), 10)[0]) if offer else True
                     out["offer"]["backAfterClear"] = back
                     out["frames"]["cleared"] = dev.screencap("route-screen-cleared")[0]
