@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-17
+
+- T502: The route card names the trail's grade (idea 2026-12-11)
+
 ### 2026-12-16
 
 - T518: In landscape the navigation card keeps to the start side (idea 2026-12-15; the owner's alpha report; added 2026-12-15)
