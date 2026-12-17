@@ -10471,7 +10471,7 @@ def route_screen_step(dev, args):
                         srv.call("POST", "/route/clear")
                     time.sleep(2)
                     _, rc = srv.call("GET", "/route?wait=0", timeout=60)
-                    out["compactClear"] = {"tapped": bool(n), "compact": cc.get("compact"), "phaseAfter": (rc or {}).get("phase")}
+                    out["compactClear"] = {"tapped": bool(n), "compact": cc.get("compact"), "phaseAfter": ((rc or {}).get("ui") or {}).get("phase")}
                     if not n or out["compactClear"]["phaseAfter"] != "idle":
                         errors.append(f"the compact card's Clear: {out['compactClear']}")
                     back = bool(dev.wait_for(re.escape(offer), 10)[0]) if offer else True
