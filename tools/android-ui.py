@@ -3668,9 +3668,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape")  # T518: nav-landscape; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape")  # T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T497; T500; T510
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "nav-drive-time", "nav-landscape")  # T473; T476; T479; T478; T485; T480; T516; T518
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape")  # T473; T476; T479; T478; T485; T480; T502; T516; T518
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
 # (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
@@ -3678,7 +3678,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape")  # T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape")  # T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518
 
 
 def feature_half(half):
@@ -3998,6 +3998,7 @@ def part_features(args):
                      ("background-work", lambda: background_work_step(dev, args)),  # T478: the routes half
                      ("route-fit", lambda: route_fit_step(dev, args)),  # T485: the routes half
                      ("route-avoided", lambda: route_avoided_step(dev, args)),  # T480: the routes half
+                     ("route-grade", lambda: route_grade_step(dev, args)),  # T502: the routes half
                      ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
                      ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
                      ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
@@ -10292,7 +10293,7 @@ def panorama_1x_step(dev, args):
 
 # T479
 # --- features: the route-planning screen leaves the map visible (T479, the idea of 2026-12-10, first half) -------------------
-# On the debug build: a long drive on `rainier` (Paradise to Sunrise) and a short walk (on `montblanc`, Chamonix to Les Praz,
+# On the debug build: a long drive on `rainier` (Paradise to Sunrise) and a short walk (on `montblanc`, Chamonix south along the valley,
 # when the Mont Blanc pair is there, as sky-agree finds it; else Paradise to Panorama Point on `rainier`, said in `note`), each
 # planned at phone width, at font scale 2.0 and at 720 dp (`wm density`), framed compact (`route-screen-<route>-<config>`) and
 # expanded (`...-expanded`, by `POST /route/card?expanded=1`), with the share of the window's height left to the map between the
@@ -10305,7 +10306,7 @@ def panorama_1x_step(dev, args):
 # `...-before`, for the before and after pictures. Always after: the font scale and density put back, the area removed, the
 # pack on again, the route cleared, the debug build stopped if it was not running.
 RS_DRIVE = ("drive", (46.7864, -121.7366), (46.9145, -121.6425), "drive")  # Paradise to Sunrise (devtool-commands.md)
-RS_WALK_MB = ("walk", (45.9230, 6.8690), (45.9395, 6.8890), "hike")  # Chamonix to Les Praz
+RS_WALK_MB = ("walk", (45.9230, 6.8690), (45.9080, 6.8620), "hike")  # Chamonix south along the valley, 2,301.5 m by devtool route --mode hike (T502: Les Praz, 45.9395 N, lies past the mont-blanc box's north edge, 45.93, so the pack clips it, end_off_network; a pair that runs north and south keeps both ends clear of the right column's chips in route-fit, as the rainier walk does)
 RS_WALK_RAINIER = ("walk", PARADISE, PANORAMA, "hike")
 RS_AREA = "Route screen tiles"
 RS_RING = "46.775,-121.755;46.775,-121.715;46.810,-121.715;46.810,-121.755"  # around Paradise and Panorama Point
@@ -12230,6 +12231,182 @@ def vm_replay(at):
     return json.dumps({"comment": "T510: a synthetic aircraft beside the current view's mark; made up.", "loopS": 0,
                        "frames": [{"t": 0, "ac": ac}]})
 # end T510
+
+# T502
+# --- features: the route card names the trail's grade (T502, idea 2026-12-11) --------------------------------------------
+# On the debug build, a hike on `rainier` from Reflection Lakes to a point on the Unicorn Peak climbing route (5.25 km by
+# `devtool route`: 1.00 km of demanding alpine hiking (T5), 2.68 km poorly visible): with Trip details open (`POST
+# /route/details?open=1`) and the card expanded, the line under the terrain line names the grade and the poorly visible
+# metres (`GET /route` `tripDetails.grade`; frame `route-grade`), and a tap on it opens its sheet: the metres at each grade,
+# what the flags mean, the stretches in route order and that it is no rating of safety (frame `route-grade-sheet`); a
+# second tap closes it. Then the same ends by bike: the line names no grade, only the poorly visible metres (frame
+# `route-grade-bike`); then Paradise to Panorama Point on foot (T1 only): no line. Always after: Trip details as it was,
+# the card compact, the route cleared, the debug build stopped if it was not running.
+RG_FROM = (46.7684, -121.7313)  # Reflection Lakes
+RG_TO = (46.7500, -121.7065)  # on the Unicorn Peak climbing route
+RG_GRADE = "demanding alpine hiking (T5)"
+RG_HELP = "This shows the trail's mapped technical grade, not a rating of safety or conditions. Check the route yourself before you go."
+
+
+def route_grade_faults(grade, mode):
+    """T502: what is wrong with `GET /route` `tripDetails.grade` for the step's route: `hike` (the grade and the poorly
+    visible metres), `bike` (the poorly visible metres, no grade anywhere) or `none` (no line)."""
+    if mode == "none":
+        return [] if not (grade or {}).get("line") else [f"a line on a route without one: {grade.get('line')!r}"]
+    if not grade:
+        return ["no tripDetails.grade"]
+    line, totals, rows = grade.get("line") or "", grade.get("totals") or [], grade.get("rows") or []
+    f = []
+    if "poorly visible" not in line:
+        f.append(f"the line {line!r} has no poorly visible metres")
+    if not any(t.startswith("Poorly visible: ") and t.endswith("Path hard to see in places") for t in totals):
+        f.append(f"no poorly visible total in {totals}")
+    if grade.get("help") != RG_HELP:
+        f.append(f"the help is {grade.get('help')!r}")
+    if mode == "hike":
+        if f" of {RG_GRADE}" not in line or not line[:1].isdigit():
+            f.append(f"the line {line!r} does not name {RG_GRADE!r}")
+        if not totals or not totals[0].startswith("D" + RG_GRADE[1:] + ": "):
+            f.append(f"the first total is not the highest grade: {totals[:1]}")
+        if len(rows) < 2 or RG_GRADE not in rows[-1]:
+            f.append(f"the rows do not end on the {RG_GRADE} stretch: {rows}")
+    else:
+        shown = [line] + totals + rows
+        if any("(T" in t or "hiking" in t for t in shown):
+            f.append(f"a grade on a bike: {[t for t in shown if '(T' in t or 'hiking' in t]}")
+        if not rows:
+            f.append("no poorly visible stretch listed")
+    return f
+
+
+def _rg_grade(srv):
+    _, j = srv.call("GET", "/route?wait=0", timeout=60)
+    return ((j or {}).get("tripDetails") or {}).get("grade")
+
+
+def _rg_into_card(dev, pattern, tries=8):
+    """The node matching `pattern` once it lies wholly inside the card's scrolling lines ("Route details"), swiping those
+    lines up or down to bring it there; None when it never does."""
+    for _ in range(tries):
+        nodes = dev.nodes()
+        n = dev.find(pattern, nodes)
+        box = dev.find(r"^Route details", nodes)
+        if n and n["bounds"][3] > n["bounds"][1] and (box is None or (n["bounds"][1] >= box["bounds"][1] and n["bounds"][3] <= box["bounds"][3])):
+            return n
+        if box is None:
+            return None
+        x = (box["bounds"][0] + box["bounds"][2]) // 2
+        y0, y1 = box["bounds"][1], box["bounds"][3]
+        lo, hi = y0 + (y1 - y0) // 5, y1 - (y1 - y0) // 5
+        above = n is not None and n["bounds"][1] < y0
+        a, b = (lo, hi) if above else (hi, lo)  # a drag down shows what is above; up, what is below
+        dev.shell("input", "swipe", str(x), str(a), str(x), str(b), "600")
+        time.sleep(0.8)
+    return None
+
+
+def route_grade_step(dev, args):
+    """T502: the route card's trail-grade line and its sheet on foot, the line without a grade on a bike, and no line on
+    an easy walk (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the card through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = (RG_FROM[0] + RG_TO[0]) / 2, (RG_FROM[1] + RG_TO[1]) / 2
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"from": RG_FROM, "to": RG_TO, "frames": {}}
+    details_was = None
+    try:
+        srv.call("POST", "/route/clear")
+        _, r0 = srv.call("GET", "/route?wait=0", timeout=60)
+        details_was = ((r0 or {}).get("tripDetails") or {}).get("open")
+        a, b = RG_FROM, RG_TO
+        for mode in ("hike", "bike"):
+            srv.call("POST", "/route/clear")
+            code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+            rt = (r or {}).get("route") or {}
+            g = rt.get("grades") or {}
+            out[mode] = {"code": code, "distanceM": rt.get("distanceM"), "maxGrade": g.get("maxGrade"),
+                         "metersByGrade": g.get("metersByGrade"), "poorlyVisibleM": g.get("poorlyVisibleM"), "error": (r or {}).get("error")}
+            if code != 200:
+                errors.append(f"the {mode}: POST /route {code} {str(r)[:200]}")
+                continue
+            srv.call("POST", "/route/details?open=1")
+            srv.call("POST", "/route/card?expanded=1")
+            grade = _rg_grade(srv)
+            out[mode]["grade"] = grade
+            errors += [f"{mode}: {x}" for x in route_grade_faults(grade, mode)]
+            line = (grade or {}).get("line")
+            if not line:
+                continue
+            n = _rg_into_card(dev, "^" + re.escape(line) + "$")
+            time.sleep(1.0)
+            if mode == "hike":
+                out["frames"]["line"] = dev.screencap("route-grade")[0]
+            else:
+                out["frames"]["bike"] = dev.screencap("route-grade-bike")[0]
+            if not n:
+                errors.append(f"the {mode}'s card does not show {line!r}")
+                continue
+            if mode != "hike":
+                continue
+            dev.tap(n)
+            time.sleep(1.0)
+            opened = _rg_grade(srv) or {}
+            out["hike"]["sheetOpen"] = opened.get("open")
+            if not opened.get("open"):
+                errors.append("a tap on the line did not open its sheet")
+            last = (opened.get("rows") or [""])[-1]
+            shown = _rg_into_card(dev, re.escape(RG_HELP[:40]))  # the sheet's end: the help under the stretches
+            out["hike"]["sheetShown"] = bool(shown) and bool(dev.find(re.escape(last)))
+            out["frames"]["sheet"] = dev.screencap("route-grade-sheet")[0]
+            if not out["hike"]["sheetShown"]:
+                errors.append(f"the open sheet does not show its last stretch {last!r} and its help")
+            n = _rg_into_card(dev, "^" + re.escape(line) + "$")
+            if n:
+                dev.tap(n)
+                time.sleep(1.0)
+            out["hike"]["sheetClosed"] = not (_rg_grade(srv) or {}).get("open")
+            if not out["hike"]["sheetClosed"]:
+                errors.append("a second tap on the line did not close its sheet")
+        srv.call("POST", "/route/clear")
+        time.sleep(1)
+        a, b = PARADISE, PANORAMA
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=240000", timeout=300)
+        g = ((r or {}).get("route") or {}).get("grades") or {}
+        out["walk"] = {"code": code, "maxGrade": g.get("maxGrade")}
+        if code != 200:
+            errors.append(f"the walk: POST /route {code} {str(r)[:200]}")
+        else:
+            srv.call("POST", "/route/details?open=1")
+            grade = _rg_grade(srv)
+            out["walk"]["line"] = (grade or {}).get("line")
+            errors += [f"walk: {x}" for x in route_grade_faults(grade, "none")]
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if details_was is not None:
+                srv.call("POST", f"/route/details?open={1 if details_was else 0}")
+            srv.call("POST", "/route/card?expanded=0")
+            srv.call("POST", "/route/clear")
+        except Exception as e:
+            print(f"[ui] route-grade cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    png = out["frames"].get("line")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T502
 
 
 # T516

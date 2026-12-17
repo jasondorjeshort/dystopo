@@ -54,6 +54,7 @@ import io.github.jasondorjeshort.dystopo.app.about.AttributionInsets
 import io.github.jasondorjeshort.dystopo.app.control
 import io.github.jasondorjeshort.dystopo.routing.PlaceName
 import io.github.jasondorjeshort.dystopo.routing.RouteChip
+import io.github.jasondorjeshort.dystopo.routing.TrailGradeText
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
@@ -599,7 +600,7 @@ fun RouteControls() {
                             style = TextStyle(color = Ink, fontSize = 13.sp),
                         )
                     }
-                    RouteSession.avoidedLine(plan)?.let { line -> androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { BasicText(line, style = TextStyle(color = Ink, fontSize = 13.sp), modifier = Modifier.weight(1f, fill = false).clickable { io.github.jasondorjeshort.dystopo.app.help.HelpUi.open("route.avoided") }); io.github.jasondorjeshort.dystopo.app.help.HelpIcon("route.avoided", flat = true) } } // T480: "Avoids <road> (closed to bikes here)"; a tap opens why
+                    RouteSession.avoidedLine(plan)?.let { LineWithHelp(it, help = "route.avoided") } // T480: "Avoids <road> (closed to bikes here)"; a tap opens why
                     Directions(plan)
                     // T276: an everyday route (Walk, Drive) has none of the four lines below. T278: a backcountry route folds them
                     // into one Trip details row (a one-line summary, opening to them); an everyday Bike keeps the row as its
@@ -700,6 +701,12 @@ internal val ROUTE_KIND_HELP: List<io.github.jasondorjeshort.dystopo.app.help.He
     // T479: the compact card's one approximate line; its sentences (ADR 0073) are the route's own, read when it opens.
     io.github.jasondorjeshort.dystopo.app.help.HelpText("route.approximate", "Approximate route", "The map: route card", needs = "a route across the major roads") { units ->
         RouteCardLayout.approximateHelp(runCatching { RouteSession.plan }.getOrNull()?.let { LongRoutes.approximateLines(it, units) }.orEmpty(), units) // no route yet: the sentence alone
+    },
+    // T502: the trail's grade line under Trip details, its ? (the survey's words, 2026-12-13; ADR 0031: the owner's to adjust).
+    io.github.jasondorjeshort.dystopo.app.help.HelpText("route.grade", TrailGradeText.TITLE, "The map: route card", needs = "a route on graded, poorly visible or informal trails") {
+        "Trails in the maps carry a grade from T1, hiking, to T6, difficult alpine hiking. On foot the line names the grades " +
+            "from T3, demanding mountain hiking; on foot or a bike, the paths mapped as poorly visible or informal. Tap it for " +
+            "each stretch. It is the trail's mapped grade, not a rating of safety or conditions."
     },
     // T480: the expanded card's "Avoids <road> (closed to bikes here)" line, its tap and its ? (ADR 0031: the owner's to adjust).
     io.github.jasondorjeshort.dystopo.app.help.HelpText("route.avoided", "Roads closed to this route", "The map: route card", needs = "a route that keeps off a much shorter closed road") {
@@ -851,7 +858,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.CardTop(phase: String
 /** T278: the help text of the route card's Trip details row (`HelpRegistry`), at the row's end. */
 internal val TRIP_DETAILS_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(
     io.github.jasondorjeshort.dystopo.app.help.HelpText("route.tripDetails", TripDetailsText.TITLE, "The map: route card", needs = "a hike, a line or a ride being planned") {
-        "Trip details holds the water along the route, its steep ground, the best start time and your past times on it, " +
+        "Trip details holds the water along the route, its steep ground, the trail's grade, the best start time and your past times on it, " +
             "with the water count and steepest slope on the row. Tap it to open or close it; it stays as you left it. A ride " +
             "mostly on roads and streets keeps it closed, and works nothing out until you open it."
     },
@@ -910,6 +917,7 @@ internal object TripDetails {
             "override" to (shown && RouteSession.tripKind == io.github.jasondorjeshort.dystopo.routing.TripKind.EVERYDAY),
             "summary" to if (shown) summaryNow(p!!) else null, "drawnSummary" to if (shown) drawnSummary else null,
             "title" to TripDetailsText.TITLE,
+            "grade" to p?.let { GradeUi.json(it) }, // T502: the grade line under the row, its sheet's words and whether it is open
         )
     }
 }
@@ -992,6 +1000,7 @@ private fun TripDetailsRow(plan: io.github.jasondorjeshort.dystopo.routing.Plann
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             WaterAlongLine(plan.route.points, WaterUi.routeOpen) { WaterUi.routeOpen = !WaterUi.routeOpen } // T187
             ExposureLine(plan.route.points, plan.mode) // T195
+            TrailGradeLine(plan) // T502: the trail's grade, poorly visible and informal metres
             BestStartLine(plan) // T209: the start time with the most terrain shade on a hot day, else sun (RouteBestStart.kt)
             PastEffortLine(plan) // T184
         }
@@ -1386,6 +1395,71 @@ internal fun WaterAlongLine(points: List<io.github.jasondorjeshort.dystopo.model
                 androidx.compose.runtime.snapshotFlow { listScroll.value to listScroll.maxValue }.collect { (v, m) -> rows.scrollPx = v; rows.scrollMaxPx = m }
             }
             BasicText(WaterText.HINT, style = TextStyle(color = Ink.copy(alpha = 0.75f), fontSize = 11.sp))
+        }
+    }
+}
+
+/**
+ * T480's line with its ?: [line] in the card's ink, a tap on it or on the ? opens help [help] (T502: the long Row it was,
+ * T480's follow-up).
+ */
+@Composable
+private fun LineWithHelp(line: String, help: String) {
+    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        BasicText(
+            line, style = TextStyle(color = Ink, fontSize = 13.sp),
+            modifier = Modifier.weight(1f, fill = false).clickable { io.github.jasondorjeshort.dystopo.app.help.HelpUi.open(help) },
+        )
+        io.github.jasondorjeshort.dystopo.app.help.HelpIcon(help, flat = true)
+    }
+}
+
+/**
+ * T502: which route's grade sheet is open (Compose state): a tap on the line opens it for that route, so another route's
+ * line opens closed. [json] is `GET /route` `tripDetails.grade`.
+ */
+internal object GradeUi {
+    var openFor by objectStateOf<String?>(null)
+
+    fun isOpen(plan: io.github.jasondorjeshort.dystopo.routing.PlannedRoute): Boolean = openFor == plan.route.id
+
+    /** The line's words (null: no line), the sheet's totals, rows and help, and whether the sheet is open for [plan]. */
+    fun json(plan: io.github.jasondorjeshort.dystopo.routing.PlannedRoute): Map<String, Any?> =
+        TrailGradeText.json(plan.grades, plan.mode, io.github.jasondorjeshort.dystopo.app.AppSettings.units) + ("open" to isOpen(plan))
+}
+
+/**
+ * T502 (idea 2026-12-11): the trail's grade on the card, under the terrain line ([TrailGradeText]): "1.00 km of demanding
+ * alpine hiking (T5), 2.68 km poorly visible" (each grade from T3 on foot, none on a bike; the poorly visible and informal
+ * metres on foot and on a bike), which opens and closes the sheet behind it: metres at each grade (T1 and T2 only here),
+ * the two flags with what they mean, each stretch in route order (scrolls past a few rows), then that it is not a rating
+ * of safety. Nothing when there is no such line (a drive, a line, a route on ungraded or easy trails).
+ */
+@Composable
+internal fun TrailGradeLine(plan: io.github.jasondorjeshort.dystopo.routing.PlannedRoute) {
+    val listScroll = rememberScrollState()
+    val units = io.github.jasondorjeshort.dystopo.app.AppSettings.units
+    val g = plan.grades
+    val line = TrailGradeText.cardLine(g, plan.mode, units) ?: return
+    val open = GradeUi.isOpen(plan)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BasicText(
+                line, style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                modifier = Modifier.weight(1f, fill = false).clickable { GradeUi.openFor = if (open) null else plan.route.id }.padding(vertical = 2.dp),
+            )
+            io.github.jasondorjeshort.dystopo.app.help.HelpIcon("route.grade", flat = true)
+        }
+        if (open) {
+            val small = TextStyle(color = Ink, fontSize = 12.sp)
+            for (t in TrailGradeText.totals(g, plan.mode, units)) BasicText(t, style = small)
+            val rows = TrailGradeText.shownStretches(g, plan.mode)
+            if (rows.isNotEmpty()) {
+                Column(Modifier.heightIn(max = 140.dp).scrollbar(listScroll).verticalScroll(listScroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for ((i, st) in rows.withIndex()) BasicText("${i + 1}. " + TrailGradeText.row(st, plan.mode, units), style = small)
+                }
+            }
+            BasicText(TrailGradeText.HELP, style = TextStyle(color = Ink.copy(alpha = 0.75f), fontSize = 11.sp))
         }
     }
 }

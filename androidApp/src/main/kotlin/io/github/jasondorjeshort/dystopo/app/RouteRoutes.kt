@@ -144,7 +144,8 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  * start time" for lines not worked out), `drawnSummary` (as the row last drew it; null while open), `title`. While the row
  * is folded `water`, `exposure`, `bestStart` and `pastEffort` answer as before T278 (the water list's own disclosure,
  * `POST /route/water?open=`, unchanged). `POST /route/details?open=1|0` opens or folds the row as a tap does and stores it;
- * answers `tripDetails`.
+ * answers `tripDetails`. T502: `tripDetails.grade` is the trail-grade line under the row (`line`, null when none shows),
+ * its sheet's `totals`, `rows` and `help`, and `open` (a tap on the line); the figures are `route.grades`.
  * - `POST /route/more?open=1|0`: opens or closes the card's three-dot overflow (a tap on it); answers `card`.
  * - T423: `POST /route/savename?open=1|0` is the card's Save (the name field opens, filled with the automatic name once
  *   worked out) or the field's Cancel; `POST /route/savename?name=<text>` types that name in the field and Saves (the route is
