@@ -221,12 +221,14 @@ object BeenThere {
 
     /**
      * The Background work list's line: "Summits: matching tracks, 3 of 12", "..., paused until Dystopo is open", "Summits: 4
-     * reached in 12 tracks", with ", 2 tracks outside your offline maps"; "Summits: not checked yet" before the first pass. Pure.
+     * reached in 12 tracks", with ", 2 tracks outside your offline maps"; "Summits: not checked yet" before the first pass,
+     * "Summits: no tracks yet" with none stored. Pure.
      */
     fun workLine(w: Work): String = "Summits: " + when {
         w.paused -> "matching tracks, ${w.done} of ${w.total}, paused until Dystopo is open"
         w.running -> "matching tracks, ${w.done} of ${w.total}"
         !w.checked -> "not checked yet"
+        w.tracks == 0 -> "no tracks yet"
         else -> "${w.summits} reached in ${plural(w.tracks, "track")}" + if (w.outside > 0) ", ${plural(w.outside, "track")} outside your offline maps" else ""
     }
 

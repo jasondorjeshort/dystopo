@@ -186,6 +186,7 @@ class BeenThereTest {
             "Summits: matching tracks, 3 of 12, paused until Dystopo is open",
             BeenThere.workLine(BeenThere.Work(checked = true, running = true, paused = true, done = 3, total = 12)),
         )
+        assertEquals("Summits: no tracks yet", BeenThere.workLine(BeenThere.Work(checked = true)))
         assertEquals("Summits: 1 reached in 1 track", BeenThere.workLine(BeenThere.Work(checked = true, summits = 1, tracks = 1)))
         assertEquals(
             "Summits: 4 reached in 12 tracks, 2 tracks outside your offline maps",
