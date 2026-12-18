@@ -54,4 +54,4 @@ Options:
 3. Part 1 now, plus a place line that says what the view is from and the age of the aircraft positions (part 3's core),
    parts 2 waits.
 4. Not wanted now: leave the layer refused at a chosen point with its reason.
-Answer:
+Answer: 2 (the owner, 2026-12-18: "Proposal first, whole idea"): the whole file goes through one proposal and a critic (`proposal` skill) before any pass is built.
