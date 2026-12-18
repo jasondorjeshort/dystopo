@@ -1757,6 +1757,26 @@ const GV = [
     const r = explain('& git reset --hard', ['--dialect', 'powershell']);
     return (r.code === 0 && r.j && r.j.decision === 'deny' && r.j.rule === 5) || `exit ${r.code}: ${r.out} ${r.err}`;
   });
+  // GL57: --explain prints level, the git.refusals of the policy loaded, on an allow and a deny alike (the
+  // update's level step probes for it). A coder's commit is refused under rule 4 at every level.
+  const levelOf = (lv) => scratchPolicy(`explain-${lv}`, Object.assign({}, HATCHERY_POLICY, { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }) }));
+  const levelSeen = (pol, want) => {
+    const a = explain('git status', [], { HOOK_POLICY_FILE: pol });
+    const d = explain('git commit -m x', ['--agent', 'coder'], { HOOK_POLICY_FILE: pol });
+    const ok = (r, decision) => r.code === 0 && r.j && r.j.decision === decision && 'level' in r.j && r.j.level === want;
+    return (ok(a, 'allow') && ok(d, 'deny')) || `allow: exit ${a.code} ${a.out} ${a.err}; deny: exit ${d.code} ${d.out} ${d.err}`;
+  };
+  for (const [k, lv] of [['a', 'strict'], ['b', 'balanced'], ['c', 'broad']]) {
+    logCase(`GL57${k}`, `--explain under git.refusals ${lv} prints level "${lv}" on an allow and a deny`, () => levelSeen(levelOf(lv), lv));
+  }
+  logCase('GL57d', '--explain under a policy with no git.refusals prints level "balanced", the default', () => {
+    if ('refusals' in HATCHERY_POLICY.git) return 'the fixture sets git.refusals';
+    return levelSeen(POLICIES.hatchery, 'balanced');
+  });
+  logCase('GL57e', '--explain under a malformed policy prints level null: the guard applies no level and refuses git', () => {
+    const r = explain('git status', [], { HOOK_POLICY_FILE: scratchPolicy('explain-malformed', '{ "git": ') });
+    return (r.code === 0 && r.j && r.j.decision === 'deny' && r.j.rule === 'policy' && 'level' in r.j && r.j.level === null) || `exit ${r.code}: ${r.out} ${r.err}`;
+  });
   // Git Bash hands HOOK_DENY_LOG=/dev/null to node as nul, and node opens a relative nul as a file of
   // that name in the working directory; the guard reads it as the null device. (A literal /dev/null
   // is mapped too, but not tried here: a guard without the mapping would write C:\dev\null.)

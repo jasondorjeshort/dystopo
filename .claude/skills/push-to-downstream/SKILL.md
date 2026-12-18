@@ -257,7 +257,12 @@ Per project:
    folded path as `Left for this project: <path>: hand-merged, <n> hunks (<m> merged, <t> taken,
    <l> left); review against its rows` and each left hunk as `Left for this project:
    <path>:<line>: base hunk not taken, <FROM7>..<sha7>: <why>`, other hand-merged paths named as
-   the ones to review. The workshop's `runner` makes it with `git -C <path> commit -F <file>`
+   the ones to review. Where the worktree's `.claude/hooks/policy.json` has no `git.refusals`,
+   the body carries `Left for the owner: the guard's level (the update's level step); role keys
+   as set: commit <v>, integrate <v>, push <v>`, each value the `subagents` of `git.commit`,
+   `git.integrate` and `git.push` as `node .claude/hooks/policy.js` prints them in the worktree,
+   so the project's session asks the level with the kept role keys in front of it. The
+   workshop's `runner` makes it with `git -C <path> commit -F <file>`
    only when all three hold: the project's policy, as `node .claude/hooks/policy.js` prints it in the
    worktree, lets a `runner` commit and does not protect `hatchery-update`; the fact sheet records
    no further commit rule; the project's commit hooks pass. Otherwise the update is left staged,

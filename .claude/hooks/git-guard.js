@@ -3181,8 +3181,11 @@ function denialsCli(args) {
 // bash|powershell] (ADR 0039 item 7): the hook's decision for that command, as the named agent (the
 // main session without --agent) in that directory (the current one without --cwd), under the policy
 // the hook would load. Prints { decision: "allow" } or { decision: "deny", rule, test, ..., reason },
-// with passed: the pass lines' fields when a test accepted part of the line; exits 0 either way. It
-// runs only the read-only git (and gh) the rules run, never the command, and writes no log line.
+// with passed: the pass lines' fields when a test accepted part of the line; exits 0 either way. Both
+// carry level: the git.refusals of the policy loaded (balanced where it sets no key), null where the
+// policy is malformed and the guard applies none; an update probes for it to learn that the guard in
+// place reads the level. It runs only the read-only git (and gh) the rules run, never the command,
+// and writes no log line.
 function explainCli(args) {
   const usage = (why) => { process.stderr.write(`git-guard: ${why}\n${DENIALS_USAGE}`); process.exit(2); };
   const command = args[1];
@@ -3202,12 +3205,14 @@ function explainCli(args) {
   }
   const passes = [];
   let verdict;
-  try { verdict = decide(command, dialect, agent, cwd, load(), passes); } catch (e) {
+  const loaded = load();
+  try { verdict = decide(command, dialect, agent, cwd, loaded, passes); } catch (e) {
     process.stderr.write(`git-guard --explain: internal error (${e && e.message ? e.message : String(e)}); the hook would block this command.\n`);
     process.exit(1);
   }
   const out = verdict ? Object.assign({ decision: 'deny' }, verdict.log, { reason: verdict.reason }) : { decision: 'allow' };
   delete out.hash;
+  out.level = loaded.error ? null : loaded.policy.git.refusals;
   if (!verdict && passes.length) out.passed = passes;
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
 }

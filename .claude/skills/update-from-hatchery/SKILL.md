@@ -220,12 +220,20 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    the report as printed; `listing failed` or a block printed `?` means a file was not read, and
    nothing is deleted on its account.
 10. The guard's level (ADR 0039, its contract section 10), only when the project's
-   `.claude/hooks/policy.json` has no `git.refusals`: after the apply, once `node
-   .claude/hooks/policy.js` prints `"refusals"` under `git` (the hooks in place know the key; an
-   older or departing guard rejects it and denies every git command, so until it prints, write
-   nothing and report it). The main session asks the question of the `decant` skill's step "The
-   guard's level" once, in those words, and writes the answer and the role keys of that step's
-   table. Here the project's role keys are its own: any of the three it already sets is shown to
+   `.claude/hooks/policy.json` has no `git.refusals`: after the apply, once the guard in place
+   reads the level. The probe, from the root: `node .claude/hooks/git-guard.js --explain 'git
+   status'`. It passes when all three hold: exit 0, `"decision": "allow"`, and `"level"` one of
+   `"strict"`, `"balanced"`, `"broad"`; a `"level"` field alone is no pass (a malformed policy
+   prints `"level": null`). It asks the guard, not the loader: a guard kept at HEAD under a
+   departure row can load a new `policy.js` that prints the key and still never apply it, and an
+   older guard has no `--explain` or no `level`. When the probe fails, nothing is written, and the
+   report carries one line. Where it printed `"level": null` (a deny, rule `policy`): `git.refusals:
+   not written: the policy does not load (<the reason's parenthesis>)`; the policy is fixed first.
+   Otherwise: `git.refusals: not written: the guard in place does not read the level`, with
+   `(departure row: <the row's path and reason>)` after it where the departure table has a row for
+   `.claude/hooks/git-guard.js`. Once it passes, the main session
+   asks the question of the `decant` skill's step "The guard's level" once, in those words, and
+   writes the answer and the role keys of that step's table. Here the project's role keys are its own: any of the three it already sets is shown to
    the owner beside the row's and kept unless the owner says otherwise. A subagent running this
    update asks nothing and writes nothing, and puts `git.refusals: not set` in its report for the
    coordinator to ask. No answer leaves the key and the role keys as they were, so the project
@@ -234,7 +242,7 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    the base line already is `<sha>`, or the coordinator writing it after a subagent reported
    `git.refusals: not set`), they get a commit of their own from the `runner`, subject `Set
    git.refusals to <level>` (`Set git.refusals to <level> and its role keys` where role keys are
-   written), once the hooks that know the key are in place.
+   written), once the probe passes.
 11. Checks, each must pass or be reported verbatim: `node --version`;
    `node .claude/hooks/usage-gate.js < /dev/null` exits 0; the two lines of pusher check 7 print no
    `FAIL`: `--cap-check` over the docs and
@@ -268,7 +276,8 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
 - The `--report` sections, the actions taken for each, and check results (failures verbatim).
 - What the project should act on: new skills, changed hooks or agreement text, new ADRs to read.
 - The ideas left to the base: the base-line step's lines, and which files were deleted.
-- The level: the level step's answer as written, or `git.refusals: not set` and why.
+- The level: the level step's answer as written, `git.refusals: not set` and why, or the probe's
+  `git.refusals: not written: ...` line.
 - Defects this update showed in a base-owned file, one line and an anchor each: the coordinator
   files each as before, without an offer, titled `For the base: ` unless the project is fixing it
   itself.

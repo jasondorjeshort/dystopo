@@ -128,9 +128,15 @@ ideas, findings and reference. Everything below runs in the new project's clone.
 8. `.claude/settings.json`: keep as is. `.claude/rules/`: keep `docs.md`; add language rules
    later per `docs/hatchery/reference/claude-rules.md`.
 9. The guard's level (ADR 0039, its contract section 10), after the policy of step 5 is written.
-   First `node .claude/hooks/policy.js` must print `"refusals"` under `git`: the hooks in place
-   know the key (an older guard rejects it and denies every git command); if it does not, write
-   nothing and report it. The main session asks the owner once with AskUserQuestion, header
+   First the guard in place must read the level: `node .claude/hooks/git-guard.js --explain 'git
+   status'` passes when all three hold: exit 0, `"decision": "allow"`, and `"level"` one of
+   `"strict"`, `"balanced"`, `"broad"`; a `"level"` field alone is no pass (a malformed policy
+   prints `"level": null`). The probe asks the guard, not the loader, since `policy.js` can print
+   the key while a guard that does not read it ignores it. If it fails, write nothing and report
+   one line: where it printed `"level": null` (a deny, rule `policy`), `git.refusals: not written:
+   the policy does not load (<the reason's parenthesis>)`, and step 5's policy is fixed first;
+   otherwise `git.refusals: not written: the guard in place does not read the level`. The main
+   session asks the owner once with AskUserQuestion, header
    `Safety`, in exactly these words:
 
    ```

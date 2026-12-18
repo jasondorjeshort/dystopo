@@ -263,7 +263,11 @@ main session without `--agent`), in that directory (the current one without `--c
 dialect (`bash` by default), under the policy the hook would load (`HOOK_POLICY_FILE` included):
 `{ "decision": "allow" }`, with `passed` (the pass lines' fields) when a test accepted part of it,
 or `{ "decision": "deny", "rule", ..., "reason" }`, the deny log's fields of that deny without the
-hash, and the reason as the hook gives it. It exits 0 either way, runs only the read-only git (and
+hash, and the reason as the hook gives it. Both carry `level`: the `git.refusals` of the policy
+the hook loaded (`"balanced"` where it sets no key), `null` where the policy is malformed and the
+guard applies none. The update's level step (`update-from-hatchery` skill, which states the pass
+condition) and decant's probe for it to learn that the guard in place reads the level, which
+`policy.js` printing the key does not show. It exits 0 either way, runs only the read-only git (and
 `gh`) the rules run, never the command, and writes no log line; an internal error exits 1 with
 the reason on stderr (the hook would block that command). With an argument the script is one of
 these CLIs and reads no stdin; a bad argument exits 2 with the usage.
