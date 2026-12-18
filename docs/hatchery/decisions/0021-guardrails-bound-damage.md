@@ -1,7 +1,8 @@
 # 0021. Guardrails bound damage, not who may act
 
 Date: 2026-10-21
-Status: accepted
+Status: accepted, superseded in part by 0039
+Superseded in part by [0039](0039-refusals-have-three-outcomes.md), 2026-12-09: item 2's push half (pushes stay the pusher's); 0039 builds item 2's commit half and item 3. Everything else stands.
 
 Record: proposal `../../design/proposals/0021-guardrails-bound-damage.md` and
 `../../design/proposals/0021-critic-review.md` (3 blocking, 8 serious, 9 minor; all resolved).

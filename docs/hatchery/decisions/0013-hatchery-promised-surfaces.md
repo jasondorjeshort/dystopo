@@ -47,6 +47,10 @@ change to what an entry of `privacy.allow` or of the user allow list lifts for a
 whole token, no longer the word without its marker), with its migration; the scan CLI row gains
 the `--message` mode, an addition. The meaning of `privacy.identities` is as 0021 left it. Every
 row below stands.
+Amended 2026-12-14, in the check's text below only: a `deps.paths` pattern whose literal directory
+prefix does not exist is skipped, not failed, in a project (a hatchery remote or a base line, group TP's
+reading), so a project that does not take the workshop skill's scripts passes F1; in the base it still fails; a pattern whose directory exists and matches nothing still fails. Case F17 pins both
+halves. No promised surface changes. Every row below stands.
 
 Record: no proposal; this ADR applies ADR 0012 to the base itself, as its critic review asked
 (objection 6). `proposed` because three of the surfaces are files the owner writes by hand (the
@@ -127,14 +131,16 @@ message) or ADR amendment (architect)`, where `<key>` names the config key at fa
 "reason", "date", "idea" }`: `date` matches `YYYY-MM-DD` and `idea` matches
 `docs/ideas/YYYY-MM-DD-<slug>.md` and names a file that exists; anything else, or a missing
 field, fails the check with `skip entry malformed` as the detail. A config error (unreadable,
-not an object, a key of the wrong type, a path matching no file) fails the check in the same
+not an object, a key of the wrong type, a path matching no file in a directory that exists) fails the check in the same
 line; it never exits 2, so the run goes on and reports the other cases. Cases, each isolated in
 the scratch tree like the post-edit cases: F1 the real config and tree pass; F2 a scratch config
 over a scratch tree whose one file requires `left-pad` fails, and the line carries `lift:`; F3
 the same with a skip entry naming a scratch idea file that exists prints `SKIP` and passes; F4
 the same skip with the idea path absent fails with `skip entry malformed`; F5 a vendored file
 with its licence line fails a budget of 0; F6 a vendored file without an `SPDX-License-Identifier`
-fails within budget. `--only F` selects them, `--only deps` runs F1 alone, `--verbose` lists what
+fails within budget; F17 a pattern whose literal directory prefix (the segments before its first
+wildcard, or its directory when it has none) does not exist is skipped in a project, so the check passes,
+fails in the base, and one whose directory exists but matches nothing fails in both with `matches no file`. `--only F` selects them, `--only deps` runs F1 alone, `--verbose` lists what
 was scanned. Built by a `coder` from this section; Node built-ins only, as the check itself
 requires.
 

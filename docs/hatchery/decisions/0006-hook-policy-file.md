@@ -21,6 +21,8 @@ where a project sets a meter's `finish` above it: an agent type on `usage.finish
 and a grant lifts both. The keys are additions whose defaults keep the old behaviour; the key table and the
 fail-mode table take their rows in place when the code lands. Everything else stands.
 Withdrawn by [0027](0027-wave-lead-withdrawn.md), 2026-11-24: `usage.hold` stops every caller alike; the keys stay, read by nothing.
+Amended by [0039](0039-refusals-have-three-outcomes.md), 2026-12-09, by additions only: one key,
+`git.refusals`; the key table takes its row in place when the code lands.
 
 The key table and "The HOLD override" section are living: they are amended in place as keys and
 formats change, and keep the provenance notes a decision record carries (the projects a key came
@@ -74,6 +76,7 @@ per model seen downstream (task branches, single branch, per-meter thresholds), 
 | `git.branchDelete.branches` | branch patterns | `[]` | `branch -D` and `push --delete` are allowed only for these. |
 | `git.branchDelete.requireMergedPr` | boolean | `false` | Also require a merged pull request on GitHub (`gh`, fails closed). |
 | `git.hooksPath` | path or `null` | `null` | The one value `core.hooksPath` may be set to; `null` allows none. |
+| `git.refusals` | `"broad"`, `"balanced"` or `"strict"` | `"balanced"` | How the guard weighs a refusal: which refusals an agent settles itself, which a judge decides and which go to the owner (ADR 0039, its contract section 1). Asked once at setup by `decant`, `adopt-hatchery` and `update-from-hatchery`; no answer leaves it unset, which reads as balanced. Rule 20 reads it, and no other `git` key, beside another repository's privacy section; a value there other than the three is an error naming that file. |
 | `privacy.allow` | literal strings, case-insensitive; a `*` or `/` is malformed | `["user"]` | Lifts a hit of any class of the privacy scan whose match equals an entry. Non-personal literals only; edited by the owner from the main session (ADR 0018, scan contract section 2). |
 | `privacy.identities` | list of `{ "name", "email" }`, each a non-empty string, the email with one `@` | `[]` | The identities allowed as author, committer or tagger; the first is the repository identity decant and adopt set. Empty turns the `identity` class off with a notice on stderr (ADR 0018). |
 | `usage.hold` / `usage.deny` | percent / percent or `null` | `50` / `null` | No new subagents at `hold`; stop at `deny`, a ceiling no override lifts. `null` means no deny line: HOLD is the only line, and the override can lift it up to and past a saturated meter. `hold` may not exceed a `deny` that is set. |

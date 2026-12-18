@@ -21,7 +21,22 @@
 //             statement keyword: if, elseif, while, until, for, foreach, switch).
 //             Every command may carry: subs (per word index, the text of each $(...) or backtick
 //             substitution in that word, one inside ${...} included), writes (an output redirection to a file other than an
-//             fd, /dev/null, $null or NUL), pipeInto (the command its output is piped into).
+//             fd, /dev/null, $null or NUL), pipeInto (the command its output is piped into),
+//             redirected (any redirection, 2>&1 and the null device included), after (the
+//             operator that ends it: '&&', '||', '|', '&', ';', a newline, or the bracket that
+//             follows it; absent at the end of the text), nested (it stands inside a parenthesis,
+//             a Bash brace group, a PowerShell brace or script block, or a substitution), unsure (per
+//             word index, true for a Bash word written with $'...' or $"...", whose value this reader
+//             does not decode as Bash does). The last four are read by git-guard's tests 2(d) and 2(e)
+//             alone (ADR 0039, contract sections 2(d) and 2(e)). inSubst: it stands inside a
+//             substitution ($(...), backticks, <(...) or one inside ${...}; in PowerShell also a
+//             called group), at any depth; read by git-guard's directory walk and test 2(c).
+//   bareRedirect  true when the text holds a redirection with no command word (> new.txt;), which
+//             the shell performs although no command is listed for it (test 2(d), part 2).
+//   dataOf    per index of data, for a string that is a whole word of a command on its own (one
+//             quoted string, nothing joined to it): { cmd, k, lit }, cmd the command, k the word's
+//             index, lit true when it was single-quoted (Bash '...', PowerShell '...' or @'...'@),
+//             so the shell expanded nothing in it. Read by git-guard's test 2(e) alone (ADR 0039).
 //   data      quoted strings, heredoc / here-string bodies, and words with an escaped space or tab
 //             (sh -c git\ reset). Not code unless a command hands them to a shell; git-guard
 //             decides that.
@@ -101,14 +116,14 @@ function expandable(src, start, dialect, out, stopAtQuote) {
     if (ps && ch === '`' && i + 1 < src.length) { v += src[i + 1]; i += 2; continue; }
     if (ch === '$' && src[i + 1] === '(') {
       const j = matchClose(src, i + 1, dialect);
-      lex(src.slice(i + 2, j), dialect, out);
+      lex(src.slice(i + 2, j), dialect, out, true);
       subs.push(src.slice(i + 2, j));
       v += SUBST; opaque = true; i = j + 1; continue;
     }
     if (!ps && ch === '`') {
       let j = i + 1;
       while (j < src.length && src[j] !== '`') j += src[j] === '\\' ? 2 : 1;
-      lex(src.slice(i + 1, j), dialect, out);
+      lex(src.slice(i + 1, j), dialect, out, true);
       subs.push(src.slice(i + 1, j));
       v += SUBST; opaque = true; i = j + 1; continue;
     }
@@ -118,7 +133,8 @@ function expandable(src, start, dialect, out, stopAtQuote) {
   return { value: v, end: src.length, opaque, subs };
 }
 
-function lex(src, dialect, out) {
+// nested: the text is a substitution's body (every command in it is nested).
+function lex(src, dialect, out, nested) {
   const ps = dialect === 'powershell';
   const n = src.length;
   const fresh = () => ({ words: [], opaque: [], text: '', stdin: [] });
@@ -142,6 +158,11 @@ function lex(src, dialect, out) {
   let subs = []; // the current word's substitution texts
   let escWs = false; // the current word has an escaped space or tab
   let pipeSrc = null; // the command whose output the next command reads
+  // Marks for test 2(d) of ADR 0039 (git-guard, parts 2 and 3).
+  let depth = 0; // open parentheses, Bash group braces and PowerShell braces around the current command
+  let after = null; // the operator that ends the command being ended
+  let unsure = false; // the current word holds $'...' or $"..." (Bash)
+  let whole = null; // { i, lit }: the current word so far is the one quoted string at data index i
 
   const flush = () => {
     if (word === null) return;
@@ -154,8 +175,12 @@ function lex(src, dialect, out) {
       redirect = null;
     } else if (!ps && !quoted && (w === '{' || w === '}')) {
       // Bash group braces: not words of the command they enclose.
+      depth = w === '{' ? depth + 1 : Math.max(0, depth - 1);
     } else {
+      if (depth > 0) cur.nested = true;
       if (subs.length > 0) (cur.subs = cur.subs || [])[cur.words.length] = subs;
+      if (unsure) (cur.unsure = cur.unsure || [])[cur.words.length] = true;
+      if (whole) (out.dataOf = out.dataOf || [])[whole.i] = { cmd: cur, k: cur.words.length, lit: whole.lit };
       // A word with an escaped blank is one word here, and a command line to a shell handed it.
       if (escWs) out.data.push(w);
       cur.words.push(w);
@@ -166,6 +191,8 @@ function lex(src, dialect, out) {
     bare = '';
     subs = [];
     escWs = false;
+    unsure = false;
+    whole = null;
   };
   const end = (at) => {
     flush();
@@ -184,18 +211,25 @@ function lex(src, dialect, out) {
         stmt = true;
       }
       if (pipeSrc) { pipeSrc.pipeInto = cur; pipeSrc = null; }
+      if (nested || depth > 0) cur.nested = true;
+      if (nested) cur.inSubst = true;
+      if (after !== null) cur.after = after;
       out.commands.push(cur);
-    }
+    } else if (cur.redirected) out.bareRedirect = true;
     if (ps) { callNext = false; dotNext = false; midNext = false; group = null; kwNext = false; }
+    after = null;
     cur = fresh();
     if (at !== null) start = at;
   };
-  const add = (s) => { word = (word === null ? '' : word) + s; };
+  const add = (s) => { word = (word === null ? '' : word) + s; whole = null; };
+  // After a quoted string is added: the word is that string alone when it started there.
+  const quotedWord = (started, lit) => { if (started) whole = { i: out.data.length - 1, lit }; };
 
   let i = 0;
   while (i < n) {
     const ch = src[i];
     if (ch === '\n') {
+      after = '\n';
       end(i);
       stmt = false;
       i++;
@@ -223,6 +257,7 @@ function lex(src, dialect, out) {
     if (ch === "'" || (!ps && ch === '$' && src[i + 1] === "'")) {
       // Single quotes are literal; PowerShell doubles a quote to escape it; Bash $'...' takes \'.
       const ansi = ch === '$';
+      if (ansi) unsure = true;
       let j = i + (ansi ? 2 : 1);
       let v = '';
       while (j < n) {
@@ -231,30 +266,33 @@ function lex(src, dialect, out) {
         if (ansi && src[j] === '\\' && j + 1 < n) { v += src[j + 1]; j += 2; continue; }
         v += src[j]; j++;
       }
-      add(v); out.data.push(v); quoted = true; i = j + 1; continue;
+      const started = word === null;
+      add(v); out.data.push(v); quoted = true; i = j + 1; quotedWord(started, !ansi); continue;
     }
     if (ps && ch === '@' && (src[i + 1] === "'" || src[i + 1] === '"') && src[i + 2] === '\n') {
       const q = src[i + 1];
       const close = src.indexOf(`\n${q}@`, i + 2);
       const body = src.slice(i + 3, close < 0 ? n : close);
       const r = q === '"' ? expandable(body, 0, dialect, out, false) : { value: body, opaque: false };
-      add(r.value); out.data.push(r.value); quoted = true; opq = opq || r.opaque;
+      const started = word === null;
+      add(r.value); out.data.push(r.value); quoted = true; opq = opq || r.opaque; quotedWord(started, q === "'");
       i = close < 0 ? n : close + 3; continue;
     }
     if (ch === '"') {
       const r = expandable(src, i + 1, dialect, out, true);
-      add(r.value); out.data.push(r.value); quoted = true; opq = opq || r.opaque; subs.push(...r.subs); i = r.end; continue;
+      const started = word === null;
+      add(r.value); out.data.push(r.value); quoted = true; opq = opq || r.opaque; subs.push(...r.subs); i = r.end; quotedWord(started, false); continue;
     }
     if (ch === '$' && src[i + 1] === '(') {
       const j = matchClose(src, i + 1, dialect);
-      lex(src.slice(i + 2, j), dialect, out);
+      lex(src.slice(i + 2, j), dialect, out, true);
       subs.push(src.slice(i + 2, j));
       add(SUBST); opq = true; i = j + 1; continue;
     }
     if (!ps && ch === '`') {
       let j = i + 1;
       while (j < n && src[j] !== '`') j += src[j] === '\\' ? 2 : 1;
-      lex(src.slice(i + 1, j), dialect, out);
+      lex(src.slice(i + 1, j), dialect, out, true);
       subs.push(src.slice(i + 1, j));
       add(SUBST); opq = true; i = j + 1; continue;
     }
@@ -271,7 +309,7 @@ function lex(src, dialect, out) {
           subs.push(src.slice(k + 1, e));
         }
         if (e < 0) continue;
-        lex(subs[subs.length - 1], dialect, out);
+        lex(subs[subs.length - 1], dialect, out, true);
         k = e;
       }
       add(src.slice(i, j + 1)); opq = true; i = j + 1; continue;
@@ -282,7 +320,7 @@ function lex(src, dialect, out) {
       // The process substitution is the target of a pending redirection (done < <(cmd)): without
       // this the next command's first word was taken as that target (ADR 0035, Deferred).
       redirect = null;
-      lex(src.slice(i + 2, j), dialect, out);
+      lex(src.slice(i + 2, j), dialect, out, true);
       i = j + 1; continue;
     }
     if (ps && skip.has(i)) { i++; continue; }
@@ -300,7 +338,7 @@ function lex(src, dialect, out) {
       const j = matchClose(src, i, dialect);
       const inner = src.slice(i + 1, j).trim();
       if (/^(\$[\w:.[\]{}]+|'[^']*'|"[^"$`]*"|[\w./\\:-]+)$/.test(inner)) { skip.add(j); i++; continue; }
-      lex(inner, dialect, out);
+      lex(inner, dialect, out, true);
       add(SUBST); opq = true; quoted = true;
       group = group === null ? inner : `${group} ${inner}`;
       i = j + 1;
@@ -312,6 +350,7 @@ function lex(src, dialect, out) {
       // (a file, an fd such as the 1 of 2>&1, a heredoc delimiter, or a here-string).
       if (word !== null && /^\d+$/.test(word) && !quoted) word = null;
       flush();
+      cur.redirected = true;
       i += op[1].length;
       if (op[1] === '<<<') redirect = { kind: 'herestring' };
       else if (op[1] === '<<' || op[1] === '<<-') redirect = { kind: 'heredoc', strip: op[1] === '<<-' };
@@ -325,7 +364,10 @@ function lex(src, dialect, out) {
       const opensKw = ps && ch === '(' && ((!stmt && cur.words.length > 0 && KEYWORDS.has(cur.words[0].toLowerCase())) ||
         (kwNext && cur.words.length === 0));
       const before = out.commands.length;
+      after = ch === '&' && src[i + 1] === '&' ? '&&' : ch === '|' && src[i + 1] === '|' ? '||' : ch;
       end(i);
+      if (ch === '(' || (ps && ch === '{')) depth++;
+      else if (ch === ')' || (ps && ch === '}')) depth = Math.max(0, depth - 1);
       if (opensKw) kwNext = true;
       // A pipe, not ||: the next command reads this one's output.
       if (ch === '|' && src[i + 1] !== '|' && src[i - 1] !== '|' && out.commands.length > before) pipeSrc = out.commands[before];
@@ -345,6 +387,7 @@ function lex(src, dialect, out) {
       continue;
     }
     if (ch === '$' && VAR_START[dialect].test(src[i + 1] || '')) opq = true;
+    if (!ps && ch === '$' && src[i + 1] === '"') unsure = true; // a locale string, read here as $ and the text
     if (ps && ch === '@' && word === null && /[A-Za-z_]/.test(src[i + 1] || '')) opq = true; // splatting
     add(ch); bare += ch; i++;
   }

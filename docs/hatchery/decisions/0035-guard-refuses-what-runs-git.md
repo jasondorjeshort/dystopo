@@ -1,10 +1,11 @@
 # 0035. The git-guard refuses what runs git, not what resembles it
 
 Date: 2026-12-07
-Status: accepted, superseded in part by 0036
+Status: accepted, superseded in part by 0036 and 0039
 Superseded in part by [0036](0036-scan-refuses-what-is-personal.md), 2026-12-07: the scan half is
 decided there (the first Deferred entry; the last sentence of item 5, the scan CLI's line in the
 deny log). Everything else stands, the other Deferred entries included.
+Superseded in part by [0039](0039-refusals-have-three-outcomes.md), 2026-12-09: item 3's read-only list and item 5's log fields. Item 1 stands.
 
 Record: a proposal numbered 0035 and its critic review with a re-read (one blocking, nine serious
 and twelve minor objections, all answered, none rejected), kept in the base's workshop. This

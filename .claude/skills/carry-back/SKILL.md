@@ -21,7 +21,7 @@ never PowerShell (its pipe re-encodes a patch). Write every sha literally in `gi
 ## Send (in the project)
 
 The coder runs steps 1 to 3 and 5; the agent the project's `git.commit.subagents` allows runs 4
-and 7 (the `runner` under the base policy, since guard rule 4 denies a coder `git commit`); the
+and 7 (any agent under the base's balanced policy, only the `runner` at strict); the
 pusher runs step 6.
 
 1. `git fetch hatchery`; `git rev-parse hatchery/main` prints `<B>`. Every later command names it.
@@ -81,9 +81,10 @@ pusher runs step 6.
 
      No output and exit 0 passes; each line printed is a refusal (an empty branch exits 1 silently).
 6. Pusher: `git push -u origin carry-back/<slug>` under its own checks. Rule 20 and check 5 scan
-   it under the project's lists; a hit stops the send. The lift is the project owner's
-   (`privacy.allow`, `privacy.identities`, the never and user allow lists, edited from the project's main session after
-   asking the user, ADR 0018), never this skill's. `git.push.branches` must match `carry-back/*`
+   it under the project's lists; a hit stops the send. A hit goes as rule 20's advice groups it:
+   fixed, judged (the `commit` skill's `judge.md`), or the project owner's (`privacy.allow`,
+   `privacy.identities`, the never and user allow lists, edited from the project's main session after
+   asking the user, ADR 0018); never lifted by this skill. `git.push.branches` must match `carry-back/*`
    (the base default `["*"]` does; a project with a narrower list adds it).
 7. The departure row: its `Carry-back` cell becomes `carry-back/<slug> at <sha7>` (the step 4
    commit), on the project's own `main`, in the commit that made the change there or in its next

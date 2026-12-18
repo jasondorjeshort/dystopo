@@ -20,6 +20,7 @@
     "git.push.forceWithLease": {"type":"patterns","default":[]},
     "git.push.mainSession": {"type":"bool","default":true},
     "git.push.subagents": {"type":"who","default":["pusher"]},
+    "git.refusals": {"type":"level","default":"balanced"},
     "privacy.allow": {"type":"literals","default":["user"]},
     "privacy.identities": {"type":"identities","default":[]},
     "update.exclude": {"type":"patterns","default":[]},

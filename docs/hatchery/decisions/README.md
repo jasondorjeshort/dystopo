@@ -26,7 +26,8 @@ Decisions so far:
   Superseded in part by 0016 (the `CLAUDE.md` cap constant; `update.exclude` in the living table)
   and 0017 (the queue index switch is a README line, not a key), and 0021 (the role keys' base
   values; who writes a HOLD grant), 0022 (a session-meter HOLD is waited out) and 0025 (a listed
-  agent type passes HOLD up to a finish line a project sets; withdrawn by 0027).
+  agent type passes HOLD up to a finish line a project sets; withdrawn by 0027). Amended by 0039 (the
+  key `git.refusals`).
 - [0007 Queues, triage and one review](0007-queues-triage-and-one-review.md): `docs/ideas/`
   and `docs/operator/` as delete-when-done queues with triage blocks; a `reviewer` agent and one
   independent review per change; amends ADR 0002 where it names `backlog.md`. Superseded in part
@@ -120,7 +121,8 @@ Decisions so far:
   (the trailer, the noreply recommendation), by 0021 (item 4's identity rules; item 6's pusher),
   by 0035 (item 5's shared line: a push may share its line with read-only git) and by 0036 (item
   3's `email`, `host`, `word` classes, when a `home` hit passes; the `host` lift key).
-  Amended by 0031 (a never file per clone, read beside the machine's list).
+  Amended by 0031 (a never file per clone, read beside the machine's list). Superseded in part by
+  0039 (who lifts a hit).
   [no-check: the script exists once the ADR is implemented]
 - [0019 The carry-back channel](0019-carry-back-channel.md): a sibling sends a base
   change as a `carry-back/<slug>` branch cut from a named `hatchery/main` sha and pushed to its
@@ -150,7 +152,8 @@ Decisions so far:
   own identity, `privacy.identities` lists extras; light (`.md` under `docs/` and `.claude/skills/`)
   and full lanes by `lane.js`, a post-hoc audit by a reviewer; `usage.mode: "warn"` lets the
   coordinator write its own HOLD grant with a reason; narrow allow lines and deny lines on the live
-  hooks. Migration per sibling. Supersedes in part 0006, 0007, 0011, 0013, 0018.
+  hooks. Migration per sibling. Supersedes in part 0006, 0007, 0011, 0013, 0018. Superseded in part
+  by 0039 (item 2's push half; 0039 builds item 2's commit half and item 3).
   [no-check: the script exists once the ADR is implemented]
 - [0022 A session-meter HOLD is waited out](0022-session-meter-hold-is-waited-out.md): a HOLD on the
   session meter alone is waited out with one scheduled wake-up after the reset, after the handoff,
@@ -284,10 +287,12 @@ Decisions so far:
   of the same proposal, which waits for the owner, and git the guard does not read (`bisect
   run`, `submodule foreach`, the dashed form, a line that never spells git). The tests, the
   refusals, the log and the cases in [the sibling](0035-guard-tests.md). Supersedes in part 0018
-  (item 5's shared-line sentence). Superseded in part by 0036 (the deferred scan half).
+  (item 5's shared-line sentence). Superseded in part by 0036 (the deferred scan half) and 0039
+  (item 3's read-only list; item 5's log fields).
 - [0036 The push scan refuses what is personal, not what resembles it](0036-scan-refuses-what-is-personal.md):
   narrower `email`, `host`, `home` and `word` tests, `--message`, the scan's deny-log line; [sibling](0036-scan-tests.md).
   Supersedes in part 0018 (item 3's classes, when a `home` hit passes; the host lift key) and 0035.
+  Superseded in part by 0039 (item 6: a paired identity line also passes).
 - [0037 Skills named by direction, and "downstream"](0037-downstream-skills-by-direction.md):
   `pull-from-downstream` (the queue), `push-to-downstream` (a status pass; a wave on the owner's word, one `hatchery-update`
   branch per project), "a downstream project" for "sibling", the list renamed; [sibling](0037-downstream-contract.md).
@@ -296,3 +301,16 @@ Decisions so far:
   `update-branch-state.js` judges the branch for the status pass, the update and the handoff, in
   one order with an `unread` state; the update looks for the branch in step 1, reads it right after
   the fetch, and reviews a prepared tip before the merge. Supersedes in part 0037.
+- [0039 A git-guard refusal has three outcomes, weighed by a level](0039-refusals-have-three-outcomes.md):
+  refuse (a floor no agent lifts: force push, remote deletion, history rewrite, `--no-verify`, hooks
+  path, aliases, rule 19's tests, a secret, the never list; and route refusals naming who acts),
+  accept by a fact the hook reads (commits by any agent, `fetch` read-only on a push line, `add`,
+  `commit`, `commit-tree` and `tag` beside a push whose clone's hooks path runs the scan, a
+  discarding command only over work at stake, config reads, test config files, identities paired
+  with a remote) or by a fresh `reviewer` judging `email`, `host` and `home` hits, applied by
+  `privacy-scan.js --allow` (a tracked literal, or a machine-local fingerprint) with a binding first
+  verdict and a tripwire in the scan; or ask the owner. A key `git.refusals` (`broad`, `balanced`
+  by default, `strict`) asked once at setup sets how far agents settle refusals; the floor is the
+  same at every level. The tests, files, texts, the level table, migration, cases and build passes
+  in [the sibling](0039-outcomes-contract.md).
+  Supersedes in part 0018, 0021, 0035 and 0036; amends 0006.
