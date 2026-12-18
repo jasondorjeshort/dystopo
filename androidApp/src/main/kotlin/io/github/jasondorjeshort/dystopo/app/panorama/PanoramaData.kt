@@ -15,6 +15,10 @@ import io.github.jasondorjeshort.dystopo.dem.Terrain
 import io.github.jasondorjeshort.dystopo.dem.Viewshed
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.horizon.LayeredSkyline
+import io.github.jasondorjeshort.dystopo.horizon.NameLevel
+import io.github.jasondorjeshort.dystopo.horizon.PanoramaText
+import io.github.jasondorjeshort.dystopo.horizon.PeakRim
+import io.github.jasondorjeshort.dystopo.horizon.SkyNames
 import io.github.jasondorjeshort.dystopo.horizon.SweepPacing
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -105,6 +109,11 @@ object PanoramaData {
         @Volatile var peaksStep: Double? = null
         @Volatile var state: Gnss.HorizonState? = null
 
+        /** T514: the names' layout for this place ([names]), one asked for on the worker, the state carried from the place before (the fix's only). */
+        @Volatile var names: Names? = null
+        @Volatile var namesAsked: NamesInputs? = null
+        @Volatile var carried: SkyNames.State? = null
+
         /** T340: read again now: a map opened or closed since, or the network came back and this read lacked cells or found none. */
         fun stale(now: TerrainRead.Epoch): Boolean =
             pending.isEmpty() && (terrain != null || reason != null) && epoch.stale(now, terrain != null && answered?.complete != false)
@@ -125,7 +134,59 @@ object PanoramaData {
             "pending" to pending.sorted(),
             "peaks" to linkedMapOf("tiles" to peakTiles, "maps" to peakMaps, "read" to found?.size, "candidates" to peaks?.candidates?.size, "testedOnStepDeg" to peaksStep, "ms" to peaks?.ms,
                 "purpose" to namesPurpose?.word, "rangeM" to Math.round(rangeM), "zoom" to namesZoom, "online" to peakOnline?.json()), // T430
+            "names" to names?.let { n -> linkedMapOf("level" to n.inputs.level.key, "names" to n.layout.names.size, "considered" to n.layout.considered, "ms" to n.layout.ms, "carried" to (carried != null)) },
         )
+    }
+
+    // ---- T514: the names' layout ----
+
+    /** T514: what the layout takes from the view: the plot's width (px; the zoom's range follows), px per dp, the level. */
+    data class NamesInputs(val widthPx: Double, val dp: Double, val level: NameLevel = NameLevel.DEFAULT)
+
+    /** T514: a layout made for [peaks] (the place's, by identity) and [inputs]: the names ranked for it and laid out. */
+    class Names(val inputs: NamesInputs, val peaks: HorizonData.Peaks, val ranked: List<io.github.jasondorjeshort.dystopo.horizon.HorizonLabels.Scored>, val layout: SkyNames.Layout)
+
+    /** T514: layouts made since the app started, and the last one's time (ms) (`GET /panorama` `names`). */
+    val layouts = AtomicLong()
+    @Volatile var layoutMs: Double? = null
+        private set
+
+    /**
+     * T514: the names' layout for [p] at [inputs]: the one made when it still answers (the same peaks and inputs), else the
+     * last one while a new one is made on the worker (the view draws again when it lands). Main thread; never blocks. Made
+     * again on a finer step's peaks, the online names landing, a new place (the map's epoch, the range, a fix past the
+     * pacing threshold), the level or the plot's size; each run takes the last layout's state, or the state carried from the
+     * fix's place before.
+     */
+    fun names(p: Place, inputs: NamesInputs): Names? {
+        val pk = p.peaks ?: return p.names
+        val n = p.names
+        if (n != null && n.peaks === pk && n.inputs == inputs) return n
+        if (p.namesAsked != inputs || n?.peaks !== pk) {
+            p.namesAsked = inputs
+            worker.execute { layOut(p, inputs) }
+        }
+        return n
+    }
+
+    private fun layOut(p: Place, inputs: NamesInputs) {
+        try {
+            val pk = p.peaks ?: return
+            val n = p.names
+            if (n != null && n.peaks === pk && n.inputs == inputs) return
+            val prev = n?.layout?.state ?: p.carried
+            val paint = android.graphics.Paint().apply { isAntiAlias = true; textSize = (NAME_DP * inputs.dp).toFloat() }
+            val text = paint.fontMetrics.let { fm -> PanoramaText({ paint.measureText(it).toDouble() }, fm.ascent.toDouble(), fm.descent.toDouble()) }
+            val ranked = SkyNames.rank(PeakRim.labels(pk.all, aloft = pk.horizon.aloft, prev = prev), prev)
+            val layout = SkyNames.layout(ranked, SkyNames.Space.Lens.of(inputs.widthPx), text, inputs.dp, inputs.level, prev)
+            p.names = Names(inputs, pk, ranked, layout)
+            layouts.incrementAndGet()
+            layoutMs = layout.ms
+        } catch (e: Exception) {
+            android.util.Log.w("Dystopo", "panorama names failed", e)
+        } finally {
+            main.post { revision++ }
+        }
     }
 
     private val places = java.util.concurrent.CopyOnWriteArrayList<Place>()
@@ -209,7 +270,7 @@ object PanoramaData {
         val busy = newest != null && newest !== shown && !complete(newest)
         if (newest == null || (!busy && TrackStats.distanceM(newest.lat, newest.lon, lat, lon) > threshold)) {
             if (shown == null || SweepPacing.waitMs(t, lastFixAtMs, intervalMs()) == 0L) {
-                newest = add(Place(lat, lon, rangeM, true))
+                newest = add(Place(lat, lon, rangeM, true).also { it.carried = shown?.names?.layout?.state }) // T514: the names carried while at the fix
                 lastFixAtMs = t
                 fixPlaces.incrementAndGet()
             } else held.incrementAndGet()

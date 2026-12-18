@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "sky-names")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T514
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -1741,3 +1741,17 @@ _f = ui.summit_log_faults(_idx, {**_sum, "rows": [dict(_rows[0], line="4392 m")]
 assert _f[0] == "Columbia Crest's line '4392 m' has no ' · reached '" and _f[-1] == "the climb's line 'Reached Columbia Crest' is not on the Tracks rows", _f
 print("test_android_ui (T507): ok")
 # end T507
+
+# T514: the sky-names step last in the sky half (it cold-starts the debug build); its check of the frames: a layout made
+# again only where a finer step lands, no name lost zooming in; pano_names reads `names.shown` (and the list before T514).
+assert ui.feature_half("sky")[-1] == "sky-names" and "sky-names" in ui.REBOOT_BEFORE_STEPS and "sky-names" not in ui.feature_half("map")
+_sn = [{"label": "a", "layouts": 2, "step": 0.5, "shown": ["X", "Y"]},
+       {"label": "turn", "layouts": 2, "step": 0.5, "shown": ["Y"]},
+       {"label": "in", "layouts": 3, "step": 0.1, "shown": ["Y", "Z"], "zoomIn": True, "lost": []}]
+assert ui.sky_names_faults(_sn) == []
+_f = ui.sky_names_faults(_sn[:2] + [{"label": "in", "layouts": 3, "step": 0.5, "zoomIn": True, "lost": ["Y"]}])
+assert len(_f) == 2 and "no finer step" in _f[0] and "lost ['Y']" in _f[1], _f
+assert ui.pano_names({"names": {"shown": [{"name": "A"}]}}) == [{"name": "A"}] and ui.pano_names({"names": [{"name": "B"}]}) == [{"name": "B"}]
+assert ui.pano_names(None) == [] and ui.pano_names({"names": {}}) == []
+print("test_android_ui (T514): ok")
+# end T514

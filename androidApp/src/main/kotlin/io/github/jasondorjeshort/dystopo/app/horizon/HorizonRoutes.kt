@@ -14,7 +14,9 @@ import java.time.LocalDate
 /**
  * T308: the Horizon view's debug routes (debug builds, behind the loopback token). The satellites layer keeps T307's
  * `/gnss*` routes (`GnssRoutes.kt`).
- * - `GET /horizon`: `open`, `layers` (`satellites`, `peaks`, `sun`: the three synced settings), `gnss` (`held`,
+ * - `GET /horizon`: `open`, `layers` (`satellites`, `peaks`, `sun`: the three synced settings), T514: `names` (the round
+ *   plot's names: `level`, `layouts` made since the app started, `layoutMs` the last one's, `turning`, `turnDeg` the turn
+ *   the layout was made at, `here`, `layoutNames`, `noRoom`, `considered`, `shown` the names last drawn), `gnss` (`held`,
  *   `holders`, `engine`: Satellites off releases the GNSS), `drawn` (what the screen last drew: `landscape`, `squareDp`,
  *   `windowDp`, `fontScale`, `rotationDeg`, `orientation`, `night`, `horizonDrawn`, `satellitesDrawn`, `peaksDrawn`
  *   (the rim's names), `namesDrawn`, `peaksListed`, `hollowDrawn` (T309: the names whose peak is just out of sight), `leadersDrawn` (the names with a leader line),
@@ -266,6 +268,16 @@ object HorizonRoutes {
             "open" to HorizonUi.open, "layers" to layers.json(), "flightTracking" to tracking, "skyRange" to AppSettings.skyRange.key,
             "gnss" to linkedMapOf("held" to Gnss.held, "holders" to Gnss.holders(), "engine" to Gnss.engine),
             "position" to (pos != null), "drawn" to HorizonUi.drawn,
+            // T514: the round plot's names: the level, the layouts made since the app started and the last one's time (ms),
+            // the layout drawn (its turn, whether the plot turns, its names) and the names shown as last drawn.
+            "names" to HorizonData.rimNames.let { n ->
+                linkedMapOf(
+                    "level" to (n?.inputs?.level ?: io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT).key, "layouts" to HorizonData.rimLayouts.get(),
+                    "layoutMs" to HorizonData.rimLayoutMs, "turning" to n?.inputs?.turning, "turnDeg" to n?.inputs?.rotationDeg, "here" to n?.inputs?.here,
+                    "layoutNames" to n?.layout?.names?.map { it.label.name }, "noRoom" to n?.layout?.noRoom, "considered" to n?.layout?.considered,
+                    "shown" to HorizonUi.names.map { it.peak.peak.name },
+                )
+            },
             "positionUsed" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429: the one position the view stands on
             "look" to linkedMapOf( // T408
                 "down" to down, "override" to app.map.onMain { HorizonUi.lookOverride }, "flying" to HorizonUi.flying(),

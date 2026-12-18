@@ -81,10 +81,12 @@ import io.github.jasondorjeshort.dystopo.horizon.LookDown
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.RimBox
 import io.github.jasondorjeshort.dystopo.horizon.RimGeometry
+import io.github.jasondorjeshort.dystopo.horizon.SkyNames
 import io.github.jasondorjeshort.dystopo.horizon.RimPt
 import io.github.jasondorjeshort.dystopo.horizon.TownRim
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import java.time.LocalDate
+import kotlin.math.abs
 import kotlin.math.hypot
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
@@ -145,6 +147,9 @@ object HorizonUi {
      * Compose root, as the map's elements are in `GET /layout`, so the two rectangles compare as they are.
      */
     @Volatile var switchPx: List<Int>? = null
+
+    /** T514: counts the round plot's layouts landed (Compose state: the view draws a new one at once). */
+    var namesLanded by objectStateOf(0)
 
     /** The rim's names as last drawn (the plot's taps read them). */
     @Volatile var names: List<PlacedName> = emptyList()
@@ -256,7 +261,7 @@ object HorizonUi {
 
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before a debug route's thread reads it (T226). */
     fun prepare() {
-        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs
+        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs; namesLanded
         ViewLocationHolder.prepare() // T510
     }
 
@@ -495,7 +500,8 @@ fun HorizonScreen() {
                         },
                         // T309: the names placed by rank and density, the picked peak first (a row of the list may pick one the plot did not name).
                         // T312: the flights' tails and dots, then the names in two passes (peaks as before, flights around them).
-                        over = { g -> drawNames(g, peaks, picked, selected, sunDay?.takeIf { !down }, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty()) },
+                        // T514: the peaks' names from the place's layout (HorizonData.rimNamesFor), upright as the plot turns.
+                        over = { g -> drawNames(g, peaks, picked, selected, sunDay?.takeIf { !down }, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty(), turning = orientation == io.github.jasondorjeshort.dystopo.gnss.SkyPlotOrientation.PHONE, here = !moved) },
                     )
                     // T470: the Settings gear upright in the square's upper right corner (outside the circle), the view's top right.
                     if (!landscape) io.github.jasondorjeshort.dystopo.app.SettingsGear(
@@ -636,32 +642,29 @@ private val SWITCH_GAP = 8.dp
 class PlacedName(val peak: PeakView, val anchor: Offset, val box: androidx.compose.ui.geometry.Rect, val leader: Pair<Offset, Offset>? = null)
 
 /**
- * T309: the rim's names, placed by [HorizonLabels.place] (rank first, the density gap, no name over another, a ring label,
- * an hour label or the sun's arc), each with its triangle at its peak's apparent angle: solid in sight, hollow just out of
- * sight. The picked peak goes first, so a row picked in the list is named too. A name set away from its triangle has a
- * thin leader line to it (the ink at reduced alpha, 1 dp); each name sits on a plate of the sky's colour (T309: the stroke
- * halo before it showed as a ghost "M" where "Mount Rainier" crossed the skyline band's edge).
+ * T309: the rim's names, each with its triangle at its peak's apparent angle: solid in sight, hollow just out of sight.
+ * T514: the peaks' names are the place's layout ([HorizonData.rimNamesFor], [SkyNames]): made once per place on the peaks'
+ * worker, keeping off the ring labels (not the sun's arc or its hour labels, which they draw over), each at a fixed offset
+ * from its triangle, upright as the plot turns ([turning], the Phone orientation: laid out again only past
+ * [SkyNames.TURN_ARC_DEG] of turn, the last layout's names and places kept). The picked peak is drawn on top, at its
+ * layout place or, when the layout has none, at the first free place. The towns and the flights are placed around the
+ * peaks' names as before. A name set away from its triangle has a thin leader line to it (the ink at reduced alpha, 1 dp);
+ * each name sits on a plate of the sky's colour (T309: the stroke halo before it showed as a ghost "M" where "Mount
+ * Rainier" crossed the skyline band's edge).
  */
 private fun DrawScope.drawNames(
     g: PlotGeometry, peaks: HorizonData.Peaks?, picked: PeakView?, selected: String?, sunDay: HorizonData.SunDay?,
     flights: HorizonData.Flights?, pickedFlight: String?, pal: GnssPalette,
     /** T419: the towns ranked ([TownRim.rank]); empty while the layer is off. */
     towns: List<HorizonLabels.Scored> = emptyList(),
+    /** T514: the plot turns with the phone (its names stay upright), and the view stands at the phone's position. */
+    turning: Boolean = false, here: Boolean = true,
 ) {
+    @Suppress("UNUSED_VARIABLE") val landed = HorizonUi.namesLanded // T514: draw again when a layout lands
     val text = android.graphics.Paint().apply { isAntiAlias = true; textSize = 12.dp.toPx(); color = pal.ink.toArgb(); textAlign = android.graphics.Paint.Align.CENTER }
     val rim = RimGeometry(g.c.x.toDouble(), g.c.y.toDouble(), g.radius.toDouble(), g.rotationDeg, density.toDouble(), g.down, g.beyondDeg) // T408: turned over; T424: past the level
-    // What the names keep off: the ring labels (SkyPlot's, 12 dp) and, with the Sun layer, its hour labels (10 dp) and arc.
-    val ringPaint = android.graphics.Paint().apply { textSize = 12.dp.toPx() }
-    val rfm = ringPaint.fontMetrics
-    val blocked = ArrayList<RimBox>()
-    for (el in listOf(0.0) + LookDown.RINGS) {
-        val label = LookDown.ringLabel(el, g.down) // T408: "−30°" looking down, at -30
-        blocked += rim.ringLabel(if (g.down) -el else el, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble())
-    }
-    if (g.beyondDeg > 0) { // T424: the rim's own label
-        val label = LookDown.rimLabel(g.beyondDeg, g.down)
-        blocked += rim.ringLabel(if (g.down) g.beyondDeg else -g.beyondDeg, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble(), RimGeometry.RIM_LABEL_DEG)
-    }
+    // What the towns' and flights' names keep off: the ring labels (SkyPlot's, 12 dp) and, with the Sun layer, its hour labels (10 dp) and arc.
+    val blocked = ArrayList(HorizonData.ringLabels(rim, density.toDouble()))
     val lines = ArrayList<List<RimPt>>()
     sunDay?.let { day ->
         val hourPaint = android.graphics.Paint().apply { textSize = 10.dp.toPx() }
@@ -674,8 +677,21 @@ private fun DrawScope.drawNames(
         lines += day.sun.path.map { rim.at(it.altitudeDeg, it.azimuthDeg) }
     }
     val fm = text.fontMetrics
-    val first = picked?.let { p -> peaks?.scoreOf(p)?.label }
-    // T312: the flights first under everything: their tails and dots; then the names in two passes (HorizonLabels.placeLayers).
+    val measure = { s: String -> text.measureText(s).toDouble() }
+    // T514: the layout, made at the turn the plot had (turning: kept while the plot stays within the arc of it).
+    val last = HorizonData.rimNames?.inputs
+    val turnAt = if (!turning) g.rotationDeg.toDouble() else last?.takeIf { it.turning && abs(((g.rotationDeg - it.rotationDeg) % 360 + 540) % 360 - 180) <= SkyNames.TURN_ARC_DEG }?.rotationDeg
+        ?: Math.round(g.rotationDeg).toDouble()
+    val inputs = HorizonData.RimInputs(rim.cx, rim.cy, rim.radius, density.toDouble(), g.down, g.beyondDeg, turning, turnAt, here)
+    val laid = peaks?.let { HorizonData.rimNamesFor(it, inputs) }
+    val fixed = laid?.layout?.onRim(rim)?.map { (n, m) -> n.at(m, density.toDouble()) }.orEmpty()
+    // The pick: on top, at its layout place, else at the first place clear of the names (as `HorizonLabels.place` puts one).
+    val first = picked?.let { p -> laid?.ranked?.firstOrNull { it.label.ref === p } ?: peaks?.scoreOf(p) }
+    val pickOwn = first?.let { f -> fixed.firstOrNull { it.label.key == f.label.key } }
+    val pickExtra = if (first == null || pickOwn != null) null
+        else HorizonLabels.place(rim, listOf(first), measure, fm.ascent.toDouble(), fm.descent.toDouble(), blocked + fixed.flatMap { listOf(it.box, it.mark) }, lines).firstOrNull()
+    val peakNames = fixed.filter { it !== pickOwn } + listOfNotNull(pickOwn ?: pickExtra)
+    // T312: the flights first under everything: their tails and dots; then the towns and the flights placed around the peaks' names.
     val flightList = flights?.list.orEmpty()
     val flightRanked = HorizonLabels.rank(io.github.jasondorjeshort.dystopo.horizon.HorizonFlights.labels(flightList))
     val firstFlight = flightRanked.firstOrNull { (it.label.ref as io.github.jasondorjeshort.dystopo.horizon.SkyFlight).hex == pickedFlight }?.label
@@ -683,8 +699,8 @@ private fun DrawScope.drawNames(
     val compassPaint = android.graphics.Paint().apply { textSize = (RimGeometry.COMPASS_DP * density).toFloat(); isFakeBoldText = true }
     val cfm = compassPaint.fontMetrics
     val compass = rim.compassBoxes({ compassPaint.measureText(it).toDouble() }, cfm.ascent.toDouble(), cfm.descent.toDouble())
-    val layers = HorizonLabels.placeLayers(
-        rim, peaks?.ranked.orEmpty(), flightRanked, { text.measureText(it).toDouble() }, fm.ascent.toDouble(), fm.descent.toDouble(), blocked, lines, first, firstFlight,
+    val layers = HorizonLabels.layersAround(
+        rim, peakNames, flightRanked, measure, fm.ascent.toDouble(), fm.descent.toDouble(), blocked, lines, firstFlight,
         aircraftBlocked = compass, towns = towns,
     )
     HorizonUi.flightMarks = drawFlightLayer(flightList, layers.aircraft, pickedFlight, text, pal) { el, az -> g.at(el, az) }

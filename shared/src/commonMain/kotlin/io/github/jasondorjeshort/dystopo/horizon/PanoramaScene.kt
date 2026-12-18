@@ -25,13 +25,15 @@ class PanoramaText(val width: (String) -> Double, val ascent: Double, val descen
  * - [level]: the level line (x0, y0, x1, y1) or null when it is off the view.
  * - [tape]: the bearing tape along the top, its ticks and labels (the eight compass points and the degrees between, the
  *   step chosen so no two labels touch).
- * - [names] placed by [HorizonLabels.place] through the lens, kept off [blocked] (the tape, past the view's edges, the
- *   caller's boxes: the zoom buttons' corner and what else stands on the plot) with the forced names (the dominant, the closest, a pick) kept inside [keepIn]; [marks] every
- *   candidate on the view; [leftOut] every candidate not named, with its reason.
+ * - [names]: T514, the place's layout ([SkyNames.layout]) filtered by the frame: a name shows once the zoom has reached its
+ *   least zoom and its mark is on the view, at a fixed offset from its mark (clipped at the view's sides, passing under the
+ *   tape and the caller's boxes); without a layout (devtool's "today"), placed by [HorizonLabels.place] through the lens,
+ *   kept off [blocked] (the tape, past the view's edges, the caller's boxes: the zoom buttons' corner and what else stands
+ *   on the plot) with the forced names kept inside [keepIn]. [marks] every candidate on the view; [leftOut] every
+ *   candidate not named, with its reason. The towns' and the flights' names still keep off [blocked].
  *
  * Built on every frame of a drag: the skylines' directions are computed once ([LayeredSkyline.directions]), the outlines
- * cost a rotation per bin. During a gesture the names are not placed again: [build] with `held` keeps each name's offset
- * from its mark (wave 45's choice (g)).
+ * cost a rotation per bin; the names only filter the layout (T514: no hold through a gesture).
  */
 class PanoramaScene(
     val aim: PanoramaAim,

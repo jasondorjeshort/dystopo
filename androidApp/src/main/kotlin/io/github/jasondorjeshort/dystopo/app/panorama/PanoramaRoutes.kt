@@ -28,7 +28,9 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   top, null off the view), `zoomButtonsPx` (in the Compose root, as `rectPx`)), `drawn` (the
  *   layout, the place line, the layers, the steps wanted; T429: `placeNote`, `position`), `place` (`point`, `placeLine`;
  *   T429: `note`, the line on a coarse or old fix, and `position`, `lat`, `lon`, `provider` of the one position), `range` (`viewRangeKm`),
- *   `names` (each placed: `name`, `x`, `y`, `markX`, `markY`, `dominant`, `distanceKm`, `bearingDeg`, `angleDeg`, `leader`),
+ *   `names` (T514: `level`, `layouts` made since the app started, `layoutMs` the last one's, `layout` the place's
+ *   (`names`, `considered`, `noRoom`, `ms`, `carried`: the state came from the fix's place before, `keys`) and `shown`, each
+ *   name on the frame: `name`, `x`, `y`, `markX`, `markY`, `dominant`, `distanceKm`, `bearingDeg`, `angleDeg`, `leader`, `box`),
  *   `leftOut` (`name`, `reason`: `behind the viewer`, `off the view`, `no room`), `dominant` and `closest` (the candidates'),
  *   `tape` (`tickStepDeg`, `labelStepDeg`, `labels`), `work` (the place's terrain: `tiles`, `bytes`, `network` (T340: the
  *   online source gave cells), `ms`, `demPacks`, T340's merged read: `text`, `maps`, `online`, `complete`, `cells`,
@@ -443,15 +445,22 @@ object PanoramaRoutes {
             ),
             "range" to linkedMapOf("viewRangeKm" to AppSettings.viewRangeKm),
             "selected" to HorizonUi.selected,
-            "names" to scene?.names?.map { n ->
-                val p = n.placed
-                linkedMapOf(
-                    "name" to p.label.name, "x" to r1(p.x), "y" to r1(p.y), "markX" to r1(n.markX), "markY" to r1(n.markY),
-                    "dominant" to p.label.dominant, "distanceKm" to r1(p.label.distanceM / 1000), "bearingDeg" to r1(p.label.bearingDeg),
-                    "angleDeg" to r2(p.label.angleDeg), "leader" to (p.leader != null),
-                    "box" to listOf(p.box.left, p.box.top, p.box.right, p.box.bottom).map { r1(it) },
-                )
-            },
+            // T514: the names: the level, the layouts made since the app started, the last one's time (ms), the place's layout
+            // and the names shown on the frame (each placed as before).
+            "names" to linkedMapOf(
+                "level" to (place?.names?.inputs?.level ?: io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT).key,
+                "layouts" to PanoramaData.layouts.get(), "layoutMs" to PanoramaData.layoutMs,
+                "layout" to place?.names?.let { n -> linkedMapOf("names" to n.layout.names.size, "considered" to n.layout.considered, "noRoom" to n.layout.noRoom, "ms" to n.layout.ms, "carried" to (place.carried != null), "keys" to n.layout.keys) },
+                "shown" to scene?.names?.map { n ->
+                    val p = n.placed
+                    linkedMapOf(
+                        "name" to p.label.name, "x" to r1(p.x), "y" to r1(p.y), "markX" to r1(n.markX), "markY" to r1(n.markY),
+                        "dominant" to p.label.dominant, "distanceKm" to r1(p.label.distanceM / 1000), "bearingDeg" to r1(p.label.bearingDeg),
+                        "angleDeg" to r2(p.label.angleDeg), "leader" to (p.leader != null),
+                        "box" to listOf(p.box.left, p.box.top, p.box.right, p.box.bottom).map { r1(it) },
+                    )
+                },
+            ),
             "leftOut" to scene?.leftOut?.map { l -> linkedMapOf("name" to l.label.name, "reason" to l.reason, "distanceKm" to r1(l.label.distanceM / 1000)) },
             "dominant" to ranked.firstOrNull { it.label.dominant }?.label?.name,
             "closest" to ranked.minByOrNull { it.label.distanceM }?.label?.name,

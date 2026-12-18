@@ -71,13 +71,14 @@ import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaAim
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaScene
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaText
+import io.github.jasondorjeshort.dystopo.horizon.SkyNames
 import io.github.jasondorjeshort.dystopo.maplibre.NightColors
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** The names' and the tape's text sizes, dp (devtool `panorama` draws at the same). */
-private const val NAME_DP = 12f
+/** The names' and the tape's text sizes, dp (devtool `panorama` draws at the same). T514: the names' also the layout's, made on the worker ([PanoramaData.names]); dp, so the font scale moves neither. */
+internal const val NAME_DP = 12f
 private const val TAPE_TEXT_DP = 10f
 
 /** A colour of the style's terrain and paper tokens, turned for night as the map's style turns them. */
@@ -107,8 +108,8 @@ class PanoramaTints(night: Boolean) {
 /**
  * T326: the lens plot (wave 45's choices (c), (d), (f) and (g)): the [PanoramaScene] T324 builds for the aim
  * ([PanoramaUi.aim]) over the finest skyline swept so far ([PanoramaData.Place.finest]): the layers far to near, the level
- * line, the bearing tape, the peaks' triangles and names (placed by [HorizonLabels.place] through the lens; during a drag or
- * a pinch each keeps its offset from its mark, placed again when the gesture ends). A tap on a name picks its peak as on
+ * line, the bearing tape, the peaks' triangles and names (T514: the place's layout, [PanoramaData.names], filtered by the
+ * frame: each name fixed against the terrain from its least zoom). A tap on a name picks its peak as on
  * the round plot. A horizontal drag turns without end, a vertical drag tilts, a pinch and the two buttons zoom, all through
  * [PanoramaAim]. The node says the place line, the bearing and the field of view, and carries the actions turn left, turn
  * right, look up and look down. A line stands where the plot is while nothing is ready.
@@ -174,18 +175,19 @@ fun PanoramaPlot(
 
     val aim = PanoramaUi.aim
     val sky = work?.finest
-    val gesturing = PanoramaUi.gesturing
     // T351: every overlay's box (the buttons, the lines, the edge arrow, the switch; PanoramaOverlays' rule, placed by the
-    // screen's LensOverlays) is one the names keep off; the first frame has none yet, the next has them.
+    // screen's LensOverlays) is one the towns' and the flights' names keep off; T514: the peaks' names no longer do (they
+    // stand fixed against the terrain, clipped at the sides and passing under the tape and the buttons).
     val overlays = PanoramaUi.overlays?.takeIf { abs(it.free.right - wPx) < 1 }
     val keepOff = overlays?.keepOff.orEmpty()
-    // T330 (choice (c)): while the followed attitude moves the names keep their offsets, as in a drag; placed when it rests.
-    val holding = gesturing || (aim?.follow == true && PanoramaFollow.moving)
-    val scene = remember(aim, wPx, hPx, sky, ranked, picked, holding, keepOff) {
+    // T514: the names' layout for the place, made on the worker; a frame only filters it (no hold through a gesture).
+    val names = work?.let { PanoramaData.names(it, PanoramaData.NamesInputs(wPx, d)) }
+    val shownRanked = names?.ranked ?: ranked
+    val scene = remember(aim, wPx, hPx, sky, shownRanked, picked, keepOff, names) {
         if (aim == null || sky == null || wPx <= 0 || hPx <= 0) null else {
             val t0 = System.nanoTime()
-            val held = if (holding) PanoramaUi.scene?.takeIf { it.lens.width == wPx && it.lens.height == hPx }?.names else null
-            val s = PanoramaScene.build(aim, wPx, hPx, d, sky, ranked, nameText, tapeText, keepOff, picked = picked, held = held)
+            // Before the place's first layout lands no peak is named (the marks stand).
+            val s = PanoramaScene.build(aim, wPx, hPx, d, sky, shownRanked, nameText, tapeText, keepOff, picked = picked, layout = names?.layout ?: SkyNames.Layout.NONE)
             PanoramaUi.sceneBuilt(s, (System.nanoTime() - t0) / 1e6)
             s
         }

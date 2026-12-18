@@ -209,6 +209,11 @@ object SkyNames {
         fun onRim(g: RimGeometry): List<Pair<Name, RimPt>> = names.map { n -> n to g.at(n.label.angleDeg, n.label.bearingDeg) }
 
         val keys: List<String> get() = names.map { it.label.key }
+
+        companion object {
+            /** No names (a view whose place has no layout yet: the marks stand, nothing is named). */
+            val NONE = Layout(NameLevel.DEFAULT, emptyList(), State(), 0, 0, 0.0, Space.Lens(1.0, 1.0))
+        }
     }
 
     // ---- Places ----
