@@ -54,9 +54,9 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
      Where the worktree's directory is gone, the second line is the owner's `git worktree
      prune`; print it, run it never, and stop.
    - `merged` whose tip is the commit this run merged, or the one its brief names as just merged:
-     print its `Left for` lines (`git log -1 --format=%b <tip>`), run step 9's checks live, make
-     step 11's offer, and go on from the new base line. The merge brought what `origin` held when
-     the worktree was cut, as a pull would.
+     print its `Left for` lines (`git log -1 --format=%b <tip>`), take step 9's level, run step
+     10's checks live, make step 12's offer, and go on from the new base line. The merge brought
+     what `origin` held when the worktree was cut, as a pull would.
    - Any other `merged`, or `stale`: print both lines and go on; no agent runs the `for the
      owner:` command, and a stale branch is never merged.
    - `prepared`: its tip is an `Update from Hatchery` commit whose base line is ahead of the
@@ -160,14 +160,30 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    ```
 
    `git rm` each file whose line ends `filed <sha7> (untriaged)`, and no other: the base has filed
-   it, and the deletion rides in step 10's commit. `filed` is the whole `Base-idea:`
+   it, and the deletion rides in step 11's commit. `filed` is the whole `Base-idea:`
    line found as written in a commit of the base's history up to `<sha>`, compared as a string and
    never as a pattern. A line that ends `named in <path>)` is kept while that record names the file
    (a departure row's `Carry-back` cell, ADR 0019, would otherwise point at nothing); it goes at
    the first update after the record stops naming it. Every line that is not a deletion goes in
    the report as printed; `listing failed` or a block printed `?` means a file was not read, and
    nothing is deleted on its account.
-9. Checks, each must pass or be reported verbatim: `node --version`;
+9. The guard's level (ADR 0039, its contract section 10), only when the project's
+   `.claude/hooks/policy.json` has no `git.refusals`: after the apply, once `node
+   .claude/hooks/policy.js` prints `"refusals"` under `git` (the hooks in place know the key; an
+   older or departing guard rejects it and denies every git command, so until it prints, write
+   nothing and report it). The main session asks the question of the `decant` skill's step "The
+   guard's level" once, in those words, and writes the answer and the role keys of that step's
+   table. Here the project's role keys are its own: any of the three it already sets is shown to
+   the owner beside the row's and kept unless the owner says otherwise. A subagent running this
+   update asks nothing and writes nothing, and puts `git.refusals: not set` in its report for the
+   coordinator to ask. No answer leaves the key and the role keys as they were, so the project
+   keeps the role keys, or `policy.js`'s defaults, it had. The key and the role keys ride in step
+   11's commit. Where no step-11 commit follows (the merged path of step 2, step 3 stopping because
+   the base line already is `<sha>`, or the coordinator writing it after a subagent reported
+   `git.refusals: not set`), they get a commit of their own from the `runner`, subject `Set
+   git.refusals to <level>` (`Set git.refusals to <level> and its role keys` where role keys are
+   written), once the hooks that know the key are in place.
+10. Checks, each must pass or be reported verbatim: `node --version`;
    `node .claude/hooks/usage-gate.js < /dev/null` exits 0; the two lines of pusher check 7 print no
    `FAIL`: `--cap-check` over the docs and
    `node .claude/hooks/policy.js --claude-check` (their `WARN` lines are sizes and stale map lines:
@@ -177,17 +193,17 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    schedules; a file over a size guideline gets `.claude/skills/handoff/size.md`); every `.claude/skills/*/SKILL.md` and
    `.claude/agents/*.md` starts with frontmatter; `.claude/settings.json` parses and keeps the
    project's hook entries; the project's test and lint commands, if it defines them.
-10. Commit from the agent policy allows (the `runner` below HOLD, the main session at any level),
+11. Commit from the agent policy allows (the `runner` below HOLD, the main session at any level),
    subject `Update from Hatchery <FROM7>..<sha7>`, body the incoming list. Do not push; pushing
    goes through the `commit` skill's Pushing section.
-11. The brainstorm offer (`brainstorm` skill, "After an update from the base"), once step 10's
+12. The brainstorm offer (`brainstorm` skill, "After an update from the base"), once step 11's
    commit exists: every update ends in one, at HOLD too and never at STOP, and it does not count as
    the session's prompted offer.
-   Whoever ran steps 1 to 10 lists up to nine candidates, one line and an anchor each, each marked
+   Whoever ran steps 1 to 11 lists up to nine candidates, one line and an anchor each, each marked
    `base` (a friction or a gap in a base-owned file that this update showed) or `project` (what the
    incoming changes suggest for the project's own rules, policy, skills and docs); a subagent puts
    them in its report, since only the coordinator can ask the owner. A defect is not a candidate:
-   it is filed as before. An update that stopped before step 10 makes no offer.
+   it is filed as before. An update that stopped before step 11 makes no offer.
 
 ## Report
 
@@ -196,11 +212,12 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
 - The `--report` sections, the actions taken for each, and check results (failures verbatim).
 - What the project should act on: new skills, changed hooks or agreement text, new ADRs to read.
 - The ideas left to the base: step 8's lines, and which files were deleted.
+- The level: step 9's answer as written, or `git.refusals: not set` and why.
 - Defects this update showed in a base-owned file, one line and an anchor each: the coordinator
   files each as before, without an offer, titled `For the base: ` unless the project is fixing it
   itself.
 - Up to nine candidates for the offer, one line and an anchor each, marked `base` or `project`
-  (step 11). The coordinator makes the offer in the turn in which it reports this update to the
+  (step 12). The coordinator makes the offer in the turn in which it reports this update to the
   owner.
 
 ## Rules

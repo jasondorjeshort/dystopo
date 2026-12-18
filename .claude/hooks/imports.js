@@ -14,7 +14,12 @@
 //     but its own imports are not.
 // A target outside the repository root (~/..., an absolute path, a ../ that climbs above the root)
 // is returned with outside: true and is never stat'ed, read or followed: the checks are about the
-// tree, and a file outside it is the user's.
+// tree, and a file outside it is the user's. A backslash is a separator on every host (Windows
+// reads it as one), so .claude\..\..\x climbs and is outside while docs\x.md is docs/x.md in the
+// tree. Also outside: on every host, a target with a ':' in any segment (a drive or a stream); on
+// Windows only, a target with a device-name segment (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM1-9,
+// LPT1-9 and COM/LPT with a superscript 1-3, any extension, any case), which elsewhere is an
+// ordinary file.
 // The sentinel procedure in the agreement-loading reference entry checks this against the loader;
 // a mismatch is a fix here.
 //
@@ -102,14 +107,22 @@ function parse(text) {
   return found;
 }
 
+// A Windows device name as a path segment, with any extension and in any case (on some Windows
+// versions nul.md is NUL), COM and LPT with superscript 1 to 3 included. Read on Windows only.
+const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(\..*)?$/i;
+
+const WIN = process.platform === 'win32';
+
 // The target of token imported from file (repo-relative): { target, outside }.
 function targetOf(file, token) {
   if (token.startsWith('~') || token.startsWith('/') || token.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(token)) {
     return { target: token.replace(/\\/g, '/'), outside: true };
   }
-  const rel = path.posix.normalize(path.posix.join(path.posix.dirname(file), token));
+  const rel = path.posix.normalize(path.posix.join(path.posix.dirname(file), token.replace(/\\/g, '/')));
   if (rel === '..' || rel.startsWith('../')) return { target: rel, outside: true };
-  return { target: rel.replace(/^\.\//, ''), outside: false };
+  const target = rel.replace(/^\.\//, '');
+  if (target.split('/').some((s) => s.includes(':') || (WIN && DEVICE.test(s)))) return { target, outside: true };
+  return { target, outside: false };
 }
 
 const absOf = (root, target) => path.join(root, ...target.split('/'));

@@ -1,7 +1,8 @@
 # 0036. The push scan refuses what is personal, not what resembles it
 
 Date: 2026-12-07
-Status: accepted
+Status: accepted, superseded in part by 0039
+Superseded in part by [0039](0039-refusals-have-three-outcomes.md), 2026-12-09: item 6's sentence that a listed identity is the only pass. Everything else stands.
 
 Record: a proposal numbered 0035 and its critic review, kept in the base's workshop. This record
 takes that proposal's scan half, which [ADR 0035](0035-guard-refuses-what-runs-git.md) deferred

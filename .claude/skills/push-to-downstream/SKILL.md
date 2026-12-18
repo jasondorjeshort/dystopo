@@ -222,7 +222,7 @@ Per project:
    and carries the fact sheet; the agent opens the files the sheet names before anything else.
 2. `git -C <dir> worktree add <path> -b hatchery-update <T>`, the sha written out. For a
    `prepared` branch no worktree is added: the update runs again in the one that is there.
-3. The update's steps 1 to 9 in the worktree (the `update-from-hatchery` skill, the text at
+3. The update's steps 1 to 10 in the worktree (the `update-from-hatchery` skill, the text at
    `<sha>`), every command after `cd <path> &&` in one Bash call. `S` of its step 2 must be
    `<sha>`, else stop: the base moved. Its `FROM` is the base line the worktree holds, so a second
    wave takes only what the base added since the first. The branch holds only what is committed on
@@ -241,7 +241,7 @@ Per project:
    for this project:` line naming the base's hunks). Then the `runner` commits the stop as `WIP:
    update from Hatchery <FROM7>..<sha7>, stopped at step <n>`, the base line unset, the `Left for`
    lines in its body.
-6. Step 10's commit, subject as the update says; body: the incoming list, then one line per item,
+6. Step 11's commit, subject as the update says; body: the incoming list, then one line per item,
    `Left for the owner: <what>` and `Left for this project: <what>`, hand-merged paths named as the
    ones to review. The workshop's `runner` makes it with `git -C <path> commit -F <file>` only when
    all three hold: the project's policy, as `node .claude/hooks/policy.js` prints it in the
@@ -253,7 +253,7 @@ Per project:
 7. After a commit: the project's own scan over that one commit, in the worktree, the sha written
    out: `cd <path> && node .claude/hooks/privacy-scan.js --no-remote <sha40> ^<sha40>^`; a hit is
    a report line, not a lift. The project's test command where a bare worktree can run it, else
-   `not run here: <reason>`. Step 11's offer is the merging session's: candidates marked `base` and
+   `not run here: <reason>`. Step 12's offer is the merging session's: candidates marked `base` and
    defects go in the agent's report to the workshop's coordinator, who files them as ordinary
    ideas there.
 

@@ -12,6 +12,12 @@ Superseded in part by 0030 (`0030-startup-context.md`), 2026-12-04: the 40 and 1
 last line counts `FAIL` lines only; check 7's handoff-total line is gone (the total is a `WARN` of
 `--claude-check`). The procedure, the structure lines and the parser stand.
 
+Amended 2026-12-15, in the Checks' outside-target sentence only: a backslash is a path separator
+on every host, so a token that climbs with it is outside and one that stays in the tree is the
+forward-slash target, counted and checked; a target with a `:` in any segment is outside on every
+host, and one with a Windows device-name segment on Windows only (`imports.js`, cases IM14 to
+IM18, CL22). No promised surface changes.
+
 ## Preconditions (step 1)
 
 - A clean tree: `git status --porcelain` empty. `git apply --3way` refuses a base-owned file with
@@ -152,7 +158,10 @@ and outside a fenced block, its token running to the next whitespace with a trai
 `;`, `:` or `)` stripped (the sentinel procedure in the reference entry settles the token rule
 against the loader; the parser follows the loader). Every check below counts over every file the
 chain reaches at any of the four hops, not over `CLAUDE.md` alone. An import whose target is
-outside the repository root (`../x`, `~/x`, an absolute path) is marked by the parser, never read,
+outside the repository root (`../x`, `~/x`, an absolute path; a backslash is a separator on every
+host, so `a\..\..\x` climbs and `docs\x.md` is `docs/x.md` in the tree; on every host also a
+target with a `:` in any segment, and on Windows a target with a device-name segment such as
+`nul.md`, `COM1.txt` or `CONIN$`, any extension or case) is marked by the parser, never read,
 not counted toward the 190 and never a `FAIL`: a project may keep a personal home import, and the
 cap measures only what the repository ships; `--claude-check` lists such imports in one info line
 (`info: <n> imports outside the repository, not counted: <paths>`). Lines, exit 1 on any `FAIL`

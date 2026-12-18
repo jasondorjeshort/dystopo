@@ -36,7 +36,9 @@ TAIL_LINES = 25
 FAIL_LINES = 30
 # T496: a file's ceiling. The hook tests took 583 s (T493), 665 s (T496, a loaded PC), 742 s and 941 s (T491, inside
 # `gradlew check` beside two other lanes); 900 s failed the last. 1800 s is about twice the worst of them.
-TIMEOUT_S = 1800
+# The base update to ec46b51 brought the hook tests to about 2050 s and 1980 s on a loaded PC, so 3600 s is again
+# about twice the worst.
+TIMEOUT_S = 3600
 
 
 def have(program):

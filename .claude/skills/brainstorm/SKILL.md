@@ -130,7 +130,7 @@ Guidance: it never refuses; an offer below it states its reason.
 ## After an update from the base
 
 In a tree with a base line (`^Hatchery base: ` in `docs/design/decisions/`), every update that
-reaches its commit (`update-from-hatchery` skill, step 10) ends in an offer. Hatchery itself has no
+reaches its commit (`update-from-hatchery` skill, step 11) ends in an offer. Hatchery itself has no
 base line and never runs the update, so this section never applies there. An update that stopped
 before its commit makes no offer. The procedure above holds, with these differences:
 

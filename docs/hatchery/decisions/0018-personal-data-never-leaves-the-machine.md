@@ -1,7 +1,8 @@
 # 0018. Personal data never leaves the machine: one scan, three callers, roles in committed text
 
 Date: 2026-10-17
-Status: accepted, superseded in part by 0020, 0021, 0035 and 0036
+Status: accepted, superseded in part by 0020, 0021, 0035, 0036 and 0039
+Superseded in part by [0039](0039-refusals-have-three-outcomes.md), 2026-12-09: who lifts a hit (a judged lift, by level). Everything else stands.
 Amended by [0031](0031-template-and-workshop.md), 2026-12-05, by additions only: a never file per
 clone, `privacy-never.txt` in the repository's common git directory, read beside the machine's list.
 
