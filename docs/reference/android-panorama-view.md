@@ -1,6 +1,6 @@
 ---
-verified: 2026-12-14
-source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497)
+verified: 2026-12-18
+source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497, T514)
 ---
 
 # The Panorama view
@@ -55,8 +55,9 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   then 15.4 about 5 s after the turn (the compass at rest reads 14.6). No setting (ADR 0044: one practice asked for).
   `GET /panorama` `orientation` (`holding`, `requested`, `previous`, `displayRotationDeg`).
 - **The overlays** (T351; `shared/.../horizon/PanoramaOverlays.kt`, the pure rule, and `PanoramaOverlaysTest`; hosted by
-  `app/panorama/PanoramaLens.kt`'s `LensOverlays`): each overlay is a box placed by one rule, and the scene's names keep
-  off every box (the edge arrow's included: T331's follow-up). The tape along the top; at the upper right "Layers" and
+  `app/panorama/PanoramaLens.kt`'s `LensOverlays`): each overlay is a box placed by one rule; the towns' and the
+  flights' names keep off every box (the edge arrow's included: T331's follow-up), the peaks' names no longer do (T514,
+  The names below: they pass under the overlays). The tape along the top; at the upper right "Layers" and
   "List view" side by side (one above the other when they do not fit); at the upper left a column of the place line with
   "Back to here" (at a chosen point only; at the fix the lens shows no place line, the plot's spoken label still starts
   with it), a picked peak's line with "View from here" and the weak-compass line, beside the upper right buttons while
@@ -95,8 +96,8 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
 - **The plot** (`PanoramaPlot.kt`) draws T324's scene: the skylines at 3, 10 and 30 km and the view range far to near,
   each tinted from the style's tokens between the paper's line tone and the hillshade's shadow (night by the map's night
   colours), the sky from the paper's light at the level to a cool tone overhead, the level line dashed, the bearing tape
-  on a plate along the top, the candidates' small triangles and the names placed by `HorizonLabels.place` through the
-  lens (T437: each triangle's base on its mark, and a peak in sight marked on the drawn skyline as the Horizon view marks
+  on a plate along the top, the candidates' small triangles and the names of the place's layout (T514, The names below;
+  T437: each triangle's base on its mark, and a peak in sight marked on the drawn skyline as the Horizon view marks
   it, `Viewshed.snapMarks`, against the view range's skyline at the finest step swept; `android-horizon-view.md` › the
   peaks; the skylines' march refines each crest it stepped over, `RayMarch.refine`; T468: a shared top goes to the peak
   standing at the ground's distance, a peak behind the ridge is hidden, no mark stands above the drawn line, and a leader
@@ -108,10 +109,45 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   "Working out the skyline...": T340).
 - **Steering** (choice d): a horizontal drag turns without end, a vertical drag tilts (45 degrees below the level to
   straight up), a pinch and the "Zoom in" and "Zoom out" buttons (48 dp, `PanoramaScene.zoomButtons`) zoom from 100 to 10
-  degrees, and "1x" (T500, below) zooms to the camera's arc, all through `PanoramaAim`; during a drag or a pinch each name keeps its offset from its mark and the names are
-  placed again when it ends (choice g). The plot's node says "Panorama from: <place line>; Facing <compass> <bearing>°,
+  degrees, and "1x" (T500, below) zooms to the camera's arc, all through `PanoramaAim`. T514: the peaks' names need no
+  hold through a gesture (a frame only filters the layout); the towns' and the flights' keep their offsets during a drag
+  or a pinch and are placed again when it ends (choice g). The plot's node says "Panorama from: <place line>; Facing <compass> <bearing>°,
   <field of view>° across; Peaks: ..." and carries four actions: Turn left and Turn right (half the field of view), Look
   up and Look down (10 degrees).
+
+## The names (T514)
+
+The peaks' names stand fixed against the terrain: made once per place, a frame only shows them (the idea of 2026-12-02,
+the finding `docs/findings/2026-12-07-sky-view-names-churn-on-pan-and-a-stable-rule.md`, Been et al.'s active ranges).
+Code: `shared/.../horizon/SkyNames.kt` (`SkyNamesTest`), `PeakRim`'s candidates, the place's layout in
+`PanoramaData.names`; devtool `sky-names` replays it (`devtool-commands.md`).
+
+- **Once per place, on the view's worker** (`dystopo-panorama`), over the whole circle: the candidates held with a margin
+  (in at 60 m hidden, kept to 90 m), an absolute score (apparent relief at slant distance, prominence, clearance, slant
+  distance) kept within 0.4 of the last, the dominant kept unless beaten by 20 m, then a greedy pass in the last layout's
+  order gives each name a fixed place round its mark (today's six: four steps above with a leader, the two sides) and the
+  least zoom from which it clears every earlier name and mark (a 1 dp margin between plates, a 12 dp gap to earlier marks) in local
+  angles (bearing across times the cosine of the angle up, the angle up), held 4 degrees by 1 minus the cosine of the
+  bearing apart for the lens's bend. Made again on a finer step's peaks, the online names landing, a new place (the
+  map's epoch, the range, the fix past the pacing threshold), the level or the plot's width; each run takes the last
+  layout's state (at the fix the state of the place drawn before is carried; a chosen point starts afresh). A name the
+  last layout had no room for stays out while its score holds (not on the turning round plot); one it had stays a quarter past the narrowest view.
+- **A frame only filters**: a name shows once the field of view is narrow enough (its least zoom) and its mark is on the
+  view, at a fixed offset from its mark: no collision test per frame and no hold through a gesture, so a turn, a drag, a
+  zoom or the phone's attitude moves no name against its mark. Names are clipped by the view's sides and pass under the
+  tape, the buttons and the plates (the owner, 2026-12-08); the towns' and the flights' names still keep off them and are
+  placed around the fixed peak names. A picked peak is drawn on top, at its layout place, else at the first place clear of
+  its own mark (it may overlap another name; the collision margin is the layout's 1 dp). Before the place's first layout
+  lands (a few to a hundred milliseconds) the marks stand unnamed. The names are drawn 12 dp, so the font scale changes
+  neither the names nor the layout.
+- **Levels** (a layout parameter, Normal until the setting comes): Fewer shows Normal's names with a score of 4 or more
+  and the dominant; More lays out a second pass after Normal's that may move a Normal name to a stacked place (two more
+  steps up, side rows one and two up) where it shows from a wider view, and adds names Normal had no room for there. The
+  levels nest on every frame by construction (`SkyNamesTest`).
+- **Roll**: the layout is unrolled; rolled, the names keep their places and stay upright, and may overlap (devtool
+  `sky-names` counts them).
+- `GET /panorama` `names` (`level`, `layouts`, `layoutMs`, `layout`, `shown`: `android-debug-routes.md`). The
+  `features-sky` step `sky-names` drives it.
 
 ## The other layers, the target and the edge arrow (T327)
 
@@ -122,7 +158,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   projection) and the feed's credit in the plot's lower left. The order, bottom up: the ground, the sun, the satellites,
   the flights, the peaks' marks and names, the tape. The flights' names are the second pass of `placeLayers` against the
   peaks' names as placed (kept off their boxes, marks and leaders; the closest not forced), so no peak name moves for a
-  flight's; during a drag, a pinch or a turn they keep their offsets as the peaks' do. T419: the towns and cities
+  flight's; during a drag, a pinch or a turn they keep their offsets. T419: the towns and cities
   (`android-horizon-view.md` › Towns and cities) are a pass between, `HorizonLabels.placeAround` against the scene's
   peak names (`placeTownNames`; at most six, none forced, held during a gesture), their squares and italic names on the
   card's plate; the flights then keep off the towns' names too. The holds are the Horizon view's:

@@ -1,6 +1,6 @@
 ---
-verified: 2026-12-15
-source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit; T468; T499 aloft west of the summit; T510 the current view on the map); moved from android-app.md in T308
+verified: 2026-12-18
+source: observed on an API 35 emulator at Paradise in the Rainier pack (T307, T308, T312 with T311's replay, T317 at the summit; T468; T499 aloft west of the summit; T510 the current view on the map; T514 the stable names); moved from android-app.md in T308
 ---
 [length: reference; one section per layer or mode of the Horizon view, each read on its own from the headings]
 
@@ -153,7 +153,18 @@ the candidates within 5 km), the elevation in the candidates' range), +10 for th
 inward along the radius, and beside it either side along the rim) where its box touches no name, leader line, ring
 label, hour label or the sun's arc, and only where no name already placed
 stands within the density gap in bearing (`4° × sqrt(nLocal / 5)`, at least 2°, nLocal the candidates within ±15°). A name set more than 10 dp from its triangle gets a thin leader line to it (the ink at reduced alpha, 1 dp; T468: from the
-triangle's tip), which crosses no other name. A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
+triangle's tip), which crosses no other name. **T514 replaces that ranking and placing for the peaks** (the towns' and
+the flights' keep it, placed around the peaks' names): the names are the Panorama's stable rule
+(`android-panorama-view.md` › The names; `SkyNames`, the same candidates and score) laid out once per place on the
+plot's one scale, on the peaks' worker (`dystopo-horizon-peaks`, `HorizonData.rimNamesFor`): a name keeps 12 dp from
+earlier marks in px (not by bearing, so looking down a peak below and a rim peak on one bearing are both named) and off
+the ring labels; the sun's arc and its hour labels are no longer kept off (the names draw over them). In the Phone
+orientation the plot turns under upright names: a layout is tested at every turn within 30 degrees of the turn it was
+made at (`SkyNames.TURN_ARC_DEG`) and made again past that, the last layout's names and places kept (a name the ring
+labels kept out at one turn may come back at the next); the last eight layouts are kept, so turning back to a turn or to
+North up shows the names laid out there, and a new layout starts from the state of the same orientation's. The state is carried
+from one horizon to the next while the view stands at the phone's position, dropped at a chosen point. `GET /horizon`
+`names` (`level`, `layouts`, `layoutMs`, `turning`, `turnDeg`, `here`, `layoutNames`, `noRoom`, `considered`, `shown`). A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
 8.5 dp tall). T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline; the owner: "peak display should be lined
 up with the topo, ignoring their listed elevation"): the mark of a peak in sight is on the drawn skyline
 (`Viewshed.snapMarks`), at its highest local top within max(0.3°, the bearing 300 m subtends) of the peak, else on the line

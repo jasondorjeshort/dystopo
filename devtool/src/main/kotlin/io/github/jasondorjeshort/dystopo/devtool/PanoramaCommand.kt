@@ -35,6 +35,8 @@ import io.github.jasondorjeshort.dystopo.horizon.PanoramaSweep
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaText
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.RimBox
+import io.github.jasondorjeshort.dystopo.horizon.NameLevel
+import io.github.jasondorjeshort.dystopo.horizon.SkyNames
 import io.github.jasondorjeshort.dystopo.png.TerrariumPngDecoder
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
@@ -167,7 +169,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
             timings.time("peaks.read") { Viewshed.readPeaks({ tz, tx, ty -> synchronized(reader) { reader.tile(tz, tx, ty) } }, lat, lon, rangeM, z) }
         } else emptyList()
         val views = timings.time("peaks.test") { PanoramaRender.peakViews(terrain, skyline, found) }
-        val ranked = HorizonLabels.rank(PeakRim.labels(views))
+        val ranked = SkyNames.rank(PeakRim.labels(views)) // T514: the stable rule's score
         val centre = bearing ?: PanoramaRender.defaultBearing(skyline, ranked)
         val opening = PanoramaAim.opening(w, h, centre, fovDeg)
         val t = tilt ?: opening.tiltDeg
@@ -236,7 +238,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                 linkedMapOf("name" to targetName, "elevationDeg" to el, "bearingDeg" to az, "onView" to (a == null),
                     "side" to a?.side?.word, "degrees" to a?.let { r1(it.degrees) }, "x" to a?.let { r1(it.x) }, "y" to a?.let { r1(it.y) }, "line" to a?.text)
             },
-            "sceneMs" to linkedMapOf("builds" to cost.builds, "placed" to r2(cost.placedMs), "held" to r2(cost.heldMs)),
+            "sceneMs" to linkedMapOf("builds" to cost.builds, "frame" to r2(cost.frameMs), "layout" to drawn.layout?.let { r2(it.ms) }),
             "terrainLayers" to terrain.layers.map { l -> linkedMapOf("zoom" to l.window.zoom, "width" to l.window.width, "height" to l.window.height, "cellM" to r1(l.window.cellSizeMeters)) },
             "output" to outFile.path,
             "timingsMs" to timings.ms,
@@ -385,7 +387,9 @@ object PanoramaRender {
     /** The image, the [scene] it was drawn from, the text boxes drawn (where a golden compares loosely), the target's [arrow]; [rebuild] builds the scene again (for its cost). */
     class Drawn(
         val image: BufferedImage, val scene: PanoramaScene, val textBoxes: List<RimBox>, val arrow: OffViewArrow?,
-        val rebuild: (held: Boolean) -> PanoramaScene,
+        val rebuild: () -> PanoramaScene,
+        /** T514: the names' layout the scene filters (null: T324's placing, `--rule today`). */
+        val layout: SkyNames.Layout? = null,
     ) {
         val placed: List<HorizonLabels.Placed> get() = scene.names.map { it.placed }
     }
@@ -401,19 +405,16 @@ object PanoramaRender {
         (a.red + (b.red - a.red) * t).roundToInt(), (a.green + (b.green - a.green) * t).roundToInt(), (a.blue + (b.blue - a.blue) * t).roundToInt(),
     )
 
-    private fun text(fm: FontMetrics) = PanoramaText({ fm.stringWidth(it).toDouble() }, -fm.ascent.toDouble(), fm.descent.toDouble())
+    fun text(fm: FontMetrics) = PanoramaText({ fm.stringWidth(it).toDouble() }, -fm.ascent.toDouble(), fm.descent.toDouble())
 
-    /** The scene's build time: [builds] builds with the names placed and as many with them held (a drag's frames). */
-    class Cost(val builds: Int, val placedMs: Double, val heldMs: Double)
+    /** The scene's build time over [builds] builds (T514: a frame filters the layout; no names held during a gesture). */
+    class Cost(val builds: Int, val frameMs: Double)
 
     fun sceneCost(d: Drawn, builds: Int = 30): Cost {
-        repeat(5) { d.rebuild(false); d.rebuild(true) }
-        fun time(held: Boolean): Double {
-            val t0 = System.nanoTime()
-            repeat(builds) { d.rebuild(held) }
-            return (System.nanoTime() - t0) / 1e6 / builds
-        }
-        return Cost(builds, time(false), time(true))
+        repeat(5) { d.rebuild() }
+        val t0 = System.nanoTime()
+        repeat(builds) { d.rebuild() }
+        return Cost(builds, (System.nanoTime() - t0) / 1e6 / builds)
     }
 
     /**
@@ -423,6 +424,8 @@ object PanoramaRender {
     fun draw(
         aim: PanoramaAim, width: Double, height: Double, dp: Double, skyline: LayeredSkyline, ranked: List<HorizonLabels.Scored>,
         target: Triple<String, Double, Double>? = null,
+        /** T514: the stable rule ([SkyNames]) at [level]; false: T324's placing per frame (`sky-names`' "today"). */
+        stable: Boolean = true, level: NameLevel = NameLevel.DEFAULT,
     ): Drawn {
         val w = width.roundToInt()
         val h = height.roundToInt()
@@ -435,10 +438,9 @@ object PanoramaRender {
         val nameText = text(g.getFontMetrics(nameFont))
         val tapeText = text(g.getFontMetrics(tapeFont))
         val zoomCorner = PanoramaScene.zoomCorner(width, height, dp)
-        val scene = PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner))
-        val rebuild = { held: Boolean ->
-            PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner), held = if (held) scene.names else null)
-        }
+        val layout = if (stable) SkyNames.layout(ranked, SkyNames.Space.Lens.of(width), nameText, dp, level) else null
+        val scene = PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner), layout = layout)
+        val rebuild = { PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner), layout = layout) }
         val lens = scene.lens
         val text = ArrayList<RimBox>()
 
@@ -587,7 +589,7 @@ object PanoramaRender {
             }
         }
         g.dispose()
-        return Drawn(image, scene, text, arrow, rebuild)
+        return Drawn(image, scene, text, arrow, rebuild, layout)
     }
 
     /** T437: a peak's triangle standing on its mark ([x], [y]: the middle of its base), as the phone draws it. */

@@ -37,6 +37,8 @@ data class HorizonLabel(
     val promM: Double? = null,
     val dominant: Boolean = false,
     val ref: Any? = null,
+    /** T514: what stays the same from one layout to the next ([SkyNames]): a peak's name and node ([SkyNames.key]); the name when none is given. */
+    val key: String = name,
 ) {
     val outOfSight: Boolean get() = clearanceDeg < 0
 }
@@ -296,6 +298,19 @@ object HorizonLabels {
         aircraftBlocked: List<RimBox> = emptyList(), towns: List<Scored> = emptyList(), townCap: Int = TownRim.MAX_NAMED,
     ): Layers {
         val p = place(g, peaks, width, ascent, descent, blocked, lines, firstPeak)
+        return layersAround(g, p, aircraft, width, ascent, descent, blocked, lines, firstAircraft, aircraftBlocked, towns, townCap)
+    }
+
+    /**
+     * T514: [placeLayers]' second and third passes around peak names placed already ([peaks]: the round plot's layout,
+     * [SkyNames]): the towns around them, then the aircraft around both.
+     */
+    fun layersAround(
+        g: LabelProjection, peaks: List<Placed>, aircraft: List<Scored>, width: (String) -> Double, ascent: Double, descent: Double,
+        blocked: List<RimBox> = emptyList(), lines: List<List<RimPt>> = emptyList(), firstAircraft: HorizonLabel? = null,
+        aircraftBlocked: List<RimBox> = emptyList(), towns: List<Scored> = emptyList(), townCap: Int = TownRim.MAX_NAMED,
+    ): Layers {
+        val p = peaks
         val t = placeAround(g, p, towns, width, ascent, descent, blocked + aircraftBlocked, lines, townCap)
         if (aircraft.isEmpty()) return Layers(p, emptyList(), t)
         val before = p + t

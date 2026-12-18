@@ -180,13 +180,29 @@ class PanoramaSceneTest {
         assertEquals(PanoramaScene.REASON_BEHIND, left["Behind"])
         assertEquals(PanoramaScene.REASON_OFF_VIEW, left["Beside"])
         assertEquals(2, s.marks.size)
-        // Held through a drag: each name keeps its offset from its mark.
+    }
+
+    @Test
+    fun t514WithALayoutAFrameOnlyFiltersAndANameKeepsItsOffsetThroughADrag() {
+        val aim = PanoramaAim(90.0, 0.0, 60.0)
+        val lens = aim.lens(w, h, dp)
+        val peaks = (0 until 8).map { i ->
+            val (el, az) = lens.ray(60.0 + i * 55.0, h / 2 + (i % 3) * 15)
+            HorizonLabel("Peak $i", LabelKind.PEAK, az, el, 5000.0 + i * 300, 1.0, 2000.0 + i * 10, key = "p$i")
+        }
+        val ranked = SkyNames.rank(peaks)
+        val layout = SkyNames.layout(ranked, SkyNames.Space.Lens.of(w), text, dp)
+        val s = PanoramaScene.build(aim, w, h, dp, skyline, ranked, text, text, listOf(RimBox(0.0, 0.0, w, h)), layout = layout)
+        assertTrue(s.names.isNotEmpty())
+        // The peaks' names keep off no box: the whole view given as one still shows them.
         val turned = aim.drag(-40.0, 0.0, w)
-        val held = PanoramaScene.build(turned, w, h, dp, skyline, ranked, text, text, held = s.names)
-        val before = names.getValue("Closest")
-        val after = held.names.first { it.label.name == "Closest" }
-        assertTrue(kotlin.math.abs((after.placed.x - after.markX) - (before.placed.x - before.markX)) < 1e-9)
-        assertTrue(after.markX < before.markX - 30, "the mark moved left with the drag")
+        val t = PanoramaScene.build(turned, w, h, dp, skyline, ranked, text, text, layout = layout)
+        for (n in s.names) {
+            val m = t.names.firstOrNull { it.label.key == n.label.key } ?: continue
+            assertEquals(n.placed.x - n.markX, m.placed.x - m.markX, 1e-6)
+            assertEquals(n.placed.y - n.markY, m.placed.y - m.markY, 1e-6)
+        }
+        assertTrue(t.names.any { a -> s.names.any { it.label.key == a.label.key } }, "a name on both frames")
     }
 
     @Test

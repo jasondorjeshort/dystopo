@@ -249,6 +249,12 @@ class Run:
                 "screenshots": [s["png"] for s in self.steps if s.get("png")]}
 
 
+def pano_names(pa):
+    """T514: the names a `GET /panorama` answer shows on its frame (`names.shown`; before T514 `names` was the list)."""
+    n = (pa or {}).get("names")
+    return (n.get("shown") or []) if isinstance(n, dict) else (n or [])
+
+
 def fail(msg, **kw):
     return {"ok": False, "error": msg, **kw}
 
@@ -3667,8 +3673,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T497; T500; T510
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "sky-names")  # T497; T500; T510; T514
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3677,7 +3683,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4001,6 +4007,7 @@ def part_features(args):
                      ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
                      ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
                      ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
+                     ("sky-names", lambda: sky_names_step(dev, args)),  # T514: the sky half
                      ("nav-drive-time", lambda: nav_drive_time_step(dev, args)),  # T516: the routes half
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
                      ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
@@ -6758,7 +6765,7 @@ def peaks_tiles_step(dev, args):
             work = ((pano or {}).get("work") or {}).get("peaks") or {}
             out["panorama"] = {"maps": work.get("maps"), "tiles": work.get("tiles"), "read": work.get("read"),
                                "candidates": work.get("candidates"), "ms": work.get("ms"), "peaksLine": (pano or {}).get("peaksLine"),
-                               "names": [x.get("name") for x in (pano or {}).get("names") or []]}
+                               "names": [x.get("name") for x in pano_names(pano)]}
             if (work.get("maps") or [])[:1] != [TILE_AREA_NAME] or not work.get("read"):
                 errors.append(f"the Panorama's peaks do not come from the area: {out['panorama']}")
             time.sleep(1.5)
@@ -7294,7 +7301,7 @@ def peaks_viewed_step(dev, args):
             srv.call("POST", "/horizon/switch?to=panorama")
             _, pa = srv.call("GET", "/panorama?wait=120000", timeout=200)
             w = (pa or {}).get("work") or {}
-            out["panorama"] = {"text": (w.get("terrain") or {}).get("text"), "reason": w.get("reason"), "names": [x.get("name") for x in (pa or {}).get("names") or []],
+            out["panorama"] = {"text": (w.get("terrain") or {}).get("text"), "reason": w.get("reason"), "names": [x.get("name") for x in pano_names(pa)],
                                "peaks": w.get("peaks")}
             if "viewed earlier" not in str(out["panorama"]["text"] or "") or not out["panorama"]["names"]:
                 errors.append(f"the Panorama draws no terrain or names from the map viewed earlier: {out['panorama']}")
@@ -7778,7 +7785,7 @@ def sky_agree_step(dev, args):
                 for fov in (30, 15, 8):
                     srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
                     _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
-                    named = [n.get("name") for n in (pa or {}).get("names") or []]
+                    named = [n.get("name") for n in pano_names(pa)]
                     if p.get("name") in named:
                         break
                 if p.get("name") in named:
@@ -7802,7 +7809,7 @@ def sky_agree_step(dev, args):
                         if p is not None:
                             srv.call("POST", f"/panorama?bearing={p.get('bearingDeg')}&tilt=0&fov={fov}")
                         _, pa = _get_again(srv, "/panorama?wait=60000", timeout=120)
-                        lens_far = [n.get("name") for n in (pa or {}).get("names") or [] if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
+                        lens_far = [n.get("name") for n in pano_names(pa) if (n.get("distanceKm") or 0) * 1000 > SKY_AGREE_FAR_M]
                         both = [n for n in lens_far if n in listed]
                         aimed = p and {"name": p.get("name"), "bearingDeg": p.get("bearingDeg"), "fov": fov}
                         if both or p is None:
@@ -10037,7 +10044,7 @@ def panorama_camera_step(dev, args):
         wait_bd(lambda b: b.get("bound"), 10)
         p = pano()
         rect = (p.get("plot") or {}).get("rectPx") or [0, 0, w, h]
-        boxes = [n.get("box") for n in p.get("names") or [] if n.get("box")]
+        boxes = [n.get("box") for n in pano_names(p) if n.get("box")]
         spot = None
         for fy in (0.85, 0.75, 0.65, 0.55):
             for fx in (0.5, 0.35, 0.65):
@@ -13370,6 +13377,338 @@ def summit_log_step(dev, args):
     png = out["frames"].get("summit-log")
     return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
 # end T507
+
+
+# T514
+# --- features-sky: stable peak names in the sky views ----------------------------------------------------------------------
+SKY_NAMES_AIM = (350.0, 5.0)  # toward Mount Rainier from Paradise, 5 degrees up
+
+
+def sky_names_faults(rows):
+    """T514, pure (test_android_ui.py): the faults of the sky-names step's frames, in the order taken. Each row: `label`,
+    `layouts` (`names.layouts`), `step` (the peaks' `testedOnStepDeg`), `fov`, `shown` (names on the frame) and `lost` (names
+    shown on the row before whose mark stands on this one's view, `leftOut` `no room`), and for a zoom-in row `zoomIn` true.
+    A layout made again needs a finer step landing between the two rows; a name is never lost zooming in. A list of strings."""
+    faults = []
+    for a, b in zip(rows, rows[1:]):
+        if (b.get("layouts") or 0) > (a.get("layouts") or 0) and b.get("step") == a.get("step"):
+            faults.append(f"{b.get('label')}: laid out again ({a.get('layouts')} to {b.get('layouts')}) with no finer step")
+        if b.get("zoomIn") and b.get("lost"):
+            faults.append(f"{b.get('label')}: zooming in lost {b.get('lost')}")
+    return faults
+
+
+SKY_NAMES_TOWNS_AT = (45.9343, 6.8378)  # Le Brevent, a public summit above Chamonix (the Mont Blanc pair)
+
+
+def sky_names_step(dev, args):
+    """T514: on the debug build at Paradise (the fix there, Drag, the Sun pinned, Satellites off), the Panorama toward Mount
+    Rainier: once the place's layout stands (`names.layout`), a full turn (twelve aims 30 degrees apart, then a drag across
+    the plot), a zoom from 100 degrees to 10 by the button and back to 100, each frame's `names` read: the layouts made
+    (`names.layouts`) change only where a finer sweep step lands, no name shown before is lost zooming in, and the names
+    shown at the first aim are shown again there after the turn and the zoom (frames `sky-names-panorama-before`,
+    `sky-names-panorama-after`). A name brought under the zoom buttons by turning and tilting the aim (`sky-names-under-button`:
+    its box overlaps the button's, drawn under it). The
+    round plot North up (`sky-names-round-before`), turned by a simulated heading in its Phone orientation through 0 to 90
+    degrees (`sky-names-round-phone`: the names upright, `names.layouts` made again at most once a 30 degree arc), and back
+    (`sky-names-round-after`: the same names and places as before the turn, the layouts kept). Follow phone on a simulated
+    attitude with the camera on (`sky-names-camera`), turned 20 degrees and rolled -15 to 20 (`sky-names-camera-rolled`):
+    every name keeps its offset from its mark and the first aim's names come back. Last, the towns: the Mont Blanc pair
+    pushed and the fix on Le Brevent, the Panorama aimed at Chamonix names the town beside the peaks (`sky-names-town`).
+    Always after: the camera, the attitude, the heading and the pins let go, the steering, the orientation and the layers as
+    found, the device's location back, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the names through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    before = {}
+    rows = []
+
+    def pano(wait=0):
+        _, j = _get_again(srv, f"/panorama?wait={wait}" if wait else "/panorama", timeout=max(60, wait // 1000 + 60))
+        return j or {}
+
+    def shot(name):
+        out["frames"][name] = dev.screencap(name)[0]
+
+    def row(label, p, prev=None, zoom_in=False):
+        n = p.get("names") or {}
+        shown = [x.get("name") for x in n.get("shown") or []]
+        no_room = {x.get("name") for x in p.get("leftOut") or [] if x.get("reason") == "no room"}
+        r = {"label": label, "layouts": n.get("layouts"), "step": (((p.get("work") or {}).get("peaks") or {}).get("testedOnStepDeg")),
+             "fov": round((p.get("aim") or {}).get("fovDeg") or 0, 1), "bearing": round((p.get("aim") or {}).get("bearingDeg") or 0, 1),
+             "shown": shown, "zoomIn": zoom_in, "lost": sorted(x for x in (prev or {}).get("shown", []) if x in no_room) if zoom_in else []}
+        rows.append(r)
+        return r
+
+    def settle(timeout=90):
+        """The place's layout once the sweeps asked for are done and no layout lands for 3 s."""
+        deadline = time.time() + timeout
+        last, since = None, time.time()
+        p = pano(120000)
+        while time.time() < deadline:
+            p = pano()
+            n = p.get("names") or {}
+            key = (n.get("layouts"), ((p.get("work") or {}).get("peaks") or {}).get("testedOnStepDeg"), tuple((p.get("work") or {}).get("pending") or []))
+            if n.get("layout") and not (p.get("work") or {}).get("pending") and key == last and time.time() - since >= 3:
+                return p
+            if key != last:
+                last, since = key, time.time()
+            time.sleep(0.5)
+        return p
+
+    try:
+        time.sleep(3)
+        _, st = srv.call("GET", "/settings")
+        st = st or {}
+        for k in ("panoramaSteering", "horizonSatellites", "skyPlot", "horizonTowns"):
+            before[k] = st.get(k)
+        srv.call("POST", f"/location?lat={lat}&lon={lon}&accuracy=5&provider=gps")
+        srv.call("POST", "/settings?panoramaSteering=drag&horizonSatellites=0&panoramaCamera=0&skyPlot=north&horizonTowns=1")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        b0, t0_ = SKY_NAMES_AIM
+        srv.call("POST", f"/panorama?sunAt={CAMERA_SUN_AT}&bearing={b0}&tilt={t0_}&fov=60")
+        p = settle(180)
+        first = row("opening", p)
+        out["layout"] = (p.get("names") or {}).get("layout")
+        out["layoutMs"] = (p.get("names") or {}).get("layoutMs")
+        if not out["layout"] or not first["shown"]:
+            errors.append(f"no layout or no names at the opening: {p.get('names')}")
+        shot("sky-names-panorama-before")
+        # A full turn: twelve aims, then a drag across the plot (one gesture).
+        turn = []
+        for k in range(1, 13):
+            srv.call("POST", f"/panorama?bearing={(b0 + 30 * k) % 360}&tilt={t0_}")
+            time.sleep(0.6)
+            r = row(f"turn {30 * k}", pano())
+            turn.append(len(r["shown"]))
+        w_px = ((p.get("plot") or {}).get("widthPx")) or 1000
+        srv.call("POST", f"/panorama?drag={-int(w_px * 0.8)},0&steps=40")
+        time.sleep(0.8)
+        row("drag", pano())
+        srv.call("POST", f"/panorama?bearing={b0}&tilt={t0_}")
+        time.sleep(0.6)
+        back = row("turned back", pano())
+        out["turn"] = {"namesPerAim": turn, "opening": first["shown"], "back": back["shown"]}
+        # The zoom: 100 degrees to 10 by the button, and back out.
+        srv.call("POST", f"/panorama?bearing={b0}&tilt={t0_}&fov=100")
+        time.sleep(0.8)
+        prev = row("fov 100", pano())
+        zin, zout = [], []
+        for _ in range(30):
+            srv.call("POST", "/panorama?zoom=in")
+            time.sleep(0.7)
+            prev = row("zoom in", pano(), prev, zoom_in=True)
+            zin.append((prev["fov"], len(prev["shown"])))
+            if prev["fov"] <= 10.05:
+                break
+        p = settle(120)  # the finer step the zoom asked for lands here
+        prev = row("zoomed in, settled", p, prev, zoom_in=True)
+        for _ in range(30):
+            srv.call("POST", "/panorama?zoom=out")
+            time.sleep(0.7)
+            prev = row("zoom out", pano())
+            zout.append((prev["fov"], len(prev["shown"])))
+            if prev["fov"] >= 99.95:
+                break
+        out["zoom"] = {"in": zin, "out": zout}
+        srv.call("POST", f"/panorama?bearing={b0}&tilt={t0_}&fov=60")
+        time.sleep(0.8)
+        after = row("after", settle(60))
+        shot("sky-names-panorama-after")
+        missing = [x for x in first["shown"] if x not in after["shown"]]
+        if missing:
+            errors.append(f"names shown at the opening and gone at the same aim after the turn and the zoom: {missing}")
+        out["after"] = after["shown"]
+        errors.extend(sky_names_faults(rows))
+        out["rows"] = [{k: r[k] for k in ("label", "layouts", "step", "fov", "bearing")} | {"shown": len(r["shown"])} for r in rows]
+        # A name under the zoom buttons: the aim turned and tilted so the first name's box lands on Zoom in.
+        p = pano()
+        boxes = (p.get("overlays") or {}).get("boxes") or {}
+        rect = (p.get("plot") or {}).get("rectPx") or [0, 0, 0, 0]
+        zi = boxes.get("zoomIn")
+        shown = (p.get("names") or {}).get("shown") or []
+        aim = p.get("aim") or {}
+        if zi and shown:
+            n0 = shown[0]
+            hit, tries = None, []
+            for _ in range(5):  # the lens bends: move the aim by the name's offset from the button and look again
+                aim = p.get("aim") or {}
+                cur = next((n for n in (p.get("names") or {}).get("shown") or [] if n.get("name") == n0.get("name")), None)
+                if not cur or not zi:
+                    break
+                k = (w_px / 2) / math.tan(math.radians(aim.get("fovDeg", 60) / 2)) * math.pi / 180  # px per degree at the centre
+                cx, cy = (zi[0] + zi[2]) / 2 - rect[0], (zi[1] + zi[3]) / 2 - rect[1]
+                nx, ny = (cur["box"][0] + cur["box"][2]) / 2, (cur["box"][1] + cur["box"][3]) / 2
+                tries.append([round(nx), round(ny)])
+                if abs(cx - nx) < 20 and abs(cy - ny) < 20:
+                    break
+                srv.call("POST", f"/panorama?bearing={(aim['bearingDeg'] - (cx - nx) / k) % 360:.2f}&tilt={aim['tiltDeg'] + (cy - ny) / k:.2f}")
+                time.sleep(1.0)
+                p = pano()
+                boxes = (p.get("overlays") or {}).get("boxes") or {}
+                zi = boxes.get("zoomIn")
+            for n in (p.get("names") or {}).get("shown") or []:
+                b = [n["box"][0] + rect[0], n["box"][1] + rect[1], n["box"][2] + rect[0], n["box"][3] + rect[1]]
+                for key, o in boxes.items():
+                    if o and b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3]:
+                        hit = hit or {"name": n.get("name"), "under": key}
+            out["underButton"] = {"hit": hit, "zoomInPx": zi, "tries": tries}
+            shot("sky-names-under-button")
+            if not hit:
+                errors.append(f"no name passes under the overlays after the aim was moved to put {n0.get('name')} under Zoom in: {tries}")
+        # The round plot: North up, then Phone orientation turned by a simulated heading, then back.
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
+        time.sleep(2)
+        _, h = _get_again(srv, "/horizon?wait=120000", timeout=200)
+        for _ in range(20):
+            if ((h or {}).get("names") or {}).get("shown"):
+                break
+            time.sleep(0.5)
+            _, h = _get_again(srv, "/horizon")
+        hn = (h or {}).get("names") or {}
+        out["round"] = {"north": {"layouts": hn.get("layouts"), "shown": hn.get("shown"), "places": hn.get("places"), "layoutMs": hn.get("layoutMs")}}
+        shot("sky-names-round-before")
+        srv.call("POST", "/settings?skyPlot=phone")
+        turns = []
+        for deg in range(0, 100, 10):
+            srv.call("POST", f"/camera/heading?deg={deg}")
+            time.sleep(0.8)
+            _, h = _get_again(srv, "/horizon")
+            n = (h or {}).get("names") or {}
+            turns.append({"deg": deg, "layouts": n.get("layouts"), "turnDeg": n.get("turnDeg"), "shown": len(n.get("shown") or [])})
+            if deg == 40:
+                shot("sky-names-round-phone")
+        out["round"]["phone"] = turns
+        made = (turns[-1]["layouts"] or 0) - (turns[0]["layouts"] or 0)
+        if made > 4:
+            errors.append(f"the round plot was laid out {made} times turning 90 degrees (at most one per 30 degree arc)")
+        if not any(t["shown"] for t in turns):
+            errors.append(f"no names on the round plot in its Phone orientation: {turns}")
+        elif min(t["shown"] for t in turns) < max(t["shown"] for t in turns) - 2:
+            errors.append(f"the round plot's names fall as it turns in its Phone orientation: {turns}")
+        srv.call("POST", "/settings?skyPlot=north")
+        srv.call("POST", "/camera/heading?deg=")
+        time.sleep(1.0)
+        _, h = _get_again(srv, "/horizon")
+        out["round"]["after"] = ((h or {}).get("names") or {}).get("shown")
+        out["round"]["afterPlaces"] = ((h or {}).get("names") or {}).get("places")
+        # Back North up after the turn: the names and places laid out North up before (the layouts kept, T514).
+        if sorted(out["round"]["after"] or []) != sorted(out["round"]["north"]["shown"] or []) or out["round"]["afterPlaces"] != out["round"]["north"]["places"]:
+            errors.append(f"the round plot back North up differs from before the turn: {out['round']['north']['shown']} {out['round']['north']['places']} "
+                          f"then {out['round']['after']} {out['round']['afterPlaces']}")
+        shot("sky-names-round-after")
+        # Follow phone with the camera on.
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        srv.call("POST", "/settings?panoramaSteering=follow")
+        srv.call("POST", f"/panorama?attitude={CAMERA_AIM}&attitudeNoise=0&backdrop=camera")
+        deadline = time.time() + 15
+        while time.time() < deadline and not ((pano().get("backdrop") or {}).get("showing")):
+            time.sleep(0.5)
+        time.sleep(2.0)
+        p = pano()
+        out["camera"] = {"showing": (p.get("backdrop") or {}).get("showing"), "frames": (p.get("backdrop") or {}).get("frames"),
+                         "names": [x.get("name") for x in (p.get("names") or {}).get("shown") or []]}
+        shot("sky-names-camera")
+        if not out["camera"]["showing"]:
+            errors.append(f"the camera's look did not show: {(p.get('backdrop') or {}).get('error')}")
+        # Turned and rolled with the camera on: each name keeps its offset from its mark (fixed against the terrain,
+        # upright), and back at the first aim the same names show.
+        sweep, offsets = [], {}
+        cam_aims = [(350, 5, 0), (340, 5, 0), (330, 5, 0), (345, 5, 0), (350, 5, 10), (350, 5, 20), (350, 5, -15), (350, 5, 0)]
+        for b_, t_, r_ in cam_aims:
+            srv.call("POST", f"/panorama?attitude={b_},{t_},{r_}&attitudeNoise=0")
+            time.sleep(1.5)
+            p = pano()
+            shown = (p.get("names") or {}).get("shown") or []
+            sweep.append({"aim": [b_, t_, r_], "names": [x.get("name") for x in shown], "rollDeg": round(((p.get("aimFollow") or {}).get("rollDeg") or 0), 1),
+                          "frames": (p.get("backdrop") or {}).get("frames")})
+            for x in shown:
+                if x.get("markX") is None:
+                    continue
+                off = (round(x["x"] - x["markX"], 1), round(x["y"] - x["markY"], 1))
+                offsets.setdefault(x.get("name"), set()).add(off)
+            if (b_, r_) == (350, 20):
+                shot("sky-names-camera-rolled")
+        moved = {n: sorted(o) for n, o in offsets.items() if max(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a in o for b in o) > 3}
+        out["camera"]["sweep"] = sweep
+        out["camera"]["moved"] = moved
+        if moved:
+            errors.append(f"names moved against their marks turning or rolling with the camera on: {moved}")
+        if not any(abs(x["rollDeg"]) >= 10 for x in sweep):
+            errors.append(f"the camera sweep never rolled the aim: {[x['rollDeg'] for x in sweep]}")
+        if sorted(sweep[-1]["names"]) != sorted(sweep[0]["names"]):
+            errors.append(f"back at the first aim with the camera on, other names: {sweep[0]['names']} then {sweep[-1]['names']}")
+        # The towns beside the fixed names: the Rainier pack has no town in Paradise's reach, so the Mont Blanc pair is
+        # pushed (sky-agree's fixture) and the view stands on Le Brevent above Chamonix, its names read online as well (the
+        # direct sources, put back after); the Panorama aimed at the first town in sight names it beside the peaks.
+        srv.call("POST", "/panorama?backdrop=none&attitude=none")
+        srv.call("POST", "/settings?panoramaSteering=drag")
+        fixture = sky_agree_fixture(dev, srv, args)
+        out["towns"] = {"fixture": {k: fixture.get(k) for k in ("pack", "pushed", "ready", "note")}}
+        _, st_s = _get_again(srv, "/settings")
+        _, st_d = _get_again(srv, "/firstrun/direct")
+        server_was = {"server": (st_s or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
+        try:
+            out["towns"]["direct"] = _use_direct(srv)
+            srv.call("POST", f"/location?lat={SKY_NAMES_TOWNS_AT[0]}&lon={SKY_NAMES_TOWNS_AT[1]}&accuracy=5&provider=gps")
+            srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
+            tw, deadline = [], time.time() + 150
+            while time.time() < deadline and not tw:
+                _, h2 = _get_again(srv, "/horizon?wait=120000", timeout=200)
+                tw = [t for t in (((h2 or {}).get("towns") or {}).get("towns") or []) if t.get("inSight")]
+                if not tw:
+                    time.sleep(3)
+            srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+            if tw:
+                srv.call("POST", f"/panorama?bearing={tw[0]['bearingDeg']}&tilt={(tw[0].get('angleDeg') or 0) + 3:.1f}&fov=60")
+                p = settle(150)
+                time.sleep(1.5)
+                p = pano()
+            towns = (p.get("layers") or {}).get("towns") or {}
+            peaks_shown = [x.get("name") for x in (p.get("names") or {}).get("shown") or []]
+            out["towns"].update({"at": "Le Brevent", "aimedAt": tw[0].get("name") if tw else None, "named": towns.get("names"),
+                                 "listed": towns.get("listed"), "peaks": peaks_shown})
+            shot("sky-names-town")
+            if not tw:
+                errors.append(f"no town in sight from Le Brevent (Mont Blanc pair {out['towns']['fixture']}, online {out['towns'].get('direct')})")
+            elif not towns.get("names") or not peaks_shown:
+                errors.append(f"the Panorama aimed at {tw[0].get('name')} does not name a town beside the peaks: towns {towns}, peaks {peaks_shown}")
+        finally:
+            srv.call("POST", f"/location?lat={lat}&lon={lon}&accuracy=5&provider=gps")
+            sky_agree_fixture_off(dev, srv, fixture)
+            _restore_server(srv, server_was)
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/panorama?backdrop=none&attitude=none&sunAt=none")
+            srv.call("POST", "/camera/heading?deg=")
+            srv.call("POST", "/horizon/switch?to=map")
+            sets = "&".join(f"{k}={('1' if v else '0') if isinstance(v, bool) else v}" for k, v in before.items() if v is not None)
+            if sets:
+                srv.call("POST", f"/settings?{sets}")
+            srv.call("POST", "/location?device=1")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] sky-names cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    frames = out.pop("frames")
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("sky-names-panorama-before"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T514
 
 
 if __name__ == "__main__":

@@ -100,6 +100,122 @@ object HorizonData {
         return if (h.aloft) peaks?.takeIf { it.horizon.aloft && it.horizon.summit == h.summit } else null
     }
 
+    // ---- T514: the round plot's names ----
+
+    /**
+     * T514: what the round plot's layout takes from the view: the plot's centre and radius (px), px per dp, looking down and
+     * the rim past the level ([RimGeometry]'s), [turning] (the Phone orientation: the plot turns under upright names) and
+     * the turn the layout is made at, [here] (the view at the phone's position: the state is carried from one horizon to
+     * the next), the level.
+     */
+    data class RimInputs(
+        val cx: Double, val cy: Double, val radius: Double, val dp: Double, val down: Boolean, val beyondDeg: Double,
+        val turning: Boolean, val rotationDeg: Double, val here: Boolean, val level: io.github.jasondorjeshort.dystopo.horizon.NameLevel = io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT,
+    ) {
+        fun geometry(): io.github.jasondorjeshort.dystopo.horizon.RimGeometry =
+            io.github.jasondorjeshort.dystopo.horizon.RimGeometry(cx, cy, radius, rotationDeg, dp, down, beyondDeg)
+    }
+
+    /** T514: a round plot's layout made for [peaks] (by identity) and [inputs]: the names ranked for it and laid out. */
+    class RimNames(val inputs: RimInputs, val peaks: Peaks, val ranked: List<HorizonLabels.Scored>, val layout: io.github.jasondorjeshort.dystopo.horizon.SkyNames.Layout)
+
+    @Volatile var rimNames: RimNames? = null
+        private set
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) } // lazy: the unit tests load this object without a looper
+    @Volatile private var rimAsked: Pair<RimInputs, Peaks>? = null
+
+    /** T514: the round plot's layouts made since the app started and the last one's time (ms) (`GET /horizon` `names`). */
+    val rimLayouts = AtomicLong()
+    @Volatile var rimLayoutMs: Double? = null
+        private set
+
+    /**
+     * T514: the round plot's names for [pk] at [inputs]: the layout made when it still answers, else one is made on the
+     * peaks' worker and the last stands meanwhile when it was made for the same peaks or both stand at the phone's position
+     * (null otherwise: no names until it lands, a few milliseconds). Main thread.
+     */
+    fun rimNamesFor(pk: Peaks, inputs: RimInputs): RimNames? {
+        val n = rimNames
+        if (n != null && n.peaks === pk && n.inputs == inputs) return n
+        // Back at a turn or an orientation laid out before (North up after the Phone orientation): that layout again.
+        kept(pk, inputs)?.let { rimNames = it; return it }
+        val asked = rimAsked
+        if (asked == null || asked.first != inputs || asked.second !== pk) {
+            rimAsked = inputs to pk
+            worker.execute { rimLayOut(pk, inputs) }
+        }
+        return n?.takeIf { it.peaks === pk || (it.inputs.here && inputs.here) }
+    }
+
+    /**
+     * T514: the round plot's last layouts (the newest last, at most [RIM_KEPT]): turning back to an orientation or a turn
+     * shows the layout made there, and a new layout starts from the state of the one made for the same orientation.
+     */
+    private val rimKept = java.util.ArrayList<RimNames>()
+    private const val RIM_KEPT = 8
+
+    private fun kept(pk: Peaks, inputs: RimInputs): RimNames? = synchronized(rimKept) { rimKept.lastOrNull { it.peaks === pk && it.inputs == inputs } }
+
+    /**
+     * T514: the state a new layout starts from: of the layouts at the same peaks, or carried while both stand at the phone's
+     * position (dropped on a chosen point), the newest made for the same orientation (North up, or Phone at the nearest
+     * turn), else the newest.
+     */
+    private fun rimPrev(pk: Peaks, inputs: RimInputs): io.github.jasondorjeshort.dystopo.horizon.SkyNames.State? = synchronized(rimKept) {
+        val ok = rimKept.filter { it.peaks === pk || (it.inputs.here && inputs.here) }
+        fun turn(a: Double, b: Double) = kotlin.math.abs(((a - b) % 360 + 540) % 360 - 180)
+        val same = ok.filter { it.inputs.turning == inputs.turning && it.inputs.down == inputs.down }
+        (if (inputs.turning) same.minByOrNull { turn(it.inputs.rotationDeg, inputs.rotationDeg) } else same.lastOrNull() ?: ok.lastOrNull())?.layout?.state
+            ?: ok.lastOrNull()?.layout?.state
+    }
+
+    private fun rimLayOut(pk: Peaks, inputs: RimInputs) {
+        try {
+            val n = rimNames
+            if (n != null && n.peaks === pk && n.inputs == inputs) return
+            if (rimAsked?.let { it.first != inputs || it.second !== pk } == true) return // a newer request stands
+            val prev = rimPrev(pk, inputs)
+            val dp = inputs.dp
+            val paint = android.graphics.Paint().apply { isAntiAlias = true; textSize = (12 * dp).toFloat() }
+            val fm = paint.fontMetrics
+            val text = io.github.jasondorjeshort.dystopo.horizon.PanoramaText({ paint.measureText(it).toDouble() }, fm.ascent.toDouble(), fm.descent.toDouble())
+            val g = inputs.geometry()
+            val ranked = io.github.jasondorjeshort.dystopo.horizon.SkyNames.rank(PeakRim.labels(pk.all, aloft = pk.horizon.aloft, prev = prev), prev)
+            val space = io.github.jasondorjeshort.dystopo.horizon.SkyNames.Space.Rim(
+                g, if (inputs.turning) io.github.jasondorjeshort.dystopo.horizon.SkyNames.TURN_ARC_DEG else 0.0, ringLabels(g, dp),
+            )
+            val layout = io.github.jasondorjeshort.dystopo.horizon.SkyNames.layout(ranked, space, text, dp, inputs.level, prev)
+            val made = RimNames(inputs, pk, ranked, layout)
+            synchronized(rimKept) {
+                rimKept.removeAll { it.peaks !== pk && !(it.inputs.here && inputs.here) || it.inputs == inputs && it.peaks === pk }
+                rimKept += made
+                while (rimKept.size > RIM_KEPT) rimKept.removeAt(0)
+            }
+            rimNames = made
+            rimLayouts.incrementAndGet()
+            rimLayoutMs = layout.ms
+            mainHandler.post { HorizonUi.namesLanded++ } // the view draws them at once
+        } catch (e: Exception) {
+            android.util.Log.w("Dystopo", "horizon names failed", e)
+        }
+    }
+
+    /** T514: the ring labels' boxes on [g] (and the rim's own past the level), as the round plot draws them (12 dp): the names keep off them. */
+    fun ringLabels(g: io.github.jasondorjeshort.dystopo.horizon.RimGeometry, dp: Double): List<io.github.jasondorjeshort.dystopo.horizon.RimBox> {
+        val ringPaint = android.graphics.Paint().apply { textSize = (12 * dp).toFloat() }
+        val rfm = ringPaint.fontMetrics
+        val out = ArrayList<io.github.jasondorjeshort.dystopo.horizon.RimBox>()
+        for (el in listOf(0.0) + io.github.jasondorjeshort.dystopo.horizon.LookDown.RINGS) {
+            val label = io.github.jasondorjeshort.dystopo.horizon.LookDown.ringLabel(el, g.down)
+            out += g.ringLabel(if (g.down) -el else el, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble())
+        }
+        if (g.beyondDeg > 0) {
+            val label = io.github.jasondorjeshort.dystopo.horizon.LookDown.rimLabel(g.beyondDeg, g.down)
+            out += g.ringLabel(if (g.down) g.beyondDeg else -g.beyondDeg, ringPaint.measureText(label).toDouble(), rfm.ascent.toDouble(), rfm.descent.toDouble(), io.github.jasondorjeshort.dystopo.horizon.RimGeometry.RIM_LABEL_DEG)
+        }
+        return out
+    }
+
     /** T415: [h]'s peaks when they are read and kept, never starting a read. */
     fun peaksKept(h: Gnss.HorizonState): Peaks? = peaks?.takeIf { it.horizon === h } ?: before?.takeIf { it.horizon === h }
 

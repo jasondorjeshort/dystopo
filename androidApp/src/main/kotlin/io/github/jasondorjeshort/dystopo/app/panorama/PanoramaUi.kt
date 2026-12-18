@@ -22,7 +22,7 @@ object PanoramaUi {
     var openings by objectStateOf(0)
         private set
 
-    /** True while a finger drags or pinches: the names keep their offsets from their marks (choice (g)). */
+    /** True while a finger drags or pinches: the towns' and the flights' names keep their offsets from their marks (choice (g)); T514: the peaks' names need no hold (a frame only filters their layout). */
     var gesturing by objectStateOf(false)
 
     /** When the view last opened (elapsed realtime, ms). */
@@ -47,7 +47,7 @@ object PanoramaUi {
     @Volatile var plotPx: List<Int>? = null
     @Volatile var switchPx: List<Int>? = null
 
-    // T351: the overlays as last placed on the plot by their rule (plot px; Compose state: the scene keeps its names off
+    // T351: the overlays as last placed on the plot by their rule (plot px; Compose state: the towns' and flights' names keep off
     // them, and the waiting line and a flight's card stand in its free band), whether the layers' panel is open (the
     // Layers button, Back and a tap outside close it) and the panel's rectangle in the Compose root (px).
     var overlays by objectStateOf<io.github.jasondorjeshort.dystopo.horizon.PanoramaOverlays.Layout?>(null)
@@ -279,8 +279,8 @@ object PanoramaUi {
     const val TURN_MS = 300L
 
     /**
-     * T327: turns the view to the target's direction ([targetDir]) by [PanoramaAim.turnTo], over [TURN_MS] with the names
-     * held as in a drag (choice g), or at once when [animate] is false (the system's animations off). A steer by the user
+     * T327: turns the view to the target's direction ([targetDir]) by [PanoramaAim.turnTo], over [TURN_MS] with the towns'
+     * and flights' names held as in a drag (choice g), or at once when [animate] is false (the system's animations off). A steer by the user
      * stops it where it is. Main thread (the screen's effect).
      */
     suspend fun runTurn(animate: Boolean) {
