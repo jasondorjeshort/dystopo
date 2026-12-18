@@ -607,7 +607,10 @@ function Read-Tests {
 
 Run-Step 'check' {
     $gradle = Join-Path $wt 'gradlew.bat'
-    $c = Invoke-Program 'check' $gradle @('check', '--no-daemon', '--console=plain') $wt 2400
+    # T520: 4200 s, above tools/run-tool-tests.py's TIMEOUT_S (3600 s, the tool tests inside check): move them together.
+    $checkCeilingS = 4200
+    try { $c = Invoke-Program 'check' $gradle @('check', '--no-daemon', '--console=plain') $wt $checkCeilingS }
+    catch { if ($_.Exception.Message -like 'timed out at its ceiling*') { Fail "gradlew check timed out at $checkCeilingS s: $($_.Exception.Message)" } else { throw } }
     if ($DryRun) { return @{} }
     $t = Read-Tests
     $f = @{ tests = $t.tests; failures = $t.failures; errors = $t.errors; skipped = $t.skipped; testFiles = $t.files; modules = $t.modules
