@@ -126,7 +126,7 @@ Code: `shared/.../horizon/SkyNames.kt` (`SkyNamesTest`), `PeakRim`'s candidates,
   (in at 60 m hidden, kept to 90 m), an absolute score (apparent relief at slant distance, prominence, clearance, slant
   distance) kept within 0.4 of the last, the dominant kept unless beaten by 20 m, then a greedy pass in the last layout's
   order gives each name a fixed place round its mark (today's six: four steps above with a leader, the two sides) and the
-  least zoom from which it clears every earlier name and mark (a 3 dp margin, a 12 dp gap to earlier marks) in local
+  least zoom from which it clears every earlier name and mark (a 1 dp margin between plates, a 12 dp gap to earlier marks) in local
   angles (bearing across times the cosine of the angle up, the angle up), held 4 degrees by 1 minus the cosine of the
   bearing apart for the lens's bend. Made again on a finer step's peaks, the online names landing, a new place (the
   map's epoch, the range, the fix past the pacing threshold), the level or the plot's width; each run takes the last
@@ -137,7 +137,7 @@ Code: `shared/.../horizon/SkyNames.kt` (`SkyNamesTest`), `PeakRim`'s candidates,
   zoom or the phone's attitude moves no name against its mark. Names are clipped by the view's sides and pass under the
   tape, the buttons and the plates (the owner, 2026-12-08); the towns' and the flights' names still keep off them and are
   placed around the fixed peak names. A picked peak is drawn on top, at its layout place, else at the first place clear of
-  its own mark (it may overlap another name; the collision margin is the layout's 3 dp). Before the place's first layout
+  its own mark (it may overlap another name; the collision margin is the layout's 1 dp). Before the place's first layout
   lands (a few to a hundred milliseconds) the marks stand unnamed. The names are drawn 12 dp, so the font scale changes
   neither the names nor the layout.
 - **Levels** (a layout parameter, Normal until the setting comes): Fewer shows Normal's names with a score of 4 or more

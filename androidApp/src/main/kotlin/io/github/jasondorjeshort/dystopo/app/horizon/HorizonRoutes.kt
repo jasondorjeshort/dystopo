@@ -274,7 +274,8 @@ object HorizonRoutes {
                 linkedMapOf(
                     "level" to (n?.inputs?.level ?: io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT).key, "layouts" to HorizonData.rimLayouts.get(),
                     "layoutMs" to HorizonData.rimLayoutMs, "turning" to n?.inputs?.turning, "turnDeg" to n?.inputs?.rotationDeg, "here" to n?.inputs?.here,
-                    "layoutNames" to n?.layout?.names?.map { it.label.name }, "noRoom" to n?.layout?.noRoom, "considered" to n?.layout?.considered,
+                    "layoutNames" to n?.layout?.names?.map { it.label.name },
+                    "places" to n?.layout?.names?.associate { it.label.name to it.place }, "noRoom" to n?.layout?.noRoom, "considered" to n?.layout?.considered,
                     "shown" to HorizonUi.names.map { it.peak.peak.name },
                 )
             },

@@ -75,8 +75,9 @@ object SkyNames {
     const val MAX_CANDIDATES = 300
 
     // ---- The layout ----
-    /** Between two names, dp. */
-    const val MARGIN_DP = 3.0
+    /** Between two names' plates, dp (each plate already stands [PAD_DP] round its text). T514 round 2: 3 dp named 2.73
+     *  a frame at Mont Blanc, 1 dp 3.22 with no overlap (devtool sky-names). */
+    const val MARGIN_DP = 1.0
 
     /** No earlier name's mark within this of a name's mark (the closest exempt), dp; the same at every level. */
     const val GAP_DP = 12.0
@@ -360,17 +361,17 @@ object SkyNames {
             if (!forced && s.score < NORMAL_FLOOR) continue
             if (!tryPlace(s, i, false)) noRoom++
         }
-        val normal = items.map { it.name }
-        if (level == NameLevel.MORE) {
-            // One more pass in the same order: Normal's names may move to a stacked place that shows them from a wider view
-            // than at Normal (never a narrower one), the rest try the stacked places. Each name is tested against
-            // every other at its current least zoom, so a pair clears from the later of the two whichever moved last.
+        // More: one more pass in the same order over the stacked places: a name may move to one that shows it from a clearly
+        // wider view (never a narrower one); the names with no room try them. (The same pass over Normal's own places,
+        // tried in T514's second round, moved no name at the three test places.) Each name is
+        // tested against every other at its current least zoom, so a pair clears from the later of the two whichever moved last.
+        fun relax(more: Boolean) {
             val at = items.withIndex().associate { (j, it) -> it.name.label.key to j }
             val gapM = GAP_DP * dp
             for ((i, s) in ordered.withIndex()) {
                 val j = at[s.label.key]
                 if (j == null) {
-                    if (s.score >= MORE_FLOOR) tryPlace(s, i, true)
+                    if (s.score >= (if (more) MORE_FLOOR else NORMAL_FLOOR)) tryPlace(s, i, more)
                     continue
                 }
                 val it = items[j]
@@ -380,7 +381,7 @@ object SkyNames {
                 val mark = HorizonLabels.markBox(l, RimPt(0.0, 0.0), dp)
                 var best: Place? = null
                 var bestS = it.s
-                for (p in places(widths.getValue(l.name), text, dp, up(l, it.px to it.py), true)) {
+                for (p in places(widths.getValue(l.name), text, dp, up(l, it.px to it.py), more)) {
                     if (p.box.overlaps(mark)) continue
                     val elems = listOfNotNull(Elem(p.box, true), Elem(mark, false), p.leaderBox?.let { Elem(it, false) })
                     var need = 0.0
@@ -400,6 +401,8 @@ object SkyNames {
                 )
             }
         }
+        val normal = items.map { it.name }
+        if (level == NameLevel.MORE) relax(true)
         val all = items.map { it.name }
         val names = when (level) {
             NameLevel.FEWER -> all.filter { it.label == dominant || it.scored.score >= FEWER_FLOOR }

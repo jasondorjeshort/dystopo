@@ -137,6 +137,8 @@ object HorizonData {
     fun rimNamesFor(pk: Peaks, inputs: RimInputs): RimNames? {
         val n = rimNames
         if (n != null && n.peaks === pk && n.inputs == inputs) return n
+        // Back at a turn or an orientation laid out before (North up after the Phone orientation): that layout again.
+        kept(pk, inputs)?.let { rimNames = it; return it }
         val asked = rimAsked
         if (asked == null || asked.first != inputs || asked.second !== pk) {
             rimAsked = inputs to pk
@@ -145,9 +147,27 @@ object HorizonData {
         return n?.takeIf { it.peaks === pk || (it.inputs.here && inputs.here) }
     }
 
-    /** T514: the state a new layout starts from: the last one's at the same peaks, or carried while both stand at the phone's position (dropped on a chosen point). */
-    private fun rimPrev(pk: Peaks, inputs: RimInputs): io.github.jasondorjeshort.dystopo.horizon.SkyNames.State? =
-        rimNames?.takeIf { it.peaks === pk || (it.inputs.here && inputs.here) }?.layout?.state
+    /**
+     * T514: the round plot's last layouts (the newest last, at most [RIM_KEPT]): turning back to an orientation or a turn
+     * shows the layout made there, and a new layout starts from the state of the one made for the same orientation.
+     */
+    private val rimKept = java.util.ArrayList<RimNames>()
+    private const val RIM_KEPT = 8
+
+    private fun kept(pk: Peaks, inputs: RimInputs): RimNames? = synchronized(rimKept) { rimKept.lastOrNull { it.peaks === pk && it.inputs == inputs } }
+
+    /**
+     * T514: the state a new layout starts from: of the layouts at the same peaks, or carried while both stand at the phone's
+     * position (dropped on a chosen point), the newest made for the same orientation (North up, or Phone at the nearest
+     * turn), else the newest.
+     */
+    private fun rimPrev(pk: Peaks, inputs: RimInputs): io.github.jasondorjeshort.dystopo.horizon.SkyNames.State? = synchronized(rimKept) {
+        val ok = rimKept.filter { it.peaks === pk || (it.inputs.here && inputs.here) }
+        fun turn(a: Double, b: Double) = kotlin.math.abs(((a - b) % 360 + 540) % 360 - 180)
+        val same = ok.filter { it.inputs.turning == inputs.turning && it.inputs.down == inputs.down }
+        (if (inputs.turning) same.minByOrNull { turn(it.inputs.rotationDeg, inputs.rotationDeg) } else same.lastOrNull() ?: ok.lastOrNull())?.layout?.state
+            ?: ok.lastOrNull()?.layout?.state
+    }
 
     private fun rimLayOut(pk: Peaks, inputs: RimInputs) {
         try {
@@ -165,7 +185,13 @@ object HorizonData {
                 g, if (inputs.turning) io.github.jasondorjeshort.dystopo.horizon.SkyNames.TURN_ARC_DEG else 0.0, ringLabels(g, dp),
             )
             val layout = io.github.jasondorjeshort.dystopo.horizon.SkyNames.layout(ranked, space, text, dp, inputs.level, prev)
-            rimNames = RimNames(inputs, pk, ranked, layout)
+            val made = RimNames(inputs, pk, ranked, layout)
+            synchronized(rimKept) {
+                rimKept.removeAll { it.peaks !== pk && !(it.inputs.here && inputs.here) || it.inputs == inputs && it.peaks === pk }
+                rimKept += made
+                while (rimKept.size > RIM_KEPT) rimKept.removeAt(0)
+            }
+            rimNames = made
             rimLayouts.incrementAndGet()
             rimLayoutMs = layout.ms
             mainHandler.post { HorizonUi.namesLanded++ } // the view draws them at once

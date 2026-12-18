@@ -13398,6 +13398,9 @@ def sky_names_faults(rows):
     return faults
 
 
+SKY_NAMES_TOWNS_AT = (45.9343, 6.8378)  # Le Brevent, a public summit above Chamonix (the Mont Blanc pair)
+
+
 def sky_names_step(dev, args):
     """T514: on the debug build at Paradise (the fix there, Drag, the Sun pinned, Satellites off), the Panorama toward Mount
     Rainier: once the place's layout stands (`names.layout`), a full turn (twelve aims 30 degrees apart, then a drag across
@@ -13405,10 +13408,13 @@ def sky_names_step(dev, args):
     (`names.layouts`) change only where a finer sweep step lands, no name shown before is lost zooming in, and the names
     shown at the first aim are shown again there after the turn and the zoom (frames `sky-names-panorama-before`,
     `sky-names-panorama-after`). A name brought under the zoom buttons by turning and tilting the aim (`sky-names-under-button`:
-    its box overlaps the button's, drawn under it), the Towns layer's names beside the fixed names (`sky-names-town`). The
+    its box overlaps the button's, drawn under it). The
     round plot North up (`sky-names-round-before`), turned by a simulated heading in its Phone orientation through 0 to 90
     degrees (`sky-names-round-phone`: the names upright, `names.layouts` made again at most once a 30 degree arc), and back
-    (`sky-names-round-after`). Last, Follow phone on a simulated attitude with the camera on (`sky-names-camera`).
+    (`sky-names-round-after`: the same names and places as before the turn, the layouts kept). Follow phone on a simulated
+    attitude with the camera on (`sky-names-camera`), turned 20 degrees and rolled -15 to 20 (`sky-names-camera-rolled`):
+    every name keeps its offset from its mark and the first aim's names come back. Last, the towns: the Mont Blanc pair
+    pushed and the fix on Le Brevent, the Panorama aimed at Chamonix names the town beside the peaks (`sky-names-town`).
     Always after: the camera, the attitude, the heading and the pins let go, the steering, the orientation and the layers as
     found, the device's location back, the debug build stopped if it was not running."""
     t0 = time.time()
@@ -13569,7 +13575,7 @@ def sky_names_step(dev, args):
             time.sleep(0.5)
             _, h = _get_again(srv, "/horizon")
         hn = (h or {}).get("names") or {}
-        out["round"] = {"north": {"layouts": hn.get("layouts"), "shown": hn.get("shown"), "layoutMs": hn.get("layoutMs")}}
+        out["round"] = {"north": {"layouts": hn.get("layouts"), "shown": hn.get("shown"), "places": hn.get("places"), "layoutMs": hn.get("layoutMs")}}
         shot("sky-names-round-before")
         srv.call("POST", "/settings?skyPlot=phone")
         turns = []
@@ -13594,22 +13600,12 @@ def sky_names_step(dev, args):
         time.sleep(1.0)
         _, h = _get_again(srv, "/horizon")
         out["round"]["after"] = ((h or {}).get("names") or {}).get("shown")
+        out["round"]["afterPlaces"] = ((h or {}).get("names") or {}).get("places")
+        # Back North up after the turn: the names and places laid out North up before (the layouts kept, T514).
+        if sorted(out["round"]["after"] or []) != sorted(out["round"]["north"]["shown"] or []) or out["round"]["afterPlaces"] != out["round"]["north"]["places"]:
+            errors.append(f"the round plot back North up differs from before the turn: {out['round']['north']['shown']} {out['round']['north']['places']} "
+                          f"then {out['round']['after']} {out['round']['afterPlaces']}")
         shot("sky-names-round-after")
-        # The towns beside the fixed names (the Towns layer on): the Panorama aimed at the round plot's first town in sight.
-        tw = [t for t in (((h or {}).get("towns") or {}).get("towns") or []) if t.get("inSight")] or (((h or {}).get("towns") or {}).get("towns") or [])
-        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
-        tb, ta = (tw[0].get("bearingDeg"), tw[0].get("angleDeg")) if tw else (200, 2)
-        srv.call("POST", f"/panorama?bearing={tb}&tilt={(ta or 0) + 2:.1f}&fov=60")
-        time.sleep(1.5)
-        p = pano()
-        towns = ((p.get("layers") or {}).get("towns") or {})
-        out["towns"] = {"aimedAt": tw[0].get("name") if tw else None, "named": towns.get("names"), "listed": towns.get("listed"),
-                        "peaks": [x.get("name") for x in (p.get("names") or {}).get("shown") or []]}
-        shot("sky-names-town")
-        if tw and not towns.get("names"):
-            errors.append(f"no town named in the Panorama aimed at {tw[0].get('name')}: {towns}")
-        if not tw:  # the Rainier pack's place layer has no town Paradise sees (none within the names' reach): a note
-            out["townsNote"] = "no town in reach of Paradise in the pack: the frame shows the peaks alone"
         # Follow phone with the camera on.
         srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
         srv.call("POST", "/settings?panoramaSteering=follow")
@@ -13624,6 +13620,72 @@ def sky_names_step(dev, args):
         shot("sky-names-camera")
         if not out["camera"]["showing"]:
             errors.append(f"the camera's look did not show: {(p.get('backdrop') or {}).get('error')}")
+        # Turned and rolled with the camera on: each name keeps its offset from its mark (fixed against the terrain,
+        # upright), and back at the first aim the same names show.
+        sweep, offsets = [], {}
+        cam_aims = [(350, 5, 0), (340, 5, 0), (330, 5, 0), (345, 5, 0), (350, 5, 10), (350, 5, 20), (350, 5, -15), (350, 5, 0)]
+        for b_, t_, r_ in cam_aims:
+            srv.call("POST", f"/panorama?attitude={b_},{t_},{r_}&attitudeNoise=0")
+            time.sleep(1.5)
+            p = pano()
+            shown = (p.get("names") or {}).get("shown") or []
+            sweep.append({"aim": [b_, t_, r_], "names": [x.get("name") for x in shown], "rollDeg": round(((p.get("aimFollow") or {}).get("rollDeg") or 0), 1),
+                          "frames": (p.get("backdrop") or {}).get("frames")})
+            for x in shown:
+                if x.get("markX") is None:
+                    continue
+                off = (round(x["x"] - x["markX"], 1), round(x["y"] - x["markY"], 1))
+                offsets.setdefault(x.get("name"), set()).add(off)
+            if (b_, r_) == (350, 20):
+                shot("sky-names-camera-rolled")
+        moved = {n: sorted(o) for n, o in offsets.items() if max(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a in o for b in o) > 3}
+        out["camera"]["sweep"] = sweep
+        out["camera"]["moved"] = moved
+        if moved:
+            errors.append(f"names moved against their marks turning or rolling with the camera on: {moved}")
+        if not any(abs(x["rollDeg"]) >= 10 for x in sweep):
+            errors.append(f"the camera sweep never rolled the aim: {[x['rollDeg'] for x in sweep]}")
+        if sorted(sweep[-1]["names"]) != sorted(sweep[0]["names"]):
+            errors.append(f"back at the first aim with the camera on, other names: {sweep[0]['names']} then {sweep[-1]['names']}")
+        # The towns beside the fixed names: the Rainier pack has no town in Paradise's reach, so the Mont Blanc pair is
+        # pushed (sky-agree's fixture) and the view stands on Le Brevent above Chamonix, its names read online as well (the
+        # direct sources, put back after); the Panorama aimed at the first town in sight names it beside the peaks.
+        srv.call("POST", "/panorama?backdrop=none&attitude=none")
+        srv.call("POST", "/settings?panoramaSteering=drag")
+        fixture = sky_agree_fixture(dev, srv, args)
+        out["towns"] = {"fixture": {k: fixture.get(k) for k in ("pack", "pushed", "ready", "note")}}
+        _, st_s = _get_again(srv, "/settings")
+        _, st_d = _get_again(srv, "/firstrun/direct")
+        server_was = {"server": (st_s or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
+        try:
+            out["towns"]["direct"] = _use_direct(srv)
+            srv.call("POST", f"/location?lat={SKY_NAMES_TOWNS_AT[0]}&lon={SKY_NAMES_TOWNS_AT[1]}&accuracy=5&provider=gps")
+            srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
+            tw, deadline = [], time.time() + 150
+            while time.time() < deadline and not tw:
+                _, h2 = _get_again(srv, "/horizon?wait=120000", timeout=200)
+                tw = [t for t in (((h2 or {}).get("towns") or {}).get("towns") or []) if t.get("inSight")]
+                if not tw:
+                    time.sleep(3)
+            srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+            if tw:
+                srv.call("POST", f"/panorama?bearing={tw[0]['bearingDeg']}&tilt={(tw[0].get('angleDeg') or 0) + 3:.1f}&fov=60")
+                p = settle(150)
+                time.sleep(1.5)
+                p = pano()
+            towns = (p.get("layers") or {}).get("towns") or {}
+            peaks_shown = [x.get("name") for x in (p.get("names") or {}).get("shown") or []]
+            out["towns"].update({"at": "Le Brevent", "aimedAt": tw[0].get("name") if tw else None, "named": towns.get("names"),
+                                 "listed": towns.get("listed"), "peaks": peaks_shown})
+            shot("sky-names-town")
+            if not tw:
+                errors.append(f"no town in sight from Le Brevent (Mont Blanc pair {out['towns']['fixture']}, online {out['towns'].get('direct')})")
+            elif not towns.get("names") or not peaks_shown:
+                errors.append(f"the Panorama aimed at {tw[0].get('name')} does not name a town beside the peaks: towns {towns}, peaks {peaks_shown}")
+        finally:
+            srv.call("POST", f"/location?lat={lat}&lon={lon}&accuracy=5&provider=gps")
+            sky_agree_fixture_off(dev, srv, fixture)
+            _restore_server(srv, server_was)
     except Exception as e:  # reported like Run.step does, after the cleanup
         errors.append(f"{type(e).__name__}: {e}")
     finally:

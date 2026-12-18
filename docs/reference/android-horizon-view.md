@@ -161,7 +161,8 @@ earlier marks in px (not by bearing, so looking down a peak below and a rim peak
 the ring labels; the sun's arc and its hour labels are no longer kept off (the names draw over them). In the Phone
 orientation the plot turns under upright names: a layout is tested at every turn within 30 degrees of the turn it was
 made at (`SkyNames.TURN_ARC_DEG`) and made again past that, the last layout's names and places kept (a name the ring
-labels kept out at one turn may come back at the next). The state is carried
+labels kept out at one turn may come back at the next); the last eight layouts are kept, so turning back to a turn or to
+North up shows the names laid out there, and a new layout starts from the state of the same orientation's. The state is carried
 from one horizon to the next while the view stands at the phone's position, dropped at a chosen point. `GET /horizon`
 `names` (`level`, `layouts`, `layoutMs`, `turning`, `turnDeg`, `here`, `layoutNames`, `noRoom`, `considered`, `shown`). A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
 8.5 dp tall). T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline; the owner: "peak display should be lined
