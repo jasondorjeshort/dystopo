@@ -38,11 +38,11 @@
 // file. No file of the repository is read except to check that policy.json loads, in F1 the
 // files .claude/hooks/fitness.json names, in TP1 the tracked paths under the directories its
 // template key names (skipped where a hatchery remote or a base line exists, ADR 0031; that test also
-// runs git remote here and walks the files under docs/design/decisions/ for a base line, and UB17 and
+// runs git remote here and walks the files under docs/design/decisions/ for a base line, and CB1, UB17 and
 // WK15 use it too), in O1 the tracked paths against ownership.json, in A1
 // the files under .claude/agreement/, in A2 usage-gating.md and hold.md, and in A3 those under
 // .claude/rules/ (all skipped where a hatchery remote exists, ADR 0016), in
-// CB1 the authors and committers of main against policy.json (skipped likewise, ADR 0019), in
+// CB1 the authors and committers of main against policy.json (skipped where that test holds, ADR 0019), in
 // CAP15 .claude/agents/pusher.md, whose one --cap-check line must equal the harness's (skipped
 // where the file is absent), in groups WK and UB the skills' files (below), in the hooks directory
 // itself, copied in whole or in part into the scratch trees of groups O, Q, HS, WK and SK, and in
@@ -11712,8 +11712,8 @@ function AG0(s) { return `## ${s}\n\nRule text.\n`; }
 // CB1 reads this repository, like F1, O1 and A1, in the ADR 0013 line form: every author and
 // committer of `git log main` is in privacy.identities of this repository's policy.json (name and
 // address compared as the privacy scan's identity class does) or lifted by privacy.allow (the
-// scan's lift key of "name <email>"). Hatchery only: skipped where a hatchery remote exists, since
-// a project's history carries its own identities. A failure names the first such commit, never
+// scan's lift key of "name <email>"). Hatchery only: skipped in a project's tree (a hatchery remote or
+// a base line, as the template check reads it), since a project's history carries its own identities. A failure names the first such commit, never
 // the identity, so the line can be quoted in a report.
 if (selected('CB1')) {
   const ROOT = path.resolve(HOOKS, '..', '..');
@@ -11722,8 +11722,7 @@ if (selected('CB1')) {
     process.stdout.write(`${status} ${id} ${rest}\n`);
     if (status === 'FAIL') fail++; else if (status === 'SKIP') skipped++; else pass++;
   };
-  const remotes = spawnSync('git', ['-C', ROOT, 'remote'], { encoding: 'utf8' });
-  if ((remotes.stdout || '').split(/\r?\n/).includes('hatchery')) contract('CB1', 'SKIP', 'identities: hatchery remote');
+  if (isProjectTree(ROOT)) contract('CB1', 'SKIP', 'identities: hatchery remote or base line');
   else {
     const loaded = require('./policy').load(path.join(HOOKS, 'policy.json'));
     const log = spawnSync('git', ['-C', ROOT, 'log', 'main', '--format=%H%x00%an%x00%ae%x00%cn%x00%ce'],
@@ -11745,6 +11744,22 @@ if (selected('CB1')) {
       }
     }
   }
+}
+// CB1 in a scratch tree with a base line and no hatchery remote: the hooks directory is copied in, a
+// base line is written, and the child run of CB1 reads SKIP (the env guard stops it running this case).
+if (selected('CB1b') && !process.env.CB1_SCRATCH_CHILD) {
+  const dir = fs.mkdtempSync(path.join(scratch, 'cb1-'));
+  spawnSync('git', ['-C', dir, 'init', '-q'], { encoding: 'utf8' });
+  fs.cpSync(HOOKS, path.join(dir, '.claude', 'hooks'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'docs', 'design', 'decisions'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'docs', 'design', 'decisions', '0001-adopted-from-hatchery.md'),
+    '# 0001\n\nHatchery base: 0123456789abcdef0123456789abcdef01234567\n');
+  const ran = spawnSync(process.execPath, [path.join(dir, '.claude', 'hooks', 'test-hooks.js'), '--only', 'CB1'],
+    { encoding: 'utf8', timeout: 300000, cwd: scratch, env: Object.assign({}, process.env, { CB1_SCRATCH_CHILD: '1' }) });
+  const out = (ran.stdout || '').replace(/\r\n/g, '\n');
+  report('CB1b', 'a base line and no hatchery remote skips the identity check',
+    /^SKIP CB1 identities: hatchery remote or base line$/m.test(out),
+    `exit ${ran.status}, stdout ${out.slice(0, 500)}, stderr ${(ran.stderr || '').slice(0, 200)}`);
 }
 
 // ---------- the hooks-path fitness line HP1 (group HP; ADR 0039 contract, section 8 item 10) ----------

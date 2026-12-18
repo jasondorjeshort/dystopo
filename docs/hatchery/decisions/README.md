@@ -9,32 +9,23 @@ Decisions so far:
 
 - [0001 Licensing](0001-licensing.md): GPL-3.0-or-later by default, LGPL for linkable components.
 - [0002 Repository layout](0002-repository-layout.md): where knowledge, state, procedures,
-  rules, and hooks live; skills, permissions, and continuity by `@docs/HANDOFF.md` import, superseded
-  in part by 0014 (handoff), 0016 (the Hatchery records subtree; `CLAUDE.md` as a 40-line
-  importing file), 0017 (the three queue directories have no index), 0023 (the 300-line cap is a
-  threshold), 0030 (the rules slot's explanation moves to the reference subtree) and 0031 (a
-  decanted project empties nothing). Companion [hook specifications](0002-hook-specs.md) for the
-  hooks, and [section 3, the usage gate and status line](0002-hook-specs-usage.md).
+  rules, and hooks live; skills, permissions, and continuity by `@docs/HANDOFF.md` import,
+  superseded in part by 0014, 0016, 0017, 0023, 0030 and 0031. Companion [hook
+  specifications](0002-hook-specs.md) for the hooks, and [section 3, the usage gate and status
+  line](0002-hook-specs-usage.md).
 - [0004 Adopting the Hatchery practice](0004-adopt-hatchery.md): an existing project takes
   the practice as files from `hatchery/main`, records the base commit in its own ADR, and updates by
   three-way patch; merging stays the path for decanted projects. (0003 and 0005 are proposals
-  not yet promoted, kept in the base's workshop; the numbers stay theirs.) Superseded in part by 0016 (the merging
-  sentence, the practice-set table, the fold, the two modes).
+  not yet promoted, kept in the base's workshop; the numbers stay theirs.)
+  Superseded in part by 0016.
 - [0006 Hook policy file](0006-hook-policy-file.md): each project's choices for the hooks
   (who commits and pushes, deletable branches, usage lines, cap exemptions) live in
   `.claude/hooks/policy.json`, not in the scripts; the guard fails closed, the usage gate open.
-  Superseded in part by 0016 (the `CLAUDE.md` cap constant; `update.exclude` in the living table)
-  and 0017 (the queue index switch is a README line, not a key), and 0021 (the role keys' base
-  values; who writes a HOLD grant), 0022 (a session-meter HOLD is waited out) and 0025 (a listed
-  agent type passes HOLD up to a finish line a project sets; withdrawn by 0027). Amended by 0039 (the
-  key `git.refusals`).
+  Superseded in part by 0016 and 0017, and 0021, 0022 and 0025. Amended by 0039.
 - [0007 Queues, triage and one review](0007-queues-triage-and-one-review.md): `docs/ideas/`
   and `docs/operator/` as delete-when-done queues with triage blocks; a `reviewer` agent and one
-  independent review per change; amends ADR 0002 where it names `backlog.md`. Superseded in part
-  by 0016 (the queue READMEs and `docs/design/README.md` are project-owned), 0017 (no index
-  line per idea), 0021 (one review per change for the full lane only), 0025 (a led change's fix
-  rounds are checked; withdrawn by 0027) and 0026 (what `Waits:` means and who writes it; when a pass
-  builds and deletes).
+  independent review per change; amends ADR 0002 where it names `backlog.md`.
+  Superseded in part by 0016, 0017, 0021, 0025 and 0026.
 - [0008 ADR numbers, and what a decant keeps](0008-adr-numbers-and-what-decant-keeps.md):
   Hatchery uses `0001` to `0019` and a decanted project starts at `0020`; a decant keeps every
   Hatchery ADR and the Windows reference, deletes proposals, findings, ideas and operator entries;
@@ -42,16 +33,18 @@ Decisions so far:
   Superseded by 0016.
 - [0009 ADR numbers when both tests pass](0009-adr-numbers-when-both-tests-pass.md): a
   tree that is both joined to the base and holds a `Hatchery base: <sha>` line numbers as adopted; the
-  line wins. Amends 0008, Numbers. Superseded in part by 0016 (the tie-break is moot).
+  line wins. Amends 0008, Numbers.
+  Superseded in part by 0016.
 - [0010 Update mode when both tests pass](0010-update-mode-when-both-tests-pass.md): the
   anchored `Hatchery base: <sha>` line means patch mode from that sha whatever `merge-base` says;
   a join merge is a project's recorded departure, not base procedure. Amends 0009 and 0004.
-  Superseded in part by 0016 (one mode; the line decides `FROM` only).
+  Superseded in part by 0016.
 - [0011 Usage cache per session, pool advice at HOLD](0011-usage-cache-per-session-and-pool-advice.md):
   the status line caches the meters per `session_id` with the account as a label, the gate treats a
   changed login as stale, and at HOLD it reports the pool account with room through `usage.pool`;
   rotation happens at session boundaries. Amends 0006 and the hook specs, section 3
-  ([usage companion](0002-hook-specs-usage.md)). Superseded in part by 0021 (who lifts the HOLD deny).
+  ([usage companion](0002-hook-specs-usage.md)).
+  Superseded in part by 0021.
 - [0012 Decision practices for long-lived software](0012-decision-practices-for-long-lived-software.md):
   each project names its promised surfaces (additions free, an incompatible change a major
   choice); dependencies by checklist, a copy under a page keeps its licence; fitness checks with a
@@ -61,26 +54,21 @@ Decisions so far:
 - [0013 Hatchery's promised surfaces](0013-hatchery-promised-surfaces.md): the policy
   file, grant files, the idea grammar, the base line, the usage cache and the hook seams, with
   what is not promised; the reference fitness check (hooks require only Node built-ins) in the
-  harness, group `F`. Proposed: the owner declined to confirm the list (2026-10-18); observed as if accepted. Superseded in part by 0016 (five
-  rows added by its item 7; the idea-grammar row's record), 0017 (the listing CLI and the
-  marker line rows) and 0018 (the privacy keys, the never and user allow lists, the scan CLI and
-  the pre-push hook path), 0021 (role defaults, `privacy.identities` as extras, two keys), 0026
-  (the idea-grammar row's record, five listing fields, the two Deferred items), 0030 (the handoff
-  paths row; the default `holdAdvice` text) and 0036 (the `host` lift; `--message`). Amended by 0025 (three usage keys; the compatibility
-  check's policy-schema half) and 0028 (a title convention on idea files).
+  harness, group `F`. Proposed: the owner declined to confirm the list (2026-10-18); observed as if accepted.
+  Superseded in part by 0016, 0017 and 0018, 0021, 0026, 0030 and 0036. Amended by 0025 and 0028.
 - [0014 Handoff layout](0014-handoff-layout.md): one
   `docs/HANDOFF.md` by default, no hash, the edit rides in the work commit; a per-stream split
   (`@handoff/<file>.md` lines, 40 each, 120 together, no README, no fixed files) the tooling
   accepts and a project switches to at a stated trigger; every `@` line resolved by the hook
   and the pusher. Skill text in [the sibling](0014-handoff-skill.md). Supersedes in
-  part 0002; adds a row to 0013. Superseded in part by 0015 (switch trigger) and 0030 (the map
-  points at its streams instead of importing them; the 40 and the 120 are guidelines).
+  part 0002; adds a row to 0013.
+  Superseded in part by 0015 and 0030.
 - [0015 Handoff shape at decant](0015-handoff-shape-at-decant.md): the shape is chosen
   by writer count, one question to the owner at decant or adoption (yes: the map plus one stream
   from the first commit; no: the single file); a single-file project switches the day a second
   parallel session opens, not at a conflict count; the map stays the index and the stream
   directory has no README; Hatchery stays single-file; the caps do not move. Supersedes in part 0014.
-  Superseded in part by 0030 (item 4, the `@` index; item 7, the caps are guidelines).
+  Superseded in part by 0030.
 - [0016 Base-owned and project-owned files](0016-base-owned-and-project-owned-files.md):
   ownership as data (`.claude/hooks/ownership.json`, one set for every tree); one patch-only update
   from the base-owned set for decanted and adopted projects alike, printed by a helper and run
@@ -90,12 +78,8 @@ Decisions so far:
   `--claude-check`); Hatchery's records in the base-owned subtree `docs/hatchery/`, Hatchery
   numbering from 0016 up, projects from 0001; `update.exclude`. Siblings: [the map](0016-ownership-map.md),
   [the procedure](0016-update-procedure.md), [the migration](0016-migration.md).
-  Supersedes 0008; supersedes in part 0002, 0004, 0006, 0007, 0009, 0010, 0013. Amended by 0019
-  (item 6 and the map sibling: the `Carry-back` column values) and 0028 (the update ends in an
-  offer and checks the ideas left to the base). Superseded in part by 0030 (the 40, the 190 and the
-  agreement's 150 warn; the structure checks still fail), 0031 (`decant` empties no decisions
-  directory; the migration sibling's per-tree rows may be redacted) and 0040 (a conflict on a rowed
-  path is folded, never settled by the project's whole file).
+  Supersedes 0008; supersedes in part 0002, 0004, 0006, 0007, 0009, 0010, 0013.
+  Amended by 0019 and 0028. Superseded in part by 0030, 0031 and 0040.
   [no-check: the map and the subtree exist once the ADR is implemented]
 - [0017 Queue directories list on demand](0017-queue-directories-list-on-demand.md):
   `docs/ideas/`, `docs/operator/` and `docs/findings/` keep no per-file index; `node
@@ -105,8 +89,8 @@ Decisions so far:
   and the parser warning on for that directory, no policy key, so no sibling changes until it
   edits its README; `docs/design/`, `proposals/` and `reference/` stay written indexes. Contract
   and briefs in [the sibling](0017-queue-list.md). Supersedes in part 0002, 0006, 0007,
-  0013. Amended by 0026 (five `ideas` fields, two placement warnings, cases Q14 to Q18).
-  Superseded in part by 0031 (the `decant` steps that delete queue files go).
+  0013.
+  Amended by 0026. Superseded in part by 0031.
   [no-check: the script exists once the ADR is implemented]
 - [0018 Personal data never leaves the machine](0018-personal-data-never-leaves-the-machine.md):
   one scan, `.claude/hooks/privacy-scan.js`, read by guard rule 20 on every push from every
@@ -118,12 +102,9 @@ Decisions so far:
   the policy; roles and `~` in committed text; the `Claude-Session:` trailer dropped; the history
   rewrite and the repository's visibility are the owner's separate steps. Contract and harness
   group in [the sibling](0018-privacy-scan.md). Amends 0006 (key table);
-  adds rows to 0013. Amended by 0019 (the PR trigger fired); superseded in part by 0020
-  (the trailer, the noreply recommendation), by 0021 (item 4's identity rules; item 6's pusher),
-  by 0035 (item 5's shared line: a push may share its line with read-only git) and by 0036 (item
-  3's `email`, `host`, `word` classes, when a `home` hit passes; the `host` lift key).
-  Amended by 0031 (a never file per clone, read beside the machine's list). Superseded in part by
-  0039 (who lifts a hit).
+  adds rows to 0013.
+  Amended by 0019; superseded in part by 0020, by 0021, by 0035 and by 0036. Amended by 0031.
+  Superseded in part by 0039.
   [no-check: the script exists once the ADR is implemented]
 - [0019 The carry-back channel](0019-carry-back-channel.md): a sibling sends a base
   change as a `carry-back/<slug>` branch cut from a named `hatchery/main` sha and pushed to its
@@ -132,12 +113,10 @@ Decisions so far:
   scan, so nothing foreign enters Hatchery's repository and no sibling pushes into it; requests
   without a diff and rule changes go by idea file; a `triage` step lists pending rows across the
   sibling checkouts by their base line; landed and declined states are commits on `main` found by
-  `git log --grep`; a `carry-back` skill (send and land), fitness check `CB1`; the issue flow
+  `git log --grep`; a `carry-back` skill (send and land), fitness check `CB1` (skip: hook specs); the issue flow
   deferred to the owner's `Waits:`. Amends 0016 (item 6, the column values) and 0018 ("Not
-  covered"). Amended by 0028 (how Hatchery finds a request without a diff; the `Base-idea:` line).
-  Superseded in part by 0029 (item 4: a sibling list is kept, on the machine and never tracked)
-  and 0031 (the queue, the landing and the filing are the `workshop` skill's, run from the base's
-  workshop).
+  covered").
+  Amended by 0028. Superseded in part by 0029 and 0031.
 - [0020 Attribution trailers and the web committer](0020-attribution-trailers-and-the-web-committer.md):
   the owner allows attribution trailers; a `Claude-Session:` line passes the scan only in a
   message's trailer block with one `claude.ai` link as its value, and stays a hit everywhere else;
@@ -153,22 +132,21 @@ Decisions so far:
   own identity, `privacy.identities` lists extras; light (`.md` under `docs/` and `.claude/skills/`)
   and full lanes by `lane.js`, a post-hoc audit by a reviewer; `usage.mode: "warn"` lets the
   coordinator write its own HOLD grant with a reason; narrow allow lines and deny lines on the live
-  hooks. Migration per sibling. Supersedes in part 0006, 0007, 0011, 0013, 0018. Superseded in part
-  by 0039 (item 2's push half; 0039 builds item 2's commit half and item 3).
+  hooks. Migration per sibling. Supersedes in part 0006, 0007, 0011, 0013, 0018.
+  Superseded in part by 0039.
   [no-check: the script exists once the ADR is implemented]
 - [0022 A session-meter HOLD is waited out](0022-session-meter-hold-is-waited-out.md): a HOLD on the
   session meter alone is waited out with one scheduled wake-up after the reset, after the handoff,
-  commit and a report to the owner. Supersedes in part 0006 and 0011. Superseded in part by 0025
-  (its HOLD row gains the lead's sentence; withdrawn by 0027) and 0030 (the rows live in the
-  `handoff` skill's `hold.md`).
+  commit and a report to the owner. Supersedes in part 0006 and 0011.
+  Superseded in part by 0025 and 0030.
 - [0023 The 300-line doc cap becomes a threshold](0023-length-threshold-not-cap.md): 300 lines on a
   `docs/**/*.md` is where the writer asks what the doc is made of (cut inventories and settled
   deliberations; move rationale to reference or the ADR; never split one procedure's steps); a file
   over 300 carries `[length: <reason>]` in its first 10 lines, the post-edit hook warns without it,
   pusher check 7 FAILs only without it, the reviewer judges the reason; `SKILL.md` over 500 warns,
   nothing fails; `edit.capExempt` and the proposals exemption stay; the handoff and `CLAUDE.md` caps
-  stay hard. Supersedes in part 0002. Superseded in part by 0030 (the pusher warns and no longer
-  fails; no size cap stays hard).
+  stay hard. Supersedes in part 0002.
+  Superseded in part by 0030.
 - [0025 A wave lead runs one change](0025-wave-lead.md): a `wave-lead` subagent (Sonnet; Bash, Agent
   and SendMessage only) runs one reviewed change from a lead directory the coordinator prepared and
   decides nothing: `.claude/hooks/lead.js` derives the one permitted step from the files of
@@ -183,8 +161,8 @@ Decisions so far:
   group `PS`); three preconditions observed in a shakedown before routine use; a six-change pilot with
   fixed thresholds that can withdraw it. Texts, the script's contract, harness cases and templates in
   [the sibling](0025-lead-contract.md). Supersedes in part 0006, 0007 and 0022; amends 0013. (0024 is a
-  parked draft proposal; the number stays its.) Superseded in part by 0027 (the lead withdrawn; the keys and
-  the schema check stand). [no-check: the script is removed by ADR 0027]
+  parked draft proposal; the number stays its.)
+  Superseded in part by 0027. [no-check: the script is removed by ADR 0027]
 - [0026 The brainstorm offer](0026-brainstorm-offer-and-rest-pile.md): a base-owned `brainstorm`
   skill, named by `triage` and `handoff`, offers the owner at most nine ideas (after a triage, at a
   wave close or a release, on a spark, on request; at HOLD too, not at STOP); record, record at
@@ -196,9 +174,8 @@ Decisions so far:
   `queue-list.js` gains five `--json` fields and two placement warnings; one record line per offer;
   the carried `triage` text lands with seven edits. Formats, reader contract, build order and the
   migration per tree in [the sibling](0026-brainstorm-contract.md). Supersedes in part 0007 and
-  0013; amends 0017. Amended by 0028 (the offer after an update, outside the one prompted offer;
-  the title `For the base: `). Superseded in part by 0031 (a Migration table's rows: one per kind
-  of tree). [no-check: the skill exists once the ADR is implemented]
+  0013; amends 0017.
+  Amended by 0028. Superseded in part by 0031. [no-check: the skill exists once the ADR is implemented]
 - [0027 The wave lead is withdrawn](0027-wave-lead-withdrawn.md): the pilot failed K1 on every reading and
   the owner withdrew the lead; the `wave-lead` agent, its two hook entries, its sentences, its script with
   group `WL`, the gate's finish-line branch and the status line's ` finish <n>` go, in two steps (text by a
@@ -217,9 +194,8 @@ Decisions so far:
   matched whole as a string, and the project's next update deletes its copy unless a decision record
   names it; four defaults the owner can reverse. The exact edits to five skills and the rule file,
   and the check, in [the sibling](0028-update-offer-edits.md). Amends 0026, 0019, 0016 and 0013 by
-  additions. Superseded in part by 0029 (a sibling not beside Hatchery is read from the machine's
-  list, not on the owner's word each time; the closing line; the variable `X`) and 0031 (the
-  listing and filing are the base's workshop's; the `Base-idea:` line rides on an empty commit).
+  additions.
+  Superseded in part by 0029 and 0031.
 - [0029 The machine's sibling list](0029-machine-sibling-list.md): `~/.claude/hatchery-siblings.txt`,
   one file per machine outside every repository, one directory or clone URL per line, written once
   by a coordinator from the owner's sentence (Hatchery's for any sibling, a project's for its own
@@ -230,8 +206,8 @@ Decisions so far:
   `sibling-list:` line and counts as `not read` on both count lines; a missing file is an empty
   list; the project's closing line checks the list and offers "list this checkout"; the add blocks
   never rewrite a line; not a promised surface; four defaults the owner can reverse. The exact edits to three skills and the check in
-  [the sibling](0029-sibling-list-edits.md). Supersedes in part 0019 (item 4) and 0028. Superseded
-  in part by 0031 (the list's reader is the `workshop` skill's queue; "beside the workshop") and 0037 (the file's name, the prefix).
+  [the sibling](0029-sibling-list-edits.md). Supersedes in part 0019 (item 4) and 0028.
+  Superseded in part by 0031 and 0037.
 - [0030 Startup context](0030-startup-context.md): in the split shape `docs/HANDOFF.md` points
   at its streams instead of importing them: a marker line, then one generated line per stream (the
   backticked path and the stream's own `Summary: <state>; <clause>` line, four state words, an
@@ -263,8 +239,8 @@ Decisions so far:
   the three commit-message lines a sibling reads, what is listed being the owner's action; the
   template is pushed from a session started in its own clone until two deferred changes are
   built. The edits and the three contracts in [the sibling](0031-template-edits.md). Supersedes
-  in part 0002, 0016, 0017, 0019, 0026, 0028 and 0029; amends 0018. Superseded in part by 0034
-  (where the base is pushed from) and 0037 (item 6: three gated skills, not one).
+  in part 0002, 0016, 0017, 0019, 0026, 0028 and 0029; amends 0018.
+  Superseded in part by 0034 and 0037.
   [no-check: the skill, the check and the reference entry exist once the ADR is built]
 - [0034 The base is pushed from its workshop's sessions](0034-push-from-the-workshop.md): the two
   changes ADR 0031 deferred are built (rule 20 scans a nested repository under its own privacy
@@ -287,18 +263,17 @@ Decisions so far:
   group); four forms pass by design, each named with its measured cost. Deferred: the scan half
   of the same proposal, which waits for the owner, and git the guard does not read (`bisect
   run`, `submodule foreach`, the dashed form, a line that never spells git). The tests, the
-  refusals, the log and the cases in [the sibling](0035-guard-tests.md). Supersedes in part 0018
-  (item 5's shared-line sentence). Superseded in part by 0036 (the deferred scan half) and 0039
-  (item 3's read-only list; item 5's log fields).
+  refusals, the log and the cases in [the sibling](0035-guard-tests.md). Supersedes in part 0018.
+  Superseded in part by 0036 and 0039.
 - [0036 The push scan refuses what is personal, not what resembles it](0036-scan-refuses-what-is-personal.md):
   narrower `email`, `host`, `home` and `word` tests, `--message`, the scan's deny-log line; [sibling](0036-scan-tests.md).
   Supersedes in part 0018 (item 3's classes, when a `home` hit passes; the host lift key) and 0035.
-  Superseded in part by 0039 (item 6: a paired identity line also passes).
+  Superseded in part by 0039.
 - [0037 Skills named by direction, and "downstream"](0037-downstream-skills-by-direction.md):
   `pull-from-downstream` (the queue), `push-to-downstream` (a status pass; a wave on the owner's word, one `hatchery-update`
   branch per project), "a downstream project" for "sibling", the list renamed; [sibling](0037-downstream-contract.md).
-  Supersedes in part 0029 and 0031. Superseded in part by 0038 (item 9 and its sections 6 and 7: one reader of the branch)
-  and 0040 (its sibling's section 5, item 5: a rowed entry at a stop is folded, not kept whole).
+  Supersedes in part 0029 and 0031.
+  Superseded in part by 0038 and 0040.
 - [0038 One reader for the `hatchery-update` branch](0038-one-reader-for-the-update-branch.md):
   `update-branch-state.js` judges the branch for the status pass, the update and the handoff, in
   one order with an `unread` state; the update looks for the branch in step 1, reads it right after

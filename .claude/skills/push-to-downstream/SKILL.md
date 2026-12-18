@@ -217,7 +217,11 @@ harness, the heaviest process an update starts (ADR 0040, item 8). The gate will
 range changes a script and the fact sheet lists a script that differs from the base's. After the
 first, one project's stop never stops another. Nothing is rolled back; an interrupted wave resumes
 from a new status pass. The first wave's report also says, per project, whether any call was
-refused or asked.
+refused or asked. A project inside a workspace folder that is itself downstream is prepared in the
+same wave as the folder, or before it: a workspace on ADR 0039 sends a refused push of the nested
+project to the judge, whose form the nested project's older scan cannot print. The downstream list's
+nesting (the `holds <n> repositories` line) says which project is nested; when the nested project is
+not in the wave or cannot be prepared, the folder waits and the report says why.
 
 Where the worktree goes, asked of git and not assumed: `<dir>/.claude/worktrees/hatchery-update`
 when `git -C <dir> check-ignore -q .claude/worktrees/x` passes; else `<dir>-wt/hatchery-update`

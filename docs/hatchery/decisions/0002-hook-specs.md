@@ -331,7 +331,8 @@ on scratch trees (a forbidden require, a skip entry present and absent, a vendor
 without its licence line). It counts a `require('<m>')` literal wherever it appears in a scanned
 file, comments and strings included, by design. Group CB is the carry-back fitness check of ADR 0019:
 CB1 checks that every author and committer on `main` is in `privacy.identities` or lifted by a
-`privacy.allow` entry, and SKIPs where a `hatchery` remote exists; its FAIL line gives the count and
+`privacy.allow` entry, and SKIPs in a project's tree (a `hatchery` remote or a base line, as the template check reads it, `SKIP CB1
+identities: hatchery remote or base line`); its FAIL line gives the count and
 the first bad sha on a separate `first:` line.
 
 These cases read this repository instead of a scratch tree: F1 (`.claude/hooks/fitness.json` and the
@@ -343,7 +344,7 @@ history of `main`), HP1 (ADR 0039 P10: the policy's `git.hooksPath` against the 
 as a pass when unset or another directory, never printing the clone's value, `SKIP` outside a work
 tree or when the policy does not load; it sets nothing, and runs in a project's tree too) and HP2
 (this tree's own harness run with `--only HP1`); HP3a on check HP1 in scratch copies of the
-harness. Groups H, HS and SL read its
+harness; CB1b on check CB1 in a scratch copy with a base line and no remote. Groups H, HS and SL read its
 `.claude/settings.json` (an absent one skips them). Every other case runs in a scratch tree: the
 Hatchery policy is a fixture inside the harness, written there, and the docs it checks (a 41-line
 handoff included) are synthetic. The harness needs

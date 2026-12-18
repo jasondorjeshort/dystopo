@@ -133,7 +133,13 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
      path where it conflicts, take that row's lines, delete only that row, and read the remainder
      against the rows that stay. A commit with subject `Carry-back declined: <repo>
      carry-back/<slug> at <sha40>: <reason>` keeps the row and sets the cell to `none: <reason>`
-     (`carry-back` skill, ADR 0019).
+     (`carry-back` skill, ADR 0019). A landed row leaves the project's `carry-back/<slug>` branches
+     (`git branch --list 'carry-back/<slug>*'`), their worktree (`git worktree list`) and any idea
+     file that planned it in place; the report lists them, and deleting any of them stays the owner's.
+   - A row the base answered with a different mechanism than the project's change (a project rule
+     that an incoming record answers another way) is neither the base taking the change nor kept:
+     the row stays as it is, a conflict on its path is folded as above, and the commit body and the
+     report carry `Left for this project: row <n> and <record> answer the same need`; pick neither.
    - mixed (`settings.json`, `fitness.json`): hand-merge keeping both sides' entries, `git add`.
    - `AA` (a base addition colliding with a project file): report it; the project renames its
      file or takes the base's with `git checkout <sha> -- <path>`.
@@ -192,7 +198,8 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
    step 7's. The commit body and the report carry, per folded path, `Left for this project:
    <path>: hand-merged, <n> hunks (<m> merged, <t> taken, <l> left); review against its rows`,
    and per left hunk `Left for this project: <path>:<line>: base hunk not taken,
-   <FROM7>..<sha7>: <why>`. Short of that, the update is a stop (Rules) and goes no further.
+   <FROM7>..<sha7>: <why>`, and per row step 4 left as answered another way
+   `Left for this project: row <n> and <record> answer the same need`. Short of that, the update is a stop (Rules) and goes no further.
    Then the ideas this project leaves to the base (`brainstorm` skill, "After an update from the
    base"), in Bash from the root, with the sha written out:
 
@@ -270,6 +277,9 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
 
 - `FROM`, `<sha>`, the incoming commits; paths applied cleanly, resolved by rule, folded.
 - Per folded path its `Left for this project:` lines (the base-line step).
+- Per row answered another way, its `Left for this project: row <n> and <record> answer the same need`
+  line (step 4).
+- The `carry-back/<slug>` branches, worktrees and carry-back idea files a landed row left (step 4).
 - The gate: `gate: not fired`, or each probe's result and the harness's totals (`harness:
   absent` in a tree without one); at a stop, where it stopped and every failing line verbatim.
 - Every failed path with its disposition; departure rows written; excludes added.
