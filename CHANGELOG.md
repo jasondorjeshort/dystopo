@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-18
+
+- T520: The verify `check` step outlives the tool tests (added 2026-12-18; blocks T514's, T515's and T509's verifies)
+
 ### 2026-12-17
 
 - T507: The summit log, second half: the Summits list (after T506)
