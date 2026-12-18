@@ -82,6 +82,11 @@ const { spawnSync } = require('child_process');
 
 const HOOKS = __dirname;
 const NODE = process.execPath;
+// Rule 20's judged sentence names judge.md only where the guard's own tree holds it; a project whose update.exclude
+// names the commit skill gets the absent-judge sentence instead. The cases that run the guard from HOOKS and look for
+// the judge's route look for the phrase this tree's guard prints (GW30 runs both trees on purpose).
+const JUDGE_HERE = fs.existsSync(path.join(HOOKS, '..', 'skills', 'commit', 'judge.md'));
+const JUDGE_MARK = JUDGE_HERE ? 'judge.md' : 'no judge is installed in this tree';
 
 // ---------- CLI ----------
 const argv = process.argv.slice(2);
@@ -4293,10 +4298,10 @@ for (const [n, command, agent, cwd, want] of GP) {
       // so the advice names the judge (commit skill, judge.md) where it named --allow-owner after asking the user. Phrase
       // level: 'judge.md' is the contract's own pointer; no clause asks the user or the owner.
       pv('GW20c', PUSH, gw20Repo('broad'), 20, { policy: gw20Pol('broad'), label: 'broad',
-        extra: (d) => { const e = says('1 hit', 'judge.md')(d); return e === true ? (/\bask(ing)? the (user|owner)\b/i.test(d.reason) ? `the advice still asks someone: ${d.reason}` : true) : e; } });
+        extra: (d) => { const e = says('1 hit', JUDGE_MARK)(d); return e === true ? (/\bask(ing)? the (user|owner)\b/i.test(d.reason) ? `the advice still asks someone: ${d.reason}` : true) : e; } });
       // Not an `allow` hit: the advice of a home hit does not send anyone to --allow-owner (passes before P8b).
       pv('GW20d', PUSH, pvRepo('gw20-home', [{ msg: 'change', files: { 'a.txt': `see C:/${U}/${SEG}/x\n` } }]), 20,
-        { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks('--allow-owner')(d) : e; } });
+        { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks(JUDGE_HERE ? '--allow-owner' : '--allow-owner <literal>')(d) : e; } });
     }
 
     // ADR 0039 P9 Part 2 (contract section 6 and section 8 item 9; the premises file, A1, A4 and A7): rule 20's advice on
@@ -4321,8 +4326,8 @@ for (const [n, command, agent, cwd, want] of GP) {
       const ASK = /\bask(ing)? the (user|owner)\b/i;
       const asks = (d) => ASK.test(d.reason) || `the advice asks no one: ${d.reason}`;
       const noAsk = (d) => !ASK.test(d.reason) || `the advice still asks someone: ${d.reason}`;
-      const judges = (d) => d.reason.includes('judge.md') || `the advice does not point at the judge (judge.md): ${d.reason}`;
-      const noJudge = (d) => !d.reason.includes('judge.md') || `the advice points at the judge: ${d.reason}`;
+      const judges = (d) => d.reason.includes(JUDGE_MARK) || `the advice does not point at the judge (${JUDGE_MARK}): ${d.reason}`;
+      const noJudge = (d) => !['judge.md', 'no judge is installed'].some((p) => d.reason.includes(p)) || `the advice points at the judge: ${d.reason}`;
       const bothG = (...cs) => (d) => { for (const c of cs) { const e = c(d); if (e !== true) return e; } return true; };
       const countRe = (cls, k) => new RegExp(`\\b${k}\\s*[x\u00d7]?\\s*${cls}s?\\b|\\b${cls}s?\\s*[:=x\u00d7]?\\s*${k}\\b`);
       const counts = (cls, k) => (d) => countRe(cls, k).test(d.reason) || `no count of ${k} ${cls} in the advice: ${d.reason}`;
@@ -4418,7 +4423,7 @@ for (const [n, command, agent, cwd, want] of GP) {
       gcase('GW27', 'an address, a session link and an allow entry: the judge\'s pointer is in the advice', mixedBal, 'balanced', judges);
       gcase('GW27', 'an address, a session link and an allow entry: the owner\'s clause is in the advice', mixedBal, 'balanced', asks);
       gcase('GW27', 'an address, a session link and an allow entry: the judge\'s pointer comes before the owner\'s clause', mixedBal, 'balanced',
-        (d) => { const j = d.reason.indexOf('judge.md'); const a = d.reason.search(ASK); return (j >= 0 && a >= 0 && j < a) || `judge.md at ${j}, the ask at ${a}: ${d.reason}`; });
+        (d) => { const j = d.reason.indexOf(JUDGE_MARK); const a = d.reason.search(ASK); return (j >= 0 && a >= 0 && j < a) || `${JUDGE_MARK} at ${j}, the ask at ${a}: ${d.reason}`; });
       // A field's hit beside an address: the owner's below broad (the second path), fixed at broad (never the judge's).
       for (const lv of ['strict', 'balanced']) {
         gcase('GW27', 'an unlisted author beside an address: the judge\'s pointer for the address', R.fieldAndEmail, lv, judges);
@@ -4488,6 +4493,71 @@ for (const [n, command, agent, cwd, want] of GP) {
           bothG(noJudge, noAsk, (d) => (d.reason.includes('never-file word') && !d.reason.includes('Every hit is an author')) || `not the fix-only text: ${d.reason}`,
             (d) => /re-authored/.test(d.reason) || `no re-author step for the field: ${d.reason}`),
           { home: neverHome });
+      }
+    }
+
+    // GW30 (the 2026-12-16 idea, a judge the tree may not hold): rule 20's advice where the guard's own tree has no
+    // .claude/skills/commit/judge.md, as in a project whose update.exclude names the commit skill. The guard runs from a
+    // copy of the hooks in a scratch repository, as PV48's does, under the policy.json beside it, once in a tree
+    // without judge.md and once in a twin that holds one (a stub: the guard reads only that it exists), at each level.
+    // Phrase level: without it the judged group names no judge.md and says none is installed; below broad it names
+    // --allow-owner, at broad no owner route. What is refused does not change: in the tree without it a clean push
+    // passes and a force push is refused, and the twins refuse the same push under the same prefix and hits.
+    if (!opt.only || opt.only.startsWith('GW30') || 'GW30'.startsWith(opt.only)) {
+      let gw30N = 0;
+      const gw30Id = () => `GW30${String.fromCharCode(97 + gw30N++)}`;
+      const gw30Tree = (lv, withJudge) => {
+        const t = pvRepo(`gw30-${lv}-${withJudge ? 'judge' : 'nojudge'}`);
+        const hooks = path.join(t.dir, '.claude', 'hooks');
+        fs.mkdirSync(hooks, { recursive: true });
+        for (const f of ['git-guard.js', 'shell-parse.js', 'policy.js', 'privacy-scan.js']) fs.copyFileSync(path.join(HOOKS, f), path.join(hooks, f));
+        fs.writeFileSync(path.join(hooks, 'policy.json'), JSON.stringify(Object.assign({}, HATCHERY_POLICY,
+          { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }), privacy: { allow: [], identities: [PV_ID] } })));
+        if (withJudge) {
+          const j = path.join(t.dir, '.claude', 'skills', 'commit');
+          fs.mkdirSync(j, { recursive: true });
+          fs.writeFileSync(path.join(j, 'judge.md'), '# The judge\n');
+        }
+        fs.appendFileSync(path.join(t.dir, '.git', 'info', 'exclude'), '.claude/\n');
+        return Object.assign(t, { hooks });
+      };
+      const NONE = 'no judge is installed in this tree';
+      const gw30Both = (...cs) => (d) => { for (const c of cs) { const e = c(d); if (e !== true) return e; } return true; };
+      const OWNER_ROUTE = 'privacy-scan.js --allow-owner';
+      const gw30Run = (t) => {
+        const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: t.dir, agent_type: 'pusher', tool_input: { command: PUSH } };
+        const r = run('git-guard', JSON.stringify(input), envWith({ HOOK_POLICY_FILE: undefined, GIT_GUARD_MERGED: 'task/T1', HOME: guardHome, USERPROFILE: guardHome }), t.hooks);
+        return { r, d: parseDecision(r.stdout) };
+      };
+      for (const lv of ['strict', 'balanced', 'broad']) {
+        const nj = gw30Tree(lv, false);
+        const wj = gw30Tree(lv, true);
+        for (const t of [nj, wj]) pvCommit(t.dir, line('b.txt', 'nothing personal'));
+        pv(gw30Id(), PUSH, nj, 'allow', { hooks: nj.hooks, label: `${lv}, no judge.md: a clean push still passes` });
+        pv(gw30Id(), 'git push --force origin main', nj, 1, { hooks: nj.hooks, label: `${lv}, no judge.md: a force push is still refused` });
+        // Each twin's hit commit has its own sha, which the listed hit names: cut out before the two are compared.
+        for (const t of [nj, wj]) t.hit = pvCommit(t.dir, line('a.txt', `write to ${OTHER}`)).slice(0, 7);
+        pv(gw30Id(), PUSH, nj, 20, { hooks: nj.hooks, label: `${lv}, no judge.md: an address`,
+          extra: lv === 'broad' ? gw30Both(says('a.txt:1 (email: ', NONE, 'the text is fixed.'), lacks('judge.md', OWNER_ROUTE))
+            : gw30Both(says('a.txt:1 (email: ', NONE, OWNER_ROUTE), lacks('judge.md', 'judge only drafts')) });
+        pv(gw30Id(), PUSH, wj, 20, { hooks: wj.hooks, label: `${lv}, judge.md present: an address`,
+          extra: gw30Both(says('a.txt:1 (email: ', 'judge.md'), lacks(NONE)) });
+        cliCase(gw30Id(), `${lv}: the twins refuse the same push under the same prefix and hits; only the judged sentence differs`, () => {
+          const a = gw30Run(nj);
+          const b = gw30Run(wj);
+          if (!a.d || !b.d || a.d.decision !== 'deny' || b.d.decision !== 'deny') return `not both denied: ${a.r.stdout} | ${b.r.stdout}`;
+          const head = (d, t) => d.reason.slice(0, d.reason.indexOf('Judged')).split(t.hit).join('<sha>');
+          const want = `git-guard: ${PREFIX[20]}: \``;
+          if (!a.d.reason.startsWith(want) || !b.d.reason.startsWith(want)) return `not rule 20: ${a.d.reason} | ${b.d.reason}`;
+          return (head(a.d, nj) !== '' && head(a.d, nj) === head(b.d, wj)) || `the refusals differ before the judged sentence: ${head(a.d, nj)} | ${head(b.d, wj)}`;
+        });
+        // The review of 2026-12-18, 1-2: a push of another repository with its own policy file takes the alone note, which
+        // names the judge's form only where the guard's tree holds the judge (each twin pushes the other).
+        const JUDGE_FORM = 'The judge\'s form and --allow are run there too.';
+        pv(gw30Id(), `git -C ${fwd(wj.dir)} push origin main`, nj, 20, { hooks: nj.hooks, label: `${lv}, no judge.md, the twin pushed: the alone note names no judge's form`,
+          extra: gw30Both(says('privacy section alone', NONE), lacks(JUDGE_FORM, 'judge.md')) });
+        pv(gw30Id(), `git -C ${fwd(nj.dir)} push origin main`, wj, 20, { hooks: wj.hooks, label: `${lv}, judge.md present, the twin pushed: the alone note names the judge's form`,
+          extra: gw30Both(says('privacy section alone', JUDGE_FORM, 'judge.md'), lacks(NONE)) });
       }
     }
 
@@ -7966,7 +8036,7 @@ for (const [n, command, agent, cwd, want] of GP) {
         const fx = tripGo();
         goPol(fx, lv);
         const extra = lv === 'broad'
-          ? both(says('1 hit', 'judge.md'), (d) => !/\bask(ing)? the (user|owner)\b/i.test(d.reason) || `the advice still asks someone: ${d.reason}`)
+          ? both(says('1 hit', JUDGE_MARK), (d) => !/\bask(ing)? the (user|owner)\b/i.test(d.reason) || `the advice still asks someone: ${d.reason}`)
           : says('1 hit', OWNER_CMD);
         return { command: PUSH, fix: fx, policy: polFile(fx), home: mkHomeX(), expect: 20, extra };
       });
@@ -8020,7 +8090,7 @@ for (const [n, command, agent, cwd, want] of GP) {
     const goMail = once(() => mkFix('go-p9-mail', [{ who: PJ_ID, files: { 'm.txt': file(`mail ${B.email}`) } }]));
     const goSess = once(() => mkFix('go-p9-session', [{ who: PJ_ID, files: { 's.txt': file(`see ${SESSLINK}`) } }]));
     for (const lv of LEVELS) {
-      goLazy(`an address outgoing, level ${lv}: refused, and the advice points at the judge`, () => ({ command: PUSH, fix: goMail(), policy: POL[lv], home: mkHomeX(), expect: 20, extra: says('judge.md') }));
+      goLazy(`an address outgoing, level ${lv}: refused, and the advice points at the judge`, () => ({ command: PUSH, fix: goMail(), policy: POL[lv], home: mkHomeX(), expect: 20, extra: says(JUDGE_MARK) }));
     }
     for (const lv of LEVELS) {
       goLazy(`a session link outgoing, level ${lv}: refused, and the advice neither points at the judge nor asks anyone`, () => ({ command: PUSH, fix: goSess(), policy: POL[lv], home: mkHomeX(), expect: 20,

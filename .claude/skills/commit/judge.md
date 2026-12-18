@@ -54,6 +54,11 @@ Today: <YYYY-MM-DD>
    when `Remote` is `--no-remote`), or `--text <file> --json --context 3`, or `--message <file>
    --json --context 3`. Read the form from the command's output; save it to no file (no
    redirect, no `tee`): a copy would hold match text. Read nothing else about the change.
+   When the repository has no `.claude/hooks/privacy-scan.js`, or the command exits 2 with `read
+   the arguments` and a usage line that does not name `--context` (a scan older than ADR 0039),
+   end the run with this one line and write no file: `no judge's form in <repository>: its scan
+   predates ADR 0039; fixed, or below broad the owner's`. Any other exit 2 is not an old scan: end
+   the run reporting its error line, and write no file.
 2. A `secret` hit in the form ends the run: write no file, and report that a secret hit remains.
 3. Pass over, and list in the report with why:
    - a hit whose `judged` names a verdict file (name that file: the coordinator fills the owner's
@@ -126,6 +131,10 @@ The coordinator reads the report, not the verdict file's matches.
   was unsure of, an entry `--allow` refuses and a judged hit refused a second time are fixed. A
   field's hit beside them is never judged: the `commit` skill's re-sign, when its test holds, else
   it waits for the owner's entry or line, and the closing report says so.
+- **No judge's form** (step 1's line). The coordinator launches no second judge for that refusal.
+  Each judged hit is fixed as at broad; below broad the owner may rule instead: after asking the
+  user, the main session lifts it by the route that repository's scan has (`--allow-owner` where
+  it has one, else an entry in its `privacy.allow`).
 
 ## The owner's message
 
