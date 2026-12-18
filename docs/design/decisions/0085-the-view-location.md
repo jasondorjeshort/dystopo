@@ -146,3 +146,17 @@ Predictions (the trigger scan reads these):
   point or an altitude for the view's place except through the resolver (a grep in the report).
 - Prediction, check when stage 4 merges: a followed flight's requests in an hour stay within 3600 / interval plus two.
 - Prediction, check when stage 5's design pass runs: it adds a source case and changes no field of `ViewFix`.
+
+## Amendment 2026-12-18: following, the height entries and the place line
+
+Proposal 0086 (the owner's "Proposal first, whole idea", 2026-12-18) and its critic review decide what this record left
+open; the specification is `0085-following-and-the-place-line.md`. Stands: the model, rules 1 to 11, stages 1 and 2.
+Changed: rule 1 becomes a feed-neutral request rule that also covers a return from the background and a settings change;
+stage 1 splits into P1a (the rule, merged alone) and P1b; the sky layers' eye is the resolved fix always. Stage 4 is
+`Following(target = (kind, id))` over a neutral moving fix, moving with the target (the owner, 2026-12-18: "I guess best
+to move with the aircraft if we're 'following' it"; ships later), built after stage 2's measurement. The place line at a
+chosen point names no distance or direction from the phone, gives a coarse place and "Flights as of 14:05 UTC-7" (the
+owner, 2026-12-18: "No 'of you', coarse place"), which settles the time basis left to the owner above. Predictions:
+- When P1a merges: `polls` over a replayed hop sequence equals elapsed time over the interval, rounded up; a background return adds none.
+- When P2a merges: a replayed cruise leg at 10,000 m makes at most 5 Panorama sweeps a minute.
+- When the first non-aircraft kind is built: no field of `ViewFix` and not the resolver's signature changes.

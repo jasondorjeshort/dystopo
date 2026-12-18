@@ -1,7 +1,10 @@
 # 0086. Flights at a chosen point, the view location's height and a followed flight, decided together
 
 Date: 2026-12-18
-Status: under review
+Status: promoted to ADR 0085 (amendment)
+
+Record: `../decisions/0085-the-view-location.md`, section Amendment 2026-12-18, and its specification
+`../decisions/0085-following-and-the-place-line.md`. Critic: `0086-critic-review.md` (11 objections, all resolved below).
 
 ## Question
 
@@ -14,11 +17,9 @@ The use: a screenshot sent to a friend showing the aircraft she should see in he
 **ADR 0085 (2026-12-15) already accepted most of part 1 and the frame of part 2** (a `ViewLocation` model staged on T510's
 `ViewSource`: stage 1 flights at a chosen point with the poll fix, stage 2 a height in both views, stage 4 `Aboard(hex)`
 deferred), and the board queues it (`docs/TASKS.md`, "High, no wave guaranteed"). The triage Question of 2026-12-18 did
-not cite it. This proposal therefore (a) re-examines part 1 with the request budget written out, and confirms or amends
-ADR 0085; (b) decides what ADR 0085 left open or deferred: the height control's entries and where it lives, "in the
-air", following a flight (stage 4, brought forward to a decision now, built later), and the place line. In ten years:
-one resolved view location read by every sky view, each source one case, the feed's requests bounded by the interval
-whatever the place does, and a screenshot that says by itself where, how high and when.
+not cite it. This proposal therefore (a) re-examines part 1 with the request budget written out, and confirms ADR 0085;
+(b) decides what ADR 0085 left open or deferred: the height entries, "in the air", following (stage 4, decided now, built
+after stage 2's measurement), and the place line. It is recorded as an amendment of ADR 0085, not a second record.
 
 ## Constraints that matter here
 
@@ -27,252 +28,274 @@ whatever the place does, and a screenshot that says by itself where, how high an
 - ADR 0077: every view reads the same inputs; the view location is one documented divergence from the phone's position;
   the Horizon view, the Panorama and the Sky list never stand at different heights for one place; a new reader joins `/agree`.
 - ADR 0078 and ADR 0068: one show key for flights in every view, one data switch (Flight tracking).
-- Fair use of the shared feed (`CLAUDE.md`; `sources.json` `adsblol-live`: 500 requests a UTC day per IP without a key,
-  429 with Retry-After): one request per refresh interval whoever asks (`AircraftPoller` KDoc), no bulk, own User-Agent.
+- Fair use of the shared feed (`CLAUDE.md`; `sources.json` `adsblol-live`): one request per refresh interval whoever
+  asks (`AircraftPoller` KDoc), no bulk, own User-Agent. The feed's terms are under "Feed terms" below.
 - ADR 0023: no Wi-Fi gate. ADR 0031: what users see is built in alpha and shown; ADR 0044: a setting only where practice
   or users split. No other product names in user-visible text. A new data flow is flagged, not guessed (ADR 0031).
 - ADR 0085 rule 8 and T510 (the owner, 2026-12-13): the place is held in memory only, kept on the way back to the map,
   let go only by "Back to here" or an opening at the fix.
 - The owner, 2026-11-20 (T317): a view of another place must never read as your own sky.
-- The owner, 2026-11-21 (`docs/ideas/2026-11-20-the-view-from-that-plane.md`): the view from a plane is **frozen at the
-  tap**; the 2026-12-15 idea asks for a view that **moves with** the aircraft. The two answers conflict (part 2c).
+- **The owner's rulings of 2026-12-18** (relayed by the coordinator, during the review):
+  1. Following moves with the aircraft: "I guess best to move with the aircraft if we're 'following' it". This
+     supersedes the 2026-11-21 "frozen at the tap" (`docs/ideas/2026-11-20-the-view-from-that-plane.md`).
+  2. Following is a source of the view location: "this is another special case of the 'view location', one is where it
+     follows your location and another now is following an airplane"; ships next, not built now: "ship paths are also
+     public and the same 'show' and 'follow' logic applies as to an airplane". The model must take them without rework.
+  3. The place line at a chosen point: "No 'of you', coarse place": no distance and direction from the phone; the place
+     by its nearest public name, else coordinates rounded to about 1 km; the time as a local clock with a numeric UTC
+     offset ("14:05 UTC-7").
+  4. Privacy-mode screenshots are an idea for later (`docs/ideas/2026-12-18-privacy-mode-screenshots.md`, untriaged);
+     the place-line rule here may later become that mode's default. Not decided here.
 
-## What exists (read on `main`, 2026-12-18)
+## What exists (read on `main`, 2026-12-18; checked by the critic)
 
-- **Holder.** T510 merged with ADR 0085's step 0 names: `ViewSource` (`Here` | `At(point, via)`), `ViewVia` (longPress,
-  search, peak, kept, debug), `ViewLocationRule` in `shared/.../horizon/ViewLocation.kt`; the app holder
-  `app/horizon/ViewLocationHolder.kt`; `HorizonUi.point` reads it (`HorizonScreen.kt:175-176`). Stage 1 is not built:
-  no `Height`, no resolver, no `layersOff`.
-- **Gate.** `HorizonPlace.layers(effective, moved, down)` and `disabled` (`shared/.../horizon/HorizonPlace.kt:95-121`)
-  turn Satellites and Flights off at a chosen point with one sentence, `HERE_ONLY`. The three screens pass
-  `flightsAt = fix?.takeIf { layers.flights }` (`HorizonScreen.kt:395`, `PanoramaScreen.kt:193`, `SkyListScreen.kt:167`).
+- **Holder.** T510 merged with ADR 0085's step 0 names: `ViewSource` (`Here` | `At(point, via)`), `ViewVia`,
+  `ViewLocationRule` in `shared/.../horizon/ViewLocation.kt`; the app holder `app/horizon/ViewLocationHolder.kt`;
+  `HorizonUi.point` reads it (`HorizonScreen.kt:175-176`). Stage 1 is not built: no `Height`, resolver or `layersOff`.
+- **Gate.** `HorizonPlace.layers`/`disabled` (`shared/.../horizon/HorizonPlace.kt:95-121`) turn Satellites and Flights off
+  at a chosen point with one sentence, `HERE_ONLY`. The three screens pass `flightsAt = fix?.takeIf { layers.flights }`
+  (`HorizonScreen.kt:395`, `PanoramaScreen.kt:193`, `SkyListScreen.kt:167`).
 - **Poll.** `AircraftPoller` (`app/aircraft/AircraftPoller.kt`): one loop, the latest ask decides the query (`:244`),
-  centre rounded to 0.1 degree, one request per `AIRCRAFT_REFRESH_S` (default 20 s, `AircraftRules.REFRESH_DEFAULT_S`).
-  A first ask resets `lastPollAt` and polls at once (`:164-170`); `SkyViewEffects.kt:105-111` releases and re-asks on
-  every centre change, so each change is a request outside the interval (ADR 0085 rule 1, unfixed).
-- **The map's layer does not poll the fix.** `AircraftLayer.askForTheView` (`:261-268`) asks for the map viewport's
-  centre and corners; it releases while a sky view is open (`FlightAsks.mapReason` `horizonViewOpen`). So "one centre at
-  a time" already holds and "the map's layer keeps the fix's" is not today's behaviour (the idea's framing corrected).
-- **Cache.** None on disk (ODbL, memory only). The tracker keeps aircraft by age (`AircraftRules.staleS` 30 s,
-  `dropS` 60 s at 20 s; `STALE_INTERVALS` 1.5), with no record of which query an aircraft came from.
-- **Height.** `HorizonUi.altitudeFor` (`HorizonScreen.kt:217-218`): a point's `altM` (debug `POST /horizon/ui?altM=`),
-  else the fix's altitude while Flying or looking down, else eye height. The Panorama sweeps at
-  `Viewshed.EYE_HEIGHT_M` always (`PanoramaData.kt:312`); the Sky list's `PanoramaData.request` (`SkyListScreen.kt:188`)
-  takes no height. Aloft is 300 m above ground (`LookDown.AIR_MIN_M`); kept horizons match within
-  `LookDown.sameHeight`'s band.
-- **`viewFrom`** (T321, T469; `HorizonScreen.kt:314-317`): a picked peak's "View from here", now one way into the holder
-  (`openAt(..., ViewVia.PEAK)`), carrying the peak's tagged height into the summit rule. It is a way in, not a control.
-- **Look-down** (T408, `LookDown.down`): orientation from the activity or the view's toggle, separate from where.
-- **Place line.** `HorizonPlace.line` (`HorizonPlace.kt:179-192`): "Your location", "At <name>, <distance> <dir> of
-  you" or "<distance> <dir> of you"; no height, no time. No in-app share of a sky view: the screenshot is the system's.
+  centre rounded to 0.1 degree, one request per `AIRCRAFT_REFRESH_S` (default 20 s; choices 10, 20, 30, 60, 120, 180 s).
+  A first ask resets `lastPollAt` and polls at once (`:162-171`); `SkyViewEffects.kt:105-112` (keyed on `started`, the
+  rounded centre and the Sky range) releases and re-asks, so every centre change and every return from the background is
+  a request outside the interval; `settingsChanged` (`:187-191`) also polls at once.
+- **The map's layer does not poll the fix.** `AircraftLayer.askForTheView` (`:261-268`) asks for the viewport's centre
+  and corners and releases while a sky view is open (`FlightAsks.mapReason` `horizonViewOpen`): one centre at a time.
+- **Cache.** None on disk (ODbL, memory only). The tracker keeps aircraft by age (`staleS` 30 s, `dropS` 60 s at 20 s),
+  with no record of which query an aircraft came from.
+- **The eye for flights.** `HorizonData.flightsFor` (`HorizonData.kt:698`) takes it from the swept profile, and without a
+  profile from the phone's fix: at a chosen point not yet swept, aircraft would be measured from the phone.
+- **Height.** `HorizonUi.altitudeFor` (`HorizonScreen.kt:217-218`): a point's `altM` (debug), else the fix's altitude
+  while Flying or looking down, else eye height. The Panorama sweeps at `Viewshed.EYE_HEIGHT_M` always
+  (`PanoramaData.kt:312`) and re-sweeps on a nearest-ridge threshold of 100 m to 1 km (`PanoramaData.kt:244`,
+  `SweepPacing.moveThresholdM`); the Horizon view aloft uses a threshold growing with height (`Gnss.kt:388-389`,
+  `LookDown.moveThresholdM`). The Sky list's `PanoramaData.request` (`SkyListScreen.kt:188`) takes no height.
+- **`viewFrom`** (T321, T469; `HorizonScreen.kt:314-317`): one way into the holder (`ViewVia.PEAK`), not a control.
+- **Place line.** `HorizonPlace.line` (`HorizonPlace.kt:179-192`): "Your location", "At <name>, <distance> <dir> of you"
+  or "<distance> <dir> of you"; `coord` prints four decimals. The Horizon view and the Panorama draw the feed's credit on
+  the plot while flights draw (`HorizonScreen.kt:514`, `PanoramaScreen.kt:299`); `app/skylist/` draws none. No in-app
+  share of a sky view: the screenshot is the system's.
 
 ## Prior art
 
-From the survey of 2026-12-18 (`out/w58/survey-flights-chosen-point.md` in the main checkout; ADR 0039, its feed
-section ADR 0044), with ADR 0085's survey of 2026-12-15 behind it:
-- **No app found shows live aircraft in a sky or camera view at a place the phone is not at.** Flight trackers' camera
-  views use the phone's fix and compass; "another place" is their map or a 3D scene. Part 1 has no precedent to copy; the
-  feed's terms shape it.
-- **Height**: where a viewpoint moves it is a place plus an optional height, default the ground at eye level; a typed
-  height is an advanced or API control (two terrain-panorama apps' embed APIs take an altitude or offset; a globe app
-  shows and sets the eye altitude freely).
-- **Following a flight** is a 3D or cockpit mode on a selected aircraft in two flight trackers (one paid for the full
-  form), never a state of a sky view.
-- **The picture's label**: nobody found prints place, height and time on a screenshot; data age is told in help text
-  ("a few seconds", "about 30 s"). Part 3 is novel (ADR 0031: build in alpha, the owner adjusts).
-- **Feed**: the registry's 500 a UTC day per IP against a README that says "no rate limits" (the API repository archived
-  2026-11-19); treat the registry as the rule. A point query `/v2/point/{lat}/{lon}/{nm}` and the used
-  `/v2/lat/.../lon/.../dist/...` both reach 250 nm.
+From the survey of 2026-12-18 (`out/w58/survey-flights-chosen-point.md` in the main checkout; ADR 0039, its feed section
+ADR 0044), with ADR 0085's survey of 2026-12-15 behind it:
+- No app found shows live aircraft in a sky or camera view at a place the phone is not at; flight trackers' camera views
+  use the phone's fix; "another place" is their map or a 3D scene. Part 1 has no precedent; the feed's terms shape it.
+- Height: a place plus an optional height, default the ground at eye level; a typed height is an advanced or API control.
+- Following a flight is a 3D or cockpit mode on a selected aircraft in two flight trackers, never a sky view's state.
+- Nobody found prints place, height and time on a screenshot; data age is told in help text. Part 3 is novel (ADR 0031).
+
+## Feed terms (re-read 2026-12-18 from `https://api.adsb.lol/api/openapi.json`, `info.version` 0.0.2, and `https://www.adsb.lol/docs/open-data/api`)
+
+- No key: 500 requests a day per IP; key tiers: anonymous (30 days, no account) 500, adhoc (free, request form) 1,000,
+  feeder 7,200, sponsor up to 360,000. Every `/v2/` path is metered. Over quota: 429 with `Retry-After`; the 429 body names
+  the window that tripped: "30-second, 1-minute, 1-hour or 1-day for unkeyed traffic"; "the sub-day windows allow bursts
+  above the daily rate" (no figures published).
+- The daily window: "a fixed 24h bucket, not midnight UTC" (OpenAPI); "a fixed 24-hour bucket aligned to the Unix epoch,
+  not a midnight reset; use Retry-After to find when it ends" (docs page). An epoch-aligned 86,400 s bucket would end at
+  00:00 UTC, so the two sentences disagree with their own arithmetic; `Retry-After` is the authority.
+- `/v2/lat/{lat}/lon/{lon}/dist/{radius}`, the form the app uses, is marked deprecated; `/v2/point/{lat}/{lon}/{radius}`
+  is its live twin (both to 250 nm). The archived repository's README said limits were "dynamic", never "none" (the first
+  draft's claim was wrong).
+- Unkeyed traffic is counted per public address; on mobile data that address is often shared (carrier NAT), so the 500 is
+  not the phone's own.
 
 ## Request budget (the arithmetic every part-1 option is held to)
 
 | Interval (s) | Requests an hour, one centre | 500 a day last | Two centres each at the interval | Two alternating |
 |---|---|---|---|---|
 | 10 (minimum) | 360 | 1.4 h | 720 an hour, 0.7 h | 360, each centre every 20 s |
-| 20 (default) | 180 | 2.8 h | 360, 1.4 h | 180, each every 40 s (past `staleS` 30 s) |
+| 20 (default) | 180 | 2.8 h | 360, 1.4 h | 180, each every 40 s (stale a quarter of the time: ages 30 to 40 s) |
 | 60 | 60 | 8.3 h | 120, 4.2 h | 60, each every 120 s |
 | 180 (maximum) | 20 | 25 h (the whole day) | 40, 12.5 h | 20, each every 360 s |
 
-The budget is the address's, shared by the map, the sky views and any other phone behind the same IP (a household's
-router). A centre change today adds one request at once (the "first" path); a followed flight at cruise crosses a
-0.1 degree cell roughly every 40 to 60 s, so without ADR 0085 rule 1 it would add up to 90 requests an hour.
+A centre change today adds one request at once. A followed aircraft changes the rounded centre every 25 to 50 s at cruise
+(0.1 degree is 11.1 km of latitude, 7.9 km of longitude at 45 degrees north, 5.6 km at 60; both axes rounded), so without
+ADR 0085 rule 1 following would add up to about 150 requests an hour; with it, none.
 
 ## Part 1: where the flight poll centres
 
-### 1A. The view location replaces the fix as the sky views' centre (ADR 0085 stage 1, confirmed)
+### 1A. The view location replaces the fix as the sky views' centre (ADR 0085 stage 1, confirmed; chosen)
 
-The sky owner (`FlightAsks.SKY`) asks at the resolved view location; the map keeps asking at its own viewport and still
-releases while a sky view is open, so one centre at a time. Moving parts: the three `flightsAt` lines read the resolver;
-`SkyViewEffects.kt:105-111` replaces the ask in place (no release between); `AircraftPoller.request` polls a first ask at
-once only when no poll ran within the interval (the rule pure in `shared` beside `FlightAsks`, ADR 0085 rule 1); a
-per-centre answered state (rule 2) so a new place shows a waiting line, not the old circle's aircraft under `LIVE`.
-Budget: column 2, unchanged from today. "Back to here" restores the fix's centre through the holder; nothing else to do.
-Cost: a new place waits up to one interval (20 s) for its first answer. Exit cost: the three lines and the effect revert;
-the pure rule stays useful. User settings: none; the interval is already one (Settings, 10 to 180 s).
-Passes: inside P1 below. Done when: `FlightAsksTest` (four centre changes in one interval make one request; a first ask
-after a quiet interval polls at once); `GET /aircraft` `polls` over a replayed hop sequence (`devtool aircraft
---record`'s file through the poller's `replay`) shows one request per interval; on the emulator a chosen point near
-Mont Blanc with a recorded file draws aircraft in the Horizon, Panorama and Sky list, `/agree` reports one centre.
+The sky owner asks at the resolved view location, whatever the source; the map keeps its viewport and releases under a
+sky view. Moving parts: the three `flightsAt` lines read the resolver; the effect replaces the ask in place; a
+**feed-neutral request rule** in `shared` (interval, last request and the ask's change in; "now", "at <ms>" or "no" out)
+that `AircraftPoller` calls on a first ask, a centre change, a return from the background and `settingsChanged`, so a
+second feed calls the same rule with its own interval; a per-centre answered state (ADR 0085 rule 2). Budget: column 2.
+Worst wait for a new place: the interval in force, up to 180 s, not 20 s; the waiting line says when ("Flights here in
+about 40 s", computed by the rule, pure and tested). The map after a sky view: a first ask under the same rule; it draws
+the kept aircraft that fall in its view and its status line reads waiting until its answer. If the owner finds the wait
+too long, the lever is an amendment of rule 1 (a changed centre waits at most the default interval), its cost added to
+this table; not proposed now. Exit cost: `SkyViewEffects.kt`, the three screens' `flightsAt` lines and `AircraftPoller`'s
+`request`/`settingsChanged` revert; the pure rule stays. User settings: none (the interval already is one).
 
-### 1B. Two centres while the point is far from the fix
+### 1B. Two centres while the point is far from the fix (rejected)
 
-The poller holds two sky queries (the fix and the point) and serves both. Two forms: both each interval (column 4, the
-day's budget halves to 1.4 h at the default) or alternating (column 5: the budget holds, each centre is answered every
-40 s, past `staleS` so every aircraft at both places is drawn stale half the time; `staleS` would have to scale with the
-centre count). Moving parts: a list of queries per owner in `AircraftPoller`, a per-query tracker partition (the tracker
-has no query record today), the answered state per centre, a reader for the fix's aircraft while the views stand
-elsewhere. **No reader exists**: the sky views draw one place, the map does not ask while they are open. The only
-consumer would be a later "aircraft near me" alert or a split view. Exit cost: the partition in the tracker. User
-settings: none. Passes: P1 plus about 0.7 for the partition and the stale rule. Done when: the same tests with two
-centres, `polls` at twice or at one per interval, stale share measured.
+Both each interval halves the day (column 4); alternating keeps the budget but every aircraft is stale a quarter of the
+time at the default (column 5). Needs a tracker partition by query and a reader of the fix's aircraft while the views
+stand elsewhere, which does not exist. Returns if such a reader is wanted.
 
-### 1C. One wider circle covering both while they are near
+### 1C. One wider circle covering both while they are near (rejected)
 
-When the fix and the point are within the radius limit together (both inside 250 nm of their midpoint), one query
-centred between them at the radius reaching both; else 1A. Budget: column 2. Moving parts: a cover rule in `shared`; the
-answer is larger (a 250 nm circle over a busy region is several hundred aircraft, bytes per poll measured first); the sky
-views filter by Sky range from the eye anyway. Gains the fix's aircraft for a reader that does not exist (as 1B), for a
-point near enough to matter only when the friend is close. Exit cost: the rule. Settings: none. Passes: P1 plus 0.3.
-
-**Part 1 choice: 1A.** It is the only option inside today's budget with a reader for everything it fetches. 1B and 1C
-answer a question nobody asks yet; either returns if a reader of the fix's aircraft while away is wanted.
+One query between them reaching both (within 250 nm); larger answers; the same missing reader as 1B. Returns with it.
 
 ## Part 2: the view location's model
 
-### 2a. Height: where it lives and what it offers
+### 2a. Height (2a-i chosen)
 
 - **2a-i. In the holder, per source (ADR 0085 rule 4, confirmed).** `Height` = `Ground` | `AboveGround(m)` |
-  `AboveSea(m)` | `FromSource`, part of the `ViewLocation` beside the source; the resolver turns it into one `ViewFix`
-  that all three views read. Entries offered at `At`: Ground (default; the summit rule on a named peak, as `viewFrom`
-  gives today), Eye height is Ground (the 1.7 m is always added), Above ground (typed), Above sea level (typed; a flight
-  level typed as `FL350` read as 350 x 100 ft above sea level, an approximation stated on the line, since a flight
-  level is a pressure altitude), In the air (part 2b). A height set at `Here` makes an `At` at the fix (rule 4). Exit
-  cost: the type and resolver (memory only, nothing migrates). User settings: none (the survey's one practice: ground by
-  default). Where shown: one control on the place line's band, the same in the Horizon view and the Panorama (and the
-  Sky list's header), waiting for the owner's look.
-- **2a-ii. A second control, independent of the source.** A session `viewHeight` beside `lookOverride` in `HorizonUi`,
-  applied to any source. Simple to add, but it survives a change of place (a 10,000 m height carried from a summit to a
-  valley floor), it has no answer for `FromSource` (a followed flight's own altitude), and `altitudeFor` grows a third
-  branch per source; ADR 0085 rejected this shape (its option A) for the same reasons. Exit cost low. Settings: none.
-- **2a-iii. A synced setting for the default height, with 2a-i per place.** A Settings row "View height" (Ground,
-  eye, a number). Practice does not split (survey: ground at eye level everywhere), so ADR 0044 gives no ground; a new
-  synced key is a format change (ADR 0033). Kept only as the reversal path.
+  `AboveSea(m)` | `FromSource`; the resolver gives one `ViewFix` all three views read. Entries at `At`: Ground (default;
+  eye height always added; the summit rule on a named peak), Above ground (typed), Above sea level (typed; `FL350` read
+  as 350 x 100 ft = 10,668 m above sea level, "about" on the line: a flight level is a pressure altitude, several hundred
+  metres off the geometric one, mostly with the air column's temperature), In the air (2b). An unparsable entry
+  (`FL3500`, a unit slip, a negative above-ground) is refused with a line naming the accepted forms; the parser's tests
+  include the refusals. A height set at `Here` makes an `At` at the fix. Exit cost: `ViewLocation.kt`'s `Height` and
+  resolver, the control's composable; memory only, nothing migrates. Settings: none.
+- **2a-ii. A second control independent of the source** (a session `viewHeight` beside `lookOverride`): carries a height
+  across places, no answer for `FromSource`, a third branch in `altitudeFor`; ADR 0085's rejected option A. Rejected.
+- **2a-iii. A synced default height setting:** practice does not split, a synced key is a format change (ADR 0033). The
+  reversal path only.
 
-**Prerequisite either way (ADR 0077):** the Panorama and the Sky list sweep at the resolved height before any control
-ships. Low heights are a parameter (`PanoramaData.kt:312`); aloft needs the 200 km range and coarse windows the Horizon
-view already uses aloft, its time measured with `devtool panorama --eye-m` at Rainier and capped (ADR 0085 stage 2).
+**Prerequisite (ADR 0077):** the Panorama and the Sky list sweep at the resolved height before any control ships, with
+the Panorama's re-sweep threshold aloft taken from `LookDown.moveThresholdM` as the Horizon view's is. Where the aloft
+sweep's measured cap bites, the place line says how far the land is drawn ("Land drawn to 150 km", a draft).
 
-### 2b. "In the air"
+### 2b. "In the air" (2b-i chosen)
 
-- **2b-i. A height entry, not a switch (ADR 0085 rule 4).** "In the air" is `AboveGround(m)` at or above 300 m with a
-  default the owner picks (draft: 3,000 m), so the long range applies and the summit rule drops; looking down stays the
-  view's own toggle, and the view offers it (its existing button) without turning it on. One concept (height), one
-  control. Settings: none.
-- **2b-ii. A switch that stands the view aloft and looks down** (the survey's item 3: T408's look-down without a phone
-  in the air). It couples where and which way, which T408 kept apart (`LookDown.down` reads the activity and the
-  override); turning it off has two possible meanings (back to the ground, or look up again). Settings: none.
+- **2b-i. A height entry, not a switch.** `AboveGround(m)` at or above 300 m with a default the owner picks (draft:
+  3,000 m); long range, no summit rule; looking down stays its own toggle.
+- **2b-ii. A switch that stands the view aloft and looks down:** couples where and which way, which T408 kept apart;
+  "off" has two meanings. Rejected; returns if the owner's look finds the entry hidden.
 
-Choice: 2b-i. 2b-ii returns if the owner's look finds the entry hidden.
+### 2c. Following (2c-i chosen, generalised by ruling 2)
 
-### 2c. Following a flight
-
-- **2c-i. A source case, `Aboard(hex)`, moving with the aircraft (ADR 0085 stage 4).** Entered from the aircraft card
-  (`app/aircraft/AircraftCard.kt`, a new button) and the sky views' flight pick, `via` flight; the resolver reads the
-  tracker's moved-up position each second, `Height.FromSource` (geometric altitude, else barometric with the line saying
-  so); the mark (`ViewLocationOverlay.kt`) gains the track as a wedge. The poll centre is the aircraft's rounded position
-  (1A's rule keeps it to one request per interval; prediction: an hour's requests at most 3600 / interval + 2). When the
-  aircraft is lost (dropped after `dropS`, landed, out of coverage) the view stays at its last position as an `At`
-  (`via` flight) and the line says so, never snapping home. Needs 2a's Panorama aloft. Exit cost: the case and its
-  readers. Settings: none. Pass: P3, about 1.5.
-- **2c-ii. Frozen at the tap (the owner's answer of 2026-11-21).** "View from this flight" makes an `At` at the
-  aircraft's moved-up position and altitude as of the tap, `via` flight; the line says "as of"; a "Move to the flight"
-  action re-takes it. No moving observer, no per-second re-sweep (a Panorama aloft re-swept as the place moves 250 m/s is
-  the cost 2c-i carries: the sweep's pacing, `SweepPacing.kt`, decides how often). Smaller (about 1.0) and inside the
-  2026-11-21 answer. Exit cost low; 2c-i can replace it later as a new case.
-- **2c-iii. A separate follow mode beside the source** (a `following: hex?` in `HorizonUi` that rewrites an `At` each
-  poll). Two holders of "where", against ADR 0085's one closed source and ADR 0077; rejected on the same grounds as 2a-ii.
-
-Choice: the owner's (the two answers conflict). Recommended: 2c-ii first, since the screenshot use needs no moving
-observer and its pass is smaller; 2c-i when the owner confirms "moves with it" is wanted over the 2026-11-21 answer.
+- **2c-i. A source case, `Following(target)`, moving with the target.** `target = (kind, id)`: `kind` `aircraft` (id the
+  ICAO hex) now, `vessel` (an MMSI) later. The resolver takes a **neutral moving fix** (`lat`, `lon`, `altM?`, the
+  altitude's basis, `courseDeg?`, `asOfMs`, `lost`) that the app fills from whichever tracker holds the target, so
+  `shared/.../horizon/` never imports `aircraft`. `Height.FromSource` by kind: aircraft, the geometric altitude, else the
+  pressure altitude with the line saying so; a target with no altitude (a vessel), the sea surface plus eye height, or a
+  typed `AboveSea`. Ways in: the aircraft card (`app/aircraft/AircraftCard.kt`) and the sky views' pick, one `ViewVia`
+  `followed`. Rules:
+  - the poll centres on the target's rounded position under 1A's rule (no request outside the interval);
+  - the target is left out of its own view's layers, the Sky list and the nearest card (it stands at the eye);
+  - the Panorama re-sweeps on the height-scaled threshold (2a's prerequisite), its sweeps a minute measured;
+  - bearing: the view opens facing the target's course, then the bearing is the user's (it does not turn with the course);
+  - lost (no position for `dropS`, landed, out of coverage): the view stays at the last position with the line saying
+    so ("Lost <label> at 14:05 UTC-7"), the source still `Following` with `lost`; it resumes by itself if the target is
+    seen again, since the poll stays centred there; "Back to here" lets go; it never snaps home by itself;
+  - the mark gains the course as a wedge from the neutral fix.
+  A second kind adds a tracker, a `sources.json` entry with its fair-use reading, a data switch, a show key, one `kind`
+  and one `FromSource` row; no change to `ViewFix`, the resolver's signature or the three views. Exit cost: the case, the
+  neutral fix, the card's button, the mark's wedge; memory only.
+- **2c-ii. Frozen at the tap** (the 2026-11-21 answer): superseded by ruling 1. Its "Move to the flight" would have needed
+  an `At` remembering a hex, the followed case in disguise.
+- **2c-iii. A follow mode beside the source:** two holders of "where", against ADR 0077. Rejected.
 
 ### 2d. Where it is stored
 
-Memory only (ADR 0085 rule 8): height and source together in `ViewLocationHolder`; a process death returns to `Here`.
-A persisted last place or height is a new stored format (a proposal, ADR 0033) and waits for the owner to ask.
+Memory only (ADR 0085 rule 8). A persisted place or height is a new stored format (a proposal, ADR 0033).
 
-## Part 3: the place line on the shared screenshot
+## Part 3: the place line on the shared screenshot (3A chosen, by ruling 3)
 
-What it must state: the place (named, or coordinates), the height in effect when it is not the ground, and when the
-aircraft positions are from. Drawn positions are moved up to the frame's time from the last answer (`AircraftTracker`),
-so the honest stamp is the last answered poll at this centre (ADR 0085 rule 2), not the frame's clock.
-
-- **3A. One amber line, extended.** "At <place>, <height>, flights as of <time zone>" on the existing band
-  (`HorizonPlace.line` returns the parts; the screen joins them). The relative offset "<distance> <dir> of you" stays
-  off this line at a chosen point when flights draw, because a screenshot sent on reveals the sender's distance and
-  direction from the friend's place (a privacy point the owner may overrule). Moving parts: `PlaceLine` gains `heightM`
-  and `flightsAsOfMs`. Exit cost low. Settings: none. In P1 (time) and P2 (height).
-- **3B. The line plus a stamp in the plot.** The place line as today; a small "Flights <time zone>" stamp drawn inside
-  the plot's corner, so a cropped screenshot keeps it. Two places to read; the stamp crowds the round plot at font scale
-  2.0. Exit cost low. Settings: none.
-- **3C. A share action that writes a captioned image.** "Share this view" renders the plot with a caption footer
-  (place, height, time, the attribution "Flights: ADSB.lol contributors (ODbL)" the source requires on a shown map) and
-  opens the share sheet. Moving parts: an offscreen render of each view, a `FileProvider` path (`DiagnosticDump.kt`
-  already shares a file this way), a new user flow (flagged, ADR 0031). Exit cost: the flow and its render. About 1.25.
-
-Time format and age: an absolute time, since a relative age ("12 s old") is false by the time the friend reads it.
-Whose clock is ADR 0085's open owner question (default the phone's time with its zone abbreviation). Waiting (no answer
-since the centre changed): "Flights: waiting for the first answer here"; offline or limited: the existing quota line.
-
-Choice: 3A now; 3C as a later pass if the owner wants the attribution and caption guaranteed in what is sent.
+- **3A. One line, one shape at every non-`Here` source, whatever layers draw.** Parts: the place, the height when not the
+  ground, "Flights as of <time>" when flights draw. The place: "At <name>" for a named peak or place chosen by name;
+  else "Near <name>" for the nearest named peak or town the views already hold offline within 5 km (no new read); else
+  coordinates to two decimals (about 1 km). No distance or direction from the phone. The time: the phone's local clock
+  with a numeric UTC offset ("Flights as of 14:05 UTC-7"), pure in `shared` given the offset; it is the last answered
+  poll at this centre (ADR 0085 rule 2), not the frame's clock, since drawn positions are moved up from that answer. The
+  Sky list gains the feed's credit while flights are listed (the other two views draw it). `PlaceLine` gains `heightM`,
+  `flightsAsOfMs` and the coarse place. At `Here` the line is unchanged. Whether this rule later becomes the default of a
+  privacy mode is the privacy-mode idea's (ruling 4). Exit cost: `HorizonPlace.line` and the three screens' band.
+- **3B. The line plus a stamp in the plot:** two places to read, crowds the round plot at font scale 2.0. Rejected.
+- **3C. A share action writing a captioned image:** the credit is already on the plot in two views (the first draft's
+  reason was false); its one gain is a tap instead of the system's gesture. A later idea, not a pass.
 
 ## Recommendation
 
-1A, 2a-i with 2b-i and 2d, 2c-ii, 3A: ADR 0085 confirmed for parts 1 and 2's frame, amended by adding the entries, the
-flight-level reading, the frozen flight view as stage 4's first form and the place line's parts. Passes, each with a
-debug route and devtool command and `shared` tests (ADR 0085 rule 9's `/viewlocation`, `/agree`, `devtool viewlocation`):
+1A, 2a-i, 2b-i, 2c-i as `Following(target)`, 2d, 3A, recorded as an amendment of ADR 0085. Passes (each with a debug
+route or devtool command and `shared` tests; ADR 0085 rule 9's `/viewlocation`, `/agree`, `devtool viewlocation`):
 
-- **P1 (1.8, = ADR 0085 stage 1 plus 3A's time):** model, resolver, `layersOff`, the poll rule, answered state, flights
-  at a chosen point, Satellites' own reason. Done when: as 1A; the "as of" time equals `answeredAtMs`; the line omits the
-  offset at a chosen point; `ViewLocationTest`, `FlightAsksTest`; frames at Mont Blanc from a point with a recorded file.
-- **P2a (1.0, no control):** the Panorama and Sky list sweep at the resolved height; `devtool panorama --area rainier
-  --eye-m 3000` and `10000` timed and capped; `/agree` shows one height across the three views at
-  `POST /viewlocation?height=agl:3000`. **P2b (1.0):** the height control (2a-i, 2b-i, `FL` parsing in `shared` with
-  tests), the line's height. Done when: two typed heights inside the old band keep two horizons; the frames at both font
-  scales; strings in the report.
-- **P3 (1.0):** "View from this flight", frozen (2c-ii), from the card and the sky pick; `POST /viewlocation?source=flight&hex=`
-  over a replayed file; the line "From <flight>, <altitude>, as of <time>". Done when: one extra request at most for the
-  hop; the frames aloft at Rainier from a replayed aircraft.
-- **Waiting for the owner's look (ADR 0031):** every string here ("Flights as of <time>", the waiting line, the
-  Satellites reason, the height entries, "In the air"'s default, "View from this flight", "Move to the flight"), the
-  control's form, the offset dropped from the line, the "as of" clock, and 2c-i against 2c-ii.
+- **P1a (0.8): the request rule.** The feed-neutral rule, the effect's replace in place, `settingsChanged` and the
+  background return through it, the per-centre answered state, the waiting line's time; no gate changes; merges alone.
+  Done when: `FlightAsksTest` and the rule's own test; `GET /aircraft` `polls` over a replayed hop sequence equals the
+  elapsed time over the interval rounded up; a background-and-return adds none.
+- **P1b (1.0): the model and flights at a chosen point.** `Height`, the resolver, `layersOff`, flights at `At`, the
+  Satellites reason, the eye from the `ViewFix` always (sea level plus eye height with no ground, the line saying the
+  height is unknown), the place line (3A), the Sky list's credit, `/viewlocation`, `/agree`, `devtool viewlocation`.
+  Done when: `ViewLocationTest` (`At` with and without ground, the line's three place forms); `devtool viewlocation` at
+  Mont Blanc with a recorded file, with and without terrain; frames of the three views at a chosen point.
+- **P2a (1.0, after P1b): heights in the Panorama and Sky list, no control.** The sweep at the resolved height, the aloft threshold,
+  the cap and its line. Done when: `devtool panorama --area rainier --eye-m 3000` and `10000` timed and capped; `/agree`
+  one height across the three views at `POST /viewlocation?height=agl:3000`; sweeps a minute over a replayed cruise leg.
+- **P2b (1.0): the height control.** 2a-i and 2b-i, `FL` parsing with refusals, the line's height. Done when: two typed
+  heights inside the old band keep two horizons; frames at font scales 1.0 and 2.0; strings in the report.
+- **P3a (0.8): `Following` in `shared`.** The case, the neutral moving fix, the `FromSource` table, the lost rule, the
+  self-exclusion; `POST /viewlocation?source=follow&kind=aircraft&id=` over a replayed file. Done when: unit tests of the
+  lost and resume rule; requests over a replayed hour of following within 3600 / interval + 2. Built after P2a merges.
+- **P3b (0.7): the ways in and the mark.** The card's button, the sky pick, the wedge, the bearing rule. Done when: frames
+  aloft at Rainier from a replayed aircraft; the target absent from its own layers.
+- **Before P3a:** a 10 s interval held for ten minutes from one address with `devtool aircraft --record` (inside its 240
+  allowance), to see whether a sub-day window answers.
+- **Waiting for the owner's look (ADR 0031):** every string ("Flights as of <time>", the waiting line, "Near <name>", the
+  Satellites reason, the height entries, "In the air"'s default, the follow button, "Lost <label>", the land-drawn line),
+  the control's form, the 5 km for "Near".
 
 ## What would change this recommendation
 
-- The owner wants the view to move with the aircraft now (2c-i in P3, after P2a's aloft measurement).
 - A reader of the fix's aircraft while the views are elsewhere is wanted (1B or 1C).
-- P1's `polls` count shows more than one request per interval over the hop sequence (the poll rule is redesigned first).
-- The feed's real limit proves lower than 500 or a key becomes required (the interval's floor rises; following waits).
-- P2a's measured aloft sweep does not fit the cap at 10,000 m (the In the air default drops, or the Panorama aloft is
-  coarser and documented).
-- Users split on the default height (2a-iii, ADR 0044).
-- The owner wants the caption and attribution guaranteed in what is sent (3C).
+- P1a's `polls` exceeds one per interval over the hop sequence (the rule is redesigned before P1b).
+- The 10 s measurement or field reports show a sub-day 429 (the minimum interval rises; following waits).
+- The feed requires a key, or a 429 is seen outside the day's count in the field: then the key question is its own
+  decision (stay unkeyed, a per-install anonymous key, a user-supplied key), not an interval.
+- P2a's aloft sweep does not fit the cap at 10,000 m (the In the air default drops, or the aloft land is coarser).
+- Users split on the default height (2a-iii); the owner wants the offset or finer coordinates back (a privacy mode).
+- No ship feed fits the aircraft feed's shape anywhere useful (the `vessel` kind waits; the model still stands).
+
+## Predictions (checkable)
+
+- When P1a merges: `polls` over the replayed hop sequence equals the elapsed time over the interval, rounded up, and a
+  background-and-return adds no request.
+- When P2a merges: a replayed cruise leg at 10,000 m makes at most 5 Panorama sweeps a minute (230 m/s is 13.8 km a
+  minute over `LookDown.moveThresholdM`'s 3 km at 10,000 m, `MOVE_SHARE` 0.3; a slower sweep makes fewer).
+- When the first non-aircraft kind is built: it adds a `kind` and a `FromSource` row and changes no field of `ViewFix` and
+  no line of the resolver's signature.
 
 ## Claims to verify
 
-- The feed's limit: `sources.json` `adsblol-live` `updateCadence` (500 a UTC day per IP, 429) against the public README
-  ("no rate limits"), https://github.com/adsblol/api and https://api.adsb.lol/api/openapi.json; unverified which holds.
-- The map asks its viewport, not the fix, and releases under a sky view: `AircraftLayer.kt:261-268`,
-  `FlightAsks.mapReason`.
-- The first-ask path: `AircraftPoller.kt:162-171`; the effect's release on a centre change: `SkyViewEffects.kt:105-111`.
-- Alternating centres pass `staleS`: `AircraftRules.STALE_S`, `STALE_INTERVALS`, `staleS` in `aircraft/Aircraft.kt`.
-- The Panorama's and Sky list's fixed eye height: `PanoramaData.kt:312`, `SkyListScreen.kt:188`.
-- A cruise aircraft crosses a 0.1 degree cell every 40 to 60 s (0.1 degree of latitude is about 11 km; 230 m/s).
-- `FL350` as 10,668 m above sea level differs from the geometric altitude by up to a few hundred metres with the
-  day's pressure (standard atmosphere): unverified figure.
-- The 2026-11-21 frozen-at-the-tap answer: `docs/ideas/2026-11-20-the-view-from-that-plane.md`, its dated paragraph.
-- No in-app share of a sky view exists today (searched `ACTION_SEND`: open-with and the diagnostic dump only).
-- The survey's prior art; several of its help pages returned 403 (its Gaps line).
+- The feed's terms as quoted under "Feed terms" (re-read 2026-12-18; the two pages' daily-boundary wording disagrees).
+- A ship feed for a later `sources.json` entry, not added now: Digitraffic (Fintraffic) AIS,
+  `https://meri.digitraffic.fi/api/ais/v1/locations` with `latitude`, `longitude`, `radius` (km), CC BY 4.0 ("Source:
+  Fintraffic / digitraffic.fi, license CC 4.0 BY"), no key found, Finnish waters only; rate limits not read. No global,
+  keyless, permissive point-and-radius AIS feed was found (the critic's read, 2026-12-18).
+- The cell-crossing time (25 to 50 s) and the flight-level offset are arithmetic, not cited sources.
+- The 5 km "Near" radius and the names held offline at a far place: unmeasured (P1b reports how often each form appears
+  at the public areas).
 
 ## Critic's objections and responses
 
-(none yet)
+1. Serious, 2c superseded; moving not yet buildable (Panorama pacing aloft, the target in its own layers, lost and resume,
+   bearing). **Accepted**: 2c-i chosen per ruling 1; P2a takes the height-scaled threshold with a sweep count; the target
+   is excluded; lost stays and resumes by itself when seen again; the view opens on the course, then the bearing is the
+   user's; stage 4 built after P2a.
+2. Serious, the model names an aircraft. **Accepted**: `Following(target = (kind, id))`, the neutral moving fix, the
+   `FromSource` table with a no-altitude row, the feed-neutral rule, `source=follow&kind=&id=`; ships out of scope.
+3. Serious, the measurement rides with the feature; P3 too large. **Accepted**: P1a/P1b and P3a/P3b; P2a says what the
+   user reads when the cap bites.
+4. Serious, the waiting line has no time and the map changes silently. **Accepted**: the line gives the wait from the
+   rule; the worst case is the interval in force (180 s); `settingsChanged` and the background return go through the
+   rule; the map's state is named. A capped wait is offered as a later amendment of rule 1, not adopted.
+5. Serious, the place line protects the sender against the friend. **Accepted with the owner's ruling 3**: one shape at
+   every non-`Here` source; no "of you"; a named place, a near name, or two decimals; the privacy mode left to its idea.
+6. Minor, the registry stale; the key fallback is not one. **Accepted**: "Feed terms" rewritten from the live pages;
+   `sources.json` `adsblol-live` corrected in this change; the key question named as its own decision with triggers; the
+   10 s measurement before P3a. The limited line's wording ("Daily flight data limit reached" on a sub-day 429) and the
+   move to `/v2/point` go to a chore (reference `docs/reference/android-online.md`, `AircraftText.quotaLine`).
+7. Minor, 3C priced on a false credit claim; the Sky list lacks the credit. **Accepted**: no share pass; the Sky list's
+   credit in P1b.
+8. Minor, figures. **Accepted**: 25 to 50 s; several hundred metres, mostly temperature; a quarter; P3's "one extra
+   request" removed (the count is the interval's); refusals of a bad height specified and tested.
+9. Minor, flights measured from the phone without a profile. **Accepted**: the eye from the `ViewFix` always (P1b).
+10. Minor, the zone abbreviation. **Accepted with the owner's ruling 3**: the phone's clock with a numeric UTC offset.
+11. Minor, nothing can fail. **Accepted**: three predictions above; exit costs in files.
