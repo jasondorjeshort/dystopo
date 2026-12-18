@@ -157,6 +157,21 @@ class SkyNamesTest {
         val ring = g0.ringLabel(30.0, 30 * dp, -10 * dp, 3 * dp)
         val north = SkyNames.layout(ranked, SkyNames.Space.Rim(g0, 0.0, listOf(ring)), text, dp)
         for ((n, m) in north.onRim(g0)) assertTrue(!n.at(m, dp).box.overlaps(ring), "${n.label.name} on the ring label")
+        // Turned round the circle, laid out again past each arc with the last state: no fewer names than a fresh layout
+        // at that turn less two (a name the ring labels kept out at one turn comes back at the next; carried out, the
+        // count fell 9, 8, 7, 4 ... 1).
+        var prev: SkyNames.State? = null
+        val seq = ArrayList<String>()
+        for (turn in 0 until 360 step 35) {
+            val g = RimGeometry.of(side, side, dp, turn.toDouble())
+            val rings = (0..2).map { g.ringLabel(30.0 * it, 30 * dp, -10 * dp, 3 * dp) }
+            val r = SkyNames.rank(labels, prev)
+            val carried = SkyNames.layout(r, SkyNames.Space.Rim(g, SkyNames.TURN_ARC_DEG, rings), text, dp, prev = prev)
+            val fresh = SkyNames.layout(SkyNames.rank(labels), SkyNames.Space.Rim(g, SkyNames.TURN_ARC_DEG, rings), text, dp)
+            seq += "$turn:${carried.names.size}/${fresh.names.size}"
+            assertTrue(carried.names.size >= fresh.names.size - 2, "carried/fresh by turn: ${seq.joinToString(" ")}")
+            prev = carried.state
+        }
     }
 
     @Test

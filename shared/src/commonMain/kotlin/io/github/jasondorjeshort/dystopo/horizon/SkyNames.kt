@@ -309,8 +309,9 @@ object SkyNames {
         fun tryPlace(s: HorizonLabels.Scored, order: Int, more: Boolean): Boolean {
             val l = s.label
             // One the last layout had no room for stays out while its score holds (the sticky band, [rank]): a small move
-            // shifts its neighbours' least zooms a little, which must not let it in.
-            if (!more && prev != null && l != dominant && l != closest && l.key in prev.candidates && l.key !in prev.places && prev.scores[l.key] == s.score) return false
+            // shifts its neighbours' least zooms a little, which must not let it in. Not on the turning round plot: there a
+            // layout is made again at another turn, where the ring labels that kept a name out stand elsewhere.
+            if (!more && !(space is Space.Rim && space.arcDeg > 0) && prev != null && l != dominant && l != closest && l.key in prev.candidates && l.key !in prev.places && prev.scores[l.key] == s.score) return false
             val at = pos(l)
             val w = widths.getOrPut(l.name) { text.width(l.name) }
             val mark = HorizonLabels.markBox(l, RimPt(0.0, 0.0), dp)

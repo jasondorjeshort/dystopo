@@ -13587,6 +13587,8 @@ def sky_names_step(dev, args):
             errors.append(f"the round plot was laid out {made} times turning 90 degrees (at most one per 30 degree arc)")
         if not any(t["shown"] for t in turns):
             errors.append(f"no names on the round plot in its Phone orientation: {turns}")
+        elif min(t["shown"] for t in turns) < max(t["shown"] for t in turns) - 2:
+            errors.append(f"the round plot's names fall as it turns in its Phone orientation: {turns}")
         srv.call("POST", "/settings?skyPlot=north")
         srv.call("POST", "/camera/heading?deg=")
         time.sleep(1.0)

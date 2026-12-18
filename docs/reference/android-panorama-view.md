@@ -131,7 +131,7 @@ Code: `shared/.../horizon/SkyNames.kt` (`SkyNamesTest`), `PeakRim`'s candidates,
   bearing apart for the lens's bend. Made again on a finer step's peaks, the online names landing, a new place (the
   map's epoch, the range, the fix past the pacing threshold), the level or the plot's width; each run takes the last
   layout's state (at the fix the state of the place drawn before is carried; a chosen point starts afresh). A name the
-  last layout had no room for stays out while its score holds; one it had stays a quarter past the narrowest view.
+  last layout had no room for stays out while its score holds (not on the turning round plot); one it had stays a quarter past the narrowest view.
 - **A frame only filters**: a name shows once the field of view is narrow enough (its least zoom) and its mark is on the
   view, at a fixed offset from its mark: no collision test per frame and no hold through a gesture, so a turn, a drag, a
   zoom or the phone's attitude moves no name against its mark. Names are clipped by the view's sides and pass under the
