@@ -528,11 +528,14 @@ object Viewshed {
      * [tiles] (a vector pack's `tile(z, x, y)`, null where it has none). The layer is thinned below z13 (two a 64 px
      * cell), so near peaks are read at z12 and farther ones at coarser zooms down to [zoom]: each zoom out to
      * [peakBandM] (the last to the range). A point counts in its own tile only (tiles carry a buffer); the same name
-     * within 200 m is one peak.
+     * within 200 m is one peak, the finest zoom's position kept.
+     *
+     * T506: [finest] is the first (finest) zoom read, z12 by default; the summit index passes 14 with [zoom] 12, so every
+     * named feature is read at z14 and z13 (unthinned) near the track, and z12 still answers a pack that stops there.
      */
-    fun readPeaks(tiles: (Int, Int, Int) -> ByteArray?, lat: Double, lon: Double, rangeM: Double, zoom: Int = peakZoom(lat, rangeM), classes: Set<String> = PEAK_CLASSES): List<Peak> {
+    fun readPeaks(tiles: (Int, Int, Int) -> ByteArray?, lat: Double, lon: Double, rangeM: Double, zoom: Int = peakZoom(lat, rangeM), classes: Set<String> = PEAK_CLASSES, finest: Int = 12): List<Peak> {
         val out = ArrayList<Peak>()
-        for (z in maxOf(zoom, 12) downTo zoom) {
+        for (z in maxOf(zoom, finest) downTo zoom) {
             val r = if (z == zoom) rangeM else minOf(rangeM, peakBandM(lat, z))
             readPeaksAt(tiles, lat, lon, r, z, out, classes)
         }

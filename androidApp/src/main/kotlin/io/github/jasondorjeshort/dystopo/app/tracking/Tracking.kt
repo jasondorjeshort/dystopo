@@ -595,6 +595,7 @@ class Tracking private constructor(private val app: DystopoApp) {
         refreshUi()
         refreshOverlay(force = true)
         runCatching { io.github.jasondorjeshort.dystopo.app.divergence.DivergenceStore.runSoon(app, "recordingStopped") } // T213: where this track left the trails
+        runCatching { io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore.runSoon(app, "recordingStopped") } // T506: the summits it reached
         return s
     }
 

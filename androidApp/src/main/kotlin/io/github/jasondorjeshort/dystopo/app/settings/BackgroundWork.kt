@@ -131,10 +131,10 @@ object BackgroundWork {
     // ---- The whole ----
 
     /** Everything the list, the dump and `GET /diagnostics` read, at one time. */
-    data class Snapshot(val routes: List<AreaRoutes>, val search: List<SearchIndex>, val downloads: Downloads, val cache: Cache)
+    data class Snapshot(val routes: List<AreaRoutes>, val search: List<SearchIndex>, val downloads: Downloads, val cache: Cache, val summits: String? = null)
 
-    /** The list's lines, in order: Routes, Search index, Downloads, Tile cache upkeep. Pure. */
-    fun lines(s: Snapshot): List<String> = listOf(routesSummary(s.routes), searchLine(s.search), downloadsLine(s.downloads), cacheLine(s.cache))
+    /** The list's lines, in order: Routes, Search index, Downloads, Tile cache upkeep, then T506's Summits line when given. Pure. */
+    fun lines(s: Snapshot): List<String> = listOf(routesSummary(s.routes), searchLine(s.search), downloadsLine(s.downloads), cacheLine(s.cache)) + listOfNotNull(s.summits)
 
     /**
      * The dump's `work` section: the list's lines (`line ...`; the dump's scrub turns area names into `<area>`), then one figures
@@ -237,6 +237,7 @@ object BackgroundWorkState {
             lastAt = last?.at, steps = last?.steps ?: 0, usedAfterBytes = last?.usedAfter, fits = last?.fits ?: true, runs = CacheBudget.runs.get(),
             now = System.currentTimeMillis(),
         )
-        return BackgroundWork.Snapshot(routes, search, downloads, cache)
+        val summits = runCatching { io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore.workLine() }.getOrNull() // T506: the summit index
+        return BackgroundWork.Snapshot(routes, search, downloads, cache, summits)
     }
 }
