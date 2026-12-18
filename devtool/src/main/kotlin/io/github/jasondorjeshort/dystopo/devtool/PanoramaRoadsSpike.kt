@@ -295,7 +295,7 @@ class PanoramaRoadsSpikeCommand : CliktCommand(name = "panorama-roads") {
             val z = minOf(Viewshed.peakZoom(lat, rangeM), reader.header.maxZoom)
             Viewshed.readPeaks({ tz, tx, ty -> synchronized(reader) { reader.tile(tz, tx, ty) } }, lat, lon, rangeM, z)
         } ?: emptyList()
-        val ranked = HorizonLabels.rank(PeakRim.labels(PanoramaRender.peakViews(terrain, skyline, found)))
+        val ranked = io.github.jasondorjeshort.dystopo.horizon.SkyNames.rank(PeakRim.labels(PanoramaRender.peakViews(terrain, skyline, found)))
         val opening = PanoramaAim.opening(w, h, bearing, fov)
         val aim = PanoramaAim(opening.bearingDeg, tiltOpt ?: opening.tiltDeg, fov)
         val drawn = PanoramaRender.draw(aim, w, h, dp, skyline, ranked)

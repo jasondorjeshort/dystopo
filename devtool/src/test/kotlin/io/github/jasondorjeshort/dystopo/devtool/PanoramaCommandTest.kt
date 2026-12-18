@@ -68,7 +68,7 @@ object PanoramaGolden {
     fun render(fov: Double = 60.0, rollDeg: Double? = null): PanoramaRender.Drawn {
         val terrain = terrain()
         val skyline = LayeredSkyline.sweep(terrain, LAT, LON, LayeredSkyline.ranges(RANGE_M), 0.5, 1.7)
-        val ranked = HorizonLabels.rank(PeakRim.labels(PanoramaRender.peakViews(terrain, skyline, peaks)))
+        val ranked = io.github.jasondorjeshort.dystopo.horizon.SkyNames.rank(PeakRim.labels(PanoramaRender.peakViews(terrain, skyline, peaks)))
         val aim = if (rollDeg == null) PanoramaAim(0.0, 4.0, fov) else PanoramaAim.follow(0.0, 4.0, rollDeg, fov)
         return PanoramaRender.draw(aim, 540.0, 540.0, 1.5, skyline, ranked)
     }
@@ -108,15 +108,17 @@ class PanoramaCommandTest {
         val wide = PanoramaGolden.render(60.0)
         val names = wide.placed.map { it.label.name }
         assertTrue("Far Summit" in names && "Near Knoll" in names, "named: $names")
-        for (p in wide.placed) assertTrue(p.box.left >= 0 && p.box.right <= 540 && p.box.top >= 0 && p.box.bottom <= 540, "${p.label.name} on the view")
-        // The same names at 30 degrees stand farther apart on the screen.
-        val narrow = PanoramaGolden.render(30.0)
+        // T514: a name's mark stands on the view (its text may run off an edge, clipped).
+        for (p in wide.placed) assertTrue(p.mark.left < 540 && p.mark.right > 0 && p.mark.top < 540 && p.mark.bottom > 0, "${p.label.name} on the view")
+        // The same names at 45 degrees stand farther apart on the screen, and none is lost zooming in (T514).
+        val narrow = PanoramaGolden.render(45.0)
         val a = wide.placed.associateBy { it.label.name }
         val b = narrow.placed.associateBy { it.label.name }
         val both = a.keys.intersect(b.keys).toList()
         assertTrue(both.size >= 2, "named at both: $both")
         fun spread(m: Map<String, HorizonLabels.Placed>) = both.maxOf { m[it]!!.x } - both.minOf { m[it]!!.x }
         assertTrue(spread(b) > spread(a))
+        assertTrue(both.size == a.size, "zooming in keeps every name: ${a.keys} to ${b.keys}")
         assertEquals(LayeredSkyline.ranges(40_000.0), listOf(3_000.0, 10_000.0, 30_000.0, 40_000.0))
     }
 
@@ -130,7 +132,7 @@ class PanoramaCommandTest {
         assertTrue(a.x < 540.0 / 2)
         assertEquals(null, PanoramaRender.draw(PanoramaAim(0.0, 4.0, 60.0), 540.0, 405.0, 1.5, skyline, emptyList(), Triple("Ahead", 2.0, 5.0)).arrow)
         val cost = PanoramaRender.sceneCost(d, builds = 5)
-        assertTrue(cost.placedMs < 200 && cost.heldMs < 200, "scene ${cost.placedMs} ms")
+        assertTrue(cost.frameMs < 200, "scene ${cost.frameMs} ms")
     }
 
     @Test

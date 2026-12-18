@@ -37,6 +37,8 @@ data class HorizonLabel(
     val promM: Double? = null,
     val dominant: Boolean = false,
     val ref: Any? = null,
+    /** T514: what stays the same from one layout to the next ([SkyNames]): a peak's name and node ([SkyNames.key]); the name when none is given. */
+    val key: String = name,
 ) {
     val outOfSight: Boolean get() = clearanceDeg < 0
 }

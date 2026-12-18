@@ -33,8 +33,18 @@ object PeakRim {
     /** Shown: in sight or just out of sight. */
     fun isCandidate(p: PeakView): Boolean = inSight(p) || p.clearanceDeg >= hiddenLimitDeg(p.distanceM)
 
-    /** The candidates, closest first (the list's order). */
-    fun candidates(peaks: List<PeakView>): List<PeakView> = peaks.filter(::isCandidate).sortedWith(compareBy({ it.distanceM }, { it.bearingDeg }))
+    /**
+     * T514: a candidate of the last layout stays one while hidden by no more than this height (the finding's hysteresis: in
+     * at [HIDDEN_M], out past this), so a small move does not drop it and bring it back.
+     */
+    const val HIDDEN_STAY_M = 90.0
+
+    /** T514: a candidate of the last layout ([stay], by [key]) stays one to [HIDDEN_STAY_M]. */
+    fun stays(p: PeakView): Boolean = inSight(p) || p.clearanceDeg >= -atan(HIDDEN_STAY_M / max(p.distanceM, 1.0)) * 180 / PI
+
+    /** The candidates, closest first (the list's order); T514: those of [stay] (keys) held to [HIDDEN_STAY_M]. */
+    fun candidates(peaks: List<PeakView>, stay: Set<String> = emptySet()): List<PeakView> =
+        peaks.filter { isCandidate(it) || (stay.isNotEmpty() && key(it) in stay && stays(it)) }.sortedWith(compareBy({ it.distanceM }, { it.bearingDeg }))
 
     /** The highest skyline peak of the view (by elevation; nearer first on a tie), or null when none stands on the skyline. */
     fun summit(peaks: List<PeakView>): PeakView? = peaks.filter { it.skyline }.minWithOrNull(compareByDescending<PeakView> { it.eleM }.thenBy { it.distanceM })
@@ -53,16 +63,36 @@ object PeakRim {
      * sight (a visible peak's tolerance may leave it a hair negative), the prominence the elevation over the median of the
      * other candidates within [HorizonLabels.PROMINENCE_NEAR_M] (no prominence in the map's peaks), the summit dominant.
      */
-    fun labels(peaks: List<PeakView>, aloft: Boolean = false): List<HorizonLabel> {
-        val c = candidates(peaks)
-        val top = summit(peaks) ?: if (aloft) highest(c) else null
+    fun labels(peaks: List<PeakView>, aloft: Boolean = false, prev: SkyNames.State? = null): List<HorizonLabel> {
+        val c = candidates(peaks, prev?.candidates.orEmpty())
+        var top = summit(peaks) ?: if (aloft) highest(c) else null
+        // T514: the dominant name is kept unless beaten by [SkyNames.DOMINANT_KEEP_M].
+        prev?.dominant?.let { k ->
+            val was = c.firstOrNull { key(it) == k }
+            if (was != null && top != null && was !== top && (summit(peaks) == null || was.skyline || aloft) && top.eleM <= was.eleM + SkyNames.DOMINANT_KEEP_M) top = was
+        }
+        // T514 (the finding's cause 3): the prominence stand-in counts every peak read within 5 km, not the candidates only,
+        // so it does not jump when a neighbour drops in or out of sight.
         return c.map { p ->
-            val near = c.filter { it !== p && TrackStats.distanceM(it.peak.lat, it.peak.lon, p.peak.lat, p.peak.lon) <= HorizonLabels.PROMINENCE_NEAR_M }.map { it.eleM }
+            val near = near(peaks, p).map { it.eleM }
             HorizonLabel(
                 p.peak.name, LabelKind.PEAK, p.markBearingDeg, p.markAngleDeg, p.distanceM, // T437: the mark on the drawn skyline
                 if (inSight(p)) max(p.clearanceDeg, 0.0) else p.clearanceDeg,
-                p.eleM, HorizonLabels.prominence(p.eleM, near), dominant = p === top, ref = p,
+                p.eleM, HorizonLabels.prominence(p.eleM, near), dominant = p === top, ref = p, key = key(p),
             )
         }
     }
+
+    /** T514: the peaks of [all] within [HorizonLabels.PROMINENCE_NEAR_M] of [p], [p] left out (a cheap box first). */
+    private fun near(all: List<PeakView>, p: PeakView): List<PeakView> {
+        val dLat = HorizonLabels.PROMINENCE_NEAR_M / 111_000.0
+        val dLon = dLat / kotlin.math.cos(p.peak.lat * PI / 180).coerceAtLeast(0.05)
+        return all.filter {
+            it !== p && kotlin.math.abs(it.peak.lat - p.peak.lat) <= dLat && kotlin.math.abs(it.peak.lon - p.peak.lon) <= dLon &&
+                TrackStats.distanceM(it.peak.lat, it.peak.lon, p.peak.lat, p.peak.lon) <= HorizonLabels.PROMINENCE_NEAR_M
+        }
+    }
+
+    /** T514: a peak's [HorizonLabel.key]: its name and node to about 10 m ([SkyNames.key]). */
+    fun key(p: PeakView): String = SkyNames.key(p.peak.name, p.peak.lat, p.peak.lon)
 }

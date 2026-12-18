@@ -128,13 +128,18 @@ class PanoramaScene(
         /**
          * The scene for [aim] on a plot [width] by [height] px at [dp] over [skyline], naming [ranked] ([HorizonLabels.rank])
          * in [nameText], the tape's labels in [tapeText]; [keepOff] the caller's boxes names keep off (T329: the zoom
-         * buttons' corner, the steering button, the correction's line); [picked] placed first; [held] the names of the
-         * previous scene, kept at their offsets from their marks instead of placed again (a gesture in progress, or the
-         * phone moving in Follow; a name whose mark left the view goes). Right at any roll and tilt (T329).
+         * buttons' corner, the steering button, the correction's line); [picked] placed first. Right at any roll and tilt (T329).
+         *
+         * T514: with [layout] ([SkyNames.layout] for the place) the frame only filters: each name of the layout whose zoom
+         * is reached and whose mark is on the view, at its fixed place against its mark (clipped by the view's sides and
+         * passing under the tape and [keepOff], which it no longer keeps off); [picked] drawn on top, at its layout place, else
+         * at its first place (the nearest of [SkyNames.places] clear of its own mark). Without it, T324's placing by
+         * [HorizonLabels.place] (devtool's "today" in `sky-names`). The hold during a gesture (wave 45's choice (g)) is gone.
          */
         fun build(
             aim: PanoramaAim, width: Double, height: Double, dp: Double, skyline: LayeredSkyline, ranked: List<HorizonLabels.Scored>,
-            nameText: PanoramaText, tapeText: PanoramaText, keepOff: List<RimBox> = emptyList(), picked: HorizonLabel? = null, held: List<Name>? = null,
+            nameText: PanoramaText, tapeText: PanoramaText, keepOff: List<RimBox> = emptyList(), picked: HorizonLabel? = null,
+            layout: SkyNames.Layout? = null,
         ): PanoramaScene {
             val lens = aim.lens(width, height, dp)
             val dirs = skyline.directions
@@ -147,14 +152,23 @@ class PanoramaScene(
             val edges = listOf(RimBox(-big, -big, 0.0, big), RimBox(width, -big, big, big), RimBox(-big, -big, big, 0.0), RimBox(-big, height, big, big))
             val blocked = edges + tape.box + keepOff
             val keepIn = RimBox(0.0, tape.box.bottom, width, height)
-            val names = if (held != null) {
-                held.mapNotNull { n ->
-                    val at = lens.mark(n.label.angleDeg, n.label.bearingDeg) ?: return@mapNotNull null
-                    val dx = at.x - n.markX
-                    val dy = at.y - n.markY
-                    val p = n.placed
-                    fun RimBox.moved() = RimBox(left + dx, top + dy, right + dx, bottom + dy)
-                    Name(HorizonLabels.Placed(p.scored, p.x + dx, p.y + dy, p.box.moved(), p.gapDeg, p.leader?.map { RimPt(it.x + dx, it.y + dy) }, p.mark.moved()), at.x, at.y)
+            val names = if (layout != null) {
+                val shown = layout.onLens(lens).map { (n, at) -> Name(n.at(at, dp), at.x, at.y) }
+                val pick = picked?.let { p -> ranked.firstOrNull { it.label.key == p.key } ?: ranked.firstOrNull { it.label == p } }
+                if (pick == null) shown
+                else if (shown.any { it.label.key == pick.label.key }) shown.sortedBy { it.label.key == pick.label.key } // drawn last, on top
+                else {
+                    // The pick drawn on top: at its layout place when it has one, else its first place.
+                    val at = lens.mark(pick.label.angleDeg, pick.label.bearingDeg)
+                    if (at == null) shown else {
+                        val own = layout.names.firstOrNull { it.label.key == pick.label.key }
+                        val placed = own?.at(at, dp) ?: run {
+                            val mark = HorizonLabels.markBox(pick.label, RimPt(0.0, 0.0), dp)
+                            val p = SkyNames.places(nameText.width(pick.label.name), nameText, dp, RimPt(0.0, -1.0), false).first { !it.box.overlaps(mark) }
+                            SkyNames.Name(pick, -1, p.index, p.x, p.y, p.box, p.leader, 0.0, false).at(at, dp)
+                        }
+                        shown + Name(placed, at.x, at.y)
+                    }
                 }
             } else {
                 HorizonLabels.place(lens, ranked, nameText.width, nameText.ascent, nameText.descent, blocked, first = picked, keepIn = keepIn).map { p ->
