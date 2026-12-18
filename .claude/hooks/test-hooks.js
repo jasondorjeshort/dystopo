@@ -67,7 +67,7 @@
 // their skills there; groups WK and UB read base skills a project may not take: in a tree that group
 // TP's template check reads as a project (a hatchery remote or a base line) each case SKIPs, naming
 // the absent file, where its skill file is absent (WK01 to WK11: workshop/check.js or
-// post-edit-nested.js; WK12 to WK14 and UB15, UB16, UB19: the SKILL.md they read), and UB17 and WK15
+// post-edit-nested.js; WK12 to WK14 and UB15, UB16, UB19, UB24: the SKILL.md they read), and UB17 and WK15
 // (the update skill) SKIP where that SKILL.md is absent or lacks `node .claude/hooks/update-branch-state.js`;
 // in the base itself every one of them fails instead. F1 likewise skips, in a project only, a
 // deps.paths pattern whose directory is absent (ADR 0013). Group SK runs this harness in scratch
@@ -10323,9 +10323,10 @@ function templateCheck(root) {
 // printed line, status.tsv row and the count line as written before the reader existed; UB16 runs
 // the handoff skill's check in each checkout; UB17 checks where the update skill reads the branch;
 // UB18 the checkout-side unread; UB19 the handoff check with no reader (none without the branch,
-// waiting with it); UB20 the owner's prune for a worktree whose directory is gone.
+// waiting with it); UB20 the owner's prune for a worktree whose directory is gone; UB21-UB26 the cut
+// point (a commit under the update amended away) and the status pass's unpushed WIP: tip.
 {
-  const UB_IDS = Array.from({ length: 20 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
+  const UB_IDS = Array.from({ length: 26 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
   if (UB_IDS.some(selected)) {
     const R = fwd(path.join(scratch, 'ub'));
     const DATE = '2026-01-02T12:00:00+00:00';
@@ -10584,6 +10585,117 @@ function templateCheck(root) {
       const safe = /^[A-Za-z0-9_./:@%+=,-]+$/.test(top) && /^[A-Za-z0-9_./:@%+=,-]+$/.test(p.wt);
       report('UB20', 'update-branch-state: a worktree whose directory is gone reads in progress (status failed) and names the owner\'s git worktree prune',
         r.code === 0 && (safe ? r.out === exp : r.out.includes('worktree prune')), `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    // UB21-UB26, the cut point: a branch cut at a commit the checkout then amended reads stale (why
+    // cut point), a second remote's copy of it notwithstanding; an earlier wave's commits under the
+    // tip, a cut at origin's tip ahead of the local one, or <Branch>'s own commit seen from a HEAD
+    // off it, still read prepared; the status pass prints the stale line's why, and skips an
+    // unpushed WIP: tip but not a pushed one.
+    if (['UB21', 'UB22', 'UB23', 'UB24', 'UB25', 'UB26'].some(selected)) {
+      const wtOf = (d) => {
+        let w = '';
+        for (const l of ug(d, 'worktree', 'list', '--porcelain').split('\n')) { if (l.startsWith('worktree ')) w = l.slice(9); if (l === 'branch refs/heads/hatchery-update') return w; }
+        return null;
+      };
+      const commit = (dir, files, subject, ...extra) => { put(dir, files); ug(dir, 'add', '-A'); ug(dir, 'commit', '-q', ...extra, '-m', subject); };
+      const cut = mk('ub-cut', null);
+      commit(cut.d, { 'mine.txt': 'draft\n' }, 'WIP: our own change');
+      ug(cut.d, 'worktree', 'add', '-q', `${cut.d}-wt`, '-b', 'hatchery-update', 'main');
+      commit(`${cut.d}-wt`, line(c[2]), UPD);
+      commit(cut.d, { 'mine.txt': 'reviewed\n' }, 'Our own change, reviewed', '--amend');
+      cut.wt = wtOf(cut.d);
+      mk('ub-earlier', [[line(c[2]), UPD], [{ 'partial.txt': 'half\n' }, `WIP: update from Hatchery ${s7(c[1])}..${s7(c[2])}, stopped at step 4`],
+        [{ 'partial.txt': 'whole\n' }, UPD]]);
+      const behind = mk('ub-behind', null);
+      const bw = `${behind.d}-wt`;
+      ug(behind.d, 'worktree', 'add', '-q', bw, '-b', 'hatchery-update', 'main');
+      commit(bw, { 'theirs.txt': 'pushed from another clone\n' }, 'A commit pushed from elsewhere');
+      ug(bw, 'push', '-q', 'origin', 'hatchery-update:main');
+      ug(behind.d, 'fetch', '-q', 'origin');
+      commit(bw, line(c[2]), UPD);
+      behind.wt = wtOf(behind.d);
+      for (const [name, push] of [['ub-wip', false], ['ub-wip-pushed', true]]) {
+        const p = mk(name, null);
+        commit(p.d, { 'mine.txt': 'draft\n' }, 'WIP: half a change');
+        if (push) ug(p.d, 'push', '-q', 'origin', 'main');
+        ug(p.d, 'fetch', '-q', 'origin');
+      }
+      // UB25: the WIP: commit also on a second remote's tracking ref, then amended; UB26: HEAD a
+      // feature branch off origin/main, main's own unpushed commit under the cut.
+      const backup = mk('ub-backup', null);
+      commit(backup.d, { 'mine.txt': 'draft\n' }, 'WIP: our own change');
+      ug(R, 'clone', '-q', '--bare', backup.d, `${backup.d}-backup.git`);
+      ug(backup.d, 'remote', 'add', 'backup', `${backup.d}-backup.git`);
+      ug(backup.d, 'fetch', '-q', 'backup');
+      ug(backup.d, 'worktree', 'add', '-q', `${backup.d}-wt`, '-b', 'hatchery-update', 'main');
+      commit(`${backup.d}-wt`, line(c[2]), UPD);
+      commit(backup.d, { 'mine.txt': 'reviewed\n' }, 'Our own change, reviewed', '--amend');
+      const feature = mk('ub-feature', null);
+      commit(feature.d, { 'mine.txt': 'ours\n' }, 'Our own change, not pushed yet');
+      ug(feature.d, 'worktree', 'add', '-q', `${feature.d}-wt`, '-b', 'hatchery-update', 'main');
+      commit(`${feature.d}-wt`, line(c[2]), UPD);
+      ug(feature.d, 'checkout', '-q', '-b', 'feature', 'origin/main');
+      if (selected('UB21')) {
+        const r = reader([cut.d, '--base', H, '--fields']);
+        const j = reader([cut.d, '--base', H, '--json']);
+        const t = reader([cut.d, '--base', H]);
+        let o = null;
+        try { o = JSON.parse(j.out); } catch (e) { o = null; }
+        const top = ug(cut.d, 'rev-parse', '--show-toplevel');
+        const exp = `hatchery-update: stale; worktree ${cut.wt}\nhatchery-update: for the owner: git -C ${top} worktree remove ${cut.wt} && git -C ${top} branch -D hatchery-update (its cut point is no longer in HEAD)\n`;
+        const safe = /^[A-Za-z0-9_./:@%+=,-]+$/.test(top) && /^[A-Za-z0-9_./:@%+=,-]+$/.test(cut.wt);
+        const f = r.out.split('\n');
+        report('UB21', 'update-branch-state: an Update from Hatchery tip cut at a commit the checkout then amended reads stale, why cut point (--fields line 8, --json, the owner\'s line)',
+          r.code === 0 && f[0] === 'stale' && f[3] === c[2] && f[4] === c[1] && f[7] === 'cut point' && !!o && o.state === 'stale' && o.why === 'cut point'
+            && t.code === 0 && (safe ? t.out === exp : t.out.includes('(its cut point is no longer in HEAD)')), `exits ${r.code} ${j.code} ${t.code}, ${r.err}`, r.out + j.out + t.out);
+      }
+      want('UB22', 'earlier waves\' commits (an update\'s, the wave\'s WIP: form) under an Update from Hatchery tip still read prepared', 'ub-earlier',
+        { state: 'prepared', bl: c[2], from: c[1] });
+      if (selected('UB23')) {
+        const f = fields('ub-behind', ['--base', H, '--merged-into', 'main', '--line-at', 'origin/main']);
+        report('UB23', 'update-branch-state: a branch cut at origin\'s tip, judged against a local tip behind it, reads prepared: a pushed commit under the update is no rewritten cut point',
+          f.code === 0 && f.state === 'prepared' && f.bl === c[2] && f.from === c[1], `exit ${f.code}, state ${f.state}, ${f.err}`, f.raw);
+      }
+      if (selected('UB24') && absentFile(skillMd('push-to-downstream'))) absentCase('UB24', skillMd('push-to-downstream'));
+      else if (selected('UB24')) {
+        if (!bash) { skipped++; noteGroup('UB24'); process.stdout.write('SKIP UB24 no bash found\n'); }
+        else {
+          const SP = `${R}/sp-cut`;
+          fs.mkdirSync(SP, { recursive: true });
+          const order = ['ub-wip', 'ub-wip-pushed', 'ub-cut', 'ub-behind'];
+          fs.writeFileSync(`${SP}/downstream-rows.tsv`, order.map((n) => `ok\t../${n}\t${P[n].d}\t${P[n].d}\n`).join(''));
+          const r = runBash(blockOf('push-to-downstream', 'update-branch-state.js').split('<scratchpad>').join(SP), R);
+          const q = (s) => spawnSync(bash, ['-c', 'printf %q "$1"', '_', s], { encoding: 'utf8' }).stdout;
+          const L = (n) => `push-to-downstream: ${n}:`;
+          const exp = [
+            `${L('ub-wip')} not prepared: main's tip is an unpushed WIP: commit; its own session`,
+            `${L('ub-wip-pushed')} behind ${s7(c[1])}..${s7(c[2])} (1 commits)`,
+            `${L('ub-cut')} stale`,
+            `${L('ub-cut')} remove: git -C ${q(cut.d)} worktree remove ${q(cut.wt)}`,
+            `${L('ub-cut')} for the owner: git -C ${q(cut.d)} branch -D hatchery-update (its cut point is no longer in main)`,
+            `${L('ub-behind')} prepared since 2026-01-02, at ${s7(c[2])}`,
+            'push-to-downstream: 0 level, 1 behind, 1 prepared, 0 waiting, 1 not prepared, 0 not read',
+          ].join('\n') + '\n';
+          let tsv = '';
+          try { tsv = fs.readFileSync(`${SP}/push-to-downstream/status.tsv`, 'utf8'); } catch (e) { tsv = '(none)'; }
+          const T = (n, ref) => ug(P[n].d, 'rev-parse', ref);
+          const expTsv = `ub-wip-pushed\t${P['ub-wip-pushed'].d}\tmain\t${T('ub-wip-pushed', 'main')}\t${P['ub-wip-pushed'].d}-wt/hatchery-update\t${c[2]}\t${c[1]}\n`
+            + `ub-behind\t${behind.d}\tmain\t${T('ub-behind', 'origin/main')}\t${behind.wt}\t${c[2]}\t${c[1]}\n`;
+          report('UB24', 'push-to-downstream status pass: an unpushed WIP: tip is not prepared, a pushed one is behind; a cut-point stale names its why; a cut at origin\'s tip reads prepared',
+            r.code === 0 && r.out === exp && tsv === expTsv,
+            `exit ${r.code}, stderr ${r.err.slice(0, 400)}\n     want ${JSON.stringify(exp)}\n     tsv ${JSON.stringify(tsv)}\n     want ${JSON.stringify(expTsv)}`, r.out);
+        }
+      }
+      if (selected('UB25')) {
+        const f = fields('ub-backup');
+        const r = reader([backup.d, '--base', H, '--json']);
+        let o = null;
+        try { o = JSON.parse(r.out); } catch (e) { o = null; }
+        report('UB25', 'update-branch-state: an amended cut point still held by a second remote\'s tracking ref reads stale (cut point): only origin\'s refs count as pushed',
+          f.code === 0 && f.state === 'stale' && !!o && o.why === 'cut point', `exit ${f.code}, state ${f.state}, ${f.err}`, f.raw + r.out);
+      }
+      want('UB26', 'a HEAD on a feature branch off origin/main, <Branch>\'s own unpushed commit under the cut, reads prepared, not stale', 'ub-feature',
+        { state: 'prepared', bl: c[2], from: c[1] });
     }
   }
 }

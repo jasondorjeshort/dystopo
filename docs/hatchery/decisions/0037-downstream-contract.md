@@ -15,6 +15,9 @@ a rowed entry at a stop is no longer settled by HEAD's whole file but by the fol
 probes, a script that fails one going back to HEAD's; and in its Order, projects with a row on a
 script the range changes are launched one after another. The rest stands.
 
+Amended 2026-12-18, with ADR 0038's amendment line: section 4 gains the row for an unpushed `WIP:`
+tip, after `level`; section 6's `stale` gains its second cause, the cut point, as 0038 records it.
+
 ## 1. The split
 
 Every path is under `.claude/skills/`.
@@ -167,6 +170,7 @@ Then the resolver with `CLONE=0`, and per row the first of these that applies:
 | an earlier row is the same repository | `not prepared: the same repository as <dir>; it pulls` | nobody |
 | a branch `hatchery-update` exists | section 6's line | section 6 |
 | its base line at `<T>` is `<sha>` | `level` | nobody |
+| `<T>` is the local tip, ahead of a set `origin/<Branch>`, its subject starting `WIP:` | `not prepared: <Branch>'s tip is an unpushed WIP: commit; its own session` | that project's session |
 | otherwise, a place for a worktree exists (section 5) | `behind <FROM7>..<sha7> (<n> commits)` | a wave |
 | otherwise | `not prepared: no place its checkout or its parent would not list as untracked; the owner` | the owner |
 
@@ -290,7 +294,7 @@ row that applies:
 | merged into `<Branch>` | `removed` | `git worktree remove` without force, then `git branch -d`. A removal git refuses is reported, never forced. The next wave makes the branch anew |
 | unmerged, tip an `Update from Hatchery` commit, its base line ahead of the checkout's | `prepared since <date>, at <line7>` | a later wave adds one more commit in the same worktree |
 | tip a `WIP:` commit of section 5 | `stopped at step <n> since <date>` | skipped by every wave until the project's session finishes it; the worktree stays |
-| tip an `Update from Hatchery` commit, and the checkout's base line is at or past the branch's | `stale` | the worktree is removed without force; a second line `push-to-downstream: <project>: for the owner: git -C <dir> branch -D hatchery-update (<why>)` |
+| tip an `Update from Hatchery` commit, and the checkout's base line is at or past the branch's; or (ADR 0038 as amended 2026-12-18, read before `prepared`) a commit under that tip whose subject is neither an update's nor the wave's `WIP:` form, held by neither `<Branch>`, origin's remote-tracking refs nor another local branch: its cut point amended or reworded since | `stale` | the worktree is removed without force; a second line `push-to-downstream: <project>: for the owner: git -C <dir> branch -D hatchery-update (<why>)`, the why `its cut point is no longer in <Branch>` for the second cause |
 | anything else: commits by another hand on top, whatever the base lines | `in progress (no uncommitted file; commits on top of the update)` | skipped; no deletion is offered |
 
 The uncommitted-changes row comes before `removed` and `stale` because a removal must never discard

@@ -86,7 +86,7 @@ while IFS=$'\t' read -r -u 3 k e d r; do
   [ -n "$same" ] && { echo "$L not prepared: the same repository as $same; it pulls$nf"; x=$((x + 1)); continue; }
   U=$(node hatchery/.claude/hooks/update-branch-state.js "$d" --merged-into "${lh:-$T}" --line-at "$T" --base hatchery --fields 2>"${ST%/*}/reader.err") ||
     { echo "$L not prepared: hatchery-update could not be read: $(head -1 "${ST%/*}/reader.err")$nf"; x=$((x + 1)); continue; }
-  { IFS= read -r us; IFS= read -r wt; IFS= read -r dt; IFS= read -r BL; IFS= read -r bf; IFS= read -r sn; IFS= read -r dirty; } <<< "$U"
+  { IFS= read -r us; IFS= read -r wt; IFS= read -r dt; IFS= read -r BL; IFS= read -r bf; IFS= read -r sn; IFS= read -r dirty; IFS= read -r uw; } <<< "$U"
   if [ "$us" != none ]; then
     rm1="git -C $(printf '%q' "$d") worktree remove $(printf '%q' "$wt") && "; [ -n "$wt" ] || rm1=""
     case $us in
@@ -95,12 +95,14 @@ while IFS=$'\t' read -r -u 3 k e d r; do
       prepared) echo "$L prepared since $dt, at ${BL:0:7}$nf"; c=$((c + 1)); printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$d" "$Br" "$T" "$wt" "$S" "$FROM" >> "$ST" ;;
       stopped) echo "$L stopped at step $sn since $dt$nf"; w=$((w + 1)) ;;
       stale) echo "$L stale$nf"; [ -n "$rm1" ] && echo "$L remove: ${rm1% && }"
-        echo "$L for the owner: git -C $(printf '%q' "$d") branch -D hatchery-update (its base line ${BL:0:7} is not ahead of the checkout's ${FROM:0:7})" ;;
+        yw="its base line ${BL:0:7} is not ahead of the checkout's ${FROM:0:7}"; [ "$uw" = 'cut point' ] && yw="its cut point is no longer in $Br"
+        echo "$L for the owner: git -C $(printf '%q' "$d") branch -D hatchery-update ($yw)" ;;
       *) echo "$L in progress (${dirty:-no uncommitted file; commits on top of the update})$nf"; w=$((w + 1)) ;;
     esac
     continue
   fi
   if [ "$FS" = "$S" ]; then echo "$L level$nf"; a=$((a + 1)); continue; fi
+  [ -n "$oh" ] && [ "$T" != "$oh" ] && [[ $(git -C "$d" log -1 --format=%s "$T") == WIP:* ]] && { echo "$L not prepared: $Br's tip is an unpushed WIP: commit; its own session$nf"; x=$((x + 1)); continue; }
   if git -C "$d" check-ignore -q .claude/worktrees/x; then pl="$d/.claude/worktrees/hatchery-update"
   else pr=${r%/*}; pl="$d-wt/hatchery-update"
     git -C "$pr" rev-parse --show-toplevel >/dev/null 2>&1 && ! git -C "$pr" check-ignore -q "${r##*/}-wt/hatchery-update" && pl=""
@@ -126,6 +128,7 @@ The report carries every line. Per project, the first that applies:
 | `not prepared: hatchery-update could not be read: <the reader's error>` | the reader (section "A branch already there") exited non-zero | the coordinator |
 | a line of "A branch already there" | a branch `hatchery-update` exists | that section |
 | `level` | its base line at `<T>` is `<sha>` | nobody |
+| `not prepared: <Branch>'s tip is an unpushed WIP: commit; its own session` | `<T>` is the local tip, ahead of a set `origin/<Branch>`, and its subject starts `WIP:`: a commit its session may still amend, which a cut there would leave under the update | that project's session |
 | `behind <FROM7>..<sha7> (<n> commits)` | a place for a worktree exists (section "A wave") | a wave |
 | `not prepared: no place its checkout or its parent would not list as untracked; the owner` | otherwise | the owner |
 
@@ -182,6 +185,7 @@ the first row that applies:
 | the message file exists | `staged since <date>` | skipped by every wave until the project's session commits; the worktree stays |
 | its worktree holds uncommitted changes (tracked or untracked, staged or not), whatever its commits, merged included; or `git status` fails there | `in progress (<the untracked and modified files>)`, or `in progress (status failed)` | skipped; nothing is removed and no deletion is offered |
 | merged into `<Branch>` | `merged; remove: <command>` | the coordinator runs the command as printed, in a Bash call of its own (the guard wants the worktree's path written out, rule 19), and reports `removed`: `git worktree remove` without force, then `git branch -d`. A removal git refuses is reported, never forced. The next wave makes the branch anew |
+| tip an `Update from Hatchery` commit over a commit that is neither an update's nor the wave's `WIP:` form, held by neither the judged ref, origin's remote-tracking refs nor another local branch: the cut point was amended or reworded since (the reader's `stale`, why `cut point`) | `stale`, then `remove: <command>` when there is a worktree, and `for the owner: git -C <dir> branch -D hatchery-update (its cut point is no longer in <Branch>)` | as the `stale` row below |
 | unmerged, tip an `Update from Hatchery` commit, its base line ahead of the checkout's | `prepared since <date>, at <line7>` | a later wave adds one more commit in the same worktree |
 | tip a `WIP:` commit of "A wave" | `stopped at step <n> since <date>` | skipped by every wave until the project's session finishes it; the worktree stays |
 | tip an `Update from Hatchery` commit, and the checkout's base line is at or past the branch's | `stale`, then `remove: <command>` when there is a worktree, and `for the owner: git -C <dir> branch -D hatchery-update (<why>)` | the coordinator runs the `remove:` command as above; the owner runs the deletion |
@@ -193,7 +197,9 @@ work that is not committed, and a worktree whose state git cannot read is not kn
 the staged row comes before it, a staged update being the one dirty worktree whose state the pass
 names. `stale` asks only for a branch whose tip is the update's own commit (a `WIP:` tip reads
 `stopped` first), since a deletion offered for a branch holding another hand's commits would discard
-them under a reason that does not name them.
+them under a reason that does not name them. The cut-point row comes before `prepared`: merging such
+a branch takes back the commit the checkout amended away, with no conflict where a review fix
+restored a line.
 
 A date is the tip commit's, or the message file's. A `staged`, `stopped` or `in progress` line
 older than seven days goes under the workshop handoff's Waiting on user. Every line that asks the

@@ -18,6 +18,9 @@
 //   staged       its worktree's git directory holds hatchery-update-message.txt
 //   in progress  its worktree holds uncommitted changes, or git status fails there
 //   merged       the branch is an ancestor of --merged-into
+//   stale        tip an "Update from Hatchery" commit over a commit that is neither an update's nor
+//                the wave's WIP form, held by neither --merged-into, origin's remote-tracking refs
+//                nor another local branch: its cut point was amended or reworded since; why "cut point"
 //   prepared     tip an "Update from Hatchery" commit; its base line is ahead of the checkout's
 //   stopped      tip a "WIP: update from Hatchery A..B, stopped at step N" commit
 //   stale        tip an "Update from Hatchery" commit; the checkout's base line is at or past its
@@ -30,10 +33,11 @@
 // removal; for a worktree whose directory is gone (in progress, status failed) that line is the
 // owner's `git worktree prune`. --json:
 // one object (state, why, worktree, date, tip, subject, line, from, step, files, remove). --fields:
-// seven lines, for a shell to read in order: state, worktree, date, line, from, step, files (an
+// eight lines, for a shell to read in order: state, worktree, date, line, from, step, files, why (an
 // absent value is an empty line; files is the space-joined list the status pass prints, or
-// "status failed"). Exit 0 with a state; 2 on a usage error, or when <dir>, --base or a ref cannot
-// be read. Node built-ins only (ADR 0013); nothing here is a promised surface (ADR 0038).
+// "status failed"; why was added last, so a reader of the first seven reads as before). Exit 0
+// with a state; 2 on a usage error, or when <dir>, --base or a ref cannot be read. Node built-ins
+// only (ADR 0013); nothing here is a promised surface (ADR 0038).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -81,6 +85,19 @@ function git(dir, ...args) {
 
 const commitIn = (repo, ref) => (ref ? (git(repo, 'rev-parse', '-q', '--verify', `${ref}^{commit}`).out || '') : '') || '';
 const isAncestor = (repo, a, b) => !!a && !!b && git(repo, 'merge-base', '--is-ancestor', a, b).code === 0;
+
+// Whether the branch's cut point has gone: a commit under the tip that <into> does not hold, nor
+// origin's remote-tracking refs (a pushed commit is never rewritten, and the status pass cuts at
+// origin's tip when the local one is behind it; origin's only, the range the update's review reads;
+// a deleted remote branch hides its commits here until the owner prunes), nor any local branch
+// but this one (so a HEAD off <Branch> does not read <Branch>'s own commit as gone), whose subject
+// is neither an update's nor the wave's WIP form. Such a commit is one the checkout amended or
+// reworded after the cut.
+function cutGone(dir, tip, into) {
+  const r = git(dir, 'log', '--format=%s', tip, '--not', into, '--remotes=origin', `--exclude=${BRANCH}`, '--branches');
+  if (r.code !== 0) fail(`git log ${tip} --not ${into} --remotes=origin --branches failed in ${dir}`);
+  return r.out.split('\n').some((l) => l !== '' && !l.startsWith(UPDATE) && !WIP.test(l));
+}
 
 // The base line a tree holds at <ref>: the third word of the first matching line under
 // docs/design/decisions/, as the status pass's bl() reads it.
@@ -144,6 +161,7 @@ function read(o) {
   if (mstat && mstat.isFile()) { s.state = 'staged'; s.date = localDate(mstat.mtime); }
   else if (dirty) { s.state = 'in progress'; s.why = dirty === 'status failed' ? 'status failed' : 'files'; }
   else if (isAncestor(o.dir, s.tip, into)) s.state = 'merged';
+  else if (isUpdate && cutGone(o.dir, s.tip, into)) { s.state = 'stale'; s.why = 'cut point'; }
   else if (isUpdate && bs && bs !== fs_ && isAncestor(o.base, fs_, bs)) s.state = 'prepared';
   else if (wip) { s.state = 'stopped'; s.step = wip[1]; }
   else if (isUpdate && bs && isAncestor(o.base, bs, fs_)) s.state = 'stale';
@@ -184,7 +202,7 @@ function main() {
   const o = parseArgs(process.argv.slice(2));
   const s = read(o);
   if (o.mode === 'fields') {
-    process.stdout.write([s.state, s.worktree, s.date, s.line, s.from, s.step, s.dirty].map((v) => v || '').join('\n') + '\n');
+    process.stdout.write([s.state, s.worktree, s.date, s.line, s.from, s.step, s.dirty, s.why].map((v) => v || '').join('\n') + '\n');
     return;
   }
   if (o.mode === 'json') {
@@ -197,6 +215,7 @@ function main() {
   text += '\n';
   if (s.remove) {
     const why = s.state === 'merged' ? `merged into ${o.mergedInto}`
+      : s.why === 'cut point' ? `its cut point is no longer in ${o.mergedInto}`
       : s.state === 'stale' ? `its base line ${short(s.line)} is not ahead of the checkout's ${short(s.from)}`
         : `the worktree ${s.worktree} is gone`;
     text += `hatchery-update: for the owner: ${s.remove} (${why})\n`;
