@@ -18,6 +18,12 @@ forward-slash target, counted and checked; a target with a `:` in any segment is
 host, and one with a Windows device-name segment on Windows only (`imports.js`, cases IM14 to
 IM18, CL22). No promised surface changes.
 
+Superseded in part by 0040 (`0040-rowed-conflict-is-folded.md`), 2026-12-17: in Conflicts, the
+rowed bullet and the rowed half of the rename bullet (`git checkout HEAD -- <path>`; `git show
+HEAD:<old> > <new>`) give way to the fold, `ownership.js --fold <path>`, with each kept hunk settled
+by hand; the base line (item 5 of the order below) also waits for that record's gate. The other
+bullets, the whole-failure table with its `kept: row`, the report and the checks stand.
+
 ## Preconditions (step 1)
 
 - A clean tree: `git status --porcelain` empty. `git apply --3way` refuses a base-owned file with

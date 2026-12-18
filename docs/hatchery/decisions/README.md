@@ -93,8 +93,9 @@ Decisions so far:
   Supersedes 0008; supersedes in part 0002, 0004, 0006, 0007, 0009, 0010, 0013. Amended by 0019
   (item 6 and the map sibling: the `Carry-back` column values) and 0028 (the update ends in an
   offer and checks the ideas left to the base). Superseded in part by 0030 (the 40, the 190 and the
-  agreement's 150 warn; the structure checks still fail) and 0031 (`decant` empties no decisions
-  directory; the migration sibling's per-tree rows may be redacted).
+  agreement's 150 warn; the structure checks still fail), 0031 (`decant` empties no decisions
+  directory; the migration sibling's per-tree rows may be redacted) and 0040 (a conflict on a rowed
+  path is folded, never settled by the project's whole file).
   [no-check: the map and the subtree exist once the ADR is implemented]
 - [0017 Queue directories list on demand](0017-queue-directories-list-on-demand.md):
   `docs/ideas/`, `docs/operator/` and `docs/findings/` keep no per-file index; `node
@@ -314,3 +315,10 @@ Decisions so far:
   same at every level. The tests, files, texts, the level table, migration, cases and build passes
   in [the sibling](0039-outcomes-contract.md).
   Supersedes in part 0018, 0021, 0035 and 0036; amends 0006.
+- [0040 A conflict on a rowed path is folded](0040-rowed-conflict-is-folded.md): the update keeps
+  every hunk the apply merged clean (`ownership.js --fold <path>`, from the index's three stages)
+  and each conflict hunk is settled by hand by the rows that own its lines: merged, taken, or left
+  and named; a landed row takes the base's whole file only when no other row names the path; a gate
+  before the base line moves whenever the range changed a script and a script in the tree is not
+  the base's (three probes, then the harness in full; `node --check` is no gate); a stop leaves the
+  base line unset and no script that fails a probe. Supersedes in part 0016 and 0037.
