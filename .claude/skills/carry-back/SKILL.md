@@ -114,10 +114,11 @@ sees of it is fixed here, and the project's tools read it exactly as written.
   the base's `main`, subject `Base ideas filed`, by a body line of its own per file,
   `Base-idea: <repo> docs/ideas/<file>` (ADR 0031, item 7). The base's queue and the project's next
   update compare that whole line as a string, so a changed character is a file never filed.
-- The project's next update (the `update-from-hatchery` skill, conflicts step and step 8) finds
-  these commits in its incoming log: on a landing it takes the base's version on the rowed path and
-  deletes the row; on a decline it sets the cell to `none: <reason>`; on a `Base-idea:` line it
-  deletes its copy of the idea. Nothing is relayed by hand.
+- The project's next update (the `update-from-hatchery` skill, conflicts step and base-line step)
+  finds these commits in its incoming log: on a landing it takes the base's lines on the rowed path
+  and deletes the row (the base's whole file when no other row names the path); on a decline it
+  sets the cell to `none: <reason>`; on a `Base-idea:` line it deletes its copy of the idea.
+  Nothing is relayed by hand.
 
 ## Rules
 

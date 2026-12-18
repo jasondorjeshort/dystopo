@@ -11,6 +11,15 @@ and one state added) and section 7 (where and how the project's update and hando
 branch). Everything else in 0037 and its companion stands, the status pass's lines included. No
 promised surface changes, so no Migration table.
 
+Amended 2026-12-18, in items 1 and 2 only, by additions: `stale` gains a second cause, read right
+after `merged` and before `prepared`: tip an `Update from Hatchery` commit over a commit whose
+subject is neither an update's nor the wave's `WIP:` form and that neither `--merged-into`,
+origin's remote-tracking refs nor any other local branch holds, the cut point amended or reworded
+since; its `why` is `cut point` and the owner's line reads `(its cut point is no longer in <ref>)`.
+`--fields` prints eight lines, the eighth the `why`, so a reader of the first seven reads as before.
+The status pass names that why on its `stale` line, and refuses a cut at an unpushed `WIP:` tip
+(the companion's section 4). No promised surface changes. Every other item stands.
+
 ## Context
 
 ADR 0037 gave the `hatchery-update` branch two readers written twice. The status pass of

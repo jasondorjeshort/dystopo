@@ -38,12 +38,11 @@
 // file. No file of the repository is read except to check that policy.json loads, in F1 the
 // files .claude/hooks/fitness.json names, in TP1 the tracked paths under the directories its
 // template key names (skipped where a hatchery remote or a base line exists, ADR 0031; that test also
-// runs git remote here and walks the files under docs/design/decisions/ for a base line, and UB17 and
+// runs git remote here and walks the files under docs/design/decisions/ for a base line, and CB1, UB17 and
 // WK15 use it too), in O1 the tracked paths against ownership.json, in A1
 // the files under .claude/agreement/, in A2 usage-gating.md and hold.md, and in A3 those under
 // .claude/rules/ (all skipped where a hatchery remote exists, ADR 0016), in
-// CB1 the authors and committers of main against policy.json (skipped likewise, and in a tree with
-// a Hatchery base line, ADR 0019 and this project's ADR 0037), in
+// CB1 the authors and committers of main against policy.json (skipped where that test holds, ADR 0019), in
 // CAP15 .claude/agents/pusher.md, whose one --cap-check line must equal the harness's (skipped
 // where the file is absent), in groups WK and UB the skills' files (below), in the hooks directory
 // itself, copied in whole or in part into the scratch trees of groups O, Q, HS, WK and SK, and in
@@ -68,7 +67,7 @@
 // their skills there; groups WK and UB read base skills a project may not take: in a tree that group
 // TP's template check reads as a project (a hatchery remote or a base line) each case SKIPs, naming
 // the absent file, where its skill file is absent (WK01 to WK11: workshop/check.js or
-// post-edit-nested.js; WK12 to WK14 and UB15, UB16, UB19: the SKILL.md they read), and UB17 and WK15
+// post-edit-nested.js; WK12 to WK14 and UB15, UB16, UB19, UB24: the SKILL.md they read), and UB17 and WK15
 // (the update skill) SKIP where that SKILL.md is absent or lacks `node .claude/hooks/update-branch-state.js`;
 // in the base itself every one of them fails instead. F1 likewise skips, in a project only, a
 // deps.paths pattern whose directory is absent (ADR 0013). Group SK runs this harness in scratch
@@ -85,6 +84,11 @@ const { spawnSync } = require('child_process');
 
 const HOOKS = __dirname;
 const NODE = process.execPath;
+// Rule 20's judged sentence names judge.md only where the guard's own tree holds it; a project whose update.exclude
+// names the commit skill gets the absent-judge sentence instead. The cases that run the guard from HOOKS and look for
+// the judge's route look for the phrase this tree's guard prints (GW30 runs both trees on purpose).
+const JUDGE_HERE = fs.existsSync(path.join(HOOKS, '..', 'skills', 'commit', 'judge.md'));
+const JUDGE_MARK = JUDGE_HERE ? 'judge.md' : 'no judge is installed in this tree';
 
 // ---------- CLI ----------
 const argv = process.argv.slice(2);
@@ -1781,6 +1785,26 @@ const GV = [
   logCase('GL39', '--explain --dialect powershell reads the command as PowerShell: the call operator before git does not hide a reset --hard (rule 5)', () => {
     const r = explain('& git reset --hard', ['--dialect', 'powershell']);
     return (r.code === 0 && r.j && r.j.decision === 'deny' && r.j.rule === 5) || `exit ${r.code}: ${r.out} ${r.err}`;
+  });
+  // GL57: --explain prints level, the git.refusals of the policy loaded, on an allow and a deny alike (the
+  // update's level step probes for it). A coder's commit is refused under rule 4 at every level.
+  const levelOf = (lv) => scratchPolicy(`explain-${lv}`, Object.assign({}, HATCHERY_POLICY, { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }) }));
+  const levelSeen = (pol, want) => {
+    const a = explain('git status', [], { HOOK_POLICY_FILE: pol });
+    const d = explain('git commit -m x', ['--agent', 'coder'], { HOOK_POLICY_FILE: pol });
+    const ok = (r, decision) => r.code === 0 && r.j && r.j.decision === decision && 'level' in r.j && r.j.level === want;
+    return (ok(a, 'allow') && ok(d, 'deny')) || `allow: exit ${a.code} ${a.out} ${a.err}; deny: exit ${d.code} ${d.out} ${d.err}`;
+  };
+  for (const [k, lv] of [['a', 'strict'], ['b', 'balanced'], ['c', 'broad']]) {
+    logCase(`GL57${k}`, `--explain under git.refusals ${lv} prints level "${lv}" on an allow and a deny`, () => levelSeen(levelOf(lv), lv));
+  }
+  logCase('GL57d', '--explain under a policy with no git.refusals prints level "balanced", the default', () => {
+    if ('refusals' in HATCHERY_POLICY.git) return 'the fixture sets git.refusals';
+    return levelSeen(POLICIES.hatchery, 'balanced');
+  });
+  logCase('GL57e', '--explain under a malformed policy prints level null: the guard applies no level and refuses git', () => {
+    const r = explain('git status', [], { HOOK_POLICY_FILE: scratchPolicy('explain-malformed', '{ "git": ') });
+    return (r.code === 0 && r.j && r.j.decision === 'deny' && r.j.rule === 'policy' && 'level' in r.j && r.j.level === null) || `exit ${r.code}: ${r.out} ${r.err}`;
   });
   // Git Bash hands HOOK_DENY_LOG=/dev/null to node as nul, and node opens a relative nul as a file of
   // that name in the working directory; the guard reads it as the null device. (A literal /dev/null
@@ -4298,10 +4322,10 @@ for (const [n, command, agent, cwd, want] of GP) {
       // so the advice names the judge (commit skill, judge.md) where it named --allow-owner after asking the user. Phrase
       // level: 'judge.md' is the contract's own pointer; no clause asks the user or the owner.
       pv('GW20c', PUSH, gw20Repo('broad'), 20, { policy: gw20Pol('broad'), label: 'broad',
-        extra: (d) => { const e = says('1 hit', 'judge.md')(d); return e === true ? (/\bask(ing)? the (user|owner)\b/i.test(d.reason) ? `the advice still asks someone: ${d.reason}` : true) : e; } });
+        extra: (d) => { const e = says('1 hit', JUDGE_MARK)(d); return e === true ? (/\bask(ing)? the (user|owner)\b/i.test(d.reason) ? `the advice still asks someone: ${d.reason}` : true) : e; } });
       // Not an `allow` hit: the advice of a home hit does not send anyone to --allow-owner (passes before P8b).
       pv('GW20d', PUSH, pvRepo('gw20-home', [{ msg: 'change', files: { 'a.txt': `see C:/${U}/${SEG}/x\n` } }]), 20,
-        { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks('--allow-owner')(d) : e; } });
+        { extra: (d) => { const e = says('a.txt:1 (home: ')(d); return e === true ? lacks(JUDGE_HERE ? '--allow-owner' : '--allow-owner <literal>')(d) : e; } });
     }
 
     // ADR 0039 P9 Part 2 (contract section 6 and section 8 item 9; the premises file, A1, A4 and A7): rule 20's advice on
@@ -4326,8 +4350,8 @@ for (const [n, command, agent, cwd, want] of GP) {
       const ASK = /\bask(ing)? the (user|owner)\b/i;
       const asks = (d) => ASK.test(d.reason) || `the advice asks no one: ${d.reason}`;
       const noAsk = (d) => !ASK.test(d.reason) || `the advice still asks someone: ${d.reason}`;
-      const judges = (d) => d.reason.includes('judge.md') || `the advice does not point at the judge (judge.md): ${d.reason}`;
-      const noJudge = (d) => !d.reason.includes('judge.md') || `the advice points at the judge: ${d.reason}`;
+      const judges = (d) => d.reason.includes(JUDGE_MARK) || `the advice does not point at the judge (${JUDGE_MARK}): ${d.reason}`;
+      const noJudge = (d) => !['judge.md', 'no judge is installed'].some((p) => d.reason.includes(p)) || `the advice points at the judge: ${d.reason}`;
       const bothG = (...cs) => (d) => { for (const c of cs) { const e = c(d); if (e !== true) return e; } return true; };
       const countRe = (cls, k) => new RegExp(`\\b${k}\\s*[x\u00d7]?\\s*${cls}s?\\b|\\b${cls}s?\\s*[:=x\u00d7]?\\s*${k}\\b`);
       const counts = (cls, k) => (d) => countRe(cls, k).test(d.reason) || `no count of ${k} ${cls} in the advice: ${d.reason}`;
@@ -4423,7 +4447,7 @@ for (const [n, command, agent, cwd, want] of GP) {
       gcase('GW27', 'an address, a session link and an allow entry: the judge\'s pointer is in the advice', mixedBal, 'balanced', judges);
       gcase('GW27', 'an address, a session link and an allow entry: the owner\'s clause is in the advice', mixedBal, 'balanced', asks);
       gcase('GW27', 'an address, a session link and an allow entry: the judge\'s pointer comes before the owner\'s clause', mixedBal, 'balanced',
-        (d) => { const j = d.reason.indexOf('judge.md'); const a = d.reason.search(ASK); return (j >= 0 && a >= 0 && j < a) || `judge.md at ${j}, the ask at ${a}: ${d.reason}`; });
+        (d) => { const j = d.reason.indexOf(JUDGE_MARK); const a = d.reason.search(ASK); return (j >= 0 && a >= 0 && j < a) || `${JUDGE_MARK} at ${j}, the ask at ${a}: ${d.reason}`; });
       // A field's hit beside an address: the owner's below broad (the second path), fixed at broad (never the judge's).
       for (const lv of ['strict', 'balanced']) {
         gcase('GW27', 'an unlisted author beside an address: the judge\'s pointer for the address', R.fieldAndEmail, lv, judges);
@@ -4493,6 +4517,71 @@ for (const [n, command, agent, cwd, want] of GP) {
           bothG(noJudge, noAsk, (d) => (d.reason.includes('never-file word') && !d.reason.includes('Every hit is an author')) || `not the fix-only text: ${d.reason}`,
             (d) => /re-authored/.test(d.reason) || `no re-author step for the field: ${d.reason}`),
           { home: neverHome });
+      }
+    }
+
+    // GW30 (the 2026-12-16 idea, a judge the tree may not hold): rule 20's advice where the guard's own tree has no
+    // .claude/skills/commit/judge.md, as in a project whose update.exclude names the commit skill. The guard runs from a
+    // copy of the hooks in a scratch repository, as PV48's does, under the policy.json beside it, once in a tree
+    // without judge.md and once in a twin that holds one (a stub: the guard reads only that it exists), at each level.
+    // Phrase level: without it the judged group names no judge.md and says none is installed; below broad it names
+    // --allow-owner, at broad no owner route. What is refused does not change: in the tree without it a clean push
+    // passes and a force push is refused, and the twins refuse the same push under the same prefix and hits.
+    if (!opt.only || opt.only.startsWith('GW30') || 'GW30'.startsWith(opt.only)) {
+      let gw30N = 0;
+      const gw30Id = () => `GW30${String.fromCharCode(97 + gw30N++)}`;
+      const gw30Tree = (lv, withJudge) => {
+        const t = pvRepo(`gw30-${lv}-${withJudge ? 'judge' : 'nojudge'}`);
+        const hooks = path.join(t.dir, '.claude', 'hooks');
+        fs.mkdirSync(hooks, { recursive: true });
+        for (const f of ['git-guard.js', 'shell-parse.js', 'policy.js', 'privacy-scan.js']) fs.copyFileSync(path.join(HOOKS, f), path.join(hooks, f));
+        fs.writeFileSync(path.join(hooks, 'policy.json'), JSON.stringify(Object.assign({}, HATCHERY_POLICY,
+          { git: Object.assign({}, HATCHERY_POLICY.git, { refusals: lv }), privacy: { allow: [], identities: [PV_ID] } })));
+        if (withJudge) {
+          const j = path.join(t.dir, '.claude', 'skills', 'commit');
+          fs.mkdirSync(j, { recursive: true });
+          fs.writeFileSync(path.join(j, 'judge.md'), '# The judge\n');
+        }
+        fs.appendFileSync(path.join(t.dir, '.git', 'info', 'exclude'), '.claude/\n');
+        return Object.assign(t, { hooks });
+      };
+      const NONE = 'no judge is installed in this tree';
+      const gw30Both = (...cs) => (d) => { for (const c of cs) { const e = c(d); if (e !== true) return e; } return true; };
+      const OWNER_ROUTE = 'privacy-scan.js --allow-owner';
+      const gw30Run = (t) => {
+        const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: t.dir, agent_type: 'pusher', tool_input: { command: PUSH } };
+        const r = run('git-guard', JSON.stringify(input), envWith({ HOOK_POLICY_FILE: undefined, GIT_GUARD_MERGED: 'task/T1', HOME: guardHome, USERPROFILE: guardHome }), t.hooks);
+        return { r, d: parseDecision(r.stdout) };
+      };
+      for (const lv of ['strict', 'balanced', 'broad']) {
+        const nj = gw30Tree(lv, false);
+        const wj = gw30Tree(lv, true);
+        for (const t of [nj, wj]) pvCommit(t.dir, line('b.txt', 'nothing personal'));
+        pv(gw30Id(), PUSH, nj, 'allow', { hooks: nj.hooks, label: `${lv}, no judge.md: a clean push still passes` });
+        pv(gw30Id(), 'git push --force origin main', nj, 1, { hooks: nj.hooks, label: `${lv}, no judge.md: a force push is still refused` });
+        // Each twin's hit commit has its own sha, which the listed hit names: cut out before the two are compared.
+        for (const t of [nj, wj]) t.hit = pvCommit(t.dir, line('a.txt', `write to ${OTHER}`)).slice(0, 7);
+        pv(gw30Id(), PUSH, nj, 20, { hooks: nj.hooks, label: `${lv}, no judge.md: an address`,
+          extra: lv === 'broad' ? gw30Both(says('a.txt:1 (email: ', NONE, 'the text is fixed.'), lacks('judge.md', OWNER_ROUTE))
+            : gw30Both(says('a.txt:1 (email: ', NONE, OWNER_ROUTE), lacks('judge.md', 'judge only drafts')) });
+        pv(gw30Id(), PUSH, wj, 20, { hooks: wj.hooks, label: `${lv}, judge.md present: an address`,
+          extra: gw30Both(says('a.txt:1 (email: ', 'judge.md'), lacks(NONE)) });
+        cliCase(gw30Id(), `${lv}: the twins refuse the same push under the same prefix and hits; only the judged sentence differs`, () => {
+          const a = gw30Run(nj);
+          const b = gw30Run(wj);
+          if (!a.d || !b.d || a.d.decision !== 'deny' || b.d.decision !== 'deny') return `not both denied: ${a.r.stdout} | ${b.r.stdout}`;
+          const head = (d, t) => d.reason.slice(0, d.reason.indexOf('Judged')).split(t.hit).join('<sha>');
+          const want = `git-guard: ${PREFIX[20]}: \``;
+          if (!a.d.reason.startsWith(want) || !b.d.reason.startsWith(want)) return `not rule 20: ${a.d.reason} | ${b.d.reason}`;
+          return (head(a.d, nj) !== '' && head(a.d, nj) === head(b.d, wj)) || `the refusals differ before the judged sentence: ${head(a.d, nj)} | ${head(b.d, wj)}`;
+        });
+        // The review of 2026-12-18, 1-2: a push of another repository with its own policy file takes the alone note, which
+        // names the judge's form only where the guard's tree holds the judge (each twin pushes the other).
+        const JUDGE_FORM = 'The judge\'s form and --allow are run there too.';
+        pv(gw30Id(), `git -C ${fwd(wj.dir)} push origin main`, nj, 20, { hooks: nj.hooks, label: `${lv}, no judge.md, the twin pushed: the alone note names no judge's form`,
+          extra: gw30Both(says('privacy section alone', NONE), lacks(JUDGE_FORM, 'judge.md')) });
+        pv(gw30Id(), `git -C ${fwd(nj.dir)} push origin main`, wj, 20, { hooks: wj.hooks, label: `${lv}, judge.md present, the twin pushed: the alone note names the judge's form`,
+          extra: gw30Both(says('privacy section alone', JUDGE_FORM, 'judge.md'), lacks(NONE)) });
       }
     }
 
@@ -7971,7 +8060,7 @@ for (const [n, command, agent, cwd, want] of GP) {
         const fx = tripGo();
         goPol(fx, lv);
         const extra = lv === 'broad'
-          ? both(says('1 hit', 'judge.md'), (d) => !/\bask(ing)? the (user|owner)\b/i.test(d.reason) || `the advice still asks someone: ${d.reason}`)
+          ? both(says('1 hit', JUDGE_MARK), (d) => !/\bask(ing)? the (user|owner)\b/i.test(d.reason) || `the advice still asks someone: ${d.reason}`)
           : says('1 hit', OWNER_CMD);
         return { command: PUSH, fix: fx, policy: polFile(fx), home: mkHomeX(), expect: 20, extra };
       });
@@ -8025,7 +8114,7 @@ for (const [n, command, agent, cwd, want] of GP) {
     const goMail = once(() => mkFix('go-p9-mail', [{ who: PJ_ID, files: { 'm.txt': file(`mail ${B.email}`) } }]));
     const goSess = once(() => mkFix('go-p9-session', [{ who: PJ_ID, files: { 's.txt': file(`see ${SESSLINK}`) } }]));
     for (const lv of LEVELS) {
-      goLazy(`an address outgoing, level ${lv}: refused, and the advice points at the judge`, () => ({ command: PUSH, fix: goMail(), policy: POL[lv], home: mkHomeX(), expect: 20, extra: says('judge.md') }));
+      goLazy(`an address outgoing, level ${lv}: refused, and the advice points at the judge`, () => ({ command: PUSH, fix: goMail(), policy: POL[lv], home: mkHomeX(), expect: 20, extra: says(JUDGE_MARK) }));
     }
     for (const lv of LEVELS) {
       goLazy(`a session link outgoing, level ${lv}: refused, and the advice neither points at the judge nor asks anyone`, () => ({ command: PUSH, fix: goSess(), policy: POL[lv], home: mkHomeX(), expect: 20,
@@ -10328,9 +10417,10 @@ function templateCheck(root) {
 // printed line, status.tsv row and the count line as written before the reader existed; UB16 runs
 // the handoff skill's check in each checkout; UB17 checks where the update skill reads the branch;
 // UB18 the checkout-side unread; UB19 the handoff check with no reader (none without the branch,
-// waiting with it); UB20 the owner's prune for a worktree whose directory is gone.
+// waiting with it); UB20 the owner's prune for a worktree whose directory is gone; UB21-UB26 the cut
+// point (a commit under the update amended away) and the status pass's unpushed WIP: tip.
 {
-  const UB_IDS = Array.from({ length: 20 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
+  const UB_IDS = Array.from({ length: 26 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
   if (UB_IDS.some(selected)) {
     const R = fwd(path.join(scratch, 'ub'));
     const DATE = '2026-01-02T12:00:00+00:00';
@@ -10590,6 +10680,117 @@ function templateCheck(root) {
       report('UB20', 'update-branch-state: a worktree whose directory is gone reads in progress (status failed) and names the owner\'s git worktree prune',
         r.code === 0 && (safe ? r.out === exp : r.out.includes('worktree prune')), `exit ${r.code}, err ${r.err}`, r.out);
     }
+    // UB21-UB26, the cut point: a branch cut at a commit the checkout then amended reads stale (why
+    // cut point), a second remote's copy of it notwithstanding; an earlier wave's commits under the
+    // tip, a cut at origin's tip ahead of the local one, or <Branch>'s own commit seen from a HEAD
+    // off it, still read prepared; the status pass prints the stale line's why, and skips an
+    // unpushed WIP: tip but not a pushed one.
+    if (['UB21', 'UB22', 'UB23', 'UB24', 'UB25', 'UB26'].some(selected)) {
+      const wtOf = (d) => {
+        let w = '';
+        for (const l of ug(d, 'worktree', 'list', '--porcelain').split('\n')) { if (l.startsWith('worktree ')) w = l.slice(9); if (l === 'branch refs/heads/hatchery-update') return w; }
+        return null;
+      };
+      const commit = (dir, files, subject, ...extra) => { put(dir, files); ug(dir, 'add', '-A'); ug(dir, 'commit', '-q', ...extra, '-m', subject); };
+      const cut = mk('ub-cut', null);
+      commit(cut.d, { 'mine.txt': 'draft\n' }, 'WIP: our own change');
+      ug(cut.d, 'worktree', 'add', '-q', `${cut.d}-wt`, '-b', 'hatchery-update', 'main');
+      commit(`${cut.d}-wt`, line(c[2]), UPD);
+      commit(cut.d, { 'mine.txt': 'reviewed\n' }, 'Our own change, reviewed', '--amend');
+      cut.wt = wtOf(cut.d);
+      mk('ub-earlier', [[line(c[2]), UPD], [{ 'partial.txt': 'half\n' }, `WIP: update from Hatchery ${s7(c[1])}..${s7(c[2])}, stopped at step 4`],
+        [{ 'partial.txt': 'whole\n' }, UPD]]);
+      const behind = mk('ub-behind', null);
+      const bw = `${behind.d}-wt`;
+      ug(behind.d, 'worktree', 'add', '-q', bw, '-b', 'hatchery-update', 'main');
+      commit(bw, { 'theirs.txt': 'pushed from another clone\n' }, 'A commit pushed from elsewhere');
+      ug(bw, 'push', '-q', 'origin', 'hatchery-update:main');
+      ug(behind.d, 'fetch', '-q', 'origin');
+      commit(bw, line(c[2]), UPD);
+      behind.wt = wtOf(behind.d);
+      for (const [name, push] of [['ub-wip', false], ['ub-wip-pushed', true]]) {
+        const p = mk(name, null);
+        commit(p.d, { 'mine.txt': 'draft\n' }, 'WIP: half a change');
+        if (push) ug(p.d, 'push', '-q', 'origin', 'main');
+        ug(p.d, 'fetch', '-q', 'origin');
+      }
+      // UB25: the WIP: commit also on a second remote's tracking ref, then amended; UB26: HEAD a
+      // feature branch off origin/main, main's own unpushed commit under the cut.
+      const backup = mk('ub-backup', null);
+      commit(backup.d, { 'mine.txt': 'draft\n' }, 'WIP: our own change');
+      ug(R, 'clone', '-q', '--bare', backup.d, `${backup.d}-backup.git`);
+      ug(backup.d, 'remote', 'add', 'backup', `${backup.d}-backup.git`);
+      ug(backup.d, 'fetch', '-q', 'backup');
+      ug(backup.d, 'worktree', 'add', '-q', `${backup.d}-wt`, '-b', 'hatchery-update', 'main');
+      commit(`${backup.d}-wt`, line(c[2]), UPD);
+      commit(backup.d, { 'mine.txt': 'reviewed\n' }, 'Our own change, reviewed', '--amend');
+      const feature = mk('ub-feature', null);
+      commit(feature.d, { 'mine.txt': 'ours\n' }, 'Our own change, not pushed yet');
+      ug(feature.d, 'worktree', 'add', '-q', `${feature.d}-wt`, '-b', 'hatchery-update', 'main');
+      commit(`${feature.d}-wt`, line(c[2]), UPD);
+      ug(feature.d, 'checkout', '-q', '-b', 'feature', 'origin/main');
+      if (selected('UB21')) {
+        const r = reader([cut.d, '--base', H, '--fields']);
+        const j = reader([cut.d, '--base', H, '--json']);
+        const t = reader([cut.d, '--base', H]);
+        let o = null;
+        try { o = JSON.parse(j.out); } catch (e) { o = null; }
+        const top = ug(cut.d, 'rev-parse', '--show-toplevel');
+        const exp = `hatchery-update: stale; worktree ${cut.wt}\nhatchery-update: for the owner: git -C ${top} worktree remove ${cut.wt} && git -C ${top} branch -D hatchery-update (its cut point is no longer in HEAD)\n`;
+        const safe = /^[A-Za-z0-9_./:@%+=,-]+$/.test(top) && /^[A-Za-z0-9_./:@%+=,-]+$/.test(cut.wt);
+        const f = r.out.split('\n');
+        report('UB21', 'update-branch-state: an Update from Hatchery tip cut at a commit the checkout then amended reads stale, why cut point (--fields line 8, --json, the owner\'s line)',
+          r.code === 0 && f[0] === 'stale' && f[3] === c[2] && f[4] === c[1] && f[7] === 'cut point' && !!o && o.state === 'stale' && o.why === 'cut point'
+            && t.code === 0 && (safe ? t.out === exp : t.out.includes('(its cut point is no longer in HEAD)')), `exits ${r.code} ${j.code} ${t.code}, ${r.err}`, r.out + j.out + t.out);
+      }
+      want('UB22', 'earlier waves\' commits (an update\'s, the wave\'s WIP: form) under an Update from Hatchery tip still read prepared', 'ub-earlier',
+        { state: 'prepared', bl: c[2], from: c[1] });
+      if (selected('UB23')) {
+        const f = fields('ub-behind', ['--base', H, '--merged-into', 'main', '--line-at', 'origin/main']);
+        report('UB23', 'update-branch-state: a branch cut at origin\'s tip, judged against a local tip behind it, reads prepared: a pushed commit under the update is no rewritten cut point',
+          f.code === 0 && f.state === 'prepared' && f.bl === c[2] && f.from === c[1], `exit ${f.code}, state ${f.state}, ${f.err}`, f.raw);
+      }
+      if (selected('UB24') && absentFile(skillMd('push-to-downstream'))) absentCase('UB24', skillMd('push-to-downstream'));
+      else if (selected('UB24')) {
+        if (!bash) { skipped++; noteGroup('UB24'); process.stdout.write('SKIP UB24 no bash found\n'); }
+        else {
+          const SP = `${R}/sp-cut`;
+          fs.mkdirSync(SP, { recursive: true });
+          const order = ['ub-wip', 'ub-wip-pushed', 'ub-cut', 'ub-behind'];
+          fs.writeFileSync(`${SP}/downstream-rows.tsv`, order.map((n) => `ok\t../${n}\t${P[n].d}\t${P[n].d}\n`).join(''));
+          const r = runBash(blockOf('push-to-downstream', 'update-branch-state.js').split('<scratchpad>').join(SP), R);
+          const q = (s) => spawnSync(bash, ['-c', 'printf %q "$1"', '_', s], { encoding: 'utf8' }).stdout;
+          const L = (n) => `push-to-downstream: ${n}:`;
+          const exp = [
+            `${L('ub-wip')} not prepared: main's tip is an unpushed WIP: commit; its own session`,
+            `${L('ub-wip-pushed')} behind ${s7(c[1])}..${s7(c[2])} (1 commits)`,
+            `${L('ub-cut')} stale`,
+            `${L('ub-cut')} remove: git -C ${q(cut.d)} worktree remove ${q(cut.wt)}`,
+            `${L('ub-cut')} for the owner: git -C ${q(cut.d)} branch -D hatchery-update (its cut point is no longer in main)`,
+            `${L('ub-behind')} prepared since 2026-01-02, at ${s7(c[2])}`,
+            'push-to-downstream: 0 level, 1 behind, 1 prepared, 0 waiting, 1 not prepared, 0 not read',
+          ].join('\n') + '\n';
+          let tsv = '';
+          try { tsv = fs.readFileSync(`${SP}/push-to-downstream/status.tsv`, 'utf8'); } catch (e) { tsv = '(none)'; }
+          const T = (n, ref) => ug(P[n].d, 'rev-parse', ref);
+          const expTsv = `ub-wip-pushed\t${P['ub-wip-pushed'].d}\tmain\t${T('ub-wip-pushed', 'main')}\t${P['ub-wip-pushed'].d}-wt/hatchery-update\t${c[2]}\t${c[1]}\n`
+            + `ub-behind\t${behind.d}\tmain\t${T('ub-behind', 'origin/main')}\t${behind.wt}\t${c[2]}\t${c[1]}\n`;
+          report('UB24', 'push-to-downstream status pass: an unpushed WIP: tip is not prepared, a pushed one is behind; a cut-point stale names its why; a cut at origin\'s tip reads prepared',
+            r.code === 0 && r.out === exp && tsv === expTsv,
+            `exit ${r.code}, stderr ${r.err.slice(0, 400)}\n     want ${JSON.stringify(exp)}\n     tsv ${JSON.stringify(tsv)}\n     want ${JSON.stringify(expTsv)}`, r.out);
+        }
+      }
+      if (selected('UB25')) {
+        const f = fields('ub-backup');
+        const r = reader([backup.d, '--base', H, '--json']);
+        let o = null;
+        try { o = JSON.parse(r.out); } catch (e) { o = null; }
+        report('UB25', 'update-branch-state: an amended cut point still held by a second remote\'s tracking ref reads stale (cut point): only origin\'s refs count as pushed',
+          f.code === 0 && f.state === 'stale' && !!o && o.why === 'cut point', `exit ${f.code}, state ${f.state}, ${f.err}`, f.raw + r.out);
+      }
+      want('UB26', 'a HEAD on a feature branch off origin/main, <Branch>\'s own unpushed commit under the cut, reads prepared, not stale', 'ub-feature',
+        { state: 'prepared', bl: c[2], from: c[1] });
+    }
   }
 }
 
@@ -10793,7 +10994,8 @@ function templateCheck(root) {
 // ---------- ownership.js, the update helper (group O) and the agreement checks (group A; ADR 0016, ADR 0030) ----------
 // Lines follow the ADR 0013 contract for O1 and A1, which read this repository (like F1); O2 to O7
 // run on scratch repositories whose commits stand in for base commits. The helper reads the map at
-// --ref through git and the policy through the scratch tree's own copy of policy.js.
+// --ref through git and the policy through the scratch tree's own copy of policy.js. O15 to O19
+// run --fold (ADR 0040, item 2) after a conflicted apply of the helper's own command line.
 {
   const ROOT = path.resolve(HOOKS, '..', '..');
   const contract = (id, status, rest) => {
@@ -11071,12 +11273,11 @@ function templateCheck(root) {
       og(dir, 'checkout', 'HEAD', '--', '.claude/f.txt');
     }
     void base;
-    // A base rename the project edited on the same line: D <old>, UU <new>. With a departure row,
-    // git show HEAD:<old> > <new> then git add <new>; without, git checkout <sha> -- <new>. Each
-    // leaves R <old> -> <new> staged, no U, with the side's text.
+    // A base rename the project edited on the same line: D <old>, UU <new>. Without a departure
+    // row, git checkout <sha> -- <new> leaves R <old> -> <new> staged, no U, with the base's text.
+    // With a row the path is folded (ADR 0040; O16).
     const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}\n`).join('');
-    for (const [name, fix, want] of [['O5row', 'git show HEAD:.claude/old.md > .claude/new.md && git add .claude/new.md', 'line 2, project\n'],
-      ['O5base', 'git checkout <sha> -- .claude/new.md', 'line 2, base\n']]) {
+    for (const [name, fix, want] of [['O5base', 'git checkout <sha> -- .claude/new.md', 'line 2, base\n']]) {
       const x = newRepo(name);
       const r0 = commit(x.dir, { '.claude/old.md': body }, 'base old');
       const r1 = commit(x.dir, { '.claude/old.md': null, '.claude/new.md': body.replace('line 2\n', 'line 2, base\n') }, 'base rename');
@@ -11092,7 +11293,7 @@ function templateCheck(root) {
         problems.push(`${name}: after "${fix}" exit ${fx.status}, status ${JSON.stringify(after)}, new.md ${text.includes(want) ? 'right' : 'wrong'}`);
       }
     }
-    report('O5', 'a conflict is cleared by git checkout <sha> -- <path> or git checkout HEAD -- <path>; a renamed-and-edited file by its two rename forms', problems.length === 0, problems.join('; '));
+    report('O5', 'a conflict is cleared by git checkout <sha> -- <path> or git checkout HEAD -- <path>; a renamed-and-edited file without a row by git checkout <sha> -- <new>', problems.length === 0, problems.join('; '));
   }
 
   // O6: --per-path on a base rename: one line carries both paths, and running it leaves the renamed
@@ -11136,6 +11337,184 @@ function templateCheck(root) {
       `  a: .claude/agreement/a.md changed in ${b0.slice(0, 7)}..${b1.slice(0, 7)}\nunimported:\n  .claude/agreement/c.md\ncollisions:\n  .claude/skills/x.md\n`;
     report('O8', '--report: unclassified, excluded (map and --exclude), replaced sections, unimported, collisions', r.code === 0 && r.out === want,
       `exit ${r.code}; expected ${JSON.stringify(want)}; stderr ${r.err.trim()}`, r.out);
+  }
+
+  // O15 to O19: --fold <path> (ADR 0040, item 2), after a conflicted apply of the helper's own line.
+  // conflicted: a scratch repository whose base commit edits each file of `edits` from `start`, HEAD
+  // (branch proj) at the base's parent with `mine`; the apply has run. Returns { dir, next }.
+  const conflicted = (name, start, edits, mine) => {
+    const { dir } = newRepo(name);
+    const b0 = commit(dir, start, 'base start');
+    const next = commit(dir, edits, 'base edit');
+    og(dir, 'checkout', '-q', '-b', 'proj', b0);
+    commit(dir, mine, 'project edit');
+    const ap = bash(dir, helper(dir, ['--command', '--ref', next]).out);
+    return { dir, next, apply: ap.status };
+  };
+  const temps = (dir) => { try { return fs.readdirSync(dir).filter((n) => n.startsWith('.merge_file_')); } catch (_) { return []; } };
+  const body30 = Array.from({ length: 30 }, (_, i) => `line ${i + 1}\n`);
+  const edit = (rows, at) => { const out = rows.slice(); for (const [i, v] of Object.entries(at)) out[i - 1] = v; return out.join(''); };
+
+  // O15: a clean base hunk is taken, two conflict hunks keep HEAD's side (one of them empty: the
+  // project deleted the line the base edited); the count line, each hunk's header and three sides;
+  // <L> and <k> checked against the written file; the path staged, no marker, no temporary file.
+  if (selected('O15')) {
+    const F = '.claude/f.txt';
+    const baseRows = edit(body30, { 3: 'line 3, base\n', 15: 'line 15, base\n', 25: 'line 25, base\n' });
+    const mineRows = body30.slice(); mineRows[14] = 'line 15, project\n'; mineRows.splice(24, 1);
+    const x = conflicted('O15', { [F]: body30.join('') }, { [F]: baseRows }, { [F]: mineRows.join('') });
+    const problems = [];
+    if (x.apply !== 1 || unmerged(x.dir).length !== 1) problems.push(`apply did not conflict (exit ${x.apply})`);
+    const r = helper(x.dir, ['--fold', F]);
+    const written = fs.readFileSync(path.join(x.dir, ...F.split('/')), 'utf8');
+    const wantFile = edit(body30, { 3: 'line 3, base\n', 15: 'line 15, project\n', 25: '' });
+    const hunk1 = '<<<<<<< HEAD\nline 15, project\n||||||| base\nline 15\n=======\nline 15, base\n>>>>>>> incoming\n';
+    const hunk2 = '<<<<<<< HEAD\n||||||| base\nline 25\n=======\nline 25, base\n>>>>>>> incoming\n';
+    const wantOut = `fold: ${F}: 2 hunks kept at HEAD\n` +
+      `fold: ${F}: hunk 1 of 2 at line 15, 1 lines\n${hunk1}` +
+      `fold: ${F}: hunk 2 of 2 at line 25, 0 lines\n${hunk2}`;
+    if (r.code !== 0 || r.out !== wantOut || r.err !== '') problems.push(`exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+    if (written !== wantFile) problems.push(`the file holds ${JSON.stringify(written)}`);
+    // <L> and <k> against the file just written: HEAD's side of each hunk sits there.
+    const fileRows = written.split('\n');
+    for (const m of r.out.matchAll(/^fold: \S+: hunk \d+ of \d+ at line (\d+), (\d+) lines\n<<<<<<< HEAD\n([\s\S]*?)\|\|\|\|\|\|\| base\n/gm)) {
+      const L = Number(m[1]); const k = Number(m[2]); const side = m[3];
+      const there = fileRows.slice(L - 1, L - 1 + k).map((l) => `${l}\n`).join('');
+      if (there !== side || side.split('\n').length - 1 !== k) problems.push(`hunk at line ${L}, ${k} lines: the file holds ${JSON.stringify(there)}, HEAD's side ${JSON.stringify(side)}`);
+    }
+    const st = og(x.dir, 'status', '--porcelain');
+    if (st !== `M  ${F}`) problems.push(`status ${JSON.stringify(st)}`);
+    if (/^(<{7}|\|{7}|={7}|>{7})/m.test(written)) problems.push('a marker is left in the file');
+    if (temps(x.dir).length) problems.push(`left ${temps(x.dir).join(', ')}`);
+    report('O15', '--fold: the clean base hunk taken, each conflict hunk at HEAD\'s side, listed with its line, length and three sides; staged, no temporary file',
+      problems.length === 0, problems.join('; '), r.out);
+  }
+
+  // O16: a base rename the project edited (D <old>, UU <new>): --fold <new> folds under the new path
+  // from the stages git already holds there, and R <old> -> <new> is staged.
+  if (selected('O16')) {
+    const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}\n`);
+    const { dir } = newRepo('O16');
+    const r0 = commit(dir, { '.claude/old.md': body.join('') }, 'base old');
+    const r1 = commit(dir, { '.claude/old.md': null, '.claude/new.md': edit(body, { 2: 'line 2, base\n', 8: 'line 8, base\n' }) }, 'base rename');
+    og(dir, 'checkout', '-q', '-b', 'proj', r0);
+    commit(dir, { '.claude/old.md': edit(body, { 2: 'line 2, project\n', 12: 'line 12, project\n' }) }, 'project edit');
+    const ap = bash(dir, helper(dir, ['--command', '--ref', r1]).out);
+    const st = og(dir, 'status', '--porcelain');
+    const problems = [];
+    if (ap.status !== 1 || !/^D  \.claude\/old\.md$/m.test(st) || !/^UU \.claude\/new\.md$/m.test(st)) problems.push(`apply gave exit ${ap.status}, status ${JSON.stringify(st)}`);
+    else {
+      const r = helper(dir, ['--fold', '.claude/new.md']);
+      const after = og(dir, 'status', '--porcelain');
+      const text = fs.readFileSync(path.join(dir, '.claude', 'new.md'), 'utf8');
+      const want = edit(body, { 2: 'line 2, project\n', 8: 'line 8, base\n', 12: 'line 12, project\n' });
+      if (r.code !== 0 || !r.out.startsWith('fold: .claude/new.md: 1 hunks kept at HEAD\nfold: .claude/new.md: hunk 1 of 1 at line 2, 1 lines\n')) problems.push(`exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+      if (after !== 'R  .claude/old.md -> .claude/new.md') problems.push(`status after ${JSON.stringify(after)}`);
+      if (text !== want) problems.push(`new.md holds ${JSON.stringify(text)}`);
+      if (temps(dir).length) problems.push(`left ${temps(dir).join(', ')}`);
+    }
+    report('O16', '--fold on a base rename the project edited: folded under the new path, R <old> -> <new> staged', problems.length === 0, problems.join('; '));
+  }
+
+  // O17: exit 1, one ownership: line, nothing written: a path not unmerged, an AA entry and a binary
+  // file. The file's bytes and git status are as before the run; no temporary file is left.
+  if (selected('O17')) {
+    const problems = [];
+    const refused = (dir, rel, why) => {
+      const file = path.join(dir, ...rel.split('/'));
+      const before = fs.readFileSync(file);
+      const st = og(dir, 'status', '--porcelain');
+      const r = helper(dir, ['--fold', rel]);
+      if (r.code !== 1 || r.out !== '' || !/^ownership: [^\n]+\n$/.test(r.err)) problems.push(`${why}: exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+      if (!fs.readFileSync(file).equals(before)) problems.push(`${why}: the file was written`);
+      if (og(dir, 'status', '--porcelain') !== st) problems.push(`${why}: git status moved`);
+      if (temps(dir).length) problems.push(`${why}: left ${temps(dir).join(', ')}`);
+      return r.err;
+    };
+    // Not unmerged: a tracked file with no stages.
+    const c = newRepo('O17c');
+    commit(c.dir, { '.claude/x.md': 'x\n' }, 'project start');
+    const errC = refused(c.dir, '.claude/x.md', 'not unmerged');
+    if (!/is not an unmerged three-way entry \(stages none\)/.test(errC)) problems.push(`not unmerged: ${JSON.stringify(errC)}`);
+    // AA: the base adds a file the project already added, with other text (stages 2 and 3 only).
+    const a = newRepo('O17a');
+    const an = commit(a.dir, { '.claude/skills/x.md': 'base x\n' }, 'base adds');
+    og(a.dir, 'checkout', '-q', '-b', 'proj', a.base);
+    commit(a.dir, { '.claude/skills/x.md': 'project x\n' }, 'project adds');
+    bash(a.dir, helper(a.dir, ['--command', '--ref', an]).out);
+    if (!/^AA \.claude\/skills\/x\.md$/m.test(og(a.dir, 'status', '--porcelain'))) problems.push(`AA: the apply gave ${JSON.stringify(og(a.dir, 'status', '--porcelain'))}`);
+    else {
+      const errA = refused(a.dir, '.claude/skills/x.md', 'AA');
+      if (!/is not an unmerged three-way entry \(stages 2, 3\)/.test(errA)) problems.push(`AA: ${JSON.stringify(errA)}`);
+    }
+    // A binary file conflict.
+    const b = conflicted('O17b', { '.claude/b.bin': 'bin\0x\n' }, { '.claude/b.bin': 'bin\0y\n' }, { '.claude/b.bin': 'bin\0z\n' });
+    if (unmerged(b.dir).length !== 1) problems.push(`binary: the apply gave ${JSON.stringify(og(b.dir, 'status', '--porcelain'))}`);
+    else {
+      const errB = refused(b.dir, '.claude/b.bin', 'binary');
+      if (!/will not merge \.claude\/b\.bin as text/.test(errB) || errB.includes('.merge_file_')) problems.push(`binary: ${JSON.stringify(errB)}`);
+    }
+    // A link on the way: the conflicted file's directory replaced by a junction (a directory link on
+    // POSIX) to a directory outside the work tree, and the file itself replaced by a link to a file
+    // outside, where this platform lets the harness make one (Windows needs a privilege for it).
+    const twoHunk = (tag) => ({ start: { [`.claude/sub/${tag}`]: 'a\nb\nc\n' }, edit: { [`.claude/sub/${tag}`]: 'a\nB\nc\n' }, mine: { [`.claude/sub/${tag}`]: 'a\nP\nc\n' } });
+    const j = twoHunk('g.txt');
+    const jx = conflicted('O17j', j.start, j.edit, j.mine);
+    const away = path.join(scratch, 'own-O17j-away');
+    if (unmerged(jx.dir).length !== 1) problems.push(`junction: the apply gave ${JSON.stringify(og(jx.dir, 'status', '--porcelain'))}`);
+    else {
+      fs.renameSync(path.join(jx.dir, '.claude', 'sub'), away);
+      fs.symlinkSync(away, path.join(jx.dir, '.claude', 'sub'), 'junction');
+      const errJ = refused(jx.dir, '.claude/sub/g.txt', 'junction');
+      if (!/is not a file inside the work tree, or a directory on its way is a link|is a link/.test(errJ)) problems.push(`junction: ${JSON.stringify(errJ)}`);
+    }
+    const l = twoHunk('h.txt');
+    const lx = conflicted('O17l', l.start, l.edit, l.mine);
+    const awayFile = path.join(scratch, 'own-O17l-away.txt');
+    const linkAt = path.join(lx.dir, '.claude', 'sub', 'h.txt');
+    if (unmerged(lx.dir).length !== 1) problems.push(`file link: the apply gave ${JSON.stringify(og(lx.dir, 'status', '--porcelain'))}`);
+    else {
+      fs.copyFileSync(linkAt, awayFile);
+      fs.rmSync(linkAt);
+      let made = true;
+      try { fs.symlinkSync(awayFile, linkAt, 'file'); } catch (e) { made = false; fs.copyFileSync(awayFile, linkAt); }
+      if (made) {
+        const errL = refused(lx.dir, '.claude/sub/h.txt', 'file link');
+        if (!/\.claude\/sub\/h\.txt is a link/.test(errL)) problems.push(`file link: ${JSON.stringify(errL)}`);
+      }
+    }
+    report('O17', '--fold refuses a path not unmerged, an AA entry, a binary file, and a path through a link: exit 1, one ownership: line, nothing written, no temporary file', problems.length === 0, problems.join('; '));
+  }
+
+  // O18: --fold takes one path and no --ref or --exclude: a usage error, exit 2.
+  if (selected('O18')) {
+    const { dir } = newRepo('O18');
+    const runs = [['--fold'], ['--fold', '.claude/x', '--ref', 'HEAD'], ['--fold', '.claude/x', '--exclude', 'x'], ['--fold', 'a', '--fold', 'b'], ['--fold', '.claude/x', '--check']]
+      .map((args) => [args, helper(dir, args)]);
+    const bad = runs.filter(([, r]) => !(r.code === 2 && r.out === '' && /^ownership: /.test(r.err) && r.err.includes('--fold <path>')));
+    report('O18', '--fold without a path, with --ref or --exclude, or beside another flag: usage error, exit 2', bad.length === 0,
+      bad.map(([args, r]) => `${args.join(' ')}: exit ${r.code}, ${JSON.stringify(r.out + r.err)}`).join('; '));
+  }
+
+  // O19: why the fold is not the end (ADR 0040, Context): the base adds a declaration in the same
+  // hunk as a line the project changed, and a clean hunk uses it. Folded, the file passes node
+  // --check and fails when run.
+  if (selected('O19')) {
+    const S = '.claude/hooks/x.js';
+    const fill = Array.from({ length: 8 }, (_, i) => `// filler ${i + 1}\n`).join('');
+    const start = `'use strict';\nconst a = 1; // start\n${fill}console.log(a);\n`;
+    const x = conflicted('O19', { [S]: start },
+      { [S]: `'use strict';\nconst a = 1; // base\nconst b = 2;\n${fill}console.log(a + b);\n` },
+      { [S]: `'use strict';\nconst a = 1; // project\n${fill}console.log(a);\n` });
+    const r = helper(x.dir, ['--fold', S]);
+    const file = path.join(x.dir, ...S.split('/'));
+    const chk = spawnSync(NODE, ['--check', file], { encoding: 'utf8', timeout: 30000 });
+    const run1 = spawnSync(NODE, [file], { encoding: 'utf8', timeout: 30000 });
+    const text = fs.readFileSync(file, 'utf8');
+    report('O19', 'a use whose declaration sits in a kept hunk: the folded file passes node --check and fails when run',
+      x.apply === 1 && r.code === 0 && /^fold: \S+: 1 hunks kept at HEAD\n/.test(r.out) && text.includes('console.log(a + b);') && !text.includes('const b') &&
+      chk.status === 0 && run1.status !== 0 && /ReferenceError: b is not defined/.test(run1.stderr || ''),
+      `apply ${x.apply}; fold exit ${r.code}; node --check exit ${chk.status}; run exit ${run1.status}, ${JSON.stringify((run1.stderr || '').split('\n').find((l) => /Error/.test(l)) || '')}`, r.out);
   }
 }
 function AG0(s) { return `## ${s}\n\nRule text.\n`; }
@@ -11539,8 +11918,8 @@ function AG0(s) { return `## ${s}\n\nRule text.\n`; }
 // CB1 reads this repository, like F1, O1 and A1, in the ADR 0013 line form: every author and
 // committer of `git log main` is in privacy.identities of this repository's policy.json (name and
 // address compared as the privacy scan's identity class does) or lifted by privacy.allow (the
-// scan's lift key of "name <email>"). Hatchery only: skipped where a hatchery remote exists, since
-// a project's history carries its own identities. A failure names the first such commit, never
+// scan's lift key of "name <email>"). Hatchery only: skipped in a project's tree (a hatchery remote or
+// a base line, as the template check reads it), since a project's history carries its own identities. A failure names the first such commit, never
 // the identity, so the line can be quoted in a report.
 if (selected('CB1')) {
   const ROOT = path.resolve(HOOKS, '..', '..');
@@ -11549,14 +11928,7 @@ if (selected('CB1')) {
     process.stdout.write(`${status} ${id} ${rest}\n`);
     if (status === 'FAIL') fail++; else if (status === 'SKIP') skipped++; else pass++;
   };
-  const remotes = spawnSync('git', ['-C', ROOT, 'remote'], { encoding: 'utf8' });
-  // Project departure (ADR 0037): a tree with a `Hatchery base:` line in docs/design/decisions/ is
-  // a project too (the `adr` skill's test), with or without a hatchery remote.
-  const DEC = path.join(ROOT, 'docs', 'design', 'decisions');
-  const baseLine = fs.existsSync(DEC) && fs.readdirSync(DEC).filter((f) => f.endsWith('.md'))
-    .some((f) => /^Hatchery base: [0-9a-f]{7,40}/m.test(fs.readFileSync(path.join(DEC, f), 'utf8')));
-  if ((remotes.stdout || '').split(/\r?\n/).includes('hatchery')) contract('CB1', 'SKIP', 'identities: hatchery remote');
-  else if (baseLine) contract('CB1', 'SKIP', 'identities: a Hatchery base line (a project tree)');
+  if (isProjectTree(ROOT)) contract('CB1', 'SKIP', 'identities: hatchery remote or base line');
   else {
     const loaded = require('./policy').load(path.join(HOOKS, 'policy.json'));
     const log = spawnSync('git', ['-C', ROOT, 'log', 'main', '--format=%H%x00%an%x00%ae%x00%cn%x00%ce'],
@@ -11578,6 +11950,22 @@ if (selected('CB1')) {
       }
     }
   }
+}
+// CB1 in a scratch tree with a base line and no hatchery remote: the hooks directory is copied in, a
+// base line is written, and the child run of CB1 reads SKIP (the env guard stops it running this case).
+if (selected('CB1b') && !process.env.CB1_SCRATCH_CHILD) {
+  const dir = fs.mkdtempSync(path.join(scratch, 'cb1-'));
+  spawnSync('git', ['-C', dir, 'init', '-q'], { encoding: 'utf8' });
+  fs.cpSync(HOOKS, path.join(dir, '.claude', 'hooks'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'docs', 'design', 'decisions'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'docs', 'design', 'decisions', '0001-adopted-from-hatchery.md'),
+    '# 0001\n\nHatchery base: 0123456789abcdef0123456789abcdef01234567\n');
+  const ran = spawnSync(process.execPath, [path.join(dir, '.claude', 'hooks', 'test-hooks.js'), '--only', 'CB1'],
+    { encoding: 'utf8', timeout: 300000, cwd: scratch, env: Object.assign({}, process.env, { CB1_SCRATCH_CHILD: '1' }) });
+  const out = (ran.stdout || '').replace(/\r\n/g, '\n');
+  report('CB1b', 'a base line and no hatchery remote skips the identity check',
+    /^SKIP CB1 identities: hatchery remote or base line$/m.test(out),
+    `exit ${ran.status}, stdout ${out.slice(0, 500)}, stderr ${(ran.stderr || '').slice(0, 200)}`);
 }
 
 // ---------- the hooks-path fitness line HP1 (group HP; ADR 0039 contract, section 8 item 10) ----------

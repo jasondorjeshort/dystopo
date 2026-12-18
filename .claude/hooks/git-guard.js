@@ -614,7 +614,7 @@ const ALLOW_SENTENCE = 'An allow hit is a privacy.allow entry an outgoing commit
 // Rule 20's addition to the hit advice when the scan ran under the pushed repository's own section.
 const aloneNote = (file) => `Scanned under ${file}'s privacy section alone, as a session in that repository scans, ` +
   `not this repository's: a lift for these commits goes in ${file}; node .claude/hooks/privacy-scan.js run inside ` +
-  'that repository reads the same section. The judge\'s form and --allow are run there too.';
+  'that repository reads the same section.' + (judgeInstalled() ? ' The judge\'s form and --allow are run there too.' : '');
 
 // Rule 20's advice on hits (ADR 0039 contract, section 6; P9 part 2, A1 and A7), by group, from the hits
 // present and the pushed repository's level:
@@ -626,6 +626,10 @@ const aloneNote = (file) => `Scanned under ${file}'s privacy section alone, as a
 //     broad a field's hit beside others, and an allow hit.
 // A hit is a field's when the scan set its person. The level is the pushed repository's (s.refusals).
 const JUDGE_MD = '.claude/skills/commit/judge.md';
+// Whether this tree holds the judge: judge.md under the guard's own .claude/, never the pushed repository's. A project
+// whose update.exclude names .claude/skills/commit/ takes the guard without it, and the judged group's sentence then
+// names no judge (the 2026-12-16 fit reviews). Only the advice text reads it; what is refused does not change.
+const judgeInstalled = () => fs.existsSync(path.resolve(__dirname, '..', 'skills', 'commit', 'judge.md'));
 const FIX_CLASSES = new Set(['secret', 'session', 'transcript']);
 function hitGroup(h, lv) {
   if (FIX_CLASSES.has(h.class) || h.never === true) return 'fix';
@@ -665,7 +669,12 @@ function hitsAdvice(s) {
       'Signed-off-by line with it.');
   }
   if (fieldFix.length > 0) parts.push(FIELD_FIX);
-  if (by.judge.length > 0) {
+  if (by.judge.length > 0 && !judgeInstalled()) {
+    // No judge here: the hits it would take are fixed, or below broad the owner's ruling lifts them.
+    parts.push(`Judged classes (${labelsOf(by.judge)}), and no judge is installed in this tree: report this refusal ` +
+      'unchanged; the text is fixed' + (lv === 'broad' ? '.' : ', or the owner rules on it (node .claude/hooks/privacy-scan.js ' +
+      '--allow-owner, from the main session after asking).'));
+  } else if (by.judge.length > 0) {
     let t = `Judged (${labelsOf(by.judge)}): report this refusal unchanged; if the text is yours and plainly personal, ` +
       `fix it, otherwise the coordinator has it judged (commit skill, ${JUDGE_MD}).`;
     if (lv === 'strict') t += ' At strict the judge only drafts: the owner rules on each item before anything is applied.';
@@ -3181,8 +3190,11 @@ function denialsCli(args) {
 // bash|powershell] (ADR 0039 item 7): the hook's decision for that command, as the named agent (the
 // main session without --agent) in that directory (the current one without --cwd), under the policy
 // the hook would load. Prints { decision: "allow" } or { decision: "deny", rule, test, ..., reason },
-// with passed: the pass lines' fields when a test accepted part of the line; exits 0 either way. It
-// runs only the read-only git (and gh) the rules run, never the command, and writes no log line.
+// with passed: the pass lines' fields when a test accepted part of the line; exits 0 either way. Both
+// carry level: the git.refusals of the policy loaded (balanced where it sets no key), null where the
+// policy is malformed and the guard applies none; an update probes for it to learn that the guard in
+// place reads the level. It runs only the read-only git (and gh) the rules run, never the command,
+// and writes no log line.
 function explainCli(args) {
   const usage = (why) => { process.stderr.write(`git-guard: ${why}\n${DENIALS_USAGE}`); process.exit(2); };
   const command = args[1];
@@ -3202,12 +3214,14 @@ function explainCli(args) {
   }
   const passes = [];
   let verdict;
-  try { verdict = decide(command, dialect, agent, cwd, load(), passes); } catch (e) {
+  const loaded = load();
+  try { verdict = decide(command, dialect, agent, cwd, loaded, passes); } catch (e) {
     process.stderr.write(`git-guard --explain: internal error (${e && e.message ? e.message : String(e)}); the hook would block this command.\n`);
     process.exit(1);
   }
   const out = verdict ? Object.assign({ decision: 'deny' }, verdict.log, { reason: verdict.reason }) : { decision: 'allow' };
   delete out.hash;
+  out.level = loaded.error ? null : loaded.policy.git.refusals;
   if (!verdict && passes.length) out.passed = passes;
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
 }
