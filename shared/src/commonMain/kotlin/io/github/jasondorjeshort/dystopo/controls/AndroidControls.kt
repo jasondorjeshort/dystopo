@@ -75,6 +75,9 @@ object AndroidControls {
         // T330
         row("panoramaSteering", "navigation", 42), // how the Panorama view turns: under Sky range
         // end T330
+        // T515
+        row("skyPeakNames", "navigation", 43), // how many peak names the sky views show: under Panorama steering
+        // end T515
         // T337
         row("pressureUnit", "display", 2), // the pressure's own unit, under Units (Text size moved to 3)
         // end T337

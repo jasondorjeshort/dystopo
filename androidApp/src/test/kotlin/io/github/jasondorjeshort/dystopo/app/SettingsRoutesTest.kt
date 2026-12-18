@@ -254,4 +254,19 @@ class SettingsRoutesTest {
         assertEquals(1024, AppSettings.BACKGROUND_UPDATES_MB.default)
     }
     // end T443d
+
+    // T515
+    /** Peak names: `fewer`, `normal` or `more` (any case), the default normal; anything else refused naming the key. */
+    @Test
+    fun thePeakNamesSetting() {
+        assertEquals(io.github.jasondorjeshort.dystopo.horizon.NameLevel.FEWER, ok("skyPeakNames" to "fewer")[AppSettings.SKY_PEAK_NAMES])
+        assertEquals(io.github.jasondorjeshort.dystopo.horizon.NameLevel.MORE, ok("skyPeakNames" to " More ")[AppSettings.SKY_PEAK_NAMES])
+        assertEquals(io.github.jasondorjeshort.dystopo.horizon.NameLevel.NORMAL, ok("skyPeakNames" to "normal")[AppSettings.SKY_PEAK_NAMES])
+        assertTrue(bad("skyPeakNames" to "off").message.contains("skyPeakNames"))
+        bad("skyPeakNames" to "most")
+        assertTrue(AppSettings.KEY_SKY_PEAK_NAMES in SettingsRoutes.KEYS)
+        assertEquals(io.github.jasondorjeshort.dystopo.horizon.NameLevel.NORMAL, AppSettings.SKY_PEAK_NAMES.default)
+        assertTrue(AppSettings.SKY_PEAK_NAMES.synced)
+    }
+    // end T515
 }

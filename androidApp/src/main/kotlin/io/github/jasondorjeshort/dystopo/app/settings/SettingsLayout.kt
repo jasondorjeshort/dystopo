@@ -117,6 +117,9 @@ enum class SettingsRow(val id: String, val group: SettingsGroup, val label: Stri
     // T330: how the Panorama view is steered, under Sky range (the controls manifest's next free order)
     PANORAMA_STEERING(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_PANORAMA_STEERING, SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.panorama.PanoramaStrings.STEERING, "SettingsPages", "T330"),
     // end T330
+    // T515: how many peak names the sky views show, under Panorama steering (the controls manifest's next free order)
+    SKY_PEAK_NAMES(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_SKY_PEAK_NAMES, SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.LABEL, "SettingsPages", "T515"),
+    // end T515
     // T213: the trail disagreements' layer switch (the Map page, last)
     SHOW_DIVERGENCE(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_SHOW_DIVERGENCE, SettingsGroup.MAP, io.github.jasondorjeshort.dystopo.routing.DivergenceText.SETTING, "SettingsPages", "T213"),
     // end T213

@@ -187,7 +187,8 @@ object HorizonData {
             val layout = io.github.jasondorjeshort.dystopo.horizon.SkyNames.layout(ranked, space, text, dp, inputs.level, prev)
             val made = RimNames(inputs, pk, ranked, layout)
             synchronized(rimKept) {
-                rimKept.removeAll { it.peaks !== pk && !(it.inputs.here && inputs.here) || it.inputs == inputs && it.peaks === pk }
+                // T515: a level change lays the names out once: the other levels' layouts go (their state carried in this one).
+                rimKept.removeAll { it.peaks !== pk && !(it.inputs.here && inputs.here) || it.inputs == inputs && it.peaks === pk || it.inputs.level != inputs.level }
                 rimKept += made
                 while (rimKept.size > RIM_KEPT) rimKept.removeAt(0)
             }

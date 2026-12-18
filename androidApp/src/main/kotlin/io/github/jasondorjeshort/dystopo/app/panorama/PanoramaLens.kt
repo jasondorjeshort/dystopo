@@ -101,13 +101,15 @@ internal fun LensOverlays(plotW: Dp, plotH: Dp, switchBox: RimBox?, arrow: OffVi
  * T351: the layers' panel the Layers button opens (the survey: the layers behind one control): the view's heading with its
  * help ([heading]) and "Show:" with the Horizon view's toggles (Peaks, Sun, Satellites, and Flights while Flight tracking
  * is on; the same synced settings; at a chosen point Satellites and Flights disabled with the sentence why), under the
- * Layers button at the right, at most 360 dp wide; it scrolls when the window is short. A tap outside it, Back or the
+ * Layers button at the right, at most 360 dp wide; it scrolls when the window is short. T515: under the toggles, Peak names
+ * ([io.github.jasondorjeshort.dystopo.app.horizon.NamesLevelToggle], [namesLevel]; muted while Peaks is off). A tap outside it, Back or the
  * Layers button closes it; the lens does not turn while it is open.
  */
 @Composable
 internal fun LayersPanel(
     layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: Set<HorizonLayer>, moved: Boolean, pal: GnssPalette,
-    plotW: Dp, plotH: Dp, heading: @Composable () -> Unit,
+    plotW: Dp, plotH: Dp, namesLevel: io.github.jasondorjeshort.dystopo.horizon.NameLevel = io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT,
+    heading: @Composable () -> Unit,
 ) {
     val o = PanoramaUi.overlays ?: return
     val density = LocalDensity.current
@@ -136,7 +138,10 @@ internal fun LayersPanel(
         ) {
             heading()
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Column { LayerToggles(layers, buttons, disabled, moved, pal) }
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    LayerToggles(layers, buttons, disabled, moved, pal)
+                    io.github.jasondorjeshort.dystopo.app.horizon.NamesLevelToggle(namesLevel, layers.peaks, pal) // T515: Peak names, under the toggles
+                }
             }
         }
     }

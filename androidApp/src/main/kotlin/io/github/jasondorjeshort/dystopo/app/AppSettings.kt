@@ -789,6 +789,18 @@ object AppSettings {
     // no Settings row (the Camera switch under Follow phone sets it, `app/camera/CameraBackdrop.kt`). ADR 0033: one key added.
     val PANORAMA_CAMERA = flag("panoramaCamera", false)
     // end T497
+    // T515: "Peak names", how many peak names the sky views lay out (T514's level, `horizon/SkyNames.kt`): `fewer`, `normal`
+    // (the default: the finding's measured density, ADR 0044) or `more`; one key for the Panorama and the Horizon view
+    // (ADR 0068). Off stays the Peaks toggle, not a fourth level. Synced (ADR 0033: one key added); a stored value this build
+    // does not know reads as the default. Row: Settings › Navigation and tracking, under Panorama steering; also the views'
+    // own control (`horizon/HorizonScreen.kt` `NamesLevelToggle`). A change lays the names out again once in each view.
+    const val KEY_SKY_PEAK_NAMES = "skyPeakNames"
+    val SKY_PEAK_NAMES = add(Setting(KEY_SKY_PEAK_NAMES, io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT, true,
+        Setting.Type.code({ it.key }, { io.github.jasondorjeshort.dystopo.horizon.NameLevel.of(it) }),
+        { io.github.jasondorjeshort.dystopo.horizon.NameLevel.of(it.toString().trim().lowercase()) },
+        { "$KEY_SKY_PEAK_NAMES must be fewer, normal or more (got $it)" }))
+    val skyPeakNames: io.github.jasondorjeshort.dystopo.horizon.NameLevel get() = SKY_PEAK_NAMES.value
+    // end T515
 }
 
 /**
