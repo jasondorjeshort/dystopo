@@ -112,6 +112,7 @@ object PanoramaData {
         /** T514: the names' layout for this place ([names]), one asked for on the worker, the state carried from the place before (the fix's only). */
         @Volatile var names: Names? = null
         @Volatile var namesAsked: NamesInputs? = null
+        @Volatile var namesAskedFor: Any? = null
         @Volatile var carried: SkyNames.State? = null
 
         /** T340: read again now: a map opened or closed since, or the network came back and this read lacked cells or found none. */
@@ -162,8 +163,9 @@ object PanoramaData {
         val pk = p.peaks ?: return p.names
         val n = p.names
         if (n != null && n.peaks === pk && n.inputs == inputs) return n
-        if (p.namesAsked != inputs || n?.peaks !== pk) {
+        if (p.namesAsked != inputs || p.namesAskedFor !== pk) { // asked once per peaks and inputs, not once a frame
             p.namesAsked = inputs
+            p.namesAskedFor = pk
             worker.execute { layOut(p, inputs) }
         }
         return n

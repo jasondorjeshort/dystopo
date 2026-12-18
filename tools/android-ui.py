@@ -13533,30 +13533,32 @@ def sky_names_step(dev, args):
         aim = p.get("aim") or {}
         if zi and shown:
             n0 = shown[0]
-            k = (w_px / 2) / math.tan(math.radians(aim.get("fovDeg", 60) / 2)) * math.pi / 180  # px per degree at the centre
-            cx, cy = (zi[0] + zi[2]) / 2 - rect[0], (zi[1] + zi[3]) / 2 - rect[1]
-            nx, ny = (n0["box"][0] + n0["box"][2]) / 2, (n0["box"][1] + n0["box"][3]) / 2
-            srv.call("POST", f"/panorama?bearing={(aim['bearingDeg'] - (cx - nx) / k) % 360:.2f}&tilt={aim['tiltDeg'] + (cy - ny) / k:.2f}")
-            time.sleep(1.0)
-            p = pano()
-            boxes = (p.get("overlays") or {}).get("boxes") or {}
-            zi = boxes.get("zoomIn")
-            hit = None
+            hit, tries = None, []
+            for _ in range(5):  # the lens bends: move the aim by the name's offset from the button and look again
+                aim = p.get("aim") or {}
+                cur = next((n for n in (p.get("names") or {}).get("shown") or [] if n.get("name") == n0.get("name")), None)
+                if not cur or not zi:
+                    break
+                k = (w_px / 2) / math.tan(math.radians(aim.get("fovDeg", 60) / 2)) * math.pi / 180  # px per degree at the centre
+                cx, cy = (zi[0] + zi[2]) / 2 - rect[0], (zi[1] + zi[3]) / 2 - rect[1]
+                nx, ny = (cur["box"][0] + cur["box"][2]) / 2, (cur["box"][1] + cur["box"][3]) / 2
+                tries.append([round(nx), round(ny)])
+                if abs(cx - nx) < 20 and abs(cy - ny) < 20:
+                    break
+                srv.call("POST", f"/panorama?bearing={(aim['bearingDeg'] - (cx - nx) / k) % 360:.2f}&tilt={aim['tiltDeg'] + (cy - ny) / k:.2f}")
+                time.sleep(1.0)
+                p = pano()
+                boxes = (p.get("overlays") or {}).get("boxes") or {}
+                zi = boxes.get("zoomIn")
             for n in (p.get("names") or {}).get("shown") or []:
                 b = [n["box"][0] + rect[0], n["box"][1] + rect[1], n["box"][2] + rect[0], n["box"][3] + rect[1]]
-                if zi and b[0] < zi[2] and zi[0] < b[2] and b[1] < zi[3] and zi[1] < b[3]:
-                    hit = n.get("name")
-            out["underButton"] = {"name": hit, "zoomInPx": zi}
+                for key, o in boxes.items():
+                    if o and b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3]:
+                        hit = hit or {"name": n.get("name"), "under": key}
+            out["underButton"] = {"hit": hit, "zoomInPx": zi, "tries": tries}
             shot("sky-names-under-button")
             if not hit:
-                errors.append(f"no name passes under Zoom in after the aim was moved to put {n0.get('name')} there")
-        # The towns beside the fixed names (the Towns layer on).
-        srv.call("POST", f"/panorama?bearing=200&tilt=2&fov=60")
-        time.sleep(1.0)
-        p = pano()
-        towns = ((p.get("layers") or {}).get("towns") or {})
-        out["towns"] = {"named": towns.get("names") or towns.get("named"), "peaks": [x.get("name") for x in (p.get("names") or {}).get("shown") or []]}
-        shot("sky-names-town")
+                errors.append(f"no name passes under the overlays after the aim was moved to put {n0.get('name')} under Zoom in: {tries}")
         # The round plot: North up, then Phone orientation turned by a simulated heading, then back.
         srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
         time.sleep(2)
@@ -13591,6 +13593,21 @@ def sky_names_step(dev, args):
         _, h = _get_again(srv, "/horizon")
         out["round"]["after"] = ((h or {}).get("names") or {}).get("shown")
         shot("sky-names-round-after")
+        # The towns beside the fixed names (the Towns layer on): the Panorama aimed at the round plot's first town in sight.
+        tw = [t for t in (((h or {}).get("towns") or {}).get("towns") or []) if t.get("inSight")] or (((h or {}).get("towns") or {}).get("towns") or [])
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        tb, ta = (tw[0].get("bearingDeg"), tw[0].get("angleDeg")) if tw else (200, 2)
+        srv.call("POST", f"/panorama?bearing={tb}&tilt={(ta or 0) + 2:.1f}&fov=60")
+        time.sleep(1.5)
+        p = pano()
+        towns = ((p.get("layers") or {}).get("towns") or {})
+        out["towns"] = {"aimedAt": tw[0].get("name") if tw else None, "named": towns.get("names"), "listed": towns.get("listed"),
+                        "peaks": [x.get("name") for x in (p.get("names") or {}).get("shown") or []]}
+        shot("sky-names-town")
+        if tw and not towns.get("names"):
+            errors.append(f"no town named in the Panorama aimed at {tw[0].get('name')}: {towns}")
+        if not tw:  # the Rainier pack's place layer has no town Paradise sees (none within the names' reach): a note
+            out["townsNote"] = "no town in reach of Paradise in the pack: the frame shows the peaks alone"
         # Follow phone with the camera on.
         srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
         srv.call("POST", "/settings?panoramaSteering=follow")

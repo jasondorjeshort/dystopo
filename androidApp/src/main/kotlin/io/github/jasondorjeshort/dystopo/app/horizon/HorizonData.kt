@@ -121,7 +121,7 @@ object HorizonData {
 
     @Volatile var rimNames: RimNames? = null
         private set
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) } // lazy: the unit tests load this object without a looper
     @Volatile private var rimAsked: Pair<RimInputs, Peaks>? = null
 
     /** T514: the round plot's layouts made since the app started and the last one's time (ms) (`GET /horizon` `names`). */
