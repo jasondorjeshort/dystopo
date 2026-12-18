@@ -441,12 +441,10 @@ internal fun summitDate(iso: String): String = runCatching {
 
 /** T507: the help beside the Summits list and a track's summits. */
 internal fun summitsHelp(units: ContourUnits): String =
-    "Summits lists every summit your tracks reached: its height, the day you first and last reached it, and how many times. " +
-        "Newest puts the latest first; Name and Height sort the other ways. A tap on a summit lists the tracks that reached it, and " +
-        "a tap on one of those opens it. Under Tracks, a track's row names the summits it reached. A track reaches a summit when it " +
-        "passes within ${UnitFormat.distance(io.github.jasondorjeshort.dystopo.routing.BeenThere.REACH_M, units)} of it and near its " +
-        "height, inside your offline maps; a flight never counts. The list is worked out on this phone while the app is open and is " +
-        "not synced."
+    "Every summit your tracks reached: its height, the days you first and last reached it, how many times. A tap lists the " +
+        "tracks that reached it; a track's row names its summits. A track reaches one by passing within " +
+        "${UnitFormat.distance(io.github.jasondorjeshort.dystopo.routing.BeenThere.REACH_M, units)} of it, near its height, inside " +
+        "your offline maps; never on a flight. Worked out on this phone, not synced."
 
 /** T507: `POST /tracks/ui` `summits=1|0` (the Summits chip, or back to the rows) and `summit=<key>|none` (a summit's tap). Main thread. */
 internal fun summitsPost(summits: String?, summit: String?) {
