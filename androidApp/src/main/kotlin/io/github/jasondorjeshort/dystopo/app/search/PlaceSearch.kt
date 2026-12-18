@@ -39,6 +39,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * T170 (T150's follow-up: 240 StrictMode disk reads per device tour from the search box's 2 s poll): the UI thread never
  * reads a file here. A vector archive's size and time ([Stamp], how a changed archive is told) come from [stamps], a
  * snapshot refreshed on [statter] after each read on the UI thread; other threads read the file and update it.
+ * T509: nor does it ask the app for its files dir: `Context.getFilesDir` checks the directory exists on every call (a
+ * StrictMode disk read, caught in the first composition by T495's startup run through [viewedState] from [peek]); the
+ * states' files are named from [filesRoot], built from the package's data dir without touching the disk.
  *
  * T377 (the idea of 2026-11-07): an area kept as tiles ([AreaTiles.areas]: a finished download with no pack) has an index
  * too, built from its vector tiles in the online cache ([AreaTiles.source], a [io.github.jasondorjeshort.dystopo.search.TileListSource])
@@ -321,7 +324,23 @@ object PlaceSearch {
 
     /** T439: a fresh state for the map viewed earlier: its index file in `files/search/`. */
     private fun viewedState(app: DystopoApp): State =
-        State(CacheTiles.NAME, null, File(File(app.filesDir, "search"), "viewed-earlier" + SearchIndex.SUFFIX), null, viewed = true)
+        State(CacheTiles.NAME, null, viewedIndexFile(filesRoot(app)), null, viewed = true)
+
+    /** T509: the map viewed earlier's index file under the app's files dir [root]. Pure. */
+    fun viewedIndexFile(root: File): File = File(File(root, "search"), "viewed-earlier" + SearchIndex.SUFFIX)
+
+    /** T509: the app's files dir, named once from the package's data dir ([filesRootOf]); no disk read, so the UI thread may ask. */
+    @Volatile private var filesRoot: File? = null
+
+    private fun filesRoot(app: DystopoApp): File =
+        filesRoot ?: filesRootOf(app.applicationInfo.dataDir).also { filesRoot = it }
+
+    /**
+     * T509: the files dir `Context.getFilesDir` returns (`<data dir>/files`, the data dir being the package's
+     * `ApplicationInfo.dataDir`), named without its existence check, which `getFilesDir` would make: the index writer
+     * makes the folders it writes into (`parentFile.mkdirs()`, on the worker). Pure.
+     */
+    fun filesRootOf(dataDir: String): File = File(dataDir, "files")
 
     /** T439, debug (`POST /search/recheck`): every area's and the cache's tiles counted again at the next use. */
     fun recheckSoon() {
@@ -341,7 +360,7 @@ object PlaceSearch {
 
     /** T377: a fresh state for area [r]: its index file beside its manifest. */
     private fun areaState(app: DystopoApp, r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): State =
-        State(r.name, null, File(File(app.filesDir, io.github.jasondorjeshort.dystopo.app.areas.Areas.DIR), SearchIndex.fileNameForArea(r.id)), null, refOf(r))
+        State(r.name, null, File(File(filesRoot(app), io.github.jasondorjeshort.dystopo.app.areas.Areas.DIR), SearchIndex.fileNameForArea(r.id)), null, refOf(r))
 
     /** T377: one [AreaRef] per area id and versions, so its cover is made once (the search box peeks every 2 s). */
     private val refs = java.util.concurrent.ConcurrentHashMap<String, AreaRef>()
