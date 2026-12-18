@@ -139,6 +139,9 @@ import kotlin.math.cos
  *   T476: the directions name the ways the graph leaves unnamed from the pack's `transportation_name` layer ([RoadNames]:
  *   an OpenMapTiles pack's names and numbers); `directions.unnamed` counts the instructions still saying a class word
  *   ("the road") and `directions.names` the look-up's counters (lookups, named, tile reads); `--no-names` turns it off.
+ *   T504: `--loop --from lat,lon --minutes N | --km N` plans up to three round trips instead of a route
+ *   ([io.github.jasondorjeshort.dystopo.routing.LoopPlanner], `runLoop`): each loop's distance, time, climb, reused share,
+ *   exposure and memory, the phone's settle budget against the peak leg, one PNG with the loops in distinct colours.
  * - T476: `route omt-pack --area <name> [--out ...]`: an OpenMapTiles-schema vector pack of the area (z0 to 14) from the
  *   public source's tiles through the tile cache (fetched one at a time where missing), for drives whose graph has no names.
  * - `route build --pack ... [--dem ...]`: (re)builds the graph and reports size, timings and counters; T281:
@@ -206,6 +209,11 @@ class RouteCommand : CliktCommand(name = "route") {
     // T480
     private val avoidedBudget by option("--avoided-budget", help = "The avoided-road check's settle budget as a multiple of the route's own settles (default 1, as the phone; a measurement may raise it to read the ratio past it; T480)").double().default(1.0)
     // end T480
+    // T504
+    private val loop by option("--loop", help = "Round trips from --from instead of a route to --to: up to three loops for --minutes or --km, on foot or by bike, ranked by ground over 30 degrees along them; one PNG with each loop in its own colour (T504)").flag()
+    private val minutes by option("--minutes", help = "With --loop: the loops' target time, minutes").double()
+    private val km by option("--km", help = "With --loop: the loops' target distance, km").double()
+    // end T504
 
     /** T290, T291: a plan keeps its steps when a table or a profile is asked for. */
     private val keepTrace: Boolean get() = breakdown || profile
@@ -214,6 +222,7 @@ class RouteCommand : CliktCommand(name = "route") {
         if (currentContext.invokedSubcommand != null) return
         if (coarse) return runCoarse() // T433
         if (tour) return runTour() // T435
+        if (loop) return runLoop() // T504
         if (partitioned) return PartitionedRoute.run(this, PartitionedRoute.Options(pack, dem, partArea, partBbox, partDir, onePass, stopAfter, measure, seamSample, settleKm, settleMax, from?.let { latLon(it, "--from") }, to?.let { latLon(it, "--to") }, TravelMode.of(mode) ?: TravelMode.HIKE, snap)) // T456
         if ((breakdown || priceGpx != null || profile) && mode != "drive" && fixture == null) throw UsageError("--breakdown, --price and --profile price drives: add --mode drive")
         if (against != null && !breakdown) throw UsageError("--against needs --breakdown")
@@ -571,6 +580,158 @@ class RouteCommand : CliktCommand(name = "route") {
         echo(pretty(report))
         if (!passed) throw ProgramResult(1)
     }
+
+    // T504
+    /**
+     * `--loop` ([io.github.jasondorjeshort.dystopo.routing.LoopPlanner]): up to three round trips from `--from` for
+     * `--minutes` or `--km`, planned as the phone plans (the graph file's tiles, its 600,000-settle budget), ranked by
+     * ground over 30 degrees along each from the DEM at z14. Prints `loop` (each loop's distance, time, climb, reused
+     * share, exposure, via names, settles and memory; every try with why it was not kept; the search's totals),
+     * `lines` (one per loop), `heap` (the JVM heap over the planning), `phone` (the peak leg against the phone's budget)
+     * and writes one PNG with the loops in distinct colours. Exit 1 with no loop.
+     */
+    private fun runLoop() {
+        val packFile = pack ?: throw UsageError("--pack is required")
+        val travel = TravelMode.of(mode)
+        if (travel != TravelMode.HIKE && travel != TravelMode.BIKE) throw UsageError("--loop plans on foot or by bike: --mode hike or bike")
+        if (to != null) throw UsageError("--loop starts and ends at --from: leave out --to")
+        val mins = minutes
+        val kms = km
+        val target = when {
+            (mins == null) == (kms == null) -> throw UsageError("--loop needs one of --minutes N or --km N")
+            mins != null -> io.github.jasondorjeshort.dystopo.routing.LoopPlanner.Target.Time(mins * 60)
+            else -> io.github.jasondorjeshort.dystopo.routing.LoopPlanner.Target.Distance(kms!! * 1000)
+        }
+        if (target.value <= 0) throw UsageError("the target must be more than zero")
+        val (lat, lon) = latLon(from ?: throw UsageError("--from lat,lon is required"), "--from")
+        val timings = Timings()
+        val demFile = dem ?: RouteGraphs.defaultDem(packFile)
+        val (_, info) = timings.time("graph") { RouteGraphs.openOrBuild(packFile, demFile, graphFile) }
+        // As the phone: the graph file's tiles read as the search reaches them, the phone's settle budget.
+        val tiled = timings.time("open") { TiledGraph(listOf(GraphTileFile.open(File(info["file"] as String).readBytes()))) }
+        val router = TileRouter(tiled, maxSettled = PartitionedRoute.PHONE_MAX_SETTLED, roadNames = if (noNames) null else namesFrom(packFile))
+        val params = io.github.jasondorjeshort.dystopo.routing.ExposureParams()
+        val sampler = demFile?.let { DemElevation(RouteGraphs.pyramid(it), zoom = params.zoom) }
+        val planner = io.github.jasondorjeshort.dystopo.routing.LoopPlanner(router, sampler, clock = { System.currentTimeMillis() })
+        val (result, heap) = HeapWatch.around { timings.time("loop") { planner.plan(lat, lon, travel, target, if (name == "Route") "Loop" else name) } }
+        val u = if (style.units == "ft") ContourUnits.FEET else ContourUnits.METERS
+        val report = linkedMapOf<String, Any?>("pack" to packFile.path, "dem" to demFile?.path, "graph" to info, "from" to listOf(lat, lon))
+        report["loop"] = result.json()
+        report["lines"] = result.loops.map { c ->
+            val p = c.plan!!
+            "${c.rank}. ${UnitFormat.distance(p.distanceM, u)}, ${PlannedRoute.hm(p.timeS)}" +
+                (p.ascentM?.let { ", +${UnitFormat.elevation(it, u)}" } ?: "") +
+                ", ${Math.round((c.reusedShare ?: 0.0) * 100)} % reused" +
+                (c.over30M?.let { ", ${UnitFormat.distance(it, u)} over 30 degrees" } ?: "") +
+                (if (p.via.isNotEmpty()) ", via " + p.via.take(3).joinToString(", ") { it.first } else "")
+        }
+        report["heap"] = heap
+        val budgetBytes = PartitionedRoute.PHONE_MAX_SETTLED * SEARCH_BYTES_PER_NODE
+        report["phone"] = linkedMapOf(
+            "maxSettled" to PartitionedRoute.PHONE_MAX_SETTLED, "peakLegSettled" to result.peakLegSettled,
+            "peakLegShare" to Math.round(result.peakLegSettled * 1000.0 / PartitionedRoute.PHONE_MAX_SETTLED) / 1000.0,
+            "searchBytesAtBudget" to budgetBytes, "peakSearchBytes" to result.peakSearchBytes, "peakGraphBytes" to result.peakGraphBytes,
+            "note" to "the legs search one at a time: the peak is one leg's search state (42 bytes a node of the tiles it touched) plus the tiles it read",
+        )
+        if (!noRender && result.loops.isNotEmpty() && demFile != null) report["render"] = renderLoops(result.loops.map { it.plan!! }, lat, lon, demFile, packFile, timings)
+        else if (!noRender) report["render"] = mapOf("skipped" to if (demFile == null) "no DEM pack (pass --dem)" else "no loop")
+        report["timingsMs"] = timings.ms
+        echo(pretty(report))
+        if (result.loops.isEmpty()) throw ProgramResult(1)
+    }
+
+    /** T504: the loops over the DEM's terrain, the first drawn last and thinnest (on top), each in its colour, with a key. */
+    private fun renderLoops(plans: List<PlannedRoute>, lat: Double, lon: Double, demFile: File, packFile: File, timings: Timings): Map<String, Any?> {
+        val tracks = plans.map { p -> Track(p.route.id, p.route.name, listOf(TrackSegment(p.route.points.map { TrackPoint(it.lat, it.lon, it.ele) }))) }
+        val fit = TrackDrawing.fitBounds(tracks, emptyList(), emptyList(), 0.12) ?: return mapOf("skipped" to "empty loops")
+        val box = squarish(fit)
+        val zoom = zoomOption ?: GpxCommand.fitZoom(box, maxZoom = 15)
+        val window = MercatorWindow.forBbox(box, zoom)
+        val pyramid = RouteGraphs.pyramid(demFile)
+        val grid = timings.time("demWindow") { pyramid.window(zoom, window.x0, window.y0, window.width, window.height) }
+        val (map, _, _, _) = MapRenderer.render(grid, zoom, style, timings, window = window)
+        val proj = GpxOverlay(window, style.textScale, 110.0)
+        val image = java.awt.image.BufferedImage(map.width, map.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val g = image.createGraphics()
+        g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+        g.drawImage(map, 0, 0, null)
+        var outside = 0
+        val paths = plans.map { plan ->
+            java.awt.geom.Path2D.Double().also { path ->
+                plan.route.points.forEachIndexed { k, p ->
+                    val x = proj.x(p.lon); val y = proj.y(p.lat)
+                    if (x < 0 || y < 0 || x >= map.width || y >= map.height) outside++
+                    if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+            }
+        }
+        // Every casing under every colour; then the colours widest first, so a shared trail shows each loop as a stripe.
+        fun width(i: Int) = 3.5f + 3f * i
+        for (i in paths.indices.reversed()) {
+            g.color = java.awt.Color(255, 255, 255, 220)
+            g.stroke = java.awt.BasicStroke(width(i) + 3f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND)
+            g.draw(paths[i])
+        }
+        for (i in paths.indices.reversed()) {
+            g.color = LOOP_COLOURS[i % LOOP_COLOURS.size]
+            g.stroke = java.awt.BasicStroke(width(i), java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND)
+            g.draw(paths[i])
+        }
+        // The start: a ring.
+        val sx = proj.x(lon); val sy = proj.y(lat)
+        g.color = java.awt.Color.WHITE
+        g.stroke = java.awt.BasicStroke(5f)
+        g.draw(java.awt.geom.Ellipse2D.Double(sx - 9, sy - 9, 18.0, 18.0))
+        g.color = java.awt.Color(0x1e, 0x9e, 0x3e)
+        g.stroke = java.awt.BasicStroke(3f)
+        g.draw(java.awt.geom.Ellipse2D.Double(sx - 9, sy - 9, 18.0, 18.0))
+        // The key: each loop's colour, rank and distance.
+        val font = AwtTextMeasurer.font(12.0 * style.textScale)
+        g.font = font
+        val fm = g.fontMetrics
+        val rows = plans.mapIndexed { i, p -> "${i + 1}  ${UnitFormat.distance(p.distanceM, ContourUnits.METERS)}, ${PlannedRoute.hm(p.timeS)}" }
+        val rowH = fm.height + 4
+        val boxW = 34 + rows.maxOf { fm.stringWidth(it) } + 10
+        g.color = java.awt.Color(255, 255, 255, 225)
+        g.fillRect(8, 8, boxW, rowH * rows.size + 8)
+        rows.forEachIndexed { i, s ->
+            val y = 12 + i * rowH
+            g.color = LOOP_COLOURS[i % LOOP_COLOURS.size]
+            g.fillRect(14, y + 3, 20, rowH - 8)
+            g.color = java.awt.Color(0x1f, 0x1a, 0x17)
+            g.drawString(s, 40, y + fm.ascent)
+        }
+        g.dispose()
+        val outFile = out ?: File("out/route-loop-${PackNames.parse(packFile.name)?.pack ?: packFile.nameWithoutExtension}.png")
+        timings.time("writePng") {
+            outFile.absoluteFile.parentFile?.mkdirs()
+            ImageIO.write(image, "png", outFile)
+        }
+        return linkedMapOf(
+            "output" to outFile.path, "zoom" to zoom, "widthPx" to image.width, "heightPx" to image.height,
+            "bbox" to listOf(box.west, box.south, box.east, box.north), "loops" to plans.size,
+            "colours" to LOOP_COLOURS.take(plans.size).map { "#%02x%02x%02x".format(it.red, it.green, it.blue) }, "pointsOutside" to outside,
+        )
+    }
+
+    /** At least 3:4 either way, so a route running north-south still shows the country beside it. */
+    private fun squarish(fit: BoundingBox): BoundingBox {
+        val k = cos((fit.south + fit.north) / 2 * PI / 180)
+        val wM = (fit.east - fit.west) * k
+        val hM = fit.north - fit.south
+        return when {
+            wM < 0.75 * hM -> {
+                val pad = (0.75 * hM / k - (fit.east - fit.west)) / 2
+                BoundingBox(fit.west - pad, fit.south, fit.east + pad, fit.north)
+            }
+            hM < 0.75 * wM -> {
+                val pad = (0.75 * wM - hM) / 2
+                BoundingBox(fit.west, fit.south - pad, fit.east, fit.north + pad)
+            }
+            else -> fit
+        }
+    }
+    // end T504
 
     internal fun say(text: String) = echo(text) // T456
 
@@ -1117,7 +1278,7 @@ internal object PartitionedRoute {
     }
 
     /** The phone's settle budget (`RoutePlanner.MAX_SETTLED`, proposal 0081). */
-    private const val PHONE_MAX_SETTLED = 600_000
+    internal const val PHONE_MAX_SETTLED = 600_000
     private const val SETTLE_SNAP_M = 3000.0
     private const val SETTLE_PAIRS = 20
 
@@ -1178,3 +1339,9 @@ internal class FileGraphStaging(private val file: File) : io.github.jasondorjesh
     private fun crc32(b: ByteArray): Int = java.util.zip.CRC32().apply { update(b) }.value.toInt()
 }
 // end T456
+
+// T504: `route --loop`'s colours (Okabe-Ito blue, vermillion, green: told apart with the common colour-vision deficiencies) and
+// the search's bytes a node (TileRouter's SEARCH_BYTES_PER_NODE) for the phone's figure.
+private val LOOP_COLOURS = listOf(java.awt.Color(0x00, 0x72, 0xb2), java.awt.Color(0xd5, 0x5e, 0x00), java.awt.Color(0x00, 0x9e, 0x73))
+private const val SEARCH_BYTES_PER_NODE = 42L
+// end T504
