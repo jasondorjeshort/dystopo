@@ -3667,9 +3667,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape", "nav-reroute")  # T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T497; T500; T510
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
 # (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
@@ -3677,7 +3677,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute")  # T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4003,7 +4003,8 @@ def part_features(args):
                      ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
                      ("nav-drive-time", lambda: nav_drive_time_step(dev, args)),  # T516: the routes half
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
-                     ("nav-reroute", lambda: nav_reroute_step(dev, args))):  # T519: the routes half
+                     ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
+                     ("summit-log", lambda: summit_log_step(dev, args))):  # T507: the routes half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -13171,6 +13172,204 @@ def nav_reroute_step(dev, args):
     png = out["frames"].get("nav-reroute-new")
     return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
 # end T519
+
+
+# T507
+# --- features: the summit log on the Tracks page (T506's summit index; the Summits list and a track's summits) -----------
+# On the debug build and the rainier pack: three public tracks imported (`POST /tracks/import`): a synthetic climb from Camp
+# Muir to Columbia Crest written here (times today, so it is the newest row), and the fixtures skyline-loop and
+# paradise-out-and-back (never the flight fixture: T506's follow-up, it "reaches" Mildred Point). An imported track is matched
+# at the next return to the screen, so the step runs a pass itself (`POST /beenthere/run`). Then Tracks and routes opened, the
+# Summits chip tapped: the list (frame `summit-log`) with Columbia Crest and Panorama Point, each with its height and
+# "reached"; Columbia Crest tapped: the tracks that reached it under it (frame `summit-log-summit`); the Height chip: the
+# highest first; the Tracks chip: the climb's row with "Reached Columbia Crest" (frame `summit-log-track`). The checks read
+# both `GET /tracks/ui` `summits` and the screen's own text (uiautomator). Always after: the imported tracks deleted, a pass
+# (the index forgets them), the sort as it was, the screen closed, the part's build in front.
+SL_CREST = (46.8529, -121.7603)  # Columbia Crest, Mount Rainier's summit (public)
+SL_MUIR = (46.8355, -121.7323)  # Camp Muir (public)
+SL_CREST_NAME = "Camp Muir to Columbia Crest (synthetic)"
+SL_FIXTURES = ("skyline-loop.gpx", "paradise-out-and-back.gpx")  # public synthetic fixtures; not flight-past-rainier.gpx
+SL_EXPECT = {"crest": "Columbia Crest", "skyline-loop.gpx": "Panorama Point"}  # the summit each track must reach (T506's run)
+
+
+def summit_log_gpx(start_ms, n=24):
+    """T507, pure: a synthetic climb from Camp Muir to Columbia Crest, [n] + 1 fixes on a straight line, 5 minutes apart from
+    [start_ms] (UTC), heights from 3,070 m to 4,392 m. A GPX 1.1 string."""
+    pts = []
+    for i in range(n + 1):
+        f = i / n
+        lat = SL_MUIR[0] + (SL_CREST[0] - SL_MUIR[0]) * f
+        lon = SL_MUIR[1] + (SL_CREST[1] - SL_MUIR[1]) * f
+        t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start_ms / 1000 + i * 300))
+        pts.append(f'<trkpt lat="{lat:.5f}" lon="{lon:.5f}"><ele>{3070 + 1322 * f:.0f}</ele><time>{t}</time></trkpt>')
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Dystopo test (synthetic)" '
+            'xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>' + SL_CREST_NAME + '</name><trkseg>\n'
+            + "\n".join(pts) + "\n</trkseg></trk>\n</gpx>\n")
+
+
+def summit_log_faults(index, summits, ids, list_texts, summit_texts, track_texts):
+    """T507, pure (test_android_ui.py): the faults of the summit log. [index] is `GET /beenthere`, [summits] `GET /tracks/ui`
+    `summits` on the list (with Columbia Crest expanded), [ids] the imported tracks' ids by SL_EXPECT's keys, the *_texts the
+    screen's text on the list, with the summit open, and on the Tracks rows. A list."""
+    index, summits = index or {}, summits or {}
+    faults = []
+    by_name = {}
+    for s in index.get("summits") or []:
+        by_name.setdefault(s.get("name"), s)
+    for key, name in SL_EXPECT.items():
+        tid = ids.get(key)
+        s = by_name.get(name)
+        if not s:
+            faults.append(f"the index has no {name} (summits {sorted(n for n in by_name if n)})")
+        elif tid not in (s.get("trackIds") or []):
+            faults.append(f"{name}'s tracks {s.get('trackIds')} lack the imported {key} ({tid})")
+    rows = summits.get("rows") or []
+    if not summits.get("open"):
+        faults.append("the Summits list is not showing")
+    if summits.get("chip") != f"Summits · {len(rows)}":
+        faults.append(f"the chip {summits.get('chip')!r} for {len(rows)} rows")
+    names = [r.get("name") for r in rows]
+    for name in SL_EXPECT.values():
+        r = next((r for r in rows if r.get("name") == name), None)
+        if not r:
+            faults.append(f"no {name} row (rows {names})")
+            continue
+        if " · reached " not in (r.get("line") or ""):
+            faults.append(f"{name}'s line {r.get('line')!r} has no ' · reached '")
+        if name not in list_texts or r.get("line") not in list_texts:
+            faults.append(f"{name} or its line {r.get('line')!r} is not on the screen")
+    crest = next((r for r in rows if r.get("name") == "Columbia Crest"), None)
+    if crest:
+        if summits.get("expanded") != crest.get("key"):
+            faults.append(f"expanded {summits.get('expanded')!r}, not Columbia Crest's key")
+        if SL_CREST_NAME not in (crest.get("tracks") or []) or SL_CREST_NAME not in summit_texts:
+            faults.append(f"the climb {SL_CREST_NAME!r} is not under Columbia Crest (tracks {crest.get('tracks')})")
+    line = (summits.get("reached") or {}).get(ids.get("crest"))
+    if not line or not line.startswith("Reached ") or "Columbia Crest" not in line:
+        faults.append(f"the climb's row line {line!r}")
+    elif line not in track_texts:
+        faults.append(f"the climb's line {line!r} is not on the Tracks rows")
+    return faults
+
+
+def summit_log_step(dev, args):
+    """T507: the summit log (see the block's comment)."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the summit index through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    time.sleep(3)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}}
+    ids = {}
+    sort_before = None
+
+    def shot(name):
+        time.sleep(1.0)
+        out["frames"][name] = dev.screencap(name)[0]
+
+    def tui():
+        return srv.call("GET", "/tracks/ui", timeout=60)[1] or {}
+
+    def on_screen(pattern, swipes=0):
+        """The screen's texts once [pattern] shows, swiping the list up at most [swipes] times; raises when it never does."""
+        for i in range(swipes + 1):
+            n, nodes = dev.wait_for(pattern, 10)
+            if n:
+                return dev.texts(nodes)
+            m = re.search(r"(\d+)x(\d+)", dev.shell("wm", "size", check_ok=False) or "")
+            w, h = (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+            dev.shell("input", "swipe", str(w // 2), str(h * 3 // 4), str(w // 2), str(h // 3), "500")
+            time.sleep(1.0)
+        raise RuntimeError(f"no {pattern!r} on screen (texts: {dev.texts(nodes)[:30]})")
+
+    try:
+        if not _paradise_pack(srv):
+            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        sort_before = tui().get("sort")
+        gpx = summit_log_gpx(int((time.time() - 6 * 3600) * 1000))
+        code, r = srv.call("POST", "/tracks/import?name=" + urllib.parse.quote(SL_CREST_NAME), body=gpx.encode("utf-8"), timeout=120)
+        if code != 200 or not (r or {}).get("imported"):
+            return fail(f"POST /tracks/import (the climb) {code} {str(r)[:200]}")
+        ids["crest"] = r["imported"][0]["id"]
+        for fx in SL_FIXTURES:
+            with open(os.path.join(REPO, "shared", "src", "commonTest", "resources", "gpx", fx), "rb") as f:
+                code, r = srv.call("POST", "/tracks/import?name=" + urllib.parse.quote(fx), body=f.read(), timeout=120)
+            if code != 200 or not (r or {}).get("imported"):
+                raise RuntimeError(f"POST /tracks/import ({fx}) {code} {str(r)[:200]}")
+            ids[fx] = r["imported"][0]["id"]
+        out["imported"] = dict(ids)
+        # A pass now: an imported track waits for the next return to the screen otherwise (ADR 0071).
+        code, bt = srv.call("POST", "/beenthere/run", timeout=600)
+        if code != 200:
+            raise RuntimeError(f"POST /beenthere/run {code} {str(bt)[:200]}")
+        bt = bt or {}
+        out["pass"] = bt.get("run")
+        out["line"] = bt.get("line")
+        out["index"] = [{"name": s.get("name"), "eleM": s.get("eleM"), "first": s.get("first"), "last": s.get("last"), "count": s.get("count"),
+                         "ours": [k for k, v in ids.items() if v in (s.get("trackIds") or [])]} for s in bt.get("summits") or []]
+        out["tracks"] = {k: next((t.get("status") for t in bt.get("tracks") or [] if t.get("id") == v), None) for k, v in ids.items()}
+        # The screen: the Summits chip tapped as a user does.
+        srv.call("POST", "/tracks/ui?open=1&filter=tracks&sort=newest", timeout=60)
+        time.sleep(1.5)
+        dev.tap_text(r"^Summits · \d+$", 15)
+        list_texts = on_screen(r"^Columbia Crest$")
+        shot("summit-log")
+        # Columbia Crest tapped: the tracks that reached it.
+        dev.tap_text(r"^Columbia Crest$", 10)
+        summit_texts = on_screen("^" + re.escape(SL_CREST_NAME) + "$")
+        shot("summit-log-summit")
+        summits = tui().get("summits") or {}
+        out["summits"] = {k: summits.get(k) for k in ("chip", "line", "expanded", "sorts")}
+        out["rows"] = [{k: r.get(k) for k in ("name", "line", "count", "tracks")} for r in summits.get("rows") or []]
+        # The Height chip: the highest first.
+        dev.tap_text(r"^Height$", 10)
+        time.sleep(1.0)
+        by_height = [r.get("eleM") for r in (tui().get("summits") or {}).get("rows") or []]
+        out["byHeight"] = by_height
+        if by_height != sorted(by_height, reverse=True):
+            errors.append(f"Height: the rows' heights {by_height} are not the highest first")
+        dev.tap_text(r"^Newest$", 10)
+        # The Tracks chip: the climb's row names its summit.
+        dev.tap_text(r"^Tracks · \d+$", 10)
+        track_texts = on_screen(r"^Reached Columbia Crest", swipes=4)
+        shot("summit-log-track")
+        after = tui()
+        out["reached"] = {k: (after.get("summits") or {}).get("reached", {}).get(v) for k, v in ids.items()}
+        errors.extend(summit_log_faults(bt, summits, ids, list_texts, summit_texts, track_texts))
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/tracks/ui?summits=0&summit=none" + (f"&sort={sort_before}" if sort_before else ""), timeout=60)
+            srv.call("POST", "/tracks/ui?open=0", timeout=60)
+            for v in ids.values():
+                srv.call("POST", f"/tracks/ui?menu={urllib.parse.quote(v)}&action=delete&confirm=1", timeout=60)
+            if ids:
+                time.sleep(1.0)
+                _, left = srv.call("POST", "/beenthere/run", timeout=600)
+                out["after"] = {"line": (left or {}).get("line"), "summits": len((left or {}).get("summits") or [])}
+        except Exception as e:
+            print(f"[ui] summit-log cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        part_pid_before = app_pid(dev)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            out["partBack"] = ndt_part_back(dev, part_pid_before)
+            if not out["partBack"]["pid"]:
+                errors.append(f"{PACKAGE} is not running after the cleanup's open_map and a cold one ({out['partBack']})")
+    out["seconds"] = round(time.time() - t0, 1)
+    png = out["frames"].get("summit-log")
+    return {"ok": not errors, **out, **({"png": png} if png else {}), **({"error": "; ".join(errors)} if errors else {})}
+# end T507
 
 
 if __name__ == "__main__":

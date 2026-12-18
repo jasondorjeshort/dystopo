@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -127,14 +128,29 @@ object TracksUi {
     var renaming by objectStateOf<String?>(null)
     var deleteAsk by objectStateOf<String?>(null)
 
+    /** T507: the Summits list shows in place of the rows (the Summits chip after the filters; a filter chip leaves it). */
+    var summits by objectStateOf(false)
+
+    /** T507: the summit whose tracks are listed under it (its key, [io.github.jasondorjeshort.dystopo.routing.BeenThere.Summit.key]), or null. */
+    var summitOpen by objectStateOf<String?>(null)
+
     /** Opens the screen on [f]. */
     fun show(f: Filter) {
         filter = f
+        summits = false
         open = true
+    }
+
+    /** T507: opens the screen on the Summits list. */
+    fun showSummits() {
+        open = true
+        select(false)
+        summits = true
     }
 
     fun close() {
         open = false
+        summitOpen = null
         select(false)
         moreOpen = false
         importOpen = false
@@ -332,7 +348,128 @@ internal val TRACKS_LIST_HELP: List<HelpText> = listOf(
     },
     // T380: the kept folder's row.
     HelpText("tracks.keptFolder", KEEP_FOLDER, "Tracks and routes, under the sort", show = { TracksUi.show(TracksUi.Filter.ALL) }) { KEPT_HELP },
+    // T507: the Summits list and a track's summits.
+    HelpText("tracks.summits", SUMMITS_LABEL, "Tracks and routes: the Summits chip, and under a track that reached one", show = { TracksUi.showSummits() }) { u -> summitsHelp(u) },
 )
+
+// ---- T507: the Summits list (the summit index, T506's BeenThereStore) ----
+
+/** T507 (ADR 0031: the owner's to adjust). */
+internal const val SUMMITS_LABEL = "Summits"
+internal const val REACHED_WORD = "reached"
+
+/** T507: one row of the Summits list, as drawn and as `GET /tracks/ui` `summits.rows` reports it. Pure. */
+internal data class SummitRow(
+    val key: String,
+    val name: String,
+    /** The height, then when it was reached ([summitLine]). */
+    val line: String,
+    val eleM: Double,
+    val first: String,
+    val last: String,
+    val count: Int,
+    /** The tracks that reached it, the latest first. */
+    val trackIds: List<String>,
+)
+
+/**
+ * T507: the Summits list's rows from the index's [logged] (one per summit, the latest first), in [sort]'s order: Newest by
+ * the last date reached (ties as the index has them), Name A to Z, and the third chip (Length on the tracks) by height, the
+ * highest first; [date] turns an index date (`yyyy-MM-dd`) into the screen's. Pure, tested.
+ */
+internal fun summitRows(
+    logged: List<io.github.jasondorjeshort.dystopo.routing.BeenThere.Logged>,
+    units: ContourUnits,
+    date: (String) -> String,
+    sort: TracksUi.Sort,
+): List<SummitRow> {
+    val rows = logged.map { l ->
+        SummitRow(
+            l.summit.key, l.summit.name, summitLine(UnitFormat.elevation(l.summit.eleM, units), date(l.first), date(l.last), l.count),
+            l.summit.eleM, l.first, l.last, l.count, l.trackIds,
+        )
+    }
+    val newest = compareByDescending<SummitRow> { it.last }
+    return when (sort) {
+        TracksUi.Sort.NEWEST -> rows.sortedWith(newest)
+        TracksUi.Sort.NAME -> rows.sortedWith(compareBy<SummitRow> { it.name.lowercase() }.then(newest))
+        TracksUi.Sort.LENGTH -> rows.sortedWith(compareByDescending<SummitRow> { it.eleM }.then(newest))
+    }
+}
+
+/** T507: a summit's line: "4392 m · reached Jul 14", or "4392 m · reached 3 times · first Jul 14, 2025 · last Aug 2". Pure, tested. */
+internal fun summitLine(height: String, first: String, last: String, count: Int): String = when {
+    count <= 1 -> "$height · $REACHED_WORD $last"
+    first == last -> "$height · $REACHED_WORD $count times · $last"
+    else -> "$height · $REACHED_WORD $count times · first $first · last $last"
+}
+
+/** T507: the sort chips' words on the Summits list (the tracks' Length is Height there). Pure, tested. */
+internal fun summitSortLabel(s: TracksUi.Sort): String = if (s == TracksUi.Sort.LENGTH) "Height" else s.label
+
+/** T507: the Summits chip's words with its count ("Summits · 3"). Pure, tested. */
+internal fun summitsChip(n: Int): String = "$SUMMITS_LABEL · $n"
+
+/** T507: the line above the Summits list: "3 summits reached in 4 tracks", or how a track comes to count when none has. Pure, tested. */
+internal fun summitsSummary(summits: Int, tracks: Int, units: ContourUnits): String =
+    if (summits == 0) "No summits reached yet. A track counts when it passes within ${UnitFormat.distance(io.github.jasondorjeshort.dystopo.routing.BeenThere.REACH_M, units)} " +
+        "of a summit, near its height, inside your offline maps."
+    else "$summits ${if (summits == 1) "summit" else "summits"} $REACHED_WORD in $tracks ${if (tracks == 1) "track" else "tracks"}"
+
+/** T507: a track row's line naming the summits it reached, the highest first: "Reached A, B and C" (then "and 2 more"); null for none. Pure, tested. */
+internal fun reachedLine(names: List<String>): String? {
+    if (names.isEmpty()) return null
+    val shown = names.take(3)
+    val more = names.size - shown.size
+    val list = when {
+        more > 0 -> shown.joinToString(", ") + " and $more more"
+        shown.size == 1 -> shown[0]
+        else -> shown.dropLast(1).joinToString(", ") + " and " + shown.last()
+    }
+    return "Reached $list"
+}
+
+/** T507: the summits track [id] reached, by name, the highest first (from the index; empty until matched). */
+internal fun reachedNames(id: String): List<String> =
+    io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore.reachesOf(id).sortedByDescending { it.summit.eleM }.map { it.summit.name }.distinct()
+
+/** T507: an index date (`yyyy-MM-dd`, the local date of the closest approach) as the list's other dates read ("Jul 14"). */
+internal fun summitDate(iso: String): String = runCatching {
+    val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+    io.github.jasondorjeshort.dystopo.app.trips.shortDate(f.parse(iso)!!.time + 12 * 3_600_000L)
+}.getOrDefault(iso)
+
+/** T507: the help beside the Summits list and a track's summits. */
+internal fun summitsHelp(units: ContourUnits): String =
+    "Every summit your tracks reached: its height, the days you first and last reached it, how many times. A tap lists the " +
+        "tracks that reached it; a track's row names its summits. A track reaches one by passing within " +
+        "${UnitFormat.distance(io.github.jasondorjeshort.dystopo.routing.BeenThere.REACH_M, units)} of it, near its height, inside " +
+        "your offline maps; never on a flight. Worked out on this phone, not synced."
+
+/** T507: `POST /tracks/ui` `summits=1|0` (the Summits chip, or back to the rows) and `summit=<key>|none` (a summit's tap). Main thread. */
+internal fun summitsPost(summits: String?, summit: String?) {
+    when (summits) { "1" -> { TracksUi.select(false); TracksUi.summits = true }; "0" -> TracksUi.summits = false }
+    when (summit) { null -> Unit; "none" -> TracksUi.summitOpen = null; else -> TracksUi.summitOpen = summit }
+}
+
+/** T507: `GET /tracks/ui` `summits`: the chip, the list as drawn and each track's line ([reachedLine]). Main thread. */
+internal fun summitsJson(): Map<String, Any?> {
+    val units = AppSettings.units
+    val rows = summitRows(io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore.summits(), units, ::summitDate, TracksUi.sort)
+    val names = TrackingUiState.ui.tracks.associate { it.id to it.name }
+    return linkedMapOf(
+        "open" to TracksUi.summits, "chip" to summitsChip(rows.size),
+        "line" to summitsSummary(rows.size, rows.flatMap { it.trackIds }.toSet().size, units),
+        "sorts" to TracksUi.Sort.entries.map { summitSortLabel(it) }, "expanded" to TracksUi.summitOpen,
+        "rows" to rows.map { r ->
+            linkedMapOf(
+                "key" to r.key, "name" to r.name, "line" to r.line, "eleM" to Math.round(r.eleM), "first" to r.first, "last" to r.last,
+                "count" to r.count, "trackIds" to r.trackIds, "tracks" to r.trackIds.mapNotNull { names[it] },
+            )
+        },
+        "reached" to names.keys.mapNotNull { id -> reachedLine(reachedNames(id))?.let { id to it } }.toMap(),
+    )
+}
 
 /**
  * T262: the Tracks and routes screen, full screen over the map like Offline maps (`packs/PacksScreen.kt`), with Back and
@@ -383,6 +520,13 @@ fun TracksScreen() {
     }
     val filter = TracksUi.filter
     val rows = all.filter { filter == TracksUi.Filter.ALL || (filter == TracksUi.Filter.TRACKS) == (it.kind == "track") }
+    // T507: the summit index (recomposed when it changes); the Summits list and each track's summits.
+    val revision = io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore.revision
+    val summitList = remember(revision, units, sort) {
+        summitRows(io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore.summits(), units, ::summitDate, sort)
+    }
+    val reached = remember(revision, ui.tracks) { ui.tracks.mapNotNull { t -> reachedLine(reachedNames(t.id))?.let { t.id to it } }.toMap() }
+    val onSummits = TracksUi.summits
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().background(Paper).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding() // a tap on its paper stays out of the map
@@ -410,7 +554,7 @@ fun TracksScreen() {
                         picker.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "application/octet-stream", "*/*"))
                     }
                 }
-                Action(if (TracksUi.selecting) DONE else SELECT) { TracksUi.select(!TracksUi.selecting) } // T272
+                if (!onSummits) Action(if (TracksUi.selecting) DONE else SELECT) { TracksUi.select(!TracksUi.selecting) } // T272
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     io.github.jasondorjeshort.dystopo.app.routing.OverflowDots(MORE_ACTIONS) { TracksUi.moreOpen = !TracksUi.moreOpen }
                 }
@@ -425,13 +569,19 @@ fun TracksScreen() {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (f in TracksUi.Filter.entries) {
                     val n = when (f) { TracksUi.Filter.ALL -> all.size; TracksUi.Filter.TRACKS -> all.count { it.kind == "track" }; TracksUi.Filter.ROUTES -> all.count { it.kind == "route" } }
-                    FilterChip(filterLabel(f, n), f == filter) { TracksUi.filter = f; TracksUi.menu = null }
+                    FilterChip(filterLabel(f, n), f == filter && !onSummits) { TracksUi.filter = f; TracksUi.summits = false; TracksUi.menu = null }
                 }
+                // T507: the Summits list, a list of its own beside the filters.
+                FilterChip(summitsChip(summitList.size), onSummits) { TracksUi.select(false); TracksUi.summits = true; TracksUi.menu = null }
             }
-            // T272: the order (the survey's point 3).
+            // T272: the order (the survey's point 3); T507: on the Summits list the third is Height.
             FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 BasicText(SORT_WORD, Modifier.align(Alignment.CenterVertically).padding(end = 2.dp), style = TextStyle(color = Muted, fontSize = 13.sp))
-                for (o in TracksUi.Sort.entries) SortChip(sortLabel(o), o == sort) { TracksUi.sort = o }
+                for (o in TracksUi.Sort.entries) SortChip(if (onSummits) summitSortLabel(o) else sortLabel(o), o == sort) { TracksUi.sort = o }
+            }
+            if (onSummits) {
+                SummitsList(summitList, ui.tracks, units)
+                return@Column
             }
             KeptFolderRow() // T380
             ui.message?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)) }
@@ -439,7 +589,7 @@ fun TracksScreen() {
             if (ActivityPicker.target != null && ActivityPicker.target != ActivityPicker.NEW) io.github.jasondorjeshort.dystopo.app.tracking.ActivityPickerPanel { } // T172: a track's activity
             if (rows.isEmpty()) BasicText(emptyLine(filter), style = TextStyle(color = Ink, fontSize = 14.sp))
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(rows, key = { it.key }) { r -> ItemRow(r) }
+                items(rows, key = { it.key }) { r -> ItemRow(r, reached[r.id].takeIf { r.kind == "track" }) }
             }
             if (TracksUi.selecting) SelectBar(rows, all) // T272
         }
@@ -495,7 +645,7 @@ private fun KeptFolderRow() {
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun ItemRow(r: ListRow) {
+private fun ItemRow(r: ListRow, reached: String? = null) {
     val route = r.kind == "route"
     val menuOpen = TracksUi.menu == r.key
     val selecting = TracksUi.selecting
@@ -531,12 +681,59 @@ private fun ItemRow(r: ListRow) {
                 TracksUi.deleteAsk = null
             }
         }
+        // T507: the summits the track reached, with the Summits help beside them.
+        if (reached != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(reached, Modifier.weight(1f), style = TextStyle(color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+            HelpIcon("tracks.summits")
+        }
         if (selecting) return@Column
         if (TracksUi.renaming == r.key) RenameLine(r)
         else if (TracksUi.deleteAsk == r.key) DeleteLine(r)
         else if (menuOpen) {
             FlowRow(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for (a in menuOf(r.kind, r.recording)) Action(a, if (a == DELETE) Bad else Link) { menuAction(r, a) }
+            }
+        }
+    }
+}
+
+/**
+ * T507: the Summits list: the line saying how many (with the Summits help beside it), then one row per summit ([SummitRow]):
+ * its name, height and when it was reached; a tap lists the tracks that reached it under it, and a tap on one opens it.
+ */
+@Composable
+private fun ColumnScope.SummitsList(list: List<SummitRow>, tracks: List<TrackSummary>, units: ContourUnits) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(
+            summitsSummary(list.size, list.flatMap { it.trackIds }.toSet().size, units), Modifier.weight(1f),
+            style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = if (list.isEmpty()) FontWeight.Normal else FontWeight.Bold),
+        )
+        HelpIcon("tracks.summits")
+    }
+    val names = remember(tracks) { tracks.associate { it.id to it.name } }
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(list, key = { it.key }) { s -> SummitItem(s, names) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SummitItem(s: SummitRow, names: Map<String, String>) {
+    val expanded = TracksUi.summitOpen == s.key
+    Column(
+        Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(8.dp)).border(1.dp, Line, RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = if (expanded) "Hide the tracks that reached ${s.name}" else "List the tracks that reached ${s.name}") {
+                TracksUi.summitOpen = if (expanded) null else s.key
+            }
+            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        BasicText(s.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+        BasicText(s.line, style = TextStyle(color = Ink, fontSize = 13.sp))
+        if (expanded) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            for (id in s.trackIds) {
+                val name = names[id] ?: continue
+                Action(name) { open(ListRow("track", id, name, "", null, true, false, 0L)) }
             }
         }
     }

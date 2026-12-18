@@ -2341,6 +2341,40 @@ SCREENS = SCREENS + [("navigation-offroute", scr_nav_offroute, end_nav_offroute,
 # end T519
 
 
+# T507: Tracks and routes on the Summits list with a row: the public Skyline Trail fixture imported (it reaches Panorama
+# Point), a pass of the summit index run (`POST /beenthere/run`), then the Summits chip (`POST /tracks/ui?summits=1`) and
+# the row opened, its track listed under it. end_tracks_summits deletes the track and runs a pass, so the index forgets it.
+SUMMITS_FIXTURE = os.path.join(REPO, "shared", "src", "commonTest", "resources", "gpx", "skyline-loop.gpx")
+_summits_track = []
+
+
+def scr_tracks_summits(c):
+    with open(SUMMITS_FIXTURE, "rb") as f:
+        code, r = c.srv.call("POST", "/tracks/import?name=Skyline", body=f.read())
+    if code != 200 or not (r or {}).get("imported"):
+        raise RuntimeError(f"POST /tracks/import: {code} {json.dumps(r)[:200]}")
+    _summits_track.append(r["imported"][0]["id"])
+    bt = c.srv.ok("POST", "/beenthere/run") or {}
+    s = c.srv.ok("POST", "/tracks/ui?open=1&filter=tracks&summits=1") or {}
+    rows = (s.get("summits") or {}).get("rows") or []
+    if rows:
+        c.srv.ok("POST", "/tracks/ui?summit=" + urllib.parse.quote(rows[0]["key"], safe=""))
+    elif (bt.get("summits") or []):
+        raise RuntimeError(f"the index has summits but the list has none: {json.dumps(s.get('summits'))[:300]}")
+    time.sleep(1)
+
+
+def end_tracks_summits(c):
+    c.srv.call("POST", "/tracks/ui?summits=0&summit=none&open=0")
+    while _summits_track:
+        c.srv.call("POST", "/tracks/ui?menu=" + urllib.parse.quote(_summits_track.pop()) + "&action=delete&confirm=1")
+    c.srv.call("POST", "/beenthere/run")
+
+
+SCREENS = SCREENS + [("tracks-summits", scr_tracks_summits, end_tracks_summits, "screen")]
+# end T507
+
+
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
         for n in w.get("merged") or []:

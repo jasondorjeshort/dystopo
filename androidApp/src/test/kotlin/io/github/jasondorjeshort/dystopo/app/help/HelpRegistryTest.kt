@@ -265,6 +265,9 @@ class HelpRegistryTest {
             // T502: the trail's grade line under Trip details.
             "route.grade",
             // end T502
+            // T507: the Summits list and a track's summits on Tracks and routes.
+            "tracks.summits",
+            // end T507
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])

@@ -19,4 +19,6 @@ Lever: one primitive many features read. Outranks the tracks timeline: that show
 - Privacy: phone-local, never synced or uploaded without a separate choice.
 - A peak "reached": within a radius of the summit and near its height.
 
-Plan: the index and our own summit log first (the owner, 2026-12-11: "We should definitely build our own summit log."). One Opus-class pass: each recorded track matched once to the trail graph (`routing/TrackMatch.kt`) and to the peaks it reached (`dem/Viewshed.readPeaks`; reached within a radius and near the summit's height, tuned on the public test tracks), kept as derived phone-local data like `app/divergence/DivergenceStore.kt`, never synced; a "Summits" list on the Tracks page (peak, date, track) and the peaks on each track's details; a debug route. Beside it, one read-only survey for a large published summit list to track against (source, terms, a `sources.json` entry; no product name in user-visible text). Later passes: walked trails on the map, an area's share done, "new to me" in routing.
+New: 2026-12-17, T507 (claude-opus-5-5): the summit log is built (T506 the index, T507 the Summits list and a track's summits on Tracks and routes); the later passes: walked trails drawn differently on the map, from the track-to-trail match the index does not yet keep.
+New: 2026-12-17, T507: an area's share of its trails done, over the same match.
+New: 2026-12-17, T507: "new to me" as a route preference, over the same match.
