@@ -1,6 +1,6 @@
 # Waves
 
-Updated: 2026-12-18, T514 in a fix round, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
+Updated: 2026-12-18 07:55, T514 in a fix round, T509 building, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
 Summary: active; the waves of the board, `docs/TASKS.md`; wave 58 launched 2026-12-14 (T491-T519), coordinated by D58
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (the wave paragraph holds order, lanes and files in series), the last closed wave's record `docs/tasks/wave-57.md`.
 
@@ -12,7 +12,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 - **T514 in a fix round** (judge FIX at 554c38b4; the implementer resumed, Round 2 appended to `out/w58/scratch/T514/report.txt`): the camera turn/roll crossing unrecorded, the round plot loses names across a Phone turn and back, Normal 2.73 at Mont Blanc vs the Done when's 3.1, no town frame. Then a runner rerun on the new head (AVD dystopo35-T514v console 5680, port 8724) and a small judge. A judge compares `startup` against this machine's `launch-budget-dorje-pc.json` (T506's follow-up).
 - **RAM with the Hatchery session** (the owner, 2026-12-15: cooperate on this PC's memory): announce each heavy launch to a running Hatchery session first (none listed at 22:50); under 6 GB free, emulator steps pause.
 - **Worktree removal:** each clone's `worktree-remove.ps1` refuses the other clone's worktrees (implementer worktrees are the first clone's, verify worktrees this checkout's): a brief names this checkout's script and the first clone's as the fallback.
-- **Lanes:** A: T514 (fix round), then T515 (needs T514 merged); B: free; T509 last, PC alone. A verify that starts before another merge lands goes stale: check `git merge-tree` against main before the merge sequence.
+- **Lanes:** A: T514 (fix round), then T515 (needs T514 merged); B: T509 implementer launched 2026-12-18 07:55 (worktree `dystopo-wt/T509`, AVD dystopo35-T509 console 5630, port 8870; report `out/w58/scratch/T509/report.txt`); its verify's timed startup runs wait for the PC alone, after T515's. A verify that starts before another merge lands goes stale: check `git merge-tree` against main before the merge sequence.
 - **Base update merged** 639bed16 (base line ec46b51; cleaned up). Its follow-ups are in the merge body: `git.refusals` and the judge question (the owner's), a pre-push comment, `UpdateFeedTest.kt:107`'s URL password, brief/chore.md "step 10", and `tools/test_verify_task.py` failing in a checkout path with a space (toolsTest red in this checkout). Also: carry back `verifier.md`'s PowerShell-tool line (5bd780d8) if the base's brief has it.
 - **The meter** reset 2026-12-17 21:00 Denver (0% at 22:47; next reset Dec 24 21:00). The owner, after the reset: "Usage is reset so we can go at normal pace": two Gradle/emulator lanes again (the wave paragraph's rule); the one-at-a-time ruling of 17:18 ended with the reset. 2026-12-15: "Don't worry about the usage meter. If it runs out we'll just delay."
 - **Machine rules learnt this wave:** `android-emu.ps1` takes even consoles 5554-5682 only; a `-Mapped` verify on console E uses E+2 as bothunits' second phone, so keep it free; a sweep's `-BasePort` B puts network-server on B+5, so B is never 8760; a verify runner may hand back before its run exits: its brief says to wait. `avdmanager delete avd` needs `ANDROID_AVD_HOME` set to `~/Android/avd`. Scratch `out/w58/scratch/<task>[-v]/`; worktrees `~/Documents/src/dystopo-wt/Tnn`.
@@ -20,7 +20,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 ## Next
 
 1. On each runner's report: launch the judge; on MERGE, the merge sequence (`wave` skill), the log entry, the cleanup chore; then the lane's next task (`brief` skill, `implementer.md`, Opus).
-2. T509 keeps the one catch `PlaceSearch.kt:324`. ETA (said to the owner 2026-12-15, not binding): the wave ends about Fri 12-18 to Sat 12-19; lane B's serial tasks set it.
+2. T509 keeps the one catch `PlaceSearch.kt:324`. ETA (said to the owner 2026-12-18, not binding): release about Sat 12-19 midday to evening; lane A (T514 fix, T515) sets it.
 3. **After the base update**: the skill's step 11 offer (the brainstorm, base and workflow groups) at the wave close.
 4. **Triage (the scan)**: an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083. The brainstorm ideas of 9ec13bcf (four, untriaged).
 5. Later: the board's `## Later` (wave 57's lifted follow-ups, read beyond two strikes); the SyntaxWarning at `tools/android-ui.py` about line 7552; the stash entry `adr0083` (the owner's to drop); the first PC's chores in the handoff at d0d3487a (Next 6); the stale remote branches `origin/task/T402` and `origin/task/T412`.
