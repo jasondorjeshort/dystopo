@@ -87,7 +87,7 @@ the foreground with a ceiling over 40 minutes.
 | `judge-input` | (T474) `<Out>\judge-input.md` from the summary just written (below, The judge's input); runs after a failure too | the summary unreadable |
 
 The run stops at the first failed step and names it; `stop` and `guard` still run when `boot` ran, so no emulator is
-left behind, and `judge-input` runs last whatever failed. Each program's wait has a ceiling (`check` 2400 s, `boot` 1500 plus the slot wait, `tour` 1500, a part
+left behind, and `judge-input` runs last whatever failed. Each program's wait has a ceiling (`check` 4200 s, above the tool tests' 3600 s ceiling in `tools/run-tool-tests.py`, `boot` 1500 plus the slot wait, `tour` 1500, a part
 900, `stop` 300, the sweep `-SweepCeilingMinutes` plus a slot wait per emulator and one for a reboot; each command in
 the summary carries its `ceilingS`); at it the program's process tree is killed by its PID, as `tools\sweep.ps1` does,
 and the step fails saying so.
