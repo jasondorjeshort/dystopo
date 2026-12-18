@@ -109,3 +109,10 @@ strip as the view's main form.
 - 2026-11-22, pass three merged (T329, T330 and T331, wave 46), so item 7's three passes are built. Two things narrowed in the building, both from the wave's research and critic: the "offset" of item 2 is a **heading correction** only, a drag along the level line that turns the drawing about the vertical (tilt and roll come from gravity and are never corrected), shown as "Compass adjusted N° east" or "west" with Reset, dropped on leaving Follow and on closing the view and **not kept between sessions** (compass error changes with the place and the phone's surroundings); and in Follow nothing turns the view but the phone: a row's or a name's tap sets the target and the edge arrow is a sign that says which way to turn. The steering is the synced setting `panoramaSteering`, Drag by default, flipped by the plot's Follow phone button. Item 3 (the camera) is untouched.
 - Prediction, check when the camera option is proposed: it adds a backdrop and a field-of-view match to
   the Panorama screen and no new view.
+  Outcome 2026-12-18 (checked by the triage scan of 2026-12-18): held at the proposal. The camera option was
+  proposed as proposal 0083 and decided in `0083-the-panoramas-camera-mode-in-passes.md` (2026-12-11), which states
+  "a backdrop and a field-of-view match on the Panorama screen, no new view" and builds the camera as one backdrop
+  behind the one lens. Held at the build too: pass 1 (T497, merged 2026-12-14) puts the live camera under the
+  Panorama's lens and pass 0 (T500) adds the field-of-view match ("1x"), both on the existing Panorama screen; no new
+  view was added (`OnlinePeaks.View` still lists Horizon, Viewshed and Panorama only). Not yet tried on a real phone
+  (T497's follow-up).

@@ -19,7 +19,6 @@ Lever: a correct answer for winter drives in the mountains.
 
 The owner, 2026-12-13: "#4 would fit into a winter wave soon, perhaps."
 
-New: 2026-12-14, coordinator (claude-opus-5-5), a triage's offer: seasonal trail closures for hikes (nesting, snow) from the same conditional-tag field the drive Plan adds (`tilebuild/PROFILE.md`).
 
 Plan: one pass (Opus-class), a winter-wave candidate (the board's winter list); a profile and graph format change,
 built in alpha (ADR 0033). Today `tilebuild/PROFILE.md` says conditional tags are not carried. (1) `tilebuild`'s
@@ -33,4 +32,5 @@ says "<road> closes <months>" when the range starts within 30 days. (3) devtool 
 profile and graph unit tests on synthetic ways; a public road in `rainier` with a seasonal tag (one is likely in the
 park; the implementer names it from OSM) routed on a winter and a summer date in devtool; frames on the emulator with
 the date set; strings in the report. Out of scope: hours-of-day conditions, the drive caveat's wording beyond the
-seasonal clause.
+seasonal clause, and seasonal trail closures for hikes (nesting, snow), which read the same `motor_closed`-style
+field on paths in a later pass and leave the file without a block.

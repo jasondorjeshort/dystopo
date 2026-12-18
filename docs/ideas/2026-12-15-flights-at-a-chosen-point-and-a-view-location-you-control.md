@@ -41,3 +41,17 @@ Open (for the critic):
 - Whether the height and in-the-air settings fold into the existing `viewFrom` (T469) or are a second control.
 - A major choice? It touches the flight data flow, so a proposal and critic per the decisions rule, ADR 0078 (one show
   switch for flights) and ADR 0077 (every view reads the same inputs) being the ones to check it against.
+
+Question: this is a data-flow change (the flight poll's centre, ADR 0078 and ADR 0077) wanted by the owner, so it earns a
+proposal and a critic before a build, and the first of its three parts is cheap. How should it go? Recommendation: a
+first pass for part 1 alone, since the owner's use (a screenshot of the aircraft at a friend's place) needs only that.
+Options:
+1. Part 1 now as one pass, flights poll the viewed point in place of the fix while it is chosen (one centre at a time,
+   same interval and caching, "Back to here" restores), with the muted satellites button saying why on a tap; parts 2
+   and 3 wait for a proposal. (recommended)
+2. The whole file as one proposal and critic first, then passes: slower, and decides height, in-the-air and following a
+   flight together.
+3. Part 1 now, plus a place line that says what the view is from and the age of the aircraft positions (part 3's core),
+   parts 2 waits.
+4. Not wanted now: leave the layer refused at a chosen point with its reason.
+Answer:

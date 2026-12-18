@@ -16,3 +16,13 @@ Anchor: `WayAttrs.of` and the graph's packed byte (a format change: a DYSG versi
 
 - The words for the six grades a rider who does not know the scale reads, with the number (as "(T3)" on foot), and the card's threshold (S2? S3?); no other product names.
 - Whether the uphill grade counts on a climb; how sparse `mtb:scale` is in the public areas (`rainier`, `mont-blanc`) before building.
+
+Plan: one pass (Opus-class, alpha; a graph format change, ADR 0033), measurement first. (1) Count `mtb_scale` on the
+paths and tracks of `rainier` and `montblanc` (the tiles carry it from z13); if under about 5 percent of the bike
+graph's trail metres carry it, stop and write the figures in the report, since a line on a sparse tag misleads. (2)
+Otherwise pack the grade beside `sac` in `WayAttrs` (`shared/.../routing/WayClass.kt`), bump the DYSG version and rebuild
+the graphs, and give `TrailGrade.kt`'s bike branch and `TrailGradeLine` in `RouteControls.kt` a line such as "0.8 km of
+technical riding (S3)", the words for the six grades written plainly, the card's threshold S2, and `devtool route`'s
+`gradeText` the same; no other product names. The uphill grade is read only on a climb. Verify: `TrailGradeTest` cases
+per grade, the graph round trip, a bike route on a public area with a graded trail viewed in the card at font 1.0 and
+2.0, strings in the report (ADR 0031). Out of scope: the bike's weights reading the grade (the bike-weights work).

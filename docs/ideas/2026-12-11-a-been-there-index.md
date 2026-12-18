@@ -19,6 +19,13 @@ Lever: one primitive many features read. Outranks the tracks timeline: that show
 - Privacy: phone-local, never synced or uploaded without a separate choice.
 - A peak "reached": within a radius of the summit and near its height.
 
-New: 2026-12-17, T507 (claude-opus-5-5): the summit log is built (T506 the index, T507 the Summits list and a track's summits on Tracks and routes); the later passes: walked trails drawn differently on the map, from the track-to-trail match the index does not yet keep.
-New: 2026-12-17, T507: an area's share of its trails done, over the same match.
-New: 2026-12-17, T507: "new to me" as a route preference, over the same match.
+Plan: one pass (Opus-class, alpha, ADR 0031). T506 and T507 built the index and the summit log; this pass is the
+next of the file's three, walked trails drawn differently, and takes the New lines in. (1) Keep the track-to-trail match
+that `shared/.../routing/TrackMatch.kt` already computes: store it beside the index as derived data (edge ids with a
+count and the last date), recomputable from the tracks like `divergence.json`, phone-local, never synced or uploaded.
+(2) Draw matched trail edges in a second weight or tint on the map, behind a Settings switch (default on, a per-device
+key; the strings go in the report). (3) A debug route that returns the matched edge count and a sample for a named
+track, and the PNG of the overlay on a public area. Verify: `TrackMatchTest` cases for a track that follows a trail, one
+that leaves it, and an empty index; the route and a frame at one zoom viewed on `rainier` with a synthetic track. Out of
+scope and left as the file's later passes (the pass leaves the file without a block): an area's share of its trails
+done, "new to me" as a route preference.

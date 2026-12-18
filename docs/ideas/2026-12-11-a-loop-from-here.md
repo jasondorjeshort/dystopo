@@ -20,4 +20,12 @@ Lever: the trailhead question with no destination. Outranks your-own-metric slid
 
 Use: 2026-12-11, coordinator (claude-opus-5-5): rank the two or three loop candidates by exposure along each (T195, `nav/WayDown.kt`), not only by length; offered and accepted by the owner.
 
-New: the phone's entry, over LoopPlanner (pass 1 merged)
+Plan: one pass (Opus-class, alpha), the phone's entry over `shared/.../routing/LoopPlanner.kt` (pass 1 merged, with
+`LoopPlannerTest`). (1) On the route card, from a start (the fix or a placed point) a "Loop" entry takes a mode and a time
+or a distance and lists two or three round trips, each a saved-trip shape the card shows and Go follows, with climb and
+T195's terrain line. (2) The planning runs off the main thread within the graph's heap limit; a refusal says why
+("no graph here") in the card's own words. (3) A debug route that posts the start, mode and target and returns the
+candidates as JSON, and a screenshot of the list on the emulator. Verify: `devtool route --loop` on `rainier` and
+`montblanc` with the PNGs viewed and the timings in the report; the card frames at font 1.0 and 2.0; strings in the
+report (ADR 0031). Out of scope: the exposure ranking (the `Use:` line stays, so the pass removes the block and leaves
+the file untriaged for it).
