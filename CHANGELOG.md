@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-17
 
+- T507: The summit log, second half: the Summits list (after T506)
 - T506: The summit log, first half: the matcher and the index (idea 2026-12-11; the owner: "We should definitely build our own summit log.")
 - T504: A loop from here, pass 1 (idea 2026-12-11; after T502)
 - T517: The compact route card shows Clear (idea 2026-12-15; the owner's alpha report; added 2026-12-15; after T502)
