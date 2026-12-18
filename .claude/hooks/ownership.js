@@ -18,13 +18,24 @@
 //       the sections unclassified, excluded, replaced sections, unimported, collisions
 //   node .claude/hooks/ownership.js --check
 //       every tracked path that matches no list of the working tree's map; Hatchery's tree only
+//   node .claude/hooks/ownership.js --fold <path>
+//       the one mode that writes (ADR 0040, item 2): <path> unmerged with stages 1, 2 and 3 after a
+//       conflicted apply gets the base's clean hunks with HEAD's side of each conflict hunk
+//       (git merge-file -p --ours on the stages, written out by git checkout-index --temp), is
+//       staged with git add, and each kept hunk is printed: "fold: <path>: <n> hunks kept at HEAD",
+//       then per hunk "fold: <path>: hunk <i> of <n> at line <L>, <k> lines" (where HEAD's side
+//       sits in the written file) and the hunk as git merge-file --diff3 marks it, labelled HEAD,
+//       base and incoming. Reads neither the map nor the policy. Exit 1 with nothing written for a
+//       path that is not an unmerged three-way entry (AA, DU), one git will not merge as text, a
+//       path that is a link or lies under one (a junction included), or a git failure. The path
+//       is then free of markers and not yet settled: each hunk is the updater's, by hand.
 // Run the printed lines in the Bash tool, not PowerShell: PowerShell 5.1 re-encodes the patch in
 // the pipe and git apply refuses it whole (a stderr line says so on every --command and --per-path).
 // When nothing in the set changed in FROM..sha, --command and --per-path print nothing on stdout,
 // "ownership: nothing to apply: <FROM>..<sha> touches no path in the set" on stderr, and exit 0.
 // Exit 0 on success (--check: 0 clean, 1 a path unclassified); 1 with one "ownership: ..." line on
 // stderr naming the fix (no base line and no merge-base, two base lines, a map malformed or absent
-// at <sha>, a policy the tree's policy.js rejects); 2 on a usage error.
+// at <sha>, a policy the tree's policy.js rejects; for --fold, the reasons above); 2 on a usage error.
 // FROM: the first "Hatchery base: <hex>" line under docs/design/decisions/, else
 // git merge-base HEAD <sha>. Shas are printed literally and every pathspec single-quoted, so the
 // line is shell-inert. Node built-ins only (ADR 0013). Harness: group O in test-hooks.js.
@@ -41,7 +52,7 @@ const cwd = process.cwd();
 // reads as a whole failure; the printed lines are for the Bash tool only. Said on stderr, so stdout
 // stays the bare lines.
 const BASH_ONLY = 'ownership: run the printed line(s) in the Bash tool, not PowerShell (PowerShell re-encodes the patch in the pipe)';
-const USAGE = 'usage: node .claude/hooks/ownership.js (--command | --per-path | --report) --ref <sha> [--exclude <pattern>]... | --check\n' +
+const USAGE = 'usage: node .claude/hooks/ownership.js (--command | --per-path | --report) --ref <sha> [--exclude <pattern>]... | --check | --fold <path>\n' +
   'Run the printed lines in the Bash tool, not PowerShell.';
 
 class Stop extends Error {
@@ -98,12 +109,16 @@ function classOf(lists, p) {
 }
 
 function parseArgs(argv) {
-  const o = { mode: null, ref: null, exclude: [] };
+  const o = { mode: null, ref: null, exclude: [], path: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (['--command', '--per-path', '--report', '--check'].includes(a)) {
+    if (['--command', '--per-path', '--report', '--check'].includes(a) || (a === '--fold' && argv[i + 1] !== undefined)) {
       if (o.mode) throw new Stop(`ownership: one flag per run (${o.mode} and ${a})\n${USAGE}`, 2);
       o.mode = a;
+      if (a === '--fold') {
+        o.path = argv[++i];
+        if (o.path === '' || /[\r\n]/.test(o.path)) throw new Stop(`ownership: --fold needs one path\n${USAGE}`, 2);
+      }
     } else if (a === '--ref' && argv[i + 1] !== undefined) o.ref = argv[++i];
     else if (a === '--exclude' && argv[i + 1] !== undefined) {
       const p = argv[++i];
@@ -112,7 +127,8 @@ function parseArgs(argv) {
     } else throw new Stop(`ownership: unknown or incomplete argument ${a}\n${USAGE}`, 2);
   }
   if (!o.mode) throw new Stop(USAGE, 2);
-  if (o.mode === '--check' && (o.ref || o.exclude.length)) throw new Stop(`ownership: --check takes no --ref or --exclude\n${USAGE}`, 2);
+  if ((o.mode === '--check' || o.mode === '--fold') && (o.ref || o.exclude.length)) throw new Stop(`ownership: ${o.mode} takes no --ref or --exclude\n${USAGE}`, 2);
+  if (o.mode === '--fold') return o;
   if (o.mode !== '--check' && !o.ref) throw new Stop(`ownership: ${o.mode} needs --ref <sha>\n${USAGE}`, 2);
   return o;
 }
@@ -278,9 +294,120 @@ function check() {
   return { out: loose.map((p) => `${p}\n`).join(''), code: loose.length ? 1 : 0 };
 }
 
+// --fold (ADR 0040, item 2). Everything is read and checked before the one write; a failure after it
+// (git add) puts the marked file back, so exit 1 always leaves the path as it was.
+const MARKS = ['<', '|', '=', '>'];
+function fold(arg) {
+  const p = (process.platform === 'win32' ? arg.replace(/\\/g, '/') : arg).replace(/^(\.\/)+/, '');
+  const stages = new Map();
+  for (const row of zsplit(gitOk(['ls-files', '-u', '-z', '--', literalSpec(p)]))) {
+    const tab = row.indexOf('\t');
+    if (row.slice(tab + 1) !== p) continue;
+    const [mode, , stage] = row.slice(0, tab).split(' ');
+    stages.set(stage, mode);
+  }
+  const held = [...stages.keys()].sort();
+  if (held.join(' ') !== '1 2 3') {
+    throw new Stop(`ownership: ${p} is not an unmerged three-way entry (stages ${held.length ? held.join(', ') : 'none'}); --fold needs stages 1, 2 and 3`);
+  }
+  const odd = [...stages.values()].find((m) => m !== '100644' && m !== '100755');
+  if (odd) throw new Stop(`ownership: ${p} has mode ${odd} in a stage, not a regular file; git will not merge it as text`);
+  const top = gitOk(['rev-parse', '--show-toplevel']).trim();
+  // The write goes to <path> itself: a link at the path, or in a directory between it and the top of
+  // the work tree (a symbolic link, or a junction, which lstat reports as one), would carry it
+  // elsewhere, so each is refused.
+  // Both ends through realpath, so a short or linked spelling of the work tree itself is no link.
+  const file = path.resolve(cwd, p);
+  const realTop = fs.realpathSync.native(top);
+  const rel = path.relative(realTop, path.resolve(fs.realpathSync.native(cwd), p));
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) throw new Stop(`ownership: ${p} is not a file inside the work tree, or a directory on its way is a link; nothing written`);
+  const segs = rel.split(path.sep);
+  for (let i = 1; i <= segs.length; i++) {
+    const at = path.join(realTop, ...segs.slice(0, i));
+    let st = null;
+    try { st = fs.lstatSync(at); } catch (_) { /* absent: the write creates it */ }
+    if (st === null) { if (i < segs.length) throw new Stop(`ownership: ${p}: its directory ${segs.slice(0, i).join('/')} is missing; nothing written`); continue; }
+    const plain = i < segs.length ? st.isDirectory() && !st.isSymbolicLink() : st.isFile() && !st.isSymbolicLink();
+    if (!plain) throw new Stop(`ownership: ${p}: ${segs.slice(0, i).join('/')} is ${st.isSymbolicLink() ? 'a link' : 'not a plain file or directory'}; --fold writes only a plain file; nothing written`);
+  }
+  // Written at the top of the work tree, named relative to it, with the checkout's line endings.
+  const line = gitOk(['checkout-index', '--temp', '--stage=all', '--', p]).split('\n')[0];
+  const names = line.includes('\t') ? line.slice(0, line.indexOf('\t')).split(' ') : [];
+  // Only git's own temporary names are ever removed.
+  const temps = names.filter((t) => /^\.merge_file_[^/\\]+$/.test(t)).map((t) => path.resolve(top, t));
+  try {
+    if (names.length !== 3 || temps.length !== 3) throw new Stop(`ownership: git checkout-index wrote no three stages for ${p} (${JSON.stringify(line)})`);
+    const [base, head, incoming] = temps;
+    const bytes = temps.map((t) => fs.readFileSync(t).toString('latin1'));
+    // A marker longer than any run of marker characters that starts a line in the three sides, so
+    // the hunks below parse whatever the file holds (git's own 7 when nothing there resembles one).
+    let size = 7;
+    for (const b of bytes) for (const m of b.matchAll(/^([<|=>])\1{6,}/gm)) size = Math.max(size, m[0].length + 1);
+    const merge = (args) => {
+      const r = spawnSync('git', ['merge-file', '-p', ...args, head, base, incoming], { cwd, maxBuffer: 256 * 1024 * 1024 });
+      if (r.error) throw new Stop(`ownership: cannot run git (${r.error.message})`);
+      // The temporary names are gone by the time anyone reads the line; say the path instead.
+      const err = (r.stderr || Buffer.alloc(0)).toString('utf8').trim().replace(/\S*\.merge_file_[^\s:]+/g, p);
+      return { code: r.status, out: (r.stdout || Buffer.alloc(0)).toString('latin1'), err };
+    };
+    const ours = merge(['--ours']);
+    if (ours.code !== 0) throw new Stop(`ownership: git merge-file will not merge ${p} as text (${ours.err.split('\n')[0] || `exit ${ours.code}`}); settle it by hand`);
+    const marked = merge(['--diff3', `--marker-size=${size}`, '-L', 'HEAD', '-L', 'base', '-L', 'incoming']);
+    if (marked.code === null || marked.code < 0 || marked.code > 127 || /^(error|fatal):/m.test(marked.err)) {
+      throw new Stop(`ownership: git merge-file will not merge ${p} as text (${marked.err.split('\n')[0] || `exit ${marked.code}`}); settle it by hand`);
+    }
+    // The hunks: each block, HEAD's side as it lands in the --ours file, and the block's text.
+    const mk = (c, label) => `${c.repeat(size)}${label ? ` ${label}` : ''}`;
+    const want = [mk('<', 'HEAD'), mk('|', 'base'), mk('=', ''), mk('>', 'incoming')];
+    const rows = marked.out.match(/[^\n]*\n|[^\n]+$/g) || [];
+    const hunks = [];
+    let rebuilt = '';
+    let at = 1;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].replace(/\r?\n$/, '') !== want[0]) { rebuilt += rows[i]; at += 1; continue; }
+      const parts = [[], [], []];
+      let part = 0;
+      const start = i;
+      for (i += 1; i < rows.length; i++) {
+        const bare = rows[i].replace(/\r?\n$/, '');
+        if (part < 2 && bare === want[part + 1]) { part += 1; continue; }
+        if (part === 2 && bare === want[3]) break;
+        parts[part].push(rows[i]);
+      }
+      if (i >= rows.length || part !== 2) throw new Stop(`ownership: the marked merge of ${p} did not parse at line ${start + 1}; nothing written`);
+      hunks.push({ L: at, k: parts[0].length, text: rows.slice(start, i + 1).join('') });
+      rebuilt += parts[0].join('');
+      at += parts[0].length;
+    }
+    // git ends a side that lacks a final newline with one inside a marked block; --ours does not.
+    if (rebuilt !== ours.out && rebuilt.replace(/\r?\n$/, '') !== ours.out) {
+      throw new Stop(`ownership: the --ours merge of ${p} and its marked hunks disagree; nothing written; settle it by hand`);
+    }
+    let before = null;
+    try { before = fs.readFileSync(file); } catch (_) { /* written fresh */ }
+    fs.writeFileSync(file, Buffer.from(ours.out, 'latin1'));
+    const add = git(['add', '--', literalSpec(p)]);
+    if (add.code !== 0) {
+      if (before === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, before);
+      throw new Stop(`ownership: git add -- ${p} failed: ${add.err}; the file is as the apply left it`);
+    }
+    const n = hunks.length;
+    const utf = (s) => Buffer.from(s, 'latin1').toString('utf8');
+    let out = `fold: ${p}: ${n} hunks kept at HEAD\n`;
+    hunks.forEach((h, j) => {
+      out += `fold: ${p}: hunk ${j + 1} of ${n} at line ${h.L}, ${h.k} lines\n${utf(h.text)}`;
+      if (!h.text.endsWith('\n')) out += '\n';
+    });
+    return { out, code: 0 };
+  } finally {
+    for (const t of temps) fs.rmSync(t, { force: true });
+  }
+}
+
 function main(argv) {
   const o = parseArgs(argv);
   if (o.mode === '--check') return check();
+  if (o.mode === '--fold') return fold(o.path);
   const sha = resolveRef(o.ref);
   const lists = mapAt(sha);
   const specs = pathspecs(lists, [...policyExcludes(sha), ...o.exclude]);

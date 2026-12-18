@@ -159,6 +159,11 @@ read`, the resolver's `bad` rows; a `merged` or `stale` line is in none of them.
      .claude/hooks/policy.js` prints them; any commit rule its text states (an identity given on
      the command line, a confirmation).
    - The departure rows on paths the incoming range touches; its open worktrees.
+   - The gate's two facts (the update's gate step): whether the range changes a script, `git -C
+     hatchery diff --name-only <FROM> <sha> -- '.claude/*.js' .claude/hooks/git`; and the scripts
+     that differ from the base's, each path that `git -C <dir> ls-tree -r <T> -- .claude` and `git
+     -C hatchery ls-tree -r <sha> -- .claude` both list, a `.js` file or one under
+     `.claude/hooks/git/`, with a different blob.
    - The rules of its `CLAUDE.md` that bind whoever runs its commands.
    - The files to open by name, since outside the session's root nothing loads by itself:
      `CLAUDE.md`, the target of each `@` line, each `.claude/project/*.md`, each
@@ -206,10 +211,13 @@ A call that is refused or asks stops that project with `push-to-downstream: <pro
 Order. One project first, alone: the first `behind` or `prepared` line, or the one the coordinator
 names. Its report is read before anything else launches. A fault that is the base's (a failing base
 case, markers in a script every tree holds) stops the wave and becomes an idea in the workshop;
-that project's branch takes the fix at the next wave. Then the rest, one agent each, together.
-After the first, one project's stop never stops another. Nothing is rolled back; an interrupted
-wave resumes from a new status pass. The first wave's report also says, per project, whether any
-call was refused or asked.
+that project's branch takes the fix at the next wave. Then the rest, one agent each, together,
+except that projects whose gate will fire are launched one after another: each runs the update's
+harness, the heaviest process an update starts (ADR 0040, item 8). The gate will fire when the
+range changes a script and the fact sheet lists a script that differs from the base's. After the
+first, one project's stop never stops another. Nothing is rolled back; an interrupted wave resumes
+from a new status pass. The first wave's report also says, per project, whether any call was
+refused or asked.
 
 Where the worktree goes, asked of git and not assumed: `<dir>/.claude/worktrees/hatchery-update`
 when `git -C <dir> check-ignore -q .claude/worktrees/x` passes; else `<dir>-wt/hatchery-update`
@@ -222,10 +230,11 @@ Per project:
    and carries the fact sheet; the agent opens the files the sheet names before anything else.
 2. `git -C <dir> worktree add <path> -b hatchery-update <T>`, the sha written out. For a
    `prepared` branch no worktree is added: the update runs again in the one that is there.
-3. The update's steps 1 to 10 in the worktree (the `update-from-hatchery` skill, the text at
-   `<sha>`), every command after `cd <path> &&` in one Bash call. `S` of its step 2 must be
-   `<sha>`, else stop: the base moved. Its `FROM` is the base line the worktree holds, so a second
-   wave takes only what the base added since the first. The branch holds only what is committed on
+3. The update's steps from the first through its checks step in the worktree (the
+   `update-from-hatchery` skill, the text at `<sha>`), every command after `cd <path> &&` in one
+   Bash call. Its gate is never reported `not run here`: where it fired and did not run, that is a
+   stop. `S` of its step 2 must be `<sha>`, else stop: the base moved. Its `FROM` is the base line
+   the worktree holds, so a second wave takes only what the base added since the first. The branch holds only what is committed on
    `<T>`: an idea or an edit not yet committed in the main checkout is neither seen nor touched. A
    test command runs with its output redirected into the scratchpad; every `git add` names its
    paths; a file a test left untracked is named in the report and never added. The helper, map,
@@ -234,17 +243,22 @@ Per project:
 4. No choice the update gives the project is made. Where a step says the project picks (an exclude
    or the base's file, an `AA` collision, a replacement section to update or drop, a conflict that
    fits no rule), the agent stops there or, where the update can go on, records `Left for this
-   project: <what>`. It never edits the owner's four lists.
+   project: <what>`. A kept hunk whose base side and row cannot both stand is left and named,
+   never taken. It never edits the owner's four lists.
 5. A stop never leaves an unmerged entry or a marker under `.claude/hooks/` or in
    `.claude/settings.json`: each is settled first by the update's own conflict rule (a departure
-   row: HEAD's; no row: the base's; a mixed file that does not merge by hand: HEAD's, with a `Left
-   for this project:` line naming the base's hunks). Then the `runner` commits the stop as `WIP:
-   update from Hatchery <FROM7>..<sha7>, stopped at step <n>`, the base line unset, the `Left for`
-   lines in its body.
-6. Step 11's commit, subject as the update says; body: the incoming list, then one line per item,
-   `Left for the owner: <what>` and `Left for this project: <what>`, hand-merged paths named as the
-   ones to review. The workshop's `runner` makes it with `git -C <path> commit -F <file>` only when
-   all three hold: the project's policy, as `node .claude/hooks/policy.js` prints it in the
+   row: the fold, then the probes, a script that fails one going back to HEAD's, and a path whose
+   fold failed going back to HEAD's with its `not folded` line; no row: the base's; a mixed file
+   that does not merge by hand: HEAD's, with a `Left for this project:` line naming the base's
+   hunks). Then the `runner` commits the stop as `WIP: update from Hatchery
+   <FROM7>..<sha7>, stopped at step <n>`, the base line unset, the `Left for` lines in its body.
+6. The update's commit (its commit step), subject as the update says; body: the incoming list,
+   then one line per item, `Left for the owner: <what>` and `Left for this project: <what>`, each
+   folded path as `Left for this project: <path>: hand-merged, <n> hunks (<m> merged, <t> taken,
+   <l> left); review against its rows` and each left hunk as `Left for this project:
+   <path>:<line>: base hunk not taken, <FROM7>..<sha7>: <why>`, other hand-merged paths named as
+   the ones to review. The workshop's `runner` makes it with `git -C <path> commit -F <file>`
+   only when all three hold: the project's policy, as `node .claude/hooks/policy.js` prints it in the
    worktree, lets a `runner` commit and does not protect `hatchery-update`; the fact sheet records
    no further commit rule; the project's commit hooks pass. Otherwise the update is left staged,
    the base line set, the message in `hatchery-update-message.txt` in the worktree's git directory
@@ -253,9 +267,9 @@ Per project:
 7. After a commit: the project's own scan over that one commit, in the worktree, the sha written
    out: `cd <path> && node .claude/hooks/privacy-scan.js --no-remote <sha40> ^<sha40>^`; a hit is
    a report line, not a lift. The project's test command where a bare worktree can run it, else
-   `not run here: <reason>`. Step 12's offer is the merging session's: candidates marked `base` and
-   defects go in the agent's report to the workshop's coordinator, who files them as ordinary
-   ideas there.
+   `not run here: <reason>` (the gate's harness is never this line). The update's offer is the
+   merging session's: candidates marked `base` and defects go in the agent's report to the
+   workshop's coordinator, who files them as ordinary ideas there.
 
 The owner's edits are found, never made. Sources: an incoming record's migration row whose Check
 does not hold in the worktree; a scan hit on the wave's commit; a report or check line that names
@@ -266,7 +280,7 @@ main session meets at the merge and where, after asking, the edit is made.
 
 The wave's report, one line per project after the prefix: `prepared`; `staged: <words>`; `stopped
 at step <n>: <the update's words>`; `not prepared: <reason>`; then its `owner:` and `refused:`
-lines, step 8's idea lines and every failed check verbatim.
+lines, the idea lines of the update's base-line step and every failed check verbatim.
 
 Outside the worktree a wave writes the branch ref, the worktree's entry and the remote refs of two
 fetches; never the checkout's files, index, HEAD, stash or `Branch:` branch. It pushes nothing.

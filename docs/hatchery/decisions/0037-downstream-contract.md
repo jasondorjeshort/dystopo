@@ -10,6 +10,11 @@ resolver found it; `<Branch>` the branch its `CLAUDE.md` names on the `Branch:` 
 commit a worktree is cut from (section 4). Every sha is written out in `git worktree` and `git
 commit` (guard rule 19), and every patch command runs in Bash, never PowerShell.
 
+Superseded in part by 0040 (`0040-rowed-conflict-is-folded.md`), 2026-12-17: in section 5, item 5,
+a rowed entry at a stop is no longer settled by HEAD's whole file but by the fold, then the
+probes, a script that fails one going back to HEAD's; and in its Order, projects with a row on a
+script the range changes are launched one after another. The rest stands.
+
 ## 1. The split
 
 Every path is under `.claude/skills/`.

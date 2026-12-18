@@ -10768,7 +10768,8 @@ function templateCheck(root) {
 // ---------- ownership.js, the update helper (group O) and the agreement checks (group A; ADR 0016, ADR 0030) ----------
 // Lines follow the ADR 0013 contract for O1 and A1, which read this repository (like F1); O2 to O7
 // run on scratch repositories whose commits stand in for base commits. The helper reads the map at
-// --ref through git and the policy through the scratch tree's own copy of policy.js.
+// --ref through git and the policy through the scratch tree's own copy of policy.js. O15 to O19
+// run --fold (ADR 0040, item 2) after a conflicted apply of the helper's own command line.
 {
   const ROOT = path.resolve(HOOKS, '..', '..');
   const contract = (id, status, rest) => {
@@ -11046,12 +11047,11 @@ function templateCheck(root) {
       og(dir, 'checkout', 'HEAD', '--', '.claude/f.txt');
     }
     void base;
-    // A base rename the project edited on the same line: D <old>, UU <new>. With a departure row,
-    // git show HEAD:<old> > <new> then git add <new>; without, git checkout <sha> -- <new>. Each
-    // leaves R <old> -> <new> staged, no U, with the side's text.
+    // A base rename the project edited on the same line: D <old>, UU <new>. Without a departure
+    // row, git checkout <sha> -- <new> leaves R <old> -> <new> staged, no U, with the base's text.
+    // With a row the path is folded (ADR 0040; O16).
     const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}\n`).join('');
-    for (const [name, fix, want] of [['O5row', 'git show HEAD:.claude/old.md > .claude/new.md && git add .claude/new.md', 'line 2, project\n'],
-      ['O5base', 'git checkout <sha> -- .claude/new.md', 'line 2, base\n']]) {
+    for (const [name, fix, want] of [['O5base', 'git checkout <sha> -- .claude/new.md', 'line 2, base\n']]) {
       const x = newRepo(name);
       const r0 = commit(x.dir, { '.claude/old.md': body }, 'base old');
       const r1 = commit(x.dir, { '.claude/old.md': null, '.claude/new.md': body.replace('line 2\n', 'line 2, base\n') }, 'base rename');
@@ -11067,7 +11067,7 @@ function templateCheck(root) {
         problems.push(`${name}: after "${fix}" exit ${fx.status}, status ${JSON.stringify(after)}, new.md ${text.includes(want) ? 'right' : 'wrong'}`);
       }
     }
-    report('O5', 'a conflict is cleared by git checkout <sha> -- <path> or git checkout HEAD -- <path>; a renamed-and-edited file by its two rename forms', problems.length === 0, problems.join('; '));
+    report('O5', 'a conflict is cleared by git checkout <sha> -- <path> or git checkout HEAD -- <path>; a renamed-and-edited file without a row by git checkout <sha> -- <new>', problems.length === 0, problems.join('; '));
   }
 
   // O6: --per-path on a base rename: one line carries both paths, and running it leaves the renamed
@@ -11111,6 +11111,184 @@ function templateCheck(root) {
       `  a: .claude/agreement/a.md changed in ${b0.slice(0, 7)}..${b1.slice(0, 7)}\nunimported:\n  .claude/agreement/c.md\ncollisions:\n  .claude/skills/x.md\n`;
     report('O8', '--report: unclassified, excluded (map and --exclude), replaced sections, unimported, collisions', r.code === 0 && r.out === want,
       `exit ${r.code}; expected ${JSON.stringify(want)}; stderr ${r.err.trim()}`, r.out);
+  }
+
+  // O15 to O19: --fold <path> (ADR 0040, item 2), after a conflicted apply of the helper's own line.
+  // conflicted: a scratch repository whose base commit edits each file of `edits` from `start`, HEAD
+  // (branch proj) at the base's parent with `mine`; the apply has run. Returns { dir, next }.
+  const conflicted = (name, start, edits, mine) => {
+    const { dir } = newRepo(name);
+    const b0 = commit(dir, start, 'base start');
+    const next = commit(dir, edits, 'base edit');
+    og(dir, 'checkout', '-q', '-b', 'proj', b0);
+    commit(dir, mine, 'project edit');
+    const ap = bash(dir, helper(dir, ['--command', '--ref', next]).out);
+    return { dir, next, apply: ap.status };
+  };
+  const temps = (dir) => { try { return fs.readdirSync(dir).filter((n) => n.startsWith('.merge_file_')); } catch (_) { return []; } };
+  const body30 = Array.from({ length: 30 }, (_, i) => `line ${i + 1}\n`);
+  const edit = (rows, at) => { const out = rows.slice(); for (const [i, v] of Object.entries(at)) out[i - 1] = v; return out.join(''); };
+
+  // O15: a clean base hunk is taken, two conflict hunks keep HEAD's side (one of them empty: the
+  // project deleted the line the base edited); the count line, each hunk's header and three sides;
+  // <L> and <k> checked against the written file; the path staged, no marker, no temporary file.
+  if (selected('O15')) {
+    const F = '.claude/f.txt';
+    const baseRows = edit(body30, { 3: 'line 3, base\n', 15: 'line 15, base\n', 25: 'line 25, base\n' });
+    const mineRows = body30.slice(); mineRows[14] = 'line 15, project\n'; mineRows.splice(24, 1);
+    const x = conflicted('O15', { [F]: body30.join('') }, { [F]: baseRows }, { [F]: mineRows.join('') });
+    const problems = [];
+    if (x.apply !== 1 || unmerged(x.dir).length !== 1) problems.push(`apply did not conflict (exit ${x.apply})`);
+    const r = helper(x.dir, ['--fold', F]);
+    const written = fs.readFileSync(path.join(x.dir, ...F.split('/')), 'utf8');
+    const wantFile = edit(body30, { 3: 'line 3, base\n', 15: 'line 15, project\n', 25: '' });
+    const hunk1 = '<<<<<<< HEAD\nline 15, project\n||||||| base\nline 15\n=======\nline 15, base\n>>>>>>> incoming\n';
+    const hunk2 = '<<<<<<< HEAD\n||||||| base\nline 25\n=======\nline 25, base\n>>>>>>> incoming\n';
+    const wantOut = `fold: ${F}: 2 hunks kept at HEAD\n` +
+      `fold: ${F}: hunk 1 of 2 at line 15, 1 lines\n${hunk1}` +
+      `fold: ${F}: hunk 2 of 2 at line 25, 0 lines\n${hunk2}`;
+    if (r.code !== 0 || r.out !== wantOut || r.err !== '') problems.push(`exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+    if (written !== wantFile) problems.push(`the file holds ${JSON.stringify(written)}`);
+    // <L> and <k> against the file just written: HEAD's side of each hunk sits there.
+    const fileRows = written.split('\n');
+    for (const m of r.out.matchAll(/^fold: \S+: hunk \d+ of \d+ at line (\d+), (\d+) lines\n<<<<<<< HEAD\n([\s\S]*?)\|\|\|\|\|\|\| base\n/gm)) {
+      const L = Number(m[1]); const k = Number(m[2]); const side = m[3];
+      const there = fileRows.slice(L - 1, L - 1 + k).map((l) => `${l}\n`).join('');
+      if (there !== side || side.split('\n').length - 1 !== k) problems.push(`hunk at line ${L}, ${k} lines: the file holds ${JSON.stringify(there)}, HEAD's side ${JSON.stringify(side)}`);
+    }
+    const st = og(x.dir, 'status', '--porcelain');
+    if (st !== `M  ${F}`) problems.push(`status ${JSON.stringify(st)}`);
+    if (/^(<{7}|\|{7}|={7}|>{7})/m.test(written)) problems.push('a marker is left in the file');
+    if (temps(x.dir).length) problems.push(`left ${temps(x.dir).join(', ')}`);
+    report('O15', '--fold: the clean base hunk taken, each conflict hunk at HEAD\'s side, listed with its line, length and three sides; staged, no temporary file',
+      problems.length === 0, problems.join('; '), r.out);
+  }
+
+  // O16: a base rename the project edited (D <old>, UU <new>): --fold <new> folds under the new path
+  // from the stages git already holds there, and R <old> -> <new> is staged.
+  if (selected('O16')) {
+    const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}\n`);
+    const { dir } = newRepo('O16');
+    const r0 = commit(dir, { '.claude/old.md': body.join('') }, 'base old');
+    const r1 = commit(dir, { '.claude/old.md': null, '.claude/new.md': edit(body, { 2: 'line 2, base\n', 8: 'line 8, base\n' }) }, 'base rename');
+    og(dir, 'checkout', '-q', '-b', 'proj', r0);
+    commit(dir, { '.claude/old.md': edit(body, { 2: 'line 2, project\n', 12: 'line 12, project\n' }) }, 'project edit');
+    const ap = bash(dir, helper(dir, ['--command', '--ref', r1]).out);
+    const st = og(dir, 'status', '--porcelain');
+    const problems = [];
+    if (ap.status !== 1 || !/^D  \.claude\/old\.md$/m.test(st) || !/^UU \.claude\/new\.md$/m.test(st)) problems.push(`apply gave exit ${ap.status}, status ${JSON.stringify(st)}`);
+    else {
+      const r = helper(dir, ['--fold', '.claude/new.md']);
+      const after = og(dir, 'status', '--porcelain');
+      const text = fs.readFileSync(path.join(dir, '.claude', 'new.md'), 'utf8');
+      const want = edit(body, { 2: 'line 2, project\n', 8: 'line 8, base\n', 12: 'line 12, project\n' });
+      if (r.code !== 0 || !r.out.startsWith('fold: .claude/new.md: 1 hunks kept at HEAD\nfold: .claude/new.md: hunk 1 of 1 at line 2, 1 lines\n')) problems.push(`exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+      if (after !== 'R  .claude/old.md -> .claude/new.md') problems.push(`status after ${JSON.stringify(after)}`);
+      if (text !== want) problems.push(`new.md holds ${JSON.stringify(text)}`);
+      if (temps(dir).length) problems.push(`left ${temps(dir).join(', ')}`);
+    }
+    report('O16', '--fold on a base rename the project edited: folded under the new path, R <old> -> <new> staged', problems.length === 0, problems.join('; '));
+  }
+
+  // O17: exit 1, one ownership: line, nothing written: a path not unmerged, an AA entry and a binary
+  // file. The file's bytes and git status are as before the run; no temporary file is left.
+  if (selected('O17')) {
+    const problems = [];
+    const refused = (dir, rel, why) => {
+      const file = path.join(dir, ...rel.split('/'));
+      const before = fs.readFileSync(file);
+      const st = og(dir, 'status', '--porcelain');
+      const r = helper(dir, ['--fold', rel]);
+      if (r.code !== 1 || r.out !== '' || !/^ownership: [^\n]+\n$/.test(r.err)) problems.push(`${why}: exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+      if (!fs.readFileSync(file).equals(before)) problems.push(`${why}: the file was written`);
+      if (og(dir, 'status', '--porcelain') !== st) problems.push(`${why}: git status moved`);
+      if (temps(dir).length) problems.push(`${why}: left ${temps(dir).join(', ')}`);
+      return r.err;
+    };
+    // Not unmerged: a tracked file with no stages.
+    const c = newRepo('O17c');
+    commit(c.dir, { '.claude/x.md': 'x\n' }, 'project start');
+    const errC = refused(c.dir, '.claude/x.md', 'not unmerged');
+    if (!/is not an unmerged three-way entry \(stages none\)/.test(errC)) problems.push(`not unmerged: ${JSON.stringify(errC)}`);
+    // AA: the base adds a file the project already added, with other text (stages 2 and 3 only).
+    const a = newRepo('O17a');
+    const an = commit(a.dir, { '.claude/skills/x.md': 'base x\n' }, 'base adds');
+    og(a.dir, 'checkout', '-q', '-b', 'proj', a.base);
+    commit(a.dir, { '.claude/skills/x.md': 'project x\n' }, 'project adds');
+    bash(a.dir, helper(a.dir, ['--command', '--ref', an]).out);
+    if (!/^AA \.claude\/skills\/x\.md$/m.test(og(a.dir, 'status', '--porcelain'))) problems.push(`AA: the apply gave ${JSON.stringify(og(a.dir, 'status', '--porcelain'))}`);
+    else {
+      const errA = refused(a.dir, '.claude/skills/x.md', 'AA');
+      if (!/is not an unmerged three-way entry \(stages 2, 3\)/.test(errA)) problems.push(`AA: ${JSON.stringify(errA)}`);
+    }
+    // A binary file conflict.
+    const b = conflicted('O17b', { '.claude/b.bin': 'bin\0x\n' }, { '.claude/b.bin': 'bin\0y\n' }, { '.claude/b.bin': 'bin\0z\n' });
+    if (unmerged(b.dir).length !== 1) problems.push(`binary: the apply gave ${JSON.stringify(og(b.dir, 'status', '--porcelain'))}`);
+    else {
+      const errB = refused(b.dir, '.claude/b.bin', 'binary');
+      if (!/will not merge \.claude\/b\.bin as text/.test(errB) || errB.includes('.merge_file_')) problems.push(`binary: ${JSON.stringify(errB)}`);
+    }
+    // A link on the way: the conflicted file's directory replaced by a junction (a directory link on
+    // POSIX) to a directory outside the work tree, and the file itself replaced by a link to a file
+    // outside, where this platform lets the harness make one (Windows needs a privilege for it).
+    const twoHunk = (tag) => ({ start: { [`.claude/sub/${tag}`]: 'a\nb\nc\n' }, edit: { [`.claude/sub/${tag}`]: 'a\nB\nc\n' }, mine: { [`.claude/sub/${tag}`]: 'a\nP\nc\n' } });
+    const j = twoHunk('g.txt');
+    const jx = conflicted('O17j', j.start, j.edit, j.mine);
+    const away = path.join(scratch, 'own-O17j-away');
+    if (unmerged(jx.dir).length !== 1) problems.push(`junction: the apply gave ${JSON.stringify(og(jx.dir, 'status', '--porcelain'))}`);
+    else {
+      fs.renameSync(path.join(jx.dir, '.claude', 'sub'), away);
+      fs.symlinkSync(away, path.join(jx.dir, '.claude', 'sub'), 'junction');
+      const errJ = refused(jx.dir, '.claude/sub/g.txt', 'junction');
+      if (!/is not a file inside the work tree, or a directory on its way is a link|is a link/.test(errJ)) problems.push(`junction: ${JSON.stringify(errJ)}`);
+    }
+    const l = twoHunk('h.txt');
+    const lx = conflicted('O17l', l.start, l.edit, l.mine);
+    const awayFile = path.join(scratch, 'own-O17l-away.txt');
+    const linkAt = path.join(lx.dir, '.claude', 'sub', 'h.txt');
+    if (unmerged(lx.dir).length !== 1) problems.push(`file link: the apply gave ${JSON.stringify(og(lx.dir, 'status', '--porcelain'))}`);
+    else {
+      fs.copyFileSync(linkAt, awayFile);
+      fs.rmSync(linkAt);
+      let made = true;
+      try { fs.symlinkSync(awayFile, linkAt, 'file'); } catch (e) { made = false; fs.copyFileSync(awayFile, linkAt); }
+      if (made) {
+        const errL = refused(lx.dir, '.claude/sub/h.txt', 'file link');
+        if (!/\.claude\/sub\/h\.txt is a link/.test(errL)) problems.push(`file link: ${JSON.stringify(errL)}`);
+      }
+    }
+    report('O17', '--fold refuses a path not unmerged, an AA entry, a binary file, and a path through a link: exit 1, one ownership: line, nothing written, no temporary file', problems.length === 0, problems.join('; '));
+  }
+
+  // O18: --fold takes one path and no --ref or --exclude: a usage error, exit 2.
+  if (selected('O18')) {
+    const { dir } = newRepo('O18');
+    const runs = [['--fold'], ['--fold', '.claude/x', '--ref', 'HEAD'], ['--fold', '.claude/x', '--exclude', 'x'], ['--fold', 'a', '--fold', 'b'], ['--fold', '.claude/x', '--check']]
+      .map((args) => [args, helper(dir, args)]);
+    const bad = runs.filter(([, r]) => !(r.code === 2 && r.out === '' && /^ownership: /.test(r.err) && r.err.includes('--fold <path>')));
+    report('O18', '--fold without a path, with --ref or --exclude, or beside another flag: usage error, exit 2', bad.length === 0,
+      bad.map(([args, r]) => `${args.join(' ')}: exit ${r.code}, ${JSON.stringify(r.out + r.err)}`).join('; '));
+  }
+
+  // O19: why the fold is not the end (ADR 0040, Context): the base adds a declaration in the same
+  // hunk as a line the project changed, and a clean hunk uses it. Folded, the file passes node
+  // --check and fails when run.
+  if (selected('O19')) {
+    const S = '.claude/hooks/x.js';
+    const fill = Array.from({ length: 8 }, (_, i) => `// filler ${i + 1}\n`).join('');
+    const start = `'use strict';\nconst a = 1; // start\n${fill}console.log(a);\n`;
+    const x = conflicted('O19', { [S]: start },
+      { [S]: `'use strict';\nconst a = 1; // base\nconst b = 2;\n${fill}console.log(a + b);\n` },
+      { [S]: `'use strict';\nconst a = 1; // project\n${fill}console.log(a);\n` });
+    const r = helper(x.dir, ['--fold', S]);
+    const file = path.join(x.dir, ...S.split('/'));
+    const chk = spawnSync(NODE, ['--check', file], { encoding: 'utf8', timeout: 30000 });
+    const run1 = spawnSync(NODE, [file], { encoding: 'utf8', timeout: 30000 });
+    const text = fs.readFileSync(file, 'utf8');
+    report('O19', 'a use whose declaration sits in a kept hunk: the folded file passes node --check and fails when run',
+      x.apply === 1 && r.code === 0 && /^fold: \S+: 1 hunks kept at HEAD\n/.test(r.out) && text.includes('console.log(a + b);') && !text.includes('const b') &&
+      chk.status === 0 && run1.status !== 0 && /ReferenceError: b is not defined/.test(run1.stderr || ''),
+      `apply ${x.apply}; fold exit ${r.code}; node --check exit ${chk.status}; run exit ${run1.status}, ${JSON.stringify((run1.stderr || '').split('\n').find((l) => /Error/.test(l)) || '')}`, r.out);
   }
 }
 function AG0(s) { return `## ${s}\n\nRule text.\n`; }

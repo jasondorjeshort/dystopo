@@ -58,8 +58,9 @@ base line while a path is kept whole (the project reads behind for ever); it sur
    (where HEAD's side sits in the file just written; `<k>` may be 0) and the hunk as `git
    merge-file --diff3` marks it, labelled `HEAD`, `base` and `incoming`; `<n>` counts those blocks.
    Exit 0 folded; 1 with one `ownership:` line and nothing written (not an unmerged three-way
-   entry, as `AA` and `DU` are not; a file git will not merge as text; git failed); 2 on a usage
-   error. The path then holds no marker and is not yet settled.
+   entry, as `AA` and `DU` are not; a file git will not merge as text; a path that is a link or
+   lies under one, a junction included; git failed); 2 on a usage error. The path then holds no
+   marker and is not yet settled.
 3. **Every kept hunk is then settled by hand**, in a script and in prose alike, from its three
    sides and the rows that name the path. Lines a living row describes stay. Lines of a row whose
    carry-back the range landed become the base's. Lines no row describes are the base's (ADR 0016:
@@ -78,24 +79,32 @@ base line while a path is kept whole (the project reads behind for ever); it sur
 5. **The gate**, before the base line moves, whenever the scripts in the tree are a set nobody has
    run: `git diff --name-only <FROM> <sha> -- '.claude/*.js' .claude/hooks/git` prints a path (the
    range changed a script) and `git diff --name-only --diff-filter=M <sha> -- '.claude/*.js'
-   .claude/hooks/git` prints one (a script here is not the base's blob: rowed, excluded or edited).
-   First the probes, seconds each, after the folds and again after every hand edit to a script;
-   each must exit 0: `node .claude/hooks/policy.js`; `node .claude/hooks/privacy-scan.js --text
-   <file>` on a one-line file in the scratchpad; `node .claude/hooks/git-guard.js --explain 'git
-   push origin HEAD' < /dev/null` (a deny is a pass; an internal error exits 1). Then the harness in
-   full, `node .claude/hooks/test-hooks.js`, with no failing case; `--only` serves while fixing,
-   and the run that counts is whole. A failing probe or case is traced to the hunk it comes from
-   and that hunk is merged again. `node --check` is no part of the gate. A tree with no harness is
+   .claude/hooks/git` prints one (a script here differs from the base's blob: rowed or edited; a
+   script the project removed does not fire it). First the probes, seconds each, after the folds
+   and again after every hand edit to a script; each must exit 0: `node .claude/hooks/policy.js`;
+   `node .claude/hooks/privacy-scan.js --text <file>` on a file in the scratchpad holding the one
+   line `hello`; `node .claude/hooks/git-guard.js --explain 'git push origin HEAD' < /dev/null` (a
+   deny is a pass; an internal error exits 1). Then the harness in full, `node
+   .claude/hooks/test-hooks.js`, with no failing case; `--only` serves while fixing, and the run
+   that counts is whole. A failing probe or case is traced to the hunk it comes from and that hunk
+   is merged again. `node --check` is no part of the gate. A tree with no harness is
    gated by the probes alone and its report says `harness: absent`.
-6. **A stop** is a `--fold` that exits 1, a kept script hunk left unsettled, a probe or case that
-   still fails after its hunk is merged again, or a harness that was not run. The base line stays
-   unset. A stop leaves no marker and no unmerged entry on a rowed path (each is folded first) and
-   no script that fails a probe: while one fails, scripts go back to HEAD's by `git checkout HEAD
-   -- <path>`, one written-out path each, the folded ones first, then every script the apply
-   changed that HEAD holds, which is the set the project ran before the update. A script that
-   passes the probes stays as folded. Nothing is lost for good: the range is applied again from the
-   same base line. In a wave the stop is the `WIP:` commit of 0037's contract; elsewhere the files
-   stay and the report says where it stopped. One exception, never a wave's: a project's own session
+6. **A stop** is a `--fold` that exits other than 0, a kept script hunk left unsettled, a probe or
+   case that still fails after its hunk is merged again, or a harness that was not run. The base
+   line stays unset. A stop leaves no marker and no unmerged entry on a rowed path: each is folded
+   first, and a path whose fold failed goes back to HEAD's by `git checkout HEAD -- <path>`, named
+   `Left for this project: <path>: not folded: <the fold's ownership: line>`. It leaves no script
+   that fails a probe: while one fails, scripts go back to HEAD's by `git checkout HEAD --
+   <path>`, one written-out path each, the folded ones first, then every script the apply changed
+   that HEAD holds, which is the set the project ran before the update. A script that passes the
+   probes stays as folded. In a project's own session the live guard loads `git-guard.js`,
+   `policy.js` and `shell-parse.js` on every Bash call, so a fold or hand edit that breaks one of
+   them refuses every call, the restore included (`git-guard: internal error`): HEAD's copy of
+   each of them that is rowed is written to the scratchpad before its fold, and is written back
+   with the Write tool when that refusal appears; the probes then run again. In a wave the
+   workshop's guard is live. Nothing is lost for good: the range is applied again from the same
+   base line. In a wave the stop is the `WIP:` commit of 0037's contract; elsewhere the files stay
+   and the report says where it stopped. One exception, never a wave's: a project's own session
    may finish over a case that fails the same way on the commit the update started from, named so.
 7. **What is written.** The base line moves when every failed path has a disposition (ADR 0016),
    every kept hunk is merged, taken or named as left, and the gate, where it fired, passed. The
@@ -106,12 +115,14 @@ base line while a path is kept whole (the project reads behind for ever); it sur
 8. **A wave** settles a rowed entry by the fold wherever its step 5 said "HEAD's", makes no choice
    for the project (a hunk whose sides cannot both stand is left, never taken), and never reports
    the gate `not run here`: unrun is a stop. The harness is the heaviest process an update starts,
-   so a wave runs one gate at a time: projects whose fact sheet lists a row on a script the range
-   changes are launched one after another.
+   so a wave runs one gate at a time: projects whose gate will fire (the range changes a script,
+   and the fact sheet lists a script at `<T>` whose blob differs from the base's) are launched one
+   after another.
 9. **Checks.** Harness group `O`, on scratch repositories: `--fold` takes a clean base hunk and
    keeps HEAD's side of a conflict hunk; the count line, each hunk's header and three sides; a base
    rename the project edited, folded under the new path with `R <old> -> <new>` staged; exit 1 and
-   nothing written for a path not unmerged, an `AA` entry and a binary file; no temporary file
+   nothing written for a path not unmerged, an `AA` entry, a binary file and a path through a
+   link; no temporary file
    left; a use whose declaration sits in a kept hunk, which `node --check` passes and a run fails.
 
 Out of scope: what a clean apply does; mixed files and `AA` collisions; markers the apply writes
