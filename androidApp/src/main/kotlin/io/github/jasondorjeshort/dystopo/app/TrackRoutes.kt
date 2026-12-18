@@ -84,6 +84,9 @@ import io.github.jasondorjeshort.dystopo.store.TrackSummary
  *   `bulkDeleteAsk` and `bulkDeleteQuestion`, each row's `lengthM` and `ticked`, and `share`
  *   ([io.github.jasondorjeshort.dystopo.app.ShareGpx.json]: `launches`, `last` with `files`, `bytes`, `uris`, `mime`,
  *   `action`, or a folder export's `saved`).
+ *   T507: `summits=1|0` shows the Summits list (the Summits chip) or the rows, `summit=<key>|none` lists a summit's tracks under
+ *   it (its tap); `GET /tracks/ui` `summits`: `open`, `chip`, `line`, `sorts`, `expanded`, `rows` (`key`, `name`, `line`, `eleM`,
+ *   `first`, `last`, `count`, `trackIds`, `tracks`) and `reached` (track id to its row's "Reached ..." line).
  *   T380, the kept folder ([io.github.jasondorjeshort.dystopo.app.tracks.KeptFolder]): `GET /tracks/ui` `keptFolder` has `state`
  *   (`off`, `keeping`, `lost`), `folder` (the tree uri), `folderName`, `routesDir`, `stoppedFolder`, `files`, `tracks`, `routes`,
  *   `entries` (`kind`, `id`, `name` the folder gave, `asked`, `folder`), `waiting` (changes not yet written) and `waitingFor`
@@ -514,6 +517,7 @@ object TrackRoutes {
             when (p.s("bar")) { "1" -> bar.open = true; "0" -> bar.hide() } // T253: unfold, or Hide
             sort?.let { ui.sort = it } // T272
             when (p.s("select")) { "1" -> if (!ui.selecting) ui.select(true); "0" -> ui.select(false) }
+            io.github.jasondorjeshort.dystopo.app.tracks.summitsPost(p.s("summits"), p.s("summit")) // T507
         }
         val all = app.map.onMain { screenRows(io.github.jasondorjeshort.dystopo.app.tracks.TracksUi.Filter.ALL) }
         fun row(ref: String) = all.firstOrNull { it.key == ref || it.id == ref }
@@ -647,6 +651,7 @@ object TrackRoutes {
                 "saveFile" to io.github.jasondorjeshort.dystopo.app.SaveFile.json(),
                 "share" to io.github.jasondorjeshort.dystopo.app.ShareGpx.json(),
                 "keptFolder" to kept, // T380
+                "summits" to io.github.jasondorjeshort.dystopo.app.tracks.summitsJson(), // T507
                 // T253: the unfolded bar and its record group (Hide first, the group last), and Discard's question.
                 "bar" to linkedMapOf(
                     "open" to io.github.jasondorjeshort.dystopo.app.tracking.TrackBar.open,

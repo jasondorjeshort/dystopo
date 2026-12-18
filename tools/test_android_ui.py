@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -1611,7 +1611,7 @@ print("test_android_ui (T510): ok")
 
 # T516: the nav-drive-time step last in the routes half, before which the sweep may reboot (it cold-starts the debug build),
 # and its check of a drive's navigation against its route card: the card's End within a minute, plannedTimeS the plan's.
-assert ui.feature_half("routes")[-3] == "nav-drive-time" and "nav-drive-time" in ui.REBOOT_BEFORE_STEPS  # T518: nav-landscape follows it; T519: nav-reroute
+assert ui.feature_half("routes")[-4] == "nav-drive-time" and "nav-drive-time" in ui.REBOOT_BEFORE_STEPS  # T518: nav-landscape follows it; T519: nav-reroute; T507: summit-log
 assert ui.hm_seconds("1:37") == 5820 and ui.hm_seconds("0:05") == 300 and ui.hm_seconds("12:00") == 43200 and ui.hm_seconds("") is None and ui.hm_seconds(None) is None
 _ndt_route = {"timeS": 5820, "time": "1:37"}
 _ndt_nav = {"active": True, "options": {"mode": "drive"}, "ui": {"endTime": "1:37"}, "path": {"plannedTimeS": 5820}, "routePlanTimeS": 5820}
@@ -1641,7 +1641,7 @@ print("test_android_ui (T516): ok")
 
 # T518: the nav-landscape step last in the routes half (it cold-starts the debug build, so the sweep may reboot before it);
 # its GPX reading, the points along the line, and its checks of the card's place and the camera.
-assert ui.feature_half("routes")[-2] == "nav-landscape" and "nav-landscape" in ui.REBOOT_BEFORE_STEPS  # T519: nav-reroute follows it
+assert ui.feature_half("routes")[-3] == "nav-landscape" and "nav-landscape" in ui.REBOOT_BEFORE_STEPS  # T519: nav-reroute follows it; T507: summit-log
 _gpx = '<gpx><trk><trkseg><trkpt lat="46.78" lon="-121.73"><ele>1600</ele></trkpt>\n<trkpt  lat="46.79" lon="-121.73"/></trkseg></trk></gpx>'
 assert ui.gpx_points(_gpx) == [(46.78, -121.73), (46.79, -121.73)] and ui.gpx_points("") == []
 _al = ui.along_line([(46.78, -121.73), (46.79, -121.73)], 100.0, 5, skip_m=20.0)  # about 1113 m north
@@ -1697,7 +1697,7 @@ print("test_android_ui (T502): ok")
 
 # T519: the nav-reroute step last in the routes half (it cold-starts the debug build, so the sweep may reboot before it); its
 # checks of a reroute (the new plan in, the card's route and the kept routes untouched) and of a failure (the old line kept).
-assert ui.feature_half("routes")[-1] == "nav-reroute" and "nav-reroute" in ui.REBOOT_BEFORE_STEPS
+assert ui.feature_half("routes")[-2] == "nav-reroute" and "nav-reroute" in ui.REBOOT_BEFORE_STEPS  # T507: summit-log follows it
 _nr_before = {"active": True, "reroutes": 0, "routePlanTimeS": 5173, "ui": {"endTime": "1:26", "offRoute": True}, "path": {"totalM": 82069.0}}
 _nr_after = {"active": True, "reroutes": 1, "replanning": False, "replanMs": 2140, "routePlanTimeS": 6011, "replan": {"outcome": "rerouted"},
              "ui": {"endTime": "1:40", "offRoute": False}, "path": {"totalM": 95000.0}}
@@ -1716,3 +1716,28 @@ assert len(_f) == 5 and _f[0] == "replan.outcome 'rerouted', not 'failed'" and _
 assert set(ui.NR_NOTICES) == {"No map data here to replan from", "No trail near you to replan from", "No road near you to replan from"}
 print("test_android_ui (T519): ok")
 # end T519
+
+# T507: the summit-log step last in the routes half (it cold-starts the debug build); its synthetic climb ends on Columbia
+# Crest inside the rainier pack; its checks of the index, the Summits list, the open summit and the climb's row.
+assert ui.feature_half("routes")[-1] == "summit-log" and "summit-log" in ui.REBOOT_BEFORE_STEPS
+_g = ui.summit_log_gpx(1_780_000_000_000, n=4)
+assert _g.count("<trkpt") == 5 and ui.SL_CREST_NAME in _g and 'lat="46.85290" lon="-121.76030"' in _g and "<ele>4392</ele>" in _g, _g
+assert "flight-past-rainier.gpx" not in ui.SL_FIXTURES
+for _lat, _lon in (ui.SL_CREST, ui.SL_MUIR):
+    assert -121.86 <= _lon <= -121.66 and 46.74 <= _lat <= 46.93  # inside the rainier pack
+_ids = {"crest": "c1", "skyline-loop.gpx": "s1", "paradise-out-and-back.gpx": "p1"}
+_idx = {"summits": [{"name": "Columbia Crest", "trackIds": ["c1"]}, {"name": "Panorama Point", "trackIds": ["s1", "x"]}]}
+_rows = [{"key": "cc", "name": "Columbia Crest", "line": "4392 m · reached Dec 17", "eleM": 4392, "tracks": [ui.SL_CREST_NAME]},
+         {"key": "pp", "name": "Panorama Point", "line": "2072 m · reached Aug 14, 2025", "eleM": 2072, "tracks": ["Skyline"]}]
+_sum = {"open": True, "chip": "Summits · 2", "expanded": "cc", "rows": _rows, "reached": {"c1": "Reached Columbia Crest"}}
+_lt = ["Columbia Crest", "4392 m · reached Dec 17", "Panorama Point", "2072 m · reached Aug 14, 2025"]
+assert ui.summit_log_faults(_idx, _sum, _ids, _lt, _lt + [ui.SL_CREST_NAME], ["Reached Columbia Crest"]) == []
+_f = ui.summit_log_faults({"summits": [{"name": "Columbia Crest", "trackIds": []}]}, {**_sum, "open": False, "chip": "Summits · 5", "expanded": None,
+                          "reached": {}}, _ids, ["Columbia Crest"], [], [])
+assert len(_f) == 9 and _f[0].startswith("Columbia Crest's tracks") and _f[1].startswith("the index has no Panorama Point") and _f[2] == "the Summits list is not showing", _f
+assert _f[3] == "the chip 'Summits · 5' for 2 rows" and "is not on the screen" in _f[4] and "is not on the screen" in _f[5], _f
+assert _f[6] == "expanded None, not Columbia Crest's key" and _f[7].startswith("the climb") and _f[8] == "the climb's row line None", _f
+_f = ui.summit_log_faults(_idx, {**_sum, "rows": [dict(_rows[0], line="4392 m")] + _rows[1:]}, _ids, _lt, _lt + [ui.SL_CREST_NAME], [])
+assert _f[0] == "Columbia Crest's line '4392 m' has no ' · reached '" and _f[-1] == "the climb's line 'Reached Columbia Crest' is not on the Tracks rows", _f
+print("test_android_ui (T507): ok")
+# end T507
