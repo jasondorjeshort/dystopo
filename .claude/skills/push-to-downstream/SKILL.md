@@ -102,7 +102,8 @@ while IFS=$'\t' read -r -u 3 k e d r; do
     continue
   fi
   if [ "$FS" = "$S" ]; then echo "$L level$nf"; a=$((a + 1)); continue; fi
-  [ -n "$oh" ] && [ "$T" != "$oh" ] && [[ $(git -C "$d" log -1 --format=%s "$T") == WIP:* ]] && { echo "$L not prepared: $Br's tip is an unpushed WIP: commit; its own session$nf"; x=$((x + 1)); continue; }
+  tk=""; [ -n "$oh" ] && [ "$T" != "$oh" ] && case $(git -C "$d" log -1 --format=%s "$T") in WIP:*) tk='WIP:' ;; 'Update from Hatchery'*) tk='Update from Hatchery' ;; esac
+  [ -n "$tk" ] && { echo "$L not prepared: $Br's tip is an unpushed $tk commit; its own session$nf"; x=$((x + 1)); continue; }
   if git -C "$d" check-ignore -q .claude/worktrees/x; then pl="$d/.claude/worktrees/hatchery-update"
   else pr=${r%/*}; pl="$d-wt/hatchery-update"
     git -C "$pr" rev-parse --show-toplevel >/dev/null 2>&1 && ! git -C "$pr" check-ignore -q "${r##*/}-wt/hatchery-update" && pl=""
@@ -129,6 +130,7 @@ The report carries every line. Per project, the first that applies:
 | a line of "A branch already there" | a branch `hatchery-update` exists | that section |
 | `level` | its base line at `<T>` is `<sha>` | nobody |
 | `not prepared: <Branch>'s tip is an unpushed WIP: commit; its own session` | `<T>` is the local tip, ahead of a set `origin/<Branch>`, and its subject starts `WIP:`: a commit its session may still amend, which a cut there would leave under the update | that project's session |
+| `not prepared: <Branch>'s tip is an unpushed Update from Hatchery commit; its own session` | the same, its subject starting `Update from Hatchery`: an unpushed update commit, the project's own (which its review may amend) or a merged wave's; the reader takes every commit of that subject for a wave's, so a cut there would still read `prepared` once it was amended away | that project's session |
 | `behind <FROM7>..<sha7> (<n> commits)` | a place for a worktree exists (section "A wave") | a wave |
 | `not prepared: no place its checkout or its parent would not list as untracked; the owner` | otherwise | the owner |
 
@@ -204,7 +206,9 @@ names. `stale` asks only for a branch whose tip is the update's own commit (a `W
 `stopped` first), since a deletion offered for a branch holding another hand's commits would discard
 them under a reason that does not name them. The cut-point row comes before `prepared`: merging such
 a branch takes back the commit the checkout amended away, with no conflict where a review fix
-restored a line.
+restored a line. The row takes every commit whose subject starts `Update from Hatchery` for a
+wave's, so it cannot see a project's own update commit amended away under the cut; the status pass
+refuses that cut instead (its unpushed `Update from Hatchery` line).
 
 A date is the tip commit's, or the message file's. A `staged`, `stopped` or `in progress` line
 older than seven days goes under the workshop handoff's Waiting on user. Every line that asks the

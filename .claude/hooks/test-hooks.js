@@ -67,7 +67,7 @@
 // their skills there; groups WK and UB read base skills a project may not take: in a tree that group
 // TP's template check reads as a project (a hatchery remote or a base line) each case SKIPs, naming
 // the absent file, where its skill file is absent (WK01 to WK11: workshop/check.js or
-// post-edit-nested.js; WK12 to WK14 and UB15, UB16, UB19, UB24: the SKILL.md they read), and UB17 and WK15
+// post-edit-nested.js; WK12 to WK14, WK16 and UB15, UB16, UB19, UB24, UB27: the SKILL.md they read), and UB17 and WK15
 // (the update skill) SKIP where that SKILL.md is absent or lacks `node .claude/hooks/update-branch-state.js`;
 // in the base itself every one of them fails instead. F1 likewise skips, in a project only, a
 // deps.paths pattern whose directory is absent (ADR 0013). Group SK runs this harness in scratch
@@ -10576,6 +10576,58 @@ function templateCheck(root) {
     try { upd = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'update-from-hatchery', 'SKILL.md'), 'utf8'); } catch (e) { /* the case fails */ }
     report('WK15', 'update-from-hatchery reads hatchery-update through update-branch-state.js', upd.includes(UPDATE_READER), `update skill read: ${upd.length > 0}`);
   }
+  // WK16: the queue's carry-back listing (pull-from-downstream, step 2; ADR 0019 item 4 as amended
+  // 2026-12-18), run from its SKILL.md over a scratch base and one project whose departure table holds
+  // five cells: a landing (subject Carry-back:), a decline, a change answered in another commit's
+  // body line (workshop change.md step 7), a body that names the cell outside that line, and none.
+  const wk16Absent = absentFile(skillMd('pull-from-downstream'));
+  if (selected('WK16') && wk16Absent) absentCase('WK16', wk16Absent);
+  else if (selected('WK16')) {
+    const bash = process.platform === 'win32'
+      ? [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe'].find((x) => x && fs.existsSync(x))
+      : 'bash';
+    if (!bash) { skipped++; noteGroup('WK16'); process.stdout.write('SKIP WK16 no bash found\n'); }
+    else {
+      const R = fwd(path.join(scratch, 'wk-queue'));
+      const H = `${R}/hatchery`;
+      const D = `${R}/proj`;
+      const qg = (dir, ...args) => {
+        const r = spawnSync('git', ['-C', dir, '-c', 'user.name=hooks-test', '-c', 'user.email=hooks-test@example.invalid',
+          '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
+        if (r.status !== 0) { process.stderr.write(`test-hooks: git ${args.join(' ')} failed: ${r.stderr}\n`); process.exit(2); }
+        return (r.stdout || '').trim();
+      };
+      const sha = (ch) => ch.repeat(40);
+      fs.mkdirSync(H, { recursive: true });
+      qg(H, 'init', '-q', '-b', 'main');
+      const msgs = [
+        `Carry-back: a landed change\n\nCarry-back: proj carry-back/landed at ${sha('a')}\n`,
+        `Carry-back declined: proj carry-back/declined at ${sha('b')}: not for the base\n`,
+        `A wider fix\n\nRebuilt from the project's change.\nCarry-back: proj carry-back/answered at ${sha('c')}\n`,
+        `Another fix\n\nSee carry-back/near at ${sha('d').slice(0, 7)} for the background.\n`,
+      ];
+      const hs = msgs.map((m, i) => {
+        fs.writeFileSync(`${H}/f.txt`, `${i}\n`);
+        qg(H, 'add', '-A');
+        fs.writeFileSync(`${R}/msg.txt`, m);
+        qg(H, 'commit', '-q', '-F', `${R}/msg.txt`);
+        return qg(H, 'rev-parse', 'HEAD');
+      });
+      const cells = [['landed', 'a'], ['declined', 'b'], ['answered', 'c'], ['near', 'd'], ['open', 'e']].map(([n, ch]) => `carry-back/${n} at ${sha(ch).slice(0, 7)}`);
+      fs.mkdirSync(`${D}/docs/design/decisions`, { recursive: true });
+      fs.writeFileSync(`${D}/docs/design/decisions/0001-adopted-from-hatchery.md`, `# 0001. Adopted\n\nHatchery base: ${hs[0]}\n\n| Path | Reason | Carry-back |\n|---|---|---|\n`
+        + cells.map((c, i) => `| .claude/x${i}.md | ours | ${c} |\n`).join(''));
+      fs.mkdirSync(`${R}/sp`, { recursive: true });
+      fs.writeFileSync(`${R}/sp/downstream-rows.tsv`, `ok\t../proj\t${D}\t${D}\n`);
+      const block = (blocksOf('pull-from-downstream').find((b) => b.includes('carry-back: ${e#../}')) || '').split('<scratchpad>').join(`${R}/sp`);
+      const r = spawnSync(bash, ['-c', block], { cwd: R, encoding: 'utf8', timeout: 120000 });
+      const out = (r.stdout || '').replace(/\r\n/g, '\n');
+      const exp = [`${cells[0]}: landed ${hs[0].slice(0, 7)}`, `${cells[1]}: declined`, `${cells[2]}: landed ${hs[2].slice(0, 7)}`, `${cells[3]}: pending`, `${cells[4]}: pending`]
+        .map((l) => `carry-back: proj ${l}`).join('\n') + '\ncarry-back: 2 pending, 0 not read\nbase-idea: 0 pending, 0 not read\n';
+      report('WK16', 'pull-from-downstream listing: a Carry-back: subject and a whole Carry-back: body line read landed, a decline declined, a cell named outside that line and an absent one pending',
+        r.status === 0 && block !== '' && out === exp, `exit ${r.status}, block found ${block !== ''}, stderr ${(r.stderr || '').slice(0, 400)}\n     want ${JSON.stringify(exp)}`, out);
+    }
+  }
 }
 
 // ---------- update-branch-state.js: the hatchery-update reader (group UB; ADR 0038) ----------
@@ -10589,9 +10641,10 @@ function templateCheck(root) {
 // the handoff skill's check in each checkout; UB17 checks where the update skill reads the branch;
 // UB18 the checkout-side unread; UB19 the handoff check with no reader (none without the branch,
 // waiting with it); UB20 the owner's prune for a worktree whose directory is gone; UB21-UB26 the cut
-// point (a commit under the update amended away) and the status pass's unpushed WIP: tip.
+// point (a commit under the update amended away) and the status pass's unpushed WIP: tip; UB27 its
+// unpushed Update from Hatchery tip.
 {
-  const UB_IDS = Array.from({ length: 26 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
+  const UB_IDS = Array.from({ length: 27 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
   if (UB_IDS.some(selected)) {
     const R = fwd(path.join(scratch, 'ub'));
     const DATE = '2026-01-02T12:00:00+00:00';
@@ -10855,8 +10908,9 @@ function templateCheck(root) {
     // cut point), a second remote's copy of it notwithstanding; an earlier wave's commits under the
     // tip, a cut at origin's tip ahead of the local one, or <Branch>'s own commit seen from a HEAD
     // off it, still read prepared; the status pass prints the stale line's why, and skips an
-    // unpushed WIP: tip but not a pushed one.
-    if (['UB21', 'UB22', 'UB23', 'UB24', 'UB25', 'UB26'].some(selected)) {
+    // unpushed WIP: tip but not a pushed one; UB27: nor an unpushed Update from Hatchery tip, the
+    // project's own update, which the cut-point test takes for a wave's and so cannot see amended.
+    if (['UB21', 'UB22', 'UB23', 'UB24', 'UB25', 'UB26', 'UB27'].some(selected)) {
       const wtOf = (d) => {
         let w = '';
         for (const l of ug(d, 'worktree', 'list', '--porcelain').split('\n')) { if (l.startsWith('worktree ')) w = l.slice(9); if (l === 'branch refs/heads/hatchery-update') return w; }
@@ -10900,6 +10954,15 @@ function templateCheck(root) {
       ug(feature.d, 'worktree', 'add', '-q', `${feature.d}-wt`, '-b', 'hatchery-update', 'main');
       commit(`${feature.d}-wt`, line(c[2]), UPD);
       ug(feature.d, 'checkout', '-q', '-b', 'feature', 'origin/main');
+      // UB27: the project's own update, committed and not pushed, and the same pushed; each base line
+      // stays behind the base's.
+      const own = {};
+      for (const [name, push] of [['ub-own-update', false], ['ub-own-update-pushed', true]]) {
+        own[name] = mk(name, null);
+        commit(own[name].d, { 'updated.txt': 'from the base\n' }, `Update from Hatchery ${s7(c[0])}..${s7(c[1])}`);
+        if (push) ug(own[name].d, 'push', '-q', 'origin', 'main');
+        ug(own[name].d, 'fetch', '-q', 'origin');
+      }
       if (selected('UB21')) {
         const r = reader([cut.d, '--base', H, '--fields']);
         const j = reader([cut.d, '--base', H, '--json']);
@@ -10961,6 +11024,26 @@ function templateCheck(root) {
       }
       want('UB26', 'a HEAD on a feature branch off origin/main, <Branch>\'s own unpushed commit under the cut, reads prepared, not stale', 'ub-feature',
         { state: 'prepared', bl: c[2], from: c[1] });
+      if (selected('UB27') && absentFile(skillMd('push-to-downstream'))) absentCase('UB27', skillMd('push-to-downstream'));
+      else if (selected('UB27')) {
+        if (!bash) { skipped++; noteGroup('UB27'); process.stdout.write('SKIP UB27 no bash found\n'); }
+        else {
+          const SP = `${R}/sp-own`;
+          fs.mkdirSync(SP, { recursive: true });
+          const pd = own['ub-own-update-pushed'].d;
+          fs.writeFileSync(`${SP}/downstream-rows.tsv`, ['ub-own-update', 'ub-own-update-pushed'].map((n) => `ok\t../${n}\t${own[n].d}\t${own[n].d}\n`).join(''));
+          const r = runBash(blockOf('push-to-downstream', 'update-branch-state.js').split('<scratchpad>').join(SP), R);
+          const exp = 'push-to-downstream: ub-own-update: not prepared: main\'s tip is an unpushed Update from Hatchery commit; its own session\n'
+            + `push-to-downstream: ub-own-update-pushed: behind ${s7(c[1])}..${s7(c[2])} (1 commits)\n`
+            + 'push-to-downstream: 0 level, 1 behind, 0 prepared, 0 waiting, 1 not prepared, 0 not read\n';
+          const expTsv = `ub-own-update-pushed\t${pd}\tmain\t${ug(pd, 'rev-parse', 'main')}\t${pd}-wt/hatchery-update\t${c[2]}\t${c[1]}\n`;
+          let tsv = '';
+          try { tsv = fs.readFileSync(`${SP}/push-to-downstream/status.tsv`, 'utf8'); } catch (e) { tsv = '(none)'; }
+          report('UB27', 'push-to-downstream status pass: an unpushed Update from Hatchery tip is not prepared and gets no status.tsv row; a pushed one is behind with its row',
+            r.code === 0 && r.out === exp && tsv === expTsv,
+            `exit ${r.code}, stderr ${r.err.slice(0, 400)}\n     want ${JSON.stringify(exp)}\n     tsv ${JSON.stringify(tsv)}\n     want ${JSON.stringify(expTsv)}`, r.out);
+        }
+      }
     }
   }
 }
@@ -12728,9 +12811,9 @@ function hooksPathCheck(root) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (selected('SK01')) {
       const r = child(tree('wk', bare), 'WK');
-      const want = Array.from({ length: 15 }, (_, i) => `WK${String(i + 1).padStart(2, '0')}`);
-      report('SK01', 'a tree without the skills: WK01 to WK15 all SKIP, none fails, exit 0',
-        r.code === 0 && same(lines(r.out, 'SKIP'), want) && same(totals(r.out), [0, 0, 15]), `exit ${r.code}`, r.out);
+      const want = Array.from({ length: 16 }, (_, i) => `WK${String(i + 1).padStart(2, '0')}`);
+      report('SK01', 'a tree without the skills: WK01 to WK16 all SKIP, none fails, exit 0',
+        r.code === 0 && same(lines(r.out, 'SKIP'), want) && same(totals(r.out), [0, 0, 16]), `exit ${r.code}`, r.out);
     }
     if (selected('SK02')) {
       const r = child(tree('ub', { project: true, update: true }), 'UB1');

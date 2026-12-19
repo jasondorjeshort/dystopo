@@ -65,7 +65,9 @@ skill's "What the base does"; keep them exactly.
    ```
 
    The message must keep `carry-back/<slug> at <sha>` and the `Carry-back:` subject prefix: the
-   queue finds the landing by `git log --grep` on them.
+   queue finds the landing by `git log --grep` on them. A base commit that takes the change another
+   way keeps its own subject and carries the whole `Carry-back:` body line instead (`workshop`
+   skill, `change.md` step 7), which the queue and the project's update read as a landing too.
 6. The push: the `workshop` skill's `change.md`, the push step. The scans read the landing under
    the base's policy like any commit; that is why the landing is a fresh commit and the project's author is never kept. A
    declined carry-back (a refusal in step 2, or a blocking finding the coordinator does not route
