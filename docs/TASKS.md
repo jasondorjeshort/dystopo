@@ -12,14 +12,275 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 
 **Checks:** (from wave 36) after Done when: the JSON items `tools/verify-task.ps1 -Checks` runs (`docs/reference/verifying-a-task.md`), or none; a task whose Done when is wholly in Checks gets a Haiku-class verifier (T296).
 
+## Wave 59: two routing fixes from the owner's v0.1.57 report, the panning crash, Panorama names at the edge, and the sweep's time limits (planned 2026-12-18 and 2026-12-19; launched 2026-12-19)
+
+The owner, 2026-12-14: "earmark these fixes - even if they don't work out perfectly - for the next wave"; the
+weights' Plan "Yes, as planned". The owner, 2026-12-18: add the sweep timing task (the queued "After T486", time
+half); GPU mode ruled out ("Right, lets rule it out": T486 measured the emulator's growth in every GPU mode);
+record-based or both, "We could have a critic pick for us; otherwise I don't care": the critic picked record-based
+only (T528). The Panorama camera's next pass waits for the owner's phone session at a public summit on v0.1.58
+(ADR 0083: pass 2 waits for that figure).
+
+**Order:** lane A (routing, in series): T524, T525, T526; the bugfixes do not wait on the setting's screens (B5).
+Lane B: T527 (the crash, added 2026-12-19), then T528, then T529 (Panorama names at the edge, added 2026-12-19). Two Gradle/emulator lanes. After T525 merges: a chore rebuilds the live server's shipped graphs (A2).
+**Files in series:** `RoutingGraphBuilder.kt`, `GraphTiles.kt` (`GraphTileFile.VERSION`), `PackDerived.kt` (T524,
+then T525); `Router.kt` (T525, then T526); `RouteCommand.kt`, `devtool-commands.md`, `docs/SERVER.md` (T524,
+T525, T526); `tools/android-ui.py` (T525 the `route-avoided` step in place, T526 an end block); T528 touches no
+routing file. T402's parked branch also edits `sweep.ps1` (G1).
+**Formats (ADR 0033):** `GraphTileFile.VERSION` 6 to 7 (T524) and 7 to 8 (T525): phones rebuild their area graphs.
+T526 adds one synced settings key.
+**Release:** the crash fix ships with the wave, not its own release (the owner, 2026-12-19: "With the wave").
+**Reviews:** two critic passes (Fable), kept outside the tree; the bracketed ids (A1, B3, D1, E1...) are their findings.
+**Allowance:** the 7-day meter at 12% at planning; six tasks; T524 1.5, T525 1.2, T526 0.8, T528 1.0, T527 1.6, T529 0.3, critic 0.5 (+0.2 for T527's and T529's pass), rebuild chore 0.2, closing sweep 2, release
+0.5: about 9.8 points, under the 7-day hold.
+
+### T524. Roads cut at a tile border join (finding 2026-12-14; the owner's report on v0.1.57-alpha)
+**Goal:** `docs/findings/2026-12-14-roads-cut-at-a-tile-border-stay-apart.md`, its Next. Where a road runs almost
+along a z14 tile border, each tile simplifies it differently and the two cut ends land just over a metre apart
+(1.02 m and about 1.2 m in the owner's case); `RoutingGraphBuilder.SNAP_M` (`:907`) is 1.0 m, so they never join; a
+drive detoured 22.4 km / 2,165 s where the joined road is about 16.9 km / 870 s. Build a **border join pass** (A3):
+keep the clip flag for every line (today `acc.clips`, `:296-305`, `addClipped` `:316`, only for bridges and tunnels);
+after the 1.0 m snap (`:391-409`) and before the crossings, take cut vertices that are still a line's end used once;
+pair each with the nearest such vertex on the same border line (the same x or y multiple of 4096 in the frame) from
+the tile on the other side, same level, `mayJoin` class (`:819`) and name, mutual nearest, within W. "Still
+unjoined" protects a divided road's two carriageways. W is chosen from a measurement (A5): for the border dead ends
+on `rainier-park` and `mont-blanc`, the distance to the nearest opposite unjoined end in bands (1, 2, 5, 10, 25 m);
+the draft's guess is 3 to 5 m. **The phone's second border** (A1): the phone builds through
+`PartitionedGraphBuild.build` (`AreaRouting.kt:321-326`); at a z11 partition edge lines join by the seeded band
+(`band = 2 * tol` `:186`, `reach = 3 * tol` `:154`), whose `Seed` and `StagedPart` carry no cut flag or class: carry
+them, widen the band to W, bump the staging key `DYSP1` (`:330`) so a half-staged build of the old shape is cleared;
+the partitioned file stays byte for byte the one pass's. **The version** (A2): `GraphTileFile.VERSION` 6 to 7 (area
+graphs rebuild only on a fingerprint change, `AreaRouting.kt:196`; `RoutingGraph.VERSION` is the body format and
+rebuilds nothing), with its reach. The coarse path (`COARSE_SNAP_UNITS` `:855`, already 2 units at z7) is unchanged
+(A7). Between graph files the join is `GraphPieces.JOIN_M` 2.0 m (`TiledGraph.kt:167`): out of scope; quote
+`twinStats`' none-within count on a public pair, and a follow-up if not zero (A4).
+**Owns:** `shared/.../routing/RoutingGraphBuilder.kt`; `PartitionedGraphBuild.kt` and `PartitionedGraphBuildTest.kt`;
+`GraphTiles.kt` (the version and its message branch `:283-288`); `PackDerived.kt` (`:96`, `:109`); serverlib
+`PackCatalog.kt`, `BuildRoutes.kt` (`:510`) and `ShippedGraphCatalogTest`; `docs/SERVER.md`; a new test in
+`shared/src/commonTest/.../routing/`; the finding (resolved, Result with the figures); `devtool-commands.md` only if
+`route area`'s output gains a field.
+**Interacts with:** T525 (the next version bump, the same builder file); the rebuild chore after T525.
+**Done when:** synthetic tests: one road clipped into two tiles with cut points 1.5 m apart along a shallow-angle
+border routes through; the same across a z11 partition edge through `PartitionedGraphBuild`; two roads 4 m apart
+across a border that differ in class or name, or are each already joined to their own twin, stay apart (A6); a
+bridge cut at a border keeps its level. The band measurement above quoted, W stated, ends with no partner counted
+and listed (A5); `borderJoins` dead ends before and after on `rainier-park` and `mont-blanc`; `route area`'s
+one-pass comparison still equal on `rainier-park`; `route --tour` (`devtool-commands.md:246-250`, five drives)
+unchanged or each change explained (A7); the owner's case replayed from the brief's private ends (never committed):
+drive, walk and bike, distance and time before and after; `check` green. Size 1.5, Opus, lane A first.
+**Checks:** `{"checks":[]}` (all in Done when; the verifier is runner and judge).
+**Brief only (private):** the coordinator's private case and files, in the brief.
+### T525. Bike and foot weights: the fix (idea 2026-12-10, its Plan items 1, 2, 4, 5; after T524)
+**Goal:** `docs/ideas/2026-12-10-bike-routes-shut-out-of-trunk-roads.md`, its Plan, the weights only (the setting is
+T526). Bike in `CostModel.classWeight` (`Router.kt:112`, BIKE `:125`): trunk 1.15, open by default and closed in
+the countries whose OSM default is no (FR, AT, BE, HR, DK, HU), motorway closed, primary 1.3, secondary 1.15,
+tertiary 1.05, minor 1.0, cycleway 0.9; foot (`TravelMode.HIKE`, and CROW as today, `:114`): trunk 1.8 (same table),
+primary 1.6, secondary 1.45, tertiary 1.3, minor 1.2, service 1.3, track 1.1, path 1.0, motorway closed; classes the
+Plan does not name keep today's values; climb terms kept (`slopePenalty` `:361-368`); `minWeight` (`:358`) follows
+(B6). **The country table** (B7): `classWeight(c)` takes a class only (`:179`); resolve the country per edge from its
+node or per graph piece, never once per route; band accuracy in the KDoc, public test points as `DrivingSideTest`
+has; no registry entry, for the reason `DrivingSide.kt` gives. **The component labels** (B1, blocking): the builder
+labels the foot network with `CostModel(TravelMode.HIKE).usable` (`RoutingGraphBuilder.kt:581-598`) and
+`TileRouter.separate` (`Router.kt:1054-1077`) fails a hike or bike route before any search when the ends' labels
+differ; the labels follow the new rules (bike and foot close exactly the same edges, both read the foot labels,
+`RoutingGraph.kt:139`), and `GraphTileFile.VERSION` 7 to 8 so stored graphs rebuild. **T480's avoided** (B2): its
+`route-avoided` step (`tools/android-ui.py:11049-11073`, "Avoids US 12 (closed to bikes here)", a US trunk) and
+`AvoidedTest.kt:37-39` assert the closure removed here: move both to a motorway or to a trunk inside a closed box
+(the French side of `mont-blanc`), or retire the step to the unit test; the `route.avoided` help re-read. No tile
+format change (per-road `bicycle`/`foot` access is a later data pass).
+**Owns:** `Router.kt` (`CostModel`, the KDoc `:60-65`), a new country table file beside `DrivingSide.kt` and its
+test, `RoutingGraphBuilder.kt` (the labels only), `GraphTiles.kt` (the version), `PackDerived.kt` and serverlib's
+catalog if the bump reaches them, `Avoided.kt`, `AvoidedTest.kt`, `BikeValleyRoadTest.kt` (T484's two `@Ignore`
+cases on) and a foot test, `tools/android-ui.py` (`route-avoided` in place), the `route.avoided` help,
+`docs/PLANNING.md`'s routing weights section, the idea file (the Plan reduced to item 3, T526's).
+**Interacts with:** T524 (merged first; its version 7); T526 (the setting reads these weights); the rebuild chore.
+**Done when:** T484's two cases pass; the foot case (a valley highway against a route five times its length with
+about 2,500 m more climb: the highway wins; a side road of similar length still beats the highway); a test with two
+networks joined only by a trunk that routes on foot and by bike, and stays apart inside a closed-country box (B1);
+the owner's two cases replayed from the brief (bike and hike, distance and climb against the reference router's
+figures in the idea); `route --tour` unchanged (drive weights untouched); bike and hike routes on `rainier-park` and
+`mont-blanc` before and after; `route-avoided` green on its new case; `check` green. Size 1.2, Opus, lane A after T524.
+**Checks:** `{"checks":[]}` (all in Done when).
+**Brief only (private):** the coordinator's private case and files, in the brief.
+### T526. A Busy roads setting for bike and foot (the idea's Plan item 3; after T525)
+**Goal:** "Busy roads": Avoid, Balanced, Prefer, default Balanced (T525's weights); Avoid doubles each class's
+excess over 1.0 and closes nothing, Prefer halves it; a weight under 1.0 (cycleway 0.9) stays as it is; the
+heuristic stays admissible under Prefer (a test on `minWeight`) (B6). **Where it enters** (B3): a `CostModel` field
+passed by `TileRouter` as `metric` is (`:946`, `:1602`); the callers that carry it are named in the report (the
+planner, reroutes, `LoopPlanner`, best start) and those that need not (time-only uses); server-planned routes carry
+it: `RemoteRouter.kt:50-51` sends it, serverlib `RouteRoutes.kt` takes `busy=` (KDoc). A synced key, a Settings row
+with help beside its control and T503's keywords, a debug route field; `route --busy` in the devtool.
+**Owns (B4, T515's list):** `app/AppSettings.kt`, `app/sync/SettingsSync.kt`, `app/settings/SettingsLayout.kt`,
+`SettingsPages.kt`, `app/SettingsRoutes.kt`, `shared/.../controls/AndroidControls.kt` (`ROWS`),
+`tools/demo/controls.json`, `SettingsRegistryTest`, `HelpRegistryTest`, `SettingsRoutesTest`, `Router.kt` (the
+field), `RemoteRouter.kt`, serverlib `RouteRoutes.kt`, `docs/SERVER.md`, `RouteCommand.kt`, `devtool-commands.md`,
+`tools/android-ui.py` (`settings-mirrors`, an end block), `tools/android-a11y.py` and `tools/a11y-baseline.json`,
+`docs/reference/android-app.md`, the idea file (deleted).
+**Interacts with:** T525 (merged first).
+**Done when:** the three registry tests green with the key; `settings-mirrors` with it; `POST /settings` then the
+route debug field shows the value and a changed plan on a public case; T503's search finds the row; a11y at 1.0 and
+2.0; the row's screenshot and its strings in the report; `route --busy avoid|prefer` on `rainier-park` quoted;
+`check` green, steps run with `--check-first`. Size 0.8, Opus, lane A after T525.
+
+### T527. Hotfix: panning with no pack under the view starts hundreds of threads (issues #36, #37, #38; the owner's crash on v0.1.57-alpha)
+Critic review-2 folded (D1-D12, X3).
+**Goal:** the owner's phone (512 MB heap) froze 5.3 s and crashed with `OutOfMemoryError` while panning thousands of
+miles from any pack: in the fatal minute threads went 120 to 372, heap 35 to 524 MB, `contourServed` 13 to 67, trims
+1 to 5 (the diagnostics file stays private). The crash sites (`ReadoutSettings.key` on
+`dystopo-readout`; Compose text layout on main; `DecorView.toString` under `mapView.onResume`) are victims. Not a
+v0.1.57 regression (T85/T404, since v0.1.47-48).
+**Root cause, the thread half (proven):** in `androidApp/.../app/online/DirectSources.kt` (`DS`) both `requestPool`
+(`:214`, T88) and `contourRenderPool` (`:836`) are `newCachedThreadPool`s and `inFlight` is a map of `Lazy` (`:417`),
+so every waiter is a thread: `contourWindow` (`:854`) spends a pool thread per in-flight DEM tile on `job.value`
+(`:870`) and per window tile runs `viewTile` (`:872`), which above `viewFirstZoom` goes to `synthesize` (`:759`), which
+submits one task per source to the same pool and blocks in `j.get()` (`:769-770`); those block in `rendered()`
+(`:623`, `job.value` `:633`) behind renders holding one of `MAX_TILES_IN_FLIGHT` (10, `:1338`). A further parking path
+(D4): the pyramid's fetch calls `rendered()` synchronously (`:746`) inside `DemPyramid.window` under `Load`'s monitor,
+and where the top tile has NaN cells `fillFromAncestor` (`DemPyramid.kt:312-316`) renders ancestors nobody made. On
+`CONTOUR_WAIT_MS` (7 s, `:1409`) nothing is cancelled and the next ask adds another set. Reproduced on an emulator with
+no packs, direct sources: threads 107 to 623 at Mont Blanc z12, 413 to 888 in cold pans at heap limits 96-256 MB,
+up to 877 at Rainier, Glacier and Bonneville (z12); `direct-contour-dem` the largest share.
+**The heap half (open):** no emulator run ran out of memory (heap peak 187-339 MB in the owner's pattern at Bonneville,
+512 MB heap; 391 to 1498 blocking-GC waits per cold pan at low heap). Threads parked in `synthesize` wait at `:770`,
+before `p.window` (`:775`), so they hold no window array. Candidate holders: the synthesis pyramid's 32 decoded tiles
+(8 MB, `:744`), replaced on every failure and trim (`:778`, `trimMemory` `:1127`) while running windows keep the old;
+`contourPyramid`'s `DemPyramid` per contour tile (`:1562`) and its PNG map; `HeapGuard`'s 32 MB per render
+(`HeapGuard.kt:55`) for ten slots. `HeapGuard` and `RenderSlots` claim to bound render memory and the phone still ran
+out, so the question is what the guard does not count. Most likely trigger: the owner's pattern on a slower device.
+**The fix:**
+1. **No thread waits on a task.** A render (`renderAndRecord`) is a leaf task that waits on no task; `synthesize`,
+   `viewTile` and `contourWindow` never run on the render pool; `inFlight` holds `CompletableFuture`s and waiters
+   compose (`allOf` + `get(timeout)`) instead of spending a thread; the pyramid's fetch (`:746`) is covered by the same
+   invariant. Failure (D9): today `lazy` re-runs for each waiter after a throw, and a map request that joined a
+   contour render given up as stale renders the tile itself (`:634-636`); a future caches the failure, so a failed or
+   stale key gets a new future on the next ask, tested.
+2. **Bounded, and a tile the view wants is queued, never refused** (D1). MapLibre does not ask for a 503 again by
+   itself (`OnlineService.kt:338-341`, `DS:1400-1408`; the comment at `TileService.kt:957` is stale and is fixed); the
+   only retry is `refreshWhenRendered`'s style reload (`OnlineService.kt:343-359`, `readyForRefresh` `DS:224-239`),
+   which blanks the map 2 to 5 s. So: bounded workers, a queue whose entries re-check `wanted()` when taken (as
+   `renderAndRecord` does at its permit, `:707`), stale ones dropped; `request()` never throws (D2). If any refusal
+   remains, its key stays `awaited` until the pool has room and it is counted, so the reload runs once, not in a loop.
+   The bound comes from a count (D6): a new counter of peak concurrent `request()` calls and contour windows on a cold
+   `rainier-park` z12 view, read against T88's reason for the pool (six waiting requests starved a view, `:210-214`;
+   `FETCHER_IN_FLIGHT` 48, `:1340-1345`).
+3. **On a `contourWindow` timeout** queued tasks whose `wanted()` is now false are dropped; a render that started, or
+   that the view still wants, goes on (D5: renders are shared by key with the map's DEM requests and the sharpen pass).
+4. **Downloads are never refused** (D3): `AreaDownload.kt:1816`, `LocalPackBuild.kt:197`, `AheadPrefetch.kt:205` and
+   `OnlinePeaks.kt:278` render through `DirectSources.download`; their renders run on the caller's thread or block. The
+   per-thread state travels with any render moved to another thread: `downloading` (`:1378`), the pyramid's `failure`
+   (`:734`, `:740-753`), `windowIncomplete`, `skippedHalo`, `SourceIo.withPriority`.
+5. **High-water figures** (D8) in `GET /online` and, where it has a place, the diagnostics export: threads, each pool's
+   size and queue length, dropped, heap peak, so the owner's phone on the next release answers what the emulator cannot.
+6. **The heap dump.** Before the fix, an `am dumpheap` at the Bonneville zoom-in peak; its top retained classes compared
+   with the guard's ledger (`GET /online` `memory`: `committedBytes`, `heapWaits`, `memoryTrims`, the last trim's live
+   bytes). What it names in this path is bounded in this task; anything else stays open in the finding.
+While there: `DemPyramid.window` allocates `values` after `covers()` (harmless, not the heap cause);
+`PeerFiles.kt:51` is held to `AHEAD` = 4 a stream (`:132-134`), one line in the report.
+**Owns:** `DirectSources.kt`; a new plain class beside `RenderSlots.kt` for the pool and in-flight logic, tested in
+`androidApp/src/test/.../app/online/` (beside `DirectSharpenTest`, `HeapGuardTest`); `OnlineTiles.kt` (`:283`, `:552`)
+and `OnlineService.kt` (`:520`, the refresh) for the call sites; `TileService.kt` (the comment at `:957`);
+`shared/.../tiles/DemPyramid.kt` (no `java.*`) and its test; the diagnostics export for the high-water line;
+`docs/reference/android-online.md`, `docs/reference/android-debug-routes.md` (the counters), the class KDoc (`DS:56`,
+"Costs are capped"); a finding: the thread burst resolved with the figures, the heap half `open` unless the dump
+closes it (issues #36 to #38 closed only as far as that).
+**Interacts with:** none of lane A's files; T528's sweep (rebase only). Its emulator is its own AVD by serial (heap
+limit changes restart it; `pm clear` before every run), never one a sweep or lane A uses (X3).
+**Done when:**
+- A unit test: many concurrent contour requests over a cold synthetic source, a pool of two, a source with NaN in its
+  top tile (the ancestor walk): all finish, none hang, workers never past the bound; the failure and stale cases (D9).
+- The emulator repro from `pm clear` each run, the brief's scripts copied into the implementer's own `out/` with
+  serial, port and token as parameters (D10), public places only: Mont Blanc z12 pan 0.05 deg every 0.5 s x 20;
+  Glacier z13 with Map/Panorama switches; the owner's pattern at Bonneville (z10.5 to z14 in 0.5 steps, pan at z14,
+  Panorama once and back) three times. Before and after (D7): process threads at most the still-camera baseline + 100 on
+  every run (before: 413 to 888); each `direct-*` thread name at most its pool's size (`/proc` comm); blocking-GC waits
+  per cold pan at least halved; the Bonneville heap peak over three runs not above before's (187-339 MB); a
+  `debuggerd -j` dump with no pool thread parked on a task.
+- No reload loop and no holes (D1): `renderRefreshes` and the `d503`/`c503` counts per cold pan before and after (no
+  more reloads than before); at rest every contour tile of the view present (a screenshot against a warm-cache one).
+- T88's figures (D6): cold-view time to idle and time to first contours at `rainier-park` z12 before and after, within
+  run-to-run spread or better.
+- A small area download on direct sources at `rainier-park` finishes with the same tile count as before; a
+  `LocalPackBuild` run (D3).
+- The dump's top retained classes quoted against the ledger (fix 6).
+- The sweep's online parts by name (`sweep.ps1 -ListParts`, then `-Only` them) green; `check` green. Size 1.6, Opus,
+  lane B first.
+**Checks:** `{"checks":[]}` (all in Done when).
+**Brief only (private):** the coordinator's private case and files, in the brief.
+### T528. The sweep's time limits follow the record (the queued "After T486", time half; record-based only)
+**Goal:** part ceilings are hand-set (`tools/sweep.ps1:374-453`: `$ceilings` `:386`, a11y per machine `:397-409`,
+features per machine `:433-434`, overrides `:447-451`, `Part-Ceiling` `:453`) and raised by hand when a part grows
+(wave 58: T497's and T515's features-sky, T507's features-routes); the ceiling chore wave 58 planned never ran.
+**The rule** (the critic's decision; no stall stop, no `stall` code): ceiling = min(2 x table, max(table, 1.5 x R)),
+R the largest counted time of the part's last three eligible runs on this machine label. The floor is the table
+(per-machine tables included, `-PartTimeout` for a part with none), so an empty record behaves as today and the
+two-humped parts (`check` in a fresh worktree, `update`, booting parts) are safe (C3); the cap keeps every hang
+bounded. **Counted seconds** (C1): elapsed less the time the deadline was moved (in-part reboots, the waits at
+`:1038` and `:1412-1415`, `:431`), not `steps.tsv`'s wall time. **The record** (C2): `sweep.ps1` writes it at each
+part's end (T486's `durations` exist only under `--prev`, which `verify-task.ps1` never passes); an untracked,
+append-only JSON-lines `sweep-times.local.json` at the main checkout's root, found through the git common dir as
+`machine.local.json` is (`:399-407`), `DYSTOPO_SWEEP_TIMES` overriding (the second checkout shares one through it);
+one line per part run: part, machine, counted seconds, commit, date. Eligible: exit 0, first attempt, not retried,
+no `-InjectHang`/`-InjectSlow`, same machine label, closing and verification sweeps alike. The window slides, never
+under the floor. **Not record-based:** `device-boot`, `bothunits`, `matrix`, and `device-tour` (products of runs or
+devices, C7); `-PartTimeouts` wins over all. **Stays fixed:** `-TimeoutS`, `$outsideTimeoutS`, `$releaseBuildS`,
+the reboot's 1500 s, adb's 60 s, `verify-task.ps1`'s own step limits (T520's 4200 s) and `-SweepCeilingMinutes` as
+the outer backstop (C4). `-TimesFile <path>` and `-NoRecord` so tests pin `ceilingS` with a fixture (C5). **Also (D58, at wave 58's close):**
+the `sky-agree` entry in `tools/sweep-known.json` ran `until: 58` (3.1 m against 3 m, finding
+`docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`); the next closing sweep reads it red:
+extend it to `until: 61` with the finding named, the coordinator's ruling (a tolerance case, not a product defect). The
+board's Later lines this task answers (T505's, T507's and T515's ceiling halves) are struck at the paste.
+**Owns:** `tools/sweep.ps1` (the ceilings block, the record's write, the two parameters), `tools/test_sweep_parts.py`,
+`tools/test_verify_task.py` (`:279-297`), `tools/test_two_maps.py` (its `Part` text-order assertion), a fixture
+file, `tools/sweep-known.json` (the `sky-agree` entry only), `.claude/skills/sweep/SKILL.md` (ceilings), `docs/reference/verifying-a-task.md`, `.gitignore` (the record),
+`tools/sweep.sh` if it passes ceilings; the queued entry (removed at the paste).
+**Interacts with:** T402's parked branch (`sweep.ps1`); every verification reads the ceilings (rebase only).
+**Done when:** `-ListParts` shows each part's `ceilingS` and `source` (record, table, cap, override); with a fixture
+record under the table the table shows, over the cap the cap shows; a part run past its table value but inside its
+record finishes ok (an `-InjectSlow` child printing a line every N s; its `steps.tsv` line quoted); an injected
+slow run is not recorded; `-Only server -InjectHang server` still ends at its ceiling; the ceilings on this PC
+listed per part before and after one real sweep writes the record; `check` green. Size 1.0, Opus, lane B.
+**Checks:** `{"checks":[{"name":"sweep-parts","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"verify-task","run":["python","-I","tools/test_verify_task.py"],"exit":0},{"name":"two-maps","run":["python","-I","tools/test_two_maps.py"],"exit":0},{"name":"hang","run":["powershell","-ExecutionPolicy","Bypass","-File","tools/sweep.ps1","-Only","server","-InjectHang","server","-PartTimeouts","server=30"],"exit":3}]}`
+
+### T529. Panorama: a peak's name slides off the edge instead of vanishing (the owner on v0.1.58-alpha, 2026-12-19)
+Critic review-2 folded (E1-E6).
+**Goal:** the owner, with two screenshots (a public range; names never committed): "When we scroll the marker for the
+peak off the screen the tag disappears. The scrolling the other way is very smooth ... on this side we can do a tiny
+scroll and get a big change with the full tag jumping on and off. Yeah I think we should change this in 59, unless the
+cost (phone resources) is too high." Sliding is the owner's choice (2026-12-19: "We definitely want them to slide.");
+no pin-to-edge design. **Cause** (E1): since T514 the Panorama's peak names are the place's layout filtered per frame:
+`PanoramaPlot.kt:191` passes `layout`, `PanoramaScene.kt:158` takes `layout.onLens(lens)`, and `SkyNames.kt:204-207`
+drops a name when `lens.mark(...)` is null (`LensView.kt:169`), so a name right of its mark vanishes whole the frame
+its triangle crosses the left edge. `HorizonLabels.place` serves only towns, flights and the devtool's no-layout path.
+**The fix:** `onLens` projects with `lens.project` (`LensView.kt:127`, on the view or past its edge) and keeps a name
+whose box at that mark (`Name.at(m, dp).box`, and its leader) still meets the view; the picked name's branch
+(`PanoramaScene.kt:164`) the same. Each name's offset is fixed in the layout, so no collision changes and no placement
+work is added; `HorizonLabels.kt` is untouched, so the round plot is unchanged by construction. Drawn and reported
+(E3): the triangle and leader slide out clipped like the name (the plot's canvas clips, checked); `GET /panorama`
+`names.shown` may list a mark outside the plot and such a name is not in `leftOut` as off the view
+(`PanoramaScene.kt:185`); a tap still picks it; a picked target off the view keeps its edge arrow (`OffView.kt`).
+**Out of scope** (E2): towns' and flights' names pop the same way through `place`/`placeAround` and their held paths
+(`PanoramaLayers.kt:162-164`, `:189-191`), but `place` moves a forced name inside `keepIn` (the pinned design the
+owner ruled out): a follow-up line in the report.
+**Owns:** `shared/.../horizon/SkyNames.kt`, `PanoramaScene.kt` (its KDoc `:28-29`, `:134`), `SkyNamesTest`,
+`PanoramaSceneTest`; `LensView.kt` only for a helper; `docs/reference/android-panorama-view.md` (The names),
+`docs/reference/android-debug-routes.md` (`/panorama`'s `shown`).
+**Interacts with:** none in the wave (ADR 0083's pass 2 edits `LensView.kt` later; T514/T515's density follow-ups in
+Later touch the same layout, not this filter).
+**Done when:** unit tests: a name whose mark is 1 px off the left edge is still shown, its box crossing the edge, at
+the same offset from its mark as on the view (as `SkyNamesTest:38` computes it); one a full box width off is gone; a
+name placed left of its mark leaving at the right; behind the viewer (`project` null) gone; the least zoom (`shownAt`)
+still applies. JSON (E5): `POST /panorama?drag=dx,0&steps=N` then `GET /panorama` at Rainier: one named peak is in
+`shown` at every step while its box meets the plot, its box moves by the same px as `markX`, absent after; both edges.
+Cost (E4): `sceneMs` (`last`, `max`, `builds`) and `frames.drawMsLast`/`drawMsMax` over a `drag=...&steps=N` gesture
+before and after. Screenshots at each step across both edges; one devtool `panorama` PNG on `rainier-park` with a mark
+just past an edge; `check` green. Size 0.3, Opus, lane B after T528.
+**Checks:** `{"checks":[]}` (all in Done when).
+
 ## Queued for later waves (unnumbered, by priority; not launched)
 
 The owner, 2026-12-07, when wave 56 became a second map-focused release: "Pushing back the settings redesign is fine but it remains high priority"; the fire map plan "we can just have it as an unnumbered future medium-high priority for a wave". Each entry is re-read against `main` before its wave launches.
 
-- **Wave 59, high, first (the owner, 2026-12-14: "earmark these fixes - even if they don't work out perfectly - for the next wave"; the owner's report on v0.1.57-alpha):** roads cut at a tile border stay apart in the routing graph, so a drive detoured 8 km on unpaved roads round the gap; join border cut points with a wider tolerance (finding `docs/findings/2026-12-14-roads-cut-at-a-tile-border-stay-apart.md`, Next). One implementer, Opus; breaks walk and bike on the same roads, so it lands before the weights below.
-- **Wave 59, high (the owner, 2026-12-14: "Yes, as planned"; earmarked as above):** bike and foot weights: trunk open where the country's default allows, busy-road charges cut, a Busy roads setting (Avoid, Balanced, Prefer), T484's tests on (`docs/ideas/2026-12-10-bike-routes-shut-out-of-trunk-roads.md`, its Plan). The owner's cases: a bike route twice the highway's length with about 3,000 m more climb, a walk five times as far with about 2,500 m more; both must lose to the highway. After the border fix.
 - **High, no wave guaranteed (the owner, 2026-12-15: "Mark these as high priority (no wave guaranteed for them)"; the owner's alpha 57 report):** the view location (ADR 0085, proposal `docs/design/proposals/0085-the-view-location.md` and its critic review). Unnumbered until a wave draws them; each is re-read against `main` first. In order: **step 0**, T510's `ViewPlace`/`ViewSource`/`ViewMark` renamed to `ViewLocation` in their own mechanical commit (or a fix-up on `task/T510` if it has not merged); **stage 1**, the model in `shared` (`Here` and `At`, the `Height` type, the pure resolver, `layersOff`), flights at a chosen point with the flight request path fixed so a changed poll centre does not poll outside the interval (a test and a measured `polls` count), the per-centre answered state and waiting line, the "Flights as of" line, `GET|POST /viewlocation`, `/agree` and `devtool viewlocation`; satellites stay off with their own reason on tap (ideas `2026-12-15-flights-at-a-chosen-point-and-a-view-location-you-control.md`, `2026-12-13-the-view-location-marked-on-the-map.md`); **stage 2**, the editable height (Ground, Above ground, Above sea level, In the air) in the Horizon and the Panorama together, so ADR 0077 holds (the Panorama sweeping low and aloft, a measured time cap); **stages 3 to 5**, a typed position and hop history, following an aircraft (`2026-11-20-the-view-from-that-plane.md`), a replayed track (its own proposal, after the one-clock proposal). The owner decides the "Flights as of" time basis (the phone's time with its zone is the stage 1 default), the height control's form and every new string (ADR 0031). **Amended 2026-12-18** (ADR 0085's Amendment, `docs/design/decisions/0085-following-and-the-place-line.md`, proposal 0086): stage 1 splits into P1a (the feed-neutral request rule with a time and a distance setting, the 429 holds and the header budget, section 7 of the sibling file, and the `polls` measurement, merged alone, 1.2; it also takes the `adsblol-live` registry corrections, the patch at `out/w58/scratch/p0086/sources-adsblol.patch` in the second checkout [no-check: scratch, regenerable]) and P1b (the model and flights at a chosen point, 1.0); stage 2 is P2a (the Panorama and Sky list at the height, measured, 1.0) and P2b (the height control, 1.0); stage 4 is following, moving with the target (the owner: "best to move with the aircraft"), as `Following(target = (kind, id))` so ships come later without rework: P3a (`shared`, after P2a, 0.8) and P3b (the ways in and the map mark, 0.7), after a ten-minute measure of a 10 s interval. The place line at a chosen point: no distance or direction from the phone, a coarse place, "Flights as of 14:05 UTC-7" (the owner, 2026-12-18). A chore: the feed's current request form, and a short-window 429 not called the day's limit.
-- **After T486 (the owner, 2026-12-11, "Split"), the time half:** ceilings that follow each part's recorded duration on the machine against a stall stop (critic objection 14, put to the owner in prose with the figures in hand), and a GPU mode with its full sweep; review: `out/w57/T486-review/review-1.md` on the second PC. The memory half (the stop on free RAM and commit headroom, a reboot between steps) is wave 58's T492.
 - **High (the owner, 2026-12-10: "Also high priority: the camera-behind-the-pano-mode first pass"):** the Panorama's camera mode, a proposal first (the owner chose option (a) of the idea's Question): proposal, critic and ADR cut it into passes, the first being the live camera preview under the overlay with the camera permission, then the take-picture button, then the compass wave (`docs/ideas/2026-12-02-panorama-camera-mode-with-a-take-picture-button.md`; ADR 0064 item 3; the zoom-to-camera-arc Plan reads the same lens field of view, `docs/ideas/2026-12-05-panorama-zoom-to-the-cameras-field-of-view.md`). ADR 0083 cut it into passes; wave 58 takes passes 0a, 1 and 0 (T494, T497, T500); the take-picture button and the compass wave stay queued here.
 - **Medium-high:** wildfire and smoke layers with weather, a first pass, online only like Flights (`docs/ideas/2026-12-07-weather-forecasts-and-weather-layers.md`, which holds the wildfire and smoke idea since 2026-12-11); earmarked for wave 57 until 2026-12-07.
 - **Medium-high (the owner, 2026-12-11: "Record all of these, medium-high priority"):** the brainstorm offer of 2026-12-11, untriaged: the ideas dated 2026-12-11 whose Source line names that offer (aerial imagery, the phone serving the map page, the drive on the car's screen; open with Dystopo, search in Settings, the trail's grade, the been-there index and a loop from here went into wave 58) and the altitude line's `Use:` on `docs/ideas/2026-10-30-pace-and-climb-zones-with-a-tone.md`. Triage writes their blocks before a wave draws them.
@@ -260,16 +521,16 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 - T502, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: the grade line sits in Trip details, folded by default, and Walk shows none (the folded summary could name the top grade); a restored route (`SessionRoute`) has no grades; short ungraded gaps split a stretch (Rognes T3 753 m + 1.08 km); a snapped end can name a sliver (5 m of T5); the bike mtb-grade idea (2026-12-16).
 - T503, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: `/settings/search` is not in `RequestChecks.uiRoutes` (no background 503); the `features` part's added time (about 35 s) unmeasured; `background-work`'s "(2) the graph dropped" red in features-routes seen a second time (T513's watch); features-routes' `alive` read "the app is not running" after an emulator reboot (the map was drawn; a pid lookup suspected, not proved); a verify worktree held by an unnamed process after its run (`dystopo-wt/T503-verify`, worktree-remove exit 4).
 - T504, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: out-and-back stubs at waypoints (snap to junctions or trim); the time target's first circle 2-3x long in mountains; accented names mangled in the devtool's Windows stdout (all route output); pass 2, the phone's entry.
-- T505, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: Dystopo lists itself in its own Share GPX sheet (EXTRA_EXCLUDE_COMPONENTS on the chooser); several files in one share (SEND_MULTIPLE) for a dem and outdoors pair; the features map half grows about 36 s against its ceiling; the open-with and horizon-down steps first run together in the post-wave sweep.
+- T505, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: Dystopo lists itself in its own Share GPX sheet (EXTRA_EXCLUDE_COMPONENTS on the chooser); several files in one share (SEND_MULTIPLE) for a dem and outdoors pair; ~~the features map half grows about 36 s against its ceiling~~ (T528); the open-with and horizon-down steps first run together in the post-wave sweep.
 - T506, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: the startup part judged against the default launch budget while naming the machine's (fix in the sweep's startup judging); a flight GPX with no activity reaches Mildred Point (GPS-altitude veto or activity on import); `BeenThereStore.start` resolves a File on the main thread (StrictMode DiskRead); map `BeenThereStore.kt`/`BeenThereRoutes.kt` in `sweep-parts.py`; an imported track is matched at the next return to the screen.
-- T507, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: features-routes ceiling (about 85 s longer); paradise-out-and-back reaches no summit (T506 thresholds); summits on the Statistics card; re-run a11y (navigation-offroute) and network on main.
+- T507, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: ~~features-routes ceiling (about 85 s longer)~~ (T528); paradise-out-and-back reaches no summit (T506 thresholds); summits on the Statistics card; re-run a11y (navigation-offroute) and network on main.
 - T508, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: a real-phone check of the restart timing after a kill (the emulator needed a network or screen change); the reboot case keeps the chain and its words (the job is not persisted); the scenario waits for done >= ~50 or a steady plan before Home, widens its Home window and scopes its dumpsys active filter to the job's Slot line; `verify-task -Mapped -Scenario` should boot an emulator for the scenario (or keep the sweep's) and run it after a red sweep; T506 posts its own notification and keeps raw job ids outside 0..Int.MAX_VALUE-1000 and off Int.MAX_VALUE-156; T502's `route-grade` reads `/areas/download/job`.
 - T509, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: `verify-task.ps1`'s startup judge ignores the machine label (about `:930-932`; read the sweep's `startup-budget.json` or `android-startup.py --which-budget`); the `tracking` stage over this PC's budget (253 ms against 193, before T509; T506's `BeenThereStore.start` the suspect); the other declared main-thread reads in byFrame (DystopoApp.onCreate:85, SpriteFiles, MainActivity.onCreate:82, ScaleBarSettings, Glyphs, LastFix, BeenThereStore.start:116); a rules line that `getFilesDir` and `getCacheDir` are a StrictMode read on main; `test_verify_task.py` fails when the worktree path holds a space (a verify brief passes `-WorktreeRoot`).
 - T510, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: re-add the a11y baseline entry `download-card-over:1.0` textOutside "z#" (or treat a readout node under a covering card as advisory), red in every a11y run until then; `POST /horizon?viewFrom=` 404s for online-sourced peaks such as Mount Rainier while `GET /horizon` lists them; `fixElapsedMs` reads a negative injected stamp as now (debug only); an a11y screen for the kept-place card; `/gnss/ui?open=0` keeps the place.
 - T511, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: the app's Updater classes ProtocolException as OTHER, so a truncated download is not retried and shows "did not work" at once; network's wave 57 0.0 MB stall is unexplained, its evidence files now saved; a11y's download-card-over:1.0 "z#" is flaky.
 - T512, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: record a sweep's `-First` and `-DiffArgs` in its `meta.json` so a rebuild is exact; `docs/reference/verifying-a-task.md` could say `-Task` and `-Out` are required and that a no-device run skips the device steps.
 - T514, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: Columbia Crest Normal 2.43 against today's 2.74 and More at Mont Blanc 3.38 against 4.8 (level tuning; only a 4 dp gap lifts Crest, at Mont Blanc's cost); `flights-card:1.0` skipped under load in a11y (rerun on a quiet host); rolled names may overlap by design (a relayout on a large roll); a town frame needs a pack with place points in reach (Rainier has none).
-- T515, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: three ideas and one finding still name the deleted 2026-12-02 names idea; More equals Normal at the Panorama's Paradise aim (density tuning); features-sky's ceiling with the new step; two-maps' T340:same-source flake (rerun at the closing sweep).
+- T515, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: three ideas and one finding still name the deleted 2026-12-02 names idea; More equals Normal at the Panorama's Paradise aim (density tuning); ~~features-sky's ceiling with the new step~~ (T528); two-maps' T340:same-source flake (rerun at the closing sweep).
 - T516, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: per-leg times for kept trips; the SyntaxWarning at `tools/android-ui.py` about :7643; under `-Only features-routes` the sweep starts no server; `verify-task.ps1` in a worktree has no release keystore, so `upgrade` and `update` go red with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` in every mapped verify that reaches them (point the worktree at the main checkout's keystore, or mark them not judged); `ndt_part_back`'s cold reopen is untested on a device (the lost process did not recur).
 - T517, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: the card's blue text buttons miss AA contrast (about 4.3 against 4.5; baselined, not fixed); the a11y tool needs the debug app in the foreground for a single-step rerun after route-screen.
 - T518, wave 58 (`docs/tasks/wave-58.md`): Follow-ups: a route fit during landscape navigation ignores the card's side (`FitPadding` uses the top chrome only); the warning card's top still reads the navigation card's rectangle across its span; tablet landscape is covered by the unit rule only; `features-sky` `horizonflights` and `first-run` `download` went red in its verify, unrelated to the diff: rerun them in the closing sweep and add a known entry if either repeats on main.
