@@ -26,7 +26,11 @@ installed copy and are never edited for a base change (`SKILL.md`, "The two copi
    after `cd hatchery &&`.
 7. The commit, by the committing agent of the base's policy, with `git -C hatchery commit`. The
    message names no workshop and no downstream project outside a landing or filing line
-   (`pull-from-downstream` skill, `land.md`). The workshop's own files of the change (the idea's
+   (`pull-from-downstream` skill, `land.md`). A commit that takes a project's carried-back change
+   another way than its landing (the change rebuilt, or answered within a wider fix) carries the
+   landing's line in its body, `Carry-back: <repo> carry-back/<slug> at <sha40>`, the sha the
+   departure row's cell names written out whole, so the project's update finds it
+   (`update-from-hatchery` skill, its conflicts step, "A landed row"). The workshop's own files of the change (the idea's
    deletion, a proposal, a workshop record) are committed in the workshop.
 8. One review of the base's unpushed commit and of the workshop's (`one-review` agreement section):
    one reviewer, both ranges, the base's handoff back at its fixed text.

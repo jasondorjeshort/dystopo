@@ -38,7 +38,11 @@ out=$(while IFS=$'\t' read -r k e d r; do
   for f in "$d"/docs/design/decisions/*.md; do
     [ -f "$f" ] && grep -qE "$B" "$f" || continue
     grep -E "^\|" "$f" | grep -oE "carry-back/[a-z0-9-]+ at [0-9a-f]{7,40}" | while read -r cell; do
-      hit=$(git -C hatchery log main --format="%H %s" --grep="$cell" | grep -E "^[0-9a-f]{40} Carry-back( declined)?:" | head -1)
+      hit=$(git -C hatchery log main --format='%x01%H %s%n%b' --grep="$cell" | C="$cell" awk '
+        BEGIN { split(ENVIRON["C"], c, " ") }
+        index($0, "\001") == 1 { h = substr($0, 2, 40); if (substr($0, 43) ~ /^Carry-back( declined)?:/) { print substr($0, 2); exit } next }
+        { sub(/[ \t\r]+$/, ""); n = split($0, w, " ") }
+        n == 5 && w[1] == "Carry-back:" && w[3] == c[1] && w[4] == "at" && index(w[5], c[3]) == 1 && length(w[5]) == 40 && w[5] ~ /^[0-9a-f]+$/ { print h " Carry-back: (body)"; exit }')
       case "$hit" in
         *" Carry-back declined:"*) s=declined ;;
         *" Carry-back:"*) s="landed ${hit:0:7}" ;;
@@ -82,7 +86,10 @@ counts under `not read` on both count lines.
   row, and nothing else is ever removed; a kept one stays until the machine clears its temporary
   files.
 - `carry-back:` lines classify every `Carry-back` cell of the form `carry-back/<slug> at <sha7>` by
-  the base's `main` (`git -C hatchery log main`); the coordinator puts each pending one in the
+  the base's `main` (`git -C hatchery log main`), newest commit first: `landed <sha7>` for a commit
+  whose subject starts `Carry-back:`, or whose body holds the whole line `Carry-back: <repo>
+  carry-back/<slug> at <sha40>` for that cell (a change answered another way, `workshop` skill,
+  `change.md` step 7); `declined` for a subject starting `Carry-back declined:`. The coordinator puts each pending one in the
   handoff's Next as a landing brief (`land.md`). A repository reached through two checkouts (two
   clones, or a clone and its URL) prints its cells once for each.
 - `base-idea:` lines are the live files titled `For the base: ` (ADR 0028), read with the base's

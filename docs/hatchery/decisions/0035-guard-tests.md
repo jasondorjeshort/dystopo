@@ -256,8 +256,8 @@ A diagnostic, not a promised surface: its fields may change with any update.
   been written to stdout. A failed write is dropped: it changes no decision and no exit code.
 - The guard, on every deny, exactly these fields: `t` (ISO 8601, UTC), `hook` (`git-guard`), `rule`
   (number), `test` (which test refused: for rule 19 `hidden`, `value`, `group`, `alone`, `as-if`
-  with `as` the rule or `destructive`, and `held` when read as a shell, `argument`, `subcommand`,
-  `depth`, `readings`; for rule 20 `shared` with `why`, `hits` with `classes` (a count per class),
+  with `as` the rule or `destructive`, and `held` when read as a shell, `argument`, `split`,
+  `subcommand`, `alias`, `env`, `depth`, `readings`; for rule 20 `shared` with `why`, `hits` with `classes` (a count per class),
   `error`), `sub` (the git subcommand the rule judged, where it is seen; for a shared line, the
   company's, where it is git by name; a word that is not a known git subcommand, a path or an
   address in its place, is logged as `other`), `caller` (the agent type, or `main`), `dialect`,

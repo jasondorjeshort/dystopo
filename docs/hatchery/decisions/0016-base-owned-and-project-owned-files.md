@@ -1,7 +1,12 @@
 # 0016. Base-owned and project-owned files: an update touches nothing the project wrote
 
 Date: 2026-10-17
-Status: accepted, superseded in part by 0030 and 0031
+Status: accepted, superseded in part by 0030, 0031 and 0040
+
+Superseded in part by 0040 (`0040-rowed-conflict-is-folded.md`), 2026-12-17: a conflict on a path
+with a departure row is folded, each conflict hunk settled by hand by the rows that own its lines,
+never by the project's whole file (item 2's rowed clause; item 6's "the project wins on a rowed
+path"); the siblings' rowed forms go with it. The rest of the update stands.
 
 Superseded in part by 0031 (`0031-template-and-workshop.md`), 2026-12-05: `decant` no longer empties
 `docs/design/decisions/` to its README (the migration sibling's line on its step 9); the template's

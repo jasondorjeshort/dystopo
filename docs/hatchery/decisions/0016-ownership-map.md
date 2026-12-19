@@ -5,6 +5,11 @@ and 7 that the helper carries. Implementation spec; the ADR is the decision. Nod
 (ADR 0013, group `F`). Corrected 2026-10-17 for the independent review (S1, S3, M2, M3, M8) and
 the coder's findings (empty diff, binaries, O5).
 
+Superseded in part by 0040 (`0040-rowed-conflict-is-folded.md`), 2026-12-17: in The departure
+table, the rowed forms at a conflict (`git checkout HEAD -- <path>`; `git show HEAD:<old> > <new>`
+for a rename) give way to the fold; the helper gains `--fold <path>`, specified in that record. The
+table, the other flags and group `O`'s cases stand.
+
 ## The file
 
 `.claude/hooks/ownership.json`, base-owned, shipped by Hatchery and read from the base commit the

@@ -3,7 +3,7 @@
 Date: 2026-10-21
 Status: accepted
 
-Hatchery base: ec46b5151c82484d5e8d2dbed6d0482287533754 (living line, bumped by update-from-hatchery; last 2026-12-16)
+Hatchery base: cafcf1fc48072336272f77a8cffd609c5bdacda8 (living line, bumped by update-from-hatchery; last 2026-12-19)
 Mechanism: Hatchery ADR 0016 (update by patch over the base-owned set, read from `.claude/hooks/ownership.json` at the base commit), its ADR 0019 (the carry-back channel), and for the adoption itself ADR 0020 here and Hatchery ADR 0004.
 
 Record: T120 (PR #7) and T121 (PR #9) in `docs/TASKS.md` and their 2026-10-21 entries in the
@@ -92,16 +92,17 @@ A living table: one row per base-owned path this project edits and per agreement
 replaces. The project wins on a rowed path until Hatchery has the change; then base wins and the row
 goes. Carry-back is an idea file in Hatchery, the Hatchery commit or ADR that took the change, or
 `none`. Carried forward from ADR 0037 as it stood after T121 (T117's rows had gone in T121). Sent
-2026-10-23 through the `carry-back` skill, awaiting Hatchery's landing: CB1's skip and the handoff
-skill's no-process-ids rule; the ownership map's project-side list became a request for Hatchery's
+2026-10-23 through the `carry-back` skill, awaiting Hatchery's landing: the handoff skill's
+no-process-ids rule; the ownership map's project-side list became a request for Hatchery's
 queue instead (its row). Closed by the update of 2026-11-25: the two PV rows (Hatchery ADR 0020) and
 the `triage` row (landed there as b43ff36, in the shape of Hatchery ADR 0026). Closed by the update
 of 2026-12-05 (run once with `--exclude '.claude/rules/README.md'`): the `rules-format.md` row, as
-Hatchery ADR 0030 item 10 moved that README to `docs/hatchery/reference/claude-rules.md`.
+Hatchery ADR 0030 item 10 moved that README to `docs/hatchery/reference/claude-rules.md`. Closed by
+the update of 2026-12-18: the `test-hooks.js` (CB1) row, as Hatchery 92c4e0f has CB1 skip by the
+`adr` skill's two-part test (its case CB1b).
 
 | Path | Reason | Carry-back |
 |---|---|---|
-| `.claude/hooks/test-hooks.js` (CB1) | the carry-back identity check skips a tree with a `Hatchery base:` line, the `adr` skill's test for a project, as well as one with a `hatchery` remote: its history carries GitHub's web-merge committer and two early commits authored as Claude, which the scan never re-reads (T121) | `carry-back/test-hooks-cb1-skip` at a692465 (sent 2026-10-23: CB1's skip uses the `adr` skill's two-part test, cases CB2 and CB3, the hook spec's CB paragraph) |
 | `.claude/hooks/test-hooks.js` (GE22) | the long `--exec` spelling refused under this project's own `policy.json`, from a subagent and from the main session (T121) | none (the base's GE cases cover the same parse) |
 | `.claude/hooks/test-hooks.js` (GE23) | a push and a lease-push of `carry-back/x` allowed and of `feature/x` refused under the `git` section of this project's own `policy.json` (T129) | none (the base's GP cases cover the branch patterns) |
 | `.claude/hooks/policy.json` (`git.push`) | excluded from updates, so a project file, but rowed for the carry-back channel: `git.push.branches` and `forceWithLease` name `carry-back/*` beside `task/*`, which the `carry-back` skill's Send needs (step 6) (T129) | none: the base default allows every branch, so there is nothing to carry back |
