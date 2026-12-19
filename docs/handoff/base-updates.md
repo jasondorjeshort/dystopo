@@ -15,4 +15,3 @@ Waiting: the ideas titled `For the base:` kept here
 1. The guard's level: the owner chose strict (2026-12-19), written in 6de54ac2; the role keys kept; the project's `policy.js` applies it.
 2. The owner's to delete: the remote branch `carry-back/test-hooks-cb1-skip` (landed in the base).
 3. Carried from the update of 639bed16: `UpdateFeedTest.kt:107`'s URL password, brief/chore.md "step 10", `tools/test_verify_task.py` failing in a checkout path with a space, and carrying back `verifier.md`'s PowerShell-tool line (5bd780d8) if the base's brief has it.
-4. The skill's step 11 offer (the brainstorm, base and workflow groups), with wave 58's.

@@ -16,7 +16,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 
 ## Next
 
-1. The brainstorm offer (release and base groups), then plan wave 59 (`wave` skill, Plan and launch). Due there: a ruling on the sky-agree known entry (`tools/sweep-known.json`, until wave 58; finding `2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom`); the board's Later (wave 58's follow-ups); the weather and winter waves the owner delayed on 2026-12-13.
+1. Plan wave 59 (the brainstorm offer and rest review were made 2026-12-19, 3701fb69 and 32b7b974; a peer session in the main checkout is drafting it, `out/w59/plan.md` there, from T524) (`wave` skill, Plan and launch). Due there: a ruling on the sky-agree known entry (`tools/sweep-known.json`, until wave 58; finding `2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom`); the board's Later (wave 58's follow-ups); the weather and winter waves the owner delayed on 2026-12-13.
 2. **Triage (the scan)**: an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083. The brainstorm ideas of 9ec13bcf (four, untriaged).
 3. Later: the SyntaxWarning at `tools/android-ui.py` about line 7655; the stash entry `adr0083` (the owner's to drop); the first PC's chores in the handoff at d0d3487a (Next 6); the stale remote branches `origin/task/T402` and `origin/task/T412`; held verify worktrees `dystopo-wt/T502-verify`, `T503-verify`, `T508-verify` (exit 4).
 
