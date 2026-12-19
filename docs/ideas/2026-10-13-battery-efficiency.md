@@ -10,6 +10,8 @@ Came up again: 2026-12-02, the owner: "I'm really concerned with escalating batt
 
 Decided 2026-12-02, the owner by multiple choice: "Measure first": one task measures what uses power offline (sky-view rebuilds, GPS rate, map redraws, the cache walk) on the emulator and from a diagnostic report, before any power-mode setting.
 
+New: 2026-12-18, coordinator (claude-opus-5-5), the owner asked for a brainstorm and recorded it: will the battery last? The app compares the drain rate measured so far with the time left to the trip's back-by time and warns when the phone will die before the plan ends; it uses the measured rate and adds no power mode, so it fits "Measure first".
+
 Battery use seems fine today. The doctrine is to keep it as low as possible, especially for long
 offline days and week-long hikes or road trips. Method: measure and iterate in a test mode. Plus a
 low-battery mode, switched on automatically when offline or under a battery threshold, or by hand.
