@@ -121,6 +121,7 @@ field), `RemoteRouter.kt`, serverlib `RouteRoutes.kt`, `docs/SERVER.md`, `RouteC
 route debug field shows the value and a changed plan on a public case; T503's search finds the row; a11y at 1.0 and
 2.0; the row's screenshot and its strings in the report; `route --busy avoid|prefer` on `rainier-park` quoted;
 `check` green, steps run with `--check-first`. Size 0.8, Opus, lane A after T525.
+**Status:** merged 2026-12-19 (a096de98); a runner and a judge, FIX on a `routes` red not reproduced in four solo runs (two on main, two on the branch), then MERGE WITH NOTES. Follow-ups: the `routes` part records which graph each route used (pack, shipped or built, area or disc) and a red `routes` keeps `routes.json`, `ui/routes` and logcat (the one-off's graph source is unknown); a vertex near a partition corner seen by three partitions may join differently from the one pass (theoretical, KDoc notes it); the live server's shipped graphs rebuild after T525 (chore).
 
 ### T527. Hotfix: panning with no pack under the view starts hundreds of threads (issues #36, #37, #38; the owner's crash on v0.1.57-alpha)
 Critic review-2 folded (D1-D12, X3).

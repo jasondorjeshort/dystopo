@@ -2,6 +2,12 @@
 
 One line per merged task, newest first, grouped by release (the Phase 0 log in [docs/PLANNING.md](docs/PLANNING.md) has the measurements and findings behind each line; task goals are in [docs/TASKS.md](docs/TASKS.md)). Releases are tag-driven drafts published by hand after verification (CLAUDE.md › Publishing); alphas ship on GitHub Releases.
 
+## Unreleased
+
+### 2026-12-19
+
+- T524: Roads cut at a tile border join (finding 2026-12-14; the owner's report on v0.1.57-alpha)
+
 ## v0.1.58-alpha (2026-12-19)
 
 ### 2026-12-19
