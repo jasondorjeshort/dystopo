@@ -134,7 +134,8 @@ object TerrainSource : LocationSource {
     private fun init() {
         if (started) return
         started = true
-        // Off the caller's thread: [Tracking] starts this source from its constructor, and [update] asks it whether it records.
+        // Off the caller's thread: [Tracking] starts this source on its own thread (T522: posted from its constructor), and
+        // [update] asks it whether it records.
         CoroutineScope(Dispatchers.Default).launch { Foreground.flow.collect { update() } }
     }
 
