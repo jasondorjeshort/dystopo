@@ -16,6 +16,12 @@ Amended by [0028](0028-brainstorm-after-update.md), 2026-11-25, by additions onl
 without a diff (item 1) is, in the sibling, an idea titled `For the base: `; the `triage` step of
 item 4 lists those too, and Hatchery's filing commit carries a `Base-idea:` line. Every item below
 stands.
+Amended 2026-12-18, by additions only, in items 4 and 5.7: a base commit that takes a carried-back
+change other than by its landing carries the landing's `Carry-back:` body line, which the queue
+(item 4) reads as `landed <sha7>` beside the `Carry-back:` subject and the update's lookup finds;
+where the lookup finds no commit the update reads the range before keeping the row; and a
+landed row on a project-owned path is deleted with the path left as the project has it, under a
+`Left for this project:` line. Every item stands.
 
 Record: proposal `../proposals/0019-carry-back-channel.md` (recommendation E, changed from B after
 the critic; every objection answered in its last section) and `../proposals/0019-critic-review.md`

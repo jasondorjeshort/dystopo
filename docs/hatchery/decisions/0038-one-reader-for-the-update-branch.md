@@ -17,8 +17,9 @@ subject is neither an update's nor the wave's `WIP:` form and that neither `--me
 origin's remote-tracking refs nor any other local branch holds, the cut point amended or reworded
 since; its `why` is `cut point` and the owner's line reads `(its cut point is no longer in <ref>)`.
 `--fields` prints eight lines, the eighth the `why`, so a reader of the first seven reads as before.
-The status pass names that why on its `stale` line, and refuses a cut at an unpushed `WIP:` tip
-(the companion's section 4). No promised surface changes. Every other item stands.
+The status pass names that why on its `stale` line, and refuses a cut at an unpushed `WIP:` or
+`Update from Hatchery` tip (the companion's section 4): the test takes every update's commit for a
+wave's, so it cannot see a project's own one amended away under the cut. No promised surface changes. Every other item stands.
 
 ## Context
 

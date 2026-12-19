@@ -17,6 +17,8 @@ script the range changes are launched one after another. The rest stands.
 
 Amended 2026-12-18, with ADR 0038's amendment line: section 4 gains the row for an unpushed `WIP:`
 tip, after `level`; section 6's `stale` gains its second cause, the cut point, as 0038 records it.
+Section 4's row also refuses an unpushed tip whose subject starts `Update from Hatchery` (the
+project's own update, which the cut-point test cannot see amended away, or a merged wave's).
 
 ## 1. The split
 
@@ -171,6 +173,7 @@ Then the resolver with `CLONE=0`, and per row the first of these that applies:
 | a branch `hatchery-update` exists | section 6's line | section 6 |
 | its base line at `<T>` is `<sha>` | `level` | nobody |
 | `<T>` is the local tip, ahead of a set `origin/<Branch>`, its subject starting `WIP:` | `not prepared: <Branch>'s tip is an unpushed WIP: commit; its own session` | that project's session |
+| the same, its subject starting `Update from Hatchery`: an unpushed update commit, the project's own or a merged wave's | `not prepared: <Branch>'s tip is an unpushed Update from Hatchery commit; its own session` | that project's session |
 | otherwise, a place for a worktree exists (section 5) | `behind <FROM7>..<sha7> (<n> commits)` | a wave |
 | otherwise | `not prepared: no place its checkout or its parent would not list as untracked; the owner` | the owner |
 

@@ -92,7 +92,8 @@ const isAncestor = (repo, a, b) => !!a && !!b && git(repo, 'merge-base', '--is-a
 // a deleted remote branch hides its commits here until the owner prunes), nor any local branch
 // but this one (so a HEAD off <Branch> does not read <Branch>'s own commit as gone), whose subject
 // is neither an update's nor the wave's WIP form. Such a commit is one the checkout amended or
-// reworded after the cut.
+// reworded after the cut. Every update's commit is taken for a wave's, so a project's own update
+// commit amended away under the cut is not seen; the status pass refuses a cut at an unpushed one.
 function cutGone(dir, tip, into) {
   const r = git(dir, 'log', '--format=%s', tip, '--not', into, '--remotes=origin', `--exclude=${BRANCH}`, '--branches');
   if (r.code !== 0) fail(`git log ${tip} --not ${into} --remotes=origin --branches failed in ${dir}`);

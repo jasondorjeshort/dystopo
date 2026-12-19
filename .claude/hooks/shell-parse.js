@@ -28,7 +28,13 @@
 //             a Bash brace group, a PowerShell brace or script block, or a substitution), unsure (per
 //             word index, true for a Bash word written with $'...' or $"...", whose value this reader
 //             does not decode as Bash does). The last four are read by git-guard's tests 2(d) and 2(e)
-//             alone (ADR 0039, contract sections 2(d) and 2(e)). inSubst: it stands inside a
+//             alone (ADR 0039, contract sections 2(d) and 2(e)). split (per word index, true for a
+//             word the shell may turn into several words: in Bash an expansion outside quotes, $X,
+//             ${X}, $(...), backticks or a brace expansion, or "$@" and "${a[@]}" inside them; in
+//             PowerShell a variable other than $env:NAME, or $(...), outside quotes, which may hold
+//             an array, or a splat).
+//             raw (per word index, the word's source text, quotes and escapes kept: git-guard writes
+//             an alias's expansion from it). inSubst: it stands inside a
 //             substitution ($(...), backticks, <(...) or one inside ${...}; in PowerShell also a
 //             called group), at any depth; read by git-guard's directory walk and test 2(c).
 //   bareRedirect  true when the text holds a redirection with no command word (> new.txt;), which
@@ -101,12 +107,13 @@ function expandable(src, start, dialect, out, stopAtQuote) {
   let v = '';
   let i = start;
   let opaque = false;
+  let split = false; // Bash "$@", "${@...}" or "${a[@]...}": one word per element, quotes or not
   const subs = [];
   while (i < src.length) {
     const ch = src[i];
     if (stopAtQuote && ch === '"') {
       if (ps && src[i + 1] === '"') { v += '"'; i += 2; continue; }
-      return { value: v, end: i + 1, opaque, subs };
+      return { value: v, end: i + 1, opaque, subs, split };
     }
     if (!ps && ch === '\\' && i + 1 < src.length) {
       const n = src[i + 1];
@@ -128,9 +135,10 @@ function expandable(src, start, dialect, out, stopAtQuote) {
       v += SUBST; opaque = true; i = j + 1; continue;
     }
     if (ch === '$' && VAR_START[dialect].test(src[i + 1] || '')) opaque = true;
+    if (!ps && ch === '$' && (src[i + 1] === '@' || (src[i + 1] === '{' && /^\{!?[A-Za-z_0-9@]*(\[@\]|@)/.test(src.slice(i + 1, i + 80))))) split = true;
     v += ch; i++;
   }
-  return { value: v, end: src.length, opaque, subs };
+  return { value: v, end: src.length, opaque, subs, split };
 }
 
 // nested: the text is a substitution's body (every command in it is nested).
@@ -163,6 +171,8 @@ function lex(src, dialect, out, nested) {
   let after = null; // the operator that ends the command being ended
   let unsure = false; // the current word holds $'...' or $"..." (Bash)
   let whole = null; // { i, lit }: the current word so far is the one quoted string at data index i
+  let spl = false; // the current word may split into several (split)
+  let wstart = 0; // where the current word starts in src (raw)
 
   const flush = () => {
     if (word === null) return;
@@ -181,6 +191,8 @@ function lex(src, dialect, out, nested) {
       if (subs.length > 0) (cur.subs = cur.subs || [])[cur.words.length] = subs;
       if (unsure) (cur.unsure = cur.unsure || [])[cur.words.length] = true;
       if (whole) (out.dataOf = out.dataOf || [])[whole.i] = { cmd: cur, k: cur.words.length, lit: whole.lit };
+      if (spl || (!ps && BRACE_EXPANSION.test(bare))) (cur.split = cur.split || [])[cur.words.length] = true;
+      (cur.raw = cur.raw || [])[cur.words.length] = src.slice(wstart, i);
       // A word with an escaped blank is one word here, and a command line to a shell handed it.
       if (escWs) out.data.push(w);
       cur.words.push(w);
@@ -193,6 +205,7 @@ function lex(src, dialect, out, nested) {
     escWs = false;
     unsure = false;
     whole = null;
+    spl = false;
   };
   const end = (at) => {
     flush();
@@ -221,7 +234,7 @@ function lex(src, dialect, out, nested) {
     cur = fresh();
     if (at !== null) start = at;
   };
-  const add = (s) => { word = (word === null ? '' : word) + s; whole = null; };
+  const add = (s) => { if (word === null) wstart = i; word = (word === null ? '' : word) + s; whole = null; };
   // After a quoted string is added: the word is that string alone when it started there.
   const quotedWord = (started, lit) => { if (started) whole = { i: out.data.length - 1, lit }; };
 
@@ -281,20 +294,20 @@ function lex(src, dialect, out, nested) {
     if (ch === '"') {
       const r = expandable(src, i + 1, dialect, out, true);
       const started = word === null;
-      add(r.value); out.data.push(r.value); quoted = true; opq = opq || r.opaque; subs.push(...r.subs); i = r.end; quotedWord(started, false); continue;
+      add(r.value); out.data.push(r.value); quoted = true; opq = opq || r.opaque; spl = spl || r.split; subs.push(...r.subs); i = r.end; quotedWord(started, false); continue;
     }
     if (ch === '$' && src[i + 1] === '(') {
       const j = matchClose(src, i + 1, dialect);
       lex(src.slice(i + 2, j), dialect, out, true);
       subs.push(src.slice(i + 2, j));
-      add(SUBST); opq = true; i = j + 1; continue;
+      add(SUBST); opq = true; spl = true; i = j + 1; continue;
     }
     if (!ps && ch === '`') {
       let j = i + 1;
       while (j < n && src[j] !== '`') j += src[j] === '\\' ? 2 : 1;
       lex(src.slice(i + 1, j), dialect, out, true);
       subs.push(src.slice(i + 1, j));
-      add(SUBST); opq = true; i = j + 1; continue;
+      add(SUBST); opq = true; spl = true; i = j + 1; continue;
     }
     if (!ps && ch === '$' && src[i + 1] === '{') {
       const j = matchClose(src, i + 1, dialect);
@@ -312,7 +325,7 @@ function lex(src, dialect, out, nested) {
         lex(subs[subs.length - 1], dialect, out, true);
         k = e;
       }
-      add(src.slice(i, j + 1)); opq = true; i = j + 1; continue;
+      add(src.slice(i, j + 1)); opq = true; spl = true; i = j + 1; continue;
     }
     if (!ps && (ch === '<' || ch === '>') && src[i + 1] === '(') {
       const j = matchClose(src, i + 1, dialect);
@@ -339,7 +352,7 @@ function lex(src, dialect, out, nested) {
       const inner = src.slice(i + 1, j).trim();
       if (/^(\$[\w:.[\]{}]+|'[^']*'|"[^"$`]*"|[\w./\\:-]+)$/.test(inner)) { skip.add(j); i++; continue; }
       lex(inner, dialect, out, true);
-      add(SUBST); opq = true; quoted = true;
+      add(SUBST); opq = true; spl = true; quoted = true;
       group = group === null ? inner : `${group} ${inner}`;
       i = j + 1;
       continue;
@@ -386,9 +399,10 @@ function lex(src, dialect, out, nested) {
       start = i;
       continue;
     }
-    if (ch === '$' && VAR_START[dialect].test(src[i + 1] || '')) opq = true;
+    // A PowerShell environment variable is always one string: it does not split.
+    if (ch === '$' && VAR_START[dialect].test(src[i + 1] || '')) { opq = true; if (!(ps && /^\$\{?env:/i.test(src.slice(i, i + 6)))) spl = true; }
     if (!ps && ch === '$' && src[i + 1] === '"') unsure = true; // a locale string, read here as $ and the text
-    if (ps && ch === '@' && word === null && /[A-Za-z_]/.test(src[i + 1] || '')) opq = true; // splatting
+    if (ps && ch === '@' && word === null && /[A-Za-z_]/.test(src[i + 1] || '')) { opq = true; spl = true; } // splatting
     add(ch); bare += ch; i++;
   }
   end(null);

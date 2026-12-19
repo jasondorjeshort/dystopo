@@ -102,7 +102,8 @@ while IFS=$'\t' read -r -u 3 k e d r; do
     continue
   fi
   if [ "$FS" = "$S" ]; then echo "$L level$nf"; a=$((a + 1)); continue; fi
-  [ -n "$oh" ] && [ "$T" != "$oh" ] && [[ $(git -C "$d" log -1 --format=%s "$T") == WIP:* ]] && { echo "$L not prepared: $Br's tip is an unpushed WIP: commit; its own session$nf"; x=$((x + 1)); continue; }
+  tk=""; [ -n "$oh" ] && [ "$T" != "$oh" ] && case $(git -C "$d" log -1 --format=%s "$T") in WIP:*) tk='WIP:' ;; 'Update from Hatchery'*) tk='Update from Hatchery' ;; esac
+  [ -n "$tk" ] && { echo "$L not prepared: $Br's tip is an unpushed $tk commit; its own session$nf"; x=$((x + 1)); continue; }
   if git -C "$d" check-ignore -q .claude/worktrees/x; then pl="$d/.claude/worktrees/hatchery-update"
   else pr=${r%/*}; pl="$d-wt/hatchery-update"
     git -C "$pr" rev-parse --show-toplevel >/dev/null 2>&1 && ! git -C "$pr" check-ignore -q "${r##*/}-wt/hatchery-update" && pl=""
@@ -129,6 +130,7 @@ The report carries every line. Per project, the first that applies:
 | a line of "A branch already there" | a branch `hatchery-update` exists | that section |
 | `level` | its base line at `<T>` is `<sha>` | nobody |
 | `not prepared: <Branch>'s tip is an unpushed WIP: commit; its own session` | `<T>` is the local tip, ahead of a set `origin/<Branch>`, and its subject starts `WIP:`: a commit its session may still amend, which a cut there would leave under the update | that project's session |
+| `not prepared: <Branch>'s tip is an unpushed Update from Hatchery commit; its own session` | the same, its subject starting `Update from Hatchery`: an unpushed update commit, the project's own (which its review may amend) or a merged wave's; the reader takes every commit of that subject for a wave's, so a cut there would still read `prepared` once it was amended away | that project's session |
 | `behind <FROM7>..<sha7> (<n> commits)` | a place for a worktree exists (section "A wave") | a wave |
 | `not prepared: no place its checkout or its parent would not list as untracked; the owner` | otherwise | the owner |
 
@@ -164,9 +166,14 @@ read`, the resolver's `bad` rows; a `merged` or `stale` line is in none of them.
    - The departure rows on paths the incoming range touches; its open worktrees.
    - The gate's two facts (the update's gate step): whether the range changes a script, `git -C
      hatchery diff --name-only <FROM> <sha> -- '.claude/*.js' .claude/hooks/git`; and the scripts
-     that differ from the base's, each path that `git -C <dir> ls-tree -r <T> -- .claude` and `git
-     -C hatchery ls-tree -r <sha> -- .claude` both list, a `.js` file or one under
-     `.claude/hooks/git/`, with a different blob.
+     that will still differ from the base's after the apply, a script being a `.js` file under
+     `.claude/` or one under `.claude/hooks/git/`: each script `git -C hatchery ls-tree -r <sha>
+     -- .claude` lists that has a departure row or matches the project's `update.exclude` (its
+     policy at `<T>`), and each one that `git -C <dir> ls-tree -r <T> -- .claude` and `git -C
+     hatchery ls-tree -r <FROM> -- .claude` both list with a different blob (the project's own
+     edit). A script that differs at
+     `<T>` from the base's at `<sha>` only because the project is behind is not listed: the apply
+     brings the base's.
    - The rules of its `CLAUDE.md` that bind whoever runs its commands.
    - The files to open by name, since outside the session's root nothing loads by itself:
      `CLAUDE.md`, the target of each `@` line, each `.claude/project/*.md`, each
@@ -199,7 +206,9 @@ names. `stale` asks only for a branch whose tip is the update's own commit (a `W
 `stopped` first), since a deletion offered for a branch holding another hand's commits would discard
 them under a reason that does not name them. The cut-point row comes before `prepared`: merging such
 a branch takes back the commit the checkout amended away, with no conflict where a review fix
-restored a line.
+restored a line. The row takes every commit whose subject starts `Update from Hatchery` for a
+wave's, so it cannot see a project's own update commit amended away under the cut; the status pass
+refuses that cut instead (its unpushed `Update from Hatchery` line).
 
 A date is the tip commit's, or the message file's. A `staged`, `stopped` or `in progress` line
 older than seven days goes under the workshop handoff's Waiting on user. Every line that asks the
@@ -220,14 +229,16 @@ case, markers in a script every tree holds) stops the wave and becomes an idea i
 that project's branch takes the fix at the next wave. Then the rest, one agent each, together,
 except that projects whose gate will fire are launched one after another: each runs the update's
 harness, the heaviest process an update starts (ADR 0040, item 8). The gate will fire when the
-range changes a script and the fact sheet lists a script that differs from the base's. After the
-first, one project's stop never stops another. Nothing is rolled back; an interrupted wave resumes
-from a new status pass. The first wave's report also says, per project, whether any call was
-refused or asked. A project inside a workspace folder that is itself downstream is prepared in the
-same wave as the folder, or before it: a workspace on ADR 0039 sends a refused push of the nested
-project to the judge, whose form the nested project's older scan cannot print. The downstream list's
-nesting (the `holds <n> repositories` line) says which project is nested; when the nested project is
-not in the wave or cannot be prepared, the folder waits and the report says why.
+range changes a script and the fact sheet lists a script that will still differ from the base's
+after the apply (a departure row, an exclude or the project's own edit); a project that is only
+behind does not fire it. After the first, one project's stop never stops another. Nothing is
+rolled back; an interrupted wave resumes from a new status pass. The first wave's report also
+says, per project, whether any call was refused or asked. A project inside a workspace folder that
+is itself downstream is prepared in the same wave as the folder, or before it: a workspace on ADR
+0039 sends a refused push of the nested project to the judge, whose form the nested project's
+older scan cannot print. The downstream list's nesting (the `holds <n> repositories` line) says
+which project is nested; when the nested project is not in the wave or cannot be prepared, the
+folder waits and the report says why.
 
 Where the worktree goes, asked of git and not assumed: `<dir>/.claude/worktrees/hatchery-update`
 when `git -C <dir> check-ignore -q .claude/worktrees/x` passes; else `<dir>-wt/hatchery-update`
@@ -254,7 +265,12 @@ Per project:
    or the base's file, an `AA` collision, a replacement section to update or drop, a conflict that
    fits no rule), the agent stops there or, where the update can go on, records `Left for this
    project: <what>`. A kept hunk whose base side and row cannot both stand is left and named,
-   never taken. It never edits the owner's four lists.
+   never taken; one left in a script stops the update at its gate step with the update's `gate:
+   harness not run: a left hunk in <path> is expected to fail it` line (the probes still run; a
+   wave runs no harness over it, since whether a case tests the hunk is the project's judgement),
+   reported `stopped at step <n>: gate: harness not run: ...` with every path the line names and
+   each left hunk's `Left for this project:` line in the `WIP:` body. It never edits the owner's
+   four lists.
 5. A stop never leaves an unmerged entry or a marker under `.claude/hooks/` or in
    `.claude/settings.json`: each is settled first by the update's own conflict rule (a departure
    row: the fold, then the probes, a script that fails one going back to HEAD's, and a path whose

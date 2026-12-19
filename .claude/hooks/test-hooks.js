@@ -67,7 +67,7 @@
 // their skills there; groups WK and UB read base skills a project may not take: in a tree that group
 // TP's template check reads as a project (a hatchery remote or a base line) each case SKIPs, naming
 // the absent file, where its skill file is absent (WK01 to WK11: workshop/check.js or
-// post-edit-nested.js; WK12 to WK14 and UB15, UB16, UB19, UB24: the SKILL.md they read), and UB17 and WK15
+// post-edit-nested.js; WK12 to WK14, WK16 and UB15, UB16, UB19, UB24, UB27: the SKILL.md they read), and UB17 and WK15
 // (the update skill) SKIP where that SKILL.md is absent or lacks `node .claude/hooks/update-branch-state.js`;
 // in the base itself every one of them fails instead. F1 likewise skips, in a project only, a
 // deps.paths pattern whose directory is absent (ADR 0013). Group SK runs this harness in scratch
@@ -465,7 +465,11 @@ const GNX = [
   ['GN47', 'git --shallow-file $V --hard', 'PowerShell', null, 19],
   ['GN48', 'git -C $V --hard', 'PowerShell', null, 19],
   ['GN49', 'git -C "$REPO" status', 'PowerShell', 'coder', 'allow'], // GR21 in Bash
-  ['GN50', 'git -C $REPO status', 'PowerShell', 'coder', 'allow'],
+  // Unquoted, a PowerShell variable may hold an array, one argument per element ($REPO = '.','push'):
+  // refused since the split marks (group GS); quoted, it is one word (GN49).
+  ['GN50', 'git -C $REPO status', 'PowerShell', 'coder', 19],
+  ['GN50a', 'git -C $env:USERPROFILE status', 'PowerShell', 'coder', 'allow'], // an environment variable is one string
+  ['GN50b', 'git commit -m $env:MSG', 'PowerShell', 'runner', 'allow'],
 ];
 for (const [id, command, tool, agent, expect] of GNX) guardCase(id, { command, tool, agent }, expect);
 
@@ -844,6 +848,197 @@ const GA = [
   ['GA102', `env -S 'git log' "$X"`, 'Bash', 'coder', 'allow'], // after the command word: an argument
 ];
 for (const [id, command, tool, agent, expect] of GA) guardCase(id, { command, tool, agent }, expect);
+
+// Aliases defined on the line (Parsing, aliases): a Bash alias or a PowerShell one, defined anywhere in
+// the line, is read in its value's place where a command names it, so a refused git command behind one is
+// refused as written; a definition the guard cannot read is refused under rule 19 on a line that names git.
+// A function whose body is written in braces was already read (the body is commands); one defined from a
+// string (PowerShell's function: drive) has the string read as a command line, as an alias's value is.
+// [id, command, tool, agent, expect]
+const GB = [
+  ['GB01', "alias xq='git push --force origin main'\nxq", 'Bash', 'coder', 1],
+  ['GB02', "alias xq='git push --force origin main'; xq", 'Bash', 'coder', 1], // one line: over-read by design
+  ['GB03', 'alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB04', "alias g='git push'\ng -f origin main", 'Bash', 'coder', 1],
+  ['GB05', 'alias g=git && g push -f', 'Bash', 'coder', 1],
+  ['GB06', 'alias g=git || g push -f', 'Bash', 'coder', 1],
+  ['GB07', 'alias g=git | g push -f', 'Bash', 'coder', 1],
+  ['GB08', '(alias g=git; g push -f)', 'Bash', 'coder', 1],
+  ['GB09', '{ alias g=git; g push -f; }', 'Bash', 'coder', 1],
+  ['GB10', 'alias -- g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB11', 'alias h=true g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB12', 'alias a=b b=git\na push -f', 'Bash', 'coder', 1], // an alias of an alias
+  ['GB13', "alias s='sudo ' g=git\ns g push -f", 'Bash', 'coder', 1], // a value ending in a blank expands the next word
+  ['GB14', 'bash -c "alias g=git; g push -f"', 'Bash', 'coder', 1],
+  ['GB15', 'eval "alias g=git"; g push -f', 'Bash', 'coder', 1],
+  ['GB16', 'BASH_ALIASES[g]=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB17', 'builtin alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB18', 'command alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB19', 'alias g=git\nif g push -f; then :; fi', 'Bash', 'coder', 1],
+  ['GB20', 'alias g=git\nA=1 g push -f', 'Bash', 'coder', 1],
+  ['GB21', 'alias g=git\nsudo g push -f', 'Bash', 'coder', 1], // over-read: sudo runs no alias unless one ends in a blank
+  ['GB22', 'alias g=git\n\\g push -f', 'Bash', 'coder', 1], // over-read: Bash does not expand a quoted name
+  ['GB23', "alias g='git push -f #'\ng status", 'Bash', 'coder', 1], // the value is shell text: its comment swallows the rest
+  ['GB24', "alias g='cd sub; git'\ng push -f", 'Bash', 'coder', 1],
+  ['GB25', 'alias g=git\nx=$(g push -f)', 'Bash', 'coder', 1],
+  ['GB26', 'alias g=git\necho x | g push -f', 'Bash', 'coder', 1],
+  ['GB27', 'alias g=git\ng commit -n -m x', 'Bash', 'runner', 13],
+  ['GB28', 'alias g=git\ng push origin main', 'Bash', 'coder', 3],
+  ['GB29', "alias git='git -c core.hooksPath=/x'\ngit status", 'Bash', 'coder', 14],
+  ['GB30', 'alias a=b b=c c=d d=git\na push -f', 'Bash', 'coder', 19], // past the depth limit
+  ['GB31', 'alias g="$X"; g push -f; git status', 'Bash', 'coder', 19], // a value the guard cannot read
+  ['GB32', 'alias $N=git; git status', 'Bash', 'coder', 19], // a name the guard cannot read
+  ['GB33', 'BASH_ALIASES+=([g]=git)\ng push -f; git status', 'Bash', 'coder', 19],
+  ['GB34', 'declare -A BASH_ALIASES=([g]=git); git status', 'Bash', 'coder', 19],
+  ['GB35', 'alias g="$X"\ng push -f', 'Bash', 'coder', 'allow'], // no git on the line: rule 19's gate, as for $X push -f
+  ['GB36', 'g() { git push -f; }; g', 'Bash', 'coder', 1],
+  ['GB37', 'g() { git "$@"; }; g push -f', 'Bash', 'coder', 19],
+  ['GB38', 'function g { git "$@"; }; g push -f', 'Bash', 'coder', 19],
+  ['GB39', 'g() { "$@"; }; g git push -f', 'Bash', 'coder', 1],
+  ['GB40', 'Set-Alias g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB41', 'Set-Alias -Name g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB42', 'Set-Alias -N g -Va git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB43', 'Set-Alias -Name:g -Value:git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB44', 'sal g git -Scope Global -Option AllScope; g push -f', 'PowerShell', 'coder', 1],
+  ['GB45', 'New-Alias g git -Force; g push -f', 'PowerShell', 'coder', 1],
+  ['GB46', 'nal g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB47', 'Set-Item alias:g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB48', 'Set-Item -Path alias:\\g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB49', 'New-Item alias: -Name g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB50', 'ni alias:g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB51', 'Set-Alias G git; & g push -f', 'PowerShell', 'coder', 1], // names in any case, after a call operator
+  ['GB52', 'Set-Alias g git; . g push -f', 'PowerShell', 'coder', 1],
+  ['GB53', '$x = g push -f; Set-Alias g git', 'PowerShell', 'coder', 1],
+  ['GB54', "Set-Alias g 'C:\\Program Files\\Git\\cmd\\git.exe'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB55', 'powershell -Command "Set-Alias g git; g push -f"', 'PowerShell', 'coder', 1],
+  ['GB56', "iex 'Set-Alias g git'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB57', 'Set-Alias g git; g commit -n -m x', 'PowerShell', 'runner', 13],
+  ['GB58', 'Set-Alias g $G; git status', 'PowerShell', 'coder', 19],
+  ['GB59', 'Import-Alias a.csv; git status', 'PowerShell', 'coder', 19],
+  ['GB60', 'Copy-Item alias:gci alias:g; git status', 'PowerShell', 'coder', 19],
+  ['GB61', 'function g { git @args }; g push -f', 'PowerShell', 'coder', 19],
+  ['GB62', 'function g { git push -f }; g', 'PowerShell', 'coder', 1],
+  // Left alone: an alias that runs nothing refused, listing and removing aliases.
+  ['GB63', "alias gs='git status'\ngs", 'Bash', 'coder', 'allow'],
+  ['GB64', "alias gl='git log --oneline'\ngl -5", 'Bash', 'coder', 'allow'],
+  ['GB65', "alias gc='git commit'\ngc -m x", 'Bash', 'runner', 'allow'],
+  ['GB66', "alias ll='ls -l'\nll", 'Bash', 'coder', 'allow'],
+  ['GB67', "alias ls='ls --color'\nls; git status", 'Bash', 'coder', 'allow'], // not expanded again in its own value
+  ['GB68', 'alias; alias ll; unalias g; git status', 'Bash', 'coder', 'allow'],
+  ['GB69', 'Set-Alias g git; g log', 'PowerShell', 'coder', 'allow'],
+  ['GB70', 'Get-Alias g; Get-ChildItem alias:; git status', 'PowerShell', 'coder', 'allow'],
+  ['GB71', "sh -c 'alias g=git\ng push -f'", 'Bash', 'coder', 1],
+  ['GB72', 'Rename-Item alias:gci g; git status', 'PowerShell', 'coder', 19],
+  ['GB73', 'git commit -m "alias: fix"', 'PowerShell', 'runner', 'allow'], // alias: in a message, not an item cmdlet
+  ['GB74', 'Write-Output alias:g; git status', 'PowerShell', 'coder', 'allow'],
+  ['GB75', 'git commit -m "alias g=git BASH_ALIASES[g]=git"', 'Bash', 'runner', 'allow'],
+  // review-1, 1-1: a Bash alias named after a prefix word, coproc, and PowerShell uses past any assignment or return.
+  ['GB76', "alias sudo='git push --force origin main'\nsudo", 'Bash', 'coder', 1],
+  ['GB77', 'alias nohup=git\nnohup push -f', 'Bash', 'coder', 1],
+  ['GB78', 'alias env=git\nenv push -f', 'Bash', 'coder', 1],
+  ['GB79', 'alias command=git\ncommand push -f', 'Bash', 'coder', 1],
+  ['GB80', 'alias time=git\ntime push -f', 'Bash', 'coder', 1],
+  ['GB81', 'alias g=git\ncoproc g push -f', 'Bash', 'coder', 1],
+  ['GB82', 'alias g=git\ncoproc X { g push -f; }', 'Bash', 'coder', 1],
+  ['GB83', 'Set-Alias g git; $x += g push -f', 'PowerShell', 'coder', 1],
+  ['GB84', 'Set-Alias g git; $x ??= g push -f', 'PowerShell', 'coder', 1],
+  ['GB85', 'Set-Alias g git; $x, $y = g push -f', 'PowerShell', 'coder', 1],
+  ['GB86', 'Set-Alias g git; $x = $y = g push -f', 'PowerShell', 'coder', 1],
+  ['GB87', 'Set-Alias g git; return g push -f', 'PowerShell', 'coder', 1],
+  ['GB88', 'Set-Alias g git; $x=g push -f', 'PowerShell', 'coder', 1],
+  // 1-2: definitions in forms the first reading missed: read, or refused unread on a line that names git.
+  ['GB89', 'command -- alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB90', 'x=alias; $x g=git\ng push -f', 'Bash', 'coder', 1], // an expansion as the command word, read as alias
+  ['GB91', 'x=alias; "$x" g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB92', "read 'BASH_ALIASES[g]' <<< git\ng push -f; git status", 'Bash', 'coder', 19],
+  ['GB93', "printf -v 'BASH_ALIASES[g]' %s git\ng push -f; git status", 'Bash', 'coder', 19],
+  ['GB94', 'declare -n r=BASH_ALIASES; r[g]=git\ng push -f; git status', 'Bash', 'coder', 19],
+  ['GB95', 'source <(echo alias g=git)\ng push -f; git status', 'Bash', 'coder', 19],
+  ['GB96', 'Microsoft.PowerShell.Utility\\Set-Alias g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB97', 'Microsoft.PowerShell.Management\\Set-Item alias:g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB98', "$alias:g = 'git'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB99', "$alias:g='git'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB100', "${alias:g} = 'git'; g push -f", 'PowerShell', 'coder', 19], // read in pieces: refused unread
+  ['GB101', "$sa = 'Set-Alias'; & $sa g git; g push -f", 'PowerShell', 'coder', 1], // read as Set-Alias
+  // 1-3: a PowerShell function defined from a string: the string is a command line.
+  ['GB102', "Set-Item function:g 'git push --force origin main'; g", 'PowerShell', 'coder', 1],
+  ['GB103', "New-Item -Path function: -Name g -Value 'git push --force origin main'; g", 'PowerShell', 'coder', 1],
+  ['GB104', "$function:g = 'git push --force origin main'; g", 'PowerShell', 'coder', 1],
+  ['GB105', "${function:g} = 'git push --force origin main'; g; git status", 'PowerShell', 'coder', 19],
+  ['GB106', 'Copy-Item function:prompt function:g; git status', 'PowerShell', 'coder', 19],
+  // Left alone beside them.
+  ['GB107', "Set-Item function:g 'git status'; g", 'PowerShell', 'coder', 'allow'],
+  ['GB108', 'Write-Output $alias:g; git status', 'PowerShell', 'coder', 'allow'],
+  ['GB109', 'Set-Alias g git; git log g', 'PowerShell', 'coder', 'allow'], // a use as an argument, read: harmless
+  ['GB110', '"$NODE" x.js key=value; git status', 'Bash', 'coder', 'allow'], // read as alias: no one runs key
+  ['GB111', 'source .venv/bin/activate && git status', 'Bash', 'coder', 'allow'],
+  ['GB112', "alias ll='ls -l'\nsudo ll", 'Bash', 'coder', 'allow'],
+];
+for (const [id, command, tool, agent, expect] of GB) guardCase(id, { command, tool, agent }, expect);
+
+// An unquoted expansion the shell splits into words (shell-parse.js's split marks): as an option's
+// value (-m $M with M='x -n' is -m x -n) it counts as an argument the guard cannot see, so rule 19
+// refuses it for a subcommand it guards; among git's global options (-C $D with D='. push') it may
+// hold the subcommand, a reading of its own that rule 19 refuses whatever the written subcommand is.
+// A quoted expansion is one word and stays a value. PowerShell passes an array variable or a
+// $(...) result as several arguments, so there too only a quoted one is one word.
+// [id, command, tool, agent, expect, reason fragment]
+const SPLIT = 'split into words by the shell';
+const SPLIT_VALUE = 'which the shell splits into words';
+const GS = [
+  ['GS01', "M='x -n'; git commit -m $M", 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS02', 'git commit -m $M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS03', 'git commit --message=$M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS04', 'git commit -m$M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS05', 'git commit -am $M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS06', 'git commit -m $(cat msg)', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS07', 'git commit -m `cat msg`', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS08', 'git commit -m ${M}', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS09', 'git commit -m {x,-n}', 'Bash', 'runner', 19, SPLIT_VALUE], // a brace expansion makes two words
+  ['GS10', 'set -- x -n; git commit -m "$@"', 'Bash', 'runner', 19, SPLIT_VALUE], // "$@" is a word per argument
+  ['GS11', 'a=(x -n); git commit -m "${a[@]}"', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS12', 'git commit -F $F', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS13', 'git commit --foo=$X -m x', 'Bash', 'runner', 19, SPLIT_VALUE], // --name=value split, the name aside
+  ['GS14', 'git stash push -m $M', 'Bash', 'coder', 19, SPLIT_VALUE],
+  ['GS15', "D='. push'; git -C $D origin main", 'Bash', 'coder', 19, SPLIT],
+  ['GS16', 'git -C $D status', 'Bash', 'coder', 19, SPLIT],
+  ['GS17', 'git --git-dir=$D status', 'Bash', 'coder', 19, SPLIT],
+  ['GS18', 'git -C $(echo . push) origin main', 'Bash', 'coder', 19, SPLIT],
+  ['GS19', 'IFS=x; D=.xpush; git -C $D origin main', 'Bash', 'coder', 19, SPLIT],
+  ['GS20', 'git -$X status', 'Bash', 'coder', 19, SPLIT],
+  ['GS21', 'git --exec-path=$X status', 'Bash', 'coder', 19, SPLIT],
+  ['GS22', 'G=git; $G -C $D status', 'Bash', 'coder', 19],
+  ['GS23', 'bash -c \'git -C $D status\'', 'Bash', 'coder', 19, SPLIT],
+  ['GS24', 'eval git -C $D status', 'Bash', 'coder', 19],
+  ['GS25', "env -S 'git commit -m' $M", 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS26', 'alias g=git\ng commit -m $M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS27', "$M = 'x','-n'; git commit -m $M", 'PowerShell', 'runner', 19, SPLIT_VALUE],
+  ['GS28', "$D = '.','push'; git -C $D origin main", 'PowerShell', 'coder', 19, SPLIT],
+  ['GS29', 'git commit -m $(Get-Content msg)', 'PowerShell', 'runner', 19, SPLIT_VALUE],
+  ['GS30', 'Start-Process git -ArgumentList "commit -m $M"', 'PowerShell', 'runner', 19],
+  // Already refused before the split marks, kept: the expansion stands where the subcommand goes.
+  ['GS31', "c='reset --hard'; git $c", 'Bash', 'coder', 19],
+  ['GS32', 'a=(push -f); git "${a[@]}"', 'Bash', 'coder', 19],
+  ['GS33', 'git -C $V --hard', 'Bash', 'coder', 19],
+  ['GS34', 'git push origin $B', 'Bash', 'pusher', 19],
+  // Quoted, one word: a value as before.
+  ['GS35', 'git commit -m "$M"', 'Bash', 'runner', 'allow'],
+  ['GS36', 'git commit -m "$(cat msg)"', 'Bash', 'runner', 'allow'],
+  ['GS37', "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"", 'Bash', 'runner', 'allow'],
+  ['GS38', 'git commit -F "$F"', 'Bash', 'runner', 'allow'],
+  ['GS39', 'git -C "$D" status', 'Bash', 'coder', 'allow'],
+  ['GS40', 'git -C "$(pwd)" status', 'Bash', 'coder', 'allow'],
+  ['GS41', 'git commit --foo="$X" -m x', 'Bash', 'runner', 'allow'],
+  ['GS42', 'git commit -m "${#a[@]}"', 'Bash', 'runner', 'allow'], // a count, one word
+  ['GS43', "env -S 'git commit -m' \"$M\"", 'Bash', 'runner', 'allow'],
+  ['GS44', 'git commit -m "$M"', 'PowerShell', 'runner', 'allow'],
+  ['GS45', 'git -C "$D" status', 'PowerShell', 'coder', 'allow'],
+  ['GS46', 'git log --format=$F', 'Bash', 'coder', 'allow'], // a subcommand rule 19 does not guard
+  ['GS47', 'git status $X', 'Bash', 'coder', 'allow'],
+];
+for (const [id, command, tool, agent, expect, has] of GS) {
+  guardCase(id, { command, tool, agent }, expect, has ? (d) => d.reason.includes(has) || `reason lacks ${JSON.stringify(has)}` : undefined);
+}
 
 // ADR 0035: rule 19 on a command word that is an expansion, rule 20's shared line, and the reader's
 // marks. This group is the case list of docs/hatchery/decisions/0035-guard-tests.md (its section 6
@@ -10405,6 +10600,58 @@ function templateCheck(root) {
     try { upd = fs.readFileSync(path.join(HOOKS, '..', 'skills', 'update-from-hatchery', 'SKILL.md'), 'utf8'); } catch (e) { /* the case fails */ }
     report('WK15', 'update-from-hatchery reads hatchery-update through update-branch-state.js', upd.includes(UPDATE_READER), `update skill read: ${upd.length > 0}`);
   }
+  // WK16: the queue's carry-back listing (pull-from-downstream, step 2; ADR 0019 item 4 as amended
+  // 2026-12-18), run from its SKILL.md over a scratch base and one project whose departure table holds
+  // five cells: a landing (subject Carry-back:), a decline, a change answered in another commit's
+  // body line (workshop change.md step 7), a body that names the cell outside that line, and none.
+  const wk16Absent = absentFile(skillMd('pull-from-downstream'));
+  if (selected('WK16') && wk16Absent) absentCase('WK16', wk16Absent);
+  else if (selected('WK16')) {
+    const bash = process.platform === 'win32'
+      ? [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe'].find((x) => x && fs.existsSync(x))
+      : 'bash';
+    if (!bash) { skipped++; noteGroup('WK16'); process.stdout.write('SKIP WK16 no bash found\n'); }
+    else {
+      const R = fwd(path.join(scratch, 'wk-queue'));
+      const H = `${R}/hatchery`;
+      const D = `${R}/proj`;
+      const qg = (dir, ...args) => {
+        const r = spawnSync('git', ['-C', dir, '-c', 'user.name=hooks-test', '-c', 'user.email=hooks-test@example.invalid',
+          '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
+        if (r.status !== 0) { process.stderr.write(`test-hooks: git ${args.join(' ')} failed: ${r.stderr}\n`); process.exit(2); }
+        return (r.stdout || '').trim();
+      };
+      const sha = (ch) => ch.repeat(40);
+      fs.mkdirSync(H, { recursive: true });
+      qg(H, 'init', '-q', '-b', 'main');
+      const msgs = [
+        `Carry-back: a landed change\n\nCarry-back: proj carry-back/landed at ${sha('a')}\n`,
+        `Carry-back declined: proj carry-back/declined at ${sha('b')}: not for the base\n`,
+        `A wider fix\n\nRebuilt from the project's change.\nCarry-back: proj carry-back/answered at ${sha('c')}\n`,
+        `Another fix\n\nSee carry-back/near at ${sha('d').slice(0, 7)} for the background.\n`,
+      ];
+      const hs = msgs.map((m, i) => {
+        fs.writeFileSync(`${H}/f.txt`, `${i}\n`);
+        qg(H, 'add', '-A');
+        fs.writeFileSync(`${R}/msg.txt`, m);
+        qg(H, 'commit', '-q', '-F', `${R}/msg.txt`);
+        return qg(H, 'rev-parse', 'HEAD');
+      });
+      const cells = [['landed', 'a'], ['declined', 'b'], ['answered', 'c'], ['near', 'd'], ['open', 'e']].map(([n, ch]) => `carry-back/${n} at ${sha(ch).slice(0, 7)}`);
+      fs.mkdirSync(`${D}/docs/design/decisions`, { recursive: true });
+      fs.writeFileSync(`${D}/docs/design/decisions/0001-adopted-from-hatchery.md`, `# 0001. Adopted\n\nHatchery base: ${hs[0]}\n\n| Path | Reason | Carry-back |\n|---|---|---|\n`
+        + cells.map((c, i) => `| .claude/x${i}.md | ours | ${c} |\n`).join(''));
+      fs.mkdirSync(`${R}/sp`, { recursive: true });
+      fs.writeFileSync(`${R}/sp/downstream-rows.tsv`, `ok\t../proj\t${D}\t${D}\n`);
+      const block = (blocksOf('pull-from-downstream').find((b) => b.includes('carry-back: ${e#../}')) || '').split('<scratchpad>').join(`${R}/sp`);
+      const r = spawnSync(bash, ['-c', block], { cwd: R, encoding: 'utf8', timeout: 120000 });
+      const out = (r.stdout || '').replace(/\r\n/g, '\n');
+      const exp = [`${cells[0]}: landed ${hs[0].slice(0, 7)}`, `${cells[1]}: declined`, `${cells[2]}: landed ${hs[2].slice(0, 7)}`, `${cells[3]}: pending`, `${cells[4]}: pending`]
+        .map((l) => `carry-back: proj ${l}`).join('\n') + '\ncarry-back: 2 pending, 0 not read\nbase-idea: 0 pending, 0 not read\n';
+      report('WK16', 'pull-from-downstream listing: a Carry-back: subject and a whole Carry-back: body line read landed, a decline declined, a cell named outside that line and an absent one pending',
+        r.status === 0 && block !== '' && out === exp, `exit ${r.status}, block found ${block !== ''}, stderr ${(r.stderr || '').slice(0, 400)}\n     want ${JSON.stringify(exp)}`, out);
+    }
+  }
 }
 
 // ---------- update-branch-state.js: the hatchery-update reader (group UB; ADR 0038) ----------
@@ -10418,9 +10665,10 @@ function templateCheck(root) {
 // the handoff skill's check in each checkout; UB17 checks where the update skill reads the branch;
 // UB18 the checkout-side unread; UB19 the handoff check with no reader (none without the branch,
 // waiting with it); UB20 the owner's prune for a worktree whose directory is gone; UB21-UB26 the cut
-// point (a commit under the update amended away) and the status pass's unpushed WIP: tip.
+// point (a commit under the update amended away) and the status pass's unpushed WIP: tip; UB27 its
+// unpushed Update from Hatchery tip.
 {
-  const UB_IDS = Array.from({ length: 26 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
+  const UB_IDS = Array.from({ length: 27 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
   if (UB_IDS.some(selected)) {
     const R = fwd(path.join(scratch, 'ub'));
     const DATE = '2026-01-02T12:00:00+00:00';
@@ -10684,8 +10932,9 @@ function templateCheck(root) {
     // cut point), a second remote's copy of it notwithstanding; an earlier wave's commits under the
     // tip, a cut at origin's tip ahead of the local one, or <Branch>'s own commit seen from a HEAD
     // off it, still read prepared; the status pass prints the stale line's why, and skips an
-    // unpushed WIP: tip but not a pushed one.
-    if (['UB21', 'UB22', 'UB23', 'UB24', 'UB25', 'UB26'].some(selected)) {
+    // unpushed WIP: tip but not a pushed one; UB27: nor an unpushed Update from Hatchery tip, the
+    // project's own update, which the cut-point test takes for a wave's and so cannot see amended.
+    if (['UB21', 'UB22', 'UB23', 'UB24', 'UB25', 'UB26', 'UB27'].some(selected)) {
       const wtOf = (d) => {
         let w = '';
         for (const l of ug(d, 'worktree', 'list', '--porcelain').split('\n')) { if (l.startsWith('worktree ')) w = l.slice(9); if (l === 'branch refs/heads/hatchery-update') return w; }
@@ -10729,6 +10978,15 @@ function templateCheck(root) {
       ug(feature.d, 'worktree', 'add', '-q', `${feature.d}-wt`, '-b', 'hatchery-update', 'main');
       commit(`${feature.d}-wt`, line(c[2]), UPD);
       ug(feature.d, 'checkout', '-q', '-b', 'feature', 'origin/main');
+      // UB27: the project's own update, committed and not pushed, and the same pushed; each base line
+      // stays behind the base's.
+      const own = {};
+      for (const [name, push] of [['ub-own-update', false], ['ub-own-update-pushed', true]]) {
+        own[name] = mk(name, null);
+        commit(own[name].d, { 'updated.txt': 'from the base\n' }, `Update from Hatchery ${s7(c[0])}..${s7(c[1])}`);
+        if (push) ug(own[name].d, 'push', '-q', 'origin', 'main');
+        ug(own[name].d, 'fetch', '-q', 'origin');
+      }
       if (selected('UB21')) {
         const r = reader([cut.d, '--base', H, '--fields']);
         const j = reader([cut.d, '--base', H, '--json']);
@@ -10790,6 +11048,26 @@ function templateCheck(root) {
       }
       want('UB26', 'a HEAD on a feature branch off origin/main, <Branch>\'s own unpushed commit under the cut, reads prepared, not stale', 'ub-feature',
         { state: 'prepared', bl: c[2], from: c[1] });
+      if (selected('UB27') && absentFile(skillMd('push-to-downstream'))) absentCase('UB27', skillMd('push-to-downstream'));
+      else if (selected('UB27')) {
+        if (!bash) { skipped++; noteGroup('UB27'); process.stdout.write('SKIP UB27 no bash found\n'); }
+        else {
+          const SP = `${R}/sp-own`;
+          fs.mkdirSync(SP, { recursive: true });
+          const pd = own['ub-own-update-pushed'].d;
+          fs.writeFileSync(`${SP}/downstream-rows.tsv`, ['ub-own-update', 'ub-own-update-pushed'].map((n) => `ok\t../${n}\t${own[n].d}\t${own[n].d}\n`).join(''));
+          const r = runBash(blockOf('push-to-downstream', 'update-branch-state.js').split('<scratchpad>').join(SP), R);
+          const exp = 'push-to-downstream: ub-own-update: not prepared: main\'s tip is an unpushed Update from Hatchery commit; its own session\n'
+            + `push-to-downstream: ub-own-update-pushed: behind ${s7(c[1])}..${s7(c[2])} (1 commits)\n`
+            + 'push-to-downstream: 0 level, 1 behind, 0 prepared, 0 waiting, 1 not prepared, 0 not read\n';
+          const expTsv = `ub-own-update-pushed\t${pd}\tmain\t${ug(pd, 'rev-parse', 'main')}\t${pd}-wt/hatchery-update\t${c[2]}\t${c[1]}\n`;
+          let tsv = '';
+          try { tsv = fs.readFileSync(`${SP}/push-to-downstream/status.tsv`, 'utf8'); } catch (e) { tsv = '(none)'; }
+          report('UB27', 'push-to-downstream status pass: an unpushed Update from Hatchery tip is not prepared and gets no status.tsv row; a pushed one is behind with its row',
+            r.code === 0 && r.out === exp && tsv === expTsv,
+            `exit ${r.code}, stderr ${r.err.slice(0, 400)}\n     want ${JSON.stringify(exp)}\n     tsv ${JSON.stringify(tsv)}\n     want ${JSON.stringify(expTsv)}`, r.out);
+        }
+      }
     }
   }
 }
@@ -10994,7 +11272,7 @@ function templateCheck(root) {
 // ---------- ownership.js, the update helper (group O) and the agreement checks (group A; ADR 0016, ADR 0030) ----------
 // Lines follow the ADR 0013 contract for O1 and A1, which read this repository (like F1); O2 to O7
 // run on scratch repositories whose commits stand in for base commits. The helper reads the map at
-// --ref through git and the policy through the scratch tree's own copy of policy.js. O15 to O19
+// --ref through git and the policy through the scratch tree's own copy of policy.js. O15 and on
 // run --fold (ADR 0040, item 2) after a conflicted apply of the helper's own command line.
 {
   const ROOT = path.resolve(HOOKS, '..', '..');
@@ -11339,7 +11617,7 @@ function templateCheck(root) {
       `exit ${r.code}; expected ${JSON.stringify(want)}; stderr ${r.err.trim()}`, r.out);
   }
 
-  // O15 to O19: --fold <path> (ADR 0040, item 2), after a conflicted apply of the helper's own line.
+  // O15 and on: --fold <path> (ADR 0040, item 2), after a conflicted apply of the helper's own line.
   // conflicted: a scratch repository whose base commit edits each file of `edits` from `start`, HEAD
   // (branch proj) at the base's parent with `mine`; the apply has run. Returns { dir, next }.
   const conflicted = (name, start, edits, mine) => {
@@ -11515,6 +11793,46 @@ function templateCheck(root) {
       x.apply === 1 && r.code === 0 && /^fold: \S+: 1 hunks kept at HEAD\n/.test(r.out) && text.includes('console.log(a + b);') && !text.includes('const b') &&
       chk.status === 0 && run1.status !== 0 && /ReferenceError: b is not defined/.test(run1.stderr || ''),
       `apply ${x.apply}; fold exit ${r.code}; node --check exit ${chk.status}; run exit ${run1.status}, ${JSON.stringify((run1.stderr || '').split('\n').find((l) => /Error/.test(l)) || '')}`, r.out);
+  }
+
+  // O20: a block the base moved below the others and edited, whose line the project also edited.
+  // git's default (myers) diff pairs HEAD's whole block with the new code the base put where the
+  // block was, so HEAD's side drops that code and the block lands twice; the fold diffs with
+  // histogram, so its one kept hunk is the block's own line, the incoming side the base's edit of it
+  // (here the block is the longer run; a short block moved past a longer one still mispairs).
+  // The control merges the same three stages with myers and finds the mispairing, so the case
+  // still discriminates.
+  if (selected('O20')) {
+    const F = '.claude/moved.js';
+    const fn = (name, n, at, tag) => `function ${name}() {\n` +
+      Array.from({ length: n }, (_, i) => `  step('${name}', ${i + 1}${i + 1 === at ? `, '${tag}'` : ''});\n`).join('') + '}\n\n';
+    const others = ['beta', 'gamma', 'delta', 'epsilon', 'zeta'];
+    const rest = others.map((n) => fn(n, 3)).join('');
+    const x = conflicted('O20', { [F]: fn('alpha', 16) + rest },
+      { [F]: fn('eta', 3) + others.map((n, i) => fn(n, 3) + fn(`added${i + 1}`, 2)).join('') + fn('alpha', 16, 12, 'base') },
+      { [F]: fn('alpha', 16, 12, 'project') + rest });
+    const problems = [];
+    if (x.apply !== 1 || unmerged(x.dir).length !== 1) problems.push(`apply did not conflict (exit ${x.apply})`);
+    // The control, before the fold settles the stages: myers on the same blobs.
+    const sides = ['2', '1', '3'].map((n) => {
+      const f = path.join(x.dir, '.git', `o20-stage-${n}`);
+      fs.writeFileSync(f, spawnSync('git', ['-C', x.dir, 'show', `:${n}:${F}`]).stdout || '');
+      return f;
+    });
+    const my = spawnSync('git', ['merge-file', '-p', '--diff3', '--diff-algorithm=myers', '-L', 'HEAD', '-L', 'base', '-L', 'incoming', ...sides], { encoding: 'utf8' });
+    if (!/^<<<<<<< HEAD\nfunction alpha\(\) \{\n[^]*?^=======\nfunction eta\(\) \{\n/m.test(my.stdout || '')) problems.push(`control: myers did not pair the block with the new code (exit ${my.status})`);
+    const r = helper(x.dir, ['--fold', F]);
+    const hunk = "<<<<<<< HEAD\n  step('alpha', 12, 'project');\n||||||| base\n  step('alpha', 12);\n=======\n  step('alpha', 12, 'base');\n>>>>>>> incoming\n";
+    if (r.code !== 0 || !r.out.startsWith(`fold: ${F}: 1 hunks kept at HEAD\nfold: ${F}: hunk 1 of 1 at line `) || !r.out.endsWith(`, 1 lines\n${hunk}`)) {
+      problems.push(`exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+    }
+    const written = fs.readFileSync(path.join(x.dir, ...F.split('/')), 'utf8');
+    const blocks = (written.match(/^function alpha\(\) \{$/gm) || []).length;
+    if (blocks !== 1 || !written.includes('function eta() {') || !written.includes("step('alpha', 12, 'project');")) {
+      problems.push(`the file holds ${blocks} alpha blocks, eta ${written.includes('function eta() {') ? 'present' : 'missing'}`);
+    }
+    report('O20', '--fold on a block the base moved and edited: the kept hunk pairs the block\'s own line (histogram), where myers pairs it with unrelated new code',
+      problems.length === 0, problems.join('; '), r.out);
   }
 }
 function AG0(s) { return `## ${s}\n\nRule text.\n`; }
@@ -13055,9 +13373,9 @@ if (selected('RS') || (opt.only && opt.only.startsWith('RS'))) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (selected('SK01')) {
       const r = child(tree('wk', bare), 'WK');
-      const want = Array.from({ length: 15 }, (_, i) => `WK${String(i + 1).padStart(2, '0')}`);
-      report('SK01', 'a tree without the skills: WK01 to WK15 all SKIP, none fails, exit 0',
-        r.code === 0 && same(lines(r.out, 'SKIP'), want) && same(totals(r.out), [0, 0, 15]), `exit ${r.code}`, r.out);
+      const want = Array.from({ length: 16 }, (_, i) => `WK${String(i + 1).padStart(2, '0')}`);
+      report('SK01', 'a tree without the skills: WK01 to WK16 all SKIP, none fails, exit 0',
+        r.code === 0 && same(lines(r.out, 'SKIP'), want) && same(totals(r.out), [0, 0, 16]), `exit ${r.code}`, r.out);
     }
     if (selected('SK02')) {
       const r = child(tree('ub', { project: true, update: true }), 'UB1');
