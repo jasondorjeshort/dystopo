@@ -235,6 +235,18 @@ Not in scope: facing, dragging the mark, a typed position, the viewshed observer
 **Checks:** `{"checks":[{"name":"ui-tool","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}`
 **Status:** merged 2026-12-14 (488e37f6). Follow-ups: the `route-build-count-dip` known entry is struck at T508's merge (an in-key dip `[8, 9, 0, 2, 3, ...]` was seen); `background-work`'s "(2) the graph dropped" red (a row read right after `graph-stale`, once, features-routes) is watched for a recurrence; the sweep's default base port 8980 is taken by a running verification, so parallel runs pass `-BasePort`.
 
+### T521. The sky-names check reads a layout one frame late as unexplained (added 2026-12-19; the closing sweep's red)
+**Goal:** the closing sweep `out\sweep-20261218-w58` failed `features-sky` `sky-names` with "zoom in: laid out again (2 to 3) with no finer step". Its rows show that the step went finer and the layout came one frame later: fov 26.5, layouts 2, step 0.25; fov 17.8, layouts 2, step 0.1; fov 11.9, layouts 3, step 0.1. `sky_names_faults` (`tools/android-ui.py`, T514's block) compares only neighbouring rows. Build: a layout made again is explained when the row's step is finer than the step at the row where the layout count last rose (or at the first row). A second layout at the same step is still a fault, and so is a name lost while zooming in. No app change.
+**Owns:** `tools/android-ui.py` (`sky_names_faults` and its docstring only), `tools/test_android_ui.py` (the T514 block: the sweep's lagging rows pass, two layouts at one step still fail).
+**Done when:** `python -I tools/test_android_ui.py` is ok, with a case built from the sweep's rows. Verify: one Haiku-class verifier (`verifier.md`, its variant). Size 0.2, Opus.
+**Checks:** `{"checks":[{"name":"ui-tool","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}`
+**Status:** merged 2026-12-19 (b1662307); verified by a Haiku verifier, check 8521 tests green. Follow-ups: none.
+
+### T522. The startup `tracking` stage grew this wave (added 2026-12-19; the closing sweep's red)
+**Goal:** the `tracking` stage's median on this PC went from 148 ms in wave 57's closing sweep (db7c4a70) to 222 ms in wave 58's (427d2e32), against a ceiling of 193 (`tools/launch-budget-dorje-pc.json`). T509's verify read 251 to 260 ms before T509 merged, and named T506's BeenThereStore as the suspect. Find which change in db7c4a70..427d2e32 put work into the stage. Move that work off the launch path, so the stage is back under its ceiling with the feature unchanged. Measure both builds A/B on one emulator, back to back.
+**Owns:** the app files behind the `tracking` stage (named in the report); tests for them. No budget file.
+**Done when:** `tools/android-startup.py --warmup 1 --launches 9` on the fixed debug build reads `tracking` under 193 ms against `tools/launch-budget-dorje-pc.json`, with every other stage ok. The A/B against 427d2e32 is quoted. `./gradlew check` is green. Verify: runner and judge, `-Mapped` with `startup` (the PC alone). Size 1, Opus, an emulator.
+
 ## Queued for later waves (unnumbered, by priority; not launched)
 
 The owner, 2026-12-07, when wave 56 became a second map-focused release: "Pushing back the settings redesign is fine but it remains high priority"; the fire map plan "we can just have it as an unnumbered future medium-high priority for a wave". Each entry is re-read against `main` before its wave launches.

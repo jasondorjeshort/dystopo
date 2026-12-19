@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-19
+
+- T521: The sky-names check reads a layout one frame late as unexplained (added 2026-12-19; the closing sweep's red)
+
 ### 2026-12-18
 
 - T509: Startup: the named read leaves the main thread (the startup disk read, the fix half; after T495's naming run)
