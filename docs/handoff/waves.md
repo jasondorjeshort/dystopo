@@ -1,32 +1,24 @@
 # Waves
 
-Updated: 2026-12-19, T521-T523 merged, the second closing sweep running, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
-Summary: active; the waves of the board, `docs/TASKS.md`; wave 58 launched 2026-12-14 (T491-T519), coordinated by D58
-Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (the wave paragraph holds order, lanes and files in series), the last closed wave's record `docs/tasks/wave-57.md`.
+Updated: 2026-12-19, wave 58 closed and v0.1.58-alpha published, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
+Summary: idle; the waves of the board, `docs/TASKS.md`; wave 58 closed 2026-12-19 (v0.1.58-alpha), no wave planned
+Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (its Later holds wave 58's follow-ups), the last closed wave's record `docs/tasks/wave-58.md`.
 
 ## Now
 
-- **Wave 58 merged:** 28 tasks (T520 added 2026-12-18), every one but T509 (the board's Status lines; T505's note: a red `open-with` or `horizon-down` in the closing sweep looks at the combined features order first). `dystopo-wt/T503-verify`, `T508-verify` may stay held (exit 4).
-- **Known reds for every judge:** `upgrade`/`update` `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (no release keystore in a verify worktree, T516's follow-up); `sky-agree`. Seen once each, unrelated: `features-sky` `horizonflights`, `first-run` `download` (T518's verify), `search` "Mowich" (T502's verify-2; green in verify-3), `device-tour` run 1 `worldOverviewNotDrawn` (europe-z5, T519's verify). `T502-verify` is held too (exit 4). Rerun them in the closing sweep.
-- **RAM with the Hatchery session** (the owner, 2026-12-15: cooperate on this PC's memory): announce each heavy launch to a running Hatchery session first (the workshop session at 10:50: no window needed, 18 GB free); under 6 GB free, emulator steps pause.
-- **Worktree removal:** each clone's `worktree-remove.ps1` refuses the other clone's worktrees (implementer worktrees are the first clone's, verify worktrees this checkout's): a brief names this checkout's script and the first clone's as the fallback.
-- **The closing sweep is product-red.** It ran in the first clone, `out\sweep-20261218-w58`, on 427d2e32. `hold/main` stands (reset after each of D58's pushes); lift it when v0.1.58-alpha is published or abandoned.
-  - `check`: timed out at 2400 s, a tool red. Rerun it with `-PartTimeouts check=4200`.
-  - `startup`: `tracking` 222 ms against 193 (148 in wave 57). **T522** fixed it, merged 98b6b25f (verify 180). `maplibre` took the same moved cost (216 to 286-297 against 288): **T523** raised its ceiling to 372, merged aa7506b4.
-  - `features-sky`: `sky-names` read a layout one frame late. **T521** fixed the check, merged b1662307. `sky-agree` matched its known entry, which expires after wave 58.
-  - `device-tour`: run 1 flaked (`mowich-lake-z14` `settled`).
-  - `sweep-parts.py --range 427d2e32..aa7506b4` answered `wholeSweep` (T522 is app code): a second whole closing sweep, `out\sweep-20261219-w58` in the first clone, with `-PartTimeouts check=4200` and the first's `-Prev`/`-First`. Hatchery is told before it starts.
-- **Base update merged** 639bed16 (base line ec46b51; cleaned up). Its follow-ups are in the merge body: `git.refusals` and the judge question (the owner's), a pre-push comment, `UpdateFeedTest.kt:107`'s URL password, brief/chore.md "step 10", and `tools/test_verify_task.py` failing in a checkout path with a space (toolsTest red in this checkout). Also: carry back `verifier.md`'s PowerShell-tool line (5bd780d8) if the base's brief has it.
-- **The meter** reset 2026-12-17 21:00 Denver (0% at 22:47; next reset Dec 24 21:00). The owner, after the reset: "Usage is reset so we can go at normal pace": two Gradle/emulator lanes again (the wave paragraph's rule); the one-at-a-time ruling of 17:18 ended with the reset. 2026-12-15: "Don't worry about the usage meter. If it runs out we'll just delay."
-- **Machine rules learnt this wave:** `android-emu.ps1` takes even consoles 5554-5682 only; a `-Mapped` verify on console E uses E+2 as bothunits' second phone, so keep it free; a sweep's `-BasePort` B puts network-server on B+5, so B is never 8760; a verify runner may hand back before its run exits: its brief says to wait. `avdmanager delete avd` needs `ANDROID_AVD_HOME` set to `~/Android/avd`. Scratch `out/w58/scratch/<task>[-v]/`; worktrees `~/Documents/src/dystopo-wt/Tnn`.
+- **Wave 58 closed.** 33 tasks (T491 to T523), every one merged; record `docs/tasks/wave-58.md` (d6ff01b2), log entry 7cc05217. The second whole closing sweep `out\sweep-20261219-w58` (first clone) green, `features-sky` known-red on sky-agree alone; `tools/startup-judged.json` lastClose 58.
+- **v0.1.58-alpha published** 2026-12-19 17:18 UTC (pre-release, read back). Draft check `out\sweep-20261219-draft58` green the same way; no phone connected. `hold/main` is lifted.
+- **The base update merged** (133c1fb2, base line cafcf1fc): `docs/handoff/base-updates.md`.
+- **RAM with the Hatchery session** (the owner, 2026-12-15): announce heavy launches to a running Hatchery session first; under 6 GB free, emulator steps pause. Its harness runs were going on 2026-12-19 afternoon.
+- `emulator-5676` (AVD `dystopo35-us`, owner `lowheap-us` in its lock file) belongs to another session (the alpha 57 crash work); leave it.
+- **The meter** reset 2026-12-17; about 11 at the close; next reset Dec 24 21:00 Denver.
+- **Machine rules learnt in wave 58:** `android-emu.ps1` takes even consoles 5554-5682 only; a `-Mapped` verify on console E uses E+2, so keep it free; a sweep's `-BasePort` B puts network-server on B+5, so B is never 8760; `avdmanager delete avd` needs `ANDROID_AVD_HOME`; each clone's `worktree-remove.ps1` refuses the other clone's worktrees.
 
 ## Next
 
-1. On each runner's report: launch the judge; on MERGE, the merge sequence (`wave` skill), the log entry, the cleanup chore; then the lane's next task (`brief` skill, `implementer.md`, Opus).
-2. T521-T523 merged (T523's cleanup chore runs). The whole closing sweep runs (Now). When it is green, the release, then `tools/startup-judged.json`, the wave record chore, and costs (`out/w58/scratch/close/costs.md`).
-3. **After the base update**: the skill's step 11 offer (the brainstorm, base and workflow groups) at the wave close.
-4. **Triage (the scan)**: an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083. The brainstorm ideas of 9ec13bcf (four, untriaged).
-5. Later: the board's `## Later` (wave 57's lifted follow-ups, read beyond two strikes); the SyntaxWarning at `tools/android-ui.py` about line 7552; the stash entry `adr0083` (the owner's to drop); the first PC's chores in the handoff at d0d3487a (Next 6); the stale remote branches `origin/task/T402` and `origin/task/T412`.
+1. The brainstorm offer (release and base groups), then plan wave 59 (`wave` skill, Plan and launch). Due there: a ruling on the sky-agree known entry (`tools/sweep-known.json`, until wave 58; finding `2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom`); the board's Later (wave 58's follow-ups); the weather and winter waves the owner delayed on 2026-12-13.
+2. **Triage (the scan)**: an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083. The brainstorm ideas of 9ec13bcf (four, untriaged).
+3. Later: the SyntaxWarning at `tools/android-ui.py` about line 7655; the stash entry `adr0083` (the owner's to drop); the first PC's chores in the handoff at d0d3487a (Next 6); the stale remote branches `origin/task/T402` and `origin/task/T412`; held verify worktrees `dystopo-wt/T502-verify`, `T503-verify`, `T508-verify` (exit 4).
 
 ## For the owner
 
@@ -36,5 +28,4 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 ## Open findings
 
 - `docs/findings/2026-12-14-sweep-timeout-kills-the-reboots-adb-not-the-part.md` (a follow-up task for the board's Later; until then stop a timed-out part's orphan by PID).
-- `docs/findings/2026-12-13-route-build-notification-count-dip.md` (known-red until T508), `docs/findings/2026-12-13-startup-composition-disk-read-intermittent.md` (T509).
 - The rest: `node .claude/hooks/queue-list.js findings --status open`.
