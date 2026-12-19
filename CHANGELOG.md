@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-18
 
+- T515: Peak names: Fewer / Normal / More (the setting; split from T514 by the critic; after T514 and T503)
 - T514: Stable peak names in the sky views: the rule (idea 2026-12-02; the owner's add, 2026-12-14: "put it on the board for wave 58"; the setting split out as T515 by the critic)
 - T520: The verify `check` step outlives the tool tests (added 2026-12-18; blocks T514's, T515's and T509's verifies)
 
