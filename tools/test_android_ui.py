@@ -1751,6 +1751,18 @@ _sn = [{"label": "a", "layouts": 2, "step": 0.5, "shown": ["X", "Y"]},
 assert ui.sky_names_faults(_sn) == []
 _f = ui.sky_names_faults(_sn[:2] + [{"label": "in", "layouts": 3, "step": 0.5, "zoomIn": True, "lost": ["Y"]}])
 assert len(_f) == 2 and "no finer step" in _f[0] and "lost ['Y']" in _f[1], _f
+# T521: the w58 sweep's zoom rows: the step went finer a frame before the layout came (26.5 at 0.25, 17.8 at 0.1, 11.9
+# laid out again at 0.1), then the zoom out keeps 3 at 0.1: no fault; a second layout at the same step still is one.
+_lag = [{"label": "fov 100", "layouts": 1, "step": 0.5}, {"label": "zoom in", "layouts": 1, "step": 0.5},
+        {"label": "zoom in", "layouts": 2, "step": 0.25}, {"label": "zoom in", "layouts": 2, "step": 0.25},
+        {"label": "zoom in", "layouts": 2, "step": 0.1}, {"label": "zoom in", "layouts": 3, "step": 0.1},
+        {"label": "zoom in", "layouts": 3, "step": 0.1}, {"label": "zoom out", "layouts": 3, "step": 0.1},
+        {"label": "after", "layouts": 3, "step": 0.1}]
+assert ui.sky_names_faults(_lag) == [], ui.sky_names_faults(_lag)
+_f = ui.sky_names_faults(_lag[:6] + [{"label": "again", "layouts": 4, "step": 0.1}])
+assert _f == ["again: laid out again (3 to 4) with no finer step"], _f
+_f = ui.sky_names_faults(_lag[:3] + [{"label": "again", "layouts": 3, "step": 0.25}])
+assert _f == ["again: laid out again (2 to 3) with no finer step"], _f
 assert ui.pano_names({"names": {"shown": [{"name": "A"}]}}) == [{"name": "A"}] and ui.pano_names({"names": [{"name": "B"}]}) == [{"name": "B"}]
 assert ui.pano_names(None) == [] and ui.pano_names({"names": {}}) == []
 print("test_android_ui (T514): ok")
