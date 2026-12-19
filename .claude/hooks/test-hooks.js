@@ -463,7 +463,11 @@ const GNX = [
   ['GN47', 'git --shallow-file $V --hard', 'PowerShell', null, 19],
   ['GN48', 'git -C $V --hard', 'PowerShell', null, 19],
   ['GN49', 'git -C "$REPO" status', 'PowerShell', 'coder', 'allow'], // GR21 in Bash
-  ['GN50', 'git -C $REPO status', 'PowerShell', 'coder', 'allow'],
+  // Unquoted, a PowerShell variable may hold an array, one argument per element ($REPO = '.','push'):
+  // refused since the split marks (group GS); quoted, it is one word (GN49).
+  ['GN50', 'git -C $REPO status', 'PowerShell', 'coder', 19],
+  ['GN50a', 'git -C $env:USERPROFILE status', 'PowerShell', 'coder', 'allow'], // an environment variable is one string
+  ['GN50b', 'git commit -m $env:MSG', 'PowerShell', 'runner', 'allow'],
 ];
 for (const [id, command, tool, agent, expect] of GNX) guardCase(id, { command, tool, agent }, expect);
 
@@ -820,6 +824,197 @@ const GA = [
   ['GA102', `env -S 'git log' "$X"`, 'Bash', 'coder', 'allow'], // after the command word: an argument
 ];
 for (const [id, command, tool, agent, expect] of GA) guardCase(id, { command, tool, agent }, expect);
+
+// Aliases defined on the line (Parsing, aliases): a Bash alias or a PowerShell one, defined anywhere in
+// the line, is read in its value's place where a command names it, so a refused git command behind one is
+// refused as written; a definition the guard cannot read is refused under rule 19 on a line that names git.
+// A function whose body is written in braces was already read (the body is commands); one defined from a
+// string (PowerShell's function: drive) has the string read as a command line, as an alias's value is.
+// [id, command, tool, agent, expect]
+const GB = [
+  ['GB01', "alias xq='git push --force origin main'\nxq", 'Bash', 'coder', 1],
+  ['GB02', "alias xq='git push --force origin main'; xq", 'Bash', 'coder', 1], // one line: over-read by design
+  ['GB03', 'alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB04', "alias g='git push'\ng -f origin main", 'Bash', 'coder', 1],
+  ['GB05', 'alias g=git && g push -f', 'Bash', 'coder', 1],
+  ['GB06', 'alias g=git || g push -f', 'Bash', 'coder', 1],
+  ['GB07', 'alias g=git | g push -f', 'Bash', 'coder', 1],
+  ['GB08', '(alias g=git; g push -f)', 'Bash', 'coder', 1],
+  ['GB09', '{ alias g=git; g push -f; }', 'Bash', 'coder', 1],
+  ['GB10', 'alias -- g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB11', 'alias h=true g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB12', 'alias a=b b=git\na push -f', 'Bash', 'coder', 1], // an alias of an alias
+  ['GB13', "alias s='sudo ' g=git\ns g push -f", 'Bash', 'coder', 1], // a value ending in a blank expands the next word
+  ['GB14', 'bash -c "alias g=git; g push -f"', 'Bash', 'coder', 1],
+  ['GB15', 'eval "alias g=git"; g push -f', 'Bash', 'coder', 1],
+  ['GB16', 'BASH_ALIASES[g]=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB17', 'builtin alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB18', 'command alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB19', 'alias g=git\nif g push -f; then :; fi', 'Bash', 'coder', 1],
+  ['GB20', 'alias g=git\nA=1 g push -f', 'Bash', 'coder', 1],
+  ['GB21', 'alias g=git\nsudo g push -f', 'Bash', 'coder', 1], // over-read: sudo runs no alias unless one ends in a blank
+  ['GB22', 'alias g=git\n\\g push -f', 'Bash', 'coder', 1], // over-read: Bash does not expand a quoted name
+  ['GB23', "alias g='git push -f #'\ng status", 'Bash', 'coder', 1], // the value is shell text: its comment swallows the rest
+  ['GB24', "alias g='cd sub; git'\ng push -f", 'Bash', 'coder', 1],
+  ['GB25', 'alias g=git\nx=$(g push -f)', 'Bash', 'coder', 1],
+  ['GB26', 'alias g=git\necho x | g push -f', 'Bash', 'coder', 1],
+  ['GB27', 'alias g=git\ng commit -n -m x', 'Bash', 'runner', 13],
+  ['GB28', 'alias g=git\ng push origin main', 'Bash', 'coder', 3],
+  ['GB29', "alias git='git -c core.hooksPath=/x'\ngit status", 'Bash', 'coder', 14],
+  ['GB30', 'alias a=b b=c c=d d=git\na push -f', 'Bash', 'coder', 19], // past the depth limit
+  ['GB31', 'alias g="$X"; g push -f; git status', 'Bash', 'coder', 19], // a value the guard cannot read
+  ['GB32', 'alias $N=git; git status', 'Bash', 'coder', 19], // a name the guard cannot read
+  ['GB33', 'BASH_ALIASES+=([g]=git)\ng push -f; git status', 'Bash', 'coder', 19],
+  ['GB34', 'declare -A BASH_ALIASES=([g]=git); git status', 'Bash', 'coder', 19],
+  ['GB35', 'alias g="$X"\ng push -f', 'Bash', 'coder', 'allow'], // no git on the line: rule 19's gate, as for $X push -f
+  ['GB36', 'g() { git push -f; }; g', 'Bash', 'coder', 1],
+  ['GB37', 'g() { git "$@"; }; g push -f', 'Bash', 'coder', 19],
+  ['GB38', 'function g { git "$@"; }; g push -f', 'Bash', 'coder', 19],
+  ['GB39', 'g() { "$@"; }; g git push -f', 'Bash', 'coder', 1],
+  ['GB40', 'Set-Alias g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB41', 'Set-Alias -Name g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB42', 'Set-Alias -N g -Va git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB43', 'Set-Alias -Name:g -Value:git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB44', 'sal g git -Scope Global -Option AllScope; g push -f', 'PowerShell', 'coder', 1],
+  ['GB45', 'New-Alias g git -Force; g push -f', 'PowerShell', 'coder', 1],
+  ['GB46', 'nal g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB47', 'Set-Item alias:g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB48', 'Set-Item -Path alias:\\g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB49', 'New-Item alias: -Name g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB50', 'ni alias:g -Value git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB51', 'Set-Alias G git; & g push -f', 'PowerShell', 'coder', 1], // names in any case, after a call operator
+  ['GB52', 'Set-Alias g git; . g push -f', 'PowerShell', 'coder', 1],
+  ['GB53', '$x = g push -f; Set-Alias g git', 'PowerShell', 'coder', 1],
+  ['GB54', "Set-Alias g 'C:\\Program Files\\Git\\cmd\\git.exe'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB55', 'powershell -Command "Set-Alias g git; g push -f"', 'PowerShell', 'coder', 1],
+  ['GB56', "iex 'Set-Alias g git'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB57', 'Set-Alias g git; g commit -n -m x', 'PowerShell', 'runner', 13],
+  ['GB58', 'Set-Alias g $G; git status', 'PowerShell', 'coder', 19],
+  ['GB59', 'Import-Alias a.csv; git status', 'PowerShell', 'coder', 19],
+  ['GB60', 'Copy-Item alias:gci alias:g; git status', 'PowerShell', 'coder', 19],
+  ['GB61', 'function g { git @args }; g push -f', 'PowerShell', 'coder', 19],
+  ['GB62', 'function g { git push -f }; g', 'PowerShell', 'coder', 1],
+  // Left alone: an alias that runs nothing refused, listing and removing aliases.
+  ['GB63', "alias gs='git status'\ngs", 'Bash', 'coder', 'allow'],
+  ['GB64', "alias gl='git log --oneline'\ngl -5", 'Bash', 'coder', 'allow'],
+  ['GB65', "alias gc='git commit'\ngc -m x", 'Bash', 'runner', 'allow'],
+  ['GB66', "alias ll='ls -l'\nll", 'Bash', 'coder', 'allow'],
+  ['GB67', "alias ls='ls --color'\nls; git status", 'Bash', 'coder', 'allow'], // not expanded again in its own value
+  ['GB68', 'alias; alias ll; unalias g; git status', 'Bash', 'coder', 'allow'],
+  ['GB69', 'Set-Alias g git; g log', 'PowerShell', 'coder', 'allow'],
+  ['GB70', 'Get-Alias g; Get-ChildItem alias:; git status', 'PowerShell', 'coder', 'allow'],
+  ['GB71', "sh -c 'alias g=git\ng push -f'", 'Bash', 'coder', 1],
+  ['GB72', 'Rename-Item alias:gci g; git status', 'PowerShell', 'coder', 19],
+  ['GB73', 'git commit -m "alias: fix"', 'PowerShell', 'runner', 'allow'], // alias: in a message, not an item cmdlet
+  ['GB74', 'Write-Output alias:g; git status', 'PowerShell', 'coder', 'allow'],
+  ['GB75', 'git commit -m "alias g=git BASH_ALIASES[g]=git"', 'Bash', 'runner', 'allow'],
+  // review-1, 1-1: a Bash alias named after a prefix word, coproc, and PowerShell uses past any assignment or return.
+  ['GB76', "alias sudo='git push --force origin main'\nsudo", 'Bash', 'coder', 1],
+  ['GB77', 'alias nohup=git\nnohup push -f', 'Bash', 'coder', 1],
+  ['GB78', 'alias env=git\nenv push -f', 'Bash', 'coder', 1],
+  ['GB79', 'alias command=git\ncommand push -f', 'Bash', 'coder', 1],
+  ['GB80', 'alias time=git\ntime push -f', 'Bash', 'coder', 1],
+  ['GB81', 'alias g=git\ncoproc g push -f', 'Bash', 'coder', 1],
+  ['GB82', 'alias g=git\ncoproc X { g push -f; }', 'Bash', 'coder', 1],
+  ['GB83', 'Set-Alias g git; $x += g push -f', 'PowerShell', 'coder', 1],
+  ['GB84', 'Set-Alias g git; $x ??= g push -f', 'PowerShell', 'coder', 1],
+  ['GB85', 'Set-Alias g git; $x, $y = g push -f', 'PowerShell', 'coder', 1],
+  ['GB86', 'Set-Alias g git; $x = $y = g push -f', 'PowerShell', 'coder', 1],
+  ['GB87', 'Set-Alias g git; return g push -f', 'PowerShell', 'coder', 1],
+  ['GB88', 'Set-Alias g git; $x=g push -f', 'PowerShell', 'coder', 1],
+  // 1-2: definitions in forms the first reading missed: read, or refused unread on a line that names git.
+  ['GB89', 'command -- alias g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB90', 'x=alias; $x g=git\ng push -f', 'Bash', 'coder', 1], // an expansion as the command word, read as alias
+  ['GB91', 'x=alias; "$x" g=git\ng push -f', 'Bash', 'coder', 1],
+  ['GB92', "read 'BASH_ALIASES[g]' <<< git\ng push -f; git status", 'Bash', 'coder', 19],
+  ['GB93', "printf -v 'BASH_ALIASES[g]' %s git\ng push -f; git status", 'Bash', 'coder', 19],
+  ['GB94', 'declare -n r=BASH_ALIASES; r[g]=git\ng push -f; git status', 'Bash', 'coder', 19],
+  ['GB95', 'source <(echo alias g=git)\ng push -f; git status', 'Bash', 'coder', 19],
+  ['GB96', 'Microsoft.PowerShell.Utility\\Set-Alias g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB97', 'Microsoft.PowerShell.Management\\Set-Item alias:g git; g push -f', 'PowerShell', 'coder', 1],
+  ['GB98', "$alias:g = 'git'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB99', "$alias:g='git'; g push -f", 'PowerShell', 'coder', 1],
+  ['GB100', "${alias:g} = 'git'; g push -f", 'PowerShell', 'coder', 19], // read in pieces: refused unread
+  ['GB101', "$sa = 'Set-Alias'; & $sa g git; g push -f", 'PowerShell', 'coder', 1], // read as Set-Alias
+  // 1-3: a PowerShell function defined from a string: the string is a command line.
+  ['GB102', "Set-Item function:g 'git push --force origin main'; g", 'PowerShell', 'coder', 1],
+  ['GB103', "New-Item -Path function: -Name g -Value 'git push --force origin main'; g", 'PowerShell', 'coder', 1],
+  ['GB104', "$function:g = 'git push --force origin main'; g", 'PowerShell', 'coder', 1],
+  ['GB105', "${function:g} = 'git push --force origin main'; g; git status", 'PowerShell', 'coder', 19],
+  ['GB106', 'Copy-Item function:prompt function:g; git status', 'PowerShell', 'coder', 19],
+  // Left alone beside them.
+  ['GB107', "Set-Item function:g 'git status'; g", 'PowerShell', 'coder', 'allow'],
+  ['GB108', 'Write-Output $alias:g; git status', 'PowerShell', 'coder', 'allow'],
+  ['GB109', 'Set-Alias g git; git log g', 'PowerShell', 'coder', 'allow'], // a use as an argument, read: harmless
+  ['GB110', '"$NODE" x.js key=value; git status', 'Bash', 'coder', 'allow'], // read as alias: no one runs key
+  ['GB111', 'source .venv/bin/activate && git status', 'Bash', 'coder', 'allow'],
+  ['GB112', "alias ll='ls -l'\nsudo ll", 'Bash', 'coder', 'allow'],
+];
+for (const [id, command, tool, agent, expect] of GB) guardCase(id, { command, tool, agent }, expect);
+
+// An unquoted expansion the shell splits into words (shell-parse.js's split marks): as an option's
+// value (-m $M with M='x -n' is -m x -n) it counts as an argument the guard cannot see, so rule 19
+// refuses it for a subcommand it guards; among git's global options (-C $D with D='. push') it may
+// hold the subcommand, a reading of its own that rule 19 refuses whatever the written subcommand is.
+// A quoted expansion is one word and stays a value. PowerShell passes an array variable or a
+// $(...) result as several arguments, so there too only a quoted one is one word.
+// [id, command, tool, agent, expect, reason fragment]
+const SPLIT = 'split into words by the shell';
+const SPLIT_VALUE = 'which the shell splits into words';
+const GS = [
+  ['GS01', "M='x -n'; git commit -m $M", 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS02', 'git commit -m $M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS03', 'git commit --message=$M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS04', 'git commit -m$M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS05', 'git commit -am $M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS06', 'git commit -m $(cat msg)', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS07', 'git commit -m `cat msg`', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS08', 'git commit -m ${M}', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS09', 'git commit -m {x,-n}', 'Bash', 'runner', 19, SPLIT_VALUE], // a brace expansion makes two words
+  ['GS10', 'set -- x -n; git commit -m "$@"', 'Bash', 'runner', 19, SPLIT_VALUE], // "$@" is a word per argument
+  ['GS11', 'a=(x -n); git commit -m "${a[@]}"', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS12', 'git commit -F $F', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS13', 'git commit --foo=$X -m x', 'Bash', 'runner', 19, SPLIT_VALUE], // --name=value split, the name aside
+  ['GS14', 'git stash push -m $M', 'Bash', 'coder', 19, SPLIT_VALUE],
+  ['GS15', "D='. push'; git -C $D origin main", 'Bash', 'coder', 19, SPLIT],
+  ['GS16', 'git -C $D status', 'Bash', 'coder', 19, SPLIT],
+  ['GS17', 'git --git-dir=$D status', 'Bash', 'coder', 19, SPLIT],
+  ['GS18', 'git -C $(echo . push) origin main', 'Bash', 'coder', 19, SPLIT],
+  ['GS19', 'IFS=x; D=.xpush; git -C $D origin main', 'Bash', 'coder', 19, SPLIT],
+  ['GS20', 'git -$X status', 'Bash', 'coder', 19, SPLIT],
+  ['GS21', 'git --exec-path=$X status', 'Bash', 'coder', 19, SPLIT],
+  ['GS22', 'G=git; $G -C $D status', 'Bash', 'coder', 19],
+  ['GS23', 'bash -c \'git -C $D status\'', 'Bash', 'coder', 19, SPLIT],
+  ['GS24', 'eval git -C $D status', 'Bash', 'coder', 19],
+  ['GS25', "env -S 'git commit -m' $M", 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS26', 'alias g=git\ng commit -m $M', 'Bash', 'runner', 19, SPLIT_VALUE],
+  ['GS27', "$M = 'x','-n'; git commit -m $M", 'PowerShell', 'runner', 19, SPLIT_VALUE],
+  ['GS28', "$D = '.','push'; git -C $D origin main", 'PowerShell', 'coder', 19, SPLIT],
+  ['GS29', 'git commit -m $(Get-Content msg)', 'PowerShell', 'runner', 19, SPLIT_VALUE],
+  ['GS30', 'Start-Process git -ArgumentList "commit -m $M"', 'PowerShell', 'runner', 19],
+  // Already refused before the split marks, kept: the expansion stands where the subcommand goes.
+  ['GS31', "c='reset --hard'; git $c", 'Bash', 'coder', 19],
+  ['GS32', 'a=(push -f); git "${a[@]}"', 'Bash', 'coder', 19],
+  ['GS33', 'git -C $V --hard', 'Bash', 'coder', 19],
+  ['GS34', 'git push origin $B', 'Bash', 'pusher', 19],
+  // Quoted, one word: a value as before.
+  ['GS35', 'git commit -m "$M"', 'Bash', 'runner', 'allow'],
+  ['GS36', 'git commit -m "$(cat msg)"', 'Bash', 'runner', 'allow'],
+  ['GS37', "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"", 'Bash', 'runner', 'allow'],
+  ['GS38', 'git commit -F "$F"', 'Bash', 'runner', 'allow'],
+  ['GS39', 'git -C "$D" status', 'Bash', 'coder', 'allow'],
+  ['GS40', 'git -C "$(pwd)" status', 'Bash', 'coder', 'allow'],
+  ['GS41', 'git commit --foo="$X" -m x', 'Bash', 'runner', 'allow'],
+  ['GS42', 'git commit -m "${#a[@]}"', 'Bash', 'runner', 'allow'], // a count, one word
+  ['GS43', "env -S 'git commit -m' \"$M\"", 'Bash', 'runner', 'allow'],
+  ['GS44', 'git commit -m "$M"', 'PowerShell', 'runner', 'allow'],
+  ['GS45', 'git -C "$D" status', 'PowerShell', 'coder', 'allow'],
+  ['GS46', 'git log --format=$F', 'Bash', 'coder', 'allow'], // a subcommand rule 19 does not guard
+  ['GS47', 'git status $X', 'Bash', 'coder', 'allow'],
+];
+for (const [id, command, tool, agent, expect, has] of GS) {
+  guardCase(id, { command, tool, agent }, expect, has ? (d) => d.reason.includes(has) || `reason lacks ${JSON.stringify(has)}` : undefined);
+}
 
 // ADR 0035: rule 19 on a command word that is an expansion, rule 20's shared line, and the reader's
 // marks. This group is the case list of docs/hatchery/decisions/0035-guard-tests.md (its section 6

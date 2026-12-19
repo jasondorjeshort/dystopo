@@ -169,9 +169,11 @@ const refName = (r) => r.replace(/^refs\/heads\//, '');
 // Normalises a subcommand's arguments: short clusters become single flags (-nm x is -n -m),
 // abbreviated long options become the options they start, and option values are dropped (kept
 // in values, keyed by option, the last one; every lists them all, so -x a -x b keeps both). opaque
-// is true when a kept argument holds an expansion; valueOpaque when a dropped value does (rule 19 does
-// not read it; tests 2(d) and 2(e) of ADR 0039 do, as every word of the invocation must be visible).
-function normalize(sub, rest, opq) {
+// is true when a kept argument holds an expansion, or a dropped value is one the shell may split
+// (sp, the parser's split marks: -m $M with M='x -n' is -m x -n, so the value can carry arguments);
+// valueOpaque when a dropped value holds an expansion (rule 19 does not read a quoted one; tests 2(d)
+// and 2(e) of ADR 0039 do, as every word of the invocation must be visible).
+function normalize(sub, rest, opq, sp = []) {
   const [shortV, longV] = VALUE_OPTS[sub] || ['', []];
   const known = (GUARDED_LONG[sub] || []).concat(longV);
   const args = [];
@@ -180,6 +182,7 @@ function normalize(sub, rest, opq) {
   const keep = (o, v) => { values[o] = v; (every[o] = every[o] || []).push(v); };
   let opaque = false;
   let valueOpaque = false;
+  let splitValue = false; // a dropped value the shell may split (rule 19's own advice)
   for (let k = 0; k < rest.length; k++) {
     const a = rest[k];
     if (a === '--') {
@@ -193,7 +196,7 @@ function normalize(sub, rest, opq) {
       for (; c < a.length && /[A-Za-z0-9]/.test(a[c]); c++) {
         args.push(`-${a[c]}`);
         if (shortV.includes(a[c])) {
-          if (c === a.length - 1) { keep(`-${a[c]}`, rest[k + 1]); valueOpaque = valueOpaque || Boolean(opq[k + 1]); k++; } else { keep(`-${a[c]}`, a.slice(c + 1)); valueOpaque = valueOpaque || Boolean(opq[k]); }
+          if (c === a.length - 1) { keep(`-${a[c]}`, rest[k + 1]); valueOpaque = valueOpaque || Boolean(opq[k + 1]); splitValue = splitValue || Boolean(sp[k + 1]); k++; } else { keep(`-${a[c]}`, a.slice(c + 1)); valueOpaque = valueOpaque || Boolean(opq[k]); splitValue = splitValue || Boolean(sp[k]); }
           c = a.length + 1;
           break;
         }
@@ -211,15 +214,16 @@ function normalize(sub, rest, opq) {
       const names = full.length > 0 ? full : [name];
       for (const f of names) args.push(f + tail);
       const takesValue = names.some((f) => longV.includes(f));
-      if (takesValue) { keep(names[0], eq < 0 ? rest[k + 1] : tail.slice(1)); valueOpaque = valueOpaque || Boolean(eq < 0 ? opq[k + 1] : opq[at]); if (eq < 0) k++; }
-      // An expansion in --name=value counts only when the option itself is hidden.
+      if (takesValue) { keep(names[0], eq < 0 ? rest[k + 1] : tail.slice(1)); valueOpaque = valueOpaque || Boolean(eq < 0 ? opq[k + 1] : opq[at]); if (eq < 0) { splitValue = splitValue || Boolean(sp[k + 1]); k++; } }
+      // An expansion in --name=value counts only when the option itself is hidden, or the shell may split it.
       if (opq[at] && !(eq > 0 && /^--[A-Za-z0-9-]+$/.test(name))) opaque = true;
+      if (opq[at] && sp[at] && eq > 0) splitValue = true;
       continue;
     }
     args.push(a);
     opaque = opaque || opq[k];
   }
-  return { args, values, every, opaque, valueOpaque };
+  return { args, values, every, opaque: opaque || splitValue, valueOpaque, splitValue };
 }
 
 // Resolves a cd or -C target against dir; Git Bash /c/... becomes C:/... on Windows.
@@ -245,38 +249,42 @@ function isWholeTree(p) {
 // sets (rule 21). An @ inside a written key (http.https://u@host/.extraHeader) is text.
 const keyHidden = (v) => { const k = v.includes('=') ? v.slice(0, v.indexOf('=')) : v; return k === '' || k.includes(SUBST) || /[$`{}]/.test(k) || k.startsWith('@'); };
 
-// The ways the options after the git word at i can be read: [{ j, globals, dir, hidden, hiddenKey, split }],
-// j the index of the subcommand (w.length when there is none). One reading unless an option is
+// The ways the options after the git word at i can be read: [{ j, globals, dir, hidden, hiddenKey, split,
+// splits }], j the index of the subcommand (w.length when there is none). One reading unless an option is
 // unknown (neither table, no =), which forks: a flag, and an option taking the next word. split is
 // true when a word read as an option's value is an expansion, which the shell may split into
-// several words, the subcommand among them. hidden: a -c or --config-env value is an expansion;
-// hiddenKey: one whose key is (keyHidden). null past MAX_READINGS; the walk stops there.
-function globalReadings(w, o, i, dir) {
+// several words, the subcommand among them; splits when an option or its value is one the shell does
+// split (sp, the parser's split marks: unquoted), so the word read as the subcommand may be an
+// argument of another (git -C $D status, D='. push'). hidden: a -c or --config-env value is an
+// expansion; hiddenKey: one whose key is (keyHidden). null past MAX_READINGS; the walk stops there.
+function globalReadings(w, o, i, dir, sp = []) {
   const out = [];
   const full = () => out.length > MAX_READINGS;
-  const walk = (j, globals, d, hidden, hiddenKey, split) => {
+  const walk = (j, globals, d, hidden, hiddenKey, split, splits) => {
     while (!full() && j < w.length && w[j].startsWith('-')) {
+      if (sp[j]) splits = true;
       if (GLOBAL_OPTS_WITH_VALUE.has(w[j])) {
         globals.push([w[j], w[j + 1] || '']);
         if (w[j] === '-C') d = resolveDir(d, w[j + 1]);
         if ((w[j] === '-c' || w[j] === '--config-env') && o[j + 1]) { hidden = true; hiddenKey = hiddenKey || keyHidden(w[j + 1] || ''); }
         if (o[j + 1]) split = true;
+        if (sp[j + 1]) splits = true;
         j += 2;
         continue;
       }
       const eq = w[j].indexOf('=');
       if (eq < 0 && !GLOBAL_FLAGS.has(w[j]) && j + 1 < w.length) {
         // The unknown option takes a value.
-        walk(j + 2, globals.concat([[w[j], w[j + 1]]]), d, hidden, hiddenKey, split || !!o[j + 1]);
+        walk(j + 2, globals.concat([[w[j], w[j + 1]]]), d, hidden, hiddenKey, split || !!o[j + 1], splits || !!sp[j + 1]);
         if (full()) return;
       }
       globals.push(eq > 0 ? [w[j].slice(0, eq), w[j].slice(eq + 1)] : [w[j], null]);
       if (w[j].startsWith('--config-env') && o[j]) { hidden = true; hiddenKey = hiddenKey || eq < 0 || keyHidden(w[j].slice(eq + 1)); }
       j++;
     }
-    if (!full()) out.push({ j, globals, dir: d, hidden, hiddenKey, split });
+    if (!full()) out.push({ j, globals, dir: d, hidden, hiddenKey, split, splits });
   };
-  walk(i + 1, [], dir, false, false, false);
+  walk(i + 1, [], dir, false, false, false, false);
   return full() ? null : out;
 }
 
@@ -300,26 +308,30 @@ function invocations(cmd, dir) {
     const lead = w.slice(0, i);
     const viaXargs = lead.some((x) => base(x) === 'xargs'); // xargs appends arguments the reader never sees
     const first = !cmd.fromData && lead.every((x) => isEnvAssign(x) || PREFIX_WORDS.has(x));
-    const readings = globalReadings(w, o, i, dir);
+    const sp = cmd.split || [];
+    const readings = globalReadings(w, o, i, dir, sp);
     if (readings === null) {
       out.push({ sub: SUBST, args: [], values: {}, every: {}, opaque: true, globals: [], dir, text: cmd.text, seq, at: i, first, capped: true, cmd });
       continue;
     }
-    for (const { j, globals, dir: d, hidden, hiddenKey, split } of readings) {
+    for (const { j, globals, dir: d, hidden, hiddenKey, split, splits } of readings) {
       if (j >= w.length) {
         // No subcommand in sight: xargs may append one, and an option's value that is an expansion
         // may split into one (git -C $V --hard).
         if (viaXargs || split) out.push({ sub: SUBST, args: [], values: {}, every: {}, opaque: true, globals, dir: d, text: cmd.text, seq, at: i, first: viaXargs ? false : first, cmd });
         continue;
       }
-      const n = normalize(w[j], w.slice(j + 1), o.slice(j + 1));
+      // An option or value the shell splits may hold the subcommand, the written one then an argument:
+      // a reading of its own whose subcommand cannot be seen (rule 19), beside the written one.
+      if (splits) out.push({ sub: SUBST, args: [], values: {}, every: {}, opaque: true, globals, dir: d, text: cmd.text, seq, at: i, first, cmd, splitSub: true });
+      const n = normalize(w[j], w.slice(j + 1), o.slice(j + 1), sp.slice(j + 1));
       // Variables prefixed to this command (rule 20 passes the repository and config ones to its git).
       const leadEnv = {};
       lead.forEach((x, k) => { const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(x); if (m) leadEnv[m[1].toUpperCase()] = o[k] ? SUBST : m[2]; });
       out.push({
         sub: o[j] ? SUBST : w[j], args: n.args, values: n.values, every: n.every, opaque: n.opaque || hidden || viaXargs,
         globals, dir: d, text: cmd.text, seq, at: i, leadEnv, first, writes,
-        cmd, j, rawArgs: w.slice(j + 1), rawOpaque: o.slice(j + 1), valueOpaque: n.valueOpaque, hiddenConfig: hidden,
+        cmd, j, rawArgs: w.slice(j + 1), rawOpaque: o.slice(j + 1), valueOpaque: n.valueOpaque, splitValue: n.splitValue, hiddenConfig: hidden,
         hiddenConfigKey: hiddenKey, viaXargs,
       });
     }
@@ -2313,10 +2325,12 @@ const RULES = [
       // Each advice in the floor's form: its own first sentence, then its own way on.
       if (inv.tooDeep) return { advice: floor('Shells nest deeper here (sh -c, eval, rebase --exec) than the guard reads, three levels, so it cannot see what runs inside', 'run the inner command on a line of its own', ctx), log: { test: 'depth' } };
       if (inv.capped) return { advice: floor('The git word has more global options git-guard does not know, before the subcommand, than it reads both ways (as a flag and as taking the next word), so it cannot tell which word is the subcommand', 'drop the options git does not have (it rejects one: unknown option, exit 129), and write a value-taking one as --option=value', ctx), log: { test: 'readings' } };
+      if (inv.splitSub) return { advice: floor('An unquoted expansion among git\'s global options is split into words by the shell, and one of them can be the subcommand, the written one then only its argument', 'quote it ("$D"), or write the value out', ctx), log: { test: 'split' } };
       if (inv.sub === SUBST) return { advice: floor('The command runs git with a subcommand or arguments the guard cannot see (a variable, a substitution, or xargs input)', 'run git by name with its arguments written out', ctx), log: { test: 'subcommand' } };
       if (!DESTRUCTIVE.has(inv.sub) || !inv.opaque) return false;
       // Test 2(e) of ADR 0039: a config read whose one action git takes from words the line shows.
       if (configRead(inv, ctx)) { notePass(ctx, 19, 'config-read', 'config', wordKey(inv)); return false; }
+      if (inv.splitValue) return { advice: floor(`An option's value is an unquoted expansion, which the shell splits into words git reads as more options and arguments, and git ${inv.sub} can discard work or bypass hooks`, 'quote it ("$M"), or write the value out', ctx), log: { test: 'split' } };
       return { advice: floor(`The guard cannot see what a variable, substitution or brace expansion becomes, and git ${inv.sub} can discard work or bypass hooks`, 'run it with the values written out', ctx), log: { test: 'argument' } };
     },
   },
@@ -2340,7 +2354,8 @@ function startProcessCommand(c) {
   }
   if (!file || !isGit(file)) return null;
   const words = ['git', ...argWords(argList || '')];
-  return { words, opaque: words.map((_, i) => i > 0 && opaque), text: c.text, stdin: [], fromData: true };
+  // An expansion in the string is split at its blanks with the rest, as the shell splits an unquoted one.
+  return { words, opaque: words.map((_, i) => i > 0 && opaque), split: words.map((_, i) => i > 0 && opaque), text: c.text, stdin: [], fromData: true };
 }
 
 // The commands a git rebase in c hands to sh after each commit it replays (--exec, -x, repeats kept).
@@ -2417,9 +2432,11 @@ function splitString(s) {
 // One among the command's arguments is only an opaque word; one after -- is the command word, left to
 // ADR 0035's tests. More than ENV_STEPS words read (a long run of options) fails closed too: capped.
 const ENV_STEPS = 256;
-function envRun(w, o, e) {
+function envRun(w, o, e, sps = []) {
   let args = w.slice(e + 1);
   let opq = o.slice(e + 1);
+  // The shell's split marks of the words from the line; a split string's words are env's, which no shell splits.
+  let spl = Array.from({ length: args.length }, (_, k) => Boolean(sps[e + 1 + k]));
   let split = false;
   let j = 0;
   for (let steps = 0; j < args.length; steps++) {
@@ -2451,6 +2468,7 @@ function envRun(w, o, e) {
     split = true;
     args = sp.words.concat(args.slice(next));
     opq = sp.opaque.concat(opq.slice(next));
+    spl = sp.words.map(() => false).concat(spl.slice(next));
     j = 0;
   }
   if (args[j] === '-') j++;
@@ -2458,7 +2476,7 @@ function envRun(w, o, e) {
   if (!split) return [];
   if (j >= args.length) return [];
   if (opq[j]) return [{ unknown: true }];
-  return [{ words: args.slice(j), opaque: opq.slice(j) }];
+  return [{ words: args.slice(j), opaque: opq.slice(j), split: spl.slice(j) }];
 }
 // What every env in c runs from a split string (envRun): an env that runs as a command, the command
 // word after NAME=value words and keywords, or a word after a wrapper (sudo env -S, nice env -S).
@@ -2471,7 +2489,7 @@ function envRuns(c) {
   const out = [];
   for (let e = k; e < w.length; e++) {
     if (o[e] || base(w[e]) !== 'env') continue;
-    out.push(...envRun(w, o, e));
+    out.push(...envRun(w, o, e, c.split));
   }
   return out;
 }
@@ -2504,7 +2522,262 @@ function joinedText(c) {
   while (a < w.length && /^(\/[a-z?]|-command)$/i.test(w[a])) a++;
   return a < w.length ? w.slice(a).join(' ') : null;
 }
-function commandsOf(command, dialect, cwd, levels = 3, held = false) {
+// Aliases defined on the line. A Bash alias (alias NAME=VALUE, BASH_ALIASES[NAME]=VALUE) or a PowerShell
+// one (Set-Alias, sal, New-Alias, nal, a module qualifier allowed; Set-Item, si, New-Item or ni on
+// alias:NAME; $alias:NAME = VALUE) defined anywhere in the line, at any level of held text and in any order,
+// is expanded where a command of the same dialect names it: in Bash in command position, past NAME=value
+// words, prefix words that are no alias themselves, and coproc with its name; in PowerShell any word of the
+// command (an assignment, return and the like put a command anywhere, and every unquoted git word is read
+// as one anyway). The command is read again with the alias's value in that word's place, as a line of its
+// own one level down, so `alias g=git` then `g push -f` is read as `git push -f`, and `alias g='git push'`
+// then `g -f` too. A Bash value that ends in a blank has the next word expanded as well; an alias is not
+// expanded again inside its own expansion, as Bash does. A command word that is an expansion is read as if
+// it were alias (Bash: its NAME=VALUE words) or Set-Alias (PowerShell: its arguments, when they read so).
+// A PowerShell function defined from a string (Set-Item or New-Item on function:NAME, $function:NAME =)
+// has the string read as a command line, one level down. Over-reads by design: a definition reaches
+// commands before it and outside its own shell, and `alias g=git; g ...` on one Bash line counts although
+// Bash expands only on a later line. A definition the guard cannot read (an expansion in its name or
+// value, an option it does not know, any other write to BASH_ALIASES, source of a pipe or process
+// substitution, Import-Alias, another item cmdlet that writes to the alias: or function: drive, a drive
+// variable written another way), or an expansion past the depth limit, is a command marked aliasUnknown,
+// which rule 19 refuses on a line that names git.
+const SET_ALIAS_PS = new Set(['set-alias', 'sal', 'new-alias', 'nal']);
+const SET_ITEM_PS = new Set(['set-item', 'si', 'new-item', 'ni']);
+// The other cmdlets that can write an item of the alias: or function: drive (copy, move, rename, content): unread.
+const ITEM_WRITERS_PS = new Set(['copy-item', 'cpi', 'copy', 'cp', 'move-item', 'mi', 'move', 'mv', 'rename-item', 'rni', 'ren',
+  'set-content', 'sc', 'add-content', 'ac', 'set-itemproperty', 'sp', 'new-itemproperty', 'import-alias', 'ipal']);
+const DECLARES = new Set(['declare', 'typeset', 'local', 'export', 'readonly']);
+// The parameters each PowerShell form takes, 1 when it takes a value, 0 for a switch.
+const SET_ALIAS_ARGS = { name: 1, value: 1, description: 1, option: 1, scope: 1, force: 0, passthru: 0, whatif: 0, confirm: 0 };
+const SET_ITEM_ARGS = { path: 1, literalpath: 1, name: 1, itemtype: 1, value: 1, credential: 1, filter: 1, include: 1, exclude: 1,
+  force: 0, passthru: 0, whatif: 0, confirm: 0 };
+// A PowerShell command's arguments from word from, its parameters matched by unambiguous prefix as PowerShell
+// matches them: { named, pos }, or null when a word is an expansion or a parameter is not in table.
+function psArgs(w, o, from, table) {
+  const named = {};
+  const pos = [];
+  for (let a = from; a < w.length; a++) {
+    if (o[a]) return null;
+    const m = /^-([A-Za-z]+)(?::(.*))?$/s.exec(w[a]);
+    if (!m) { pos.push(w[a]); continue; }
+    const p = m[1].toLowerCase();
+    const hits = Object.keys(table).filter((k) => k.startsWith(p));
+    const name = hits.includes(p) ? p : hits.length === 1 ? hits[0] : null;
+    if (name === null) return null;
+    if (m[2] !== undefined) named[name] = m[2];
+    else if (table[name]) { if (a + 1 >= w.length || o[a + 1]) return null; named[name] = w[++a]; }
+  }
+  return { named, pos };
+}
+// A PowerShell cmdlet name without its module qualifier (Microsoft.PowerShell.Utility\Set-Alias), lower-cased.
+const psHead = (x) => String(x || '').replace(/^[A-Za-z0-9_.]+\\/, '').toLowerCase();
+const DRIVES = /^(alias|function):/i;
+// Set-Alias's arguments read from word 1: [name, value], or null when they do not read so.
+function setAliasArgs(w, o) {
+  const r = psArgs(w, o, 1, SET_ALIAS_ARGS);
+  if (!r) return null;
+  const name = r.named.name !== undefined ? r.named.name : r.pos.shift();
+  const value = r.named.value !== undefined ? r.named.value : r.pos.shift();
+  return !name || !value || r.pos.length > 0 || /[*?[]/.test(name) ? null : [name, value];
+}
+// The definitions cmd makes, added to defs ({ bash, powershell }: Maps, PowerShell's names lower-cased):
+// { ok, defines, texts }. ok false: it holds a definition the guard cannot read; defines: it defines one
+// (its own words are not read as uses); texts: PowerShell function bodies written as strings.
+function aliasDefs(cmd, defs) {
+  const w = cmd.words;
+  const o = cmd.opaque || [];
+  const out = { ok: true, defines: false, texts: [] };
+  const fail = () => Object.assign(out, { ok: false });
+  if (cmd.dialect === 'powershell') {
+    // A drive variable written: $alias:g = 'git', $function:g = '...', or with the value attached.
+    // ${alias:g} reaches the reader in pieces, a command whose first word names the drive: unread.
+    if (DRIVES.test(w[0] || '')) return fail();
+    for (let k = 0; k < w.length; k++) {
+      const m = /^\$(alias|function):([^=]+?)(?:([-+*/%?]*=)(.*))?$/is.exec(w[k]);
+      if (!m) continue;
+      const attached = m[3] !== undefined;
+      if (!attached && !/^[-+*/%?]*=$/.test(w[k + 1] || '')) continue; // a read
+      const value = attached ? m[4] : w[k + 2];
+      const only = attached ? w.length === k + 1 : w.length === k + 3 && !o[k + 2];
+      if (k !== 0 || !only || (attached ? m[3] : w[k + 1]) !== '=' || !value || (attached && value.includes('$'))) return fail();
+      out.defines = true;
+      if (m[1].toLowerCase() === 'alias') defs.powershell.set(m[2].toLowerCase(), value);
+      else out.texts.push(value);
+    }
+    const head = psHead(w[0]);
+    if (o[0]) {
+      // A command word that is an expansion: read as Set-Alias when its arguments read so. An assignment
+      // ($env:X = 'v', $x += 1) runs no command there.
+      if (/^[-+*/%?]*=$/.test(w[1] || '') || w[0].includes('=')) return out;
+      if (w.slice(1).some((x) => DRIVES.test(x))) return fail();
+      const r = setAliasArgs(w, o);
+      if (r && /^[\w.-]+$/.test(r[0])) defs.powershell.set(r[0].toLowerCase(), r[1]);
+      return out;
+    }
+    if (SET_ALIAS_PS.has(head)) {
+      const r = setAliasArgs(w, o);
+      if (!r) return fail();
+      defs.powershell.set(r[0].toLowerCase(), r[1]);
+      out.defines = true;
+      return out;
+    }
+    if (head === 'import-alias' || head === 'ipal') return fail();
+    if (!SET_ITEM_PS.has(head) && !ITEM_WRITERS_PS.has(head)) return out;
+    if (!w.some((x, k) => k > 0 && /^(alias|function):\S*$/i.test(x))) return out;
+    if (!SET_ITEM_PS.has(head)) return fail();
+    const r = psArgs(w, o, 1, SET_ITEM_ARGS);
+    if (!r) return fail();
+    const where = r.named.path !== undefined ? r.named.path : r.named.literalpath !== undefined ? r.named.literalpath : r.pos.shift();
+    const m = /^(alias|function):[\\/]?(.*)$/is.exec(where || '');
+    if (!m) return fail();
+    const name = m[2] || r.named.name;
+    const value = r.named.value !== undefined ? r.named.value : r.pos.shift();
+    out.defines = true;
+    if (m[1].toLowerCase() === 'function') {
+      // Set-Item function:g { ... }: the script block is commands already, read where it stands.
+      if (!name || r.pos.length > 0) return fail();
+      if (value) out.texts.push(value);
+      return out;
+    }
+    if (!name || !value || r.pos.length > 0 || /[*?[]/.test(name)) return fail();
+    defs.powershell.set(name.toLowerCase(), value);
+    return out;
+  }
+  let k = 0;
+  let prefixed = false;
+  for (; k < w.length; k++) {
+    if (/^BASH_ALIASES/.test(w[k])) {
+      const m = /^BASH_ALIASES\[([^\]]+)\]=(.*)$/s.exec(w[k]);
+      if (!m || o[k]) return fail();
+      defs.bash.set(m[1], m[2]);
+      out.defines = true;
+      continue;
+    }
+    if (isEnvAssign(w[k]) || PREFIX_WORDS.has(w[k]) || w[k] === 'builtin') { prefixed = prefixed || !isEnvAssign(w[k]); continue; }
+    if (prefixed && w[k].startsWith('-') && !o[k]) continue; // command -p, command --, builtin --
+    break;
+  }
+  // Any other write to BASH_ALIASES (read, printf -v, declare -n r=BASH_ALIASES, an array assignment).
+  if (w.slice(k).some((x) => /(^|=)BASH_ALIASES\b/.test(x))) return fail();
+  if (k >= w.length) return out;
+  if (o[k]) {
+    // A command word that is an expansion: read as alias (x=alias; $x g=git).
+    for (let a = k + 1; a < w.length; a++) {
+      const eq = w[a].indexOf('=');
+      if (!o[a] && eq > 0 && /^[\w.@%+:,-]+$/.test(w[a].slice(0, eq)) && !w[a].startsWith('-')) defs.bash.set(w[a].slice(0, eq), w[a].slice(eq + 1));
+    }
+    return out;
+  }
+  // source or . of a pipe, a process substitution or stdin reads text the reader does not see.
+  if (w[k] === 'source' || w[k] === '.') {
+    const f = w[k + 1];
+    if (f === undefined || o[k + 1] || f === '-' || /^\/dev\/(stdin|fd\/)/.test(f)) return fail();
+    return out;
+  }
+  if (DECLARES.has(w[k]) && w.slice(k + 1).some((x) => /BASH_ALIASES/.test(x))) return fail();
+  if (w[k] !== 'alias') return out;
+  out.defines = true;
+  let opts = true;
+  for (let a = k + 1; a < w.length; a++) {
+    if (o[a]) return fail();
+    if (opts && w[a] === '--') { opts = false; continue; }
+    if (opts && w[a].startsWith('-')) continue;
+    opts = false;
+    const eq = w[a].indexOf('=');
+    if (eq > 0) defs.bash.set(w[a].slice(0, eq), w[a].slice(eq + 1));
+  }
+  return out;
+}
+const aliasKey = (dialect, name) => `${dialect === 'powershell' ? 'ps' : 'bash'}\0${name}`;
+// The command line cmd becomes when it names an alias in defs (not one of skip, the aliases being
+// expanded): its words as written, the alias's value in that word's place. { text, name, skip } or null
+// when no alias stands there; { text: null } when the command's words as written are not known.
+function aliasExpansion(cmd, defs, skip) {
+  const ps = cmd.dialect === 'powershell';
+  const table = ps ? defs.powershell : defs.bash;
+  if (table.size === 0) return null;
+  const w = cmd.words;
+  const o = cmd.opaque || [];
+  const named = (k) => !o[k] && table.has(ps ? w[k].toLowerCase() : w[k]) && !skip.has(aliasKey(cmd.dialect, ps ? w[k].toLowerCase() : w[k]));
+  let k = -1;
+  let attached = null; // PowerShell $x=g: the assignment written onto the name
+  if (ps) {
+    for (let j = 0; j < w.length && k < 0; j++) {
+      if (named(j)) { k = j; break; }
+      const m = o[j] && /^((?:\[[^\]]*\])*\$[\w:]+(?:[-+*/%]|\?\?)?=)([^=$]+)$/.exec(w[j]);
+      if (m && table.has(m[2].toLowerCase()) && !skip.has(aliasKey('powershell', m[2].toLowerCase()))) { k = j; attached = m; }
+    }
+  } else {
+    let coproc = false;
+    for (let j = 0; j < w.length; j++) {
+      if (named(j)) { k = j; break; }
+      if (isEnvAssign(w[j]) || PREFIX_WORDS.has(w[j])) { coproc = false; continue; }
+      if (w[j] === 'coproc') { coproc = true; continue; }
+      if (coproc) { coproc = false; continue; } // coproc NAME { ...; }
+      break;
+    }
+  }
+  if (k < 0) return null;
+  const name = attached ? attached[2].toLowerCase() : ps ? w[k].toLowerCase() : w[k];
+  const raw = cmd.raw || [];
+  if (raw.length !== w.length || raw.some((x) => typeof x !== 'string')) return { text: null, name, skip };
+  const now = new Set(skip).add(aliasKey(cmd.dialect, name));
+  let rest = raw.slice(k + 1);
+  let value = table.get(name);
+  if (ps) {
+    value = /^[A-Za-z0-9_.\\/:~-]+$/.test(value) ? value : `& '${value.replace(/'/g, "''")}'`;
+    if (attached) value = `${attached[1]} ${value}`;
+  } else {
+    // A value that ends in a blank: the next word is read for an alias too (alias s='sudo ').
+    while (/[ \t]$/.test(value) && rest.length > 0 && table.has(rest[0]) && !now.has(aliasKey('bash', rest[0]))) {
+      now.add(aliasKey('bash', rest[0]));
+      value += table.get(rest[0]);
+      rest = rest.slice(1);
+    }
+  }
+  return { text: [...raw.slice(0, k), value, ...rest].join(' '), name, skip: now };
+}
+// Adds to list (commandsOf's) every command an alias on the line runs, the commands of a PowerShell function
+// defined from a string, and a command marked aliasUnknown for each definition the guard cannot read.
+// state: { defs, skip } of the line an expansion came from.
+function expandAliases(list, levels, state) {
+  const defs = state ? state.defs : { bash: new Map(), powershell: new Map() };
+  const skip = state ? state.skip : new Set();
+  const extra = [];
+  const unknown = (cmd, dir) => extra.push({ cmd: { words: [SUBST], opaque: [true], text: cmd.text, stdin: [], fromData: true, aliasUnknown: true,
+    level: cmd.level || 0, seq: `${cmd.seq}\0alias` }, dir });
+  // Text read one level below cmd: its commands join the list, fromData (past the levels, unknown).
+  const readBelow = (cmd, dir, text, dialect, tag, sk) => {
+    const left = levels - (cmd.level || 0) - 1;
+    if (text === null || left < 0) { unknown(cmd, dir); return; }
+    for (const { cmd: c, dir: d } of commandsOf(text, dialect, dir, left, false, { defs, skip: sk })) {
+      c.level = (c.level || 0) + (cmd.level || 0) + 1;
+      c.fromData = true;
+      c.seq = `${cmd.seq}\0${tag}\0${c.seq}`;
+      if (cmd.hidden) c.hidden = true;
+      if (cmd.outer) c.outer = true;
+      extra.push({ cmd: c, dir: d });
+    }
+  };
+  const defining = new Set();
+  const bodies = [];
+  for (const { cmd, dir } of list) {
+    const r = aliasDefs(cmd, defs);
+    if (!r.ok) unknown(cmd, dir);
+    if (r.defines) defining.add(cmd);
+    for (const t of r.texts) bodies.push({ cmd, dir, t });
+  }
+  for (const { cmd, dir, t } of bodies) readBelow(cmd, dir, t, 'powershell', 'function', skip);
+  for (const { cmd, dir } of list) {
+    if (defining.has(cmd)) continue;
+    const x = aliasExpansion(cmd, defs, skip);
+    if (x) readBelow(cmd, dir, x.text, cmd.dialect, 'alias', x.skip);
+  }
+  list.push(...extra);
+  return list;
+}
+// aliases: the { defs, skip } of the line an alias expansion came from (expandAliases).
+function commandsOf(command, dialect, cwd, levels = 3, held = false, aliases = null) {
   const top = parse(command, dialect);
   for (const c of top.commands) {
     c.dialect = dialect;
@@ -2568,7 +2841,7 @@ function commandsOf(command, dialect, cwd, levels = 3, held = false) {
           cmds.push({ words: [SUBST], opaque: [true], text, stdin: [], fromData: true, tooDeep: true, level: levels + 1 });
           continue;
         }
-        const e = { words: r.words, opaque: r.opaque, text, stdin: [], fromData: true, hidden, dialect: 'bash', level, seq: `${dataId.get(text) || ++texts}\0${text}` };
+        const e = { words: r.words, opaque: r.opaque, split: r.split, text, stdin: [], fromData: true, hidden, dialect: 'bash', level, seq: `${dataId.get(text) || ++texts}\0${text}` };
         if (outer) e.outer = true;
         cmds.push(e);
         const both = ['bash', 'powershell'];
@@ -2615,7 +2888,7 @@ function commandsOf(command, dialect, cwd, levels = 3, held = false) {
   // The words of the line's own commands that are one whole quoted string (the parser's dataOf; test 2(f),
   // part 1: a PowerShell $env: statement's value).
   for (const dd of top.dataOf || []) if (dd) (dd.cmd.wholeQuoted = dd.cmd.wholeQuoted || [])[dd.k] = dd.lit ? 'single' : 'double';
-  return list;
+  return expandAliases(list, levels, aliases);
 }
 
 // Rule 19 on a command word that is an expansion, in a line that names git (ADR 0035, sibling 1).
@@ -2734,7 +3007,7 @@ function commandWord(cmd, command) {
       const t = named(k);
       if (t) return { deny: t };
       if (joins && k < w.length - 1) {
-        return { asIf: { words: ['git', ...w.slice(k + 1)], opaque: [false, ...o.slice(k + 1)], text: cmd.text, stdin: [], fromData: true }, count: !alt };
+        return { asIf: { words: ['git', ...w.slice(k + 1)], opaque: [false, ...o.slice(k + 1)], split: [false, ...(cmd.split || []).slice(k + 1)], text: cmd.text, stdin: [], fromData: true }, count: !alt };
       }
       return alt ? null : { count: true };
     }
@@ -2760,7 +3033,7 @@ function commandWord(cmd, command) {
   if (!isGroup) { const t = named(k); if (t) return { deny: t }; }
   if (!alt && !isGroup && !cmd.fromData && k === w.length - 1) return { deny: 'alone' };
   return {
-    asIf: { words: ['git', ...w.slice(k + 1)], opaque: [false, ...o.slice(k + 1)], text: cmd.text, stdin: [], fromData: true },
+    asIf: { words: ['git', ...w.slice(k + 1)], opaque: [false, ...o.slice(k + 1)], split: [false, ...(cmd.split || []).slice(k + 1)], text: cmd.text, stdin: [], fromData: true },
     count: !alt,
   };
 }
@@ -2771,6 +3044,7 @@ const CW_WHY = {
   group: () => 'its parenthesised group or substitution looks git up or names it',
   alone: () => 'nothing follows it to show what it runs',
   env: () => 'env reads it as an option or splits it into the command it runs, so what runs cannot be seen',
+  alias: () => 'an alias defined on the line can stand for any command, and the guard cannot read this definition or what it expands to',
   'as-if': (cw) => (cw.held ? `read as a shell, its own text would be refused (${cw.prefix})`
     : `read as git, what follows would be refused (${cw.prefix})`),
 };
@@ -2894,6 +3168,7 @@ function heldRefusal(args, dir, shellEnv, ctx, line, levels) {
 function heldCommandRefusal(cmd, dir, shellEnv, ctx, line, levels) {
   if (cmd.tooDeep) return { as: 19, prefix: HELD_DEEP };
   if (cmd.envUnknown) return { as: 19, prefix: `unexpanded argument: ${CW_WHY.env()}` };
+  if (cmd.aliasUnknown) return { as: 19, prefix: `unexpanded argument: ${CW_WHY.alias()}` };
   for (const r of invocations(cmd, dir)) {
     r.shellEnv = shellEnv;
     const hit = firstRefusal(r, ctx, [20]);
@@ -2957,6 +3232,8 @@ function decide(command, dialect, agent, cwd, loaded, passes) {
     if (cmd.tooDeep) { items.push({ inv: opaqueInv(dir, cmd.text, { tooDeep: true, seq: cmd.seq }) }); continue; }
     // An expansion env reads as an option or a split string (envRun): refused by rule 19's gate alone.
     if (cmd.envUnknown) { if (mentionsGit) items.push({ inv: opaqueInv(dir, cmd.text, { cw: { test: 'env' }, seq: cmd.seq }) }); continue; }
+    // An alias definition the guard cannot read, or an expansion past the depth limit (expandAliases): the same gate.
+    if (cmd.aliasUnknown) { if (mentionsGit) items.push({ inv: opaqueInv(dir, cmd.text, { cw: { test: 'alias' }, seq: cmd.seq }) }); continue; }
     // Rule 19's gate: an expansion in command position is judged only on a line that names git.
     const cw = mentionsGit ? commandWord(cmd, command) : null;
     if (!cw) continue;
