@@ -253,6 +253,7 @@ Not in scope: facing, dragging the mark, a typed position, the viewshed observer
 **Owns:** `tools/launch-budget-dorje-pc.json` (the `maplibre` stage only, plus a note where the format keeps one, `kept` or `about`, as `tools/android-startup.py` reads it).
 **Done when:** the file parses; `stages.maplibre.ceilingMs` is 372; every other ceiling is unchanged; `python -I tools/test_android_startup.py` exits 0; `python -I tools/android-startup.py --which-budget` still picks this file for `dorje-pc`. Verify: one Haiku-class verifier (`verifier.md`, its variant). Size 0.2, Sonnet.
 **Checks:** `{"checks":[{"name":"startup-tool","run":["python","-I","tools/test_android_startup.py"],"exit":0}]}`
+**Status:** merged 2026-12-19 (aa7506b4); verified by a Haiku verifier. Follow-ups: the moved launch cost itself (WorkManager's on-demand start, T508); the first PC's `tools/launch-budget.json` may need the same raise when it next judges startup.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 

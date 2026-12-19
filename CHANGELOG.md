@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-19
 
+- T523: The `maplibre` ceiling on this PC follows the cost T508 moved (added 2026-12-19; the closing sweep's red)
 - T522: The startup `tracking` stage grew this wave (added 2026-12-19; the closing sweep's red)
 - T521: The sky-names check reads a layout one frame late as unexplained (added 2026-12-19; the closing sweep's red)
 
