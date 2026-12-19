@@ -131,6 +131,30 @@ class PartitionedGraphBuildTest {
     }
 
     @Test
+    fun aRoadCutApartAtAPartitionEdgeJoinsAsInTheOnePass() {
+        // T524: BorderJoinTest's road cut 1.5 m apart, its border here the edge between two z11 partitions: the later one's
+        // border join pairs its cut end with the earlier one's from the band (Seed.cut), so the file is the one pass's.
+        val f = BorderJoinFixture()
+        val tiles = f.pair(f.props("tertiary"), f.props("tertiary"))
+        val parts = PartitionedGraphBuild.partitions(14, tiles.keys)
+        assertEquals(2, parts.size, "the border is a partition edge")
+        val builder = RoutingGraphBuilder()
+        val whole = builder.build(14, tiles.keys, midLat, "paradise", "fixture", 0L) { tz, tx, ty -> tiles[TileIds.fromZxy(tz, tx, ty)] }
+        assertEquals(1, builder.stats!!.borderEnds!!["joins"])
+        val out = ArrayList<ByteArray>()
+        val input = PartitionedGraphBuild.Input(14, tiles.keys.sorted(), midLat, GraphSource("paradise", "fixture", "", 14, 0L, drive = true)) { tz, tx, ty -> tiles[TileIds.fromZxy(tz, tx, ty)] }
+        val r = PartitionedGraphBuild().build(input, MemoryGraphStaging(), ByteSink { out += it })
+        assertTrue(r.complete)
+        assertEquals(1, r.reports.sumOf { it.joins }, "the later partition used the earlier one's end")
+        val bytes = out.fold(ByteArray(0)) { a, b -> a + b }
+        assertContentEquals(GraphTileFile.encode(whole), bytes, "the partitioned file is the one pass's, byte for byte")
+        val g = GraphTileFile.open(bytes).whole()
+        val across = f.across(g, TravelMode.DRIVE)
+        assertIs<RouteResult.Found>(across, "across the partition edge: $across")
+        assertTrue(across.plan.distanceM < 1.02 * f.straightM())
+    }
+
+    @Test
     fun anInterruptedBuildResumesAfterItsLastPartition() {
         val tiles = tilesOf(rainier.lines(), 14, 1)
         val (_, expected) = partitioned(tiles)

@@ -45,7 +45,7 @@ import java.util.concurrent.ConcurrentHashMap
  * T189 (ADR 0049's B): a pack whose vector archive has a routing graph beside it (`<vector archive>-graph.idx`, written
  * by this catalog's graph pass ([queueGraphs], T202), the pack build's `graph` phase or a route there) lists it under `derived` ([DerivedFile]: kind, file,
  * `/out/` URL, bytes, `sha256`, the `sidecar`'s name, `format`, `version` and `key` with the tile zoom and both
- * fingerprints) only when the file opens as a version 6 graph at the readers' tile zoom whose fingerprints match the
+ * fingerprints) only when the file opens as a [GraphTileFile.VERSION] graph at the readers' tile zoom whose fingerprints match the
  * archives beside it ([graph]); a stale or unreadable graph is left out (phones then build their own). The graph is
  * never in `files`, `bytes`, `builtAt` or `contentHash`. Its SHA-256 sidecar follows the archives' rule (stamped with
  * the file's time, so any rewrite of the graph makes it stale and it is recomputed); [warm] and [refresh] hash graphs too.

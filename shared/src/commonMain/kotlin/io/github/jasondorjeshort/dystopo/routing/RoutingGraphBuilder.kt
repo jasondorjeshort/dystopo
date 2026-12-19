@@ -58,11 +58,16 @@ data class GraphBuildStats(
     val timingsMs: Map<String, Long>,
     /** T433: dangling major-road ends joined by the coarse mode's interchange heal (0 outside it). */
     val healed: Int = 0,
+    /**
+     * T524: the line ends cut at a tile border with a held tile across that the snap left apart, and what the border join did
+     * with them ([RoutingGraphBuilder.BORDER_JOIN_M]); null in the coarse mode, which has no border join.
+     */
+    val borderEnds: Map<String, Any?>? = null,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "zoom" to zoom, "tiles" to tiles, "tileErrors" to tileErrors, "features" to features, "lines" to lines,
         "inputVertices" to inputVertices, "vertices" to vertices, "crossings" to crossings, "nodes" to nodes, "edges" to edges,
-        "duplicateEdges" to duplicateEdges, "elevationSamples" to elevationSamples, "healed" to healed, "timingsMs" to timingsMs,
+        "duplicateEdges" to duplicateEdges, "elevationSamples" to elevationSamples, "healed" to healed, "borderEnds" to borderEnds, "timingsMs" to timingsMs,
     )
 }
 
@@ -103,6 +108,10 @@ data class GraphBuildSize(
  *    and lines that merely end at the same spot. T89: a point where a bridge or tunnel was cut at a tile
  *    border snaps only to cut points of bridges (or tunnels) and becomes a node of that level
  *    ([RoutingGraph.nodeLevel]), so a road passing under a bridge at a tile border is not joined to it.
+ *    T524, the border join: where a line runs almost along a tile border, each tile simplifies it a little differently
+ *    and its two cut ends can land more than [SNAP_M] apart; each cut end still used by one line only is joined to the
+ *    nearest such end on the same border from the other side (same level, class and name), when each is the other's
+ *    nearest and they lie within [BORDER_JOIN_M] ([joinAtBorders]). Ends that are not cut points never join this way.
  * 3. Where two segments cross or touch without a shared vertex, a vertex is added to both, so the
  *    junction exists; not for bridges and tunnels, which pass over or under what they cross, and not
  *    between a trunk or motorway and anything but another road (T73: a trail crossing a highway does
@@ -192,17 +201,29 @@ class RoutingGraphBuilder(
         return build(z, source.tileIds(z), source.midLat, fileName, source.fingerprint, builtAtMs) { tz, tx, ty -> source.tile(tz, tx, ty) }
     }
 
-    /** T456: vertices of other partitions put into the snap before this build's lines (frame units of the read zoom). */
-    internal class Seed(val x: DoubleArray, val y: DoubleArray, val level: ByteArray)
+    /**
+     * T456: vertices of other partitions put into the snap before this build's lines (frame units of the read zoom). T524, for
+     * the border join: each one's uses by its own partition's lines before the crossings ([use], at most 2), and, for a line's
+     * end cut at a tile border and still used by that line alone, the border ([cut], [borderCode]; else [NO_CUT]), the line's
+     * class code ([cls]) and name.
+     */
+    internal class Seed(
+        val x: DoubleArray, val y: DoubleArray, val level: ByteArray,
+        val use: ByteArray, val cut: IntArray, val cls: ByteArray, val name: Array<String?>,
+    )
 
     /**
      * T456: what one seeded build left behind for its partitioned caller: every vertex (the seeds first, [seeded] of them;
      * [snapVertices] before the crossings added theirs), its node in the graph (-1 when it is none) and the snap tolerance
-     * in frame units.
+     * in frame units. T524: for the first [snapVertices], what a [Seed] carries of them ([use], [cut], [cls], [name]) after
+     * this build's border join; the seeds' own entries are not this build's to pass on and stay 0 and [NO_CUT].
      */
     internal class Assembly(
         val x: DoubleArray, val y: DoubleArray, val level: ByteArray, val nodeOf: IntArray,
         val seeded: Int, val snapVertices: Int, val tol: Double,
+        val use: ByteArray, val cut: IntArray, val cls: ByteArray, val name: Array<String?>,
+        /** T524: [BORDER_JOIN_M] in frame units. */
+        val joinWidth: Double,
     )
 
     /** T456: set by a build given a [Seed] ([buildPiece]). */
@@ -293,15 +314,19 @@ class RoutingGraphBuilder(
         val xs = ArrayList<DoubleArray>()
         val ys = ArrayList<DoubleArray>()
         val attrs = ArrayList<WayAttrs>()
-        /** T89: per line, which of its points were made by clipping at the tile border (null: none, or not a bridge or tunnel). */
-        val clips = ArrayList<BooleanArray?>()
+        /**
+         * T89, T524: per line, the tile border its first and its last point were cut at ([borderCode]), or [NO_CUT] for a point
+         * the line has there itself. Only a piece's ends are ever cut points.
+         */
+        val cutStart = IntList()
+        val cutEnd = IntList()
         /** Metres per world unit at the pack's middle latitude. */
         val metersPerUnit = 40_075_016.686 * cos(lat0 * PI / 180) / (UNITS.toDouble() * (1 shl z))
         var inputVertices = 0
 
-        fun add(x: DoubleArray, y: DoubleArray, a: WayAttrs, clip: BooleanArray? = null) {
+        fun add(x: DoubleArray, y: DoubleArray, a: WayAttrs, startCut: Int = NO_CUT, endCut: Int = NO_CUT) {
             if (x.size < 2) return
-            xs += x; ys += y; attrs += a; clips += clip
+            xs += x; ys += y; attrs += a; cutStart.add(startCut); cutEnd.add(endCut)
             inputVertices += x.size
         }
 
@@ -309,24 +334,32 @@ class RoutingGraphBuilder(
         fun addClipped(x: DoubleArray, y: DoubleArray, a: WayAttrs, x0: Double, y0: Double, x1: Double, y1: Double) {
             var px = DoubleList()
             var py = DoubleList()
-            var pc = ArrayList<Boolean>()
+            var startCut = NO_CUT
+            var endCut = NO_CUT
+            // T524: the border each side of the square lies on, and which side of it the square is (west and north: 0).
+            val codes = intArrayOf(borderCode(x0, false, 1), borderCode(x1, false, 0), borderCode(y0, true, 1), borderCode(y1, true, 0))
             fun flush() {
-                if (px.size >= 2) add(px.toArray(), py.toArray(), a, if (a.brunnel && pc.any { it }) pc.toBooleanArray() else null)
-                px = DoubleList(); py = DoubleList(); pc = ArrayList()
+                if (px.size >= 2) add(px.toArray(), py.toArray(), a, startCut, endCut)
+                px = DoubleList(); py = DoubleList(); startCut = NO_CUT; endCut = NO_CUT
             }
             for (i in 0 until x.size - 1) {
                 val ax = x[i]; val ay = y[i]; val bx = x[i + 1]; val by = y[i + 1]
                 val dx = bx - ax; val dy = by - ay
                 var t0 = 0.0
                 var t1 = 1.0
+                var in0 = -1
+                var out1 = -1
                 var visible = true
-                for ((p, q) in arrayOf(-dx to ax - x0, dx to x1 - ax, -dy to ay - y0, dy to y1 - ay)) {
+                val ps = doubleArrayOf(-dx, dx, -dy, dy)
+                val qs = doubleArrayOf(ax - x0, x1 - ax, ay - y0, y1 - ay)
+                for (side in 0 until 4) {
+                    val p = ps[side]; val q = qs[side]
                     if (p == 0.0) {
                         if (q < 0) { visible = false; break }
                     } else {
                         val r = q / p
-                        if (p < 0) { if (r > t1) { visible = false; break }; if (r > t0) t0 = r }
-                        else { if (r < t0) { visible = false; break }; if (r < t1) t1 = r }
+                        if (p < 0) { if (r > t1) { visible = false; break }; if (r > t0) { t0 = r; in0 = side } }
+                        else { if (r < t0) { visible = false; break }; if (r < t1) { t1 = r; out1 = side } }
                     }
                 }
                 if (!visible) { flush(); continue }
@@ -334,9 +367,9 @@ class RoutingGraphBuilder(
                 val ex = ax + t1 * dx; val ey = ay + t1 * dy
                 if (px.size == 0 || px[px.size - 1] != sx || py[py.size - 1] != sy) {
                     flush()
-                    px.add(sx); py.add(sy); pc += t0 > 0.0
+                    px.add(sx); py.add(sy); startCut = if (t0 > 0.0) codes[in0] else NO_CUT
                 }
-                px.add(ex); py.add(ey); pc += t1 < 1.0
+                px.add(ex); py.add(ey); endCut = if (t1 < 1.0) codes[out1] else NO_CUT
                 if (t1 < 1.0) flush() // left the tile
             }
             flush()
@@ -398,11 +431,13 @@ class RoutingGraphBuilder(
             val out = ArrayList<IntArray>(acc.xs.size)
             for (i in acc.xs.indices) {
                 val ids = IntList(acc.xs[i].size)
-                val clip = acc.clips[i]
-                val lv = acc.attrs[i].brunnelKind.toByte()
+                val a = acc.attrs[i]
+                val lv = a.brunnelKind.toByte()
+                val last = acc.xs[i].size - 1
                 for (k in acc.xs[i].indices) {
                     // T89: a bridge or tunnel cut at the tile border joins only its own other piece there.
-                    val v = verts.id(acc.xs[i][k], acc.ys[i][k], if (clip != null && clip[k]) lv else 0)
+                    val cut = (k == 0 && acc.cutStart[i] != NO_CUT) || (k == last && acc.cutEnd[i] != NO_CUT)
+                    val v = verts.id(acc.xs[i][k], acc.ys[i][k], if (a.brunnel && cut) lv else 0)
                     if (ids.size == 0 || ids[ids.size - 1] != v) ids.add(v)
                 }
                 out += ids.toArray()
@@ -410,6 +445,8 @@ class RoutingGraphBuilder(
             out
         }
         val vertexCountBeforeCrossings = verts.x.size
+        // 2b. T524: the ends cut at a tile border that the snap left apart, joined across it.
+        val border = if (coarse) null else timed("borderJoin") { joinAtBorders(lines, acc, verts, seeded, seed, tol, present) }
         // 3. Crossings.
         val crossed0 = timed("crossings") { addCrossings(lines, acc.attrs, verts, tol) }
         // T433: the coarse mode's interchange heal (appends a connector line, and its attrs, per joined end).
@@ -606,17 +643,184 @@ class RoutingGraphBuilder(
                 plain.edgeSpeed, plain.nodeLevel, foot, drive,
             )
         }
-        if (seed != null) assembly = Assembly(verts.x.toArray(), verts.y.toArray(), verts.level.toByteArray(), nodeOf, seeded, vertexCountBeforeCrossings, tol)
+        if (seed != null) {
+            val nv = vertexCountBeforeCrossings
+            assembly = Assembly(
+                verts.x.toArray(), verts.y.toArray(), verts.level.toByteArray(), nodeOf, seeded, nv, tol,
+                border?.use ?: ByteArray(nv), border?.cut ?: IntArray(nv) { NO_CUT }, border?.cls ?: ByteArray(nv), border?.name ?: arrayOfNulls(nv),
+                BORDER_JOIN_M / acc.metersPerUnit,
+            )
+        }
         stats = GraphBuildStats(
             zoom = acc.z, tiles = tiles, tileErrors = errors, features = features, lines = acc.xs.size,
             inputVertices = acc.inputVertices, vertices = verts.x.size - seeded, crossings = verts.x.size - vertexCountBeforeCrossings + crossingsOnExisting,
             nodes = n, edges = m, duplicateEdges = duplicates, elevationSamples = samples, timingsMs = LinkedHashMap(timings), healed = healed,
+            borderEnds = border?.json,
         )
         return graph
     }
 
     private var crossingsOnExisting = 0
     private var healed = 0
+
+    /**
+     * T524: what [joinAtBorders] left: per vertex of the snap, what a [Seed] carries of it (a seeded build only; null otherwise,
+     * so a one pass over a large area holds no per-vertex arrays for it), and the report's `borderEnds`.
+     */
+    private class BorderJoins(val use: ByteArray?, val cut: IntArray?, val cls: ByteArray?, val name: Array<String?>?, val json: Map<String, Any?>)
+
+    /**
+     * T524, the border join (step 2b; finding 2026-12-14): a line's end cut at a tile border ([Accumulator.cutStart],
+     * [Accumulator.cutEnd]) whose vertex no other line uses is a candidate; so is a [seed]'s vertex its own partition marked
+     * so ([Seed.cut]) that no line here uses. Each candidate's partner is the nearest candidate on the same border line from
+     * the other side, of the same level, class and name, within [BORDER_JOIN_M], the lower vertex id winning a tie; two
+     * candidates that are each other's partner join: the end with the higher id moves onto the other's vertex (a seed's
+     * vertex, whose line is another partition's, never moves; two seeds never join here). "Used once" keeps a divided road's
+     * carriageways apart: a carriageway already joined to its own twin is no candidate. Moves the ends in [lines] in place.
+     *
+     * The order is the one pass's: seeds come first and a partition's vertices follow the partitions read before it, so a
+     * partitioned build ([PartitionedGraphBuild.build]) joins what the one pass joins (a vertex near a partition corner seen by
+     * three partitions may differ; none on the inputs measured).
+     */
+    private fun joinAtBorders(lines: ArrayList<IntArray>, acc: Accumulator, verts: Vertices, seeded: Int, seed: Seed?, tol: Double, present: Set<Long>?): BorderJoins {
+        val nv = verts.x.size
+        val occ = IntArray(nv)
+        for (l in lines) if (l.size >= 2) for (v in l) occ[v]++
+        fun uses(v: Int) = occ[v] + if (seed != null && v < seeded) seed.use[v].toInt() else 0
+        val cV = IntList(); val cLine = IntList(); val cEnd = IntList(); val cCode = IntList(); val cCls = IntList()
+        val cName = ArrayList<String?>()
+        fun add(v: Int, line: Int, end: Int, code: Int, cls: Int, name: String?) {
+            cV.add(v); cLine.add(line); cEnd.add(end); cCode.add(code); cCls.add(cls); cName += name
+        }
+        for ((li, l) in lines.withIndex()) {
+            if (l.size < 2) continue
+            for (end in 0..1) {
+                val code = if (end == 0) acc.cutStart[li] else acc.cutEnd[li]
+                if (code == NO_CUT) continue
+                val v = if (end == 0) l[0] else l[l.size - 1]
+                if (uses(v) != 1) continue
+                add(v, li, end, code, acc.attrs[li].cls.code, acc.attrs[li].name)
+            }
+        }
+        if (seed != null) for (s in 0 until seeded) {
+            if (seed.cut[s] != NO_CUT && occ[s] == 0 && seed.use[s].toInt() == 1) add(s, -1, -1, seed.cut[s], seed.cls[s].toInt(), seed.name[s])
+        }
+        val n = cV.size
+        val unit = acc.metersPerUnit
+        val width = BORDER_JOIN_M / unit
+        val reach = BORDER_BANDS_M.last() / unit
+        val partner = IntArray(n) { -1 }
+        val partnerD = DoubleArray(n) { Double.MAX_VALUE }
+        val nearestAny = DoubleArray(n) { Double.MAX_VALUE }
+        // Per border line, ordered along it; a window of the widest band either way.
+        val byLine = HashMap<Int, IntList>()
+        for (i in 0 until n) byLine.getOrPut(cCode[i] shr 1) { IntList(4) }.add(i)
+        for ((key, list) in byLine) {
+            val horizontal = key and 1 == 1
+            val order = IntArray(list.size) { list[it] }.sortedBy { val v = cV[it]; if (horizontal) verts.x[v] else verts.y[v] }
+            fun along(i: Int): Double = if (horizontal) verts.x[cV[i]] else verts.y[cV[i]]
+            for ((oi, i) in order.withIndex()) {
+                val vi = cV[i]
+                for (dir in intArrayOf(-1, 1)) {
+                    var oj = oi + dir
+                    while (oj in order.indices && abs(along(order[oj]) - along(i)) <= reach) {
+                        val j = order[oj]
+                        oj += dir
+                        if (cCode[j] and 1 == cCode[i] and 1) continue // the same side
+                        val vj = cV[j]
+                        val ddx = verts.x[vj] - verts.x[vi]; val ddy = verts.y[vj] - verts.y[vi]
+                        val d = sqrt(ddx * ddx + ddy * ddy)
+                        if (d < nearestAny[i]) nearestAny[i] = d
+                        if (verts.level[vj] != verts.level[vi] || cCls[j] != cCls[i] || cName[j] != cName[i]) continue
+                        if (d < partnerD[i] || (d == partnerD[i] && vj < cV[partner[i]])) { partnerD[i] = d; partner[i] = j }
+                    }
+                }
+            }
+        }
+        var joins = 0
+        val joined = BooleanArray(n)
+        for (i in 0 until n) {
+            val j = partner[i]
+            if (j < i || partnerD[i] > width || partner[j] != i) continue
+            if (cLine[i] < 0 && cLine[j] < 0) continue // two other partitions' ends: theirs to join
+            // The vertex that stays: a seed's (its line is elsewhere), else the lower id (the one pass's first).
+            val (keep, move) = when {
+                cLine[i] < 0 -> i to j
+                cLine[j] < 0 -> j to i
+                cV[i] < cV[j] -> i to j
+                else -> j to i
+            }
+            val li = cLine[move]
+            val l = lines[li]
+            if (cEnd[move] == 0) l[0] = cV[keep] else l[l.size - 1] = cV[keep]
+            if (l.size >= 2 && (l[0] == l[1] || l[l.size - 1] == l[l.size - 2])) {
+                val out = IntList(l.size)
+                for (v in l) if (out.size == 0 || out[out.size - 1] != v) out.add(v)
+                lines[li] = out.toArray()
+            }
+            joined[i] = true; joined[j] = true
+            joins++
+        }
+        // What a seed carries of this build's vertices (a seeded build only): their uses now and the candidates left.
+        var use: ByteArray? = null
+        var cut: IntArray? = null
+        var cls: ByteArray? = null
+        var name: Array<String?>? = null
+        if (seed != null) {
+            val u = ByteArray(nv)
+            for (l in lines) if (l.size >= 2) for (v in l) if (u[v] < 2) u[v]++
+            val c = IntArray(nv) { NO_CUT }
+            val k = ByteArray(nv)
+            val nm = arrayOfNulls<String>(nv)
+            for (i in 0 until n) {
+                if (joined[i] || cLine[i] < 0) continue
+                val v = cV[i]
+                if (v < seeded || u[v].toInt() != 1) continue
+                c[v] = cCode[i]; k[v] = cCls[i].toByte(); nm[v] = cName[i]
+            }
+            use = u; cut = c; cls = k; name = nm
+        }
+        // The report: this build's own ends with a held tile across the border.
+        val world = UNITS.toDouble() * (1 shl acc.z)
+        var ends = 0
+        var endsJoined = 0
+        val near = IntArray(BORDER_BANDS_M.size + 1)
+        val any = IntArray(BORDER_BANDS_M.size + 1)
+        val samples = ArrayList<List<Double>>()
+        fun band(d: Double, into: IntArray) {
+            val k = BORDER_BANDS_M.indexOfFirst { d * unit <= it }
+            into[if (k < 0) BORDER_BANDS_M.size else k]++
+        }
+        for (i in 0 until n) {
+            if (cLine[i] < 0) continue
+            val code = cCode[i]
+            val v = cV[i]
+            val index = code shr 2
+            val horizontal = (code shr 1) and 1 == 1
+            val across = if (code and 1 == 1) index - 1 else index
+            val tx = if (horizontal) floor(verts.x[v] / UNITS).toInt() else across
+            val ty = if (horizontal) across else floor(verts.y[v] / UNITS).toInt()
+            if (present != null && tileKey(tx, ty) !in present) continue
+            ends++
+            band(partnerD[i], near)
+            band(nearestAny[i], any)
+            if (joined[i]) endsJoined++
+            else if (samples.size < BORDER_SAMPLES) {
+                samples += listOf(round6(unmercY(verts.y[v] / world)), round6(verts.x[v] / world * 360.0 - 180.0))
+            }
+        }
+        fun bands(c: IntArray): Map<String, Int> = linkedMapOf<String, Int>().also { m ->
+            BORDER_BANDS_M.forEachIndexed { k, b -> m["upTo${b.toInt()}m"] = c[k] }
+            m["fartherOrNone"] = c[BORDER_BANDS_M.size]
+        }
+        val json = linkedMapOf<String, Any?>(
+            "widthM" to BORDER_JOIN_M, "ends" to ends, "joins" to joins, "endsJoined" to endsJoined, "unjoined" to ends - endsJoined,
+            "nearestSameRoad" to bands(near), "nearestAny" to bands(any), "unjoinedSamples" to samples,
+        )
+        return BorderJoins(use, cut, cls, name, json)
+    }
+
+    private fun round6(v: Double): Double = kotlin.math.round(v * 1e6) / 1e6
 
     /**
      * T433 (the coarse mode's interchange heal; T412's spike): each end of a line used by no other line (a dangling end)
@@ -905,6 +1109,31 @@ class RoutingGraphBuilder(
         const val MAX_ZOOM = 14
         /** Vertices closer than this are one (line pieces across tile borders, shared OSM nodes). */
         const val SNAP_M = 1.0
+
+        /**
+         * T524: how far apart a line's two ends cut at a tile border may lie and still join ([joinAtBorders]). Chosen from the
+         * `borderEnds` bands of `route area` ([BORDER_BANDS_M]): on `rainier-park` and `mont-blanc`, and on `sea-tac` and boxes
+         * round Spokane, Portland and Yakima, no cut end had an end of its road across the border within 5 m; the cut pairs
+         * of the owner's report lay 1.0 to 1.2 m apart; the one pair at 5 to 10 m (Yakima, 5.3 m) was two different service
+         * ways each ending just past the border, which must not join. 3 m sits between the two.
+         */
+        const val BORDER_JOIN_M = 3.0
+
+        /** T524: the bands of `borderEnds` (metres): each end's nearest end across the border, of its road and of any. */
+        internal val BORDER_BANDS_M = doubleArrayOf(1.0, 2.0, 5.0, 10.0, 25.0)
+
+        /** T524: unjoined border ends listed in `borderEnds`. */
+        private const val BORDER_SAMPLES = 10
+
+        /** T524: no tile border ([Accumulator.cutStart]). */
+        internal const val NO_CUT = -1
+
+        /**
+         * T524: a tile border in the snapping frame and which side of it a piece lies: the line x = [c] (or y = [c] when
+         * [horizontal]), [c] a multiple of [UNITS], and [side] 1 for the square east (south) of it, 0 west (north).
+         */
+        internal fun borderCode(c: Double, horizontal: Boolean, side: Int): Int =
+            ((floor(c / UNITS + 0.5).toInt() * 2 + if (horizontal) 1 else 0) * 2) + side
         /** Elevation sample spacing along an edge for ascent and descent. */
         const val SAMPLE_M = 25.0
         /** Grid cell for the crossing search. */

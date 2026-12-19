@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 /**
  * T456 (ADR 0049's C; proposal 0081 as adopted in ADR 0073 and ADR 0079's amendments of 2026-12-05): the routing graph built one
- * z11 partition ([ZOOM], the graph tile, [GraphTiler.ZOOM]) at a time. Version 6 of the graph file is unchanged: every piece
+ * z11 partition ([ZOOM], the graph tile, [GraphTiler.ZOOM]) at a time. The graph file is the one pass's format: every piece
  * is written by [GraphTileFile] as before.
  *
  * Two entry points.
@@ -25,7 +25,9 @@ import kotlin.math.roundToInt
  *   each z11 tile's z14 tiles together, so the partitions taken in that order read the lines in exactly the one pass's order.
  *   A **border table** holds each built partition's vertices within two snap tolerances of its edge; a later neighbour puts
  *   them into its snap first, so a line's end at the border lands on the vertex the neighbour already has (the one pass's
- *   own snap), and the twins across the border sit at the same microdegrees. The component labels are first the
+ *   own snap), and the twins across the border sit at the same microdegrees. T524: the band reaches the border join's width
+ *   too and carries, per vertex, its uses and whether it is a line's end cut at the border still unjoined (with its class and
+ *   name), so the neighbour's border join pairs its own cut ends with them as the one pass does. The component labels are first the
  *   partition's own; the table records which of them meet a neighbour's at a border vertex, and at the end one union over
  *   every partition's components gives the one pass's labels and open flags, numbered as it numbers them. Each partition's
  *   body is staged ([GraphStaging]: a record per partition, the cursor being the number of records) as soon as it is
@@ -143,12 +145,14 @@ class PartitionedGraphBuild(
             }
             near.sortBy { it.index }
             val sx = DoubleList(); val sy = DoubleList(); val sl = ArrayList<Byte>()
+            val su = ArrayList<Byte>(); val sc = IntList(); val scls = ArrayList<Byte>(); val sn = ArrayList<String?>()
             val from = IntList(); val fromFoot = IntList(); val fromDrive = IntList()
             for (r in near) for (k in 0 until r.bandX.size) {
                 val bx = r.bandX[k]; val by = r.bandY[k]
-                val reach = 3 * r.tol
+                val reach = max(3 * r.tol, r.band + r.tol)
                 if (bx < x0 - reach || bx > x0 + side + reach || by < y0 - reach || by > y0 + side + reach) continue
                 sx.add(bx); sy.add(by); sl += r.bandLevel[k]
+                su += r.bandUse[k]; sc.add(r.bandCut[k]); scls += r.bandCls[k]; sn += r.bandName[k]
                 from.add(r.index); fromFoot.add(r.bandFoot[k]); fromDrive.add(r.bandDrive[k])
             }
             var staged: StagedPart? = null
@@ -158,7 +162,8 @@ class PartitionedGraphBuild(
                 val builder = RoutingGraphBuilder(elevation, demFingerprint).withClock(clock)
                 val graph = builder.buildPiece(
                     input.z, p.ids, input.midLat, input.source, input.openMapTiles, present,
-                    RoutingGraphBuilder.Seed(sx.toArray(), sy.toArray(), sl.toByteArray()), read = input.read,
+                    RoutingGraphBuilder.Seed(sx.toArray(), sy.toArray(), sl.toByteArray(), su.toByteArray(), sc.toArray(), scls.toByteArray(), sn.toTypedArray()),
+                    read = input.read,
                 )
                 val asm = builder.assembly!!
                 val (tile, spilled) = own(graph, p.x, p.y)
@@ -181,21 +186,25 @@ class PartitionedGraphBuild(
                     if (fromFoot[s] < 0) { interior++; continue }
                     pairs.add(from[s]); pairs.add(fromFoot[s]); pairs.add(fromDrive[s]); pairs.add(local!!.footComponent!![ln]); pairs.add(local.driveComponent!![ln])
                 }
-                // This partition's band: its own vertices of the snap within two tolerances of its edge.
+                // This partition's band: its own vertices of the snap within two tolerances of its edge, or (T524) within the
+                // border join's width, with what the neighbours' border join needs of each.
                 val bx = DoubleList(); val by = DoubleList(); val bl = ArrayList<Byte>(); val bf = IntList(); val bd = IntList()
-                val band = 2 * asm.tol
+                val bu = ArrayList<Byte>(); val bc = IntList(); val bcls = ArrayList<Byte>(); val bn = ArrayList<String?>()
+                val band = max(2 * asm.tol, asm.joinWidth)
                 for (v in asm.seeded until asm.snapVertices) {
                     val vx = asm.x[v]; val vy = asm.y[v]
                     if (vx - x0 > band && x0 + side - vx > band && vy - y0 > band && y0 + side - vy > band) continue
                     bx.add(vx); by.add(vy); bl += asm.level[v]
+                    bu += asm.use[v]; bc.add(asm.cut[v]); bcls += asm.cls[v]; bn += asm.name[v]
                     val ln = localNode(v)
                     bf.add(if (ln < 0) -1 else local!!.footComponent!![ln]); bd.add(if (ln < 0) -1 else local!!.driveComponent!![ln])
                 }
                 val body = local?.let { GraphTileFile.body(it) } ?: ByteArray(0)
                 val sp = StagedPart(
-                    i, p.x, p.y, local?.nodeCount ?: 0, local?.edgeCount ?: 0, asm.tol,
+                    i, p.x, p.y, local?.nodeCount ?: 0, local?.edgeCount ?: 0, asm.tol, band,
                     comps(local?.footComponent), comps(local?.driveComponent), opens(local?.footComponent), opens(local?.driveComponent),
-                    bx.toArray(), by.toArray(), bl.toByteArray(), bf.toArray(), bd.toArray(), pairs.toArray(), body,
+                    bx.toArray(), by.toArray(), bl.toByteArray(), bf.toArray(), bd.toArray(),
+                    bu.toByteArray(), bc.toArray(), bcls.toByteArray(), bn.toTypedArray(), pairs.toArray(), body,
                 )
                 staging.append(sp.write())
                 staged = sp.withoutBody()
@@ -233,7 +242,7 @@ class PartitionedGraphBuild(
     // ---- one partition from its own tiles ----
 
     /**
-     * Proposal 0081's B: the partition ([px], [py]) at [ZOOM] from its own tiles [ids] (at zoom [z]) alone, written as a version 6
+     * Proposal 0081's B: the partition ([px], [py]) at [ZOOM] from its own tiles [ids] (at zoom [z]) alone, written as a [GraphTileFile.VERSION]
      * file with one tile entry, or none when no routable line lies in it. Its source is ([fileName], [fingerprint]).
      */
     fun partition(
@@ -293,7 +302,7 @@ class PartitionedGraphBuild(
         /** The frame of rule (iii)'s cut piece: the z14 squares it is cut to. */
         const val CUT_FRAME = 14
 
-        private val NO_SEED = RoutingGraphBuilder.Seed(DoubleArray(0), DoubleArray(0), ByteArray(0))
+        private val NO_SEED = RoutingGraphBuilder.Seed(DoubleArray(0), DoubleArray(0), ByteArray(0), ByteArray(0), IntArray(0), ByteArray(0), arrayOfNulls(0))
 
         /** The partitions of tiles [ids] at zoom [z], in the order of their first tile id (each partition's ids ascending). */
         fun partitions(z: Int, ids: Collection<Long>): List<Partition> {
@@ -326,8 +335,9 @@ class PartitionedGraphBuild(
 
         private fun buildKey(input: Input, parts: Int): ByteArray {
             val s = input.source
-            // The build time is not part of the key: it is written only into the header, at the end.
-            return "DYSP1|${s.file}|${s.fingerprint}|${s.demFingerprint}|${s.zoom}|${s.drive}|${input.z}|${input.ids.size}|$parts|${input.midLat}|${input.openMapTiles}".encodeToByteArray()
+            // The build time is not part of the key: it is written only into the header, at the end. T524: DYSP2, the staged
+            // record carries the border join's band (a half-staged build of the record before it starts over).
+            return "DYSP2|${s.file}|${s.fingerprint}|${s.demFingerprint}|${s.zoom}|${s.drive}|${input.z}|${input.ids.size}|$parts|${input.midLat}|${input.openMapTiles}".encodeToByteArray()
         }
 
         /** [graph] cut at [ZOOM]: the tile ([px], [py]) and the edges the tiler filed anywhere else. */
@@ -487,27 +497,41 @@ class PartitionedGraphBuild(
         fun drive(r: StagedPart, local: IntArray): IntArray = IntArray(local.size) { val x = rootD[offD[r.index] + (local[it] shr 1)]; gidD[x] * 2 + if (openD[x]) 1 else 0 }
     }
 
-    /** One partition as the staging keeps it: its counts, its components' open flags, its border band, its joins and its body. */
+    /**
+     * One partition as the staging keeps it: its counts, its components' open flags, its border band, its joins and its body.
+     * T524 (record 2): the band's width ([band]) and, per band vertex, what [RoutingGraphBuilder.Seed] carries for the border
+     * join (uses, cut border, class, name).
+     */
     private class StagedPart(
-        val index: Int, val x: Int, val y: Int, val nodes: Int, val edges: Int, val tol: Double,
+        val index: Int, val x: Int, val y: Int, val nodes: Int, val edges: Int, val tol: Double, val band: Double,
         val footComps: Int, val driveComps: Int, val openFoot: BooleanArray, val openDrive: BooleanArray,
         val bandX: DoubleArray, val bandY: DoubleArray, val bandLevel: ByteArray, val bandFoot: IntArray, val bandDrive: IntArray,
+        val bandUse: ByteArray, val bandCut: IntArray, val bandCls: ByteArray, val bandName: Array<String?>,
         /** Per join five ints: the earlier partition's index, its foot and drive labels there, this partition's two labels. */
         val pairs: IntArray,
         val body: ByteArray,
     ) {
-        fun withoutBody() = StagedPart(index, x, y, nodes, edges, tol, footComps, driveComps, openFoot, openDrive, bandX, bandY, bandLevel, bandFoot, bandDrive, pairs, ByteArray(0))
+        fun withoutBody() = StagedPart(
+            index, x, y, nodes, edges, tol, band, footComps, driveComps, openFoot, openDrive, bandX, bandY, bandLevel, bandFoot, bandDrive,
+            bandUse, bandCut, bandCls, bandName, pairs, ByteArray(0),
+        )
 
         fun write(): ByteArray {
-            val w = ByteWriter(64 + bandX.size * 22 + pairs.size * 3 + body.size)
-            w.u8(1); w.varint(index.toLong()); w.varint(x.toLong()); w.varint(y.toLong()); w.varint(nodes.toLong()); w.varint(edges.toLong())
-            w.u64(tol.toRawBits())
+            val w = ByteWriter(64 + bandX.size * 26 + pairs.size * 3 + body.size)
+            w.u8(RECORD); w.varint(index.toLong()); w.varint(x.toLong()); w.varint(y.toLong()); w.varint(nodes.toLong()); w.varint(edges.toLong())
+            w.u64(tol.toRawBits()); w.u64(band.toRawBits())
             w.varint(footComps.toLong()); for (b in openFoot) w.u8(if (b) 1 else 0)
             w.varint(driveComps.toLong()); for (b in openDrive) w.u8(if (b) 1 else 0)
             w.varint(bandX.size.toLong())
             for (k in bandX.indices) {
                 w.u64(bandX[k].toRawBits()); w.u64(bandY[k].toRawBits()); w.u8(bandLevel[k].toInt() and 0xFF)
                 w.varint(bandFoot[k] + 1L); w.varint(bandDrive[k] + 1L)
+                w.u8(bandUse[k].toInt() and 0xFF); w.varint(bandCut[k] + 1L)
+                if (bandCut[k] != RoutingGraphBuilder.NO_CUT) {
+                    w.u8(bandCls[k].toInt() and 0xFF)
+                    val nm = bandName[k]?.encodeToByteArray()
+                    w.varint(if (nm == null) 0L else nm.size + 1L); if (nm != null) w.bytes(nm)
+                }
             }
             w.varint(pairs.size.toLong()); for (p in pairs) w.varint(p.toLong())
             w.varint(body.size.toLong()); w.bytes(body)
@@ -515,25 +539,36 @@ class PartitionedGraphBuild(
         }
 
         companion object {
+            /** The record's format: 2 since T524 (the border join's band). */
+            const val RECORD = 2
+
             fun read(bytes: ByteArray, withBody: Boolean): StagedPart {
                 val r = ByteReader(bytes)
-                require(r.u8() == 1) { "not a staged partition" }
+                require(r.u8() == RECORD) { "not a staged partition" }
                 val index = r.varint().toInt(); val x = r.varint().toInt(); val y = r.varint().toInt()
                 val nodes = r.varint().toInt(); val edges = r.varint().toInt()
                 val tol = Double.fromBits(r.u64())
+                val band = Double.fromBits(r.u64())
                 val fc = r.varint().toInt(); val of = BooleanArray(fc) { r.u8() == 1 }
                 val dc = r.varint().toInt(); val od = BooleanArray(dc) { r.u8() == 1 }
                 val nb = r.varint().toInt()
                 val bx = DoubleArray(nb); val by = DoubleArray(nb); val bl = ByteArray(nb); val bf = IntArray(nb); val bd = IntArray(nb)
+                val bu = ByteArray(nb); val bc = IntArray(nb); val bcls = ByteArray(nb); val bn = arrayOfNulls<String>(nb)
                 for (k in 0 until nb) {
                     bx[k] = Double.fromBits(r.u64()); by[k] = Double.fromBits(r.u64()); bl[k] = r.u8().toByte()
                     bf[k] = r.varint().toInt() - 1; bd[k] = r.varint().toInt() - 1
+                    bu[k] = r.u8().toByte(); bc[k] = r.varint().toInt() - 1
+                    if (bc[k] != RoutingGraphBuilder.NO_CUT) {
+                        bcls[k] = r.u8().toByte()
+                        val len = r.varint().toInt()
+                        bn[k] = if (len == 0) null else r.bytes(len - 1).decodeToString()
+                    }
                 }
                 val np = r.varint().toInt()
                 val pairs = IntArray(np) { r.varint().toInt() }
                 val bodyLength = r.varint().toInt()
                 val body = if (withBody) r.bytes(bodyLength) else ByteArray(0)
-                return StagedPart(index, x, y, nodes, edges, tol, fc, dc, of, od, bx, by, bl, bf, bd, pairs, body)
+                return StagedPart(index, x, y, nodes, edges, tol, band, fc, dc, of, od, bx, by, bl, bf, bd, bu, bc, bcls, bn, pairs, body)
             }
         }
     }
