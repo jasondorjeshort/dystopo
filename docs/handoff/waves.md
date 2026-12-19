@@ -1,6 +1,6 @@
 # Waves
 
-Updated: 2026-12-19, T521 merged, T522 running, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
+Updated: 2026-12-19, T521 and T522 merged, T523 running, by D58 in the second checkout (`~/Documents/src/dystopo 2`)
 Summary: active; the waves of the board, `docs/TASKS.md`; wave 58 launched 2026-12-14 (T491-T519), coordinated by D58
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (the wave paragraph holds order, lanes and files in series), the last closed wave's record `docs/tasks/wave-57.md`.
 
@@ -12,7 +12,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 - **Worktree removal:** each clone's `worktree-remove.ps1` refuses the other clone's worktrees (implementer worktrees are the first clone's, verify worktrees this checkout's): a brief names this checkout's script and the first clone's as the fallback.
 - **The closing sweep is product-red.** It ran in the first clone, `out\sweep-20261218-w58`, on 427d2e32. `hold/main` is set at 3d51371d; lift it when v0.1.58-alpha is published or abandoned.
   - `check`: timed out at 2400 s, a tool red. Rerun it with `-PartTimeouts check=4200`.
-  - `startup`: `tracking` 222 ms against 193 (148 in wave 57). **T522** fixes it (Opus implementer, launched 2026-12-19).
+  - `startup`: `tracking` 222 ms against 193 (148 in wave 57). **T522** fixed it, merged 98b6b25f (verify 180). `maplibre` took the same moved cost (216 to 286-297 against 288): **T523** raises its ceiling to 372 (Sonnet).
   - `features-sky`: `sky-names` read a layout one frame late. **T521** fixed the check, merged b1662307. `sky-agree` matched its known entry, which expires after wave 58.
   - `device-tour`: run 1 flaked (`mowich-lake-z14` `settled`).
   - After both merge: one counted rerun from `tools/sweep-parts.py --range 427d2e32..<main> --red check,startup,features-sky --rerun-of out\sweep-20261218-w58`. Ask Hatchery for quiet before `startup`.
@@ -23,7 +23,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 ## Next
 
 1. On each runner's report: launch the judge; on MERGE, the merge sequence (`wave` skill), the log entry, the cleanup chore; then the lane's next task (`brief` skill, `implementer.md`, Opus).
-2. T521 merged (b1662307; its cleanup chore runs). T522's implementer runs (worktree `dystopo-wt/T522`, AVD `dystopo35-T522`, console 5680). On its MERGE, run the merge sequence under the hold: clear the hold, push, set it again. Then the counted rerun (Now). When it is green, the release, then `tools/startup-judged.json`, the wave record chore, and costs (`out/w58/scratch/close/costs.md`).
+2. T521 and T522 merged (T522's cleanup chore runs). T523 implementer runs (worktree `dystopo-wt/T523`), then one Haiku verifier with its Checks. On its MERGE, run the merge sequence under the hold: clear the hold, push, set it again. Then the counted rerun (Now). When it is green, the release, then `tools/startup-judged.json`, the wave record chore, and costs (`out/w58/scratch/close/costs.md`).
 3. **After the base update**: the skill's step 11 offer (the brainstorm, base and workflow groups) at the wave close.
 4. **Triage (the scan)**: an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083. The brainstorm ideas of 9ec13bcf (four, untriaged).
 5. Later: the board's `## Later` (wave 57's lifted follow-ups, read beyond two strikes); the SyntaxWarning at `tools/android-ui.py` about line 7552; the stash entry `adr0083` (the owner's to drop); the first PC's chores in the handoff at d0d3487a (Next 6); the stale remote branches `origin/task/T402` and `origin/task/T412`.
