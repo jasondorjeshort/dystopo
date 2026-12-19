@@ -189,6 +189,14 @@ internal class SharedRenders<V>(private val pool: WorkPool, private val stale: (
     private fun finish(job: Job) = synchronized(inFlight) { if (inFlight[job.key] === job) inFlight.remove(job.key) }
 }
 
+/**
+ * T527 (D4): the synthesis pyramid's fetch above [top]'s ancestors: a tile of [top] is rendered ([render], on the thread that
+ * synthesizes), an ancestor (the fill-in where the top tile has no data) comes only from [cached]: the walk rendered
+ * ancestors nobody had asked for, one after another on that thread.
+ */
+internal fun synthesisFetch(top: Int, cached: (z: Int, x: Int, y: Int) -> ByteArray?, render: (z: Int, x: Int, y: Int) -> ByteArray?): (Int, Int, Int) -> ByteArray? =
+    { z, x, y -> if (z < top) cached(z, x, y) else render(z, x, y) }
+
 /** T527: a count of things at once and the most at once ([json]: `now`, `peak`). */
 internal class Gauge {
     private val now = AtomicInteger()

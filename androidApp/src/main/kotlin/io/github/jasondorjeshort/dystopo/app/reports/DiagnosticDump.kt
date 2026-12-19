@@ -84,6 +84,7 @@ object DiagnosticDump {
             DumpFormat.S_GNSS to clean(runCatching { io.github.jasondorjeshort.dystopo.app.gnss.GnssCheck.dumpLines() }.getOrElse { listOf("gnss unavailable: ${it.javaClass.simpleName}") }), // T307
             S_CLOCKS to clean(clockLines()), // T477
             S_WORK to clean(workLines()), // T478
+            S_DIRECT to clean(directLines()), // T527
             DumpFormat.S_LOGCAT to clean(log),
         )
         val text = DumpFormat.format(header.mapValues { maskToken(Scrub.text(it.value, prepared)) }, sections)
@@ -326,3 +327,15 @@ fun workLines(): List<String> =
     runCatching { io.github.jasondorjeshort.dystopo.app.settings.BackgroundWork.dumpLines(io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.read()) }
         .getOrElse { listOf("work unavailable: ${it.javaClass.simpleName}") }
 // end T478
+
+// T527: the direct sources' high-water figures (`online/DirectSources.kt` `dumpLines`, `GET /online` `direct.pools`): the
+// dump's `direct` section, whole numbers only: the process's threads now and at most, requests and contour windows at
+// once, each pool's threads, bound and queue, the 503 answers, the heap peak. After `work`, before `logcat`.
+/** The section's name. */
+const val S_DIRECT = "direct"
+
+/** The `direct` section's lines, or one line saying why there are none. */
+fun directLines(): List<String> =
+    runCatching { io.github.jasondorjeshort.dystopo.app.online.DirectSources.live?.dumpLines() ?: listOf("direct none: not started") }
+        .getOrElse { listOf("direct unavailable: ${it.javaClass.simpleName}") }
+// end T527

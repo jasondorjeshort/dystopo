@@ -224,7 +224,13 @@ class OnlineTiles(
             f
         }
         try {
-            if (dem && fetcher.server == DirectSources.SERVER) service.direct.request(work) else service.prefetch(work)
+            // T527: queued on the direct request pool; dropped there when the view has moved on (then given back here).
+            if (dem && fetcher.server == DirectSources.SERVER) service.direct.request(service.direct.viewWants(z, x, y), rank = DirectSources.BEHIND_RANK, block = work).whenComplete { _, e ->
+                if (e is DirectSources.RequestDropped) {
+                    BehindRefresh.dem.failed()
+                    behind.remove(path)
+                }
+            } else service.prefetch(work)
         } catch (e: java.util.concurrent.RejectedExecutionException) {
             if (dem) BehindRefresh.dem.failed()
             behind.remove(path)
@@ -280,9 +286,15 @@ class OnlineTiles(
         if (direct) DirectTrace.mark("d? $z/$x/$y") // T88
         val f = answerWithinMs?.let { ms ->
             // T88: with the sources read here a request waits on a render; its own pool, not the six prefetch threads.
-            val job = if (direct) service.direct.request { fetcher.get("dem", "$z/$x/$y.png") } else service.prefetch { fetcher.get("dem", "$z/$x/$y.png") }
+            // T527: the direct request pool is bounded and queues; a request whose tile left the view by its turn is dropped.
+            val job = if (direct) service.direct.request(service.direct.viewWants(z, x, y), service.direct.awaitKeys(z, x, y)) { fetcher.get("dem", "$z/$x/$y.png") } else service.prefetch { fetcher.get("dem", "$z/$x/$y.png") }
             try {
                 job.get(ms, TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.ExecutionException) {
+                if (e.cause !is DirectSources.RequestDropped) throw e
+                // T527: not counted for a reload: the view moved on before the request's turn ([DirectSources.viewWants]).
+                DirectTrace.mark("dDrop $z/$x/$y")
+                return TileResult(503, "text/plain", "DEM $z/$x/$y is not in view any more\n".toByteArray())
             } catch (e: java.util.concurrent.TimeoutException) {
                 DirectTrace.mark("d503 $z/$x/$y") // T88
                 // T88: a reload once it is made, unless the request is from before the last reload (asked again since).
@@ -549,7 +561,7 @@ class OnlineTiles(
         val askedAt = System.currentTimeMillis()
         val futures = tiles.map { (tz, tx, ty) ->
             val get = { fetcher.get("dem", "$tz/$tx/$ty.png") }
-            if (direct) service.direct.request(get) else service.prefetch(get)
+            if (direct) service.direct.request(service.direct.viewWants(tz, tx, ty), block = get) else service.prefetch(get)
         }
         val waitMs = (answerWithinMs ?: 30_000).let { if (direct) minOf(it, DirectSources.CONTOUR_WAIT_MS) else it }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs)

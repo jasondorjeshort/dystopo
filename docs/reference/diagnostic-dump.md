@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-12
+verified: 2026-12-19
 source: observed (T258, on an API 35 emulator); the code in `shared/.../reports/DumpFormat.kt` and `androidApp/.../app/reports/`
 ---
 
@@ -30,7 +30,7 @@ On this side `devtool dump-scan` reads one dump or a folder of them.
   (`clocks`, after `gnss`: one line per input source whose stamps are checked at arrival, `shared/.../readout/SourceClock.kt`,
   today the barometer: `source=pressure:sensor`, `behindMs` the learned offset of the sensor's clock behind the samples'
   arrival, `-` while learning, 0 on the right clock; `samples`, `atArrival` the samples stamped at arrival, `relearns`,
-  `lastLagMs`; whole numbers only), T478's background work (`work`, after `clocks`: the Settings › Data and storage "Background work" list's lines as `line Routes: ...`, `line Search index: ...`, `line Downloads: ...`, `line Tile cache upkeep: ...`, area names scrubbed to `<area>`; then a `routes area=<n> state=<ready|building|paused|not-built|cancelled> percent done of` line per held area by its place in the list, no name; `search maps ready building percent`; `downloads area percent areasWaiting maps mapsWaiting` (the map downloads); `cache loaded indexing budgetMb runs lastAgoS steps usedMb fits`; whole numbers and words, `-` for none; `settings/BackgroundWork.kt`) and this process's own log, `logcat -d -v threadtime --pid=<pid> -t 4000`, the
+  `lastLagMs`; whole numbers only), T478's background work (`work`, after `clocks`: the Settings › Data and storage "Background work" list's lines as `line Routes: ...`, `line Search index: ...`, `line Downloads: ...`, `line Tile cache upkeep: ...`, area names scrubbed to `<area>`; then a `routes area=<n> state=<ready|building|paused|not-built|cancelled> percent done of` line per held area by its place in the list, no name; `search maps ready building percent`; `downloads area percent areasWaiting maps mapsWaiting` (the map downloads); `cache loaded indexing budgetMb runs lastAgoS steps usedMb fits`; whole numbers and words, `-` for none; `settings/BackgroundWork.kt`), T527's direct sources (`direct`, after `work`: `GET /online` `direct.pools` as lines of whole numbers, `threads now= peak=`, `requests` and `contourWindows` at once, one `pool name=request|render|sharpen` line with its `threads`, `peakThreads`, `bound` and queue, `notReady dem= contours=`, `heapPeakBytes=`; `direct none: not started` while the phone has not read the sources; `online/DirectSources.kt` `dumpLines`) and this process's own log, `logcat -d -v threadtime --pid=<pid> -t 4000`, the
   newest lines within 768 kB (`logcat`). The file name is `dystopo-diagnostics-<yyyyMMdd-HHmm>.txt` (local time).
 - **The scrub**: every header value and every line of every section goes through the report scrubber
   (`shared/.../reports/Scrub.kt`, prepared once per dump with `Scrub.prepare`) with the phone's pack, area and search
@@ -69,6 +69,7 @@ s t=1794293551166 up=17 pid=3979 heapKb=70784 nativeKb=31567 pssKb=166374 thread
 == diagnostics                  the Technical details lines
 == fixes, == gnss, == clocks    T409's fix ages, T307's GPS lines, T477's input clocks (above)
 == work                         T478's background work (above)
+== direct                       T527's direct sources' pools (above)
 == logcat                       logcat -v threadtime lines
 ```
 
