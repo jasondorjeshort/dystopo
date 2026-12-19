@@ -100,8 +100,8 @@ class ShippedGraphTest {
         assertEquals("routing graph version $next, expected ${GraphTileFile.VERSION}", ShippedGraph.mismatch(graph.copy(version = next), fp, demFp))
         assertTrue(ShippedGraph.mismatch(graph.copy(key = graph.key + ("tileZoom" to 12)), fp, demFp)!!.startsWith("graph tile zoom 12"))
         assertTrue(ShippedGraph.mismatch(graph.copy(format = "OTHER"), fp, demFp)!!.startsWith("format"))
-        assertNull(ShippedGraph.pick(listOf(graph.copy(version = 7)), fp, demFp))
-        assertNull(ShippedGraph.readable(listOf(graph.copy(version = 7))), "a version this build does not read is never fetched")
+        assertNull(ShippedGraph.pick(listOf(graph.copy(version = next)), fp, demFp))
+        assertNull(ShippedGraph.readable(listOf(graph.copy(version = next))), "a version this build does not read is never fetched")
         // A graph built without a DEM matches a pack without one.
         val noDem = DerivedFile.graph("v-outdoors-graph.idx", "/out/v-outdoors-graph.idx", 9, graphSha, fp, "")
         assertNull(ShippedGraph.mismatch(noDem, fp, ""))
