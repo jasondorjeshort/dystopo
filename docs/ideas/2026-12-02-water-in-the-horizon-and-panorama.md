@@ -62,18 +62,22 @@ The colour ramp is shared with `2026-12-02-distance-shading-more-distinctive-and
   choice with the distance-shading idea) and the map-matching colours (`MapOptions.kt`'s classes; a StyleParityTest-style
   check).
 
-Plan: water first, built by class (shape 3), in the wave that builds ADR 0080's draped roads (they share the tile read
-and the class lookup; not wave 60, whose sky-view files are the view location's). Four passes, about 2.6:
-(0) a short proposal and critic squaring visible spans with ADR 0080's rows, an ADR amendment out of it (0.3);
-(1) `shared` (0.8): a pure class grid on each DEM window, optional span capture in the long sweep (the 3, 10 and 30 km
+Plan: water first, built by class (shape 3), in wave 60 (the owner, 2026-12-19: "I think we can fit this into 60"; the
+draft `out/w60/plan.md` in the second checkout, T544 to T547 there [no-check: scratch, regenerable]). The land-cover
+classes ride in the same table behind a debug switch only, no user setting, so sizing, sampling and colours are tuned
+with everything drawn together (the owner: "It's how all the things draw together that's going to need some trial and
+error to get things like sizing, sampling, and colors right"; no strong opinion on roads or terrain type). Roads (ADR
+0080's rows, lines) stay in the board's Later; the proposal keeps the shared read open for them. Four passes, about 3.2:
+(0) a short proposal and critic squaring visible spans with ADR 0080's rows, an ADR amendment out of it (0.4);
+(1) `shared` (1.0, land-cover classes in the table): a pure class grid on each DEM window, optional span capture in the long sweep (the 3, 10 and 30 km
 sweeps and their goldens untouched), the ocean rule, a class-to-colour table as data; tests: a synthetic lake, a ridge
 hiding a lake, a lake below a summit, ocean; `devtool panorama --water [--reference]` (JSON spans, ms, class counts, a PNG,
 a brute-force check);
-(2) the phone (1.0): the `water` layer in the peaks' tile read, the spans drawn between the ground fills in the Panorama
+(2) the phone (1.2, `?classes=all` for debug): the `water` layer in the peaks' tile read, the spans drawn between the ground fills in the Panorama
 and the Horizon view alike (ADR 0080 item 5); a synced `skyWater` setting, on by default, beside Peaks and Sun in the
 Layers panels and the List, with a "why no water" line; `GET /panorama` and `GET /horizon` `water` (counts, spans, ms,
 sources, zooms, reason) and `POST /panorama?water=1|0`;
-(3) checks (0.5): the new `areas.json` viewpoints checked against the DEM, a `features-sky` step with frames at them,
+(3) checks (0.6): the new `areas.json` viewpoints checked against the DEM, a `features-sky` step with frames at them,
 the docs, and the fade ramp agreed with the distance-shading idea. Water's blue, its fade and the setting's strings are
 built in alpha and shown (ADR 0031). "Colour land like the map" is a later switch, off by default, on the Open list's
 conditions.
