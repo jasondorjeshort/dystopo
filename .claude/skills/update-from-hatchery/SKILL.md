@@ -109,9 +109,14 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
      hunks with HEAD's side of each conflict hunk, stages the path, and prints `fold: <path>: <n>
      hunks kept at HEAD`, then each kept hunk's line in the file (`hunk <i> of <n> at line <L>,
      <k> lines`) and its three sides as `git merge-file --diff3` marks them, `HEAD`, `base` and
-     `incoming`. Any other exit than 0 is a stop (Rules).
+     `incoming`, diffed with histogram (git 2.44 or later), so they may pair otherwise than the
+     apply's markers. Any other exit than 0 is a stop (Rules).
      The path then holds no marker and is not yet settled: each kept hunk is settled by hand, in a
-     script and in prose alike, from its three sides and the rows that name the path. Lines a
+     script and in prose alike, from its three sides and the rows that name the path. Read each
+     kept hunk's incoming side first: when it is other code, not an edit of the hunk's `base`
+     lines, the base moved that block and its copy stands elsewhere in the file (histogram makes
+     this rarer, not impossible); merge the project's edit into that copy and take the incoming
+     side here, or HEAD's side drops that code and the block lands twice. Lines a
      living row describes stay; lines of a landed row (below) become the base's; lines no row
      describes are the base's; a line whose row is in doubt is read as rowed. So each hunk ends
      merged (the base's lines laid in beside the rowed lines), taken (the base's side whole), or

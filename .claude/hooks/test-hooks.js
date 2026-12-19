@@ -10970,7 +10970,7 @@ function templateCheck(root) {
 // ---------- ownership.js, the update helper (group O) and the agreement checks (group A; ADR 0016, ADR 0030) ----------
 // Lines follow the ADR 0013 contract for O1 and A1, which read this repository (like F1); O2 to O7
 // run on scratch repositories whose commits stand in for base commits. The helper reads the map at
-// --ref through git and the policy through the scratch tree's own copy of policy.js. O15 to O19
+// --ref through git and the policy through the scratch tree's own copy of policy.js. O15 and on
 // run --fold (ADR 0040, item 2) after a conflicted apply of the helper's own command line.
 {
   const ROOT = path.resolve(HOOKS, '..', '..');
@@ -11315,7 +11315,7 @@ function templateCheck(root) {
       `exit ${r.code}; expected ${JSON.stringify(want)}; stderr ${r.err.trim()}`, r.out);
   }
 
-  // O15 to O19: --fold <path> (ADR 0040, item 2), after a conflicted apply of the helper's own line.
+  // O15 and on: --fold <path> (ADR 0040, item 2), after a conflicted apply of the helper's own line.
   // conflicted: a scratch repository whose base commit edits each file of `edits` from `start`, HEAD
   // (branch proj) at the base's parent with `mine`; the apply has run. Returns { dir, next }.
   const conflicted = (name, start, edits, mine) => {
@@ -11491,6 +11491,46 @@ function templateCheck(root) {
       x.apply === 1 && r.code === 0 && /^fold: \S+: 1 hunks kept at HEAD\n/.test(r.out) && text.includes('console.log(a + b);') && !text.includes('const b') &&
       chk.status === 0 && run1.status !== 0 && /ReferenceError: b is not defined/.test(run1.stderr || ''),
       `apply ${x.apply}; fold exit ${r.code}; node --check exit ${chk.status}; run exit ${run1.status}, ${JSON.stringify((run1.stderr || '').split('\n').find((l) => /Error/.test(l)) || '')}`, r.out);
+  }
+
+  // O20: a block the base moved below the others and edited, whose line the project also edited.
+  // git's default (myers) diff pairs HEAD's whole block with the new code the base put where the
+  // block was, so HEAD's side drops that code and the block lands twice; the fold diffs with
+  // histogram, so its one kept hunk is the block's own line, the incoming side the base's edit of it
+  // (here the block is the longer run; a short block moved past a longer one still mispairs).
+  // The control merges the same three stages with myers and finds the mispairing, so the case
+  // still discriminates.
+  if (selected('O20')) {
+    const F = '.claude/moved.js';
+    const fn = (name, n, at, tag) => `function ${name}() {\n` +
+      Array.from({ length: n }, (_, i) => `  step('${name}', ${i + 1}${i + 1 === at ? `, '${tag}'` : ''});\n`).join('') + '}\n\n';
+    const others = ['beta', 'gamma', 'delta', 'epsilon', 'zeta'];
+    const rest = others.map((n) => fn(n, 3)).join('');
+    const x = conflicted('O20', { [F]: fn('alpha', 16) + rest },
+      { [F]: fn('eta', 3) + others.map((n, i) => fn(n, 3) + fn(`added${i + 1}`, 2)).join('') + fn('alpha', 16, 12, 'base') },
+      { [F]: fn('alpha', 16, 12, 'project') + rest });
+    const problems = [];
+    if (x.apply !== 1 || unmerged(x.dir).length !== 1) problems.push(`apply did not conflict (exit ${x.apply})`);
+    // The control, before the fold settles the stages: myers on the same blobs.
+    const sides = ['2', '1', '3'].map((n) => {
+      const f = path.join(x.dir, '.git', `o20-stage-${n}`);
+      fs.writeFileSync(f, spawnSync('git', ['-C', x.dir, 'show', `:${n}:${F}`]).stdout || '');
+      return f;
+    });
+    const my = spawnSync('git', ['merge-file', '-p', '--diff3', '--diff-algorithm=myers', '-L', 'HEAD', '-L', 'base', '-L', 'incoming', ...sides], { encoding: 'utf8' });
+    if (!/^<<<<<<< HEAD\nfunction alpha\(\) \{\n[^]*?^=======\nfunction eta\(\) \{\n/m.test(my.stdout || '')) problems.push(`control: myers did not pair the block with the new code (exit ${my.status})`);
+    const r = helper(x.dir, ['--fold', F]);
+    const hunk = "<<<<<<< HEAD\n  step('alpha', 12, 'project');\n||||||| base\n  step('alpha', 12);\n=======\n  step('alpha', 12, 'base');\n>>>>>>> incoming\n";
+    if (r.code !== 0 || !r.out.startsWith(`fold: ${F}: 1 hunks kept at HEAD\nfold: ${F}: hunk 1 of 1 at line `) || !r.out.endsWith(`, 1 lines\n${hunk}`)) {
+      problems.push(`exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)}`);
+    }
+    const written = fs.readFileSync(path.join(x.dir, ...F.split('/')), 'utf8');
+    const blocks = (written.match(/^function alpha\(\) \{$/gm) || []).length;
+    if (blocks !== 1 || !written.includes('function eta() {') || !written.includes("step('alpha', 12, 'project');")) {
+      problems.push(`the file holds ${blocks} alpha blocks, eta ${written.includes('function eta() {') ? 'present' : 'missing'}`);
+    }
+    report('O20', '--fold on a block the base moved and edited: the kept hunk pairs the block\'s own line (histogram), where myers pairs it with unrelated new code',
+      problems.length === 0, problems.join('; '), r.out);
   }
 }
 function AG0(s) { return `## ${s}\n\nRule text.\n`; }

@@ -3,6 +3,17 @@
 Date: 2026-12-17
 Status: accepted
 
+Amended 2026-12-18, in item 2's merge and item 3's reading only: both `git merge-file` passes of
+`--fold` diff with `--diff-algorithm=histogram`. Under git's default (myers) diff a block the base
+moved and the project edited paired HEAD's edit with unrelated base code where the block had been,
+and HEAD's side dropped that code. Histogram avoids that when the moved block is the longer unique
+run, not when a short block moves past a longer one: a mitigation, not a guarantee. The hunks may
+now differ from the apply's markers. A git whose `merge-file` has no `--diff-algorithm` (before
+2.44) exits 1 with nothing written. A kept hunk's incoming side is read before the hunk is
+settled: one that is other code, not an edit of the hunk's `base` lines, means the base moved the
+block, whose copy stands elsewhere in the file; the project's edit is merged there and the
+incoming side taken here (the update skill's settle step). Case O20. No promised surface changes.
+
 Record: no proposal; an idea of 2026-11-25 and the fit reviews read before a wave on 2026-12-16,
 kept in the base's workshop; built on the owner's word of 2026-12-17. Supersedes in part
 [ADR 0016](0016-base-owned-and-project-owned-files.md) (item 2's rowed clause; item 6's "the

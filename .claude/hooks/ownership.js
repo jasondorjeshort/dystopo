@@ -25,10 +25,16 @@
 //       staged with git add, and each kept hunk is printed: "fold: <path>: <n> hunks kept at HEAD",
 //       then per hunk "fold: <path>: hunk <i> of <n> at line <L>, <k> lines" (where HEAD's side
 //       sits in the written file) and the hunk as git merge-file --diff3 marks it, labelled HEAD,
-//       base and incoming. Reads neither the map nor the policy. Exit 1 with nothing written for a
-//       path that is not an unmerged three-way entry (AA, DU), one git will not merge as text, a
-//       path that is a link or lies under one (a junction included), or a git failure. The path
-//       is then free of markers and not yet settled: each hunk is the updater's, by hand.
+//       base and incoming. Both merge-file passes diff with --diff-algorithm=histogram, which pairs
+//       a block the base moved and the project edited with its own incoming code when the block is
+//       the longer unique run; git's default diff paired it with unrelated code where the block was
+//       even then. A short block moved past a longer one still mispairs under histogram, so this is
+//       a mitigation, not a guarantee, and a hunk may differ from the apply's markers. Reads neither
+//       the map nor the policy. Exit 1 with nothing written for a path that is not an unmerged
+//       three-way entry (AA, DU), one git will not merge as text, a path that is a link or lies
+//       under one (a junction included), a git whose merge-file has no --diff-algorithm (before
+//       2.44), or a git failure. The path is then free of markers and not yet settled: each hunk is
+//       the updater's, by hand, after its incoming side is read (a mispaired one is found there).
 // Run the printed lines in the Bash tool, not PowerShell: PowerShell 5.1 re-encodes the patch in
 // the pipe and git apply refuses it whole (a stderr line says so on every --command and --per-path).
 // When nothing in the set changed in FROM..sha, --command and --per-path print nothing on stdout,
@@ -343,11 +349,20 @@ function fold(arg) {
     // the hunks below parse whatever the file holds (git's own 7 when nothing there resembles one).
     let size = 7;
     for (const b of bytes) for (const m of b.matchAll(/^([<|=>])\1{6,}/gm)) size = Math.max(size, m[0].length + 1);
+    // Both passes diff with histogram: under git's default (myers) a block the base moved, which the
+    // project edited, pairs HEAD's edit with unrelated incoming code, and HEAD's side then drops it.
+    // Histogram does so less often (only for a block shorter than what it moved past), not never.
+    // A git without the option (merge-file has it from 2.44) stops here rather than fold with myers;
+    // keyed on the usage exit and the option as given, which a translated message keeps.
     const merge = (args) => {
-      const r = spawnSync('git', ['merge-file', '-p', ...args, head, base, incoming], { cwd, maxBuffer: 256 * 1024 * 1024 });
+      const r = spawnSync('git', ['merge-file', '-p', '--diff-algorithm=histogram', ...args, head, base, incoming], { cwd, maxBuffer: 256 * 1024 * 1024 });
       if (r.error) throw new Stop(`ownership: cannot run git (${r.error.message})`);
       // The temporary names are gone by the time anyone reads the line; say the path instead.
       const err = (r.stderr || Buffer.alloc(0)).toString('utf8').trim().replace(/\S*\.merge_file_[^\s:]+/g, p);
+      if (r.status === 129 && err.includes('diff-algorithm=histogram')) {
+        const v = git(['--version']);
+        throw new Stop(`ownership: --fold needs git merge-file --diff-algorithm (git 2.44 or later); ${(v.out || '').trim() || 'this git'} has none; nothing written`);
+      }
       return { code: r.status, out: (r.stdout || Buffer.alloc(0)).toString('latin1'), err };
     };
     const ours = merge(['--ours']);
