@@ -1072,6 +1072,19 @@
       }
     },
     {
+      "id": "skyPeakNames",
+      "kind": "setting",
+      "platforms": ["android"],
+      "placement": {
+        "android": {
+          "category": "navigation",
+          "order": 43,
+          "zone": "settings",
+          "row": "skyPeakNames"
+        }
+      }
+    },
+    {
       "id": "pressureUnit",
       "kind": "setting",
       "platforms": ["android"],

@@ -268,6 +268,9 @@ class HelpRegistryTest {
             // T507: the Summits list and a track's summits on Tracks and routes.
             "tracks.summits",
             // end T507
+            // T515: Peak names.
+            "settings.skyPeakNames",
+            // end T515
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])
@@ -277,6 +280,16 @@ class HelpRegistryTest {
         assertEquals(setOf("NavOverlay.kt"), references["nav.offRoute"])
         assertEquals("navigating, off the route", HelpRegistry.byKey("nav.offRoute")!!.needs)
     }
+
+    // T515
+    /** Peak names' help says what each level does and that the Peaks button hides them; T503's search finds it for `peak`. */
+    @Test
+    fun thePeakNamesHelpSaysEachLevelAndTheOffSwitch() {
+        val t = HelpRegistry.byKey("settings.skyPeakNames")!!.text(ContourUnits.FEET)
+        for (w in listOf("Fewer", "Normal", "More", "Peaks button")) assertTrue(w in t, "Peak names' help names $w: $t")
+        assertEquals("Peak names", HelpRegistry.byKey("settings.skyPeakNames")!!.title)
+    }
+    // end T515
 
     @Test
     fun eachTextIsOneShortParagraph() {

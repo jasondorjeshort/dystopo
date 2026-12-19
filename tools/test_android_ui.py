@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "sky-names")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T514
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -1755,3 +1755,19 @@ assert ui.pano_names({"names": {"shown": [{"name": "A"}]}}) == [{"name": "A"}] a
 assert ui.pano_names(None) == [] and ui.pano_names({"names": {}}) == []
 print("test_android_ui (T514): ok")
 # end T514
+
+# T515: the peak-names-level step in the sky half before sky-names (it cold-starts the debug build); its check of the level
+# changes: the view follows to the level with one layout a change (more only across a finer step); the control's chosen
+# segment read from the tags.
+assert "peak-names-level" in ui.feature_half("sky") and "peak-names-level" in ui.REBOOT_BEFORE_STEPS and "peak-names-level" not in ui.feature_half("map")
+assert ui.feature_half("sky").index("peak-names-level") == ui.feature_half("sky").index("sky-names") - 1
+_pc = [{"view": "horizon", "to": "fewer", "level": "fewer", "before": 3, "after": 4, "stepBefore": None, "stepAfter": None},
+       {"view": "panorama", "to": "more", "level": "more", "before": 5, "after": 7, "stepBefore": 0.5, "stepAfter": 0.25}]
+assert ui.peak_names_level_faults(_pc) == []
+_f = ui.peak_names_level_faults([dict(_pc[0], after=5), dict(_pc[1], level="normal", after=5)])
+assert len(_f) == 3 and "one per change" in _f[0] and "names.level reads 'normal'" in _f[1] and "5 to 5" in _f[2], _f
+_nodes = [{"testTag": "peakNames.fewer"}, {"testTag": "peakNames.normal", "selected": True}, {"testTag": "peakNames.more"}]
+assert ui.peak_names_chosen(_nodes) == "Normal" and ui.peak_names_chosen(_nodes[:1]) is None
+assert ui.peak_names_chosen([dict(n, selected=True) for n in _nodes]) is None
+print("test_android_ui (T515): ok")
+# end T515

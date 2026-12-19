@@ -112,6 +112,10 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   T471: `volumeKeysZoom=1|0` (default off: "Volume keys zoom the map", Settings › Map options), synced as
  *   `app.volumeKeysZoom` `on`/`off`: with it on and the map in front, volume up zooms in one level and down one out
  *   (`map/VolumeKeyZoom.kt`); the next key press reads it. `GET /camera` › `zoom` shows the effect.
+ *   T515: `skyPeakNames=fewer|normal|more` (default normal: "Peak names", Settings › Navigation and tracking, also the
+ *   Horizon pane's and the Panorama's Layers panel's control), synced as `app.skyPeakNames`: the level T514's layout names
+ *   peaks at in both sky views; each view lays its names out once on the change (`GET /horizon` and `GET /panorama`
+ *   `names.level`, `names.layouts` up by one).
  *   T443d: `keepMapsUpToDate=auto|tap` (default auto: "Keep offline maps up to date", Automatically or Only when I tap
  *   Update) and `backgroundUpdatesMb=250|500|1024|2048|5120|0` (default 1024; 0 or `unlimited`: Unlimited; "Background updates
  *   up to"), both on the Storage screen, synced as `app.keepMapsUpToDate` and `app.backgroundUpdatesMb`: the opening's automatic

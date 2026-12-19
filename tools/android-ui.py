@@ -3673,8 +3673,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "sky-names")  # T497; T500; T510; T514
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names")  # T497; T500; T510; T515; T514
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3683,7 +3683,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4007,6 +4007,7 @@ def part_features(args):
                      ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
                      ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
                      ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
+                     ("peak-names-level", lambda: peak_names_level_step(dev, args)),  # T515: the sky half
                      ("sky-names", lambda: sky_names_step(dev, args)),  # T514: the sky half
                      ("nav-drive-time", lambda: nav_drive_time_step(dev, args)),  # T516: the routes half
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
@@ -8213,6 +8214,101 @@ def _row_mirror(dev, srv, out, errors, name, group, label, choices, a, b, mirror
     out[name] = rec
 
 
+# T515: Peak names in its three places, the Settings row, the Horizon pane's line and the Panorama's Layers panel.
+PEAK_NAMES_ROW = "Peak names"  # horizon/HorizonScreen.kt PeakNamesText.LABEL
+PEAK_NAMES_LABELS = ("Fewer", "Normal", "More")  # PeakNamesText.label, in NameLevel order
+PEAK_NAMES_KEYS = ("fewer", "normal", "more")  # NameLevel.key
+
+
+def peak_names_chosen(nodes):
+    """T515, pure: the chosen segment of the Peak names control in [nodes] (`peakNames.<key>` tags, `selected`), as its
+    label, or None (none drawn, or not exactly one chosen)."""
+    on = [PEAK_NAMES_LABELS[PEAK_NAMES_KEYS.index(k)] for k in PEAK_NAMES_KEYS
+          if any(n.get("testTag") == f"peakNames.{k}" and n.get("selected") for n in nodes)]
+    return on[0] if len(on) == 1 else None
+
+
+def tap_tag_visible(dev, srv, tag, tries=10):
+    """T515: scrolls the sky view's pane until the node tagged [tag] is wholly on screen ([_on_screen]), then taps it. True
+    when tapped."""
+    for _ in range(tries):
+        ns, scr = sem_nodes(srv)
+        n = tagged(ns, tag)
+        if n is None:
+            return False
+        if _on_screen(n, scr, 0.05):
+            tap_node(dev, n)
+            return True
+        b = n.get("boundsPx") or [0, 0, 0, 0]
+        w, h = scr[0], scr[1]
+        if b[2] > b[0] and b[1] < h * 0.05:
+            dev.shell("input", "swipe", str(w // 2), str(h * 6 // 10), str(w // 2), str(h * 8 // 10), "400")
+        else:
+            dev.shell("input", "swipe", str(w // 2), str(h * 8 // 10), str(w // 2), str(h * 6 // 10), "400")
+        time.sleep(0.8)
+    return False
+
+
+def _in_sky(srv, view, fn):
+    """T515: [fn]() with sky view [view] open (the Panorama with its Layers panel open), the map back after."""
+    srv.call("POST", f"/horizon/switch?to={view}", timeout=30)
+    time.sleep(2.5)
+    if view == "panorama":
+        srv.call("POST", "/panorama?layers=1")
+        time.sleep(1.2)
+    try:
+        return fn()
+    finally:
+        if view == "panorama":
+            srv.call("POST", "/panorama?layers=0")
+        srv.call("POST", "/horizon/switch?to=map")
+        time.sleep(1.2)
+
+
+def _peak_names_mirrors(dev, srv, out, errors):
+    """T515: Peak names (`skyPeakNames`) agrees in its three places, flipped from each: the Settings row to Fewer (the
+    Horizon pane and the Panorama's Layers panel read Fewer), the Horizon pane's More (the row and the panel read More),
+    the panel's Normal (the row and the pane read Normal). Peaks on throughout."""
+    srv.call("POST", "/settings?horizonPeaks=1")
+    row = lambda: row_value(sem_nodes(srv)[0], PEAK_NAMES_ROW, PEAK_NAMES_LABELS)
+    horizon = lambda: _in_sky(srv, "horizon", lambda: until(lambda: peak_names_chosen(sem_nodes(srv)[0]), want, 4))
+    panorama = lambda: _in_sky(srv, "panorama", lambda: until(lambda: peak_names_chosen(sem_nodes(srv)[0]), want, 4))
+    rec = {}
+    # 1. The row.
+    want = "Fewer"
+    open_group(srv, "navigation")
+    if not tap_row_choice(dev, srv, PEAK_NAMES_ROW, PEAK_NAMES_LABELS, want):
+        errors.append("peakNames: the Settings row was not reached")
+        close_settings(srv)
+        out["peakNames"] = rec
+        return
+    rec["row"] = {"row": until(row, want)}
+    close_settings(srv)
+    rec["row"].update({"horizon": horizon(), "panorama": panorama()})
+    # 2. The Horizon pane's control.
+    want = "More"
+    def tap_in(view, key):
+        return _in_sky(srv, view, lambda: (tap_tag_visible(dev, srv, f"peakNames.{key}"), time.sleep(1.2))[0])
+    tapped = tap_in("horizon", "more")
+    open_group(srv, "navigation")
+    rec["horizon"] = {"tapped": tapped, "row": until(row, want)}
+    close_settings(srv)
+    rec["horizon"]["panorama"] = panorama()
+    # 3. The Panorama's Layers panel.
+    want = "Normal"
+    tapped = tap_in("panorama", "normal")
+    open_group(srv, "navigation")
+    rec["panorama"] = {"tapped": tapped, "row": until(row, want)}
+    close_settings(srv)
+    rec["panorama"]["horizon"] = horizon()
+    for by, want in (("row", "Fewer"), ("horizon", "More"), ("panorama", "Normal")):
+        bad = {k: v for k, v in rec[by].items() if k != "tapped" and v != want}
+        if bad or rec[by].get("tapped") is False:
+            errors.append(f"peakNames: set to {want} from the {by}, the others read {rec[by]}")
+    out["peakNames"] = rec
+# end T515
+
+
 def settings_mirrors_step(dev, args):
     """T431 (ADR 0078 §5): every setting shown in two places agrees, flipped from either (the audit of 2026-12-02). On the
     debug build (beside the release one) at Paradise: Show flights (the Settings row, the map's Flights toggle and the sky
@@ -8220,7 +8316,8 @@ def settings_mirrors_step(dev, args):
     on), Keep north up (the row and the lock button, flipped from the button), Position button (the row and the buttons
     drawn), Readout bar (the row and the strip), Scale bar: Both units and Show zoom level (the rows and the scale bar),
     Recording: Activity (the row and the activity chip), Units (the row and the readout's unit), Sky plot (the row and the
-    Horizon view's choice, flipped there) and More detail from online (a route's change in the open Sources page). Red on
+    Horizon view's choice, flipped there), More detail from online (a route's change in the open Sources page) and (T515)
+    Peak names (the row, the Horizon pane and the Panorama's Layers panel, each flipped from the others). Red on
     any mismatch; every value put back; the release build back at Paradise."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
@@ -8235,7 +8332,8 @@ def settings_mirrors_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors, out = [], {}
-    keys = ("aircraft", "mapFlights", "orientationLock", "mapControls", "readoutBar", "trackActivity", "skyPlot", "units", "onlineDetail")
+    keys = ("aircraft", "mapFlights", "orientationLock", "mapControls", "readoutBar", "trackActivity", "skyPlot", "units", "onlineDetail",
+            "skyPeakNames", "horizonPeaks")  # T515
     before = {}
     both_before = zoom_before = None
     try:
@@ -8309,6 +8407,7 @@ def settings_mirrors_step(dev, args):
             if got != want:
                 errors.append(f"POST /settings?onlineDetail={v}: the open Sources page reads {got!r}")
         close_settings(srv)
+        _peak_names_mirrors(dev, srv, out, errors)  # T515
         out["night"] = "one place: Settings > Map options (the map's colours follow it; no other control)"
     finally:
         try:
@@ -13709,6 +13808,184 @@ def sky_names_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, "png": frames.get("sky-names-panorama-before"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T514
+
+
+# T515
+# --- features-sky: Peak names, Fewer / Normal / More, in both sky views and Settings ------------------------------------
+def peak_names_level_faults(changes):
+    """T515, pure (test_android_ui.py): the faults of the peak-names-level step's level changes, in order. Each change:
+    `view` (horizon or panorama), `to` (the level posted), `level` (the view's `names.level` after), `before` and `after`
+    (`names.layouts`), `stepBefore` and `stepAfter` (the sweep step the peaks were tested on; a finer step landing between
+    may add a layout). A view must follow to the level, its layouts up by exactly one (at least one across a finer step)."""
+    faults = []
+    for c in changes:
+        where = f"{c.get('view')} to {c.get('to')}"
+        if c.get("level") != c.get("to"):
+            faults.append(f"{where}: names.level reads {c.get('level')!r}")
+        d = (c.get("after") or 0) - (c.get("before") or 0)
+        finer = c.get("stepAfter") != c.get("stepBefore")
+        if d < 1 or (d != 1 and not finer):
+            faults.append(f"{where}: layouts {c.get('before')} to {c.get('after')} (one per change)")
+    return faults
+
+
+def peak_names_level_step(dev, args):
+    """T515: on the debug build at Paradise (the fix there, Drag, North up, Satellites off, Peaks on). The Horizon view, then
+    the Panorama toward Mount Rainier with its Layers panel open: from Normal, `POST /settings?skyPeakNames=` fewer, more and
+    normal; each time the view's `names.level` follows and `names.layouts` goes up by one (frames
+    `peak-names-<view>-<level>`, the control showing the level, the names drawn). Peaks off: the control muted, a tap on
+    More says why (`peakNamesReason`) and changes nothing (`peak-names-<view>-off`). `GET /settings/search?q=peak` finds the
+    row; the row in Settings › Navigation and tracking (`peak-names-settings-row`) and its help (`peak-names-settings-help`).
+    Always after: the pins let go, the settings as found, the device's location back, the debug build stopped if it was not
+    running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the names through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out, frames, changes = [], {}, {}, []
+    before = {}
+
+    def shot(name):
+        frames[name] = dev.screencap(name)[0]
+
+    def names_of(view, wait=0):
+        path = f"/{view}?wait={wait}" if wait else f"/{view}"
+        _, j = _get_again(srv, path, timeout=max(60, wait // 1000 + 60))
+        j = j or {}
+        step = (((j.get("work") or {}).get("peaks") or {}).get("testedOnStepDeg")) if view == "panorama" else None
+        return j.get("names") or {}, step, j
+
+    def settle(view, timeout=120):
+        """The view's names once no layout lands for 3 s (and, in the Panorama, no sweep is pending)."""
+        deadline = time.time() + timeout
+        last, since = None, time.time()
+        n, step, j = names_of(view, 120000)
+        while time.time() < deadline:
+            n, step, j = names_of(view)
+            pending = (j.get("work") or {}).get("pending") if view == "panorama" else None
+            key = (n.get("layouts"), n.get("level"), step, tuple(pending or []))
+            if key == last and not pending and time.time() - since >= 3:
+                break
+            if key != last:
+                last, since = key, time.time()
+            time.sleep(0.5)
+        return n, step
+
+    def levels(view):
+        n, step = settle(view)
+        out[view] = {"opening": {"level": n.get("level"), "layouts": n.get("layouts"), "shown": len(n.get("shown") or [])}}
+        for to in ("fewer", "more", "normal"):
+            b, sb = settle(view, 30)
+            srv.call("POST", f"/settings?skyPeakNames={to}")
+            end = time.time() + 20
+            n = b
+            while time.time() < end:
+                n, _, _ = names_of(view)
+                if n.get("level") == to and (n.get("layouts") or 0) > (b.get("layouts") or 0):
+                    break
+                time.sleep(0.4)
+            n, sa = settle(view, 30)
+            time.sleep(1.0)
+            n, sa, _ = names_of(view)
+            shown = [x.get("name") if isinstance(x, dict) else x for x in n.get("shown") or []]
+            changes.append({"view": view, "to": to, "level": n.get("level"), "before": b.get("layouts"), "after": n.get("layouts"),
+                            "stepBefore": sb, "stepAfter": sa, "shown": len(shown), "names": shown,
+                            "chosen": peak_names_chosen(sem_nodes(srv)[0])})
+            if changes[-1]["chosen"] != PEAK_NAMES_LABELS[PEAK_NAMES_KEYS.index(to)]:
+                errors.append(f"{view}: the control shows {changes[-1]['chosen']!r} at {to}")
+            shot(f"peak-names-{view}-{to}")
+        # Peaks off: muted, a tap says why and changes nothing.
+        srv.call("POST", "/settings?horizonPeaks=0")
+        time.sleep(1.5)
+        tapped = tap_tag_visible(dev, srv, "peakNames.more")
+        time.sleep(1.0)
+        ns = sem_nodes(srv)[0]
+        reason = (tagged(ns, "peakNamesReason") or {}).get("text")
+        seg = tagged(ns, "peakNames.more") or {}
+        level_now = (settings_now(srv) or {}).get("skyPeakNames")
+        out[view]["peaksOff"] = {"tapped": tapped, "reason": reason, "state": seg.get("stateDescription"), "level": level_now}
+        shot(f"peak-names-{view}-off")
+        if not reason or level_now != "normal" or not seg.get("stateDescription"):
+            errors.append(f"{view}, Peaks off: reason {reason!r}, state {seg.get('stateDescription')!r}, level {level_now!r} after a tap on More")
+        srv.call("POST", "/settings?horizonPeaks=1")
+        time.sleep(1.0)
+
+    try:
+        time.sleep(3)
+        st = settings_now(srv)
+        for k in ("panoramaSteering", "horizonSatellites", "skyPlot", "horizonPeaks", "skyPeakNames"):
+            before[k] = st.get(k)
+        srv.call("POST", f"/location?lat={lat}&lon={lon}&accuracy=5&provider=gps")
+        srv.call("POST", "/settings?panoramaSteering=drag&horizonSatellites=0&panoramaCamera=0&skyPlot=north&horizonPeaks=1&skyPeakNames=normal")
+        # The Horizon view.
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=30)
+        srv.call("POST", f"/horizon?sunAt={CAMERA_SUN_AT}")
+        levels("horizon")
+        # The Panorama with its Layers panel open.
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
+        b0, t0_ = SKY_NAMES_AIM
+        srv.call("POST", f"/panorama?sunAt={CAMERA_SUN_AT}&bearing={b0}&tilt={t0_}&fov=60")
+        settle("panorama", 180)
+        srv.call("POST", "/panorama?layers=1")
+        time.sleep(1.2)
+        levels("panorama")
+        srv.call("POST", "/panorama?layers=0")
+        srv.call("POST", "/horizon/switch?to=map")
+        time.sleep(1.2)
+        errors.extend(peak_names_level_faults(changes))
+        # Settings: search, the row and its help.
+        _, sj = _get_again(srv, "/settings/search?q=peak")
+        hits = [h for h in (sj or {}).get("hits") or [] if "skyPeakNames" in str(h.get("id")) or h.get("row") == "skyPeakNames"]
+        out["search"] = {"count": (sj or {}).get("count"), "hits": [{k: h.get(k) for k in ("id", "field", "title", "where")} for h in hits]}
+        if not hits:
+            errors.append(f"search for 'peak' does not find Peak names: {[h.get('id') for h in (sj or {}).get('hits') or []]}")
+        open_group(srv, "navigation")
+        if not tap_row_choice(dev, srv, PEAK_NAMES_ROW, PEAK_NAMES_LABELS, "Normal"):
+            errors.append("the Peak names row was not reached in Settings › Navigation and tracking")
+        time.sleep(0.8)
+        out["row"] = row_value(sem_nodes(srv)[0], PEAK_NAMES_ROW, PEAK_NAMES_LABELS)
+        shot("peak-names-settings-row")
+        srv.call("POST", "/help/open?key=settings.skyPeakNames", timeout=30)
+        time.sleep(1.2)
+        _, hj = _get_again(srv, "/help")
+        out["help"] = (hj or {}).get("open")
+        shot("peak-names-settings-help")
+        if out["help"] != "settings.skyPeakNames":
+            errors.append(f"the Peak names help did not open: {out['help']!r}")
+        srv.call("POST", "/help/close")
+        close_settings(srv)
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/help/close")
+            close_settings(srv)
+            srv.call("POST", "/panorama?layers=0&sunAt=none")
+            srv.call("POST", "/horizon?sunAt=none")
+            srv.call("POST", "/horizon/switch?to=map")
+            sets = "&".join(f"{k}={('1' if v else '0') if isinstance(v, bool) else v}" for k, v in before.items() if v is not None)
+            if sets:
+                srv.call("POST", f"/settings?{sets}")
+            srv.call("POST", "/location?device=1")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] peak-names-level cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["changes"] = changes
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": frames.get("peak-names-horizon-more"), "frames": frames, **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T515
 
 
 if __name__ == "__main__":

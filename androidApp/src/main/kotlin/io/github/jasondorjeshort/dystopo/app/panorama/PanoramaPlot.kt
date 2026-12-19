@@ -181,7 +181,8 @@ fun PanoramaPlot(
     val overlays = PanoramaUi.overlays?.takeIf { abs(it.free.right - wPx) < 1 }
     val keepOff = overlays?.keepOff.orEmpty()
     // T514: the names' layout for the place, made on the worker; a frame only filters it (no hold through a gesture).
-    val names = work?.let { PanoramaData.names(it, PanoramaData.NamesInputs(wPx, d)) }
+    val level = remember(io.github.jasondorjeshort.dystopo.app.SettingsUi.revision) { io.github.jasondorjeshort.dystopo.app.AppSettings.skyPeakNames } // T515: Peak names, read again after every change
+    val names = work?.let { PanoramaData.names(it, PanoramaData.NamesInputs(wPx, d, level)) }
     val shownRanked = names?.ranked ?: ranked
     val scene = remember(aim, wPx, hPx, sky, shownRanked, picked, keepOff, names) {
         if (aim == null || sky == null || wPx <= 0 || hPx <= 0) null else {

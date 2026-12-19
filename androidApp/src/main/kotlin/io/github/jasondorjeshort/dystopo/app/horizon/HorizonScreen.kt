@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion // T515
+import androidx.compose.ui.semantics.stateDescription // T515
 import androidx.compose.ui.text.font.FontWeight
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -384,6 +386,7 @@ fun HorizonScreen() {
     remember { android.os.SystemClock.elapsedRealtime().also { HorizonUi.markOpened(it) } } // T424: the first frames count from here
     val layers = HorizonPlace.layers(AppSettings.horizonLayers.effective(tracking), moved, down)
     val skyRange = AppSettings.skyRange
+    val namesLevel = AppSettings.skyPeakNames // T515: the level the round plot's names are laid out at
     val night = AppSettings.mapOptions.night
     val pal = remember(night) { GnssPalette(night) }
     val units = AppSettings.units
@@ -501,7 +504,7 @@ fun HorizonScreen() {
                         // T309: the names placed by rank and density, the picked peak first (a row of the list may pick one the plot did not name).
                         // T312: the flights' tails and dots, then the names in two passes (peaks as before, flights around them).
                         // T514: the peaks' names from the place's layout (HorizonData.rimNamesFor), upright as the plot turns.
-                        over = { g -> drawNames(g, peaks, picked, selected, sunDay?.takeIf { !down }, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty(), turning = orientation == io.github.jasondorjeshort.dystopo.gnss.SkyPlotOrientation.PHONE, here = !moved) },
+                        over = { g -> drawNames(g, peaks, picked, selected, sunDay?.takeIf { !down }, flights, HorizonUi.selectedFlight, pal, towns?.townsRanked.orEmpty(), turning = orientation == io.github.jasondorjeshort.dystopo.gnss.SkyPlotOrientation.PHONE, here = !moved, level = namesLevel) },
                     )
                     // T470: the Settings gear upright in the square's upper right corner (outside the circle), the view's top right.
                     if (!landscape) io.github.jasondorjeshort.dystopo.app.SettingsGear(
@@ -541,6 +544,7 @@ fun HorizonScreen() {
                         // T408: "Looking up | Looking down" first: the view follows the activity, this overrides it for the session.
                         LookToggle(down, pal)
                         LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved, down), moved, pal, down) // T499: a muted button says why
+                        NamesLevelToggle(namesLevel, layers.peaks, pal) // T515: beside the toggles, not inside (they are also the List's)
                         if (down) BasicText(HorizonText.lookLine(h, altM, point != null, units), Modifier.testTag("horizonLookLine"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
                         // T499: looking down, where the sun stands: drawn below the level, or above you (the looking-up view's).
                         sunNow?.let { s ->
@@ -659,6 +663,8 @@ private fun DrawScope.drawNames(
     towns: List<HorizonLabels.Scored> = emptyList(),
     /** T514: the plot turns with the phone (its names stay upright), and the view stands at the phone's position. */
     turning: Boolean = false, here: Boolean = true,
+    /** T515: the Peak names level (`skyPeakNames`). */
+    level: io.github.jasondorjeshort.dystopo.horizon.NameLevel = io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT,
 ) {
     @Suppress("UNUSED_VARIABLE") val landed = HorizonUi.namesLanded // T514: draw again when a layout lands
     val text = android.graphics.Paint().apply { isAntiAlias = true; textSize = 12.dp.toPx(); color = pal.ink.toArgb(); textAlign = android.graphics.Paint.Align.CENTER }
@@ -682,7 +688,7 @@ private fun DrawScope.drawNames(
     val last = HorizonData.rimNames?.inputs
     val turnAt = if (!turning) g.rotationDeg.toDouble() else last?.takeIf { it.turning && abs(((g.rotationDeg - it.rotationDeg) % 360 + 540) % 360 - 180) <= SkyNames.TURN_ARC_DEG }?.rotationDeg
         ?: Math.round(g.rotationDeg).toDouble()
-    val inputs = HorizonData.RimInputs(rim.cx, rim.cy, rim.radius, density.toDouble(), g.down, g.beyondDeg, turning, turnAt, here)
+    val inputs = HorizonData.RimInputs(rim.cx, rim.cy, rim.radius, density.toDouble(), g.down, g.beyondDeg, turning, turnAt, here, level) // T515: the level
     val laid = peaks?.let { HorizonData.rimNamesFor(it, inputs) }
     val fixed = laid?.layout?.onRim(rim)?.map { (n, m) -> n.at(m, density.toDouble()) }.orEmpty()
     // The pick: on top, at its layout place, else at the first place clear of the names (as `HorizonLabels.place` puts one).
@@ -983,3 +989,83 @@ fun LookToggle(down: Boolean, pal: GnssPalette) {
         Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { HelpIcon("horizon.look") }
     }
 }
+
+// T515
+/** T515: the Peak names setting's words (ADR 0031: built in alpha, the owner adjusts them; the owner, 2026-12-14: "Those choices are fine"). */
+object PeakNamesText {
+    const val LABEL = "Peak names"
+    const val LINE = "how many peaks the Panorama and Horizon views name"
+    const val PEAKS_OFF = "Turn on Peaks to choose how many names show."
+    const val HELP = "How many peaks the Panorama and Horizon views name. Normal names the peaks that stand out without " +
+        "crowding. Fewer keeps the most prominent ones; More adds names stacked above the others, each with a line to its peak. " +
+        "The names stay put as you turn or zoom the view. The Peaks button hides them all."
+
+    /** A level's segment: "Fewer", "Normal", "More". */
+    fun label(l: io.github.jasondorjeshort.dystopo.horizon.NameLevel): String = when (l) {
+        io.github.jasondorjeshort.dystopo.horizon.NameLevel.FEWER -> "Fewer"
+        io.github.jasondorjeshort.dystopo.horizon.NameLevel.NORMAL -> "Normal"
+        io.github.jasondorjeshort.dystopo.horizon.NameLevel.MORE -> "More"
+    }
+
+    /** Why the control is muted (T499's rule: a muted control says why when tapped): the Peaks layer off; null while on. */
+    fun reason(peaksOn: Boolean): String? = PEAKS_OFF.takeUnless { peaksOn }
+}
+
+/** T515: sets `skyPeakNames` as its row does (off the main thread, then the screens read it again and lay the names out once). */
+fun setPeakNames(to: io.github.jasondorjeshort.dystopo.horizon.NameLevel) {
+    Thread({
+        SettingsRoutes(DystopoApp.instance).apply(SettingsRoutes.Parsed.Ok.of(AppSettings.SKY_PEAK_NAMES, to))
+        DystopoApp.instance.map.onMain { SettingsUi.revision++ }
+    }, "dystopo-peak-names").start()
+}
+
+/**
+ * T515: "Peak names: Fewer | Normal | More", the synced `skyPeakNames` (one key for both sky views, ADR 0068), drawn as
+ * [LookToggle]'s segments (the shape the other density layers copy): the chosen one filled, each at least 48 dp tall, tags
+ * `peakNames.fewer`, `.normal`, `.more`. In the Horizon pane beside (not inside) the layer toggles and in the Panorama's
+ * Layers panel under them. With [peaksOn] false (the Peaks layer off) the segments are muted, keep the choice, and a tap
+ * says why under them (T499's rule: `peakNamesReason`, read out as it shows; a second tap lets it go); the reason is also
+ * their state to screen readers.
+ */
+@Composable
+fun NamesLevelToggle(level: io.github.jasondorjeshort.dystopo.horizon.NameLevel, peaksOn: Boolean, pal: GnssPalette) {
+    var asked by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val why = PeakNamesText.reason(peaksOn)
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+            BasicText("${PeakNamesText.LABEL}:", style = TextStyle(color = if (why == null) pal.ink else pal.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+        }
+        for (l in io.github.jasondorjeshort.dystopo.horizon.NameLevel.entries) {
+            val on = l == level
+            Box(
+                Modifier.heightIn(min = 48.dp).testTag("peakNames.${l.key}")
+                    .semantics { this.selected = on; why?.let { stateDescription = it } }
+                    .clickable(role = if (why == null) Role.Tab else Role.Button) {
+                        if (why == null) { if (!on) setPeakNames(l) } else asked = !asked
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                val fill = when {
+                    why != null -> if (on) pal.line else pal.paper
+                    on -> pal.ink
+                    else -> pal.card
+                }
+                BasicText(
+                    PeakNamesText.label(l),
+                    style = TextStyle(
+                        color = when { why != null -> pal.muted; on -> pal.paper; else -> pal.ink },
+                        fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    modifier = Modifier.background(fill, RoundedCornerShape(16.dp))
+                        .border(1.dp, if (on && why == null) pal.ink else pal.line, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+    if (asked && why != null) {
+        BasicText(why, Modifier.testTag("peakNamesReason").semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, style = TextStyle(color = pal.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+    }
+}
+// end T515

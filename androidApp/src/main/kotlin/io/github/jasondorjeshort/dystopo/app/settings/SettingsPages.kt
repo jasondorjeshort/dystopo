@@ -194,6 +194,15 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             }
         }
         // end T330
+        // T515: how many peak names the sky views show (T514's level; ADR 0044, the owner, 2026-12-08 and 2026-12-14).
+        SettingsRow.SKY_PEAK_NAMES -> {
+            @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+            val v = AppSettings.skyPeakNames
+            Setting(row.label, io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.LINE, help = "settings.skyPeakNames") {
+                for (l in io.github.jasondorjeshort.dystopo.horizon.NameLevel.entries) Option(io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.label(l), v == l) { change(SettingsRoutes.Parsed.Ok.of(AppSettings.SKY_PEAK_NAMES, l)) }
+            }
+        }
+        // end T515
         SettingsRow.NAV_SPEECH -> {
             // T126: spoken turn directions (nav/NavSpeech), off by default.
             val on = AppSettings.navSpeech
@@ -1063,6 +1072,11 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             VOLUME_KEYS_ZOOM_HELP
         },
         // end T471
+        // T515
+        HelpText("settings.skyPeakNames", io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.LABEL, at(SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.LABEL), show = page(SettingsGroup.NAVIGATION), keywords = listOf("labels", "density", "summits", "mountains")) {
+            io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.HELP
+        },
+        // end T515
     )
 }
 

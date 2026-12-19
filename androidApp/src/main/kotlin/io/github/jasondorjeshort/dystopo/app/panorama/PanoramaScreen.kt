@@ -338,7 +338,7 @@ fun PanoramaScreen() {
             }
             // T351: the layers' panel over the lens while open.
             if (PanoramaUi.layersOpen) {
-                LayersPanel(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal, plotW, plotH) {
+                LayersPanel(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal, plotW, plotH, AppSettings.skyPeakNames) { // T515: Peak names
                     SkyViewHeading(PanoramaStrings.TITLE, help = "panorama.view", pal = pal)
                 }
             } else PanoramaUi.layersPx = null

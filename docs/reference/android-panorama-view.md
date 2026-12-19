@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-18
-source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497, T514)
+source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497, T514, T515)
 ---
 
 # The Panorama view
@@ -140,7 +140,10 @@ Code: `shared/.../horizon/SkyNames.kt` (`SkyNamesTest`), `PeakRim`'s candidates,
   its own mark (it may overlap another name; the collision margin is the layout's 1 dp). Before the place's first layout
   lands (a few to a hundred milliseconds) the marks stand unnamed. The names are drawn 12 dp, so the font scale changes
   neither the names nor the layout.
-- **Levels** (a layout parameter, Normal until the setting comes): Fewer shows Normal's names with a score of 4 or more
+- **Levels** (a layout parameter; T515 puts it on the synced setting `skyPeakNames`, Normal by default, one key with the
+  Horizon view: the row "Peak names" in Settings › Navigation and tracking under Panorama steering, and "Peak names: Fewer |
+  Normal | More" under the toggles in the Layers panel, tags `peakNames.<level>`, muted while Peaks is off with its reason on
+  a tap, `peakNamesReason`; a change lays the place's names out once, `names.layouts` up by one): Fewer shows Normal's names with a score of 4 or more
   and the dominant; More lays out a second pass after Normal's that may move a Normal name to a stacked place (two more
   steps up, side rows one and two up) where it shows from a wider view, and adds names Normal had no room for there. The
   levels nest on every frame by construction (`SkyNamesTest`).

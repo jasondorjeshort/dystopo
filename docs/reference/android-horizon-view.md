@@ -164,7 +164,11 @@ made at (`SkyNames.TURN_ARC_DEG`) and made again past that, the last layout's na
 labels kept out at one turn may come back at the next); the last eight layouts are kept, so turning back to a turn or to
 North up shows the names laid out there, and a new layout starts from the state of the same orientation's. The state is carried
 from one horizon to the next while the view stands at the phone's position, dropped at a chosen point. `GET /horizon`
-`names` (`level`, `layouts`, `layoutMs`, `turning`, `turnDeg`, `here`, `layoutNames`, `noRoom`, `considered`, `shown`). A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
+`names` (`level`, `layouts`, `layoutMs`, `turning`, `turnDeg`, `here`, `layoutNames`, `noRoom`, `considered`, `shown`).
+T515: the level is the synced `skyPeakNames` (Fewer, Normal, More; Normal by default), shared with the Panorama: the pane's
+line "Peak names: Fewer | Normal | More" under the layer toggles (beside them, not inside: the List has none), the shape of
+LookToggle, tags `peakNames.<level>`, muted while Peaks is off and saying why on a tap (`peakNamesReason`, T499's rule); a
+change drops the kept layouts of the other level and lays the names out once (`names.layouts` up by one). A triangle is solid in sight and hollow just out of sight, its base on its mark (T437: 10 dp wide,
 8.5 dp tall). T437 (finding 2026-12-02-peak-marks-float-above-the-drawn-skyline; the owner: "peak display should be lined
 up with the topo, ignoring their listed elevation"): the mark of a peak in sight is on the drawn skyline
 (`Viewshed.snapMarks`), at its highest local top within max(0.3°, the bearing 300 m subtends) of the peak, else on the line

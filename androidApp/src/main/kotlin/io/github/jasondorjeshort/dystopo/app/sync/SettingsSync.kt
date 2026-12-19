@@ -57,6 +57,9 @@ import io.github.jasondorjeshort.dystopo.sync.SyncStore
  * T388: the coordinate format (`app.coordinateFormat`: `dd`, `dm`, `dms` or `utm`); a plain registry key, so every
  * position on a second phone reads as on the first. Builds before T388 skip the key; a value this build does not know (a
  * later build's) is skipped by [pull]'s one-by-one check and the phone keeps its own (ADR 0033).
+ * T515: Peak names (`app.skyPeakNames`: `fewer`, `normal` or `more`); a plain registry key, so a second phone's sky views
+ * name as many peaks as the first's. Builds before T515 skip it; a value this build does not know is skipped by [pull] and
+ * the phone keeps its own (ADR 0033).
  * T248: every plain setting the registry marks synced ([AppSettings.PLAIN], `synced = true`) is in [current] and [publish]
  * from its registry line alone, as `app.<key>` with [io.github.jasondorjeshort.dystopo.app.Setting.syncValue]'s value
  * (`on`/`off` for a switch, the digits of a number, a choice's code); the constants below name the older ones for their
