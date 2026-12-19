@@ -29,19 +29,51 @@ Three shapes were weighed:
    the ground class at the point each ray meets, so the class-to-colour map is data; water ships first; "Colour land like
    the map" follows as a switch once the survey shows what low-zoom land cover holds at 50 km and beyond.
 
-Map data in the sky views is already decided (roads draped by ADR 0080); the open part is how many classes get colour.
+Map data in the sky views is decided but not built: ADR 0080's draped roads are the board's Later (T420's follow-up; no
+`DrapedLines.kt` yet), so water shares their prerequisites (the tile read, the class lookup) and is planned beside them.
 The colour ramp is shared with `2026-12-02-distance-shading-more-distinctive-and-in-the-horizon-view.md`: plan both together.
 
-## Open
-- The visibility test for a flat surface; what an offline area holds at low detail.
-- Whether the sky views' renderer knows the ground point behind each pixel or column (which makes each extra class cheap).
-- What water and land cover the tiles hold at the zooms the far bands read.
+## Survey (2026-12-19, Sonnet-class, read-only; timings and coordinates unverified)
+- The views hold outlines only: `LayeredSkyline` is one `HorizonProfile` per range (3, 10, 30 km, the view range), and
+  `PanoramaPlot.drawGround` fills each ring in one tint (far 0xc9bca7 to near 0x4a3f36; the sky is pale blue, so water's
+  blue must stay distinct from it). No ground point per pixel is kept.
+- The visibility test is the sweep's own: `RayMarch` marks a sample seen when its tangent beats the running best
+  (`Horizon.kt` about `:392`). Recording the visible spans (bearing bin, angle low and high, class, distance) in the long
+  sweep, against a class grid rasterised from the `water` polygons on each DEM `MercatorWindow`, colours water at the
+  DEM's own height: a lake behind a ridge fails, a lake below an overlook passes, and painter's order inside a band is
+  not needed. This is close to ADR 0080's rejected option D, so the build squares it with ADR 0080's rows first.
+- Ocean is NaN in the DEM: where the class is ocean and the DEM has no data, the sweep takes 0 m (EGM2008).
+- Data at range (47 N): z12 to about 27 km, z11 to about 53 km, z10 to about 107 km, z9 beyond. `water` holds lakes and
+  wide rivers from z6 (small polygons dropped below z13, so lakes narrower than a few hundred metres vanish past about
+  50 km); streams are lines. `landcover` is z7 to z14, merged and thinned below z13: blobs at z10 to z11 and a change at
+  each band switch, so land colour would go blotchy at range. A z7-only Roads area holds no usable water; the world
+  overview (z0 to z5) has Natural Earth lakes and ocean only.
+- Practice: one peak-identification app draws water and land textures in its 3D panorama; aerial perspective (paler,
+  less contrast with distance) is the usual depth cue. Keep water's luminance inside the land ramp and fade it toward
+  the layer's grey, not the sky's blue, or a far lake merges with the sky.
+- Test viewpoints proposed (coordinates to check against the DEM): a Lake Louise lakeside; a summit above Lake Thun;
+  an ocean coast at sea level; Moraine Lake hidden behind a ridge from Lake Louise (the negative case); a wide river
+  from Crown Point above the Columbia; the existing `dead-sea`, `flevoland`, `fiordland` and `table-mountain`.
 
-Plan: one read-only survey first (widened 2026-12-19 by the owner's word, launched that day), priority medium-high (the
-owner, 2026-12-11: "This should be highish priority imo... This probably needs new debugging locations (worldwide) chosen,
-like in Lake Loise or places looking down ON a lake"). It settles how to test that a flat water polygon is seen from the
-viewpoint against the layered skyline; whether the renderer knows the ground point per pixel or column; what water and
-land-cover polygons hold in a tile-only area and a low-detail pack at the zooms each distance band reads; how terrain and
-sky apps colour distant land and water; and proposes public test viewpoints worldwide (a lakeside such as Lake Louise,
-points looking down on a lake) as `areas.json` entries. The coordinator writes the build Plan from it: water first, built
-by class (shape 3 above).
+## Open
+- Water's spans against ADR 0080's rows: one mechanism for roads and water, or two.
+- Phone timings of the class grid and the water decode.
+- The land-cover switch waits on a per-band coverage measurement, the roads build, the shared fade ramp (the owner's
+  choice with the distance-shading idea) and the map-matching colours (`MapOptions.kt`'s classes; a StyleParityTest-style
+  check).
+
+Plan: water first, built by class (shape 3), in the wave that builds ADR 0080's draped roads (they share the tile read
+and the class lookup; not wave 60, whose sky-view files are the view location's). Four passes, about 2.6:
+(0) a short proposal and critic squaring visible spans with ADR 0080's rows, an ADR amendment out of it (0.3);
+(1) `shared` (0.8): a pure class grid on each DEM window, optional span capture in the long sweep (the 3, 10 and 30 km
+sweeps and their goldens untouched), the ocean rule, a class-to-colour table as data; tests: a synthetic lake, a ridge
+hiding a lake, a lake below a summit, ocean; `devtool panorama --water [--reference]` (JSON spans, ms, class counts, a PNG,
+a brute-force check);
+(2) the phone (1.0): the `water` layer in the peaks' tile read, the spans drawn between the ground fills in the Panorama
+and the Horizon view alike (ADR 0080 item 5); a synced `skyWater` setting, on by default, beside Peaks and Sun in the
+Layers panels and the List, with a "why no water" line; `GET /panorama` and `GET /horizon` `water` (counts, spans, ms,
+sources, zooms, reason) and `POST /panorama?water=1|0`;
+(3) checks (0.5): the new `areas.json` viewpoints checked against the DEM, a `features-sky` step with frames at them,
+the docs, and the fade ramp agreed with the distance-shading idea. Water's blue, its fade and the setting's strings are
+built in alpha and shown (ADR 0031). "Colour land like the map" is a later switch, off by default, on the Open list's
+conditions.
