@@ -10,7 +10,7 @@
  },
  "stages": {
   "prepare": {"ceilingMs": 483, "medianMs": [258, 386, 316, 322, 312, 319, 325, 331, 331, 342, 318, 330, 383, 324], "meanMs": 328.4, "sdMs": 30.6, "runs": 14, "withinSdMs": 21.7},
-  "maplibre": {"ceilingMs": 288, "medianMs": [230, 219, 211, 219, 211, 209, 220, 206, 219, 218, 226, 213, 228, 212], "meanMs": 217.2, "sdMs": 7.3, "runs": 14, "withinSdMs": 17.6},
+  "maplibre": {"ceilingMs": 372, "medianMs": [230, 219, 211, 219, 211, 209, 220, 206, 219, 218, 226, 213, 228, 212], "meanMs": 217.2, "sdMs": 7.3, "runs": 14, "withinSdMs": 17.6, "raised": "T523, 2026-12-19: from 288 (medians 206 to 230); T508's manifest moved WorkManager's start out of the content providers, so the launch got faster overall while maplibre went from about 216 to 286-297 ms (a cost moved, not a regression); 297 (the largest) x 1.25 rounded up = 372"},
   "settings": {"ceilingMs": 135, "medianMs": [84, 108, 87, 84, 87, 87, 85, 85, 86, 88, 83, 91, 105, 84], "meanMs": 88.9, "sdMs": 7.8, "runs": 14, "withinSdMs": 6.3},
   "tracking": {"ceilingMs": 193, "medianMs": [110, 148, 132, 130, 137, 136, 133, 132, 139, 139, 134, 142, 154, 136], "meanMs": 135.9, "sdMs": 9.9, "runs": 14, "withinSdMs": 18.0},
   "world": {"ceilingMs": 26, "medianMs": [2, 3, 3, 5, 2, 5, 5, 3, 5, 3, 6, 10, 7, 7], "meanMs": 4.7, "sdMs": 2.3, "runs": 14, "withinSdMs": 5.1},
