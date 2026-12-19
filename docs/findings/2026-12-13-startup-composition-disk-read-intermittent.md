@@ -1,6 +1,6 @@
 ---
 date: 2026-12-13
-status: open
+status: resolved
 area: android startup, StrictMode
 ---
 
@@ -21,7 +21,11 @@ Why did 9 of 12 overnight startup-budget runs on the second PC (label `dorje-pc`
 
 The read is real and intermittent (about one launch in five to ten on one build), which points to a race: a lazily initialised or cached file read that is usually done off main and sometimes reached first by the first composition. The offending frame is unknown because the harness does not save `GET /debug/strictmode` (`byFrame`). No baseline exists from before wave 57 on this PC, so when it appeared is unknown; wave 57's app merges (T470's Settings screen, T473, T475, T477, T478) are all in every run's build.
 
+**Named (T495, 2026-12-14) and fixed (T509, 2026-12-18).** T495 made `tools/android-startup.py` keep each cold launch's `GET /debug/strictmode` (`strictMode`, with `undeclaredStacks`). Its own test launches caught the composition read once: `PlaceSearch.viewedState(PlaceSearch.kt:324)`, `Context.getFilesDir` (whose `ensurePrivateDirExists` calls `File.exists` on every call) from `PlaceSearch.peek`, from the search box's first refresh (`SearchUi.refresh`, `SearchOverlay.kt:113`) in a Compose frame. Not a SharedPreferences read. The frame shows in `byFrame` on every launch (`DiskReadViolation`, 4 to 6 a launch); the stage it lands in is a race, mostly the declared `style` stage or after the first frame, so the undeclared composition case is rare: 0 of 20 in T495's naming run and 0 of 20 in T509's two runs on the unfixed build, all of them listing the frame.
+
+T509 names the states' files from the package's data dir (`ApplicationInfo.dataDir` + `/files`, what `getFilesDir` returns) cached once, with no disk access, for the map viewed earlier's index and each area's; the index writer already makes its folders on its worker. On the fixed build, two runs of ten cold launches (one warm-up and nine, the sweep's startup flags, untimed on a busy PC: another task's emulator and this task's own `check` running) had no `PlaceSearch` frame in `byFrame` and no undeclared read (`undeclaredSeen` 0, `undeclared` empty). ADR 0070's timed runs, with the PC alone, are the coordinator's verification.
+
 ## Next
 
-1. ~~`tools/android-startup.py` saves `GET /debug/strictmode` `byFrame` beside each launch's stages, so a red names its frame.~~ Done by T495: each cold launch's line keeps the answer as `strictMode`, with `undeclaredStacks` (the first five undeclared main-thread violations' whole stacks, an app frame or none), and the red reason names the frame.
-2. One startup run with that; then move the read off main (a slot or a prefetch), or declare DISK on COMPOSITION with an `allowed` reason only if the read must stay on main.
+1. ~~`tools/android-startup.py` saves `GET /debug/strictmode` `byFrame` beside each launch's stages, so a red names its frame.~~ Done by T495.
+2. ~~Move the read off main.~~ Done by T509 (above).
