@@ -267,12 +267,21 @@ class DirectSources(private val context: android.content.Context, private val ca
     /**
      * T527: whether the map still wants DEM tile z/x/y, asked for now, when its request's turn comes: yes until the view comes
      * to rest elsewhere ([io.github.jasondorjeshort.dystopo.app.MapViewport] moves only at the camera's rest, so nothing
-     * asked for during a pan is dropped while the camera moves), then while the tile is in view.
+     * asked for during a pan is dropped while the camera moves), then while the tile is in view or next to it ([nearView]).
      */
     fun viewWants(z: Int, x: Int, y: Int): () -> Boolean {
         val asked = io.github.jasondorjeshort.dystopo.app.MapViewport.current
         val t = TileId(z, x, y)
-        return { io.github.jasondorjeshort.dystopo.app.MapViewport.current.let { now -> now == null || now == asked || inView(t) } }
+        return { io.github.jasondorjeshort.dystopo.app.MapViewport.current.let { now -> now == null || now == asked || nearView(t) } }
+    }
+
+    /**
+     * T527: tile [t] or one of its neighbours at its zoom is in view: the map asks for tiles past the view's edge too, and
+     * on the emulator a request dropped by the plain [inView] at a pan's end was asked for again 2 s later.
+     */
+    private fun nearView(t: TileId): Boolean {
+        val n = 1 shl t.z
+        return (-1..1).any { dx -> (-1..1).any { dy -> inView(TileId(t.z, (t.x + dx).mod(n), (t.y + dy).coerceIn(0, n - 1))) } }
     }
 
     /** T527: [request] calls not finished, and [contourWindow] calls, now and at most. */
