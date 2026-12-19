@@ -18,5 +18,3 @@ What stands in the way, as read on 2026-12-03 and not sanity-checked against the
   terms have not been read.
 - Its seams are blurred in output pixels, ours feathered in metres of the coarser source; which looks better at a
   forested edge is unmeasured.
-
-Waits: at rest. The owner, 2026-12-11: "as recommended: leave at rest".
