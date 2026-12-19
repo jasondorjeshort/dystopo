@@ -236,11 +236,19 @@ class Tracking private constructor(private val app: DystopoApp) {
             post { if (fix.source == "network" || fix.source == "passive") onFallbackFix(fix, device = false) else onFix(fix, fromGps = false) }
         }
         injected.start { TerrainSource.onFix(it) } // T203: replays and POST /location feed the terrain source too
-        TerrainSource.start { fix -> post { onTerrainFix(fix) } } // T203
         // Taps arrive on the main thread; selectWaypoint waits on the tracking thread, so hop off main.
         overlay.onWaypointTap = { id -> Thread { selectWaypoint(id) }.start() }
         refreshUi()
         refreshOverlay(force = true)
+        // T522: the two Foreground watchers (the terrain source's and the one below) start on the tracking thread after the
+        // constructor, behind the first list and overlay. They are the process's first coroutines since T508 took WorkManager's
+        // start out of the content providers, and that first use (about 70 ms on the emulator) had grown the launch's
+        // `tracking` stage, which ends when this constructor returns. Both watch the screen's state, a StateFlow, so starting
+        // them a moment later misses nothing: each reads the current value first.
+        post {
+            TerrainSource.start { fix -> post { onTerrainFix(fix) } } // T203
+            watchForeground()
+        }
         if (resumed != null) {
             post { watch.begin(SystemClock.elapsedRealtime()); startTicker(); puck(null) } // T251
             io.github.jasondorjeshort.dystopo.app.gnss.Gnss.hold(WEAK_HOLDER, true, statusOnly = true) // T333: the resumed recording's watch
@@ -251,8 +259,13 @@ class Tracking private constructor(private val app: DystopoApp) {
             // main thread, the question comes after the service's create message, which the system queued with the process start.
             main.post { if (!TrackingService.creating && TrackingService.instance == null) startService() }
         }
-        // T159: back in the foreground, a recording whose service is down starts it again (allowed now), and the overlay
-        // and the controls catch up with what was recorded in the background.
+    }
+
+    /**
+     * T159: back in the foreground, a recording whose service is down starts it again (allowed now), and the overlay
+     * and the controls catch up with what was recorded in the background. Started once, from the constructor's post (T522).
+     */
+    private fun watchForeground() {
         CoroutineScope(Dispatchers.Default).launch {
             Foreground.flow.collect { fg ->
                 if (!fg) return@collect
@@ -1122,7 +1135,7 @@ class Tracking private constructor(private val app: DystopoApp) {
         /**
          * T226: makes, on the main thread from `Application.onCreate`, the Compose state that the first thread to reach this
          * class would otherwise make, without opening the store: [TrackingUiState]; [TerrainSource]'s, which this class's
-         * constructor starts, and through it the pressure trend's (`TerrainSource.update`, `Barometer.want`,
+         * constructor starts (T522: posted to the tracking thread), and through it the pressure trend's (`TerrainSource.update`, `Barometer.want`,
          * `PressureWatch.onListenerStart`); [Trips]' and [TripCorridors]', whose threads reach this class at launch
          * (`TripCorridors.reconcile`, `Trips.store`); and this package's objects, which `TrackRoutes` touches on a
          * debug thread. T229: since then nobody but [start]'s thread builds the tracker; the corridors' thread waits for it.
