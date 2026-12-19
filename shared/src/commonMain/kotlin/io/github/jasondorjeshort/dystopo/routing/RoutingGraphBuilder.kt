@@ -663,8 +663,11 @@ class RoutingGraphBuilder(
     private var crossingsOnExisting = 0
     private var healed = 0
 
-    /** T524: what [joinAtBorders] left: per vertex of the snap, what a [Seed] carries of it, and the report's `borderEnds`. */
-    private class BorderJoins(val use: ByteArray, val cut: IntArray, val cls: ByteArray, val name: Array<String?>, val json: Map<String, Any?>)
+    /**
+     * T524: what [joinAtBorders] left: per vertex of the snap, what a [Seed] carries of it (a seeded build only; null otherwise,
+     * so a one pass over a large area holds no per-vertex arrays for it), and the report's `borderEnds`.
+     */
+    private class BorderJoins(val use: ByteArray?, val cut: IntArray?, val cls: ByteArray?, val name: Array<String?>?, val json: Map<String, Any?>)
 
     /**
      * T524, the border join (step 2b; finding 2026-12-14): a line's end cut at a tile border ([Accumulator.cutStart],
@@ -758,17 +761,24 @@ class RoutingGraphBuilder(
             joined[i] = true; joined[j] = true
             joins++
         }
-        // What a seed carries of this build's vertices: their uses now and the candidates left.
-        val use = ByteArray(nv)
-        for (l in lines) if (l.size >= 2) for (v in l) if (use[v] < 2) use[v]++
-        val cut = IntArray(nv) { NO_CUT }
-        val cls = ByteArray(nv)
-        val name = arrayOfNulls<String>(nv)
-        for (i in 0 until n) {
-            if (joined[i] || cLine[i] < 0) continue
-            val v = cV[i]
-            if (v < seeded || use[v].toInt() != 1) continue
-            cut[v] = cCode[i]; cls[v] = cCls[i].toByte(); name[v] = cName[i]
+        // What a seed carries of this build's vertices (a seeded build only): their uses now and the candidates left.
+        var use: ByteArray? = null
+        var cut: IntArray? = null
+        var cls: ByteArray? = null
+        var name: Array<String?>? = null
+        if (seed != null) {
+            val u = ByteArray(nv)
+            for (l in lines) if (l.size >= 2) for (v in l) if (u[v] < 2) u[v]++
+            val c = IntArray(nv) { NO_CUT }
+            val k = ByteArray(nv)
+            val nm = arrayOfNulls<String>(nv)
+            for (i in 0 until n) {
+                if (joined[i] || cLine[i] < 0) continue
+                val v = cV[i]
+                if (v < seeded || u[v].toInt() != 1) continue
+                c[v] = cCode[i]; k[v] = cCls[i].toByte(); nm[v] = cName[i]
+            }
+            use = u; cut = c; cls = k; name = nm
         }
         // The report: this build's own ends with a held tile across the border.
         val world = UNITS.toDouble() * (1 shl acc.z)

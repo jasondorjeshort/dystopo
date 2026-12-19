@@ -130,7 +130,7 @@ class GraphPhaseTest {
         val g = shipped.graph!!
         assertEquals("done", g["state"], g.toString())
         assertEquals(true, g["listed"], g.toString())
-        assertEquals(6, g["version"])
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.GraphTileFile.VERSION, g["version"])
         assertEquals(11, g["tileZoom"])
         assertTrue((g["nodes"] as Int) > 0, g.toString())
         assertTrue(graphFile.isFile)

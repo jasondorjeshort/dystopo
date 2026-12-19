@@ -96,7 +96,8 @@ class ShippedGraphTest {
         assertEquals(graph, ShippedGraph.pick(listOf(graph), fp, demFp))
         assertTrue(ShippedGraph.mismatch(graph, "v1:other", demFp)!!.startsWith("fingerprint mismatch"))
         assertTrue(ShippedGraph.mismatch(graph, fp, "")!!.startsWith("elevation fingerprint mismatch"), "a phone with no DEM does not take a graph built with one")
-        assertEquals("routing graph version 7, expected 6", ShippedGraph.mismatch(graph.copy(version = 7), fp, demFp))
+        val next = GraphTileFile.VERSION + 1
+        assertEquals("routing graph version $next, expected ${GraphTileFile.VERSION}", ShippedGraph.mismatch(graph.copy(version = next), fp, demFp))
         assertTrue(ShippedGraph.mismatch(graph.copy(key = graph.key + ("tileZoom" to 12)), fp, demFp)!!.startsWith("graph tile zoom 12"))
         assertTrue(ShippedGraph.mismatch(graph.copy(format = "OTHER"), fp, demFp)!!.startsWith("format"))
         assertNull(ShippedGraph.pick(listOf(graph.copy(version = 7)), fp, demFp))
@@ -142,7 +143,7 @@ class ShippedGraphTest {
         assertEquals("/out/rainier-outdoors-graph.idx", json["url"])
         assertEquals(512_345L, json["bytes"])
         assertEquals(graphSha, json["sha256"])
-        assertEquals(6, json["version"])
+        assertEquals(GraphTileFile.VERSION, json["version"])
         assertEquals(true, LocalItem(ManifestItem.KIND_GRAPH, "x", true, null).json()["onDevice"])
         val m = manifest(item)
         assertEquals(1200L + 512_345L, m.bytes, "the shipped graph's bytes count in the area's size")
