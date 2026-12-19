@@ -213,12 +213,14 @@ object GraphTiler {
  * edge's from -> to direction. Version 2 files (one graph per pack, before T76), version 3 files
  * (before T73: no speed limits, no drive flag), version 4 files (before T89) and version 5 files (T108: one built
  * before T102 has no name on a trail known only by its `ref`, [WayAttrs.of], and a reader cannot tell which version 5
- * files those are, so all are rebuilt once; version 6 has the same layout) are refused with a message saying so; the phone, the server and `devtool route` then rebuild
+ * files those are, so all are rebuilt once; version 6 has the same layout) and version 6 files (T524: built before the border
+ * join, [RoutingGraphBuilder.BORDER_JOIN_M], so a road cut at a tile border may stay apart; version 7 has the same layout)
+ * are refused with a message saying so; the phone, the server and `devtool route` then rebuild
  * the file (the reason is their `rebuildReason`). The directory is all a reader keeps in memory
  * besides the tiles it loads; tile offsets are the sums of the body lengths before them.
  */
 object GraphTileFile {
-    const val VERSION = 6
+    const val VERSION = 7
     /** Header capability bit: the graph supports drive mode ([GraphSource.drive]). */
     private const val CAP_DRIVE = 1
     private val MAGIC = byteArrayOf(0x44, 0x59, 0x53, 0x47) // "DYSG", as RoutingGraph
@@ -284,7 +286,8 @@ object GraphTileFile {
             if (version < 3) "routing graph version $version (one graph per pack, before T76), expected $VERSION: rebuild as tiles"
             else if (version < 4) "routing graph version $version (before T73's drive data), expected $VERSION: rebuild"
             else if (version < 5) "routing graph version $version (before T89's bridge levels and component summary), expected $VERSION: rebuild"
-            else if (version < VERSION) "routing graph version $version (from before T108; files built before T102 lack the names of trails known only by their ref), expected $VERSION: rebuild"
+            else if (version < 6) "routing graph version $version (from before T108; files built before T102 lack the names of trails known only by their ref), expected $VERSION: rebuild"
+            else if (version < VERSION) "routing graph version $version (from before T524; roads cut at a tile border may stay apart), expected $VERSION: rebuild"
             else "routing graph version $version, expected $VERSION"
         }
         val headerLength = ByteReader(first, 5).u32()
