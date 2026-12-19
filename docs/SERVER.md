@@ -326,16 +326,16 @@ without `.pmtiles`, `"single": true`, and its one file's role comes from the til
 - `derived` (T189, ADR 0049's B; only when the offline map has one): files made from the offline map's archives and shipped beside
   them, never one of them. Today one kind, the routing graph (below, The offline map's routing graph):
   `{"kind": "graph", "file": "rainier-outdoors-graph.idx", "url": "/out/rainier-outdoors-graph.idx", "bytes": 512345,
-  "sha256": "<64 hex>", "sidecar": "rainier-outdoors-graph.idx.sha256", "format": "DYSG", "version": 6,
+  "sha256": "<64 hex>", "sidecar": "rainier-outdoors-graph.idx.sha256", "format": "DYSG", "version": 7,
   "key": {"tileZoom": 11, "fingerprint": "v1:...", "demFingerprint": "v1:..."}}`. Field by field: `kind` (what the file
   is; a reader ignores a kind it does not know), `file` (a plain file name in `outDir`), `url` (as for `files`),
   `bytes`, `sha256` (of the whole file, from its `.sha256` sidecar, which follows the archives' rule: stamped with the
   file's time, so any rewrite of the graph makes it stale and it is recomputed; `/healthz` `catalog` counts graphs
-  too), `sidecar` (the sidecar's file name), `format` (`DYSG`, the graph file's magic) and `version` (6), and under
+  too), `sidecar` (the sidecar's file name), `format` (`DYSG`, the graph file's magic) and `version` (7 since T524), and under
   `key` the kind's match keys: `tileZoom` (11, the zoom of the graph tiles every reader requires), `fingerprint` and
   `demFingerprint` (the vector and DEM archive headers' fingerprints the graph was built from, `v1:` tuples, a wire
   value since T189; `demFingerprint` is empty for an offline map without a DEM). The catalog lists a graph only when the file
-  opens as a version 6 graph at tile zoom 11 whose fingerprints match the archives beside it; a stale graph (the offline map
+  opens as a version 7 graph at tile zoom 11 whose fingerprints match the archives beside it; a stale graph (the offline map
   rebuilt since) or an unreadable one is left out. `derived` is outside `files`, `bytes`, `builtAt` and `contentHash`,
   so a rebuilt graph is not a new offline map and an offline map's hash is the same with or without one. Readers before T189
   (v0.1.14 and older) ignore the key and build the graph on the phone; a reader that knows it fetches the graph only
@@ -367,7 +367,7 @@ its offline maps; graphs then come only from the build phase or a route. The pas
 An offline map built through `POST /build` or `POST /area` ends with a `graph` phase after `publish`: the server's route
 planner (the one `/route` uses, so a route and the phase never build one graph twice) builds the offline map's routing
 graph from the published vector archive with elevations from its DEM, in one pass, and writes
-`out/<name>-outdoors-graph.idx` (the version 6 tiled graph file every reader opens beside a vector archive) and
+`out/<name>-outdoors-graph.idx` (the version 7 tiled graph file every reader opens beside a vector archive) and
 hashes it into `<name>-outdoors-graph.idx.sha256`; the catalog then lists it under `derived` and `POST /area`'s
 manifest on its `graph` item, and phones download it with the offline map instead of building it. When a matching graph is
 already there (an identical rebuild, a route that ran first) it is reused (`action` `loaded` or `cached`).
@@ -524,7 +524,7 @@ area's) and `details` (`full`, `medium`, `less`, T449 `roads` at z7 alone, each 
     `format`, `version`, `key`) and `onDevice: false`: `{"kind": "graph", "onDevice": false, "from":
     "paradise-outdoors.pmtiles", "available": true, "note": "...", "file": "paradise-outdoors-graph.idx", "url":
     "/out/paradise-outdoors-graph.idx", "bytes": 512345, "sha256": "<64 hex>", "sidecar": "...", "format": "DYSG",
-    "version": 6, "key": {"tileZoom": 11, "fingerprint": "v1:...", "demFingerprint": "v1:..."}}`. Its `bytes` count in
+    "version": 7, "key": {"tileZoom": 11, "fingerprint": "v1:...", "demFingerprint": "v1:..."}}`. Its `bytes` count in
     the manifest's `bytes`. A client fetches it with the archives when the match keys fit (as for `derived`) and
     builds its own otherwise; a reader before T189 parses the item as before, ignores the extra keys and builds, so
     the manifest's `version` does not move (not a new item kind: an older parser refuses an unknown kind and fails
@@ -590,8 +590,9 @@ above; T202: an offline map usually has it before, from the catalog's graph pass
 reused while both archives and the file are unchanged, so a deleted file is rebuilt; the Rainier graph builds in about 2 s). Since T76 the file holds z11
 graph tiles that load on demand into one LRU (`GET /route/status` `tileCache`), and a route runs over every offline map
 whose box comes within 5 km of its points, so it crosses from one offline map into the next (docs/PLANNING.md ›
-Routing). T89: the file is `DYSG` version 5 (bridge and tunnel levels, component labels); a file of an older
-version is rebuilt on the next route, and the reply's `graph.rebuildReason` says why (`missing`, `stale (pack
+Routing). T89: the file is `DYSG` version 5 (bridge and tunnel levels, component labels); T524: version 7, built with the
+border join (a road's two ends cut at a tile border up to 3 m apart join; `RoutingGraphBuilder.BORDER_JOIN_M`); a file of an
+older version is rebuilt on the next route, and the reply's `graph.rebuildReason` says why (`missing`, `stale (pack
 changed)`, or the older version's message). The routes read offline maps and write nothing but the graph files and the
 overlay cell files (below). T92: they are open while the server has
 no users; once `users` are configured they need a known token like `/build` (any user's, the admin's or the T52
