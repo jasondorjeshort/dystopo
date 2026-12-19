@@ -213,7 +213,24 @@ class DirectSources(private val context: android.content.Context, private val ca
      */
     private val requestPool = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "direct-request").apply { isDaemon = true } }
 
-    fun <T> request(block: () -> T): java.util.concurrent.CompletableFuture<T> = java.util.concurrent.CompletableFuture.supplyAsync(block, requestPool)
+    fun <T> request(block: () -> T): java.util.concurrent.CompletableFuture<T> {
+        requestAsks.enter()
+        return java.util.concurrent.CompletableFuture.supplyAsync(block, requestPool).whenComplete { _, _ -> requestAsks.exit() }
+    }
+
+    /** T527: [request] calls not finished, and [contourWindow] calls, now and at most. */
+    internal val requestAsks = Gauge()
+    internal val contourWindows = Gauge()
+
+    /** T527: the high-water figures (`GET /online` `direct.pools`). */
+    fun poolsJson(): Map<String, Any?> {
+        fun tpe(e: java.util.concurrent.ExecutorService) = (e as java.util.concurrent.ThreadPoolExecutor).let { linkedMapOf("threads" to it.poolSize, "peakThreads" to it.largestPoolSize, "queued" to it.queue.size) }
+        return linkedMapOf(
+            "threads" to ProcessThreads.json(), "requests" to requestAsks.json(), "contourWindows" to contourWindows.json(),
+            "request" to tpe(requestPool), "render" to tpe(contourRenderPool), "sharpen" to tpe(sharpenPool),
+            "notReady" to DirectTrace.notReadyJson(), "heapPeakBytes" to HeapGuard.peakBytes,
+        )
+    }
 
     /**
      * T88: whether the map should reload now to pick up tiles it was told were not ready (OnlineService). Before
@@ -852,6 +869,15 @@ class DirectSources(private val context: android.content.Context, private val ca
      * tile the view does not need is left out (NaN) instead of the whole tile being not ready.
      */
     fun contourWindow(plan: ContourTilePlan, lenient: Boolean = false, packHas: (TileId) -> Boolean = { false }, onWaitedTooLong: () -> Unit = {}): Map<TileId, ByteArray> {
+        contourWindows.enter()
+        try {
+            return contourWindowCounted(plan, lenient, packHas, onWaitedTooLong)
+        } finally {
+            contourWindows.exit()
+        }
+    }
+
+    private fun contourWindowCounted(plan: ContourTilePlan, lenient: Boolean, packHas: (TileId) -> Boolean, onWaitedTooLong: () -> Unit): Map<TileId, ByteArray> {
         val askedAt = System.currentTimeMillis()
         val read = plan.readWindow
         val core = OnlineTiles.demTilesFor(read.sampleZoom, read.windowX + read.halo, read.windowY + read.halo, read.gridTileSize).toSet()
@@ -1233,6 +1259,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             "memory" to HeapGuard.json() + linkedMapOf("heapWaits" to slots.heapWaits.get(), "renderingNow" to slots.runningNow, "committedBytes" to slots.committedNow, "memoryTrims" to memoryTrims,
                 "decodedCapBytes" to decodedCapBytes(Runtime.getRuntime().maxMemory())),
             "openFreeMapBuild" to ofm?.second,
+            "pools" to poolsJson(), // T527
         )
     }
 
@@ -1744,7 +1771,14 @@ object DirectTrace {
     private val events = ArrayList<String>()
     @Volatile private var start = 0L
 
+    /** T527: the map's DEM tiles and the contour tiles answered "not ready" (503), every one (the timeline keeps [CAP] events). */
+    private val d503 = java.util.concurrent.atomic.AtomicLong()
+    private val c503 = java.util.concurrent.atomic.AtomicLong()
+
+    fun notReadyJson(): Map<String, Any?> = linkedMapOf("dem" to d503.get(), "contours" to c503.get())
+
     fun mark(event: String) {
+        if (event.startsWith("d503 ")) d503.incrementAndGet() else if (event.startsWith("c503 ")) c503.incrementAndGet()
         val now = android.os.SystemClock.elapsedRealtime()
         val line = synchronized(events) {
             if (start == 0L) start = now
