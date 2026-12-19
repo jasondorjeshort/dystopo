@@ -1,9 +1,9 @@
 # Base updates
 
 Updated: 2026-12-19, at commit 133c1fb2, by D58 in the second checkout
-Summary: idle; updates from the Hatchery base (`update-from-hatchery` skill) and what each leaves [owner question]
+Summary: idle; updates from the Hatchery base (`update-from-hatchery` skill) and what each leaves
 Resume: ADR 0038 (the base line, the excludes, the departure table), the `update-from-hatchery`, `carry-back` and `brief` skills (`chore.md` for how an update runs).
-Waiting: the ideas titled `For the base:` kept here; the two owner questions below
+Waiting: the ideas titled `For the base:` kept here
 
 ## Now
 
@@ -12,8 +12,7 @@ Waiting: the ideas titled `For the base:` kept here; the two owner questions bel
 
 ## Next
 
-1. **[owner question]** The guard's level: the update set the role keys to commit any, integrate any, push any. Keep or tighten.
-2. **[owner question]** `git.refusals`: `policy.js` is kept as the project's (ADR 0038, row T190), so the base's level may not apply there.
-3. The owner's to delete: the remote branch `carry-back/test-hooks-cb1-skip` (landed in the base).
-4. Carried from the update of 639bed16: `UpdateFeedTest.kt:107`'s URL password, brief/chore.md "step 10", `tools/test_verify_task.py` failing in a checkout path with a space, and carrying back `verifier.md`'s PowerShell-tool line (5bd780d8) if the base's brief has it.
-5. The skill's step 11 offer (the brainstorm, base and workflow groups), with wave 58's.
+1. The guard's level: the owner chose strict (2026-12-19), written in 6de54ac2; the role keys kept; the project's `policy.js` applies it.
+2. The owner's to delete: the remote branch `carry-back/test-hooks-cb1-skip` (landed in the base).
+3. Carried from the update of 639bed16: `UpdateFeedTest.kt:107`'s URL password, brief/chore.md "step 10", `tools/test_verify_task.py` failing in a checkout path with a space, and carrying back `verifier.md`'s PowerShell-tool line (5bd780d8) if the base's brief has it.
+4. The skill's step 11 offer (the brainstorm, base and workflow groups), with wave 58's.
