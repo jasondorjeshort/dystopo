@@ -145,6 +145,7 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
      that an incoming record answers another way) is neither the base taking the change nor kept:
      the row stays as it is, a conflict on its path is folded as above, and the commit body and the
      report carry `Left for this project: row <n> and <record> answer the same need`; pick neither.
+     A hunk so left in a script stops the update at the gate (step 8).
    - mixed (`settings.json`, `fitness.json`): hand-merge keeping both sides' entries, `git add`.
    - `AA` (a base addition colliding with a project file): report it; the project renames its
      file or takes the base's with `git checkout <sha> -- <path>`.
@@ -188,6 +189,18 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
      <file>` on a file in the scratchpad holding the one line `hello`; `node
      .claude/hooks/git-guard.js --explain 'git push origin HEAD' < /dev/null` (a deny is a pass;
      an internal error exits 1).
+   - A hunk step 4 settled as left in a script (a row answered another way's included; a script is
+     any path the two diffs above can name: a `.js` file under `.claude/`, or a file under
+     `.claude/hooks/git/`): the base's cases test the base's side of such a hunk, so the harness is
+     expected to fail. The probes still run. Then the harness is not run, and the update stops here
+     (Rules) with the line `gate: harness not run: a left hunk in <path> is expected to fail it`,
+     every such path named, comma-separated, and each left hunk's line of the base-line step
+     (`Left for this project: <path>:<line>: base hunk not taken, <FROM7>..<sha7>: <why>`) in the
+     report and, in a wave, the `WIP:` body. One exception, never a wave's: the project's own
+     session, judging that no case tests the hunk, may run the harness anyway; when it passes, the
+     update goes on as before with the hunk named as left, and when it fails, this is the stop, its
+     failing lines verbatim. Merging or taking the hunk is the project's choice; once it is made,
+     the gate runs again.
    - Then the harness in full, `node .claude/hooks/test-hooks.js`, with no failing case; `--only`
      serves while fixing, and the run that counts is whole. A tree with no harness is gated by the
      probes alone, and the report says `harness: absent`.
@@ -286,7 +299,8 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
   line (step 4).
 - The `carry-back/<slug>` branches, worktrees and carry-back idea files a landed row left (step 4).
 - The gate: `gate: not fired`, or each probe's result and the harness's totals (`harness:
-  absent` in a tree without one); at a stop, where it stopped and every failing line verbatim.
+  absent` in a tree without one; the `gate: harness not run:` line where a script hunk is left);
+  at a stop, where it stopped and every failing line verbatim.
 - Every failed path with its disposition; departure rows written; excludes added.
 - The `--report` sections, the actions taken for each, and check results (failures verbatim).
 - What the project should act on: new skills, changed hooks or agreement text, new ADRs to read.
@@ -308,15 +322,16 @@ Run every printed command in the Bash tool, never PowerShell: its pipe re-encode
 - A conflict on a rowed path is never settled by `git checkout HEAD -- <path>`; that command
   appears only inside a stop. A stop (ADR 0040, item 6) is a fold that exits other than 0, a kept
   script hunk left unsettled, a probe or case that still fails after its hunk is merged again, or a
-  harness that was not run. The base line stays unset. A stop leaves no marker and no unmerged
-  entry on a rowed path: each is folded first, and a path whose fold failed goes back to HEAD's by
-  `git checkout HEAD -- <path>`, with `Left for this project: <path>: not folded: <the fold's
-  ownership: line>`. It leaves no script that fails a probe: while one fails, scripts go back to
-  HEAD's by `git checkout HEAD -- <path>`, one written-out path each, the folded ones first, then
-  every script the apply changed that HEAD holds (the set the project ran before the update). A
-  script that passes the probes stays as folded. Nothing is lost for good: the range is applied
-  again from the same base line. The files stay; the report (in a wave, the `WIP:` commit's body)
-  says where it stopped, with one line per hunk not yet settled and every failing line verbatim.
+  harness that was not run (a hunk left in a script included, step 8). The base line stays unset.
+  A stop leaves no marker and no unmerged entry on a rowed path: each is folded first, and a path
+  whose fold failed goes back to HEAD's by `git checkout HEAD -- <path>`, with `Left for this
+  project: <path>: not folded: <the fold's ownership: line>`. It leaves no script that fails a
+  probe: while one fails, scripts go back to HEAD's by `git checkout HEAD -- <path>`, one
+  written-out path each, the folded ones first, then every script the apply changed that HEAD
+  holds (the set the project ran before the update). A script that passes the probes stays as
+  folded. Nothing is lost for good: the range is applied again from the same base line. The files
+  stay; the report (in a wave, the `WIP:` commit's body) says where it stopped, with one line per
+  hunk not yet settled and every failing line verbatim.
 - In the project's own session a fold or a hand edit can break a script the live guard loads, and
   every Bash call is then refused with `git-guard: internal error`, the restore above included.
   That script goes back to HEAD's copy saved in step 4, written with the Write tool (as step 3

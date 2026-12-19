@@ -164,9 +164,14 @@ read`, the resolver's `bad` rows; a `merged` or `stale` line is in none of them.
    - The departure rows on paths the incoming range touches; its open worktrees.
    - The gate's two facts (the update's gate step): whether the range changes a script, `git -C
      hatchery diff --name-only <FROM> <sha> -- '.claude/*.js' .claude/hooks/git`; and the scripts
-     that differ from the base's, each path that `git -C <dir> ls-tree -r <T> -- .claude` and `git
-     -C hatchery ls-tree -r <sha> -- .claude` both list, a `.js` file or one under
-     `.claude/hooks/git/`, with a different blob.
+     that will still differ from the base's after the apply, a script being a `.js` file under
+     `.claude/` or one under `.claude/hooks/git/`: each script `git -C hatchery ls-tree -r <sha>
+     -- .claude` lists that has a departure row or matches the project's `update.exclude` (its
+     policy at `<T>`), and each one that `git -C <dir> ls-tree -r <T> -- .claude` and `git -C
+     hatchery ls-tree -r <FROM> -- .claude` both list with a different blob (the project's own
+     edit). A script that differs at
+     `<T>` from the base's at `<sha>` only because the project is behind is not listed: the apply
+     brings the base's.
    - The rules of its `CLAUDE.md` that bind whoever runs its commands.
    - The files to open by name, since outside the session's root nothing loads by itself:
      `CLAUDE.md`, the target of each `@` line, each `.claude/project/*.md`, each
@@ -220,14 +225,16 @@ case, markers in a script every tree holds) stops the wave and becomes an idea i
 that project's branch takes the fix at the next wave. Then the rest, one agent each, together,
 except that projects whose gate will fire are launched one after another: each runs the update's
 harness, the heaviest process an update starts (ADR 0040, item 8). The gate will fire when the
-range changes a script and the fact sheet lists a script that differs from the base's. After the
-first, one project's stop never stops another. Nothing is rolled back; an interrupted wave resumes
-from a new status pass. The first wave's report also says, per project, whether any call was
-refused or asked. A project inside a workspace folder that is itself downstream is prepared in the
-same wave as the folder, or before it: a workspace on ADR 0039 sends a refused push of the nested
-project to the judge, whose form the nested project's older scan cannot print. The downstream list's
-nesting (the `holds <n> repositories` line) says which project is nested; when the nested project is
-not in the wave or cannot be prepared, the folder waits and the report says why.
+range changes a script and the fact sheet lists a script that will still differ from the base's
+after the apply (a departure row, an exclude or the project's own edit); a project that is only
+behind does not fire it. After the first, one project's stop never stops another. Nothing is
+rolled back; an interrupted wave resumes from a new status pass. The first wave's report also
+says, per project, whether any call was refused or asked. A project inside a workspace folder that
+is itself downstream is prepared in the same wave as the folder, or before it: a workspace on ADR
+0039 sends a refused push of the nested project to the judge, whose form the nested project's
+older scan cannot print. The downstream list's nesting (the `holds <n> repositories` line) says
+which project is nested; when the nested project is not in the wave or cannot be prepared, the
+folder waits and the report says why.
 
 Where the worktree goes, asked of git and not assumed: `<dir>/.claude/worktrees/hatchery-update`
 when `git -C <dir> check-ignore -q .claude/worktrees/x` passes; else `<dir>-wt/hatchery-update`
@@ -254,7 +261,12 @@ Per project:
    or the base's file, an `AA` collision, a replacement section to update or drop, a conflict that
    fits no rule), the agent stops there or, where the update can go on, records `Left for this
    project: <what>`. A kept hunk whose base side and row cannot both stand is left and named,
-   never taken. It never edits the owner's four lists.
+   never taken; one left in a script stops the update at its gate step with the update's `gate:
+   harness not run: a left hunk in <path> is expected to fail it` line (the probes still run; a
+   wave runs no harness over it, since whether a case tests the hunk is the project's judgement),
+   reported `stopped at step <n>: gate: harness not run: ...` with every path the line names and
+   each left hunk's `Left for this project:` line in the `WIP:` body. It never edits the owner's
+   four lists.
 5. A stop never leaves an unmerged entry or a marker under `.claude/hooks/` or in
    `.claude/settings.json`: each is settled first by the update's own conflict rule (a departure
    row: the fold, then the probes, a script that fails one going back to HEAD's, and a path whose

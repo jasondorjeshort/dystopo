@@ -14,6 +14,26 @@ settled: one that is other code, not an edit of the hunk's `base` lines, means t
 block, whose copy stands elsewhere in the file; the project's edit is merged there and the
 incoming side taken here (the update skill's settle step). Case O20. No promised surface changes.
 
+Amended 2026-12-18 again, in items 3, 5, 6, 7 and 8 and the Consequences' "More stops" only,
+from two waves' reports. A hunk left in a script (a `.js` file under `.claude/`, or a file under
+`.claude/hooks/git/`: the set item 5's two diffs name) meets base cases that test the base's side
+of it, so the harness is expected to fail, and the update cannot tell that red from a real fault.
+The probes still run; the harness is not run, and the update stops at its gate step with `gate:
+harness not run: a left hunk in <path> is expected to fail it`, every such path named, and each
+left hunk's item 7 line in the report and, in a wave, the `WIP:` body; a wave reports `stopped at
+step <n>:` with those words. Item 6's "a harness that was not run" includes that stop. One
+exception, never a wave's, since a wave cannot judge it: a project's own session that judges no
+case tests the hunk may run the harness anyway; when it passes, the update goes on as before and
+the hunk is named as left (items 3 and 7). Otherwise, for a script, items 3 and 7's "left" is a
+stop until the hunk is merged or taken, and item 6's own-session exception does not reach it: the
+base's new cases did not exist on the commit the update started from. Running the harness with the
+cases a left hunk touches named as expected failures was considered and not taken. Item 8's
+prediction lists only the scripts that will still differ after the apply: one the base holds at
+`<sha>` with a departure row or under `update.exclude`, or one whose blob at `<T>` differs from
+the base's at `<FROM>` (the project's own edit). Compared with the base's at `<sha>`, a project
+only behind listed every script the range changed and read as firing when its gate did not. No
+promised surface changes.
+
 Record: no proposal; an idea of 2026-11-25 and the fit reviews read before a wave on 2026-12-16,
 kept in the base's workshop; built on the owner's word of 2026-12-17. Supersedes in part
 [ADR 0016](0016-base-owned-and-project-owned-files.md) (item 2's rowed clause; item 6's "the
