@@ -13487,11 +13487,18 @@ def sky_names_faults(rows):
     """T514, pure (test_android_ui.py): the faults of the sky-names step's frames, in the order taken. Each row: `label`,
     `layouts` (`names.layouts`), `step` (the peaks' `testedOnStepDeg`), `fov`, `shown` (names on the frame) and `lost` (names
     shown on the row before whose mark stands on this one's view, `leftOut` `no room`), and for a zoom-in row `zoomIn` true.
-    A layout made again needs a finer step landing between the two rows; a name is never lost zooming in. A list of strings."""
+    A layout made again needs a finer step than the one at the row where the layout count last rose (or at the first row):
+    the layout may come a frame after the step went finer (T521, sweep w58: fov 26.5 at 0.25, 17.8 at 0.1, 11.9 laid out
+    again at 0.1), but two layouts at one step are a fault; a name is never lost zooming in. A list of strings."""
     faults = []
+    base = rows[0].get("step") if rows else None
     for a, b in zip(rows, rows[1:]):
-        if (b.get("layouts") or 0) > (a.get("layouts") or 0) and b.get("step") == a.get("step"):
-            faults.append(f"{b.get('label')}: laid out again ({a.get('layouts')} to {b.get('layouts')}) with no finer step")
+        if (b.get("layouts") or 0) > (a.get("layouts") or 0):
+            step = b.get("step")
+            finer = step is not None and (base is None or step < base)
+            if not finer:
+                faults.append(f"{b.get('label')}: laid out again ({a.get('layouts')} to {b.get('layouts')}) with no finer step")
+            base = step
         if b.get("zoomIn") and b.get("lost"):
             faults.append(f"{b.get('label')}: zooming in lost {b.get('lost')}")
     return faults
