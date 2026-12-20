@@ -78,21 +78,21 @@ def main():
         # ... and launches a 3 GB lane (10 - 3 = 7, over 6).
         assert gate(tmp, s, "-CostGB", "3")["verdict"] == "launch"
 
-        # Paging out holds, even with RAM to spare: the paging file's used part rising 1,800 MB in the window (the
-        # recording's highest rise with no harm was about 720 MB in ten minutes).
+        # Paging out holds, even with RAM to spare: the paging file's used part rising 3,000 MB in the window (the
+        # recording's highest rise with no harm was 1,224 MB in ten minutes).
         s = quiet()
         for i in range(60, 120):
-            s[i]["pagefileUsedMB"] = 512 + 30 * (i - 59)
+            s[i]["pagefileUsedMB"] = 512 + 50 * (i - 59)
         d = gate(tmp, s, "-CostGB", "5")
         assert d["verdict"] == "hold" and "paging out" in d["reasons"][0], d
-        assert d["pagefileRiseMB"] == 1800 and d["pagefileUsedGB"] == 2.3 and d["pagefileRiseLimitMB"] == 1536, d
-        # The recording's housekeeping does not: 720 MB in ten minutes; nor does a fall.
+        assert d["pagefileRiseMB"] == 3000 and d["pagefileUsedGB"] == 3.4 and d["pagefileRiseLimitMB"] == 2560, d
+        # The recording's housekeeping does not: 1,224 MB in ten minutes; nor does a fall.
         s = quiet()
         for i in range(60, 120):
-            s[i]["pagefileUsedMB"] = 1232
+            s[i]["pagefileUsedMB"] = 1736
         s[119]["pagefileUsedMB"] = 300
         d = gate(tmp, s, "-CostGB", "5")
-        assert d["verdict"] == "launch" and d["pagefileRiseMB"] == 720, d
+        assert d["verdict"] == "launch" and d["pagefileRiseMB"] == 1224, d
         # What already sits in the paging file is no reason: 4 GB there, steady, launches.
         d = gate(tmp, quiet(), "-CostGB", "5")
         assert d["pagefileRiseMB"] == 0, d
@@ -138,7 +138,7 @@ def main():
         # Two reasons at once are both named.
         s = quiet()
         s[5]["availMB"] = 8000
-        s[6]["pagefileUsedMB"] = 2560
+        s[6]["pagefileUsedMB"] = 3584
         d = gate(tmp, s, "-CostGB", "5")
         assert d["verdict"] == "hold" and len(d["reasons"]) == 2, d
 

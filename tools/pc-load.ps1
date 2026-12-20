@@ -13,7 +13,7 @@
 #
 # The rule: launch when the window's minimum available RAM less -CostGB stays over -LineGB (6), paging stays under its
 # two backstops (the highest one-minute mean of pages input at most -MaxPagesIn, 32000 a second; the paging file's
-# used part rising at most -MaxPagefileRiseMB, 1536, in the window), and the processor queue's highest stays under the
+# used part rising at most -MaxPagefileRiseMB, 2560, in the window), and the processor queue's highest stays under the
 # logical thread count. The paging limits sit at about twice the highest figures T550 recorded with no harm (emulator
 # boots, file flushes, the PC writing idle pages out at 8 to 20 GB available); docs/reference/pc-load.md has the
 # recording behind each figure.
@@ -27,7 +27,7 @@ param(
     [double]$CostGB = 0,
     [double]$LineGB = 6,
     [double]$MaxPagesIn = 32000,
-    [double]$MaxPagefileRiseMB = 1536,
+    [double]$MaxPagefileRiseMB = 2560,
     [int]$PagingSeconds = 60,
     [int]$WindowMinutes = 10,
     [int]$SampleSeconds = 60,
