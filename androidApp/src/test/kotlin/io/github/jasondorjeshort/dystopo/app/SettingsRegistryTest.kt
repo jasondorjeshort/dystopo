@@ -78,6 +78,7 @@ class SettingsRegistryTest {
         "keepMapsUpToDate" to "tap", "backgroundUpdatesMb" to 250, // T443d
         "panoramaCamera" to true, // T497 (per device, not synced)
         "skyPeakNames" to "more", // T515
+        "busyRoads" to "prefer", // T526
     )
 
     /** Maps sorted at every depth, so the text does not depend on insertion order. */
@@ -149,6 +150,9 @@ class SettingsRegistryTest {
     // T515 (ADR 0033: one key added, synced): Peak names.
     private val t515Keys = listOf("skyPeakNames")
     // end T515
+    // T526 (ADR 0033: one key added, synced): Busy roads.
+    private val t526Keys = listOf("busyRoads")
+    // end T526
     private val laterKeys = setOf("tripDetailsOpen", "recordAskActivity", "app.recordAskActivity", "drivePreference", "app.drivePreference", "skyPlot", "app.skyPlot") +
         t308Keys + t308Keys.map { "app.$it" } +
         // T311 (ADR 0033: three keys added, synced): Flight tracking, its refresh and airport names.
@@ -186,8 +190,11 @@ class SettingsRegistryTest {
         t497Keys +
         // end T497
         // T515
-        t515Keys + t515Keys.map { "app.$it" }
+        t515Keys + t515Keys.map { "app.$it" } +
         // end T515
+        // T526
+        t526Keys + t526Keys.map { "app.$it" }
+        // end T526
     private fun beforeT257(m: Map<String, Any?>): Map<String, Any?> =
         m.filterKeys { k -> !(k.startsWith("app.readout.") && t257Entries.any { k.endsWith(".$it") }) && k !in laterKeys }
             .mapValues { (k, v) -> if (k == "readout" && v is Map<*, *>) v.filterKeys { it !in t257Entries } else v }
@@ -198,16 +205,17 @@ class SettingsRegistryTest {
     fun aSeededStoreSyncsAndReportsAsBefore() {
         AppSettings.load(FakePrefs(seed))
         assertEquals(SEEDED_SYNCED, canon(beforeT257(SettingsSync.current())))
-        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two (T431: one, its flights key folded into mapFlights), T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one, T471 one, T443d two, T515 one")
-        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1, t257Synced().size) // T443d: two; T515: one
+        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two (T431: one, its flights key folded into mapFlights), T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one, T471 one, T443d two, T515 one, T526 one")
+        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1, t257Synced().size) // T443d: two; T515: one; T526: one
         assertEquals("off", SettingsSync.current()["app.horizonTowns"], "T419: the seeded off syncs as off")
         assertEquals("utm", SettingsSync.current()["app.coordinateFormat"], "T388: the seeded utm syncs as utm")
         assertEquals("off", SettingsSync.current()["app.mapFlights"], "T364: the seeded off syncs as off")
         assertEquals("on", SettingsSync.current()["app.scaleBar.zoom"], "T346: nothing stored, the default (on)")
-        assertTrue(t257Synced().filterKeys { it != "app.scaleBar.zoom" && it != "app.recordAskActivity" && it != "app.drivePreference" && it != "app.skyPlot" && it.removePrefix("app.") !in t308Keys && it.removePrefix("app.") !in t311Keys && it.removePrefix("app.") !in t312Keys && it.removePrefix("app.") !in t314Keys && it.removePrefix("app.") !in t330Keys && it.removePrefix("app.") !in t337Keys && it.removePrefix("app.") !in t364Keys && it.removePrefix("app.") !in t388Keys && it.removePrefix("app.") !in t419Keys && it.removePrefix("app.") !in t471Keys && it.removePrefix("app.") !in t443dKeys && it.removePrefix("app.") !in t515Keys }.values.all { it == null }, "nothing stored for the new entries: their defaults")
+        assertTrue(t257Synced().filterKeys { it != "app.scaleBar.zoom" && it != "app.recordAskActivity" && it != "app.drivePreference" && it != "app.skyPlot" && it.removePrefix("app.") !in t308Keys && it.removePrefix("app.") !in t311Keys && it.removePrefix("app.") !in t312Keys && it.removePrefix("app.") !in t314Keys && it.removePrefix("app.") !in t330Keys && it.removePrefix("app.") !in t337Keys && it.removePrefix("app.") !in t364Keys && it.removePrefix("app.") !in t388Keys && it.removePrefix("app.") !in t419Keys && it.removePrefix("app.") !in t471Keys && it.removePrefix("app.") !in t443dKeys && it.removePrefix("app.") !in t515Keys && it.removePrefix("app.") !in t526Keys }.values.all { it == null }, "nothing stored for the new entries: their defaults")
         assertEquals("all", SettingsSync.current()["app.aircraftRouteLines"], "T314: the seeded all syncs as all")
         assertEquals("follow", SettingsSync.current()["app.panoramaSteering"], "T330: the seeded follow syncs as follow")
         assertEquals("more", SettingsSync.current()["app.skyPeakNames"], "T515: the seeded more syncs as more")
+        assertEquals("prefer", SettingsSync.current()["app.busyRoads"], "T526: the seeded prefer syncs as prefer")
         assertEquals("inhg", SettingsSync.current()["app.pressureUnit"], "T337: the seeded inhg syncs as inhg")
         assertEquals(listOf("on", "30", "codes"), t311Keys.map { SettingsSync.current()["app.$it"] }, "T311: the seeded Flights settings sync as stored")
         assertEquals(listOf(null, "overhead"), t312Keys.map { SettingsSync.current()["app.$it"] }, "T312: the seeded sky range syncs as stored; T431: the toggle is mapFlights now (both seeded off: off)")
@@ -277,7 +285,7 @@ class SettingsRegistryTest {
         assertEquals(io.github.jasondorjeshort.dystopo.routing.DrivePreference.QUICK, assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(plan.params))[AppSettings.DRIVE_PREFERENCE])
         assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(mapOf("drivePreference" to "shortest")))
         val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.NAVIGATION)
-        assertEquals(rows[rows.size - 6], io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.DRIVE_PREFERENCE, "the page's last row before T307's two (and T312's Sky range, T330's Panorama steering, T515's Peak names)")
+        assertEquals(rows[rows.size - 7], io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.DRIVE_PREFERENCE, "the page's last row before T307's two (and T312's Sky range, T330's Panorama steering, T515's Peak names, T526's Busy roads)")
         assertEquals("Plan drives for", io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.DRIVE_PREFERENCE.label)
         assertEquals(listOf("Least time", "Least fuel", "Quicker planning"), io.github.jasondorjeshort.dystopo.app.settings.DRIVE_PREFERENCE_CHOICES.map { it.second })
     }
@@ -304,7 +312,7 @@ class SettingsRegistryTest {
         val synced = SettingsSync.plan(mapOf("app.skyPlot" to "north"), emptyMap(), SettingsRoutes.KEYS)
         assertEquals(io.github.jasondorjeshort.dystopo.gnss.SkyPlotOrientation.NORTH, assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(synced.params))[AppSettings.SKY_PLOT])
         val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.NAVIGATION)
-        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.GNSS_STATUS, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_PLOT), rows.takeLast(5).take(2), "T312: Sky range follows them, T330's Panorama steering it, T515's Peak names that")
+        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.GNSS_STATUS, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_PLOT), rows.takeLast(6).take(2), "T312: Sky range follows them, T330's Panorama steering it, T515's Peak names that, T526's Busy roads last")
         assertEquals("Horizon view", io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.GNSS_STATUS.label)
         assertEquals(listOf("Follow the phone", "North up"), io.github.jasondorjeshort.dystopo.app.gnss.SKY_PLOT_CHOICES.map { it.second })
     }
@@ -552,7 +560,7 @@ class SettingsRegistryTest {
         val back = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.panoramaSteering" to "follow"), emptyMap(), SettingsRoutes.KEYS).params))
         assertEquals(io.github.jasondorjeshort.dystopo.app.panorama.PanoramaSteering.FOLLOW, back[AppSettings.PANORAMA_STEERING])
         val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.NAVIGATION)
-        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_RANGE, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.PANORAMA_STEERING), rows.takeLast(3).take(2)) // T515: Peak names under it
+        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_RANGE, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.PANORAMA_STEERING), rows.takeLast(4).take(2)) // T515: Peak names under it; T526: Busy roads under that
         assertEquals(listOf("Drag", "Follow phone"), io.github.jasondorjeshort.dystopo.app.panorama.PanoramaSteering.entries.map { it.label })
     }
 
@@ -809,11 +817,47 @@ class SettingsRegistryTest {
         assertEquals(io.github.jasondorjeshort.dystopo.horizon.NameLevel.FEWER, back[AppSettings.SKY_PEAK_NAMES])
         assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.skyPeakNames" to "most"), emptyMap(), SettingsRoutes.KEYS).params))
         val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.NAVIGATION)
-        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.PANORAMA_STEERING, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_PEAK_NAMES), rows.takeLast(2))
+        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.PANORAMA_STEERING, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_PEAK_NAMES), rows.takeLast(3).take(2)) // T526: Busy roads under it
         assertEquals("Peak names", io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_PEAK_NAMES.label)
         assertEquals(listOf("Fewer", "Normal", "More"), io.github.jasondorjeshort.dystopo.horizon.NameLevel.entries.map { io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.label(it) })
         assertEquals(io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.PEAKS_OFF, io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.reason(peaksOn = false))
         assertEquals(null, io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.reason(peaksOn = true))
     }
     // end T515
+
+    // T526
+    /**
+     * Busy roads (`busyRoads`) is `balanced` by default, synced, posted and read back; a value other than avoid, balanced or
+     * prefer is refused with the key named, one stored that this build does not know reads as balanced and a synced one is
+     * refused (the phone keeps its own); its row is the Navigation and tracking page's last, under Peak names, labelled Busy
+     * roads, with Avoid, Balanced and Prefer.
+     */
+    @Test
+    fun busyRoadsIsBalancedByDefaultAndSynced() {
+        AppSettings.load(FakePrefs(mapOf("server" to "")))
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.BALANCED, AppSettings.busyRoads)
+        assertEquals("balanced", SettingsSync.current()["app.busyRoads"])
+        assertEquals("balanced", AppSettings.json()["busyRoads"])
+        assertTrue(AppSettings.BUSY_ROADS.synced)
+        for ((raw, want) in listOf("avoid" to io.github.jasondorjeshort.dystopo.routing.BusyRoads.AVOID, "prefer" to io.github.jasondorjeshort.dystopo.routing.BusyRoads.PREFER, "balanced" to io.github.jasondorjeshort.dystopo.routing.BusyRoads.BALANCED)) {
+            val posted = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(mapOf("busyRoads" to raw)))
+            for ((s, v) in posted.plain) @Suppress("UNCHECKED_CAST") AppSettings.set(s as Setting<Any>, v)
+            assertEquals(want, AppSettings.busyRoads)
+            assertEquals(raw, AppSettings.json()["busyRoads"])
+            assertEquals(raw, SettingsSync.current()["app.busyRoads"])
+        }
+        val refused = assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(mapOf("busyRoads" to "never")))
+        assertTrue("busyRoads" in refused.message, refused.message)
+        AppSettings.load(FakePrefs(mapOf("server" to "", "busyRoads" to "shun")))
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.BALANCED, AppSettings.busyRoads, "an unknown stored value reads as the default")
+        val back = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.busyRoads" to "avoid"), emptyMap(), SettingsRoutes.KEYS).params))
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.AVOID, back[AppSettings.BUSY_ROADS])
+        assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.busyRoads" to "shun"), emptyMap(), SettingsRoutes.KEYS).params))
+        val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.NAVIGATION)
+        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.SKY_PEAK_NAMES, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.BUSY_ROADS), rows.takeLast(2))
+        assertEquals("Busy roads", io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.BUSY_ROADS.label)
+        assertEquals(listOf("Avoid", "Balanced", "Prefer"), io.github.jasondorjeshort.dystopo.app.settings.BUSY_ROADS_CHOICES.map { it.second })
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.entries.toList(), io.github.jasondorjeshort.dystopo.app.settings.BUSY_ROADS_CHOICES.map { it.first })
+    }
+    // end T526
 }

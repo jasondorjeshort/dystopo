@@ -801,6 +801,18 @@ object AppSettings {
         { "$KEY_SKY_PEAK_NAMES must be fewer, normal or more (got $it)" }))
     val skyPeakNames: io.github.jasondorjeshort.dystopo.horizon.NameLevel get() = SKY_PEAK_NAMES.value
     // end T515
+    // T526: "Busy roads", how walking and bike routes weigh busy roads (`routing/Router.kt` `BusyRoads`): `avoid`, `balanced`
+    // (the default: T525's weights) or `prefer`; Avoid doubles each road class's excess weight over 1.0, Prefer halves it.
+    // Synced (ADR 0033: one key added); a stored value this build does not know reads as the default. Row: Settings ›
+    // Navigation and tracking, the page's last. Read per plan by `RoutePlanner` (the packs' router and the server's `busy=`),
+    // so the next route, reroute or replan follows a change; a route already on the card keeps its plan.
+    const val KEY_BUSY_ROADS = "busyRoads"
+    val BUSY_ROADS = add(Setting(KEY_BUSY_ROADS, io.github.jasondorjeshort.dystopo.routing.BusyRoads.DEFAULT, true,
+        Setting.Type.code({ it.key }, { io.github.jasondorjeshort.dystopo.routing.BusyRoads.of(it) }),
+        { io.github.jasondorjeshort.dystopo.routing.BusyRoads.of(it.toString()) },
+        { "$KEY_BUSY_ROADS must be avoid, balanced or prefer (got $it)" }))
+    val busyRoads: io.github.jasondorjeshort.dystopo.routing.BusyRoads get() = BUSY_ROADS.value
+    // end T526
 }
 
 /**

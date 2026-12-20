@@ -634,7 +634,7 @@ rebuilt and the cells are built and written again (`done`). Each offline map kee
 Before T107 the old entry stayed, so a reused graph lost its cell file (`cellFiles` empty, level-2 cells unused)
 until a restart.
 
-- `GET /route?from=lat,lon&to=lat,lon[&via=lat,lon;lat,lon][&mode=hike|bike|drive][&pack=<name>][&snap=m][&overlay=0][&prefer=time|fuel|quick]` (or
+- `GET /route?from=lat,lon&to=lat,lon[&via=lat,lon;lat,lon][&mode=hike|bike|drive][&pack=<name>][&snap=m][&overlay=0][&prefer=time|fuel|quick][&busy=avoid|balanced|prefer]` (or
   `points=lat,lon;lat,lon;...`, 2 to 50): a route through the points, each snapped onto a trail within `snap`
   metres (default 300, as on the phone); legs follow trails, and are straight where no trail connects (DEM
   elevation every 25 m, from the offline maps or else the live `best` source). The reported offline map is `pack=` (a catalog
@@ -665,6 +665,11 @@ until a restart.
   cells are never touched by it. `driveOverlay.warm` has one entry per metric (`metric`), `cellFiles` marks a fuel
   file `<archive> (fuel)` and `fuelTiles` counts the fuel cells. The editor operations (`POST /route/edit`) and the
   browser demo plan least time.
+  T526: `busy=` is the phone's Busy roads for hike and bike: `avoid`, `balanced` (the default, T525's weights) or
+  `prefer`; a value this server does not know reads as `balanced`. Avoid doubles the excess weight over 1.0 of the busy
+  road classes (trunk, primary, secondary, tertiary), Prefer halves it; other classes keep theirs and nothing opens or
+  closes (`routing/Router.kt` `BusyRoads`). A hike or bike reply adds `busy`, the level its legs were planned under; drives
+  and crow ignore it, and the editor operations plan balanced.
 - `POST /route/edit` with JSON `{"path", "op", "index", "lat", "lon", "mode", "pack"}`: `op` is `move`, `insert`,
   `add` (into the nearest leg within 150 m, else the new end; answers `index`), `remove`, `mode`, `reroute` or
   `show`. Only the legs next to a moved, added or removed point are rerouted.

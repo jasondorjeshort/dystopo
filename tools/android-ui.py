@@ -8316,8 +8316,9 @@ def settings_mirrors_step(dev, args):
     on), Keep north up (the row and the lock button, flipped from the button), Position button (the row and the buttons
     drawn), Readout bar (the row and the strip), Scale bar: Both units and Show zoom level (the rows and the scale bar),
     Recording: Activity (the row and the activity chip), Units (the row and the readout's unit), Sky plot (the row and the
-    Horizon view's choice, flipped there), More detail from online (a route's change in the open Sources page) and (T515)
-    Peak names (the row, the Horizon pane and the Panorama's Layers panel, each flipped from the others). Red on
+    Horizon view's choice, flipped there), More detail from online (a route's change in the open Sources page), (T515)
+    Peak names (the row, the Horizon pane and the Panorama's Layers panel, each flipped from the others) and (T526) Busy
+    roads (one place: a route's change in the open page, the row's tap in `GET /settings`). Red on
     any mismatch; every value put back; the release build back at Paradise."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
@@ -8333,7 +8334,7 @@ def settings_mirrors_step(dev, args):
     srv = DebugServer(port, args.serial)
     errors, out = [], {}
     keys = ("aircraft", "mapFlights", "orientationLock", "mapControls", "readoutBar", "trackActivity", "skyPlot", "units", "onlineDetail",
-            "skyPeakNames", "horizonPeaks")  # T515
+            "skyPeakNames", "horizonPeaks", "busyRoads")  # T515; T526
     before = {}
     both_before = zoom_before = None
     try:
@@ -8408,6 +8409,7 @@ def settings_mirrors_step(dev, args):
                 errors.append(f"POST /settings?onlineDetail={v}: the open Sources page reads {got!r}")
         close_settings(srv)
         _peak_names_mirrors(dev, srv, out, errors)  # T515
+        _busy_roads_mirrors(dev, srv, out, errors)  # T526
         out["night"] = "one place: Settings > Map options (the map's colours follow it; no other control)"
     finally:
         try:
@@ -14002,3 +14004,39 @@ def peak_names_level_step(dev, args):
 
 if __name__ == "__main__":
     main()
+
+
+# T526: Busy roads, shown in one place (Settings > Navigation and tracking, the page's last row): a route's change reads in
+# the open page and a tap on the row reads in `GET /settings`, as More detail from online is checked.
+BUSY_ROADS_ROW = "Busy roads"  # settings/SettingsPages.kt BUSY_ROADS_LABEL
+BUSY_ROADS_LABELS = ("Avoid", "Balanced", "Prefer")  # BUSY_ROADS_CHOICES, in BusyRoads order
+BUSY_ROADS_KEYS = ("avoid", "balanced", "prefer")  # BusyRoads.key
+
+
+def _busy_roads_mirrors(dev, srv, out, errors):
+    """T526: Busy roads (`busyRoads`): the row brought on screen by a tap on Balanced; `POST /settings?busyRoads=avoid` with
+    the page open, the row reads Avoid; a tap on Prefer, `GET /settings` reads prefer and the row Prefer. Frame
+    `mirrors-busy-roads-row` (the row after the tap on Prefer). The value is put back by the step's cleanup."""
+    rec = {}
+    row = lambda: row_value(sem_nodes(srv)[0], BUSY_ROADS_ROW, BUSY_ROADS_LABELS)
+    open_group(srv, "navigation")
+    if not tap_row_choice(dev, srv, BUSY_ROADS_ROW, BUSY_ROADS_LABELS, "Balanced"):
+        errors.append("busyRoads: the Settings row was not reached")
+        close_settings(srv)
+        out["busyRoads"] = rec
+        return
+    rec["tappedBalanced"] = {"row": until(row, "Balanced"), "settings": until(lambda: settings_now(srv).get("busyRoads"), "balanced")}
+    srv.call("POST", "/settings?busyRoads=avoid")
+    rec["postedAvoid"] = {"row": until(row, "Avoid")}
+    tapped = tap_row_choice(dev, srv, BUSY_ROADS_ROW, BUSY_ROADS_LABELS, "Prefer")
+    rec["tappedPrefer"] = {"tapped": tapped, "settings": until(lambda: settings_now(srv).get("busyRoads"), "prefer"), "row": until(row, "Prefer")}
+    time.sleep(0.8)
+    rec["png"] = dev.screencap("mirrors-busy-roads-row")[0]
+    close_settings(srv)
+    for by, want in (("tappedBalanced", {"row": "Balanced", "settings": "balanced"}), ("postedAvoid", {"row": "Avoid"}),
+                     ("tappedPrefer", {"tapped": True, "row": "Prefer", "settings": "prefer"})):
+        bad = {k: rec[by].get(k) for k, v in want.items() if rec[by].get(k) != v}
+        if bad:
+            errors.append(f"busyRoads: {by} read {rec[by]}")
+    out["busyRoads"] = rec
+# end T526

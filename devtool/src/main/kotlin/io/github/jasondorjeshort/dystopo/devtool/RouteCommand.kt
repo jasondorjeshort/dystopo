@@ -142,6 +142,9 @@ import kotlin.math.cos
  *   T504: `--loop --from lat,lon --minutes N | --km N` plans up to three round trips instead of a route
  *   ([io.github.jasondorjeshort.dystopo.routing.LoopPlanner], `runLoop`): each loop's distance, time, climb, reused share,
  *   exposure and memory, the phone's settle budget against the peak leg, one PNG with the loops in distinct colours.
+ *   T526: `--busy avoid|balanced|prefer` (the phone's Busy roads, default balanced; a route and `--loop`): how hike and bike
+ *   weigh busy roads ([io.github.jasondorjeshort.dystopo.routing.BusyRoads]: Avoid doubles each class's excess weight over
+ *   1.0, Prefer halves it); `search.busy` and the hike or bike `route.busy` say which ran. Drives ignore it.
  * - T476: `route omt-pack --area <name> [--out ...]`: an OpenMapTiles-schema vector pack of the area (z0 to 14) from the
  *   public source's tiles through the tile cache (fetched one at a time where missing), for drives whose graph has no names.
  * - `route build --pack ... [--dem ...]`: (re)builds the graph and reports size, timings and counters; T281:
@@ -214,6 +217,10 @@ class RouteCommand : CliktCommand(name = "route") {
     private val minutes by option("--minutes", help = "With --loop: the loops' target time, minutes").double()
     private val km by option("--km", help = "With --loop: the loops' target distance, km").double()
     // end T504
+    // T526
+    private val busy by option("--busy", help = "How hike and bike weigh busy roads (T526, the phone's Busy roads): avoid, balanced (default) or prefer").choice(*io.github.jasondorjeshort.dystopo.routing.BusyRoads.entries.map { it.key }.toTypedArray())
+    private val busyRoads: io.github.jasondorjeshort.dystopo.routing.BusyRoads get() = io.github.jasondorjeshort.dystopo.routing.BusyRoads.read(busy)
+    // end T526
 
     /** T290, T291: a plan keeps its steps when a table or a profile is asked for. */
     private val keepTrace: Boolean get() = breakdown || profile
@@ -260,8 +267,8 @@ class RouteCommand : CliktCommand(name = "route") {
             }
             // T476: the turn directions' names from the pack's label layer, one lookup per plan (the last one's counters reported).
             val roadNames = if (noNames) null else namesFrom(packFile)
-            fun router(p: DrivePreference): TileRouter = if (tiled == null || minKm == null) TileRouter(WholeGraph(graph), driveTurns = p.turns, metric = p.metric, keepTrace = keepTrace, roadNames = roadNames)
-                else TileRouter(tiled, overlay, driveTurns = p.turns, minDistanceM = minKm * 1000, metric = p.metric, keepTrace = keepTrace, roadNames = roadNames)
+            fun router(p: DrivePreference): TileRouter = if (tiled == null || minKm == null) TileRouter(WholeGraph(graph), driveTurns = p.turns, metric = p.metric, keepTrace = keepTrace, roadNames = roadNames, busy = busyRoads)
+                else TileRouter(tiled, overlay, driveTurns = p.turns, minDistanceM = minKm * 1000, metric = p.metric, keepTrace = keepTrace, roadNames = roadNames, busy = busyRoads) // T526: busy
             val router = router(preference)
             timings.time("derive") { graph.adjStart; graph.component; graph.nearest(fromLat, fromLon, 1.0) }
             report["graph"] = info + ("summary" to graph.json())
@@ -351,6 +358,7 @@ class RouteCommand : CliktCommand(name = "route") {
             "prefer" to preference.key, "driveTurns" to preference.turns, "metric" to if (isDrive) preference.metric.key else null, // T284
             "fuelModel" to if (isDrive && preference.metric == DriveMetric.FUEL) FuelModel.DEFAULT.json() else null,
             "drivingSide" to side, "overlayMinKm" to minKm, "overlayWarm" to warmed, "overlay" to overlay?.json(),
+            "busy" to if (isDrive) null else busyRoads.key, // T526
         )
     }
 
@@ -609,13 +617,13 @@ class RouteCommand : CliktCommand(name = "route") {
         val (_, info) = timings.time("graph") { RouteGraphs.openOrBuild(packFile, demFile, graphFile) }
         // As the phone: the graph file's tiles read as the search reaches them, the phone's settle budget.
         val tiled = timings.time("open") { TiledGraph(listOf(GraphTileFile.open(File(info["file"] as String).readBytes()))) }
-        val router = TileRouter(tiled, maxSettled = PartitionedRoute.PHONE_MAX_SETTLED, roadNames = if (noNames) null else namesFrom(packFile))
+        val router = TileRouter(tiled, maxSettled = PartitionedRoute.PHONE_MAX_SETTLED, roadNames = if (noNames) null else namesFrom(packFile), busy = busyRoads) // T526
         val params = io.github.jasondorjeshort.dystopo.routing.ExposureParams()
         val sampler = demFile?.let { DemElevation(RouteGraphs.pyramid(it), zoom = params.zoom) }
         val planner = io.github.jasondorjeshort.dystopo.routing.LoopPlanner(router, sampler, clock = { System.currentTimeMillis() })
         val (result, heap) = HeapWatch.around { timings.time("loop") { planner.plan(lat, lon, travel, target, if (name == "Route") "Loop" else name) } }
         val u = if (style.units == "ft") ContourUnits.FEET else ContourUnits.METERS
-        val report = linkedMapOf<String, Any?>("pack" to packFile.path, "dem" to demFile?.path, "graph" to info, "from" to listOf(lat, lon))
+        val report = linkedMapOf<String, Any?>("pack" to packFile.path, "dem" to demFile?.path, "graph" to info, "from" to listOf(lat, lon), "busy" to busyRoads.key) // T526
         report["loop"] = result.json()
         report["lines"] = result.loops.map { c ->
             val p = c.plan!!

@@ -555,6 +555,16 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             }
         }
         // end T471
+        // T526: how walking and bike routes weigh busy roads (idea 2026-12-10, Plan item 3; ADR 0044: practice splits). The
+        // line under the title describes the choice made, as Plan drives for does.
+        SettingsRow.BUSY_ROADS -> {
+            @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+            val v = AppSettings.busyRoads
+            Setting(row.label, BUSY_ROADS_CHOICES.first { it.first == v }.third, help = "settings.busyRoads") {
+                for ((b, label, _) in BUSY_ROADS_CHOICES) Option(label, v == b) { change(SettingsRoutes.Parsed.Ok.of(AppSettings.BUSY_ROADS, b)) }
+            }
+        }
+        // end T526
     }
 }
 
@@ -1077,6 +1087,11 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             io.github.jasondorjeshort.dystopo.app.horizon.PeakNamesText.HELP
         },
         // end T515
+        // T526
+        HelpText("settings.busyRoads", BUSY_ROADS_LABEL, at(SettingsGroup.NAVIGATION, BUSY_ROADS_LABEL), show = page(SettingsGroup.NAVIGATION), keywords = listOf("traffic", "highway", "cycling", "walking", "hiking")) {
+            BUSY_ROADS_HELP
+        },
+        // end T526
     )
 }
 
@@ -1213,3 +1228,16 @@ internal val Accent = Color(0xFF7A4E2D)
 internal val Line = Color(0xFFE2D8C6)
 private val Selected = Color(0xFFF1E6D3)
 internal val LinkBlue = Color(0xFF2C7BB6)
+
+// T526: the Busy roads row's label, choices (label and the line under the title) and help (ADR 0031 strings, the owner's
+// to adjust), in the order the row shows them.
+internal const val BUSY_ROADS_LABEL = "Busy roads"
+internal val BUSY_ROADS_CHOICES: List<Triple<io.github.jasondorjeshort.dystopo.routing.BusyRoads, String, String>> = listOf(
+    Triple(io.github.jasondorjeshort.dystopo.routing.BusyRoads.AVOID, "Avoid", "Walks and rides keep to quieter roads and trails unless the way round is much longer."),
+    Triple(io.github.jasondorjeshort.dystopo.routing.BusyRoads.BALANCED, "Balanced", "Main roads where they save real distance or climb; quieter roads and trails otherwise."),
+    Triple(io.github.jasondorjeshort.dystopo.routing.BusyRoads.PREFER, "Prefer", "Walks and rides take main roads more readily, for a shorter or flatter way."),
+)
+internal const val BUSY_ROADS_HELP = "How routes on foot and by bike treat busy roads, highways and main roads. Balanced weighs their " +
+    "traffic against the distance and climb they save. Avoid keeps to quieter roads and trails unless the detour is much " +
+    "longer; Prefer takes main roads more readily. Drives are not affected. Routes your server plans follow it too."
+// end T526

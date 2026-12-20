@@ -65,7 +65,7 @@ enum class TravelMode(val label: String, val display: String) {
  * 1.6, primary 2.5, trunk closed.)
  *
  * The class weights are one table per mode ([classWeight]), the open-country value of each class, so a setting can
- * scale each class's excess over 1.0 in one place (T526). Motorways are closed to hike and bike; trunk roads are open
+ * scale each class's excess over 1.0 in one place (T526: [busy], below). Motorways are closed to hike and bike; trunk roads are open
  * except where their country's default closes them to bikes and walkers ([TrunkAccess], read per edge at its `from`
  * node by [weight]); hike and bike close exactly the same edges, so both read the foot component labels
  * ([RoutingGraph.footComponent]). Private access costs 5x in both modes (passable, but only when nothing else goes).
@@ -91,6 +91,11 @@ enum class TravelMode(val label: String, val display: String) {
  * route's time stays the sum of its edges' times ([edgeTimeS]) and its turn seconds; [fuelJ] prices any route's fuel
  * (its `fuelIndex`) with [fuel].
  *
+ * T526: [busy], "Busy roads" ([BusyRoads]): the busy road classes' weights (trunk, primary, secondary, tertiary) on hike
+ * and bike with their excess over 1.0 doubled (Avoid), as above (Balanced, the default) or halved (Prefer); every other
+ * class keeps its weight, a closed class stays closed, so the same edges are usable, [minWeight] is unchanged and the A*
+ * heuristic stays admissible. Drives ignore it. Under Avoid hike's trunk is 2.6 and bike's 1.3; under Prefer 1.4 and 1.075.
+ *
  * T286: a drive on a bridge or in a tunnel climbs and descends only the straight grade between the edge's two ends
  * ([climbM], [dropM]), not the terrain under or over it, in its fuel, its `fuelIndex` and its reported ascent; least
  * time and quick do not read the climb.
@@ -108,6 +113,8 @@ class CostModel(
      * class; nothing else changes. [closedHere] says which edges the mode's own model closes.
      */
     val lift: Boolean = false,
+    /** T526: how hike and bike weigh busy roads ([BusyRoads.scale] on [classWeight]); drives ignore it. */
+    val busy: BusyRoads = BusyRoads.DEFAULT,
 ) {
     /** T284: true for a drive optimised for fuel. */
     val byFuel: Boolean get() = mode == TravelMode.DRIVE && metric == DriveMetric.FUEL
@@ -117,7 +124,7 @@ class CostModel(
 
     fun classWeight(c: WayClass): Double = when (mode) {
         TravelMode.DRIVE -> driveSpeedKmh(c).let { if (it > 0) DRIVE_REF_KMH / it else Double.POSITIVE_INFINITY }
-        TravelMode.HIKE, TravelMode.CROW -> when (c) { // T108: crow never searches the graph; hike's weights if asked
+        TravelMode.HIKE, TravelMode.CROW -> busy.scale(c, when (c) { // T108: crow never searches the graph; hike's weights if asked; T526: busy
             WayClass.PATH, WayClass.FOOTWAY -> 1.0
             WayClass.TRACK, WayClass.BRIDLEWAY, WayClass.STEPS -> 1.1
             WayClass.CYCLEWAY -> 1.2
@@ -128,8 +135,8 @@ class CostModel(
             WayClass.PRIMARY -> 1.6
             WayClass.TRUNK -> 1.8 // T525: open, except in a closed country ([weight], [TrunkAccess])
             WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
-        }
-        TravelMode.BIKE -> when (c) {
+        })
+        TravelMode.BIKE -> busy.scale(c, when (c) { // T526: busy
             WayClass.CYCLEWAY -> 0.9
             WayClass.MINOR -> 1.0
             WayClass.TERTIARY -> 1.05
@@ -142,7 +149,7 @@ class CostModel(
             WayClass.FOOTWAY -> 2.0
             WayClass.STEPS -> 25.0
             WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
-        }
+        })
     }
 
     /**
@@ -376,7 +383,8 @@ class CostModel(
 
     /**
      * The smallest [weight] any edge can have: the A* heuristic's factor (keeps it admissible). T284: under fuel the least
-     * cost per metre ([FuelModel.minCostPerM]).
+     * cost per metre ([FuelModel.minCostPerM]). T526: read from the scaled table, so every [busy] level keeps it a floor
+     * (no level moves a weight of 1.0 or less, nor any class but the busy roads, whose weights stay over 1.0).
      */
     val minWeight: Double get() = if (byFuel) fuel.minCostPerM else if (mode == TravelMode.DRIVE) 1.0 else WayClass.entries.minOf { classWeight(it) }
 
@@ -585,6 +593,11 @@ data class PlannedRoute(
      * order ([TrailGrades], from the step loop); [TrailGrades.NONE] on a drive, a line, a server's or a restored route.
      */
     val grades: TrailGrades = TrailGrades.NONE,
+    /**
+     * T526: on a hike or bike route, the Busy roads level it was planned under ([CostModel.busy]; a server's plan: the level
+     * its reply names, null from a server before T526); null on a drive, a line and a restored route.
+     */
+    val busy: BusyRoads? = null,
 ) {
     /** T435: the layer of point [i] of [route] (a point shared by two spans reads as the later one's). */
     fun layerAt(i: Int): RouteLayer = layers.lastOrNull { i >= it.first && i <= it.last }?.layer ?: RouteLayer.DETAIL
@@ -618,6 +631,7 @@ data class PlannedRoute(
         join?.let { m["join"] = it.json() }
         avoided?.let { m["avoided"] = it.json() } // T480
         if (mode == TravelMode.HIKE || mode == TravelMode.BIKE) m["grades"] = grades.json() // T502: on foot and on a bike
+        busy?.let { m["busy"] = it.key } // T526: the Busy roads level a hike or bike plan was made under
     }
 
     companion object {
@@ -730,6 +744,41 @@ enum class DrivePreference(val key: String, val turns: Boolean, val metric: Driv
     }
 }
 
+/**
+ * T526 (idea 2026-12-10, its Plan item 3; the survey's "Avoid busy roads"; ADR 0044: practice splits, so a setting): "Busy
+ * roads" for hike and bike, one choice: the phone's synced setting (`busyRoads`), devtool `route --busy` and the server's
+ * `busy=`, each stored or sent as [key]. [BALANCED] (the default) plans on T525's weights; [AVOID] doubles the excess over
+ * 1.0 of each busy road class ([ROADS]: trunk, primary, secondary, tertiary) and [PREFER] halves it ([scale], read by
+ * [CostModel.classWeight]). Nothing opens or closes, and every other class keeps its weight: scaled too, bike's footway
+ * (2.0), path and steps would move the other way (Prefer took a ride from the road onto 6.4 km of footway at Paradise, Avoid
+ * onto the road), so the setting would read backwards. The heuristic's floor ([CostModel.minWeight]) holds under every
+ * level. A key this build does not know reads as [DEFAULT] ([read]); drives ignore it.
+ */
+enum class BusyRoads(val key: String, val excess: Double) {
+    AVOID("avoid", 2.0),
+    BALANCED("balanced", 1.0),
+    PREFER("prefer", 0.5);
+
+    /**
+     * Class [c]'s weight [w] under this level: a busy road's ([ROADS]) with its excess over 1.0 times [excess]; any other
+     * class's, a weight of 1.0 or less, or a closed (infinite) one, unchanged.
+     */
+    fun scale(c: WayClass, w: Double): Double = if (c in ROADS && w > 1.0 && w.isFinite()) 1.0 + (w - 1.0) * excess else w
+
+    companion object {
+        val DEFAULT = BALANCED
+
+        /** The busy road classes the levels scale (motorways are closed to hike and bike; minor and service roads are quiet). */
+        val ROADS: Set<WayClass> = setOf(WayClass.TRUNK, WayClass.PRIMARY, WayClass.SECONDARY, WayClass.TERTIARY)
+
+        /** The level named [key] (any case, trimmed), or null for one this build does not know. */
+        fun of(key: String?): BusyRoads? = key?.trim()?.lowercase()?.let { k -> entries.firstOrNull { it.key == k } }
+
+        /** [of], with an unknown or missing key read as [DEFAULT]. */
+        fun read(key: String?): BusyRoads = of(key) ?: DEFAULT
+    }
+}
+
 /** A [TileRouter] over one in-memory graph (no tiles): tests, tools, and the T60 editor's single-graph callers. */
 fun Router(graph: RoutingGraph): Router = TileRouter(WholeGraph(graph))
 
@@ -811,6 +860,11 @@ class TileRouter(
      * [RouteFailure.SEARCH_LIMIT] even with a route in hand), as [Avoided.find]'s second search does ([lifted]).
      */
     val liftClosures: Boolean = false,
+    /**
+     * T526: how a hike or bike plan weighs busy roads ([CostModel.busy]), passed to its cost model as [metric] is: [route],
+     * a loop's legs ([leg], [LoopPlanner]) and the avoided-road check's search ([lifted]). Drives ignore it.
+     */
+    val busy: BusyRoads = BusyRoads.DEFAULT,
 ) : Router, JunctionSource {
     init {
         require(metric == DriveMetric.TIME || driveTurns) { "least fuel has no quick form: it plans on the drive search" }
@@ -829,6 +883,7 @@ class TileRouter(
         tiles, null,
         maxSettled = if (mode == TravelMode.DRIVE && driveTurns) ceil(budget / Router.DRIVE_STATES_PER_JUNCTION).toInt().coerceAtLeast(1) else budget.coerceAtLeast(1),
         units = units, driveTurns = driveTurns, turns = turns, minDistanceM = minDistanceM, metric = metric, liftClosures = true,
+        busy = busy, // T526: the lifted search prices as the plan it is compared with
     )
 
     /** [UnitFormat.distance] in this router's [units] (T281: the drive search's messages). */
@@ -966,7 +1021,7 @@ class TileRouter(
         // T108: crow is a straight line, never a search (no heights here: the editor and the phone pass their DEM to Crow).
         if (mode == TravelMode.CROW) return RouteResult.Found(Crow.plan(fromLat, fromLon, toLat, toLon, null, name, ids, units))
         if (tiles.isEmpty) return RouteResult.Failed(RouteFailure.EMPTY_GRAPH, "the map has no trails or roads to route on")
-        val model = CostModel(mode, metric = if (mode == TravelMode.DRIVE) metric else DriveMetric.TIME, lift = liftClosures) // T284; T480
+        val model = CostModel(mode, metric = if (mode == TravelMode.DRIVE) metric else DriveMetric.TIME, lift = liftClosures, busy = busy) // T284; T480; T526
         val long = overlay != null && mode == TravelMode.DRIVE &&
             TrackStats.distanceM(fromLat, fromLon, toLat, toLon) >= minDistanceM
         if (long) {
@@ -1562,6 +1617,7 @@ class TileRouter(
             layers, join, // T435
             closedRuns = closed, // T480
             grades = grades?.build() ?: TrailGrades.NONE, // T502
+            busy = model.busy.takeIf { model.mode == TravelMode.HIKE || model.mode == TravelMode.BIKE }, // T526
         )
     }
 
@@ -1622,7 +1678,7 @@ class TileRouter(
         edgeFactor: EdgeFactor?, name: String, ids: UuidGenerator,
     ): Leg {
         require(mode == TravelMode.HIKE || mode == TravelMode.BIKE) { "a loop plans on foot or by bike, not ${mode.label}" }
-        val model = CostModel(mode, lift = liftClosures)
+        val model = CostModel(mode, lift = liftClosures, busy = busy) // T526
         if (tiles.isEmpty) return Leg(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, "the map has no trails or roads to route on"), model)
         val view = View(tiles)
         val s = snap(view, fromLat, fromLon, maxSnapM) ?: return Leg(offNetwork(view, model, RouteFailure.START_OFF_NETWORK, "start", fromLat, fromLon, maxSnapM), model)

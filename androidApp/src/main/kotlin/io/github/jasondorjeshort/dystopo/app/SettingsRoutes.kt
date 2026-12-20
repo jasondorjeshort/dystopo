@@ -121,6 +121,10 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   up to"), both on the Storage screen, synced as `app.keepMapsUpToDate` and `app.backgroundUpdatesMb`: the opening's automatic
  *   refresh of offline maps and its day's limit (`areas/ResumeCheck.kt`, AutoRefresh); read at the next opening or check.
  *   `GET /areas/refresh` and `GET /storage` › `refresh` show them with the day's count. end T443d
+ *   T526: `busyRoads=avoid|balanced|prefer` (default balanced: "Busy roads", Settings › Navigation and tracking), synced as
+ *   `app.busyRoads`: how walking and bike routes weigh busy roads (`routing/Router.kt` `BusyRoads`), on the packs and in
+ *   the server's `busy=`; the next plan reads it. `POST /route` and `GET /route` › `route.busy` show the level a hike or
+ *   bike plan was made under. end T526
  *   T248: the keys with one stored value each are the registry's ([AppSettings.PLAIN], one line per setting: parsed,
  *   refused, stored, reported and synced from that line); the others are [COMPOSITE_KEYS], each with its code here.
  * - `POST /settings/ui?open=1|0`: opens or closes the Settings screen ([SettingsScreen]); opening keeps the page shown.

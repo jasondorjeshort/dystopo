@@ -104,6 +104,10 @@ object AndroidControls {
         // order after the map elements' (32), last in this list, so no existing order or entry moves
         row("volumeKeysZoom", "map", 33),
         // end T471
+        // T526: Busy roads, the Navigation and tracking page's last row after Peak names (43): its next free order, last in
+        // this list, so no existing order or entry moves
+        row("busyRoads", "navigation", 44),
+        // end T526
     )
 
     /**

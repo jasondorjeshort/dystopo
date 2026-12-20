@@ -23,6 +23,10 @@ import kotlin.math.roundToLong
  * T285: a drive's plan carries the metric the server says it used ([PlannedRoute.metric]; least time when the reply names
  * none, as servers before T284 planned) and its `fuelIndex`; `memory` keeps the reply's `prefer` and `metric` as
  * `remotePrefer` and `remoteMetric`. The phone never compares a server's plan with a second one (ADR 0063 Decision 7).
+ *
+ * T526: a hike or bike request sends the phone's Busy roads as `busy=` ([busyRoads]); the plan carries the level the reply
+ * names ([PlannedRoute.busy]; null from a server before T526, which ignores the parameter and plans on its defaults), and
+ * `memory` keeps it as `remoteBusy`.
  */
 class RemoteRouter(
     val server: String,
@@ -32,6 +36,8 @@ class RemoteRouter(
     private val units: () -> ContourUnits = { ContourUnits.METERS },
     /** T282: how a drive is planned (the phone's Plan drives for), sent as `prefer=` on drive requests; read per route. */
     private val drivePreference: () -> DrivePreference = { DrivePreference.DEFAULT },
+    /** T526: how hike and bike weigh busy roads (the phone's Busy roads), sent as `busy=` on hike and bike requests; read per route. */
+    private val busyRoads: () -> BusyRoads = { BusyRoads.DEFAULT },
 ) : Router {
     /** The last request: URL, status or error, milliseconds (for status pages). */
     var last: Map<String, Any?>? = null
@@ -48,7 +54,7 @@ class RemoteRouter(
         val base = server.trimEnd('/')
         val snap = maxSnapM.coerceIn(10.0, 2000.0).roundToLong()
         val url = "$base/route?from=${c(fromLat)},${c(fromLon)}&to=${c(toLat)},${c(toLon)}&mode=${mode.label}&snap=$snap" +
-            if (mode == TravelMode.DRIVE) "&prefer=${drivePreference().key}" else "" // T282: servers before it ignore the parameter
+            if (mode == TravelMode.DRIVE) "&prefer=${drivePreference().key}" else "&busy=${busyRoads().key}" // T282, T526: servers before them ignore the parameter
         val t0 = clock()
         requests++
         val (status, body) = try {
@@ -123,9 +129,10 @@ class RemoteRouter(
                 cost = 0.0, edges = 0, start = end(fromLat, fromLon, pts.first()), end = end(toLat, toLon, pts.last()), expanded = 0,
                 metersByClass = emptyMap(), via = emptyList(),
                 memory = linkedMapOf("remote" to server, "remoteMs" to ms, "serverMs" to json["ms"], "pack" to json["pack"]) +
-                    if (drive) linkedMapOf("remotePrefer" to json["prefer"], "remoteMetric" to json["metric"]) else emptyMap(),
+                    if (drive) linkedMapOf("remotePrefer" to json["prefer"], "remoteMetric" to json["metric"]) else linkedMapOf("remoteBusy" to json["busy"]),
                 instructions = instructions,
                 metric = metric, fuelIndex = fuelIndex,
+                busy = if (drive) null else BusyRoads.of(json["busy"] as? String), // T526
             ),
         )
     }

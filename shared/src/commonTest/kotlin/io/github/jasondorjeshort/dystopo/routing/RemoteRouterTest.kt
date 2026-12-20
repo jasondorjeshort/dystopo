@@ -43,8 +43,32 @@ class RemoteRouterTest {
         pref = DrivePreference.TIME
         r.route(46.7864, -121.7366, 46.6021, -120.5059, TravelMode.DRIVE)
         r.route(46.7864, -121.7366, 46.6021, -120.5059, TravelMode.HIKE)
-        assertEquals(listOf("&prefer=quick", "&prefer=time", "&snap=300"), urls.map { it.substring(it.lastIndexOf('&')) })
+        assertEquals(listOf("&prefer=quick", "&prefer=time", "&busy=balanced"), urls.map { it.substring(it.lastIndexOf('&')) }) // T526: hike sends busy=
     }
+
+    // T526
+    @Test
+    fun hikeAndBikeCarryBusyRoadsAndThePlanTheLevelTheServerNames() {
+        // The phone's Busy roads, read per route, goes as busy= on hike and bike only; the reply's echo is the plan's level.
+        val urls = ArrayList<String>()
+        var busy = BusyRoads.PREFER
+        val echo = reply.replace("\"ms\":42}", "\"ms\":42,\"busy\":\"prefer\"}")
+        val r = RemoteRouter("http://s", { u -> urls += u; 200 to echo }, busyRoads = { busy })
+        val bike = assertIs<RouteResult.Found>(r.route(46.7864, -121.7366, 46.6021, -120.5059, TravelMode.BIKE)).plan
+        assertEquals(BusyRoads.PREFER, bike.busy)
+        assertEquals("prefer", bike.memory["remoteBusy"])
+        assertEquals("prefer", bike.json()["busy"])
+        busy = BusyRoads.AVOID
+        r.route(46.7864, -121.7366, 46.6021, -120.5059, TravelMode.HIKE)
+        val drive = assertIs<RouteResult.Found>(r.route(46.7864, -121.7366, 46.6021, -120.5059, TravelMode.DRIVE)).plan
+        assertEquals(listOf("&busy=prefer", "&busy=avoid", "&prefer=time"), urls.map { it.substring(it.lastIndexOf('&')) })
+        assertNull(drive.busy, "a drive has no level")
+        // A server before T526 names none: the plan says nothing about the level.
+        val older = assertIs<RouteResult.Found>(RemoteRouter("http://s", { 200 to reply }, busyRoads = { BusyRoads.AVOID }).route(46.7864, -121.7366, 46.6021, -120.5059, TravelMode.BIKE)).plan
+        assertNull(older.busy)
+        assertNull(older.json()["busy"])
+    }
+    // end T526
 
     @Test
     fun aDriveSaysWhichMetricTheServerUsed() {
