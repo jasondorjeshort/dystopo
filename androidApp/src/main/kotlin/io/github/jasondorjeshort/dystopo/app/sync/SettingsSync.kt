@@ -63,6 +63,8 @@ import io.github.jasondorjeshort.dystopo.sync.SyncStore
  * T526: Busy roads (`app.busyRoads`: `avoid`, `balanced` or `prefer`); a plain registry key, so a second phone plans walks
  * and rides as the first does. Builds before T526 skip it; a value this build does not know is skipped by [pull] and the
  * phone keeps its own (ADR 0033).
+ * T548: Water in the sky views (`app.skyWater`, `on` or `off`); a plain registry key, so a second phone's Panorama and
+ * Horizon view draw water or not as the first's. Builds before T548 skip it (ADR 0033). end T548
  * T248: every plain setting the registry marks synced ([AppSettings.PLAIN], `synced = true`) is in [current] and [publish]
  * from its registry line alone, as `app.<key>` with [io.github.jasondorjeshort.dystopo.app.Setting.syncValue]'s value
  * (`on`/`off` for a switch, the digits of a number, a choice's code); the constants below name the older ones for their

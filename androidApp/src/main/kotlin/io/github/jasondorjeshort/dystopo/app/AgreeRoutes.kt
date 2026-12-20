@@ -52,6 +52,9 @@ import kotlin.math.floor
  *   compass held flat; the Panorama the attitude sensor's lens bearing while it follows the phone, `PanoramaUi.aim`): finding
  *   2026-12-02-the-views-read-different-positions-and-names item 10, unresolved.
  * - `ms`: the time taken.
+ * - T548: per sky view `waterOn` (the `skyWater` setting through `SkyWater.on`), `waterZoom` and `waterMembers` (the water's
+ *   tiles are the names read's: its purpose's members less the network, at the names' zoom; the Horizon view aloft with T408's
+ *   record). end T548
  */
 object AgreeRoutes {
     /** Two elevations of one point agree within this many metres (a z13 cell against a z14 one on a steep slope differs more: their zooms carry the record). */
@@ -167,6 +170,16 @@ object AgreeRoutes {
             read("panorama", view, HorizonData.namesZoom(lat, view), Purpose.names(aloft), null)
         }
 
+        // T548 (ADR 0087 items 6 and 7): the water line per sky view: the layer on (`skyWater` through `SkyWater.on`), and the
+        // water's tiles, which are the names read's by construction (its purpose's members, the network left out: no new
+        // online read; its zoom to the names' range). The Horizon view aloft departs with T408's record, as its names do.
+        for ((v, range) in listOf("horizon" to hNames, "panorama" to view)) {
+            val rec = if (v == "horizon") aRec else null
+            add(v, "waterOn", io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on)
+            add(v, "waterZoom", HorizonData.namesZoom(lat, range), rec)
+            add(v, "waterMembers", HorizonData.resolve(Purpose.names(aloft)).members.filter { it != Holdings.From.NETWORK }.map { it.word }, Purpose.names(aloft).record)
+        }
+        // end T548
         val found = Holdings.agree(readings, mapOf("elevationM" to ELEVATION_TOL_M))
         val online = HorizonData.onlineMember()
         val panoramaAim = PanoramaUi.aim

@@ -274,6 +274,9 @@ class HelpRegistryTest {
             // T526: Busy roads.
             "settings.busyRoads",
             // end T526
+            // T548: Water in the sky views.
+            "settings.skyWater",
+            // end T548
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])
@@ -305,6 +308,18 @@ class HelpRegistryTest {
         assertTrue("traffic" in h.keywords, "${h.keywords}")
     }
     // end T526
+
+    // T548
+    /** Water in the sky views' help names the views and its button; T503's search finds it for `lake` and `river`. */
+    @Test
+    fun theSkyWaterHelpNamesTheViewsAndTheButton() {
+        val h = HelpRegistry.byKey("settings.skyWater")!!
+        val t = h.text(ContourUnits.FEET)
+        for (w in listOf("Panorama", "Horizon view", "Water button", "nothing more is downloaded")) assertTrue(w in t, "the water help names $w: $t")
+        assertEquals("Water in the sky views", h.title)
+        assertTrue("lake" in h.keywords && "river" in h.keywords, "${h.keywords}")
+    }
+    // end T548
 
     @Test
     fun eachTextIsOneShortParagraph() {

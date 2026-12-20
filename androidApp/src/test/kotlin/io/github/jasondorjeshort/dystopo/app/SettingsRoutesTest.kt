@@ -284,4 +284,17 @@ class SettingsRoutesTest {
         assertTrue(AppSettings.BUSY_ROADS.synced)
     }
     // end T526
+
+    // T548
+    /** Water in the sky views: a switch (`1`/`0`, `on`/`off`), on by default and synced; anything else refused naming the key. */
+    @Test
+    fun theSkyWaterSetting() {
+        assertEquals(false, ok("skyWater" to "0")[AppSettings.SKY_WATER])
+        assertEquals(true, ok("skyWater" to "on")[AppSettings.SKY_WATER])
+        assertTrue(bad("skyWater" to "lakes").message.contains("skyWater"))
+        assertTrue(AppSettings.KEY_SKY_WATER in SettingsRoutes.KEYS)
+        assertEquals(true, AppSettings.SKY_WATER.default)
+        assertTrue(AppSettings.SKY_WATER.synced)
+    }
+    // end T548
 }

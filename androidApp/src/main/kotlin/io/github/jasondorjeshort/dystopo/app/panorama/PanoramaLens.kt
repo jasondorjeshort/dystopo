@@ -109,6 +109,7 @@ internal fun LensOverlays(plotW: Dp, plotH: Dp, switchBox: RimBox?, arrow: OffVi
 internal fun LayersPanel(
     layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: Set<HorizonLayer>, moved: Boolean, pal: GnssPalette,
     plotW: Dp, plotH: Dp, namesLevel: io.github.jasondorjeshort.dystopo.horizon.NameLevel = io.github.jasondorjeshort.dystopo.horizon.NameLevel.DEFAULT,
+    water: @Composable () -> Unit = {}, waterLine: @Composable () -> Unit = {}, // T548: the Water button in the toggles' row, its line under them
     heading: @Composable () -> Unit,
 ) {
     val o = PanoramaUi.overlays ?: return
@@ -139,7 +140,7 @@ internal fun LayersPanel(
             heading()
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                    LayerToggles(layers, buttons, disabled, moved, pal)
+                    LayerToggles(layers, buttons, disabled, moved, pal, extra = water, under = waterLine) // T548
                     io.github.jasondorjeshort.dystopo.app.horizon.NamesLevelToggle(namesLevel, layers.peaks, pal) // T515: Peak names, under the toggles
                 }
             }
