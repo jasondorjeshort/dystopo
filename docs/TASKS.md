@@ -424,6 +424,7 @@ sweep or emulator), its peaks quoted in the report with the gate's verdict at ea
 `docs/reference/pc-load.md` states the rule and the figures; `./gradlew check --no-daemon` green, started only when
 `-Gate -CostGB 5` says `launch`.
 **Checks:** `{"checks":[{"name":"pc-load","run":["python","-I","tools/test_pc_load.py"],"exit":0}]}`
+**Status:** merged 2026-12-20 at d3b774cf (one Haiku verifier, MERGE). Follow-ups: the sweep checks its reboot line only between steps (the emulator overshoots to 9.1 to 9.9 GB private); light `check` flags in verify briefs; the owner to identify a service java of about 8 GB.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
