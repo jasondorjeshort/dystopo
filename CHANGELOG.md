@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-20
 
+- T526: A Busy roads setting for bike and foot (the idea's Plan item 3; after T525)
 - T545: Water, `shared`: the class grid, span capture, the class table (the idea's pass 1; after T529 and T544)
 - T525: Bike and foot weights: the fix (idea 2026-12-10, its Plan items 1, 2, 4, 5; after T524)
 - T550: The PC's load, measured: a sampler and a launch gate in place of the fixed lane count (the owner, 2026-12-19; beside the lanes)
