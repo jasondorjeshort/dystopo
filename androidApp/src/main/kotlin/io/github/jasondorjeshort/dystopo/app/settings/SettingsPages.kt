@@ -565,6 +565,15 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             }
         }
         // end T526
+        // T548: water in the sky views (ADR 0087 item 7; ADR 0044: the apps split), the views' Water button's setting.
+        SettingsRow.SKY_WATER -> {
+            @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+            val on = AppSettings.skyWater
+            Setting(row.label, io.github.jasondorjeshort.dystopo.app.horizon.WaterText.SETTINGS_LINE, help = "settings.skyWater") {
+                OnOff(on) { change(SettingsRoutes.Parsed.Ok.of(AppSettings.SKY_WATER, it)) }
+            }
+        }
+        // end T548
     }
 }
 
@@ -1092,6 +1101,11 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             BUSY_ROADS_HELP
         },
         // end T526
+        // T548
+        HelpText("settings.skyWater", io.github.jasondorjeshort.dystopo.app.horizon.WaterText.SETTINGS_LABEL, at(SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.horizon.WaterText.SETTINGS_LABEL), show = page(SettingsGroup.NAVIGATION), keywords = listOf("lake", "river", "sea", "ocean", "panorama", "horizon")) {
+            io.github.jasondorjeshort.dystopo.app.horizon.WaterText.HELP
+        },
+        // end T548
     )
 }
 

@@ -108,6 +108,10 @@ object AndroidControls {
         // this list, so no existing order or entry moves
         row("busyRoads", "navigation", 44),
         // end T526
+        // T548: Water in the sky views, the Navigation and tracking page's last row after Busy roads (44): its next free order,
+        // last in this list, so no existing order or entry moves
+        row("skyWater", "navigation", 45),
+        // end T548
     )
 
     /**

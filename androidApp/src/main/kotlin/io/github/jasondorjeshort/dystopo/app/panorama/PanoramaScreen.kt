@@ -338,7 +338,12 @@ fun PanoramaScreen() {
             }
             // T351: the layers' panel over the lens while open.
             if (PanoramaUi.layersOpen) {
-                LayersPanel(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal, plotW, plotH, AppSettings.skyPeakNames) { // T515: Peak names
+                LayersPanel(
+                    layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal, plotW, plotH, AppSettings.skyPeakNames, // T515: Peak names
+                    // T548: the Water button in the toggles' row, and the line under them naming why no water is drawn
+                    water = { io.github.jasondorjeshort.dystopo.app.horizon.WaterToggle(pal) },
+                    waterLine = { io.github.jasondorjeshort.dystopo.app.horizon.WaterLine(work?.let { PanoramaData.water(it) }, pal, units) },
+                ) {
                     SkyViewHeading(PanoramaStrings.TITLE, help = "panorama.view", pal = pal)
                 }
             } else PanoramaUi.layersPx = null

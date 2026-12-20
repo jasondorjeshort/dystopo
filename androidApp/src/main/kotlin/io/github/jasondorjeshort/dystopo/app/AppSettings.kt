@@ -68,6 +68,7 @@ object AppSettings {
         for (s in PLAIN) s.load(p) // T248: every plain setting, before what reads them (the pace fit below)
         migrateBarometer(p) // T250: T161's on/off switch to the three-valued mode
         migrateFlights(p) // T431: the sky views' show key folded into the one show key for flights
+        applySkyWater(redraw = false) // T548: the sky views' water layer follows the stored setting
         // Stored as a Float; round so 1.6 reads back as 1.6, not 1.600000023841858.
         textScale = MapLibreStyle.clampTextScale(Math.round(p.getFloat(KEY_TEXT_SCALE, 1.0f) * 1000.0) / 1000.0)
         unitPreference = UnitPreference(
@@ -813,6 +814,21 @@ object AppSettings {
         { "$KEY_BUSY_ROADS must be avoid, balanced or prefer (got $it)" }))
     val busyRoads: io.github.jasondorjeshort.dystopo.routing.BusyRoads get() = BUSY_ROADS.value
     // end T526
+    // T548 (ADR 0087 item 7; ADR 0080 item 5's `skyRoads` pattern): "Water", lakes, rivers and the sea drawn in both sky
+    // views (T546's layer), on by default, synced (ADR 0033: one key added; ADR 0068: one key for the sky views). Its button
+    // stands with the layer toggles in the Horizon pane, the Panorama's Layers panel and the List; its row is Settings ›
+    // Navigation and tracking, the page's last. The value drives [io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on]
+    // ([applySkyWater]: at load, and on every apply that sets it, then both views draw again).
+    const val KEY_SKY_WATER = "skyWater"
+    val SKY_WATER = flag(KEY_SKY_WATER, true, synced = true)
+    val skyWater: Boolean get() = SKY_WATER.value
+
+    /** T548: [SKY_WATER] into the views' switch; [redraw] asks both views to draw again (not at load: nothing is drawn yet). */
+    fun applySkyWater(redraw: Boolean) {
+        io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on = SKY_WATER.value
+        if (redraw) io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.changed()
+    }
+    // end T548
 }
 
 /**

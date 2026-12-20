@@ -143,7 +143,7 @@ fun PickedPeak(p: PeakView, pal: GnssPalette, units: ContourUnits) {
  * out as it changes), a second tap lets it go; its reason is also its state to screen readers. Every sky view hosts it.
  */
 @Composable
-fun LayerToggles(layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: Set<HorizonLayer>, moved: Boolean, pal: GnssPalette, down: Boolean = false) {
+fun LayerToggles(layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: Set<HorizonLayer>, moved: Boolean, pal: GnssPalette, down: Boolean = false, extra: @Composable () -> Unit = {}) { // T548: extra, the Water button in the row
     val reasonOf = { l: HorizonLayer -> HorizonPlace.reason(l, moved, down) ?: HorizonPlace.HERE_ONLY.takeIf { l in disabled } }
     @OptIn(ExperimentalLayoutApi::class)
     // Round 2 (T312): 6 dp gaps and 10 dp padding, so "Show:" and the four buttons fit one row at the default font on a
@@ -174,6 +174,7 @@ fun LayerToggles(layers: HorizonLayers, buttons: List<HorizonLayer>, disabled: S
                 )
             }
         }
+        extra() // T548: after the layers' buttons, in their row
     }
     // T499: the reason a tap on a muted button asked for, in place of T317's sentence (the same words at a chosen point);
     // gone once the button is no longer muted.

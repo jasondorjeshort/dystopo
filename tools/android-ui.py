@@ -8318,7 +8318,8 @@ def settings_mirrors_step(dev, args):
     Recording: Activity (the row and the activity chip), Units (the row and the readout's unit), Sky plot (the row and the
     Horizon view's choice, flipped there), More detail from online (a route's change in the open Sources page), (T515)
     Peak names (the row, the Horizon pane and the Panorama's Layers panel, each flipped from the others) and (T526) Busy
-    roads (one place: a route's change in the open page, the row's tap in `GET /settings`). Red on
+    roads (one place: a route's change in the open page, the row's tap in `GET /settings`) and (T548) Water in the sky
+    views (the row and the Water button in the Horizon pane, the Panorama's Layers panel and the List). Red on
     any mismatch; every value put back; the release build back at Paradise."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
@@ -8334,7 +8335,7 @@ def settings_mirrors_step(dev, args):
     srv = DebugServer(port, args.serial)
     errors, out = [], {}
     keys = ("aircraft", "mapFlights", "orientationLock", "mapControls", "readoutBar", "trackActivity", "skyPlot", "units", "onlineDetail",
-            "skyPeakNames", "horizonPeaks", "busyRoads")  # T515; T526
+            "skyPeakNames", "horizonPeaks", "busyRoads", "skyWater")  # T515; T526; T548
     before = {}
     both_before = zoom_before = None
     try:
@@ -8410,6 +8411,7 @@ def settings_mirrors_step(dev, args):
         close_settings(srv)
         _peak_names_mirrors(dev, srv, out, errors)  # T515
         _busy_roads_mirrors(dev, srv, out, errors)  # T526
+        _sky_water_mirrors(dev, srv, out, errors)  # T548
         out["night"] = "one place: Settings > Map options (the map's colours follow it; no other control)"
     finally:
         try:
@@ -14002,9 +14004,6 @@ def peak_names_level_step(dev, args):
 # end T515
 
 
-if __name__ == "__main__":
-    main()
-
 
 # T526: Busy roads, shown in one place (Settings > Navigation and tracking, the page's last row): a route's change reads in
 # the open page and a tap on the row reads in `GET /settings`, as More detail from online is checked.
@@ -14040,3 +14039,87 @@ def _busy_roads_mirrors(dev, srv, out, errors):
             errors.append(f"busyRoads: {by} read {rec[by]}")
     out["busyRoads"] = rec
 # end T526
+
+
+# T548: Water in the sky views (`skyWater`) in its four places: the Settings row (Navigation and tracking, the page's last),
+# and the Water button with the layer toggles in the Horizon pane, the Panorama's Layers panel and the List. Each flipped
+# from another, the rest read back.
+SKY_WATER_ROW = "Water in the sky views"  # horizon/SkyViewSections.kt WaterText.SETTINGS_LABEL
+SKY_WATER_TAG = "horizonLayer.water"  # WaterToggle's tag, as the layer buttons' `horizonLayer.<key>`
+
+
+def sky_water_button(nodes):
+    """T548, pure: the Water button in [nodes] as "On" (selected) or "Off", or None when not drawn."""
+    n = tagged(nodes, SKY_WATER_TAG)
+    return None if n is None else ("On" if n.get("selected") else "Off")
+
+
+def _sky_water_mirrors(dev, srv, out, errors):
+    """T548: Water in the sky views agrees in its four places, flipped from three: the Settings row to Off (the Horizon
+    pane's, the Panorama panel's and the List's Water buttons read Off; frame `mirrors-sky-water-row`), the Horizon pane's
+    button to On (the row and the panel read On; frame `mirrors-sky-water-horizon`), the Panorama panel's button to Off
+    (the row and the List read Off; frame `mirrors-sky-water-panorama`), then `POST /settings?skyWater=1` (the List reads
+    On; frame `mirrors-sky-water-list`). The value is put back by the step's cleanup."""
+    rec, frames = {}, {}
+    row = lambda: row_value(sem_nodes(srv)[0], SKY_WATER_ROW, ON_OFF)
+    button = lambda: sky_water_button(sem_nodes(srv)[0])
+
+    def read_in(view, want, frame=None):
+        def fn():
+            got = until(button, want, 4)
+            if frame:
+                time.sleep(0.6)
+                frames[frame] = dev.screencap(frame)[0]
+            return got
+        return _in_sky(srv, view, fn)
+
+    def tap_in(view, want, frame):
+        def fn():
+            tapped = tap_tag_visible(dev, srv, SKY_WATER_TAG)
+            got = until(button, want, 4)
+            time.sleep(0.6)
+            frames[frame] = dev.screencap(frame)[0]
+            return tapped and got == want
+        return _in_sky(srv, view, fn)
+
+    srv.call("POST", "/settings?skyWater=1")
+    # 1. The row to Off.
+    open_group(srv, "navigation")
+    if not tap_row_choice(dev, srv, SKY_WATER_ROW, ON_OFF, "Off"):
+        errors.append("skyWater: the Settings row was not reached")
+        close_settings(srv)
+        out["skyWater"] = rec
+        return
+    rec["row"] = {"row": until(row, "Off"), "settings": until(lambda: settings_now(srv).get("skyWater"), False)}
+    time.sleep(0.6)
+    frames["mirrors-sky-water-row"] = dev.screencap("mirrors-sky-water-row")[0]
+    close_settings(srv)
+    rec["row"].update({"horizon": read_in("horizon", "Off"), "panorama": read_in("panorama", "Off"), "list": read_in("list", "Off")})
+    # 2. The Horizon pane's button to On.
+    rec["horizon"] = {"tapped": tap_in("horizon", "On", "mirrors-sky-water-horizon")}
+    open_group(srv, "navigation")
+    rec["horizon"]["row"] = until(row, "On")
+    close_settings(srv)
+    rec["horizon"]["panorama"] = read_in("panorama", "On")
+    # 3. The Panorama panel's button to Off.
+    rec["panorama"] = {"tapped": tap_in("panorama", "Off", "mirrors-sky-water-panorama")}
+    open_group(srv, "navigation")
+    rec["panorama"]["row"] = until(row, "Off")
+    close_settings(srv)
+    rec["panorama"]["list"] = read_in("list", "Off")
+    # 4. A route's change, read in the List.
+    srv.call("POST", "/settings?skyWater=1")
+    rec["posted"] = {"list": read_in("list", "On", "mirrors-sky-water-list"), "settings": settings_now(srv).get("skyWater")}
+    for by, want in (("row", "Off"), ("horizon", "On"), ("panorama", "Off"), ("posted", "On")):
+        bad = {k: v for k, v in rec[by].items() if k not in ("tapped", "settings") and v != want}
+        if bad or rec[by].get("tapped") is False:
+            errors.append(f"skyWater: set to {want} from the {by}, the others read {rec[by]}")
+    if rec["row"].get("settings") is not False or rec["posted"].get("settings") is not True:
+        errors.append(f"skyWater: GET /settings read {rec['row'].get('settings')!r} after the row's Off, {rec['posted'].get('settings')!r} after the POST")
+    rec["frames"] = frames
+    out["skyWater"] = rec
+# end T548
+
+
+if __name__ == "__main__":
+    main()
