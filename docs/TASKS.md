@@ -386,6 +386,7 @@ spans); `sky-water`'s frames viewed. **Checks:** the implementer saves the hidde
 **Owns:** `docs/operator/**`, `.claude/project/where-things-live.md`, `CLAUDE.md` (the Where things live clause), ADR 0038's departure table, `.claude/skills/release/**`, `tools/release-notes.py`, `tools/test_release_notes.py`, `docs/reference/release-realism.md` (the notes paragraph and the notification line), `.claude/skills/wave/SKILL.md` (Merge sequence step 6).
 **Done when:** `node .claude/hooks/queue-list.js operator --check` exits 0 and lists the seed entry; the notes script renders a draft with a `to-test` block from a sample entry and without one from an empty queue, and `--check` passes on each finished; `node .claude/hooks/test-hooks.js` green; `node .claude/hooks/policy.js --claude-check` passes; `./gradlew check --no-daemon` green.
 **Checks:** `{"checks":[{"name":"operator-queue","run":["node",".claude/hooks/queue-list.js","operator","--check"],"exit":0},{"name":"release-notes","run":["python","-I","tools/test_release_notes.py"],"exit":0}]}`
+**Status:** merged 2026-12-19 at 0dba0aef (one Haiku verifier, MERGE).
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
