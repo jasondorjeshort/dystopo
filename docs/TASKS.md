@@ -241,6 +241,7 @@ record finishes ok (an `-InjectSlow` child printing a line every N s; its `steps
 slow run is not recorded; `-Only server -InjectHang server` still ends at its ceiling; the ceilings on this PC
 listed per part before and after one real sweep writes the record; `check` green. Size 1.0, Opus, lane B.
 **Checks:** `{"checks":[{"name":"sweep-parts","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"verify-task","run":["python","-I","tools/test_verify_task.py"],"exit":0},{"name":"two-maps","run":["python","-I","tools/test_two_maps.py"],"exit":0},{"name":"hang","run":["powershell","-ExecutionPolicy","Bypass","-File","tools/sweep.ps1","-Only","server","-InjectHang","server","-PartTimeouts","server=30"],"exit":3}]}`
+**Status:** merged 2026-12-19 (9f270a3f); a runner and a judge, MERGE WITH NOTES. Follow-ups: read the diagnostics' `direct` section from the owner's phone after the release (a phone heap dump if it still runs out of memory); the heap half of the finding stays open; `PeerFiles.kt:51` grows with concurrent peer fetches (left); the emulator's host process grew about 0.3 GB a minute during the runs (the guard stopped it once at 22 GB).
 
 ### T529. Panorama: a peak's name slides off the edge instead of vanishing (the owner on v0.1.58-alpha, 2026-12-19)
 Critic review-2 folded (E1-E6).
