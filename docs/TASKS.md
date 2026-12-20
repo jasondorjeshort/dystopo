@@ -44,6 +44,9 @@ stay in Later. Water at a height (frames aloft) waits for wave 60's T532/T533.
 `tools/a11y-baseline.json` (T526, then T548, end blocks); `HorizonRoutes.kt` (T546's end block).
 **Allowance (water):** + T544 0.4 with its critic, T545 1.0, T546 1.2 (single verifier +0.2), T548 0.8, T547 0.6: about
 4.2, wave 59 about 14; the meter read 14% of the week at the add.
+**T550** (added 2026-12-19 by the owner: "We can add it to this wave"): the PC's load measured, a launch gate in place of
+the fixed lane count; Opus, beside the lanes, its `check` started only when its own gate says `launch`; + 1.0, wave 59
+about 15; the meter read 16% of the week at the add.
 
 ### T524. Roads cut at a tile border join (finding 2026-12-14; the owner's report on v0.1.57-alpha)
 **Goal:** `docs/findings/2026-12-14-roads-cut-at-a-tile-border-stay-apart.md`, its Next. Where a road runs almost
@@ -388,6 +391,38 @@ spans); `sky-water`'s frames viewed. **Checks:** the implementer saves the hidde
 **Done when:** `node .claude/hooks/queue-list.js operator --check` exits 0 and lists the seed entry; the notes script renders a draft with a `to-test` block from a sample entry and without one from an empty queue, and `--check` passes on each finished; `node .claude/hooks/test-hooks.js` green; `node .claude/hooks/policy.js --claude-check` passes; `./gradlew check --no-daemon` green.
 **Checks:** `{"checks":[{"name":"operator-queue","run":["node",".claude/hooks/queue-list.js","operator","--check"],"exit":0},{"name":"release-notes","run":["python","-I","tools/test_release_notes.py"],"exit":0}]}`
 **Status:** merged 2026-12-19 at 0dba0aef (one Haiku verifier, MERGE).
+
+### T550. The PC's load, measured: a sampler and a launch gate in place of the fixed lane count (the owner, 2026-12-19; beside the lanes)
+**Goal:** the owner, 2026-12-19, on the two-lane limit of this PC: "Are we sure about the 2 limit? ... much of this
+memory may not be actively used and sit harmlessly in page. How would we measure or judge it? Could that be done in real
+time?"; then "We can add it to this wave". The lane count (ADR 0057, ADR 0070, the 48 GB PC at two since 2026-12-12) is a
+rule of thumb from incidents (wave 20 and 22: the Kotlin compiler out of memory, a boot stuck at 99.9% CPU; wave 28: 2 GB
+free with eight agents), never measured against the resource that binds. A reading at 23:3x that night with T525's sweep
+emulator and T529's verify `check` up: available 15.0 GB, pages input about 43/s, CPU 23% of 24 threads, queue 0; the
+qemu process 7.7 GB working set of 8.8 GB private, the build's java 2.7 GB of 7.5 GB. Build `tools/pc-load.ps1`:
+`-Watch` samples every 5 s (available MB, commit charge and limit, pages input/s, CPU %, processor queue, and per process
+the working set and private bytes of qemu, emulator and java, with each java's command-line role where it reads it
+without matching processes by name for any action) into a rolling file under `~/.dystopo/` (a day kept); `-Gate -CostGB
+<n>` reads the last 10 minutes (or samples 60 s when no watcher runs) and prints one JSON object: `verdict` `launch` or
+`hold`, `reasons`, the window's minimum available, maximum pages input/s, CPU and queue figures, and the peak a new lane
+is assumed to add. The rule to measure, not to guess: launch when the window's minimum available less `CostGB` stays
+over the sweeps' 6 GB pause line, paging stays low (the threshold from this task's own recording) and the CPU queue
+stays under the thread count. Calibrate `CostGB` per lane kind from a recording: the peak working set a verify `check`
+adds and a sweep emulator adds before its reboot. Report whether private bytes or the working set is the better reading
+for the emulator guard's backstop and the sweep's reboot line (both read private bytes today); change neither here.
+[no-check: the files T550 creates]
+**Owns:** `tools/pc-load.ps1`, `tools/test_pc_load.py`, `docs/reference/pc-load.md` (new), its row in
+`docs/reference/README.md`, the 48 GB PC's RAM row in `docs/reference/machines.md`. The coordinator edits the `wave`
+skill's lane rule after the merge, from the report.
+**Interacts with:** none in the wave (it reads the emulator locks' PIDs in `~/.dystopo/emulators/` and writes nothing
+there).
+**Done when:** `test_pc_load.py` (in `run-tool-tests`) judges recorded sample files: a quiet window launches, a window whose
+minimum available less the cost falls under the line holds, a paging burst holds, the JSON shape fixed; `-Gate -CostGB 5`
+prints one JSON object live [no-check: the files T550 creates]; a `-Watch` recording of at least 30 minutes while two lanes run (a verify `check` and a
+sweep or emulator), its peaks quoted in the report with the gate's verdict at each, and the `CostGB` figures it gives;
+`docs/reference/pc-load.md` states the rule and the figures; `./gradlew check --no-daemon` green, started only when
+`-Gate -CostGB 5` says `launch`.
+**Checks:** `{"checks":[{"name":"pc-load","run":["python","-I","tools/test_pc_load.py"],"exit":0}]}`
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
