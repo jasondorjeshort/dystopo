@@ -334,6 +334,7 @@ holding the capture-on-equals-off case)
  {"name":"ground-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*SkyGroundTest*","--tests","*HorizonTest*","--no-daemon"],"exit":0,"timeout":2400},
  {"name":"panorama-cmd","run":["{wt}/gradlew.bat",":devtool:test","--tests","*PanoramaCommandTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-20 at d4258f48 (one Sonnet verifier, MERGE WITH NOTES). Follow-ups: the narrow-water lookup and the lookup's cost aloft, both in T546; `--classes all` differs from the reference in 5 of 360 bins (glacier in the first 20 m).
 
 ### T546. Water on the phone: both views drawn, the debug routes (the idea's pass 2, drawing half; after T545) [R3-7]
 **Goal:** the idea's Plan pass (2), drawing: the `water` layer read with the peaks' tiles under the names purpose, no new

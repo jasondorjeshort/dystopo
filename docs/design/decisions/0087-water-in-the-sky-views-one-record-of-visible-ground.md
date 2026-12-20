@@ -100,7 +100,11 @@ Supersede when a 3D terrain renderer replaces the 2D scenes, or the public sourc
 
 - Prediction, check when T545 merges: the record's write costs at most 10 percent of the long sweep's time at Rainier's
   summit and at a raised eye over `flevoland`, and the profile is bit-identical with and without it.
+  Outcome (2026-12-20, T545 at d4258f48): held: medians of 20 runs 4.0 percent at the summit and 2.2 at 2,000 m
+  over `flevoland` (best 1.5 and 4.1); the profile bit-identical by test and by equal skyline hashes.
 - Prediction, check when T545 merges: at `table-mountain` and `fiordland` at least 90 percent of sea samples in sight
   come as 0 m with data, not NaN.
+  Outcome (2026-12-20, T545 at d4258f48): held: 100 percent as data at both (99.7 and 97.6 percent within 2 m of
+  0 m); the narrow-water trigger in Deferred fired (61 to 86 percent of water polygons untouched at 30 km): T546.
 - Prediction, check when T546 merges: water polygons in sight at 30 km that no span touches are at most 5 percent.
 - Prediction, check by 2027-03-01: the owner keeps `skyWater` on by default after seeing it on the phone.
