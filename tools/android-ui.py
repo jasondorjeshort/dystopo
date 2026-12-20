@@ -3673,8 +3673,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names")  # T497; T500; T510; T515; T514
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water")  # T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-water")  # T497; T500; T510; T515; T514; T547
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3683,7 +3683,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water")  # T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4012,7 +4012,8 @@ def part_features(args):
                      ("nav-drive-time", lambda: nav_drive_time_step(dev, args)),  # T516: the routes half
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
                      ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
-                     ("summit-log", lambda: summit_log_step(dev, args))):  # T507: the routes half
+                     ("summit-log", lambda: summit_log_step(dev, args)),  # T507: the routes half
+                     ("sky-water", lambda: sky_water_step(dev, args))):  # T547: the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -14002,10 +14003,6 @@ def peak_names_level_step(dev, args):
 # end T515
 
 
-if __name__ == "__main__":
-    main()
-
-
 # T526: Busy roads, shown in one place (Settings > Navigation and tracking, the page's last row): a route's change reads in
 # the open page and a tap on the row reads in `GET /settings`, as More detail from online is checked.
 BUSY_ROADS_ROW = "Busy roads"  # settings/SettingsPages.kt BUSY_ROADS_LABEL
@@ -14040,3 +14037,139 @@ def _busy_roads_mirrors(dev, srv, out, errors):
             errors.append(f"busyRoads: {by} read {rec[by]}")
     out["busyRoads"] = rec
 # end T526
+
+
+# T547: water in both sky views (ADR 0087; T546's build), at T546's two Rainier places inside the emulator's pack.
+# --- features-sky: sky-water ---------------------------------------------------------------------------------------------
+SKY_WATER_SUMMIT_AIM = (72.0, -6.0, 30.0)  # from Columbia Crest (SUMMIT): lakes 15 to 19 km out, 8 to 10 degrees down
+SKY_WATER_POND = (46.9449, -121.8719)  # above a pond 0.6 km to the west-north-west, the park's north-west side
+SKY_WATER_POND_AIM = (298.0, -4.0, 40.0)
+# What the step pins, so no clock and no earlier step changes a frame: the Sun, Satellites, Towns and the camera off
+# (Flights hidden while Flight tracking is on), the map's night style off, Drag, North up, the view range 100 km, water on
+# with the water classes and the default tint; the places stand through `POST /horizon/ui` (no fix). All put back after.
+SKY_WATER_PINS = {"viewRange": "100", "panoramaSteering": "drag", "horizonSatellites": "0", "horizonTowns": "0",
+                  "horizonPeaks": "1", "horizonSun": "0", "panoramaCamera": "0", "skyPlot": "north", "night": "off"}
+
+
+def sky_water_faults(rows):
+    """T547, pure (test_android_ui.py): the faults of the sky-water step's views, in order. Each row: `label`, `view`
+    (panorama or horizon), `want` (`drawn`: spans and quads drawn; `off`: reason `off`, none drawn) and the view's `water`
+    (`GET /panorama` or `GET /horizon`). A list of strings."""
+    faults = []
+    for r in rows:
+        w = r.get("water") or {}
+        if r.get("want") == "off":
+            if w.get("reason") != "off" or (w.get("drawn") or 0) > 0:
+                faults.append(f"{r.get('label')}: water off reads reason {w.get('reason')!r}, drawn {w.get('drawn')}")
+        elif not (w.get("spans") or 0) > 0 or not (w.get("drawn") or 0) > 0:
+            faults.append(f"{r.get('label')}: water spans {w.get('spans')}, drawn {w.get('drawn')} (reason {w.get('reason')!r})")
+    return faults
+
+
+def sky_water_value(key, v):
+    """T547, pure: a value `GET /settings` read, as `POST /settings` takes it back (`night` on|off, other switches 1|0)."""
+    if isinstance(v, bool):
+        return ("on" if v else "off") if key == "night" else ("1" if v else "0")
+    return v
+
+
+def sky_water_step(dev, args):
+    """T547: on the debug build with the Rainier pack (the pins in SKY_WATER_PINS), water in both sky views at T546's two
+    places: Columbia Crest, the Panorama aimed at the lakes 15 to 19 km out (`sky-water-panorama-summit`) and the Horizon
+    view's round plot (`sky-water-horizon-summit`); above the pond on the park's north-west side, the Panorama aimed at it
+    (`sky-water-panorama-pond`), then `water=0` there (`sky-water-panorama-off`: reason `off`, nothing drawn). Each view's
+    `water` read once its spans have landed (`spans` and `drawn` over 0). Always after: water on, the classes and tint
+    reset, the place let go, the settings as found, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the water through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = SUMMIT
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, rows, out = [], [], {"frames": {}}
+    before = {}
+
+    def view_water(view, timeout_s=240):
+        """GET /<view> once its water has landed (spans, or a reason other than waiting) and no sweep is pending."""
+        deadline = time.time() + timeout_s
+        _, j = _get_again(srv, f"/{view}?wait=180000", timeout=timeout_s)
+        j = j or {}
+        while time.time() < deadline:
+            w = j.get("water") or {}
+            landed = w.get("reason") not in ("waiting", None) or ((w.get("spans") or 0) > 0 and w.get("drawn") is not None)
+            if landed and not (j.get("work") or {}).get("pending"):
+                time.sleep(1.0)  # the frame that draws it
+                return _get_again(srv, f"/{view}")[1] or j
+            time.sleep(0.5)
+            j = _get_again(srv, f"/{view}")[1] or {}
+        return j
+
+    def look(label, view, want="drawn"):
+        j = view_water(view)
+        w = j.get("water") or {}
+        out["frames"][label] = dev.screencap(label)[0]
+        rows.append({"label": label, "view": view, "want": want,
+                     "water": {k: w.get(k) for k in ("on", "classes", "reason", "spans", "spansByClass", "nearestKmByClass", "farthestKmByClass", "drawn", "quadsOnView")},
+                     "afterReadMs": (w.get("ms") or {}).get("afterRead")})
+
+    def aim(a):
+        b, t, f = a
+        srv.call("POST", f"/panorama?bearing={b}&tilt={t}&fov={f}")
+
+    try:
+        time.sleep(3)
+        st = settings_now(srv)
+        pins = dict(SKY_WATER_PINS)
+        if st.get("aircraft") in (True, "1", 1) and st.get("mapFlights") not in (False, "0", 0):
+            pins["mapFlights"] = "0"  # Flights draw only with Flight tracking on; put back on with tracking on, no side effect
+        before = {k: st.get(k) for k in pins}
+        code, r = srv.call("POST", "/settings?" + "&".join(f"{k}={v}" for k, v in pins.items()))
+        if code != 200:
+            raise RuntimeError(f"the pins were refused ({code}): {str(r)[:200]}")
+        srv.call("POST", "/panorama?water=1&classes=water&tint=reset")
+        # Columbia Crest: the Panorama, then the Horizon view.
+        srv.call("POST", f"/horizon/ui?lat={lat}&lon={lon}", timeout=60)
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        aim(SKY_WATER_SUMMIT_AIM)
+        look("sky-water-panorama-summit", "panorama")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        look("sky-water-horizon-summit", "horizon")
+        # Above the pond: the Panorama, then water off.
+        srv.call("POST", f"/horizon/ui?lat={SKY_WATER_POND[0]}&lon={SKY_WATER_POND[1]}", timeout=60)
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        aim(SKY_WATER_POND_AIM)
+        look("sky-water-panorama-pond", "panorama")
+        srv.call("POST", "/panorama?water=0")
+        look("sky-water-panorama-off", "panorama", "off")
+        errors.extend(sky_water_faults(rows))
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/panorama?water=1&classes=water&tint=reset")
+            srv.call("POST", "/horizon/ui?open=0")
+            srv.call("POST", "/horizon/switch?to=map")
+            sets = "&".join(f"{k}={sky_water_value(k, v)}" for k, v in before.items() if v is not None and not isinstance(v, (dict, list)))
+            if sets:
+                srv.call("POST", f"/settings?{sets}")
+        except Exception as e:  # reported by the checks above; never raised over the result
+            print(f"[ui] sky-water cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    out["rows"] = rows
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": out["frames"].get("sky-water-panorama-summit"), **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T547
+
+
+if __name__ == "__main__":
+    main()

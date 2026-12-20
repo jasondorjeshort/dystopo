@@ -637,3 +637,34 @@ KDoc in `PanoramaRoutes.kt` and `HorizonRoutes.kt`; shared `horizon/SkyGround.kt
   63 ms. No fallback is built. The sweeps with and without the water's record took the same time within the run's
   spread (1 degree 300 to 408 ms with, 300 to 317 without; 0.25 degree, which keeps none, 571 to 595 and 529 to 569).
   `GET /panorama` and `GET /horizon` `water.ms.afterRead` report it on every place.
+
+## Water: the viewpoints and the sweep step (T547)
+
+**The viewpoints.** Five public places in `areas.json`, tagged `sky-water`, each area's centre the viewpoint (no
+`expectedElevation`, so the world tour leaves them out); each centre checked against the DEM. Run one with
+`devtool panorama --area <name> --peaks-online --water --reference` (`docs/reference/devtool-commands.md`); measured
+2026-12-20 at 100 km (spans; nearest to farthest km by class; water shapes in sight to 30 km and those no span touches,
+`water.untouched.to30km`; `reference.share`):
+
+| Area | The place, the DEM there | Spans | Water | To 30 km, untouched |
+|---|---|---|---|---|
+| `lake-louise` | the east lakeshore, 1,737 to 1,743 m, the lake 1,734 m | 474 | lake 0 to 1.9, pond 7.5 | 1, 0 (share 0.94) |
+| `moraine-lake-hidden` | the road below the Rockpile, 1,846 to 1,849 m; the moraine between rises to 1,893 m | 0 | none: Moraine Lake, under 1 km away, is out of sight | 0, 0 (1.0) |
+| `niederhorn` | the summit, 1,940 to 1,951 m, above Lake Thun | 463 | lake 5.2 to 79.8, river 6.3 to 93.9, pond 17.8 to 19.1 | 55, 8 (0.70) |
+| `cannon-beach` | the beach by Haystack Rock, 1 to 2 m | 471 | ocean 0.1 to 13.1, every sea sample data at 0 m | 7, 0 (0.89) |
+| `crown-point` | Vista House, 217 to 225 m above the Columbia | 1,218 | river 0.7 to 48.6, lake 0.9 to 51.5, pond 5.5 to 28.5 | 120, 14 (0.98) |
+
+From the Lake Louise shore Moraine Lake, 11 km away behind the ridge, has no span either; the zero-span case stands below
+the Rockpile because the shore sees Lake Louise itself. Seen in the PNGs: at `cannon-beach` columns of blue climb Haystack
+Rock's face where the ocean polygon covers the rock (the class is the polygon's, whatever the height); at
+`niederhorn` one untouched shape is a 1.5 km wide tile piece of Lake Thun 10.9 km out with 22 visible cells.
+
+**The sweep step** `sky-water` (`tools/android-ui.py`, the end of `FEATURES_SKY`; it cold-starts the debug build, so the
+sweep may reboot its emulator before it). On the debug build with the Rainier pack, at T546's two places: Columbia Crest,
+the Panorama aimed at the lakes 15 to 19 km out (bearing 72, tilt -6, 30 degrees across; frame
+`sky-water-panorama-summit`) and the Horizon view (`sky-water-horizon-summit`); above the pond on the park's north-west
+side, the Panorama aimed at it (298, -4, 40; `sky-water-panorama-pond`), then `water=0` there
+(`sky-water-panorama-off`). Each view's `water` must show spans and quads drawn (`off`: reason `off`, none drawn). Nothing
+in it follows the clock or an earlier step: the Sun, Satellites, Towns and the camera off, Flights hidden while Flight
+tracking is on, the night style off, Drag, North up, the view range 100 km, `water=1&classes=water&tint=reset`, the places
+through `POST /horizon/ui` (no fix); all put back after.
