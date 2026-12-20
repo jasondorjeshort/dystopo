@@ -203,6 +203,10 @@ object SkyNames {
             val h = lens.height
             fun meets(l: Double, t: Double, r: Double, b: Double) = l < w && r > 0 && t < h && b > 0
             if (meets(box.left + m.x, box.top + m.y, box.right + m.x, box.bottom + m.y)) return true
+            // The leader runs from the mark to the plate, and the triangle stands round the mark: past the hull of the
+            // plate and the triangle neither can meet the view (the cheap test for a name far off).
+            val t = 10 * lens.dp
+            if (!meets(min(box.left, -t) + m.x, min(box.top, -t) + m.y, max(box.right, t) + m.x, max(box.bottom, t) + m.y)) return false
             val mb = HorizonLabels.markBox(label, m, lens.dp)
             if (meets(mb.left, mb.top, mb.right, mb.bottom)) return true
             val ld = leader ?: return false

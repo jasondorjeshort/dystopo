@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-19
-source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497, T514, T515)
+source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497, T514, T515, T529)
 ---
 
 # The Panorama view
