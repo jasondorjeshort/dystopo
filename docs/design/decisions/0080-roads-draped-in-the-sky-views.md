@@ -94,3 +94,14 @@ Supersede when a 3D terrain renderer replaces the 2D scenes, or the public sourc
 - Prediction, check when the build merges: from Paradise the first build draws secondary roads in sight within 30 km
   (the reason the owner chose them), and the roads line never reads "none read" where the names were read.
 - Prediction, check by 2027-03-01: the owner keeps roads on by default after seeing them on the phone.
+
+## Amendment 2026-12-19: water's record of the visible ground (ADR 0087)
+
+ADR 0087 (T544) adds one record of the visible ground to `Horizon.sweep`. Three things here change, the rest stands:
+- Item 1: the rows may be derived from ADR 0087's record; the roads build chooses rows or the record by re-running the
+  spike's measurement over it.
+- Deferred, "Rivers, lake shores and town outlines on the same rows and draw order": water areas (lakes, wide rivers,
+  ocean) are ADR 0087's spans; streams, lake shores, town outlines and trails within 10 km are draped lines against the
+  record or the rows, each its own task.
+- Option D's trigger keeps its wording and gains ADR 0087's countable clauses (a second draw-side correction for the
+  record's sampling, or the ground layers passing 8 ms a frame on the emulator).
