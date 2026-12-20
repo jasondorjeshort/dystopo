@@ -351,6 +351,14 @@ report), `PanoramaRoutes.kt`, `HorizonRoutes.kt` (end blocks); `tools/android-ui
 **Done when:** frames of both views at two Rainier viewpoints with water, and with `classes=all`; a `tint=` change seen in
 a frame without a rebuild; timings of the sweep with and without water on the emulator. Frames aloft wait for wave 60's
 height control [R3-4]. Single verifier (colours read by eye).
+**Two of ADR 0087's deferred triggers, from T545's report** (the coordinator, 2026-12-20; size 1.2 to about 1.8): (1)
+narrow water: within 30 km no span touched 61 to 86 percent of the water polygons in sight (mostly under 600 m wide;
+fiordland 0 of 3), so build the Deferred "any water since the sample before" lookup at a rise in `SkyGround.kt`, and hold
+ADR 0087's T546 prediction (at most 5 percent untouched at 30 km) at fiordland, table-mountain and rainier in the devtool
+JSON. (2) The lookup's cost: 290 to 450 ms on the PC after the tile read at 2,000 m over flevoland (223,000 rises); measure
+the lookup and merge after the tile read at 100 km on the emulator at the Rainier viewpoints; over 300 ms takes the
+Deferred fallback as ADR 0087 states it (water to 30 km, the `range` reason), else none. Owns adds
+`shared/.../horizon/SkyGround.kt` and `SkyGroundTest` (T545's, merged first).
 **Interacts with:** T545, T548 (the setting gates the layer).
 **Checks:** the scenario saves `GET /panorama` at the Rainier viewpoint to `{out}/T546-pano.json`:
 ```
