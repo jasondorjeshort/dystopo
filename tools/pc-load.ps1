@@ -11,9 +11,10 @@
 #   -Samples <file>  with -Gate: judges a recorded sample file instead (the window ends at its last sample, or -Now);
 #            touches no counter and no process. python -I tools/test_pc_load.py drives it.
 #
-# The rule: launch when the window's minimum available RAM less -CostGB stays over -LineGB (6), the window's highest
-# mean pages input/s over -PagingSeconds (60) stays at or under -MaxPagesIn, and the processor queue's highest stays
-# under the logical thread count.
+# The rule: launch when the window's minimum available RAM less -CostGB stays over -LineGB (6), the PC is not paging out
+# (the paging file's used part rises at most -MaxPagefileRiseMB, 256, in the window), and the processor queue's highest
+# stays under the logical thread count. Pages input and output a second are reported, not judged (they count file
+# reads and writes too). docs/reference/pc-load.md has the recording behind each figure.
 # Per process it records the working set and private bytes of qemu-system-*, emulator* and java, each java with its role
 # read from its command line (the Gradle daemon, a test worker, the Kotlin daemon, ...), and each emulator with the
 # serial and owner of its lock in ~/.dystopo/emulators/. The names only label figures: nothing selects a process for any
@@ -23,7 +24,7 @@ param(
     [switch]$Gate,
     [double]$CostGB = 0,
     [double]$LineGB = 6,
-    [double]$MaxPagesIn = 1000,
+    [double]$MaxPagefileRiseMB = 256,
     [int]$PagingSeconds = 60,
     [int]$WindowMinutes = 10,
     [int]$SampleSeconds = 60,
@@ -51,8 +52,17 @@ function Open-Counters {
     $c.pagesOut = New-Object Diagnostics.PerformanceCounter('Memory', 'Pages Output/sec')
     $c.cpu = New-Object Diagnostics.PerformanceCounter('Processor', '% Processor Time', '_Total')
     $c.queue = New-Object Diagnostics.PerformanceCounter('System', 'Processor Queue Length')
+    $c.pagefile = New-Object Diagnostics.PerformanceCounter('Paging File', '% Usage', '_Total')
     foreach ($k in 'pagesIn', 'pagesOut', 'cpu') { $null = $c[$k].NextValue() } # a rate's first read is 0
     $script:counters = $c
+    Update-PagefileSize
+}
+
+# The paging files' allocated size in MB (a CIM read of a fifth of a second, so once in a while: a system-managed file
+# grows). The used part is the counter's percentage of it: what really sits paged out.
+$script:pagefileMB = 0
+function Update-PagefileSize {
+    try { $script:pagefileMB = [double](@(Get-CimInstance Win32_PageFileUsage -ErrorAction Stop) | Measure-Object AllocatedBaseSize -Sum).Sum } catch { }
 }
 
 # A java's role from its command line, read once a PID (a CIM read takes tens of ms).
@@ -94,8 +104,11 @@ function Read-Sample {
     $c = $script:counters
     $labels = Get-LockLabels
     $procs = @()
+    $compressed = $null
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
         $n = $p.ProcessName
+        # The compressed store: pages trimmed from working sets are compressed here before any goes to the paging file.
+        if ($n -eq 'Memory Compression') { $compressed = [math]::Round($p.WorkingSet64 / 1MB); continue }
         $kind = if ($n -match '^qemu-system') { 'qemu' } elseif ($n -match '^emulator') { 'emulator' } elseif ($n -eq 'java') { 'java' } else { $null }
         if (-not $kind) { continue }
         $role = if ($kind -eq 'java') { Get-JavaRole $p.Id } elseif ($labels.ContainsKey($p.Id)) { $labels[$p.Id] } else { 'no lock' }
@@ -113,6 +126,8 @@ function Read-Sample {
         pagesOut = [math]::Round($c.pagesOut.NextValue(), 1)
         cpuPct = [math]::Round($c.cpu.NextValue(), 1)
         queue = [int]$c.queue.NextValue()
+        pagefileUsedMB = [math]::Round($c.pagefile.NextValue() / 100 * $script:pagefileMB)
+        compressedMB = $compressed
         procs = $procs
     }
 }
@@ -147,21 +162,47 @@ function Read-WatchedSamples([DateTime]$from) {
 }
 
 # ---- the gate ----------------------------------------------------------------------------------------------------------
+# The highest mean of one field over -PagingSeconds, and the sample that ends that stretch.
+function Get-Sustained($s, [string]$field) {
+    $best = 0.0; $at = $s[0].t; $lo = 0; $sum = 0.0
+    for ($i = 0; $i -lt $s.Count; $i++) {
+        $sum += [double]$s[$i].$field
+        while (($s[$i].at - $s[$lo].at).TotalSeconds -ge $PagingSeconds) { $sum -= [double]$s[$lo].$field; $lo++ }
+        $mean = $sum / ($i - $lo + 1)
+        if ($mean -gt $best) { $best = $mean; $at = $s[$i].t }
+    }
+    @{ value = $best; at = $at }
+}
+
+# The largest rise of one field inside the window (a later read less the lowest before it), in MB; $null when unread.
+function Get-Rise($s, [string]$field) {
+    $low = $null; $rise = $null
+    foreach ($x in $s) {
+        $v = $x.$field
+        if ($null -eq $v) { continue }
+        if ($null -eq $low -or $v -lt $low) { $low = [double]$v }
+        $r = [double]$v - $low
+        if ($null -eq $rise -or $r -gt $rise) { $rise = $r }
+    }
+    $rise
+}
+
 function Get-Verdict($samples, [string]$source, [DateTime]$end) {
     $s = @($samples | Sort-Object at)
     $minAvail = ($s | Measure-Object availMB -Minimum).Minimum
     $minAt = ($s | Where-Object { $_.availMB -eq $minAvail } | Select-Object -First 1).t
     $maxIn = ($s | Measure-Object pagesIn -Maximum).Maximum
     $maxInAt = ($s | Where-Object { $_.pagesIn -eq $maxIn } | Select-Object -First 1).t
-    # Pages input/s by the minute: the highest mean over -PagingSeconds. A single read of thousands is an emulator boot
-    # reading its image (file-backed pages count too), not memory under pressure; paging under pressure lasts.
-    $sustIn = 0.0; $sustAt = $s[0].t; $lo = 0; $sum = 0.0
-    for ($i = 0; $i -lt $s.Count; $i++) {
-        $sum += [double]$s[$i].pagesIn
-        while (($s[$i].at - $s[$lo].at).TotalSeconds -ge $PagingSeconds) { $sum -= [double]$s[$lo].pagesIn; $lo++ }
-        $mean = $sum / ($i - $lo + 1)
-        if ($mean -gt $sustIn) { $sustIn = $mean; $sustAt = $s[$i].t }
-    }
+    # Paging. The page rates count file-backed pages too: emulator boots read 2,000 to 52,000 pages a second (16,800 a
+    # second over a minute with two booting) and a flushed file wrote 22,500 in one read, with the paging file still
+    # (T550's recording). So the rates are only reported, by the read and by the minute (the highest mean over
+    # -PagingSeconds), and paging is judged by the paging file itself: its used part rising in the window.
+    $sustIn = Get-Sustained $s 'pagesIn'
+    $sustOut = Get-Sustained $s 'pagesOut'
+    $maxOut = ($s | Measure-Object pagesOut -Maximum).Maximum
+    $pfRise = Get-Rise $s 'pagefileUsedMB'
+    $cmpRise = Get-Rise $s 'compressedMB'
+    $pfMax = ($s | Where-Object { $null -ne $_.pagefileUsedMB } | Measure-Object pagefileUsedMB -Maximum).Maximum
     $cpu = $s | Measure-Object cpuPct -Average -Maximum
     $maxQueue = ($s | Measure-Object queue -Maximum).Maximum
     $minHead = ($s | ForEach-Object { $_.commitLimitMB - $_.commitMB } | Measure-Object -Minimum).Minimum
@@ -169,17 +210,17 @@ function Get-Verdict($samples, [string]$source, [DateTime]$end) {
     $reasons = @()
     $g = { param($v) [math]::Round([double]$v, 1) }
     if ($afterGB -le $LineGB) {
-        $reasons += "the window's minimum available $(& $g ($minAvail / 1024)) GB less a lane of $CostGB GB leaves $(& $g $afterGB) GB, not over the $LineGB GB line"
+        $reasons += "the minimum available in the window $(& $g ($minAvail / 1024)) GB less a lane of $CostGB GB leaves $(& $g $afterGB) GB, not over the $LineGB GB line"
     }
-    if ($sustIn -gt $MaxPagesIn) {
-        $reasons += "pages input averaged $(& $g $sustIn)/s over $PagingSeconds s, over $MaxPagesIn/s: the PC is paging in"
+    if ($null -ne $pfRise -and $pfRise -gt $MaxPagefileRiseMB) {
+        $reasons += "the used part of the paging file rose $([math]::Round($pfRise)) MB in the window, over $MaxPagefileRiseMB MB: the PC is paging out"
     }
     if ($maxQueue -ge $Threads) {
         $reasons += "the processor queue reached $maxQueue, not under the $Threads logical threads"
     }
     $ok = -not $reasons.Count
     if ($ok) {
-        $reasons += "available stays $(& $g $afterGB) GB after a lane of $CostGB GB (line $LineGB), pages input at most $(& $g $sustIn)/s over $PagingSeconds s (limit $MaxPagesIn; one read $(& $g $maxIn)/s), queue at most $maxQueue of $Threads"
+        $reasons += "available stays $(& $g $afterGB) GB after a lane of $CostGB GB (line $LineGB), the paging file rose $(if ($null -eq $pfRise) { 'unread' } else { "$([math]::Round($pfRise)) MB" }) (limit $MaxPagefileRiseMB), queue at most $maxQueue of $Threads"
     }
     [ordered]@{
         verdict = if ($ok) { 'launch' } else { 'hold' }
@@ -193,10 +234,15 @@ function Get-Verdict($samples, [string]$source, [DateTime]$end) {
         minAvailableAt = $minAt
         maxPagesInPerSec = & $g $maxIn
         maxPagesInAt = $maxInAt
-        pagesInSustained = & $g $sustIn
-        pagesInSustainedAt = $sustAt
-        pagesInSeconds = $PagingSeconds
-        pagesInLimit = $MaxPagesIn
+        pagesInSustained = & $g $sustIn.value
+        pagesInSustainedAt = $sustIn.at
+        pagingSeconds = $PagingSeconds
+        maxPagesOutPerSec = & $g $maxOut
+        pagesOutSustained = & $g $sustOut.value
+        pagefileUsedGB = if ($null -eq $pfMax) { $null } else { & $g ($pfMax / 1024) }
+        pagefileRiseMB = if ($null -eq $pfRise) { $null } else { [math]::Round($pfRise) }
+        pagefileRiseLimitMB = $MaxPagefileRiseMB
+        compressedRiseMB = if ($null -eq $cmpRise) { $null } else { [math]::Round($cmpRise) }
         cpuPct = [ordered]@{ avg = & $g $cpu.Average; max = & $g $cpu.Maximum }
         queue = [ordered]@{ max = [int]$maxQueue; threads = $Threads }
         minCommitHeadroomGB = & $g ($minHead / 1024)
@@ -264,6 +310,7 @@ if ($Watch) {
             $cut = (Get-Date).ToUniversalTime().AddHours(-$KeepHours)
             Get-ChildItem -LiteralPath $Dir -Filter 'samples-*.jsonl' -File | Where-Object { $_.LastWriteTimeUtc -lt $cut } |
                 Remove-Item -Force -ErrorAction SilentlyContinue
+            Update-PagefileSize
             $nextPrune = $t0.AddMinutes(10)
         }
         $left = $IntervalSeconds * 1000 - ((Get-Date) - $t0).TotalMilliseconds

@@ -20,14 +20,16 @@ SCRIPT = os.path.join(HERE, "pc-load.ps1")
 PS = shutil.which("powershell") or shutil.which("powershell.exe")
 
 KEYS = ["verdict", "reasons", "costGB", "lineGB", "availableAfterGB", "window", "minAvailableGB", "minAvailableAt",
-        "maxPagesInPerSec", "maxPagesInAt", "pagesInSustained", "pagesInSustainedAt", "pagesInSeconds", "pagesInLimit", "cpuPct", "queue", "minCommitHeadroomGB", "laneAddsGB"]
+        "maxPagesInPerSec", "maxPagesInAt", "pagesInSustained", "pagesInSustainedAt", "pagingSeconds",
+        "maxPagesOutPerSec", "pagesOutSustained", "pagefileUsedGB", "pagefileRiseMB", "pagefileRiseLimitMB",
+        "compressedRiseMB", "cpuPct", "queue", "minCommitHeadroomGB", "laneAddsGB"]
 T0 = datetime.datetime(2026, 12, 20, 6, 0, 0)
 
 
 def sample(i, avail=20000, pages_in=10.0, cpu=20.0, queue=0, step=5):
     t = T0 + datetime.timedelta(seconds=i * step)
     return {"t": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "availMB": avail, "commitMB": 50000, "commitLimitMB": 315000,
-            "pagesIn": pages_in, "pagesOut": 0, "cpuPct": cpu, "queue": queue,
+            "pagesIn": pages_in, "pagesOut": 0, "cpuPct": cpu, "queue": queue, "pagefileUsedMB": 512, "compressedMB": 2000,
             "procs": [{"pid": 100, "kind": "qemu", "role": "emulator-5600 sweep", "wsMB": 7000, "privMB": 8800}]}
 
 
@@ -65,6 +67,7 @@ def main():
         assert set(d["cpuPct"].keys()) == {"avg", "max"} and d["queue"] == {"max": 0, "threads": 24}, d
         assert d["minAvailableGB"] == 19.5 and d["availableAfterGB"] == 14.5 and d["costGB"] == 5, d
         assert d["lineGB"] == 6 and len(d["reasons"]) == 1, d
+        assert d["pagingSeconds"] == 60 and d["compressedRiseMB"] == 0, d
 
         # The window's minimum less the cost falls under the line: one dip to 10 GB holds a 5 GB lane.
         s = quiet()
@@ -75,23 +78,44 @@ def main():
         # ... and launches a 3 GB lane (10 - 3 = 7, over 6).
         assert gate(tmp, s, "-CostGB", "3")["verdict"] == "launch"
 
-        # A paging burst holds, even with RAM to spare: a minute over the limit.
+        # Paging out holds, even with RAM to spare: the paging file's used part rising 300 MB in the window (the
+        # recording's one episode rose 528 MB in under two minutes).
         s = quiet()
-        for i in range(90, 102):
-            s[i]["pagesIn"] = 4000.0
+        for i in range(90, 120):
+            s[i]["pagefileUsedMB"] = 512 + 10 * (i - 89)
         d = gate(tmp, s, "-CostGB", "5")
-        assert d["verdict"] == "hold" and "paging in" in d["reasons"][0], d
-        assert d["pagesInSustained"] == 4000 and d["pagesInSustainedAt"] == s[101]["t"], d
-        assert d["maxPagesInPerSec"] == 4000 and d["maxPagesInAt"] == s[90]["t"], d
-        # One read of thousands (an emulator boot reading its image) does not; nor does half a minute of it.
+        assert d["verdict"] == "hold" and "paging out" in d["reasons"][0], d
+        assert d["pagefileRiseMB"] == 300 and d["pagefileUsedGB"] == 0.8 and d["pagefileRiseLimitMB"] == 256, d
+        # A quiet stretch's rise (the recording's: up to 100 MB in ten minutes) does not; nor does a fall.
         s = quiet()
-        s[100]["pagesIn"] = 6000.0
+        for i in range(60, 120):
+            s[i]["pagefileUsedMB"] = 612
+        s[119]["pagefileUsedMB"] = 300
         d = gate(tmp, s, "-CostGB", "5")
-        assert d["verdict"] == "launch" and d["maxPagesInPerSec"] == 6000, d
-        s = quiet()
-        for i in range(90, 96):
-            s[i]["pagesIn"] = 1800.0
+        assert d["verdict"] == "launch" and d["pagefileRiseMB"] == 100, d
+        # What already sits in the paging file is no reason: 4 GB there, steady, launches.
+        d = gate(tmp, quiet(), "-CostGB", "5")
+        assert d["pagefileRiseMB"] == 0, d
+        s = [dict(x, pagefileUsedMB=4096) for x in quiet()]
         assert gate(tmp, s, "-CostGB", "5")["verdict"] == "launch"
+        # Samples without the paging file's figure (unread) judge the rest.
+        s = [{k: v for k, v in x.items() if k not in ("pagefileUsedMB", "compressedMB")} for x in quiet()]
+        d = gate(tmp, s, "-CostGB", "5")
+        assert d["verdict"] == "launch" and d["pagefileRiseMB"] is None and d["pagefileUsedGB"] is None, d
+        # Nor is a flush: 22,000 pages output in one read (the recording's) with the paging file steady.
+        s = quiet()
+        s[50]["pagesOut"] = 22000.0
+        d = gate(tmp, s, "-CostGB", "5")
+        assert d["verdict"] == "launch" and d["maxPagesOutPerSec"] == 22000, d
+
+        # Pages input are reported, not judged: two emulators booting read 9,000 to 52,000 pages a second for a minute
+        # with the paging file still (the recording's).
+        s = quiet()
+        for i, v in enumerate([9100, 9400, 29500, 12700, 52000, 29800, 25600, 13100, 8800, 6400, 5500, 9000]):
+            s[60 + i]["pagesIn"] = float(v)
+        d = gate(tmp, s, "-CostGB", "5")
+        assert d["verdict"] == "launch" and d["maxPagesInPerSec"] == 52000, d
+        assert d["pagesInSustained"] == 17575 and d["pagesInSustainedAt"] == s[71]["t"], d
 
         # The processor queue at the thread count holds.
         s = quiet()
@@ -102,8 +126,7 @@ def main():
         # Two reasons at once are both named.
         s = quiet()
         s[5]["availMB"] = 8000
-        for i in range(6, 18):
-            s[i]["pagesIn"] = 5000.0
+        s[6]["pagefileUsedMB"] = 1024
         d = gate(tmp, s, "-CostGB", "5")
         assert d["verdict"] == "hold" and len(d["reasons"]) == 2, d
 
