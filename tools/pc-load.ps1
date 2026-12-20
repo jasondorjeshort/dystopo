@@ -11,10 +11,12 @@
 #   -Samples <file>  with -Gate: judges a recorded sample file instead (the window ends at its last sample, or -Now);
 #            touches no counter and no process. python -I tools/test_pc_load.py drives it.
 #
-# The rule: launch when the window's minimum available RAM less -CostGB stays over -LineGB (6), the PC is not paging out
-# (the paging file's used part rises at most -MaxPagefileRiseMB, 256, in the window), and the processor queue's highest
-# stays under the logical thread count. Pages input and output a second are reported, not judged (they count file
-# reads and writes too). docs/reference/pc-load.md has the recording behind each figure.
+# The rule: launch when the window's minimum available RAM less -CostGB stays over -LineGB (6), paging stays under its
+# two backstops (the highest one-minute mean of pages input at most -MaxPagesIn, 32000 a second; the paging file's
+# used part rising at most -MaxPagefileRiseMB, 1536, in the window), and the processor queue's highest stays under the
+# logical thread count. The paging limits sit at about twice the highest figures T550 recorded with no harm (emulator
+# boots, file flushes, the PC writing idle pages out at 8 to 20 GB available); docs/reference/pc-load.md has the
+# recording behind each figure.
 # Per process it records the working set and private bytes of qemu-system-*, emulator* and java, each java with its role
 # read from its command line (the Gradle daemon, a test worker, the Kotlin daemon, ...), and each emulator with the
 # serial and owner of its lock in ~/.dystopo/emulators/. The names only label figures: nothing selects a process for any
@@ -24,7 +26,8 @@ param(
     [switch]$Gate,
     [double]$CostGB = 0,
     [double]$LineGB = 6,
-    [double]$MaxPagefileRiseMB = 256,
+    [double]$MaxPagesIn = 32000,
+    [double]$MaxPagefileRiseMB = 1536,
     [int]$PagingSeconds = 60,
     [int]$WindowMinutes = 10,
     [int]$SampleSeconds = 60,
@@ -194,9 +197,9 @@ function Get-Verdict($samples, [string]$source, [DateTime]$end) {
     $maxIn = ($s | Measure-Object pagesIn -Maximum).Maximum
     $maxInAt = ($s | Where-Object { $_.pagesIn -eq $maxIn } | Select-Object -First 1).t
     # Paging. The page rates count file-backed pages too: emulator boots read 2,000 to 52,000 pages a second (16,800 a
-    # second over a minute with two booting) and a flushed file wrote 22,500 in one read, with the paging file still
-    # (T550's recording). So the rates are only reported, by the read and by the minute (the highest mean over
-    # -PagingSeconds), and paging is judged by the paging file itself: its used part rising in the window.
+    # second over a minute with two booting) and a flushed file wrote 22,500 in one read, with no pressure (T550's
+    # recording); and the PC writes idle pages to the paging file at 20 GB available as at 8. So pages input are judged
+    # by the minute (the highest mean over -PagingSeconds), pages output only reported, and the paging file by its rise.
     $sustIn = Get-Sustained $s 'pagesIn'
     $sustOut = Get-Sustained $s 'pagesOut'
     $maxOut = ($s | Measure-Object pagesOut -Maximum).Maximum
@@ -212,6 +215,9 @@ function Get-Verdict($samples, [string]$source, [DateTime]$end) {
     if ($afterGB -le $LineGB) {
         $reasons += "the minimum available in the window $(& $g ($minAvail / 1024)) GB less a lane of $CostGB GB leaves $(& $g $afterGB) GB, not over the $LineGB GB line"
     }
+    if ($sustIn.value -gt $MaxPagesIn) {
+        $reasons += "pages input averaged $(& $g $sustIn.value)/s over $PagingSeconds s, over $MaxPagesIn/s: the PC is paging in"
+    }
     if ($null -ne $pfRise -and $pfRise -gt $MaxPagefileRiseMB) {
         $reasons += "the used part of the paging file rose $([math]::Round($pfRise)) MB in the window, over $MaxPagefileRiseMB MB: the PC is paging out"
     }
@@ -220,7 +226,7 @@ function Get-Verdict($samples, [string]$source, [DateTime]$end) {
     }
     $ok = -not $reasons.Count
     if ($ok) {
-        $reasons += "available stays $(& $g $afterGB) GB after a lane of $CostGB GB (line $LineGB), the paging file rose $(if ($null -eq $pfRise) { 'unread' } else { "$([math]::Round($pfRise)) MB" }) (limit $MaxPagefileRiseMB), queue at most $maxQueue of $Threads"
+        $reasons += "available stays $(& $g $afterGB) GB after a lane of $CostGB GB (line $LineGB), pages input at most $(& $g $sustIn.value)/s over $PagingSeconds s (limit $MaxPagesIn), the paging file rose $(if ($null -eq $pfRise) { 'unread' } else { "$([math]::Round($pfRise)) MB" }) (limit $MaxPagefileRiseMB), queue at most $maxQueue of $Threads"
     }
     [ordered]@{
         verdict = if ($ok) { 'launch' } else { 'hold' }
@@ -236,6 +242,7 @@ function Get-Verdict($samples, [string]$source, [DateTime]$end) {
         maxPagesInAt = $maxInAt
         pagesInSustained = & $g $sustIn.value
         pagesInSustainedAt = $sustIn.at
+        pagesInLimit = $MaxPagesIn
         pagingSeconds = $PagingSeconds
         maxPagesOutPerSec = & $g $maxOut
         pagesOutSustained = & $g $sustOut.value

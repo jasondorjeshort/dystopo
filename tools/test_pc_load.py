@@ -20,7 +20,7 @@ SCRIPT = os.path.join(HERE, "pc-load.ps1")
 PS = shutil.which("powershell") or shutil.which("powershell.exe")
 
 KEYS = ["verdict", "reasons", "costGB", "lineGB", "availableAfterGB", "window", "minAvailableGB", "minAvailableAt",
-        "maxPagesInPerSec", "maxPagesInAt", "pagesInSustained", "pagesInSustainedAt", "pagingSeconds",
+        "maxPagesInPerSec", "maxPagesInAt", "pagesInSustained", "pagesInSustainedAt", "pagesInLimit", "pagingSeconds",
         "maxPagesOutPerSec", "pagesOutSustained", "pagefileUsedGB", "pagefileRiseMB", "pagefileRiseLimitMB",
         "compressedRiseMB", "cpuPct", "queue", "minCommitHeadroomGB", "laneAddsGB"]
 T0 = datetime.datetime(2026, 12, 20, 6, 0, 0)
@@ -67,7 +67,7 @@ def main():
         assert set(d["cpuPct"].keys()) == {"avg", "max"} and d["queue"] == {"max": 0, "threads": 24}, d
         assert d["minAvailableGB"] == 19.5 and d["availableAfterGB"] == 14.5 and d["costGB"] == 5, d
         assert d["lineGB"] == 6 and len(d["reasons"]) == 1, d
-        assert d["pagingSeconds"] == 60 and d["compressedRiseMB"] == 0, d
+        assert d["pagesInLimit"] == 32000 and d["pagingSeconds"] == 60 and d["compressedRiseMB"] == 0, d
 
         # The window's minimum less the cost falls under the line: one dip to 10 GB holds a 5 GB lane.
         s = quiet()
@@ -78,21 +78,21 @@ def main():
         # ... and launches a 3 GB lane (10 - 3 = 7, over 6).
         assert gate(tmp, s, "-CostGB", "3")["verdict"] == "launch"
 
-        # Paging out holds, even with RAM to spare: the paging file's used part rising 300 MB in the window (the
-        # recording's one episode rose 528 MB in under two minutes).
-        s = quiet()
-        for i in range(90, 120):
-            s[i]["pagefileUsedMB"] = 512 + 10 * (i - 89)
-        d = gate(tmp, s, "-CostGB", "5")
-        assert d["verdict"] == "hold" and "paging out" in d["reasons"][0], d
-        assert d["pagefileRiseMB"] == 300 and d["pagefileUsedGB"] == 0.8 and d["pagefileRiseLimitMB"] == 256, d
-        # A quiet stretch's rise (the recording's: up to 100 MB in ten minutes) does not; nor does a fall.
+        # Paging out holds, even with RAM to spare: the paging file's used part rising 1,800 MB in the window (the
+        # recording's highest rise with no harm was about 720 MB in ten minutes).
         s = quiet()
         for i in range(60, 120):
-            s[i]["pagefileUsedMB"] = 612
+            s[i]["pagefileUsedMB"] = 512 + 30 * (i - 59)
+        d = gate(tmp, s, "-CostGB", "5")
+        assert d["verdict"] == "hold" and "paging out" in d["reasons"][0], d
+        assert d["pagefileRiseMB"] == 1800 and d["pagefileUsedGB"] == 2.3 and d["pagefileRiseLimitMB"] == 1536, d
+        # The recording's housekeeping does not: 720 MB in ten minutes; nor does a fall.
+        s = quiet()
+        for i in range(60, 120):
+            s[i]["pagefileUsedMB"] = 1232
         s[119]["pagefileUsedMB"] = 300
         d = gate(tmp, s, "-CostGB", "5")
-        assert d["verdict"] == "launch" and d["pagefileRiseMB"] == 100, d
+        assert d["verdict"] == "launch" and d["pagefileRiseMB"] == 720, d
         # What already sits in the paging file is no reason: 4 GB there, steady, launches.
         d = gate(tmp, quiet(), "-CostGB", "5")
         assert d["pagefileRiseMB"] == 0, d
@@ -108,8 +108,15 @@ def main():
         d = gate(tmp, s, "-CostGB", "5")
         assert d["verdict"] == "launch" and d["maxPagesOutPerSec"] == 22000, d
 
-        # Pages input are reported, not judged: two emulators booting read 9,000 to 52,000 pages a second for a minute
-        # with the paging file still (the recording's).
+        # Paging in for a minute over the limit holds.
+        s = quiet()
+        for i in range(90, 102):
+            s[i]["pagesIn"] = 40000.0
+        d = gate(tmp, s, "-CostGB", "5")
+        assert d["verdict"] == "hold" and "paging in" in d["reasons"][0], d
+        assert d["pagesInSustained"] == 40000 and d["pagesInSustainedAt"] == s[101]["t"], d
+        assert d["maxPagesInAt"] == s[90]["t"], d
+        # Two emulators booting do not: 9,000 to 52,000 pages input a second for a minute (the recording's).
         s = quiet()
         for i, v in enumerate([9100, 9400, 29500, 12700, 52000, 29800, 25600, 13100, 8800, 6400, 5500, 9000]):
             s[60 + i]["pagesIn"] = float(v)
@@ -126,7 +133,7 @@ def main():
         # Two reasons at once are both named.
         s = quiet()
         s[5]["availMB"] = 8000
-        s[6]["pagefileUsedMB"] = 1024
+        s[6]["pagefileUsedMB"] = 2560
         d = gate(tmp, s, "-CostGB", "5")
         assert d["verdict"] == "hold" and len(d["reasons"]) == 2, d
 
