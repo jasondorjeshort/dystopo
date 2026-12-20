@@ -138,11 +138,14 @@ class DriveRoutingTest {
         val car = found(bothSearches(g).route(0.0, 0.0, 0.0, 0.009, TravelMode.DRIVE))
         assertEquals(setOf(WayClass.TRUNK), car.metersByClass.keys)
         assertEquals(car.distanceM / 25.0, car.timeS, 1.0)
-        // Hikers and cyclists never use the trunk, even when it is all there is.
+        // Hikers and cyclists keep to the minor road straight across (T525: the trunk is open to them here, but costs more).
         assertEquals(setOf(WayClass.MINOR), found(bothSearches(g).route(0.0, 0.0, 0.0, 0.009, TravelMode.HIKE)).metersByClass.keys)
         assertEquals(setOf(WayClass.MINOR), found(bothSearches(g).route(0.0, 0.0, 0.0, 0.009, TravelMode.BIKE)).metersByClass.keys)
+        // T525: a trunk is all there is: open at the equator, closed in France (TrunkAccess; FootValleyRoadTest has more).
         val highwayOnly = graph(WayLine.of(trunk, 0.0 to 0.0, 0.0 to 0.009))
-        assertEquals(RouteFailure.NOT_CONNECTED, failed(bothSearches(highwayOnly).route(0.0, 0.0, 0.0, 0.009, TravelMode.HIKE)).reason)
+        assertEquals(setOf(WayClass.TRUNK), found(bothSearches(highwayOnly).route(0.0, 0.0, 0.0, 0.009, TravelMode.HIKE)).metersByClass.keys)
+        val frenchHighway = graph(WayLine.of(trunk, 46.0 to 3.0, 46.0 to 3.009))
+        assertEquals(RouteFailure.NOT_CONNECTED, failed(bothSearches(frenchHighway).route(46.0, 3.0, 46.0, 3.009, TravelMode.HIKE)).reason)
         // A 20 km/h limit on the minor road makes it slower still; untagged it is the class speed.
         val m = CostModel(TravelMode.DRIVE)
         assertEquals(40.0, m.speedKmh(g, (0 until g.edgeCount).first { g.wayClass(it) == WayClass.MINOR }))
