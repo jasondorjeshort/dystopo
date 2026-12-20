@@ -98,7 +98,8 @@ class SkyGroundTest {
         val bins = IntArray(r.bins) { it }
         val ref = SkyGround.reference(terrain(f, 6000.0), r, 6000.0, bins, classes { e, n -> if (lake(e, n)) GroundClass.LAKE else null })
         val a = SkyGround.agree(s, ref, bins, WebMercator.metersPerPixel(lat, zoom), 0.01)
-        assertTrue(a.share > 0.97, "agreement ${a.share}")
+        // The record's edges each sit up to one 2 percent step off the reference's (some 50 m of the lake's 800).
+        assertTrue(a.share > 0.93, "agreement ${a.share}")
         assertEquals(0, a.binsOff, "bins off: ${a.offBins}")
     }
 

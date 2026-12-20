@@ -658,8 +658,8 @@ object PanoramaRender {
 /**
  * T545 (ADR 0087 item 9): `panorama --water`'s numbers. The record ([io.github.jasondorjeshort.dystopo.dem.GroundRecord]) of
  * the view range's sweep at [recordStep]: rises per bin, bytes a place, the record's write against the sweep's time (the
- * sweep timed alone with the record and without, ten times each after two rounds of warming, alternating, the least of
- * each compared); the classes after the sweep
+ * sweep timed alone with the record and without, twenty times each after two rounds of warming, alternating; the least
+ * of each and the medians compared); the classes after the sweep
  * ([SkyGround.spans] over [TileClasses]): the lookup's ms, the tiles, the classes counted, the sea read as data and as no
  * data; the spans and the scene's build with them at the widest field of view; with `--reference`, the brute-force check
  * ([SkyGround.reference], every bin) and the water polygons in sight (a visible cell of the viewshed inside them) that no
@@ -696,7 +696,7 @@ object PanoramaWater {
         // The record's write: the view range's sweep alone, without and with the record.
         val plain = ArrayList<Double>()
         val kept = ArrayList<Double>()
-        repeat(12) { k ->
+        repeat(22) { k ->
             for (rec in if (k % 2 == 0) listOf(false, true) else listOf(true, false)) {
                 val t0 = System.nanoTime()
                 Horizon.sweep(terrain, lat, lon, recordStep, rangeM, eye, refine = !noRefine, record = rec)
@@ -740,6 +740,7 @@ object PanoramaWater {
             "recordWrite" to linkedMapOf(
                 "sweepMs" to r1(plainMs), "withRecordMs" to r1(keptMs), "overheadPercent" to r1((keptMs - plainMs) / plainMs * 100),
                 "medianMs" to linkedMapOf("sweep" to r1(plain.sorted()[plain.size / 2]), "withRecord" to r1(kept.sorted()[kept.size / 2])),
+                "medianOverheadPercent" to r1((kept.sorted()[kept.size / 2] - plain.sorted()[plain.size / 2]) / plain.sorted()[plain.size / 2] * 100),
             ),
             // The lookups and the merge: with the tiles' first reads and decoding inside, and without them (ADR 0087's 300 ms line).
             "lookupMs" to r1(spans.lookupMs), "lookupMsAfterRead" to r1(spans.lookupMs - classes.readMs - classes.decodeMs), "tiles" to tilesJson,

@@ -150,6 +150,9 @@ object SkyGround {
         for (bin in 0 until record.bins) {
             val n = record.rises(bin)
             val m = record.candidates(bin)
+            // The bin's direction in world units per metre (the record's x and y, without a sine and cosine a lookup).
+            val ux = sin(bin * 2 * PI / record.bins) * record.unitsPerM
+            val uy = -cos(bin * 2 * PI / record.bins) * record.unitsPerM
             var i = 0
             var j = 0
             var best = Double.NEGATIVE_INFINITY
@@ -175,7 +178,7 @@ object SkyGround {
                     i++
                     // Behind a candidate merged before it (rises among themselves only rise; two a float apart may tie).
                     if (t < best) { hidden++; continue }
-                    cls = classes.classAt(record.x(bin, s), record.y(bin, s), s)
+                    cls = classes.classAt(record.x0 + ux * s, record.y0 + uy * s, s)
                     if (cls == GroundClass.OCEAN) {
                         oceanRises++
                         if (abs(record.heightM(s, t)) <= SEA_LEVEL_TOLERANCE_M) oceanAt0++
@@ -185,7 +188,7 @@ object SkyGround {
                     t = record.candidateTangent(bin, j).toDouble()
                     j++
                     if (t <= best) { dropped++; continue }
-                    if (classes.classAt(record.x(bin, s), record.y(bin, s), s) != GroundClass.OCEAN) { dropped++; continue }
+                    if (classes.classAt(record.x0 + ux * s, record.y0 + uy * s, s) != GroundClass.OCEAN) { dropped++; continue }
                     cls = GroundClass.OCEAN
                     merged++
                     oceanCandidates++
@@ -220,10 +223,10 @@ object SkyGround {
 
     /**
      * The brute-force reference for [bins] of [record]: each bin marched again over [terrain] from the record's observer in
-     * steps of [growth] of the distance (at least one cell of the first layer), with no skipping, no crest climb and no
+     * steps of [growth] of the distance (at least an eighth of a cell of the first layer, from one cell out), with no skipping, no crest climb and no
      * early exit before the ground could no longer be seen; every sample with data above the running maximum is looked up
      * in [classes], and a sample without data counts as ground at 0 m (raising the maximum) only where [classes] says
-     * ocean. The same rule for spans as [spans]. Slow (some 9,000 samples a ray to 100 km); `devtool panorama --reference`.
+     * ocean. The same rule for spans as [spans]. Slow (some 5,000 samples a ray to 100 km); `devtool panorama --reference`.
      */
     fun reference(terrain: Terrain, record: GroundRecord, rangeM: Double, bins: IntArray, classes: Classes, growth: Double = REFERENCE_GROWTH): Spans {
         val started = TimeSource.Monotonic.markNow()
@@ -255,15 +258,23 @@ object SkyGround {
                 out += Span(bin, atan(lowT) / DEG, atan(highT) / DEG, c, firstD, lastD)
                 cur = null
             }
-            var s = mpp
+            // In steps down to an eighth of a cell (the crest climb's finest), so the reference is finer than the record near
+            // too; the ground nearer than the sweep's first sample (one cell) only raises the maximum: it is land to both.
+            val minStep = mpp / 8
+            var s = minStep
             while (s <= rangeM) {
                 val drop = Horizon.dropM(s, record.k)
                 if ((top - drop) / s <= best) break
                 val v = terrain.sample(gx + east * s / mpp, gy - north * s / mpp, s / mpp)
                 if (v == Terrain.OUTSIDE) break
-                val step = max(mpp, s * growth)
+                val step = max(minStep, s * growth)
                 val nan = v.isNaN()
                 val t = ((if (nan) 0.0 else v) - drop - record.eyeM) / s
+                if (s < mpp * 0.999) {
+                    if (!nan && t > best) best = t
+                    s += max(minStep, s * growth)
+                    continue
+                }
                 if (t > best) {
                     val cls = classes.classAt(record.x(bin, s), record.y(bin, s), s)
                     if (nan && cls != GroundClass.OCEAN) { s += step; continue }
@@ -408,6 +419,10 @@ class TileClasses(
 
     private val cache = HashMap<Long, Tile?>()
 
+    // The last tile looked up (a ray's rises mostly fall in one tile after another).
+    private var lastKey = -1L
+    private var lastTile: Tile? = null
+
     /** Tiles read with data, tiles asked for that the source did not have, their bytes, the reads' ms and the decoding's ms. */
     var tilesRead = 0
         private set
@@ -465,7 +480,14 @@ class TileClasses(
 
     private fun tile(z: Int, x: Int, y: Int): Tile? {
         val key = (z.toLong() shl 50) or (x.toLong() shl 25) or y.toLong()
-        if (cache.containsKey(key)) return cache[key]
+        if (key == lastKey) return lastTile
+        val t = if (cache.containsKey(key)) cache[key] else load(z, x, y, key)
+        lastKey = key
+        lastTile = t
+        return t
+    }
+
+    private fun load(z: Int, x: Int, y: Int, key: Long): Tile? {
         val read = TimeSource.Monotonic.markNow()
         val bytes = tiles(z, x, y)
         readMs += read.elapsedNow().inWholeMicroseconds / 1000.0
@@ -525,7 +547,7 @@ class TileClasses(
                 }
             }
             // Rows of the box, each listing the edges that reach into it: a point's even-odd count reads only its row.
-            val bands = (edgeCount / 8).coerceIn(1, 256)
+            val bands = (edgeCount / 8).coerceIn(1, 1024)
             val span = maxY - minY + 1e-9
             val counts = IntArray(bands + 1)
             fun rows(k: Int): IntRange {

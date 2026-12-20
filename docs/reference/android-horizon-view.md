@@ -572,3 +572,31 @@ Code: `shared/.../horizon/HorizonFlights.kt` (pure: the sky position, the terrai
 ## The satellites (T307)
 
 T307 built this as the GPS view; T308 made it the Horizon view's Satellites layer (`app/gnss/`; the verdict and the summary are `shared/.../gnss/GnssHealth.kt`). Its section of the scrolling area, top to bottom: the heading "Satellites" with its menu, the summary (satellites used of in view, the four best C/N0 and their mean, the systems, the band line "L1 + L5" or "L1 only" from the carrier frequencies, accuracy, fix age, height from the GPS and from the map, speed, course, time to first fix, the fix's time); "Check my GPS" and its verdict; the legend with the ramp in dB-Hz; the satellites heard, used first then by signal (two lines each above font scale 1.3). The layout, the setting and the verdict's figures come from the two surveys in the idea of 2026-11-19 (the idea file was deleted with T307; its text is in git). While the view is open with Satellites on, and only while the activity is started, it holds the GNSS (`Gnss.hold`): a `GnssStatus.Callback` and its own GPS listener on the recorder's looper, both removed when the last holder lets go; "Follow the phone" runs the app's one compass (`Heading.setGnssWanted`). Time to first fix is the app's own: from the first `MapController.startDeviceLocation` of the process to its first GPS fix. The terrain's horizon is `Horizon.sweep` at the position (1 degree bearings, eye height 1.7 m) over T340's merged read (above), on a thread of its own, kept until the position moves 100 m; at Paradise it took 0.5 to 2.3 s on a quiet emulator and 129 s once on one just booted under the map's first tiles; with no elevation data the plot has no band and the line says why. "Check my GPS" reads the status once a second for 120 s, stops with a message if the position moves more than 20 m, and judges: healthy (T4, the mean of the four strongest of the best system above the terrain, at least 35 dB-Hz, and at least 4 used), "May be a hardware fault" (T4 under 25, nothing above the terrain over 30, at least 8 heard above it), else weak signal; satellites behind the terrain (under its angle plus 2 degrees) never count against the phone; the first fix is shown, not judged. The fault verdict's 25 is uncalibrated. The menu's "Reset assistance data" asks first, then `sendExtraCommand` (`delete_aiding_data`, time and orbit injection; `ACCESS_LOCATION_EXTRA_COMMANDS`) and says whether the phone took it. The last check rides in Send diagnostics (`diagnostic-dump.md`, section `gnss`). On the plot each satellite is a shape per system filled on a colour-blind-safe C/N0 ramp, a thick outline when used in the fix, the number beside it, a ring when heard on a second band. Routes: `GET|POST /gnss`, `/gnss/ui`, `/gnss/check`, `/gnss/reset` (`android-debug-routes.md`).
+
+## Water: the record of the visible ground (T545)
+
+ADR 0087's shared half; nothing on the phone yet (the drawing, the debug routes and the `water` reports are T546's, the
+setting T548's). Code: `shared/.../dem/Horizon.kt` (`GroundRecord`), `shared/.../horizon/SkyGround.kt`,
+`LayeredSkyline.sweep(record =)`, `PanoramaScene.build(ground =)`; measured with `devtool panorama --water`
+(`docs/reference/devtool-commands.md`).
+
+- **The record.** `Horizon.sweep(record = true)` keeps, per bin, each rise of the ray's running maximum (distance and
+  tangent, two floats; a crest climb inserted at its own distance, the rises it hides dropped) and, apart, the samples
+  without data whose ground at 0 m would have been seen (the sea beyond the tiles). Off by default; the profile is bit for
+  bit the same either way. The Panorama asks for it on the view range's sweep only, at 0.5 degree (1 degree where that is
+  the finest); the Horizon view will ask on its one 1 degree sweep at its own height (T546). At most 720 bins times about
+  310 rises times 8 bytes, 1.8 MB a place (1.78 MB measured from 2,000 m over `flevoland`).
+- **Classes after the sweep.** Once the names tiles are read, each rise is looked up in the `water` polygons of those tiles
+  at the names read's zoom for its distance (`TileClasses`: z12 to about 27 km, z11 to about 53 km, then the coarsest,
+  `Viewshed.peakBandM`); ocean, lake, river and pond are water, `intermittent` water and unknown classes land. A no-data
+  sample under an ocean polygon joins as a rise at 0 m; elsewhere it stays no data. `landcover` (wood, wetland, rock,
+  glacier) only under the debug switch `classes=all`. Toggling a class or a late tile needs no new sweep.
+- **Spans.** Consecutive rises of one class make a span (bin, angles from the rise before to its last rise, class, first
+  and last distance); `PanoramaScene` projects each into a quad with the layer it is drawn after (the nearest range at or
+  past its first distance). The colours are data (`SkyGround.TABLE`): the map style's fills (`DefaultOsmStyle`: water
+  `#a5cbe9`, wood `#7fb069` at 0.30, wetland `#8fc1b5` at 0.35, rock `#d9d4cc` at 0.25, glacier `#eef6ff` at 0.65), held
+  to the style by `SkyGroundTest`.
+- **Known limits.** Water narrower than a step (2 percent of the distance) is hit or missed bin by bin: of the water
+  polygons in sight within 30 km, no span touched 61 to 86 percent at the public places measured (mostly under 600 m
+  wide): ADR 0087's trigger for "any water since the sample before" (a few percent) is passed. The ground nearer than the first sample (one
+  cell) is land.
