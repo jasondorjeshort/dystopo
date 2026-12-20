@@ -52,18 +52,24 @@ enum class TravelMode(val label: String, val display: String) {
  * Edge cost for one [mode], in "equivalent flat metres":
  * `length x class weight x surface weight x difficulty weight + slope penalty`.
  *
- * Hike: paths and footways 1.0, tracks, bridleways and steps 1.1, cycleways 1.2, service roads 1.4,
- * minor roads 1.6, tertiary 2.5, secondary 4, primary 6; surface does not matter; SAC grades from
- * demanding mountain hiking up cost 1.2, 1.6, 2.5, 4; informal 1.3 and poorly visible trails 1.5.
- * Slope: each metre of ascent costs 8 m (Naismith: 600 m of climb is an hour, like 5 km on the flat),
- * plus extra on average grades over 25 % up and 15 % down.
+ * Hike (T525, the bike-weights survey and the owner's Plan of 2026-12-14): paths and footways 1.0, tracks,
+ * bridleways and steps 1.1, cycleways 1.2, minor roads 1.2, service roads and tertiary 1.3, secondary 1.45, primary
+ * 1.6, trunk 1.8; surface does not matter; SAC grades from demanding mountain hiking up cost 1.2, 1.6, 2.5, 4; informal
+ * 1.3 and poorly visible trails 1.5. Slope: each metre of ascent costs 8 m (Naismith: 600 m of climb is an hour, like
+ * 5 km on the flat), plus extra on average grades over 25 % up and 15 % down. (Before T525: minor 1.6, service 1.4,
+ * tertiary 2.5, secondary 4, primary 6, trunk closed.)
  *
- * Bike: cycleways 0.9, minor roads 1.0, tracks and service roads 1.1, tertiary 1.2, secondary 1.6,
- * primary 2.5, paths 1.6, bridleways 1.8, footways 2.0, steps 25; unpaved 1.3; SAC 2 and up 1.5, 3 up 3,
- * 4 up 10. Slope: 12 m per metre of ascent, plus extra over 8 % up and 12 % down.
+ * Bike (T525): cycleways 0.9, minor roads 1.0, tertiary 1.05, tracks and service roads 1.1, secondary 1.15, trunk
+ * 1.15, primary 1.3, paths 1.6, bridleways 1.8, footways 2.0, steps 25; unpaved 1.3; SAC 2 and up 1.5, 3 up 3, 4 up
+ * 10. Slope: 12 m per metre of ascent, plus extra over 8 % up and 12 % down. (Before T525: tertiary 1.2, secondary
+ * 1.6, primary 2.5, trunk closed.)
  *
- * Private access costs 5x in both modes (passable, but only when nothing else goes). Trunks and
- * motorways (in the graph since T73) are closed to both. Hike and bike ignore one-ways and motor access.
+ * The class weights are one table per mode ([classWeight]), the open-country value of each class, so a setting can
+ * scale each class's excess over 1.0 in one place (T526). Motorways are closed to hike and bike; trunk roads are open
+ * except where their country's default closes them to bikes and walkers ([TrunkAccess], read per edge at its `from`
+ * node by [weight]); hike and bike close exactly the same edges, so both read the foot component labels
+ * ([RoutingGraph.footComponent]). Private access costs 5x in both modes (passable, but only when nothing else goes).
+ * Hike and bike ignore one-ways and motor access.
  *
  * Drive (T73): travel time, as metres at [DRIVE_REF_KMH]: `length x DRIVE_REF_KMH / speed`, with the
  * edge's tagged `maxspeed` (clamped to 5..[DRIVE_REF_KMH]) or the class speed ([driveSpeedKmh]:
@@ -97,8 +103,8 @@ class CostModel(
     /** T284: the car whose fuel [DriveMetric.FUEL] costs and [fuelJ] reports. */
     val fuel: FuelModel = FuelModel.DEFAULT,
     /**
-     * T480: the mode's closures lifted ([Avoided]): for hike and bike trunk roads and motorways cost [LIFTED_WEIGHT] (an
-     * ordinary open road), for a drive the lines closed to cars by their access tag ([WayAttrs.MOTOR_NO]) cost as their
+     * T480: the mode's closures lifted ([Avoided]): for hike and bike motorways and the trunk roads of a closed country
+     * (T525, [trunkClosed]) cost [LIFTED_WEIGHT] (an ordinary open road), for a drive the lines closed to cars by their access tag ([WayAttrs.MOTOR_NO]) cost as their
      * class; nothing else changes. [closedHere] says which edges the mode's own model closes.
      */
     val lift: Boolean = false,
@@ -115,27 +121,38 @@ class CostModel(
             WayClass.PATH, WayClass.FOOTWAY -> 1.0
             WayClass.TRACK, WayClass.BRIDLEWAY, WayClass.STEPS -> 1.1
             WayClass.CYCLEWAY -> 1.2
-            WayClass.SERVICE -> 1.4
-            WayClass.MINOR -> 1.6
-            WayClass.TERTIARY -> 2.5
-            WayClass.SECONDARY -> 4.0
-            WayClass.PRIMARY -> 6.0
-            WayClass.TRUNK, WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
+            WayClass.MINOR -> 1.2
+            WayClass.SERVICE -> 1.3
+            WayClass.TERTIARY -> 1.3
+            WayClass.SECONDARY -> 1.45
+            WayClass.PRIMARY -> 1.6
+            WayClass.TRUNK -> 1.8 // T525: open, except in a closed country ([weight], [TrunkAccess])
+            WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
         }
         TravelMode.BIKE -> when (c) {
             WayClass.CYCLEWAY -> 0.9
             WayClass.MINOR -> 1.0
+            WayClass.TERTIARY -> 1.05
             WayClass.TRACK, WayClass.SERVICE -> 1.1
-            WayClass.TERTIARY -> 1.2
-            WayClass.SECONDARY -> 1.6
-            WayClass.PRIMARY -> 2.5
+            WayClass.SECONDARY -> 1.15
+            WayClass.TRUNK -> 1.15 // T525: open, except in a closed country ([weight], [TrunkAccess])
+            WayClass.PRIMARY -> 1.3
             WayClass.PATH -> 1.6
             WayClass.BRIDLEWAY -> 1.8
             WayClass.FOOTWAY -> 2.0
             WayClass.STEPS -> 25.0
-            WayClass.TRUNK, WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
+            WayClass.MOTORWAY -> if (lift) LIFTED_WEIGHT else Double.POSITIVE_INFINITY
         }
     }
+
+    /**
+     * T525: whether edge [e] of [g] is a trunk road closed to this hike or bike model by its country's default
+     * ([TrunkAccess], at the edge's `from` node, so the search, the builder's component labels and [closedHere] agree on
+     * each edge); false for every other edge and for a drive.
+     */
+    fun trunkClosed(g: RoutingGraph, e: Int): Boolean =
+        mode != TravelMode.DRIVE && g.wayClass(e) == WayClass.TRUNK &&
+            g.edgeFrom[e].let { n -> TrunkAccess.closedAt(g.nodeLat[n] / 1e6, g.nodeLon[n] / 1e6) }
 
     fun surfaceWeight(s: Surface): Double = when {
         s != Surface.UNPAVED -> 1.0
@@ -176,18 +193,24 @@ class CostModel(
             val cls = g.wayClass(e)
             if (driveSpeedKmh(cls) <= 0) return Double.POSITIVE_INFINITY
             DRIVE_REF_KMH / speedKmh(g, e)
+        } else if (trunkClosed(g, e)) {
+            if (lift) LIFTED_WEIGHT else return Double.POSITIVE_INFINITY
         } else classWeight(g.wayClass(e))
         return c * surfaceWeight(g.surface(e)) * sacWeight(g.sac(e)) * flagWeight(g.flags(e))
     }
 
     /**
-     * T480: why the mode's own model (not lifted) closes edge [e] by a closure [lift] lifts: `trunk` or `motorway` on hike
-     * and bike, `closed-to-cars` on a drive; null when the edge is not closed that way (open, or closed by its class on a
-     * drive, which [lift] keeps closed).
+     * T480: why the mode's own model (not lifted) closes edge [e] by a closure [lift] lifts: `motorway` on hike and bike,
+     * `trunk` there only in a closed country (T525, [trunkClosed]), `closed-to-cars` on a drive; null when the edge is not
+     * closed that way (open, or closed by its class on a drive, which [lift] keeps closed).
      */
     fun closedHere(g: RoutingGraph, e: Int): String? = when (mode) {
         TravelMode.DRIVE -> if (g.flags(e) and WayAttrs.MOTOR_NO != 0 && driveSpeedKmh(g.wayClass(e)) > 0) CLOSED_TO_CARS else null
-        else -> when (g.wayClass(e)) { WayClass.TRUNK -> "trunk"; WayClass.MOTORWAY -> "motorway"; else -> null }
+        else -> when (g.wayClass(e)) {
+            WayClass.TRUNK -> if (trunkClosed(g, e)) "trunk" else null
+            WayClass.MOTORWAY -> "motorway"
+            else -> null
+        }
     }
 
     /** Whether this mode may use edge [e] at all (in some direction): a finite [weight]. */
