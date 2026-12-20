@@ -381,6 +381,12 @@ spans); `sky-water`'s frames viewed. **Checks:** the implementer saves the hidde
 {"checks":[{"name":"hidden-lake","run":["python","-I","-c","import json;s=json.load(open(r'{out}/T547-hidden.json'))['water']['spans'];print(json.dumps({'ok':(len(s) if isinstance(s,list) else s)==0}))"],"path":"ok","equals":true}]}
 ```
 
+### T549. Things to test this release reach the owner: `docs/operator/`, the notes' `to-test` block, the push (the owner, 2026-12-19; built beside wave 59, tied to none of its lanes)
+**Goal:** the handoff's For the owner section was never seen, so a phone test (T527's crash fix) had no way to the owner. Adopt the base's `docs/operator/` with a test-on-the-phone entry kind (`Do:`, `Expect:`, `Release:`); the coordinator files one at a merge that needs a real phone (`wave` skill, Merge sequence); `tools/release-notes.py` writes the due entries into a `to-test` block at the top of the notes (none when there are none; the release deletes no entry); after publishing, the coordinator's `PushNotification` (version, the test items, the link), with GitHub's Releases watch as the push that always arrives. No in-app card (deferred until there are outside testers).
+**Owns:** `docs/operator/**`, `.claude/project/where-things-live.md`, `CLAUDE.md` (the Where things live clause), ADR 0038's departure table, `.claude/skills/release/**`, `tools/release-notes.py`, `tools/test_release_notes.py`, `docs/reference/release-realism.md` (the notes paragraph and the notification line), `.claude/skills/wave/SKILL.md` (Merge sequence step 6).
+**Done when:** `node .claude/hooks/queue-list.js operator --check` exits 0 and lists the seed entry; the notes script renders a draft with a `to-test` block from a sample entry and without one from an empty queue, and `--check` passes on each finished; `node .claude/hooks/test-hooks.js` green; `node .claude/hooks/policy.js --claude-check` passes; `./gradlew check --no-daemon` green.
+**Checks:** `{"checks":[{"name":"operator-queue","run":["node",".claude/hooks/queue-list.js","operator","--check"],"exit":0},{"name":"release-notes","run":["python","-I","tools/test_release_notes.py"],"exit":0}]}`
+
 ## Queued for later waves (unnumbered, by priority; not launched)
 
 The owner, 2026-12-07, when wave 56 became a second map-focused release: "Pushing back the settings redesign is fine but it remains high priority"; the fire map plan "we can just have it as an unnumbered future medium-high priority for a wave". Each entry is re-read against `main` before its wave launches.

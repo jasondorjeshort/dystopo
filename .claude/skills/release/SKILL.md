@@ -49,9 +49,11 @@ for the CHANGELOG push of step 1 and sets it again on that commit before tagging
      changes.json>] --out <notes.md>` (`JAVA_HOME` set). It reads the draft's assets and `SHA256SUMS.txt` through
      `gh` (a checksum that disagrees with an asset's digest exits 3), the sheet's counts from `summary.json`
      `changes` or `--changes` (a sheet rebuilt without some pairs), the CHANGELOG section and the previous
-     release's notes, and writes the opening's fixed sentences, Install on a phone, Files, Checksums and licences
+     release's notes, and the open test entries of `docs/operator/` (T549), and writes the opening's fixed sentences, Install on a phone, Files, Checksums and licences
      and the certificate line whole. It runs `PrivacyCheck` on its output and exits 1 on a hit.
-   - Write the two marked blocks: `what-changed` (the opening's last sentences, then "What changed": keep the
+   - Write the marked blocks: `to-test` (T549; only when an open "Test on the phone:" entry of `docs/operator/` is
+     due by this tag, and then at the very top: cut its prefilled lines to one to three, each "do X, expect Y" in a
+     phone user's words; the entries stay until the owner reports, the release deletes none), `what-changed` (the opening's last sentences, then "What changed": keep the
      sheet's line with its link and counts, or the no-sheet line, add what the sheet shows, rewrite the CHANGELOG
      items for a phone user; `hint:` comments name the sweep's red, retried and left-out parts) and `known-limits`
      (the previous notes' limits carried with "Still from <prev>:": strike what landed, add this build's, fill in
@@ -79,7 +81,13 @@ for the CHANGELOG push of step 1 and sets it again on that commit before tagging
    reported, not blocking).
 6. Only then `gh release edit <tag> --notes-file <notes> --prerelease --draft=false`, and confirm from
    the remote (`gh release view <tag>`).
-7. Record the release in the planning log and the README status line.
+7. The push (T549): once step 6's read shows the release published, the coordinator itself (the main session,
+   never an agent) calls `PushNotification` with one line under 200 characters and no markdown: the version, the
+   one or two `to-test` items shortened, and the release link (`https://github.com/jasondorjeshort/dystopo/releases/tag/<tag>`).
+   It reaches the phone only while Remote Control is connected and is skipped when the owner is at the terminal; the
+   push that always arrives is GitHub's own release notification (`docs/reference/release-realism.md`, The release
+   notification).
+8. Record the release in the planning log and the README status line.
 
 A draft that is superseded before publishing is deleted together with its tag.
 
@@ -103,7 +111,7 @@ locally:
    tour sheet among the assets (T111): the notes link the repository's
    `docs/images/android-tour-sheet.png`, as the workflow's notes template does.
 4. `gh release create <tag> --draft --prerelease --verify-tag --notes-file <notes> out/release/*`, then
-   verify from the draft and publish as usual (steps 3 to 7).
+   verify from the draft and publish as usual (steps 3 to 8).
 5. Delete the worktree afterwards (`git-guard` refuses `git worktree remove --force`: delete the directory,
    then `git worktree prune`).
 

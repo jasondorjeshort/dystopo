@@ -222,7 +222,11 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    T154: the board's last task works whether or not the file ends in a blank line, `tools/test_merge_log.py`); the entry starts `**YYYY-MM-DD: Tnn merged: <title>.**` (the bold date is what the changelog step keys on: wave 22's entries began with a dash and the tool silently wrote no changelog line, fixed by hand at the close) and carries the report's
    measurements and findings, describing any personal area generically. Commit to `main` and push with
    `bash tools/push-verified.sh`; report the VERIFIED line.
-6. Rewrite the handoff when Now or Next changed (`handoff` skill).
+6. When the merged change needs the owner's test on a real phone (a crash fix no emulator reproduces, a flow only
+   a person can judge), write its entry in `docs/operator/` (its README, Test on the phone: the opening bold line, then
+   `Do:`, `Expect:` and `Release:` the coming alpha; T549), in step 5's commit or one of its own pushed the same way.
+   The release notes' `to-test` block reads it (`release` skill, step 4); it stays until the owner reports.
+7. Rewrite the handoff when Now or Next changed (`handoff` skill).
 
 ## A hold on main
 
