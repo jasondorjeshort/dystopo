@@ -398,6 +398,25 @@ spans); `sky-water`'s frames viewed. **Checks:** the implementer saves the hidde
 {"checks":[{"name":"hidden-lake","run":["python","-I","-c","import json;s=json.load(open(r'{out}/T547-hidden.json'))['water']['spans'];print(json.dumps({'ok':(len(s) if isinstance(s,list) else s)==0}))"],"path":"ok","equals":true}]}
 ```
 
+### T551. Water only where it is seen: the narrow-water lookup and ocean on rock (from T547's report; before the release)
+**Goal:** two false-water cases on `main` since T546, found by T547: (1) the "water since the sample before" lookup
+(`SkyGround.spans(along=)`, `TileClasses.waterIn`) marks water on ground no ray sees: from the Moraine Lake area at
+15 km range, 11 spans with nothing in sight, 10 from the lookup (1 with `--no-along`); (2) at `cannon-beach` blue
+columns climb Haystack Rock, a rise far above 0 m classed as ocean where the ocean polygon covers the rock. Fix both so
+water is drawn only where ADR 0087 says (visible ground): the lookup reads only the stretch of a rise the ray can see
+(the coordinator's reading of ADR 0087's Deferred item; the implementer states the rule), and an ocean rise counts only
+within a few metres of 0 m (the tolerance stated, from the DEM's sea samples). Water is on by default in v0.1.59, so this
+ships with it (the coordinator, 2026-12-20).
+**Owns:** `shared/.../horizon/SkyGround.kt`, `SkyGroundTest`; `PanoramaCommand.kt` only for a JSON field the check needs;
+`docs/reference/android-horizon-view.md` (its water section, after T547's edit).
+**Done when:** tests for both cases (a lake behind a ridge between two samples gives no span; an ocean polygon over a
+stack gives no span above the tolerance); `devtool panorama --water --reference` JSON at the Moraine Lake 15 km case
+(at most the `--no-along` count), `cannon-beach` (no ocean span on the stack, the PNG viewed), and `untouchedTo30km` at
+`fiordland`, `table-mountain`, `rainier` and `niederhorn` against T546's and T547's figures; `./gradlew check` green.
+**Interacts with:** T546 (merged; the lookup), T547 (the viewpoints, `android-horizon-view.md`).
+**Checks:** `{"checks":[{"name":"ground-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*SkyGroundTest*","--no-daemon"],"exit":0,"timeout":2400}]}`
+Size 0.6, Opus; one Sonnet verifier (PNGs by eye, no emulator: shared and devtool only).
+
 ### T549. Things to test this release reach the owner: `docs/operator/`, the notes' `to-test` block, the push (the owner, 2026-12-19; built beside wave 59, tied to none of its lanes)
 **Goal:** the handoff's For the owner section was never seen, so a phone test (T527's crash fix) had no way to the owner. Adopt the base's `docs/operator/` with a test-on-the-phone entry kind (`Do:`, `Expect:`, `Release:`); the coordinator files one at a merge that needs a real phone (`wave` skill, Merge sequence); `tools/release-notes.py` writes the due entries into a `to-test` block at the top of the notes (none when there are none; the release deletes no entry); after publishing, the coordinator's `PushNotification` (version, the test items, the link), with GitHub's Releases watch as the push that always arrives. No in-app card (deferred until there are outside testers).
 **Owns:** `docs/operator/**`, `.claude/project/where-things-live.md`, `CLAUDE.md` (the Where things live clause), ADR 0038's departure table, `.claude/skills/release/**`, `tools/release-notes.py`, `tools/test_release_notes.py`, `docs/reference/release-realism.md` (the notes paragraph and the notification line), `.claude/skills/wave/SKILL.md` (Merge sequence step 6).
