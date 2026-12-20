@@ -213,6 +213,31 @@
       "bbox": [-114.05, 48.45, -113.75, 48.92],
       "description": "Glacier National Park, MT, USA, south of the glacier-waterton box: the device tour's offline step views it (tools/android-tour.txt, @offline). For the place sidecars of sweep frames (T295); no expectedElevation, so the world tour leaves it out.",
       "tags": ["sweep-view"]
+    },
+    "lake-louise": {
+      "bbox": [-116.2322, 51.4068, -116.2022, 51.4268],
+      "description": "Lake Louise, Banff National Park, AB, Canada: the centre is a viewpoint on the east lakeshore by the hotel, a few metres above the lake (DEM 1,737 to 1,743 m, the lake 1,734 m). Water in the sky views (T547, ADR 0087): devtool panorama --area lake-louise --peaks-online --water --reference shows the lake below the level toward Mount Victoria, and Moraine Lake, 11 km away behind the ridge, gets no span. No expectedElevation, so the world tour leaves it out.",
+      "tags": ["sky-water"]
+    },
+    "moraine-lake-hidden": {
+      "bbox": [-116.1940, 51.3200, -116.1640, 51.3400],
+      "description": "Moraine Lake, Banff National Park, AB, Canada, the negative case: the centre is on the road below the Rockpile, the moraine that dams the lake (DEM 1,846 to 1,849 m, about the lake's level; the Rockpile rises to 1,893 m between). The lake, under 1 km away, is out of sight, and devtool panorama --area moraine-lake-hidden --peaks-online --water finds no water span (T547). No expectedElevation, so the world tour leaves it out.",
+      "tags": ["sky-water"]
+    },
+    "niederhorn": {
+      "bbox": [7.7586, 46.7006, 7.7886, 46.7206],
+      "description": "Niederhorn, Bernese Oberland, Switzerland: the centre is the summit (DEM 1,940 to 1,951 m), above Lake Thun. Water in the sky views (T547): Lake Thun from 5 km below the near ridge, rivers and lakes to 94 km. No expectedElevation, so the world tour leaves it out.",
+      "tags": ["sky-water"]
+    },
+    "cannon-beach": {
+      "bbox": [-123.9800, 45.8750, -123.9500, 45.8950],
+      "description": "Cannon Beach, OR, USA, an ocean coast at sea level: the centre is on the beach north-east of Haystack Rock (DEM 1 to 2 m). Water in the sky views (T547): the Pacific from 0.1 km to the sea horizon at 13 km, every sea sample as data at 0 m. No expectedElevation, so the world tour leaves it out.",
+      "tags": ["sky-water"]
+    },
+    "crown-point": {
+      "bbox": [-122.2594, 45.5297, -122.2294, 45.5497],
+      "description": "Crown Point (Vista House), Columbia River Gorge, OR, USA: the centre is the viewpoint about 220 m above the Columbia (DEM 217 to 225 m). Water in the sky views (T547): the wide river from 0.7 km up the gorge to 49 km. No expectedElevation, so the world tour leaves it out.",
+      "tags": ["sky-water"]
     }
   }
 }
