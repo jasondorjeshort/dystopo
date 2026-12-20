@@ -25,6 +25,7 @@ import io.github.jasondorjeshort.dystopo.routing.GraphTileCache
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
 import io.github.jasondorjeshort.dystopo.routing.GraphTiler
 import io.github.jasondorjeshort.dystopo.routing.DrivePreference
+import io.github.jasondorjeshort.dystopo.routing.BusyRoads
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.OverlayCellFile
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
@@ -83,6 +84,9 @@ import java.util.concurrent.atomic.AtomicLong
  *   priced with turns); an older file is refused and rebuilt by the warm-up. T284 (ADR 0063): `prefer=fuel` plans least
  *   fuel; a drive's reply adds `prefer`, `metric` and `fuelIndex` and each `searches` entry `metric`, `cost` and
  *   `fuelIndex`; the first fuel request queues the fuel warm-up into `<vector archive>-overlay-fuel.idx` (docs/SERVER.md).
+ *   T526: `busy=avoid|balanced|prefer` (the phone's Busy roads; default balanced, an unknown value reads as balanced): how a
+ *   hike or bike route weighs busy roads ([BusyRoads]: Avoid doubles each class's excess weight over 1.0, Prefer halves
+ *   it); a hike or bike reply adds `busy`, the level it was planned under. Drives and crow ignore it.
  * - `POST /route/edit` with JSON `{"path": "<encoded>", "op": "move|insert|add|remove|mode|reroute|show",
  *   "index": i, "lat": .., "lon": .., "mode": "bike", "pack": "<name>"}`: T60's editor operations
  *   (move and remove reroute only the legs next to the via point; add goes into the leg it lies
@@ -142,7 +146,7 @@ object RouteRoutes {
                 if (it.size > MAX_BODY) return reply(ex, 413, mapOf("error" to "body larger than $MAX_BODY bytes"))
             }.decodeToString()
             when {
-                path == "/route" && method == "GET" -> 200 to p.plan(points(q), q["mode"] ?: "hike", q["pack"], snapOf(q["snap"]), overlay = q["overlay"] != "0", turns = driveTurnsOf(q), metric = driveMetricOf(q))
+                path == "/route" && method == "GET" -> 200 to p.plan(points(q), q["mode"] ?: "hike", q["pack"], snapOf(q["snap"]), overlay = q["overlay"] != "0", turns = driveTurnsOf(q), metric = driveMetricOf(q), busy = BusyRoads.read(q["busy"])) // T526: busy=
                 path == "/route/edit" && method == "POST" -> 200 to p.edit(MiniJson.parseObject(text.ifBlank { throw IllegalArgumentException("POST a JSON body") }))
                 path == "/route/gpx" && method == "POST" -> {
                     val gpx = p.gpx(MiniJson.parseObject(text.ifBlank { throw IllegalArgumentException("POST a JSON body") }))
@@ -439,6 +443,8 @@ class RoutePlanner(val outDir: File, private val elevation: ElevationSampler? = 
         pack: Pack?, points: List<Pair<Double, Double>>, snapM: Double, overlay: Boolean = true, turns: Boolean = true,
         /** T284: least fuel for a `prefer=fuel` plan; the editor operations plan least time. */
         metric: DriveMetric = DriveMetric.TIME,
+        /** T526: Busy roads for a hike or bike plan (`busy=`); the editor operations plan balanced. */
+        busy: BusyRoads = BusyRoads.DEFAULT,
     ): Triple<RouteEditor, Map<String, Any?>?, Pack?> {
         val used = packsNear(pack, points)
         val opened = used.map { p -> p to runCatching { graph(p) } }
@@ -449,7 +455,7 @@ class RoutePlanner(val outDir: File, private val elevation: ElevationSampler? = 
         // T284: the first fuel request queues each pack's fuel warm-up (level 1, level 2, the file) in the background.
         if (metric != DriveMetric.TIME && overlay) for ((p, r) in ok) warm(p, r.first, metric)
         val legs = java.util.Collections.synchronizedList(ArrayList<Map<String, Any?>>())
-        val router = MeasuredRouter(TileRouter(TiledGraph(ok.map { it.second.first }, tileCache), if (overlay) driveOverlay else null, driveTurns = turns, metric = metric), legs)
+        val router = MeasuredRouter(TileRouter(TiledGraph(ok.map { it.second.first }, tileCache), if (overlay) driveOverlay else null, driveTurns = turns, metric = metric, busy = busy), legs)
         val info = ok.firstOrNull { it.first === pack }?.second?.second ?: ok.first().second.second
         // T77: `searches` fills in as the editor routes: one entry per leg searched (ms, tiles, overlay tiles, nodes).
         val all = info + ("graphs" to ok.map { (p, r) -> linkedMapOf("pack" to p.name, "action" to r.second["action"]) }) + ("searches" to legs)
@@ -476,20 +482,22 @@ class RoutePlanner(val outDir: File, private val elevation: ElevationSampler? = 
     /**
      * A new route through [points] in [mode] (T60's `RouteEditor.create`); T281: [turns] false plans a drive on the node
      * search. T284: [metric] fuel plans it for least fuel; a drive's reply adds `prefer` and `metric` (what it was planned
-     * for) and `fuelIndex` (the sum of its legs' fuel in the model's joules; null when no leg was routed).
+     * for) and `fuelIndex` (the sum of its legs' fuel in the model's joules; null when no leg was routed). T526: [busy] weighs
+     * busy roads on a hike or bike plan, whose reply adds `busy`.
      */
     fun plan(
         points: List<Pair<Double, Double>>, mode: String, packName: String? = null, snapM: Double = Router.DEFAULT_SNAP_M, overlay: Boolean = true,
-        turns: Boolean = true, metric: DriveMetric = DriveMetric.TIME,
+        turns: Boolean = true, metric: DriveMetric = DriveMetric.TIME, busy: BusyRoads = BusyRoads.DEFAULT,
     ): Map<String, Any?> {
         val t0 = System.nanoTime()
         require(points.size in 2..MAX_POINTS) { "2 to $MAX_POINTS points" }
         requireMode(mode)
         count("plan")
         val m = if (turns) metric else DriveMetric.TIME // the quick search has no fuel form
-        val (ed, info, pack) = editor(choosePack(packName, points), points, snapM, overlay, turns, if (mode == "drive") m else DriveMetric.TIME)
+        val (ed, info, pack) = editor(choosePack(packName, points), points, snapM, overlay, turns, if (mode == "drive") m else DriveMetric.TIME, busy)
         val path = ed.create(points, mode)
         val out = reply(pack, path, ed.takeNotes(), info, t0, ed.takeMessages(), ed.directions(path), graphOpen = info != null)
+        if (TravelMode.of(mode).let { it == TravelMode.HIKE || it == TravelMode.BIKE }) return out + ("busy" to busy.key) // T526
         if (mode != "drive") return out
         @Suppress("UNCHECKED_CAST")
         val legs = (info?.get("searches") as? List<Map<String, Any?>>)?.toList().orEmpty().filter { it["found"] == true }

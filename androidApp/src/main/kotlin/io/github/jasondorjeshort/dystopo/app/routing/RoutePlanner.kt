@@ -171,7 +171,7 @@ object RoutePlanner {
         val s = AppSettings.server.trim().trimEnd('/')
         if (!s.startsWith("http://") && !s.startsWith("https://")) return null
         remote?.takeIf { it.server == s }?.let { return it }
-        return RemoteRouter(s, ::httpGet, { SystemClock.elapsedRealtime() }, { AppSettings.units }, { AppSettings.drivePreference }).also { remote = it } // T282: prefer=
+        return RemoteRouter(s, ::httpGet, { SystemClock.elapsedRealtime() }, { AppSettings.units }, { AppSettings.drivePreference }, { AppSettings.busyRoads }).also { remote = it } // T282: prefer=; T526: busy=
     }
 
     /** GET through the cleartext policy (T79: plain http only to home-network hosts), for [RemoteRouter]. */
@@ -412,6 +412,7 @@ object RoutePlanner {
             minDistanceM = overlayMinM, driveTurns = preference.turns, metric = preference.metric,
             keepTrace = io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG, // T290: `GET /route?breakdown=1`; a release build keeps none
             roadNames = ::roadNames, // T476
+            busy = AppSettings.busyRoads, // T526: Busy roads, read per plan (the planner, reroutes, the avoided-road check)
         )
 
     /**

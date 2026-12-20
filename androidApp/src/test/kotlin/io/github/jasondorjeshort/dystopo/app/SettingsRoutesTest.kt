@@ -269,4 +269,19 @@ class SettingsRoutesTest {
         assertTrue(AppSettings.SKY_PEAK_NAMES.synced)
     }
     // end T515
+
+    // T526
+    /** Busy roads: `avoid`, `balanced` or `prefer` (any case), the default balanced; anything else refused naming the key. */
+    @Test
+    fun theBusyRoadsSetting() {
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.AVOID, ok("busyRoads" to "avoid")[AppSettings.BUSY_ROADS])
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.PREFER, ok("busyRoads" to " Prefer ")[AppSettings.BUSY_ROADS])
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.BALANCED, ok("busyRoads" to "balanced")[AppSettings.BUSY_ROADS])
+        assertTrue(bad("busyRoads" to "never").message.contains("busyRoads"))
+        bad("busyRoads" to "1")
+        assertTrue(AppSettings.KEY_BUSY_ROADS in SettingsRoutes.KEYS)
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.BALANCED, AppSettings.BUSY_ROADS.default)
+        assertTrue(AppSettings.BUSY_ROADS.synced)
+    }
+    // end T526
 }

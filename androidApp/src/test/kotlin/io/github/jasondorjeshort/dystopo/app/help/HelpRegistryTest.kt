@@ -271,6 +271,9 @@ class HelpRegistryTest {
             // T515: Peak names.
             "settings.skyPeakNames",
             // end T515
+            // T526: Busy roads.
+            "settings.busyRoads",
+            // end T526
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])
@@ -290,6 +293,18 @@ class HelpRegistryTest {
         assertEquals("Peak names", HelpRegistry.byKey("settings.skyPeakNames")!!.title)
     }
     // end T515
+
+    // T526
+    /** Busy roads' help names its three levels and says drives are not affected; T503's search finds it for `traffic`. */
+    @Test
+    fun theBusyRoadsHelpSaysEachLevel() {
+        val h = HelpRegistry.byKey("settings.busyRoads")!!
+        val t = h.text(ContourUnits.FEET)
+        for (w in listOf("Avoid", "Balanced", "Prefer", "Drives are not affected")) assertTrue(w in t, "Busy roads' help names $w: $t")
+        assertEquals("Busy roads", h.title)
+        assertTrue("traffic" in h.keywords, "${h.keywords}")
+    }
+    // end T526
 
     @Test
     fun eachTextIsOneShortParagraph() {

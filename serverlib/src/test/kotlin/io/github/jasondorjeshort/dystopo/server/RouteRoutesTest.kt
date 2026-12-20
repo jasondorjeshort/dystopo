@@ -136,6 +136,10 @@ class RouteRoutesTest {
         // A fresh planner (a server restart) loads the file instead of building again.
         @Suppress("UNCHECKED_CAST")
         assertEquals("loaded", (RoutePlanner(dir, flat).plan(listOf(at(420, 2048), at(3580, 2048)), "hike")["graph"] as Map<String, Any?>)["action"])
+        // T526: busy= (Busy roads) on hike and bike, echoed in the reply; balanced by default and for a value this build does not know.
+        assertEquals("balanced", r["busy"])
+        assertEquals("prefer", p.plan(listOf(at(420, 2048), at(3580, 2048)), "bike", busy = io.github.jasondorjeshort.dystopo.routing.BusyRoads.PREFER)["busy"])
+        assertEquals(io.github.jasondorjeshort.dystopo.routing.BusyRoads.BALANCED, io.github.jasondorjeshort.dystopo.routing.BusyRoads.read("never"))
     }
 
     @Test

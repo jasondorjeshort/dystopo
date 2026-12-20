@@ -2375,6 +2375,12 @@ SCREENS = SCREENS + [("tracks-summits", scr_tracks_summits, end_tracks_summits, 
 # end T507
 
 
+# T526: the Navigation and tracking page's last row is Busy roads (after T515's Peak names, below Panorama steering): the
+# settings-navigation screen scrolls to it whole, its help and its three choices, as T330 did for Panorama steering.
+STEERING_ROW_TEXTS = ("Busy roads", "Avoid", "Balanced", "Prefer")
+# end T526
+
+
 def find_node(sem, pred):
     for w in sem.get("windows") or []:
         for n in w.get("merged") or []:
