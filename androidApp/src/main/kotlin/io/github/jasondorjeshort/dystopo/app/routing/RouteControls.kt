@@ -709,10 +709,11 @@ internal val ROUTE_KIND_HELP: List<io.github.jasondorjeshort.dystopo.app.help.He
             "each stretch. It is the trail's mapped grade, not a rating of safety or conditions."
     },
     // T480: the expanded card's "Avoids <road> (closed to bikes here)" line, its tap and its ? (ADR 0031: the owner's to adjust).
+    // T525: trunk roads are open to bikes and walkers except in the countries whose rules close them (TrunkAccess).
     io.github.jasondorjeshort.dystopo.app.help.HelpText("route.avoided", "Roads closed to this route", "The map: route card", needs = "a route that keeps off a much shorter closed road") {
-        "Bike and foot routes never use trunk roads or motorways, and drives never use roads marked closed to cars: the maps " +
-            "rarely say where a bike or a walker may use a highway. When a route through one would be much shorter, the card " +
-            "names it, so you know why the route goes the long way. Planning through it is not offered yet."
+        "Bike and foot routes never use motorways, nor highways a country closes to them (France, Austria and four more); " +
+            "drives never use roads closed to cars. When a route through one would be much shorter, the card names it, so you " +
+            "know why the route goes the long way. Planning through it is not offered yet."
     },
 )
 

@@ -32,9 +32,10 @@ data class ClosedRun(
 
 /**
  * T480 (idea 2026-12-10, the first pass): the road a route avoided because its mode may not use it, for the route card's
- * line "Avoids <road> (closed to bikes here)". The closures are the class ones only: trunk roads and motorways for hike
- * and bike, lines closed to cars by their access tag for a drive; private ways (passable at 5x) and heavily weighted open
- * roads are not reported.
+ * line "Avoids <road> (closed to bikes here)". The closures are the class ones only: motorways for hike and bike, and
+ * trunk roads where their country closes them to bikes and walkers (T525, [TrunkAccess]; open elsewhere, so never
+ * reported there), lines closed to cars by their access tag for a drive; private ways (passable at 5x) and heavily
+ * weighted open roads are not reported.
  *
  * [find] routes the same ends once more with the closures lifted ([TileRouter.lifted], the lifted class at
  * [CostModel.LIFTED_WEIGHT]) and reports the closed road that route uses when its cost, by the mode's own measure (the

@@ -99,7 +99,8 @@ data class GraphBuildSize(
 /**
  * Builds a [RoutingGraph] from the routable lines of a vector pack ([WayAttrs.of]: paths, footways,
  * cycleways, tracks, service and minor roads up to primary, and since T73 trunks and motorways for
- * drive mode; outdoors or OpenMapTiles schema):
+ * drive mode, trunks since T525 for hike and bike too outside the countries [TrunkAccess] closes; outdoors or
+ * OpenMapTiles schema):
  *
  * 1. Every tile at the archive's max zoom (capped at 14, where both schemas hold every line unmerged)
  *    is decoded; each line is clipped to its tile's exact square (tiles repeat a buffer around their
@@ -123,7 +124,8 @@ data class GraphBuildSize(
  *    descent from samples every [SAMPLE_M] along it.
  * 6. T89: the component summary ([RoutingGraph.footComponent], [RoutingGraph.driveComponent]): the
  *    connected parts of the network hiking and cycling may use and that cars may use (one-ways ignored),
- *    each marked open when it reaches a tile the pack does not have (it may go on in another pack), so
+ *    T525: hike and bike close the same edges (motorways, and the trunk roads of a country [TrunkAccess] closes,
+ *    read per edge as the search reads them), so one foot label serves both; each marked open when it reaches a tile the pack does not have (it may go on in another pack), so
  *    the router refuses a route between two parts nothing joins without searching either.
  *
  * Coordinates are snapped in the integer frame of the read zoom (4096 units per tile).
@@ -635,7 +637,7 @@ class RoutingGraphBuilder(
                 for (i in 0 until n) if (!isOpen[comp[i]] && open(i)) isOpen[comp[i]] = true
                 return IntArray(n) { comp[it] * 2 + if (isOpen[comp[it]]) 1 else 0 }
             }
-            val foot = labels { e -> walk.usable(plain, e) }
+            val foot = labels { e -> walk.usable(plain, e) } // T525: the bike's network too (CostModel: the same closures)
             val drive = labels { e -> source.drive && car.usable(plain, e) }
             RoutingGraph(
                 source, plain.nodeLon, plain.nodeLat, plain.nodeEle, plain.edgeFrom, plain.edgeTo, plain.edgeLength, plain.edgeAscent, plain.edgeDescent,

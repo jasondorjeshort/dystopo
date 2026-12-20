@@ -11047,16 +11047,20 @@ def rf_clearance(ends, elements):
 
 # T480
 # --- features: the route card says which road it avoided (T480, idea 2026-12-10, the first pass) -------------------------
-# On the debug build, a bike route on `rainier` from SR 123 by La Wis Wis to a Forest Road 45 track, which the closed US 12
-# (a trunk road, closed to bikes by its class) would cut by about 4.6 km: the card's check (`GET /route` `card.avoided`,
-# found on the planning worker after the card shows) reads `found`, the expanded card (`POST /route/card?expanded=1`) shows
-# "Avoids US 12 (closed to bikes here)" (frame `route-avoided`), and a tap on the line opens its help `route.avoided` (frame
-# `route-avoided-help`). Then a walk Paradise to Panorama Point, where nothing closed is near: no line, the check not
-# `found`. Always after: the help closed, the card compact, the route cleared, the debug build stopped if it was not running.
+# T525 (the bike and foot weights): US 12 is a trunk road, open to bikes and walkers in the US since T525, so the bike
+# route on `rainier` from SR 123 by La Wis Wis to a Forest Road 45 track that T480 showed avoiding it now rides it: the
+# card's check (`GET /route` `card.avoided`) does not read `found`, the route is under 10 km (about 7.5 km; 12.0 km over
+# the tracks before) and the expanded card (`POST /route/card?expanded=1`) shows no "Avoids" line (frame `route-avoided`).
+# The line itself (a motorway, or a trunk road in a country that closes them) is pinned by `AvoidedTest`: no public pack
+# holds such a road a bike or foot route keeps off under `Avoided.THRESHOLD` (on `mont-blanc` the trunk runs beside
+# open roads, ratios 0.80 to 0.97). Its help `route.avoided` (whose icon sits on the line, so it cannot open here) is
+# read from `GET /help` and names motorways. Then a walk Paradise to Panorama Point, where nothing closed is near: no line, the check not `found`.
+# Always after: the help closed, the card compact, the route cleared, the debug build stopped if it was not running.
 AV_FROM = (46.6947, -121.5786)  # SR 123 by La Wis Wis
 AV_TO = (46.7077, -121.5308)  # a Forest Road 45 track
-AV_LINE = "Avoids US 12 (closed to bikes here)"  # Avoided.line
+AV_LINE = "Avoids US 12 (closed to bikes here)"  # T480's line here, which T525's open trunk removes
 AV_HELP = "route.avoided"
+AV_MAX_M = 10000  # T525: the bike rides US 12 (about 7.5 km) instead of the tracks (12.0 km)
 
 
 def _av_check(srv, timeout=60):
@@ -11097,23 +11101,24 @@ def route_avoided_step(dev, args):
         else:
             check = _av_check(srv)
             out["bike"]["avoided"] = check
-            if (check or {}).get("outcome") != "found" or (check or {}).get("line") != AV_LINE:
-                errors.append(f"the bike route's check: {check}")
+            if (check or {}).get("outcome") in (None, "found") or (check or {}).get("line"):
+                errors.append(f"the bike route's check (US 12 is open to bikes since T525): {check}")
+            if not isinstance(rt.get("distanceM"), (int, float)) or rt["distanceM"] > AV_MAX_M:
+                errors.append(f"the bike route is {rt.get('distanceM')} m, not under {AV_MAX_M} m on US 12")
             srv.call("POST", "/route/card?expanded=1")
-            n, _nodes = dev.wait_for("^" + re.escape(AV_LINE) + "$", 15)
-            time.sleep(1.0)
+            time.sleep(2)
+            shown = dev.find(r"^Avoids ")
+            out["bike"]["lineShown"] = bool(shown)
             out["frames"]["line"] = dev.screencap("route-avoided")[0]
-            if not n:
-                errors.append(f"the expanded card does not show {AV_LINE!r}")
-            else:
-                dev.tap(n)
-                time.sleep(1.5)
-                _, h = srv.call("GET", "/help")
-                out["helpOpen"] = (h or {}).get("open")
-                out["frames"]["help"] = dev.screencap("route-avoided-help")[0]
-                if out["helpOpen"] != AV_HELP:
-                    errors.append(f"a tap on the line opened help {out['helpOpen']!r}, not {AV_HELP!r}")
-                srv.call("POST", "/help/close")
+            if shown:
+                errors.append(f"the expanded card still shows an Avoids line (T480's was {AV_LINE!r})")
+            srv.call("POST", "/route/card?expanded=0")
+        # The help's icon sits on the line, so with no line it cannot open (`/help/open` answers 409): its text is read.
+        _, h = srv.call("GET", "/help")
+        text = next((x.get("text") for x in (h or {}).get("help") or [] if isinstance(x, dict) and x.get("key") == AV_HELP), None)
+        out["helpText"] = text
+        if not text or "motorway" not in text:
+            errors.append(f"the help {AV_HELP!r} is missing or does not name motorways: {text!r}")
         srv.call("POST", "/route/clear")
         time.sleep(1)
         a, b = PARADISE, PANORAMA
