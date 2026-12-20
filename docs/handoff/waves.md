@@ -1,14 +1,14 @@
 # Waves
 
-Updated: 2026-12-19, at commit 1ca5ba0f, by D59 in the main checkout (`~/Documents/src/dystopo`)
-Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 running (11 tasks, 4 merged), coordinated by D59
+Updated: 2026-12-20, at commit 4ef9dcba, by D59 in the main checkout (`~/Documents/src/dystopo`)
+Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 running (12 tasks, 5 merged), coordinated by D59
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (the wave paragraph holds order, lanes, files in series and the water lines), ADR 0087 for the water tasks, the last closed wave's record `docs/tasks/wave-58.md`.
 
 ## Now
 
-- **Merged:** T524 (a096de98; the judge's FIX on a `routes` red with no way names was not reproduced in four solo runs, so MERGE WITH NOTES), T527 (9f270a3f, the crash fix, ships with the wave: the owner, 2026-12-19), T528 (e952a78a, MERGE WITH NOTES), T544 (a55ba455, merged by D60: proposal and ADR 0087). Each logged and cleaned up.
+- **Merged:** T524 (a096de98; the judge's FIX on a `routes` red with no way names was not reproduced in four solo runs, so MERGE WITH NOTES), T527 (9f270a3f, the crash fix, ships with the wave: the owner, 2026-12-19), T528 (e952a78a, MERGE WITH NOTES), T544 (a55ba455, merged by D60: proposal and ADR 0087), T529 (b4e7b10e, MERGE; cleanup chore running). Each logged.
 - **In verification:** T525 (lane A, head 9448b0f0; a Haiku runner with `-Mapped -SweepParts server,roads-fitness,tour,routes,features-routes`; it may need `-AllowBehind`, main moved). Its two owner choices (Switzerland; foot trunk weight vs T526) default to as-built.
-- **Building:** T529 (lane B, Opus, worktree `dystopo-wt/T529`, its sweep on `-BasePort 9100`; Rainier only). Reports in `out/w59/scratch/<Tnn>/report.txt`; agent ids for resumes in `out/w59/scratch/agent-ids.txt` (gitignored).
+- **Building:** T545 (lane B, Opus, worktree `dystopo-wt/T545`, ADR 0087 binding; no emulator); T550 (Opus, `dystopo-wt/T550`, the owner's add of 2026-12-19: a PC-load sampler and launch gate; its `check` only when its gate says launch; after its merge the coordinator rewrites the `wave` skill's lane rule from its report). Reports in `out/w59/scratch/<Tnn>/report.txt`; agent ids in `out/w59/scratch/agent-ids.txt` (gitignored).
 - **Two verifications at once** need distinct `-SweepArgs "-BasePort ..."`: the default 8980 put both on serve-live 8982 (T528's first run).
 - **Phone tests (T549, side session):** a merge whose change needs the owner's phone files a `docs/operator/` entry (wave skill, Merge step 6); T527's is filed; the release pushes the to-test line.
 - **Water joined wave 59** (2cf56d4e; the owner through D60, 2026-12-19: "square-pegged into the current wave"): T545 to T548 follow ADR 0087 where the board text differs; one at a time beside the lanes, never a third Gradle lane.
