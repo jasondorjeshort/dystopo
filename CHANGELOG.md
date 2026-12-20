@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-20
+
+- T529: Panorama: a peak's name slides off the edge instead of vanishing (the owner on v0.1.58-alpha, 2026-12-19)
+
 ### 2026-12-19
 
 - T528: The sweep's time limits follow the record (the queued "After T486", time half; record-based only)

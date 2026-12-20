@@ -295,6 +295,7 @@ Cost (E4): `sceneMs` (`last`, `max`, `builds`) and `frames.drawMsLast`/`drawMsMa
 before and after. Screenshots at each step across both edges; one devtool `panorama` PNG on `rainier-park` with a mark
 just past an edge; `check` green. Size 0.3, Opus, lane B after T528.
 **Checks:** `{"checks":[]}` (all in Done when).
+**Status:** merged 2026-12-20 at b4e7b10e (Haiku runner and Sonnet judge, MERGE). Follow-ups: towns and flights still pop at the edge (`place`, `placeAround`); `sky-names` overlap count includes sliding names.
 
 ### T544. Water: the proposal squaring visible spans with ADR 0080's rows (no Gradle; run from D60)
 **Goal:** the `proposal` skill, short: the survey's span capture in the long sweep (a class grid on each DEM
