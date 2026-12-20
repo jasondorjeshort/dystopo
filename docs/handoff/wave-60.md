@@ -1,6 +1,6 @@
 # Wave 60
 
-Updated: 2026-12-20, at commit 5f060047, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
+Updated: 2026-12-20, at commit 4252b8b5, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
 Summary: blocked; wave 60 (T530-T543), the view location's stages 1 and 2; waits on wave 59's close
 Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release` skills, ADR 0085 (`0085-following-and-the-place-line.md`, as amended), ADR 0082's amendment of 2026-12-20, the plan below, the stream `docs/handoff/wave-59.md` for what the machine and the owner wait on until wave 59 closes.
 
@@ -15,7 +15,7 @@ Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release`
 
 1. On D59's message "hold lifted, main at <sha>": `git fetch`, rebase the local commits onto `origin/main`, carry every edit D59 made to `docs/handoff/waves.md` (from 4e644bb9 on) into `docs/handoff/wave-59.md` and leave `waves.md` deleted, run `node .claude/hooks/handoff-map.js`, push with `bash tools/push-verified.sh`, and message D59 the VERIFIED sha. [no-check: `waves.md` exists only on origin until the push]
 2. After wave 59's move chore: paste the plan's section from `## Wave 60` through C1 above `## Queued for later waves` (drop "Before paste"; keep "Sweep steps per task" as the step list or drop it). Ids T530-T543 hold: wave 59's added tasks took T544-T551.
-3. Re-read the files wave 59 touched (`owns-checks.md` section 4: T526's settings files, T529's `SkyNames.kt`, `PanoramaScene.kt`, `LensView.kt`, `android-ui.py`, `a11y-baseline.json`, `devtool-commands.md`, `android-debug-routes.md`, `android-online.md`) and fix any Owns line or line number they moved.
+3. Done 2026-12-20 after T551's merge (HEAD 4252b8b5): `out/w60/owns-checks.md` section 7, its fixes in `plan.md` marked [S7] (the earlier text in `plan-before-s7.md`). Re-check only if the release or the move chore touches code. [no-check: all three in the second checkout's gitignored out/]
 4. Take wave 59's standing lines when its close removes its stream (`wave` skill, Close step 4), then launch (`wave` skill, Plan and launch, step 5 on).
 5. Triage (the scan): an ADR prediction dated 2026-12-01 still has no Outcome (also on wave 59's Next; one session runs it).
 6. Amend ADR 0085's prediction when T530 merges.
