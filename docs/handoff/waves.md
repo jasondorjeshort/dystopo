@@ -1,14 +1,13 @@
 # Waves
 
 Updated: 2026-12-20, at commit 53eac51e, by D59 in the main checkout (`~/Documents/src/dystopo`)
-Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 running (12 tasks, 6 merged), coordinated by D59
+Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 running (12 tasks, 7 merged), coordinated by D59
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (the wave paragraph holds order, lanes, files in series and the water lines), ADR 0087 for the water tasks, the last closed wave's record `docs/tasks/wave-58.md`.
 
 ## Now
 
-- **Merged:** T524 (a096de98; the judge's FIX on a `routes` red with no way names was not reproduced in four solo runs, so MERGE WITH NOTES), T527 (9f270a3f, the crash fix, ships with the wave: the owner, 2026-12-19), T528 (e952a78a, MERGE WITH NOTES), T544 (a55ba455, merged by D60: proposal and ADR 0087), T529 (b4e7b10e, MERGE), T550 (d3b774cf, MERGE; the `wave` skill's load gate rule at 53eac51e). Each logged and cleaned up.
-- **In verification:** T525 (lane A, head 9448b0f0; a Haiku runner with `-Mapped -SweepParts server,roads-fitness,tour,routes,features-routes`; it may need `-AllowBehind`, main moved). Its two owner choices (Switzerland; foot trunk weight vs T526) default to as-built.
-- **Building:** T545 (lane B, Opus, worktree `dystopo-wt/T545`, ADR 0087 binding; no emulator). Reports in `out/w59/scratch/<Tnn>/report.txt`; agent ids in `out/w59/scratch/agent-ids.txt` (gitignored).
+- **Merged:** T524 (a096de98; the judge's FIX on a `routes` red with no way names was not reproduced in four solo runs, so MERGE WITH NOTES), T527 (9f270a3f, the crash fix, ships with the wave: the owner, 2026-12-19), T528 (e952a78a, MERGE WITH NOTES), T544 (a55ba455, merged by D60: proposal and ADR 0087), T529 (b4e7b10e, MERGE), T550 (d3b774cf, MERGE; the `wave` skill's load gate rule at 53eac51e). T525 (087db3b5, MERGE WITH NOTES: startup not judged, PC busy; sky-agree known). Each logged; T525's cleanup with the live-server start running.
+- **Building:** T526 (lane A, Opus, `dystopo-wt/T526`, emulator console 5650, sweep `-BasePort 9300`); T545 (lane B, Opus, worktree `dystopo-wt/T545`, ADR 0087 binding; no emulator). Reports in `out/w59/scratch/<Tnn>/report.txt`; agent ids in `out/w59/scratch/agent-ids.txt` (gitignored).
 - **Launches pass the load gate** (`wave` skill, T550): `tools/pc-load.ps1 -Gate -CostGB <n>`, run by the launched agent or a chore. The owner to identify a service java of about 8 GB running since 2026-12-16.
 - **Two verifications at once** need distinct `-SweepArgs "-BasePort ..."`: the default 8980 put both on serve-live 8982 (T528's first run).
 - **Phone tests (T549, side session):** a merge whose change needs the owner's phone files a `docs/operator/` entry (wave skill, Merge step 6); T527's is filed; the release pushes the to-test line.
