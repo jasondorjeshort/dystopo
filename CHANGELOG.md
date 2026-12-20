@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-20
 
+- T546: Water on the phone: both views drawn, the debug routes (the idea's pass 2, drawing half; after T545) [R3-7]
 - T526: A Busy roads setting for bike and foot (the idea's Plan item 3; after T525)
 - T545: Water, `shared`: the class grid, span capture, the class table (the idea's pass 1; after T529 and T544)
 - T525: Bike and foot weights: the fix (idea 2026-12-10, its Plan items 1, 2, 4, 5; after T524)

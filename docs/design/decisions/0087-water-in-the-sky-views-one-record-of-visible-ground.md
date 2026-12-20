@@ -107,4 +107,8 @@ Supersede when a 3D terrain renderer replaces the 2D scenes, or the public sourc
   Outcome (2026-12-20, T545 at d4258f48): held: 100 percent as data at both (99.7 and 97.6 percent within 2 m of
   0 m); the narrow-water trigger in Deferred fired (61 to 86 percent of water polygons untouched at 30 km): T546.
 - Prediction, check when T546 merges: water polygons in sight at 30 km that no span touches are at most 5 percent.
+  Outcome (2026-12-20, T546 at c6758985): missed at two of three: with the Deferred lookup built, fiordland 0 of 3,
+  the Rainier summit 2 of 21 (10 percent), table-mountain 10 of 71 (14 percent), from 18 of 21 and 43 of 71 before; the
+  rest are ponds 12 to 19 km out with a few visible cells no 0.5 degree ray rises over: the record's sampling, not the
+  lookup. No supersede trigger fired; a finer record (Consequences: thinning) is the lever if it matters on the phone.
 - Prediction, check by 2027-03-01: the owner keeps `skyWater` on by default after seeing it on the phone.

@@ -366,6 +366,7 @@ Deferred fallback as ADR 0087 states it (water to 30 km, the `range` reason), el
 ```
 {"checks":[{"name":"water-spans","run":["python","-I","-c","import json;d=json.load(open(r'{out}/T546-pano.json'));print(json.dumps({'ok':d['water']['spans']>0}))"],"path":"ok","equals":true}]}
 ```
+**Status:** merged 2026-12-20 at c6758985 (one Sonnet single verifier, MERGE WITH NOTES). Follow-ups: water faint at the default fade (the Horizon view's band most); the lookup aloft (338 ms on the PC) to measure on a phone; `--reference` reads the bin's centre line only; `verify-task.ps1` runs the Checks before the scenario; ADR 0087's T546 prediction missed at table-mountain and Rainier (the record's sampling).
 
 ### T548. Water on the phone: the setting and its rows (the idea's pass 2, settings half; after T526 and T546) [R3-5, R3-7]
 **Goal:** synced `skyWater`, on by default, following ADR 0080's `skyRoads` beside `horizonPeaks` and `horizonSun`
