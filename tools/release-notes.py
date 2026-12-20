@@ -7,9 +7,12 @@
 Reads the draft's assets (`gh release view <tag> --json assets`) and its `SHA256SUMS.txt` (`gh release download`), the
 sweep's `summary.json` (`changes`: count, paired, timing, added; `retried` and `failed` as hints), or `--changes` in
 place of the summary's `changes` (a sheet rebuilt without some pairs; T295's left-out and unknown lists, when present,
-become hints), the CHANGELOG section `## <tag>` (else `## Unreleased`), and the previous release's notes (the newest
-published tag below this one, or `--prev`). It prints the notes as the published ones read, with two marked blocks:
+become hints), the CHANGELOG section `## <tag>` (else `## Unreleased`), the previous release's notes (the newest
+published tag below this one, or `--prev`), and the open test-on-the-phone entries of `docs/operator/` (T549; its
+README has the format). It prints the notes as the published ones read, with two or three marked blocks:
 
+    <!-- BEGIN to-test ... -->        (only when an open test entry is due by this release) at the very top: one line
+    <!-- END to-test -->              per entry, "Do ... Expect ...", for the coordinator to cut to "do X, expect Y"
     <!-- BEGIN what-changed ... -->   the opening paragraph's last sentences and the "What changed" section,
     <!-- END what-changed -->         prefilled with the sheet's line and the CHANGELOG items
     <!-- BEGIN known-limits ... -->   the previous notes' limits carried forward with a "Still from <prev>:" prefix,
@@ -26,11 +29,15 @@ Everything else (the opening's fixed sentences, Install on a phone, Files, Check
 line) is written whole. The checksums are the draft's `SHA256SUMS.txt` verbatim, checked against the assets' digests.
 The output goes through `java tools/PrivacyCheck.java scan`; a hit exits 1 (the notes are still written to `--out`).
 
+A test entry is due when its `Release:` names this tag or an earlier one, or is not a version (`next alpha`); an entry
+for a later release is left out. The release never deletes an entry: it stays until the owner reports.
+
 `--check <notes.md>`: the coordinator's finished notes (or a published body) against the same template: they must
-equal it outside the two blocks, carry no marker or hint line, and pass the scan; prints JSON and exits 0, 1 (privacy) or 4.
+equal it outside the blocks, carry no marker or hint line, and pass the scan; prints JSON and exits 0, 1 (privacy) or 4.
 
 Offline inputs, for tests and for a draft read by hand: `--release-json <file>` (the `gh release view --json assets`
-output), `--sums <SHA256SUMS.txt>`, `--prev-notes <file>`, `--privacy-local <file>` (PrivacyCheck's `--local`).
+output), `--sums <SHA256SUMS.txt>`, `--prev-notes <file>`, `--privacy-local <file>` (PrivacyCheck's `--local`),
+`--operator <dir>` (default `docs/operator/`; an empty or absent folder gives no `to-test` block).
 Exit codes: 0 written, 1 a privacy hit, 2 usage or a missing input, 3 a checksum that disagrees with an asset's digest,
 4 `--check` found text outside the blocks that differs from the template, or a marker left in.
 """
@@ -45,9 +52,12 @@ import tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(here)
 DEFAULT_REPO = "jasondorjeshort/dystopo"
-BLOCKS = ("what-changed", "known-limits")  # always present; older-limits only when a limit is old
+BLOCKS = ("what-changed", "known-limits")  # always present; older-limits only when a limit is old, to-test only when
+# a test entry is due (T549)
 KEEP_RELEASES = 5  # a limit is carried when its first release is within this many releases of the previous one
 HINT = {
+    "to-test": "one to three lines, each \"do X, expect Y\" in a phone user's words, from the open test entries in "
+               "docs/operator/ (they stay until the owner reports); delete these two marker lines",
     "what-changed": "the opening's last sentences, then the section; keep the sheet's line, rewrite the items for a "
                     "phone user, delete these two marker lines",
     "known-limits": "strike what landed, add what this build leaves, delete these two marker lines",
@@ -178,6 +188,45 @@ def carried_limits(prev_body, prev_num):
     return out
 
 
+TEST_TITLE = "Test on the phone:"
+TEST_FIELDS = ("Do", "Expect", "Release")
+
+
+def test_entries(folder, tag):
+    """The open test-on-the-phone entries of `docs/operator/` due by <tag>, in file-name order: [{file, title, do, expect,
+    release}]. The title is the first bold run of the first line that opens with one (as `queue-list.js operator` reads
+    it); an entry is a test when that title starts "Test on the phone:". Fields are `Do:`, `Expect:` and `Release:`
+    lines outside fenced blocks."""
+    if not folder or not os.path.isdir(folder):
+        return []
+    me = version_key(tag)
+    out = []
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if not name.endswith(".md") or name == "README.md" or not os.path.isfile(path):
+            continue
+        lines = read(path).replace("\r\n", "\n").split("\n")
+        title = next((m.group(1).strip() for m in (re.match(r"\*\*(.+?)\*\*", l) for l in lines)
+                      if m and m.group(1).strip()), None)
+        if not title or not title.startswith(TEST_TITLE):
+            continue
+        fields, fence = {}, False
+        for l in lines:
+            if re.match(r"\s{0,3}(```|~~~)", l):
+                fence = not fence
+                continue
+            m = None if fence else re.match(r"(" + "|".join(TEST_FIELDS) + r"):\s*(.*)$", l)
+            if m and m.group(1) not in fields:
+                fields[m.group(1)] = m.group(2).strip()
+        rel = fields.get("Release", "")
+        k = version_key(rel)
+        if k and me and k > me:
+            continue
+        out.append({"file": name, "title": title[len(TEST_TITLE):].strip(), "do": fields.get("Do", ""),
+                    "expect": fields.get("Expect", ""), "release": rel})
+    return out
+
+
 def parse_sums(text):
     rows = []
     for l in text.replace("\r\n", "\n").split("\n"):
@@ -296,13 +345,24 @@ def files_section(tag, asset_names):
     return out, rest
 
 
-def build(tag, prev_tag, asset_names, sums_text, changes, hints, items, prev_body, repo):
+def build(tag, prev_tag, asset_names, sums_text, changes, hints, items, prev_body, repo, tests=()):
     num, channel = plain(tag)
     prev_num, _ = plain(prev_tag)
     sheet_name = f"dystopo-{tag}-changes.png"
     if changes and count(changes.get("count")) + count(changes.get("added")) > 0 and sheet_name not in asset_names:
         hints = hints + [f"{sheet_name} is not attached to the draft yet (gh release upload {tag} <file>)"]
     L = []
+    if tests:
+        L.append(f"<!-- BEGIN to-test: {HINT['to-test']} -->")
+        L.append("**To test on a phone in this release** (tell us what you see in an issue):")
+        L.append("")
+        for t in tests:
+            do = t["do"] or f"({t['title']}: no Do: line)"
+            expect = t["expect"] or "(no Expect: line)"
+            L.append(f"- {do} Expect: {expect}")
+            L.append(f"<!-- hint: from docs/operator/{t['file']} -->")
+        L.append("<!-- END to-test -->")
+        L.append("")
     L.append(f"Dystopo {num} {channel or 'release'}. Offline-first topographic maps and navigation for Android, with a "
              f"desktop toolchain and a self-hosted server. Installs over {prev_num} and keeps your data; a phone "
              f"running {prev_num} or older is offered this build by its own update check.")
@@ -382,7 +442,8 @@ def template_regex(template):
 
 def check(notes, template):
     notes = notes.replace("\r\n", "\n")
-    result = {"markersLeft": bool(re.search(r"<!-- (BEGIN|END) (what-changed|known-limits|older-limits)|<!-- hint:", notes))}
+    result = {"markersLeft": bool(re.search(r"<!-- (BEGIN|END) (to-test|what-changed|known-limits|older-limits)|<!-- hint:",
+                                             notes))}
     m = template_regex(template).match(notes)
     result["matchesOutsideBlocks"] = bool(m)
     if m:
@@ -450,6 +511,8 @@ def main(argv=None):
     ap.add_argument("--sums", help="offline: the draft's SHA256SUMS.txt")
     ap.add_argument("--prev-notes", help="offline: the previous release's notes")
     ap.add_argument("--privacy-local", help="PrivacyCheck's --local file (tests)")
+    ap.add_argument("--operator", default=os.path.join(REPO, "docs", "operator"),
+                    help="the operator queue whose test-on-the-phone entries fill the to-test block (T549)")
     a = ap.parse_args(argv)
     try:
         if not version_key(a.tag):
@@ -481,7 +544,8 @@ def main(argv=None):
         if heading != a.tag:
             print(f"warning: CHANGELOG has no `## {a.tag}` section; " +
                   ("used Unreleased" if heading else "no items"), file=sys.stderr)
-        notes = build(a.tag, prev, names, sums, changes, hints, items, prev_body, a.repo)
+        tests = test_entries(a.operator, a.tag)
+        notes = build(a.tag, prev, names, sums, changes, hints, items, prev_body, a.repo, tests)
         if a.check:
             given = read(a.check)
             res = check(given, notes)
@@ -497,7 +561,7 @@ def main(argv=None):
             sys.stdout.write(notes)
         scan = privacy(notes, a.privacy_local)
         print(json.dumps({"tag": a.tag, "prev": prev, "assets": len(names), "checksums": len(parse_sums(sums)),
-                          "changelogItems": len(items), "carriedLimits": len(split_limits(prev_body, plain(prev)[0])[0]),
+                          "changelogItems": len(items), "toTest": len(tests), "carriedLimits": len(split_limits(prev_body, plain(prev)[0])[0]),
                           "olderLimits": len(split_limits(prev_body, plain(prev)[0])[1]),
                           "hints": len(hints), "warnings": len(warnings), "privacy": scan}), file=sys.stderr)
         if scan["hits"]:

@@ -76,7 +76,7 @@ One project check still refuses: the board's 300-line check in the move recipe o
   post-edit hook warns about an unlisted file) or listed on demand (its README carries the marker
   line `Listed on demand: node .claude/hooks/queue-list.js <dir>`, the format and never a file
   name). The marker is the hook's switch: with it, the hook checks that an edited file lists without
-  `?` instead of checking an index. Only `docs/ideas/` and `docs/findings/` may carry it (Hatchery's
+  `?` instead of checking an index. Only `docs/ideas/`, `docs/operator/` and `docs/findings/` may carry it (Hatchery's
   ADR 0017; ADR 0036 takes it for the ideas folder). Exception: `docs/handoff/` has no README; its
   index is the generated block of `docs/HANDOFF.md` (`handoff` skill, `split.md`).
 - `docs/design/decisions/README.md` lists every ADR of this tree's own records;
