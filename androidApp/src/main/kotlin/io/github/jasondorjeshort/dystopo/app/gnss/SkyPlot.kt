@@ -147,6 +147,8 @@ fun SkyPlot(
     noLand: String? = null,
     /** T308: the Horizon view's layers (the sun's path, the peaks), drawn over the skyline and under the sun and satellites. */
     extra: (DrawScope.(PlotGeometry) -> Unit)? = null,
+    /** T546: drawn on the skyline band, under the rings and their labels (the water seen on the land). */
+    ground: (DrawScope.(PlotGeometry) -> Unit)? = null,
     /** T308: drawn last, over the satellites (the peaks' names, so a satellite never hides one). */
     over: (DrawScope.(PlotGeometry) -> Unit)? = null,
 ) {
@@ -174,6 +176,7 @@ fun SkyPlot(
                 close()
             }
             drawPath(band, pal.band, style = Fill)
+            ground?.invoke(this, g) // T546
         }
         // The rim, the level (0; T424: inside the rim when it stands past the level), 30 and 60 degrees, and the cross.
         if (beyondDeg > 0) drawCircle(pal.line, radius, c, style = Stroke(1.dp.toPx()))

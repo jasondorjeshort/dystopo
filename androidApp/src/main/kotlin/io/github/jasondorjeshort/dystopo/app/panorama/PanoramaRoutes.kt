@@ -105,6 +105,16 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   reads), `main`, `ownAspect` and `arcs`, by aspect, `upright` and `sideways` as [across, down] degrees with its
  *   `source`), and `overlays.boxes.oneX`. `POST` adds `oneX=1`, a press of "1x" (409 while the camera's look shows or
  *   while "1x" does not stand).
+ * - T546 (ADR 0087, water): `GET` adds `water` (`SkyWater.json`): `on`, `classes` (`water` or `all`), `reason` (`off`,
+ *   `waiting`, `none`: none in sight, `noMap`: no tile where the rises fall, null with spans), `spans`, `spansByClass`,
+ *   `nearestKmByClass`, `farthestKmByClass`, `drawn` (quads drawn on the last frame) and `quadsOnView`, `rangeKm`, `record`
+ *   (`stepDeg`, `bins`, `rises`, `candidates`, `bytes`), `ms` (`total`, `lookup` the lookups and the merge with the tiles'
+ *   first reads, `read`, `decode`, `afterRead`: the rest, ADR 0087's line `lineMs` 300), `along` (the lookups of water since
+ *   the sample before and the rises they made water), `tiles` (`read`, `missing`, `lookups`, `withoutTile`), `sources` (the
+ *   maps and areas that answered: `name`, `kind`), `zooms` (each read zoom to its band's edge), `purpose`, `aloft`, `tint`
+ *   (the table and the ramp in force: `fade`, `power`, `table` by class `rgb` and `opacity`, `default`). `POST` adds
+ *   `water=1|0` (the layer in both views; T548's setting takes it over), `classes=all|water` and `tint=<class|water>:rrggbb[@opacity],fade:<0..1>,power:<x>|reset`
+ *   (debug only, no rebuild: e.g. `tint=water:3a78c2@0.9,fade:0.4`).
  */
 object PanoramaRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -241,9 +251,33 @@ object PanoramaRoutes {
                 HorizonUi.selected = if (name == "none") null else cands.firstOrNull { it.peak.name.equals(name, ignoreCase = true) }?.let { HorizonUi.keyOf(it) }
             }
         }
+        // T546
+        water(q)?.let { return it }
+        // end T546
         Thread.sleep(400)
         return answer(app, r)
     }
+
+    // T546
+    /**
+     * T546 (ADR 0087 items 8 and 9, debug only): `water=1|0` (the layer in both views, the switch T548's setting writes),
+     * `classes=all|water` (land cover decoded and drawn too, or water alone) and `tint=` (`SkyWater.parseTint`: the table's
+     * colours and opacities and the ramp at run time, `reset` the defaults); null, or the refusal.
+     */
+    private fun water(q: Map<String, String>): Response? {
+        val sw = io.github.jasondorjeshort.dystopo.app.horizon.SkyWater
+        val on = q["water"]?.let { when (it) { "1", "true" -> true; "0", "false" -> false; else -> return bad("water must be 1 or 0") } }
+        val all = q["classes"]?.let { when (it) { "all" -> true; "water" -> false; else -> return bad("classes must be all or water") } }
+        val tint = q["tint"]?.let { sw.parseTint(it) ?: return bad("tint must be class:rrggbb[@opacity], water:rrggbb[@opacity], fade:<0..1>, power:<0.1..5>, comma-separated, or reset") }
+        if (on == null && all == null && tint == null) return null
+        on?.let { sw.on = it }
+        all?.let { sw.landCover = it }
+        tint?.let { sw.setTints(it) }
+        sw.changed()
+        Thread.sleep(300)
+        return null
+    }
+    // end T546
 
     // T497
     /** T497: `backdrop=`, `backdropFov=`, `freeze=`, `filterRest=`, `filterLagMs=` (the object's KDoc); null, or the refusal. */
@@ -550,6 +584,13 @@ object PanoramaRoutes {
             },
             // end T497
             "oneX" to PanoramaOneX.json(DystopoApp.instance), // T500
+            // T546
+            "water" to io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.let { sw ->
+                val w = place?.let { PanoramaData.water(it) }
+                sw.json(w, waiting = place != null && sw.on && w == null && PanoramaData.recordOf(place) != null, drawn = scene?.ground?.let { sw.lensDrawn }) +
+                    linkedMapOf("quadsOnView" to scene?.ground?.count)
+            },
+            // end T546
         )
     }
 }

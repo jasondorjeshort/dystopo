@@ -84,6 +84,13 @@ object SkyGround {
     /** Where the classes come from: the class at world point ([x], [y]) (Web Mercator, 0 to 1) [distanceM] from the observer, null for land. */
     fun interface Classes {
         fun classAt(x: Double, y: Double, distanceM: Double): GroundClass?
+
+        /**
+         * T546 (ADR 0087, Deferred: "any water since the sample before"): the class of any water that meets the convex
+         * quadrilateral [quad] (four world points, x and y in turn: the ground a rise at [distanceM] stands for), null for
+         * none. The default finds none (a source of points only).
+         */
+        fun waterIn(quad: DoubleArray, distanceM: Double): GroundClass? = null
     }
 
     /**
@@ -103,6 +110,10 @@ object SkyGround {
         val oceanRises: Int, val oceanRisesAt0: Int, val oceanCandidates: Int, val lookupMs: Double,
         /** The [reference]'s own rises per bin (distance, tangent pairs, nearest first), for [agree]'s tolerance; null otherwise. */
         val seen: Map<Int, DoubleArray>? = null,
+        /** T546: the rises read as land at their point that water since the sample before made water ([spans]' `along`). */
+        val alongHits: Int = 0,
+        /** T546: the lookups of water since the sample before made ([Classes.waterIn]). */
+        val alongLookups: Int = 0,
     ) {
         /** The share of the sea samples in sight that came as data, not NaN (ADR 0087's prediction: at least 0.9 by the sea). */
         val oceanDataShare: Double? get() = (oceanRises + oceanCandidates).takeIf { it > 0 }?.let { oceanRises.toDouble() / it }
@@ -136,8 +147,23 @@ object SkyGround {
 
     private const val DEG = PI / 180
 
-    /** The spans of [record] with classes from [classes] (ADR 0087 items 4 and 5). */
-    fun spans(record: GroundRecord, classes: Classes): Spans {
+    /**
+     * The ground a rise at [s] metres stands for begins at the sweep's sample before it: the sweep steps by
+     * [Horizon.STEP_GROWTH] of the distance, at least [GroundRecord.minStepM] (a skip or a crest climb aside, which only
+     * moves the sample before nearer).
+     */
+    fun sampleBeforeM(record: GroundRecord, s: Double): Double {
+        val grown = s / (1 + Horizon.STEP_GROWTH)
+        return if (grown * Horizon.STEP_GROWTH >= record.minStepM) grown else max(0.0, s - record.minStepM)
+    }
+
+    /**
+     * The spans of [record] with classes from [classes] (ADR 0087 items 4 and 5). T546 (ADR 0087, Deferred, the narrow-water
+     * trigger fired at T545): with [along] (on by default), a rise its own point reads as land (or land cover) is water when
+     * any water meets the ground it stands for: from the sweep's sample before it ([sampleBeforeM]) to the rise, across its
+     * bin ([Classes.waterIn]), so water narrower than a step, or than the bins' spacing, is hit in every bin that crosses it.
+     */
+    fun spans(record: GroundRecord, classes: Classes, along: Boolean = true): Spans {
         val started = TimeSource.Monotonic.markNow()
         val out = ArrayList<Span>()
         val byClass = HashMap<GroundClass, Int>()
@@ -147,16 +173,28 @@ object SkyGround {
         var oceanRises = 0
         var oceanAt0 = 0
         var oceanCandidates = 0
+        var alongHits = 0
+        var alongLookups = 0
+        val quad = DoubleArray(8)
+        val half = PI / record.bins
         for (bin in 0 until record.bins) {
             val n = record.rises(bin)
             val m = record.candidates(bin)
             // The bin's direction in world units per metre (the record's x and y, without a sine and cosine a lookup).
-            val ux = sin(bin * 2 * PI / record.bins) * record.unitsPerM
-            val uy = -cos(bin * 2 * PI / record.bins) * record.unitsPerM
+            val a = bin * 2 * PI / record.bins
+            val ux = sin(a) * record.unitsPerM
+            val uy = -cos(a) * record.unitsPerM
+            // T546: the bin's two edges, likewise.
+            val lx = sin(a - half) * record.unitsPerM
+            val ly = -cos(a - half) * record.unitsPerM
+            val rx = sin(a + half) * record.unitsPerM
+            val ry = -cos(a + half) * record.unitsPerM
             var i = 0
             var j = 0
             var best = Double.NEGATIVE_INFINITY
             var prevT = Double.NaN
+            var prevS = Double.NEGATIVE_INFINITY
+            var prevWater = false
             var cur: GroundClass? = null
             var lowT = 0.0
             var highT = 0.0
@@ -178,7 +216,19 @@ object SkyGround {
                     i++
                     // Behind a candidate merged before it (rises among themselves only rise; two a float apart may tie).
                     if (t < best) { hidden++; continue }
-                    cls = classes.classAt(record.x0 + ux * s, record.y0 + uy * s, s)
+                    var c = classes.classAt(record.x0 + ux * s, record.y0 + uy * s, s)
+                    val s0 = sampleBeforeM(record, s)
+                    // T546: any water since the sample before, across the bin; not when the rise before was that sample and
+                    // water already (the water it stands for runs on into this step: its far shore, not narrow water).
+                    if (along && (c == null || !c.water) && !(prevWater && prevS >= s0 * 0.999 - 1)) {
+                        quad[0] = record.x0 + lx * s0; quad[1] = record.y0 + ly * s0
+                        quad[2] = record.x0 + rx * s0; quad[3] = record.y0 + ry * s0
+                        quad[4] = record.x0 + rx * s; quad[5] = record.y0 + ry * s
+                        quad[6] = record.x0 + lx * s; quad[7] = record.y0 + ly * s
+                        alongLookups++
+                        classes.waterIn(quad, s)?.let { w -> c = w; alongHits++ }
+                    }
+                    cls = c
                     if (cls == GroundClass.OCEAN) {
                         oceanRises++
                         if (abs(record.heightM(s, t)) <= SEA_LEVEL_TOLERANCE_M) oceanAt0++
@@ -194,6 +244,8 @@ object SkyGround {
                     oceanCandidates++
                 }
                 best = t
+                prevS = s
+                prevWater = cls?.water == true
                 if (cls != null) byClass[cls] = (byClass[cls] ?: 0) + 1
                 if (cls != null && cls == cur) {
                     highT = t
@@ -215,6 +267,7 @@ object SkyGround {
         val ms = started.elapsedNow().inWholeMicroseconds / 1000.0
         return Spans(
             record.stepDeg, record.bins, out, record.totalRises, hidden, merged, dropped, byClass, oceanRises, oceanAt0, oceanCandidates, ms,
+            alongHits = alongHits, alongLookups = alongLookups,
         )
     }
 
@@ -413,9 +466,110 @@ class TileClasses(
             }
             return inside
         }
+
+        /**
+         * T546: whether this shape meets the convex quadrilateral [q] (four points in tile units, x and y in turn; a quad
+         * of no width is a segment): a corner of [q] inside it, or one of its edges inside [q] or crossing one of [q]'s.
+         */
+        internal fun meets(q: DoubleArray): Boolean {
+            var qx0 = q[0]; var qx1 = q[0]; var qy0 = q[1]; var qy1 = q[1]
+            for (i in 1 until 4) {
+                qx0 = min(qx0, q[2 * i]); qx1 = max(qx1, q[2 * i]); qy0 = min(qy0, q[2 * i + 1]); qy1 = max(qy1, q[2 * i + 1])
+            }
+            if (qx1 < minX || qx0 > maxX || qy1 < minY || qy0 > maxY) return false
+            for (i in 0 until 4) if (contains(q[2 * i], q[2 * i + 1])) return true
+            val bands = bandStart.size - 1
+            fun band(y: Double) = ((y - minY) / (maxY - minY + 1e-9) * bands).toInt().coerceIn(0, bands - 1)
+            for (k in band(max(qy0, minY))..band(min(qy1, maxY))) {
+                for (b in bandStart[k] until bandStart[k + 1]) {
+                    val e = 4 * bandEdges[b]
+                    val x0 = edges[e]; val y0 = edges[e + 1]; val x1 = edges[e + 2]; val y1 = edges[e + 3]
+                    if (max(x0, x1) < qx0 || min(x0, x1) > qx1 || max(y0, y1) < qy0 || min(y0, y1) > qy1) continue
+                    if (insideQuad(q, x0, y0)) return true
+                    for (i in 0 until 4) {
+                        val j = (i + 1) % 4
+                        if (crosses(x0, y0, x1, y1, q[2 * i], q[2 * i + 1], q[2 * j], q[2 * j + 1])) return true
+                    }
+                }
+            }
+            return false
+        }
     }
 
-    private class Tile(val shapes: List<Shape>)
+    /**
+     * A tile's shapes, and T546's index: a [GRID] by [GRID] grid over the tile, each cell listing (in order, water first)
+     * the shapes whose box reaches into it, so a lookup reads only the shapes near it.
+     */
+    private class Tile(val shapes: List<Shape>) {
+        val grid: Array<IntArray>
+        val stamp = IntArray(shapes.size)
+        var stampNow = 0
+
+        init {
+            val lists = Array(GRID * GRID) { ArrayList<Int>() }
+            for ((k, sh) in shapes.withIndex()) {
+                val e = sh.extent.toDouble()
+                for (gy in cell(sh.minY / e)..cell(sh.maxY / e)) for (gx in cell(sh.minX / e)..cell(sh.maxX / e)) lists[gy * GRID + gx] += k
+            }
+            grid = Array(GRID * GRID) { lists[it].toIntArray() }
+        }
+
+        companion object {
+            const val GRID = 16
+            fun cell(u: Double): Int = floor(u * GRID).toInt().coerceIn(0, GRID - 1)
+        }
+    }
+
+    /** T546: lookups of water since the sample before ([waterIn]) and those that found water. */
+    var waterLookups = 0L
+        private set
+    var waterFound = 0L
+        private set
+
+    /**
+     * T546 (ADR 0087, Deferred): the class of the first water shape that meets [quad] (four world points) in the tiles it
+     * reaches at [distanceM]'s zoom ([zoomFor]; tiles carry a buffer, so a shape cut at a tile's edge is met from both);
+     * every shape it meets counts a hit.
+     */
+    override fun waterIn(quad: DoubleArray, distanceM: Double): GroundClass? {
+        waterLookups++
+        val z = zoomFor(distanceM)
+        val n = 1 shl z
+        var fx0 = Double.POSITIVE_INFINITY; var fx1 = Double.NEGATIVE_INFINITY; var fy0 = Double.POSITIVE_INFINITY; var fy1 = Double.NEGATIVE_INFINITY
+        for (i in 0 until 4) {
+            fx0 = min(fx0, quad[2 * i] * n); fx1 = max(fx1, quad[2 * i] * n)
+            fy0 = min(fy0, quad[2 * i + 1] * n); fy1 = max(fy1, quad[2 * i + 1] * n)
+        }
+        val q = local
+        var found: GroundClass? = null
+        for (ty in max(0, floor(fy0).toInt())..min(n - 1, floor(fy1).toInt())) {
+            for (txRaw in floor(fx0).toInt()..floor(fx1).toInt()) {
+                val tile = tile(z, txRaw.mod(n), ty) ?: continue
+                // T546: the shapes in the grid cells the quad's box reaches, each once.
+                val stampNow = ++tile.stampNow
+                for (gy in Tile.cell(fy0 - ty)..Tile.cell(fy1 - ty)) for (gx in Tile.cell(fx0 - txRaw)..Tile.cell(fx1 - txRaw)) for (k in tile.grid[gy * Tile.GRID + gx]) {
+                    if (tile.stamp[k] == stampNow) continue
+                    tile.stamp[k] = stampNow
+                    val s = tile.shapes[k]
+                    if (!s.cls.water) continue
+                    val e = s.extent.toDouble()
+                    for (i in 0 until 4) {
+                        q[2 * i] = (quad[2 * i] * n - txRaw) * e
+                        q[2 * i + 1] = (quad[2 * i + 1] * n - ty) * e
+                    }
+                    if (s.meets(q)) {
+                        // Every shape met is touched (a lake cut at a tile's edge is a shape in each tile); the first gives the class.
+                        s.hits++
+                        if (found == null) found = s.cls
+                    }
+                }
+            }
+        }
+        if (found != null) waterFound++
+        return found
+    }
+
+    private val local = DoubleArray(8)
 
     private val cache = HashMap<Long, Tile?>()
 
@@ -474,7 +628,10 @@ class TileClasses(
         if (tile == null) { lookupsWithoutTile++; return null }
         val u = fx - txRaw
         val v = fy - ty
-        for (s in tile.shapes) if (s.contains(u * s.extent, v * s.extent)) { s.hits++; return s }
+        for (k in tile.grid[Tile.cell(v) * Tile.GRID + Tile.cell(u)]) { // T546: the shapes of the point's grid cell
+            val s = tile.shapes[k]
+            if (s.contains(u * s.extent, v * s.extent)) { s.hits++; return s }
+        }
         return null
     }
 
@@ -572,4 +729,34 @@ class TileClasses(
         is Value.StringValue -> v.value == "1" || v.value == "yes" || v.value == "true"
         else -> (v.asDouble() ?: 0.0) != 0.0
     }
+}
+
+/** T546: whether ([px], [py]) lies inside or on the convex quadrilateral [q] (either winding; a quad of no width holds only its line). */
+private fun insideQuad(q: DoubleArray, px: Double, py: Double): Boolean {
+    var pos = false
+    var neg = false
+    for (i in 0 until 4) {
+        val j = (i + 1) % 4
+        val c = (q[2 * j] - q[2 * i]) * (py - q[2 * i + 1]) - (q[2 * j + 1] - q[2 * i + 1]) * (px - q[2 * i])
+        if (c > 0) pos = true else if (c < 0) neg = true
+        if (pos && neg) return false
+    }
+    return true
+}
+
+/** T546: whether segments a ([ax0], [ay0] to [ax1], [ay1]) and b meet (touching counts). */
+private fun crosses(ax0: Double, ay0: Double, ax1: Double, ay1: Double, bx0: Double, by0: Double, bx1: Double, by1: Double): Boolean {
+    fun orient(px: Double, py: Double, qx: Double, qy: Double, rx: Double, ry: Double): Int {
+        val v = (qx - px) * (ry - py) - (qy - py) * (rx - px)
+        return if (v > 0) 1 else if (v < 0) -1 else 0
+    }
+    fun on(px: Double, py: Double, qx: Double, qy: Double, rx: Double, ry: Double) =
+        rx >= min(px, qx) && rx <= max(px, qx) && ry >= min(py, qy) && ry <= max(py, qy)
+    val o1 = orient(ax0, ay0, ax1, ay1, bx0, by0)
+    val o2 = orient(ax0, ay0, ax1, ay1, bx1, by1)
+    val o3 = orient(bx0, by0, bx1, by1, ax0, ay0)
+    val o4 = orient(bx0, by0, bx1, by1, ax1, ay1)
+    if (o1 != o2 && o3 != o4) return true
+    return (o1 == 0 && on(ax0, ay0, ax1, ay1, bx0, by0)) || (o2 == 0 && on(ax0, ay0, ax1, ay1, bx1, by1)) ||
+        (o3 == 0 && on(bx0, by0, bx1, by1, ax0, ay0)) || (o4 == 0 && on(bx0, by0, bx1, by1, ax1, ay1))
 }

@@ -107,6 +107,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
     private val water by option("--water", help = "T545: keep the visible ground of the view range's sweep and draw the water seen in it (classes from the peaks' tiles: --pack or --peaks-online)").flag()
     private val classes by option("--classes", help = "T545, with --water: water (the default) or all (land cover too, the debug switch)").choice("water", "all").default("water")
     private val reference by option("--reference", help = "T545, with --water: check the spans against a brute-force march and count the water polygons in sight that no span touches (slow)").flag()
+    private val noAlong by option("--no-along", help = "T546, with --water: look each rise up at its point only (as T545 did), not for any water since the sample before (the narrow-water lookup), to measure what it adds").flag()
     private val out by option("--out", help = "Output PNG (default out/<area>-panorama-b<bearing>-t<tilt>-f<fov>.png)").file()
 
     override fun run() {
@@ -150,7 +151,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         }
         val terrain = timings.time("fetch") { Viewshed.terrain(plan, read) }
         val ranges = LayeredSkyline.ranges(rangeM)
-        if ((reference || classes != "water") && !water) throw UsageError("--reference and --classes need --water")
+        if ((reference || classes != "water" || noAlong) && !water) throw UsageError("--reference, --classes and --no-along need --water")
         // T545 (ADR 0087 item 2): the record on the view range's sweep at 0.5 degree, or the 1 degree one where it is the finest.
         val recordStep = PanoramaWater.recordStep(steps)
         // Coarse to fine, as the phone sweeps; the finest is drawn.
@@ -190,7 +191,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         } else emptyList()
         // T545 (ADR 0087 item 4): the classes after the sweep, from the tiles the names read reads.
         val classSource = if (ground == null) null else TileClasses(namesTiles ?: { _, _, _ -> null }, lat, rangeM, landCover = classes == "all", coarsest = namesZoom)
-        val spans = if (ground != null && classSource != null) timings.time("water.spans") { SkyGround.spans(ground, classSource) } else null
+        val spans = if (ground != null && classSource != null) timings.time("water.spans") { SkyGround.spans(ground, classSource, along = !noAlong) } else null
         val views = timings.time("peaks.test") { PanoramaRender.peakViews(terrain, skyline, found) }
         val ranked = SkyNames.rank(PeakRim.labels(views)) // T514: the stable rule's score
         val centre = bearing ?: PanoramaRender.defaultBearing(skyline, ranked)
@@ -747,6 +748,8 @@ object PanoramaWater {
             "risesByClass" to spans.risesByClass.entries.sortedBy { it.key.ordinal }.associate { it.key.key to it.value },
             "featureClasses" to classes.featureClasses,
             "risesHidden" to spans.risesHidden, "candidatesMerged" to spans.candidatesMerged, "candidatesDropped" to spans.candidatesDropped,
+            // T546: any water since the sample before (ADR 0087, Deferred): the lookups made and the rises they made water.
+            "along" to linkedMapOf("lookups" to spans.alongLookups, "risesMadeWater" to spans.alongHits),
             "sea" to linkedMapOf(
                 "oceanRises" to spans.oceanRises, "at0m" to spans.oceanRisesAt0, "noDataMerged" to spans.oceanCandidates,
                 "dataShare" to spans.oceanDataShare?.let(::r3),
@@ -817,16 +820,27 @@ object PanoramaWater {
         val t0 = System.nanoTime()
         val v = Viewshed.compute(terrain, plan, eye)
         val seen = HashMap<TileClasses.Shape, Double>()
+        // T546: each shape's visible cells and the bearing of its nearest one (the untouched ones listed, nearest first).
+        val cells = HashMap<TileClasses.Shape, Int>()
+        val bearing = HashMap<TileClasses.Shape, Double>()
+        val x0 = WebMercator.lonToX(v.lon, 0)
+        val y0 = WebMercator.latToY(v.lat, 0)
         for (level in v.levels) {
             val win = level.window
             val world = (1L shl win.zoom).toDouble() * win.tileSize
             for (j in 0 until win.height) for (i in 0 until win.width) {
                 if (level.cells[j * win.width + i] != Viewshed.VISIBLE || !level.owns(i, j)) continue
                 val d = level.distanceM(i, j)
-                val s = classes.shapeAt((win.x0 + i + 0.5) / world, (win.y0 + j + 0.5) / world, d) ?: continue
+                val wx = (win.x0 + i + 0.5) / world
+                val wy = (win.y0 + j + 0.5) / world
+                val s = classes.shapeAt(wx, wy, d) ?: continue
                 if (!s.cls.water) continue
+                cells[s] = (cells[s] ?: 0) + 1
                 val prev = seen[s]
-                if (prev == null || d < prev) seen[s] = d
+                if (prev == null || d < prev) {
+                    seen[s] = d
+                    bearing[s] = (Math.toDegrees(kotlin.math.atan2(wx - x0, -(wy - y0))) + 360) % 360
+                }
             }
         }
         val widths = listOf(100.0 to "under100m", 600.0 to "100to600m", 2000.0 to "600to2000m", Double.POSITIVE_INFINITY to "over2000m")
@@ -843,6 +857,12 @@ object PanoramaWater {
             "byWidth" to table { bucket(widths, it.key.minSideM(v.lat)) },
             "byDistance" to table { bucket(dists, it.value) },
             "viewshedVisibleKm2" to r1(v.visibleKm2), "ms" to (System.nanoTime() - t0) / 1_000_000,
+            // T546: the untouched shapes within 30 km, nearest first (bearing and distance of the nearest visible cell, its
+            // smaller side, the visible cells inside it, the zoom it was read at).
+            "untouchedTo30km" to near.filter { it.key !in touched }.sortedBy { it.value }.take(20).map { (sh, d) ->
+                linkedMapOf("bearingDeg" to r1(bearing[sh] ?: 0.0), "km" to r2(d / 1000), "minSideM" to sh.minSideM(v.lat).roundToInt(),
+                    "visibleCells" to cells[sh], "zoom" to sh.z, "cls" to sh.cls.key)
+            },
             "note" to "shapes are polygons cut per tile at the zoom their distance reads; in sight: a visible viewshed cell centre inside",
         )
     }

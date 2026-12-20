@@ -628,8 +628,9 @@ object Gnss {
                 val a = r.answered()
                 val profile = try {
                     // Aloft no summit rule: the observer is in the air, its eye at the altitude over the bilinear ground.
-                    if (aloft) Horizon.sweep(terrain, lat, lon, rangeM = LookDown.RANGE_M, observerHeightM = heightM)
-                    else Horizon.sweep(terrain, lat, lon, rangeM = rangeM, observerHeightM = heightM, summit = summit)
+                    // T546 (ADR 0087 item 2): the record of the visible ground on the Horizon view's one 1 degree sweep (the water).
+                    if (aloft) Horizon.sweep(terrain, lat, lon, rangeM = LookDown.RANGE_M, observerHeightM = heightM, record = true)
+                    else Horizon.sweep(terrain, lat, lon, rangeM = rangeM, observerHeightM = heightM, summit = summit, record = true)
                 } catch (e: IllegalArgumentException) {
                     return none(GnssText.NO_TERRAIN_HERE, a)
                 }

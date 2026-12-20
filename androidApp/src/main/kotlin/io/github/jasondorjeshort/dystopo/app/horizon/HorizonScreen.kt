@@ -406,6 +406,10 @@ fun HorizonScreen() {
     val (h, settledNames) = HorizonUi.settle(HorizonUi.horizonFor(point, fix, down), layers.peaks || layers.towns)
     val altM = HorizonUi.altitudeFor(point, fix, down)
     val horizon = h?.profile
+    // T546: the water on the horizon's record (worked out after its peaks), drawn again when it lands or a switch changes.
+    @Suppress("UNUSED_VARIABLE") val waterRevision = SkyWater.revision
+    val water = HorizonData.waterFor(h)
+    if (water == null) SkyWater.rimDrawn = 0
     // T424: the rim stands past the level, at the lowest skyline in view (the highest looking down) plus a margin.
     val beyond = LookDown.beyondDeg(horizon?.angleDeg, down)
     // T424: looking down with nothing swept yet the disc is the land (no white sky first); swept with no land, it says so.
@@ -492,6 +496,13 @@ fun HorizonScreen() {
                                     HorizonUi.selected = hit?.let { HorizonUi.keyOf(it.peak) }?.takeIf { it != HorizonUi.selected }
                                     if (hit == null) HorizonUi.selectedFlight = null
                                 }
+                            }
+                        },
+                        // T546: the water seen on the land, over the skyline band (its grey), under the rings.
+                        ground = water?.spans?.let { sp ->
+                            fun DrawScope.(g: io.github.jasondorjeshort.dystopo.app.gnss.PlotGeometry) {
+                                val grey = androidx.compose.ui.graphics.lerp(pal.sky, pal.band.copy(alpha = 1f), pal.band.alpha)
+                                SkyWater.rimDrawn = with(SkyWater) { drawRimWater(g, sp, grey, water.rangeM, night) }
                             }
                         },
                         extra = { g ->

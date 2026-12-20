@@ -323,4 +323,47 @@ class SkyGroundTest {
         assertEquals(p.distanceM[b], r.riseDistanceM(b, r.rises(b) - 1).toDouble(), 1e-3 + p.distanceM[b] * 1e-6)
         assertEquals(kotlin.math.tan(p.angleDeg[b] * deg), r.riseTangent(b, r.rises(b) - 1).toDouble(), 1e-6)
     }
+
+    // ---- T546: any water since the sample before (ADR 0087, Deferred) ----
+
+    /** Ground rising from 100 m faster than the earth curves away (all of it in sight to 8 km), with an optional ridge 500 m high [ridgeEastM] east. */
+    private fun rising(ridgeEastM: Double? = null) = TerrainFixture(lat, lon) { e, n ->
+        100.0 + 0.01 * hypot(e, n) + 1e-6 * (e * e + n * n) + (ridgeEastM?.let { 500 * exp(-((e - it) / 150).let { d -> d * d }) } ?: 0.0)
+    }
+
+    @Test
+    fun aLakeBetweenTheRaysAndTheStepsIsHitByTheBinsItMeets() {
+        // A lake 40 m along the ray and 30 m across, 5 km east, between the rays of bins 89 and 90 (87 m apart there).
+        val r = assertNotNull(sweep(rising(), 8000.0).ground)
+        val src = tiles(listOf(mapOf("class" to Value.StringValue("lake")) to listOf(4980.0 to 25.0, 5020.0 to 25.0, 5020.0 to 55.0, 4980.0 to 55.0)))
+        val point = TileClasses(src, lat, 8000.0)
+        val before = SkyGround.spans(r, point, along = false)
+        assertTrue(before.spans.isEmpty(), "no ray's point falls in it")
+        val tc = TileClasses(src, lat, 8000.0)
+        val after = SkyGround.spans(r, tc)
+        assertEquals(setOf(89, 90), after.spans.map { it.bin }.toSet(), "the two bins whose ground meets it")
+        for (sp in after.spans) {
+            assertEquals(GroundClass.LAKE, sp.cls)
+            assertTrue(sp.distanceM in 4980.0..5150.0, "the rise past it: ${sp.distanceM}")
+        }
+        assertTrue(after.alongHits >= 2)
+        assertTrue(tc.waterFound >= 2)
+        assertTrue(tc.shapes.any { it.hits > 0 }, "the shape counts as touched")
+    }
+
+    @Test
+    fun aLakeBehindARidgeStaysHiddenWithTheLookupSinceTheSampleBefore() {
+        val r = assertNotNull(sweep(rising(ridgeEastM = 3000.0), 8000.0).ground)
+        val src = tiles(listOf(mapOf("class" to Value.StringValue("lake")) to square(5000.0, 0.0, 200.0)))
+        val s = SkyGround.spans(r, TileClasses(src, lat, 8000.0))
+        assertTrue(spansIn(s, 90).isEmpty(), "behind the ridge")
+    }
+
+    @Test
+    fun theSampleBeforeIsOneStepBack() {
+        val r = assertNotNull(sweep(rising(), 8000.0).ground)
+        // Past 50 cells a step is 2 percent of the distance; nearer, a cell.
+        assertEquals(5000.0 / 1.02, SkyGround.sampleBeforeM(r, 5000.0), 1e-9)
+        assertEquals(100.0 - r.minStepM, SkyGround.sampleBeforeM(r, 100.0), 1e-9)
+    }
 }

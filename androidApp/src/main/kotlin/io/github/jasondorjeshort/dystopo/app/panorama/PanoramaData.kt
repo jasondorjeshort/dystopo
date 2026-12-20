@@ -65,6 +65,7 @@ object PanoramaData {
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before the worker bumps it (T226). */
     fun prepare() {
         revision
+        io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.prepare() // T546
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -114,6 +115,11 @@ object PanoramaData {
         @Volatile var namesAsked: NamesInputs? = null
         @Volatile var namesAskedFor: Any? = null
         @Volatile var carried: SkyNames.State? = null
+
+        /** T546: the water on the record of the view range's sweep ([recordOf]), and the record and class set last asked for. */
+        @Volatile var water: io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.Water? = null
+        @Volatile internal var waterAsked: Pair<io.github.jasondorjeshort.dystopo.dem.GroundRecord, Boolean>? = null
+        @Volatile internal var resweepAsked = false
 
         /** T340: read again now: a map opened or closed since, or the network came back and this read lacked cells or found none. */
         fun stale(now: TerrainRead.Epoch): Boolean =
@@ -309,7 +315,9 @@ object PanoramaData {
             if (p.terrain == null && p.reason == null) readTerrain(p)
             val terrain = p.terrain ?: return
             val t0 = SystemClock.elapsedRealtime()
-            val sky = LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.rangeM), step, Viewshed.EYE_HEIGHT_M, p.summit) // T469
+            // T469; T546 (ADR 0087 item 2): with the water on, the view range's sweep keeps the record of the visible ground at
+            // 0.5 and 1 degree.
+            val sky = LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.rangeM), step, Viewshed.EYE_HEIGHT_M, p.summit, record = keepsRecord(step))
             sweepsRun.incrementAndGet()
             p.skylines[step] = sky
             p.sweeps += Sweep(step, sky.profiles.sumOf { it.samples }, SystemClock.elapsedRealtime() - t0, SystemClock.elapsedRealtime() - p.createdMs)
@@ -335,6 +343,7 @@ object PanoramaData {
                     .let { pk -> if (p.peakOnline == null) pk else pk.withOnline(p.peakOnline) }
                 p.peaksStep = finestStep
             }
+            if (io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on) workWater(p) // T546: after the names read, on the finest record
         } catch (e: Exception) {
             android.util.Log.w("Dystopo", "panorama sweep failed", e)
             if (p.terrain == null) p.reason = "${GnssText.NO_TERRAIN_ERROR} (${e.javaClass.simpleName})" // T340: the Horizon view's sentences
@@ -342,6 +351,73 @@ object PanoramaData {
             p.pending.remove(step)
             main.post { revision++ }
             if (p.pending.isEmpty() && !(p.epoch.network && p.epoch.reachable) && (p.terrain == null || p.answered?.complete == false)) watch(p)
+        }
+    }
+
+    // ---- T546: water (ADR 0087) ----
+
+    /** T546: the finest step that keeps the record (ADR 0087 item 2: 0.5 degree, the 1 degree one standing in until it lands). */
+    const val RECORD_MIN_STEP_DEG = 0.5
+
+    /** T546: whether a sweep at [step] keeps the record: the water on, and the step [RECORD_MIN_STEP_DEG] or coarser. */
+    private fun keepsRecord(step: Double): Boolean = io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on && step >= RECORD_MIN_STEP_DEG
+
+    /** T546: the record the place's water is drawn from: its finest sweep at [RECORD_MIN_STEP_DEG] or coarser that kept one. */
+    fun recordOf(p: Place): io.github.jasondorjeshort.dystopo.dem.GroundRecord? =
+        p.skylines.keys.filter { it >= RECORD_MIN_STEP_DEG }.sorted().firstNotNullOfOrNull { p.skylines[it]?.ground }
+
+    /**
+     * T546: the water [p]'s view draws: worked out on the record now and the class set in force, else asked for on the worker
+     * (once per record and class set) while the last one stands (the 1 degree record's until the 0.5 degree one's lands); null
+     * with the layer off, before the names read, or with no record. Main thread; never blocks.
+     */
+    fun water(p: Place): io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.Water? {
+        val sw = io.github.jasondorjeshort.dystopo.app.horizon.SkyWater
+        if (!sw.on) return null
+        val rec = recordOf(p)
+        if (rec == null) {
+            // Swept while the water was off: the record step swept again with it (once), the skyline the same bit for bit.
+            if (p.found != null && !p.resweepAsked && p.skylines.keys.any { it >= RECORD_MIN_STEP_DEG }) {
+                p.resweepAsked = true
+                worker.execute { workWater(p) }
+            }
+            return null
+        }
+        val w = p.water?.takeIf { it.landCover == sw.landCover }
+        if (w != null && w.record === rec) return w
+        val key = rec to sw.landCover
+        if (p.found != null && p.waterAsked != key) {
+            p.waterAsked = key
+            worker.execute { workWater(p) }
+        }
+        return w
+    }
+
+    /** T546: [p]'s finest record step swept again with the record (on the worker), its skyline replaced; the record, or null. */
+    private fun resweep(p: Place): io.github.jasondorjeshort.dystopo.dem.GroundRecord? {
+        val terrain = p.terrain ?: return null
+        val step = p.skylines.keys.filter { it >= RECORD_MIN_STEP_DEG }.minOrNull() ?: return null
+        val sky = LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.rangeM), step, Viewshed.EYE_HEIGHT_M, p.summit, record = true)
+        sweepsRun.incrementAndGet()
+        p.skylines[step] = sky
+        return sky.ground
+    }
+
+    /** T546: [p]'s water on its record now (on the worker): read when the record or the class set changed since. */
+    private fun workWater(p: Place) {
+        val sw = io.github.jasondorjeshort.dystopo.app.horizon.SkyWater
+        try {
+            if (!places.contains(p) || p.found == null) return
+            val rec = recordOf(p) ?: resweep(p) ?: return
+            val all = sw.landCover
+            p.water?.let { if (it.record === rec && it.landCover == all) return }
+            p.waterAsked = rec to all
+            val purpose = p.namesPurpose ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.NAMES
+            p.water = sw.compute(rec, p.lat, p.rangeM, p.namesZoom ?: HorizonData.namesZoom(p.lat, p.rangeM), purpose, aloft = purpose == io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.NAMES_ALOFT)
+        } catch (e: Exception) {
+            android.util.Log.w("Dystopo", "panorama water failed", e)
+        } finally {
+            main.post { revision++ }
         }
     }
 

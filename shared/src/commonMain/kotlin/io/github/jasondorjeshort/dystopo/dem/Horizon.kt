@@ -584,6 +584,9 @@ class GroundRecord internal constructor(
     val y0: Double = WebMercator.latToY(lat, 0)
     val unitsPerM: Double = 1.0 / (WebMercator.metersPerPixel(lat, zoom, tileSize) * (1L shl zoom) * tileSize)
 
+    /** T546: the sweep's first (and smallest) step, metres (a cell of its finest layer); its steps grow by [Horizon.STEP_GROWTH]. */
+    val minStepM: Double = WebMercator.metersPerPixel(lat, zoom, tileSize)
+
     val stepDeg: Double get() = 360.0 / bins
 
     internal fun begin(bin: Int) {
