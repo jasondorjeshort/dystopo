@@ -256,6 +256,7 @@ record finishes ok (an `-InjectSlow` child printing a line every N s; its `steps
 slow run is not recorded; `-Only server -InjectHang server` still ends at its ceiling; the ceilings on this PC
 listed per part before and after one real sweep writes the record; `check` green. Size 1.0, Opus, lane B.
 **Checks:** `{"checks":[{"name":"sweep-parts","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"verify-task","run":["python","-I","tools/test_verify_task.py"],"exit":0},{"name":"two-maps","run":["python","-I","tools/test_two_maps.py"],"exit":0},{"name":"hang","run":["powershell","-ExecutionPolicy","Bypass","-File","tools/sweep.ps1","-Only","server","-InjectHang","server","-PartTimeouts","server=30"],"exit":3}]}`
+**Status:** merged 2026-12-19 (e952a78a); a runner and a judge, MERGE WITH NOTES. Follow-ups: `check`'s 2400 s table is too short in a fresh worktree under a second lane's load and a timeout is never recorded (raise the table or exempt `check`); two verifications at once need distinct `-SweepArgs "-BasePort ..."` (the default 8980 clashed); the `sweep.ps1` header's T191 paragraph quotes old table numbers; the main record is empty until a closing sweep writes it (this run's copy kept outside the tree, not seeded); `features`, `features-sky` and `features-routes` get their first record lines at the closing sweep.
 
 ### T529. Panorama: a peak's name slides off the edge instead of vanishing (the owner on v0.1.58-alpha, 2026-12-19)
 Critic review-2 folded (E1-E6).
