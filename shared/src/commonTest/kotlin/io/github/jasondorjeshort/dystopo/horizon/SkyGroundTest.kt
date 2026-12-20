@@ -244,7 +244,8 @@ class SkyGroundTest {
 
     @Test
     fun aDryLakeReadsAsLandAndTheTilesClassTheRest() {
-        val f = TerrainFixture(lat, lon) { _, _ -> 100.0 }
+        // T551: flat ground at 0 m, so the ocean square south lies at the sea's level (ocean far from 0 m is land).
+        val f = TerrainFixture(lat, lon) { _, _ -> 0.0 }
         val p = sweep(f, 6000.0)
         val src = tiles(
             listOf(
@@ -333,8 +334,9 @@ class SkyGroundTest {
 
     @Test
     fun aLakeBetweenTheRaysAndTheStepsIsHitByTheBinsItMeets() {
-        // A lake 40 m along the ray and 30 m across, 5 km east, between the rays of bins 89 and 90 (87 m apart there).
-        val r = assertNotNull(sweep(rising(), 8000.0).ground)
+        // A lake 40 m along the ray and 30 m across, 5 km east, between the rays of bins 89 and 90 (87 m apart there). T551:
+        // seen from 1,000 m up, looking down on it (water above the eye's level is not seen, [SkyGround.waterSeen]).
+        val r = assertNotNull(sweep(rising(), 8000.0, eye = 1000.0).ground)
         val src = tiles(listOf(mapOf("class" to Value.StringValue("lake")) to listOf(4980.0 to 25.0, 5020.0 to 25.0, 5020.0 to 55.0, 4980.0 to 55.0)))
         val point = TileClasses(src, lat, 8000.0)
         val before = SkyGround.spans(r, point, along = false)
@@ -357,6 +359,92 @@ class SkyGroundTest {
         val src = tiles(listOf(mapOf("class" to Value.StringValue("lake")) to square(5000.0, 0.0, 200.0)))
         val s = SkyGround.spans(r, TileClasses(src, lat, 8000.0))
         assertTrue(spansIn(s, 90).isEmpty(), "behind the ridge")
+    }
+
+    // ---- T551: water only where it is seen ----
+
+    @Test
+    fun aLakeAtTheFootOfASlopeBehindARidgeGivesNoSpan() {
+        // Flat ground at 100 m; a ridge 2 km east, 300 m high; behind it the valley floor and a lake from 3,700 m to 3,980 m
+        // east, out of sight; at 4 km a wall rising to 1,500 m, seen over the ridge. The wall's first rise stands for the step
+        // since the sample before it, which lies in the lake: hidden ground, so the lake gives no span.
+        val f = TerrainFixture(lat, lon) { e, _ -> 100.0 + 300 * exp(-((e - 2000) / 150).let { it * it }) + if (e >= 4000) 1400.0 else 0.0 }
+        val r = assertNotNull(sweep(f, 8000.0).ground)
+        val lakeRing = listOf(3700.0 to -300.0, 3980.0 to -300.0, 3980.0 to 300.0, 3700.0 to 300.0)
+        val src = tiles(listOf(mapOf("class" to Value.StringValue("lake")) to lakeRing))
+        // The case is the one T546's lookup got wrong: the wall's first rise past the ridge has its sample before in the lake.
+        val b = 90
+        val first = (0 until r.rises(b)).map { r.riseDistanceM(b, it).toDouble() }.first { it > 3000 }
+        val before = SkyGround.sampleBeforeM(r, first)
+        assertTrue(before in 3700.0..3980.0, "the sample before the wall's first rise ($first) lies in the lake: $before")
+        assertTrue((0 until r.rises(b)).none { r.riseDistanceM(b, it).toDouble() in 2300.0..first - 1 }, "nothing seen between the ridge and the wall")
+        val s = SkyGround.spans(r, TileClasses(src, lat, 8000.0))
+        assertTrue(s.spans.isEmpty(), "no span: ${s.spans.map { it.bin to it.distanceM }}")
+        assertTrue(s.alongSkippedHidden > 0)
+        // Without the ridge the lake is in sight and a span.
+        val open = TerrainFixture(lat, lon) { e, _ -> 100.0 + if (e >= 4000) 1400.0 else 0.0 }
+        val seen = SkyGround.spans(assertNotNull(sweep(open, 8000.0).ground), TileClasses(src, lat, 8000.0))
+        assertTrue(spansIn(seen, b, GroundClass.LAKE).isNotEmpty(), "in sight without the ridge")
+        // The reference agrees: nothing behind the ridge.
+        val ref = SkyGround.reference(terrain(f, 8000.0), r, 8000.0, intArrayOf(b), TileClasses(src, lat, 8000.0))
+        assertTrue(ref.spans.isEmpty())
+    }
+
+    @Test
+    fun anOceanPolygonOverASeaStackGivesNoSpanAboveTheTolerance() {
+        // The coast's sea at 0 m, a stack 60 m high and 150 m round at 3 km east, the ocean polygon over all of it.
+        val f = TerrainFixture(lat, lon) { e, n ->
+            val sea = when {
+                e < 0 -> 50.0
+                e < 2000 -> 50.0 * (2000 - e) / 2000
+                else -> 0.0
+            }
+            max(sea, 60.0 * (1 - hypot(e - 3000, n) / 150))
+        }
+        val r = assertNotNull(sweep(f, 8000.0).ground)
+        val s = SkyGround.spans(r, ocean)
+        assertTrue(s.oceanAboveTolerance > 0, "the stack's rises are read as ocean, then land")
+        // Every ocean span ends within the tolerance of 0 m, at its far end and at its top.
+        for (sp in s.spans) {
+            assertEquals(GroundClass.OCEAN, sp.cls)
+            assertTrue(r.heightM(sp.farM, kotlin.math.tan(sp.highDeg * deg)) <= SkyGround.SEA_LEVEL_TOLERANCE_M + 1e-3, "span ${sp.bin} to ${sp.farM} m")
+        }
+        // Toward the stack the sea is a span up to its foot, the stack none.
+        val east = spansIn(s, 90, GroundClass.OCEAN)
+        assertEquals(1, east.size, "${east.map { it.distanceM to it.farM }}")
+        assertTrue(east.single().farM < 2860, "the sea ends at the stack's foot: ${east.single().farM}")
+        // The sea beside the stack stays: bins well clear of it reach the sea horizon past it.
+        assertTrue(spansIn(s, 80, GroundClass.OCEAN).single().farM > 7000)
+        assertEquals(s.oceanRises, s.oceanRisesAt0 + s.oceanAboveTolerance)
+        assertEquals(s.oceanRises, s.oceanByHeight.sum())
+        // The reference holds the same rule.
+        val ref = SkyGround.reference(terrain(f, 8000.0), r, 8000.0, intArrayOf(90), ocean)
+        assertTrue(ref.spans.all { it.farM < 2860 }, "${ref.spans.map { it.distanceM to it.farM }}")
+    }
+
+    @Test
+    fun waterIsSeenOnlyBelowTheLineOverTheRiseBefore() {
+        val r = assertNotNull(sweep(rising(), 8000.0).ground)
+        val out = DoubleArray(2)
+        fun t(h: Double, s: Double) = (h - Horizon.dropM(s, r.k) - r.eyeM) / s
+        // Looking up at a lip 50 m above the eye at 4 km, the slope beyond rising on: no water past the lip is seen.
+        val up = r.eyeM + 50
+        assertTrue(!SkyGround.waterSeen(r, 4000.0, t(up, 4000.0), 4080.0, t(up + 40, 4080.0), out))
+        // Looking down from 500 m above both: seen from the rise before on.
+        val down = r.eyeM - 500
+        assertTrue(SkyGround.waterSeen(r, 4000.0, t(down, 4000.0), 4080.0, t(down + 1, 4080.0), out))
+        assertEquals(4000.0, out[0], 1e-6)
+        assertEquals(4080.0, out[1], 1e-6)
+        // Looking down at ground that falls away (the far rise lower, yet higher in angle): only past where the line over
+        // the rise before meets the far rise's level.
+        val tFar = t(down - 5, 4080.0) + 1e-3
+        val far = r.heightM(4080.0, tFar)
+        assertTrue(far < down)
+        assertTrue(SkyGround.waterSeen(r, 4000.0, t(down, 4000.0), 4080.0, tFar, out))
+        val meet = out[0]
+        assertTrue(meet > 4000.0 && meet < 4080.0, "from $meet")
+        assertEquals(4080.0, out[1], 1e-6)
+        assertEquals(t(down, 4000.0), t(far, meet), 1e-9, "the far level meets the line there")
     }
 
     @Test

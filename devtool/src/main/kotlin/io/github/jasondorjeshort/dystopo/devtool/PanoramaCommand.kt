@@ -749,10 +749,15 @@ object PanoramaWater {
             "featureClasses" to classes.featureClasses,
             "risesHidden" to spans.risesHidden, "candidatesMerged" to spans.candidatesMerged, "candidatesDropped" to spans.candidatesDropped,
             // T546: any water since the sample before (ADR 0087, Deferred): the lookups made and the rises they made water.
-            "along" to linkedMapOf("lookups" to spans.alongLookups, "risesMadeWater" to spans.alongHits),
+            "along" to linkedMapOf("lookups" to spans.alongLookups, "risesMadeWater" to spans.alongHits, "skippedHidden" to spans.alongSkippedHidden),
             "sea" to linkedMapOf(
                 "oceanRises" to spans.oceanRises, "at0m" to spans.oceanRisesAt0, "noDataMerged" to spans.oceanCandidates,
                 "dataShare" to spans.oceanDataShare?.let(::r3),
+                // T551: ocean only within the tolerance of 0 m; the ocean rises by their ground's distance from 0 m.
+                "toleranceM" to SkyGround.SEA_LEVEL_TOLERANCE_M, "aboveTolerance" to spans.oceanAboveTolerance,
+                "byHeightM" to SkyGround.OCEAN_HEIGHT_EDGES_M.let { e ->
+                    (0..e.size).associate { k -> (if (k == 0) "<${e[0].toInt()}" else if (k == e.size) ">=${e[k - 1].toInt()}" else "${e[k - 1].toInt()}-${e[k].toInt()}") to spans.oceanByHeight[k] }
+                },
             ),
             "spans" to spans.spans.size,
             "spansByClass" to spans.spans.groupingBy { it.cls.key }.eachCount(),
