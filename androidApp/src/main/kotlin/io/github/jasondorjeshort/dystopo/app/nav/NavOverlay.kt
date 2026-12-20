@@ -445,10 +445,12 @@ internal object WayBackLayout {
 /**
  * T187: the next water ahead ("Water in 1.2 km: stream, likely flowing"), one line at font scale 1.0. T212: it wraps
  * rather than being cut with an ellipsis (the card's lines scroll at large font scales, so nothing is lost).
+ * T552: a darker water blue than the map's markers (0xFF1F78B4 measured 4.49:1 on the card, under 4.5): about 6.1:1 on
+ * the card, with margin for the map showing through it; still apart from [ShadeNext]'s navy.
  */
 @Composable
 private fun WaterNext(text: String) {
-    BasicText(text, style = TextStyle(color = Color(0xFF1F78B4), fontSize = 14.sp, fontWeight = FontWeight.Bold))
+    BasicText(text, style = TextStyle(color = Color(0xFF166296), fontSize = 14.sp, fontWeight = FontWeight.Bold))
 }
 
 /**
