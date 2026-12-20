@@ -420,6 +420,22 @@ stack gives no span above the tolerance); `devtool panorama --water --reference`
 Size 0.6, Opus; one Sonnet verifier (PNGs by eye, no emulator: shared and devtool only).
 **Status:** merged 2026-12-20 at 0ca68f9b (one Sonnet verifier, MERGE). Follow-ups: one byte a rise for the hidden step's line of sight (win back the lost ponds; ADR 0087 item 3's budget); drop point hits on water above the eye; the 2 m sea tolerance close to cannon-beach's sea.
 
+### T552. The Navigation card's water line meets 4.5:1 (from the closing sweep `sweep-20261220-w59`; before the release)
+**Goal:** the closing sweep's `a11y` part is red on one new finding: `navigation-offroute:1.0`, contrast, "Water in # mi:
+mapped spring" (the card's `WaterNext` line, `0xFF1F78B4` bold 14 sp; under 4.5:1 on the card as drawn; clean at font
+scale 2.0). The line is T187's; this wave's routing changes put a spring ahead on the off-route screen, so it is in the
+frame for the first time. Darken the line's blue until it passes 4.5:1 on the card's real background (keep it a water
+blue, distinct from the shade line's `0xFF1E3A6E`); no baseline entry.
+**Owns:** `androidApp/.../app/nav/NavOverlay.kt` (`WaterNext` only).
+**Done when:** the ratio of the new colour against the card background read from the frame is stated; the `a11y` part's
+`navigation-offroute` screen at 1.0 and 2.0 shows no new finding (`baseline.new` empty for it); the card PNG viewed;
+`./gradlew check` green.
+**Checks:** none.
+Size 0.3, Opus; verification: a Haiku runner (`-Mapped -SweepParts a11y`) and a Sonnet judge. Then the counted rerun
+(ADR 0024's amendment): `sweep-parts.py --range f231eda7..<main after T552> --red a11y,features-sky,update --rerun-of
+out/sweep-20261220-w59` (features-sky red on its ceiling, 2711 s against 2700 s, after six emulator restarts at the 6 GB
+line; update red on `real-api`, the live release check, read as network until the rerun says otherwise).
+
 ### T549. Things to test this release reach the owner: `docs/operator/`, the notes' `to-test` block, the push (the owner, 2026-12-19; built beside wave 59, tied to none of its lanes)
 **Goal:** the handoff's For the owner section was never seen, so a phone test (T527's crash fix) had no way to the owner. Adopt the base's `docs/operator/` with a test-on-the-phone entry kind (`Do:`, `Expect:`, `Release:`); the coordinator files one at a merge that needs a real phone (`wave` skill, Merge sequence); `tools/release-notes.py` writes the due entries into a `to-test` block at the top of the notes (none when there are none; the release deletes no entry); after publishing, the coordinator's `PushNotification` (version, the test items, the link), with GitHub's Releases watch as the push that always arrives. No in-app card (deferred until there are outside testers).
 **Owns:** `docs/operator/**`, `.claude/project/where-things-live.md`, `CLAUDE.md` (the Where things live clause), ADR 0038's departure table, `.claude/skills/release/**`, `tools/release-notes.py`, `tools/test_release_notes.py`, `docs/reference/release-realism.md` (the notes paragraph and the notification line), `.claude/skills/wave/SKILL.md` (Merge sequence step 6).
