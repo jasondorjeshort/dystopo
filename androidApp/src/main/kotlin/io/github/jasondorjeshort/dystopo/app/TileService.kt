@@ -955,7 +955,7 @@ class TileService(
             return ok(contours, "application/x-protobuf", bytes)
         } catch (e: io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.NotReady) {
             DirectTrace.mark("c503 $z/$x/$y") // T88
-            return TileResult(503, "text/plain", "${e.message}\n".toByteArray()) // T80: MapLibre retries a 503 with backoff
+            return TileResult(503, "text/plain", "${e.message}\n".toByteArray()) // T80; T527: MapLibre does not ask for a 503 again by itself (T88's traces): the reload after rendering does (OnlineService.refreshWhenRendered)
         } catch (e: Throwable) {
             contours.errors.incrementAndGet()
             throw e

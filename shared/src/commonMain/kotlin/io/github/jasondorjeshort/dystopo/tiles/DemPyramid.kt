@@ -297,13 +297,17 @@ class DemPyramid(
      */
     fun window(z: Int, x0: Int, y0: Int, width: Int, height: Int): ElevationGrid {
         require(width >= 0 && height >= 0 && width.toLong() * height <= Int.MAX_VALUE) { "window ${width}x$height is too large" }
-        val values = FloatArray(width * height)
+        // T527: the window's array is made after covers(), which may wait on fetches, so a waiting window holds none.
+        val values: FloatArray
         if (z < minZoom) {
             // T395: no covers() first: the walk over the minZoom tiles is the downsample itself, NaN where none is.
+            values = FloatArray(width * height)
             downsample(z, x0, y0, width, height, values)
         } else if (!covers(z, x0, y0, width, height)) {
+            values = FloatArray(width * height)
             values.fill(Float.NaN)
         } else {
+            values = FloatArray(width * height)
             values.fill(Float.NaN)
             // One lookup table per window: each tile goes through the LRU cache once, not once per pixel.
             val lookup = Lookup()

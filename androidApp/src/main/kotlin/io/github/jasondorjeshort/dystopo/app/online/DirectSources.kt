@@ -57,6 +57,11 @@ class SourceCapReached(message: String) : RuntimeException(message)
  * rendered at once (their own permits, so map tiles never wait behind them), and [sessionCapBytes] downloaded per app session, after which
  * tiles fail with a clear message until the app restarts (a casual pan cannot pull gigabytes). T152: an area download is
  * exempt from that cap ([exempt]); the pinned budget is its limit.
+ * T527 (issues #36 to #38): threads are capped too. The map's DEM requests run on [REQUEST_WORKERS] threads and a queue
+ * ([request]), the renders queued by a contour tile's window or a synthesis on [RENDER_WORKERS] ([renderAsync]); a render is
+ * a leaf that waits on no task, one per tile shared by every asker ([SharedRenders]), and a caller that blocks anyway
+ * renders on its own thread ([rendered]). No thread is spent waiting on another task: before, both pools had no bound and
+ * every waiter was a thread, and a pan far from any pack started hundreds of them. `GET /online` `direct.pools` ([poolsJson]).
  *
  * T127: the renders at once are also sized from the free Java heap ([HeapGuard.admitNow]), the synthesis pyramid is
  * dropped on a trim ([trimMemory], registered with [HeapGuard]), the decoded blocks take an eighth of the heap
@@ -200,20 +205,109 @@ class DirectSources(private val context: android.content.Context, private val ca
 
     /** T88: a map request for DEM tile z/x/y (or a contour tile's DEM tile) was answered 503 while it rendered. */
     fun awaitedTile(z: Int, x: Int, y: Int) {
-        // Deeper tiles are synthesized from their [maxZoom] ancestor and the neighbours its edge reaches into; the
-        // reload waits for those in view (the rest only feed the tile's outer edge and are done by the time it is asked again).
+        awaited += awaitKeys(z, x, y)
+    }
+
+    /**
+     * The cache keys a map request for DEM tile z/x/y waits on: deeper tiles are synthesized from their first-level ancestor
+     * and the neighbours its edge reaches into; the reload waits for those in view (the rest only feed the tile's outer edge
+     * and are done by the time it is asked again).
+     */
+    fun awaitKeys(z: Int, x: Int, y: Int): List<String> {
         val top = viewFirstZoom // T404: a view's deeper tiles wait on its first level only
         val sources = if (z > top) synthesisSources(TileId(z, x, y), top).filter { it == TileId(top, x shr (z - top), y shr (z - top)) || inView(it) } else listOf(TileId(z, x, y))
-        for (t in sources) awaited += demKey(t.z, t.x, t.y)
+        return sources.map { demKey(it.z, it.x, it.y) }
     }
 
     /**
      * T88: map requests for DEM tiles wait on renders: they run here, not on [OnlineService]'s six prefetch threads,
      * where six requests waiting on renders kept the rest of the view's tiles queued past their 8 s.
+     * T527: [REQUEST_WORKERS] threads and a queue (it was a pool without a bound, and a pan far from any pack started
+     * hundreds of threads): a request waits its turn, never refused ([request] never throws), and one whose `wanted`
+     * says no when its turn comes is dropped ([RequestDropped]). The bound's count: [REQUEST_WORKERS].
      */
-    private val requestPool = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "direct-request").apply { isDaemon = true } }
+    private val requestPool = WorkPool("direct-request", REQUEST_WORKERS)
 
-    fun <T> request(block: () -> T): java.util.concurrent.CompletableFuture<T> = java.util.concurrent.CompletableFuture.supplyAsync(block, requestPool)
+    /**
+     * T527: the cache keys queued and running requests will make or wait on (their [awaitKeys]), counted: a reload for tiles
+     * answered 503 waits for these as for the renders in flight ([readyForRefresh]), so a request still in the queue does
+     * not let the reload come before its tile (which would answer 503 again and bring another reload).
+     */
+    private val requestKeys = HashMap<String, Int>()
+
+    /**
+     * Runs [block] (a map request for a DEM tile or what waits on one) on the request pool. [wanted] is asked when its turn
+     * comes ([viewWants]); no: the future fails with [RequestDropped] and [block] never runs. [keys]: the tiles it waits on
+     * ([awaitKeys]), held for [readyForRefresh] until it ends. [rank]: 0 for the map's own tiles, [BEHIND_RANK] for work behind
+     * the map (the elevation fetched behind, the stall recovery), taken after every queued map request.
+     */
+    fun <T> request(wanted: () -> Boolean = { true }, keys: List<String> = emptyList(), rank: Int = 0, block: () -> T): java.util.concurrent.CompletableFuture<T> {
+        val f = java.util.concurrent.CompletableFuture<T>()
+        requestAsks.enter()
+        if (keys.isNotEmpty()) synchronized(requestKeys) { for (k in keys) requestKeys[k] = (requestKeys[k] ?: 0) + 1 }
+        fun done() {
+            requestAsks.exit()
+            if (keys.isNotEmpty()) synchronized(requestKeys) { for (k in keys) requestKeys[k]?.let { if (it <= 1) requestKeys.remove(k) else requestKeys[k] = it - 1 } }
+        }
+        requestPool.submit(rank, wanted, onDrop = { done(); f.completeExceptionally(RequestDropped()) }) {
+            try {
+                f.complete(block())
+            } catch (e: Throwable) {
+                f.completeExceptionally(e)
+            } finally {
+                done()
+            }
+        }
+        return f
+    }
+
+    /** T527: a request dropped when its turn came because the view no longer wants it (answered 503, not counted for a reload). */
+    class RequestDropped : RuntimeException("the tile left the view before its turn")
+
+    /**
+     * T527: whether the map still wants DEM tile z/x/y, asked for now, when its request's turn comes: yes until the view comes
+     * to rest elsewhere ([io.github.jasondorjeshort.dystopo.app.MapViewport] moves only at the camera's rest, so nothing
+     * asked for during a pan is dropped while the camera moves), then while the tile is in view or next to it ([nearView]).
+     */
+    fun viewWants(z: Int, x: Int, y: Int): () -> Boolean {
+        val asked = io.github.jasondorjeshort.dystopo.app.MapViewport.current
+        val t = TileId(z, x, y)
+        return { io.github.jasondorjeshort.dystopo.app.MapViewport.current.let { now -> now == null || now == asked || nearView(t) } }
+    }
+
+    /**
+     * T527: tile [t] or one of its neighbours at its zoom is in view: the map asks for tiles past the view's edge too, and
+     * on the emulator a request dropped by the plain [inView] at a pan's end was asked for again 2 s later.
+     */
+    private fun nearView(t: TileId): Boolean {
+        val n = 1 shl t.z
+        return (-1..1).any { dx -> (-1..1).any { dy -> inView(TileId(t.z, (t.x + dx).mod(n), (t.y + dy).coerceIn(0, n - 1))) } }
+    }
+
+    /** T527: [request] calls not finished, and [contourWindow] calls, now and at most. */
+    internal val requestAsks = Gauge()
+    internal val contourWindows = Gauge()
+
+    /** T527: the high-water figures (`GET /online` `direct.pools`). */
+    fun poolsJson(): Map<String, Any?> = linkedMapOf(
+        "threads" to ProcessThreads.json(), "requests" to requestAsks.json(), "contourWindows" to contourWindows.json(),
+        "request" to requestPool.json(), "render" to renderPool.json() + linkedMapOf("inFlight" to renders.size),
+        "sharpen" to linkedMapOf("threads" to sharpenPool.poolSize, "peakThreads" to sharpenPool.largestPoolSize, "bound" to SHARPEN_PARALLEL, "queued" to sharpenPool.queue.size),
+        "notReady" to DirectTrace.notReadyJson(), "heapPeakBytes" to HeapGuard.peakBytes,
+    )
+
+    /**
+     * T527: [poolsJson] as the diagnostics file's `direct` section: one line each, whole numbers only (no tile, no place),
+     * `threads now=120 peak=372`, `pool name=render threads=10 peakThreads=10 bound=10 ...`, so the owner's phone on the next
+     * release says what the emulator cannot.
+     */
+    fun dumpLines(): List<String> {
+        val j = poolsJson()
+        fun line(head: String, m: Any?) = head + " " + ((m as? Map<*, *>)?.entries?.joinToString(" ") { "${it.key}=${it.value}" } ?: "-")
+        return listOf(line("threads", j["threads"]), line("requests", j["requests"]), line("contourWindows", j["contourWindows"])) +
+            listOf("request", "render", "sharpen").map { line("pool name=$it", j[it]) } +
+            listOf(line("notReady", j["notReady"]), "heapPeakBytes=${j["heapPeakBytes"]}")
+    }
 
     /**
      * T88: whether the map should reload now to pick up tiles it was told were not ready (OnlineService). Before
@@ -227,7 +321,8 @@ class DirectSources(private val context: android.content.Context, private val ca
             rendering.get() == 0 && now - lastRenderDoneAt >= 1_000 -> true
             now - lastRenderDoneAt < REFRESH_SETTLE_MS -> false
             else -> {
-                synchronized(inFlight) { awaited.removeIf { it !in inFlight } }
+                val coming = renders.keys() + synchronized(requestKeys) { requestKeys.keys.toSet() } // T527: queued requests too
+                awaited.removeIf { it !in coming }
                 awaited.isEmpty()
             }
         }
@@ -291,6 +386,7 @@ class DirectSources(private val context: android.content.Context, private val ca
     }
 
     init {
+        live = this // T527: the diagnostics file's `direct` section reads this one, never starts one
         SourceIo.cacheRoot = File(cacheRoot, "sources").path
         SourceIo.http = http
         // Neighbouring tiles share COG blocks: keep files open and their decoded blocks under a heap-sized cap.
@@ -414,7 +510,14 @@ class DirectSources(private val context: android.content.Context, private val ca
 
     val demSynthesized = AtomicLong()
     private val renderedByZoom = java.util.TreeMap<Int, Int>()
-    private val inFlight = HashMap<String, Lazy<ByteArray>>()
+
+    /**
+     * T527: the renders, one per tile, shared by every asker ([SharedRenders]); before, a map of `Lazy` whose every waiter
+     * was a thread. A render is a leaf: it waits on no task. The pool's [RENDER_WORKERS] run the renders queued by
+     * [renderAsync] (a contour tile's window, a synthesis's sources); [rendered] renders on the caller's thread.
+     */
+    private val renderPool = WorkPool("direct-render", RENDER_WORKERS)
+    private val renders = SharedRenders<ByteArray>(renderPool) { key -> StaleRender(key) }
 
     private fun dem(path: String): HttpReply {
         val t = parseTile(path, ".png") ?: return HttpReply(404, ByteArray(0))
@@ -462,7 +565,11 @@ class DirectSources(private val context: android.content.Context, private val ca
      */
     private fun viewTile(t: TileId, keep: Boolean = false): ByteArray {
         if (t.z <= viewFirstZoom) return rendered(t)
-        val k = readyStage(t)
+        return viewTileAt(t, readyStage(t), keep)
+    }
+
+    /** [viewTile] from stage [k] ([readyStage]). */
+    private fun viewTileAt(t: TileId, k: Int, keep: Boolean): ByteArray {
         val png = if (k >= t.z) rendered(t) else synthesize(t, k)
         if (keep && k < t.z) cache.put(demKey(t.z, t.x, t.y), png)
         if (k < minOf(t.z, sharpZoom)) queueSharpen(t, k)
@@ -612,27 +719,69 @@ class DirectSources(private val context: android.content.Context, private val ca
     )
     // end T404
 
-    /** Tile [t] (at most [maxZoom]): from the online cache, where the fetcher keeps what this returned, else rendered once. */
     /** T85: a render a contour tile asked for, given up when it got its turn because the view had moved on ([contourWindow]). */
-    private class StaleRender(t: TileId) : RuntimeException("DEM ${t.z}/${t.x}/${t.y} is not needed for the view any more")
+    private class StaleRender(key: String) : RuntimeException("DEM ${key.substringAfter('@').substringAfter('/').removeSuffix(".png")} is not needed for the view any more")
+
+    /** The cached rendered tile [t] (never a view's copy), or null. */
+    private fun cachedRender(t: TileId, key: String): ByteArray? {
+        // T398: a download takes a cached tile unless it is a view's copy from a coarser zoom (then it renders it). T404: a
+        // view's too: this is the tile at its own zoom, never a copy.
+        val png = cache.get(key) ?: return null
+        if (synthesizedFrom(png) != null) return null
+        noteRendered(key)
+        return png
+    }
+
+    /** T155: a render that just failed on the network fails again at once (the stall recovery forgets it first); else null. */
+    private fun recentFailure(t: TileId, key: String): IOException? =
+        if (failedRenders.isBlocked(key, System.currentTimeMillis())) IOException("DEM ${t.z}/${t.x}/${t.y} failed less than ${failedRenders.ttlMs / 1000} s ago; fetched again by the stall recovery") else null
 
     /**
+     * Tile [t] (at most [maxZoom]): from the online cache, where the fetcher keeps what this returned, else rendered once,
+     * on this thread when nobody renders it yet (T527: [SharedRenders.await]), else waited for.
      * [wanted] (T85, contour tiles only): checked again when the render gets its permit; false gives the render up
      * ([StaleRender]). A request without it (the map's own tile) that joined such a render renders the tile itself.
      */
     private fun rendered(t: TileId, wanted: (() -> Boolean)? = null): ByteArray {
         val key = demKey(t.z, t.x, t.y)
-        // T398: a download takes a cached tile unless it is a view's copy from a coarser zoom (then it renders it). T404: a
-        // view's too: this is the tile at its own zoom, never a copy.
-        cache.get(key)?.let { if (synthesizedFrom(it) == null) return it.also { noteRendered(key) } }
-        // T155: a render that just failed on the network fails again at once (the stall recovery forgets it first).
-        if (failedRenders.isBlocked(key, System.currentTimeMillis())) throw IOException("DEM ${t.z}/${t.x}/${t.y} failed less than ${failedRenders.ttlMs / 1000} s ago; fetched again by the stall recovery")
+        cachedRender(t, key)?.let { return it }
+        recentFailure(t, key)?.let { throw it }
         while (true) {
-            val job = synchronized(inFlight) { inFlight.getOrPut(key) { lazy { renderAndRecord(t, wanted).also { cache.put(key, it); noteRendered(key) } } } }
             try {
-                return job.value.also { if (key in awaited) awaitedMade.incrementAndGet() }
+                return renders.await(key, wanted, renderJob(t, key))
             } catch (e: StaleRender) {
                 if (wanted != null) throw e
+            }
+        }
+    }
+
+    /**
+     * T527: tile [t] queued on the render pool ([renders]) unless it is cached, failed just now, or queued or running already;
+     * its future. [wanted]: as [rendered]'s, asked again when a worker takes it and at its permit. Coarse tiles are taken
+     * first, then tiles in view (T88's order).
+     */
+    private fun renderAsync(t: TileId, wanted: (() -> Boolean)?): java.util.concurrent.CompletableFuture<ByteArray> {
+        val key = demKey(t.z, t.x, t.y)
+        cachedRender(t, key)?.let { return java.util.concurrent.CompletableFuture.completedFuture(it) }
+        recentFailure(t, key)?.let { return java.util.concurrent.CompletableFuture<ByteArray>().apply { completeExceptionally(it) } }
+        val rank = if (t.z < COARSER_OVERVIEW_BELOW) 0 else if (inView(t)) 1 else 2
+        return renders.submit(key, rank, wanted, renderJob(t, key))
+    }
+
+    /**
+     * T527: one render of [t] as a job of [renders]: rendered, kept and counted once, whoever asked. A job run by a pool
+     * worker renders as the download that queued it ([download]); the rest of the per-thread state (the source priority) is
+     * set inside [renderAndRecord] itself.
+     */
+    private fun renderJob(t: TileId, key: String): (SharedRenders<ByteArray>.Job) -> ByteArray {
+        val dl = isDownload
+        return { job ->
+            try {
+                val png = if (dl && !isDownload) download { renderAndRecord(t, job::wanted) } else renderAndRecord(t, job::wanted)
+                cache.put(key, png)
+                noteRendered(key)
+                if (key in awaited) awaitedMade.incrementAndGet()
+                png
             } catch (e: IOException) {
                 failedRenders.failed(key, System.currentTimeMillis())
                 // T155: a render a map request was answered 503 for failed: MapLibre will not ask for that tile again, so
@@ -642,8 +791,6 @@ class DirectSources(private val context: android.content.Context, private val ca
                     OnlineService.get().demFailed("${t.z}/${t.x}/${t.y}.png")
                 }
                 throw e
-            } finally {
-                synchronized(inFlight) { if (inFlight[key] === job) inFlight.remove(key) }
             }
         }
     }
@@ -706,7 +853,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             renderWaitMs.addAndGet(waited / 1_000_000)
             if (wanted != null && !wanted()) {
                 contourStale.incrementAndGet()
-                throw StaleRender(t)
+                throw StaleRender(demKey(t.z, t.x, t.y))
             }
             DirectTrace.mark("dem> ${t.z}/${t.x}/${t.y}")
             // T88: block reads of the coarse tiles first, then the view's own, then out-of-view ones (synthesis edges).
@@ -741,14 +888,17 @@ class DirectSources(private val context: android.content.Context, private val ca
         pyramids[top]?.let { return it }
         synchronized(this) {
             pyramids[top]?.let { return it }
-            return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, top, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 32) { z, x, y ->
-                try {
-                    rendered(TileId(z, x, y))
-                } catch (e: Exception) {
-                    failure.set(e)
-                    null
-                }
-            }.also { pyramids[top] = it }
+            return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, top, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 32,
+                // T527 (D4): an ancestor of the top level only when the phone has it rendered already ([synthesisFetch]).
+                fetch = synthesisFetch(top, cached = { z, x, y -> cache.get(demKey(z, x, y))?.takeIf { synthesizedFrom(it) == null } }) { z, x, y ->
+                    try {
+                        rendered(TileId(z, x, y))
+                    } catch (e: Exception) {
+                        failure.set(e)
+                        null
+                    }
+                },
+            ).also { pyramids[top] = it }
         }
     }
 
@@ -761,14 +911,15 @@ class DirectSources(private val context: android.content.Context, private val ca
         // and then those out of view (only this tile's outer edge needs them). The pyramid asked for them one after
         // another as the window reached them, so a view-edge tile of a cold view waited for its ancestor's render,
         // then for each neighbour's in turn, and answered 503 at 8 s.
+        // T527: queued on the render pool (a view's; a download renders them on its own thread, never queued behind a view),
+        // then this thread renders those no worker has taken yet and waits for the rest. Before, it waited on a pool thread
+        // per source, on the same pool its own caller came from.
         val sources = synthesisSources(t, top)
         if (sources.size > 1) {
             val parent = TileId(top, t.x shr (t.z - top), t.y shr (t.z - top))
-            val dl = isDownload // T398: the pool's threads render as the download that asked
-            for (group in sources.partition { it == parent || inView(it) }.toList()) {
-                val jobs = group.map { s -> java.util.concurrent.CompletableFuture.supplyAsync({ runCatching { if (dl) download { rendered(s) } else rendered(s) } }, contourRenderPool) }
-                for (j in jobs) runCatching { j.get() } // failures surface again below, through the pyramid
-            }
+            val ordered = sources.sortedBy { if (it == parent || inView(it)) 0 else 1 }
+            if (!isDownload) for (s in ordered) runCatching { renderAsync(s, null) }
+            for (s in ordered) runCatching { rendered(s) } // failures surface again below, through the pyramid
         }
         failure.set(null)
         val p = pyramid(top)
@@ -833,7 +984,23 @@ class DirectSources(private val context: android.content.Context, private val ca
     val contourPartial = AtomicLong()
     /** T404: contour tiles traced over a view's copies (served, not kept). */
     val contourProvisional = AtomicLong()
-    private val contourRenderPool = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "direct-contour-dem").apply { isDaemon = true } }
+
+    /** T527: a DEM tile of a contour tile's window: the renders it waits for ([deps]), then the tile from them on the caller's thread. */
+    private class WindowTile(val deps: List<java.util.concurrent.CompletableFuture<ByteArray>>, val finish: () -> ByteArray) {
+        constructor(f: java.util.concurrent.CompletableFuture<ByteArray>) : this(listOf(f), { f.get() })
+
+        val done: Boolean get() = deps.all { it.isDone }
+    }
+
+    /**
+     * T527: view tile [t] deeper than the first level for a contour tile: its stage's sources queued ([renderAsync], with
+     * [want]), and the copy made from them on the caller's thread once they are in ([viewTileAt], kept, sharpened behind).
+     */
+    private fun viewWindowTile(t: TileId, want: () -> Boolean): WindowTile {
+        val k = readyStage(t)
+        if (k >= t.z) return WindowTile(renderAsync(t, want))
+        return WindowTile(synthesisSources(t, k).map { renderAsync(it, want) }) { viewTileAt(t, k, keep = true) }
+    }
 
     /**
      * The DEM tiles of [plan]'s read window ([ContourTilePlan.readWindow]) for one contour tile ([contourPyramid]),
@@ -852,10 +1019,19 @@ class DirectSources(private val context: android.content.Context, private val ca
      * tile the view does not need is left out (NaN) instead of the whole tile being not ready.
      */
     fun contourWindow(plan: ContourTilePlan, lenient: Boolean = false, packHas: (TileId) -> Boolean = { false }, onWaitedTooLong: () -> Unit = {}): Map<TileId, ByteArray> {
+        contourWindows.enter()
+        try {
+            return contourWindowCounted(plan, lenient, packHas, onWaitedTooLong)
+        } finally {
+            contourWindows.exit()
+        }
+    }
+
+    private fun contourWindowCounted(plan: ContourTilePlan, lenient: Boolean, packHas: (TileId) -> Boolean, onWaitedTooLong: () -> Unit): Map<TileId, ByteArray> {
         val askedAt = System.currentTimeMillis()
         val read = plan.readWindow
         val core = OnlineTiles.demTilesFor(read.sampleZoom, read.windowX + read.halo, read.windowY + read.halo, read.gridTileSize).toSet()
-        val jobs = LinkedHashMap<TileId, java.util.concurrent.CompletableFuture<ByteArray>>()
+        val jobs = LinkedHashMap<TileId, WindowTile>()
         val out = HashMap<TileId, ByteArray>()
         for (tile in OnlineTiles.demTilesFor(read.sampleZoom, read.windowX, read.windowY, read.windowSize)) {
             val (tz, tx, ty) = tile
@@ -863,13 +1039,14 @@ class DirectSources(private val context: android.content.Context, private val ca
             if (packHas(t)) continue // T88: the pyramid reads it from the pack
             val key = demKey(tz, tx, ty)
             cache.get(key)?.let { out[t] = it; contourDemCached.incrementAndGet(); continue }
-            val job = synchronized(inFlight) { inFlight[key] }
             val isCore = tile in core
             val want = { wanted(t, plan.z, isCore) }
+            // T527: a render in flight is joined (its future, no thread spent waiting on it); this window's want joins its askers.
+            val job = renders.joinRunning(key, want)
             jobs[t] = when {
-                job != null -> java.util.concurrent.CompletableFuture.supplyAsync({ job.value }, contourRenderPool).also { contourDemWaited.incrementAndGet() }
+                job != null -> WindowTile(job.future).also { contourDemWaited.incrementAndGet() }
                 // T404: past the view's first level, a copy of it at once (kept), sharpened behind.
-                want() -> java.util.concurrent.CompletableFuture.supplyAsync({ if (tz > viewFirstZoom) viewTile(t, keep = true) else rendered(t, want) }, contourRenderPool).also { contourDemRendered.incrementAndGet() }
+                want() -> (if (tz > viewFirstZoom) viewWindowTile(t, want) else WindowTile(renderAsync(t, want))).also { contourDemRendered.incrementAndGet() }
                 isCore && !lenient -> { contourStale.incrementAndGet(); throw OnlineTiles.NotReady("contour tile ${plan.z}/${plan.x}/${plan.y} is not at the view's zoom; it takes only tiles already made") }
                 isCore -> { contourStale.incrementAndGet(); continue }
                 else -> { contourHaloSkipped.incrementAndGet(); skippedHalo.get()?.add(Triple(tz, tx, ty)); continue }
@@ -890,17 +1067,21 @@ class DirectSources(private val context: android.content.Context, private val ca
         return out
     }
 
-    private fun awaitWindow(jobs: Map<TileId, java.util.concurrent.CompletableFuture<ByteArray>>, out: HashMap<TileId, ByteArray>, deadline: Long, lenient: Boolean, onWaitedTooLong: (await: () -> Unit) -> Unit) {
-        for ((t, f) in jobs) {
+    private fun awaitWindow(jobs: Map<TileId, WindowTile>, out: HashMap<TileId, ByteArray>, deadline: Long, lenient: Boolean, onWaitedTooLong: (await: () -> Unit) -> Unit) {
+        for ((t, w) in jobs) {
             try {
-                out[t] = f.get(maxOf(0L, deadline - System.nanoTime()), java.util.concurrent.TimeUnit.NANOSECONDS)
+                // T527: the window's renders composed (no thread waits on each), then the tile made from them here.
+                java.util.concurrent.CompletableFuture.allOf(*w.deps.toTypedArray()).get(maxOf(0L, deadline - System.nanoTime()), java.util.concurrent.TimeUnit.NANOSECONDS)
+                out[t] = w.finish()
             } catch (e: java.util.concurrent.TimeoutException) {
                 // Every render of the window still going, not only this one: a reload after the first of them
                 // finished asked for the tile while the others still rendered, and it answered 503 a second time.
-                onWaitedTooLong { for ((pending, job) in jobs) if (!job.isDone) awaitedTile(pending.z, pending.x, pending.y) }
+                onWaitedTooLong { for ((pending, job) in jobs) if (!job.done) awaitedTile(pending.z, pending.x, pending.y) }
+                // T527: the queued renders nobody wants now are dropped; one that started, or that the view still wants, goes on.
+                renderPool.purge()
                 throw OnlineTiles.NotReady("DEM ${t.z}/${t.x}/${t.y} for contours is still being made; try again")
-            } catch (e: java.util.concurrent.ExecutionException) {
-                val cause = e.cause ?: e
+            } catch (e: Exception) {
+                val cause = (if (e is java.util.concurrent.ExecutionException) e.cause else e) ?: e
                 if (cause is StaleRender) {
                     if (lenient) continue
                     throw OnlineTiles.NotReady(cause.message ?: "stale")
@@ -932,7 +1113,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             val (tz, tx, ty) = tile
             if (packHas(TileId(tz, tx, ty))) return@filter false
             val key = demKey(tz, tx, ty)
-            !cache.contains(key) && synchronized(inFlight) { key !in inFlight } && !wanted(TileId(tz, tx, ty), plan.z, false)
+            !cache.contains(key) && key !in renders && !wanted(TileId(tz, tx, ty), plan.z, false)
         }
     }
 
@@ -1233,11 +1414,16 @@ class DirectSources(private val context: android.content.Context, private val ca
             "memory" to HeapGuard.json() + linkedMapOf("heapWaits" to slots.heapWaits.get(), "renderingNow" to slots.runningNow, "committedBytes" to slots.committedNow, "memoryTrims" to memoryTrims,
                 "decodedCapBytes" to decodedCapBytes(Runtime.getRuntime().maxMemory())),
             "openFreeMapBuild" to ofm?.second,
+            "pools" to poolsJson(), // T527
         )
     }
 
     companion object {
         const val TAG = "DystopoDirect"
+
+        /** T527: the direct sources once started (null before: the diagnostics file then says so instead of starting them). */
+        @Volatile var live: DirectSources? = null
+            private set
 
         /** The pseudo-server the [OnlineFetcher] asks; its cache key is `sources`. */
         const val SERVER = "direct://sources"
@@ -1336,6 +1522,28 @@ class DirectSources(private val context: android.content.Context, private val ca
 
         /** DEM tiles rendered at once: each holds a few decoded 4 MB COG blocks while it renders. */
         const val MAX_TILES_IN_FLIGHT = 10
+
+        /**
+         * T527: the render pool's workers ([renderAsync]): the render permits' count, since a worker past them would only wait
+         * for a permit; renders asked for on a caller's thread ([rendered]) take the same permits.
+         */
+        const val RENDER_WORKERS = MAX_TILES_IN_FLIGHT
+
+        /**
+         * T527: the request pool's workers ([request]), from a count (`direct.pools.requests.peak`): a cold rainier-park z12
+         * view in a new process had 11 requests at once in each of three runs (and 4 contour windows), so 16 runs a cold
+         * view's own requests at once with room; T88 moved them off the six prefetch threads because six waiting requests
+         * starved a view; and it stays under the fetcher's [FETCHER_IN_FLIGHT]. A pan asks for more (54 to 186 at once
+         * before T527): those queue, and the ones whose tile left the view are dropped at their turn.
+         */
+        const val REQUEST_WORKERS = 16
+
+        /**
+         * T527: the rank of a request behind the map ([request]): the elevation fetched behind (T368, hundreds in a pan at
+         * Glacier z13) and the stall recovery's renders queue after the map's own tiles, which would otherwise wait behind
+         * them past their 9 s and answer 503.
+         */
+        const val BEHIND_RANK = 1
 
         /**
          * Requests the fetcher lets through at once (renders are limited separately, OpenFreeMap tiles are quick).
@@ -1744,7 +1952,14 @@ object DirectTrace {
     private val events = ArrayList<String>()
     @Volatile private var start = 0L
 
+    /** T527: the map's DEM tiles and the contour tiles answered "not ready" (503), every one (the timeline keeps [CAP] events). */
+    private val d503 = java.util.concurrent.atomic.AtomicLong()
+    private val c503 = java.util.concurrent.atomic.AtomicLong()
+
+    fun notReadyJson(): Map<String, Any?> = linkedMapOf("dem" to d503.get(), "contours" to c503.get())
+
     fun mark(event: String) {
+        if (event.startsWith("d503 ")) d503.incrementAndGet() else if (event.startsWith("c503 ")) c503.incrementAndGet()
         val now = android.os.SystemClock.elapsedRealtime()
         val line = synchronized(events) {
             if (start == 0L) start = now

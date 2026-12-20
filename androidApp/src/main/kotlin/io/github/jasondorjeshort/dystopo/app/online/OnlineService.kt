@@ -517,7 +517,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
         val direct = f.server == DirectSources.SERVER
         val jobs = batch.map { path ->
             val get = { path to runCatching { if (direct) this.direct.retryDem(path) else f.get("dem", path) is Fetch.Hit }.getOrDefault(false) }
-            if (direct) this.direct.request(get) else CompletableFuture.supplyAsync(get, prefetchPool)
+            if (direct) this.direct.request(rank = DirectSources.BEHIND_RANK, block = get) else CompletableFuture.supplyAsync(get, prefetchPool) // T527: never dropped
         }
         CompletableFuture.allOf(*jobs.toTypedArray()).whenComplete { _, _ ->
             var chained = false

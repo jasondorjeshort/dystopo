@@ -114,4 +114,26 @@ class DemPyramidBoundsTest {
         assertEquals(400f, h[3])
         assertFailsWith<IllegalArgumentException> { dem.window(10, 0, 0, 70_000, 70_000) }
     }
+
+    /**
+     * T527: a window's array is made after `covers()`, which may wait on fetches (the direct sources' synthesis renders
+     * there), so a waiting window holds none; the answers are as before: NaN where nothing covers, the tile's own
+     * cells where it is, and the ancestor's where the tile has no data.
+     */
+    @Test
+    fun windowsAnswerAsBeforeWithTheArrayMadeAfterCovers() {
+        val holes = DemPyramid(8, 10, RawElevations, cacheTiles = 8) { z, x, y ->
+            when {
+                z == 10 && x == 500 && y == 400 -> RawElevations.encode(FloatArray(256 * 256) { i -> if (i % 256 < 128) Float.NaN else 1000f })
+                z == 9 && x in 249..251 && y in 199..201 -> RawElevations.encode(FloatArray(256 * 256) { 900f })
+                else -> null
+            }
+        }
+        val outside = holes.window(10, 0, 0, 256, 256)
+        assertEquals(256 * 256, outside.values.size)
+        assertTrue(outside.values.all { it.isNaN() })
+        val own = holes.window(10, 500 * 256, 400 * 256, 256, 256).values
+        assertEquals(1000f, own[200])
+        assertEquals(900f, own[10], "the ancestor fills the tile's cells without data")
+    }
 }
