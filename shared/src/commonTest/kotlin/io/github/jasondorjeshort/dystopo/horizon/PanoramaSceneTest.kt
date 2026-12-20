@@ -206,6 +206,40 @@ class PanoramaSceneTest {
     }
 
     @Test
+    fun t529ANameWhoseMarkIsJustPastTheEdgeIsDrawnNotLeftOut() {
+        val aim = PanoramaAim(90.0, 0.0, 60.0)
+        val lens = aim.lens(w, h, dp)
+        // One peak's mark 2 px past the left edge, one 2 px past the right, one in the middle.
+        val (el0, az0) = lens.ray(-2.0, h / 2)
+        val (el1, az1) = lens.ray(w + 2.0, h / 2 + 20)
+        val (el2, az2) = lens.ray(w / 2, h / 2)
+        val peaks = listOf(
+            HorizonLabel("Left Edge", LabelKind.PEAK, az0, el0, 6000.0, 1.0, 2100.0, key = "l"),
+            HorizonLabel("Right Edge", LabelKind.PEAK, az1, el1, 6500.0, 1.0, 2200.0, key = "r"),
+            HorizonLabel("Middle", LabelKind.PEAK, az2, el2, 7000.0, 1.0, 2300.0, dominant = true, key = "m"),
+        )
+        val ranked = SkyNames.rank(peaks)
+        val layout = SkyNames.layout(ranked, SkyNames.Space.Lens.of(w), text, dp)
+        assertEquals(setOf("l", "r", "m"), layout.keys.toSet())
+        val s = PanoramaScene.build(aim, w, h, dp, skyline, ranked, text, text, layout = layout)
+        val byKey = s.names.associateBy { it.label.key }
+        assertEquals(setOf("l", "r", "m"), byKey.keys, "all three named")
+        assertTrue(byKey.getValue("l").markX < 0 && byKey.getValue("l").placed.box.right > 0, "the left one's plate crosses the edge")
+        // The right one stands at its layout offset past the edge (its triangle, or its plate, still on the view).
+        val r = byKey.getValue("r")
+        val rl = layout.names.first { it.label.key == "r" }
+        assertTrue(r.markX > w, "the right one's mark past the edge")
+        assertEquals(rl.x, r.placed.x - r.markX, 1e-9)
+        assertTrue(s.leftOut.isEmpty(), "none left out as off the view: ${s.leftOut.map { it.label.name to it.reason }}")
+        assertEquals(setOf("m"), s.marks.map { it.label.key }.toSet(), "marks lists only the marks on the view")
+        // Picked, the same: drawn on top while any of it is on the view, gone a long way past.
+        val picked = PanoramaScene.build(aim, w, h, dp, skyline, ranked, text, text, picked = peaks[0], layout = layout)
+        assertEquals("l", picked.names.last().label.key, "the pick drawn last")
+        val far = PanoramaScene.build(aim.drag(-200.0, 0.0, w), w, h, dp, skyline, ranked, text, text, picked = peaks[0], layout = layout)
+        assertTrue(far.names.none { it.label.key == "l" }, "the pick gone 200 px past the edge")
+    }
+
+    @Test
     fun t329TheOutlinesHoldRolledAndLookingFarDown() {
         val cases = listOf(
             "roll 30" to PanoramaAim.follow(10.0, 3.0, 30.0, 60.0),

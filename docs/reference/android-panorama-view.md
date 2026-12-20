@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-18
+verified: 2026-12-19
 source: observed on an API 35 emulator at Paradise and at Mount Rainier's summit in the Rainier pack (T326, T327, T330, T331, T344, T351, T468, T469, T497, T514, T515)
 ---
 
@@ -132,8 +132,10 @@ Code: `shared/.../horizon/SkyNames.kt` (`SkyNamesTest`), `PeakRim`'s candidates,
   map's epoch, the range, the fix past the pacing threshold), the level or the plot's width; each run takes the last
   layout's state (at the fix the state of the place drawn before is carried; a chosen point starts afresh). A name the
   last layout had no room for stays out while its score holds (not on the turning round plot); one it had stays a quarter past the narrowest view.
-- **A frame only filters**: a name shows once the field of view is narrow enough (its least zoom) and its mark is on the
-  view, at a fixed offset from its mark: no collision test per frame and no hold through a gesture, so a turn, a drag, a
+- **A frame only filters**: a name shows once the field of view is narrow enough (its least zoom) and its plate, its
+  triangle or its leader meets the view (T529: its mark may be past the edge, so a name slides off the edge with its
+  triangle instead of vanishing whole as the triangle crosses it; the owner, 2026-12-19, no pinning to the edge; behind
+  the viewer it is gone), at a fixed offset from its mark: no collision test per frame and no hold through a gesture, so a turn, a drag, a
   zoom or the phone's attitude moves no name against its mark. Names are clipped by the view's sides and pass under the
   tape, the buttons and the plates (the owner, 2026-12-08); the towns' and the flights' names still keep off them and are
   placed around the fixed peak names. A picked peak is drawn on top, at its layout place, else at the first place clear of

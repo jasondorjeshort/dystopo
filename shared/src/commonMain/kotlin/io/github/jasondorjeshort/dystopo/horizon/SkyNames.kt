@@ -45,7 +45,7 @@ enum class NameLevel(val key: String) {
  * earlier mark is within [GAP_DP]; the last layout's place is kept while within [KEEP_PLACE] of the best. Through the
  * Panorama's lens ([Space.Lens]) the layout space is the local angles `(Δbearing cos(mean el), Δel)` and the screen `k`
  * times it (`k` the lens's px per degree at the centre), so each pair is an interval in `k`; a name is shown when `k >= s`
- * and its mark is on the view. The round plot ([Space.Rim]) has one scale: a name is laid out or not; in its Phone
+ * and any of it meets the view (T529: its mark may be past the edge, so a name slides off). The round plot ([Space.Rim]) has one scale: a name is laid out or not; in its Phone
  * orientation the plot turns under upright names, so a pair is tested at every turn within [TURN_ARC_DEG] of the layout's
  * and the view lays out again (the last layout kept) only when the plot has turned past that.
  */
@@ -193,6 +193,21 @@ object SkyNames {
             scored, m.x + x, m.y + y, RimBox(box.left + m.x, box.top + m.y, box.right + m.x, box.bottom + m.y), 0.0,
             leader?.map { RimPt(it.x + m.x, it.y + m.y) }, HorizonLabels.markBox(label, m, dp),
         )
+
+        /**
+         * T529: whether any of this name with its mark at [m] (on the view or past its edge) is on [lens]'s view: its plate,
+         * its triangle ([HorizonLabels.markBox]) or its leader. No allocation for a name wholly off.
+         */
+        fun meetsView(m: RimPt, lens: LensView): Boolean {
+            val w = lens.width
+            val h = lens.height
+            fun meets(l: Double, t: Double, r: Double, b: Double) = l < w && r > 0 && t < h && b > 0
+            if (meets(box.left + m.x, box.top + m.y, box.right + m.x, box.bottom + m.y)) return true
+            val mb = HorizonLabels.markBox(label, m, lens.dp)
+            if (meets(mb.left, mb.top, mb.right, mb.bottom)) return true
+            val ld = leader ?: return false
+            return RimBox(0.0, 0.0, w, h).crosses(ld.map { RimPt(it.x + m.x, it.y + m.y) })
+        }
     }
 
     /**
@@ -200,10 +215,18 @@ object SkyNames {
      * tried, [noRoom] those of Normal's with no place in the zoom range, [ms] its time.
      */
     class Layout(val level: NameLevel, val names: List<Name>, val state: State, val considered: Int, val noRoom: Int, val ms: Double, val space: Space) {
-        /** The names shown on [lens] (its zoom reached, its mark on the view) with their marks. */
+        /**
+         * The names shown on [lens] (its zoom reached, its name, triangle or leader meeting the view, [meetsView]) with their
+         * marks. T529: a mark past the view's edge keeps its name while any of it is on the view, so a name slides off the
+         * edge at its fixed offset (the drawer clips it) instead of vanishing whole the frame its triangle crosses the edge;
+         * behind the viewer it is gone.
+         */
         fun onLens(lens: LensView): List<Pair<Name, RimPt>> {
             val k = lens.pxPerDegAtCentre
-            return names.mapNotNull { n -> if (!n.shownAt(k)) null else lens.mark(n.label.angleDeg, n.label.bearingDeg)?.let { n to it } }
+            return names.mapNotNull { n ->
+                if (!n.shownAt(k)) null
+                else lens.project(n.label.angleDeg, n.label.bearingDeg)?.takeIf { n.meetsView(it, lens) }?.let { n to it }
+            }
         }
 
         /** The names on the round plot [g] (turned as it is drawn) with their marks. */
