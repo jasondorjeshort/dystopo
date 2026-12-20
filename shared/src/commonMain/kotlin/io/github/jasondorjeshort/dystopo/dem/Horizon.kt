@@ -333,6 +333,8 @@ class RayMarch(
     fun maxTangent(
         gx: Double, gy: Double, eyeM: Double, east: Double, north: Double, pxPerM: Double, minStepM: Double,
         stopTan: Double = Double.POSITIVE_INFINITY, floorTan: Double = Double.NEGATIVE_INFINITY, rangeM: Double = this.rangeM,
+        /** T545 (ADR 0087 item 1): the bin of a [GroundRecord] open for this ray, written at each rise; null (the default) writes nothing. */
+        record: GroundRecord? = null,
     ): Double {
         val dz = terrain.maxElevation - eyeM
         val stepX = east * pxPerM
@@ -372,6 +374,7 @@ class RayMarch(
                             if (refine && !s1.isNaN() && t1 > t0 && crest(gx, gy, eyeM, stepX, stepY, pxPerM, s0, s1, t1, s, best)) {
                                 best = climbT
                                 bestS = climbS
+                                record?.climb(climbS, climbT)
                                 if (best >= stopTan) { stopped = true; break@march }
                             }
                             s1 = Double.NaN
@@ -392,12 +395,14 @@ class RayMarch(
                 if (t > best) {
                     best = t
                     bestS = s
+                    record?.rise(s, t)
                     if (best >= stopTan) { stopped = true; break }
                 }
                 // T437: the sample before this one is a crest among the samples: climb to its top between its neighbours.
                 if (refine && !s1.isNaN() && t1 >= t && t1 > t0 && crest(gx, gy, eyeM, stepX, stepY, pxPerM, s0, s1, t1, s, best)) {
                     best = climbT
                     bestS = climbS
+                    record?.climb(climbS, climbT)
                     if (best >= stopTan) { stopped = true; break }
                 }
                 s0 = s1
@@ -405,6 +410,12 @@ class RayMarch(
                 s1 = s
                 t1 = t
             } else {
+                // T545 (ADR 0087 item 1): no data here; kept as a candidate when the ground at 0 m would be seen (the sea
+                // beyond the tiles, merged in after the sweep only where an ocean polygon lies under it).
+                if (record != null) {
+                    val t = (-curvature * s * s - eyeM) / s
+                    if (t > best) record.candidate(s, t)
+                }
                 s1 = Double.NaN
                 s0 = Double.NaN
             }
@@ -416,6 +427,7 @@ class RayMarch(
             if (crest(gx, gy, eyeM, stepX, stepY, pxPerM, s0, s1, t1, hi, best)) {
                 best = climbT
                 bestS = climbS
+                record?.climb(climbS, climbT)
             }
         }
         steps += n
@@ -510,6 +522,8 @@ class HorizonProfile(
     val observer: ObserverGround = ObserverGround.bilinear(groundM),
     /** T397: the summit rule the sweep stood under (null: off, the default); [Viewshed.peaks] leaves its own feature out. */
     val summit: SummitRule? = null,
+    /** T545 (ADR 0087 item 1): the visible ground the sweep saw, when it was asked for ([Horizon.sweep]'s `record`); null otherwise. */
+    val ground: GroundRecord? = null,
 ) {
     val size: Int get() = angleDeg.size
 
@@ -534,6 +548,106 @@ class HorizonProfile(
 
     /** Index of the highest bin. */
     val highest: Int get() = angleDeg.indices.maxBy { angleDeg[it] }
+}
+
+/**
+ * T545 (ADR 0087 item 1): the ground a sweep saw, one bin per bearing of its [HorizonProfile] ([bins] of them): each rise
+ * of the ray's running maximum, nearest first, as its distance (m) and tangent, two floats ([rises], [riseDistanceM],
+ * [riseTangent]). A crest the sweep climbed ([RayMarch.refine]) is inserted at its own distance and the later rises it
+ * covers are dropped, so a bin's rises are one step function rising in both distance and tangent: the ground seen
+ * between the rise before and a rise is the ground the rise stands for. Ground skipped or left behind by the early exit
+ * lay below the maximum, so nothing seen is missing. [candidates]: the samples without data whose ground at 0 m would
+ * have been seen then (the sea beyond the tiles, where the sweep reads NaN), in their own list; they never raise the
+ * maximum. No class is read here; `horizon/SkyGround` attaches classes after the tiles are read.
+ *
+ * [eyeM] and [k] are the sweep's (a rise's height is `t s + drop(s) + eye`); the ground point of a rise is where the sweep
+ * sampled it, [x] and [y] in Web Mercator world units (0 to 1) from the observer ([lat], [lon]) at the sweep's scale.
+ * Written by one sweep in bin order ([begin], [end]); read-only after.
+ */
+class GroundRecord internal constructor(
+    val bins: Int, val eyeM: Double, val k: Double, val lat: Double, val lon: Double, zoom: Int, tileSize: Int,
+) {
+    // Room for 64 rises a bin before growing (a summit's or a raised eye's bins hold some 40 to 310 at 100 km).
+    private var dist = FloatArray(maxOf(1024, 64 * bins))
+    private var tan = FloatArray(maxOf(1024, 64 * bins))
+    private var size = 0
+    private val starts = IntArray(bins + 1)
+    private var cDist = FloatArray(64)
+    private var cTan = FloatArray(64)
+    private var cSize = 0
+    private val cStarts = IntArray(bins + 1)
+    private var open = -1
+    private var next = 0
+
+    /** The observer in world units, and world units per metre at the observer (the sweep's own scale). */
+    val x0: Double = WebMercator.lonToX(lon, 0)
+    val y0: Double = WebMercator.latToY(lat, 0)
+    val unitsPerM: Double = 1.0 / (WebMercator.metersPerPixel(lat, zoom, tileSize) * (1L shl zoom) * tileSize)
+
+    val stepDeg: Double get() = 360.0 / bins
+
+    internal fun begin(bin: Int) {
+        check(bin == next && open < 0) { "bins are written in order" }
+        open = bin
+        starts[bin] = size
+        cStarts[bin] = cSize
+    }
+
+    internal fun end() {
+        starts[open + 1] = size
+        cStarts[open + 1] = cSize
+        next = open + 1
+        open = -1
+    }
+
+    internal fun rise(s: Double, t: Double) {
+        if (size == dist.size) { dist = dist.copyOf(size * 2); tan = tan.copyOf(size * 2) }
+        dist[size] = s.toFloat()
+        tan[size] = t.toFloat()
+        size++
+    }
+
+    /** A crest climbed to ([s], [t]) above every rise so far: the rises past [s] it hides are dropped, then it is added. */
+    internal fun climb(s: Double, t: Double) {
+        val from = starts[open]
+        val sf = s.toFloat()
+        while (size > from && dist[size - 1] > sf) size--
+        rise(s, t)
+    }
+
+    internal fun candidate(s: Double, t: Double) {
+        if (cSize == cDist.size) { cDist = cDist.copyOf(cSize * 2); cTan = cTan.copyOf(cSize * 2) }
+        cDist[cSize] = s.toFloat()
+        cTan[cSize] = t.toFloat()
+        cSize++
+    }
+
+    fun rises(bin: Int): Int = starts[bin + 1] - starts[bin]
+    fun riseDistanceM(bin: Int, i: Int): Float = dist[starts[bin] + i]
+    fun riseTangent(bin: Int, i: Int): Float = tan[starts[bin] + i]
+
+    fun candidates(bin: Int): Int = cStarts[bin + 1] - cStarts[bin]
+    fun candidateDistanceM(bin: Int, i: Int): Float = cDist[cStarts[bin] + i]
+    fun candidateTangent(bin: Int, i: Int): Float = cTan[cStarts[bin] + i]
+
+    val totalRises: Int get() = size
+    val totalCandidates: Int get() = cSize
+    val maxRises: Int get() = (0 until bins).maxOfOrNull { rises(it) } ?: 0
+
+    /** The bytes the entries hold (8 a rise or candidate; the arrays' spare room and the bin index left out). */
+    val bytes: Long get() = 8L * (size + cSize)
+
+    /** Bearing of [bin], degrees true (the sweep's). */
+    fun bearingDeg(bin: Int): Double = bin * 360.0 / bins
+
+    /** The ground's height (m) a rise or candidate of tangent [t] at [s] metres stands for. */
+    fun heightM(s: Double, t: Double): Double = t * s + Horizon.dropM(s, k) + eyeM
+
+    /** World x (0 to 1, Web Mercator) of the ground [s] metres out along [bin], where the sweep sampled it. */
+    fun x(bin: Int, s: Double): Double = x0 + sin(bin * 2 * PI / bins) * s * unitsPerM
+
+    /** World y (0 to 1, Web Mercator, down) of the ground [s] metres out along [bin]. */
+    fun y(bin: Int, s: Double): Double = y0 - cos(bin * 2 * PI / bins) * s * unitsPerM
 }
 
 /**
@@ -814,10 +928,13 @@ object Horizon {
      * T397: [summit] (opt-in, null by default) raises the ground a chosen viewpoint stands on ([observerGround]).
      * T437: [refine] (on by default) climbs each crest the steps stepped over ([RayMarch.refine]); off, the march as before
      * (devtool `panorama --no-refine` measures the difference). Throws when the terrain has no data at the point itself.
+     * T545 (ADR 0087 item 1): [record] (off by default) also keeps the visible ground ([HorizonProfile.ground], a
+     * [GroundRecord]); the profile itself is bit for bit the same either way.
      */
     fun sweep(
         terrain: Terrain, lat: Double, lon: Double, stepDeg: Double = DEFAULT_STEP_DEG, rangeM: Double = DEFAULT_RANGE_M,
         observerHeightM: Double = 0.0, k: Double = REFRACTION_K, summit: SummitRule? = null, refine: Boolean = true,
+        record: Boolean = false,
     ): HorizonProfile {
         require(stepDeg > 0 && stepDeg <= 90) { "stepDeg must be in (0, 90]" }
         val n = (360 / stepDeg).roundToInt()
@@ -831,10 +948,13 @@ object Horizon {
         val angle = DoubleArray(n)
         val dist = DoubleArray(n)
         val reached = DoubleArray(n)
+        val seen = if (record) GroundRecord(n, eye, k, lat, lon, terrain.zoom, terrain.tileSize) else null
         var empty = 0
         for (i in 0 until n) {
             val b = i * 360.0 / n * DEG
-            val t = march.maxTangent(gx, gy, eye, sin(b), cos(b), 1 / mpp, mpp)
+            seen?.begin(i)
+            val t = march.maxTangent(gx, gy, eye, sin(b), cos(b), 1 / mpp, mpp, record = seen)
+            seen?.end()
             if (t == Double.NEGATIVE_INFINITY) {
                 empty++
                 reached[i] = march.coverageM(gx, gy, sin(b), cos(b), 1 / mpp)
@@ -844,7 +964,7 @@ object Horizon {
             dist[i] = march.distanceM
             reached[i] = march.coverageM(gx, gy, sin(b), cos(b), 1 / mpp)
         }
-        return HorizonProfile(lat, lon, ground, observerHeightM, 360.0 / n, rangeM, angle, dist, reached, march.steps, empty, observer, summit)
+        return HorizonProfile(lat, lon, observer.groundM, observerHeightM, 360.0 / n, rangeM, angle, dist, reached, march.steps, empty, observer, summit, seen)
     }
 
     /** Tangent of an elevation angle in degrees. */

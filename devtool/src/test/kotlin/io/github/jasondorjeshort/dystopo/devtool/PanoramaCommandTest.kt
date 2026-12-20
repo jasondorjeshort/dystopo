@@ -11,6 +11,8 @@ import io.github.jasondorjeshort.dystopo.horizon.LayeredSkyline
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaAim
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.PhoneAttitude
+import io.github.jasondorjeshort.dystopo.horizon.GroundClass
+import io.github.jasondorjeshort.dystopo.horizon.SkyGround
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -28,9 +30,9 @@ import kotlin.test.fail
  */
 object PanoramaGolden {
     const val FILE = "panorama/synthetic-ridges-b0-t4-f60.png"
-    private const val LAT = 45.0
-    private const val LON = 0.5
-    private const val RANGE_M = 40_000.0
+    const val LAT = 45.0
+    const val LON = 0.5
+    const val RANGE_M = 40_000.0
 
     private fun cone(e: Double, n: Double, ce: Double, cn: Double, h: Double, rad: Double) = max(0.0, h * (1 - sqrt((e - ce) * (e - ce) + (n - cn) * (n - cn)) / rad))
 
@@ -83,6 +85,53 @@ object PanoramaGolden {
 }
 
 class PanoramaCommandTest {
+    /**
+     * T545: `--water` on the synthetic scene: the record leaves every skyline bit for bit as it was (the hash `panorama`
+     * prints), is kept on the view range's sweep alone, and a lake 3.4 km out toward 27 degrees (clear of the knoll), seen
+     * from 200 m up and across
+     * the 3 km range, is drawn as quads after its layers' fills; without spans the picture is the golden's.
+     */
+    @Test
+    fun waterIsDrawnFromTheRecordAndTheSkylineStaysTheSame() {
+        val terrain = PanoramaGolden.terrain()
+        val ranges = LayeredSkyline.ranges(PanoramaGolden.RANGE_M)
+        // From 200 m up (a lake seen from 1.7 m at 3 km is a few hundredths of a degree tall).
+        val plain = LayeredSkyline.sweep(terrain, PanoramaGolden.LAT, PanoramaGolden.LON, ranges, 0.5, 200.0)
+        val kept = LayeredSkyline.sweep(terrain, PanoramaGolden.LAT, PanoramaGolden.LON, ranges, 0.5, 200.0, record = true)
+        assertEquals(PanoramaWater.skylineHash(listOf(plain)), PanoramaWater.skylineHash(listOf(kept)))
+        assertTrue(plain.ground == null && kept.ground != null && kept.profiles.dropLast(1).all { it.ground == null })
+        val m = WebMercator.metersPerPixel(PanoramaGolden.LAT, 0, 1)
+        val x0 = WebMercator.lonToX(PanoramaGolden.LON, 0)
+        val y0 = WebMercator.latToY(PanoramaGolden.LAT, 0)
+        val lake = SkyGround.Classes { x, y, _ ->
+            val e = (x - x0) * m
+            val n = -(y - y0) * m
+            if (kotlin.math.hypot(e - 1500, n - 3000) <= 400) GroundClass.LAKE else null
+        }
+        val spans = SkyGround.spans(kept.ground!!, lake)
+        assertTrue(spans.spans.isNotEmpty() && spans.spans.all { it.cls == GroundClass.LAKE })
+        assertTrue(spans.spans.all { it.bin * 0.5 in 18.0..36.0 }, "the lake's bearings: ${spans.spans.map { it.bin * 0.5 }.distinct()}")
+        val ranked = io.github.jasondorjeshort.dystopo.horizon.SkyNames.rank(PeakRim.labels(PanoramaRender.peakViews(terrain, kept, PanoramaGolden.peaks)))
+        val aim = PanoramaAim(0.0, 4.0, 60.0)
+        val with = PanoramaRender.draw(aim, 540.0, 540.0, 1.5, kept, ranked, ground = spans)
+        val without = PanoramaRender.draw(aim, 540.0, 540.0, 1.5, kept, ranked)
+        val quads = with.scene.ground!!
+        assertTrue(quads.count > 0)
+        // Each after the fill of the nearest range at or past its first distance (the lake's near shore is about 2.95 km out).
+        assertTrue((0 until quads.count).all { q -> quads.layer[q] == ranges.indexOfFirst { spans.spans[quads.span[q]].distanceM <= it } })
+        assertEquals(setOf(0, 1), (0 until quads.count).map { quads.layer[it] }.toSet())
+        fun bluish(img: BufferedImage): Int {
+            var n = 0
+            for (y in 0 until img.height) for (x in 0 until img.width) {
+                val c = img.getRGB(x, y)
+                if ((c and 0xff) - ((c shr 16) and 0xff) > 25 && ((c shr 8) and 0xff) > 0x70) n++
+            }
+            return n
+        }
+        assertTrue(bluish(with.image) > bluish(without.image), "water drawn: ${bluish(with.image)} against ${bluish(without.image)}")
+        assertEquals(null, without.scene.ground)
+    }
+
     private val strict = Tolerance(maxMeanAbs = 0.25, pixelThreshold = 12, maxDifferingFraction = 0.002)
     private val labels = Tolerance(maxMeanAbs = 12.0, pixelThreshold = 12, maxDifferingFraction = 0.30)
 

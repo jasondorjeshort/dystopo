@@ -36,7 +36,9 @@ import io.github.jasondorjeshort.dystopo.horizon.PanoramaText
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.RimBox
 import io.github.jasondorjeshort.dystopo.horizon.NameLevel
+import io.github.jasondorjeshort.dystopo.horizon.SkyGround
 import io.github.jasondorjeshort.dystopo.horizon.SkyNames
+import io.github.jasondorjeshort.dystopo.horizon.TileClasses
 import io.github.jasondorjeshort.dystopo.png.TerrariumPngDecoder
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
@@ -70,7 +72,10 @@ import kotlin.math.tan
  * the scene's build time. T329: `--roll` and a tilt past Drag's -45 draw a Follow aim ([PanoramaAim.follow]); `--attitude`
  * with `--rotation` draws the aim [PhoneAttitude] derives from a rotation vector and prints it with its axes. T437: `marks`,
  * each skyline peak's mark against the drawn skyline and a reference march ([PanoramaMarks]); `--no-refine` sweeps as
- * before T437 (no crest refinement), the before of its measurements.
+ * before T437 (no crest refinement), the before of its measurements. T545 (ADR 0087): `--water` keeps the view range's
+ * record of the visible ground and classes it from the names read's tiles (`--pack` or `--peaks-online`) into spans drawn
+ * between the layers ([PanoramaWater]); `--classes all` adds land cover; `--reference` checks the spans against a
+ * brute-force march and counts the water in sight no span touches.
  */
 class PanoramaCommand : CliktCommand(name = "panorama") {
     override fun help(context: Context) =
@@ -99,6 +104,9 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
     private val targetName by option("--target-name", help = "The target's name in its line").default("Target")
     private val noRefine by option("--no-refine", help = "Sweep without the crest refinement (as before T437), to measure what it changes").flag()
     private val peaksOnline by option("--peaks-online", help = "Read the peaks from the public online map's tiles (cached, one request at a time) instead of a pack, as the phone's online names do").flag()
+    private val water by option("--water", help = "T545: keep the visible ground of the view range's sweep and draw the water seen in it (classes from the peaks' tiles: --pack or --peaks-online)").flag()
+    private val classes by option("--classes", help = "T545, with --water: water (the default) or all (land cover too, the debug switch)").choice("water", "all").default("water")
+    private val reference by option("--reference", help = "T545, with --water: check the spans against a brute-force march and count the water polygons in sight that no span touches (slow)").flag()
     private val out by option("--out", help = "Output PNG (default out/<area>-panorama-b<bearing>-t<tilt>-f<fov>.png)").file()
 
     override fun run() {
@@ -142,32 +150,47 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         }
         val terrain = timings.time("fetch") { Viewshed.terrain(plan, read) }
         val ranges = LayeredSkyline.ranges(rangeM)
+        if ((reference || classes != "water") && !water) throw UsageError("--reference and --classes need --water")
+        // T545 (ADR 0087 item 2): the record on the view range's sweep at 0.5 degree, or the 1 degree one where it is the finest.
+        val recordStep = PanoramaWater.recordStep(steps)
         // Coarse to fine, as the phone sweeps; the finest is drawn.
         val sweeps = steps.map { s ->
             timings.time("sweep.$s") {
-                if (!noRefine) LayeredSkyline.sweep(terrain, lat, lon, ranges, s, eye)
+                val keep = water && s == recordStep
+                if (!noRefine) LayeredSkyline.sweep(terrain, lat, lon, ranges, s, eye, record = keep)
                 else {
                     val ms = ArrayList<Long>()
-                    val profiles = ranges.map { r ->
+                    val profiles = ranges.mapIndexed { i, r ->
                         val t0 = System.nanoTime()
-                        Horizon.sweep(terrain, lat, lon, s, r, eye, refine = false).also { ms += (System.nanoTime() - t0) / 1_000_000 }
+                        Horizon.sweep(terrain, lat, lon, s, r, eye, refine = false, record = keep && i == ranges.lastIndex).also { ms += (System.nanoTime() - t0) / 1_000_000 }
                     }
                     LayeredSkyline(ranges, profiles, ms)
                 }
             }
         }
         val skyline = sweeps.last()
+        val ground = if (!water) null else sweeps.firstNotNullOfOrNull { it.ground }
+            ?: timings.time("sweep.record") { Horizon.sweep(terrain, lat, lon, recordStep, rangeM, eye, refine = !noRefine, record = true).ground }
 
         val packFile = if (peaksOnline) null else pack ?: area?.let { File("out/$it-outdoors.pmtiles").takeIf { f -> f.isFile } }
+        // The names read's tiles (T545: the water's class source too) and its coarsest zoom.
+        var namesTiles: ((Int, Int, Int) -> ByteArray?)? = null
+        var namesZoom = Viewshed.peakZoom(lat, rangeM)
         val found: List<Peak> = if (peaksOnline) {
             // T468: the public OpenMapTiles-schema source's mountain_peak layer, as the phone's online names read it.
             val live = LiveTiles(emptyList(), emptyList(), tileCacheRoot = LiveTiles.tileCacheFromEnv())
-            timings.time("peaks.read") { Viewshed.readPeaks({ tz, tx, ty -> live.openFreeMap(tz, tx, ty).bytes.takeIf { it.isNotEmpty() } }, lat, lon, rangeM) }
+            namesTiles = { tz, tx, ty -> live.openFreeMap(tz, tx, ty).bytes.takeIf { it.isNotEmpty() } }
+            timings.time("peaks.read") { Viewshed.readPeaks(namesTiles!!, lat, lon, rangeM) }
         } else if (packFile != null) {
             val reader = PmtilesReader.open(FileRangeSource(packFile), Gzip.decompressors)
             val z = minOf(Viewshed.peakZoom(lat, rangeM), reader.header.maxZoom)
-            timings.time("peaks.read") { Viewshed.readPeaks({ tz, tx, ty -> synchronized(reader) { reader.tile(tz, tx, ty) } }, lat, lon, rangeM, z) }
+            namesZoom = z
+            namesTiles = { tz, tx, ty -> if (tz < reader.header.minZoom || tz > reader.header.maxZoom) null else synchronized(reader) { reader.tile(tz, tx, ty) } }
+            timings.time("peaks.read") { Viewshed.readPeaks(namesTiles!!, lat, lon, rangeM, z) }
         } else emptyList()
+        // T545 (ADR 0087 item 4): the classes after the sweep, from the tiles the names read reads.
+        val classSource = if (ground == null) null else TileClasses(namesTiles ?: { _, _, _ -> null }, lat, rangeM, landCover = classes == "all", coarsest = namesZoom)
+        val spans = if (ground != null && classSource != null) timings.time("water.spans") { SkyGround.spans(ground, classSource) } else null
         val views = timings.time("peaks.test") { PanoramaRender.peakViews(terrain, skyline, found) }
         val ranked = SkyNames.rank(PeakRim.labels(views)) // T514: the stable rule's score
         val centre = bearing ?: PanoramaRender.defaultBearing(skyline, ranked)
@@ -179,7 +202,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
             else -> PanoramaAim(opening.bearingDeg, t, fovDeg)
         }
         val marks = timings.time("marks") { PanoramaMarks.of(terrain, skyline.outer, views) }
-        val drawn = timings.time("render") { PanoramaRender.draw(aim, w, h, dp, skyline, ranked, targetDir?.let { Triple(targetName, it.first, it.second) }) }
+        val drawn = timings.time("render") { PanoramaRender.draw(aim, w, h, dp, skyline, ranked, targetDir?.let { Triple(targetName, it.first, it.second) }, ground = spans) }
         val cost = PanoramaRender.sceneCost(drawn)
 
         val name = area ?: "point"
@@ -191,6 +214,13 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         }
         val scene = drawn.scene
         val farthestPeak = views.maxOfOrNull { it.distanceM }
+        val waterJson = if (ground != null && spans != null && classSource != null) timings.time("water.report") {
+            PanoramaWater.report(
+                terrain, plan, lat, lon, rangeM, eye, recordStep, ground, spans, classSource,
+                source = if (peaksOnline) "online" else packFile?.let { "pack:${it.name}" }, reference = reference, noRefine = noRefine,
+                drawn = drawn, skyline = skyline, ranked = ranked, w = w, h = h, dp = dp,
+            )
+        } else null
         val report = linkedMapOf<String, Any?>(
             "command" to "panorama", "area" to area, "from" to listOf(lat, lon),
             "source" to if (demFile != null) "dem:${demFile.name}" else source,
@@ -203,6 +233,8 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
             ),
             "attitude" to q?.let { linkedMapOf("x" to it.x, "y" to it.y, "z" to it.z, "w" to it.w, "rotationDeg" to rotationDeg, "north" to "the vector's (magnetic on a phone), taken as true") },
             "steps" to steps, "refine" to !noRefine,
+            // T545: the drawn skylines' hash (every profile's angles, distances and reach, bit for bit): equal with and without --water.
+            "skylineHash" to PanoramaWater.skylineHash(sweeps),
             "sweeps" to sweeps.map { s ->
                 linkedMapOf("stepDeg" to s.stepDeg, "samples" to s.profiles.sumOf { it.samples }, "ms" to s.sweepMs.sum(), "perRangeMs" to s.sweepMs)
             },
@@ -239,6 +271,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                     "side" to a?.side?.word, "degrees" to a?.let { r1(it.degrees) }, "x" to a?.let { r1(it.x) }, "y" to a?.let { r1(it.y) }, "line" to a?.text)
             },
             "sceneMs" to linkedMapOf("builds" to cost.builds, "frame" to r2(cost.frameMs), "layout" to drawn.layout?.let { r2(it.ms) }),
+            "water" to waterJson,
             "terrainLayers" to terrain.layers.map { l -> linkedMapOf("zoom" to l.window.zoom, "width" to l.window.width, "height" to l.window.height, "cellM" to r1(l.window.cellSizeMeters)) },
             "output" to outFile.path,
             "timingsMs" to timings.ms,
@@ -426,6 +459,8 @@ object PanoramaRender {
         target: Triple<String, Double, Double>? = null,
         /** T514: the stable rule ([SkyNames]) at [level]; false: T324's placing per frame (`sky-names`' "today"). */
         stable: Boolean = true, level: NameLevel = NameLevel.DEFAULT,
+        /** T545: the spans of the visible ground, drawn after their layer's fill (null: none, as before). */
+        ground: SkyGround.Spans? = null,
     ): Drawn {
         val w = width.roundToInt()
         val h = height.roundToInt()
@@ -439,8 +474,8 @@ object PanoramaRender {
         val tapeText = text(g.getFontMetrics(tapeFont))
         val zoomCorner = PanoramaScene.zoomCorner(width, height, dp)
         val layout = if (stable) SkyNames.layout(ranked, SkyNames.Space.Lens.of(width), nameText, dp, level) else null
-        val scene = PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner), layout = layout)
-        val rebuild = { PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner), layout = layout) }
+        val scene = PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner), layout = layout, ground = ground)
+        val rebuild = { PanoramaScene.build(aim, width, height, dp, skyline, ranked, nameText, tapeText, listOf(zoomCorner), layout = layout, ground = ground) }
         val lens = scene.lens
         val text = ArrayList<RimBox>()
 
@@ -474,6 +509,7 @@ object PanoramaRender {
             }
             g.color = tint
             g.fill(path)
+            scene.ground?.let { drawGround(g, it, layer.index, tint, layer.rangeM) }
             g.color = mix(tint, Color.BLACK, 0.35)
             g.stroke = BasicStroke((1 * dp).toFloat(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
             for (ridge in layer.ridges) {
@@ -592,6 +628,224 @@ object PanoramaRender {
         return Drawn(image, scene, text, arrow, rebuild, layout)
     }
 
+    /**
+     * T545: [quads]' spans of [layer] after its fill, unjoined (T546 joins and draws them on the phone): each class's
+     * colour from [SkyGround.TABLE] laid over the layer's [tint] at its opacity, then faded toward the tint with distance
+     * (a devtool ramp, 60 percent at [rangeM]; the phone's ramp is T546's).
+     */
+    private fun drawGround(g: Graphics2D, quads: PanoramaScene.GroundQuads, layer: Int, tint: Color, rangeM: Double) {
+        val aa = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING)
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF)
+        val c = quads.corners
+        for (q in 0 until quads.count) {
+            if (quads.layer[q] != layer) continue
+            val span = quads.spans.spans[quads.span[q]]
+            val t = SkyGround.TABLE[span.cls] ?: continue
+            val base = mix(tint, Color(t.rgb), t.opacity)
+            g.color = mix(base, tint, 0.6 * (span.distanceM / rangeM).coerceIn(0.0, 1.0))
+            val o = 8 * q
+            val p = Path2D.Double()
+            p.moveTo(c[o], c[o + 1]); p.lineTo(c[o + 2], c[o + 3]); p.lineTo(c[o + 4], c[o + 5]); p.lineTo(c[o + 6], c[o + 7]); p.closePath()
+            g.fill(p)
+        }
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, aa)
+    }
+
     /** T437: a peak's triangle standing on its mark ([x], [y]: the middle of its base), as the phone draws it. */
     private fun triangle(x: Double, y: Double, s: Double) = Path2D.Double().apply { moveTo(x, y - s * 1.7); lineTo(x + s, y); lineTo(x - s, y); closePath() }
+}
+
+/**
+ * T545 (ADR 0087 item 9): `panorama --water`'s numbers. The record ([io.github.jasondorjeshort.dystopo.dem.GroundRecord]) of
+ * the view range's sweep at [recordStep]: rises per bin, bytes a place, the record's write against the sweep's time (the
+ * sweep timed alone with the record and without, twenty times each after two rounds of warming, alternating; the least
+ * of each and the medians compared); the classes after the sweep
+ * ([SkyGround.spans] over [TileClasses]): the lookup's ms, the tiles, the classes counted, the sea read as data and as no
+ * data; the spans and the scene's build with them at the widest field of view; with `--reference`, the brute-force check
+ * ([SkyGround.reference], every bin) and the water polygons in sight (a visible cell of the viewshed inside them) that no
+ * span touches, by width and distance.
+ */
+object PanoramaWater {
+    /** The step the record is kept at: 0.5 degree, or the finest when none is that fine (a wide field of view's 1 degree). */
+    fun recordStep(steps: List<Double>): Double = if (steps.any { it <= 0.5 }) 0.5 else steps.min()
+
+    /** FNV-1a over every drawn profile's angles, distances and reach (bits), samples and empty bearings: hex. */
+    fun skylineHash(sweeps: List<LayeredSkyline>): String {
+        var h = -0x340d631b7bdddcdbL
+        fun mix(v: Long) {
+            var x = v
+            repeat(8) { h = (h xor (x and 0xff)) * 0x100000001b3L; x = x ushr 8 }
+        }
+        for (s in sweeps) for (p in s.profiles) {
+            for (i in 0 until p.size) { mix(p.angleDeg[i].toRawBits()); mix(p.distanceM[i].toRawBits()); mix(p.reachedM[i].toRawBits()) }
+            mix(p.samples)
+            mix(p.bearingsWithoutData.toLong())
+        }
+        return java.lang.Long.toHexString(h)
+    }
+
+    /** The fixed part of a bin's tolerance against the reference, degrees ([SkyGround.agree] adds two record steps a span). */
+    const val TOLERANCE_DEG = 0.01
+
+    fun report(
+        terrain: Terrain, plan: io.github.jasondorjeshort.dystopo.dem.ViewshedPlan, lat: Double, lon: Double, rangeM: Double, eye: Double,
+        recordStep: Double, ground: io.github.jasondorjeshort.dystopo.dem.GroundRecord, spans: SkyGround.Spans, classes: TileClasses,
+        source: String?, reference: Boolean, noRefine: Boolean,
+        drawn: PanoramaRender.Drawn, skyline: LayeredSkyline, ranked: List<HorizonLabels.Scored>, w: Double, h: Double, dp: Double,
+    ): Map<String, Any?> {
+        // The record's write: the view range's sweep alone, without and with the record.
+        val plain = ArrayList<Double>()
+        val kept = ArrayList<Double>()
+        repeat(22) { k ->
+            for (rec in if (k % 2 == 0) listOf(false, true) else listOf(true, false)) {
+                val t0 = System.nanoTime()
+                Horizon.sweep(terrain, lat, lon, recordStep, rangeM, eye, refine = !noRefine, record = rec)
+                val ms = (System.nanoTime() - t0) / 1e6
+                if (k > 1) (if (rec) kept else plain) += ms // the first two rounds warm up
+            }
+        }
+        val plainMs = plain.min()
+        val keptMs = kept.min()
+        val bins = ground.bins
+        val lookups = classes.lookups
+        val withoutTile = classes.lookupsWithoutTile
+        val covered = if (lookups == 0L) 0.0 else 1 - withoutTile.toDouble() / lookups
+        val touched = classes.shapes.filter { it.cls.water && it.hits > 0 }.toSet()
+        val tilesJson = linkedMapOf(
+            "read" to classes.tilesRead, "missing" to classes.tilesMissing, "bytes" to classes.bytesRead, "readMs" to r1(classes.readMs), "decodeMs" to r1(classes.decodeMs),
+            "bands" to classes.bands().map { (z, to) -> linkedMapOf("zoom" to z, "toKm" to r1(to / 1000)) },
+        )
+        // At the widest field of view, facing the most spans (the bearing whose 100 degrees hold most of them).
+        val facing = (0 until 72).maxByOrNull { k -> spans.spans.count { s -> abs(((s.bin * spans.stepDeg - k * 5.0 + 540) % 360) - 180) <= 50 } }?.let { it * 5.0 }
+            ?: drawn.scene.aim.bearingDeg
+        val tiltAt = spans.spans.map { (it.lowDeg + it.highDeg) / 2 }.sorted().let { if (it.isEmpty()) drawn.scene.aim.tiltDeg else it[it.size / 2] }
+        val wide = wideFov(facing, tiltAt, skyline, ranked, spans, w, h, dp)
+        val out = linkedMapOf<String, Any?>(
+            "classes" to if (classes.landCover) "all" else "water",
+            "source" to source,
+            "coverage" to linkedMapOf(
+                "lookups" to lookups, "withoutTile" to withoutTile, "covered" to r3(covered),
+                "note" to when {
+                    source == null -> "no class source: no pack here and no --peaks-online, so no water is drawn"
+                    covered == 0.0 -> "no class source covers this area: $source holds no tile where the rises fall"
+                    covered < 0.999 -> "$source covers part of the view: ${r1((1 - covered) * 100)} percent of the lookups had no tile (read as land)"
+                    else -> null
+                },
+            ),
+            "record" to linkedMapOf(
+                "stepDeg" to recordStep, "rangeKm" to rangeM / 1000, "bins" to bins, "rises" to ground.totalRises,
+                "risesPerBinMean" to r1(ground.totalRises.toDouble() / bins), "risesPerBinMax" to ground.maxRises,
+                "candidates" to ground.totalCandidates, "bytes" to ground.bytes,
+            ),
+            "recordWrite" to linkedMapOf(
+                "sweepMs" to r1(plainMs), "withRecordMs" to r1(keptMs), "overheadPercent" to r1((keptMs - plainMs) / plainMs * 100),
+                "medianMs" to linkedMapOf("sweep" to r1(plain.sorted()[plain.size / 2]), "withRecord" to r1(kept.sorted()[kept.size / 2])),
+                "medianOverheadPercent" to r1((kept.sorted()[kept.size / 2] - plain.sorted()[plain.size / 2]) / plain.sorted()[plain.size / 2] * 100),
+            ),
+            // The lookups and the merge: with the tiles' first reads and decoding inside, and without them (ADR 0087's 300 ms line).
+            "lookupMs" to r1(spans.lookupMs), "lookupMsAfterRead" to r1(spans.lookupMs - classes.readMs - classes.decodeMs), "tiles" to tilesJson,
+            "risesByClass" to spans.risesByClass.entries.sortedBy { it.key.ordinal }.associate { it.key.key to it.value },
+            "featureClasses" to classes.featureClasses,
+            "risesHidden" to spans.risesHidden, "candidatesMerged" to spans.candidatesMerged, "candidatesDropped" to spans.candidatesDropped,
+            "sea" to linkedMapOf(
+                "oceanRises" to spans.oceanRises, "at0m" to spans.oceanRisesAt0, "noDataMerged" to spans.oceanCandidates,
+                "dataShare" to spans.oceanDataShare?.let(::r3),
+            ),
+            "spans" to spans.spans.size,
+            "spansByClass" to spans.spans.groupingBy { it.cls.key }.eachCount(),
+            "farthestKmByClass" to spans.spans.groupBy { it.cls.key }.mapValues { (_, l) -> r1(l.maxOf { it.farM } / 1000) },
+            "nearestKmByClass" to spans.spans.groupBy { it.cls.key }.mapValues { (_, l) -> r1(l.minOf { it.distanceM } / 1000) },
+            "scene" to linkedMapOf("quads" to (drawn.scene.ground?.count ?: 0), "wideFov" to wide),
+            // The nearest spans of each class (bearing, angles, distances), for picking frames.
+            "each" to spans.spans.groupBy { it.cls }.flatMap { (_, l) -> l.sortedBy { it.distanceM }.take(15) }.map { x ->
+                linkedMapOf("bearingDeg" to x.bin * ground.stepDeg, "cls" to x.cls.key, "lowDeg" to r3(x.lowDeg), "highDeg" to r3(x.highDeg),
+                    "km" to r2(x.distanceM / 1000), "farKm" to r2(x.farM / 1000))
+            },
+        )
+        if (reference) {
+            val all = IntArray(bins) { it }
+            val ref = SkyGround.reference(terrain, ground, rangeM, all, classes)
+            val a = SkyGround.agree(spans, ref, all, WebMercator.metersPerPixel(lat, terrain.zoom, terrain.tileSize), TOLERANCE_DEG)
+            fun spanJson(x: SkyGround.Span) = linkedMapOf("bearingDeg" to x.bin * ground.stepDeg, "cls" to x.cls.key, "lowDeg" to r3(x.lowDeg), "highDeg" to r3(x.highDeg), "km" to r2(x.distanceM / 1000), "farKm" to r2(x.farM / 1000))
+            out["reference"] = linkedMapOf(
+                "bins" to a.bins, "growth" to SkyGround.REFERENCE_GROWTH, "ms" to r1(ref.lookupMs), "spans" to ref.spans.size,
+                "referenceDeg" to r3(a.referenceDeg), "spansDeg" to r3(a.spansDeg), "sameDeg" to r3(a.sameDeg), "share" to r3(a.share),
+                "tolerance" to "a bin agrees when the angle held differently is at most ${a.fixedDeg} degree plus, at each edge of each reference span, the angle the reference rises through within one record step (2 percent of the distance, at least a cell of the finest layer) either side",
+                "binsOff" to a.binsOff, "binsWithClassReferenceOnly" to a.binsWithClassReferenceOnly,
+                "binsWithClassSpansOnly" to a.binsWithClassSpansOnly,
+                "offBins" to a.offBins.take(10).map { b -> linkedMapOf("bearingDeg" to b * ground.stepDeg,
+                    "spans" to spans.spans.filter { it.bin == b }.map(::spanJson), "reference" to ref.spans.filter { it.bin == b }.map(::spanJson)) },
+                "sea" to linkedMapOf("oceanRises" to ref.oceanRises, "at0m" to ref.oceanRisesAt0, "noData" to ref.oceanCandidates, "dataShare" to ref.oceanDataShare?.let(::r3)),
+            )
+            out["untouched"] = untouched(terrain, plan, eye, classes, touched)
+        }
+        return out
+    }
+
+    /** The scene built at the widest field of view with the spans and without (30 builds each, the layout left out). */
+    private fun wideFov(
+        bearing: Double, tilt: Double, skyline: LayeredSkyline, ranked: List<HorizonLabels.Scored>, spans: SkyGround.Spans, w: Double, h: Double, dp: Double,
+    ): Map<String, Any?> {
+        val g = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB).createGraphics()
+        val text = PanoramaRender.text(g.getFontMetrics(RenderFonts.regular(PanoramaRender.NAME_DP * dp)))
+        val tape = PanoramaRender.text(g.getFontMetrics(RenderFonts.regular(PanoramaRender.TAPE_TEXT_DP * dp)))
+        g.dispose()
+        val aim = PanoramaAim(bearing, tilt.coerceIn(PanoramaAim.MIN_TILT_DEG, PanoramaAim.MAX_TILT_DEG), PanoramaAim.MAX_FOV_DEG)
+        var quads = 0
+        fun ms(with: Boolean): Double {
+            val t0 = System.nanoTime()
+            repeat(30) { quads = PanoramaScene.build(aim, w, h, dp, skyline, ranked, text, tape, ground = if (with) spans else null).ground?.count ?: quads }
+            return (System.nanoTime() - t0) / 1e6 / 30
+        }
+        repeat(2) { ms(false); ms(true) } // warming
+        val without = (0 until 3).minOf { ms(false) }
+        val with = (0 until 3).minOf { ms(true) }
+        return linkedMapOf(
+            "fovDeg" to aim.fovDeg, "bearingDeg" to aim.bearingDeg, "tiltDeg" to r2(aim.tiltDeg), "quads" to quads,
+            "frameMs" to r2(with), "frameMsWithout" to r2(without), "spansMs" to r2(with - without),
+        )
+    }
+
+    /**
+     * The water shapes (per tile, at the zoom their distance reads) with a visible viewshed cell inside them, and those no
+     * rise looked up ([touched]): counts by the shape's smaller side and by its nearest visible cell's distance.
+     */
+    private fun untouched(
+        terrain: Terrain, plan: io.github.jasondorjeshort.dystopo.dem.ViewshedPlan, eye: Double, classes: TileClasses,
+        touched: Set<TileClasses.Shape>,
+    ): Map<String, Any?> {
+        val t0 = System.nanoTime()
+        val v = Viewshed.compute(terrain, plan, eye)
+        val seen = HashMap<TileClasses.Shape, Double>()
+        for (level in v.levels) {
+            val win = level.window
+            val world = (1L shl win.zoom).toDouble() * win.tileSize
+            for (j in 0 until win.height) for (i in 0 until win.width) {
+                if (level.cells[j * win.width + i] != Viewshed.VISIBLE || !level.owns(i, j)) continue
+                val d = level.distanceM(i, j)
+                val s = classes.shapeAt((win.x0 + i + 0.5) / world, (win.y0 + j + 0.5) / world, d) ?: continue
+                if (!s.cls.water) continue
+                val prev = seen[s]
+                if (prev == null || d < prev) seen[s] = d
+            }
+        }
+        val widths = listOf(100.0 to "under100m", 600.0 to "100to600m", 2000.0 to "600to2000m", Double.POSITIVE_INFINITY to "over2000m")
+        val dists = listOf(10_000.0 to "to10km", 30_000.0 to "10to30km", Double.POSITIVE_INFINITY to "past30km")
+        fun bucket(list: List<Pair<Double, String>>, x: Double) = list.first { x < it.first }.second
+        fun table(key: (Map.Entry<TileClasses.Shape, Double>) -> String) = seen.entries.groupBy(key).mapValues { (_, l) ->
+            linkedMapOf("inSight" to l.size, "untouched" to l.count { it.key !in touched })
+        }
+        val near = seen.entries.filter { it.value <= 30_000.0 }
+        return linkedMapOf(
+            "inSight" to seen.size, "untouched" to seen.keys.count { it !in touched },
+            "to30km" to linkedMapOf("inSight" to near.size, "untouched" to near.count { it.key !in touched },
+                "untouchedShare" to near.takeIf { it.isNotEmpty() }?.let { n -> r3(n.count { it.key !in touched }.toDouble() / n.size) }),
+            "byWidth" to table { bucket(widths, it.key.minSideM(v.lat)) },
+            "byDistance" to table { bucket(dists, it.value) },
+            "viewshedVisibleKm2" to r1(v.visibleKm2), "ms" to (System.nanoTime() - t0) / 1_000_000,
+            "note" to "shapes are polygons cut per tile at the zoom their distance reads; in sight: a visible viewshed cell centre inside",
+        )
+    }
+
+    private fun r3(d: Double) = (d * 1000).roundToLong() / 1000.0
 }

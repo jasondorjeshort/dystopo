@@ -165,6 +165,50 @@ view's bins.
 `panorama-roads` (T420, the measurement spike of proposal 0080, the map draped over the land in the Panorama): the `transportation` lines of `--classes` (tunnels left out) from the public OpenMapTiles-schema source through `cache/openfreemap/<build>/` (one request at a time, the devtool's User-Agent), one zoom per distance band (`--bands zoom:km,...`, or `--bands names`: the zooms and bands the Panorama's names read reads, `Viewshed.readPeaks`), each line cut to its band and densified (30 m, or 0.2 percent of its distance), stood on the Panorama's terrain (the viewshed's plan, `--source best` or `--dem`) 1 m up, and tested against the land three ways: one ray per vertex as a peak is tested (`RayMarch`, crests refined as the skylines are), the viewshed raster (`Viewshed.compute`, `stateAt`) and with `--polar N` a table of N skylines at ranges spaced geometrically from 1 km (what the sweep could keep). `--summit-m` moves the observer to the highest ground within that many metres. JSON: `tiles` per band (zoom, tiles, bytes, features, decode and read ms), `fetched`, `vertices`, `byBand`, `occlusion` (visible by ray and by raster, their agreement, µs per vertex), `polar` (agreement with the rays, the table's bytes; `bracket`: the vertices hidden or visible for certain by the rows either side, the ambiguous share left to the ray, the certain cases against the ray, the lookup and the ambiguous rays' ms), `frame` (visible vertices, on the view, a frame's projection ms, the Java2D draw), `compare` (the `--compare-zoom` lines' distance from the bands' lines by distance: median and p95 in metres and degrees), `visibleSample`, `timingsMs`; PNG `out/<name>-panorama-roads-b<bearing>.png`, the Panorama as `panorama` draws it with the visible roads by class (width and opacity falling with distance). Measurements: proposal 0080.
 <!-- end T420 -->
 
+<!-- T545 -->
+```
+./gradlew :devtool:run --args="panorama --area table-mountain --peaks-online --water --reference"   # T545: water in the Panorama (ADR 0087)
+./gradlew :devtool:run --args="panorama --area rainier --from 46.8529,-121.7604 --pack <main checkout>/out/rainier-outdoors.pmtiles --water --classes all --bearing 100 --tilt -20 --fov 90"   # land cover too (the debug switch)
+./gradlew :devtool:run --args="panorama --area flevoland --peaks-online --water --eye-m 2000"   # a raised eye
+```
+
+`panorama --water` (T545, ADR 0087; shared `dem/Horizon.kt` `GroundRecord`, `horizon/SkyGround.kt`): the view range's sweep
+keeps its record of the visible ground (each rise of a ray's running maximum, distance and tangent, and the no-data samples
+the sea at 0 m would show, `Horizon.sweep(record = true)`; the 3, 10 and 30 km sweeps never) at 0.5 degree (1 degree where
+that is the finest step; a 0.5 degree sweep is added when the finest is finer), and after the sweep each rise is classed in
+the `water` polygons of the tiles the names read reads (`--pack`, or `--peaks-online`; no new read) at that read's zoom for
+its distance (z12 to `Viewshed.peakBandM`, z11, then the coarsest), the sea's no-data candidates merged in at 0 m under an
+ocean polygon, and runs of one class merged into spans, drawn in the PNG after their layer's fill (the map style's colours,
+`SkyGround.TABLE`, faded toward the layer's tint with distance: a devtool ramp; the phone's is T546's). `--classes all` adds
+the `landcover` classes (wood, wetland, rock, glacier; the debug switch, no user setting). `intermittent` water and unknown
+classes (`dock`, `swimming_pool`) read as land. Every `panorama` run prints `skylineHash` (the drawn skylines bit for bit),
+equal with and without `--water`. JSON `water`: `source` and `coverage` (lookups, those with no tile, and a `note` where no
+class source covers the area: no pack and no `--peaks-online`, or a pack that ends: `rainier`'s covers some 38 percent of
+the summit's rises), `record` (`rises`, `risesPerBinMean` and `Max`, `candidates`, `bytes`), `recordWrite` (the view range's
+sweep alone without and with the record, twenty times each alternating: the least `sweepMs` and `withRecordMs`,
+`overheadPercent`, and the medians), `lookupMs` and `lookupMsAfterRead` (less the tiles' reads and decoding), `tiles`
+(read, missing, bytes, `readMs`, `decodeMs`, the zoom bands), `risesByClass`, `featureClasses` (features decoded by layer
+and class), `risesHidden`, `candidatesMerged` and `Dropped`, `sea` (`oceanRises`, `at0m`: within 2 m of 0 m, `noDataMerged`,
+`dataShare`), `spans`, `spansByClass`, `farthestKmByClass`, `nearestKmByClass`, `scene` (`quads` on the drawn view;
+`wideFov`: the scene built at 100 degrees facing the most spans, with and without them, ms a build), `each` (the nearest
+spans of each class: bearing, angles, km, for picking frames). `--reference` adds `reference` (every bin marched again in
+steps of 0.1 percent of the distance down to an eighth of a cell, no skipping or climbing: `share` of the angle held alike,
+`binsOff` against the stated tolerance, 0.01 degree plus, at each edge of each reference span, the angle the reference
+rises through within one record step either side, `offBins`, and the reference's own `sea`) and `untouched` (the water
+polygons, per tile at their distance's zoom, with a visible cell of the viewshed inside, and those no rise looked up, by
+width and by distance, `to30km`).
+
+Measured (T545, the PC, Copernicus via `best`, 100 km, 0.5 degree): the record's write against the sweep's time (twenty
+runs, least and median) at Rainier's summit 1.5 and 4.0 percent (sweep 11 ms; 41 rises a bin), over `flevoland` at 2,000 m
+4.1 and 2.2 percent (30 ms; 310 rises a bin, 1.78 MB); single runs on a loaded PC scatter by 10 to 15 percent either way.
+The sea in sight as data: `table-mountain` 6,117 rises, all data, 99.7 percent within 2 m of 0 m; `fiordland` 25,612, all
+data (97.6 percent); `table-mountain` at 1,500 m 92.9 percent data, 4,108 no-data samples merged. Lookups after the tiles'
+read: 10 to 70 ms at the ground, 78 ms at 1,500 m over `table-mountain`, 290 to 450 ms at 2,000 m over `flevoland`
+(223,000 rises). Against the reference with water only, no bin off at any of these places (share 0.60 at Rainier's summit,
+narrow lakes stepped over, to 0.99 at `fiordland`). Water polygons in sight within 30 km that no span touches: 61 to 86
+percent where there is water (mostly under 600 m wide), 0 of 3 at `fiordland`.
+<!-- end T545 -->
+
 <!-- T446 -->
 ## Elevation footprints (T446)
 

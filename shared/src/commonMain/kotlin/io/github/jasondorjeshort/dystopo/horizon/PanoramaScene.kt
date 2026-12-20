@@ -33,8 +33,13 @@ class PanoramaText(val width: (String) -> Double, val ascent: Double, val descen
  *   on the plot) with the forced names kept inside [keepIn]. [marks] every candidate on the view; [leftOut] every
  *   candidate not named, with its reason. The towns' and the flights' names still keep off [blocked].
  *
+ * - [ground]: T545 (ADR 0087 item 5), the spans of the visible ground ([SkyGround.spans]) projected, one quad a span
+ *   ([GroundQuads]), each to be drawn after its layer's fill and before the nearer layers'; null without spans. Joining
+ *   neighbouring quads and the drawing are the phone's (T546).
+ *
  * Built on every frame of a drag: the skylines' directions are computed once ([LayeredSkyline.directions]), the outlines
- * cost a rotation per bin; the names only filter the layout (T514: no hold through a gesture).
+ * cost a rotation per bin; the names only filter the layout (T514: no hold through a gesture); a span's corners cost a
+ * rotation each ([SkyGround.Spans.directions]).
  */
 class PanoramaScene(
     val aim: PanoramaAim,
@@ -47,6 +52,7 @@ class PanoramaScene(
     val names: List<Name>,
     val marks: List<Mark>,
     val leftOut: List<LeftOut>,
+    val ground: GroundQuads? = null,
 ) {
     val width: Double get() = lens.width
     val height: Double get() = lens.height
@@ -77,6 +83,14 @@ class PanoramaScene(
 
     /** A candidate on the view: its mark at ([x], [y]); [named] when its name is placed. */
     class Mark(val label: HorizonLabel, val x: Double, val y: Double, val named: Boolean)
+
+    /**
+     * T545: the [spans] on the view: [count] quads, [corners] 8 px numbers each (low left, low right, high right, high left;
+     * left and right the edges of the span's bin), [span] each quad's index in [SkyGround.Spans.spans], [layer] the
+     * [Layer.index] it is drawn after (the nearest range at or past its first distance). A span with a corner behind the
+     * viewer or wholly past one side of the view has no quad.
+     */
+    class GroundQuads(val spans: SkyGround.Spans, val count: Int, val corners: DoubleArray, val span: IntArray, val layer: IntArray)
 
     /** A candidate not named, and why: [REASON_BEHIND], [REASON_OFF_VIEW] or [REASON_NO_ROOM]. */
     class LeftOut(val label: HorizonLabel, val reason: String)
@@ -139,11 +153,13 @@ class PanoramaScene(
          * passing under the tape and [keepOff], which it no longer keeps off); [picked] drawn on top, at its layout place, else
          * at its first place (the nearest of [SkyNames.places] clear of its own mark). Without it, T324's placing by
          * [HorizonLabels.place] (devtool's "today" in `sky-names`). The hold during a gesture (wave 45's choice (g)) is gone.
+         * T545: [ground] the spans of the visible ground ([SkyGround.spans] of the view range's record), projected into
+         * [PanoramaScene.ground].
          */
         fun build(
             aim: PanoramaAim, width: Double, height: Double, dp: Double, skyline: LayeredSkyline, ranked: List<HorizonLabels.Scored>,
             nameText: PanoramaText, tapeText: PanoramaText, keepOff: List<RimBox> = emptyList(), picked: HorizonLabel? = null,
-            layout: SkyNames.Layout? = null,
+            layout: SkyNames.Layout? = null, ground: SkyGround.Spans? = null,
         ): PanoramaScene {
             val lens = aim.lens(width, height, dp)
             val dirs = skyline.directions
@@ -184,7 +200,48 @@ class PanoramaScene(
                 val p = lens.project(s.label.angleDeg, s.label.bearingDeg)
                 LeftOut(s.label, if (p == null) REASON_BEHIND else if (!lens.onView(p)) REASON_OFF_VIEW else REASON_NO_ROOM)
             }
-            return PanoramaScene(aim, lens, layers, level(lens), tape, blocked, keepIn, names, marks, leftOut)
+            val quads = ground?.let { groundQuads(lens, it, skyline.rangesM) }
+            return PanoramaScene(aim, lens, layers, level(lens), tape, blocked, keepIn, names, marks, leftOut, quads)
+        }
+
+        /** T545: [spans]' quads on [lens], each with the layer of [rangesM] it is drawn after ([GroundQuads]). */
+        fun groundQuads(lens: LensView, spans: SkyGround.Spans, rangesM: List<Double>): GroundQuads {
+            val dirs = spans.directions
+            val list = spans.spans
+            val corners = DoubleArray(8 * list.size)
+            val index = IntArray(list.size)
+            val layer = IntArray(list.size)
+            val c = DoubleArray(3)
+            val f = lens.focalPx
+            val w = lens.width
+            val h = lens.height
+            var count = 0
+            quad@ for (k in list.indices) {
+                val o = 8 * count
+                var minX = Double.POSITIVE_INFINITY; var maxX = Double.NEGATIVE_INFINITY
+                var minY = Double.POSITIVE_INFINITY; var maxY = Double.NEGATIVE_INFINITY
+                for (q in 0 until 4) {
+                    val d = 12 * k + 3 * q
+                    lens.toCamera(dirs[d], dirs[d + 1], dirs[d + 2], c)
+                    if (c[2] <= 1e-6) continue@quad
+                    val x = lens.cx + f * c[0] / c[2]
+                    val y = lens.cy - f * c[1] / c[2]
+                    corners[o + 2 * q] = x
+                    corners[o + 2 * q + 1] = y
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+                if (maxX < 0 || minX > w || maxY < 0 || minY > h) continue
+                index[count] = k
+                val dist = list[k].distanceM
+                var l = rangesM.indexOfFirst { dist <= it }
+                if (l < 0) l = rangesM.lastIndex
+                layer[count] = l
+                count++
+            }
+            return GroundQuads(spans, count, corners, index, layer)
         }
 
         /**
