@@ -12,7 +12,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 
 **Checks:** (from wave 36) after Done when: the JSON items `tools/verify-task.ps1 -Checks` runs (`docs/reference/verifying-a-task.md`), or none; a task whose Done when is wholly in Checks gets a Haiku-class verifier (T296).
 
-## Wave 59: two routing fixes from the owner's v0.1.57 report, the panning crash, Panorama names at the edge, and the sweep's time limits (planned 2026-12-18 and 2026-12-19; launched 2026-12-19)
+## Wave 59: two routing fixes from the owner's v0.1.57 report, the panning crash, Panorama names at the edge, the sweep's time limits, and water in the sky views (planned 2026-12-18 and 2026-12-19; launched 2026-12-19)
 
 The owner, 2026-12-14: "earmark these fixes - even if they don't work out perfectly - for the next wave"; the
 weights' Plan "Yes, as planned". The owner, 2026-12-18: add the sweep timing task (the queued "After T486", time
@@ -33,6 +33,17 @@ T526 adds one synced settings key.
 **Reviews:** two critic passes (Fable), kept outside the tree; the bracketed ids (A1, B3, D1, E1...) are their findings.
 **Allowance:** the 7-day meter at 12% at planning; six tasks; T524 1.5, T525 1.2, T526 0.8, T528 1.0, T527 1.6, T529 0.3, critic 0.5 (+0.2 for T527's and T529's pass), rebuild chore 0.2, closing sweep 2, release
 0.5: about 9.8 points, under the 7-day hold.
+**Water** (added 2026-12-19 by the owner through D60: "I had meant for this one task to be square-pegged into the current
+wave, which is actually 59"; then "yes, launch the water proposal and send D59 the task(s)"; idea
+`2026-12-02-water-in-the-horizon-and-panorama.md`, its Plan; critic-reviewed with wave 60, round 3, the R3-n brackets):
+T544 (the proposal, no Gradle) is run from the D60 session in the second checkout: its proposal, critic and ADR text land
+on `main` from there. Then a third series, never a third Gradle lane on this PC: T545 after T529 merges (`PanoramaScene.kt`)
+and T544's ADR; T546; T548 after T526 merges (the settings files); T547. Land cover rides behind a debug switch only; roads
+stay in Later. Water at a height (frames aloft) waits for wave 60's T532/T533.
+**Files in series (water):** `PanoramaScene.kt` (T529, then T545); the settings files, `tools/android-ui.py`,
+`tools/a11y-baseline.json` (T526, then T548, end blocks); `HorizonRoutes.kt` (T546's end block).
+**Allowance (water):** + T544 0.4 with its critic, T545 1.0, T546 1.2 (single verifier +0.2), T548 0.8, T547 0.6: about
+4.2, wave 59 about 14; the meter read 14% of the week at the add.
 
 ### T524. Roads cut at a tile border join (finding 2026-12-14; the owner's report on v0.1.57-alpha)
 **Goal:** `docs/findings/2026-12-14-roads-cut-at-a-tile-border-stay-apart.md`, its Next. Where a road runs almost
@@ -280,6 +291,94 @@ Cost (E4): `sceneMs` (`last`, `max`, `builds`) and `frames.drawMsLast`/`drawMsMa
 before and after. Screenshots at each step across both edges; one devtool `panorama` PNG on `rainier-park` with a mark
 just past an edge; `check` green. Size 0.3, Opus, lane B after T528.
 **Checks:** `{"checks":[]}` (all in Done when).
+
+### T544. Water: the proposal squaring visible spans with ADR 0080's rows (no Gradle; run from D60)
+**Goal:** the `proposal` skill, short: the survey's span capture in the long sweep (a class grid on each DEM
+`MercatorWindow`, spans of bearing bin, angle low and high, class, distance; the ocean rule where the DEM is NaN) against
+ADR 0080's prefix-max rows for draped lines; one mechanism or two, and how roads reuse the class read later. A Fable
+critic; the coordinator writes ADR 0080's amendment (or a new ADR) from it, including ADR 0080's Deferred lines on
+"rivers, lake shores" and option D's trigger [R3-10].
+**Owns:** a new proposal in `docs/design/proposals/` and its critic review. **Done when:** the proposal, the review and the
+ADR text on `main`. **Checks:** none.
+
+### T545. Water, `shared`: the class grid, span capture, the class table (the idea's pass 1; after T529 and T544)
+**Goal:** the idea's Plan pass (1) as T544's ADR settles it, the table holding water and the four land-cover classes
+(`wood`, `wetland`, `rock`, `glacier`; land cover drawn only when asked). The capture runs at the eye the sweep is given;
+heights come with wave 60's T532.
+The ocean rule (NaN as 0 m) feeds the spans only: the returned tangent, distance, `reached`, `empty` and every drawn
+skyline stay as they are (ADR 0080 item 1) [R3-2]. The table's colours come from the map style's land-cover and water
+colours (the style source named in the report; `MapOptions.kt` holds groups, not colours), guarded by a parity test [R3-9].
+If T544 settles on "one mechanism, ADR 0080's rows first", the coordinator re-sizes T545 and T547 moves to a later wave [R3-10].
+**Owns:** a new `shared/.../horizon/SkyGround.kt` and its test, `dem/Horizon.kt` (`sweep`, `RayMarch`: an optional capture
+argument; the 3, 10 and 30 km sweeps and their goldens untouched), `horizon/LayeredSkyline.kt` (capture in the long sweep),
+`horizon/PanoramaScene.kt` (the spans on the scene, projected; after T529), `devtool/.../PanoramaCommand.kt` and
+`PanoramaCommandTest.kt` (`--water`, `--classes`, `--reference`) [R3-1]; `devtool-commands.md`, `android-horizon-view.md`
+(its section).
+**Done when:** tests for a synthetic lake, a ridge hiding a lake, a lake below a summit and ocean; a test that the
+`HorizonProfile` with capture on equals the one with capture off (angle, distance, reached, steps, empty) on the ocean and
+ridge fixtures; `devtool panorama` at `fiordland` with and without `--water` printing equal skyline hashes; `devtool
+panorama --water --reference` at `fiordland`, `table-mountain` and `rainier` (JSON spans, ms, class counts; the PNG viewed;
+spans agree with the brute-force reference within the tolerance the report states; where no class source covers an area
+the JSON says so and Rainier carries the check) [R3-3]; `./gradlew check` goldens unchanged.
+**Interacts with:** T529 (`PanoramaScene.kt`, the names' layout over the same scene). **Checks:** (`SkyGroundTest` NEW,
+holding the capture-on-equals-off case)
+```
+{"checks":[
+ {"name":"ground-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*SkyGroundTest*","--tests","*HorizonTest*","--no-daemon"],"exit":0,"timeout":2400},
+ {"name":"panorama-cmd","run":["{wt}/gradlew.bat",":devtool:test","--tests","*PanoramaCommandTest*","--no-daemon"],"exit":0,"timeout":2400}]}
+```
+
+### T546. Water on the phone: both views drawn, the debug routes (the idea's pass 2, drawing half; after T545) [R3-7]
+**Goal:** the idea's Plan pass (2), drawing: the `water` layer read with the peaks' tiles under the names purpose, no new
+online read; `landcover` decoded only under `classes=all` (ADR 0080 item 3) [R3-11]; spans drawn between the ground fills
+in the Panorama and the Horizon view alike (ADR 0080 item 5), faded toward the layer's grey, not the sky; `GET /panorama`
+and `GET /horizon` `water`; `POST /panorama?water=1|0`, `?classes=all` and `?tint=` (the table's colours and fade set at
+run time, so tuning needs no rebuild; debug only). The ramp's constants live here [R3-8].
+**Fixture** [R3-3]: the emulator runs on the Rainier pack (`android-horizon-view.md`), so the frames are at Rainier
+viewpoints where T545's JSON shows water (a lake below a summit, and the farthest water the pack reaches); `fiordland`
+and `table-mountain` stay devtool-only unless the implementer finds a pack for them already in the cache.
+**Owns:** `app/panorama/PanoramaPlot.kt` (`drawGround`, `PanoramaTints`), `PanoramaLayers.kt`, `PanoramaData.kt` (the
+skyline's caller) [R3-1], `HorizonData.kt` (the tile read), the Horizon view's ground drawing (its file named in the
+report), `PanoramaRoutes.kt`, `HorizonRoutes.kt` (end blocks); `tools/android-ui.py` (an end block);
+`android-debug-routes.md`, `android-horizon-view.md`.
+**Done when:** frames of both views at two Rainier viewpoints with water, and with `classes=all`; a `tint=` change seen in
+a frame without a rebuild; timings of the sweep with and without water on the emulator. Frames aloft wait for wave 60's
+height control [R3-4]. Single verifier (colours read by eye).
+**Interacts with:** T545, T548 (the setting gates the layer).
+**Checks:** the scenario saves `GET /panorama` at the Rainier viewpoint to `{out}/T546-pano.json`:
+```
+{"checks":[{"name":"water-spans","run":["python","-I","-c","import json;d=json.load(open(r'{out}/T546-pano.json'));print(json.dumps({'ok':d['water']['spans']>0}))"],"path":"ok","equals":true}]}
+```
+
+### T548. Water on the phone: the setting and its rows (the idea's pass 2, settings half; after T526 and T546) [R3-5, R3-7]
+**Goal:** synced `skyWater`, on by default, following ADR 0080's `skyRoads` beside `horizonPeaks` and `horizonSun`
+(`app/AppSettings.kt`); its rows in the Horizon view's Layers, the Panorama's Layers panel and the Sky list's toggles (ADR
+0080 item 5); a "why no water" line (no map here, layer off, nothing in view); help text and T503 search keywords; a
+`water` line in `/agree` (`app/AgreeRoutes.kt`, an end block).
+**Owns:** `HorizonScreen.kt` and `SkyViewSections.kt` (the Layers row), `PanoramaScreen.kt` (the Layers panel),
+`app/skylist/SkyListScreen.kt` (the toggle); end blocks in T526's settings list (`AppSettings.kt`, `SettingsSync.kt`,
+`SettingsLayout.kt`, `SettingsPages.kt`, `SettingsRoutes.kt`, `AndroidControls.kt` ROWS, `controls.json`,
+`SettingsRegistryTest`, `HelpRegistryTest`, `SettingsRoutesTest`); `AgreeRoutes.kt` (an end block); `tools/android-ui.py`,
+`tools/a11y-baseline.json` (end blocks); `android-app.md`.
+**Done when:** as T526: `SettingsRegistryTest`, `HelpRegistryTest`, `SettingsRoutesTest` pass with the row; `settings-mirrors`
+shows it; the settings search finds it by its keywords; a11y frames at 1.0 and 2.0; the row in `features-sky` / `horizon`
+and `panorama`; the strings in the report. **Interacts with:** T546, T526 (the settings files). **Checks:**
+```
+{"checks":[{"name":"settings-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*SettingsRegistryTest*","--tests","*HelpRegistryTest*","--tests","*SettingsRoutesTest*","--no-daemon"],"exit":0,"timeout":2400}]}
+```
+
+### T547. Water: viewpoints, the sweep step, the shared ramp (the idea's pass 3; after T548)
+**Goal:** the idea's Plan pass (3): the new public viewpoints in `areas.json` (a Lake Louise lakeside, a summit above Lake
+Thun, an ocean coast, Moraine Lake hidden from Lake Louise as the negative case, a wide river from Crown Point), each
+checked against the DEM; a new `sky-water` step appended to `FEATURES_SKY` (`tools/android-ui.py`) framing T546's
+Rainier viewpoints, its time inside T528's ceilings [R3-6]; a `Use:` line on the distance-shading idea for the ramp (the
+constants stay in T546) [R3-8]; deletes the water idea when nothing is left in it.
+**Owns:** `areas.json` (new entries), `tools/android-ui.py` (an end block), the two ideas' files,
+`android-horizon-view.md`. **Done when:** each viewpoint's `devtool panorama --water` JSON quoted (the hidden lake has no
+spans); `sky-water`'s frames viewed. **Checks:** the implementer saves the hidden case's JSON to `{out}/T547-hidden.json`:
+```
+{"checks":[{"name":"hidden-lake","run":["python","-I","-c","import json;s=json.load(open(r'{out}/T547-hidden.json'))['water']['spans'];print(json.dumps({'ok':(len(s) if isinstance(s,list) else s)==0}))"],"path":"ok","equals":true}]}
+```
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
