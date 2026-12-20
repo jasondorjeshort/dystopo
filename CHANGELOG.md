@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-20
 
+- T525: Bike and foot weights: the fix (idea 2026-12-10, its Plan items 1, 2, 4, 5; after T524)
 - T550: The PC's load, measured: a sampler and a launch gate in place of the fixed lane count (the owner, 2026-12-19; beside the lanes)
 - T529: Panorama: a peak's name slides off the edge instead of vanishing (the owner on v0.1.58-alpha, 2026-12-19)
 

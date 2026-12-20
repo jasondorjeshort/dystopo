@@ -118,6 +118,7 @@ figures in the idea); `route --tour` unchanged (drive weights untouched); bike a
 `mont-blanc` before and after; `route-avoided` green on its new case; `check` green. Size 1.2, Opus, lane A after T524.
 **Checks:** `{"checks":[]}` (all in Done when).
 **Brief only (private):** the coordinator's private case and files, in the brief.
+**Status:** merged 2026-12-20 at 087db3b5 (Haiku runner and Sonnet judge, MERGE WITH NOTES: startup not judged, PC busy; sky-agree the known case). Follow-ups: Switzerland (the owner's call); the walk's climb (T526 or a lower foot trunk weight); ends snapping onto an isolated footway; no live Avoids frame.
 
 ### T526. A Busy roads setting for bike and foot (the idea's Plan item 3; after T525)
 **Goal:** "Busy roads": Avoid, Balanced, Prefer, default Balanced (T525's weights); Avoid doubles each class's
