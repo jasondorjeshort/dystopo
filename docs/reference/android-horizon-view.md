@@ -668,3 +668,6 @@ side, the Panorama aimed at it (298, -4, 40; `sky-water-panorama-pond`), then `w
 in it follows the clock or an earlier step: the Sun, Satellites, Towns and the camera off, Flights hidden while Flight
 tracking is on, the night style off, Drag, North up, the view range 100 km, `water=1&classes=water&tint=reset`, the places
 through `POST /horizon/ui` (no fix); all put back after.
+Measured on the emulator (API 35, 2026-12-20): 90 s (features-sky's ceiling on this PC is 2,700 s); the summit's
+Panorama 1,449 spans, 20 quads on the view, 141 ms after the tiles' read; the Horizon view 944 spans, all drawn on the
+rim band (faint at the default fade, as T546 found); the pond 21 spans; `water=0` none.
