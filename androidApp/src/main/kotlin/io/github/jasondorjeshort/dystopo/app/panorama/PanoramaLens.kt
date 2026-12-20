@@ -140,8 +140,7 @@ internal fun LayersPanel(
             heading()
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                    LayerToggles(layers, buttons, disabled, moved, pal, extra = water)
-                    waterLine() // T548
+                    LayerToggles(layers, buttons, disabled, moved, pal, extra = water, under = waterLine) // T548
                     io.github.jasondorjeshort.dystopo.app.horizon.NamesLevelToggle(namesLevel, layers.peaks, pal) // T515: Peak names, under the toggles
                 }
             }

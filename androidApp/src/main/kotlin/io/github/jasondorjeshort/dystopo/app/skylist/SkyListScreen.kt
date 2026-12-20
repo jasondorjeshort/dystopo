@@ -221,8 +221,12 @@ fun SkyListScreen() {
                 ) {
                     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         // The pane's order (T327): the toggles, the terrain line, Flights, Peaks, Sun, Satellites.
-                        LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal) { io.github.jasondorjeshort.dystopo.app.horizon.WaterToggle(pal) } // T548: Water in the row
-                        io.github.jasondorjeshort.dystopo.app.horizon.WaterLine(work?.let { PanoramaData.water(it) }, pal, units) // T548: the Panorama's place's water, why none
+                        LayerToggles(
+                            layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved), moved, pal,
+                            // T548: Water in the row; under it why the Panorama's place shows none
+                            extra = { io.github.jasondorjeshort.dystopo.app.horizon.WaterToggle(pal) },
+                            under = { io.github.jasondorjeshort.dystopo.app.horizon.WaterLine(work?.let { PanoramaData.water(it) }, pal, units) },
+                        )
                         TerrainLine(hr, pos, units, pal)
                         flights?.let { FlightsSection(it, fix != null, HorizonUi.selectedFlight, pal, units, help = "panorama.flights") }
                         // T419: the towns and cities in view; bold those the Panorama last named.

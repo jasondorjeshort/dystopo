@@ -554,8 +554,7 @@ fun HorizonScreen() {
                     ) {
                         // T408: "Looking up | Looking down" first: the view follows the activity, this overrides it for the session.
                         LookToggle(down, pal)
-                        LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved, down), moved, pal, down) { WaterToggle(pal) } // T499: a muted button says why; T548: Water in the row
-                        WaterLine(water, pal, units) // T548: why no water is drawn, under the toggles
+                        LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved, down), moved, pal, down, extra = { WaterToggle(pal) }, under = { WaterLine(water, pal, units) }) // T499: a muted button says why; T548: Water in the row, why none under it
                         NamesLevelToggle(namesLevel, layers.peaks, pal) // T515: beside the toggles, not inside (they are also the List's)
                         if (down) BasicText(HorizonText.lookLine(h, altM, point != null, units), Modifier.testTag("horizonLookLine"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
                         // T499: looking down, where the sun stands: drawn below the level, or above you (the looking-up view's).
