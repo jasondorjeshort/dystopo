@@ -70,6 +70,8 @@ unchanged or each change explained (A7); the owner's case replayed from the brie
 drive, walk and bike, distance and time before and after; `check` green. Size 1.5, Opus, lane A first.
 **Checks:** `{"checks":[]}` (all in Done when; the verifier is runner and judge).
 **Brief only (private):** the coordinator's private case and files, in the brief.
+**Status:** merged 2026-12-19 (a096de98); a runner and a judge, FIX on a `routes` red not reproduced in four solo runs (two on main, two on the branch), then MERGE WITH NOTES. Follow-ups: the `routes` part records which graph each route used (pack, shipped or built, area or disc) and a red `routes` keeps `routes.json`, `ui/routes` and logcat (the one-off's graph source is unknown); a vertex near a partition corner seen by three partitions may join differently from the one pass (theoretical, KDoc notes it); the live server's shipped graphs rebuild after T525 (chore).
+
 ### T525. Bike and foot weights: the fix (idea 2026-12-10, its Plan items 1, 2, 4, 5; after T524)
 **Goal:** `docs/ideas/2026-12-10-bike-routes-shut-out-of-trunk-roads.md`, its Plan, the weights only (the setting is
 T526). Bike in `CostModel.classWeight` (`Router.kt:112`, BIKE `:125`): trunk 1.15, open by default and closed in
@@ -102,6 +104,7 @@ figures in the idea); `route --tour` unchanged (drive weights untouched); bike a
 `mont-blanc` before and after; `route-avoided` green on its new case; `check` green. Size 1.2, Opus, lane A after T524.
 **Checks:** `{"checks":[]}` (all in Done when).
 **Brief only (private):** the coordinator's private case and files, in the brief.
+
 ### T526. A Busy roads setting for bike and foot (the idea's Plan item 3; after T525)
 **Goal:** "Busy roads": Avoid, Balanced, Prefer, default Balanced (T525's weights); Avoid doubles each class's
 excess over 1.0 and closes nothing, Prefer halves it; a weight under 1.0 (cycleway 0.9) stays as it is; the
@@ -121,7 +124,6 @@ field), `RemoteRouter.kt`, serverlib `RouteRoutes.kt`, `docs/SERVER.md`, `RouteC
 route debug field shows the value and a changed plan on a public case; T503's search finds the row; a11y at 1.0 and
 2.0; the row's screenshot and its strings in the report; `route --busy avoid|prefer` on `rainier-park` quoted;
 `check` green, steps run with `--check-first`. Size 0.8, Opus, lane A after T525.
-**Status:** merged 2026-12-19 (a096de98); a runner and a judge, FIX on a `routes` red not reproduced in four solo runs (two on main, two on the branch), then MERGE WITH NOTES. Follow-ups: the `routes` part records which graph each route used (pack, shipped or built, area or disc) and a red `routes` keeps `routes.json`, `ui/routes` and logcat (the one-off's graph source is unknown); a vertex near a partition corner seen by three partitions may join differently from the one pass (theoretical, KDoc notes it); the live server's shipped graphs rebuild after T525 (chore).
 
 ### T527. Hotfix: panning with no pack under the view starts hundreds of threads (issues #36, #37, #38; the owner's crash on v0.1.57-alpha)
 Critic review-2 folded (D1-D12, X3).
@@ -207,6 +209,8 @@ limit changes restart it; `pm clear` before every run), never one a sweep or lan
   lane B first.
 **Checks:** `{"checks":[]}` (all in Done when).
 **Brief only (private):** the coordinator's private case and files, in the brief.
+**Status:** merged 2026-12-19 (9f270a3f); a runner and a judge, MERGE WITH NOTES. Follow-ups: read the diagnostics' `direct` section from the owner's phone after the release (a phone heap dump if it still runs out of memory); the heap half of the finding stays open; `PeerFiles.kt:51` grows with concurrent peer fetches (left); the emulator's host process grew about 0.3 GB a minute during the runs (the guard stopped it once at 22 GB).
+
 ### T528. The sweep's time limits follow the record (the queued "After T486", time half; record-based only)
 **Goal:** part ceilings are hand-set (`tools/sweep.ps1:374-453`: `$ceilings` `:386`, a11y per machine `:397-409`,
 features per machine `:433-434`, overrides `:447-451`, `Part-Ceiling` `:453`) and raised by hand when a part grows
@@ -241,7 +245,6 @@ record finishes ok (an `-InjectSlow` child printing a line every N s; its `steps
 slow run is not recorded; `-Only server -InjectHang server` still ends at its ceiling; the ceilings on this PC
 listed per part before and after one real sweep writes the record; `check` green. Size 1.0, Opus, lane B.
 **Checks:** `{"checks":[{"name":"sweep-parts","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"verify-task","run":["python","-I","tools/test_verify_task.py"],"exit":0},{"name":"two-maps","run":["python","-I","tools/test_two_maps.py"],"exit":0},{"name":"hang","run":["powershell","-ExecutionPolicy","Bypass","-File","tools/sweep.ps1","-Only","server","-InjectHang","server","-PartTimeouts","server=30"],"exit":3}]}`
-**Status:** merged 2026-12-19 (9f270a3f); a runner and a judge, MERGE WITH NOTES. Follow-ups: read the diagnostics' `direct` section from the owner's phone after the release (a phone heap dump if it still runs out of memory); the heap half of the finding stays open; `PeerFiles.kt:51` grows with concurrent peer fetches (left); the emulator's host process grew about 0.3 GB a minute during the runs (the guard stopped it once at 22 GB).
 
 ### T529. Panorama: a peak's name slides off the edge instead of vanishing (the owner on v0.1.58-alpha, 2026-12-19)
 Critic review-2 folded (E1-E6).
