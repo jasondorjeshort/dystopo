@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-20
 
+- T547: Water: viewpoints, the sweep step, the shared ramp (the idea's pass 3; after T548)
 - T548: Water on the phone: the setting and its rows (the idea's pass 2, settings half; after T526 and T546) [R3-5, R3-7]
 - T546: Water on the phone: both views drawn, the debug routes (the idea's pass 2, drawing half; after T545) [R3-7]
 - T526: A Busy roads setting for bike and foot (the idea's Plan item 3; after T525)

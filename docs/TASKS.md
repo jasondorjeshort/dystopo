@@ -398,6 +398,7 @@ spans); `sky-water`'s frames viewed. **Checks:** the implementer saves the hidde
 ```
 {"checks":[{"name":"hidden-lake","run":["python","-I","-c","import json;s=json.load(open(r'{out}/T547-hidden.json'))['water']['spans'];print(json.dumps({'ok':(len(s) if isinstance(s,list) else s)==0}))"],"path":"ok","equals":true}]}
 ```
+**Status:** merged 2026-12-20 at 600039f7 (one Sonnet verifier, MERGE WITH NOTES). Follow-ups: T551 (the along lookup on unseen ground; ocean on Haystack Rock); the record's sampling misses a 1.5 km piece of Lake Thun from the Niederhorn; keep the viewpoints' PNGs with the report next time.
 
 ### T551. Water only where it is seen: the narrow-water lookup and ocean on rock (from T547's report; before the release)
 **Goal:** two false-water cases on `main` since T546, found by T547: (1) the "water since the sample before" lookup
