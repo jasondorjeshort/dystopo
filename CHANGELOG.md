@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-19
 
+- T544: Water: the proposal squaring visible spans with ADR 0080's rows (no Gradle; run from D60)
 - T527: Hotfix: panning with no pack under the view starts hundreds of threads (issues #36, #37, #38; the owner's crash on v0.1.57-alpha)
 - T524: Roads cut at a tile border join (finding 2026-12-14; the owner's report on v0.1.57-alpha)
 

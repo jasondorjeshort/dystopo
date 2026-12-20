@@ -300,6 +300,7 @@ critic; the coordinator writes ADR 0080's amendment (or a new ADR) from it, incl
 "rivers, lake shores" and option D's trigger [R3-10].
 **Owns:** a new proposal in `docs/design/proposals/` and its critic review. **Done when:** the proposal, the review and the
 ADR text on `main`. **Checks:** none.
+**Status:** merged 2026-12-19 (a55ba455, from the D60 session); the critic's review is its review (proposal skill). Follow-ups: T545 to T548 follow ADR 0087 where the board text differs (the ocean rule covers only the no-tile case; the Horizon view records on its own 1 degree sweep; T545's raised-eye measurement).
 
 ### T545. Water, `shared`: the class grid, span capture, the class table (the idea's pass 1; after T529 and T544)
 **Goal:** the idea's Plan pass (1) as T544's ADR settles it, the table holding water and the four land-cover classes
