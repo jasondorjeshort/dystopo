@@ -1,13 +1,15 @@
 # Waves
 
-Updated: 2026-12-19, at commit 37464d7f, by D59 in the main checkout (`~/Documents/src/dystopo`)
-Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 running (11 tasks, 3 merged), coordinated by D59
+Updated: 2026-12-19, at commit 1ca5ba0f, by D59 in the main checkout (`~/Documents/src/dystopo`)
+Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 running (11 tasks, 4 merged), coordinated by D59
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (the wave paragraph holds order, lanes, files in series and the water lines), ADR 0087 for the water tasks, the last closed wave's record `docs/tasks/wave-58.md`.
 
 ## Now
 
-- **Merged:** T524 (a096de98; the judge's FIX on a `routes` red with no way names was not reproduced in four solo runs, so MERGE WITH NOTES), T527 (9f270a3f, the crash fix, ships with the wave: the owner, 2026-12-19), T544 (a55ba455, merged by D60: proposal and ADR 0087). Each logged and cleaned up.
-- **In verification (Haiku runners launched about 19:15 and 19:25):** T525 (lane A, head 9448b0f0; `-Mapped -SweepParts server,roads-fitness,tour,routes,features-routes`, emulator console 5600) and T528 (lane B, head 3125d1db; `-SweepThrough route-sheet -Checks`, no emulator). Reports in `out/w59/scratch/T525/report.txt` and `T528/report.txt`; T525's two owner choices (Switzerland; foot trunk weight vs T526) default to as-built. Agent ids for resumes: `out/w59/scratch/agent-ids.txt` in the main checkout (gitignored).
+- **Merged:** T524 (a096de98; the judge's FIX on a `routes` red with no way names was not reproduced in four solo runs, so MERGE WITH NOTES), T527 (9f270a3f, the crash fix, ships with the wave: the owner, 2026-12-19), T528 (e952a78a, MERGE WITH NOTES), T544 (a55ba455, merged by D60: proposal and ADR 0087). Each logged and cleaned up.
+- **In verification:** T525 (lane A, head 9448b0f0; a Haiku runner with `-Mapped -SweepParts server,roads-fitness,tour,routes,features-routes`; it may need `-AllowBehind`, main moved). Its two owner choices (Switzerland; foot trunk weight vs T526) default to as-built.
+- **Building:** T529 (lane B, Opus, worktree `dystopo-wt/T529`, its sweep on `-BasePort 9100`; Rainier only). Reports in `out/w59/scratch/<Tnn>/report.txt`; agent ids for resumes in `out/w59/scratch/agent-ids.txt` (gitignored).
+- **Two verifications at once** need distinct `-SweepArgs "-BasePort ..."`: the default 8980 put both on serve-live 8982 (T528's first run).
 - **Phone tests (T549, side session):** a merge whose change needs the owner's phone files a `docs/operator/` entry (wave skill, Merge step 6); T527's is filed; the release pushes the to-test line.
 - **Water joined wave 59** (2cf56d4e; the owner through D60, 2026-12-19: "square-pegged into the current wave"): T545 to T548 follow ADR 0087 where the board text differs; one at a time beside the lanes, never a third Gradle lane.
 - **Board format:** keep a blank line before every `### Tnn` heading: `merge-log.py` ends a task at the next blank line, and two Status lines landed one task late (fixed at 339be357).
@@ -17,8 +19,8 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 
 ## Next
 
-1. On each runner's report a Sonnet judge; on MERGE the merge sequence, the log entry, the cleanup chore. T528's follow-ups for the board's Later: `check`'s 2400 s table is too short in a fresh worktree under load and a timeout is never recorded (raise the table); seeding the main record from `out/w59/scratch/T528/sweep-times.real.jsonl`; the header's stale T191 numbers.
-2. Then per lane: T526 after T525 (and a chore rebuilding the live server's shipped graphs); T529 after T528; then T545 (after T529, ADR 0087 binding, its raised-eye measurement), T546 (single verifier), T548 (after T526), T547.
+1. On T525's runner report a Sonnet judge; on MERGE the merge sequence, log, cleanup chore (worktree, verify worktree, AVD), then T526 (Opus, lane A) and a chore rebuilding the live server's shipped graphs. On T529's report a runner (`-BasePort` apart from any other run), a judge, the merge. Add T528's follow-ups to the board's Later (from its Status line: `check`'s 2400 s table, the BasePort clash, the header's stale T191 numbers, seeding the main record).
+2. Then T545 (after T529, ADR 0087 binding, its raised-eye measurement), T546 (single verifier), T548 (after T526), T547.
 3. Close: the post-wave sweep, the release (v0.1.59-alpha), the move chore. **Then wave 60** (T530-T543; D60's message quoting the owner: "put it on the board so the 60 coordinator can fit it right in overnight"): paste `~/Documents/src/dystopo 2/out/w60/plan.md` from "## Wave 60" through C1 above "## Queued for later waves" after the move (before it trips the board's 300-line check); re-read the files wave 59 touched (`out/w60/owns-checks.md` in that checkout, section 4) [no-check: in the second checkout's gitignored out/]; launch; amend ADR 0085's prediction when T530 merges.
 4. **Triage (the scan)**: an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083. The brainstorm ideas of 9ec13bcf (four, untriaged).
 5. Later: `merge-log.py` should end a task's paragraph at the next heading too, and keep `## Unreleased` after a release cut (restored by hand at 7d3d7fa1); the `routes` part should record which graph each route used (T524's follow-up); the SyntaxWarning at `tools/android-ui.py` about line 7655; the stash entry `adr0083` (the owner's to drop); the first PC's chores in the handoff at d0d3487a (Next 6); the stale remote branches `origin/task/T402` and `origin/task/T412`; held verify worktrees `dystopo-wt/T502-verify`, `T503-verify`, `T508-verify` (exit 4); the weather and winter waves the owner delayed on 2026-12-13.
