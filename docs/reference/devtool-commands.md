@@ -196,7 +196,12 @@ steps of 0.1 percent of the distance down to an eighth of a cell, no skipping or
 `binsOff` against the stated tolerance, 0.01 degree plus, at each edge of each reference span, the angle the reference
 rises through within one record step either side, `offBins`, and the reference's own `sea`) and `untouched` (the water
 polygons, per tile at their distance's zoom, with a visible cell of the viewshed inside, and those no rise looked up, by
-width and by distance, `to30km`).
+width and by distance, `to30km`; T546: `untouchedTo30km`, each such polygon within 30 km: `bearingDeg`, `km`, `minSideM`,
+`visibleCells`, `zoom`, `cls`). T546 (ADR 0087 Deferred, "any water since the sample before"): a rise read as land also
+looks up the water between the sample before it and itself across the bin's width (`SkyGround.spans(along =)`,
+`TileClasses.waterIn`), so water narrower than a step is not missed between samples; JSON `water.along` (`lookups`,
+`risesMadeWater`); `--no-along` leaves it out (the point lookup alone, T545's). The reference marches each bin's centre line
+only, so its `share` falls where the lookup finds a lake beside the ray (Rainier's summit: 0.13).
 
 Measured (T545, the PC, Copernicus via `best`, 100 km, 0.5 degree): the record's write against the sweep's time (twenty
 runs, least and median) at Rainier's summit 1.5 and 4.0 percent (sweep 11 ms; 41 rises a bin), over `flevoland` at 2,000 m

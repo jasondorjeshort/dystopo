@@ -118,6 +118,9 @@ import java.time.LocalDate
  *   layers other than the puck's drawn over the mark), `drawn` (the rendered feature's `lat`, `lon`; null when nothing is
  *   drawn), `screenPx` (the point in the map view), `tipOffsetDp`, `sizeDp`, `raised`, `lastChange`. The switch's `from` adds
  *   `kept` (the switch with nothing selected reopening at the kept place). `lat=&lon=` stands the views there `via` `debug`.
+ * - T546 (ADR 0087, water): `GET /horizon` adds `water` as `GET /panorama`'s (`SkyWater.json`) on the horizon's 1 degree
+ *   record, `drawn` the plot's quads on its last frame; `wait=` waits for it too. The switches (`water=`, `classes=`, `tint=`)
+ *   are `POST /panorama`'s and act on both views.
  */
 object HorizonRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -309,12 +312,30 @@ object HorizonRoutes {
             "disabled" to io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.reasons(moved, down).mapKeys { it.key.key },
             "sunBelow" to if (!down || src == null) null else sunNow?.let { s -> sunBelowJson(s, h, sun, src.first, src.second) },
             "sun" to sun?.let { HorizonData.sunJson(it) + mapOf("nowAltitudeDeg" to sunNow?.apparentAltitudeDeg?.let { a -> Math.round(a * 10) / 10.0 }, "nowAzimuthDeg" to sunNow?.azimuthDeg?.let { a -> Math.round(a * 10) / 10.0 }) },
+            // T546
+            "water" to HorizonData.waterKept(h).let { (w, pending) ->
+                val water = w ?: if (wait > 0 && h != null) awaitWater(h, wait) else HorizonData.waterFor(h)
+                SkyWater.json(water, waiting = pending || (water == null && h?.profile?.ground != null && SkyWater.on), drawn = SkyWater.rimDrawn)
+            },
+            // end T546
         )
         if (q["compare"] == "1" && sun != null && src != null) out["turnaround"] = compare(app, h, src.first, src.second, sun)
         if (q["memory"] == "1") out["memory"] = memory() // T408
         (out["peaks"] as? MutableMap<String, Any?>)?.put("rangeM", Math.round(HorizonData.namesRangeM(h))) // T408
         return Response.json(out)
     }
+
+    // T546
+    /** T546: waits up to [ms] for [h]'s water (`wait=`). */
+    private fun awaitWater(h: Gnss.HorizonState, ms: Long): SkyWater.Water? {
+        val until = SystemClock.elapsedRealtime() + ms
+        while (true) {
+            HorizonData.waterFor(h)?.let { return it }
+            if (SystemClock.elapsedRealtime() > until || !SkyWater.on || h.profile?.ground == null) return null
+            Thread.sleep(100)
+        }
+    }
+    // end T546
 
     /** T499: where the sun stands for the view looking down ([s] now, over [h]'s skyline), and its path below the level at [lat], [lon] (the profile's point when swept). */
     private fun sunBelowJson(s: io.github.jasondorjeshort.dystopo.nav.Sun.Position, h: Gnss.HorizonState?, day: HorizonData.SunDay?, lat: Double, lon: Double): Map<String, Any?> {

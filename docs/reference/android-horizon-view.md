@@ -575,8 +575,7 @@ T307 built this as the GPS view; T308 made it the Horizon view's Satellites laye
 
 ## Water: the record of the visible ground (T545)
 
-ADR 0087's shared half; nothing on the phone yet (the drawing, the debug routes and the `water` reports are T546's, the
-setting T548's). Code: `shared/.../dem/Horizon.kt` (`GroundRecord`), `shared/.../horizon/SkyGround.kt`,
+ADR 0087's shared half; the phone's half is T546's (next section), the setting T548's. Code: `shared/.../dem/Horizon.kt` (`GroundRecord`), `shared/.../horizon/SkyGround.kt`,
 `LayeredSkyline.sweep(record =)`, `PanoramaScene.build(ground =)`; measured with `devtool panorama --water`
 (`docs/reference/devtool-commands.md`).
 
@@ -600,3 +599,41 @@ setting T548's). Code: `shared/.../dem/Horizon.kt` (`GroundRecord`), `shared/...
   polygons in sight within 30 km, no span touched 61 to 86 percent at the public places measured (mostly under 600 m
   wide): ADR 0087's trigger for "any water since the sample before" (a few percent) is passed. The ground nearer than the first sample (one
   cell) is land.
+
+## Water on the phone (T546)
+
+ADR 0087 items 2, 5, 8 and 9 on the phone, in both sky views. Code: `app/horizon/SkyWater.kt` (the switch, the ramp, the
+read and the drawing), `HorizonData.withClassTiles` and `waterFor`, `PanoramaData.water` (the Panorama's record and its
+water), `PanoramaPlot.drawGround`, `gnss/SkyPlot.kt` (`ground`, drawn on the skyline band), `HorizonScreen`; the routes'
+KDoc in `PanoramaRoutes.kt` and `HorizonRoutes.kt`; shared `horizon/SkyGround.kt`.
+
+- **The read.** No new online read: the `water` (and under `classes=all` the `landcover`) features come from the tiles the
+  peaks' names read reads, under the names purpose, by the same zooms (`HorizonData.namesZoom`, `TileClasses`: z12 to
+  about 27 km, z11 to about 53 km, then the coarsest), from the first map that answers a tile (an offline pack or area, the
+  map viewed earlier, online only where the names read is online). The tiles are read and decoded once per place and
+  class set; the lookups and the merge run on the peaks' worker after the names read, so the skyline and the names never
+  wait for the water.
+- **The records.** The Panorama keeps the record on the view range's sweep at 0.5 degree (the 1 degree one standing in
+  until it lands) while the switch is on; the Horizon view on its one 1 degree sweep (`Gnss.sweep`). A place swept while the
+  switch was off is swept once more with it when the switch is turned on.
+- **Water since the sample before** (ADR 0087 Deferred, fired by T545's 61 to 86 percent untouched): a rise read as land
+  also looks up the water between the sample before it and itself, across the bin's width (a convex quad tested against the
+  water shapes of a 16 by 16 grid per tile). A far shore already water is not looked up again. Measured with `devtool
+  panorama --water --reference`, water polygons in sight within 30 km that no rise touches: `fiordland` 0 of 3 (0 before),
+  `table-mountain` 10 of 71 (14 percent; 43 before), Rainier's summit 2 of 21 (10 percent; 18 before). ADR 0087's T546
+  prediction (5 percent) held only at `fiordland`: those left are ponds 15 to 19 km out with 1 to 10 visible viewshed cells
+  that no 0.5 degree ray rises over (the record's sampling, not the lookup).
+- **Drawing.** Each span is drawn between the ground fills: in the Panorama after its layer's fill and before that layer's
+  ridge line and the nearer layers (`drawGround`); on the Horizon view's round plot over the skyline band, under the rings.
+  The colour is the class's (`SkyGround.TABLE`, the map style's) faded toward the layer's grey with distance, never toward
+  the sky: `SkyWater.FADE_AT_RANGE` (0.6 at the view range), `RAMP_POWER` (1, linear), in `SHADES` (24) steps; at night the
+  water keeps the night palette's dimming. The camera's look (ADR 0083) draws none.
+- **The switch.** `SkyWater.on` (in memory, on by default) turns the layer on and off in both views; T548's setting writes
+  it. `SkyWater.landCover` (`classes=all`) and `SkyWater.tints` (`tint=`) are debug only.
+- **Cost.** ADR 0087's line: the lookups and the merge after the tiles' read at 100 km, 300 ms on the phone; past it the
+  fallback (water to 30 km, `reason` `range`) is due. Measured on the emulator (API 35, the `rainier` pack, 100 km): at
+  Columbia Crest 116 ms on the Panorama's 0.5 degree record (1,441 spans, 48 tiles at z12, z11 and z10), 50 to 53 ms on
+  its 1 degree one, 66 ms on the Horizon view's, 142 ms with `classes=all`; above a pond on the park's north-west side
+  63 ms. No fallback is built. The sweeps with and without the water's record took the same time within the run's
+  spread (1 degree 300 to 408 ms with, 300 to 317 without; 0.25 degree, which keeps none, 571 to 595 and 529 to 569).
+  `GET /panorama` and `GET /horizon` `water.ms.afterRead` report it on every place.

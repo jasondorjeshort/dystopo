@@ -506,6 +506,75 @@ object HorizonData {
 
     // ---- T425: the map viewed earlier (the online tile cache), offline ----
 
+    // ---- T546: the water's tiles (ADR 0087 item 6) ----
+
+    /**
+     * T546: a tile read over [candidates] (the sources in the lookup's order, as the names read asks them) answering the
+     * first source that holds the tile, peaks or not (the water's classes are in every tile); [sources] those that answered
+     * (name to [PeakMap.word]), in the order they first did.
+     */
+    class ClassTiles(private val candidates: (Int, Int, Int) -> List<PeakMap>) : (Int, Int, Int) -> ByteArray? {
+        val sources = LinkedHashMap<String, String>()
+
+        override fun invoke(z: Int, x: Int, y: Int): ByteArray? {
+            for (m in candidates(z, x, y)) {
+                val b = m.tile(z, x, y) ?: continue
+                if (b.isEmpty()) continue
+                sources.putIfAbsent(m.name, m.word)
+                return b
+            }
+            return null
+        }
+    }
+
+    /**
+     * T546 (ADR 0087 item 6): [block] over the vector tiles the names read reads for [purpose], with no new online read: the
+     * open maps and the areas kept as tiles (the online names kept as an area among them) under the tile service's lease,
+     * then the map viewed earlier where the resolver lets the purpose read it. Any thread but the UI one.
+     */
+    fun <T> withClassTiles(purpose: io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose, block: (ClassTiles) -> T): T {
+        val cache = if (resolve(purpose).cache) cachedVector() else null
+        return withMaps { maps -> block(ClassTiles(if (cache == null) maps else withCache(maps, cache))) }
+    }
+
+    /** T546: the Horizon view's water, by horizon (the last few), and the horizons whose water is being worked out. */
+    private val waters = java.util.WeakHashMap<Gnss.HorizonState, SkyWater.Water>()
+    private val watersPending = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Gnss.HorizonState, Boolean>())
+
+    /**
+     * T546: [h]'s water ([SkyWater.compute] on its 1 degree sweep's record), starting it on the peaks' worker (after the peaks
+     * read queued before it, so the online names it keeps are read too) when not yet worked out for the class set in force;
+     * null meanwhile, or with the layer off or no record. Any thread.
+     */
+    fun waterFor(h: Gnss.HorizonState?): SkyWater.Water? {
+        if (h == null || !SkyWater.on) return null
+        val profile = h.profile ?: return null
+        val record = profile.ground ?: return null
+        val all = SkyWater.landCover
+        synchronized(waters) {
+            waters[h]?.takeIf { it.landCover == all }?.let { return it }
+            if (!watersPending.add(h)) return waters[h]?.takeIf { it.landCover == all }
+        }
+        worker.execute {
+            try {
+                val range = profile.rangeM
+                val w = SkyWater.compute(record, h.lat, range, namesZoom(h.lat, range), io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.names(h.aloft), h.aloft)
+                synchronized(waters) { waters[h] = w }
+            } catch (e: Exception) {
+                android.util.Log.w("Dystopo", "horizon water failed", e)
+            } finally {
+                synchronized(waters) { watersPending.remove(h) }
+                SkyWater.changed()
+            }
+        }
+        return null
+    }
+
+    /** T546: [h]'s water when worked out, never starting it (`GET /horizon`), and whether it is being worked out. */
+    fun waterKept(h: Gnss.HorizonState?): Pair<SkyWater.Water?, Boolean> = synchronized(waters) {
+        if (h == null) null to false else waters[h]?.takeIf { it.landCover == SkyWater.landCover } to (h in watersPending)
+    }
+
     /** T425: [PeakRead.kinds]' word for the names the tile cache gave (`Holdings.Kind.CACHE`'s). */
     val CACHE_KIND = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.CACHE.word
 

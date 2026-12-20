@@ -184,11 +184,14 @@ fun PanoramaPlot(
     val level = remember(io.github.jasondorjeshort.dystopo.app.SettingsUi.revision) { io.github.jasondorjeshort.dystopo.app.AppSettings.skyPeakNames } // T515: Peak names, read again after every change
     val names = work?.let { PanoramaData.names(it, PanoramaData.NamesInputs(wPx, d, level)) }
     val shownRanked = names?.ranked ?: ranked
-    val scene = remember(aim, wPx, hPx, sky, shownRanked, picked, keepOff, names) {
+    // T546: the water on the place's record (none in the camera's look, ADR 0087 item 5), drawn again when it lands.
+    @Suppress("UNUSED_VARIABLE") val waterRevision = io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.revision
+    val water = if (camera) null else work?.let { PanoramaData.water(it) }
+    val scene = remember(aim, wPx, hPx, sky, shownRanked, picked, keepOff, names, water) {
         if (aim == null || sky == null || wPx <= 0 || hPx <= 0) null else {
             val t0 = System.nanoTime()
             // Before the place's first layout lands no peak is named (the marks stand).
-            val s = PanoramaScene.build(aim, wPx, hPx, d, sky, shownRanked, nameText, tapeText, keepOff, picked = picked, layout = names?.layout ?: SkyNames.Layout.NONE)
+            val s = PanoramaScene.build(aim, wPx, hPx, d, sky, shownRanked, nameText, tapeText, keepOff, picked = picked, layout = names?.layout ?: SkyNames.Layout.NONE, ground = water?.spans)
             PanoramaUi.sceneBuilt(s, (System.nanoTime() - t0) / 1e6)
             s
         }
@@ -303,7 +306,7 @@ fun PanoramaPlot(
             val t0 = System.nanoTime() // T330: the draw pass's time (task (5))
             if (!camera) drawRect(skyBrush(aim, tints, scene?.lens, size.width.toDouble(), size.height.toDouble())) // T497: no sky over the camera
             if (scene != null) {
-                if (camera) drawCrestLines(scene) else drawGround(scene, tints, pal, sky!!.profiles.size) // T497
+                if (camera) drawCrestLines(scene) else drawGround(scene, tints, pal, sky!!.profiles.size, night) // T497
                 drawLensLayers(scene, lensLayers, pal, namePaint, nameText, lensPaints)
                 drawNames(scene, pal, namePaint, selected)
                 drawTape(scene, pal, tapePaint)
@@ -365,9 +368,14 @@ internal fun skyBrush(aim: PanoramaAim?, tints: PanoramaTints, lens: io.github.j
     else flat
 }
 
-/** The ground: the layers far to near, the ridges, the level line. */
-private fun DrawScope.drawGround(scene: PanoramaScene, tints: PanoramaTints, pal: GnssPalette, count: Int) {
+/**
+ * The ground: the layers far to near, the ridges, the level line. T546 (ADR 0087 item 5): each layer's water after its fill
+ * and before its ridge line and the nearer layers, faded toward the layer's tint ([io.github.jasondorjeshort.dystopo.app.horizon.SkyWater]).
+ */
+private fun DrawScope.drawGround(scene: PanoramaScene, tints: PanoramaTints, pal: GnssPalette, count: Int, night: Boolean) {
     val dp = density
+    val water = scene.ground
+    var waterDrawn = 0
     for (layer in scene.layers) {
         val tint = tints.layer(layer.index, count)
         val path = Path().apply { fillType = PathFillType.EvenOdd }
@@ -377,6 +385,7 @@ private fun DrawScope.drawGround(scene: PanoramaScene, tints: PanoramaTints, pal
             path.close()
         }
         drawPath(path, tint)
+        if (water != null) waterDrawn += with(io.github.jasondorjeshort.dystopo.app.horizon.SkyWater) { drawLensWater(water, layer.index, tint, scene.layers.maxOf { it.rangeM }, night) } // T546
         val ridge = androidx.compose.ui.graphics.lerp(tint, Color.Black, 0.35f)
         for (r in layer.ridges) {
             val p = Path()
@@ -385,6 +394,7 @@ private fun DrawScope.drawGround(scene: PanoramaScene, tints: PanoramaTints, pal
             drawPath(p, ridge, style = Stroke(1f * dp))
         }
     }
+    io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.lensDrawn = waterDrawn // T546
     scene.level?.let { l ->
         drawLine(pal.ink.copy(alpha = 0.6f), Offset(l[0].toFloat(), l[1].toFloat()), Offset(l[2].toFloat(), l[3].toFloat()), 1.2f * dp,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f * dp, 4f * dp)))
