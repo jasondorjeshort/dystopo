@@ -165,15 +165,20 @@ function Read-WatchedSamples([DateTime]$from) {
 }
 
 # ---- the gate ----------------------------------------------------------------------------------------------------------
-# The highest mean of one field over -PagingSeconds, and the sample that ends that stretch.
+# The highest mean of one field over -PagingSeconds, and the sample that ends that stretch. Only full stretches count
+# (a stretch at the window's start holding one read of a burst is no minute of it); a window shorter than one stretch
+# gives its own mean.
 function Get-Sustained($s, [string]$field) {
-    $best = 0.0; $at = $s[0].t; $lo = 0; $sum = 0.0
+    $need = [math]::Max(1, [int][math]::Floor($PagingSeconds / $IntervalSeconds))
+    $best = $null; $at = $s[-1].t; $lo = 0; $sum = 0.0
     for ($i = 0; $i -lt $s.Count; $i++) {
         $sum += [double]$s[$i].$field
         while (($s[$i].at - $s[$lo].at).TotalSeconds -ge $PagingSeconds) { $sum -= [double]$s[$lo].$field; $lo++ }
+        if ($i - $lo + 1 -lt $need) { continue }
         $mean = $sum / ($i - $lo + 1)
-        if ($mean -gt $best) { $best = $mean; $at = $s[$i].t }
+        if ($null -eq $best -or $mean -gt $best) { $best = $mean; $at = $s[$i].t }
     }
+    if ($null -eq $best) { $best = ($s | Measure-Object $field -Average).Average }
     @{ value = $best; at = $at }
 }
 

@@ -116,6 +116,11 @@ def main():
         assert d["verdict"] == "hold" and "paging in" in d["reasons"][0], d
         assert d["pagesInSustained"] == 40000 and d["pagesInSustainedAt"] == s[101]["t"], d
         assert d["maxPagesInAt"] == s[90]["t"], d
+        # A burst cut by the window's start is no minute of it: one read of 40,000 first in the window.
+        s = quiet()
+        s[0]["pagesIn"] = 40000.0
+        d = gate(tmp, s, "-CostGB", "5")
+        assert d["verdict"] == "launch" and d["pagesInSustained"] < 4000, d
         # Two emulators booting do not: 9,000 to 52,000 pages input a second for a minute (the recording's).
         s = quiet()
         for i, v in enumerate([9100, 9400, 29500, 12700, 52000, 29800, 25600, 13100, 8800, 6400, 5500, 9000]):
