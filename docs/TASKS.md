@@ -384,6 +384,7 @@ and `panorama`; the strings in the report. **Interacts with:** T546, T526 (the s
 ```
 {"checks":[{"name":"settings-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*SettingsRegistryTest*","--tests","*HelpRegistryTest*","--tests","*SettingsRoutesTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-20 at 9e265dcd (Haiku runner and Sonnet judge, MERGE WITH NOTES). Follow-ups: the paused and aloft lines unit-tested only; the debug `water=` route sets only the in-memory switch; water faint on the Horizon band.
 
 ### T547. Water: viewpoints, the sweep step, the shared ramp (the idea's pass 3; after T548)
 **Goal:** the idea's Plan pass (3): the new public viewpoints in `areas.json` (a Lake Louise lakeside, a summit above Lake
