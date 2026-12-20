@@ -1,0 +1,325 @@
+package io.github.jasondorjeshort.dystopo.horizon
+
+import io.github.jasondorjeshort.dystopo.dem.GroundRecord
+import io.github.jasondorjeshort.dystopo.dem.Horizon
+import io.github.jasondorjeshort.dystopo.dem.HorizonProfile
+import io.github.jasondorjeshort.dystopo.dem.Terrain
+import io.github.jasondorjeshort.dystopo.dem.TerrainFixture
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.mvt.Feature
+import io.github.jasondorjeshort.dystopo.mvt.Geometry
+import io.github.jasondorjeshort.dystopo.mvt.Layer
+import io.github.jasondorjeshort.dystopo.mvt.Polygon
+import io.github.jasondorjeshort.dystopo.mvt.TilePoint
+import io.github.jasondorjeshort.dystopo.mvt.Value
+import io.github.jasondorjeshort.dystopo.mvt.VectorTile
+import io.github.jasondorjeshort.dystopo.style.DefaultOsmStyle
+import io.github.jasondorjeshort.dystopo.style.StyleLayer
+import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * T545 (ADR 0087): the record of the visible ground ([GroundRecord]) and its spans ([SkyGround]) on synthetic terrain whose
+ * answer is known: a lake in sight, a lake behind a ridge, a lake below a summit, the sea at 0 m, the sea without data
+ * and the two joined along one ray, a dry lake; the profile bit for bit the same with the record and without; the table's
+ * colours the map style's.
+ */
+class SkyGroundTest {
+    private val deg = PI / 180
+    private val lat = 46.0
+    private val lon = -121.0
+    private val zoom = 12
+
+    /** A terrain of one window at [zoom] reaching [rangeM] around the point. */
+    private fun terrain(f: TerrainFixture, rangeM: Double): Terrain =
+        f.terrain(listOf(f.window(zoom, (rangeM / f.mpp(zoom)).roundToInt() + 4) to Double.POSITIVE_INFINITY))
+
+    /** Ground metres east and north of the fixture's point for a world point ([x], [y]). */
+    private fun metres(x: Double, y: Double): Pair<Double, Double> {
+        val m = WebMercator.metersPerPixel(lat, 0, 1)
+        return (x - WebMercator.lonToX(lon, 0)) * m to -(y - WebMercator.latToY(lat, 0)) * m
+    }
+
+    /** Classes from a function of ground metres east and north. */
+    private fun classes(at: (Double, Double) -> GroundClass?) = SkyGround.Classes { x, y, _ -> metres(x, y).let { (e, n) -> at(e, n) } }
+
+    private fun disc(ce: Double, cn: Double, r: Double): (Double, Double) -> Boolean = { e, n -> hypot(e - ce, n - cn) <= r }
+
+    private fun sweep(f: TerrainFixture, rangeM: Double, eye: Double = 1.7, record: Boolean = true, stepDeg: Double = 1.0): HorizonProfile =
+        Horizon.sweep(terrain(f, rangeM), lat, lon, stepDeg, rangeM, eye, record = record)
+
+    private fun spansIn(s: SkyGround.Spans, bin: Int, cls: GroundClass? = null) = s.spans.filter { it.bin == bin && (cls == null || it.cls == cls) }
+
+    /** Every bin's rises rise in distance and in tangent: one step function (two tangents a float apart may tie). */
+    private fun assertMonotone(r: GroundRecord) {
+        for (b in 0 until r.bins) for (i in 1 until r.rises(b)) {
+            assertTrue(r.riseDistanceM(b, i) > r.riseDistanceM(b, i - 1), "bin $b rise $i distance")
+            assertTrue(r.riseTangent(b, i) >= r.riseTangent(b, i - 1), "bin $b rise $i tangent")
+        }
+    }
+
+    @Test
+    fun aLakeInSightIsASpanAtItsDistance() {
+        // Flat ground at 100 m; a lake 400 m across, its centre 2.5 km east, its surface flat at 100 m.
+        val f = TerrainFixture(lat, lon) { _, _ -> 100.0 }
+        val p = sweep(f, 6000.0)
+        val r = assertNotNull(p.ground)
+        assertMonotone(r)
+        val lake = disc(2500.0, 0.0, 400.0)
+        val s = SkyGround.spans(r, classes { e, n -> if (lake(e, n)) GroundClass.LAKE else null })
+        val east = spansIn(s, 90, GroundClass.LAKE)
+        assertEquals(1, east.size, "one lake span toward the east")
+        val span = east.single()
+        // From the shore at 2.1 km to the far shore at 2.9 km (a 2 percent step: 40 to 60 m).
+        assertEquals(2100.0, span.distanceM, 60.0)
+        assertEquals(2900.0, span.farM, 60.0)
+        fun angle(d: Double) = atan((100.0 - Horizon.dropM(d) - 101.7) / d) / deg
+        assertEquals(angle(2100.0), span.lowDeg, 0.002)
+        assertEquals(angle(2900.0), span.highDeg, 0.002)
+        assertTrue(span.lowDeg < span.highDeg)
+        assertTrue(spansIn(s, 270).isEmpty(), "nothing west")
+        assertEquals(GroundClass.LAKE, s.risesByClass.keys.single())
+        // The scene: quads looking east, none looking west.
+        val skyline = LayeredSkyline(listOf(6000.0), listOf(p), listOf(0L))
+        val east60 = PanoramaScene.groundQuads(PanoramaAim(90.0, -2.0, 60.0).lens(540.0, 540.0, 1.5), s, skyline.rangesM)
+        assertTrue(east60.count > 0, "quads looking east")
+        assertEquals(0, PanoramaScene.groundQuads(PanoramaAim(270.0, -2.0, 60.0).lens(540.0, 540.0, 1.5), s, skyline.rangesM).count)
+        // The reference march agrees.
+        val bins = IntArray(r.bins) { it }
+        val ref = SkyGround.reference(terrain(f, 6000.0), r, 6000.0, bins, classes { e, n -> if (lake(e, n)) GroundClass.LAKE else null })
+        val a = SkyGround.agree(s, ref, bins, WebMercator.metersPerPixel(lat, zoom), 0.01)
+        assertTrue(a.share > 0.97, "agreement ${a.share}")
+        assertEquals(0, a.binsOff, "bins off: ${a.offBins}")
+    }
+
+    @Test
+    fun aRidgeHidesTheLakeBehindIt() {
+        // A ridge 1 km east, 200 m high; the lake 3 km east on ground at 100 m.
+        val f = TerrainFixture(lat, lon) { e, _ -> 100.0 + 200 * exp(-((e - 1000) / 150).let { it * it }) }
+        val r = assertNotNull(sweep(f, 6000.0).ground)
+        val lake = disc(3000.0, 0.0, 400.0)
+        val s = SkyGround.spans(r, classes { e, n -> if (lake(e, n)) GroundClass.LAKE else null })
+        assertTrue(spansIn(s, 90).isEmpty(), "the lake is behind the ridge")
+        assertTrue(s.spans.isEmpty())
+        // Without the ridge it is seen.
+        val flat = TerrainFixture(lat, lon) { _, _ -> 100.0 }
+        val s2 = SkyGround.spans(assertNotNull(sweep(flat, 6000.0).ground), classes { e, n -> if (lake(e, n)) GroundClass.LAKE else null })
+        assertTrue(spansIn(s2, 90, GroundClass.LAKE).isNotEmpty())
+    }
+
+    @Test
+    fun aLakeBelowASummitIsSeenFromTheTop() {
+        // A cone 1,000 m high, 3 km round, standing on ground at 0 m; a lake 5 km north at 0 m. The eye on a 30 m
+        // lookout (the bilinear read at the point lies below the cone's sharp top cells).
+        val f = TerrainFixture(lat, lon) { e, n -> max(0.0, 1000 * (1 - hypot(e, n) / 3000)) }
+        val p = sweep(f, 8000.0, eye = 30.0)
+        val lake = disc(0.0, 5000.0, 500.0)
+        val s = SkyGround.spans(assertNotNull(p.ground), classes { e, n -> if (lake(e, n)) GroundClass.LAKE else null })
+        val north = spansIn(s, 0, GroundClass.LAKE)
+        assertEquals(1, north.size)
+        assertTrue(north.single().highDeg < 0, "below the level: ${north.single().highDeg}")
+        assertEquals(4500.0, north.single().distanceM, 100.0)
+        // No lake south.
+        assertTrue(spansIn(s, 180).isEmpty())
+    }
+
+    /** A coast: ground at 50 m sloping east to the sea at 2 km (1 in 40); the sea at 0 m, from [nanFromM] on without data (NaN). */
+    private fun coast(nanFromM: Double = Double.POSITIVE_INFINITY) = TerrainFixture(lat, lon) { e, _ ->
+        when {
+            e < 0 -> 50.0
+            e < 2000 -> 50.0 * (2000 - e) / 2000
+            e >= nanFromM -> Double.NaN
+            else -> 0.0
+        }
+    }
+
+    // The ocean polygon from a cell past the shore (where the bilinear read no longer blends in the bluff's foot).
+    private val ocean = classes { e, _ -> if (e >= 2030) GroundClass.OCEAN else null }
+
+    @Test
+    fun theSeaAt0mIsAnOceanSpanFromItsData() {
+        val r = assertNotNull(sweep(coast(), 8000.0).ground)
+        assertEquals(0, r.totalCandidates)
+        val s = SkyGround.spans(r, ocean)
+        val east = spansIn(s, 90, GroundClass.OCEAN)
+        assertEquals(1, east.size)
+        assertEquals(2000.0, east.single().distanceM, 60.0)
+        assertTrue(s.oceanRises > 0)
+        assertEquals(s.oceanRises, s.oceanRisesAt0, "every sea rise at 0 m")
+        assertEquals(0, s.oceanCandidates)
+        assertEquals(1.0, s.oceanDataShare)
+    }
+
+    @Test
+    fun theSeaWithoutDataIsMergedInAt0mUnderTheOcean() {
+        // NaN from the shore at 2 km on: the sweep's profile never sees it, the record keeps candidates.
+        val p = sweep(coast(nanFromM = 2000.0), 8000.0)
+        val r = assertNotNull(p.ground)
+        assertTrue(r.candidates(90) > 0, "candidates toward the sea")
+        val s = SkyGround.spans(r, ocean)
+        val east = spansIn(s, 90, GroundClass.OCEAN)
+        assertEquals(1, east.size)
+        assertTrue(east.single().farM > 7000, "the sea reaches far: ${east.single().farM}")
+        assertTrue(s.oceanCandidates > 0)
+        assertEquals(0, s.oceanRises)
+        // Not under an ocean polygon: dropped, no data stays no data.
+        val none = SkyGround.spans(r, classes { _, _ -> null })
+        assertTrue(none.spans.isEmpty())
+        assertTrue(none.candidatesDropped > 0)
+        assertEquals(0, none.candidatesMerged)
+    }
+
+    @Test
+    fun theSeaAt0mAndWithoutDataJoinInOneSpan() {
+        // The sea at 0 m from 2 km to 4 km, then no data: one span along the ray, no step where the data ends.
+        val r = assertNotNull(sweep(coast(nanFromM = 4000.0), 8000.0).ground)
+        val s = SkyGround.spans(r, ocean)
+        val east = spansIn(s, 90, GroundClass.OCEAN)
+        assertEquals(1, east.size, "one span: ${east.map { it.distanceM to it.farM }}")
+        val span = east.single()
+        assertEquals(2000.0, span.distanceM, 60.0)
+        assertTrue(span.farM > 7000)
+        assertTrue(s.oceanRises > 0 && s.oceanCandidates > 0, "both kinds: ${s.oceanRises}, ${s.oceanCandidates}")
+        assertEquals(s.oceanRises, s.oceanRisesAt0)
+        // Its top is the 0 m sea's angle at its far end, as if the data had gone on.
+        val far = span.farM
+        assertEquals(atan((0 - Horizon.dropM(far) - r.eyeM) / far) / deg, span.highDeg, 1e-4)
+        // The same with the data going on: the same far angle within a step (there the sweep climbs past the last sample
+        // to the range's end, T437; no climb is made over no data).
+        val all = spansIn(SkyGround.spans(assertNotNull(sweep(coast(), 8000.0).ground), ocean), 90, GroundClass.OCEAN).single()
+        assertEquals(all.lowDeg, span.lowDeg, 1e-9)
+        assertTrue(all.highDeg >= span.highDeg && all.highDeg - span.highDeg < 0.01, "${all.highDeg} against ${span.highDeg}")
+    }
+
+    @Test
+    fun theProfileIsBitForBitTheSameWithTheRecord() {
+        val ridge = TerrainFixture(lat, lon) { e, n -> 100.0 + 400 * exp(-((e - 1500) / 200).let { it * it }) + 300 * exp(-((n + 2500) / 300).let { it * it }) }
+        for ((name, f) in listOf("ridge" to ridge, "ocean" to coast(nanFromM = 4000.0), "summit" to TerrainFixture(lat, lon) { e, n -> max(0.0, 1000 * (1 - hypot(e, n) / 3000)) })) {
+            for (step in listOf(1.0, 0.5)) {
+                val off = sweep(f, 8000.0, record = false, stepDeg = step)
+                val on = sweep(f, 8000.0, record = true, stepDeg = step)
+                assertNull(off.ground)
+                assertNotNull(on.ground)
+                assertContentEquals(off.angleDeg, on.angleDeg, "$name angle")
+                assertContentEquals(off.distanceM, on.distanceM, "$name distance")
+                assertContentEquals(off.reachedM, on.reachedM, "$name reached")
+                assertEquals(off.samples, on.samples, "$name steps")
+                assertEquals(off.bearingsWithoutData, on.bearingsWithoutData, "$name empty")
+                assertEquals(off.groundM, on.groundM)
+                assertMonotone(on.ground!!)
+                // The record's last rise in a bin is the profile's highest ground.
+                val r = on.ground!!
+                for (b in 0 until r.bins) if (r.rises(b) > 0) {
+                    assertEquals(on.distanceM[b], r.riseDistanceM(b, r.rises(b) - 1).toDouble(), on.distanceM[b] * 1e-6 + 1e-3, "$name bin $b")
+                }
+            }
+        }
+    }
+
+    /** A tile of the `water` layer holding [features] (rings in ground metres around the point), whatever tile is asked. */
+    private fun tiles(features: List<Pair<Map<String, Value>, List<Pair<Double, Double>>>>): (Int, Int, Int) -> ByteArray? = { z, x, y ->
+        val m = WebMercator.metersPerPixel(lat, 0, 1)
+        val x0 = WebMercator.lonToX(lon, 0)
+        val y0 = WebMercator.latToY(lat, 0)
+        val n = (1 shl z).toDouble()
+        val fs = features.map { (props, ring) ->
+            val pts = ring.map { (e, nn) -> TilePoint((((x0 + e / m) * n - x) * 4096).roundToInt(), (((y0 - nn / m) * n - y) * 4096).roundToInt()) }
+            Feature(null, props, Geometry.Polygons(listOf(Polygon(pts))))
+        }
+        VectorTile(listOf(Layer("water", fs))).encode()
+    }
+
+    private fun square(ce: Double, cn: Double, half: Double) = listOf(ce - half to cn - half, ce + half to cn - half, ce + half to cn + half, ce - half to cn + half)
+
+    @Test
+    fun aDryLakeReadsAsLandAndTheTilesClassTheRest() {
+        val f = TerrainFixture(lat, lon) { _, _ -> 100.0 }
+        val p = sweep(f, 6000.0)
+        val src = tiles(
+            listOf(
+                mapOf("class" to Value.StringValue("lake")) to square(2500.0, 0.0, 300.0), // east
+                mapOf("class" to Value.StringValue("lake"), "intermittent" to Value.IntValue(1)) to square(-2500.0, 0.0, 300.0), // west, dry
+                mapOf("class" to Value.StringValue("swimming_pool")) to square(0.0, 2500.0, 300.0), // north, unknown
+                mapOf("class" to Value.StringValue("ocean")) to square(0.0, -2500.0, 300.0), // south
+            ),
+        )
+        val tc = TileClasses(src, lat, 6000.0)
+        val s = SkyGround.spans(assertNotNull(p.ground), tc)
+        assertEquals(GroundClass.LAKE, spansIn(s, 90).single().cls)
+        assertTrue(spansIn(s, 270).isEmpty(), "the dry lake is land")
+        assertTrue(spansIn(s, 0).isEmpty(), "an unknown class is land")
+        assertEquals(GroundClass.OCEAN, spansIn(s, 180).single().cls)
+        assertTrue((tc.featureClasses["water:intermittent"] ?: 0) > 0)
+        assertTrue((tc.featureClasses["water:swimming_pool"] ?: 0) > 0)
+        assertEquals(12, tc.zoomFor(1000.0))
+        assertTrue(tc.tilesRead > 0)
+        assertEquals(0L, tc.lookupsWithoutTile)
+        // No class source: no spans, every lookup counted as without a tile.
+        val none = TileClasses({ _, _, _ -> null }, lat, 6000.0)
+        assertTrue(SkyGround.spans(p.ground!!, none).spans.isEmpty())
+        assertEquals(none.lookups, none.lookupsWithoutTile)
+    }
+
+    @Test
+    fun theZoomsFollowTheNamesRead() {
+        val tc = TileClasses({ _, _, _ -> null }, 47.0, 100_000.0)
+        assertEquals(12, tc.zoomFor(20_000.0))
+        assertEquals(11, tc.zoomFor(40_000.0))
+        assertEquals(10, tc.zoomFor(90_000.0))
+        assertEquals(listOf(12, 11, 10), tc.bands().map { it.first })
+    }
+
+    @Test
+    fun theTableHoldsTheMapStylesColours() {
+        val layers = DefaultOsmStyle.style.layers.associateBy { it.id }
+        assertEquals(GroundClass.entries.toSet(), SkyGround.TABLE.keys)
+        for ((cls, tint) in SkyGround.TABLE) {
+            val fill = layers[tint.styleLayer] as? StyleLayer.Fill ?: error("no fill ${tint.styleLayer} for $cls")
+            assertEquals(fill.color.argb and 0xFFFFFF, tint.rgb, "$cls colour")
+            assertEquals(fill.opacity.at(12.0), tint.opacity, 1e-9, "$cls opacity")
+        }
+        assertTrue(GroundClass.entries.filter { it.water }.all { SkyGround.TABLE[it]!!.styleLayer == "water" })
+    }
+
+    @Test
+    fun landCoverIsReadOnlyWhenAskedAndWaterWins() {
+        val src: (Int, Int, Int) -> ByteArray? = { z, x, y ->
+            val base = tiles(listOf(mapOf("class" to Value.StringValue("lake")) to square(2500.0, 0.0, 300.0)))(z, x, y)!!
+            val water = VectorTile.decode(base).layer("water")!!
+            val m = WebMercator.metersPerPixel(lat, 0, 1)
+            val n = (1 shl z).toDouble()
+            val pts = square(2500.0, 0.0, 1500.0).map { (e, nn) ->
+                TilePoint((((WebMercator.lonToX(lon, 0) + e / m) * n - x) * 4096).roundToInt(), (((WebMercator.latToY(lat, 0) - nn / m) * n - y) * 4096).roundToInt())
+            }
+            VectorTile(listOf(water, Layer("landcover", listOf(Feature(null, mapOf("class" to Value.StringValue("wood")), Geometry.Polygons(listOf(Polygon(pts)))))))).encode()
+        }
+        val r = assertNotNull(sweep(TerrainFixture(lat, lon) { _, _ -> 100.0 }, 6000.0).ground)
+        val water = SkyGround.spans(r, TileClasses(src, lat, 6000.0))
+        assertEquals(setOf(GroundClass.LAKE), water.spans.map { it.cls }.toSet())
+        val all = SkyGround.spans(r, TileClasses(src, lat, 6000.0, landCover = true))
+        val east = spansIn(all, 90).map { it.cls }
+        assertEquals(listOf(GroundClass.WOOD, GroundClass.LAKE, GroundClass.WOOD), east, "wood, the lake over it, wood")
+    }
+
+    @Test
+    fun aCrestClimbedDropsTheRisesItHides() {
+        // A narrow crest between two steps far out, on rising ground: the climb must leave one monotone step function.
+        val f = TerrainFixture(lat, lon) { e, n -> 100.0 + 0.01 * hypot(e, n) + 300 * exp(-((e - 5003) / 20).let { it * it }) }
+        val p = sweep(f, 8000.0)
+        val r = assertNotNull(p.ground)
+        assertMonotone(r)
+        val b = 90
+        assertEquals(p.distanceM[b], r.riseDistanceM(b, r.rises(b) - 1).toDouble(), 1e-3 + p.distanceM[b] * 1e-6)
+        assertEquals(kotlin.math.tan(p.angleDeg[b] * deg), r.riseTangent(b, r.rises(b) - 1).toDouble(), 1e-6)
+    }
+}

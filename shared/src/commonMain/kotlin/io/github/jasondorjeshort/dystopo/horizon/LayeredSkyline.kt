@@ -20,6 +20,9 @@ class LayeredSkyline(val rangesM: List<Double>, val profiles: List<HorizonProfil
     /** The farthest skyline (the view range's). */
     val outer: HorizonProfile get() = profiles.last()
 
+    /** T545: the view range's record of the visible ground, when the sweep kept one ([sweep]'s `record`). */
+    val ground: io.github.jasondorjeshort.dystopo.dem.GroundRecord? get() = outer.ground
+
     /**
      * Which layer the direction ([elDeg], [azDeg]) falls on: the index of the nearest range whose skyline stands at or
      * above it (that ground hides the farther ones), or -1 for the sky above the farthest.
@@ -58,16 +61,19 @@ class LayeredSkyline(val rangesM: List<Double>, val profiles: List<HorizonProfil
          * The skylines from ([lat], [lon]) at [observerHeightM] over [terrain] (read out to the largest of [rangesM]),
          * one [Horizon.sweep] per range at [stepDeg]. T469: [summit] a chosen point's rule ([io.github.jasondorjeshort.dystopo.dem.SummitRule],
          * `HorizonPlace.summitRule`; null, the default, at the fix), passed to every sweep: all layers stand on one ground.
+         * T545 (ADR 0087 item 2): [record] (off by default) keeps the visible ground on the view range's sweep only
+         * ([HorizonProfile.ground] of [outer]; the 3, 10 and 30 km sweeps never), its profile unchanged.
          */
         fun sweep(
             terrain: Terrain, lat: Double, lon: Double, rangesM: List<Double>, stepDeg: Double, observerHeightM: Double,
-            summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null,
+            summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null, record: Boolean = false,
         ): LayeredSkyline {
             require(rangesM.isNotEmpty() && rangesM.zipWithNext().all { (a, b) -> a < b }) { "rangesM must be ascending" }
             val ms = ArrayList<Long>()
-            val profiles = rangesM.map { r ->
+            val profiles = rangesM.mapIndexed { i, r ->
                 val t0 = TimeSource.Monotonic.markNow()
-                Horizon.sweep(terrain, lat, lon, stepDeg, r, observerHeightM, summit = summit).also { ms += t0.elapsedNow().inWholeMilliseconds }
+                Horizon.sweep(terrain, lat, lon, stepDeg, r, observerHeightM, summit = summit, record = record && i == rangesM.lastIndex)
+                    .also { ms += t0.elapsedNow().inWholeMilliseconds }
             }
             return LayeredSkyline(rangesM, profiles, ms)
         }
