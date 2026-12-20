@@ -99,7 +99,8 @@ data class GraphBuildSize(
 /**
  * Builds a [RoutingGraph] from the routable lines of a vector pack ([WayAttrs.of]: paths, footways,
  * cycleways, tracks, service and minor roads up to primary, and since T73 trunks and motorways for
- * drive mode; outdoors or OpenMapTiles schema):
+ * drive mode, trunks since T525 for hike and bike too outside the countries [TrunkAccess] closes; outdoors or
+ * OpenMapTiles schema):
  *
  * 1. Every tile at the archive's max zoom (capped at 14, where both schemas hold every line unmerged)
  *    is decoded; each line is clipped to its tile's exact square (tiles repeat a buffer around their
