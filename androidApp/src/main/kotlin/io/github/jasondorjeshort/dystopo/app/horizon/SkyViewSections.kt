@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.horizon
 
+import androidx.compose.foundation.background // T548
+import androidx.compose.foundation.border // T548
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.ClockFormat
+import io.github.jasondorjeshort.dystopo.app.firstrun.Screens // T548
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.app.gnss.GnssPalette
 import io.github.jasondorjeshort.dystopo.app.gnss.GnssText
@@ -261,3 +264,135 @@ fun SunSection(
         }
     }
 }
+
+// T548
+/**
+ * T548 (ADR 0087 item 7; ADR 0031: built in alpha, the owner adjusts the words): the Water layer's words, and the line under
+ * its button naming why no water is drawn, with its lift. The line's cases are `water.reason`'s in `GET /panorama` and
+ * `GET /horizon` ([reason] refines T546's `noMap` into the two cases a lift differs for): `none` (none in sight), `noMap`
+ * (no map here holds water: Offline maps, or Settings › Sources), [REASON_PAUSED] (the online map paused: the session's data
+ * limit or mobile data, Settings › Sources) and [REASON_ALOFT] (in the air the views read downloaded maps only, to
+ * [io.github.jasondorjeshort.dystopo.horizon.LookDown.NAMES_M]: download a map, or land). `off` and `waiting` show no line
+ * (the button says the first; the second passes). ADR 0087's `range` (water to 30 km) is not built: T546 stayed under the line.
+ */
+object WaterText {
+    /** The layer button's label in each sky view. */
+    const val LABEL = "Water"
+
+    /** The Settings row's label and its line. */
+    const val SETTINGS_LABEL = "Water in the sky views"
+    const val SETTINGS_LINE = "lakes, rivers and the sea in the Panorama and Horizon views"
+
+    const val HELP = "Lakes, rivers and the sea in the Panorama and the Horizon view, drawn only where you can see them and " +
+        "paler with distance. They come from the maps the views read peak names from; nothing more is downloaded. When none " +
+        "shows, a line under the Water button says why. The Water button in each view turns this setting."
+
+    /** `water.reason`: the online map paused (the session's data limit reached, or mobile data off for it). */
+    const val REASON_PAUSED = "paused"
+
+    /** `water.reason`: in the air, from downloaded maps only. */
+    const val REASON_ALOFT = "aloft"
+
+    const val NO_MAP = "No map here holds water. Download one in ${Screens.OFFLINE_MAPS}, or let the phone read the online map in ${Screens.SETTINGS} › ${Screens.SOURCES}."
+    const val PAUSED_LIMIT = "Online map paused: this session's data limit is reached. Raise it in ${Screens.SETTINGS} › ${Screens.SOURCES}."
+    const val PAUSED_MOBILE = "Online map paused: mobile data is off for it. Turn it on in ${Screens.SETTINGS} › ${Screens.SOURCES}."
+
+    /** "No water in sight within 30.0 km." (the Peaks line's distance, [HorizonText.range]) */
+    fun none(units: ContourUnits, rangeM: Double): String = "No water in sight within ${HorizonText.range(units, rangeM)}."
+
+    /** "In the air, water comes from downloaded maps only, to 120 km. Download a map here, or land." */
+    fun aloft(units: ContourUnits): String =
+        "In the air, water comes from downloaded maps only, to ${HorizonText.range(units, io.github.jasondorjeshort.dystopo.horizon.LookDown.NAMES_M)}. Download a map here, or land."
+
+    /**
+     * Pure: `water.reason` for a worked-out water whose own reason is [found] (T546's `none`, `noMap` or null), [aloft] and
+     * the online map's refusal now [paused]: `noMap` aloft is [REASON_ALOFT], with the online map paused [REASON_PAUSED].
+     */
+    fun reason(found: String?, aloft: Boolean, paused: OnlinePeaks.Refusal?): String? = when {
+        found != SkyWater.REASON_NO_MAP -> found
+        aloft -> REASON_ALOFT
+        paused != null -> REASON_PAUSED
+        else -> found
+    }
+
+    /** [reason] for [w] with the online map's state now. */
+    fun reason(w: SkyWater.Water): String? = reason(w.reason, w.aloft, if (w.reason == SkyWater.REASON_NO_MAP && !w.aloft) paused() else null)
+
+    /** Pure: the line for [reason] ([paused] the refusal behind [REASON_PAUSED]), or null for none. */
+    fun line(reason: String?, rangeM: Double, units: ContourUnits, paused: OnlinePeaks.Refusal?): String? = when (reason) {
+        SkyWater.REASON_NONE -> none(units, rangeM)
+        SkyWater.REASON_NO_MAP -> NO_MAP
+        REASON_PAUSED -> if (paused == OnlinePeaks.Refusal.LIMIT) PAUSED_LIMIT else PAUSED_MOBILE
+        REASON_ALOFT -> aloft(units)
+        else -> null
+    }
+
+    /** The line under the Water button for [w] (null: the layer off, still working, or water drawn). */
+    fun lineFor(w: SkyWater.Water?, units: ContourUnits): String? {
+        if (!SkyWater.on || w == null) return null
+        val p = if (w.reason == SkyWater.REASON_NO_MAP && !w.aloft) paused() else null
+        return line(reason(w.reason, w.aloft, p), w.rangeM, units, p)
+    }
+
+    /**
+     * The online map's refusal now that a lift in Settings › Sources clears: the public sources' session data limit reached,
+     * or mobile data off for them on a mobile network (`OnlinePeaks.refusalOf`'s two; a server set has neither); else null.
+     */
+    fun paused(): OnlinePeaks.Refusal? = runCatching {
+        val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get()
+        if (service.fetcher?.server != io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER) return@runCatching null
+        val ds = service.direct
+        when {
+            ds.blockedOnMobile() -> OnlinePeaks.Refusal.MOBILE_OFF
+            ds.http.sessionBytes >= ds.sessionCapBytes -> OnlinePeaks.Refusal.LIMIT
+            else -> null
+        }
+    }.getOrNull()
+}
+
+/** T548: sets `skyWater` as its row does (off the main thread; the apply writes `SkyWater.on` and both views draw again). */
+fun setSkyWater(on: Boolean) {
+    Thread({
+        io.github.jasondorjeshort.dystopo.app.SettingsRoutes(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance)
+            .applyByUser(io.github.jasondorjeshort.dystopo.app.SettingsRoutes.Parsed.Ok.of(io.github.jasondorjeshort.dystopo.app.AppSettings.SKY_WATER, on))
+    }, "dystopo-sky-water").start()
+}
+
+/**
+ * T548: the Water button, drawn as the layer toggles' buttons are (`LayerToggles`: "✓ Water" filled while on, at least
+ * 48 dp tall, tag `horizonLayer.water`, a switch to screen readers) and standing in their row (its `extra`): the synced
+ * `skyWater` (one key for every sky view, ADR 0068). Never muted: water is drawn at a chosen point and looking down too.
+ */
+@Composable
+fun WaterToggle(pal: GnssPalette) {
+    @Suppress("UNUSED_VARIABLE") val rev = io.github.jasondorjeshort.dystopo.app.SettingsUi.revision
+    val on = io.github.jasondorjeshort.dystopo.app.AppSettings.skyWater
+    androidx.compose.foundation.layout.Box(
+        Modifier.heightIn(min = 48.dp).testTag("horizonLayer.water")
+            .semantics { this.selected = on }
+            .clickable(role = Role.Switch) { setSkyWater(!on) },
+        contentAlignment = Alignment.Center,
+    ) {
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+        BasicText(
+            (if (on) "✓ " else "") + WaterText.LABEL,
+            style = TextStyle(color = if (on) pal.paper else pal.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
+            modifier = Modifier.background(if (on) pal.ink else pal.card, shape)
+                .border(1.dp, if (on) pal.ink else pal.line, shape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/**
+ * T548: the line under the layer toggles naming why no water is drawn, with its lift ([WaterText.lineFor]; tag
+ * `skyWaterLine`, muted 13 sp as the toggles' sentence); nothing while the layer is off, working, or drawing water.
+ */
+@Composable
+fun WaterLine(water: SkyWater.Water?, pal: GnssPalette, units: ContourUnits) {
+    @Suppress("UNUSED_VARIABLE") val r = SkyWater.revision
+    @Suppress("UNUSED_VARIABLE") val s = io.github.jasondorjeshort.dystopo.app.SettingsUi.revision
+    val text = WaterText.lineFor(water, units) ?: return
+    BasicText(text, Modifier.testTag("skyWaterLine"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
+}
+// end T548

@@ -2379,6 +2379,10 @@ SCREENS = SCREENS + [("tracks-summits", scr_tracks_summits, end_tracks_summits, 
 # settings-navigation screen scrolls to it whole, its help and its three choices, as T330 did for Panorama steering.
 STEERING_ROW_TEXTS = ("Busy roads", "Avoid", "Balanced", "Prefer")
 # end T526
+# T548: the page's last row is Water in the sky views (after T526's Busy roads): the screen scrolls to it whole, with Busy
+# roads' last choice above it.
+STEERING_ROW_TEXTS = ("Prefer", "Water in the sky views")
+# end T548
 
 
 def find_node(sem, pred):

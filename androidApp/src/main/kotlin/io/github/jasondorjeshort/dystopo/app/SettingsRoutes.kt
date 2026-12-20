@@ -125,6 +125,10 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   `app.busyRoads`: how walking and bike routes weigh busy roads (`routing/Router.kt` `BusyRoads`), on the packs and in
  *   the server's `busy=`; the next plan reads it. `POST /route` and `GET /route` › `route.busy` show the level a hike or
  *   bike plan was made under. end T526
+ *   T548: `skyWater=1|0` (default on: "Water", the sky views' layer button and Settings › Navigation and tracking › "Water
+ *   in the sky views"), synced as `app.skyWater`: lakes, rivers and the sea in the Panorama and the Horizon view (ADR 0087
+ *   item 7); an apply that sets it writes `SkyWater.on` and both views draw again. `GET /panorama` and `GET /horizon`
+ *   `water.on` and `water.reason` follow it. end T548
  *   T248: the keys with one stored value each are the registry's ([AppSettings.PLAIN], one line per setting: parsed,
  *   refused, stored, reported and synced from that line); the others are [COMPOSITE_KEYS], each with its code here.
  * - `POST /settings/ui?open=1|0`: opens or closes the Settings screen ([SettingsScreen]); opening keeps the page shown.
@@ -358,6 +362,7 @@ class SettingsRoutes(private val app: DystopoApp) {
         if (given(AppSettings.AIRCRAFT, AppSettings.AIRCRAFT_REFRESH_S, AppSettings.AIRCRAFT_AIRPORTS, AppSettings.AIRCRAFT_ROUTE_LINES)) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.settingsChanged() // T314: route lines
         // T364: "Show flights" (T431: in every view); the views ask, or stop asking and the map clears its marks, at once (no poll forced).
         if (given(AppSettings.MAP_FLIGHTS)) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.nudge()
+        if (given(AppSettings.SKY_WATER)) AppSettings.applySkyWater(redraw = true) // T548: both sky views draw or drop their water at once
         // T47: map options; a fixed interval the new units do not offer goes back to auto.
         var map = if (parsed.map.isEmpty()) mapBefore else MapOptions.parse(parsed.map, mapBefore, AppSettings.units)
         map.contourInterval?.let { if (it !in MapOptions.intervals(AppSettings.units)) map = map.copy(contourInterval = null) }

@@ -12,7 +12,7 @@ enum class SettingsGroup(val id: String, val title: String, val summary: String)
     DATA("data", Screens.DATA_AND_STORAGE, "Sources (server, mobile data), offline maps, storage, flight tracking"), // T115: titles from Screens; T370: flight tracking
     MAP("map", Screens.MAP_OPTIONS, "Hillshade, slope, shade, contours, labels, layers, drainage, night, scale bar, flights, position button, north up, view range, print, trail disagreements, volume keys"), // T471: volume keys; T223: names what the page holds; T370: Flight tracking's rows moved to DATA, "flights" is Show flights (T364)
     DISPLAY("display", Screens.UNITS_AND_DISPLAY, "Feet or metres, pressure units, text size, coordinate format"), // T337: pressure units; T388: coordinate format
-    NAVIGATION("navigation", Screens.NAVIGATION_AND_TRACKING, "Route snap, spoken directions, GPS fix, off-route snooze, route times, turn-back time, recording, readout, pressure warning, water, shade, position estimate, drive planning, Horizon view, sky range, Panorama steering, busy roads"), // T526: busy roads; T223: names what the page holds; T308: Horizon view; T312: sky range; T330: Panorama steering
+    NAVIGATION("navigation", Screens.NAVIGATION_AND_TRACKING, "Route snap, spoken directions, GPS fix, off-route snooze, route times, turn-back time, recording, readout, pressure warning, water, shade, position estimate, drive planning, Horizon view, sky range, Panorama steering, busy roads, sky view water"), // T548: sky view water; T526: busy roads; T223: names what the page holds; T308: Horizon view; T312: sky range; T330: Panorama steering
     SYNC("sync", Screens.SYNC_AND_SHARING, "Sync status, sharing with a nearby phone"),
     ABOUT("about", Screens.ABOUT_AND_ADVANCED, "Version and updates, technical details, problem reports, contour warm-up, credits"),
     ;
@@ -138,6 +138,9 @@ enum class SettingsRow(val id: String, val group: SettingsGroup, val label: Stri
     // T526: how walking and bike routes weigh busy roads (Navigation and tracking, last: the controls manifest's next free order)
     BUSY_ROADS(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_BUSY_ROADS, SettingsGroup.NAVIGATION, BUSY_ROADS_LABEL, "SettingsPages", "T526"),
     // end T526
+    // T548: water in the sky views (Navigation and tracking, last: the controls manifest's next free order)
+    SKY_WATER(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_SKY_WATER, SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.horizon.WaterText.SETTINGS_LABEL, "SettingsPages", "T548"),
+    // end T548
 }
 
 /** T103: the layout as data, for the sheet and `GET /settings/layout` (pure, unit-tested). */

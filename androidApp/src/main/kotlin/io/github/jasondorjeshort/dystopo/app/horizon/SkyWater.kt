@@ -199,7 +199,7 @@ object SkyWater {
             "reason" to when {
                 !on -> REASON_OFF
                 w == null -> if (waiting) REASON_WAITING else null
-                else -> w.reason
+                else -> WaterText.reason(w) // T548: noMap aloft or with the online map paused named apart (the line under the Water button)
             },
             "spans" to (s?.spans?.size ?: 0),
             "spansByClass" to s?.spans?.groupingBy { it.cls.key }?.eachCount(),
