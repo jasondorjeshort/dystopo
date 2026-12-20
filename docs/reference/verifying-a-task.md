@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-13
+verified: 2026-12-19
 source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC), T296 (a Checks file run on T289's merge commit), T401 (tools/sweep-parts.py on past merges, -Mapped -DryRun on T395's merge) and T474 (judge-input.md from T467's recorded run, -Checks with -Scenario on its own branch); idea 2026-11-08, cheaper verification
 ---
 
@@ -105,7 +105,10 @@ later part is in `-Skip`, and so is the sweep's own `check` (the `check` step is
 unless the part is `bothunits`, so one verifier takes one emulator slot; `boot`, `tour` and `stop` are skipped (the
 sweep boots, tours and stops its own emulator on the brief's `-Avd`, `-EmuPort`, `-Port` and `-AvdHome`) and `guard`
 reads the guard log from the sweep's start. T292's retry can run a part twice inside it; the summary's `retried` is
-copied into the step. A dry run prints the parts it would run and skip. Assumed shape of `-ListParts` (until T292
+copied into the step. T528: each part's ceiling inside it follows the record of this PC's earlier runs (the `sweep` skill;
+`-ListParts` gives `ceilingS` and `source`), and its parts that pass on their first run add their counted times to the
+main checkout's `sweep-times.local.json` as a closing sweep's do; `-SweepCeilingMinutes` stays the whole sweep's outer
+backstop. A dry run prints the parts it would run and skip. Assumed shape of `-ListParts` (until T292
 merged): a JSON list of names, or of objects with `name` and `device`, or an object with that list under `parts`;
 without `device` flags a range needs an emulator when it holds `device-boot`. A `sweep.ps1` without the switch is
 refused before it runs: it took `-ListParts` for nothing and began a sweep.

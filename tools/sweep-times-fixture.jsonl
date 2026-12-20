@@ -1,0 +1,21 @@
+{"part":"notices","machine":"fixture-pc","countedS":300,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"notices","machine":"fixture-pc","countedS":200,"commit":"fixture","date":"2026-12-02T00:00:00"}
+{"part":"notices","machine":"fixture-pc","countedS":250,"commit":"fixture","date":"2026-12-03T00:00:00"}
+{"part":"tour","machine":"fixture-pc","countedS":700,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"tour","machine":"fixture-pc","countedS":800,"commit":"fixture","date":"2026-12-02T00:00:00"}
+{"part":"tour","machine":"fixture-pc","countedS":600.5,"commit":"fixture","date":"2026-12-03T00:00:00"}
+{"part":"live","machine":"fixture-pc","countedS":1500,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"demo-static","machine":"fixture-pc","countedS":1000,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"demo-static","machine":"fixture-pc","countedS":100,"commit":"fixture","date":"2026-12-02T00:00:00"}
+{"part":"demo-static","machine":"fixture-pc","countedS":200,"commit":"fixture","date":"2026-12-03T00:00:00"}
+{"part":"demo-static","machine":"fixture-pc","countedS":300,"commit":"fixture","date":"2026-12-04T00:00:00"}
+{"part":"sync-sim","machine":"other-pc","countedS":1000,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"device-boot","machine":"fixture-pc","countedS":5000,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"device-tour","machine":"fixture-pc","countedS":3000,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"check","machine":"fixture-pc","countedS":2000,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"server","machine":"fixture-pc","countedS":700,"commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"a11y","machine":"fixture-pc","countedS":1300,"commit":"fixture","date":"2026-12-01T00:00:00"}
+not a line of JSON
+{"part":"route-sheet","machine":"fixture-pc","countedS":"many","commit":"fixture","date":"2026-12-01T00:00:00"}
+{"part":"route-sheet","machine":"fixture-pc","countedS":500,"commit":"fixture","date":"2026-12-02T00:00:00"}
+{"part":"route-sheet","machine":"fixture-pc","commit":"fixture","date":"2026-12-03T00:00:00"}

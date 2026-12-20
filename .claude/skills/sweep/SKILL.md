@@ -85,6 +85,20 @@ tree is killed by its PID, the part's `steps.tsv` line reads `timeout` and names
 Python device tools bound every subprocess wait (`android_debug.run_bounded`), and a step that cannot start a
 process (WinError 1455, the paging file full) fails at once with `hostOutOfMemory`.
 
+T528 (wave 59; the critic's rule): those tables are the floor, and a part's ceiling follows the record:
+min(2 x table, max(table, 1.5 x R)), R the largest counted time of the part's last three eligible runs on this machine
+label. Counted seconds leave out the time the deadline was moved on (reboots inside a part, the release build). The
+record is the untracked, append-only JSON-lines `sweep-times.local.json` at the main checkout's root (every worktree's
+sweep finds it through the git common dir; `DYSTOPO_SWEEP_TIMES` names another, so the second checkout shares one;
+`-TimesFile` for a test), one line per part run that exited 0 on its first attempt, not retried, in a sweep with no
+`-InjectHang` or `-InjectSlow`: closing and verification sweeps alike. Nobody raises a ceiling by hand any more: a part
+that grows raises its own up to twice its table, and one that needs more than that is a finding or a split.
+`device-boot`, `bothunits`, `matrix` and `device-tour` keep the table; `-PartTimeouts` wins over all; `-NoRecord` reads
+and writes none (every ceiling the table's). `-ListParts` gives each part's `ceilingS` and `source` (`table`, `record`,
+`cap`, `override`), and each part's `steps.tsv` line ends `ceiling <n> s (<source>), counted <n> s`. `-InjectSlow <part>
+-InjectSlowS <n>` replaces a part with a child printing a line every 5 s for n s, to test a record-based ceiling.
+`-TimeoutS`, the release build's 1800 s, the reboot's 1500 s and `verify-task.ps1`'s own limits stay fixed.
+
 T233, under T231's emulator guard (T492: it stops on the PC's free RAM or commit headroom, the larger emulator first,
 and past a backstop scaled to the RAM; `-EmuLimitGB` sets that backstop, 0 by default): before each device part,
 each device tour run and first-run's `--direct` run its own emulator is stopped, left 60 s and booted again when the
@@ -154,7 +168,7 @@ as the counted rerun (`-Only <toolRed> -RerunOf <this folder>`). Exit 1 (`kind: 
 `knownMiss` says why no entry matched (another signature, an expired `until`, a missing finding). Entries in
 `tools/sweep-known.json` are the coordinator's alone (`-KnownFile` reads another; `-Known` is still `android-ui.py`'s
 per-step keys). The sweep's wave for `until` is the folder's `-w<n>` (`out\sweep-<date>-w57`), else the wave after
-`tools/startup-judged.json`'s `lastClose`. `a11y`'s ceiling is per machine: 2400 s on `dorje-pc`, 1800 elsewhere.
+`tools/startup-judged.json`'s `lastClose`. `a11y`'s table ceiling is per machine: 2400 s on `dorje-pc`, 1800 elsewhere (T528: the floor under its record-based ceiling).
 <!-- end T481 -->
 
 T401, red and then a fix: the sweep counts as green after a counted rerun on the new `main` of the set

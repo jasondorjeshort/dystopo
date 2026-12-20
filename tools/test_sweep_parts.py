@@ -9,7 +9,11 @@ is a whole sweep; the most specific pattern wins; a bad map is refused; the map 
 parts, order, device, build and default; every part named by a rule) on a fake list and on the real one where
 PowerShell runs; a fake startup report with a stage over its ceiling is red (exit 1); a unified diff's files. T454c: each shipped
 footprint mask answers shared-footprints' parts (shared-sources' but server), not every part; RoutingGraphBuilder.kt and a
-devtool file reach roads-fitness; boundaries/regions.txt routes by shared-borders.
+devtool file reach roads-fitness; boundaries/regions.txt routes by shared-borders. T528: the record-based ceilings from
+-ListParts on tools/sweep-times-fixture.jsonl (table, record, cap, override; the window of three; another label; the parts
+that keep the table; -NoRecord and an empty record give the table), and in a throwaway repository with a fake gradlew a
+real `-Only server` run: recorded when it passes on its first run, not when it fails, under -NoRecord or with an injected
+part; past its table inside its record it finishes ok (-InjectSlow); a hang ends at the cap (-InjectHang).
 
     python -I tools/test_sweep_parts.py
 """
@@ -356,6 +360,209 @@ class JudgeStartup(unittest.TestCase):
         code, j = run_tool("--judge-startup", os.path.join(self.dir, "none.json"))
         self.assertEqual(code, 2)
         self.assertIn("no startup report", j["error"])
+
+
+SWEEP = os.path.join(HERE, "sweep.ps1")
+PS = shutil.which("powershell") or shutil.which("pwsh")
+FIXTURE = os.path.join(HERE, "sweep-times-fixture.jsonl")
+
+
+def sweep_env(machine="fixture-pc", **extra):
+    env = {k: v for k, v in os.environ.items() if k not in ("DYSTOPO_MACHINE", "DYSTOPO_SWEEP_TIMES")}
+    if machine is not None:
+        env["DYSTOPO_MACHINE"] = machine
+    env.update(extra)
+    return env
+
+
+def list_parts(*args, env=None, script=SWEEP, cwd=REPO):
+    p = subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-ListParts", *args], capture_output=True,
+                       text=True, timeout=300, env=env or sweep_env(), cwd=cwd)
+    assert p.returncode == 0, (p.stdout, p.stderr)
+    j = json.loads(p.stdout[p.stdout.index("{"):])
+    return j, {q["name"]: q for q in j["parts"]}
+
+
+@unittest.skipUnless(PS, "needs PowerShell to run tools/sweep.ps1")
+class RecordCeilings(unittest.TestCase):
+    """T528: ceiling = min(2 x table, max(table, 1.5 x R)), R the largest counted time of the part's last three eligible runs
+    on this machine label; -ListParts gives each part's ceilingS and source (table, record, cap, override)."""
+
+    def test_the_fixture_record(self):
+        j, by = list_parts("-TimesFile", FIXTURE, "-PartTimeouts", "server=30")
+        self.assertEqual(j["machine"], "fixture-pc")
+        want = {
+            "check": (3000, "record"),         # R 2000: 1.5 R over the table of 2400, under its cap
+            "notices": (900, "table"),         # R 300: under the table, the table shows
+            "tour": (1200, "record"),          # R 800 of 700, 800, 600.5
+            "demo-static": (900, "table"),     # the window: 1000 is older than the last three (R 300)
+            "live": (1800, "cap"),             # R 1500: over the cap, the cap shows
+            "sync-sim": (900, "table"),        # another machine's line
+            "route-sheet": (750, "record"),    # lines that are not JSON, or carry no number, are passed over
+            "a11y": (1950, "record"),          # over this label's table (1800, no per-machine entry)
+            "server": (30, "override"),        # -PartTimeouts wins over the record
+            "demo-serve": (900, "table"),      # no record: the table
+            "device-boot": (by["device-boot"]["tableS"], "table"),  # not record-based (R 5000)
+            "device-tour": (2400, "table"),    # not record-based (R 3000)
+        }
+        for name, (ceiling, source) in want.items():
+            with self.subTest(part=name):
+                self.assertEqual((by[name]["ceilingS"], by[name]["source"]), (ceiling, source), by[name])
+        self.assertEqual(by["tour"]["recordS"], 800)
+        self.assertIsNone(by["demo-serve"]["recordS"])
+        for name in ("device-boot", "bothunits", "matrix", "device-tour"):
+            self.assertFalse(by[name]["recordBased"], name)
+        self.assertTrue(by["features"]["recordBased"])
+
+    def test_no_record_and_an_empty_one_are_the_table(self):
+        _, table = list_parts("-NoRecord", "-TimesFile", FIXTURE)
+        self.assertEqual({q["source"] for q in table.values()}, {"table"})
+        self.assertTrue(all(q["ceilingS"] == q["tableS"] and q["recordS"] is None for q in table.values()))
+        tmp = tempfile.mkdtemp(prefix="t528-empty-")
+        try:
+            j, empty = list_parts("-TimesFile", os.path.join(tmp, "none.jsonl"))
+            self.assertEqual({n: q["ceilingS"] for n, q in empty.items()}, {n: q["ceilingS"] for n, q in table.items()})
+            self.assertEqual({q["source"] for q in empty.values()}, {"table"})
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        # DYSTOPO_SWEEP_TIMES is read when no -TimesFile is given; another label reads none of the fixture's lines
+        _, by = list_parts(env=sweep_env(DYSTOPO_SWEEP_TIMES=FIXTURE))
+        self.assertEqual((by["live"]["ceilingS"], by["live"]["source"]), (1800, "cap"))
+        _, other = list_parts("-TimesFile", FIXTURE, env=sweep_env("another-pc"))
+        self.assertEqual({q["source"] for q in other.values()}, {"table"})
+
+    def test_the_window_slides(self):
+        tmp = tempfile.mkdtemp(prefix="t528-window-")
+        try:
+            f = os.path.join(tmp, "times.jsonl")
+
+            def add(s):
+                with open(f, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"part": "notices", "machine": "fixture-pc", "countedS": s, "commit": "x", "date": "2026-12-01T00:00:00"}) + "\n")
+
+            for s in (1000, 100, 100):
+                add(s)
+            self.assertEqual(list_parts("-TimesFile", f)[1]["notices"]["ceilingS"], 1500)
+            add(100)  # the 1000 s run leaves the window; the ceiling falls back to the table, never under it
+            self.assertEqual((list_parts("-TimesFile", f)[1]["notices"]["ceilingS"], list_parts("-TimesFile", f)[1]["notices"]["source"]), (900, "table"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class FakeRepo:
+    """A git repository of its own holding tools/sweep.ps1 and a gradlew.bat that exits with FAKE_GRADLE_EXIT, so `-Only
+    server` is a real part run (Part, its deadline, the record) with no build; its record is the repository's own
+    sweep-times.local.json, never this checkout's."""
+
+    def __init__(self):
+        self.tmp = tempfile.mkdtemp(prefix="t528-sweep-")
+        self.repo = os.path.join(self.tmp, "repo")
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(os.path.join(self.repo, "tools"))
+        os.makedirs(self.data)
+        shutil.copy(SWEEP, os.path.join(self.repo, "tools", "sweep.ps1"))
+        with open(os.path.join(self.repo, "gradlew.bat"), "w", encoding="ascii") as f:
+            f.write("@echo off\r\necho fake gradle %*\r\nexit /b %FAKE_GRADLE_EXIT%\r\n")
+        subprocess.run(["git", "init", "-q", self.repo], check=True, capture_output=True)
+        subprocess.run(["git", "-C", self.repo, "-c", "core.hooksPath=", "-c", "user.name=t528", "-c", "user.email=t528@example.invalid",
+                        "commit", "-q", "--allow-empty", "-m", "t528"], check=True, capture_output=True)
+        self.record = os.path.join(self.repo, "sweep-times.local.json")
+        self.runs = 0
+
+    def write_record(self, *lines):
+        with open(self.record, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(l) + "\n" for l in lines)
+
+    def lines(self, path=None):
+        path = path or self.record
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(l) for l in f if l.strip()]
+
+    def sweep(self, *args, gradle_exit=0, env=None):
+        self.runs += 1
+        out = f"out\\sweep-t528-{self.runs}"
+        e = dict(env or sweep_env(), DYSTOPO_CACHE=os.path.join(self.tmp, "cache"), FAKE_GRADLE_EXIT=str(gradle_exit))
+        p = subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(self.repo, "tools", "sweep.ps1"),
+                            "-DataDir", self.data, "-NoDevice", "-Only", "server", "-Out", out, *args],
+                           capture_output=True, text=True, timeout=300, cwd=self.repo, env=e)
+        steps = os.path.join(self.repo, out, "steps.tsv")
+        with open(steps, encoding="utf-8-sig") as f:
+            line = next(l.rstrip("\r\n").split("\t") for l in f if l.startswith("server\t"))
+        return line, " ".join((p.stdout + p.stderr).split())
+
+    def close(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+@unittest.skipUnless(PS, "needs PowerShell to run tools/sweep.ps1")
+class TheRecord(unittest.TestCase):
+    def setUp(self):
+        self.f = FakeRepo()
+
+    def tearDown(self):
+        self.f.close()
+
+    def test_an_eligible_run_is_recorded_and_others_are_not(self):
+        line, text = self.f.sweep()
+        self.assertEqual(line[1], "0", text)
+        self.assertIn("ceiling 900 s (table), counted", line[3])
+        rec = self.f.lines()
+        self.assertEqual(len(rec), 1, text)
+        head = subprocess.run(["git", "-C", self.f.repo, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.assertEqual((rec[0]["part"], rec[0]["machine"], rec[0]["commit"]), ("server", "fixture-pc", head))
+        self.assertGreater(rec[0]["countedS"], 0)
+        self.assertLessEqual(rec[0]["countedS"], float(line[2]) + 0.1)
+        self.assertRegex(rec[0]["date"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
+        # a failed run, a -NoRecord run and an injected run write nothing
+        line, text = self.f.sweep(gradle_exit=1)
+        self.assertEqual(line[1], "1", text)
+        line, text = self.f.sweep("-NoRecord")
+        self.assertEqual(line[1], "0", text)
+        line, text = self.f.sweep("-InjectSlow", "server", "-InjectSlowS", "1")
+        self.assertEqual(line[1], "0", text)
+        self.assertEqual(len(self.f.lines()), 1, self.f.lines())
+        # DYSTOPO_SWEEP_TIMES takes the line elsewhere
+        other = os.path.join(self.f.tmp, "shared-times.jsonl")
+        line, text = self.f.sweep(env=sweep_env(DYSTOPO_SWEEP_TIMES=other))
+        self.assertEqual((line[1], len(self.f.lines(other)), len(self.f.lines())), ("0", 1, 1), text)
+
+    def test_past_the_table_inside_the_record_finishes_ok_and_is_not_recorded(self):
+        before = {"part": "server", "machine": "fixture-pc", "countedS": 6, "commit": "x", "date": "2026-12-01T00:00:00"}
+        self.f.write_record(before)
+        line, text = self.f.sweep("-InjectSlow", "server", "-InjectSlowS", "7", "-PartTimeout", "5")
+        self.assertEqual(line[1], "0", text)
+        self.assertGreater(float(line[2]), 5)
+        self.assertIn("ceiling 9 s (record)", line[3])
+        self.assertEqual(self.f.lines(), [before])
+
+    def test_a_hang_ends_at_the_cap(self):
+        before = {"part": "server", "machine": "fixture-pc", "countedS": 100, "commit": "x", "date": "2026-12-01T00:00:00"}
+        self.f.write_record(before)
+        line, text = self.f.sweep("-InjectHang", "server", "-PartTimeout", "3")
+        self.assertEqual(line[1], "timeout", text)
+        self.assertIn("timed out at its ceiling of 6 s", line[3])
+        self.assertIn("ceiling 6 s (cap)", line[3])
+        self.assertLess(float(line[2]), 40)
+        self.assertEqual(self.f.lines(), [before])
+
+
+class CountedSeconds(unittest.TestCase):
+    """T528: the time a part's deadline is moved on (a reboot inside it, the release build) is not counted."""
+
+    def test_each_move_of_the_deadline_is_counted_out(self):
+        with open(SWEEP, encoding="utf-8") as f:
+            src = f.read()
+        moves = [l for l in src.splitlines() if "$script:partDeadline = $" in l and "+ $moved" in l]
+        self.assertEqual(len(moves), 2, moves)  # Ensure-EmulatorBetween and Build-Release
+        self.assertTrue(all("$script:partMovedS += $moved.TotalSeconds" in l for l in moves), moves)
+        others = [l for l in src.splitlines() if "$script:partDeadline = $script:partDeadline +" in l or "$script:partDeadline = $savedDeadline +" in l]
+        self.assertEqual(others, moves, "every move of the deadline is one of the counted-out ones")
+        part = src[src.index("function Part("):src.index("function Test-StaleCompile")]
+        self.assertIn("$countedS = [math]::Max(0.0, $bodyS - $script:partMovedS)", part)
+        self.assertLess(part.index("$script:partMovedS = 0.0"), part.index("if ($InjectHang -eq $name)"))
+        self.assertLess(part.index("Step $name $code $sw.Elapsed.TotalSeconds ((@($note, $ceilingNote)"), part.index("Add-TimesRecord $name $countedS"))
 
 
 if __name__ == "__main__":
