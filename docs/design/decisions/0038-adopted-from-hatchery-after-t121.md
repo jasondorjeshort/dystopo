@@ -123,7 +123,7 @@ the update of 2026-12-18: the `test-hooks.js` (CB1) row, as Hatchery 92c4e0f has
 | `.claude/skills/proposal/SKILL.md`, `brief-critic.md` | this project's constraints and the task-driven flow | none |
 | `LICENSE` | this project's licence; the base's GPL text is never taken | none |
 | `.claude/project/this-agreement.md` | replaces `this-agreement`: the Process base paragraph of `CLAUDE.md` | none |
-| `.claude/project/where-things-live.md` | replaces `where-things-live`: `docs/ARCHITECTURE.md` is the map, the board and the planning log exist | none |
+| `.claude/project/where-things-live.md` | replaces `where-things-live`: `docs/ARCHITECTURE.md` is the map, the board and the planning log exist; amended 2026-12-19 (T549): `docs/operator/` is taken as the base has it (it had been left out; the owner's steps sat in the handoff's For the owner section, which the owner never saw), with this project's test-on-the-phone entry kind that the release notes' `to-test` block reads | none for the folder (the base's); the test-on-the-phone kind goes to the base as a `For the base: ` idea once a release has used it |
 | `.claude/project/delegation.md` | replaces `delegation`: ADR 0026, no agent files | none |
 | `.claude/project/debug-interface.md` | replaces `debug-interface`: "every feature agent-testable", no design doc 05 | none |
 | `.claude/project/major-decisions.md` | replaces `major-decisions`: the Decisions section, ADR 0031 and 0033 | none |

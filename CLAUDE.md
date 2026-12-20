@@ -22,7 +22,7 @@ Branch: main
 - System map and where every topic is documented: `docs/ARCHITECTURE.md` (its last section is the doc index). Read a directory's `README.md` before its files.
 - Facts (commands, debug routes, emulators, this machine's paths and ports, Windows quirks): `docs/reference/`. Start with `machines.md` for paths and ports.
 - Decisions: ADRs in `docs/design/decisions/`. Design detail, measurements and the dated log: `docs/PLANNING.md` (read it before architectural changes). Tasks: `docs/TASKS.md`.
-- Investigation results: `docs/findings/`. Procedures: skills in `.claude/skills/` (`brief`, `wave`, `sweep`, `release`, `handoff`, `proposal`, `adr`, `finding`). Path-scoped conventions: `.claude/rules/` (docs, Kotlin, the track database, Android, dependencies and sources; the format: `docs/reference/rules-format.md`).
+- Investigation results: `docs/findings/`. Steps only the owner can take, phone tests included: `docs/operator/`. Procedures: skills in `.claude/skills/` (`brief`, `wave`, `sweep`, `release`, `handoff`, `proposal`, `adr`, `finding`). Path-scoped conventions: `.claude/rules/` (docs, Kotlin, the track database, Android, dependencies and sources; the format: `docs/reference/rules-format.md`).
 - Hooks: `.claude/hooks/` (usage gate, `git-guard` with the base's push scan, `post-edit`; `node .claude/hooks/test-hooks.js`; policy in `policy.json`, ADR 0035) and the git hooks in `tools/git-hooks`. Updates from the base: the `update-from-hatchery` skill (ADR 0037).
 
 ## Layout and commands (detail: `docs/reference/code-layout.md`, `docs/reference/devtool-commands.md`)
