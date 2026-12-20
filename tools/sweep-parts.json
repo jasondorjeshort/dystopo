@@ -66,7 +66,7 @@
  "rules": [
   {"id": "docs", "files": ["docs/**", "*.md", "tilebuild/*.md", ".claude/**", ".github/**", "LICENSE", ".gitignore"], "parts": [], "why": "read by no part (the workflow, CI and prose)"},
   {"id": "notices-file", "files": ["NOTICES.md", "gradle/licenses/**"], "parts": ["notices"], "why": "notices.py --check compares NOTICES.md with the licence reports"},
-  {"id": "tests", "files": ["androidApp/src/test/**", "shared/src/commonTest/**", "shared/src/jvmTest/**", "devtool/src/test/**", "server/src/test/**", "serverlib/src/test/**", "tilebuild/src/test/**", "buildSrc/src/test/**", "tools/test_*.py"], "parts": [], "why": "unit tests, goldens and the tools' tests: read only by check (toolsTest runs every tools/test_*.py)"},
+  {"id": "tests", "files": ["androidApp/src/test/**", "shared/src/commonTest/**", "shared/src/jvmTest/**", "devtool/src/test/**", "server/src/test/**", "serverlib/src/test/**", "tilebuild/src/test/**", "buildSrc/src/test/**", "tools/test_*.py", "tools/sweep-times-fixture.jsonl"], "parts": [], "why": "unit tests, goldens and the tools' tests: read only by check (toolsTest runs every tools/test_*.py)"},
   {"id": "build", "files": ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/**", "gradlew", "gradlew.bat", "buildSrc/**", ".gitattributes", "shared/build.gradle.kts"], "every": true, "parts": [], "why": "the build of every module"},
   {"id": "areas", "files": ["areas.json"], "parts": ["tour"], "why": "the public areas devtool tour visits"},
 

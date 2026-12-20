@@ -10,7 +10,8 @@
         "bounds": [{"group": "elevations", "measure": "spread", "max": 3.5}]
       },
       "finding": "docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md",
-      "until": 58
+      "ruling": "the coordinator, wave 59 (T528): a tolerance case, not a product defect; renewed from until 58",
+      "until": 61
     }
   ]
 }

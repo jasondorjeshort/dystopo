@@ -289,6 +289,10 @@ class T375WaitForSlot(Base):
         sw = self.command(s, "sweep")
         self.assertIn("-WaitForSlot 5", sw["command"])
         self.assertEqual(sw["ceilingS"], 60 * (300 + 5 * 2))
+        # T528: a verification's sweep writes the record as a closing sweep does (no -NoRecord, no -TimesFile), and the
+        # whole sweep's ceiling stays -SweepCeilingMinutes, the outer backstop, whatever the record says.
+        self.assertNotIn("-NoRecord", sw["command"])
+        self.assertNotIn("-TimesFile", sw["command"])
         p, s, text = self.case(args=("-SweepThrough", "bothunits", "-SlotWaitMinutes", "5"), parts=False, sweep=sweep_summary())
         self.assertEqual(self.command(s, "sweep")["ceilingS"], 60 * (300 + 5 * 3))
         p, s, text = self.case(args=("-SweepThrough", "route-sheet"), parts=False, emu=False, sweep=sweep_summary(parts=("server", "route-sheet")))

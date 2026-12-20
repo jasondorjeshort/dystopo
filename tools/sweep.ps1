@@ -168,10 +168,13 @@
 # draft's tag (never the draft's own release once it is published). A part that needs a build of the tree is refused before
 # anything runs (update: its offered build is a second release of the tree, versionCode +1).
 # -ListParts prints one JSON object and exits, running nothing:
-#   {"schema":1,"parts":[{"order":1,"name":"check","device":false,"build":null,"default":true,"ceilingS":2400}, ...]}
+#   {"schema":1,"machine":"<label>","times":"<record file>","parts":[{"order":1,"name":"check","device":false,"build":null,
+#    "default":true,"ceilingS":2400,"phone":false,"source":"table","tableS":2400,"recordS":null,"recordBased":true}, ...]}
 # one entry per part in the order the script runs them (not $allParts: startup and a11y after bothunits, apk-strings last);
 # device: needs the sweep's emulator; build: "debug", "release" (the release APK) or null; default: runs in a sweep with no
-# -Only (matrix is opt-in; bothunits is on unless -NoBothUnits); ceilingS: the part's ceiling with -PartTimeouts applied.
+# -Only (matrix is opt-in; bothunits is on unless -NoBothUnits); ceilingS: the part's ceiling as it would run (T528: the
+# record and -PartTimeouts applied), source: table, record, cap or override, tableS the table's (the floor), recordS the
+# record's R (null with none), recordBased false for the parts that keep the table; times null under -NoRecord.
 # New fields may be added; schema changes only when one is renamed or removed.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1                     # everything
@@ -184,6 +187,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -NoDaemon -EmuMemory 3072   # T170: no Gradle daemon left running, 3 GB emulators
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -PartTimeouts update=2000      # T191: one part's ceiling in seconds
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -Only server,notices -InjectHang server -PartTimeouts server=30   # T191: test the ceiling
+#   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -ListParts -TimesFile tools\sweep-times-fixture.jsonl   # T528: ceilings from a fixture record
+#   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -Only server -InjectSlow server -InjectSlowS 45 -PartTimeout 30 -TimesFile <record>   # T528
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -FromDraft v0.1.46-alpha -Avd dystopo35-draft   # T400: the release's draft check
 #   powershell -ExecutionPolicy Bypass -File tools\sweep.ps1 -Out out\sweep-20261214-w58 -DryRun   # T498: the data plan and the closing rule, nothing run
 #
@@ -195,6 +200,11 @@
 # (stopping its own emulator) has 300 s of its own. Before device-boot (and the bothunits boot) the sweep waits up to
 # a minute for the console port pair to be free (a just-killed emulator lets go of it slowly), then fails the part
 # naming the PID that holds it; nothing it did not boot is stopped. Every boot goes through tools\android-emu.ps1.
+# T528 (wave 59): the table is the floor, and a part's ceiling follows the record of its own counted times on this machine
+# label: min(2 x table, max(table, 1.5 x R)), R the largest of its last three eligible runs (the rule, the record and its
+# eligibility: the comment above Get-Ceiling below). device-boot, bothunits, matrix and device-tour keep the table;
+# -PartTimeouts wins over all; -NoRecord reads and writes no record; -TimesFile names it. Each part's steps.tsv line ends
+# "ceiling <n> s (<source>), counted <n> s".
 # T375 (ADR 0070): every boot passes -WaitForSlot (default 60 minutes), so at the machine's emulator cap it waits for a
 # slot, the oldest waiter first, instead of being refused: device-boot, the reboot of the sweep's emulator before a part
 # (it frees its slot first and may wait for it again), bothunits' second emulator and the matrix's. The ceilings of
@@ -291,6 +301,15 @@ param(
     [double]$WaitForSlot = 60,
     # T191, for testing the ceiling only: the named part runs a child process tree that sleeps instead of its body.
     [string]$InjectHang = '',
+    # T528, for testing the record-based ceiling only: the named part runs a child that prints a line every 5 s for
+    # -InjectSlowS seconds and exits 0, instead of its body. A sweep with -InjectHang or -InjectSlow writes no record.
+    [string]$InjectSlow = '',
+    [int]$InjectSlowS = 60,
+    # T528: the record of part times the ceilings follow (JSON lines; relative to the checkout or absolute), in place of
+    # DYSTOPO_SWEEP_TIMES or the main checkout's sweep-times.local.json; -NoRecord neither reads nor writes one (every
+    # ceiling is the table's), so a test pins ceilingS with a fixture (-TimesFile) or with the table (-NoRecord).
+    [string]$TimesFile = '',
+    [switch]$NoRecord,
     # T81: known defects (filed follow-ups) the android-ui.py parts report without failing; '' for none.
     [string]$Known = '', # T91: overlap:search/Settings fixed (the map chips cap their font scale at 1.3)
     # T481: the known reds sweep-summary.py reads (a failed step whose error matches an entry reads known-red, not red);
@@ -369,7 +388,7 @@ $allParts += $phoneParts
 # T436: layer B's fitness line, a network part with no device
 $allParts += 'roads-fitness'
 # end T436
-foreach ($p in $Skip + $Only + @($InjectHang | Where-Object { $_ })) { if ($allParts -notcontains $p) { throw "unknown part '$p' (parts: $($allParts -join ', '))" } }
+foreach ($p in $Skip + $Only + @($InjectHang, $InjectSlow | Where-Object { $_ })) { if ($allParts -notcontains $p) { throw "unknown part '$p' (parts: $($allParts -join ', '))" } }
 
 # T191: the per-part ceilings, from the parts' timings in the sweeps of waves 20 to 23 (steps.tsv of out\sweep-w20,
 # -w21, -wave22, -20261031-0254 and its reruns): no other part took more than 322 s (features), so 900 s is the default,
@@ -444,13 +463,80 @@ $ceilings['device-boot'] += $slotWaitS
 $ceilings['bothunits'] = $PartTimeout + $slotWaitS
 $ceilings['matrix'] += $slotWaitS * [math]::Max(1, @($MatrixDevices | ForEach-Object { $_ -split ',' } | Where-Object { $_ }).Count)
 # end T375
+# T528 (the critic's rule, wave 59): the table above is the floor and the record moves a part's ceiling up from it:
+# ceiling = min(2 x table, max(table, 1.5 x R)), R the largest counted time of the part's last three eligible runs on this
+# machine label (the label read above; an unlabelled PC's lines match each other). An empty record gives the table, as
+# before; the cap bounds every hang at twice the table. Counted seconds are the part's elapsed time less the time its
+# deadline was moved on (the reboots inside a part, Ensure-EmulatorBetween, and the release build, Build-Release), not
+# steps.tsv's wall time. The record is JSON lines, one per part run that ended 0 on its first attempt (not retried) in a
+# sweep with no -InjectHang or -InjectSlow: {part, machine, countedS, commit, date}; the file is -TimesFile, else
+# DYSTOPO_SWEEP_TIMES, else the untracked sweep-times.local.json at the main checkout's root (the git common dir's parent,
+# so every worktree of the checkout shares it); -NoRecord neither reads nor writes it. Not record-based (products of runs
+# or devices): device-boot, bothunits, matrix and device-tour keep the table. -PartTimeouts wins over all (source
+# override). -TimeoutS, $outsideTimeoutS, $releaseBuildS, the reboot's 1500 s and adb's 60 s stay fixed.
+$partOverrides = @{}
 foreach ($kv in @($PartTimeouts | ForEach-Object { $_ -split ',' } | Where-Object { $_ })) {
     if ($kv -notmatch '^\s*([\w-]+)\s*=\s*(\d+)\s*$' -or $allParts -notcontains $Matches[1] -or [int]$Matches[2] -lt 1) {
         throw "-PartTimeouts entries are part=seconds with a known part (got '$kv')"
     }
-    $ceilings[$Matches[1]] = [int]$Matches[2]
+    $partOverrides[$Matches[1]] = [int]$Matches[2]
 }
-function Part-Ceiling([string]$name) { if ($ceilings.ContainsKey($name)) { $ceilings[$name] } else { $PartTimeout } }
+if ($InjectSlowS -lt 1) { throw '-InjectSlowS must be a number of seconds' }
+$recordExempt = @('device-boot', 'bothunits', 'matrix', 'device-tour')
+$timesPath = ''
+if (-not $NoRecord) {
+    if ($TimesFile) { $timesPath = if ([IO.Path]::IsPathRooted($TimesFile)) { $TimesFile } else { Join-Path $repo $TimesFile } }
+    elseif ("$env:DYSTOPO_SWEEP_TIMES".Trim()) { $timesPath = "$env:DYSTOPO_SWEEP_TIMES".Trim() }
+    else {
+        $tcd = (& git -C $repo rev-parse --path-format=absolute --git-common-dir 2>$null)
+        $timesPath = Join-Path $(if ($tcd) { Split-Path -Parent ($tcd.Trim() -replace '/', '\') } else { $repo }) 'sweep-times.local.json'
+    }
+}
+# Pure: R per part from the record's lines (in the order written) for one machine label: the largest counted time of the
+# part's last three lines. A line that is not JSON, or lacks a part or a number of seconds, is passed over.
+function Get-RecordTimes([string[]]$lines, [string]$machine) {
+    $byPart = @{}
+    foreach ($l in $lines) {
+        if (-not "$l".Trim()) { continue }
+        $o = $null
+        try { $o = "$l" | ConvertFrom-Json } catch { continue }
+        $s = $o.countedS -as [double]
+        if (-not $o -or -not "$($o.part)" -or $null -eq $s -or $s -le 0 -or "$($o.machine)".Trim() -ne $machine) { continue }
+        if (-not $byPart.ContainsKey("$($o.part)")) { $byPart["$($o.part)"] = New-Object System.Collections.Generic.List[double] }
+        $byPart["$($o.part)"].Add($s)
+    }
+    $r = @{}
+    foreach ($k in $byPart.Keys) { $v = $byPart[$k]; $r[$k] = ($v.GetRange([math]::Max(0, $v.Count - 3), [math]::Min(3, $v.Count)) | Measure-Object -Maximum).Maximum }
+    $r
+}
+# Pure: the rule. Returns the ceiling and where it came from (table, record, cap, override).
+function Get-Ceiling([int]$table, $record, $override, [bool]$exempt) {
+    if ($null -ne $override) { return [ordered]@{ ceilingS = [int]$override; source = 'override' } }
+    if ($exempt -or $null -eq $record) { return [ordered]@{ ceilingS = $table; source = 'table' } }
+    $want = [int][math]::Ceiling(1.5 * [double]$record)
+    if ($want -le $table) { return [ordered]@{ ceilingS = $table; source = 'table' } }
+    if ($want -ge 2 * $table) { return [ordered]@{ ceilingS = 2 * $table; source = 'cap' } }
+    [ordered]@{ ceilingS = $want; source = 'record' }
+}
+$recordTimes = @{}
+$script:timesReadError = ''
+if ($timesPath -and (Test-Path -LiteralPath $timesPath -PathType Leaf)) {
+    try {
+        # Read with write sharing: another sweep may be appending.
+        $fs = [IO.FileStream]::new($timesPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { $rd = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8); $text = $rd.ReadToEnd() } finally { $fs.Dispose() }
+        $recordTimes = Get-RecordTimes @($text -split "`r?`n") $machineLabel
+    } catch { $script:timesReadError = "the record $timesPath was not read: $($_.Exception.Message)"; Write-Host "[sweep] $($script:timesReadError); the table's ceilings hold" }
+}
+function Table-Ceiling([string]$name) { if ($ceilings.ContainsKey($name)) { [int]$ceilings[$name] } else { $PartTimeout } }
+function Part-CeilingInfo([string]$name) {
+    $c = Get-Ceiling (Table-Ceiling $name) $(if ($recordTimes.ContainsKey($name)) { $recordTimes[$name] } else { $null }) $(if ($partOverrides.ContainsKey($name)) { $partOverrides[$name] } else { $null }) ($recordExempt -contains $name)
+    $c['tableS'] = Table-Ceiling $name
+    $c['recordS'] = $(if ($recordTimes.ContainsKey($name)) { [math]::Round([double]$recordTimes[$name], 1) } else { $null })
+    $c
+}
+function Part-Ceiling([string]$name) { (Part-CeilingInfo $name).ceilingS }
+# end T528
 $outsideTimeoutS = 1800
 
 # T292: the order the Part calls below run in (not $allParts: startup and a11y run after bothunits, apk-strings last);
@@ -461,11 +547,13 @@ if ($ListParts) {
     $i = 0
     $list = foreach ($p in $runOrder) {
         $i++
+        $ci = Part-CeilingInfo $p # T528: the ceiling, its source (table, record, cap, override), the table and R
         [ordered]@{ order = $i; name = $p; device = ($deviceParts -contains $p)
             build = $(if ($debugBuild -contains $p) { 'debug' } elseif ($deviceParts -contains $p -or $p -eq 'apk-strings') { 'release' } else { $null })
-            default = ($p -ne 'matrix' -and $phoneParts -notcontains $p); ceilingS = (Part-Ceiling $p); phone = ($phoneParts -contains $p) } # T303: phone parts need -Phone
+            default = ($p -ne 'matrix' -and $phoneParts -notcontains $p); ceilingS = $ci.ceilingS; phone = ($phoneParts -contains $p) # T303: phone parts need -Phone
+            source = $ci.source; tableS = $ci.tableS; recordS = $ci.recordS; recordBased = ($recordExempt -notcontains $p) }
     }
-    [ordered]@{ schema = 1; parts = @($list) } | ConvertTo-Json -Depth 4 -Compress
+    [ordered]@{ schema = 1; machine = $machineLabel; times = $(if ($timesPath) { $timesPath } else { $null }); parts = @($list) } | ConvertTo-Json -Depth 4 -Compress
     exit 0
 }
 
@@ -800,7 +888,31 @@ function Stop-Tree([int]$id) {
 # T191: the part running now: its ceiling and its deadline (set by Part), and the note of a part that hit it.
 $script:partDeadline = $null
 $script:partCeiling = 0
+$script:partCeilingSource = 'table' # T528
+$script:partMovedS = 0.0 # T528: the seconds the running part's deadline was moved on (not counted)
 $script:partTimedOut = ''
+
+# T528: one line of the record per eligible part run (Part decides: exit 0 on the first attempt, not retried), appended
+# with read sharing and retried as steps.tsv's lines are; none with -NoRecord, -InjectHang or -InjectSlow. A line that
+# cannot be written is a warning, never a red.
+$script:recordCommit = $null
+$script:recordOff = $(if ($NoRecord) { '-NoRecord' } elseif ($InjectHang -or $InjectSlow) { 'an injected part (-InjectHang or -InjectSlow)' } elseif (-not $timesPath) { 'no record file' } else { '' })
+function Add-TimesRecord([string]$name, [double]$countedS) {
+    if ($script:recordOff) { return }
+    if ($null -eq $script:recordCommit) { $script:recordCommit = "$(& git -C $repo rev-parse --short HEAD 2>$null)".Trim() }
+    $line = [ordered]@{ part = $name; machine = $machineLabel; countedS = [math]::Round($countedS, 1); commit = $script:recordCommit; date = (Get-Date).ToString('s') } | ConvertTo-Json -Compress
+    try {
+        $dir = Split-Path -Parent $timesPath
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+        for ($i = 0; $i -lt 20; $i++) {
+            try {
+                $fs = [IO.FileStream]::new($timesPath, [IO.FileMode]::Append, [IO.FileAccess]::Write, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                try { $bytes = [Text.Encoding]::UTF8.GetBytes("$line`n"); $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+                return
+            } catch { if ($i -eq 19) { throw }; Start-Sleep -Milliseconds 250 }
+        }
+    } catch { Write-Host "[sweep] ${name}: its time was not recorded in ${timesPath}: $($_.Exception.Message)" }
+}
 
 # Runs one program to completion with stdout and stderr in files; returns the exit code. Start-Process
 # -Wait would also wait for the Gradle daemon the wrapper leaves behind, so wait on the process itself.
@@ -1035,7 +1147,7 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) 
 function Ensure-EmulatorBetween([string]$before, [switch]$InPart, [switch]$Full) {
     $tb = Get-Date
     $r = Ensure-Emulator $before -InPart:$InPart
-    if ($script:partDeadline) { $script:partDeadline = $script:partDeadline + ((Get-Date) - $tb) }
+    if ($script:partDeadline) { $moved = (Get-Date) - $tb; $script:partDeadline = $script:partDeadline + $moved; $script:partMovedS += $moved.TotalSeconds } # T528: not counted
     if ($r.Note) { $script:partNote = (@($script:partNote, $r.Note) | Where-Object { $_ }) -join '; ' }
     if ($r.Ok -and $r.Note) { $script:emuSeen = $false; $script:emuGoneSince = $null } # a new qemu process
     if ($Full) { return $r }
@@ -1263,8 +1375,12 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
         $note = ''
         $script:partNote = '' # T105: a body may leave a note for its steps.tsv line (a retry and its reason)
         # T191: the part's ceiling; every Run inside it waits at most until this deadline.
-        $script:partCeiling = Part-Ceiling $name
+        $ceilingInfo = Part-CeilingInfo $name # T528: the table, the record or the cap, or -PartTimeouts
+        $script:partCeiling = $ceilingInfo.ceilingS
+        $script:partCeilingSource = $ceilingInfo.source
         $script:partDeadline = $t0.AddSeconds($script:partCeiling)
+        $script:partMovedS = 0.0 # T528: what the deadline was moved on by (reboots inside the part, the release build)
+        $bodyS = $null
         $script:partTimedOut = ''
         $beforeNote = ''
         if ($Before) { try { $b = & $Before $attempt; $beforeNote = "$($b.Note)" } catch { $beforeNote = "before: $($_.Exception.Message)" } } # T454
@@ -1274,6 +1390,10 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             [IO.File]::WriteAllText((Join-Path $Out "$name.stdout.json"), '')
             $body = { Run $py @('-I', '-c', "import subprocess, sys, time; g = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(100000)']); print('grandchild', g.pid, flush=True); time.sleep(100000)") (Join-Path $Out "$name.hang.log") (Join-Path $Out "$name.hang.err.log") }
         }
+        elseif ($InjectSlow -eq $name) {
+            # T528, a test of the record-based ceiling: a child that prints a line every 5 s for -InjectSlowS s and exits 0.
+            $body = { Run $py @('-I', '-c', "import sys, time; n = int(sys.argv[1]); t0 = time.time(); [(print('slow', round(time.time() - t0), flush=True), time.sleep(min(5, n - 5 * i))) for i in range((n + 4) // 5)]; print('done', round(time.time() - t0, 1), flush=True)", "$InjectSlowS") (Join-Path $Out "$name.slow.log") (Join-Path $Out "$name.slow.err.log") }
+        }
         try {
             # The body's last output is the exit code (anything it printed before that is ignored).
             $code = @(& $body) | Select-Object -Last 1
@@ -1282,8 +1402,12 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             if ($script:partTimedOut) { $code = 'timeout'; $note = $script:partTimedOut }
             else { $code = 'error'; $note = "$($_.Exception.Message)" }
         } finally {
+            $bodyS = $sw.Elapsed.TotalSeconds # T528: the part's time under its deadline (its -Before and body)
             $script:partDeadline = $null
         }
+        # T528: the counted seconds (the deadline's moves left out), and the ceiling the part ran under, on its line.
+        $countedS = [math]::Max(0.0, $bodyS - $script:partMovedS)
+        $ceilingNote = "ceiling $($script:partCeiling) s ($($script:partCeilingSource)), counted $([math]::Round($countedS)) s"
         # T233: what the part did to its emulator, and whether it lost it (its guard, or a stop by hand).
         if ($device) {
             $emuEnd = Read-EmuPrivate
@@ -1327,7 +1451,7 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
         }
         if ($attempt -eq 1 -and $device -and "$code" -ne '0') { $retry = Get-RetryReason $name $code $note $t0 $sw.Elapsed.TotalSeconds }
         if ($attempt -eq 1 -and $retry) {
-            Step $name $code $sw.Elapsed.TotalSeconds "retried once ($($retry.reason): $($retry.line) [$($retry.file)]; the first run's logs in retry\$name\); $note"
+            Step $name $code $sw.Elapsed.TotalSeconds "retried once ($($retry.reason): $($retry.line) [$($retry.file)]; the first run's logs in retry\$name\); $((@($note, $ceilingNote) | Where-Object { $_ }) -join '; ')"
             continue
         }
         if ($retry) { $note = "the retry after $($retry.reason), with a fresh ceiling of $($script:partCeiling) s; $note" }
@@ -1336,7 +1460,8 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             if ($a.Note) { $note = (@($note, $a.Note) | Where-Object { $_ }) -join '; ' }
             if (-not $a.Ok -and "$code" -eq '0') { $code = 'after-failed' }
         }
-        Step $name $code $sw.Elapsed.TotalSeconds $note
+        Step $name $code $sw.Elapsed.TotalSeconds ((@($note, $ceilingNote) | Where-Object { $_ }) -join '; ')
+        if ("$code" -eq '0' -and $attempt -eq 1 -and -not $retry) { Add-TimesRecord $name $countedS } # T528: eligible runs only
         return ("$code" -eq '0')
     }
 }
@@ -1412,7 +1537,7 @@ function Build-Release {
     $savedDeadline = $script:partDeadline; $script:partDeadline = $null; $tb = Get-Date
     try {
         $code = Run $gradle @(':androidApp:assembleRelease', "-PdystopoVersion=$desc-sweep", "-PdystopoVersionCode=$count") (Join-Path $Out 'assemble-release.log') (Join-Path $Out 'assemble-release.err.log') -TimeoutS $releaseBuildS
-    } finally { if ($savedDeadline) { $script:partDeadline = $savedDeadline + ((Get-Date) - $tb) } }
+    } finally { if ($savedDeadline) { $moved = (Get-Date) - $tb; $script:partDeadline = $savedDeadline + $moved; $script:partMovedS += $moved.TotalSeconds } } # T528: not counted
     if ("$code" -eq 'timeout') { throw "assembleRelease did not finish within $releaseBuildS s (killed by PID; see assemble-release.log)" }
     if ($code -ne 0) { throw "assembleRelease failed (see assemble-release.err.log)" }
     # T105: the sweep's own copies of the release APKs, which every release part installs: the update part's second build
@@ -1574,7 +1699,11 @@ $adbExe = Join-Path $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-P
 $gradle = Join-Path $repo 'gradlew.bat'
 $devtool = Join-Path $repo 'devtool\build\install\devtool\bin\devtool.bat'
 $meta = [ordered]@{ host = 'windows'; startedAt = (Get-Date).ToString('s'); noDevice = [bool]$NoDevice; noDaemon = [bool]$NoDaemon; emuMemoryMb = $EmuMemory
-    commit = "$(& git rev-parse --short HEAD 2>$null)".Trim(); partTimeoutS = $PartTimeout; partTimeoutsS = $ceilings
+    commit = "$(& git rev-parse --short HEAD 2>$null)".Trim(); partTimeoutS = $PartTimeout
+    # T528: each part's ceiling as it runs (table, record, cap or override), the record read and whether this sweep writes it
+    partTimeoutsS = $($cm = [ordered]@{}; foreach ($p in $runOrder) { $cm[$p] = Part-Ceiling $p }; $cm)
+    ceilingSources = $($cm = [ordered]@{}; foreach ($p in $runOrder) { $cm[$p] = (Part-CeilingInfo $p).source }; $cm)
+    timesFile = $(if ($timesPath) { $timesPath } else { $null }); recordOff = $(if ($script:recordOff) { $script:recordOff } else { $null })
     emuLimitGB = $EmuLimitGB; emuRebootGB = $EmuRebootGB # T233
     machine = $machineLabel # T486: the PC's label, so a later sweep's -Prev compares times only on the same machine
     closing = $(if ($closingWhy) { $closingWhy } else { $null }) } # T498: why this is a closing sweep (-Closing, the folder's -w<n>), or null
