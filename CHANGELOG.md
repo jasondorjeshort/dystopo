@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-20
 
+- T552: The Navigation card's water line meets 4.5:1 (from the closing sweep `sweep-20261220-w59`; before the release)
 - T551: Water only where it is seen: the narrow-water lookup and ocean on rock (from T547's report; before the release)
 - T547: Water: viewpoints, the sweep step, the shared ramp (the idea's pass 3; after T548)
 - T548: Water on the phone: the setting and its rows (the idea's pass 2, settings half; after T526 and T546) [R3-5, R3-7]
