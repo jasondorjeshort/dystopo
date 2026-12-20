@@ -27,7 +27,7 @@ Came up again: 2026-12-05, the owner (claude-opus-5-5 recording), wave 54's clos
 Came up again: 2026-12-05, coordinator (claude-opus-5-5), wave 55: the wave's coordinator in one clone and a chores session the owner ran in the main checkout both edited `docs/TASKS.md` and `docs/HANDOFF.md` within the hour; each push was refused once until the other's commits were read, and a merge on `main` had to be undone by hand before it was pushed.
 
 Plan: one pass by one implementer (Opus-class), docs, the project's own skills and `tools/main-news.sh`; no hook. The
-handoff is now the split shape (ADR 0082), so the line lives in the waves stream, `docs/handoff/waves.md`, under its
+handoff is now the split shape (ADR 0082), so the line lives in the wave's own stream, `docs/handoff/wave-NN.md` (one per wave since 2026-12-20), under its
 `Updated:` line, which every resume and both clones already fetch: `Holder: <the session's address as the agent list
 shows it> (<clone>, <the coordinator's model>), wave <n>, since <date>`, or `Holder: none` between waves. Taken in from
 2026-12-13 (wave 57's close): the holder is named by the address the session list shows, never a label such as

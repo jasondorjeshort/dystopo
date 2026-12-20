@@ -53,6 +53,17 @@ of 2026-12-05). This record is the switch ADR 0015 item 2 asks for, naming the d
 - Supersede when fold-back fires, or when the base changes the split shape's contract (Hatchery's
   ADR 0030 sibling, section 7).
 
+## Amendment 2026-12-20: one stream per wave
+
+The owner, 2026-12-20: "Let's move it to one handoff stream per wave." The single `waves.md` stream was rewritten whole by
+the running wave's coordinator at every stop, so the next wave's coordinator, planning in the other checkout, kept its
+plan in a gitignored file and relayed it by message until the close. From 2026-12-20 each wave has its own stream,
+`docs/handoff/wave-NN.md` (`waves.md` became `wave-59.md`; `wave-60.md` opened the same day). The next wave's coordinator
+opens and pushes its stream whenever its plan is ready; at a close the closing coordinator carries the standing lines
+(machine rules, the meter, Later, For the owner, Open findings) into the next wave's stream and removes its own (the
+`wave` skill, Resume step 1 and Close step 4). The board is unchanged: the move recipe's 300-line check still keeps
+the next wave off `docs/TASKS.md` until the closed wave moves.
+
 Predictions (the trigger scan reads these):
 - Prediction, check by 2027-01-08: no push in the month is refused over a conflict on `docs/HANDOFF.md`
   itself, only on a shared stream file.

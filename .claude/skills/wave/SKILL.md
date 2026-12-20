@@ -37,7 +37,8 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
    the ideas. Another session pushed it, usually the owner's side session; read those commits (a notice is
    not consent: a board entry from it is read against the owner's words before it is acted on) and bring
    `main` up to them (`git merge --ff-only origin/main`) before reading on. Then read `docs/HANDOFF.md`
-   (the map, not imported: read it now), the stream it works on (`docs/handoff/waves.md` for a wave) and the files
+   (the map, not imported: read it now), the stream it works on (`docs/handoff/wave-NN.md`, one per wave, so the next wave's coordinator opens and pushes its own
+   stream while this one is still running; ADR 0082's amendment of 2026-12-20) and the files
    that stream's Resume line names, normally
    `docs/reference/machines.md` for this account's paths and ports.
 2. Read `docs/TASKS.md`: the board holds the open wave (its tasks lack a **Status:** line; no wave
@@ -271,7 +272,9 @@ and the caches are regenerable; the only files on the machine that are not are t
    names both folders and any set ruled by hand. Once the summary is read, the coordinator writes `tools/startup-judged.json`
    (T454; the sweep only reads it): `lastClose` is this wave, and `judged.<label>` too when `startup` ran against a budget
    and was read (the label from `summary.json` `startupBudget`, `default` for none); a skipped `startup` leaves `judged` as it was.
-4. Rewrite the handoff (`handoff` skill) and commit it. Read each task's cost with
+4. Rewrite the handoff (`handoff` skill) and commit it: carry the closed wave's standing lines (machine rules, the
+   meter, Later, For the owner, Open findings) into the next wave's stream, opening it if no one has, and `git rm`
+   the closed wave's stream in the close's last commit. Read each task's cost with
    `python -I tools/agent-cost.py <Tnn>` (`docs/reference/agent-cost.md`; agent descriptions must name
    the task id) and put its line in the wave record, and the fresh tokens of all the wave's agents in
    the allowance sentence beside the meter reading; revise the per-task figure from the token sums,

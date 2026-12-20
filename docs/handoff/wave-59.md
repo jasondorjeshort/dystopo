@@ -1,4 +1,4 @@
-# Waves
+# Wave 59
 
 Updated: 2026-12-20, at commit 53eac51e, by D59 in the main checkout (`~/Documents/src/dystopo`)
 Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 closing (13 tasks, all merged), coordinated by D59
