@@ -623,6 +623,17 @@ KDoc in `PanoramaRoutes.kt` and `HorizonRoutes.kt`; shared `horizon/SkyGround.kt
   `table-mountain` 10 of 71 (14 percent; 43 before), Rainier's summit 2 of 21 (10 percent; 18 before). ADR 0087's T546
   prediction (5 percent) held only at `fiordland`: those left are ponds 15 to 19 km out with 1 to 10 visible viewshed cells
   that no 0.5 degree ray rises over (the record's sampling, not the lookup).
+- **Only where it is seen** (T551, ADR 0087 items 4 and 5). The step behind a rise is read only when the ray saw it: the
+  sample before was the rise before, and of the step only where water no higher than the land at either end could clear
+  the line of sight over the rise before (`SkyGround.waterSeen`: none above the eye's level; from just past the rise before
+  when looking down). A rise whose sample before lay hidden (behind a ridge) is looked up at its own point only: the record
+  keeps no hidden sample's height, so it cannot place where the line of sight meets the ground. An ocean rise more than 2 m
+  from 0 m is land (rock under the ocean polygon; the DEM's sea reads within 2 m at 96.5 to 99.8 percent of the ocean rises
+  at `cannon-beach`, `table-mountain` and `fiordland`, the next metre 0.06 to 0.16 percent). Measured (100 km, untouched to
+  30 km, T546/T547 then T551): `fiordland` 0 of 3, 0; `table-mountain` 10 of 71, 10; Rainier's summit 2 of 21, 6;
+  `niederhorn` 8 of 55, 11; `crown-point` 14 of 120, 19; `cannon-beach` 0 of 7, 1; `lake-louise` 0 of 1, 0. The shapes
+  lost hold 1 to 5 visible cells each. Below Lake Louise's moraine (15 km) 11 spans with no water in sight fell to 1 (the
+  point lookup's own); Haystack Rock and the fjord walls lost their blue columns.
 - **Drawing.** Each span is drawn between the ground fills: in the Panorama after its layer's fill and before that layer's
   ridge line and the nearer layers (`drawGround`); on the Horizon view's round plot over the skyline band, under the rings.
   The colour is the class's (`SkyGround.TABLE`, the map style's) faded toward the layer's grey with distance, never toward
@@ -656,7 +667,8 @@ KDoc in `PanoramaRoutes.kt` and `HorizonRoutes.kt`; shared `horizon/SkyGround.kt
 
 From the Lake Louise shore Moraine Lake, 11 km away behind the ridge, has no span either; the zero-span case stands below
 the Rockpile because the shore sees Lake Louise itself. Seen in the PNGs: at `cannon-beach` columns of blue climb Haystack
-Rock's face where the ocean polygon covers the rock (the class is the polygon's, whatever the height); at
+Rock's face where the ocean polygon covers the rock (the class was the polygon's, whatever the height; T551 holds the
+ocean to 2 m of 0 m, above); at
 `niederhorn` one untouched shape is a 1.5 km wide tile piece of Lake Thun 10.9 km out with 22 visible cells.
 
 **The sweep step** `sky-water` (`tools/android-ui.py`, the end of `FEATURES_SKY`; it cold-starts the debug build, so the

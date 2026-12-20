@@ -201,7 +201,11 @@ width and by distance, `to30km`; T546: `untouchedTo30km`, each such polygon with
 `visibleCells`, `zoom`, `cls`). T546 (ADR 0087 Deferred, "any water since the sample before"): a rise read as land also
 looks up the water between the sample before it and itself across the bin's width (`SkyGround.spans(along =)`,
 `TileClasses.waterIn`), so water narrower than a step is not missed between samples; JSON `water.along` (`lookups`,
-`risesMadeWater`); `--no-along` leaves it out (the point lookup alone, T545's). The reference marches each bin's centre line
+`risesMadeWater`); `--no-along` leaves it out (the point lookup alone, T545's). T551: the stretch is read only where the
+ray saw it (the sample before the rise was the rise before, and water no higher than the land either side could clear the
+line of sight over it, `SkyGround.waterSeen`); `along.skippedHidden` counts the rises looked up at their point only. An
+ocean rise more than `sea.toleranceM` (2 m) from 0 m is land (`sea.aboveTolerance`; `sea.byHeightM` buckets the ocean
+rises by their distance from 0 m). The reference marches each bin's centre line
 only, so its `share` falls where the lookup finds a lake beside the ray (Rainier's summit: 0.13).
 
 Measured (T545, the PC, Copernicus via `best`, 100 km, 0.5 degree): the record's write against the sweep's time (twenty
