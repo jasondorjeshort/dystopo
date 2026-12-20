@@ -11053,8 +11053,8 @@ def rf_clearance(ends, elements):
 # the tracks before) and the expanded card (`POST /route/card?expanded=1`) shows no "Avoids" line (frame `route-avoided`).
 # The line itself (a motorway, or a trunk road in a country that closes them) is pinned by `AvoidedTest`: no public pack
 # holds such a road a bike or foot route keeps off under `Avoided.THRESHOLD` (on `mont-blanc` the trunk runs beside
-# open roads, ratios 0.80 to 0.97). Its help `route.avoided` opens by key (frame `route-avoided-help`) and names
-# motorways. Then a walk Paradise to Panorama Point, where nothing closed is near: no line, the check not `found`.
+# open roads, ratios 0.80 to 0.97). Its help `route.avoided` (whose icon sits on the line, so it cannot open here) is
+# read from `GET /help` and names motorways. Then a walk Paradise to Panorama Point, where nothing closed is near: no line, the check not `found`.
 # Always after: the help closed, the card compact, the route cleared, the debug build stopped if it was not running.
 AV_FROM = (46.6947, -121.5786)  # SR 123 by La Wis Wis
 AV_TO = (46.7077, -121.5308)  # a Forest Road 45 track
@@ -11113,18 +11113,12 @@ def route_avoided_step(dev, args):
             if shown:
                 errors.append(f"the expanded card still shows an Avoids line (T480's was {AV_LINE!r})")
             srv.call("POST", "/route/card?expanded=0")
-        srv.call("POST", f"/help/open?key={AV_HELP}", timeout=30)
-        time.sleep(1.5)
+        # The help's icon sits on the line, so with no line it cannot open (`/help/open` answers 409): its text is read.
         _, h = srv.call("GET", "/help")
-        out["helpOpen"] = (h or {}).get("open")
-        text = next((x.get("text") for x in (h or {}).get("help") or (h or {}).get("texts") or [] if isinstance(x, dict) and x.get("key") == AV_HELP), None)
+        text = next((x.get("text") for x in (h or {}).get("help") or [] if isinstance(x, dict) and x.get("key") == AV_HELP), None)
         out["helpText"] = text
-        out["frames"]["help"] = dev.screencap("route-avoided-help")[0]
-        if out["helpOpen"] != AV_HELP:
-            errors.append(f"POST /help/open?key={AV_HELP} opened {out['helpOpen']!r}")
-        if text is not None and "motorway" not in text:
-            errors.append(f"the help {AV_HELP!r} does not name motorways: {text!r}")
-        srv.call("POST", "/help/close")
+        if not text or "motorway" not in text:
+            errors.append(f"the help {AV_HELP!r} is missing or does not name motorways: {text!r}")
         srv.call("POST", "/route/clear")
         time.sleep(1)
         a, b = PARADISE, PANORAMA
