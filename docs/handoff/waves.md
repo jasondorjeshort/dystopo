@@ -1,13 +1,14 @@
 # Waves
 
-Updated: 2026-12-19, at commit 870d8f52, by D59 in the main checkout (`~/Documents/src/dystopo`)
+Updated: 2026-12-19, at commit 37464d7f, by D59 in the main checkout (`~/Documents/src/dystopo`)
 Summary: active; the waves of the board, `docs/TASKS.md`; wave 59 running (11 tasks, 3 merged), coordinated by D59
 Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; its JDK is `C:\Program Files\Java\jdk-21`, never the first PC's path), the `wave`, `brief`, `sweep` and `release` skills, the board `docs/TASKS.md` (the wave paragraph holds order, lanes, files in series and the water lines), ADR 0087 for the water tasks, the last closed wave's record `docs/tasks/wave-58.md`.
 
 ## Now
 
 - **Merged:** T524 (a096de98; the judge's FIX on a `routes` red with no way names was not reproduced in four solo runs, so MERGE WITH NOTES), T527 (9f270a3f, the crash fix, ships with the wave: the owner, 2026-12-19), T544 (a55ba455, merged by D60: proposal and ADR 0087). Each logged and cleaned up.
-- **Building (Opus), no branch pushed yet at this commit:** T525 (lane A, bike and foot weights, graph version 7 to 8) and T528 (lane B, sweep ceilings from the record). Two Gradle/emulator lanes. Private case files for T525 go in its brief only (paths, never content). Agent ids for resumes: `out/w59/scratch/agent-ids.txt` in the main checkout (gitignored).
+- **In verification (Haiku runners launched about 19:15 and 19:25):** T525 (lane A, head 9448b0f0; `-Mapped -SweepParts server,roads-fitness,tour,routes,features-routes`, emulator console 5600) and T528 (lane B, head 3125d1db; `-SweepThrough route-sheet -Checks`, no emulator). Reports in `out/w59/scratch/T525/report.txt` and `T528/report.txt`; T525's two owner choices (Switzerland; foot trunk weight vs T526) default to as-built. Agent ids for resumes: `out/w59/scratch/agent-ids.txt` in the main checkout (gitignored).
+- **Phone tests (T549, side session):** a merge whose change needs the owner's phone files a `docs/operator/` entry (wave skill, Merge step 6); T527's is filed; the release pushes the to-test line.
 - **Water joined wave 59** (2cf56d4e; the owner through D60, 2026-12-19: "square-pegged into the current wave"): T545 to T548 follow ADR 0087 where the board text differs; one at a time beside the lanes, never a third Gradle lane.
 - **Board format:** keep a blank line before every `### Tnn` heading: `merge-log.py` ends a task at the next blank line, and two Status lines landed one task late (fixed at 339be357).
 - **RAM with the Hatchery session** (the owner, 2026-12-15): announce heavy launches to a running Hatchery session first; under 6 GB free, emulator steps pause. `emulator-5676` (AVD `dystopo35-us`) is the crash investigation's.
@@ -16,7 +17,7 @@ Resume: `docs/reference/machines.md` (the second PC, label `dorje-pc`, 48 GB; it
 
 ## Next
 
-1. On T525's and T528's reports: a Haiku runner (`tools/verify-task.ps1`), then a Sonnet judge; on MERGE the merge sequence, the log entry, the cleanup chore. T528's Checks block holds the tool tests; its verify runs `-SweepThrough` the part its report names.
+1. On each runner's report a Sonnet judge; on MERGE the merge sequence, the log entry, the cleanup chore. T528's follow-ups for the board's Later: `check`'s 2400 s table is too short in a fresh worktree under load and a timeout is never recorded (raise the table); seeding the main record from `out/w59/scratch/T528/sweep-times.real.jsonl`; the header's stale T191 numbers.
 2. Then per lane: T526 after T525 (and a chore rebuilding the live server's shipped graphs); T529 after T528; then T545 (after T529, ADR 0087 binding, its raised-eye measurement), T546 (single verifier), T548 (after T526), T547.
 3. Close: the post-wave sweep, the release (v0.1.59-alpha), the move chore. **Then wave 60** (T530-T543; D60's message quoting the owner: "put it on the board so the 60 coordinator can fit it right in overnight"): paste `~/Documents/src/dystopo 2/out/w60/plan.md` from "## Wave 60" through C1 above "## Queued for later waves" after the move (before it trips the board's 300-line check); re-read the files wave 59 touched (`out/w60/owns-checks.md` in that checkout, section 4) [no-check: in the second checkout's gitignored out/]; launch; amend ADR 0085's prediction when T530 merges.
 4. **Triage (the scan)**: an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083. The brainstorm ideas of 9ec13bcf (four, untriaged).
