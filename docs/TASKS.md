@@ -204,6 +204,7 @@ order in its file (named in the report; not `MapMarks.kt`), the rule's test; del
 ```
 {"checks":[{"name":"crowd-rule","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftCrowdRuleTest*","--tests","*AircraftTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (3c6dd2aa), MERGE WITH NOTES. Follow-ups: a long press in the bar's padding strip (about 6 dp at each side) still reaches the map; moving `pointerInput` before `.padding` in `ReadoutStrip.kt` would cover it, if the owner wants the edge to do nothing too.
 
 ### T540. A cut update download is retried (T511's follow-up)
 **Goal:** a cut download (`ProtocolException`, `EOFException`, the connection-class errors `DownloadStatus.kt:94` lists)
