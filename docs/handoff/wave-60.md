@@ -1,7 +1,7 @@
 # Wave 60
 
 Updated: 2026-12-21, at commit d6ceccbe, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
-Summary: active; wave 60 (T530-T543, T554-T557), the view location's stages 1 and 2; T555, T537, T558, T530 merged; T535 verifying; T531 building
+Summary: waiting on owner; paused for a restart; wave 60, the view location; 4 merged, T535 verifying, T531 building
 Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release` skills, ADR 0085 (`0085-following-and-the-place-line.md`, as amended), ADR 0082's amendment of 2026-12-20, the plan below, the last closed wave's record `docs/tasks/wave-59.md`.
 
 ## Now
@@ -21,10 +21,7 @@ Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release`
 
 ## Next
 
-1. Done 2026-12-20: the split rebased and pushed; D59 told the verified sha.
-2. Done 2026-12-21: the plan on the board (T530-T543, T554-T557).
-3. Done 2026-12-20 after T551's merge (HEAD 4252b8b5): `out/w60/owns-checks.md` section 7, its fixes in `plan.md` marked [S7] (the earlier text in `plan-before-s7.md`). Re-check only if the release or the move chore touches code. [no-check: all three in the second checkout's gitignored out/]
-4. Wave 59's standing lines are in Now (D59 carried them). Launch (`wave` skill, Plan and launch, step 5 on).
-5. Triage (the scan): an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083; the brainstorm ideas of 9ec13bcf (four, untriaged).
-6. Done 2026-12-21: ADR 0085's P1a and stage 1 outcomes (d6ceccbe).
-7. Board follow-ups to file at the close: `verify-task.ps1` makes `<wt>-verify/out/verify/logs` before its worktree step and then refuses that folder (T535's report); the Flights page in `tools/android-a11y.py` (T530).
+1. **Paused for a restart** (the owner, 2026-12-21: "Lets not start any new work so we can restart soon"): no new agents until the restart; the running T535 runner and T531 implementer finish, then this stream is rewritten.
+2. **Narrow verification before the next verify** (proposal, critic, ADR): verify only the task's own steps (its Done when frames and outputs) plus `check`, not whole sweep parts; a red in a step the change does not reach does not block a merge. The owner, 2026-12-21: "Yes, regressions at the wave close are fine." Why: T530's verify took about 12 h of reruns of features-sky for one Flights row.
+3. Triage (the scan): an ADR prediction dated 2026-12-01 still has no Outcome; ADR 0064's last prediction is due an outcome and a pointer to 0083; the brainstorm ideas of 9ec13bcf (four, untriaged).
+4. Board follow-ups to file at the close: `verify-task.ps1` makes `<wt>-verify/out/verify/logs` before its worktree step and then refuses that folder (T535's report); the Flights page in `tools/android-a11y.py` (T530).
