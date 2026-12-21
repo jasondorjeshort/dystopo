@@ -14301,7 +14301,7 @@ def flights_distance(dev, out, errors):
 # the hops north of it, 33 km apart (past the 50 km distance from the first answered centre by the third), within 3 s.
 VL_FIX = PARADISE
 VL_POINT = (46.8529, -121.7604)
-VL_HOPS = ((47.15, -121.76), (47.45, -121.76), (47.75, -121.76), (46.8529, -121.7604))
+VL_HOPS = ((47.05, -121.76), (47.25, -121.76), (47.45, -121.76), (47.75, -121.76))  # the last 100 km north: past the rule's 50 km
 VL_REASON = "Satellites show only at your location: they are the ones your phone hears."  # HorizonPlace.HERE_ONLY
 VL_AS_OF = re.compile(r"Flights as of \d\d:\d\d UTC[+-]\d+(:\d\d)?")
 
@@ -14393,6 +14393,8 @@ def view_location_step(dev, args):
             if view != "horizon":
                 srv.call("POST", f"/horizon/switch?to={view}", timeout=60)
             v = answered()
+            if view == "panorama":
+                wait_panorama_ready(dev, dev.nodes())  # the skyline drawn before the frame
             time.sleep(3)
             line = on_screen()
             _, r = srv.call("GET", route)
@@ -14407,9 +14409,18 @@ def view_location_step(dev, args):
         out["viewlocation"] = {k: vl().get(k) for k in ("source", "height", "fix", "layersOff", "flights", "placeLine")}
         # The prediction: four centre changes within 3 s make one feed request (the rule's settle and floor).
         srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
-        time.sleep(12)  # past the floor after the last request
+        # Just after a poll, then past the 10 s floor and before the 20 s interval: the hops' one poll is the distance's.
+        _, a = srv.call("GET", "/aircraft")
+        last = max([e.get("atMs") or 0 for e in (a or {}).get("pollLog") or []] or [0])
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            time.sleep(0.5)
+            _, a = srv.call("GET", "/aircraft")
+            if max([e.get("atMs") or 0 for e in (a or {}).get("pollLog") or []] or [0]) > last:
+                break
+        time.sleep(10.5)
         _, a0 = srv.call("GET", "/aircraft")
-        r0 = (a0 or {}).get("requests")
+        r0, p0 = (a0 or {}).get("requests"), (a0 or {}).get("polls")  # requests: the live feed's; polls: every poll the rule made, a replay's too
         h0t = time.time()
         for lat, lon in VL_HOPS:
             srv.call("POST", f"/viewlocation?source=at&lat={lat}&lon={lon}&radius=0")
@@ -14417,9 +14428,15 @@ def view_location_step(dev, args):
         out["hopsS"] = round(time.time() - h0t, 1)
         time.sleep(16)  # inside one 20 s interval from the first hop
         _, a1 = srv.call("GET", "/aircraft")
-        out["prediction"] = {"requestsBefore": r0, "requestsAfter": (a1 or {}).get("requests"), "polls": (a1 or {}).get("polls"), "hops": len(VL_HOPS)}
-        if r0 is not None and (a1 or {}).get("requests") is not None and a1["requests"] - r0 > 1:
-            errors.append(f"four centre changes made {a1['requests'] - r0} requests, not one")
+        p1 = (a1 or {}).get("polls")
+        made = [e for e in (a1 or {}).get("pollLog") or [] if (e.get("atMs") or 0) >= h0t * 1000 - 1000]
+        out["prediction"] = {"requestsBefore": r0, "requestsAfter": (a1 or {}).get("requests"), "pollsBefore": p0, "pollsAfter": p1,
+                             "hops": len(VL_HOPS), "made": made}
+        if p0 is not None and p1 is not None and p1 - p0 != 1:
+            errors.append(f"four centre changes made {p1 - p0} polls, not one")
+        elif made and (made[-1].get("why") != "distance" or abs((made[-1].get("lat") or 0) - VL_HOPS[-1][0]) > 0.1):
+            errors.append(f"the hops' poll was not the distance's at the last hop: {made[-1]}")
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}")  # back on the summit, named
         # A height at the place: the line says it.
         srv.call("POST", "/viewlocation?height=msl:6000")
         time.sleep(3)
