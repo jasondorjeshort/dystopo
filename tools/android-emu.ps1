@@ -74,6 +74,15 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\android-emu.ps1 -Avd dystopo35-T273 -EmuPort 5574 -Port 8698 -BootOnly -SnapshotSave clean
 #   powershell -ExecutionPolicy Bypass -File tools\android-emu.ps1 -Avd dystopo35-T273 -EmuPort 5574 -Port 8698 -SnapshotLoad clean
+#
+# T558, a hung boot (finding docs/findings/2026-12-21-a-wedged-netsimd-hangs-every-new-emulator.md): a fresh boot with no sign
+# of progress -BootHangSeconds (180) after its start is called hung (one line with the log's last line, the netsim startup
+# count, adb's state and the qemu's private bytes); a hung, timed-out or exited-before-boot emulator is stopped by the lock's
+# PIDs, its lock, guard and ports freed, and booted once more. Before every boot, inside the lock mutex, a leftover netsimd is
+# stopped by the PID in %TEMP%\netsim.ini when nothing else is an emulator; a hung boot whose reset that rule refuses exits 5
+# with one line naming netsimd and the emulators that block it. -Stop waits for the qemu, emulator.exe and the qemu's kill
+# helper, which holds the log 20 s (a boot into a held log exits code 1). -DecideBoot <file> prints these decisions for
+# figures and touches nothing (tools/test_android_emu_boot.py); -TestHangBoot starts the qemu paused, for the forced-hang check.
 param(
     [string]$Avd = 'dystopo35',
     [string]$SystemImage = 'system-images;android-35;google_apis;x86_64',
@@ -171,13 +180,121 @@ param(
     [string[]]$TestAdbSerials = @(),
     [int]$TestHoldSeconds = 0,
     # T410: with it, the cap of this decision (in place of emulators.max), so a test does not depend on the machine's policy.
-    [int]$TestMax = 0
+    [int]$TestMax = 0,
+    # T558, the boot watchdog: a fresh boot is called hung when, this many seconds after the start, the emulator's log has
+    # no "Monitoring duration of emulator setup", adb has never listed the serial as `device`, and the qemu's private bytes
+    # grew less than -BootHangGrowthGB from their first sample. -BootTimeoutMinutes stays the bound otherwise.
+    [int]$BootHangSeconds = 180,
+    [double]$BootHangGrowthGB = 0.3,
+    # T558, for the forced-hang check only: start this boot's qemu paused (-qemu -S), so it never runs the guest. It touches
+    # only this emulator's own process (never netsim.ini, which every emulator of the account reads).
+    [switch]$TestHangBoot,
+    # T558, test mode: print the decision for the figures in this JSON file and exit; no adb, no lock, no process touched
+    # (kind watchdog, netsim or failure; tools/test_android_emu_boot.py drives it).
+    [string]$DecideBoot = ''
 )
 $ErrorActionPreference = 'Stop'
 # T65: progress lines go to the output stream, not the host (Write-Host is the information stream in
 # PowerShell 5.1, which `| Tee-Object`, `| Select-Object` and `> log` in the calling session never see), so a
 # piped or redirected run shows each step as it happens. Functions below that return values never print.
 function Write-Host { Write-Output ($args -join ' ') }
+
+# --- T558: the boot's decisions (finding docs/findings/2026-12-21-a-wedged-netsimd-hangs-every-new-emulator.md) ----------
+# Pure functions of their figures, so -DecideBoot can test them without an emulator.
+$emuImage = '^(qemu-system-[\w.-]+|emulator\d*)(\.exe)?$'
+# The watchdog's verdict for one sample of a fresh boot: hung, progressing (a sign of progress seen) or waiting (no sign yet,
+# before -BootHangSeconds). $privFirstGB/$privNowGB are $null while no qemu was seen (no growth then).
+function Get-BootVerdict([double]$elapsedS, [int]$hangS, [double]$growthGB, [bool]$monitoringLine, [bool]$adbEverDevice, $privFirstGB, $privNowGB) {
+    $grew = if ($null -ne $privFirstGB -and $null -ne $privNowGB) { [double]$privNowGB - [double]$privFirstGB } else { 0.0 }
+    $signs = @()
+    if ($monitoringLine) { $signs += 'the log has "Monitoring duration of emulator setup"' }
+    if ($adbEverDevice) { $signs += 'adb listed it as device' }
+    if ($grew -ge $growthGB) { $signs += ('private bytes grew {0:n1} GB' -f $grew) }
+    if ($signs.Count) { return @{ verdict = 'progressing'; grewGB = [math]::Round($grew, 2); reason = $signs -join '; ' } }
+    if ($elapsedS -lt $hangS) { return @{ verdict = 'waiting'; grewGB = [math]::Round($grew, 2); reason = "no sign of progress yet, $([math]::Round($elapsedS)) s of $hangS" } }
+    @{ verdict = 'hung'; grewGB = [math]::Round($grew, 2); reason = ("no sign of progress {0} s after the start: no ""Monitoring duration of emulator setup"" in the log, adb never listed it as device, private bytes grew {1:n1} GB (under {2} GB)" -f [math]::Round($elapsedS), $grew, $growthGB) }
+}
+# The netsimd rule (T558 (1)): reset (stop the leftover netsimd by its PID), refuse (it runs, but so do emulators, which
+# reach the host and each other through it) or none (nothing to reset, or the PID is not that daemon: left alone).
+# $s: otherLocks [{serial, avd, owner, booting}], adb {serial: state}, emuProcs [{pid, image}], netsimd $null or
+# {pid, path, startedAt, iniWrittenAt}, sdkNetsimd (the SDK's netsimd.exe path).
+function Get-NetsimDecision($s) {
+    $n = $s.netsimd
+    if (-not $n -or -not $n.pid) { return @{ action = 'none'; reason = 'no netsimd runs (no pid in %TEMP%\netsim.ini, or it is gone)'; blockers = @() } }
+    $since = '?'
+    try { $since = ([datetime]$n.startedAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss') } catch { }
+    $who = "netsimd pid $($n.pid) (started $since)"
+    if (-not $n.path -or "$($n.path)".ToLowerInvariant() -ne "$($s.sdkNetsimd)".ToLowerInvariant()) {
+        return @{ action = 'none'; reason = "pid $($n.pid) in netsim.ini runs '$($n.path)', not the SDK's $($s.sdkNetsimd); left alone"; blockers = @() }
+    }
+    $started = $null; $written = $null
+    try { $started = ([datetime]$n.startedAt).ToUniversalTime(); $written = ([datetime]$n.iniWrittenAt).ToUniversalTime() } catch { }
+    if (-not $started -or -not $written -or $started -gt $written) {
+        return @{ action = 'none'; reason = "pid $($n.pid) started after netsim.ini was written (or a time is missing): not the daemon the ini names; left alone"; blockers = @() }
+    }
+    $blockers = @()
+    foreach ($l in @($s.otherLocks | Where-Object { $_ })) { $blockers += "$($l.serial) ($($l.avd), owner $($l.owner)$(if ($l.booting) { ', booting' }))" }
+    $locked = @($s.otherLocks | Where-Object { $_ } | ForEach-Object { "$($_.serial)" })
+    if ($s.adb) {
+        foreach ($p in $s.adb.PSObject.Properties) {
+            if ($p.Name -match '^emulator-\d+$' -and $locked -notcontains $p.Name) { $blockers += "$($p.Name) (adb: $($p.Value))" }
+        }
+    }
+    foreach ($e in @($s.emuProcs | Where-Object { $_ })) { $blockers += "pid $($e.pid) ($($e.image))" }
+    if ($blockers.Count) {
+        return @{ action = 'refuse'; blockers = $blockers
+            reason = "$who not reset: emulators run ($($blockers -join '; ')); drain them, then the next boot resets it" }
+    }
+    @{ action = 'reset'; blockers = @(); reason = "$who and no emulator runs: stopping it by its PID" }
+}
+# What a failed fresh boot does next (T558 (3)): $kind hung, timeout or exited; $attempt 1 or 2; $netsim the rule's action
+# now. A hung boot whose netsimd reset is refused exits 5 at once with the rule's line (a retry would meet the same daemon);
+# a first failure otherwise retries once; a second exits 5 when hung, else throws (exit 1).
+function Get-AfterFailure([string]$kind, [int]$attempt, [string]$netsim) {
+    if ($kind -eq 'hung' -and $netsim -eq 'refuse') { return @{ next = 'exit'; code = 5 } }
+    if ($attempt -lt 2) { return @{ next = 'retry'; code = 0 } }
+    if ($kind -eq 'hung') { return @{ next = 'exit'; code = 5 } }
+    @{ next = 'fail'; code = 1 }
+}
+# Which processes a failed boot stops: the lock's qemu and emulator.exe PIDs, each only while it still runs an emulator
+# image; when the lock recorded none, the emulator images in the boot's own process tree. $images: {pid: image now ('' gone)}.
+function Get-StopPlan($lockPid, $lockEmulatorPid, $images, $tree) {
+    $stop = @(); $left = @()
+    $img = { param($id) $v = $images."$id"; if ($null -eq $v) { '' } else { "$v" } }
+    $recorded = @(@($lockPid, $lockEmulatorPid) | Where-Object { $_ -and [int]$_ -gt 0 })
+    if ($recorded.Count) {
+        foreach ($id in $recorded) {
+            $i = & $img $id
+            if ($i -match $emuImage) { $stop += [pscustomobject]@{ pid = [int]$id; image = $i } }
+            else { $left += [pscustomobject]@{ pid = [int]$id; why = $(if ($i) { "now runs $i" } else { 'gone' }) } }
+        }
+    } else {
+        foreach ($t in @($tree | Where-Object { $_ })) {
+            if ("$($t.image)" -match $emuImage) { $stop += [pscustomobject]@{ pid = [int]$t.pid; image = "$($t.image)" } }
+            else { $left += [pscustomobject]@{ pid = [int]$t.pid; why = "$($t.image) is not an emulator image" } }
+        }
+    }
+    # The qemu first: emulator.exe waits on it.
+    $stop = @($stop | Sort-Object { if ($_.image -match '^qemu') { 0 } else { 1 } })
+    @{ stop = $stop; left = $left; source = $(if ($recorded.Count) { 'lock' } else { 'tree' }) }
+}
+if ($DecideBoot) {
+    $in = Get-Content -Raw -LiteralPath $DecideBoot | ConvertFrom-Json
+    $out = switch ($in.kind) {
+        'watchdog' {
+            Get-BootVerdict ([double]$in.elapsedS) $(if ($null -ne $in.hangS) { [int]$in.hangS } else { $BootHangSeconds }) $(if ($null -ne $in.growthGB) { [double]$in.growthGB } else { $BootHangGrowthGB }) ([bool]$in.monitoringLine) ([bool]$in.adbEverDevice) $in.privFirstGB $in.privNowGB
+        }
+        'netsim' { Get-NetsimDecision $in }
+        'failure' {
+            $plan = Get-StopPlan $in.lock.pid $in.lock.emulatorPid $in.images @($in.tree)
+            $next = Get-AfterFailure "$($in.failure)" ([int]$in.attempt) "$($in.netsim)"
+            @{ stop = @($plan.stop | ForEach-Object { $_.pid }); left = @($plan.left | ForEach-Object { $_.pid }); source = $plan.source; next = $next.next; code = $next.code }
+        }
+        default { throw "-DecideBoot: kind is watchdog, netsim or failure (got '$($in.kind)')" }
+    }
+    [pscustomobject]$out | ConvertTo-Json -Compress -Depth 4
+    exit 0
+}
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:USERPROFILE 'Android\sdk' }
 $env:ANDROID_HOME = $sdk
@@ -193,6 +310,7 @@ if ($SlotDecisionOnly -and ($Stop -or $Forward -or $NoEmulator -or $SnapshotLoad
     throw '-SlotDecisionOnly takes -Avd and -EmuPort, and not -Stop, -Forward, -NoEmulator or a snapshot'
 }
 if ($WaitForSlot -lt 0) { throw "-WaitForSlot is minutes, 0 or more (got $WaitForSlot)" }
+if ($TestHangBoot -and ($NoEmulator -or $Stop -or $Forward -or $SnapshotLoad -or $SlotDecisionOnly)) { throw '-TestHangBoot goes with a boot of an emulator, not with -NoEmulator, -Stop, -Forward, -SnapshotLoad or -SlotDecisionOnly' }
 foreach ($n in @($SnapshotSave, $SnapshotLoad | Where-Object { $_ })) { if ($n -notmatch '^[\w.-]+$') { throw "a snapshot name is letters, digits, '.', '_' or '-' (got '$n')" } }
 if (($SnapshotSave -or $SnapshotLoad) -and ($NoEmulator -or $Stop -or $Forward)) { throw '-SnapshotSave and -SnapshotLoad go with an emulator, not with -NoEmulator, -Stop or -Forward' }
 if ($Fix -notmatch '^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*(?:,\s*(-?\d{1,4}(?:\.\d+)?)\s*)?$' -or
@@ -326,7 +444,6 @@ function Connect-DebugServer {
 # holders; at the time limit the refusal is today's, naming the holders and the wait.
 $ticketGraceS = 120
 $slotPollS = 3
-$emuImage = '^(qemu-system-[\w.-]+|emulator\d*)(\.exe)?$'
 # T231: freeFloorGB and bootCostGB (defaults 4 and 5; the reasoning is in docs/reference/android-emulator.md, The
 # emulator cap); privateLimitGB, when the block has it, is the guard's backstop (T492: none by default, so the guard
 # scales it to the PC's RAM); -PrivateLimitGB, -FreeFloorGB and -BootCostGB override them for one boot.
@@ -499,6 +616,11 @@ function Get-EmulatorLock([string]$serial, [string]$avd, [switch]$Adopt, [switch
         Write-Host "lock $file (owner $script:emuLockOwner; $count$waitedNote)"
         $script:emuLock = $file
         Remove-MyTicket # T375: the ticket ends when the lock is written
+        # T558 (1): under the same mutex and after the own lock is written, so no other boot can start between the check
+        # and the stop: a leftover netsimd is stopped only when nothing else is an emulator.
+        if (-not $Adopt -and -not $SlotDecisionOnly) {
+            try { Invoke-NetsimRule $serial } catch { Write-Warning "netsimd rule not applied: $_" }
+        }
     } finally {
         if ($held) { $mutex.ReleaseMutex() }
         $mutex.Dispose()
@@ -533,6 +655,85 @@ function Update-EmulatorLockPid([string]$file, [int]$consolePort) {
     Write-EmuLock $file $h
     Write-Host "lock: qemu pid $qemu$(if ($emuPid) { ", emulator.exe pid $emuPid" })"
     $script:emuLockPid = $qemu
+}
+# T558 (1): the netsimd rule's figures, read now. One netsimd serves every emulator of the account; it writes its PID to
+# %TEMP%\netsim.ini, which the emulators read to find it. Emulators are found by image only to count them, never to stop them.
+$script:sdkNetsimd = Join-Path $sdk 'emulator\netsimd.exe'
+function Get-NetsimIni {
+    $ini = Join-Path $env:TEMP 'netsim.ini'
+    $f = Get-Item -LiteralPath $ini -ErrorAction SilentlyContinue
+    if (-not $f) { return $null }
+    $id = 0
+    foreach ($line in @(Get-Content -LiteralPath $ini -ErrorAction SilentlyContinue)) { if ($line -match '^\s*pid\s*[=:]\s*(\d+)') { $id = [int]$Matches[1] } }
+    @{ pid = $id; writtenAt = $f.LastWriteTimeUtc; file = $ini }
+}
+function Get-NetsimState([string]$ownSerial) {
+    $ini = Get-NetsimIni
+    $n = $null
+    if ($ini -and $ini.pid) {
+        $p = Get-Process -Id $ini.pid -ErrorAction SilentlyContinue
+        if ($p) {
+            $path = ''; $start = $null
+            try { $path = $p.Path } catch { }
+            try { $start = $p.StartTime.ToUniversalTime().ToString('o') } catch { }
+            $n = [pscustomobject]@{ pid = $ini.pid; path = $path; startedAt = $start; iniWrittenAt = $ini.writtenAt.ToString('o') }
+        }
+    }
+    $others = @(Get-EmuLocks (Get-EmuPolicy).Dir | Where-Object { $_.Live -and $_.Lock.serial -ne $ownSerial } |
+        ForEach-Object { [pscustomobject]@{ serial = "$($_.Lock.serial)"; avd = "$($_.Lock.avd)"; owner = "$($_.Lock.owner)"; booting = (-not $_.Lock.pid) } })
+    $adbMap = [ordered]@{}
+    foreach ($kv in (Get-AdbDevices).GetEnumerator()) { if ($kv.Key -match '^emulator-\d+$') { $adbMap[$kv.Key] = $kv.Value } }
+    $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { "$($_.ProcessName).exe" -match $emuImage } |
+        ForEach-Object { [pscustomobject]@{ pid = $_.Id; image = "$($_.ProcessName).exe" } })
+    [pscustomobject]@{ otherLocks = $others; adb = [pscustomobject]$adbMap; emuProcs = $procs; netsimd = $n; sdkNetsimd = $script:sdkNetsimd }
+}
+# Called inside the lock mutex before a boot: stops a leftover netsimd by the PID in netsim.ini when the rule allows it, after
+# checking that PID runs the SDK's netsimd.exe and started before the ini was written. Prints a line only when a netsimd runs.
+function Invoke-NetsimRule([string]$ownSerial) {
+    $st = Get-NetsimState $ownSerial
+    $d = Get-NetsimDecision $st
+    $script:netsimDecision = $d
+    if (-not $st.netsimd) { return }
+    if ($d.action -ne 'reset') { Write-Host "netsimd: $($d.reason)"; return }
+    $id = [int]$st.netsimd.pid
+    $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if (-not $p -or "$($p.Path)".ToLowerInvariant() -ne $script:sdkNetsimd.ToLowerInvariant()) { Write-Host "netsimd: pid $id changed before the stop; left alone"; return }
+    Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Process -Id $id -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    $gone = -not (Get-Process -Id $id -ErrorAction SilentlyContinue)
+    Write-Host "netsimd reset: $($d.reason); $(if ($gone) { 'it is gone, and this boot starts a fresh one' } else { "pid $id still runs after 10 s" })"
+}
+# T558 (4): the emulator's log is opened by cmd's redirect (Start-Detached), and every process of the emulator inherits that
+# handle. On `adb emu kill` the qemu starts `emulator -kill <qemu pid> -sleep 20` through cmd, which holds the log for its 20 s
+# after the qemu is gone: a boot of the same AVD started then fails in cmd's redirect ("being used by another process") and
+# exits code 1 in under 2 s (measured 2026-12-21). This waits for the log to open, naming the holders it can see.
+function Test-LogFree([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    try { $fs = [IO.File]::Open($path, 'Open', 'Write', 'Read'); $fs.Close(); $true } catch { $false }
+}
+function Wait-LogFree([string]$path, [int]$seconds = 40) {
+    $t = Get-Date
+    if (Test-LogFree $path) { return }
+    while (-not (Test-LogFree $path) -and ((Get-Date) - $t).TotalSeconds -lt $seconds) { Start-Sleep -Milliseconds 500 }
+    $waited = [math]::Round(((Get-Date) - $t).TotalSeconds, 1)
+    if (-not (Test-LogFree $path)) { throw "the emulator log $path is still open in another process after $waited s (an emulator of $Avd still shutting down, or its kill helper); not booting into it" }
+    Write-Host "log $path free after $waited s (the last emulator's kill helper held it)"
+}
+# The processes under $rootId (children by parent PID, created after their parent and after $since), for a boot's own tree.
+function Get-ProcTree([int]$rootId, [datetime]$since) {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $found = @(); $queue = @($rootId)
+    while ($queue.Count) {
+        $p = $queue[0]; $queue = @($queue | Select-Object -Skip 1)
+        $parent = $all | Where-Object { $_.ProcessId -eq $p } | Select-Object -First 1
+        foreach ($c in @($all | Where-Object { $_.ParentProcessId -eq $p -and $_.ProcessId -ne $p })) {
+            if (($parent -and $c.CreationDate -lt $parent.CreationDate) -or $c.CreationDate -lt $since) { continue } # a reused parent PID
+            $found += [pscustomobject]@{ pid = [int]$c.ProcessId; image = "$($c.Name)" }
+            $queue += [int]$c.ProcessId
+        }
+    }
+    $found
 }
 function Remove-EmulatorLock([string]$serial, [string]$avd) {
     $pol = Get-EmuPolicy
@@ -684,12 +885,43 @@ if ($Stop) {
         Write-Host "AVD $Avd is not running"
     } else {
         $script:serial = $s
+        # T558 (4): the lock's qemu and emulator.exe PIDs, read before the kill, each only while it runs an emulator image.
+        $mine = @(Get-EmuLocks (Get-EmuPolicy).Dir | Where-Object { $_.Lock -and $_.Lock.avd -eq $Avd -and $_.Lock.serial -eq $s }) | Select-Object -First 1
+        $pids = @(if ($mine) { @($mine.Lock.pid, $mine.Lock.emulatorPid) | Where-Object { $_ -and (Get-ProcImage ([int]$_)) -match $emuImage } | ForEach-Object { [int]$_ } })
+        $qemuStart = $null
+        if ($mine -and $mine.Lock.pid) { try { $qemuStart = (Get-Process -Id ([int]$mine.Lock.pid) -ErrorAction Stop).StartTime } catch { } }
+        $stopLog = if ($mine -and $mine.Lock.checkout) { Join-Path $mine.Lock.checkout "out\emulator-$Avd.log" } else { Join-Path $repoRoot "out\emulator-$Avd.log" }
         foreach ($f in @(Get-Forwards | Where-Object { $_.Serial -eq $s })) { Adb forward --remove "tcp:$($f.Port)" | Out-Null }
         Write-Host "stopping $s ($Avd)"
+        $t0 = Get-Date
         Adb emu kill | Out-Null
         $deadline = (Get-Date).AddSeconds(60)
         while ((Get-AdbDevices).ContainsKey($s) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
         if ((Get-AdbDevices).ContainsKey($s)) { Write-Warning "$s still listed by adb after 60 s" } else { Write-Host "$s stopped" }
+        # Then the processes, not only adb: the qemu and emulator.exe, and the qemu's kill helper (`emulator -kill <qemu pid>
+        # -sleep 20` under a cmd, children of the qemu by parent PID), which holds the emulator's log for 20 s.
+        $helpers = @()
+        if ($pids.Count) {
+            $deadline = (Get-Date).AddSeconds(60)
+            while (@($pids | Where-Object { (Get-ProcImage $_) -match $emuImage }).Count -and (Get-Date) -lt $deadline) {
+                if ($qemuStart) { $helpers = @($helpers + @(Get-ProcTree $pids[0] $qemuStart) | Sort-Object pid -Unique) }
+                Start-Sleep -Milliseconds 500
+            }
+            $still = @($pids | Where-Object { (Get-ProcImage $_) -match $emuImage })
+            if ($still.Count) { Write-Warning "pid(s) $($still -join ', ') of $s still run 60 s after the kill" }
+            else { Write-Host ("pids $($pids -join ', ') of $s gone {0:n1} s after the kill" -f ((Get-Date) - $t0).TotalSeconds) }
+        }
+        if ($qemuStart) { $helpers = @($helpers + @(Get-ProcTree $pids[0] $qemuStart) | Sort-Object pid -Unique) }
+        $live = @($helpers | Where-Object { Get-Process -Id $_.pid -ErrorAction SilentlyContinue })
+        if ($live.Count) {
+            $deadline = (Get-Date).AddSeconds(40)
+            while (@($live | Where-Object { Get-Process -Id $_.pid -ErrorAction SilentlyContinue }).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            $left = @($live | Where-Object { Get-Process -Id $_.pid -ErrorAction SilentlyContinue })
+            $desc = ($live | ForEach-Object { "$($_.pid) $($_.image)" }) -join ', '
+            if ($left.Count) { Write-Warning "the qemu's kill helper ($desc) still runs 40 s on" }
+            else { Write-Host ("the qemu's kill helper ($desc) ended {0:n1} s after the kill" -f ((Get-Date) - $t0).TotalSeconds) }
+        }
+        Write-Host "log $stopLog $(if (Test-LogFree $stopLog) { 'free' } else { 'still open in another process' })"
     }
     Remove-EmulatorLock $s $Avd # T190: the lock goes with the emulator (a lock whose emulator still runs is kept)
     if (-not $s -or -not (Get-AdbDevices).ContainsKey($s)) { foreach ($g in $guards) { Stop-EmulatorGuard $g } }
@@ -819,6 +1051,90 @@ if (-not $NoEmulator -and -not (Test-Path (Join-Path $env:ANDROID_AVD_HOME "$Avd
     Set-Content -Encoding ascii $config $lines
 }
 
+# T558: one boot: RAM, the lock (and the netsimd rule inside its mutex), the log free, the emulator, its guard. Returns the
+# cmd process Start-Detached starts in $script:bootProc (its lines are output, T65, so it returns nothing). Used by the first
+# boot and by the retry after a failed one.
+function Start-EmuBoot {
+    Wait-EmuRam $script:serial $Avd # T231: waits for RAM outside the mutex; Get-EmulatorLock reads it again inside
+    Wait-EmulatorLock $script:serial $Avd # T190: refuses past the cap, naming the holders (T375: after -WaitForSlot's wait)
+    Wait-LogFree $log # T558 (4)
+    Write-Host ("starting emulator " + ($emuArgs -join ' ') + "  (log: $log)")
+    $script:bootProc = Start-Detached $emulator $emuArgs $log
+    $script:emuLockPid = $null
+    $script:bootStartedAt = Get-Date
+    Reset-BootWatch
+    Start-EmulatorGuard $script:emuLock $script:serial $Avd # T231
+}
+# T558 (2): the watchdog's figures for the boot under way. Reset by each boot.
+function Reset-BootWatch {
+    $script:watch = @{ privFirst = $null; privNow = $null; everDevice = $false; monitoringAt = $null; deviceAt = $null; adbState = 'not listed' }
+}
+function Read-BootWatch([string]$logPath) {
+    $w = $script:watch
+    $el = ((Get-Date) - $script:bootStartedAt).TotalSeconds
+    if ($script:emuLockPid) {
+        $q = Get-Process -Id $script:emuLockPid -ErrorAction SilentlyContinue
+        if ($q -and "$($q.ProcessName).exe" -match $emuImage) {
+            $gb = [double]$q.PrivateMemorySize64 / 1GB
+            if ($null -eq $w.privFirst) { $w.privFirst = $gb }
+            $w.privNow = $gb
+        }
+    }
+    $state = (Get-AdbDevices)[$script:serial]
+    $w.adbState = if ($state) { $state } else { 'not listed' }
+    if ($state -eq 'device' -and -not $w.everDevice) { $w.everDevice = $true; $w.deviceAt = $el }
+    # The emulator's own lines reach the log in chunks (its stdout is a file): on 2026-12-21 the Monitoring line arrived with
+    # "Boot completed", 24 s in, while the netsim lines, written by their own logger, arrive at once. A late sign, so the
+    # verdict needs all three missing.
+    if (-not $w.monitoringAt -and (Test-Path -LiteralPath $logPath)) {
+        if (Select-String -LiteralPath $logPath -SimpleMatch 'Monitoring duration of emulator setup' -Quiet -ErrorAction SilentlyContinue) { $w.monitoringAt = $el }
+    }
+    Get-BootVerdict $el $BootHangSeconds $BootHangGrowthGB ([bool]$w.monitoringAt) $w.everDevice $w.privFirst $w.privNow
+}
+# The verdict line's figures: the log's last line (not the indented netsim Args dump), the netsim startup count, adb, private.
+function Format-BootFigures([string]$logPath) {
+    $w = $script:watch
+    $lines = @(if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath -ErrorAction SilentlyContinue })
+    $last = @($lines | Where-Object { $_ -match '^\S' -and $_.Trim() -notmatch '^[{}\[\]()]+,?$' }) | Select-Object -Last 1
+    $starts = @($lines | Where-Object { $_ -match 'netsim startup' }).Count
+    $priv = if ($null -ne $w.privNow) { '{0:n1} GB (first {1:n1} GB)' -f $w.privNow, $w.privFirst } else { 'not read (no qemu seen)' }
+    "log's last line '$(if ($last) { $last.Trim() } else { '' })'; $starts 'netsim startup'; adb $($script:serial): $($w.adbState); private $priv"
+}
+# T558 (3): stops this script's own failed boot: the lock's qemu and emulator.exe by PID after checking their image (the boot's
+# own process tree when the lock recorded none), frees the lock and the guard, and waits for the console ports. Never by name.
+function Stop-OwnBoot($bootProc) {
+    $l = $null
+    if ($script:emuLock -and (Test-Path -LiteralPath $script:emuLock)) { try { $l = Get-Content -Raw -LiteralPath $script:emuLock | ConvertFrom-Json } catch { } }
+    if ($l -and ($l.serial -ne $script:serial -or $l.avd -ne $Avd)) { $l = $null } # not this boot's lock: never act on it
+    $images = @{}
+    foreach ($id in @($l.pid, $l.emulatorPid | Where-Object { $_ })) { $images["$id"] = Get-ProcImage ([int]$id) }
+    $tree = @(if ($bootProc) { Get-ProcTree $bootProc.Id $script:bootStartedAt.AddSeconds(-1) })
+    $plan = Get-StopPlan $(if ($l) { $l.pid }) $(if ($l) { $l.emulatorPid }) ([pscustomobject]$images) $tree
+    foreach ($x in $plan.stop) {
+        if ((Get-ProcImage $x.pid) -notmatch $emuImage) { continue } # checked again just before the stop
+        Stop-Process -Id $x.pid -Force -ErrorAction SilentlyContinue
+    }
+    $deadline = (Get-Date).AddSeconds(20)
+    while (@($plan.stop | Where-Object { (Get-ProcImage $_.pid) -match $emuImage }).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    $still = @($plan.stop | Where-Object { (Get-ProcImage $_.pid) -match $emuImage })
+    $what = if ($plan.stop.Count) { ($plan.stop | ForEach-Object { "$($_.pid) $($_.image)" }) -join ', ' } else { 'none running' }
+    Write-Host "stopped the boot's own processes by PID (from the $($plan.source)): $what$(if ($still.Count) { "; still running: $($still.pid -join ', ')" } else { '; gone' })"
+    $guard = if ($l -and $l.guardPid) { $l.guardPid } else { $script:guardPid }
+    if ($script:emuLock -and (Test-Path -LiteralPath $script:emuLock)) {
+        $now = $null; try { $now = Get-Content -Raw -LiteralPath $script:emuLock | ConvertFrom-Json } catch { }
+        if (-not $now -or ($now.serial -eq $script:serial -and $now.avd -eq $Avd)) { Remove-Item -LiteralPath $script:emuLock -Force -ErrorAction SilentlyContinue; Write-Host "lock $script:emuLock freed" }
+    }
+    if ($guard) { Stop-EmulatorGuard $guard }
+    $port = [int]($script:serial -replace 'emulator-', '')
+    $t = Get-Date
+    # adb too: a serial it still lists (offline) would count as an emulator without a lock at the retry's cap check, and
+    # block the netsimd rule.
+    while ((-not (Test-PortFree $port) -or (Get-AdbDevices).ContainsKey($script:serial)) -and ((Get-Date) - $t).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 500 }
+    $listed = (Get-AdbDevices)[$script:serial]
+    if ((Test-PortFree $port) -and -not $listed) { Write-Host ("console ports $port/$($port + 1) free and $($script:serial) gone from adb {0:n1} s after the stop" -f ((Get-Date) - $t).TotalSeconds) }
+    else { Write-Warning "30 s after the stop: console ports $port/$($port + 1) $(if (Test-PortFree $port) { 'free' } else { 'still held' }), adb $(if ($listed) { "lists $($script:serial) ($listed)" } else { 'lists nothing' })" }
+}
+
 # 2. Choose the device, and boot unless this AVD is already running.
 $proc = $null
 if ($NoEmulator) {
@@ -882,11 +1198,10 @@ if ($NoEmulator) {
         if ($NetSpeed) { $emuArgs += @('-netspeed', $NetSpeed) }
         if ($NetDelay) { $emuArgs += @('-netdelay', $NetDelay) }
         foreach ($f in @($Feature | ForEach-Object { $_ -split ',' } | Where-Object { $_ })) { $emuArgs += @('-feature', $f) }
-        Wait-EmuRam $script:serial $Avd # T231: waits for RAM outside the mutex; Get-EmulatorLock reads it again inside
-        Wait-EmulatorLock $script:serial $Avd # T190: refuses past the cap, naming the holders (T375: after -WaitForSlot's wait)
-        Write-Host ("starting emulator " + ($emuArgs -join ' ') + "  (log: $log)")
-        $proc = Start-Detached $emulator $emuArgs $log
-        Start-EmulatorGuard $script:emuLock $script:serial $Avd # T231
+        # T558: the forced-hang seam: this one qemu starts paused and never runs the guest (its own process only).
+        if ($TestHangBoot) { $emuArgs += @('-qemu', '-S'); Write-Host 'TestHangBoot: this qemu starts paused (-qemu -S), so the boot watchdog must call it hung' }
+        Start-EmuBoot
+        $proc = $script:bootProc
     }
 }
 if (-not $proc -and -not $NoEmulator) {
@@ -917,35 +1232,73 @@ if ($SnapshotLoad) {
 }
 $reloads = 0
 $lastLoad = Get-Date
+$attempt = 1
 Write-Host 'waiting for sys.boot_completed'
 while ($true) {
-    $booted = (Adb shell getprop sys.boot_completed) -join ''
-    if ($booted.Trim() -eq '1') { break }
-    if ($script:loaded -and ((Get-Date) - $lastLoad).TotalSeconds -gt 15) {
-        # T273: adb offline after a load (a pitfall the research names). Measured here: offline for minutes, and an
-        # adb reconnect did not bring it back; the same load again did, within 2 s. So the load again, twice at most,
-        # then one adb reconnect.
-        if ($reloads -lt 2) {
-            $reloads++
-            Write-Host "adb: $script:serial not back 15 s after the load ($(((Get-AdbDevices)[$script:serial]))); loading '$SnapshotLoad' again ($reloads of 2)"
-            $r = Invoke-EmuSnapshot 'load' $SnapshotLoad
-            if (-not $r.Ok) { Write-Host "snapshot load KO on the retry: $($r.Reply)"; exit 3 }
-        } elseif ($reloads -eq 2) {
-            $reloads++
-            Write-Host "adb: $script:serial not back after two loads; adb reconnect"
-            Native $adb -s $script:serial reconnect | Out-Null
+    # T558: a fresh boot ($proc) ends this pass as booted, or as a failure: hung (the watchdog), timeout or exited.
+    $failure = ''; $failText = ''
+    while ($true) {
+        $booted = (Adb shell getprop sys.boot_completed) -join ''
+        if ($booted.Trim() -eq '1') { break }
+        if ($script:loaded -and ((Get-Date) - $lastLoad).TotalSeconds -gt 15) {
+            # T273: adb offline after a load (a pitfall the research names). Measured here: offline for minutes, and an
+            # adb reconnect did not bring it back; the same load again did, within 2 s. So the load again, twice at most,
+            # then one adb reconnect.
+            if ($reloads -lt 2) {
+                $reloads++
+                Write-Host "adb: $script:serial not back 15 s after the load ($(((Get-AdbDevices)[$script:serial]))); loading '$SnapshotLoad' again ($reloads of 2)"
+                $r = Invoke-EmuSnapshot 'load' $SnapshotLoad
+                if (-not $r.Ok) { Write-Host "snapshot load KO on the retry: $($r.Reply)"; exit 3 }
+            } elseif ($reloads -eq 2) {
+                $reloads++
+                Write-Host "adb: $script:serial not back after two loads; adb reconnect"
+                Native $adb -s $script:serial reconnect | Out-Null
+            }
+            $lastLoad = Get-Date
         }
-        $lastLoad = Get-Date
+        if ($proc -and -not $script:emuLockPid) { Update-EmulatorLockPid $script:emuLock ([int]($script:serial -replace 'emulator-', '')) }
+        if ($proc -and $proc.HasExited) {
+            $tail = if (Test-Path $log) { (Get-Content $log -Tail 10) -join "`n" } else { '' }
+            # T231: a guard that stopped it says why in its log's last lines.
+            $guardSays = if ($script:guardLog -and (Test-Path $script:guardLog)) { @(Get-Content $script:guardLog -Tail 2 | Where-Object { $_ -match "guard pid $($script:guardPid)\b" }) -join "`n" } else { '' }
+            $failure = 'exited'; $failText = "emulator exited (code $($proc.ExitCode)) before booting.$(if ($guardSays) { " Its guard:`n$guardSays`n" }) Log tail:`n$tail"
+            break
+        }
+        if ($proc) {
+            $v = Read-BootWatch $log # T558 (2)
+            if ($v.verdict -eq 'hung') {
+                $failure = 'hung'; $failText = "boot hung: $script:serial ($Avd): $($v.reason); $(Format-BootFigures $log)"
+                break
+            }
+        }
+        if ((Get-Date) -gt $deadline) {
+            if (-not $proc) { throw "emulator did not boot within $BootTimeoutMinutes minutes" }
+            $failure = 'timeout'; $failText = "emulator did not boot within $BootTimeoutMinutes minutes; $(Format-BootFigures $log)"
+            break
+        }
+        Start-Sleep -Seconds 5
     }
-    if ($proc -and -not $script:emuLockPid) { Update-EmulatorLockPid $script:emuLock ([int]($script:serial -replace 'emulator-', '')) }
-    if ($proc -and $proc.HasExited) {
-        $tail = if (Test-Path $log) { (Get-Content $log -Tail 10) -join "`n" } else { '' }
-        # T231: a guard that stopped it says why in its log's last lines.
-        $guardSays = if ($script:guardLog -and (Test-Path $script:guardLog)) { @(Get-Content $script:guardLog -Tail 2 | Where-Object { $_ -match "guard pid $($script:guardPid)\b" }) -join "`n" } else { '' }
-        throw "emulator exited (code $($proc.ExitCode)) before booting.$(if ($guardSays) { " Its guard:`n$guardSays`n" }) Log tail:`n$tail"
+    if (-not $failure) { break }
+    # T558 (3): stop the own failed boot by PID, free its lock, guard and ports, then retry once (the netsimd rule runs again
+    # inside the lock's mutex first), or exit.
+    Write-Host $failText
+    Stop-OwnBoot $proc
+    $st = Get-NetsimState $script:serial
+    $nd = Get-NetsimDecision $st
+    $next = Get-AfterFailure $failure $attempt $nd.action
+    if ($next.next -eq 'exit') {
+        # One line for the coordinator: which netsimd, and what blocks its reset (drain those lanes, then boot again).
+        $why = if ($nd.action -eq 'refuse') { "the netsimd reset is not allowed: $($nd.reason)" } else { "netsimd: $($nd.reason)" }
+        Write-Host "boot of $Avd on $script:serial hung (attempt $attempt of 2; exit $($next.code)); $why"
+        exit $next.code
     }
-    if ((Get-Date) -gt $deadline) { throw "emulator did not boot within $BootTimeoutMinutes minutes" }
-    Start-Sleep -Seconds 5
+    if ($next.next -eq 'fail') { throw "$failText (attempt $attempt of 2; the boot's own processes were stopped and its lock freed)" }
+    $attempt++
+    Write-Host "retrying the boot of $Avd on $script:serial (attempt $attempt of 2) after a $failure first boot$(if ($nd.action -eq 'reset') { '; the netsimd rule may reset it under the lock' })"
+    Start-EmuBoot
+    $proc = $script:bootProc
+    $started = Get-Date
+    $deadline = (Get-Date).AddMinutes($BootTimeoutMinutes)
 }
 if (-not $NoEmulator) {
     $name = Get-EmuAvdName $script:serial
@@ -970,7 +1323,12 @@ if ($script:loaded) {
     }
     Write-Host ("sys.boot_completed {0:n1} s after the load ({1} repeat load(s)); guest clock {2:n0} s off the host's at first, {3:n0} s after {4:n0} s" -f $bootS, [math]::Min($reloads, 2), $skew0, $skew, ((Get-Date) - $tc).TotalSeconds)
 } else {
-    Write-Host ("booted after {0:n0} s" -f ((Get-Date) - $started).TotalSeconds)
+    $wd = ''
+    if ($proc -and $script:watch) {
+        $w = $script:watch
+        $wd = " (watchdog: the log's Monitoring line $(if ($w.monitoringAt) { 'at {0:n0} s' -f $w.monitoringAt } else { 'not flushed yet' }), adb device at $(if ($w.deviceAt) { '{0:n0} s' -f $w.deviceAt } else { 'none' }), private $(if ($null -ne $w.privNow) { '{0:n1} GB from {1:n1} GB' -f $w.privNow, $w.privFirst } else { 'not read' })$(if ($attempt -gt 1) { "; attempt $attempt" }))"
+    }
+    Write-Host ("booted after {0:n0} s$wd" -f ((Get-Date) - $started).TotalSeconds)
 }
 Wait-GuestStorage # T273
 # Animations off: faster, and screenshots never catch a transition.
