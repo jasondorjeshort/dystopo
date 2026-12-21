@@ -48,7 +48,9 @@ error matches an entry of tools/sweep-known.json (`--known-file`; {id, part, ste
 [{group, measure: value|spread, min, max}]}, finding, until: a wave}) with its finding in the checkout and `until` not
 before this sweep's wave (`--wave`, else the folder's `-w<n>`, else meta.json `wave`, else tools/startup-judged.json's
 lastClose + 1) reads `state` `known-red` with `known` (the entry, the figures measured); another signature, a missing
-finding or an expired entry stays red with `knownMiss` saying why. The device tour's timing flake (FLAKES): an earlier run
+finding or an expired entry stays red with `knownMiss` saying why. T555: a part stopped at its ceiling stays a tool red,
+and its failed steps (the report's, else its err.log's `[ui]` lines) are matched the same way: `knownInTimeout` when every
+one matched (the sheet names them), else `knownMiss`. The device tour's timing flake (FLAKES): an earlier run
 failed only on timing checks (settled, idle, contours) with each failed view's slowest contour tile at most FLAKE_RATIO
 (1.5) times the budget, and the last run clean: `ok` true with `flaked` (the rule, the views, the ratios), recorded once in
 retries.json. `failed` holds the reds left, `knownRed`, `flaked`, `productRed` and `toolRed` the rest; `verdict` is green,
@@ -687,7 +689,8 @@ def write_sheet(d, summary, channel, render):
         if v.get("flaked"):  # T481
             return f"<td style='color:#b26a00'>flaked: {html.escape(v['flaked'].get('rule', ''))}</td>"
         if not v["ok"] and v.get("kind"):  # T481
-            why = f" ({v['toolReason']})" if v.get("toolReason") else ""
+            known = "".join(f"; {k['step']} known: {k['id']}" for k in v.get("knownInTimeout") or [])  # T555
+            why = f" ({v['toolReason']}{known})" if v.get("toolReason") else ""
             runs = f" ({v['runs']} runs)" if v.get("runs") else ""
             return f"<td>FAIL{runs}, {html.escape(v['kind'])}{html.escape(why)}</td>"
         if v.get("passedOnRetry"):
@@ -1132,6 +1135,36 @@ def known_red(part, entry, entries, wave, repo=REPO):
     return None, why
 
 
+UI_STEP_LINE = re.compile(r"^\[ui\] ([\w-]+): (?:ok|FAILED (.*))$")
+
+
+def timeout_known(d, part, entry, entries, wave, repo=REPO):
+    """T555: a part stopped at its ceiling stays a tool red, but each step that failed before the kill is matched against the
+    known entries: `knownInTimeout` lists the matches when every failed step matched, else `knownMiss` says why not. The
+    steps are the report's, else the err.log's `[ui] <step>: ok|FAILED <error>` lines (a part killed by its PID wrote none)."""
+    r = load_last_json(os.path.join(d, part + ".json"))
+    steps = [(s.get("step"), s.get("ok"), s.get("error")) for s in (r.get("steps") or []) if isinstance(s, dict)] if isinstance(r, dict) else []
+    if not steps:
+        try:
+            with open(os.path.join(d, part + ".err.log"), encoding="utf-8", errors="replace") as f:
+                steps = [(m.group(1), m.group(2) is None, m.group(2)) for m in map(UI_STEP_LINE.match, f.read().splitlines()) if m]
+        except OSError:
+            return
+    entry.pop("knownInTimeout", None)
+    failed = {name: err for name, ok, err in steps if ok is False}  # a step printed twice: its last line
+    matches, misses = [], []
+    for name, err in failed.items():
+        k, why = known_red(part, {"steps": {name: False}, "error": f"{name}: {err}"}, entries, wave, repo)
+        if k:
+            matches.append(k)
+        else:
+            misses.append(why or f"no entry for step {name}")
+    if misses:
+        entry["knownMiss"] = "; ".join(misses)
+    elif matches:
+        entry["knownInTimeout"] = matches
+
+
 # T481: the timing checks of a device tour view (tools/android-check.py): a half-loaded screenshot, a map not idle, a contour
 # tile over its budget. Any other failed check (an assertion, a golden, a count) is never a flake.
 TIMING_CHECKS = ("settled", "idle", "contours")
@@ -1231,6 +1264,8 @@ def judge(d, summary, entries, known_error, wave, repo=REPO):
                 continue
             if why:
                 entry["knownMiss"] = why
+        if code == "timeout" and not known_error:  # T555: the steps it ran still meet the known entries
+            timeout_known(d, name, entry, entries, wave, repo)
         entry["state"] = "red"
         failed.append(name)
         (product if entry["kind"] == "product" else tool).append(name)
