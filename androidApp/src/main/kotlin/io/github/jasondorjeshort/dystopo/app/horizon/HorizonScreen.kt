@@ -395,15 +395,18 @@ fun HorizonScreen() {
     // T325: the effects (the compass, the GNSS hold, Back's ladder, the clock, the status bar's icons, the flights' poller),
     // one call a second view makes too; its tick, read here, reads everything again each second.
     val clock = SkyViewEffects(
-        SkyViewHolds(satellites = layers.satellites, flightsAt = fix?.takeIf { layers.flights }?.let { it.latitude to it.longitude }, skyRange = skyRange), night,
+        // T531 (ADR 0085 stage 1): the flights poll at the resolved view location, the chosen place included.
+        SkyViewHolds(satellites = layers.satellites, flightsAt = ViewLocationHolder.centre(fix)?.takeIf { layers.flights }, skyRange = skyRange), night,
     )
     val tick = clock.tick
     // T317: the point the view describes (the chosen one, else the fix), and the place line saying which.
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429: a coarse or old fix says so
+    // T531: at a chosen point the place, the height when not the ground and "Flights as of" (ViewLocationHolder.line).
+    val place = ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange)) // T429: a coarse or old fix says so
     // T397: a chosen point stands on its top; T408: at the altitude while flying; T415: the skyline and its names swap together.
     // T419: the towns come with the peaks' read, so either layer asks for it; each draws only while its own layer is on.
     val (h, settledNames) = HorizonUi.settle(HorizonUi.horizonFor(point, fix, down), layers.peaks || layers.towns)
+    h?.profile?.let { ViewLocationHolder.noteGround(it.lat, it.lon, it.groundM) } // T531: the ground the view location stands on
     val altM = HorizonUi.altitudeFor(point, fix, down)
     val horizon = h?.profile
     // T546: the water on the horizon's record (worked out after its peaks), drawn again when it lands or a switch changes.

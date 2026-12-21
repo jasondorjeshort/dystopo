@@ -190,14 +190,14 @@ fun PanoramaScreen() {
     val sensor = io.github.jasondorjeshort.dystopo.app.controls.Heading.attitudeAvailable
     val follow = PanoramaSteering.follows(AppSettings.panoramaSteering, sensor)
     val clock = SkyViewEffects(
-        SkyViewHolds(compass = !follow, satellites = layers.satellites, flightsAt = fix?.takeIf { layers.flights }?.let { it.latitude to it.longitude }, skyRange = skyRange), night,
+        SkyViewHolds(compass = !follow, satellites = layers.satellites, flightsAt = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.centre(fix)?.takeIf { layers.flights }, skyRange = skyRange), night,
         back = { if (PanoramaUi.layersOpen) { PanoramaUi.layersOpen = false; true } else PanoramaUi.apply(PanoramaTargets.Back) },
     )
     FollowEffects(follow, clock.started)
     PanoramaOrientation.Hold() // T426: wide when held sideways while the Panorama is up, whatever the rotation lock
     @Suppress("UNUSED_VARIABLE") val tick = clock.tick // read so the view redraws on the clock's tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429: a coarse or old fix says so
+    val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange)) // T429; T531: the place line at a chosen point
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     // T331 (choice (h)): the weak-compass line while the compass reads weak in Follow.

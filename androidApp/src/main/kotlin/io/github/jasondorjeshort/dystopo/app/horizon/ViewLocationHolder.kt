@@ -4,7 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
+import io.github.jasondorjeshort.dystopo.horizon.FixIn
+import io.github.jasondorjeshort.dystopo.horizon.Height
+import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
 import io.github.jasondorjeshort.dystopo.horizon.HorizonPoint
+import io.github.jasondorjeshort.dystopo.horizon.PlaceLine
+import io.github.jasondorjeshort.dystopo.horizon.ViewFix
+import io.github.jasondorjeshort.dystopo.horizon.ViewLocationPlaceLine
+import io.github.jasondorjeshort.dystopo.horizon.ViewLocationResolver
 import io.github.jasondorjeshort.dystopo.horizon.ViewEvent
 import io.github.jasondorjeshort.dystopo.horizon.ViewLocationRule
 import io.github.jasondorjeshort.dystopo.horizon.ViewLocationSource
@@ -22,6 +29,11 @@ import io.github.jasondorjeshort.dystopo.horizon.ViewVia
  *
  * Later sources feed this holder as further `ViewLocationSource` cases, not as new holders: hop history (a stack of `At`), a typed
  * position, a flight, a route scrub (the ideas of 2026-11-20 and 2026-12-01).
+ *
+ * T531 (ADR 0085 stage 1): the holder also keeps the [height] set (the debug route alone in stage 1: no control users see)
+ * and the ground last read at the place ([noteGround]); [resolve] turns them, with the fix and the activity, into the one
+ * [ViewFix] every sky view and its layers stand at (`ViewLocationResolver`, pure); [centre] is the flights' poll centre and
+ * [line] the place line ("At <name>" or "Near <name>" or coordinates, the height, "Flights as of <time> UTC<offset>").
  */
 object ViewLocationHolder {
     /** Where the views look from. */
@@ -51,6 +63,7 @@ object ViewLocationHolder {
     fun set(p: HorizonPoint, via: ViewVia) {
         val fix = Gnss.position()
         source = ViewLocationRule.chosen(p, via, fix?.latitude, fix?.longitude)
+        height = null // T531: a new place starts at its source's default height
         keptAtSearch = io.github.jasondorjeshort.dystopo.app.search.SearchMarker.shows
         changed("set:${via.key}")
     }
@@ -60,6 +73,7 @@ object ViewLocationHolder {
         val next = ViewLocationRule.after(source, event)
         if (next == source) return
         source = next
+        height = null
         changed("release:${event.name.lowercase()}")
     }
 
@@ -67,7 +81,138 @@ object ViewLocationHolder {
     fun setAltitude(altM: Double?) {
         val s = source as? ViewLocationSource.At ?: return
         source = s.copy(point = s.point.copy(altM = altM))
+        height = null // T531: the altitude is the point's default height (AboveSea)
         changed("altitude")
+    }
+
+    // ---- T531: the height, the ground, the resolved view location ----
+
+    /** The height set (`POST /viewlocation?height=`), or null for the source's default (`ViewLocationResolver.defaultHeight`). */
+    var height by objectStateOf<Height?>(null)
+        private set
+
+    /**
+     * Stands the views at [h] ([At] keeps its place; a height set at `Here` makes it an `At` at the fix, ADR 0085 rule 4).
+     * [altM] the altitude it resolves to with the ground known (null: on the ground), carried on the point as the sweep reads
+     * it (`HorizonUi.altitudeFor`). Main thread.
+     */
+    fun setHeight(h: Height?, altM: Double?) {
+        val s = source
+        val at = s as? ViewLocationSource.At ?: Gnss.position()?.let { f -> ViewLocationSource.At(HorizonPoint(f.latitude, f.longitude), ViewVia.DEBUG) } ?: return
+        source = at.copy(point = at.point.copy(altM = altM))
+        height = h
+        changed("height:${h?.key ?: "default"}")
+    }
+
+    /** The ground last read at a place (lat, lon, metres): a sweep's (the Horizon view notes it) or the debug route's read. */
+    @Volatile private var ground: Triple<Double, Double, Double>? = null
+
+    /** Notes the ground [groundM] read at [lat], [lon] (null or NaN: nothing kept). Any thread. */
+    fun noteGround(lat: Double, lon: Double, groundM: Double?) {
+        if (groundM == null || groundM.isNaN()) return
+        ground = Triple(lat, lon, groundM)
+    }
+
+    /** The ground kept within [GROUND_NEAR_M] of [lat], [lon], or null. */
+    fun groundAt(lat: Double, lon: Double): Double? = ground?.takeIf { (gl, go) ->
+        io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(gl, go, lat, lon) <= GROUND_NEAR_M
+    }?.third
+
+    /** A ground read this close to the place (metres) is its ground (a sweep's centre at the place, or the summit rule's top). */
+    const val GROUND_NEAR_M = 100.0
+
+    /** The fix as the resolver reads it (its altitude above sea level, `Gnss.altitudeM`). */
+    fun fixIn(fix: android.location.Location?): FixIn? = fix?.let { FixIn(it.latitude, it.longitude, Gnss.altitudeM(it)) }
+
+    /**
+     * The view location now ([ViewLocationResolver.resolve]): the source and [height], the fix [fix], looking down [down] and
+     * the activity, and the ground [groundM] at the place when the caller holds one (a profile's), else the kept [groundAt].
+     */
+    fun resolve(fix: android.location.Location? = Gnss.position(), down: Boolean = HorizonUi.lookingDown(), groundM: Double? = null): ViewFix? {
+        val s = source
+        val at = (s as? ViewLocationSource.At)?.point
+        val g = groundM ?: (at?.let { groundAt(it.lat, it.lon) } ?: fix?.let { groundAt(it.latitude, it.longitude) })
+        return ViewLocationResolver.resolve(s, height, fixIn(fix), down, HorizonUi.flying(), g)
+    }
+
+    /** The flights' poll centre (lat, lon): the resolved view location's place (the fix at `Here`, the place at `At`), or null without one. */
+    fun centre(fix: android.location.Location?): Pair<Double, Double>? = when (val s = source) {
+        ViewLocationSource.Here -> fix?.let { it.latitude to it.longitude }
+        is ViewLocationSource.At -> s.point.lat to s.point.lon
+    }
+
+    /**
+     * The names already held offline near the views' place, for "Near <name>" (no new read): the Horizon view's last peaks
+     * and towns, and the Panorama's places' (`PanoramaData.kept`).
+     */
+    fun held(): List<ViewLocationPlaceLine.Named> {
+        val out = ArrayList<ViewLocationPlaceLine.Named>()
+        HorizonData.peaks?.let { p ->
+            p.all.forEach { out += ViewLocationPlaceLine.Named(it.peak.name, it.peak.lat, it.peak.lon) }
+            p.townsTested.forEach { out += ViewLocationPlaceLine.Named(it.town.name, it.town.lat, it.town.lon) }
+        }
+        runCatching {
+            io.github.jasondorjeshort.dystopo.app.panorama.PanoramaData.kept.forEach { pl ->
+                pl.found?.forEach { out += ViewLocationPlaceLine.Named(it.name, it.lat, it.lon) }
+                pl.foundTowns.forEach { out += ViewLocationPlaceLine.Named(it.name, it.lat, it.lon) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * The place line of a sky view with the fix [fix] in [units] ([note] the fix's own, T429), [flightsOn] whether its Flights
+     * layer draws, [radiusNm] its poll's radius: at the fix [HorizonPlace.line]'s, unchanged; at a chosen point
+     * [ViewLocationPlaceLine.line] (the place, the height when not the ground, "Flights as of" the answered poll at the centre,
+     * the phone's clock and UTC offset). [groundM] a profile's ground at the place when the caller holds one.
+     */
+    fun line(fix: android.location.Location?, units: io.github.jasondorjeshort.dystopo.render.ContourUnits, note: String?, flightsOn: Boolean, radiusNm: Int, groundM: Double? = null): PlaceLine {
+        val p = point
+        val held = if (p != null && p.name == null) held() else emptyList()
+        val base = HorizonPlace.line(p, fix?.latitude, fix?.longitude, units, note, held)
+        if (p == null || !base.moved) return base
+        val vf = resolve(fix, groundM = groundM) ?: return base
+        val asOf = if (flightsOn) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.answeredAtMs(vf.lat, vf.lon, radiusNm) else null
+        val offset = java.util.TimeZone.getDefault().getOffset(asOf ?: System.currentTimeMillis()).toLong()
+        return ViewLocationPlaceLine.line(vf, p, held, units, asOf, offset).copy(distanceM = base.distanceM)
+    }
+
+    /** `GET /viewlocation` (ADR 0085 rule 9): the source, the height, the resolved fix, the layers off, the flights' centre and the mark. */
+    fun json(): Map<String, Any?> {
+        val fix = Gnss.position()
+        val down = HorizonUi.lookingDown()
+        val vf = resolve(fix, down)
+        val s = source
+        val radius = HorizonData.radiusNm(io.github.jasondorjeshort.dystopo.app.AppSettings.skyRange)
+        val centre = centre(fix)
+        val answeredAt = centre?.let { io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.answeredAtMs(it.first, it.second, radius) }
+        val units = io.github.jasondorjeshort.dystopo.app.AppSettings.units
+        return linkedMapOf(
+            "source" to linkedMapOf("kind" to s.key, "via" to (s as? ViewLocationSource.At)?.via?.key, "name" to (s as? ViewLocationSource.At)?.point?.name),
+            "height" to linkedMapOf(
+                "mode" to (vf?.height ?: height)?.key, "set" to (height != null), "valueM" to when (val h = vf?.height ?: height) {
+                    is Height.AboveGround -> h.m
+                    is Height.AboveSea -> h.m
+                    else -> null
+                },
+                "inEffectM" to vf?.inEffectM?.let { Math.round(it * 10) / 10.0 }, "clamped" to vf?.clamped, "waits" to vf?.waits,
+            ),
+            "fix" to vf?.let { f ->
+                linkedMapOf(
+                    "lat" to f.lat, "lon" to f.lon, "altM" to f.altM, "groundM" to f.groundM, "eyeM" to Math.round(f.eyeM * 10) / 10.0,
+                    "aloft" to f.aloft, "atFix" to f.atFix, "summitRule" to (f.summit != null), "heightUnknown" to f.heightUnknown, "asOfMs" to f.asOfMs,
+                )
+            },
+            "layersOff" to ViewLocationResolver.layersOff(vf, down).mapKeys { it.key.key },
+            "flights" to linkedMapOf(
+                "centre" to centre?.let { linkedMapOf("lat" to it.first, "lon" to it.second, "radiusNm" to radius) },
+                "answered" to (answeredAt != null), "answeredAtMs" to answeredAt,
+                "owners" to io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.owners().toList(),
+            ),
+            "placeLine" to line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), io.github.jasondorjeshort.dystopo.app.AppSettings.AIRCRAFT.value, radius).text,
+            "marker" to ViewLocationRule.mark(s, fix?.latitude, fix?.longitude)?.let { linkedMapOf("lat" to it.lat, "lon" to it.lon, "atFix" to it.atFix) },
+            "lastChange" to lastChange, "changes" to changes,
+        )
     }
 
     private fun changed(why: String) {

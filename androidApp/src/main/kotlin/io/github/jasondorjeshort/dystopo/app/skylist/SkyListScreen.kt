@@ -164,11 +164,11 @@ fun SkyListScreen() {
     val fix = Gnss.position()
     val skyRange = AppSettings.skyRange
     val clock = SkyViewEffects(
-        SkyViewHolds(compass = false, satellites = layers.satellites, flightsAt = fix?.takeIf { layers.flights }?.let { it.latitude to it.longitude }, skyRange = skyRange), night,
+        SkyViewHolds(compass = false, satellites = layers.satellites, flightsAt = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.centre(fix)?.takeIf { layers.flights }, skyRange = skyRange), night,
     )
     val tick = clock.tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429: a coarse or old fix says so
+    val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange)) // T429; T531: the place line at a chosen point
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     val scroll = rememberScrollState()
@@ -229,6 +229,10 @@ fun SkyListScreen() {
                         )
                         TerrainLine(hr, pos, units, pal)
                         flights?.let { FlightsSection(it, fix != null, HorizonUi.selectedFlight, pal, units, help = "panorama.flights") }
+                        // T531 (ADR 0085's specification section 4): the feed's credit while flights are listed, as the Horizon view and the Panorama carry it.
+                        flights?.takeIf { it.list.isNotEmpty() }?.let { f ->
+                            BasicText(f.credit, Modifier.testTag("skyListFlightsCredit"), style = TextStyle(color = pal.muted, fontSize = 12.sp))
+                        }
                         // T419: the towns and cities in view; bold those the Panorama last named.
                         if (layers.towns) io.github.jasondorjeshort.dystopo.app.horizon.TownsSection(
                             hr, towns, pal, units, help = "horizon.towns", rangeM = rangeM, named = PanoramaUi.townNames.map { it.hex }.toSet(),
@@ -271,6 +275,7 @@ fun SkyListScreen() {
                     "peaks" to peaks?.candidates?.map { it.peak.name }, "selected" to picked?.peak?.name,
                     "towns" to towns?.towns?.map { it.town.name }, // T419
                     "flightsListed" to flights?.list?.size, "flightCard" to (flight != null), "selectedFlight" to flight?.hex,
+                    "creditShown" to flights?.takeIf { it.list.isNotEmpty() }?.credit, // T531
                     "sunNow" to sunNow?.let { HorizonText.sunUp(it.apparentAltitudeDeg) }, "satellitesListed" to (if (layers.satellites) sats.size else null),
                     "target" to target?.let { "${it.kind.key}:${it.id}" },
                     "scrollPx" to scroll.value, "scrollMaxPx" to scroll.maxValue, "switchRoomDp" to Math.round(switchRoom.value),

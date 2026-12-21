@@ -74,7 +74,9 @@ data class SkyFlight(
  * labels and the list's order (closest first, as the Peaks list).
  *
  * **Observer:** with a profile, its point and `groundM + observerHeightM` (the height the profile's angles were swept from,
- * so the hiding test compares like with like); without one, the phone's fix.
+ * so the hiding test compares like with like); without one, the phone's fix. T531 (ADR 0085's specification section 1):
+ * the app passes the resolved view location's eye always (`ViewFix.eyeM`, the profile's ground plus eye height, or the
+ * altitude aloft; sea level plus eye height where no ground is held), never the phone's fix away from it.
  *
  * **Hidden** ([hiddenByTerrain]): below the terrain's angle at the aircraft's bearing **and** farther than the ridge that
  * makes that angle (`HorizonProfile.distanceAt`): a helicopter below the ridge line but nearer than the ridge is in sight.
