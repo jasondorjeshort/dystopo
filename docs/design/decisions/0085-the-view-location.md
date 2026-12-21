@@ -142,6 +142,7 @@ the one-clock proposal needs a holder of its own.
 Predictions (the trigger scan reads these):
 - Prediction, check when stage 1 merges: four centre changes within one 20 s interval make one feed request (`GET
   /aircraft` `polls`, in the stage report).
+  Outcome 2026-12-21, read early at P1a (T530): held; four hops within 3 s made one request (the circle-fit trigger).
 - Prediction, check when stage 2 merges: no file under `app/horizon/`, `app/panorama/` or `app/skylist/` reads the fix, the
   point or an altitude for the view's place except through the resolver (a grep in the report).
 - Prediction, check when stage 4 merges: a followed flight's requests in an hour stay within 3600 / interval plus two.
@@ -158,5 +159,9 @@ to move with the aircraft if we're 'following' it"; ships later), built after st
 chosen point names no distance or direction from the phone, gives a coarse place and "Flights as of 14:05 UTC-7" (the
 owner, 2026-12-18: "No 'of you', coarse place"), which settles the time basis left to the owner above. Predictions:
 - When P1a merges: `polls` over a replayed hop sequence equals elapsed time over the interval, rounded up; a background return adds none.
+  Outcome 2026-12-21 (T530 merged): held in part. A background return added none, and hops inside the distance added none.
+  The count did not equal elapsed time over the interval: 8 polls in 115 s at 20 s, because each poll past the distance
+  restarts the interval; it equals the specification's own form (interval ticks plus one per hop past the distance, never
+  two within 10 s; minimum gap 10.0 s), which is the one to check from now on.
 - When P2a merges: a replayed cruise leg at 10,000 m makes at most 5 Panorama sweeps a minute.
 - When the first non-aircraft kind is built: no field of `ViewFix` and not the resolver's signature changes.

@@ -33,6 +33,7 @@ following, P3a and P3b (the owner, 2026-12-19, wave 61).
 **Launch:** after wave 59's close, so no Owns line meets one of wave 59's (the critic checked: none does).
 **Order:** two Gradle/emulator lanes on this PC (three on the 128 GB PC: split lane B after T540).
 Lane A (in series): T530, T531, T532, T533, then T554.
+Lane C (owner, 2026-12-21, outside the plan): T559, after the PC load gate passes.
 Lane B (in series): T555 (before T535: features-sky is at its ceiling), T537, T558 (joined 2026-12-21 on the owner's word after a wedged netsimd hung every boot that day; next, since every later verify boots), T535, T536, T540, T556, T557, T539, T538, T541, T542 (after T531 merges), then T534 (after T533 merges), then T543 (after T534
 merges or stops) [R3-12].
 Water moved to wave 59 (the owner, 2026-12-19: "I had meant for this one task to be square-pegged into the current
@@ -97,6 +98,7 @@ scenario's saved JSON)
  {"name":"rule-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftRequestRuleTest*","--tests","*AircraftQuotaTest*","--no-daemon"],"exit":0,"timeout":2400},
  {"name":"settings-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*SettingsRegistryTest*","--tests","*HelpRegistryTest*","--tests","*SettingsRoutesTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (3e6dfe9c), MERGE WITH NOTES on the fifth verify run; features-sky's sky-water step not run (old ceiling on the branch). Follow-ups: the Flights page in the a11y screens; AircraftTracker's LIMITED text.
 
 ### T531. P1b: the model and flights at a chosen point, the place line, `/viewlocation` (with the rename)
 **Goal:** ADR 0085 stage 1 with spec §1 and §4: `Here`/`At`, `Height`, the pure resolver, `layersOff` replacing
@@ -324,6 +326,40 @@ the Checks and the forced hang; then a judge. **Follow-ups named, not built:** `
 (emulator 37.2.12 has no `-no-netsim`; one trial); `.claude/hooks/emulator-stop.js` SIGKILL as a wedge trigger; the
 sweep's reboot note carrying the verdict line.
 **Status:** merged 2026-12-21 (c48e6bda), MERGE WITH NOTES. Follow-ups: `tools/sweep.ps1` treats exit 5 as "drain and reset" and carries the verdict line in its reboot note; the sweep's 60 s wait before a reboot can shrink now that `-Stop` waits for the kill helper; `-netsim-args "--instance <n>"` per lane (one trial); `.claude/hooks/emulator-stop.js` SIGKILL as a wedge trigger; the finding stays open until the next wedge's verdict and netsimd lines are read.
+
+### T559. Routing after the v0.1.59 upgrade: a rebuild that stops at Home, a route lost at the build's end, an OOM (issue #39) [owner, 2026-12-21]
+**Goal:** the owner's report on v0.1.59-alpha (a Samsung phone on Android 12, API 31, release build, `LARGE_HEAP` 512 MB):
+"building routes" for minutes, then no route. Read from the phone's logcat by the coordinator (2026-12-21):
+(1) `GraphTileFile.VERSION` 6 to 8 (T524, T525) made a state-sized held area's graph owed; it rebuilt by partitions in the
+app's process (`DystopoRouting` "N of 367 partitions", heap peak 354 MB, over 8,000 s cumulative), with **no notification**,
+and paused at Home ("no screen and no notified job"). An area downloaded long ago has no download run to build it under
+T473's notification; the route request (`AreaRouting.kt:747`) and the opening (`ResumeCheck.kt:171`) only `askBuild`, and
+`dumpsys jobscheduler` afterwards held no Dystopo job at all. Find why the build-only work did not take the build under
+its notification (never enqueued, ended at once, or the foreground refused: API 31 refuses a background foreground start)
+and make an owed graph build under the notification from a start on screen (the opening, a route request, the row's
+Build), carrying on at Home. (2) With the app kept open the build completed, yet the route asked during it still said no
+route; Cancel and asking again worked. Not reproduced by the owner: find whether a route waiting on `area-building` is
+re-run (or its discs replaced) when the graph becomes ready, and make it so. (3) Issue #39: OOM at the 512 MB growth limit
+two minutes after a start, in whatever thread allocated next (OkHttp; `TileCache.put` through `CacheBudget.poke`'s
+`FileTrees` walk). Just before, `DystopoHeap`: "trim (before a build (search map viewed earlier)): heap 268 -> 272 MB" and
+"build search map viewed earlier: refused, estimate 352 MB, limit -45 MB". Name what held about 270 MB (the area graph read
+on demand, the direct sources, the tile caches) with a heap figure from the emulator on the same shape, and fix the holder
+or bound it; the heap guard's refusal path must leave the app alive. The owner's further idea, not required here: after a
+download wait a quiet spell before building, so several downloads build together.
+**Owns:** `app/routing/AreaRouting.kt`, `app/areas/DownloadWorker.kt` (the build-only work and `askBuild`),
+`app/areas/ResumeCheck.kt` (`graphTrigger` only), `app/online/HeapGuard.kt`, `app/cachebudget/CacheBudget.kt` and
+`BudgetEngine.kt` (the walk only), the route's wait in `app/RouteRoutes.kt`, their tests, `tools/android-ui.py` (an
+end block `# T559`), `docs/reference/android-debug-routes.md` and `android-app.md` (their routing lines). No other wave-60
+task owns any of these.
+**Done when:** each of (1) to (3) has its cause named with evidence (a log line, a test or a heap figure); on the emulator
+with `POST /areas/fixture/graph-stale?id=<area>` on a public area (`rainier-park`): opened on screen, the notification
+"Building routes: N of M pieces" shows within 10 s and the build goes on at Home (`GET /route/status` `build.state`
+`running` with the app in the background, `dumpsys notification` quoted); a route asked mid-build is answered on the area's
+graph once it is ready, without a second ask (`last.ends[].layer` `area`); the heap figures before and after the fix;
+`features-routes` `route-build-notified` green; `./gradlew check` green. The API 31 behaviour is reasoned from the code and
+the platform docs if no API 31 image is installed; a phone test entry in `docs/operator/` for the owner.
+**Checks:** none.
+**Verifier:** a runner with `-Mapped -SweepParts features-routes`; then a judge.
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the

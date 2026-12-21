@@ -3094,6 +3094,7 @@ def flights_step(dev):
                 errors.append("no help icon on the Route lines row")
             if len(out["routeLinesChoices"]) != 2:
                 errors.append(f"Route lines choices {out['routeLinesChoices']}")
+            flights_distance(dev, out, errors)  # T530: the Distance row under Route lines (frame flights-distance-row)
             w, h, _d = screen(dev)
             for _ in range(3):
                 if dev.wait_for(FLIGHTS_ROW, 1)[0]:
@@ -14254,6 +14255,44 @@ def sky_water_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, "png": out["frames"].get("sky-water-panorama-summit"), **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T547
+
+
+# T530
+# --- features: Flight tracking: Distance (ADR 0085's amendment section 7), on the Data and storage page under Route lines ----
+FLIGHTS_DISTANCE_ROW = "^Flight tracking: Distance$"
+FLIGHTS_DISTANCE_CHOICES = {"m": ("25 km", "50 km", "100 km", "200 km", "Off"), "ft": ("16 mi", "31 mi", "62 mi", "124 mi", "Off")}
+FLIGHTS_DISTANCE_LINE = "after the view moves this far"  # the line under the title (SettingsPages.kt AIRCRAFT_DISTANCE_LINE)
+
+
+def flights_distance_faults(texts):
+    """T530, pure: the faults of the Distance row's on-screen texts: its line, and its five choices in one unit system."""
+    faults = []
+    if not any(FLIGHTS_DISTANCE_LINE in t for t in texts):
+        faults.append("no line under the Distance row's title")
+    if not any(all(c in texts for c in choices) for choices in FLIGHTS_DISTANCE_CHOICES.values()):
+        shown = [t for t in texts if re.match(r"^(\d+ (km|mi)|Off)$", t)]
+        faults.append(f"the Distance row's choices are not all shown: {shown}")
+    return faults
+
+
+def flights_distance(dev, out, errors):
+    """T530, inside the `flights` step with Data and storage open at Route lines: scrolls to Flight tracking: Distance (the
+    page's last row), reads its line and five choices (25, 50, 100, 200 km or Off; miles in feet), frames it
+    (`flights-distance-row`), then swipes back up once so the step's own way back to Flight tracking finds it."""
+    row, nodes = scroll_row(dev, FLIGHTS_DISTANCE_ROW, swipes=4)
+    if not row:
+        errors.append(f"no Flight tracking: Distance row on {FLIGHTS_PAGE[0]} (texts: {dev.texts(nodes)[-20:]})")
+        return
+    _c, nodes = scroll_row(dev, "^(200 km|124 mi)$", swipes=2)
+    texts = dev.texts(nodes)
+    out["distanceChoices"] = [t for v in FLIGHTS_DISTANCE_CHOICES.values() for t in v if t in texts and t != "Off"] + (["Off"] if "Off" in texts else [])
+    out["distanceLine"] = next((t for t in texts if FLIGHTS_DISTANCE_LINE in t), None)
+    out["frames"]["distanceRow"] = dev.screencap("flights-distance-row")[0]
+    errors.extend(flights_distance_faults(texts))
+    w, h, _d = screen(dev)
+    dev.shell("input", "swipe", str(w // 2), str(h * 2 // 5), str(w // 2), str(h * 4 // 5), "600")
+    time.sleep(1)
+# end T530
 
 
 # T535: the Horizon view's Satellites layer (the GNSS screen), which no other step opened.
