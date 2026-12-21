@@ -185,10 +185,12 @@ object AircraftText {
     /**
      * T316: the refresh row's line: "about 480 requests left today (UTC), about 3 h at this rate", the hours those
      * requests last at [refreshS] ("about 40 min" under an hour; "enough for the rest of the day at this rate" when they
-     * outlast the UTC day at [nowMs]); while a 429's pause holds ([limited]) the limit's words; none left, no rate.
+     * outlast the UTC day at [nowMs]); while a 429's pause holds ([limited]) the hold's words ([hold], T530: [holdLine]);
+     * none left, no rate.
      */
-    fun quotaLine(left: Int, limited: Boolean, refreshS: Int, nowMs: Long): String {
-        if (limited) return "${FeedState.LIMITED.message}; about 0 requests left today (UTC)"
+    fun quotaLine(left: Int, limited: Boolean, refreshS: Int, nowMs: Long, hold: String? = null): String {
+        // T530: a hold says its own words ([holdLine]); a sub-day window is never called the day's limit.
+        if (limited) return hold ?: "Flight data limit reached"
         val base = "about $left requests left today (UTC)"
         if (left <= 0) return base
         val hours = AircraftRules.hoursLeft(left, refreshS)
@@ -200,6 +202,51 @@ object AircraftText {
         }
         return "$base, $rate at this rate"
     }
+
+    // T530 (ADR 0085's amendment sections 1 and 7; ADR 0031: built in alpha, the owner adjusts the words)
+    /** A hold at least this long names a clock time and its lever ("back at 14:05; another network has its own allowance"). */
+    const val LONG_HOLD_S = 600L
+
+    /** The waiting line at a place not yet answered: "Flights here in about 8 s", "Flights here in about 2 min". */
+    fun waitingLine(waitS: Int): String {
+        val s = waitS.coerceAtLeast(1)
+        return "Flights here in about " + if (s < 120) "$s s" else "${(s + 30) / 60} min"
+    }
+
+    /** "14:05" on the phone's clock: [ms] epoch, [offsetMin] the phone's offset from UTC at that time. */
+    fun clock(ms: Long, offsetMin: Int): String {
+        val m = (ms.floorDiv(60_000L) + offsetMin).mod(1440L)
+        return "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
+    }
+
+    /**
+     * The status line while the feed holds: the window [window] its 429 named ("Flight data limit for 30 seconds
+     * reached", "... for the minute ...", "Hourly ...", "Daily ...", or "Flight data limit reached" when it named none),
+     * then "back in about 25 s", or for a hold of [LONG_HOLD_S] or more the clock time and the lever ("back at 14:05;
+     * another network has its own allowance", the allowance being per address). A [backoff] hold (a 429 without a usable
+     * header): "Flight data source busy; trying again in about 60 s".
+     */
+    fun holdLine(window: HoldWindow?, backoff: Boolean, untilMs: Long, nowMs: Long, offsetMin: Int): String {
+        val s = ((untilMs - nowMs).coerceAtLeast(0) + 999) / 1000
+        if (backoff) return "Flight data source busy; trying again in about ${seconds(s.toDouble())}"
+        val what = when (window) {
+            HoldWindow.S30 -> "Flight data limit for 30 seconds reached"
+            HoldWindow.MINUTE -> "Flight data limit for the minute reached"
+            HoldWindow.HOUR -> "Hourly flight data limit reached"
+            HoldWindow.DAY -> "Daily flight data limit reached"
+            null -> "Flight data limit reached"
+        }
+        return if (s >= LONG_HOLD_S) "$what; back at ${clock(untilMs, offsetMin)}; another network has its own allowance"
+        else "$what; back in about ${seconds(s.toDouble())}"
+    }
+
+    /** The distance setting's choice label: "Off", else the distance in the units setting, whole ("50 km", "31 mi"). */
+    fun distanceLabel(km: Int, units: ContourUnits): String = when {
+        km <= 0 -> "Off"
+        units == ContourUnits.FEET -> "${(km * 1000.0 / UnitFormat.METERS_PER_MILE).roundToLong()} mi"
+        else -> "$km km"
+    }
+    // end T530
 
     /** T316: the card help's hollow and gone times at [refreshS]: "Hollow after 30 s without a position, gone after 60 s". */
     fun staleWords(refreshS: Int): String =

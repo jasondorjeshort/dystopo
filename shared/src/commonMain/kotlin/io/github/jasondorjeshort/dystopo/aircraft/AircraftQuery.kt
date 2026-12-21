@@ -9,8 +9,11 @@ import kotlin.math.roundToLong
  * nautical miles that reaches every corner of the view from the rounded centre, at most [AircraftRules.MAX_RADIUS_NM].
  */
 data class AircraftQuery(val lat: Double, val lon: Double, val radiusNm: Int) {
-    /** adsb.lol's point-and-radius path (`/v2/lat/{lat}/lon/{lon}/dist/{nm}`; the live poll confirmed it, T311's report). */
-    val path: String get() = "/v2/lat/${fmt(lat)}/lon/${fmt(lon)}/dist/$radiusNm"
+    /**
+     * adsb.lol's point-and-radius path. T530 (ADR 0085's amendment, section 5's chore): `/v2/point/{lat}/{lon}/{nm}`, the
+     * current form; T311's `/v2/lat/{lat}/lon/{lon}/dist/{nm}` is its deprecated alias in the feed's OpenAPI (2026-12-18).
+     */
+    val path: String get() = "/v2/point/${fmt(lat)}/${fmt(lon)}/$radiusNm"
 
     fun json(): Map<String, Any?> = linkedMapOf("lat" to lat, "lon" to lon, "radiusNm" to radiusNm, "path" to path)
 

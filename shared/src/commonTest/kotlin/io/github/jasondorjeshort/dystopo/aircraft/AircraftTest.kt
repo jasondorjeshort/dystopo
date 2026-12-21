@@ -334,7 +334,7 @@ class AircraftTest {
         assertEquals("about 400 requests left today (UTC), about 7 h at this rate", AircraftText.quotaLine(400, false, 60, noon))
         assertEquals("about 400 requests left today (UTC), enough for the rest of the day at this rate", AircraftText.quotaLine(400, false, 120, noon))
         assertEquals("about 0 requests left today (UTC)", AircraftText.quotaLine(0, false, 20, noon))
-        assertEquals("Daily flight data limit reached; about 0 requests left today (UTC)", AircraftText.quotaLine(0, true, 20, noon))
+        assertEquals("Flight data limit reached", AircraftText.quotaLine(0, true, 20, noon)) // T530: no window, so not the day's
         assertEquals(listOf("10 s", "20 s", "30 s", "60 s", "2 min", "3 min"), AircraftRules.REFRESH_CHOICES_S.map { AircraftText.refreshLabel(it) })
         assertEquals(
             "1 h 23 min at 10 s, 2 h 47 min at 20 s, 4 h 10 min at 30 s, 8 h 20 min at 60 s, " +
@@ -384,13 +384,10 @@ class AircraftTest {
         val back = AircraftQuota.decode(q.encode())
         assertEquals(499, back.left(beforeMidnight + 130_000), "kept across a restart")
         assertEquals(500, AircraftQuota.decode("garbage").left(0))
-        // A 429 with Retry-After: no request until it passes; without one, until the next UTC midnight.
+        // A 429 with Retry-After: no request until it passes; T530: without one, the backoff (AircraftQuotaTest), never midnight.
         q.limited(beforeMidnight, 120)
         assertTrue(q.isLimited(beforeMidnight + 119_000))
         assertFalse(q.isLimited(beforeMidnight + 120_000))
-        q.limited(beforeMidnight, null)
-        assertTrue(q.isLimited(beforeMidnight + 59_000))
-        assertFalse(q.isLimited(beforeMidnight + 60_000), "midnight UTC")
         assertEquals(120L, AircraftQuota.retryAfter(" 120 "))
         assertNull(AircraftQuota.retryAfter("Wed, 21 Oct 2026 07:28:00 GMT"))
     }
@@ -402,7 +399,7 @@ class AircraftTest {
         val q = AircraftQuery.forView(46.853, -121.760, -122.2, 46.6, -121.3, 47.1)
         val f = assertIs<AircraftFetch.Ok>(ok.poll(q, 0))
         assertEquals(3, f.poll.aircraft.size)
-        assertEquals("https://api.adsb.lol/v2/lat/46.9/lon/-121.8/dist/${q.radiusNm}", asked!!.first)
+        assertEquals("https://api.adsb.lol/v2/point/46.9/-121.8/${q.radiusNm}", asked!!.first)
         assertEquals(mapOf("User-Agent" to "Dystopo/0.1.36", "Accept" to "application/json"), asked!!.second, "no key, no device id")
         val limited = AdsbLolSource({ _, _ -> AircraftHttpReply(429, ByteArray(0), "300") }, "x", { 0L }).poll(q, 0)
         assertEquals(AircraftFetch.Limited(300), limited)
@@ -418,7 +415,7 @@ class AircraftTest {
         assertEquals(-121.8, q.lon)
         // The farthest corner (46.7, -121.5: 17.2 nm) from the rounded centre, in whole nautical miles up.
         assertEquals(18, q.radiusNm)
-        assertEquals("/v2/lat/46.9/lon/-121.8/dist/18", q.path)
+        assertEquals("/v2/point/46.9/-121.8/18", q.path) // T530: the current form
         assertEquals(10, AircraftQuery.forView(46.85, -121.76, -121.77, 46.84, -121.75, 46.86).radiusNm, "at least 10 nm")
         assertEquals(250, AircraftQuery.forView(46.0, -120.0, -130.0, 40.0, -110.0, 52.0).radiusNm, "at most 250 nm")
         assertEquals("-0.1", AircraftQuery.fmt(-0.06))
