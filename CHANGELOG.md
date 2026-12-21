@@ -2,6 +2,12 @@
 
 One line per merged task, newest first, grouped by release (the Phase 0 log in [docs/PLANNING.md](docs/PLANNING.md) has the measurements and findings behind each line; task goals are in [docs/TASKS.md](docs/TASKS.md)). Releases are tag-driven drafts published by hand after verification (CLAUDE.md › Publishing); alphas ship on GitHub Releases.
 
+## Unreleased
+
+### 2026-12-21
+
+- T555: features-sky's ceiling counts its emulator restarts (wave 59's close) [W59R]
+
 ## v0.1.59-alpha (2026-12-20)
 
 ### 2026-12-20

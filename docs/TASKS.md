@@ -264,6 +264,7 @@ each), or the part splits, or the table value rises (pick one, say why); a timed
 `docs/reference/verifying-a-task.md` if behaviour it states changes. No Gradle. **Done when:** a unit case for a timed-out
 part matching a known case; a `features-sky` run's record with the counted time and restarts shown. **Checks:**
 `python tools/test_sweep_summary.py` exit 0.
+**Status:** merged 2026-12-21 (87ee2001), MERGE WITH NOTES. Follow-ups: android-emu.ps1 stops its own qemu after a boot timeout (a hung boot left the console held and errored every later part of T555's verify); device-tour's Mont Blanc z9 @offline step red twice in T555's verify (onlineViewFetchedNothing); let a run ending on known reds alone feed the record; peaks-tiles' network read in the implementer's run; the 2026-12-14 finding can move to resolved.
 
 ### T556. update's `real-api` names a private repository (wave 59's close) [W59R]
 **Goal:** the finding's Next 3: when the releases API answers 404, the step says the repository is not public (or not
