@@ -563,7 +563,7 @@ object AircraftPoller {
     fun setReplay(text: String?, name: String = "replay") {
         replay = text?.let { ReplaySource(ReplaySource.Replay.parse(it), System.currentTimeMillis(), name) }
         forget()
-        lastRequestMs = null // T530: a new source (debug): its first poll at once
+        if (text != null) lastRequestMs = null // T530: a replay (debug) polls at once; back to the live feed the last request's time holds (fair use)
         start()
         ticker.execute { runCatching { tick() } }
     }
