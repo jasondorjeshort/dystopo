@@ -14386,6 +14386,9 @@ def view_location_step(dev, args):
         out["set"] = {k: (v or {}).get(k) for k in ("source", "height", "fix")}
         srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
         srv.call("GET", "/horizon?wait=120000", timeout=180)
+        # Each frame's name written out, so sweep-diff.py --check-first finds its writer.
+        shots = {"horizon": lambda: dev.screencap("view-location-horizon"), "panorama": lambda: dev.screencap("view-location-panorama"),
+                 "list": lambda: dev.screencap("view-location-list")}
         for view, frame, route in (("horizon", "view-location-horizon", "/horizon"), ("panorama", "view-location-panorama", "/panorama"), ("list", "view-location-list", "/skylist")):
             if view != "horizon":
                 srv.call("POST", f"/horizon/switch?to={view}", timeout=60)
@@ -14396,7 +14399,7 @@ def view_location_step(dev, args):
             drawn = (r or {}).get("drawn") or {}
             pl = (r or {}).get("placeLine")
             route_line = drawn.get("placeLine") or (pl.get("text") if isinstance(pl, dict) else pl)
-            out["frames"][frame] = dev.screencap(frame)[0]
+            out["frames"][frame] = shots[view]()[0]
             out["lines"][view] = {"screen": line, "route": route_line, "credit": drawn.get("creditShown"), "flightsListed": drawn.get("flightsListed")}
             errors.extend(f"{view}: {x}" for x in view_location_faults(v, line))
             if view == "list" and (drawn.get("flightsListed") or 0) > 0 and not drawn.get("creditShown"):
