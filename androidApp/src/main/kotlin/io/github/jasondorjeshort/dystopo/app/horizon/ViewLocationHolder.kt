@@ -174,7 +174,7 @@ object ViewLocationHolder {
         val vf = resolve(fix, groundM = groundM) ?: return base
         val asOf = if (flightsOn) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.answeredAtMs(vf.lat, vf.lon, radiusNm) else null
         val offset = java.util.TimeZone.getDefault().getOffset(asOf ?: System.currentTimeMillis()).toLong()
-        return ViewLocationPlaceLine.line(vf, p, held, units, asOf, offset).copy(distanceM = base.distanceM)
+        return ViewLocationPlaceLine.line(vf, p, held, units, asOf, offset, io.github.jasondorjeshort.dystopo.app.ClockFormat.style()).copy(distanceM = base.distanceM)
     }
 
     /** `GET /viewlocation` (ADR 0085 rule 9): the source, the height, the resolved fix, the layers off, the flights' centre and the mark. */

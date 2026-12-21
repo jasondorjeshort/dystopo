@@ -14303,7 +14303,7 @@ VL_FIX = PARADISE
 VL_POINT = (46.8529, -121.7604)
 VL_HOPS = ((47.05, -121.76), (47.25, -121.76), (47.45, -121.76), (47.75, -121.76))  # the last 100 km north: past the rule's 50 km
 VL_REASON = "Satellites show only at your location: they are the ones your phone hears."  # HorizonPlace.HERE_ONLY
-VL_AS_OF = re.compile(r"Flights as of \d\d:\d\d UTC[+-]\d+(:\d\d)?")
+VL_AS_OF = re.compile(r"Flights as of \d{1,2}:\d\d(\s[AP]M)? UTC([+-]\d+(:\d\d)?)?")  # the phone's 12/24-hour form; bare UTC at zero
 
 
 def view_location_faults(vl, line, want_as_of=True):

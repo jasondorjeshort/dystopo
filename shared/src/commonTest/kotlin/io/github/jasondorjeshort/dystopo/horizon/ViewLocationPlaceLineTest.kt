@@ -39,11 +39,12 @@ class ViewLocationPlaceLineTest {
 
     @Test
     fun theFlightsTime() {
-        // 2026-12-21 22:05 UTC: 14:05 at UTC-8, the next day's 03:35 at UTC+5:30, 22:05 at UTC+0.
+        // 2026-12-21 22:05 UTC: 14:05 at UTC-8, the next day's 03:35 at UTC+5:30, 22:05 at UTC (zero), 2:05 PM on a 12-hour phone.
         val t = 1_798_063_500_000L - 1_798_063_500_000L % 86_400_000L + (22 * 60 + 5) * 60_000L
         assertEquals("Flights as of 14:05 UTC-8", ViewLocationPlaceLine.asOf(t, pst))
         assertEquals("Flights as of 03:35 UTC+5:30", ViewLocationPlaceLine.asOf(t, 5 * 3_600_000L + 30 * 60_000L))
-        assertEquals("Flights as of 22:05 UTC+0", ViewLocationPlaceLine.asOf(t, 0L))
+        assertEquals("Flights as of 22:05 UTC", ViewLocationPlaceLine.asOf(t, 0L))
+        assertEquals("Flights as of 2:05\u202FPM UTC-8".replace("\u202F", io.github.jasondorjeshort.dystopo.nav.ClockText.SPACE), ViewLocationPlaceLine.asOf(t, pst, io.github.jasondorjeshort.dystopo.nav.ClockStyle.H12))
         assertEquals("UTC-7", ViewLocationPlaceLine.utcOffset(-7 * 3_600_000L))
         assertEquals("UTC-3:30", ViewLocationPlaceLine.utcOffset(-(3 * 3_600_000L + 30 * 60_000L)))
     }

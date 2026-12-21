@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.horizon
 
+import io.github.jasondorjeshort.dystopo.nav.ClockStyle
+import io.github.jasondorjeshort.dystopo.nav.ClockText
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
@@ -57,32 +59,36 @@ object ViewLocationPlaceLine {
         else -> "${UnitFormat.elevation(fix.altM, units)} above sea level"
     }
 
-    /** A numeric UTC offset ("UTC-7", "UTC+5:30", "UTC+0") for [offsetMs] east of UTC. */
+    /**
+     * A numeric UTC offset ("UTC-7", "UTC+5:30"; "UTC" at zero) for [offsetMs] east of UTC: CLDR's short GMT form (no
+     * zero padding, the minutes only when not whole) with UTC for GMT, and its bare zero form (T531's survey).
+     */
     fun utcOffset(offsetMs: Long): String {
         val min = offsetMs / 60_000
+        if (min == 0L) return "UTC"
         val sign = if (min < 0) "-" else "+"
         val h = abs(min) / 60
         val m = abs(min) % 60
         return "UTC$sign$h${if (m != 0L) ":${m.toString().padStart(2, '0')}" else ""}"
     }
 
-    /** The clock time ("14:05", 24-hour) of [ms] at [offsetMs] east of UTC. */
-    fun clock(ms: Long, offsetMs: Long): String {
+    /** The clock time ("14:05", or "2:05 PM" in [style] H12, as every clock the app shows, T218) of [ms] at [offsetMs] east of UTC. */
+    fun clock(ms: Long, offsetMs: Long, style: ClockStyle = ClockStyle.H24): String {
         val dayMin = (((ms + offsetMs) / 60_000) % 1440 + 1440) % 1440
-        return "${(dayMin / 60).toString().padStart(2, '0')}:${(dayMin % 60).toString().padStart(2, '0')}"
+        return ClockText.of((dayMin / 60).toInt(), (dayMin % 60).toInt(), style)
     }
 
     /** "Flights as of 14:05 UTC-7": the answered poll at [atMs], the phone's clock at [offsetMs] east of UTC. */
-    fun asOf(atMs: Long, offsetMs: Long): String = "Flights as of ${clock(atMs, offsetMs)} ${utcOffset(offsetMs)}"
+    fun asOf(atMs: Long, offsetMs: Long, style: ClockStyle = ClockStyle.H24): String = "Flights as of ${clock(atMs, offsetMs, style)} ${utcOffset(offsetMs)}"
 
     /**
      * The line at [fix] standing on [point] (a non-`Here` source): the place ([place] with [held]), the height ([height]),
      * and "Flights as of" when [flightsAtMs] (the answered poll at this centre; null while flights do not draw or have not
      * answered here) is given, the phone's offset [offsetMs].
      */
-    fun line(fix: ViewFix, point: HorizonPoint, held: List<Named>, units: ContourUnits, flightsAtMs: Long?, offsetMs: Long): PlaceLine {
+    fun line(fix: ViewFix, point: HorizonPoint, held: List<Named>, units: ContourUnits, flightsAtMs: Long?, offsetMs: Long, style: ClockStyle = ClockStyle.H24): PlaceLine {
         val (place, kind) = place(point, held)
-        val text = listOfNotNull(place, height(fix, units), flightsAtMs?.let { asOf(it, offsetMs) }).joinToString(SEP)
+        val text = listOfNotNull(place, height(fix, units), flightsAtMs?.let { asOf(it, offsetMs, style) }).joinToString(SEP)
         return PlaceLine(text, true, kind, null, null)
     }
 

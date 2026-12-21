@@ -498,7 +498,8 @@ ADR 0085 stage 1 (`docs/design/decisions/0085-the-view-location.md`, as amended;
   nearest peak or town already held (the Horizon view's last read, the Panorama's kept places) within 5 km; else the
   coordinates to two decimals); the height when not the ground ("6000 m above sea level", "300 m above ground", "Height
   unknown"); "Flights as of 14:05 UTC-8" while Flights draw and the poll at this centre answered (`AircraftPoller
-  .answeredAtMs`), the phone's clock with its numeric UTC offset. No distance or direction from the phone (the owner,
+  .answeredAtMs`), the phone's clock in its 12/24-hour form (T218) with its numeric UTC offset ("UTC" at zero; CLDR's short
+  form with UTC for GMT, T531's survey). No distance or direction from the phone (the owner,
   2026-12-18: "No 'of you', coarse place"). At `Here` the line is unchanged ("Your location", or the fix's note).
 - **The List's credit**: under its Flights section while flights are listed (tag `skyListFlightsCredit`), as the Horizon
   view and the Panorama carry it.
