@@ -92,10 +92,13 @@ record is the untracked, append-only JSON-lines `sweep-times.local.json` at the 
 sweep finds it through the git common dir; `DYSTOPO_SWEEP_TIMES` names another, so the second checkout shares one;
 `-TimesFile` for a test), one line per part run that exited 0 on its first attempt, not retried, in a sweep with no
 `-InjectHang` or `-InjectSlow`: closing and verification sweeps alike. Nobody raises a ceiling by hand any more: a part
-that grows raises its own up to twice its table, and one that needs more than that is a finding or a split.
+that grows raises its own up to twice its table, and one that needs more than that is a finding or a split (T555: a part
+that exits 1 on a known case never feeds the record, so its table carries it: `features-sky` 4200 s on `dorje-pc`).
+An in-part reboot runs with the part's deadline off, and whatever it throws kills the part's own program by its PID.
 `device-boot`, `bothunits`, `matrix` and `device-tour` keep the table; `-PartTimeouts` wins over all; `-NoRecord` reads
 and writes none (every ceiling the table's). `-ListParts` gives each part's `ceilingS` and `source` (`table`, `record`,
-`cap`, `override`), and each part's `steps.tsv` line ends `ceiling <n> s (<source>), counted <n> s`. `-InjectSlow <part>
+`cap`, `override`), and each part's `steps.tsv` line ends `ceiling <n> s (<source>), counted <n> s` (T555: then `(<k> restarts inside it, <m> s
+not counted)` when it rebooted; the record line carries `restarts` and `movedS`). `-InjectSlow <part>
 -InjectSlowS <n>` replaces a part with a child printing a line every 5 s for n s, to test a record-based ceiling.
 `-TimeoutS`, the release build's 1800 s, the reboot's 1500 s and `verify-task.ps1`'s own limits stay fixed.
 
@@ -165,7 +168,9 @@ carries `known`: the entry, its finding and the figure measured) and `flaked` on
 notes' known limits and each flake in the log entry. Exit 3 (tool reds alone: a ceiling, a guard stop, an emulator gone,
 a device-class line, a harness error, the diff; `kind: tool` and `toolReason` per part) does not publish: rerun those parts
 as the counted rerun (`-Only <toolRed> -RerunOf <this folder>`). Exit 1 (`kind: product`) needs a fix. A red part's
-`knownMiss` says why no entry matched (another signature, an expired `until`, a missing finding). Entries in
+`knownMiss` says why no entry matched (another signature, an expired `until`, a missing finding). T555: a part stopped at
+its ceiling stays a tool red, and its failed steps (the report's, else the err.log's `[ui]` lines) still meet the entries:
+`knownInTimeout` when all matched (the sheet names them), else `knownMiss`. Entries in
 `tools/sweep-known.json` are the coordinator's alone (`-KnownFile` reads another; `-Known` is still `android-ui.py`'s
 per-step keys). The sweep's wave for `until` is the folder's `-w<n>` (`out\sweep-<date>-w57`), else the wave after
 `tools/startup-judged.json`'s `lastClose`. `a11y`'s table ceiling is per machine: 2400 s on `dorje-pc`, 1800 elsewhere (T528: the floor under its record-based ceiling).
