@@ -11,7 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.LocationPuck
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.horizon.ViewLocationRule
-import io.github.jasondorjeshort.dystopo.horizon.ViewSource
+import io.github.jasondorjeshort.dystopo.horizon.ViewLocationSource
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.Property
@@ -31,11 +31,11 @@ import org.maplibre.geojson.Point
  * later, when a source has a heading of its own). Achromatic by construction: no colour carries the difference.
  *
  * Shown whenever a fix or a kept place exists, whether or not a sky view is open ([ViewLocationHolder]):
- * - **At the fix** (`ViewSource.Here`) in layer [AT_FIX], drawn on the position puck's own source
+ * - **At the fix** (`ViewLocationSource.Here`) in layer [AT_FIX], drawn on the position puck's own source
  *   ([LocationPuck.SOURCE]), so it stands wherever the puck stands (Flying's moved position and the grey stale puck
  *   included) with the puck's files untouched; its tip rests on the top of the puck's white ring ([RING_TOP_DP]). A press
  *   there names the position ([fixPointerUnder]): the card stays the position's.
- * - **Away from it** (`ViewSource.At`) in layer [PLACE] on its own source, the blue dot plain; a press names it "Current
+ * - **Away from it** (`ViewLocationSource.At`) in layer [PLACE] on its own source, the blue dot plain; a press names it "Current
  *   view" (`MapMarks`) with "Back to here".
  *
  * Its layers sit above the search result's and the track's marks ([raise], re-asserted on every change, after a search
@@ -145,7 +145,7 @@ object ViewLocationOverlay {
         }
         val style = DystopoApp.instance.map.map?.style ?: return
         if (!style.isFullyLoaded) return
-        val at = ViewLocationHolder.source as? ViewSource.At
+        val at = ViewLocationHolder.source as? ViewLocationSource.At
         style.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(
             if (at == null) FeatureCollection.fromFeatures(emptyList())
             else FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(at.point.lon, at.point.lat)).apply {
@@ -181,7 +181,7 @@ object ViewLocationOverlay {
      * for its card line), else null: at the fix the card stays the position's. Main thread.
      */
     fun fixPointerUnder(lat: Double, lon: Double, radiusPx: Float): Pair<Double, Double>? {
-        if (ViewLocationHolder.source != ViewSource.Here) return null
+        if (ViewLocationHolder.source != ViewLocationSource.Here) return null
         val map = DystopoApp.instance.map.map ?: return null
         if (map.style?.getLayer(AT_FIX) == null) return null
         val p = map.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(lat, lon))
@@ -217,7 +217,7 @@ object ViewLocationOverlay {
         val px = map?.projection?.toScreenLocation(org.maplibre.android.geometry.LatLng(drawn?.latitude() ?: m.lat, drawn?.longitude() ?: m.lon))
         return linkedMapOf(
             "lat" to m.lat, "lon" to m.lon, "source" to m.source, "atFix" to m.atFix, "via" to m.via,
-            "name" to (src as? ViewSource.At)?.point?.name,
+            "name" to (src as? ViewLocationSource.At)?.point?.name,
             "installedOnStyle" to installedOnStyle, "layer" to layer,
             "layerIndex" to linkedMapOf(
                 "mark" to idx, "puckDot" to ids.indexOf(LocationPuck.DOT), "puckRing" to ids.indexOf(LocationPuck.RING),

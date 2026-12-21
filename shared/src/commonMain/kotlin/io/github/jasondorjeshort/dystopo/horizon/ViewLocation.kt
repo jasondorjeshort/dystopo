@@ -3,7 +3,7 @@ package io.github.jasondorjeshort.dystopo.horizon
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 
 /**
- * T510: how a fixed place became the sky views' ([ViewSource.At]); [key] as `GET /horizon` `marker.via` reports it: the
+ * T510: how a fixed place became the sky views' ([ViewLocationSource.At]); [key] as `GET /horizon` `marker.via` reports it: the
  * long-press card's "Sky from here" (or the switch with the card open), a search result's marker through the switch, a
  * picked peak's "View from here", the switch reopening at the kept place, a debug route.
  */
@@ -21,21 +21,21 @@ enum class ViewVia(val key: String) { LONG_PRESS("longPress"), SEARCH("search"),
  * mark at the cursor, a height from the track), a live flight (`Aboard(hex)`: the aircraft's position, height and course,
  * the first source with a facing of its own), a typed position (an [At] with a `typed` via).
  */
-sealed interface ViewSource {
+sealed interface ViewLocationSource {
     /** `here` or `at`, as `GET /horizon` `marker.source` reports it. */
     val key: String
 
-    data object Here : ViewSource {
+    data object Here : ViewLocationSource {
         override val key = "here"
     }
 
-    data class At(val point: HorizonPoint, val via: ViewVia) : ViewSource {
+    data class At(val point: HorizonPoint, val via: ViewVia) : ViewLocationSource {
         override val key = "at"
     }
 }
 
-/** T510: where the current-view mark stands ([ViewLocationRule.mark]): at [lat], [lon]; [atFix] when the source is [ViewSource.Here]. */
-data class ViewMarkAt(val lat: Double, val lon: Double, val atFix: Boolean, val source: String, val via: String?)
+/** T510: where the current-view mark stands ([ViewLocationRule.mark]): at [lat], [lon]; [atFix] when the source is [ViewLocationSource.Here]. */
+data class ViewLocationMark(val lat: Double, val lon: Double, val atFix: Boolean, val source: String, val via: String?)
 
 /** T510: what happens to the views' place ([ViewLocationRule.after]). */
 enum class ViewEvent {
@@ -63,26 +63,26 @@ object ViewLocationRule {
     /**
      * The source a place [point] chosen [via] one of the ways in is stored as, with the fix at [fixLat], [fixLon] (null without
      * one): within [HorizonPlace.HERE_M] of the fix and with no height of its own (no tagged height, no altitude) it is the fix
-     * itself, [ViewSource.Here], so a point picked where you stand follows you instead of staying behind; else [ViewSource.At].
+     * itself, [ViewLocationSource.Here], so a point picked where you stand follows you instead of staying behind; else [ViewLocationSource.At].
      */
-    fun chosen(point: HorizonPoint, via: ViewVia, fixLat: Double?, fixLon: Double?): ViewSource {
+    fun chosen(point: HorizonPoint, via: ViewVia, fixLat: Double?, fixLon: Double?): ViewLocationSource {
         val ownHeight = point.tagM != null || point.altM != null
-        if (!ownHeight && fixLat != null && fixLon != null && TrackStats.distanceM(fixLat, fixLon, point.lat, point.lon) <= HorizonPlace.HERE_M) return ViewSource.Here
-        return ViewSource.At(point, via)
+        if (!ownHeight && fixLat != null && fixLon != null && TrackStats.distanceM(fixLat, fixLon, point.lat, point.lon) <= HorizonPlace.HERE_M) return ViewLocationSource.Here
+        return ViewLocationSource.At(point, via)
     }
 
     /** The point a source stands on (null: the fix), as `HorizonUi.point` reads it. */
-    fun point(source: ViewSource): HorizonPoint? = (source as? ViewSource.At)?.point
+    fun point(source: ViewLocationSource): HorizonPoint? = (source as? ViewLocationSource.At)?.point
 
-    /** Where the mark stands for [source] with the fix at [fixLat], [fixLon]: [ViewSource.Here] on the fix (none without one), [ViewSource.At] at its point. */
-    fun mark(source: ViewSource, fixLat: Double?, fixLon: Double?): ViewMarkAt? = when (source) {
-        ViewSource.Here -> if (fixLat != null && fixLon != null) ViewMarkAt(fixLat, fixLon, true, source.key, null) else null
-        is ViewSource.At -> ViewMarkAt(source.point.lat, source.point.lon, false, source.key, source.via.key)
+    /** Where the mark stands for [source] with the fix at [fixLat], [fixLon]: [ViewLocationSource.Here] on the fix (none without one), [ViewLocationSource.At] at its point. */
+    fun mark(source: ViewLocationSource, fixLat: Double?, fixLon: Double?): ViewLocationMark? = when (source) {
+        ViewLocationSource.Here -> if (fixLat != null && fixLon != null) ViewLocationMark(fixLat, fixLon, true, source.key, null) else null
+        is ViewLocationSource.At -> ViewLocationMark(source.point.lat, source.point.lon, false, source.key, source.via.key)
     }
 
     /** The source after [event]: kept on the way back to the map, let go by "Back to here" and by an opening at the fix. */
-    fun after(source: ViewSource, event: ViewEvent): ViewSource = when (event) {
+    fun after(source: ViewLocationSource, event: ViewEvent): ViewLocationSource = when (event) {
         ViewEvent.SWITCH_TO_MAP, ViewEvent.SYSTEM_BACK -> source
-        ViewEvent.BACK_TO_HERE, ViewEvent.OPEN_AT_FIX, ViewEvent.DEBUG_CLOSE -> ViewSource.Here
+        ViewEvent.BACK_TO_HERE, ViewEvent.OPEN_AT_FIX, ViewEvent.DEBUG_CLOSE -> ViewLocationSource.Here
     }
 }

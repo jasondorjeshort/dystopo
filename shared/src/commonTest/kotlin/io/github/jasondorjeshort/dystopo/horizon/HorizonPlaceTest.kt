@@ -209,8 +209,8 @@ class HorizonPlaceTest {
             val kept = HorizonPlace.switched(SkyState(v, summit, null), SkyView.MAP, null)
             assertEquals(SkyState(SkyView.HORIZON, summit, null), HorizonPlace.switched(kept, SkyView.HORIZON, kept.point))
             // An opening at the fix (the Settings row, the weak-signal line, debug open=1) lets the kept place go; Back keeps it.
-            val at = ViewSource.At(summit, ViewVia.LONG_PRESS)
-            assertEquals(ViewSource.Here, ViewLocationRule.after(at, ViewEvent.OPEN_AT_FIX))
+            val at = ViewLocationSource.At(summit, ViewVia.LONG_PRESS)
+            assertEquals(ViewLocationSource.Here, ViewLocationRule.after(at, ViewEvent.OPEN_AT_FIX))
             assertEquals(at, ViewLocationRule.after(at, ViewEvent.SYSTEM_BACK))
             // The segment already shown does nothing.
             assertEquals(SwitchAction.NONE, HorizonPlace.switchAction(v, v))

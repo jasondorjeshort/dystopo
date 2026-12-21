@@ -7,11 +7,11 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
 import io.github.jasondorjeshort.dystopo.horizon.HorizonPoint
 import io.github.jasondorjeshort.dystopo.horizon.ViewEvent
 import io.github.jasondorjeshort.dystopo.horizon.ViewLocationRule
-import io.github.jasondorjeshort.dystopo.horizon.ViewSource
+import io.github.jasondorjeshort.dystopo.horizon.ViewLocationSource
 import io.github.jasondorjeshort.dystopo.horizon.ViewVia
 
 /**
- * T510: the one holder of where the sky views look from (the owner, 2026-12-13): a [ViewSource] as Compose state, `Here`
+ * T510: the one holder of where the sky views look from (the owner, 2026-12-13): a [ViewLocationSource] as Compose state, `Here`
  * (the default: the views and the map's mark follow the fix) or `At` a fixed place. `HorizonUi.point` reads it (its readers
  * in the Horizon view, the Panorama and the List unchanged). Written only through [set] and [release], main thread.
  *
@@ -20,12 +20,12 @@ import io.github.jasondorjeshort.dystopo.horizon.ViewVia
  * mark's card) and an opening at the fix let it go. Held in memory only: a process death or restart returns to the fix.
  * Never let go by itself (no timer, no distance; the owner's choice).
  *
- * Later sources feed this holder as further `ViewSource` cases, not as new holders: hop history (a stack of `At`), a typed
+ * Later sources feed this holder as further `ViewLocationSource` cases, not as new holders: hop history (a stack of `At`), a typed
  * position, a flight, a route scrub (the ideas of 2026-11-20 and 2026-12-01).
  */
 object ViewLocationHolder {
     /** Where the views look from. */
-    var source by objectStateOf<ViewSource>(ViewSource.Here)
+    var source by objectStateOf<ViewLocationSource>(ViewLocationSource.Here)
         private set
 
     /** The chosen point (null: the fix), as `HorizonUi.point` reads it. */
@@ -65,7 +65,7 @@ object ViewLocationHolder {
 
     /** The chosen point's altitude changed in place (debug `altM=`), its way in kept. Main thread. */
     fun setAltitude(altM: Double?) {
-        val s = source as? ViewSource.At ?: return
+        val s = source as? ViewLocationSource.At ?: return
         source = s.copy(point = s.point.copy(altM = altM))
         changed("altitude")
     }

@@ -441,7 +441,7 @@ position and the current view it shows one way, but if we move the current view 
 point we're viewing from and leaves the current location." A survey and two critic reads came before (wave 58); the
 owner's four choices of 2026-12-13 are built.
 
-- **One holder** (`app/horizon/ViewLocationHolder.kt`): where the sky views look from is a `ViewSource` (`shared/.../horizon/ViewLocation.kt`,
+- **One holder** (`app/horizon/ViewLocationHolder.kt`): where the sky views look from is a `ViewLocationSource` (`shared/.../horizon/ViewLocation.kt`,
   pure, `ViewLocationTest`): `Here` (the default: the views and the mark follow the fix as the phone moves) or `At(point, via)`, a
   fixed place (`via` `longPress|search|peak|kept|debug`). `HorizonUi.point` reads it (null at `Here`), so the Horizon view,
   the Panorama and the List are unchanged. A place chosen within `HorizonPlace.HERE_M` (50 m) of the fix with no height of
