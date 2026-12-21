@@ -100,7 +100,7 @@ class ViewLocationCommand : CliktCommand(name = "viewlocation") {
             if (fix.altM == null) g else {
                 val r = read!!
                 val aloftM = LookDown.heightAboveGround(fix.altM!!, g.groundM)
-                val reach = if (LookDown.aloft(aloftM)) LookDown.RANGE_M.coerceAtMost(rangeKm * 1000 * 4) else rangeKm * 1000
+                val reach = if (LookDown.aloft(aloftM)) Viewshed.MAX_RANGE_M else rangeKm * 1000 // the plan's farthest (the phone aloft reads 200 km)
                 Horizon.sweep(Viewshed.terrain(Viewshed.plan(lat, lon, reach), r), lat, lon, rangeM = reach, observerHeightM = aloftM)
             }
         }
@@ -156,7 +156,7 @@ class ViewLocationCommand : CliktCommand(name = "viewlocation") {
             "source" to linkedMapOf("kind" to src.key, "via" to src.via.key),
             "height" to linkedMapOf("mode" to fix.height.key, "set" to (height != null), "inEffectM" to fix.inEffectM?.let { Math.round(it * 10) / 10.0 }, "clamped" to fix.clamped, "waits" to fix.waits),
             "fix" to linkedMapOf(
-                "lat" to fix.lat, "lon" to fix.lon, "altM" to fix.altM, "groundM" to fix.groundM?.let { Math.round(it * 10) / 10.0 },
+                "lat" to fix.lat, "lon" to fix.lon, "altM" to fix.altM?.let { Math.round(it * 10) / 10.0 }, "groundM" to fix.groundM?.let { Math.round(it * 10) / 10.0 },
                 "eyeM" to Math.round(fix.eyeM * 10) / 10.0, "aloft" to fix.aloft, "summitRule" to (fix.summit != null), "heightUnknown" to fix.heightUnknown, "asOfMs" to fix.asOfMs,
             ),
             "terrain" to if (noTerrain) null else linkedMapOf("source" to (dem?.name ?: source), "rangeKm" to rangeKm, "chosenBy" to groundProfile?.observer?.chosenBy, "ms" to terrainMs),
