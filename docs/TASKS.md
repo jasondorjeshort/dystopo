@@ -66,7 +66,8 @@ scripts do not record).
 14); fourteen tasks; lane A 4.6 (T530 1.4, T531 1.0, T532 1.0, T533 1.2), lane B 7.3 (T537 0.4, T535 0.8, T536 1.0, T540
 0.5, T542 0.5, T539 1.0, T538 1.0, T541 0.8, T534 1.0, T543 0.3), critic rounds 0.9 (spent), R1 and the water survey 0.4
 (spent), C1 0.1, the single verifier +0.2, closing sweep 2, release 0.5: about 16.0 points, about 44 with wave 59, under
-the hold (97).
+the hold (97). At launch (2026-12-21, wave 59 closed): the meter at 32; T554 to T557 join at 1.8 (T554 0.5, T555 0.5, T556
+0.2, T557 0.6): about 17.8 points still to spend at most, about 50, under the hold.
 
 ### T530. P1a: the feed-neutral request rule, time and distance, the holds and the header budget (with the chore)
 **Goal:** spec §1 and §7 and §5's chore. The rule in `shared` (interval, last request, ask change in; now, at a time, or no
