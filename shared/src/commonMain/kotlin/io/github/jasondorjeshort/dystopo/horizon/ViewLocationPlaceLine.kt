@@ -1,0 +1,93 @@
+package io.github.jasondorjeshort.dystopo.horizon
+
+import io.github.jasondorjeshort.dystopo.gpx.TrackStats
+import io.github.jasondorjeshort.dystopo.render.ContourUnits
+import io.github.jasondorjeshort.dystopo.render.UnitFormat
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+/**
+ * T531 (ADR 0085's specification section 4; the owner, 2026-12-18: "No 'of you', coarse place"): the place line of a sky
+ * view standing at a non-`Here` source, pure (`ViewLocationPlaceLineTest`). One shape whatever layers draw, its parts
+ * joined by [SEP]:
+ *
+ * 1. **The place** ([place]): "At <name>" when chosen by name; else "Near <name>", the nearest named peak or town already
+ *    held offline within [NEAR_M] ([Named], no new read); else the coordinates to two decimals (about 1 km).
+ * 2. **The height** ([height]) when it is not the ground: "3000 m above sea level", "300 m above ground"; "Height
+ *    unknown" where no ground is held (the eye then stands at sea level plus eye height, section 1).
+ * 3. **The flights' time** ([asOf]) when flights draw and the poll at this centre answered: "Flights as of 14:05 UTC-7",
+ *   the phone's local clock with its numeric UTC offset (section 4 settles ADR 0085's open time basis).
+ *
+ * No distance or direction from the phone. At `Here` the line is [HorizonPlace.line]'s, unchanged.
+ */
+object ViewLocationPlaceLine {
+    /** "Near <name>" reaches this far (metres; the specification's 5 km, a draft for the owner, ADR 0031). */
+    const val NEAR_M = 5_000.0
+
+    /** Between the line's parts. */
+    const val SEP = " · "
+
+    const val HEIGHT_UNKNOWN = "Height unknown"
+
+    /** A named peak or town already held offline (the sky views' last read), a candidate for "Near <name>". */
+    data class Named(val name: String, val lat: Double, val lon: Double)
+
+    /** The place part and its kind (`named`, `near`, `coords`) for [point], with the names [held] offline. */
+    fun place(point: HorizonPoint, held: List<Named>): Pair<String, String> {
+        point.name?.takeIf { it.isNotBlank() }?.let { return "At $it" to "named" }
+        val near = held.asSequence().filter { it.name.isNotBlank() }
+            .map { it to TrackStats.distanceM(point.lat, point.lon, it.lat, it.lon) }
+            .filter { it.second <= NEAR_M }.minByOrNull { it.second }?.first
+        if (near != null) return "Near ${near.name}" to "near"
+        return coords(point.lat, point.lon) to "coords"
+    }
+
+    /** Coordinates to two decimals ("46.85, -121.76"). */
+    fun coords(lat: Double, lon: Double): String = "${two(lat)}, ${two(lon)}"
+
+    /**
+     * The height part for [fix] in [units], or null on the ground: [HEIGHT_UNKNOWN] while no ground is held (or an
+     * above-ground height waits for it); an altitude above sea level as the height in effect (a clamped one is on the
+     * ground: null); an above-ground height as set.
+     */
+    fun height(fix: ViewFix, units: ContourUnits): String? = when {
+        fix.heightUnknown -> HEIGHT_UNKNOWN
+        fix.altM == null -> null
+        fix.height is Height.AboveGround -> "${UnitFormat.elevation((fix.height as Height.AboveGround).m.coerceAtLeast(io.github.jasondorjeshort.dystopo.dem.Horizon.EYE_HEIGHT_M), units)} above ground"
+        else -> "${UnitFormat.elevation(fix.altM, units)} above sea level"
+    }
+
+    /** A numeric UTC offset ("UTC-7", "UTC+5:30", "UTC+0") for [offsetMs] east of UTC. */
+    fun utcOffset(offsetMs: Long): String {
+        val min = offsetMs / 60_000
+        val sign = if (min < 0) "-" else "+"
+        val h = abs(min) / 60
+        val m = abs(min) % 60
+        return "UTC$sign$h${if (m != 0L) ":${m.toString().padStart(2, '0')}" else ""}"
+    }
+
+    /** The clock time ("14:05", 24-hour) of [ms] at [offsetMs] east of UTC. */
+    fun clock(ms: Long, offsetMs: Long): String {
+        val dayMin = (((ms + offsetMs) / 60_000) % 1440 + 1440) % 1440
+        return "${(dayMin / 60).toString().padStart(2, '0')}:${(dayMin % 60).toString().padStart(2, '0')}"
+    }
+
+    /** "Flights as of 14:05 UTC-7": the answered poll at [atMs], the phone's clock at [offsetMs] east of UTC. */
+    fun asOf(atMs: Long, offsetMs: Long): String = "Flights as of ${clock(atMs, offsetMs)} ${utcOffset(offsetMs)}"
+
+    /**
+     * The line at [fix] standing on [point] (a non-`Here` source): the place ([place] with [held]), the height ([height]),
+     * and "Flights as of" when [flightsAtMs] (the answered poll at this centre; null while flights do not draw or have not
+     * answered here) is given, the phone's offset [offsetMs].
+     */
+    fun line(fix: ViewFix, point: HorizonPoint, held: List<Named>, units: ContourUnits, flightsAtMs: Long?, offsetMs: Long): PlaceLine {
+        val (place, kind) = place(point, held)
+        val text = listOfNotNull(place, height(fix, units), flightsAtMs?.let { asOf(it, offsetMs) }).joinToString(SEP)
+        return PlaceLine(text, true, kind, null, null)
+    }
+
+    private fun two(v: Double): String {
+        val n = (abs(v) * 100).roundToLong()
+        return "${if (v < 0 && n != 0L) "-" else ""}${n / 100}.${(n % 100).toString().padStart(2, '0')}"
+    }
+}

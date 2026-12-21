@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -74,5 +75,110 @@ class ViewLocationTest {
         assertEquals(at, ViewLocationRule.after(at, ViewEvent.SYSTEM_BACK))
         for (e in listOf(ViewEvent.BACK_TO_HERE, ViewEvent.OPEN_AT_FIX, ViewEvent.DEBUG_CLOSE)) assertEquals(ViewLocationSource.Here, ViewLocationRule.after(at, e), e.name)
         for (e in ViewEvent.entries) assertEquals(ViewLocationSource.Here, ViewLocationRule.after(ViewLocationSource.Here, e), e.name)
+    }
+
+    // ---- T531: the resolver (ADR 0085 stage 1), with and without ground ----
+
+    private val eye = io.github.jasondorjeshort.dystopo.dem.Horizon.EYE_HEIGHT_M
+    private val fix = FixIn(lat, lon, altM = 1650.0)
+    private val rainier = HorizonPoint(46.8529, -121.7604, "Mount Rainier", 4392.0)
+
+    private fun resolve(source: ViewLocationSource, height: Height? = null, ground: Double? = null, down: Boolean = false, flying: Boolean = false, f: FixIn? = fix) =
+        ViewLocationResolver.resolve(source, height, f, down, flying, ground)
+
+    @Test
+    fun hereOnFootAndInTheAir() {
+        // On foot: the fix's place, on the ground at eye height (no altitude: the sweep stands on the ground).
+        val foot = resolve(ViewLocationSource.Here, ground = 1647.0)!!
+        assertEquals(Height.Ground, foot.height)
+        assertTrue(foot.atFix)
+        assertEquals("here", foot.source)
+        assertNull(foot.altM)
+        assertEquals(1647.0 + eye, foot.inEffectM!!, 1e-9)
+        assertEquals(foot.inEffectM!!, foot.eyeM, 1e-9)
+        assertFalse(foot.aloft)
+        assertNull(foot.summit, "no summit rule at the phone's own place")
+        assertNull(foot.asOfMs)
+        // Without ground: the height is unknown and the eye stands at sea level plus eye height.
+        val bare = resolve(ViewLocationSource.Here)!!
+        assertTrue(bare.heightUnknown)
+        assertEquals(eye, bare.eyeM, 1e-9)
+        // Flying (or looking down): the fix's altitude.
+        val air = resolve(ViewLocationSource.Here, ground = 600.0, f = fix.copy(altM = 3000.0), flying = true)!!
+        assertEquals(Height.FromSource, air.height)
+        assertEquals(3000.0, air.altM)
+        assertEquals(3000.0, air.eyeM)
+        assertTrue(air.aloft)
+        assertEquals(Height.FromSource, resolve(ViewLocationSource.Here, down = true)!!.height)
+        // Without a ground, an altitude is still one (aloft by default); without a fix, nothing.
+        assertTrue(resolve(ViewLocationSource.Here, f = fix.copy(altM = 3000.0), flying = true)!!.aloft)
+        assertNull(resolve(ViewLocationSource.Here, f = null))
+    }
+
+    @Test
+    fun atANamedPeakWithAndWithoutGround() {
+        val at = ViewLocationSource.At(rainier, ViewVia.PEAK)
+        // With ground: on the summit at eye height under the summit rule; the phone's fix plays no part.
+        val g = resolve(at, ground = 4392.0)!!
+        assertEquals(46.8529, g.lat)
+        assertEquals(-121.7604, g.lon)
+        assertFalse(g.atFix)
+        assertEquals("at", g.source)
+        assertEquals("peak", g.via)
+        assertEquals("Mount Rainier", g.name)
+        assertEquals(Height.Ground, g.height)
+        assertNull(g.altM)
+        assertEquals(4392.0 + eye, g.eyeM, 1e-9)
+        assertEquals(io.github.jasondorjeshort.dystopo.dem.SummitRule(4392.0, "Mount Rainier"), g.summit)
+        assertEquals(g, resolve(at, ground = 4392.0, f = null), "the same with no fix at all")
+        assertEquals(g, resolve(at, ground = 4392.0, flying = true, down = true), "the activity does not lift a chosen point")
+        // Without ground: the place stands, its height unknown; the eye at sea level plus eye height.
+        val n = resolve(at)!!
+        assertTrue(n.heightUnknown)
+        assertNull(n.groundM)
+        assertEquals(eye, n.eyeM, 1e-9)
+        assertFalse(n.aloft)
+        // Satellites off with their reason, flights on (ADR 0085 line 40).
+        assertEquals(mapOf(HorizonLayer.SATELLITES to HorizonPlace.HERE_ONLY), ViewLocationResolver.layersOff(g, down = false))
+        assertTrue(ViewLocationResolver.layersOff(resolve(ViewLocationSource.Here, ground = 1647.0), down = false).isEmpty())
+        assertEquals(setOf(HorizonLayer.SATELLITES), ViewLocationResolver.layersOff(foot(), down = true).keys)
+    }
+
+    private fun foot() = resolve(ViewLocationSource.Here, ground = 1647.0)
+
+    @Test
+    fun heightsAtAChosenPoint() {
+        val meadow = ViewLocationSource.At(north(1500.0), ViewVia.LONG_PRESS)
+        // Above ground: needs the ground; with none it waits (no altitude, no summit rule, height unknown).
+        val agl = resolve(meadow, Height.AboveGround(300.0), ground = 1700.0)!!
+        assertEquals(2000.0, agl.altM)
+        assertTrue(agl.aloft, "300 m above ground is in the air")
+        val waits = resolve(meadow, Height.AboveGround(300.0))!!
+        assertTrue(waits.waits)
+        assertNull(waits.altM)
+        assertTrue(waits.heightUnknown)
+        assertNull(waits.summit)
+        assertFalse(resolve(meadow, Height.AboveGround(100.0), ground = 1700.0)!!.aloft)
+        // Above sea: as given over the ground, and with no ground known; under the ground clamped to eye height.
+        assertEquals(5000.0, resolve(meadow, Height.AboveSea(5000.0), ground = 1700.0)!!.altM)
+        assertEquals(5000.0, resolve(meadow, Height.AboveSea(5000.0))!!.eyeM)
+        val under = resolve(meadow, Height.AboveSea(1000.0), ground = 1700.0)!!
+        assertTrue(under.clamped)
+        assertNull(under.altM)
+        assertEquals(1700.0 + eye, under.inEffectM!!, 1e-9)
+        // A debug altitude on the point is its default height (as `altM=` stood it before).
+        val aloft = ViewLocationSource.At(north(1500.0).copy(altM = 4000.0), ViewVia.DEBUG)
+        assertEquals(Height.AboveSea(4000.0), ViewLocationResolver.defaultHeight(aloft, down = false, flying = false))
+        assertEquals(4000.0, resolve(aloft, ground = 1700.0)!!.altM)
+        assertEquals(Height.Ground, ViewLocationResolver.defaultHeight(meadow, down = true, flying = true))
+    }
+
+    @Test
+    fun heightsParse() {
+        assertEquals(Height.Ground, Height.parse("ground"))
+        assertEquals(Height.AboveGround(300.0), Height.parse("agl:300"))
+        assertEquals(Height.AboveSea(-12.5), Height.parse("MSL:-12.5"))
+        for (bad in listOf(null, "", "agl", "agl:", "agl:-5", "msl:x", "fl:350", "msl:NaN")) assertNull(Height.parse(bad), "$bad")
+        assertEquals(listOf("ground", "agl", "msl", "source"), listOf(Height.Ground, Height.AboveGround(1.0), Height.AboveSea(1.0), Height.FromSource).map { it.key })
     }
 }
