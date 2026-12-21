@@ -282,28 +282,46 @@ the `update` part's `survived` green twice running. **Checks:** a test class if 
 
 ### T558. A hung emulator boot is caught in minutes and recovered (finding 2026-12-21) [owner, 2026-12-21]
 **Goal:** finding `docs/findings/2026-12-21-a-wedged-netsimd-hangs-every-new-emulator.md`'s Next, in
-`tools/android-emu.ps1` (the owner, 2026-12-21: restart netsimd periodically, "put it through a real review process"):
-(1) before a boot, when no emulator of the account runs (adb lists none and no lock under the script's lock folder is
-live), stop a leftover `netsimd.exe` by the PID in `%TEMP%\netsim.ini` after checking its command line, never by name;
-never while any emulator runs, since every emulator shares it; (2) a boot watchdog in the wait loop (`:904-947`): a boot
-whose emulator log shows no progress past `netsim startup` (no "Monitoring duration of emulator setup") and whose qemu
-private bytes stay under the guest's size for about 3 minutes is hung; the 60-minute bound stays for a boot that shows
-progress; (3) on a hung or timed-out boot, stop the script's own qemu and emulator.exe by the PIDs its lock recorded
-(`:534`), free the lock and the guard, then retry once (netsimd reset first when (1) allows), so the sweep's second try
-(`tools/sweep.ps1` `Ensure-EmulatorBetween`) no longer meets held ports; (4) a boot of the same AVD right after `-Stop`
-waits for the old instance to exit (today it exits code 1 in under 2 s). Each decision a pure function with a test.
-**Owns:** `tools/android-emu.ps1`, `tools/test_android_emu_wait.py` (or a new `tools/test_android_emu_boot.py`),
-`docs/reference/android-emulator.md`, the finding (resolved, promoted to the reference). Not `tools/sweep.ps1`: a change
-there is named in the report as a follow-up. No Gradle beyond `check`.
-**Done when:** the tests cover the watchdog (hung log, progressing log, slow cold boot under load not called hung), the
-netsimd rule (one running emulator blocks the reset; none allows it; a PID whose command line is not netsimd is left),
-and the stop-own-PIDs path; a real boot and a same-AVD reboot after `-Stop` measured on the implementer's emulator; a
-forced hang (a seam the implementer names, e.g. a test switch that points netsim at a dead daemon) called hung within
-4 minutes, its own qemu gone by PID, the ports free and the retry booted, quoted from the script's output.
-**Checks:**
+`tools/android-emu.ps1` (the owner, 2026-12-21: restart netsimd periodically, "put it through a real review process";
+the critic's edits applied, K1-K12). The diagnosis is probable, not proven (K1): (2) and (3) help whatever the cause.
+(1) Before a boot, inside the `Local\dystopo-emulator-locks` mutex and after the own lock is written (K3): when no other
+lock is live (booting ones count), adb lists no `emulator-*` in any state and no `qemu-system-*`/`emulator*` process
+runs, stop a leftover `netsimd.exe` by the PID in `%TEMP%\netsim.ini`, after checking that the PID's image is the SDK's
+`netsimd.exe` and that it started before the ini was written; never by name, never while any emulator runs (API 35
+guests reach 10.0.2.2 through it, and `bothunits` pairs over it). When a boot is called hung and the reset is not
+allowed, the script exits with its own code and one line naming netsimd's PID and start time and the emulators that
+block the reset, so the coordinator can drain the lanes and reset: the owner's "periodically" in a two-lane PC (K2).
+(2) A boot watchdog in the wait loop (`:904-947`): hung when, `-BootHangSeconds` (default 180) after the start, all
+hold: the log has no "Monitoring duration of emulator setup", adb has never listed the serial as `device`, and the
+qemu's private bytes grew under 0.3 GB from the first sample (K5, K6: a healthy boot also reads 3.6 GB at 2 s). The
+60-minute bound stays otherwise. The verdict line quotes the log's last line, the `netsim startup` count, the adb state
+and the private bytes.
+(3) On a hung, timed-out or exited-before-boot emulator (`:941-947`, where 0xC0000005 and code-1 exits land; K7): stop
+the own qemu and emulator.exe by the lock's PIDs after checking their image (the own `$proc` tree when none was
+recorded), free the lock and the guard, retry once (after (1)); `tools/sweep.ps1`'s second try then finds free ports.
+(4) `-Stop` waits for the lock's qemu and emulator.exe PIDs to exit, not only for adb; the code-1 exit's cause (the log
+file still held is the guess, `Start-Detached` `:220-224`) is named with evidence, not covered with a sleep (K8).
+Decisions are tested through a decide-only mode that reads a figures file and cannot boot, as
+`android-emu-guard.ps1 -Decide` does (K11). Thresholds are script parameters, not `policy.json` keys.
+**Owns:** `tools/android-emu.ps1`, `tools/test_android_emu_wait.py`, a new `tools/test_android_emu_boot.py`,
+`docs/reference/android-emulator.md`, the finding (its Result and status; resolved only if the cause is shown). Not
+`tools/sweep.ps1` (K9: its two tries work once the ports are freed). No Gradle beyond `check`. Its emulator runs use an
+AVD and console of their own while lane A verifies.
+**Done when:** tests cover the watchdog (hung; progressing; adb `device` with no log line; slow growth not called hung),
+the netsimd rule (a live lock, an adb `offline` serial and an unlocked qemu process each block it; none allows it; a
+wrong image is left), the three stop paths; a real boot measured while another emulator runs a sweep part; a same-AVD
+boot right after `-Stop`; a forced hang on an AVD of its own through a seam that touches only its own process (for
+example `-qemu -S`, or a private `TEMP` for that one child; never `netsim.ini`, which every emulator of the account
+reads; K10), called hung within 4 minutes, its qemu gone by PID, ports free, the retry's result quoted. A real netsimd
+reset is quoted only if no other emulator ran; otherwise the refusal line is.
+**Checks:** (the forced-hang command is added to the verify's Checks once the implementer names it)
 ```
-{"checks":[{"name":"emu-boot-tests","run":["python","-I","tools/test_android_emu_wait.py"],"exit":0}]}
+{"checks":[{"name":"emu-wait","run":["python","-I","tools/test_android_emu_wait.py"],"exit":0},{"name":"emu-boot","run":["python","-I","tools/test_android_emu_boot.py"],"exit":0},{"name":"emu-guard","run":["python","-I","tools/test_android_emu_guard.py"],"exit":0}]}
 ```
+**Verifier:** a runner with `-SweepParts device-boot,bothunits` (not `-Mapped`: the script reaches every device part),
+the Checks and the forced hang; then a judge. **Follow-ups named, not built:** `-netsim-args "--instance <n>"` per lane
+(emulator 37.2.12 has no `-no-netsim`; one trial); `.claude/hooks/emulator-stop.js` SIGKILL as a wedge trigger; the
+sweep's reboot note carrying the verdict line.
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the

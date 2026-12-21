@@ -29,7 +29,7 @@ notice and recover?
   2026-12-20 21:03, outliving the emulators that started it. The last client log reads "Another netsimd is running. Will
   use its config" and nothing after.
 - **Test:** with it stopped, a new AVD booted in 57 s and a same-AVD reboot in 27 s, each with a fresh netsimd, which
-  exited when the last emulator exited. So a fresh daemon serves; the old one had stopped serving new devices. How it
+  exited when the last emulator exited. So a fresh daemon serves; the old one had probably stopped serving new devices. Probable, not proven: the test also ran with no other emulator and no load, so "fresh netsimd" and "no concurrency" changed together; the 0xC0000005 exits kept no log. How it
   wedged is not known (force-killed emulators, `taskkill /T /F` at a part's ceiling, are the leading guess).
 - **Why it cost hours:** `android-emu.ps1` waits up to 60 minutes for `sys.boot_completed` with no sign of progress
   checked, and leaves its own hung qemu holding the console after the timeout; the sweep's second try
