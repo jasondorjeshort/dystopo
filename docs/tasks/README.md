@@ -227,3 +227,4 @@ cat "$T/lifted.txt"
 | [wave-56.md](wave-56.md) | T443 to T472 |
 | [wave-57.md](wave-57.md) | T470 to T490 |
 | [wave-58.md](wave-58.md) | T491 to T523 |
+| [wave-59.md](wave-59.md) | T524 to T552 |
