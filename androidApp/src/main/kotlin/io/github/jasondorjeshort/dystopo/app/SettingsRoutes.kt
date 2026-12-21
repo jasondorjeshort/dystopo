@@ -129,6 +129,10 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   in the sky views"), synced as `app.skyWater`: lakes, rivers and the sea in the Panorama and the Horizon view (ADR 0087
  *   item 7); an apply that sets it writes `SkyWater.on` and both views draw again. `GET /panorama` and `GET /horizon`
  *   `water.on` and `water.reason` follow it. end T548
+ *   T530: `aircraftDistanceKm=25|50|100|200|0` (default 50; `off` reads as 0, Off: "Flight tracking: Distance", Settings ›
+ *   Data and storage), synced as `app.aircraftDistanceKm`: how far the view moves from the place last answered before
+ *   flights are asked for again early (2 s after it settles, never within 10 s of the last request; ADR 0085's amendment
+ *   section 7); the poller's rule reads it on its next tick. `GET /aircraft` › `distanceKm`, `next`, `pollLog`. end T530
  *   T248: the keys with one stored value each are the registry's ([AppSettings.PLAIN], one line per setting: parsed,
  *   refused, stored, reported and synced from that line); the others are [COMPOSITE_KEYS], each with its code here.
  * - `POST /settings/ui?open=1|0`: opens or closes the Settings screen ([SettingsScreen]); opening keeps the page shown.
@@ -363,6 +367,7 @@ class SettingsRoutes(private val app: DystopoApp) {
         // T364: "Show flights" (T431: in every view); the views ask, or stop asking and the map clears its marks, at once (no poll forced).
         if (given(AppSettings.MAP_FLIGHTS)) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.nudge()
         if (given(AppSettings.SKY_WATER)) AppSettings.applySkyWater(redraw = true) // T548: both sky views draw or drop their water at once
+        if (given(AppSettings.AIRCRAFT_DISTANCE_KM)) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.settingsChanged() // T530: the rule reads it on the next tick
         // T47: map options; a fixed interval the new units do not offer goes back to auto.
         var map = if (parsed.map.isEmpty()) mapBefore else MapOptions.parse(parsed.map, mapBefore, AppSettings.units)
         map.contourInterval?.let { if (it !in MapOptions.intervals(AppSettings.units)) map = map.copy(contourInterval = null) }

@@ -1293,6 +1293,19 @@
       }
     },
     {
+      "id": "aircraftDistanceKm",
+      "kind": "setting",
+      "platforms": ["android"],
+      "placement": {
+        "android": {
+          "category": "data",
+          "order": 12,
+          "zone": "settings",
+          "row": "aircraftDistanceKm"
+        }
+      }
+    },
+    {
       "id": "settingsAndPacks",
       "kind": "link",
       "platforms": ["android"],

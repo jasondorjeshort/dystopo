@@ -277,6 +277,9 @@ class HelpRegistryTest {
             // T548: Water in the sky views.
             "settings.skyWater",
             // end T548
+            // T530: Flight tracking: Distance.
+            "settings.aircraftDistance",
+            // end T530
         )
         assertEquals(want.sorted(), keys.sorted())
         assertEquals(setOf("StorageScreen.kt"), references["storage.pinned"])
@@ -320,6 +323,18 @@ class HelpRegistryTest {
         assertTrue("lake" in h.keywords && "river" in h.keywords, "${h.keywords}")
     }
     // end T548
+
+    // T530
+    /** Flight tracking: Distance's help says the refresh still runs, the settle, the floor, the allowance and Off; found for `planes`. */
+    @Test
+    fun theFlightDistanceHelpSaysTheRuleAndOff() {
+        val h = HelpRegistry.byKey("settings.aircraftDistance")!!
+        val t = h.text(ContourUnits.FEET)
+        for (w in listOf("refresh", "2 seconds", "10 seconds", "allowance", "Off")) assertTrue(w in t, "the distance help names $w: $t")
+        assertEquals("Flight tracking: Distance", h.title)
+        assertTrue("planes" in h.keywords && "aircraft" in h.keywords, "${h.keywords}")
+    }
+    // end T530
 
     @Test
     fun eachTextIsOneShortParagraph() {

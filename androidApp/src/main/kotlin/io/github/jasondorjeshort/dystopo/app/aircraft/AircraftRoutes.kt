@@ -55,6 +55,27 @@ import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
  *   `name=` labels it; `undulationM=` stands for the fix's undulation (an emulator fix has none); `on=0` leaves Flight
  *   tracking as it is (default: turned on). `stop=1` (no body) goes back to the live feed. Answers `GET /aircraft` after
  *   `wait=<ms>` (default 2500, two ticks and a poll).
+ * - T530, the request rule (ADR 0085's amendment sections 1 and 7; `shared/.../aircraft/AircraftRequestRule.kt`): `GET
+ *   /aircraft` adds `distanceKm` (the setting `aircraftDistanceKm`, 0 Off), `lastRequestAgoS`, `answered` (the last
+ *   answered query's `lat`, `lon`, `radiusNm` and `agoS`), `answeredHere` (the deciding ask's place answered: no waiting
+ *   line), `next` (the rule's answer: `kind` `now`, `at` or `no`, `why` `first`, `interval`, `distance`, `fit`, `hold` or
+ *   `paused`, `inS`), `waitS` (the waiting line's N), `holdLine` (the hold's words, null without one), `pollLog` (the last 64
+ *   requests: `atMs`, `why`, `lat`, `lon`, `radiusNm`), `hops` (the scenario below) and the debug flags `debugBackground`,
+ *   `debugFeedOnly`, `debugRepliesLeft`; `quota` adds `holdUntilMs`, `window` (`30s`, `1m`, `1h`, `1d`: the one the 429's
+ *   body named), `backoff`, `backoffS`, `budget` (the feed's `x-ratelimit-*`: `limit`, `remaining`, `resetS`, `windowS`,
+ *   `window`, `ageS`, `fresh`) and `stored` (the stored form, `day:spent:until:window:backoffS`). `message` is the status
+ *   line: the hold's words while the feed holds, "Flights here in about N s" at a place not yet answered.
+ * - T530: `POST /aircraft/hops`: a replayed hop sequence in real time on the poller itself (use with a replay, so no
+ *   request leaves): the body `{"owner": "horizon", "hops": [{"t": <s>, "lat", "lon", "radiusNm"} | {"t", "background":
+ *   true|false} | {"t", "release": true}], "endS": <s>}`; each hop is applied at its second from the start as
+ *   [AircraftPoller.request] (or the poller reading as in the background, or a release); at `endS` the owner is released.
+ *   Answers at once; `GET /aircraft` › `hops` reports `running`, `startedAtMs`, `applied`, and `polls` (the requests made
+ *   since the start: `atS`, `why`, `lat`, `lon`, `radiusNm`) with `count`. `stop=1` ends it.
+ * - T530: `POST /aircraft/feed`: scripted feed replies, answered in turn by the live path instead of the network (the
+ *   count, the holds and the budget as for a real answer): the body `{"replies": [{"status": 429, "retryAfter": "25",
+ *   "body": "...", "headers": {"x-ratelimit-remaining": "0", ...}}]}`; with `only=1` (the default) no real request is
+ *   made when they run out (no connection); `now=1` forgets the last request's time and ends any hold's time (the backoff step kept), so the next tick
+ *   requests at once; `stop=1` clears the script. Answers `GET /aircraft` after `wait=<ms>` (default 2500).
  */
 object AircraftRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -79,6 +100,8 @@ object AircraftRoutes {
                 Thread.sleep(wait(q, 800) ?: return bad("wait must be ms"))
                 Response.json(answer(app))
             }
+            "POST" to "/aircraft/hops" -> hops(app, r) // T530
+            "POST" to "/aircraft/feed" -> feed(app, r) // T530
             "POST" to "/aircraft/replay" -> {
                 val q = r.query
                 q["undulationM"]?.let { v -> AircraftPoller.undulationOverride = if (v == "none") null else v.toDoubleOrNull() ?: return bad("undulationM must be metres or none") }
@@ -103,6 +126,7 @@ object AircraftRoutes {
     private fun answer(app: DystopoApp): Map<String, Any?> {
         val out = LinkedHashMap(AircraftLayer.json())
         out["toggle"] = FlightsToggle.json() // T431
+        out["hops"] = Hops.json() // T530
         val sel = app.map.onMain { AircraftLayer.selected }
         out["card"] = sel?.let { h ->
             AircraftLayer.drawn.firstOrNull { it.hex == h }?.let { a ->
@@ -130,4 +154,94 @@ object AircraftRoutes {
     private fun wait(q: Map<String, String>, default: Long): Long? = q["wait"]?.let { it.toLongOrNull()?.coerceIn(0, 60_000) } ?: if (q.containsKey("wait")) null else default
 
     private fun bad(msg: String) = Response.json(mapOf("error" to msg), 400)
+
+    // T530
+    /** `POST /aircraft/feed`: scripted replies for the live path. */
+    private fun feed(app: DystopoApp, r: Request): Response {
+        val q = r.query
+        if (q["stop"] == "1") {
+            AircraftPoller.debugReplies.clear()
+            AircraftPoller.debugFeedOnly = false
+            return Response.json(answer(app))
+        }
+        if (r.body.isNotEmpty()) {
+            val root = try { io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.parseObject(r.bodyText) } catch (e: Exception) { return bad("the body is {\"replies\": [...]}: ${e.message}") }
+            val list = root["replies"] as? List<*> ?: return bad("the body is {\"replies\": [...]}")
+            for (e in list) {
+                val m = e as? Map<*, *> ?: return bad("a reply is an object")
+                val status = (m["status"] as? Number)?.toInt() ?: return bad("a reply needs a status")
+                val headers = (m["headers"] as? Map<*, *>).orEmpty().entries.associate { (k, v) -> k.toString().lowercase() to v.toString() }
+                AircraftPoller.debugReplies += io.github.jasondorjeshort.dystopo.aircraft.AircraftHttpReply(status, (m["body"]?.toString() ?: "").encodeToByteArray(), m["retryAfter"]?.toString(), headers)
+            }
+        }
+        AircraftPoller.debugFeedOnly = q["only"] != "0"
+        if (q["now"] == "1") AircraftPoller.requestNow()
+        Thread.sleep(wait(q, 2500) ?: return bad("wait must be ms"))
+        return Response.json(answer(app))
+    }
+
+    /** `POST /aircraft/hops`: starts the scenario thread. */
+    private fun hops(app: DystopoApp, r: Request): Response {
+        if (r.query["stop"] == "1") { Hops.stop(); return Response.json(answer(app)) }
+        val root = try { io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.parseObject(r.bodyText) } catch (e: Exception) { return bad("the body is {\"hops\": [...]}: ${e.message}") }
+        val owner = root["owner"]?.toString() ?: io.github.jasondorjeshort.dystopo.aircraft.FlightAsks.SKY
+        val list = (root["hops"] as? List<*>)?.map { it as? Map<*, *> ?: return bad("a hop is an object") } ?: return bad("the body needs hops")
+        val endS = (root["endS"] as? Number)?.toDouble() ?: ((list.maxOfOrNull { (it["t"] as? Number)?.toDouble() ?: 0.0 } ?: 0.0) + 30.0)
+        if (!Hops.start(owner, list, endS)) return bad("a scenario is running (stop=1 ends it)")
+        return Response.json(linkedMapOf("started" to true, "owner" to owner, "hops" to list.size, "endS" to endS))
+    }
+
+    /** T530: the hop scenario's thread and its report. */
+    private object Hops {
+        @Volatile private var thread: Thread? = null
+        @Volatile private var startedAtMs: Long? = null
+        @Volatile private var owner: String? = null
+        @Volatile private var endS = 0.0
+        private val applied = java.util.concurrent.CopyOnWriteArrayList<Map<String, Any?>>()
+
+        fun start(owner: String, hops: List<Map<*, *>>, endS: Double): Boolean = synchronized(this) {
+            if (thread?.isAlive == true) return false
+            applied.clear()
+            this.owner = owner
+            this.endS = endS
+            val t0 = System.currentTimeMillis()
+            startedAtMs = t0
+            thread = Thread({
+                try {
+                    for (h in hops.sortedBy { (it["t"] as? Number)?.toDouble() ?: 0.0 }) {
+                        val at = t0 + (((h["t"] as? Number)?.toDouble() ?: 0.0) * 1000).toLong()
+                        while (System.currentTimeMillis() < at) Thread.sleep(50)
+                        val lat = (h["lat"] as? Number)?.toDouble()
+                        val lon = (h["lon"] as? Number)?.toDouble()
+                        when {
+                            h["background"] != null -> AircraftPoller.debugBackground = h["background"] == true
+                            h["release"] == true -> AircraftPoller.release(owner)
+                            lat != null && lon != null -> AircraftPoller.request(owner, lat, lon, (h["radiusNm"] as? Number)?.toInt() ?: 30)
+                        }
+                        applied += linkedMapOf("atS" to (System.currentTimeMillis() - t0) / 1000.0) + h.entries.associate { (k, v) -> k.toString() to v }
+                    }
+                    val end = t0 + (endS * 1000).toLong()
+                    while (System.currentTimeMillis() < end) Thread.sleep(50)
+                } catch (_: InterruptedException) {
+                } finally {
+                    AircraftPoller.debugBackground = false
+                    AircraftPoller.release(owner)
+                }
+            }, "dystopo-aircraft-hops").apply { isDaemon = true; start() }
+            true
+        }
+
+        fun stop() { thread?.interrupt() }
+
+        fun json(): Map<String, Any?>? {
+            val t0 = startedAtMs ?: return null
+            val polls = AircraftPoller.pollLog(t0).map { p -> linkedMapOf<String, Any?>("atS" to ((p["atMs"] as Long) - t0) / 1000.0) + p.filterKeys { it != "atMs" } }
+            return linkedMapOf(
+                "running" to (thread?.isAlive == true), "owner" to owner, "startedAtMs" to t0, "endS" to endS,
+                "elapsedS" to (System.currentTimeMillis() - t0) / 1000.0, "applied" to applied.toList(),
+                "count" to polls.size, "polls" to polls,
+            )
+        }
+    }
+    // end T530
 }

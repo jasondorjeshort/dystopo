@@ -13,6 +13,7 @@ import io.github.jasondorjeshort.dystopo.aircraft.AircraftNoConnection
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftNow
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftQuery
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftQuota
+import io.github.jasondorjeshort.dystopo.aircraft.AircraftRequestRule
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftSource
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftText
 import io.github.jasondorjeshort.dystopo.aircraft.AircraftTracker
@@ -65,6 +66,14 @@ data class AircraftView(
  * with nobody asking nothing is built or published ([rebuilds], [publishes]) and no request is made; the once-a-second
  * ticker runs only while Flight tracking is on ([tickerRunning]) and is started again by the setting, a request or a
  * listener.
+ *
+ * T530 (ADR 0085's amendment sections 1 and 7): when to request is [AircraftRequestRule]'s, asked every tick, so a first
+ * ask, a centre change (the sky views' release and ask again included), a return from the background and a settings
+ * change all go through it: the interval since the last request, or early (2 s settle, never within 10 s of the last
+ * request) when the asked centre is more than the distance setting ([AppSettings.AIRCRAFT_DISTANCE_KM]) from the last
+ * answered centre or out of the last answered circle; a hold of the feed ([AircraftQuota]) is the answer until it ends.
+ * The answered centre ([answeredQuery]) gives the waiting line "Flights here in about N s" ([message]). The deciding ask's
+ * centre is a plain parameter of [request], so the view location (T531) feeds it as the map and the sky views do.
  */
 object AircraftPoller {
     const val MAP = "map"
@@ -115,7 +124,25 @@ object AircraftPoller {
 
     @Volatile private var quota: AircraftQuota? = null
     @Volatile private var polling = false
-    @Volatile private var lastPollAt = 0L
+    // T530: the rule's inputs: the last request made (any source), the last answered query and when, the deciding ask's
+    // query and when it last changed, and the rule's last answer.
+    @Volatile var lastRequestMs: Long? = null
+        private set
+    @Volatile var answeredQuery: AircraftQuery? = null
+        private set
+    @Volatile var answeredAtMs: Long? = null
+        private set
+    @Volatile private var decidingQuery: AircraftQuery? = null
+    @Volatile private var askChangedMs = 0L
+    @Volatile var next: AircraftRequestRule.Out? = null
+        private set
+
+    /** Debug: the poller reads as in the background (`POST /aircraft/hops` `background`), so a scenario can step out and back. */
+    @Volatile var debugBackground = false
+
+    /** T530: the last requests made (`GET /aircraft` `pollLog`): when, why ([AircraftRequestRule.Why]) and the circle asked. */
+    private val pollLog = java.util.ArrayDeque<Map<String, Any?>>()
+    // end T530
     @Volatile var lastQuery: AircraftQuery? = null
         private set
     @Volatile var lastOwner: String? = null
@@ -149,8 +176,20 @@ object AircraftPoller {
 
     val state: FeedState get() = synchronized(lock) { tracker.state }
 
-    /** The status line, or null: offline, stopped, the day's limit, or waiting for the first answer. */
-    val message: String? get() = if (!on) null else state.message
+    /**
+     * The status line, or null: offline, stopped, the day's limit, or waiting for the first answer. T530: while the feed
+     * holds, the hold's words by its window ([holdLine]; a sub-day window is never the day's limit); at a place not yet
+     * answered after an earlier answer, "Flights here in about N s" ([AircraftText.waitingLine], N from the rule).
+     */
+    val message: String? get() {
+        if (!on) return null
+        val st = state
+        if (replay == null) holdLine()?.let { return it }
+        if (st == FeedState.OFFLINE || st == FeedState.STOPPED) return st.message
+        val waiting = st == FeedState.LIMITED || (answeredQuery != null && st != FeedState.WAITING && !answeredHere())
+        if (waiting) waitS()?.let { return AircraftText.waitingLine(it) }
+        return if (st == FeedState.LIMITED) null else st.message
+    }
 
     /** The credit a card carries: the live feed's, or the replay's own words. */
     val credit: String get() = if (replay != null) AircraftText.REPLAY_CREDIT else AircraftText.CREDIT
@@ -161,18 +200,33 @@ object AircraftPoller {
      */
     fun request(owner: String, lat: Double, lon: Double, radiusNm: Int) {
         val q = AircraftQuery(AircraftQuery.round(lat).coerceIn(-89.9, 89.9), AircraftQuery.round(((lon + 540.0) % 360.0) - 180.0), radiusNm.coerceIn(AircraftQuery.MIN_RADIUS_NM, io.github.jasondorjeshort.dystopo.aircraft.AircraftRules.MAX_RADIUS_NM))
-        val first = synchronized(asks) {
+        val changed = synchronized(asks) {
             val had = asks[owner]
             asks[owner] = Ask(q, if (had != null && had.query == q) had.at else System.currentTimeMillis())
-            had == null
+            had == null || had.query != q
         }
+        noteAsk(System.currentTimeMillis())
         start()
-        if (first) { lastPollAt = 0L; ticker.execute { runCatching { tick() } } }
+        // T530: no poll forced: the rule decides on this tick (a first ask polls at once only with no request within the interval).
+        if (changed) ticker.execute { runCatching { tick() } }
     }
 
     /** [owner] no longer shows aircraft. Any thread. */
     fun release(owner: String) {
         synchronized(asks) { asks.remove(owner) }
+        noteAsk(System.currentTimeMillis())
+    }
+
+    /** T530: the deciding ask (the latest), whose query the next request asks. */
+    private fun deciding(): Map.Entry<String, Ask>? = synchronized(asks) { asks.entries.maxByOrNull { it.value.at } }
+
+    /** T530: notes when the deciding ask's query changed (the rule's settle counts from it). */
+    private fun noteAsk(now: Long) = synchronized(asks) {
+        val q = deciding()?.value?.query
+        if (q != decidingQuery) {
+            decidingQuery = q
+            if (q != null) askChangedMs = now
+        }
     }
 
     fun owners(): Set<String> = synchronized(asks) { asks.keys.toSet() }
@@ -183,9 +237,12 @@ object AircraftPoller {
     /** T314: the feed's answered polls so far (the map's faint route lines are rebuilt when it moves, not every tick). */
     val answered: Long get() = synchronized(lock) { tracker.polls }
 
-    /** A setting changed (`SettingsRoutes.apply`): on polls at once, off forgets everything (and T364: stops the ticker). */
+    /**
+     * A setting changed (`SettingsRoutes.apply`): off forgets everything (and T364: stops the ticker); T530: on, the rule
+     * decides on the next tick (a changed interval or distance applies at once; no request is forced).
+     */
     fun settingsChanged() {
-        if (!on) forget() else lastPollAt = 0L
+        if (!on) forget()
         start()
         ticker.execute { runCatching { tick() } }
     }
@@ -198,6 +255,8 @@ object AircraftPoller {
 
     private fun forget() {
         synchronized(lock) { tracker.clear() }
+        answeredQuery = null // T530: nothing answered is held; the last request's time stays (fair use)
+        answeredAtMs = null
         publish(AircraftView.EMPTY.copy(atMs = System.currentTimeMillis(), owners = owners()))
     }
 
@@ -221,6 +280,7 @@ object AircraftPoller {
     private fun pauseReason(): String? {
         if (!on) return "off"
         if (owners().isEmpty()) return "nobodyAsks"
+        if (debugBackground) return "background (debug)" // T530
         DystopoApp.instance.map.backgroundReason()?.let { return it }
         return null
     }
@@ -240,13 +300,16 @@ object AircraftPoller {
         if (!io.github.jasondorjeshort.dystopo.aircraft.FlightAsks.plan(on, owners()).rebuild) return
         ensureRoutes()
         val refreshS = AppSettings.AIRCRAFT_REFRESH_S.value
-        if (pausedBecause == null && !polling && now - lastPollAt >= refreshS * 1000L) {
-            val ask = synchronized(asks) { asks.entries.maxByOrNull { it.value.at } }
-            if (ask != null) {
-                polling = true
-                lastPollAt = now
-                poller.execute { try { poll(ask.key, ask.value.query) } finally { polling = false } }
-            }
+        // T530: the rule decides ([AircraftRequestRule]); a poll still running waits for its answer.
+        noteAsk(now)
+        val ask = deciding()
+        val out = AircraftRequestRule.decide(ruleInputs(now, ask?.value?.query, paused = pausedBecause != null || polling))
+        next = out
+        if (out is AircraftRequestRule.Out.Now && ask != null) {
+            polling = true
+            lastRequestMs = now
+            logPoll(now, out.why, ask.value.query)
+            poller.execute { try { poll(ask.key, ask.value.query) } finally { polling = false } }
         }
         val list = synchronized(lock) {
             tracker.checkStalled(now, refreshS)
@@ -277,6 +340,8 @@ object AircraftPoller {
         val und = undulation()
         synchronized(lock) { tracker.onFetch(fetch, System.currentTimeMillis(), und, AppSettings.AIRCRAFT_REFRESH_S.value) }
         if (fetch is AircraftFetch.Ok) {
+            answeredQuery = q // T530: this centre is answered
+            answeredAtMs = System.currentTimeMillis()
             lastResponseMs = fetch.ms
             lastUrl = fetch.url
             lastCount = fetch.poll.aircraft.size
@@ -309,23 +374,36 @@ object AircraftPoller {
     /** The live feed, counting the day's requests; none while a 429's pause holds or the phone has no network. */
     private fun live(q: AircraftQuery, now: Long): AircraftFetch {
         val qt = quota()
-        if (qt.isLimited(now)) { skippedLimited++; return AircraftFetch.Limited(null) }
-        if (!networkUp()) return AircraftFetch.Offline("no network")
+        if (qt.isLimited(now)) { skippedLimited++; return AircraftFetch.Limited(null, qt.window) }
+        if (!networkUp() && debugReplies.isEmpty() && !debugFeedOnly) return AircraftFetch.Offline("no network")
         qt.spend(now)
         requests++
         saveQuota(qt)
         val f = source.poll(q, now)
-        if (f is AircraftFetch.Limited) { qt.limited(System.currentTimeMillis(), f.retryAfterS); saveQuota(qt) }
+        // T530: a 429 holds for its Retry-After with the window its body names, else the jittered backoff; an answer
+        // resets the backoff and reads the feed's budget (remaining 0 holds until its reset).
+        when (f) {
+            is AircraftFetch.Limited -> qt.limited(System.currentTimeMillis(), f.retryAfterS, f.window, kotlin.random.Random.nextDouble())
+            is AircraftFetch.Ok -> qt.answered(System.currentTimeMillis(), f.budget)
+            else -> return f
+        }
+        saveQuota(qt)
         return f
     }
 
     private val source: AircraftSource by lazy { AdsbLolSource(http, BuildConfig.VERSION_NAME, { System.currentTimeMillis() }) }
 
-    /** The feed's GET: [FeedGet] (an `online/OnlineFetcher.kt` [HttpGet]) with the generic User-Agent and Retry-After read. */
+    /**
+     * The feed's GET: [FeedGet] (an `online/OnlineFetcher.kt` [HttpGet]) with the generic User-Agent, Retry-After and (T530)
+     * the rate-limit headers and a 429's body read. T530, debug: a scripted reply ([debugReplies], `POST /aircraft/feed`)
+     * answers instead of the network; with [debugFeedOnly] and none left, no connection is made at all.
+     */
     private val http = AircraftHttp { url, headers ->
+        debugReplies.poll()?.let { return@AircraftHttp it }
+        if (debugFeedOnly) throw AircraftNoConnection("debug: scripted feed, no reply left")
         try {
             val r = FeedGet(headers).get(url)
-            AircraftHttpReply(r.status, r.body, r.headers["retry-after"])
+            AircraftHttpReply(r.status, r.body, r.headers["retry-after"], r.headers)
         } catch (e: ConnectFailed) {
             throw AircraftNoConnection(e.message ?: "no connection")
         }
@@ -395,8 +473,66 @@ object AircraftPoller {
      */
     fun quotaLine(now: Long = System.currentTimeMillis()): String {
         val q = quota()
-        return AircraftText.quotaLine(q.left(now), q.isLimited(now), AppSettings.AIRCRAFT_REFRESH_S.value, now)
+        return AircraftText.quotaLine(q.left(now), q.isLimited(now), AppSettings.AIRCRAFT_REFRESH_S.value, now, holdLine(now)) // T530
     }
+
+    // T530
+    /** The hold's words while the feed holds ([AircraftText.holdLine]), on the phone's clock; null without a hold. */
+    fun holdLine(now: Long = System.currentTimeMillis()): String? {
+        val q = quota()
+        if (!q.isLimited(now)) return null
+        val offsetMin = java.util.TimeZone.getDefault().getOffset(q.limitedUntilMs) / 60_000
+        return AircraftText.holdLine(q.window, q.isBackoff(now), q.limitedUntilMs, now, offsetMin)
+    }
+
+    /** The rule's inputs at [now] for the deciding [ask]. */
+    private fun ruleInputs(now: Long, ask: AircraftQuery?, paused: Boolean): AircraftRequestRule.Inputs {
+        val q = quota()
+        return AircraftRequestRule.Inputs(
+            nowMs = now, intervalS = AppSettings.AIRCRAFT_REFRESH_S.value, lastRequestMs = lastRequestMs,
+            answered = answeredQuery?.let { AircraftRequestRule.Circle.of(it) }, ask = ask?.let { AircraftRequestRule.Circle.of(it) },
+            askChangedMs = askChangedMs, distanceKm = AppSettings.AIRCRAFT_DISTANCE_KM.value,
+            holdUntilMs = if (replay == null && q.isLimited(now)) q.limitedUntilMs else 0L, paused = paused,
+        )
+    }
+
+    /** Whether the deciding ask's place is answered (no waiting line). */
+    fun answeredHere(): Boolean = AircraftRequestRule.answeredHere(answeredQuery?.let { AircraftRequestRule.Circle.of(it) }, deciding()?.value?.query?.let { AircraftRequestRule.Circle.of(it) }, AppSettings.AIRCRAFT_DISTANCE_KM.value)
+
+    /** Whole seconds until the next request (the waiting line's N), or null while none is due (paused, nobody asks). */
+    fun waitS(now: Long = System.currentTimeMillis()): Int? {
+        val out = AircraftRequestRule.decide(ruleInputs(now, deciding()?.value?.query, paused = pausedBecause != null))
+        return AircraftRequestRule.waitS(out, now)
+    }
+
+    private fun logPoll(now: Long, why: AircraftRequestRule.Why, q: AircraftQuery) = synchronized(pollLog) {
+        pollLog.addLast(linkedMapOf("atMs" to now, "why" to why.json, "lat" to q.lat, "lon" to q.lon, "radiusNm" to q.radiusNm))
+        while (pollLog.size > POLL_LOG_MAX) pollLog.removeFirst()
+    }
+
+    /** The poll log's entries at or after [sinceMs]. */
+    fun pollLog(sinceMs: Long = 0L): List<Map<String, Any?>> = synchronized(pollLog) { pollLog.filter { (it["atMs"] as Long) >= sinceMs } }
+
+    private const val POLL_LOG_MAX = 64
+
+    /**
+     * Debug: forgets the last request's time and ends any hold's time (its window and backoff step kept, so a second 429
+     * without a header shows the doubling), so the next tick requests at once (`POST /aircraft/feed?now=1`).
+     */
+    fun requestNow() {
+        lastRequestMs = null
+        quota().limitedUntilMs = 0
+        saveQuota(quota())
+        start()
+        ticker.execute { runCatching { tick() } }
+    }
+
+    /** Debug: scripted feed replies (`POST /aircraft/feed`), answered in turn instead of the network. */
+    val debugReplies = java.util.concurrent.ConcurrentLinkedQueue<AircraftHttpReply>()
+
+    /** Debug: while the feed is scripted, no real request is made once the replies run out (answered as no connection). */
+    @Volatile var debugFeedOnly = false
+    // end T530
 
     /** T316: how many hours the day's requests left last at the current interval (0 while a 429's pause holds). */
     fun hoursLeft(now: Long = System.currentTimeMillis()): Double {
@@ -418,7 +554,7 @@ object AircraftPoller {
     /** Debug: a 429 as the feed would answer it (`POST /aircraft?limit=<s>`), or 0 to lift it. */
     fun limit(seconds: Long) {
         val q = quota()
-        if (seconds <= 0) q.limitedUntilMs = 0 else q.limited(System.currentTimeMillis(), seconds)
+        if (seconds <= 0) q.lift() else q.limited(System.currentTimeMillis(), seconds)
         saveQuota(q)
         if (seconds > 0) synchronized(lock) { tracker.onFetch(AircraftFetch.Limited(seconds), System.currentTimeMillis(), null, AppSettings.AIRCRAFT_REFRESH_S.value) }
     }
@@ -427,7 +563,7 @@ object AircraftPoller {
     fun setReplay(text: String?, name: String = "replay") {
         replay = text?.let { ReplaySource(ReplaySource.Replay.parse(it), System.currentTimeMillis(), name) }
         forget()
-        lastPollAt = 0L
+        lastRequestMs = null // T530: a new source (debug): its first poll at once
         start()
         ticker.execute { runCatching { tick() } }
     }
@@ -448,15 +584,27 @@ object AircraftPoller {
         // T364: the idle cost (a view that does not show flights stops asking; nobody asking, nothing is built or published)
         "tickerRunning" to tickerRunning, "polls" to polls, "rebuilds" to rebuilds, "publishes" to publishes,
         "groundSamples" to groundSamples, "lastGroundMs" to lastGroundMs, // T316: the ground under each aircraft
+        // T530: the request rule's inputs and answer, the answered centre, the waiting line's N and the hold
+        "distanceKm" to AppSettings.AIRCRAFT_DISTANCE_KM.value,
+        "lastRequestAgoS" to lastRequestMs?.let { (now - it) / 1000.0 },
+        "answered" to answeredQuery?.let { a -> linkedMapOf("lat" to a.lat, "lon" to a.lon, "radiusNm" to a.radiusNm, "agoS" to answeredAtMs?.let { (now - it) / 1000.0 }) },
+        "answeredHere" to answeredHere(),
+        "next" to next?.let { o -> linkedMapOf("kind" to o::class.simpleName?.lowercase(), "why" to o.why.json, "inS" to AircraftRequestRule.waitS(o, now)) },
+        "waitS" to waitS(now), "holdLine" to holdLine(now), "debugBackground" to debugBackground, "debugFeedOnly" to debugFeedOnly,
+        "debugRepliesLeft" to debugReplies.size, "pollLog" to pollLog(),
     )
 }
 
 /**
  * T311: the feed's GET, an [HttpGet] as `online/OnlineFetcher.kt` defines it: [io.github.jasondorjeshort.dystopo.app.online.UrlConnectionGet]'s
  * short timeouts, plus the request [headers] (the generic User-Agent) and the Retry-After header read back (lower-case,
- * in [HttpReply.headers]).
+ * in [HttpReply.headers]); T530: the `x-ratelimit-*` headers too, and a 429's body.
  */
 internal class FeedGet(private val headers: Map<String, String>, private val connectTimeoutMs: Int = 5_000, private val readTimeoutMs: Int = 15_000) : HttpGet {
+    private companion object {
+        val FEED_HEADERS = listOf("retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset")
+    }
+
     override fun get(url: String): HttpReply {
         val conn = java.net.URI(url).toURL().openConnection() as HttpURLConnection
         conn.connectTimeout = connectTimeoutMs
@@ -470,8 +618,14 @@ internal class FeedGet(private val headers: Map<String, String>, private val con
                 throw ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e)
             }
             val status = conn.responseCode
-            val body = if (status in 200..299) conn.inputStream.use { it.readBytes() } else ByteArray(0)
-            val h = conn.getHeaderField("Retry-After")?.let { mapOf("retry-after" to it) } ?: emptyMap()
+            // T530: a 429's body names the window that tripped (read up to 4 KB from the error stream).
+            val body = when {
+                status in 200..299 -> conn.inputStream.use { it.readBytes() }
+                status == 429 -> runCatching { conn.errorStream?.use { s -> s.readBytes().let { b -> if (b.size > 4096) b.copyOf(4096) else b } } }.getOrNull() ?: ByteArray(0)
+                else -> ByteArray(0)
+            }
+            // Retry-After and (T530) the feed's rate-limit headers, lower-case.
+            val h = FEED_HEADERS.mapNotNull { k -> conn.getHeaderField(k)?.let { k to it } }.toMap()
             return HttpReply(status, body, h)
         } finally {
             conn.disconnect()
