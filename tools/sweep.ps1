@@ -449,7 +449,12 @@ $ceilings['features-routes'] = 1500
 # to features-routes (FEATURES_ROUTES in tools/android-ui.py): 2700 s and 2100 s on dorje-pc; any other PC keeps 2100 and 1500.
 # T500: features-sky counted about 2060 s at T497's verify with 4 reboots (their time moves the deadline on, not counted)
 # and panorama-1x adds about 110 s plus a reboot, so 2700 s on dorje-pc too; any other PC keeps 2100.
-$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100; 'features-sky' = 2700 } }
+# T555 (wave 59's close): features-sky's steps alone now sum to about 2575 s before sky-water (both closing sweeps; the
+# reboots already left out), and the draft check's run (-PartTimeouts features-sky=4200) counted 3025 s to its end. The
+# record cannot lift it: the part exits 1 on sky-agree's known case (tools/sweep-known.json, until wave 61), and only a
+# run that exits 0 is recorded. No split: the halves are android-ui.py's (--features-half). So 4200 s on dorje-pc, the
+# draft check's value: about 1.4 times the slowest counted run, with room for T535's gnss step.
+$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100; 'features-sky' = 4200 } }
 if ($machineLabel -and $featuresCeilingByMachine.ContainsKey($machineLabel)) { foreach ($k in $featuresCeilingByMachine[$machineLabel].Keys) { $ceilings[$k] = $featuresCeilingByMachine[$machineLabel][$k] } }
 # end T488
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
@@ -890,6 +895,7 @@ $script:partDeadline = $null
 $script:partCeiling = 0
 $script:partCeilingSource = 'table' # T528
 $script:partMovedS = 0.0 # T528: the seconds the running part's deadline was moved on (not counted)
+$script:partReboots = 0 # T555: the emulator restarts inside the running part (their time is in partMovedS)
 $script:partTimedOut = ''
 
 # T528: one line of the record per eligible part run (Part decides: exit 0 on the first attempt, not retried), appended
@@ -897,10 +903,12 @@ $script:partTimedOut = ''
 # cannot be written is a warning, never a red.
 $script:recordCommit = $null
 $script:recordOff = $(if ($NoRecord) { '-NoRecord' } elseif ($InjectHang -or $InjectSlow) { 'an injected part (-InjectHang or -InjectSlow)' } elseif (-not $timesPath) { 'no record file' } else { '' })
-function Add-TimesRecord([string]$name, [double]$countedS) {
+function Add-TimesRecord([string]$name, [double]$countedS, [int]$restarts = 0, [double]$movedS = 0) {
     if ($script:recordOff) { return }
     if ($null -eq $script:recordCommit) { $script:recordCommit = "$(& git -C $repo rev-parse --short HEAD 2>$null)".Trim() }
-    $line = [ordered]@{ part = $name; machine = $machineLabel; countedS = [math]::Round($countedS, 1); commit = $script:recordCommit; date = (Get-Date).ToString('s') } | ConvertTo-Json -Compress
+    # T555: restarts and movedS (the restarts inside the part and the seconds left out, release build included) beside the
+    # counted time; Get-RecordTimes reads countedS alone.
+    $line = [ordered]@{ part = $name; machine = $machineLabel; countedS = [math]::Round($countedS, 1); restarts = $restarts; movedS = [math]::Round($movedS, 1); commit = $script:recordCommit; date = (Get-Date).ToString('s') } | ConvertTo-Json -Compress
     try {
         $dir = Split-Path -Parent $timesPath
         if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
@@ -934,7 +942,15 @@ function Run([string]$exe, [string[]]$argv, [string]$stdout, [string]$stderr, [i
         if ($p.WaitForExit([int]$slice)) { return $p.ExitCode }
         if ($slice -ge $ms) { break }
         # T492: a reboot the part asked for at a step boundary; its time moves the part's deadline on (Ensure-EmulatorBetween).
-        if (-not $Cleanup -and $script:emuWatch -eq $true -and (Answer-RebootRequest) -and $byPart) { $deadline = $script:partDeadline }
+        # T555 (finding 2026-12-14): whatever the reboot throws, this program goes first, by its PID, so no part's program
+        # outlives the part waiting for an answer that will not come.
+        try { $answered = (-not $Cleanup -and $script:emuWatch -eq $true -and (Answer-RebootRequest)) }
+        catch {
+            $killed = Stop-Tree $p.Id
+            $null = $p.WaitForExit(30000)
+            throw "$($_.Exception.Message); $([IO.Path]::GetFileName($exe)) (PID $($p.Id)) killed by PID (taskkill /T: $(if ($killed) { $killed } else { 'none reported' }))"
+        }
+        if ($answered -and $byPart) { $deadline = $script:partDeadline }
         if (-not $Cleanup -and (Test-EmuLost)) {
             $killed = Stop-Tree $p.Id
             $null = $p.WaitForExit(30000)
@@ -1145,9 +1161,14 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) 
 # first-run's two installs): the same check, its reboot's minutes moving the part's deadline on, as the release build's
 # do. The reboot's line goes on the part's steps.tsv line. Returns false when the reboot failed.
 function Ensure-EmulatorBetween([string]$before, [switch]$InPart, [switch]$Full) {
-    $tb = Get-Date
-    $r = Ensure-Emulator $before -InPart:$InPart
-    if ($script:partDeadline) { $moved = (Get-Date) - $tb; $script:partDeadline = $script:partDeadline + $moved; $script:partMovedS += $moved.TotalSeconds } # T528: not counted
+    # T555 (finding 2026-12-14, and wave 59's closing sweep): the part's deadline is off while the reboot runs, as the release
+    # build's is. Before, a reboot that began within about 150 s of the deadline met it in its own adb calls (the guest's
+    # uptime poll, Tool-Text without -Cleanup): the ceiling counted the reboot's minutes so far, killed that adb, not the
+    # part's program, and left the part's android-ui.py running on as an orphan waiting for the reboot's answer.
+    $savedDeadline = $script:partDeadline; $script:partDeadline = $null; $tb = Get-Date
+    try { $r = Ensure-Emulator $before -InPart:$InPart }
+    finally { if ($savedDeadline) { $moved = (Get-Date) - $tb; $script:partDeadline = $savedDeadline + $moved; $script:partMovedS += $moved.TotalSeconds } } # T528: not counted
+    if ($savedDeadline -and $r.Note) { $script:partReboots++ } # T555: the restarts inside the part, on its line
     if ($r.Note) { $script:partNote = (@($script:partNote, $r.Note) | Where-Object { $_ }) -join '; ' }
     if ($r.Ok -and $r.Note) { $script:emuSeen = $false; $script:emuGoneSince = $null } # a new qemu process
     if ($Full) { return $r }
@@ -1380,6 +1401,7 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
         $script:partCeilingSource = $ceilingInfo.source
         $script:partDeadline = $t0.AddSeconds($script:partCeiling)
         $script:partMovedS = 0.0 # T528: what the deadline was moved on by (reboots inside the part, the release build)
+        $script:partReboots = 0 # T555
         $bodyS = $null
         $script:partTimedOut = ''
         $beforeNote = ''
@@ -1408,6 +1430,8 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
         # T528: the counted seconds (the deadline's moves left out), and the ceiling the part ran under, on its line.
         $countedS = [math]::Max(0.0, $bodyS - $script:partMovedS)
         $ceilingNote = "ceiling $($script:partCeiling) s ($($script:partCeilingSource)), counted $([math]::Round($countedS)) s"
+        # T555: the restarts inside the part and the seconds left out with them, so the line shows what the ceiling counted.
+        if ($script:partReboots -gt 0) { $ceilingNote += " ($($script:partReboots) restart$(if ($script:partReboots -ne 1) { 's' }) inside it, $([math]::Round($script:partMovedS)) s not counted)" }
         # T233: what the part did to its emulator, and whether it lost it (its guard, or a stop by hand).
         if ($device) {
             $emuEnd = Read-EmuPrivate
@@ -1461,7 +1485,7 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             if (-not $a.Ok -and "$code" -eq '0') { $code = 'after-failed' }
         }
         Step $name $code $sw.Elapsed.TotalSeconds ((@($note, $ceilingNote) | Where-Object { $_ }) -join '; ')
-        if ("$code" -eq '0' -and $attempt -eq 1 -and -not $retry) { Add-TimesRecord $name $countedS } # T528: eligible runs only
+        if ("$code" -eq '0' -and $attempt -eq 1 -and -not $retry) { Add-TimesRecord $name $countedS $script:partReboots $script:partMovedS } # T528: eligible runs only
         return ("$code" -eq '0')
     }
 }

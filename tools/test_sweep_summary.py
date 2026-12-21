@@ -521,9 +521,71 @@ try:
     code, s = tour_steps("a11y\ttimeout\t1800\t\nroutes\t1\t20\t\n")
     assert (code, s["verdict"], s["productRed"], s["toolRed"]) == (1, "product-red", ["routes"], ["a11y"]), (code, s)
     assert summary.head_line(s).startswith("PRODUCT RED (exit 1): routes; tool red: a11y"), summary.head_line(s)
+
+    # T555: a part stopped at its ceiling (killed by its PID, so no report: its err.log's [ui] lines up to the kill, as in
+    # wave 59's closing sweep) stays a tool red, exit 3, and its known step still matches: `knownInTimeout`, on the sheet.
+    sw = os.path.join(d, "sweep-timeout")
+    os.makedirs(sw)
+    sky_err = (f"[ui] install-map: ok\n[ui] sky-agree: emulator reboot first (private 6.30 GB over the reboot line 6 GB): rebooted, 146.1 s\n"
+               f"[ui] sky-agree: FAILED {sky(249.1)['error'].removeprefix('sky-agree: ')}\n[ui] panorama-camera: ok\n"
+               f"[ui] route mowich: FAILED (a route line, not a step)\n")
+
+    def timed_out(err_log, report=""):
+        for name, text in (("features-sky.err.log", err_log), ("features-sky.json", report),
+                           ("steps.tsv", "check\t0\t10\t\nfeatures-sky\ttimeout\t3575.2\trebooted emulator-5640 before features-sky's step "
+                                         "sky-agree: ...; timed out at its ceiling of 2700 s: python.exe (PID 1) and its process tree killed "
+                                         "by PID; ceiling 2700 s (table), counted 2701 s (6 restarts inside it, 874 s not counted)\n")):
+            with open(os.path.join(sw, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        r = subprocess.run([sys.executable, "-I", os.path.join(here, "sweep-summary.py"), sw, "--known-file", timeout_known_file, "--wave", "56"],
+                           capture_output=True, text=True, timeout=120)
+        with open(os.path.join(sw, "summary.json"), encoding="utf-8") as f:
+            return r.returncode, json.load(f)
+
+    os.makedirs(os.path.join(sw, "device"))
+    open(os.path.join(sw, "device", "tour1-sheet.png"), "wb").close()  # a picture, so the sheet is written
+    timeout_known_file = os.path.join(d, "sweep-known-timeout.json")  # the summary's own checkout holds the finding
+    with open(timeout_known_file, "w", encoding="utf-8") as f:
+        json.dump({"entries": [{**entry, "finding": real[0]["finding"]}]}, f)
+    code, s = timed_out(sky_err)
+    p = s["parts"]["features-sky"]
+    assert (code, s["verdict"], s["toolRed"], s["knownRed"], p["toolReason"], p["state"]) == (3, "tool-red", ["features-sky"], [], "timeout", "red"), (code, s)
+    assert [(k["id"], k["step"], k["measured"]) for k in p["knownInTimeout"]] == [("sky-spread", "sky-agree", {"elevations.spread": 3.1})], p
+    assert "knownMiss" not in p, p
+    with open(os.path.join(sw, "sheet.html"), encoding="utf-8") as f:
+        assert "FAIL, tool (timeout; sky-agree known: sky-spread)" in f.read()
+    # The report when there is one; another failed step beside the known one, or a known step out of its bound: knownMiss.
+    rep = {"ok": False, "steps": [{"step": "install-map", "ok": True}, {"step": "sky-agree", "ok": False, "error": sky(249.1)["error"].removeprefix("sky-agree: ")}]}
+    code, s = timed_out("", json.dumps(rep))
+    assert code == 3 and s["parts"]["features-sky"]["knownInTimeout"][0]["id"] == "sky-spread", s["parts"]["features-sky"]
+    code, s = timed_out(sky_err + "[ui] sky-water: FAILED sky-water-horizon-summit: water spans 58, drawn 0\n")
+    p = s["parts"]["features-sky"]
+    assert code == 3 and "knownInTimeout" not in p and p["knownMiss"] == "no entry for step sky-water", p
+    code, s = timed_out(sky_err.replace("249.1", "250.0"))
+    assert code == 3 and "over its bound 3.5" in s["parts"]["features-sky"]["knownMiss"], s["parts"]["features-sky"]
+    # No failed step before the kill: neither field.
+    code, s = timed_out("[ui] install-map: ok\n")
+    assert code == 3 and not ({"knownInTimeout", "knownMiss"} & set(s["parts"]["features-sky"])), s["parts"]["features-sky"]
 finally:
     shutil.rmtree(d, ignore_errors=True)
 # end T481
+
+# T555: sweep.ps1's side of features-sky's ceiling (wave 59's close). The part's deadline is off while an in-part reboot runs
+# (as the release build's is), so a reboot near the ceiling neither counts its minutes nor meets the deadline in its own adb
+# calls; whatever the reboot throws kills the part's own program by its PID (finding 2026-12-14: the orphan android-ui.py);
+# the restarts and their seconds are on the part's line and in the record; dorje-pc's table for features-sky is 4200 s.
+with open(os.path.join(here, "sweep.ps1"), encoding="utf-8") as f:
+    ps = f.read()
+between = ps[ps.index("function Ensure-EmulatorBetween"):ps.index("function Answer-RebootRequest")]
+assert between.index("$script:partDeadline = $null") < between.index("$r = Ensure-Emulator $before") < between.index("$script:partDeadline = $savedDeadline + $moved"), between
+assert "finally {" in between and "$script:partReboots++" in between, between
+run_fn = ps[ps.index("function Run("):ps.index("function Tool-Text")]
+answer = run_fn[run_fn.index("(Answer-RebootRequest)"):]
+assert answer.index("catch {") < answer.index("Stop-Tree $p.Id") < answer.index("throw "), answer[:600]
+assert "($($script:partReboots) restart" in ps and "s not counted)" in ps
+assert "Add-TimesRecord $name $countedS $script:partReboots $script:partMovedS" in ps and "restarts = $restarts; movedS =" in ps
+assert "'features-sky' = 4200" in ps
+# end T555
 
 # T486: each part's time against the previous sweep (--prev). A part over 1.25 times its figure and 30 s more warns, after
 # the JSON, with both figures; the exit is unchanged. Excluded, each by its reason: a part red, retried, not run before, a
