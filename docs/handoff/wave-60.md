@@ -15,6 +15,7 @@ Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release`
 
 1. Done 2026-12-20: the split rebased and pushed; D59 told the verified sha.
 2. After wave 59's move chore: paste the plan's section from `## Wave 60` through C1 above `## Queued for later waves` (drop "Before paste"; keep "Sweep steps per task" as the step list or drop it). Ids T530-T543 hold: wave 59's added tasks took T544-T551.
+   Wave 59's closing reds (the owner: findings to the next wave; `docs/findings/2026-12-20-wave-59-closing-sweep-reds-ruled-at-release.md`) are drafted in the plan as T554 (render queue), T555 (features-sky ceiling, lands before T535's verify) and T556 (update `real-api` 404), marked [W59R]; at paste take the board's Later line for them off and confirm the ids are free (T553 was dropped). [no-check: plan in gitignored out/]
 3. Done 2026-12-20 after T551's merge (HEAD 4252b8b5): `out/w60/owns-checks.md` section 7, its fixes in `plan.md` marked [S7] (the earlier text in `plan-before-s7.md`). Re-check only if the release or the move chore touches code. [no-check: all three in the second checkout's gitignored out/]
 4. Take wave 59's standing lines when its close removes its stream (`wave` skill, Close step 4), then launch (`wave` skill, Plan and launch, step 5 on).
 5. Triage (the scan): an ADR prediction dated 2026-12-01 still has no Outcome (also on wave 59's Next; one session runs it).
