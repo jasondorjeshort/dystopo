@@ -3673,8 +3673,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water")  # T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-water")  # T497; T500; T510; T515; T514; T547
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water", "gnss")  # T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3683,7 +3683,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water")  # T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water", "gnss")  # T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4013,7 +4013,8 @@ def part_features(args):
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
                      ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
                      ("summit-log", lambda: summit_log_step(dev, args)),  # T507: the routes half
-                     ("sky-water", lambda: sky_water_step(dev, args))):  # T547: the sky half
+                     ("sky-water", lambda: sky_water_step(dev, args)),  # T547: the sky half
+                     ("gnss", lambda: gnss_step(dev, args))):  # T535: the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
             continue
         if name not in half:
@@ -14253,6 +14254,98 @@ def sky_water_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, "png": out["frames"].get("sky-water-panorama-summit"), **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T547
+
+
+# T535: the Horizon view's Satellites layer (the GNSS screen), which no other step opened.
+# --- features-sky: gnss --------------------------------------------------------------------------------------------------
+# What the step pins, so no clock and no fix changes the frames: the Satellites layer on, the Peaks, Sun and Towns off
+# (Flights hidden while Flight tracking is on), North up, the map's day style. All put back after.
+GNSS_PINS = {"horizonSatellites": "1", "horizonPeaks": "0", "horizonSun": "0", "horizonTowns": "0", "skyPlot": "north", "night": "off"}
+
+
+def gnss_faults(rows):
+    """T535, pure: the faults of the gnss step's frames. Each row: `label`, `case`, `want` (the count
+    the plot's "Hearing 0 of N satellites" line says, or None for no line) and `drawn` (`GET /gnss` `drawn`). A list."""
+    faults = []
+    for r in rows:
+        d = r.get("drawn") or {}
+        if not d.get("layer"):
+            faults.append(f"{r.get('label')}: the Satellites layer did not draw ({d})")
+        elif d.get("unheard") != r.get("want"):
+            faults.append(f"{r.get('label')}: case {r.get('case')} drew unheard {d.get('unheard')!r}, wanted {r.get('want')!r} (of {d.get('satellites')} drawn)")
+    return faults
+
+
+def gnss_step(dev, args):
+    """T535: on the debug build (the pins in GNSS_PINS), the Horizon view's Satellites layer fed synthetic statuses
+    (`POST /gnss?case=`): `unheard`, thirty listed and none heard, the plot's "Hearing 0 of 30 satellites" line and the
+    numbers clear of the ring labels and N (frame `gnss`); then `open`, every satellite heard and no line (`gnss-open`).
+    `GET /gnss` `drawn.unheard` read for each. Always after: the phone's own status, the view closed, the settings as
+    found, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step feeds the plot through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    lat, lon = PARADISE
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, rows, frames = [], [], {}
+    before = {}
+
+    def look(label, case, want):
+        code, j = srv.call("POST", f"/gnss?case={case}")
+        if code != 200:
+            raise RuntimeError(f"case {case} was refused ({code}): {str(j)[:200]}")
+        drawn = {}
+        deadline = time.time() + 20
+        while time.time() < deadline:  # the next composition notes what it drew
+            time.sleep(1.0)
+            drawn = (_get_again(srv, "/gnss")[1] or {}).get("drawn") or {}
+            if drawn.get("unheard") == want and drawn.get("satellites"):
+                break
+        time.sleep(1.0)  # the frame that draws it
+        frames[label] = dev.screencap(label)[0]
+        rows.append({"label": label, "case": case, "want": want,
+                     "drawn": {k: drawn.get(k) for k in ("layer", "satellites", "tracked", "used", "unheard", "orientation", "rotationDeg")}})
+
+    try:
+        time.sleep(3)
+        st = settings_now(srv)
+        pins = dict(GNSS_PINS)
+        if st.get("aircraft") in (True, "1", 1) and st.get("mapFlights") not in (False, "0", 0):
+            pins["mapFlights"] = "0"
+        before = {k: st.get(k) for k in pins}
+        code, r = srv.call("POST", "/settings?" + "&".join(f"{k}={v}" for k, v in pins.items()))
+        if code != 200:
+            raise RuntimeError(f"the pins were refused ({code}): {str(r)[:200]}")
+        srv.call("POST", "/gnss/ui?open=1", timeout=60)
+        look("gnss", "unheard", 30)
+        look("gnss-open", "open", None)
+        errors.extend(gnss_faults(rows))
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/gnss?clear=1")
+            srv.call("POST", "/gnss/ui?open=0")
+            sets = "&".join(f"{k}={sky_water_value(k, v)}" for k, v in before.items() if v is not None and not isinstance(v, (dict, list)))
+            if sets:
+                srv.call("POST", f"/settings?{sets}")
+        except Exception as e:  # never raised over the result
+            print(f"[ui] gnss cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    return {"ok": not errors, "png": frames.get("gnss"), "frames": frames, "rows": rows, "seconds": round(time.time() - t0, 1),
+            **({"error": "; ".join(errors)} if errors else {})}
+# end T535
 
 
 if __name__ == "__main__":
