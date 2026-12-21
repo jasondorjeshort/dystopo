@@ -93,7 +93,7 @@ sweep finds it through the git common dir; `DYSTOPO_SWEEP_TIMES` names another, 
 `-TimesFile` for a test), one line per part run that exited 0 on its first attempt, not retried, in a sweep with no
 `-InjectHang` or `-InjectSlow`: closing and verification sweeps alike. Nobody raises a ceiling by hand any more: a part
 that grows raises its own up to twice its table, and one that needs more than that is a finding or a split (T555: a part
-that exits 1 on a known case never feeds the record, so its table carries it: `features-sky` 4200 s on `dorje-pc`).
+that exits 1 on a known case never feeds the record, so its table carries it: `features-sky` 5200 s on `dorje-pc`).
 An in-part reboot runs with the part's deadline off, and whatever it throws kills the part's own program by its PID.
 `device-boot`, `bothunits`, `matrix` and `device-tour` keep the table; `-PartTimeouts` wins over all; `-NoRecord` reads
 and writes none (every ceiling the table's). `-ListParts` gives each part's `ceilingS` and `source` (`table`, `record`,

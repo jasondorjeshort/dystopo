@@ -573,7 +573,7 @@ finally:
 # T555: sweep.ps1's side of features-sky's ceiling (wave 59's close). The part's deadline is off while an in-part reboot runs
 # (as the release build's is), so a reboot near the ceiling neither counts its minutes nor meets the deadline in its own adb
 # calls; whatever the reboot throws kills the part's own program by its PID (finding 2026-12-14: the orphan android-ui.py);
-# the restarts and their seconds are on the part's line and in the record; dorje-pc's table for features-sky is 4200 s.
+# the restarts and their seconds are on the part's line and in the record; dorje-pc's table for features-sky is 5200 s.
 with open(os.path.join(here, "sweep.ps1"), encoding="utf-8") as f:
     ps = f.read()
 between = ps[ps.index("function Ensure-EmulatorBetween"):ps.index("function Answer-RebootRequest")]
@@ -584,7 +584,7 @@ answer = run_fn[run_fn.index("(Answer-RebootRequest)"):]
 assert answer.index("catch {") < answer.index("Stop-Tree $p.Id") < answer.index("throw "), answer[:600]
 assert "($($script:partReboots) restart" in ps and "s not counted)" in ps
 assert "Add-TimesRecord $name $countedS $script:partReboots $script:partMovedS" in ps and "restarts = $restarts; movedS =" in ps
-assert "'features-sky' = 4200" in ps
+assert "'features-sky' = 5200" in ps
 # end T555
 
 # T486: each part's time against the previous sweep (--prev). A part over 1.25 times its figure and 30 s more warns, after

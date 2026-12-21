@@ -452,9 +452,10 @@ $ceilings['features-routes'] = 1500
 # T555 (wave 59's close): features-sky's steps alone now sum to about 2575 s before sky-water (both closing sweeps; the
 # reboots already left out), and the draft check's run (-PartTimeouts features-sky=4200) counted 3025 s to its end. The
 # record cannot lift it: the part exits 1 on sky-agree's known case (tools/sweep-known.json, until wave 61), and only a
-# run that exits 0 is recorded. No split: the halves are android-ui.py's (--features-half). So 4200 s on dorje-pc, the
-# draft check's value: about 1.4 times the slowest counted run, with room for T535's gnss step.
-$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100; 'features-sky' = 4200 } }
+# run that exits 0 is recorded. No split: the halves are android-ui.py's (--features-half). T555's own run beside another
+# lane's emulator counted 3441 s (7 restarts inside it, 1283 s not counted). So 5200 s on dorje-pc: T528's 1.5 times the
+# slowest counted run, with room for T535's gnss step.
+$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100; 'features-sky' = 5200 } }
 if ($machineLabel -and $featuresCeilingByMachine.ContainsKey($machineLabel)) { foreach ($k in $featuresCeilingByMachine[$machineLabel].Keys) { $ceilings[$k] = $featuresCeilingByMachine[$machineLabel][$k] } }
 # end T488
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
