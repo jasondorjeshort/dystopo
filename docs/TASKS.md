@@ -33,7 +33,7 @@ following, P3a and P3b (the owner, 2026-12-19, wave 61).
 **Launch:** after wave 59's close, so no Owns line meets one of wave 59's (the critic checked: none does).
 **Order:** two Gradle/emulator lanes on this PC (three on the 128 GB PC: split lane B after T540).
 Lane A (in series): T530, T531, T532, T533, then T554.
-Lane B (in series): T555 (before T535: features-sky is at its ceiling), T537, T535, T536, T540, T556, T557, T539, T538, T541, T542 (after T531 merges), then T534 (after T533 merges), then T543 (after T534
+Lane B (in series): T555 (before T535: features-sky is at its ceiling), T537, T558 (joined 2026-12-21 on the owner's word after a wedged netsimd hung every boot that day; next, since every later verify boots), T535, T536, T540, T556, T557, T539, T538, T541, T542 (after T531 merges), then T534 (after T533 merges), then T543 (after T534
 merges or stops) [R3-12].
 Water moved to wave 59 (the owner, 2026-12-19: "I had meant for this one task to be square-pegged into the current
 wave, which is actually 59"): T544 to T548 run there; T533 here adds the frames aloft over water [R3-4].
@@ -67,7 +67,7 @@ scripts do not record).
 0.5, T542 0.5, T539 1.0, T538 1.0, T541 0.8, T534 1.0, T543 0.3), critic rounds 0.9 (spent), R1 and the water survey 0.4
 (spent), C1 0.1, the single verifier +0.2, closing sweep 2, release 0.5: about 16.0 points, about 44 with wave 59, under
 the hold (97). At launch (2026-12-21, wave 59 closed): the meter at 32; T554 to T557 join at 1.8 (T554 0.5, T555 0.5, T556
-0.2, T557 0.6): about 17.8 points still to spend at most, about 50, under the hold.
+0.2, T557 0.6): about 17.8 points still to spend at most, about 50, under the hold. T558 joins 2026-12-21 at 0.8 with its critic: about 18.6, about 51, under the hold.
 
 ### T530. P1a: the feed-neutral request rule, time and distance, the holds and the header budget (with the chore)
 **Goal:** spec §1 and §7 and §5's chore. The rule in `shared` (interval, last request, ask change in; now, at a time, or no
@@ -279,6 +279,31 @@ store at a kill, `app/tracking/`) or the step reads the list too early (`survive
 series with T556, same step family), and `app/tracking/` files only if the store is the cause, with a unit test.
 **Done when:** the cause named with evidence (the list read at intervals after the update, or the store's write order);
 the `update` part's `survived` green twice running. **Checks:** a test class if the store changes (named in the report).
+
+### T558. A hung emulator boot is caught in minutes and recovered (finding 2026-12-21) [owner, 2026-12-21]
+**Goal:** finding `docs/findings/2026-12-21-a-wedged-netsimd-hangs-every-new-emulator.md`'s Next, in
+`tools/android-emu.ps1` (the owner, 2026-12-21: restart netsimd periodically, "put it through a real review process"):
+(1) before a boot, when no emulator of the account runs (adb lists none and no lock under the script's lock folder is
+live), stop a leftover `netsimd.exe` by the PID in `%TEMP%\netsim.ini` after checking its command line, never by name;
+never while any emulator runs, since every emulator shares it; (2) a boot watchdog in the wait loop (`:904-947`): a boot
+whose emulator log shows no progress past `netsim startup` (no "Monitoring duration of emulator setup") and whose qemu
+private bytes stay under the guest's size for about 3 minutes is hung; the 60-minute bound stays for a boot that shows
+progress; (3) on a hung or timed-out boot, stop the script's own qemu and emulator.exe by the PIDs its lock recorded
+(`:534`), free the lock and the guard, then retry once (netsimd reset first when (1) allows), so the sweep's second try
+(`tools/sweep.ps1` `Ensure-EmulatorBetween`) no longer meets held ports; (4) a boot of the same AVD right after `-Stop`
+waits for the old instance to exit (today it exits code 1 in under 2 s). Each decision a pure function with a test.
+**Owns:** `tools/android-emu.ps1`, `tools/test_android_emu_wait.py` (or a new `tools/test_android_emu_boot.py`),
+`docs/reference/android-emulator.md`, the finding (resolved, promoted to the reference). Not `tools/sweep.ps1`: a change
+there is named in the report as a follow-up. No Gradle beyond `check`.
+**Done when:** the tests cover the watchdog (hung log, progressing log, slow cold boot under load not called hung), the
+netsimd rule (one running emulator blocks the reset; none allows it; a PID whose command line is not netsimd is left),
+and the stop-own-PIDs path; a real boot and a same-AVD reboot after `-Stop` measured on the implementer's emulator; a
+forced hang (a seam the implementer names, e.g. a test switch that points netsim at a dead daemon) called hung within
+4 minutes, its own qemu gone by PID, the ports free and the retry booted, quoted from the script's output.
+**Checks:**
+```
+{"checks":[{"name":"emu-boot-tests","run":["python","-I","tools/test_android_emu_wait.py"],"exit":0}]}
+```
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the
