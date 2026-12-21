@@ -26,6 +26,9 @@ defects that should stop v0.1.59-alpha?
   A timed-out part writes no line to T528's record, so the record never lifts its ceiling.
 - `update`: `real-api` failed with "The update check did not work". The releases API answered 404 without a token:
   the repository had been made private by accident after wave 58's sweep. The owner made it public again the same day.
+- `upgrade` (the draft check `out/sweep-20261221-draft59`, after the ruling): a track still recording when 0.1.59
+  was installed over 0.1.58 was missing from the Tracks list (`survived` 75 s against about 40 s; the store's files
+  intact). Two reruns (`out/sweep-20261221-draft59-upgrade`, `-upgrade2`) kept it; 0.1.57 to 0.1.58 kept it too.
 
 ## Result
 
@@ -42,5 +45,7 @@ grounds, and the release's log entry names both folders.
    `RenderQueue.kt`) or only the test's timing; make it hold under load, 30 runs beside a CPU load.
 2. features-sky's ceiling: exclude the in-part restarts from the counted time, or split the part, or raise its
    table value; a timed-out part should still let a known case match.
-3. update's `real-api`: when the API answers 404, report the repository's visibility as the reason instead of
+3. upgrade's `survived`: whether a track recording at the install can drop out of the list (the app's recording
+   store at a kill) or the step reads the list too early; a wait or a retry only once the first is ruled out.
+4. update's `real-api`: when the API answers 404, report the repository's visibility as the reason instead of
    reading it as a product red.
