@@ -95,6 +95,9 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   stamp). `areaRouting.areas[].userCancelled` marks a build the user cancelled. While a route waits for an area's graph the
  *   card reads "Building routes for <area>: N of M" in place of "Planning..."; a route found past the wait on discs while the
  *   graph builds reads "Routes in <area> are still being built; this route uses the roads near each end".
+ * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
+ *   card holds the same ends and mode (`AreaRouting.whenReady`); `areaRouting.replan` has `waiting` (the areas a route waits for)
+ *   and `last` (`area`, `at`). `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
  * - `POST /route/build[?force=1]`: rebuild the graph (progress in `/route/status` and `/packs`); T149: answers once the
  *   build is admitted (the state, status `building`), or refused (409, `error` `graph_refused`, `message` the route
  *   card's sentence, `graph`), at most 30 s; `force=1` builds without asking the heap guard (for measurement).

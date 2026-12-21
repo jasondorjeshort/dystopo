@@ -76,6 +76,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *   or a route request ([AreaRouting.select]) enqueues it again. While a download's run is active here it ends at once (that
  *   run builds after its downloads).
  * The build never runs without the screen or a notified job (ADR 0071 rules 1 and 3).
+ * T559 (issue #39): a graph whose mark is of another format ([AreaRouting.GRAPH_FORMAT]: an upgrade changed the graph version) is
+ * owed, so the opening's [askBuild] finds it; before, it answered "nothing owed" and the first route rebuilt the graph unnotified.
+ * On API 31 to 33 the build-only work's foreground comes only from an ask made on screen (a background foreground-service start
+ * is refused there, and the user-initiated job is API 34+): the opening, a route, the row's Build.
  *
  * T508 (ADR 0046's amendment of 2026-12-15): on API 34+ a start with the app on screen goes to the user-initiated job
  * ([DownloadJobService]) instead ([handOver]); the job runs this worker's body ([runDownloads]) under its own notification

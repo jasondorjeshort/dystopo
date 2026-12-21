@@ -9416,6 +9416,8 @@ def route_build_notified_step(dev, args):
         if w["last"].get("state") != "done" or (home.get("foreground") or {}).get("started") is not False or len(w["counts"]) < 2:
             errors.append(f"(5) in the background: {home} {w['states']} {w['counts']}")
 
+        srv = t559_scenarios(dev, srv, area, launch, restart, out, errors)  # T559: an upgraded graph's build; a route re-planned when ready
+
         # (6) a start without a screen: killed with a graph owed, the work run by JobScheduler, no activity
         srv = launch()  # on screen, so the build runs under its notification until the kill (off the screen the ask is refused)
         srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
@@ -9553,6 +9555,118 @@ def route_build_notified_step(dev, args):
     png = out["frames"].get("route-build-notification")
     return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T473
+
+
+# T559
+# --- route-build-notified, T559 (issue #39; the owner's report on v0.1.59): two scenarios added to the step ------------------------
+# (a) an upgrade: the area's graph file set to an older version (its header's version byte, 6, with run-as) and its mark to a
+# pre-T559 one (no format line), as v0.1.59 found the phone's held areas; opened on screen, the notification "Building routes"
+# shows within 10 s (no route asked), `GET /route/status` `build.owed[].why` read `format` and the area's `rebuildReason`
+# `unreadable`; sent Home mid-build, `build.state` reads `running` with `/debug/cpu` `foreground.started` false and the
+# notification's line quoted from `dumpsys notification` (frame `t559-upgrade-home`, the shade open), and it ends done.
+# (b) a route asked mid-build past a short wait (on discs, or failed `area-building`) is planned again on the area's graph once it
+# is ready, with no second ask: `areaRouting.last.ends[].layer` both `area`, `areaRouting.replan.last.area` the area (frame
+# `t559-replanned`).
+T559_UPGRADE_WAIT_S = 10
+
+
+def _t559_patch_old(dev, area):
+    """T559: the area's graph and mark as an app before T559 left them after the graph version changed: the header's version byte
+    (offset 4, after "DYSG") set to 6, the mark cut to its first two lines. Run with the app stopped."""
+    pkg = debug.DEBUG_PACKAGE
+    g, m = f"files/areas/{area}-graph.idx", f"files/areas/{area}-graph.mark"
+    dev.shell("run-as", pkg, "sh", "-c", f"'printf \"\\006\" | dd of={g} bs=1 seek=4 count=1 conv=notrunc'", check_ok=False)
+    dev.shell("run-as", pkg, "sh", "-c", f"'head -n 2 {m} > {m}.t && mv {m}.t {m}'", check_ok=False)
+    head = dev.shell("run-as", pkg, "sh", "-c", f"'od -An -tu1 -N5 {g}; cat {m}'", check_ok=False) or ""
+    return head.strip().splitlines()
+
+
+def t559_scenarios(dev, srv, area, launch, restart, out, errors):
+    """T559: the scenarios (a) and (b) of the block's comment, inside route-build-notified; returns the server to go on with."""
+    r = {}
+    try:
+        # (a) the upgrade: an old-format graph and mark, then an opening on screen
+        dev.shell("am", "force-stop", debug.DEBUG_PACKAGE, check_ok=False)
+        time.sleep(1)
+        r["patched"] = _t559_patch_old(dev, area)
+        t_open = time.time()
+        srv = launch()
+        srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+        first, owed, ask = None, None, None
+        while time.time() - t_open < 30 and first is None:
+            notes = [t for _t, t in _rb_notes(dev) if (t or "").startswith("Building routes")]
+            if owed is None:
+                b = _rb_build(srv)
+                owed = [o.get("why") for o in b.get("owed") or []]
+            if notes:
+                first = round(time.time() - t_open, 1)
+                r["firstLine"] = notes[0]
+            time.sleep(0.5)
+        _, rsm = srv.call("GET", "/areas/resume")
+        ask = (((rsm or {}).get("chain") or {}).get("build") or {}).get("lastAsk")
+        r.update({"notificationAfterS": first, "owedWhy": owed, "lastAsk": ask})
+        home = {}
+
+        def go_home(_b):
+            dev.shell("input", "keyevent", "KEYCODE_HOME")
+            time.sleep(3)
+            _, cpu = srv.call("GET", "/debug/cpu")
+            home["started"] = ((cpu or {}).get("foreground") or {}).get("started")
+            home["build"] = {k: _rb_build(srv).get(k) for k in ("state", "done", "of")}
+            dump = dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or ""
+            home["dumpsys"] = [s.strip() for s in dump.splitlines() if "android.text=String (Building routes" in s][:2]
+
+        w = _rb_watch(dev, srv, on_running=go_home, shot="route-build-background", timeout=300)
+        r["upgrade"] = {**w, **home}
+        r["frame"] = w.pop("frames").get("route-build-background")
+        _, st = srv.call("GET", "/route/status")
+        r["rebuildReason"] = [a.get("rebuildReason") for a in ((st or {}).get("areaRouting") or {}).get("areas") or [] if a.get("area") == area]
+        if first is None or first > T559_UPGRADE_WAIT_S:
+            errors.append(f"(T559 a) no 'Building routes' notification within {T559_UPGRADE_WAIT_S} s of an opening with an old-format graph: {r}")
+        if (home.get("build") or {}).get("state") != "running" or home.get("started") is not False or not home.get("dumpsys"):
+            errors.append(f"(T559 a) at Home the build did not go on under its notification: {home}")
+        if w["last"].get("state") != "done":
+            errors.append(f"(T559 a) the upgraded graph's build did not end done: {w['last']}")
+        srv = launch()
+
+        # (b) a route mid-build past a short wait, re-planned on the area's graph once it is ready
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS}&ask=1")
+        asked = {}
+
+        def route(_b):
+            code, body = srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=2000", timeout=120)
+            _, st = srv.call("GET", "/route/status")
+            last = ((st or {}).get("areaRouting") or {}).get("last") or {}
+            asked.update(code=code, error=(body or {}).get("error"), message=((body or {}).get("ui") or {}).get("message"),
+                         layers=[e.get("layer") for e in last.get("ends") or []], why=[e.get("discBecause") for e in last.get("ends") or []])
+
+        w = _rb_watch(dev, srv, on_running=route, timeout=300)
+        rep = {}
+        until = time.time() + 60
+        while time.time() < until:
+            _, st = srv.call("GET", "/route/status")
+            ar = (st or {}).get("areaRouting") or {}
+            rep = {"layers": [e.get("layer") for e in (ar.get("last") or {}).get("ends") or []], "replan": ar.get("replan")}
+            if rep["layers"] and all(x == "area" for x in rep["layers"]):
+                break
+            time.sleep(1)
+        _, cur = srv.call("GET", "/route?wait=0")
+        rep["phase"] = ((cur or {}).get("ui") or {}).get("phase")
+        rep["message"] = ((cur or {}).get("ui") or {}).get("message")
+        r["route"] = {"asked": asked, "built": w["last"], "after": rep}
+        r["replannedFrame"] = dev.screencap("t559-replanned")[0]
+        if not asked.get("layers") or all(x == "area" for x in asked["layers"]):
+            errors.append(f"(T559 b) the route asked mid-build was not answered on discs past its wait (the scenario did not happen): {asked}")
+        elif not rep["layers"] or any(x != "area" for x in rep["layers"]) or ((rep.get("replan") or {}).get("last") or {}).get("area") != area:
+            errors.append(f"(T559 b) the route was not planned again on the area's graph once ready: {r['route']}")
+        srv.call("POST", "/route/clear")
+    except Exception as e:
+        errors.append(f"(T559) {type(e).__name__}: {e}")
+    out["t559"] = r
+    if r.get("frame"):
+        out["frames"]["t559-upgrade-home"] = r["frame"]
+    return srv
+# end T559
 
 
 # T475
