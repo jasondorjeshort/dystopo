@@ -98,6 +98,7 @@ scenario's saved JSON)
  {"name":"rule-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftRequestRuleTest*","--tests","*AircraftQuotaTest*","--no-daemon"],"exit":0,"timeout":2400},
  {"name":"settings-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*SettingsRegistryTest*","--tests","*HelpRegistryTest*","--tests","*SettingsRoutesTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (3e6dfe9c), MERGE WITH NOTES on the fifth verify run; features-sky's sky-water step not run (old ceiling on the branch). Follow-ups: the Flights page in the a11y screens; AircraftTracker's LIMITED text.
 
 ### T531. P1b: the model and flights at a chosen point, the place line, `/viewlocation` (with the rename)
 **Goal:** ADR 0085 stage 1 with spec §1 and §4: `Here`/`At`, `Height`, the pure resolver, `layersOff` replacing
