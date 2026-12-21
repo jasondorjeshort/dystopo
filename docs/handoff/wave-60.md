@@ -1,7 +1,7 @@
 # Wave 60
 
-Updated: 2026-12-21, at commit 4dcd4bd9, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
-Summary: active; wave 60 (T530-T543, T554-T557), the view location's stages 1 and 2; lanes A and B building (T530, T555)
+Updated: 2026-12-21, at commit 6b03b3a7, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
+Summary: active; wave 60 (T530-T543, T554-T557), the view location's stages 1 and 2; T555 merged; T530 verifying, T537 building
 Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release` skills, ADR 0085 (`0085-following-and-the-place-line.md`, as amended), ADR 0082's amendment of 2026-12-20, the plan below, the last closed wave's record `docs/tasks/wave-59.md`.
 
 ## Now
@@ -12,7 +12,10 @@ Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release`
 - **Later (carried):** `merge-log.py` should end a task at the next heading and keep `## Unreleased` after a cut; the SyntaxWarning in `tools/android-ui.py` near line 7655; stale `origin/task/T402` and `T412`; held verify worktrees `dystopo-wt/T502-verify`, `T503-verify`, `T508-verify` (exit 4) [no-check: worktree folders outside the repo]; the weather and winter waves the owner delayed (2026-12-13). Open: `2026-12-19-panning-far-from-a-pack-starts-hundreds-of-threads.md` (heap half), `2026-12-14-sweep-timeout-kills-the-reboots-adb-not-the-part.md`.
 
 - **On the board** (2026-12-21): the plan pasted as `## Wave 60` in `docs/TASKS.md` with T554-T557 joined (lane A ends with T554; lane B starts with T555, T556 and T557 after T540); the board's Later line for them removed. Not launched yet. The plan's working files stay in the second checkout's `out/w60/` [no-check: gitignored out/].
-- **Building** (launched 2026-12-21 by D60, the owner's "Launch both lanes"): T530 (Opus, `dystopo-wt/T530`, console 5600, `-BasePort 9100`) and T555 (Opus, `dystopo-wt/T555`, console 5620, `-BasePort 9200`). Reports in the second checkout's `out/w60/scratch/<Tnn>/report.txt`, agent ids in `out/w60/scratch/agent-ids.txt` [no-check: gitignored out/].
+- **Merged:** T555 (87ee2001, MERGE WITH NOTES; log 6b03b3a7, which also restored the changelog's `## Unreleased` heading the v0.1.59 cut had renamed).
+- **Verifying:** T530 at 9789f9d1, its second runner run (`-Mapped -SweepParts features-sky`, 26 parts mapped; console 5604, `-BasePort 9300`, AVD `dystopo35-T530v`). The first runs of both tasks failed at device-boot because the brief named `E:\dystopo-avd`: this PC has no E:, its AVD home is `~\Android\avd` (machines.md, this PC's table).
+- **Building:** T537 (Sonnet, `dystopo-wt/T537`, console 5620, `-BasePort 9200`). Reports in the second checkout's `out/w60/scratch/<Tnn>/report.txt`, agent ids in `out/w60/scratch/agent-ids.txt` [no-check: gitignored out/].
+- **Seen in T555's verify:** a new emulator hung at boot after an in-part reboot and kept its console, so every later part errored (`android-emu.ps1` does not stop its own qemu after a boot timeout; follow-up on T555's Status line); device-tour's Mont Blanc z9 `@offline` step red twice (onlineViewFetchedNothing), not the branch's.
 - **Launch:** two Gradle/emulator lanes on this PC, the board's Order: lane A T530-T533 then T554; lane B T555, T537, T535, T536, T540, T556, T557, T539, T538, T541, T542, then T534, then T543.
 - **Coordinator:** the session the owner names for wave 60 takes this stream; D60 drafted it. Account: the owner's (status line).
 
