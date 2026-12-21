@@ -437,29 +437,6 @@ out/sweep-20261220-w59` (features-sky red on its ceiling, 2711 s against 2700 s,
 line; update red on `real-api`, the live release check, read as network until the rerun says otherwise).
 **Status:** merged 2026-12-20 at ebe25df1 (one Sonnet verifier, MERGE). Follow-ups: `test-hooks.js` takes 1900 to 3045 s and once hit the 3600 s ceiling in `check` on the second PC (split it, speed it or raise the ceiling); the card's Action blue (Recenter, Heading up, about 4.33:1) sits under 4.5 in the baseline on several screens.
 
-### T553. The render queue's many-windows test holds under load (from the counted rerun `sweep-20261220-w59-rerun`; before the release)
-**Goal:** the counted rerun's `check` is red on T527's `RenderQueueTest.manyContourWindowsOverAColdSourceAllFinishOnTwoWorkers`
-(`RenderQueueTest.kt:101`): "each tile rendered once, whoever asked: {10/499/400=2}", on a PC busy with the sweep's
-emulator; the first closing sweep's `check` passed on the same code. Find which it is: the test's timing assumption (48
-caller threads, 15 ms renders: a caller that starts after a tile's render has finished and left the in-flight set asks
-again) or a real gap in the queue's dedupe (a tile leaving in-flight before its result is where a later caller finds it).
-A test assumption: make the test deterministic (callers released together, or the source held until every caller has
-queued) without weakening what it checks. A queue gap: close it in `RenderQueue.kt`/`DirectSources.kt` and keep the
-test. Either way the report says which, with the evidence.
-**Owns:** `androidApp/src/test/kotlin/io/github/jasondorjeshort/dystopo/app/online/RenderQueueTest.kt`; `RenderQueue.kt` and
-`DirectSources.kt` only if the gap is real.
-**Done when:** the cause is stated with evidence; the test passes 30 runs in a row under load (each run beside a CPU
-load the implementer starts and stops by PID, for example a second Gradle test task or a busy loop on every core),
-and the count of passes is quoted; `./gradlew check` green.
-**Checks:** none.
-Size 0.3, Opus; verification: one Sonnet verifier (no emulator part). Then the counted rerun again (ADR 0024's
-amendment; a second fix, so a third means a whole sweep): `sweep-parts.py --range f231eda7..<main after T553> --red
-a11y,features-sky,update,check --rerun-of out/sweep-20261220-w59`, with `-PartTimeouts features-sky=3600` by hand:
-features-sky ran out its 2700 s table ceiling in both sweeps after 7 emulator restarts at the 6 GB line (about 180 s
-each), its `sky-agree` the known case (`tools/sweep-known.json`, until 61); a timeout is never recorded, so T528's
-record cannot lift it (a Later line). `update`'s `real-api` reads 404: the repository is private since wave 58's sweep
-(the owner's question).
-
 ### T549. Things to test this release reach the owner: `docs/operator/`, the notes' `to-test` block, the push (the owner, 2026-12-19; built beside wave 59, tied to none of its lanes)
 **Goal:** the handoff's For the owner section was never seen, so a phone test (T527's crash fix) had no way to the owner. Adopt the base's `docs/operator/` with a test-on-the-phone entry kind (`Do:`, `Expect:`, `Release:`); the coordinator files one at a merge that needs a real phone (`wave` skill, Merge sequence); `tools/release-notes.py` writes the due entries into a `to-test` block at the top of the notes (none when there are none; the release deletes no entry); after publishing, the coordinator's `PushNotification` (version, the test items, the link), with GitHub's Releases watch as the push that always arrives. No in-app card (deferred until there are outside testers).
 **Owns:** `docs/operator/**`, `.claude/project/where-things-live.md`, `CLAUDE.md` (the Where things live clause), ADR 0038's departure table, `.claude/skills/release/**`, `tools/release-notes.py`, `tools/test_release_notes.py`, `docs/reference/release-realism.md` (the notes paragraph and the notification line), `.claude/skills/wave/SKILL.md` (Merge sequence step 6).
@@ -650,6 +627,7 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 
 ## Later
 
+- From wave 59's closing sweep (2026-12-20; finding `docs/findings/2026-12-20-wave-59-closing-sweep-reds-ruled-at-release.md`, the unlaunched T553): T527's `RenderQueueTest` many-windows test rendered tile 10/499/400 twice under the sweep's load (a test timing assumption or a dedupe gap in `RenderQueue.kt`; hold it 30 runs under load); features-sky's ceiling against its 7 in-part restarts, and a timed-out part never lets the known `sky-agree` case match; update's `real-api` should name a 404 as the repository's visibility.
 - From T469's merge (2026-12-08; finding 2026-11-29, resolved): Liberty Cap's viewshed sees 13.5 % of the ground within 300 m against the 15 % the summit fix aimed for; the server path's elevation credit lists the default sources, not the tiles' provenance; from Columbia Crest the separate "Mount Rainier" node 231 m east is still listed as a peak (the own-feature rule matches the same name or two fine cells only); T469's Done when named "View from here" on Liberty Cap from Paradise, which T468's DEM re-check made unreachable (Liberty Cap is no candidate there).
 - From wave 56's critic (2026-12-07, objection 3): wave 55 follow-ups T443d's entry does not carry, for the refresh's next task: T443i's persisted pending taps, the persistence of `heldBackTried` (T443d keeps it in memory per run, the second critic's objection 6) and when each version was first seen (`docs/tasks/wave-55.md`, T443i's status); T443b's "the plan and budget check still count the manifest's tiles".
 - From wave 56's plan (2026-12-06): the readout's rule (T362, T363, T385; finding 2026-11-23, resolved) was never tuned on a recorded weak-GPS trace: the 60 s hold, the release on the second fix, the 100 m re-anchor and the dim's strength are first values; `devtool readout` reads only at fix times, so it cannot show the dim. Take it up if the owner sees the dash or blink again.

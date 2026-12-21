@@ -1,0 +1,46 @@
+---
+date: 2026-12-20
+status: open
+area: sweep / wave 59's closing sweep and its counted rerun
+---
+
+# Wave 59's closing sweep: three reds after the fix, ruled at the release and left for the next wave
+
+## Question
+
+The closing sweep `out/sweep-20261220-w59` (at 4e644bb9) was red on `a11y`, `features-sky` and `update`. T552
+answered `a11y`; the counted rerun `out/sweep-20261220-w59-rerun` (at 270fca0f, parts check, device-tour, routes,
+a11y, features, features-sky, update, apk-strings) was red on `check`, `features-sky` and `update`. Are any of them
+defects that should stop v0.1.59-alpha?
+
+## What was tried
+
+- `check`: the JUnit record of `:androidApp:testDebugUnitTest` read. T527's
+  `RenderQueueTest.manyContourWindowsOverAColdSourceAllFinishOnTwoWorkers` failed at line 101: "each tile rendered
+  once, whoever asked: {10/499/400=2}", while the sweep's emulator loaded the PC. The same code passed `check` in the
+  first sweep. A stopped T553 implementer ran the test 40 rounds on a quiet PC: no duplicate.
+- `features-sky`: both sweeps ran out the 2700 s table ceiling (2711 s in the first) after 7 emulator restarts at the
+  6 GB line, about 180 s each. Its one failed step, `sky-agree` (Flying, elevations 246, 246 and 249.1 m), is the
+  known case in `tools/sweep-known.json` (until 61; finding
+  `docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`); the timeout hides that match.
+  A timed-out part writes no line to T528's record, so the record never lifts its ceiling.
+- `update`: `real-api` failed with "The update check did not work". The releases API answered 404 without a token:
+  the repository had been made private by accident after wave 58's sweep. The owner made it public again the same day.
+
+## Result
+
+None is a product defect that stops the release. `check` is a timing-sensitive test: under load a caller can ask
+for a tile after its render has finished and left the in-flight set, or the queue has a real dedupe gap. A duplicate
+render wastes work and draws the same tile, so it stays a test question until shown otherwise. `features-sky` is
+the tool's ceiling. `update` was the repository's visibility. The owner asked (2026-12-20) that findings go to the
+next wave rather than delay the release further; the coordinator ruled the counted rerun green by hand on these
+grounds, and the release's log entry names both folders.
+
+## Next
+
+1. The render queue test (the board's Later): find whether a caller can miss a finished render (a gap in
+   `RenderQueue.kt`) or only the test's timing; make it hold under load, 30 runs beside a CPU load.
+2. features-sky's ceiling: exclude the in-part restarts from the counted time, or split the part, or raise its
+   table value; a timed-out part should still let a known case match.
+3. update's `real-api`: when the API answers 404, report the repository's visibility as the reason instead of
+   reading it as a product red.
