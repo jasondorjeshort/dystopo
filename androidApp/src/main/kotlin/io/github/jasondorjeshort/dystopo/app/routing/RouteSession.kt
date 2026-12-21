@@ -493,6 +493,7 @@ object RouteSession {
                 persist(result.plan, kind, compare) // T108: outlives the process
                 // T473: found on the roads near the ends because the area's graph is still being built past the wait: the card says so
                 val stillBuilding = AreaRouting.last?.takeIf { it.isFor(fromLat, fromLon, toLat, toLon) && it.building }?.ends?.firstOrNull { it.why == "building" }?.area?.name?.let { stillBuildingLine(it) }
+                if (stillBuilding != null) replanWhenBuilt(fromLat, fromLon, toLat, toLon, travel, name) // T559 (2)
                 uiq.publish(PUBLISH_MS) { phase = "route"; plan = result.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = stillBuilding } // T119: before the caller answers
                 if (compare?.wantsLeastTime == true) compareLater(result.plan, compare, fromLat, fromLon, toLat, toLon)
                 avoidLater(result.plan, fromLat, fromLon, toLat, toLon) // T480: after the card shows the route
@@ -513,7 +514,7 @@ object RouteSession {
                 val sel = AreaRouting.last
                 if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
                     // T472: on discs only while the area's graph builds past the wait: the area routes once it is built, so say that.
-                    if (sel.building) return failed(result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building")))
+                    if (sel.building) { replanWhenBuilt(fromLat, fromLon, toLat, toLon, travel, name); return failed(result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building"))) } // T559 (2)
                     sel.outcome = AreaRouting.DISCS_APART_REASON
                     return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
                 }
@@ -563,6 +564,17 @@ object RouteSession {
             Log.i(RoutePlanner.TAG, "route ${p.route.id} avoids ${a.road} (${a.reason}, ratio ${a.ratio})")
             ui { if (plan === p && token == compareToken.get()) avoided = SessionAvoided(p.route.id, a) }
         }
+    }
+
+    /**
+     * T559 (2): a route answered on discs (or failed) while an end's area graph built past the wait is planned again once that
+     * graph is ready ([AreaRouting.whenReady]), while the card still holds these ends in [travel]: no second ask.
+     */
+    private fun replanWhenBuilt(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, travel: TravelMode, name: String) {
+        val id = AreaRouting.last?.takeIf { it.isFor(fromLat, fromLon, toLat, toLon) && it.building }?.ends?.firstOrNull { it.why == "building" }?.area?.id ?: return
+        val s = fromEnd ?: return
+        val e = toEnd ?: return
+        AreaRouting.whenReady(id) { worker.execute { if (fromEnd === s && toEnd === e && mode == travel && phase != "planning") runCatching { plan(s.lat, s.lon, e.lat, e.lon, travel, name, WAIT_MS, s, e) } } }
     }
 
     /** The failure made the session's: no plan, the message, the ends on the map. */
