@@ -323,6 +323,7 @@ reset is quoted only if no other emulator ran; otherwise the refusal line is.
 the Checks and the forced hang; then a judge. **Follow-ups named, not built:** `-netsim-args "--instance <n>"` per lane
 (emulator 37.2.12 has no `-no-netsim`; one trial); `.claude/hooks/emulator-stop.js` SIGKILL as a wedge trigger; the
 sweep's reboot note carrying the verdict line.
+**Status:** merged 2026-12-21 (c48e6bda), MERGE WITH NOTES. Follow-ups: `tools/sweep.ps1` treats exit 5 as "drain and reset" and carries the verdict line in its reboot note; the sweep's 60 s wait before a reboot can shrink now that `-Stop` waits for the kill helper; `-netsim-args "--instance <n>"` per lane (one trial); `.claude/hooks/emulator-stop.js` SIGKILL as a wedge trigger; the finding stays open until the next wedge's verdict and netsimd lines are read.
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the

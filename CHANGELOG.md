@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-21
 
+- T558: A hung emulator boot is caught in minutes and recovered (finding 2026-12-21) [owner, 2026-12-21]
 - T537: A long press on the readout bar does nothing (idea 2026-12-03)
 - T555: features-sky's ceiling counts its emulator restarts (wave 59's close) [W59R]
 
