@@ -368,8 +368,8 @@ fun ReadoutStrip(night: Boolean) {
             }
             .background(plate, RoundedCornerShape(4.dp))
             .padding(horizontal = 6.dp, vertical = PLATE_PADDING_Y)
-            // T210: a tap opens the glance view; the mark's own tap (a child's) is taken first and does not open it.
-            .pointerInput(Unit) { detectTapGestures(onTap = { Glance.show("bar") }) }
+            // T210: a quick tap opens the glance view; the mark's own tap (a child's) is taken first and does not open it. T537: a long press does nothing (the empty onLongPress consumes it, so the release is no tap).
+            .pointerInput(Unit) { detectTapGestures(onLongPress = {}, onTap = { Glance.show("bar") }) }
             .clearAndSetSemantics {
                 contentDescription = description
                 states?.let { stateDescription = it } // T363
