@@ -141,6 +141,10 @@ enum class SettingsRow(val id: String, val group: SettingsGroup, val label: Stri
     // T548: water in the sky views (Navigation and tracking, last: the controls manifest's next free order)
     SKY_WATER(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_SKY_WATER, SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.horizon.WaterText.SETTINGS_LABEL, "SettingsPages", "T548"),
     // end T548
+    // T530: how far the view moves before flights are asked for again (Data and storage, last, after Route lines: the
+    // controls manifest's next free order)
+    AIRCRAFT_DISTANCE(io.github.jasondorjeshort.dystopo.app.AppSettings.KEY_AIRCRAFT_DISTANCE, SettingsGroup.DATA, AIRCRAFT_DISTANCE_LABEL, "SettingsPages", "T530"),
+    // end T530
 }
 
 /** T103: the layout as data, for the sheet and `GET /settings/layout` (pure, unit-tested). */

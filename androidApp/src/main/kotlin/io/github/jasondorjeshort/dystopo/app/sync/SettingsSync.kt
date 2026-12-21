@@ -65,6 +65,9 @@ import io.github.jasondorjeshort.dystopo.sync.SyncStore
  * phone keeps its own (ADR 0033).
  * T548: Water in the sky views (`app.skyWater`, `on` or `off`); a plain registry key, so a second phone's Panorama and
  * Horizon view draw water or not as the first's. Builds before T548 skip it (ADR 0033). end T548
+ * T530: Flight tracking: Distance (`app.aircraftDistanceKm`, `25`, `50`, `100`, `200` or `0` for Off); a plain registry
+ * key, so a second phone asks for flights again after the same move. Builds before T530 skip it; a value this build does
+ * not offer is skipped by [pull] and the phone keeps its own (ADR 0033). end T530
  * T248: every plain setting the registry marks synced ([AppSettings.PLAIN], `synced = true`) is in [current] and [publish]
  * from its registry line alone, as `app.<key>` with [io.github.jasondorjeshort.dystopo.app.Setting.syncValue]'s value
  * (`on`/`off` for a switch, the digits of a number, a choice's code); the constants below name the older ones for their

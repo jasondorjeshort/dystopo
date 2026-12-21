@@ -112,6 +112,10 @@ object AndroidControls {
         // last in this list, so no existing order or entry moves
         row("skyWater", "navigation", 45),
         // end T548
+        // T530: Flight tracking: Distance, the Data and storage page's last row after Route lines (11): its next free order,
+        // last in this list, so no existing order or entry moves
+        row("aircraftDistanceKm", "data", 12),
+        // end T530
     )
 
     /**

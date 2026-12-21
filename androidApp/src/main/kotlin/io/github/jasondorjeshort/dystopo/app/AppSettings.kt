@@ -829,6 +829,17 @@ object AppSettings {
         if (redraw) io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.changed()
     }
     // end T548
+    // T530 (ADR 0085's amendment section 7, the owner 2026-12-18: "both a distance and a time setting"): "Flight tracking:
+    // Distance", how far the view moves from the place last answered before flights are asked for again early: 25, 50 (the
+    // default, designed: the wave 60 paragraph's [C8]), 100 or 200 km, or 0 (Off: the refresh alone). Synced (ADR 0033: one
+    // key added); a stored value this build does not offer reads as the default. Row: Settings › Data and storage, after
+    // Flight tracking: Route lines. Read every tick by `AircraftPoller` through `AircraftRequestRule`.
+    const val KEY_AIRCRAFT_DISTANCE = "aircraftDistanceKm"
+    val AIRCRAFT_DISTANCE_KM = add(Setting(KEY_AIRCRAFT_DISTANCE, io.github.jasondorjeshort.dystopo.aircraft.AircraftRequestRule.DISTANCE_DEFAULT_KM, true, Setting.Type.INT,
+        { raw -> if (raw.toString().trim().lowercase() == "off") 0 else ((raw as? Number)?.toDouble() ?: raw.toString().trim().lowercase().removeSuffix("km").trim().toDoubleOrNull())?.takeIf { it.isFinite() && it.toInt().toDouble() == it && it.toInt() in io.github.jasondorjeshort.dystopo.aircraft.AircraftRequestRule.DISTANCE_CHOICES_KM }?.toInt() },
+        { "$KEY_AIRCRAFT_DISTANCE must be one of ${io.github.jasondorjeshort.dystopo.aircraft.AircraftRequestRule.DISTANCE_CHOICES_KM.joinToString(", ")} km, 0 or off for Off (got $it)" },
+        { it.takeIf { s -> s in io.github.jasondorjeshort.dystopo.aircraft.AircraftRequestRule.DISTANCE_CHOICES_KM } }))
+    // end T530
 }
 
 /**

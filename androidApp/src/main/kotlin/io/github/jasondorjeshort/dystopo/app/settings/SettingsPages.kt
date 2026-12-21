@@ -574,6 +574,16 @@ private fun RowContent(row: SettingsRow, change: (SettingsRoutes.Parsed.Ok) -> U
             }
         }
         // end T548
+        // T530: how far the view moves before flights are asked for again (ADR 0085's amendment section 7: the owner asked
+        // for both a distance and a time setting; the default designed, 50 km, the wave 60 paragraph's [C8]).
+        SettingsRow.AIRCRAFT_DISTANCE -> {
+            @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+            val v = AppSettings.AIRCRAFT_DISTANCE_KM.value
+            Setting(row.label, AIRCRAFT_DISTANCE_LINE, help = "settings.aircraftDistance") {
+                for (km in io.github.jasondorjeshort.dystopo.aircraft.AircraftRequestRule.DISTANCE_CHOICES_KM) Option(io.github.jasondorjeshort.dystopo.aircraft.AircraftText.distanceLabel(km, AppSettings.units), v == km) { change(SettingsRoutes.Parsed.Ok.of(AppSettings.AIRCRAFT_DISTANCE_KM, km)) }
+            }
+        }
+        // end T530
     }
 }
 
@@ -1101,6 +1111,11 @@ internal val SETTINGS_HELP: List<HelpText> = run {
             BUSY_ROADS_HELP
         },
         // end T526
+        // T530
+        HelpText("settings.aircraftDistance", AIRCRAFT_DISTANCE_LABEL, at(SettingsGroup.DATA, AIRCRAFT_DISTANCE_LABEL), show = page(SettingsGroup.DATA), keywords = listOf("flights", "aircraft", "planes", "update", "move", "interval", "requests")) {
+            AIRCRAFT_DISTANCE_HELP
+        },
+        // end T530
         // T548
         HelpText("settings.skyWater", io.github.jasondorjeshort.dystopo.app.horizon.WaterText.SETTINGS_LABEL, at(SettingsGroup.NAVIGATION, io.github.jasondorjeshort.dystopo.app.horizon.WaterText.SETTINGS_LABEL), show = page(SettingsGroup.NAVIGATION), keywords = listOf("lake", "river", "sea", "ocean", "panorama", "horizon")) {
             io.github.jasondorjeshort.dystopo.app.horizon.WaterText.HELP
@@ -1255,3 +1270,10 @@ internal const val BUSY_ROADS_HELP = "How routes on foot and by bike treat busy 
     "traffic against the distance and climb they save. Avoid keeps to quieter roads and trails unless the detour is much " +
     "longer; Prefer takes main roads more readily. Drives are not affected. Routes your server plans follow it too."
 // end T526
+// T530: the Flight tracking: Distance row's label, line and help (ADR 0031 strings, the owner's to adjust).
+internal const val AIRCRAFT_DISTANCE_LABEL = "Flight tracking: Distance"
+internal const val AIRCRAFT_DISTANCE_LINE = "after the view moves this far, flights are asked for again without waiting for the refresh"
+internal const val AIRCRAFT_DISTANCE_HELP = "Besides each refresh, flights are asked for again once the place you look at moves " +
+    "this far from the last answer, or leaves the area last asked for. A move asks after 2 seconds of rest, never within 10 " +
+    "seconds of the last request, and counts toward the daily allowance. Off: the refresh alone."
+// end T530

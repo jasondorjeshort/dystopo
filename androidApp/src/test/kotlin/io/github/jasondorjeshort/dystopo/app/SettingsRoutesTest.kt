@@ -297,4 +297,21 @@ class SettingsRoutesTest {
         assertTrue(AppSettings.SKY_WATER.synced)
     }
     // end T548
+
+    // T530
+    /** Flight tracking: Distance: 25, 50, 100, 200 km or 0 (`off`, Off), the default 50 and synced; anything else refused naming the key. */
+    @Test
+    fun theFlightDistanceSetting() {
+        assertEquals(25, ok("aircraftDistanceKm" to "25")[AppSettings.AIRCRAFT_DISTANCE_KM])
+        assertEquals(200, ok("aircraftDistanceKm" to "200 km")[AppSettings.AIRCRAFT_DISTANCE_KM])
+        assertEquals(0, ok("aircraftDistanceKm" to "off")[AppSettings.AIRCRAFT_DISTANCE_KM])
+        assertEquals(0, ok("aircraftDistanceKm" to "0")[AppSettings.AIRCRAFT_DISTANCE_KM])
+        assertTrue(bad("aircraftDistanceKm" to "30").message.contains("aircraftDistanceKm"))
+        bad("aircraftDistanceKm" to "far")
+        bad("aircraftDistanceKm" to "50.5")
+        assertTrue(AppSettings.KEY_AIRCRAFT_DISTANCE in SettingsRoutes.KEYS)
+        assertEquals(50, AppSettings.AIRCRAFT_DISTANCE_KM.default)
+        assertTrue(AppSettings.AIRCRAFT_DISTANCE_KM.synced)
+    }
+    // end T530
 }

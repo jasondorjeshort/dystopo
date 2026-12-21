@@ -80,6 +80,7 @@ class SettingsRegistryTest {
         "skyPeakNames" to "more", // T515
         "busyRoads" to "prefer", // T526
         "skyWater" to false, // T548
+        "aircraftDistanceKm" to 100, // T530
     )
 
     /** Maps sorted at every depth, so the text does not depend on insertion order. */
@@ -157,6 +158,9 @@ class SettingsRegistryTest {
     // T548 (ADR 0033: one key added, synced): Water in the sky views.
     private val t548Keys = listOf("skyWater")
     // end T548
+    // T530 (ADR 0033: one key added, synced): Flight tracking: Distance.
+    private val t530Keys = listOf("aircraftDistanceKm")
+    // end T530
     private val laterKeys = setOf("tripDetailsOpen", "recordAskActivity", "app.recordAskActivity", "drivePreference", "app.drivePreference", "skyPlot", "app.skyPlot") +
         t308Keys + t308Keys.map { "app.$it" } +
         // T311 (ADR 0033: three keys added, synced): Flight tracking, its refresh and airport names.
@@ -200,8 +204,11 @@ class SettingsRegistryTest {
         t526Keys + t526Keys.map { "app.$it" } +
         // end T526
         // T548
-        t548Keys + t548Keys.map { "app.$it" }
+        t548Keys + t548Keys.map { "app.$it" } +
         // end T548
+        // T530
+        t530Keys + t530Keys.map { "app.$it" }
+        // end T530
     private fun beforeT257(m: Map<String, Any?>): Map<String, Any?> =
         m.filterKeys { k -> !(k.startsWith("app.readout.") && t257Entries.any { k.endsWith(".$it") }) && k !in laterKeys }
             .mapValues { (k, v) -> if (k == "readout" && v is Map<*, *>) v.filterKeys { it !in t257Entries } else v }
@@ -212,18 +219,19 @@ class SettingsRegistryTest {
     fun aSeededStoreSyncsAndReportsAsBefore() {
         AppSettings.load(FakePrefs(seed))
         assertEquals(SEEDED_SYNCED, canon(beforeT257(SettingsSync.current())))
-        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two (T431: one, its flights key folded into mapFlights), T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one, T471 one, T443d two, T515 one, T526 one, T548 one")
-        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1, t257Synced().size) // T443d: two; T515: one; T526: one; T548: one
+        assertEquals(68 + 18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 1, SettingsSync.current().size, "every synced key, none lost; T257 added 18, T263 one, T282 one, T307 one, T308 three, T311 three, T312 two (T431: one, its flights key folded into mapFlights), T314 one, T330 one, T337 one, T346 one, T364 one, T388 one, T419 one, T471 one, T443d two, T515 one, T526 one, T548 one, T530 one")
+        assertEquals(18 + 1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 1, t257Synced().size) // T443d: two; T515: one; T526: one; T548: one; T530: one
         assertEquals("off", SettingsSync.current()["app.horizonTowns"], "T419: the seeded off syncs as off")
         assertEquals("utm", SettingsSync.current()["app.coordinateFormat"], "T388: the seeded utm syncs as utm")
         assertEquals("off", SettingsSync.current()["app.mapFlights"], "T364: the seeded off syncs as off")
         assertEquals("on", SettingsSync.current()["app.scaleBar.zoom"], "T346: nothing stored, the default (on)")
-        assertTrue(t257Synced().filterKeys { it != "app.scaleBar.zoom" && it != "app.recordAskActivity" && it != "app.drivePreference" && it != "app.skyPlot" && it.removePrefix("app.") !in t308Keys && it.removePrefix("app.") !in t311Keys && it.removePrefix("app.") !in t312Keys && it.removePrefix("app.") !in t314Keys && it.removePrefix("app.") !in t330Keys && it.removePrefix("app.") !in t337Keys && it.removePrefix("app.") !in t364Keys && it.removePrefix("app.") !in t388Keys && it.removePrefix("app.") !in t419Keys && it.removePrefix("app.") !in t471Keys && it.removePrefix("app.") !in t443dKeys && it.removePrefix("app.") !in t515Keys && it.removePrefix("app.") !in t526Keys && it.removePrefix("app.") !in t548Keys }.values.all { it == null }, "nothing stored for the new entries: their defaults")
+        assertTrue(t257Synced().filterKeys { it != "app.scaleBar.zoom" && it != "app.recordAskActivity" && it != "app.drivePreference" && it != "app.skyPlot" && it.removePrefix("app.") !in t308Keys && it.removePrefix("app.") !in t311Keys && it.removePrefix("app.") !in t312Keys && it.removePrefix("app.") !in t314Keys && it.removePrefix("app.") !in t330Keys && it.removePrefix("app.") !in t337Keys && it.removePrefix("app.") !in t364Keys && it.removePrefix("app.") !in t388Keys && it.removePrefix("app.") !in t419Keys && it.removePrefix("app.") !in t471Keys && it.removePrefix("app.") !in t443dKeys && it.removePrefix("app.") !in t515Keys && it.removePrefix("app.") !in t526Keys && it.removePrefix("app.") !in t548Keys && it.removePrefix("app.") !in t530Keys }.values.all { it == null }, "nothing stored for the new entries: their defaults")
         assertEquals("all", SettingsSync.current()["app.aircraftRouteLines"], "T314: the seeded all syncs as all")
         assertEquals("follow", SettingsSync.current()["app.panoramaSteering"], "T330: the seeded follow syncs as follow")
         assertEquals("more", SettingsSync.current()["app.skyPeakNames"], "T515: the seeded more syncs as more")
         assertEquals("prefer", SettingsSync.current()["app.busyRoads"], "T526: the seeded prefer syncs as prefer")
         assertEquals("off", SettingsSync.current()["app.skyWater"], "T548: the seeded off syncs as off")
+        assertEquals("100", SettingsSync.current()["app.aircraftDistanceKm"], "T530: the seeded 100 syncs as 100")
         assertEquals("inhg", SettingsSync.current()["app.pressureUnit"], "T337: the seeded inhg syncs as inhg")
         assertEquals(listOf("on", "30", "codes"), t311Keys.map { SettingsSync.current()["app.$it"] }, "T311: the seeded Flights settings sync as stored")
         assertEquals(listOf(null, "overhead"), t312Keys.map { SettingsSync.current()["app.$it"] }, "T312: the seeded sky range syncs as stored; T431: the toggle is mapFlights now (both seeded off: off)")
@@ -541,7 +549,7 @@ class SettingsRegistryTest {
         val back = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.aircraftRouteLines" to "selected"), emptyMap(), SettingsRoutes.KEYS).params))
         assertEquals(io.github.jasondorjeshort.dystopo.aircraft.RouteLinesMode.SELECTED, back[AppSettings.AIRCRAFT_ROUTE_LINES])
         val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.DATA) // T370: on Data and storage
-        assertEquals("Flight tracking: Route lines", rows.last().label)
+        assertEquals("Flight tracking: Route lines", rows[rows.size - 2].label) // T530: Distance under it, last
     }
     // end T311
 
@@ -919,4 +927,33 @@ class SettingsRegistryTest {
         for (r in listOf(null, sw.REASON_OFF, sw.REASON_WAITING)) assertEquals(null, t.line(r, 30_000.0, km, null), "$r: no line")
     }
     // end T548
+
+    // T530
+    /**
+     * Flight tracking: Distance (`aircraftDistanceKm`) is 50 km by default, synced, posted and read back (Off as 0); a stored
+     * value this build does not offer reads as the default; its row is the Data and storage page's last, after Route lines.
+     */
+    @Test
+    fun flightDistanceIs50ByDefaultSyncedAndTheDataPagesLastRow() {
+        AppSettings.load(FakePrefs(mapOf("server" to "")))
+        assertEquals(50, AppSettings.AIRCRAFT_DISTANCE_KM.value)
+        assertEquals("50", SettingsSync.current()["app.aircraftDistanceKm"])
+        assertEquals(50, AppSettings.json()["aircraftDistanceKm"])
+        for ((raw, want) in listOf("25" to 25, "off" to 0, "200" to 200)) {
+            val posted = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(mapOf("aircraftDistanceKm" to raw)))
+            for ((s, v) in posted.plain) @Suppress("UNCHECKED_CAST") AppSettings.set(s as Setting<Any>, v)
+            assertEquals(want, AppSettings.AIRCRAFT_DISTANCE_KM.value)
+            assertEquals("$want", SettingsSync.current()["app.aircraftDistanceKm"])
+        }
+        AppSettings.load(FakePrefs(mapOf("server" to "", "aircraftDistanceKm" to 70)))
+        assertEquals(50, AppSettings.AIRCRAFT_DISTANCE_KM.value, "a value this build does not offer reads as the default")
+        val back = assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.aircraftDistanceKm" to "0"), emptyMap(), SettingsRoutes.KEYS).params))
+        assertEquals(0, back[AppSettings.AIRCRAFT_DISTANCE_KM])
+        assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(SettingsSync.plan(mapOf("app.aircraftDistanceKm" to "70"), emptyMap(), SettingsRoutes.KEYS).params))
+        val rows = io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.rows(io.github.jasondorjeshort.dystopo.app.settings.SettingsGroup.DATA)
+        assertEquals(listOf(io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.AIRCRAFT_ROUTE_LINES, io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.AIRCRAFT_DISTANCE), rows.takeLast(2))
+        assertEquals("Flight tracking: Distance", io.github.jasondorjeshort.dystopo.app.settings.SettingsRow.AIRCRAFT_DISTANCE.label)
+        AppSettings.load(FakePrefs(mapOf("server" to "")))
+    }
+    // end T530
 }
