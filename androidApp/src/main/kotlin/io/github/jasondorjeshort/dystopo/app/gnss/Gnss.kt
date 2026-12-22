@@ -452,8 +452,8 @@ object Gnss {
         // T415: a view following the fix keeps the last horizon it followed until the next is swept (never cleared).
         if (follow) standIn(lat, lon, summit, altM)?.let { standIns.incrementAndGet(); return it }
         // T408: aloft, the last horizon from the air stands in while the next is swept (at 250 m/s the view would blank for
-        // the sweep's time every few kilometres otherwise).
-        if (altM != null) synchronized(horizons) { return horizons.firstOrNull { it.aloft && it.summit == summit && it.profile != null } }
+        // the sweep's time every few kilometres otherwise). T534: within the stand-in's 50 km and 2 minutes, as [standIn].
+        if (altM != null) synchronized(horizons) { return lastFromAir(horizons, lat, lon, summit, SystemClock.elapsedRealtime()) }
         return null
     }
 
@@ -467,8 +467,8 @@ object Gnss {
         val t = SystemClock.elapsedRealtime()
         return synchronized(horizons) {
             (horizons + listOfNotNull(lastFollowed)).filter {
-                it.follow && it.profile != null && it.summit == summit && (it.altM == null) == (altM == null) && t - it.usedMs < SweepPacing.STAND_IN_MAX_AGE_MS &&
-                    TrackStats.distanceM(it.lat, it.lon, lat, lon) < SweepPacing.standInMaxM(it.aloft || flying())
+                it.follow && it.profile != null && it.summit == summit && (it.altM == null) == (altM == null) &&
+                    SweepPacing.standsIn(t - it.usedMs, TrackStats.distanceM(it.lat, it.lon, lat, lon), it.aloft || flying())
             }.maxByOrNull { it.atMs }?.also { it.usedMs = t }
         }
     }
@@ -727,3 +727,14 @@ object Gnss {
 
     private fun r1(v: Double) = Math.round(v * 10) / 10.0
 }
+
+/**
+ * T408: the horizon from the air that stands in at [lat], [lon] at [nowMs] (`elapsedRealtime`, ms) while the next is swept, a
+ * chosen point's too: the first of [kept] (newest use first) swept aloft under the same rule with a profile. T534: only within
+ * [SweepPacing.standsIn]'s 50 km and 2 minutes since its last use; this use renews it, so an open view never loses it to a slow sweep.
+ */
+internal fun lastFromAir(kept: List<Gnss.HorizonState>, lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, nowMs: Long): Gnss.HorizonState? =
+    kept.firstOrNull {
+        it.aloft && it.summit == summit && it.profile != null &&
+            SweepPacing.standsIn(nowMs - it.usedMs, TrackStats.distanceM(it.lat, it.lon, lat, lon), aloft = true)
+    }?.also { it.usedMs = nowMs }

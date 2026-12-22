@@ -2018,6 +2018,11 @@ assert ui.first_second_brief([{"ms": 9, "land": False, "fromM": None, "waterSpan
 assert ui.first_second_faults("up", "horizon", None, _ff) == []  # within the ground's reach: the stand-in
 _far = [{"ms": 9, "land": True, "fromM": 15132, "waterSpans": 0}]
 assert len(ui.first_second_faults("up-far", "horizon", None, _far)) == 1 and ui.first_second_faults("down", "horizon", 5000, _far) == []
+_beyond = [{"ms": 7, "land": True, "fromM": 74890, "waterSpans": 955}]
+assert ui.first_second_faults("down-beyond", "horizon", 5000, _beyond) == ["down-beyond: land swept 74890 m away drawn, past 50000 m"]
+assert ui.first_second_faults("down-late", "horizon", 5000, _far, 125) == ["down-late: land swept 15132 m away drawn after 125 s away, past 120 s"]
+assert ui.first_second_faults("down-late", "horizon", 5000, [{"ms": 5, "land": False, "fromM": None, "waterSpans": 0}, {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 9}], 125) == []
+assert {c[0] for c in ui.SFS_CASES} == {"up", "up-far", "down", "down-beyond", "down-late", "panorama"}
 assert len(ui.first_second_faults("up", "horizon", None, [])) == 1
 assert len(ui.first_second_faults("up", "horizon", None, [{"ms": 9, "land": False, "fromM": None, "waterSpans": 4}])) == 1
 print("test_android_ui (T534): ok")

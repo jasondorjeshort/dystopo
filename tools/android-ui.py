@@ -15532,14 +15532,20 @@ def rf_landscape(dev, srv, out, errors, width_px):
 
 # T534
 # --- features-sky: sky-first-second ---------------------------------------------------------------------------------------
-# (label, view, looking down, altitude m, where to): the fix at Paradise, the view left, the fix moved, the view opened again.
-# 3.6 km on: within the ground's stand-in reach (5 km); 15 km on: past it on the ground, within it aloft (50 km).
+# (label, view, looking down, altitude m, where to, seconds away): the fix at Paradise, the view left, the fix moved, the view opened again.
+# 3.6 km on: within the ground's stand-in reach (5 km); 15 km on: past it on the ground, within it aloft (50 km); 75 km on
+# (Mount St. Helens): past it aloft too; 125 s away: past the 2 minutes a stand-in is kept for.
 SFS_NEAR = (46.8100, -121.7700)
 SFS_FAR = (46.9145, -121.6425)
-SFS_CASES = (("up", "horizon", 0, None, SFS_NEAR), ("up-far", "horizon", 0, None, SFS_FAR),
-             ("down", "horizon", 1, 5000, SFS_FAR), ("panorama", "panorama", 0, None, SFS_NEAR))
+SFS_BEYOND = (46.1912, -122.1944)
+SFS_CASES = (("up", "horizon", 0, None, SFS_NEAR, 1), ("up-far", "horizon", 0, None, SFS_FAR, 1),
+             ("down", "horizon", 1, 5000, SFS_FAR, 1), ("down-beyond", "horizon", 1, 5000, SFS_BEYOND, 1),
+             ("down-late", "horizon", 1, 5000, SFS_FAR, 125), ("panorama", "panorama", 0, None, SFS_NEAR, 1))
 SFS_UNREAD = (46.70, -121.90)
 SFS_GROUND_REACH_M = 5000  # SweepPacing.STAND_IN_MAX_M
+SFS_AIR_REACH_M = 50000  # SweepPacing.STAND_IN_ALOFT_M
+SFS_MAX_AGE_S = 120  # SweepPacing.STAND_IN_MAX_AGE_MS
+SFS_OWN_M = 2000  # nearer than this the land may be the place's own (LookDown.moveThresholdM: 30 % of the height above the ground)
 SFS_LINE = re.compile(r"^FL350 is about \d+ (m|ft) above sea level, \d+ (m|ft) above the ground here\.$")
 
 
@@ -15552,15 +15558,19 @@ def first_second_brief(frames):
             "replaced": bool(old) and any(f["ms"] > old[-1]["ms"] and f.get("fromM") is not None for f in frames)}
 
 
-def first_second_faults(label, view, alt, frames):
-    """T534, pure: what no first second may show: no frame noted; on the ground, land swept past the stand-in's reach; water
-    with no land under it. Land swept nearer, or from the air, stands in by T408's and T415's rule: reported, not a fault."""
+def first_second_faults(label, view, alt, frames, away=1):
+    """T534, pure: what no first second may show: no frame noted; land swept past the stand-in's reach (5 km on the ground, 50 km
+    at an altitude); another place's land after more than 2 minutes `away` (seconds); water with no land under it. Land within
+    both limits stands in by T408's and T415's rule: reported, not a fault."""
     f = []
     if not frames:
         f.append(f"{label}: no first frames noted")
-    far = [x["fromM"] for x in frames if alt is None and (x.get("fromM") or 0) > SFS_GROUND_REACH_M]
-    if far:
-        f.append(f"{label}: land swept {max(far)} m away drawn on the ground")
+    reach = SFS_GROUND_REACH_M if alt is None else SFS_AIR_REACH_M
+    far = max((x.get("fromM") or 0 for x in frames), default=0)
+    if far > reach:
+        f.append(f"{label}: land swept {far} m away drawn, past {reach} m")
+    elif away > SFS_MAX_AGE_S and far > SFS_OWN_M:
+        f.append(f"{label}: land swept {far} m away drawn after {away} s away, past {SFS_MAX_AGE_S} s")
     if any(x.get("waterSpans") and not x.get("land") for x in frames):
         f.append(f"{label}: water drawn with no land")
     return f
@@ -15570,8 +15580,8 @@ def sky_first_second_step(dev, args):
     """T534 (the owner, 2026-12-02: "the first second of display is weird. Some very old cached data?"), on the debug build. Each
     of SFS_CASES: the view open at Paradise until its land is swept there, left for the map, the fix moved, the view opened
     again: `firstFrames` of GET /horizon or /panorama says how far away the land each frame draws was swept (`fromM`) and its
-    water (`waterSpans`); a frame `sky-first-second-<label>` as soon as it is up. The stand-in itself is reported, not judged
-    (`first_second_faults`). Then T533's note: at Mount Rainier's summit at FL350, the font changed to 2.0 before the view
+    water (`waterSpans`); a frame `sky-first-second-<label>` as soon as it is up. A stand-in within its limits is reported, one
+    past them (5 km on the ground, 50 km at an altitude, 2 minutes) fails the step (`first_second_faults`). Then T533's note: at Mount Rainier's summit at FL350, the font changed to 2.0 before the view
     ever swept there, the line under the height field says the height above the ground there, as GET /viewlocation does (`sky-first-second-height`). Always after: the
     font, the settings, the look and the tracking back, the place let go."""
     t0 = time.time()
@@ -15612,7 +15622,7 @@ def sky_first_second_step(dev, args):
         layers, tracking = (h0 or {}).get("layers") or {}, bool((h0 or {}).get("flightTracking"))
         before = {k: st.get(k) for k in SKY_WATER_PINS}
         srv.call("POST", "/settings?" + "&".join(f"{k}={v}" for k, v in {**SKY_WATER_PINS, "aircraft": "0"}.items()))
-        for label, view, down, alt, to in SFS_CASES:
+        for label, view, down, alt, to, away in SFS_CASES:
             srv.call("POST", f"/horizon?down={down}")
             fix(PARADISE, alt)
             time.sleep(1)
@@ -15622,6 +15632,7 @@ def sky_first_second_step(dev, args):
                 continue
             time.sleep(3)  # its names and its water
             srv.call("POST", "/horizon/switch?to=map", timeout=60)
+            time.sleep(away - 1)
             fix(to, alt)
             time.sleep(1)
             srv.call("POST", f"/horizon/switch?to={view}", timeout=60)
@@ -15630,7 +15641,7 @@ def sky_first_second_step(dev, args):
             _, j = _get_again(srv, f"/{view}")
             ff = (((j or {}).get("drawn") or {}) if view == "horizon" else (j or {})).get("firstFrames") or []
             out[label] = first_second_brief(ff)
-            errors.extend(first_second_faults(label, view, alt, ff))
+            errors.extend(first_second_faults(label, view, alt, ff, away))
             srv.call("POST", "/horizon/switch?to=map", timeout=60)
         # T533's note: the control first drawn with no ground known here, then the sweep's.
         # The fix where no ground was read: neither place's is held.

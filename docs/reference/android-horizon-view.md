@@ -603,11 +603,12 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
   view does not blank every few kilometres. Up to `Gnss.HORIZON_KEEP` (3) are kept as before.
   T534, a view opened again after the phone moved: the stand-in is given out then too, so the first frames draw the land, the
   names and the water of the last place until the next sweep and its names are ready. On the ground (the Panorama too) that is
-  within 5 km and 2 minutes, else the plot is empty sky while it works. At an altitude (a chosen point's too) nothing limits it: past
-  `Gnss.standIn`'s 50 km and 2 minutes `Gnss.horizonAt` still answers with the last horizon from the air (seen from 75 km
-  away, and from 16 km after 125 s). `drawn.firstFrames` (`GET /panorama` `firstFrames`) says it: `fromM`, how far from the
+  within 5 km and 2 minutes, else the plot is empty sky while it works. At an altitude (a chosen point's too) it is within 50 km
+  and 2 minutes since its last use (`SweepPacing.standsIn`, for `Gnss.standIn` and `lastFromAir` alike; before T534 the air's last
+  fallback had no limit), else the land disc while it works. An open view asks each second, which renews the 2 minutes; at 250 m/s
+  it keeps a stand-in while a sweep takes under about 100 s (two sweeps' way within 50 km). `drawn.firstFrames` (`GET /panorama` `firstFrames`) says it: `fromM`, how far from the
   view's place the land drawn was swept, and `waterSpans`. Sweep: `android-ui.py features` step `sky-first-second`
-  (features-sky, before `view-height`), which reports the stand-in and does not judge it.
+  (features-sky, before `view-height`), which reports a stand-in within these limits and fails on land past them.
 - **Measured** (T408, API 35 emulator, the Rainier pack and the online elevation, `POST /horizon/ui?lat=46.8529&lon=-122.2855&altM=10000&down=1`):
   Mount Rainier at 8.11 degrees below the level (computed 8.11: 5,608 m below the eye over 40.1 km, plus curvature less
   refraction), Columbia Crest named as the dominant peak; the sweep 1.8 s with its tiles cached (231 s the first time on a
