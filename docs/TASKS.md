@@ -35,7 +35,8 @@ following, P3a and P3b (the owner, 2026-12-19, wave 61).
 Lane A (in series): T530, T531, T532, T533, then T554.
 Lane C (owner, 2026-12-21, outside the plan): T559, after the PC load gate passes.
 Lane B (in series): T555 (before T535: features-sky is at its ceiling), T537, T558 (joined 2026-12-21 on the owner's word after a wedged netsimd hung every boot that day; next, since every later verify boots), T535, T536, T540, T556, T557, T539, T538, T541, T542 (after T531 merges), then T534 (after T533 merges), then T543 (after T534
-merges or stops) [R3-12].
+merges or stops) [R3-12]. T560 (2026-12-21, the coordinator's, ADR 0088's tool; about 0.4 points) runs beside the lanes: no
+Gradle until its one emulator run.
 Water moved to wave 59 (the owner, 2026-12-19: "I had meant for this one task to be square-pegged into the current
 wave, which is actually 59"): T544 to T548 run there; T533 here adds the frames aloft over water [R3-4].
 T534 may stop for the owner (its Plan: a deliberate stand-in is the owner's choice), so it runs after lane A's sky-view
@@ -61,7 +62,7 @@ hour flying at 250 m/s even at the 250 nm radius [C8].
 **Strings shown, not asked (ADR 0031):** "Flights here in about N s", "Flights as of 14:05 UTC-7", "At/Near <name>", the
 hold lines by window, the height entries and their refusal line, "Hearing 0 of N satellites", the network-fix label, the
 sun line, the update's cut-download sentence.
-**Verification:** runner and judge (ADR 0084) for all; the single verifier for T533 (frames at two heights, a look the
+**Verification:** each task by its own steps (ADR 0088, from 2026-12-21); runner and judge (ADR 0084) for all; the single verifier for T533 (frames at two heights, a look the
 scripts do not record).
 **Allowance** [C16]: the 7-day meter at 14 at drafting (it holds part of wave 59, which with its water tasks adds about
 14); fourteen tasks; lane A 4.6 (T530 1.4, T531 1.0, T532 1.0, T533 1.2), lane B 7.3 (T537 0.4, T535 0.8, T536 1.0, T540
@@ -187,6 +188,7 @@ idea file. **Checks:** (both classes NEW)
 ```
 {"checks":[{"name":"gap-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*ReadoutNetworkGapTest*","--tests","*PositionRuleTest*","--tests","*ReadoutReasonsTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (891dc017), MERGE WITH NOTES. Follow-ups: the plate over the marks could move to the emptiest sector (the owner may adjust); a satellite's number still avoids labels only, not other marks (24 on the pentagon by 11, 194 under square 8); `peaks-online` red once with all 111 tiles from the cache.
 
 ### T537. A long press on the readout bar does nothing (idea 2026-12-03)
 **Goal, Owns, Done when:** the idea's Plan (`ReadoutStrip.kt:372`; its `GlanceView.kt` label, before T536 in lane B);
@@ -360,6 +362,23 @@ graph once it is ready, without a second ask (`last.ends[].layer` `area`); the h
 the platform docs if no API 31 image is installed; a phone test entry in `docs/operator/` for the owner.
 **Checks:** none.
 **Verifier:** a runner with `-Mapped -SweepParts features-routes`; then a judge.
+
+### T560. The verify script runs a task's own steps (ADR 0088) [coordinator, 2026-12-21]
+**Goal:** `tools/verify-task.ps1 -Steps <names>`: after the boot it builds the release APK, runs `android-ui.py features`
+with those steps and `--apk`, and lists each step that ran with its result in `verify-summary.json` and `judge-input.md`;
+a named step that did not run fails the step. `android-ui.py --feature-steps` exits 2 on a name outside the chosen half,
+naming it. `verify-task.ps1` stops creating `<wt>-verify/out/verify` before its worktree step, which then refuses the
+folder (T535's follow-up). `sweep-parts.py --branch task/Tnn` falls back to `origin/task/Tnn`.
+**Owns:** `tools/verify-task.ps1`, `tools/test_verify_task.py`, `tools/sweep-parts.py`, `tools/test_sweep_parts.py`,
+`tools/android-ui.py` (the `--feature-steps` check only), `tools/test_android_ui.py` (an end block),
+`docs/reference/verifying-a-task.md`, `.claude/skills/brief/verifier.md` (The task's own steps).
+**Interacts with:** T531 and T535 (`android-ui.py`'s step list; names are read from it, never copied).
+**Done when:** the tests cover a good name, an unknown one, a name of the other half, a named step missing from the
+result, and a fresh worktree with the default `-Out`; one real run on an emulator with `-Steps sky-water` reads green.
+**Checks:**
+```
+{"checks":[{"name":"verify-task-tests","run":["python","-I","tools/test_verify_task.py"],"exit":0,"timeout":1200},{"name":"sweep-parts-tests","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"android-ui-tests","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}
+```
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the

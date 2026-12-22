@@ -1,7 +1,7 @@
 # 0084. Verification in two steps: a runner that waits once, a judge that reads
 
 Date: 2026-12-11
-Status: accepted (the coordinator's, on the owner's leave of 2026-12-09 and choice of 2026-12-10)
+Status: accepted (the coordinator's, on the owner's leave of 2026-12-09 and choice of 2026-12-10); what the runner runs, and Decision 8, amended by ADR 0088
 
 Record: the owner, 2026-12-09: "You may make any verification simplifications you'd like to try for the rest of this
 wave. In general we have not had a lot of bugs and our verification is probably a bit of overkill."; the owner's choice

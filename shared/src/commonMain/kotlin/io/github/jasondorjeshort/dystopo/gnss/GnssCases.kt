@@ -12,7 +12,9 @@ object GnssCases {
     const val FAULT = "fault"
     const val INDOORS = "indoors"
     const val RIDGE = "ridge"
-    val NAMES = listOf(OPEN, WEAK, FAULT, INDOORS, RIDGE)
+    /** T535: thirty satellites listed, none heard (an aircraft's cabin): hollow marks, two by the 30 and 60 degree ring labels, four at N, E, S and W. */
+    const val UNHEARD = "unheard"
+    val NAMES = listOf(OPEN, WEAK, FAULT, INDOORS, RIDGE, UNHEARD)
 
     private const val L1 = 1_575_420_000.0
     private const val L5 = 1_176_450_000.0
@@ -32,6 +34,12 @@ object GnssCases {
         Triple(Constellation.QZSS, 194, 20.0 to 205.0), Triple(Constellation.SBAS, 131, 31.0 to 165.0),
     )
 
+    private val UNHEARD_EXTRA = listOf(
+        Triple(Constellation.GPS, 10, 60.0 to 50.0), Triple(Constellation.GALILEO, 5, 30.0 to 48.0), Triple(Constellation.GLONASS, 1, 1.0 to 355.0),
+        Triple(Constellation.BEIDOU, 11, 2.0 to 90.0), Triple(Constellation.GPS, 31, 3.0 to 180.0), Triple(Constellation.GALILEO, 21, 2.0 to 270.0),
+        Triple(Constellation.BEIDOU, 35, 80.0 to 200.0),
+    )
+
     /** The case's satellites, or null for a name not in [NAMES]. [horizon]: the terrain's angle by azimuth, for [RIDGE]. */
     fun of(name: String, horizon: ((Double) -> Double)? = null): List<Satellite>? = when (name.trim().lowercase()) {
         OPEN -> sky { i, el -> 38.0 + (i * 7 % 9) + el / 20 }
@@ -39,6 +47,7 @@ object GnssCases {
         FAULT -> sky(usedEvery = 4) { i, _ -> 13.0 + (i * 5 % 10) }
         INDOORS -> SKY.take(4).mapIndexed { i, (c, n, p) -> Satellite(c, n, 17.0 + i * 2, p.first, p.second, used = false, ephemeris = i < 2, almanac = true, carrierHz = carrier(c)) }
         RIDGE -> ridge(horizon)
+        UNHEARD -> (SKY + UNHEARD_EXTRA).map { (c, n, p) -> Satellite(c, n, 0.0, p.first, p.second, used = false, ephemeris = true, almanac = true, carrierHz = carrier(c)) }
         else -> null
     }
 
