@@ -434,6 +434,7 @@ under load (expected 1, was 0; T561): the cause named, the product or the test f
 **Owns:** `tools/run-tool-tests.py`, `tools/merge-log.py`, their tests, AM08 in `.claude/hooks/test-hooks.js` (a base file:
 ADR 0038's row), `ShareListenerTest` and the listener only if it is the cause.
 **Done when:** a test per fault, red before its fix; (4) with evidence. **Checks:** none (the runner's `check` covers them).
+**Status:** merged 2026-12-22 (ccad0cb8), MERGE WITH NOTES. Follow-ups: the 10 hook ids that are both a case and a family need a mark in the harness's "elsewhere:" line (base-owned); the carry-back of AM08, AM13 and AM14 (ADR 0038's row, with the agent-meter row); AM13 can go red if the measured start is about 1 s slower than both starts beside it.
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the
