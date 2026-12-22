@@ -177,9 +177,11 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    returns MERGE, MERGE WITH NOTES or FIX with specifics. The runner's options, by task
    (`docs/reference/verifying-a-task.md`): a task whose Owns line holds `tools/sweep.ps1` or a new part's
    script, `-SweepThrough <part>`, never the part alone (T296: the order comes from `sweep.ps1 -ListParts`);
-   any other task with an emulator, `-Mapped -SweepParts <the task's Verifier's parts>` (T401: the parts the
-   branch's files reach, by `tools/sweep-parts.py`, beside the brief's; a launch-path change adds `startup`,
-   judged only when the PC is alone, so hold launches for it or accept "startup not judged: PC busy", ADR 0070);
+   any other task with an emulator, the steps its Done when names and nothing wider (ADR 0088: `verifier.md`, The
+   task's own steps; each new step with its neighbour; no named step, script or screen means the Done when is
+   completed first); a second run with `-Skip check` adds `startup` when `python -I tools/sweep-parts.py --branch
+   origin/task/Tnn` answers `launchPath` (judged only when the PC is alone, so hold launches for it or accept
+   "startup not judged: PC busy", ADR 0070) and `upgrade` for a stored format or the upgrade path;
    the Checks block as `-Checks`; a scripted scenario as `-Scenario <file>`. A crossing an Interacts-with line
    names is a step of that task's own `features` part or a scenario script, so the run records it (ADR 0048
    under ADR 0084).
@@ -262,7 +264,9 @@ and the caches are regenerable; the only files on the machine that are not are t
 
 1. After the last merge: update the README status paragraph, and `docs/ARCHITECTURE.md` if the module
    map or formats changed.
-2. Launch the post-wave sweep (`sweep` skill). Its findings become the next wave's sweep task.
+2. Launch the post-wave sweep (`sweep` skill). Its findings become the next wave's sweep task. A red part's suspects
+   come from the map, and the closing log entry gives the reds traced to the wave's own tasks and the hours to place
+   each (ADR 0088; the `sweep` skill, Suspects of a red part).
 3. When the sweep is green, publish an alpha (`release` skill); the owner need not be asked again
    (ADR 0024). **The gate after a fix** (ADR 0024's amendment of 2026-11-29): when a red closing sweep is answered by a
    fix, the sweep counts as green once a counted rerun on the new `main` is green for

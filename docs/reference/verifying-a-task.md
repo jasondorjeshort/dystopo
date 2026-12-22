@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-19
+verified: 2026-12-21
 source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC), T296 (a Checks file run on T289's merge commit), T401 (tools/sweep-parts.py on past merges, -Mapped -DryRun on T395's merge) and T474 (judge-input.md from T467's recorded run, -Checks with -Scenario on its own branch); idea 2026-11-08, cheaper verification
 ---
 
@@ -12,6 +12,12 @@ reports the path of `judge-input.md`; a judge agent (Sonnet-class) reads that fi
 every screenshot, the Done when, the crossing, the review of the diff and the verdict
 (`.claude/skills/brief/verifier.md`; the single verifier, which also runs the report's live scenario on a kept
 emulator, is the fallback). The measurement of what it saves is the wave's close (the `wave` skill).
+
+**What a task's run covers** (ADR 0088): the whole `check` and the device steps its Done when names, each new step with its
+neighbour in the half; not the parts its files map to. `-Mapped` below stays for the gate after a fix and for reading what
+the closing sweep should watch. The two files a run of single steps needs until T560's `-Steps`, a Checks entry for the
+release APK and a one-line scenario, are in `.claude/skills/brief/verifier.md`, The task's own steps. `-UiArgs` through
+`-File` carries one token only, and `android-ui.py --feature-steps` skips a misspelt name without a word (critic, 0088).
 
 ## Running it
 
