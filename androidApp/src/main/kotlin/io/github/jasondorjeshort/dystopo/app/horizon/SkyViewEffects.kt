@@ -25,7 +25,8 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyRange
  * open and its activity started. [compass]: the app's one compass (`Heading.setGnssWanted`, for "Follow the phone");
  * [satellites]: the GNSS (`Gnss.hold("view")`, only while the Satellites layer draws; off, the position is the map's own
  * fix); [flightsAt]: the flights' poller asked as owner `horizon` around that position (lat, lon) at [skyRange]'s radius,
- * or null for no poll (the Flights layer off, or no fix).
+ * or null for no poll (the Flights layer off, or no fix). T531: the position is the resolved view location's
+ * (`ViewLocationHolder.centre`: the fix at `Here`, the chosen place at `At`).
  */
 class SkyViewHolds(
     val compass: Boolean = true,
@@ -101,14 +102,17 @@ fun SkyViewEffects(
         bars?.isAppearanceLightStatusBars = !night
         onDispose { if (was != null) bars.isAppearanceLightStatusBars = was }
     }
-    // T312: the poll's centre is the phone's position rounded to 0.1 degree (the poller rounds; a new key only when it moves that far).
+    // T312: the poll's centre rounded to 0.1 degree (the poller rounds; a new key only when it moves that far). T531 (ADR 0085
+    // rule 1): the view location's, and a changed centre replaces the ask in place (no release between: the request rule
+    // decides when to poll); the ask is let go only when the view stops asking (stopped, the layer off, no place).
     val at = holds.flightsAt
     val centre = at?.let { Math.round(it.first * 10) to Math.round(it.second * 10) }
-    DisposableEffect(started, centre, holds.skyRange) {
-        if (started && at != null) {
-            AircraftPoller.request(HorizonData.FLIGHTS_OWNER, at.first, at.second, HorizonData.radiusNm(holds.skyRange))
-        }
+    val asking = started && at != null
+    DisposableEffect(asking) {
         onDispose { AircraftPoller.release(HorizonData.FLIGHTS_OWNER) }
+    }
+    LaunchedEffect(asking, centre, holds.skyRange) {
+        if (asking && at != null) AircraftPoller.request(HorizonData.FLIGHTS_OWNER, at.first, at.second, HorizonData.radiusNm(holds.skyRange))
     }
     return SkyViewClock(tick, started)
 }

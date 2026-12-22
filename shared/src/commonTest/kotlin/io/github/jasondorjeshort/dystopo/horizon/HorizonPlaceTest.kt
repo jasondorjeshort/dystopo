@@ -58,24 +58,29 @@ class HorizonPlaceTest {
         // 60 m is not.
         val (fLat, fLon) = toward(60.0, 90.0)
         val far = HorizonPlace.line(HorizonPoint(fLat, fLon), lat, lon, ContourUnits.METERS)
-        assertEquals("60 m E of you", far.text)
+        assertEquals("46.79, -121.73", far.text) // T531: the place alone, no distance or direction from the phone
         assertTrue(far.moved)
     }
 
     @Test
-    fun twelveKilometresSsePerUnits() {
+    fun twelveKilometresSseIsThePlaceAlone() {
+        // T531 (ADR 0085 section 4, "No 'of you', coarse place"): coordinates to two decimals, in either unit, wherever the fix is.
         val (pLat, pLon) = toward(12_000.0, 157.5)
         val p = HorizonPoint(pLat, pLon)
         val metric = HorizonPlace.line(p, lat, lon, ContourUnits.METERS)
-        assertEquals("12.0 km SSE of you", metric.text)
+        assertEquals("46.69, -121.67", metric.text)
         assertTrue(metric.moved)
-        assertEquals("offset", metric.kind)
-        assertEquals(157.5, metric.bearingDeg!!, 0.5)
-        assertEquals("7.5 mi SSE of you", HorizonPlace.line(p, lat, lon, ContourUnits.FEET).text)
-        // Recomputed as the fix moves: from the point's own place it is "Your location"; from 12 km further it doubles.
+        assertEquals("coords", metric.kind)
+        assertNull(metric.bearingDeg)
+        assertEquals(12_000.0, metric.distanceM!!, 50.0) // kept for the debug routes
+        assertEquals(metric.text, HorizonPlace.line(p, lat, lon, ContourUnits.FEET).text)
+        // From the point's own place it is "Your location"; from 12 km further the line is unchanged.
         assertEquals("Your location", HorizonPlace.line(p, pLat, pLon, ContourUnits.METERS).text)
         val (bLat, bLon) = toward(-12_000.0, 157.5)
-        assertEquals("24.0 km SSE of you", HorizonPlace.line(p, bLat, bLon, ContourUnits.METERS).text)
+        assertEquals(metric.text, HorizonPlace.line(p, bLat, bLon, ContourUnits.METERS).text)
+        // A name held offline within 5 km: "Near <name>".
+        val held = listOf(ViewLocationPlaceLine.Named("Far Peak", pLat + 0.1, pLon), ViewLocationPlaceLine.Named("Near Peak", pLat + 0.02, pLon))
+        assertEquals("Near Near Peak", HorizonPlace.line(p, lat, lon, ContourUnits.METERS, held = held).text)
     }
 
     @Test
@@ -84,15 +89,15 @@ class HorizonPlaceTest {
         val summit = HorizonPoint(46.8529, -121.7604, "Mount Rainier")
         val d = TrackStats.distanceM(lat, lon, summit.lat, summit.lon)
         val l = HorizonPlace.line(summit, lat, lon, ContourUnits.METERS)
-        assertTrue(l.text.startsWith("At Mount Rainier, ") && l.text.endsWith(" NNW of you"), l.text)
+        assertEquals("At Mount Rainier", l.text) // T531: no distance or direction from the phone
         assertEquals("named", l.kind)
         assertTrue(l.moved)
         assertEquals(d, l.distanceM!!, 1e-6)
         // Without a fix: the name alone; nameless and without a fix: the coordinates.
         assertEquals("At Mount Rainier", HorizonPlace.line(summit, null, null, ContourUnits.METERS).text)
         val bare = HorizonPlace.line(HorizonPoint(46.853, -121.76), null, null, ContourUnits.METERS)
-        assertEquals("46.8530, -121.7600", bare.text)
-        assertEquals("unknown", bare.kind)
+        assertEquals("46.85, -121.76", bare.text)
+        assertEquals("coords", bare.kind)
         assertNull(bare.distanceM)
         // Standing on the named feature is your location.
         assertEquals("Your location", HorizonPlace.line(summit, summit.lat, summit.lon, ContourUnits.METERS).text)
@@ -104,12 +109,13 @@ class HorizonPlaceTest {
         assertNull(HorizonPlace.source(null, null, null))
         assertEquals(46.85 to -121.76, HorizonPlace.source(HorizonPoint(46.85, -121.76), lat, lon))
         assertEquals(46.85 to -121.76, HorizonPlace.source(HorizonPoint(46.85, -121.76), null, null))
-        // At a chosen point the satellites and the flights do not draw and their buttons are disabled; the rest as set.
+        // At a chosen point the satellites do not draw and their button is muted; T531: the flights draw there; the rest as set.
         val all = HorizonLayers.DEFAULT
-        assertEquals(HorizonLayers(satellites = false, peaks = true, sun = true, flights = false), HorizonPlace.layers(all, true))
+        assertEquals(HorizonLayers(satellites = false, peaks = true, sun = true, flights = true), HorizonPlace.layers(all, true))
         assertEquals(all, HorizonPlace.layers(all, false))
-        assertEquals(HorizonLayers(false, false, true, false), HorizonPlace.layers(HorizonLayers(true, false, true, true), true))
-        assertEquals(setOf(HorizonLayer.SATELLITES, HorizonLayer.FLIGHTS), HorizonPlace.disabled(true))
+        assertEquals(HorizonLayers(false, false, true, true), HorizonPlace.layers(HorizonLayers(true, false, true, true), true))
+        assertEquals(setOf(HorizonLayer.SATELLITES), HorizonPlace.disabled(true))
+        assertEquals(mapOf(HorizonLayer.SATELLITES to HorizonPlace.HERE_ONLY), HorizonPlace.layersOff(true))
         assertTrue(HorizonPlace.disabled(false).isEmpty())
         assertEquals("N", HorizonPlace.compass16(359.0))
         assertEquals("SSE", HorizonPlace.compass16(157.5))
@@ -161,12 +167,12 @@ class HorizonPlaceTest {
         val l = HorizonPlace.line(p, lat, lon, ContourUnits.METERS)
         assertEquals("named", l.kind)
         assertTrue(l.moved)
-        assertTrue(l.text.startsWith("At Little Tahoma, ") && l.text.endsWith(" NNE of you"), l.text)
+        assertEquals("At Little Tahoma", l.text)
         assertEquals(TrackStats.distanceM(lat, lon, p.lat, p.lon), l.distanceM!!, 1e-6)
-        assertTrue(HorizonPlace.line(p, lat, lon, ContourUnits.FEET).text.matches(Regex("At Little Tahoma, \\d+\\.\\d mi NNE of you")))
-        // A hop from one peak to another reads from the fix, not from the last point.
+        assertEquals("At Little Tahoma", HorizonPlace.line(p, lat, lon, ContourUnits.FEET).text)
+        // A hop from one peak to another names the new one.
         val summit = HorizonPlace.pointOf(io.github.jasondorjeshort.dystopo.dem.Peak("Mount Rainier", "peak", 46.8529, -121.7604, 4392.0))
-        assertTrue(HorizonPlace.line(summit, lat, lon, ContourUnits.METERS).text.endsWith(" NNW of you"))
+        assertEquals("At Mount Rainier", HorizonPlace.line(summit, lat, lon, ContourUnits.METERS).text)
     }
 
     // ---- T326: the switch for three views ----
@@ -209,8 +215,8 @@ class HorizonPlaceTest {
             val kept = HorizonPlace.switched(SkyState(v, summit, null), SkyView.MAP, null)
             assertEquals(SkyState(SkyView.HORIZON, summit, null), HorizonPlace.switched(kept, SkyView.HORIZON, kept.point))
             // An opening at the fix (the Settings row, the weak-signal line, debug open=1) lets the kept place go; Back keeps it.
-            val at = ViewSource.At(summit, ViewVia.LONG_PRESS)
-            assertEquals(ViewSource.Here, ViewLocationRule.after(at, ViewEvent.OPEN_AT_FIX))
+            val at = ViewLocationSource.At(summit, ViewVia.LONG_PRESS)
+            assertEquals(ViewLocationSource.Here, ViewLocationRule.after(at, ViewEvent.OPEN_AT_FIX))
             assertEquals(at, ViewLocationRule.after(at, ViewEvent.SYSTEM_BACK))
             // The segment already shown does nothing.
             assertEquals(SwitchAction.NONE, HorizonPlace.switchAction(v, v))

@@ -53,8 +53,8 @@ data class AircraftView(
 /**
  * T311: the one poll loop of the Flights data, driven by its callers. A caller that shows aircraft asks with
  * [request] (an owner name and the centre it wants, called again whenever the centre moves) and stops with [release]:
- * the map ([AircraftLayer], owner [MAP]) asks for its view's centre and a radius reaching the view's corners; another
- * view may ask for the phone's own position. The latest request decides the query; the centre is always rounded to
+ * the map ([AircraftLayer], owner [MAP]) asks for its view's centre and a radius reaching the view's corners; the sky
+ * views (owner `horizon`) for the resolved view location (T531: the phone's fix at `Here`, the chosen place at `At`). The latest request decides the query; the centre is always rounded to
  * 0.1° ([AircraftQuery.round]). It polls only while Flight tracking is on, someone asks, and the app is in the
  * foreground; one request per refresh interval whoever asks, so the day's count ([AircraftQuota]) is spent once.
  *
@@ -73,7 +73,8 @@ data class AircraftView(
  * request) when the asked centre is more than the distance setting ([AppSettings.AIRCRAFT_DISTANCE_KM]) from the last
  * answered centre or out of the last answered circle; a hold of the feed ([AircraftQuota]) is the answer until it ends.
  * The answered centre ([answeredQuery]) gives the waiting line "Flights here in about N s" ([message]). The deciding ask's
- * centre is a plain parameter of [request], so the view location (T531) feeds it as the map and the sky views do.
+ * centre is a plain parameter of [request]: T531 feeds the view location's (`ViewLocationHolder.centre`), and the place
+ * line's "Flights as of" reads [answeredAtMs] for that centre.
  */
 object AircraftPoller {
     const val MAP = "map"
@@ -230,6 +231,9 @@ object AircraftPoller {
     }
 
     fun owners(): Set<String> = synchronized(asks) { asks.keys.toSet() }
+
+    /** T531: [owner]'s kept ask (its rounded centre and radius), or null: `GET /agree` compares the sky views' with the view location. */
+    fun askOf(owner: String): AircraftQuery? = synchronized(asks) { asks[owner]?.query }
 
     /** All positions kept for [hex] since it was first seen (the tapped aircraft's solid track). */
     fun history(hex: String): List<TrackPoint> = synchronized(lock) { tracker.history(hex) }
@@ -498,6 +502,16 @@ object AircraftPoller {
 
     /** Whether the deciding ask's place is answered (no waiting line). */
     fun answeredHere(): Boolean = AircraftRequestRule.answeredHere(answeredQuery?.let { AircraftRequestRule.Circle.of(it) }, deciding()?.value?.query?.let { AircraftRequestRule.Circle.of(it) }, AppSettings.AIRCRAFT_DISTANCE_KM.value)
+
+    /**
+     * T531 (ADR 0085 rule 2): when the last answered poll answered a centre at [lat], [lon] within [radiusNm] (rounded as
+     * [request] rounds it, by [AircraftRequestRule.answeredHere]), or null when it has not: the place line's "Flights as of".
+     */
+    fun answeredAtMs(lat: Double, lon: Double, radiusNm: Int): Long? {
+        val ask = AircraftRequestRule.Circle(AircraftQuery.round(lat), AircraftQuery.round(((lon + 540.0) % 360.0) - 180.0), radiusNm)
+        val a = answeredQuery ?: return null
+        return answeredAtMs?.takeIf { AircraftRequestRule.answeredHere(AircraftRequestRule.Circle.of(a), ask, AppSettings.AIRCRAFT_DISTANCE_KM.value) }
+    }
 
     /** Whole seconds until the next request (the waiting line's N), or null while none is due (paused, nobody asks). */
     fun waitS(now: Long = System.currentTimeMillis()): Int? {

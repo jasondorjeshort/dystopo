@@ -46,7 +46,7 @@ import java.time.LocalDate
  *   picks a candidate peak as a tap does; T312: `flight=<hex or call sign>|none` picks a listed flight as a tap on its dot
  *   or row does (its card opens), `skyRange=overhead|near|all` sets Sky range as its row does; `scroll=<px>`: scrolls the
  *   control area. Answers `GET /horizon` (with `wait`). T321: `viewFrom=<peak name>` is a picked peak's "View from here"
- *   on a candidate of the view as it stands (404 when none is named so): the view stands on the peak, named; T469: with
+ *   on a candidate of the view as it stands (404 when none is named so; T542 settles online-sourced peaks): the view stands on the peak, named ("At <peak>", T531); T469: with
  *   the peak's tag (`point.tagM`), so `horizon.observer.chosenBy` may read `tag` (the summit rule's tag branch).
  *   T321: `horizonSweeps` (the sweeps since launch) and `horizonsKept` (`Gnss.HORIZON_KEEP` at most: the fix's beside the points').
  *   T415: `pacing` (`Gnss.pacingJson`, also in `GET /gnss`): `sweeps`, `lastSweepMs`, `intervalMs` (the least time between
@@ -61,7 +61,9 @@ import java.time.LocalDate
  *   `bearingDeg`, `angleDeg`, `clearanceDeg`, `score`, `order`, `named`; `hidden` (the names tested and not in sight);
  *   `drawn` adds `townsDrawn` (the names on the plot) and `townsListed`.
  *   T317: `point` (`lat`, `lon`, `name`: the chosen point, null at the fix), `placeLine` (`text`, `moved`, `kind`
- *   `here|named|offset|unknown`, `distanceM`, `bearingDeg` from the fix); `horizon`, `peaks` and `sun` are the point's, and
+ *   `here|named|near|coords`, `distanceM` from the fix, `bearingDeg` null since T531: the line names no distance or
+ *   direction from the phone; at a chosen point "At <name>", "Near <name>" or the coordinates, the height when not the
+ *   ground, "Flights as of <time> UTC<offset>", `ViewLocationHolder.line`); `horizon`, `peaks` and `sun` are the point's, and
  *   `drawn` adds `point`, `placeLine`, `placeKind`, `moved`, `backShown`, `disabledButtons`. T429: `positionUsed` (`lat`,
  *   `lon`, `provider`: the one position the view stands on, `app/Position.kt`), `placeLine.note` and `drawn` `placeNote`
  *   (on a coarse or old fix the line's text: "Approximate position, ±3 km", "Last fix 1 h ago"; else null) and `drawn`
@@ -118,6 +120,10 @@ import java.time.LocalDate
  *   layers other than the puck's drawn over the mark), `drawn` (the rendered feature's `lat`, `lon`; null when nothing is
  *   drawn), `screenPx` (the point in the map view), `tipOffsetDp`, `sizeDp`, `raised`, `lastChange`. The switch's `from` adds
  *   `kept` (the switch with nothing selected reopening at the kept place). `lat=&lon=` stands the views there `via` `debug`.
+ * - T531 (ADR 0085 stage 1): at a chosen point Flights draw, polled at the place (`flights.owners` holds `horizon`), the eye
+ *   the resolved view location's (`HorizonData.flightsFor`); Satellites stay off with "Satellites show only at your
+ *   location: they are the ones your phone hears." (`disabled`, `HorizonPlace.layersOff`). The view location itself, its
+ *   height and the flights' centre: `GET|POST /viewlocation` (`ViewLocationRoutes.kt`).
  * - T546 (ADR 0087, water): `GET /horizon` adds `water` as `GET /panorama`'s (`SkyWater.json`) on the horizon's 1 degree
  *   record, `drawn` the plot's quads on its last frame; `wait=` waits for it too. The switches (`water=`, `classes=`, `tint=`)
  *   are `POST /panorama`'s and act on both views.
@@ -173,7 +179,7 @@ object HorizonRoutes {
                     viewFrom?.let { HorizonUi.viewFrom(it) }
                     q["flight"]?.let { want ->
                         HorizonUi.selectedFlight = if (want == "none") null else {
-                            val f = HorizonData.flightsFor(Gnss.horizonAtPhone(), Gnss.position(), AppSettings.skyRange).list
+                            val f = HorizonData.flightsFor(HorizonUi.horizonFor(HorizonUi.point, Gnss.position(), HorizonUi.lookingDown()), Gnss.position(), AppSettings.skyRange).list // T531: from the view location
                             f.firstOrNull { it.hex.equals(want, true) || it.aircraft.title.equals(want, true) }?.hex
                         }
                     }
@@ -254,7 +260,7 @@ object HorizonRoutes {
         val raw = io.github.jasondorjeshort.dystopo.app.Position.location() // T408: read with the view's position, so the two compare at one moment; T429: the one position's fix as taken
         val fix = Gnss.position()
         val src = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-        val place = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429
+        val place = ViewLocationHolder.line(fix, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note(), AppSettings.horizonLayers.effective(AppSettings.AIRCRAFT.value).flights, HorizonData.radiusNm(AppSettings.skyRange)) // T429; T531
         // T408: the horizon the screen stands on (at its altitude when looking down or flying).
         val down = app.map.onMain { HorizonUi.lookingDown() }
         val h = awaitView(point, fix, down, wait)

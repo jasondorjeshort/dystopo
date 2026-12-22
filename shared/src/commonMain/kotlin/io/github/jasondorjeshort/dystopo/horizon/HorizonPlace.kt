@@ -2,9 +2,6 @@ package io.github.jasondorjeshort.dystopo.horizon
 
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
-import io.github.jasondorjeshort.dystopo.render.UnitFormat
-import kotlin.math.abs
-import kotlin.math.roundToLong
 
 /**
  * T317: a point the Horizon view is drawn for in place of the phone's fix ("Sky from here" on the long-press card, or
@@ -55,12 +52,10 @@ data class PlaceLine(val text: String, val moved: Boolean, val kind: String, val
  * T317: where the Horizon view stands, said so it is never read as the phone's own sky (the owner, 2026-11-20). Pure.
  *
  * - **The point source** ([source], [layers]): the view's point is the chosen [HorizonPoint] while there is one, else the
- *   fix; at a chosen point the Satellites and Flights layers do not draw (both are about the phone's own sky: the GNSS it
- *   hears, the poll centred on its fix) and their buttons are disabled, the synced settings untouched. T499: a muted
- *   button says why when tapped ([reason]).
- * - **The place line** ([line]): "Your location" when the point is the fix or within [HERE_M] of it; "At <name>, <distance>
- *   <compass> of you" on a named feature ("At <name>" with no fix); "<distance> <compass> of you" otherwise (16-point
- *   compass, the distance in the user's units, ADR 0022); without a fix, the point's coordinates. T429: at the fix on a
+ *   fix. T531 (ADR 0085 stage 1): at a chosen point Flights draw there, Satellites do not (the GNSS the phone hears) and
+ *   their button is muted, the synced settings untouched; a muted button says why when tapped ([layersOff]).
+ * - **The place line** ([line]): "Your location" when the point is the fix or within [HERE_M] of it; T531: at a chosen
+ *   point the place alone ([ViewLocationPlaceLine]), no distance or direction from the phone. T429: at the fix on a
  *   coarse or old fix, the fix's note in place of "Your location" ("Approximate position, ±3 km", "Last fix 1 h ago").
  */
 object HorizonPlace {
@@ -87,44 +82,41 @@ object HorizonPlace {
         point?.let { io.github.jasondorjeshort.dystopo.dem.SummitRule(it.tagM, it.name) }
 
     /**
-     * The layers that draw: at a chosen point ([moved]) Satellites and Flights off, the rest as set. T408 made looking down
-     * ([down]) the peaks alone; T499 (the owner, 2026-12-07: "Should be able to see flights below me though", and of the sun
-     * "No need to gray it out anyway"): looking down only Satellites is off (the GNSS the phone hears is the sky above it);
-     * the sun and the aircraft draw where they stand below the level ([sunBelow], `HorizonFlights.of`'s `down`).
+     * The layers that draw: those [layersOff] leaves on, the rest as set. T408 made looking down ([down]) the peaks alone;
+     * T499 (the owner, 2026-12-07: "Should be able to see flights below me though", and of the sun "No need to gray it out
+     * anyway"): looking down only Satellites is off. T531 (ADR 0085 stage 1): at a chosen point ([moved]) Flights draw (the
+     * poll centres on the view location), Satellites stay off with their own reason.
      */
     fun layers(effective: HorizonLayers, moved: Boolean, down: Boolean = false): HorizonLayers {
-        val off = disabled(moved, down)
+        val off = layersOff(moved, down)
         return effective.copy(satellites = effective.satellites && HorizonLayer.SATELLITES !in off, flights = effective.flights && HorizonLayer.FLIGHTS !in off)
     }
 
-    /** The layers whose buttons are disabled at a chosen point ([moved]); T499: Satellites looking down ([down]). */
-    fun disabled(moved: Boolean, down: Boolean = false): Set<HorizonLayer> = buildSet {
-        if (down || moved) add(HorizonLayer.SATELLITES)
-        if (moved) add(HorizonLayer.FLIGHTS)
+    /**
+     * T531 (ADR 0085 line 40: `layersOff` replaces `disabled/reason`): the layers off at the view location, each with the
+     * reason its muted button gives when tapped (T499), in button order. Satellites: looking down ([down]) [UP_ONLY], at a
+     * chosen point ([moved]) [HERE_ONLY] (they are the ones the phone hears), both when both apply. Flights are never off
+     * here: at a chosen point they are polled there. The same words in every sky view and to screen readers.
+     */
+    fun layersOff(moved: Boolean, down: Boolean = false): Map<HorizonLayer, String> {
+        val sats = listOfNotNull(UP_ONLY.takeIf { down }, HERE_ONLY.takeIf { moved }).joinToString(" ")
+        return if (sats.isEmpty()) emptyMap() else mapOf(HorizonLayer.SATELLITES to sats)
     }
 
-    // ---- T499: a muted button says why ----
+    /** The layers whose buttons are muted ([layersOff]'s keys). */
+    fun disabled(moved: Boolean, down: Boolean = false): Set<HorizonLayer> = layersOff(moved, down).keys
 
     /** T499: the reason a muted Satellites button gives looking down. */
     const val UP_ONLY = "Satellites show only when looking up."
 
-    /** T317's sentence under the toggles at a chosen point; T499: also the reason a muted Satellites or Flights button gives there. */
-    const val HERE_ONLY = "Satellites and flights show only at your location."
+    /** T531: the reason a muted Satellites button gives at a chosen point, and the sentence under the toggles there. */
+    const val HERE_ONLY = "Satellites show only at your location: they are the ones your phone hears."
 
-    /**
-     * T499 (the owner, 2026-12-07: "Clicking on them should tell you"): why [layer]'s button is muted, by its case: looking
-     * down ([down]) [UP_ONLY], at a chosen point ([moved]) [HERE_ONLY], both when both apply; null when it is not muted. The
-     * same words in every sky view (the Horizon view, the Panorama's Layers panel, the List) and to screen readers.
-     */
-    fun reason(layer: HorizonLayer, moved: Boolean, down: Boolean = false): String? = when (layer) {
-        HorizonLayer.SATELLITES -> listOfNotNull(UP_ONLY.takeIf { down }, HERE_ONLY.takeIf { moved }).joinToString(" ").ifEmpty { null }
-        HorizonLayer.FLIGHTS -> HERE_ONLY.takeIf { moved }
-        else -> null
-    }
+    /** Why [layer]'s button is muted ([layersOff]), or null when it is not. */
+    fun reason(layer: HorizonLayer, moved: Boolean, down: Boolean = false): String? = layersOff(moved, down)[layer]
 
-    /** T499: each muted layer's reason ([reason]), in button order: `GET /horizon` `disabled`. */
-    fun reasons(moved: Boolean, down: Boolean = false): Map<HorizonLayer, String> =
-        HorizonLayer.entries.mapNotNull { l -> reason(l, moved, down)?.let { l to it } }.toMap()
+    /** T499: each muted layer's reason ([layersOff]): `GET /horizon` `disabled`. */
+    fun reasons(moved: Boolean, down: Boolean = false): Map<HorizonLayer, String> = layersOff(moved, down)
 
     // ---- T499: the sun looking down ----
 
@@ -173,21 +165,19 @@ object HorizonPlace {
     }
 
     /**
-     * The line for [point] (null: the fix) seen from the fix ([fixLat], [fixLon]; null without one) in [units]. T429:
-     * [fixNote] the fix's note (`PositionRule.note`: coarse or old), said at the fix in place of "Your location".
+     * The line for [point] (null: the fix) seen from the fix ([fixLat], [fixLon]; null without one). T429: [fixNote] the
+     * fix's note (`PositionRule.note`: coarse or old), said at the fix in place of "Your location". T531 (ADR 0085's
+     * specification section 4, the owner 2026-12-18: "No 'of you', coarse place"): at a chosen point the place alone, no
+     * distance or direction from the phone ([ViewLocationPlaceLine.place]: "At <name>", "Near <name>" within 5 km of a
+     * name in [held], else two-decimal coordinates); [PlaceLine.distanceM] stays for the debug routes. [units] unread since.
      */
-    fun line(point: HorizonPoint?, fixLat: Double?, fixLon: Double?, units: ContourUnits, fixNote: String? = null): PlaceLine {
+    @Suppress("UNUSED_PARAMETER")
+    fun line(point: HorizonPoint?, fixLat: Double?, fixLon: Double?, units: ContourUnits, fixNote: String? = null, held: List<ViewLocationPlaceLine.Named> = emptyList()): PlaceLine {
         if (point == null) return PlaceLine(fixNote ?: YOUR_LOCATION, false, "here", null, null, fixNote)
-        if (fixLat == null || fixLon == null) {
-            val text = point.name?.let { "At $it" } ?: "${coord(point.lat)}, ${coord(point.lon)}"
-            return PlaceLine(text, true, if (point.name != null) "named" else "unknown", null, null)
-        }
-        val d = TrackStats.distanceM(fixLat, fixLon, point.lat, point.lon)
-        if (d <= HERE_M) return PlaceLine(YOUR_LOCATION, false, "here", d, null)
-        val b = TrackStats.bearingDeg(fixLat, fixLon, point.lat, point.lon)
-        val offset = "${UnitFormat.distance(d, units)} ${compass16(b)} of you"
-        return if (point.name != null) PlaceLine("At ${point.name}, $offset", true, "named", d, b)
-        else PlaceLine(offset, true, "offset", d, b)
+        val d = if (fixLat != null && fixLon != null) TrackStats.distanceM(fixLat, fixLon, point.lat, point.lon) else null
+        if (d != null && d <= HERE_M) return PlaceLine(YOUR_LOCATION, false, "here", d, null)
+        val (text, kind) = ViewLocationPlaceLine.place(point, held)
+        return PlaceLine(text, true, kind, d, null)
     }
 
     // ---- T321: two more ways in ----
@@ -259,10 +249,4 @@ object HorizonPlace {
     fun bearingOfKey(key: String?): Double? = key?.substringAfterLast('@', "")?.toLongOrNull()?.let { wrap(it / 10.0) }
 
     private fun wrap(deg: Double): Double = ((deg % 360) + 360) % 360
-
-    /** A coordinate to 4 decimals ("46.8530", "-121.7600"). */
-    private fun coord(v: Double): String {
-        val n = (abs(v) * 10_000).roundToLong()
-        return "${if (v < 0) "-" else ""}${n / 10_000}.${(n % 10_000).toString().padStart(4, '0')}"
-    }
 }
