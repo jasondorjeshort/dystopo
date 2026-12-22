@@ -10,10 +10,10 @@ import kotlin.math.max
  * aloft does (`Horizon.windowsAloft`, [LookDown.RANGE_M] of land, [LookDown.NAMES_M] of names), whatever the view range;
  * below it the view range, the eye at its height above the ground.
  *
- * - **The time cap** ([CAP_MS]): the sweep's cost hardly depends on the reach (a ray's steps grow with the distance), the
- *   terrain read's does: the far window is most of a cold read. So the near land (the fine and the middle window,
- *   [NEAR_LAND_M]) is read first, and when the far window is not read [CAP_MS] after the place was started, the near land is
- *   drawn meanwhile and [line] says how far; the far land is swept and drawn when its read ends.
+ * - **The time cap** ([CAP_MS], [FAR_LEAST_MS]): the sweep's cost hardly depends on the reach (a ray's steps grow with the
+ *   distance), so the cap is on the terrain read. The near land (the fine and the middle window, [NEAR_LAND_M]) is read
+ *   first, and when the far window is not read in [farWaitMs], the near land is drawn meanwhile and the place line says how
+ *   far ([ViewLocationPlaceLine.landTo]); the far land is swept and drawn when its read ends.
  * - **When it sweeps again**: past [LookDown.moveThresholdM] (30 % of the height above the ground) and no sooner than
  *   [paceMs] after the last, so a cruise at 10,000 m makes at most five places a minute over high ground too.
  * - **The steps** ([steps]): a place that will only be drawn once complete skips the coarse step.
@@ -22,8 +22,21 @@ object PanoramaReach {
     /** How far the land reaches while the far window is still being read: the middle window's edge, metres. */
     const val NEAR_LAND_M = Horizon.ALOFT_MID_M
 
-    /** The time after a place's start at which the near land is drawn without the far window, ms (T532's measurements). */
+    /**
+     * The time after a place's start at which the near land is drawn without the far window, ms. T532, emulator: tiles held,
+     * all three windows are read in 0.5 to 0.7 s, so it never bites; at a new place online the near land alone took 7 to 22 s
+     * and the far window 1.3 to 2.4 s more, so there [FAR_LEAST_MS] decides.
+     */
     const val CAP_MS = 6_000L
+
+    /**
+     * The far window's least time, ms, when the near land itself was read near or past [CAP_MS]: above the 1.3 to 2.4 s it
+     * takes online, since a capped place is swept twice (some 2 s more). So the cap bites on a slow connection.
+     */
+    const val FAR_LEAST_MS = 3_000L
+
+    /** How long to wait for the far window once the near land is read, [elapsedMs] after the place's start, ms. */
+    fun farWaitMs(elapsedMs: Long): Long = max(CAP_MS - elapsedMs, FAR_LEAST_MS)
 
     /** The least time between two places aloft per metre of height above the ground, ms, and its bounds ([paceMs]). */
     const val PACE_MS_PER_M = 2.0

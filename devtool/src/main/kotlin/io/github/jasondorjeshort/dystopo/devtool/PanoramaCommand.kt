@@ -116,7 +116,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         val (lat, lon) = from?.let(::parseLatLon)
             ?: box?.let { (it.south + it.north) / 2 to (it.west + it.east) / 2 }
             ?: throw UsageError("--from or --area is required")
-        // T532: from 300 m above the ground the phone's Panorama reads the look-down's windows and reach (LookDown.panoramaReachM).
+        // T532: from 300 m above the ground the phone's Panorama reads the look-down's windows and reach (PanoramaReach).
         val aloft = LookDown.aloft(eye)
         val maxRangeM = if (aloft) LookDown.RANGE_M else Viewshed.MAX_RANGE_M
         val rangeM = (rangeKm?.times(1000)) ?: maxRangeM

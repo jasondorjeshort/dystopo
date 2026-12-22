@@ -100,6 +100,8 @@ object PanoramaData {
         /** T532: aloft with the near land alone, the far window still being read ([PanoramaReach.CAP_MS]); [capMs] when it bit, ms after the start. */
         @Volatile var capped = false
         @Volatile var capMs: Long? = null
+        /** T532: each window aloft as read: its zoom, side in cells and ms (`GET /panorama` `work.height.windows`). */
+        val windowMs = java.util.concurrent.CopyOnWriteArrayList<Triple<Int, Int, Long>>()
         /** T532: how far the names are read, metres (the Horizon view's rule, `HorizonData.namesRangeM`). */
         val namesM: Double get() = if (aloft) LookDown.NAMES_M else rangeM
 
@@ -157,7 +159,8 @@ object PanoramaData {
             // T469: the observer's ground as the Horizon view's `horizon.observer` reports it (`groundM`, `chosenBy`, ...).
             "observer" to finest?.outer?.let { it.observer.json() + ("summitRule" to (summit != null)) },
             // T532: the height it stands at and how far its land and names reach.
-            "height" to linkedMapOf("altM" to altM, "aboveGroundM" to Math.round(heightM * 10) / 10.0, "aloft" to aloft, "landKm" to landM / 1000, "namesKm" to namesM / 1000, "capped" to capped, "capMs" to capMs, "capAtMs" to PanoramaReach.CAP_MS),
+            "height" to linkedMapOf("altM" to altM, "aboveGroundM" to Math.round(heightM * 10) / 10.0, "aloft" to aloft, "landKm" to landM / 1000, "namesKm" to namesM / 1000, "capped" to capped, "capMs" to capMs, "capAtMs" to PanoramaReach.CAP_MS,
+                "windows" to windowMs.map { (z, side, ms) -> linkedMapOf("zoom" to z, "side" to side, "ms" to ms) }),
             "terrain" to (linkedMapOf<String, Any?>("ms" to terrainMs, "tiles" to tilesRead, "bytes" to bytesRead, "network" to (answered?.online == true), "demPacks" to demPacks,
                 "layers" to terrain?.layers?.map { l -> linkedMapOf("zoom" to l.window.zoom, "width" to l.window.width, "height" to l.window.height) }) + (answered?.json() ?: emptyMap()) + (if (terrain == null) mapOf("text" to null) else emptyMap())), // T340: no terrain horizon, no source named
             "sweeps" to sweeps.map { s -> linkedMapOf("stepDeg" to s.stepDeg, "samples" to s.samples, "ms" to s.ms, "atMs" to s.atMs) },
@@ -418,7 +421,12 @@ object PanoramaData {
         val alt = p.altM ?: return false to false
         val zoom = r.pointZoom(p.lat, p.lon, io.github.jasondorjeshort.dystopo.tiles.ShadeTiles.POINT_ZOOM) ?: return false to false
         val grids = HashMap<MercatorWindow, ElevationGrid>()
-        val read = { w: MercatorWindow -> grids.getOrPut(w) { r.read(w) } }
+        val read = { w: MercatorWindow ->
+            grids.getOrPut(w) {
+                val t0 = SystemClock.elapsedRealtime()
+                r.read(w).also { p.windowMs += Triple(w.zoom, w.width, SystemClock.elapsedRealtime() - t0) }
+            }
+        }
         val near = PanoramaReach.nearWindows(p.lat, p.lon, zoom)
         val ground = Terrain.read(listOf(near[0].first to Double.POSITIVE_INFINITY), read).elevationAt(p.lat, p.lon)
         if (ground.isNaN()) return false to false
@@ -437,7 +445,7 @@ object PanoramaData {
             while (farHold && places.contains(p)) Thread.sleep(100)
             if (places.contains(p)) Terrain.read(PanoramaReach.windows(p.lat, p.lon, zoom), read) else null
         }, farReader)
-        val left = (PanoramaReach.CAP_MS - (SystemClock.elapsedRealtime() - p.createdMs)).coerceAtLeast(0)
+        val left = PanoramaReach.farWaitMs(SystemClock.elapsedRealtime() - p.createdMs)
         val whole = try {
             far.get(left, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: java.util.concurrent.TimeoutException) {

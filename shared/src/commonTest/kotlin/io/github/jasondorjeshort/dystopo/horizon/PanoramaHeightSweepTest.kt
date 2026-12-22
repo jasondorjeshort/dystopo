@@ -119,6 +119,9 @@ class PanoramaHeightSweepTest {
         assertEquals(listOf(0.5), PanoramaReach.steps(listOf(1.0, 0.5), behind = false, have = listOf(0.5)), "not swept coarser afterwards")
         assertEquals(listOf(1.0, 0.1), PanoramaReach.steps(listOf(1.0, 0.1), behind = true, have = emptyList()), "0.1 degree keeps no record")
         assertEquals(emptyList(), PanoramaReach.steps(emptyList(), behind = true, have = emptyList()))
+        // The far window has the rest of the cap, and a cached read's time when the near land took it all.
+        assertEquals(PanoramaReach.CAP_MS - 1_000, PanoramaReach.farWaitMs(1_000))
+        assertEquals(PanoramaReach.FAR_LEAST_MS, PanoramaReach.farWaitMs(50_000))
     }
 
     @Test
