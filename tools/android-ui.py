@@ -9733,9 +9733,15 @@ def _t559_opening(dev, srv, launch_now, graph, mark=None):
 
     def go_home(_b):
         dev.shell("input", "keyevent", "KEYCODE_HOME")
-        time.sleep(3)
-        _, cpu = srv.call("GET", "/debug/cpu")
-        home["started"] = ((cpu or {}).get("foreground") or {}).get("started")
+        t_home = time.time()
+        while True:  # the activity stops once the launcher has drawn: seconds on a busy PC, so waited for, not assumed
+            time.sleep(1)
+            _, cpu = srv.call("GET", "/debug/cpu")
+            home["started"] = ((cpu or {}).get("foreground") or {}).get("started")
+            if home["started"] is False or time.time() - t_home > 20:
+                break
+        home["stoppedAfterS"] = round(time.time() - t_home, 1)
+        time.sleep(2)  # what follows holds off the screen, not on the way there
         home["build"] = {k: _rb_build(srv).get(k) for k in ("state", "done", "of")}
         dump = dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or ""
         home["dumpsys"] = [s.strip() for s in dump.splitlines() if "android.text=String (Building routes" in s][:2]
