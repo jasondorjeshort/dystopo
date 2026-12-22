@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-22
 
+- T533: P2b: the height control and `FL` parsing (with T499's sun line)
 - T539: Flights crowd the map near a busy airport (idea 2026-12-02)
 - T556: update's `real-api` names a private repository (wave 59's close) [W59R]
 - T559: Routing after the v0.1.59 upgrade: a rebuild that stops at Home, a route lost at the build's end, an OOM (issue #39) [owner, 2026-12-21]

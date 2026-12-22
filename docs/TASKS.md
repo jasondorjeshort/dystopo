@@ -169,10 +169,15 @@ lake from offline tiles, and one aloft with no map reading the "why no water" li
 ```
 {"checks":[{"name":"height-parser","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*ViewHeightParserTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (80b6619c), MERGE WITH NOTES. To T534: the help's "In the air starts" (the entry lights from 300 m) and the line under the field without its ground half after a font change. Follow-ups: over ground not held yet "Above ground" stands at eye height first, so map tiles are read online for it and kept for the view aloft; "Download a map here, or land." reads oddly at a chosen height; peak names are cut at the round plot's edge (at Ground too).
 
 ### T534. The sky views' first second shows old data (idea 2026-12-02)
 **Goal:** the idea's Plan, debug-first; when the cause is the deliberate stand-in, it stops and reports (the owner's choice).
-**Owns:** `SkyViewEffects.kt`, `SkyViewHolds`, `HorizonScreen.kt` and `HorizonUi` (the remembered state), `app/gnss/Gnss.kt`
+From T533's verifier, whatever the first part's outcome: the height control's help says "In the air starts <3000 m> above the
+ground", but the entry lights from 300 m (`LookDown.AIR_MIN_M`): say what a tap does; and the line under the field can miss
+its ground half after a font change while `GET /viewlocation` has it (likely `ViewLocationHolder.ground`, a volatile Compose
+does not observe), with a test or a frame.
+**Owns:** `ViewLocationHolder.kt` and `SkyViewParts.kt` (T533's two notes); `SkyViewEffects.kt`, `SkyViewHolds`, `HorizonScreen.kt` and `HorizonUi` (the remembered state), `app/gnss/Gnss.kt`
 (`HORIZON_KEEP`), `SkyWater.kt` (`revision`, `rimDrawn`: per-fix state) [S7], the tests the Plan names under `androidApp/src/test`; `tools/android-ui.py` (an end block);
 `android-horizon-view.md` (The cache); deletes the idea file when done [C5, C12].
 **Done when:** the idea's reproduction's 100 ms frames show no horizon for the old fix (up, down, Panorama), quoted with
