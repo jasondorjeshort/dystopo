@@ -480,8 +480,8 @@ ADR 0085 stage 1 (`docs/design/decisions/0085-the-view-location.md`, as amended;
   (`ViewLocationResolver.resolve`: the source, the height, the fix, looking down and Flying, the ground at the place).
   Defaults: `Here` the fix's altitude while Flying or looking down, else the ground at eye height; `At` the ground at eye
   height (the summit rule on a named peak), or a debug `altM` as `AboveSea`. `AboveGround` waits for the ground (none held:
-  "Height unknown"); `AboveSea` under the ground is clamped to eye height. No height control users see in stage 1: only
-  `POST /viewlocation?height=` sets one; a height set at `Here` makes it an `At` at the fix. The holder notes the ground
+  "Height unknown"); `AboveSea` under the ground is clamped to eye height. The height control (T533, below) and
+  `POST /viewlocation?height=` set one; a height set at `Here` makes it an `At` at the fix. The holder notes the ground
   each sky view's sweep stands on (`ViewLocationHolder.noteGround`). In memory only.
 - **Layers** (`HorizonPlace.layersOff`, which replaced `disabled/reason`): at a chosen point Flights draw and Satellites are
   off with "Satellites show only at your location: they are the ones your phone hears."; looking down Satellites are off
@@ -538,6 +538,34 @@ rules in `shared/.../horizon/PanoramaReach.kt`, `PanoramaHeightSweepTest`; the w
   mirrored: Sky range's Overhead, and the line saying where the sun is while it is below the level.
 - **Debug**: `GET /panorama` `work.height`, `pacing`; `POST /panorama?farHold=1|0`. Sweep: `android-ui.py features` step
   `panorama-height` (features-sky, before `view-location`).
+
+### The height control (T533, ADR 0085 stage 2)
+
+"Height: Ground | Above ground | Above sea level | In the air" at a chosen point (`HeightControl`, `SkyViewParts.kt`; tags
+`viewHeight.<ground|agl|msl|air>`), in the Horizon view's pane under "Looking up | Looking down" and at the top of the
+Panorama's Layers panel; not drawn at `Here`. One height for every sky view (`ViewLocationHolder.choose`); a new place
+starts at Ground again, and the kept place reopened from the map (`ViewVia.KEPT`) stands at the height it was left at.
+
+- **The entries** (`HeightEntry`, `shared/.../horizon/ViewHeightParser.kt`): Ground stands at eye height; In the air at
+  3,000 m above the ground, both at one tap. Above ground and Above sea level open a field and change nothing until
+  "Set" or the keyboard's Done. The lit entry is read from the height: 300 m or more above the ground is "In the air",
+  whichever entry it was typed under.
+- **What the field takes** (`ViewHeightParser`, `ViewHeightParserTest`): a number alone is in the unit setting's unit; `3000 m`
+  and `9800 ft` name theirs; thousands grouped by a comma or a space; at most two decimals, so "3.000" and "3,5" are
+  refused, not guessed; 0 (above sea level -500 m) to 20,000 m. `FL350` is 350 x 100 ft above sea level under any entry, kept beside the height as
+  `ViewLocationHolder.flightLevel`, and the place line and the line under the field say "about" (a pressure altitude). Anything
+  else changes nothing, and the line under the field names the forms.
+- **The line under it** (`HorizonText.heightLine`): the other reference of the height ("That is 7392 m above sea level
+  here."), a height under the ground, or one waiting for the ground to be read (it settles when a sweep reads it).
+- **One altitude.** A height above the ground keeps the ground it was set from (the held elevation, else the sweep's), so
+  the sweeps, the flights' eye, the water and `/agree` stand at one altitude.
+- **Two horizons.** A chosen point's height matches a kept horizon exactly in the Horizon view too (`Gnss.HorizonState
+  .answers`; ADR 0085 rule 6); the fix's altitude keeps T408's band.
+- **The sun's line** (`HorizonText.sunNow`, `sunUp`): by the drawn horizon at the sun's bearing. From a height the land's
+  edge lies below the level, and the sun between the two is "Now in view, 1.2° below the level, toward SW."; the
+  plot looking up, the Panorama and the List's row follow the same rule.
+- **Debug**: `POST /viewlocation?typed=<text>&entry=agl|msl|air`; `GET /viewlocation` `height.entry`, `flightLevel`, `line`. Sweep:
+  `android-ui.py features` step `view-height` (features-sky, before `panorama-height`).
 
 ## Looking down (T408)
 

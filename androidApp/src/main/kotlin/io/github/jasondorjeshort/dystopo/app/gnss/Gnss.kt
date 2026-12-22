@@ -390,7 +390,7 @@ object Gnss {
 
         /** T408: whether this answers a call at [lat], [lon] under [summit] at altitude [altM] ([LookDown]'s cache rules). */
         fun answers(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, altM: Double?, follow: Boolean = false): Boolean =
-            this.summit == summit && LookDown.sameHeight(this.altM, altM, heightM) &&
+            this.summit == summit && io.github.jasondorjeshort.dystopo.horizon.PanoramaReach.sameHeight(this.altM, altM, heightM, exact = !follow) && // T533 (ADR 0085 rule 6): a chosen point's height exactly, the fix's within the band
                 TrackStats.distanceM(this.lat, this.lon, lat, lon) < moveThresholdM(follow)
 
         /** T340: read again now: a map opened or closed since, or the network came back and this one lacks cells (a "none" included). */

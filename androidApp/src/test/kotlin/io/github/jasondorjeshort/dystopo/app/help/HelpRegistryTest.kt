@@ -189,6 +189,7 @@ class HelpRegistryTest {
             // end T312
             // T408: the Horizon view looking down.
             "horizon.look",
+            "horizon.height", // T533
             // end T408
             // T314: Flight tracking: Route lines.
             "settings.aircraftRouteLines",

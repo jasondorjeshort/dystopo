@@ -458,7 +458,7 @@ fun HorizonScreen() {
             val switchRoom = io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.reserveDp.dp + SWITCH_GAP
             val side = if (landscape) minOf(maxWidth, maxHeight - switchRoom) else minOf(maxWidth, maxHeight)
             val paneOverSwitch = !landscape || side < switchW + io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.EDGE_DP.dp + SWITCH_GAP
-            val sunDrawn = if (down) sunBelow == io.github.jasondorjeshort.dystopo.horizon.SunBelow.SHOWN else layers.sun && sunNow != null && sunNow.apparentAltitudeDeg >= -0.5
+            val sunDrawn = if (down) sunBelow == io.github.jasondorjeshort.dystopo.horizon.SunBelow.SHOWN else layers.sun && sunNow != null && HorizonText.sunUp(sunNow.apparentAltitudeDeg, fn?.invoke(sunNow.azimuthDeg)) // T533: from a height, above the land's edge below the level
             val description = HorizonText.plotLabel(
                 listOfNotNull(
                     "${HorizonText.PLACE_LABEL}: ${place.text}", // T317: where the plot stands, first
@@ -470,7 +470,7 @@ fun HorizonScreen() {
                         when (sunBelow) { // T499: looking down, where it stands for the flipped plot
                             io.github.jasondorjeshort.dystopo.horizon.SunBelow.SHOWN -> HorizonText.sunBelowLevel(s.apparentAltitudeDeg, s.azimuthDeg)
                             io.github.jasondorjeshort.dystopo.horizon.SunBelow.ABOVE -> HorizonText.SUN_ABOVE
-                            else -> HorizonText.sunNow(s.apparentAltitudeDeg, s.azimuthDeg, fn?.let { f -> s.apparentAltitudeDeg < f(s.azimuthDeg) } ?: false)
+                            else -> HorizonText.sunNow(s.apparentAltitudeDeg, s.azimuthDeg, fn?.invoke(s.azimuthDeg)) // T533
                         }
                     },
                     flights?.let { f -> "${HorizonText.FLIGHTS}: " + (f.list.take(5).joinToString(", ") { it.label }.ifEmpty { "0" }) },
@@ -509,7 +509,11 @@ fun HorizonScreen() {
                             }
                         },
                         extra = { g ->
-                            if (!down) sunDay?.let { drawSunPath(g, it.sun.path, it.marks, pal, night) }
+                            if (!down) {
+                                sunDay?.let { drawSunPath(g, it.sun.path, it.marks, pal, night) }
+                                // T533: from a height, the sun between the level and the land's edge (SkyPlot's own mark stops at the level).
+                                if (sunDrawn) sunNow?.takeIf { it.apparentAltitudeDeg < -0.5 }?.let { s -> sunMark(g.at(s.apparentAltitudeDeg, s.azimuthDeg), pal) }
+                            }
                             else { // T499: the sun's path below the level (sunset's run and sunrise's) and the sun where it stands
                                 belowPath?.let { drawSunPath(g, it, emptyList(), pal, night, breakMs = HorizonPlace.SUN_BELOW_STEP_MS) }
                                 if (sunDrawn) sunNow?.let { s -> sunMark(g.at(s.apparentAltitudeDeg, s.azimuthDeg), pal) }
@@ -557,6 +561,7 @@ fun HorizonScreen() {
                     ) {
                         // T408: "Looking up | Looking down" first: the view follows the activity, this overrides it for the session.
                         LookToggle(down, pal)
+                        if (moved) HeightControl(pal, units, help = "horizon.height") // T533: how high the views stand at the chosen place
                         LayerToggles(layers, HorizonLayers.buttons(tracking), HorizonPlace.disabled(moved, down), moved, pal, down, extra = { WaterToggle(pal) }, under = { WaterLine(water, pal, units) }) // T499: a muted button says why; T548: Water in the row, why none under it
                         NamesLevelToggle(namesLevel, layers.peaks, pal) // T515: beside the toggles, not inside (they are also the List's)
                         if (down) BasicText(HorizonText.lookLine(h, altM, point != null, units), Modifier.testTag("horizonLookLine"), style = TextStyle(color = pal.muted, fontSize = 13.sp))
@@ -946,6 +951,17 @@ internal val HORIZON_HELP: List<HelpText> = run {
                 "(names from offline maps and downloaded areas). Flights and the sun below the level show; satellites only looking up. " +
                 "The buttons change it until a restart." // T499
         },
+        // T533
+        HelpText(
+            "horizon.height", HorizonText.HEIGHT_TITLE, "$placed › ${HorizonText.HEIGHT}", needs = "a chosen place",
+            show = { if (HorizonUi.point == null) HorizonUi.open() else io.github.jasondorjeshort.dystopo.app.controls.ViewSwitch.select(io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON) },
+            keywords = listOf("altitude", "flight level", "elevation"),
+        ) { units ->
+            "How high the sky views stand at a chosen place, one height for all of them. A number alone is in " +
+                "${if (units == io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET) "feet" else "metres"}; you can also add a unit, or type a flight level such as FL350, which goes by air pressure, so " +
+                "its height is approximate. In the air starts ${UnitFormat.elevation(io.github.jasondorjeshort.dystopo.horizon.HeightEntry.IN_THE_AIR_M, units)} above the ground."
+        },
+        // end T533
         HelpText("horizon.peaks", HorizonText.PEAKS, "$placed › ${HorizonText.PEAKS}", show = show) { units ->
             "Named peaks within ${HorizonText.range(units, HorizonData.viewRangeM())} in view, or just out of sight (hidden by under " +
                 "${UnitFormat.elevation(PeakRim.HIDDEN_M, units)}: a hollow triangle). The plot names the highest on the skyline, then the closest " +
