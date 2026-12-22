@@ -45,8 +45,8 @@ but not Bash (a session-meter HOLD is then waited out, not stopped at: `.claude/
    If git add fails, stop: no commit (a bare git commit would take whatever else was staged).
    ```
 
-   The model is the one that did the work (Opus 5.5 for coder output, Sonnet 5.5 for tester,
-   Fable 5.1 for architect or critic, Haiku 5.5 for mechanical runner work). Mixed authorship: one
+   The model is the one that did the work (Opus 5.6 for coder output, Sonnet 5.6 for tester,
+   Fable 5.2 for architect or critic, Haiku 5.5 for mechanical runner work). Mixed authorship: one
    line per model. The runner has no Write tool and heredocs break on apostrophes, so a message
    with an apostrophe, a backtick or more than one paragraph goes to a file: the coordinator writes
    it to its scratchpad with the Write tool and the brief says `git commit -F <that path>` instead

@@ -26,5 +26,5 @@
   or `home` fingerprint, at broad also a `word` fingerprint and an `allow` record; never a field's.
   The fingerprints file and the verdicts are written by the CLI, the judge and the owner's rulings.
 - Commit messages end with `Co-Authored-By: <model that did the work> <noreply@anthropic.com>`,
-  for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and may carry a
+  for example `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`, and may carry a
   `Claude-Session:` trailer after it, the one place a session link is allowed (ADR 0020).

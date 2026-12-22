@@ -62,8 +62,8 @@ the brief supplies what only this task knows.
   "untested" is not a resolution: a later reader takes the procedure as safe.
 - Route by what the task needs, not by what it touches. A settled edit from a complete brief, even
   to docs, skills or hooks, is `tester` or `coder` work; the `architect` is for the decision itself
-  (a proposal, an ADR, answers to the critic, a design doc, a plan). Fable costs two and a half
-  times Opus and five times Sonnet, and a settled edit does not need it.
+  (a proposal, an ADR, answers to the critic, a design doc, a plan). Fable costs twice
+  Opus and four times Sonnet, and a settled edit does not need it.
 - Under 40 lines. If the brief needs more, the task is too big; split it.
 - Do not paste the handoff or design docs into the brief; they are imported or indexed. In the
   split shape a subagent loads the map, not the streams: when the task needs a stream's state, the
