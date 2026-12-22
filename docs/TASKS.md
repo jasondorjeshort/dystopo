@@ -248,6 +248,7 @@ clear of the card (`features-routes` / `route-fit`). **Checks:**
 ```
 {"checks":[{"name":"fit-padding","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*FitPaddingTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (6d46279c), MERGE WITH NOTES. To T557: the `route-fit` step's two gaps. Follow-ups: on its side at font 2.0 on a large display size the readout strip hides about the lower 60% of a fitted route, its start included (the padding cannot fix it sideways: no room beside the strip), and the route card fills the map; the marked "z#" baseline line keeps its old bounds. Trip and track fits and the free-tracking card were not run on a device.
 
 ### T542. `POST /horizon?viewFrom=` 404s for online-sourced peaks (T510's follow-up)
 **Goal:** a peak `GET /horizon` lists (Mount Rainier, online-sourced) can be chosen with `viewFrom`; also `/gnss/ui?open=0`
@@ -305,6 +306,8 @@ series with T556, same step family), and `app/tracking/` files only if the store
 From T556's judge: a unit test pins the app's releases address (`UpdateFeed.DEFAULT_API`; a wrong one would read as T556's
 skip); the `real_api_step` test gets an earlier check's 404 with no failure line in this check; the `release` skill quotes
 `skippedSteps` when it reads the sweep's summary (one line; `test_android_ui.py`, `UpdateFeedTest`, that skill).
+From T541's judge, in the `route-fit` step (`tools/android-ui.py`): on a timeout `_rf_fit` returns the previous fit, which has
+already landed, so `fit_drive` also asks that the fit is newer than the last one; `fit_box_clear` also asks `landed.inView`.
 **Done when:** the cause named with evidence (the list read at intervals after the update, or the store's write order);
 the `update` part's `survived` green twice running. **Checks:** a test class if the store changes (named in the report).
 
