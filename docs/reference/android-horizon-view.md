@@ -424,7 +424,8 @@ settings are not touched (`shared/.../horizon/HorizonPlace.kt`: `source`, `layer
 - **"View from here"** (T321): the picked peak's line under the heading carries a button of its own (at least 48 dp tall,
   tag `horizonViewFromHere`; the rest of the line still lets the peak go; above font scale 1.3 it stands under the line): the view moves to stand on the peak, named
   (`HorizonPlace.pointOf`, "At Little Tahoma"), the pick let go and the list scrolled to its top. From a chosen point it hops.
-- **Debug**: `POST /horizon/ui?lat=&lon=` and `?back=1`, `POST /horizon?viewFrom=<peak name>`, `POST /horizon/switch?to=horizon`
+- **Debug**: `POST /horizon/ui?lat=&lon=` and `?back=1`, `POST /horizon?viewFrom=<peak name>` (T542: a peak `GET /horizon` lists
+  for the view as it stands), `POST /horizon/switch?to=horizon`
   (answers `from` and `point`), `GET /horizon` `point`, `placeLine`, `horizonSweeps` and `horizonsKept` (`android-debug-routes.md`).
   Sweep: `android-ui.py features` step `horizon` checks "Your location" at the fix, then `sky_from_here`: the map at the
   summit, a long-press, "Sky from here" (frame `horizon-point`), the place line, the Satellites toggle without a tick, and

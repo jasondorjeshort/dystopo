@@ -12324,7 +12324,6 @@ class _OpenWithStop(Exception):
 VM_FIX = PARADISE
 VM_POINT = (46.7990, -121.7290)
 VM_PEAK = "Mount Rainier"
-VM_PEAK_ELSE = ("Pinnacle Peak", "Panorama Point", "Alta Vista")  # in the view at Paradise when the summit is not a candidate
 VM_SEARCH = "Myrtle Falls"
 VM_MOVE_M = 500  # the fix moved this far north: the pointer moves with it
 VM_NEAR_M = 300  # the place this far east of the fix, at z10
@@ -12569,13 +12568,8 @@ def view_marker_step(dev, args):
             time.sleep(2)
             _, h = srv.call("GET", "/horizon")
         out["peakWaitS"] = round(time.time() - deadline + 120, 1)
-        tried = []
-        for name in (VM_PEAK,) + VM_PEAK_ELSE:  # the summit can be listed from the online peaks yet not a candidate (404)
-            code, h = srv.call("POST", f"/horizon?viewFrom={urllib.parse.quote(name)}")
-            tried.append(f"{name}: {code}")
-            if code == 200:
-                break
-        out["peakTried"] = tried
+        code, h = srv.call("POST", f"/horizon?viewFrom={urllib.parse.quote(VM_PEAK)}")  # T542: no other peak in its place
+        out["peakTried"] = [f"{VM_PEAK}: {code}"]
         if code != 200:
             _, hd = srv.call("GET", "/horizon")
             pk = (hd or {}).get("peaks") or {}
