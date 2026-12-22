@@ -8,7 +8,7 @@ Waiting: T534: may the sky views show the old place's land for the first second 
 ## Now
 
 - **T554** at 22cc9ce4: the whole `check` is green (8950 tests). The fourth run's tour was cut by the PC's memory guard after 7 views, no fault of the branch's; a fifth run (boot, tour, the task's own check) is queued to run alone, then a Sonnet judge. No branch tour was fully green so far, each red on another check. When the app is gone in a tour, read the reason and the logcat it now saves; the cause is an open finding on the branch.
-- **T534**, an Opus implementer in its local worktree, branch not pushed yet: part 2 (T533's two notes) is done, its `check` is owed. Part 1 stopped for the owner, below.
+- **T534** at 5c9279ab, pushed: part 2 (T533's two notes) is done and its implementer's `check` is green; its device steps ran before a one-line lint fix and a rebase. Part 1 stopped for the owner, below. Not verified yet.
 - Runs queue behind the second checkout's `out/w60/scratch/gated-verify.ps1` [no-check: gitignored out/]; each task's inputs, output (`<id>-verify*`) and the agents launched (`agent-ids.txt`) lie beside it. No duplicate of a run still under way.
 
 ## Next
