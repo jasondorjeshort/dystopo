@@ -47,11 +47,14 @@ memory; on a stop its tiles go to a staging folder no budget evicts.
 **5. The pick.** One dataset per block and layer, read by the map, water, names, routing and search alike: (1) complete to
 the wanted depth, by tiles held, never by an outline; (2) the deeper; (3) the outdoors schema (every tile of the deepest level
 held marked so), then public or mixed, then unknown (for elevation, ADR 0079 item 9's rank); (4) the newer data; (5) the dataset's key. What the pick lacks at a
-zoom is drawn from a browsed tile of that zoom, online, the pick's ancestor, the overview, so "More detail from online"
+zoom is drawn from another held copy's tile of that zoom (staging included), a browsed one, online, the pick's ancestor, the overview, so "More detail from online"
 keeps working. Search reads browsed tiles last (the owner, 2026-12-02, T439); routing never does.
 
 **6. The reconciler** compares wanted with held and repeats; no job keeps a list of tiles.
 - *Met:* the picked block is complete to the wanted depth and, by steps 2 and 3, at least as good as the source would give.
+  What came from the current source, marked or not, is as good as it gives until it is known to give better (a listing, or
+  a newer version fetched); so an upgrade fetches nothing again. A refresh that brings a lower rank is not committed, and
+  "worse at version V" is noted so that it is not asked again before V changes.
 - *Refreshed:* the source's data is newer, the block is not protected, and the source's block would be at least as good by steps 2
   and 3. Where it would be worse the ground keeps its age, and the row shows it with "Update from <the source>".
 - *Newer* means a later data date, announced by a server or carried by the public host's build name; versions of two
