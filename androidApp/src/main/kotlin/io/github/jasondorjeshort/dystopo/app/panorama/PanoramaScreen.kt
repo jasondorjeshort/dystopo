@@ -197,7 +197,6 @@ fun PanoramaScreen() {
     PanoramaOrientation.Hold() // T426: wide when held sideways while the Panorama is up, whatever the rotation lock
     @Suppress("UNUSED_VARIABLE") val tick = clock.tick // read so the view redraws on the clock's tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange)) // T429; T531: the place line at a chosen point
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     // T331 (choice (h)): the weak-compass line while the compass reads weak in Follow.
@@ -217,7 +216,8 @@ fun PanoramaScreen() {
             // The place the view stands on, swept to the view range at the steps the zoom asks for (choice f).
             val aim = PanoramaUi.aim
             val steps = PanoramaSweep.steps(aim?.fovDeg ?: io.github.jasondorjeshort.dystopo.horizon.PanoramaAim.OPENING_FOV_DEG, wPx)
-            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point)) } // T469: the summit rule at a chosen point
+            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point), HorizonUi.altitudeFor(point, fix, HorizonUi.lookingDown())) } // T469: the summit rule at a chosen point; T532: at the view location's height
+            val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange), landM = PanoramaData.landShortM(work)) // T429; T531: the place line at a chosen point; T532: how far the land is drawn
             val h = work?.state
             h?.profile?.let { io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.noteGround(it.lat, it.lon, it.groundM) } // T531: the ground the view location stands on, also when the Horizon view never opened
             val peaks = if (layers.peaks) work?.peaks else null
@@ -281,7 +281,7 @@ fun PanoramaScreen() {
                 if (sensor && follow) slots[Item.CAMERA] = { CameraButton(cam.showing, pal, cam.toggle) } // T497: only while following
             }
             cam.line?.let { line -> slots[Item.CAMERA_LINE] = { CameraLine(line, pal, cam) } } // T497
-            if (moved || place.note != null) slots[Item.PLACE] = { PlaceRow(place, moved, pal, night) } // T429: and on a coarse or old fix
+            if (moved || place.note != null || PanoramaData.landShortM(work) != null) slots[Item.PLACE] = { PlaceRow(place, moved, pal, night) } // T429: and on a coarse or old fix
             if (picked != null) slots[Item.PICKED] = { PickedPeak(picked, pal, units) }
             if (hint) slots[Item.HINT] = {
                 BasicText(

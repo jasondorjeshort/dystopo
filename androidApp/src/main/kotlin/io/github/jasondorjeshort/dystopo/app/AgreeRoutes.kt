@@ -52,8 +52,8 @@ import kotlin.math.floor
  *   compass held flat; the Panorama the attitude sensor's lens bearing while it follows the phone, `PanoramaUi.aim`): finding
  *   2026-12-02-the-views-read-different-positions-and-names item 10, unresolved.
  * - `ms`: the time taken.
- * - T531 (ADR 0085 rule 9): `viewlocation` and per sky view (`horizon`, `panorama`, `list`) `viewPlace`, `viewHeightM` (the
- *   Panorama's and the List's aloft carry [HEIGHT_RECORD] until stage 2) and, for the showing view while it asks for flights,
+ * - T531 (ADR 0085 rule 9): `viewlocation` and per sky view (`horizon`, `panorama`, `list`) `viewPlace`, `viewHeightM` (T532: the
+ *   Panorama's and the List's aloft from the place they swept, when one is kept there) and, for the showing view while it asks for flights,
  *   `flightsCentre` (the poll's rounded centre) against the resolved view location's.
  * - T548: per sky view `waterOn` (the `skyWater` setting through `SkyWater.on`), `waterZoom` and `waterMembers` (the water's
  *   tiles are the names read's: its purpose's members less the network, at the names' zoom; the Horizon view aloft with T408's
@@ -73,8 +73,8 @@ object AgreeRoutes {
      */
     const val POINT_RECORD = "ADR 0066 decision 3, T358: the readout reads the point's deepest held cell (to z15), the sky views their ground at most at z14 (android-debug-routes.md, The cross-check)"
 
-    /** The record for the Horizon view aloft: the look-down's ranges (T408). */
-    const val ALOFT_RECORD = "T408: the look-down is the Horizon view's (200 km of terrain, names to 120 km; android-horizon-view.md, The observer aloft)"
+    /** The record for the sky views aloft: the look-down's ranges (T408; T532: the Panorama and the List too). */
+    const val ALOFT_RECORD = "T408, T532: the sky views aloft (200 km of terrain, names to 120 km; android-horizon-view.md, The observer aloft)"
 
     fun handle(app: DystopoApp, r: Request): Response? {
         if (r.method != "GET" || r.path != "/agree") return null
@@ -99,13 +99,10 @@ object AgreeRoutes {
 
     private fun round1(v: Double): Double? = if (v.isNaN()) null else Math.round(v * 10) / 10.0
 
-    /** T531: the record for the Panorama's and the List's height aloft: they sweep at eye height until ADR 0085's stage 2 (P2a). */
-    const val HEIGHT_RECORD = "ADR 0085 stage 2: the Panorama and the List sweep at eye height over the ground until P2a (android-horizon-view.md, The view location)"
-
     /**
      * T531: the view location's readings ([io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.resolve]) beside
      * each sky view's own: `viewPlace` (`lat,lon` to 6 places), `viewHeightM` (whole metres above sea level the view's eye
-     * stands at; the Panorama's and the List's aloft carry [HEIGHT_RECORD]) and `flightsCentre` (the poll's rounded centre,
+     * stands at; T532: one height in all of them, ADR 0085 stage 2) and `flightsCentre` (the poll's rounded centre,
      * only for the showing sky view while its Flights layer asks).
      */
     private fun viewLocation(add: (String, String, Any?, String?) -> Unit) {
@@ -122,7 +119,13 @@ object AgreeRoutes {
         val hAlt = runCatching { HorizonUi.altitudeFor(point, fix, down) }.getOrNull()
         val onGround = vf.groundM?.let { Math.round(it + eye).toDouble() }
         add("horizon", "viewHeightM", if (vf.waits) null else (hAlt?.let { a -> Math.round(if (vf.groundM != null) maxOf(a, vf.groundM!! + eye) else a).toDouble() } ?: onGround), null)
-        for (v in listOf("panorama", "list")) add(v, "viewHeightM", if (vf.waits) null else onGround, if (vf.altM != null) HEIGHT_RECORD else null)
+        // T532: the Panorama's and the List's: aloft the eye of the place they swept at the altitude asked for (its ground and
+        // height above it), else (none swept yet, or on the ground) by the same rule as the Horizon view.
+        val swept = if (vf.aloft && hAlt != null) runCatching {
+            io.github.jasondorjeshort.dystopo.app.panorama.PanoramaData.kept.firstOrNull { it.aloft && it.altM == hAlt && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(it.lat, it.lon, vf.lat, vf.lon) < 1.0 }
+                ?.state?.profile?.let { Math.round(it.groundM + it.observerHeightM).toDouble() }
+        }.getOrNull() else null
+        for (v in listOf("panorama", "list")) add(v, "viewHeightM", if (vf.waits) null else (swept ?: hAlt?.let { a -> Math.round(if (vf.groundM != null) maxOf(a, vf.groundM!! + eye) else a).toDouble() } ?: onGround), null)
         val showing = runCatching { if (HorizonUi.open) HorizonUi.view.key else null }.getOrNull()
         val ask = io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.askOf(HorizonData.FLIGHTS_OWNER)
         if (showing != null && ask != null) {
@@ -167,13 +170,13 @@ object AgreeRoutes {
         val hNames = if (aloft) LookDown.NAMES_M else view
         val aRec = if (aloft) ALOFT_RECORD else null
         add("horizon", "terrainRangeM", Math.round(if (aloft) LookDown.RANGE_M else Gnss.groundRangeM()).toDouble(), aRec)
-        add("panorama", "terrainRangeM", Math.round(view).toDouble())
+        add("panorama", "terrainRangeM", Math.round(if (aloft) LookDown.RANGE_M else view).toDouble(), aRec) // T532: aloft the Horizon view's reach
         add("viewshed", "terrainRangeM", Math.round(view).toDouble())
         add("horizon", "namesRangeM", Math.round(hNames).toDouble(), aRec)
-        add("panorama", "namesRangeM", Math.round(view).toDouble())
+        add("panorama", "namesRangeM", Math.round(hNames).toDouble(), aRec) // T532
         add("viewshed", "namesRangeM", Math.round(view).toDouble())
         add("horizon", "namesZoom", HorizonData.namesZoom(lat, hNames), aRec)
-        add("panorama", "namesZoom", HorizonData.namesZoom(lat, view))
+        add("panorama", "namesZoom", HorizonData.namesZoom(lat, hNames), aRec) // T532
         add("viewshed", "namesZoom", Viewshed.peakZoom(lat, view)) // ViewshedSession's own call
 
         // The resolver's members per view's purpose: the sky views by the aloft test, the viewshed on the ground, search apart.
@@ -187,10 +190,10 @@ object AgreeRoutes {
         }
         for (v in listOf("horizon", "panorama", "viewshed", "readout")) add(v, "terrainMembers", HorizonData.resolve(Purpose.TERRAIN).members.map { it.word })
         add("horizon", "elevationZoom", hZoom)
-        add("panorama", "elevationZoom", planZoom, PLAN_RECORD)
+        add("panorama", "elevationZoom", if (aloft) hZoom else planZoom, if (aloft) null else PLAN_RECORD) // T532: aloft on the look-down's windows
         add("viewshed", "elevationZoom", planZoom, PLAN_RECORD)
         add("horizon", "elevationM", round1(hEle))
-        add("panorama", "elevationM", round1(pEle), if (planZoom != hZoom) PLAN_RECORD else null)
+        add("panorama", "elevationM", round1(if (aloft) hEle else pEle), if (!aloft && planZoom != hZoom) PLAN_RECORD else null)
         add("readout", "elevationM", readout?.elevationM?.let(::round1), if (readout != null && readout.zoom != hZoom) POINT_RECORD else null) // T453
 
         // The names each sky view reads here by its own rule, from what the phone holds (no download from a cross-check).
@@ -203,14 +206,14 @@ object AgreeRoutes {
                 add(v, "namesCount", pr?.found?.size, record)
             }
             read("horizon", hNames, HorizonData.namesZoom(lat, hNames), Purpose.names(aloft), aRec)
-            read("panorama", view, HorizonData.namesZoom(lat, view), Purpose.names(aloft), null)
+            read("panorama", hNames, HorizonData.namesZoom(lat, hNames), Purpose.names(aloft), aRec) // T532
         }
 
         // T548 (ADR 0087 items 6 and 7): the water line per sky view: the layer on (`skyWater` through `SkyWater.on`), and the
         // water's tiles, which are the names read's by construction (its purpose's members, the network left out: no new
         // online read; its zoom to the names' range). The Horizon view aloft departs with T408's record, as its names do.
-        for ((v, range) in listOf("horizon" to hNames, "panorama" to view)) {
-            val rec = if (v == "horizon") aRec else null
+        for ((v, range) in listOf("horizon" to hNames, "panorama" to hNames)) { // T532: the Panorama's as the Horizon view's
+            val rec = aRec
             add(v, "waterOn", io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on)
             add(v, "waterZoom", HorizonData.namesZoom(lat, range), rec)
             add(v, "waterMembers", HorizonData.resolve(Purpose.names(aloft)).members.filter { it != Holdings.From.NETWORK }.map { it.word }, Purpose.names(aloft).record)

@@ -258,7 +258,7 @@ names, the cache was asked only offline and the two views read the names at diff
 cells); to 30 km the windows are as before. A kept horizon of another range is dropped when the setting changes. The help
 lines give the view range in the user's units ("the land's skyline within 100 km", "Named peaks within 100 km").
 Kept divergences, each with its record: the look-down's ranges are the Horizon view's (T408: 200 km of terrain, names to
-120 km at their own zoom; the Panorama aloft keeps the view range); the Panorama and the viewshed read the point's elevation on
+120 km at their own zoom; T532: the Panorama's and the List's aloft too); the Panorama and the viewshed read the point's elevation on
 the viewshed's plan (15, 60 and 240 m cells: T182, T326), the Horizon view at the deepest map's zoom there (T340, capped at
 z14); search reads maps and areas only (T39, T377: whether it reads the cache or online is the owner's Question, ADR 0077);
 routing reads packs and tile areas (ADR 0066 out of scope, ADR 0073). The two views' compass is not unified: the Horizon view
@@ -509,7 +509,31 @@ ADR 0085 stage 1 (`docs/design/decisions/0085-the-view-location.md`, as amended;
   the debug build beside the release one): the views at Mount Rainier's summit with the replay fixture, frames
   `view-location-horizon`, `-panorama`, `-list` with the place line read on screen and from each route, GET
   /viewlocation checked; four centre changes within about 4 s and `GET /aircraft` `polls` over the next 16 s (ADR 0085's
-  prediction: one; a replay makes no live request, so `requests` stays); a height `msl:6000` said on the line (`view-location-height`).
+  prediction: one; a replay makes no live request, so `requests` stays); a height `msl:6000` said on the line over the skyline
+  swept there (`view-location-height`; T532: after `GET /horizon?wait=` answers with that sweep).
+
+### The Panorama and the List at the height (T532, ADR 0085 stage 2)
+
+The Panorama and the List sweep at the view location's height, as the Horizon view does (`HorizonUi.altitudeFor`; pure
+rules in `shared/.../horizon/PanoramaReach.kt`, `PanoramaHeightSweepTest`; the work in `PanoramaData`). `GET /agree` has one
+`viewHeightM` in all of them.
+
+- **Reach.** From 300 m above the ground they read the Horizon view's windows aloft: 200 km of land, names to 120 km, no
+  online names, whatever the view range. Under 300 m the view range, the eye at its height above the ground.
+- **The time cap.** The reach costs the sweep little (rays step by a share of the distance) and the terrain read much. The
+  land to 60 km is read first; if the far window is not read 6 s after the place was started (`PanoramaReach.CAP_MS`), the
+  near land is drawn and the place line ends "Land drawn to 60 km" (at the fix too); the far land is drawn when its read
+  ends. At the fix a place with the near land alone never replaces one with all of it.
+- **Sweeping again.** Past 30 % of the height above the ground (`LookDown.moveThresholdM`), no sooner than 2 ms per metre of
+  that height, 5 to 12 s (`PanoramaReach.paceMs`): at most 5 places a minute at 10,000 m, over high ground too. A place
+  drawn only once complete skips the coarse step, so it is one sweep.
+- **Kept places.** A height the user set matches a kept place exactly; the fix's altitude keeps T408's band.
+- **An altitude under the ground** (a GPS error) stands at eye height in the resolver as in the sweeps, so the flights' eye
+  and the terrain's agree (`ViewLocationResolver`, `clamped`).
+- **Flights below** the level are tested along their own ray from the air in these views too (T499's `hiddenOver`). Not
+  mirrored: Sky range's Overhead, and the line saying where the sun is while it is below the level.
+- **Debug**: `GET /panorama` `work.height`, `pacing`; `POST /panorama?farHold=1|0`. Sweep: `android-ui.py features` step
+  `panorama-height` (features-sky, before `view-location`).
 
 ## Looking down (T408)
 

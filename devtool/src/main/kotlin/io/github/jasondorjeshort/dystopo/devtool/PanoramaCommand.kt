@@ -27,6 +27,7 @@ import io.github.jasondorjeshort.dystopo.horizon.HorizonLabels
 import io.github.jasondorjeshort.dystopo.horizon.PhoneAttitude
 import io.github.jasondorjeshort.dystopo.horizon.Quat
 import io.github.jasondorjeshort.dystopo.horizon.LayeredSkyline
+import io.github.jasondorjeshort.dystopo.horizon.LookDown
 import io.github.jasondorjeshort.dystopo.horizon.OffView
 import io.github.jasondorjeshort.dystopo.horizon.OffViewArrow
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaAim
@@ -94,7 +95,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
     private val width by option("--width", help = "Plot width, px").int().default(1080)
     private val height by option("--height", help = "Plot height, px (default three quarters of the width: the phone's plot upright)").int()
     private val dp by option("--dp", help = "px per dp (2.625: a 411 dp wide phone at 1080 px)").double().default(2.625)
-    private val rangeKm by option("--range-km", help = "The view range, km (the farthest skyline; the app's view range, at most 100)").double().default(100.0)
+    private val rangeKm by option("--range-km", help = "The view range, km (the farthest skyline; the app's view range, at most 100; default 100). With --eye-m 300 or more the reach aloft: at most 200, the default (T532)").double()
     private val stepDeg by option("--step-deg", help = "Sweep at this bearing step alone, degrees (default: the coarse and the fine step the zoom needs)").double()
     private val eye by option("--eye-m", help = "Eye height above the ground, metres").double().default(Viewshed.EYE_HEIGHT_M)
     private val source by option("--source", help = "Elevation source (when no --dem is given)").choice(*ElevationSource.ids.toTypedArray()).default("best")
@@ -115,10 +116,13 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         val (lat, lon) = from?.let(::parseLatLon)
             ?: box?.let { (it.south + it.north) / 2 to (it.west + it.east) / 2 }
             ?: throw UsageError("--from or --area is required")
-        val rangeM = rangeKm * 1000
+        // T532: from 300 m above the ground the phone's Panorama reads the look-down's windows and reach (LookDown.panoramaReachM).
+        val aloft = LookDown.aloft(eye)
+        val maxRangeM = if (aloft) LookDown.RANGE_M else Viewshed.MAX_RANGE_M
+        val rangeM = (rangeKm?.times(1000)) ?: maxRangeM
         val w = width.toDouble()
         val h = (height ?: (width * 3 / 4)).toDouble()
-        if (rangeM <= 0 || rangeM > Viewshed.MAX_RANGE_M) throw UsageError("--range-km must be in (0, ${Viewshed.MAX_RANGE_M / 1000}]")
+        if (rangeM <= 0 || rangeM > maxRangeM) throw UsageError("--range-km must be in (0, ${maxRangeM / 1000}]")
         fov?.let { if (it < PanoramaAim.MIN_FOV_DEG || it > PanoramaAim.MAX_FOV_DEG) throw UsageError("--fov must be in [${PanoramaAim.MIN_FOV_DEG}, ${PanoramaAim.MAX_FOV_DEG}]") }
         tilt?.let { if (it < PanoramaAim.FOLLOW_MIN_TILT_DEG || it > PanoramaAim.FOLLOW_MAX_TILT_DEG) throw UsageError("--tilt must be in [${PanoramaAim.FOLLOW_MIN_TILT_DEG}, ${PanoramaAim.FOLLOW_MAX_TILT_DEG}]") }
         val q = attitude?.let(::parseQuat)
@@ -129,7 +133,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         val fovDeg = fov ?: PanoramaAim.OPENING_FOV_DEG
         val steps = stepDeg?.let { listOf(it) } ?: PanoramaSweep.steps(fovDeg, w)
         val timings = Timings()
-        val plan = Viewshed.plan(lat, lon, rangeM)
+        val plan = Viewshed.plan(lat, lon, minOf(rangeM, Viewshed.MAX_RANGE_M))
         val provenance = LinkedHashSet<String>()
         var attribution = ""
         val demFile = dem
@@ -149,7 +153,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                 r.grid
             })
         }
-        val terrain = timings.time("fetch") { Viewshed.terrain(plan, read) }
+        val terrain = timings.time("fetch") { if (aloft) Terrain.read(Horizon.windowsAloft(lat, lon, 14, rangeM), read) else Viewshed.terrain(plan, read) }
         val ranges = LayeredSkyline.ranges(rangeM)
         if ((reference || classes != "water" || noAlong) && !water) throw UsageError("--reference, --classes and --no-along need --water")
         // T545 (ADR 0087 item 2): the record on the view range's sweep at 0.5 degree, or the 1 degree one where it is the finest.
@@ -176,18 +180,20 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
         val packFile = if (peaksOnline) null else pack ?: area?.let { File("out/$it-outdoors.pmtiles").takeIf { f -> f.isFile } }
         // The names read's tiles (T545: the water's class source too) and its coarsest zoom.
         var namesTiles: ((Int, Int, Int) -> ByteArray?)? = null
-        var namesZoom = Viewshed.peakZoom(lat, rangeM)
+        // T532: aloft the names reach the look-down's 120 km, as the phone's.
+        val namesM = if (aloft) minOf(rangeM, LookDown.NAMES_M) else rangeM
+        var namesZoom = Viewshed.peakZoom(lat, namesM)
         val found: List<Peak> = if (peaksOnline) {
             // T468: the public OpenMapTiles-schema source's mountain_peak layer, as the phone's online names read it.
             val live = LiveTiles(emptyList(), emptyList(), tileCacheRoot = LiveTiles.tileCacheFromEnv())
             namesTiles = { tz, tx, ty -> live.openFreeMap(tz, tx, ty).bytes.takeIf { it.isNotEmpty() } }
-            timings.time("peaks.read") { Viewshed.readPeaks(namesTiles!!, lat, lon, rangeM) }
+            timings.time("peaks.read") { Viewshed.readPeaks(namesTiles!!, lat, lon, namesM) }
         } else if (packFile != null) {
             val reader = PmtilesReader.open(FileRangeSource(packFile), Gzip.decompressors)
-            val z = minOf(Viewshed.peakZoom(lat, rangeM), reader.header.maxZoom)
+            val z = minOf(Viewshed.peakZoom(lat, namesM), reader.header.maxZoom)
             namesZoom = z
             namesTiles = { tz, tx, ty -> if (tz < reader.header.minZoom || tz > reader.header.maxZoom) null else synchronized(reader) { reader.tile(tz, tx, ty) } }
-            timings.time("peaks.read") { Viewshed.readPeaks(namesTiles!!, lat, lon, rangeM, z) }
+            timings.time("peaks.read") { Viewshed.readPeaks(namesTiles!!, lat, lon, namesM, z) }
         } else emptyList()
         // T545 (ADR 0087 item 4): the classes after the sweep, from the tiles the names read reads.
         val classSource = if (ground == null) null else TileClasses(namesTiles ?: { _, _, _ -> null }, lat, rangeM, landCover = classes == "all", coarsest = namesZoom)
@@ -233,6 +239,7 @@ class PanoramaCommand : CliktCommand(name = "panorama") {
                 "axes" to aim.axes?.let { a -> linkedMapOf("forward" to enu(a.forward), "right" to enu(a.right), "up" to enu(a.up)) },
             ),
             "attitude" to q?.let { linkedMapOf("x" to it.x, "y" to it.y, "z" to it.z, "w" to it.w, "rotationDeg" to rotationDeg, "north" to "the vector's (magnetic on a phone), taken as true") },
+            "eyeM" to eye, "aloft" to aloft, "rangeKm" to rangeM / 1000, "terrainCells" to terrain.layers.sumOf { it.window.width.toLong() * it.window.height }, // T532
             "steps" to steps, "refine" to !noRefine,
             // T545: the drawn skylines' hash (every profile's angles, distances and reach, bit for bit): equal with and without --water.
             "skylineHash" to PanoramaWater.skylineHash(sweeps),
