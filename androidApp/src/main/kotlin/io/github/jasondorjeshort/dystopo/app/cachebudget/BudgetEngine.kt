@@ -79,20 +79,31 @@ class DirStore(
     override val kinds: Set<CacheKind> = setOf(kind)
     @Volatile private var walked = -1L
     @Volatile private var walkedAt = 0L
+    /** T559: an eviction changed the directory since the last walk: the next [bytes] walks again. */
+    @Volatile private var stale = false
 
-    /** The bytes as of the last walk (a write's check must not walk a directory on a tile thread); the first call walks. */
-    override fun total(): Long = if (walked < 0) walk() else walked
+    /**
+     * The bytes as of the last walk, 0 before the first: a write's check ([CacheBudget.poke], on the tile thread that wrote) never
+     * walks. T559 (issue #39): before, the first check and the first after each eviction walked `cache/sources/` there, listing every
+     * file, and on a heap already near its limit the phone's OOM struck in that walk under `TileCache.put`. The budget's own thread
+     * walks ([bytes], [refresh]).
+     */
+    override fun total(): Long = walked.coerceAtLeast(0)
 
     /** Walks again when the last walk is older than [walkEveryMs] (a run, the 30 s check and `GET /storage` come here). */
-    override fun bytes(): Map<CacheKind, Long> = mapOf(kind to if (walked < 0 || clock() - walkedAt >= walkEveryMs) walk() else walked)
+    override fun bytes(): Map<CacheKind, Long> = mapOf(kind to if (walked < 0 || stale || clock() - walkedAt >= walkEveryMs) walk() else walked)
 
     override fun refresh() {
         bytes()
     }
 
+    /** T559: summed as it goes ([FileTrees.forEachFile]), no list of every file. */
     private fun walk(): Long {
-        walked = files().sumOf { it.length() }
+        var sum = 0L
+        FileTrees.forEachFile(dir) { if (it.name !in keepNames) sum += it.length() }
+        walked = sum
         walkedAt = clock()
+        stale = false
         return walked
     }
 
@@ -111,7 +122,9 @@ class DirStore(
             val len = f.length()
             if (f.delete()) freed += len
         }
-        walked = -1 // walk again next time
+        // T559: walked again by the budget's thread at its next read; until then the last figure less what went (a write's check never walks)
+        walked = (walked - freed).coerceAtLeast(0)
+        stale = true
         return freed
     }
 }

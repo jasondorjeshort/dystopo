@@ -1011,7 +1011,7 @@ private fun graphStaleRoutes(app: DystopoApp, r: Request): Response? {
     if (rec == null && r.query["holdMs"] == null) throw IllegalArgumentException("id=<area> (GET /areas) and/or holdMs=<ms>")
     val deleted = rec?.let { routing.dropGraph(app, it.id) }
     val ask = if (r.query["ask"] == "1") DownloadWorker.askBuild("graph-stale fixture") else null
-    return Response.json(linkedMapOf("id" to rec?.id, "deleted" to deleted, "holdMs" to routing.holdMs, "owed" to routing.owed(app).map { it.first.id }, "ask" to ask))
+    return Response.json(linkedMapOf("id" to rec?.id, "deleted" to deleted, "holdMs" to routing.holdMs, "owed" to io.github.jasondorjeshort.dystopo.app.routing.GraphBuilds.owed(app).map { it.id }, "ask" to ask))
 }
 // end T473
 
