@@ -188,6 +188,7 @@ idea file. **Checks:** (both classes NEW)
 ```
 {"checks":[{"name":"gap-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*ReadoutNetworkGapTest*","--tests","*PositionRuleTest*","--tests","*ReadoutReasonsTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (891dc017), MERGE WITH NOTES. Follow-ups: the plate over the marks could move to the emptiest sector (the owner may adjust); a satellite's number still avoids labels only, not other marks (24 on the pentagon by 11, 194 under square 8); `peaks-online` red once with all 111 tiles from the cache.
 
 ### T537. A long press on the readout bar does nothing (idea 2026-12-03)
 **Goal, Owns, Done when:** the idea's Plan (`ReadoutStrip.kt:372`; its `GlanceView.kt` label, before T536 in lane B);
