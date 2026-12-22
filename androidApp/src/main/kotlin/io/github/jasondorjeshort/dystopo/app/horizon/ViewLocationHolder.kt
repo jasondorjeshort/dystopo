@@ -59,13 +59,17 @@ object ViewLocationHolder {
 
     /**
      * Stands the views at [p], chosen [via] one of the ways in: stored as `Here` when it lies within `HorizonPlace.HERE_M` of
-     * the fix with no height of its own (`ViewLocationRule.chosen`). Main thread.
+     * the fix with no height of its own (`ViewLocationRule.chosen`). T533: the kept place reopened by the switch
+     * ([ViewVia.KEPT]) keeps the height it was left at. Main thread.
      */
     fun set(p: HorizonPoint, via: ViewVia) {
         val fix = Gnss.position()
+        val same = via == ViewVia.KEPT && p == point // T533
         source = ViewLocationRule.chosen(p, via, fix?.latitude, fix?.longitude)
-        height = null // T531: a new place starts at its source's default height
-        flightLevel = null // T533
+        if (!same || source !is ViewLocationSource.At) {
+            height = null // T531: a new place starts at its source's default height
+            flightLevel = null // T533
+        }
         keptAtSearch = io.github.jasondorjeshort.dystopo.app.search.SearchMarker.shows
         changed("set:${via.key}")
     }

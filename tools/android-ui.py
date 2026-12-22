@@ -15066,9 +15066,9 @@ def panorama_height_step(dev, args):
 
 # T533
 # --- features-sky: the height control in the Horizon view and the Panorama (ADR 0085 stage 2, its specification section 2) ---
-# Public places only: Paradise and the summit (VL_FIX, VL_POINT), T546's pond (SKY_WATER_POND), Mont Blanc (areas.json).
+# Public places only: Paradise and the summit (VL_FIX, VL_POINT), T546's pond (SKY_WATER_POND), Everest (areas.json).
 VH_ENTRIES = {"ground": "Ground", "agl": "Above ground", "msl": "Above sea level", "air": "In the air"}  # HorizonText.heightEntry
-VH_NO_MAP = (45.8326, 6.8652)  # Mont Blanc: outside the emulator's pack, so no downloaded map holds water there
+VH_NO_MAP = (27.9881, 86.925)  # Everest: outside the emulator's packs, and no other step reads a map online there (a read is kept, and then drawn aloft)
 VH_IN_BAND = (3000, 3025)  # m above the sea over Paradise: 25 m apart, inside the fix's band (LookDown.sameHeight: 70 m at 1,400 m up)
 VH_REFUSED = re.compile(r"^That is not a height\. Type a height such as .+FL350\.")
 VH_SUN = re.compile(r"^Now in view, [\d.]+° below the level, toward [NESW]{1,3}\.$")
@@ -15109,7 +15109,7 @@ def view_height_step(dev, args):
     (VH_IN_BAND) keep two horizons: each swept at its own altitude, the first back with no new sweep. The Panorama's Layers panel has the
     same height (`view-height-panorama`), and GET /agree one height over the views. The sun between the level and the
     land's edge from 10,000 m reads "Now in view, ..." (`view-height-sun`, `sunAt` after the flat sunset). 3,000 m above a pond the water of
-    the offline map is drawn in both views (`view-height-water-horizon`, `-panorama`); over Mont Blanc, no map there, the
+    the offline map is drawn in both views (`view-height-water-horizon`, `-panorama`); at 12,000 m over Everest, no map there, the
     line under the Water button says why (`view-height-no-water`). Last the control at font 2.0 in both views
     (`view-height-font2`, `view-height-font2-panorama`). Flight tracking is off meanwhile. Always after: the font, the settings and the
     tracking back, the place let go."""
@@ -15233,6 +15233,12 @@ def view_height_step(dev, args):
         frames["level"] = frame("level")
         if (v.get("height") or {}).get("flightLevel") != 350 or "About " not in (v.get("placeLine") or ""):
             errors.append(f"FL350 is not said with About: {v.get('placeLine')!r}")
+        # The map and back: the kept place reopens at the height it was left at.
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        out["reopened"] = {k: (vl().get("height") or {}).get(k) for k in ("entry", "valueM", "flightLevel")}
+        if out["reopened"] != {"entry": "msl", "valueM": 10668, "flightLevel": 350}:
+            errors.append(f"the map and back did not keep FL350: {out['reopened']}")
         # 4. What is no height changes nothing and names the forms.
         type_height("msl", "high")
         time.sleep(1)
@@ -15301,15 +15307,17 @@ def view_height_step(dev, args):
         frames["water-horizon"] = frame("water-horizon")
         srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
         b, t, fov = SKY_WATER_POND_AIM
-        srv.call("POST", f"/panorama?bearing={b}&tilt=-30&fov=60")
+        srv.call("POST", f"/panorama?bearing={b + 16}&tilt=-30&fov=60")  # the pond clear of the zoom buttons
         j = water("panorama")
         out["waterPanorama"] = {k: (j.get("water") or {}).get(k) for k in ("reason", "spans", "drawn")}
         frames["water-panorama"] = frame("water-panorama")
         for k in ("waterHorizon", "waterPanorama"):
             if not (out[k].get("spans") or 0) > 0 or not (out[k].get("drawn") or 0) > 0:
                 errors.append(f"{k} at 3,000 m above the pond: {out[k]}")
+        # Set from the map, and above sea level: over ground not held yet, "above ground" stands at eye height first, where the map is read online.
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        srv.call("POST", f"/viewlocation?source=at&lat={VH_NO_MAP[0]}&lon={VH_NO_MAP[1]}&radius=0&height=msl:12000")
         srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
-        srv.call("POST", f"/viewlocation?source=at&lat={VH_NO_MAP[0]}&lon={VH_NO_MAP[1]}&radius=0&height=agl:3000")
         j = water("horizon", "aloft")
         ns = show("skyWaterLine")
         out["noWater"] = {"reason": (j.get("water") or {}).get("reason"), "line": node_text(tagged(ns, "skyWaterLine"))}

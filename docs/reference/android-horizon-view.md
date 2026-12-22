@@ -544,7 +544,7 @@ rules in `shared/.../horizon/PanoramaReach.kt`, `PanoramaHeightSweepTest`; the w
 "Height: Ground | Above ground | Above sea level | In the air" at a chosen point (`HeightControl`, `SkyViewParts.kt`; tags
 `viewHeight.<ground|agl|msl|air>`), in the Horizon view's pane under "Looking up | Looking down" and at the top of the
 Panorama's Layers panel; not drawn at `Here`. One height for every sky view (`ViewLocationHolder.choose`); a new place
-starts at Ground again.
+starts at Ground again, and the kept place reopened from the map (`ViewVia.KEPT`) stands at the height it was left at.
 
 - **The entries** (`HeightEntry`, `shared/.../horizon/ViewHeightParser.kt`): Ground stands at eye height; In the air at
   3,000 m above the ground, both at one tap. Above ground and Above sea level open a field and change nothing until
