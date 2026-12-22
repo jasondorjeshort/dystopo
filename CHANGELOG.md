@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-22
 
+- T561: The hook tests run in parts [coordinator, 2026-12-21]
 - T536: A network position ends a GPS gap every 20 s (idea 2026-12-13)
 
 ### 2026-12-21
