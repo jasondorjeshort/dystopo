@@ -1,225 +1,293 @@
-# 0089. One kind of map download: areas over one store, archives as a way to deliver them
+# 0089. One kind of map download: areas over one store of blocks, archives as a way to deliver them
 
 Date: 2026-12-22
-Status: draft (to be compared with a clean-sheet design and a study of documented algorithms, on the owner's word; the storage layout, question 2, waits for its measurement; then the critic)
+Status: draft, second version (rewritten after a clean-sheet design and two studies of documented algorithms; the
+storage layout, question 3, waits for its measurement; then the critic; the first version is at 148ec5b8)
 
 ## Question
 
 What is the final shape of downloaded maps on the phone: what the user has, what is on disk, which copy answers where
 several overlap, and how an archive file fits? The owner, 2026-12-22, wants to "lock in and get to the final map-tiles
-design" and "try to finish it in the next wave", and chose "One kind only": everything downloaded is an area in one
-shared store; a pack file is one way to deliver tiles, unpacked into it. That reverses ADR 0079 item 4 (an archive
-stays a pack) and pulls ADR 0060's deferred P3 forward. The owner's picture: "Maps are basically streamed overlays on
-top of each other, informing how overlapping works."
+design" and chose "One kind only": everything downloaded is an area in one shared store; a pack file is one way to
+deliver tiles. That reverses ADR 0079 item 4 and pulls ADR 0060's deferred P3 forward. The owner's picture: "Maps are
+basically streamed overlays on top of each other, informing how overlapping works." And: "Lets look at this with a
+fresh eye as though we were designing it from scratch. There's probably documented algorithms we can use."
 
-In ten years: a user draws a shape and has a map there. Where shapes overlap the ground is stored once at the deepest
-detail asked for. The map, elevation, routing and search never disagree about which copy they read. A new way to
-deliver tiles (a bulk host, a neighbour's phone, a file) adds a delivery and changes no reader.
+In ten years: a user draws a shape and has a map there. Overlapping ground is stored once at the deepest detail asked
+for. Map, elevation, routing and search never disagree about which copy they read. A new way to deliver tiles changes
+no reader.
 
-Three questions, in order: (1) the model; (2) how kept tiles lie on disk; (3) which copy answers.
+Four questions: (1) the model; (2) the unit; (3) the layout on disk; (4) which copy answers.
+
+## How this version was made
+
+A designer was given the owner's wishes, the measured facts and the constraints, and told not to read this project's
+designs (it saw the subjects of two commits, so it knew that archives were to be a delivery). Two studies looked for
+documented algorithms. Compared with this proposal's first version:
+
+| Topic | First version | Clean sheet | Studies | Now |
+|---|---|---|---|---|
+| Model | one store, archive as delivery | the same | not asked | kept |
+| What drives downloads | plan, jobs, a ledger | no job state: wanted minus held, repeated | the same, from Kubernetes and Nix | **changed** |
+| Unit | 8 by 8 or 4 by 4 tiles at each zoom | one square through its zooms, a size per layer | exact tiles; squares only for bookkeeping | **changed** |
+| Pick | per z11 square, depth before schema | per square: complete, depth, schema, age | per square, schema before depth | clean sheet's |
+| Layout | a file per cell | SQLite | SQLite first; files if it fails a test | measured |
+| Shipped routing graph | dropped | shipped as pieces for large areas | not covered | **changed** |
 
 ## Constraints that matter here
 
 - `shared` commonMain stays pure Kotlin (iOS later); permissive dependencies; offline first; every part
-  agent-drivable (a devtool command or debug route); the design goals (ADR 0025).
-- Settled by the owner and kept: polygons with a resolution; overlaps cost once and take the deepest (2026-12-03,
-  "Deepest needs to win", 2026-12-05); whole cells; a reshape fetches only the difference; one editor as the one
-  entrance; automatic refresh with a daily amount (ADR 0060); countries' card and radius chips gone (ADR 0079).
-- The public tile host's terms: 3,000 tiles or 50 MB per download, 4 parallel requests, started by the user. Bulk reads
-  of its planet file are out until it answers (the letter is the owner's to send).
-- The routing partition is the z11 tile, which is one z14 vector cell (proposal 0081); search is by shards over cells.
-- User data is migrated (ADR 0033): maps already on a phone survive the change.
+  agent-drivable; the design goals (ADR 0025); user data migrated (ADR 0033).
+- The owner's: polygons with a resolution; overlaps cost once; "Deepest needs to win"; a reshape fetches only the
+  difference; one editor; automatic refresh with a daily amount (ADR 0060).
+- The public tile host's terms: 3,000 tiles or 50 MB per download, 4 parallel requests, started by the user.
+- The routing partition is the z11 tile (proposal 0081).
 
 ## What the code does today (read at 73c5b994)
 
-- **The store cannot say which schema a tile has.** Areas and cache are declared `OPENMAPTILES` in code
-  (`Areas.lookupHoldings`, `OnlineTiles`). Outdoors tiles (trail grade, cliffs, springs, drive limits) put under the
-  same keys would be drawn wrongly and replaced by public ones at the next refresh, with no error.
-- **Precedence is four different rules.** Map: outdoors pack first at any depth, then depth. Elevation: depth, no
-  schema. Routing: a pack whose box holds the route's end wins, whatever its age or depth, and all overlapping
-  copies then join one graph (finding `2026-12-21-a-pack-answers-a-route-before-a-newer-area.md`: 11,344 m against
-  7,465 m for one route). Search: none, all indexes are asked.
+- **The store cannot say which schema a tile has.** Areas and cache are declared `OPENMAPTILES` in code. Outdoors tiles
+  under the same keys would be drawn wrongly and replaced by public ones at the next refresh, with no error.
+- **Precedence is four rules.** Map: outdoors first at any depth, then depth. Elevation: depth. Routing: a pack whose
+  box holds the route's end wins at any age or depth, and overlapping copies then join one graph (finding
+  `2026-12-21-a-pack-answers-a-route-before-a-newer-area.md`: 11,344 m against 7,465 m). Search: all are asked.
 - **Several features read packs only:** water along a route, exposure, the name at a route's end, known heights, been
-  there, cliff side. With areas alone they are blank, and nothing says so.
-- **An area downloaded over a pack has holes.** The fetch skips each tile a pack answers (`AreaDownload.inAnyPack`), so
-  removing the pack leaves the area incomplete.
-- **One tile is one file**, with an fsync each (3.1 to 4.4 ms) and an entry in an in-memory index. Measured to 200,000
-  files on the phone's path and 400,000 on an emulator, where a 6 GB data partition ran out of inodes. France is about
-  1.44 million tiles.
-- **A pack ships a routing graph** bound to its archive's fingerprint; it ships no search index.
+  there, cliff side. With areas alone they are blank and nothing says so.
+- **An area downloaded over a pack has holes** where the pack answered (`AreaDownload.inAnyPack`).
+- **One tile is one file**, with an fsync each (3.1 to 4.4 ms). 400,000 files ran an emulator with a 6 GB data
+  partition out of inodes. France is about 1.44 million map tiles.
+- **Whole cells at every zoom double a small download**: x2.03 for a 5 km circle, mostly from z10 to z12 (T466).
 
 ## Prior art
 
-Two surveys of 2026-12-22 (four apps' help pages refused automated reads, so those rows rest on search summaries).
+**Downloads in map apps** (survey of 2026-12-22; four apps' help pages refused automated reads and rest on search
+summaries). Common: a size before the download, one list with rename and delete. One app was confirmed to resize a
+saved area. One documents that overlapping tiles are stored once and that deleting may free nothing.
 
-- **Downloads.** Common: a size before the download, one list with rename and delete. Resizing a saved area is
-  confirmed in one app. One app documents that shared tiles are stored once and that deleting one of two overlapping
-  maps may free nothing, which surprises users unless said first. No app was found that fetches a whole area coarsely
-  and then sharpens it, nor one with a view of which parts are ready; one topo app marks a partial grid square red.
-- **Storage.** MapLibre's ancestor keeps overlapping regions in one SQLite database with a tile-to-region table, and
-  runs an incremental vacuum after a region is deleted. Apps that ship one file per region have data built by a publisher
-  that does not overlap freely. PMTiles cannot be changed in place. SQLite reads 10 kB blobs about 35% faster than
-  files, and files win above about 100 kB (sqlite.org, 2011 and 2017); vector tiles are below that line, elevation above.
+**Documented methods**, and what is taken from each:
+
+| Part | Method and source | Taken | Not taken |
+|---|---|---|---|
+| Downloading | level-triggered reconciliation (Kubernetes controllers); mark from roots (Nix, OSTree) | wanted minus held, repeated; free what no area wants | reference counts: they drift after a crash |
+| Coverage | region quadtree on the tile pyramid; multi-order coverage maps (IVOA MOC 2.0) | sorted keys per level, union by maximum depth | S2 cells (they do not line up with tiles); Roaring bitmaps (not needed at 60,000 blocks) |
+| Overlap in one store | MapLibre's offline database | tiles shared by all areas | its row per area and tile: millions of rows |
+| Mosaic | ordered sources with fall-through (rio-tiler, GDAL) | one ordered pick; elevation falls through where empty | merging vector sources: they draw twice (seen in Organic Maps) |
+| Refresh order | Cho and Garcia-Molina on crawlers | oldest checked first | chasing what changes most |
+| Updates | flat manifest of hashes (casync, Steam) | one hash per block | Merkle trees: at 40% changed they prune little |
+| Routing in pieces | Valhalla's tiles; customizable route planning | independent pieces joined at borders | overlay shortcuts, until long routes prove slow |
+| Derived data | verifying traces (Build Systems à la Carte) | key by input hashes; an unchanged output stops the chain | a build engine |
+
+One warning from the field: in OsmAnd's issue 27224 a map won by its bounding box, the destination's roads were never
+loaded, and the route stopped about 2 km short without a word. Our routing picks by box today.
 
 ## Question 1. The model
 
 ### A. Finish ADR 0079 as decided: areas in the store, archives mounted beside it
 
-The carried board tasks as written: a pack gets a want, the planner subtracts its coverage, removal is refused while
-another want needs the pack. Cost: least new code, about the carried tasks. Risks: every reader keeps two sources and
-a precedence rule; a pack cannot be reshaped or partly freed; the packs-only readers are fixed one by one. Who else:
-map apps with region files beside a tile cache.
-Exit cost: high and growing; each new reader is written against both. Moving parts: none new, two stores stay.
+A pack gets a want, the planner subtracts its coverage, removal is refused while another want needs it. Cost: least
+new code. Risks: every reader keeps two sources and a rule; a pack cannot be reshaped or partly freed; the packs-only
+readers are fixed one by one. Who else: map apps with region files beside a tile cache.
+Exit cost: high and growing with each reader. Moving parts: none new, two stores stay.
 
-### B. One store; an archive is a delivery
+### B. One store; an archive is a delivery; a reconciler
 
-- **Area** (ADR 0079's want): a shape, a depth per layer, a name, a reason. The only thing the user has.
-- **Dataset**: where tiles came from and in which schema: `(source, route, schema, version)`. Outdoors tiles get their
-  own route (`outdoors`), so two schemas never share a key and an old reader never meets one by mistake. A file of
-  unknown origin is its own dataset, named by its content hash, and never refreshes.
-- **Cell**: ADR 0060's unit, with the ledger's facts. Held tiles are cells of a dataset.
-- **Delivery**: how wanted cells arrive: tile requests; an archive built by the user's server for the shape's box; a
-  ready-made archive from a server's catalogue; an imported file; a peer. Each ends in one call that writes a cell.
-  The archive is a temporary file, unpacked cell by cell and deleted. The planner chooses the delivery (today's
-  "vehicle rule"), and the user never sees which.
-- An imported file becomes an area of the file's bounds, "From a file". Its row is like any other: Edit shape works,
-  and an added part is fetched from the current source.
+- **Area**: a shape, a depth per layer, a name, a reason. The only thing the user has, and the only stored intent.
+- **Wanted**: computed from the areas, never stored as truth: for each block the deepest depth any area asks for.
+  A maximum does not depend on order or history. Removing an area recomputes it.
+- **Dataset**: `(source, layer, schema)`; the version is a field of a block. Outdoors tiles are their own dataset, so two
+  schemas never share a key. A file of unknown origin is its own dataset, named by its content hash; it never refreshes.
+- **Held**: blocks of a dataset (question 2), committed whole.
+- **Reconciler**: fetch wanted minus held, free held minus wanted, repeat until nothing is left. Resume, reboot, reshape
+  and removal are this one path; no job remembers a list of tiles.
+- **Delivery**: how blocks arrive: tile requests; an archive built by the user's server; a server's ready-made
+  archive; an imported file; a peer. Each ends in the same call that commits a block. The planner chooses; the
+  user never sees which. An archive is read as it arrives where it can be, and deleted once its blocks are committed.
+- An imported file becomes an area of the file's bounds, "From a file", with Edit shape like any other.
 
-Cost: every pack reader moves to the store's one lookup; import and unpack; migration; peers and tools that name
-packs. Risks: an archive needs its own size plus its unpacked cells for a while; graphs that a pack shipped are built on
-the phone instead; the change touches many files at once. Who else: the MapLibre family's offline database.
-Exit cost: medium; the store exports cells back to an archive with the writer the devtool already has.
-Moving parts: the unpacker and the dataset table are new; the pack set, the pack jobs, `ShippedGraphs`, the on/off
-switch and the pack-and-area precedence go.
+**Safety rules the reconciler needs**, since a wrong "wanted" deletes maps: an area list that is missing or unreadable
+frees nothing; a block is freed only by a run that read every area; a fetch that ends after its area went is checked
+again at commit.
+
+Cost: every pack reader moves to one lookup; the unpacker; migration; tools that name packs. Risks: an archive may need
+its own size plus its blocks for a while; many files change. Who else: MapLibre's offline database; Mapbox's TileStore
+fetches only missing or expired tiles of a region (search summary).
+Exit cost: medium; blocks export back to an archive with the writer the devtool has.
+Moving parts: the block store, the unpacker, the dataset table are new; the pack set, pack jobs, `ShippedGraphs`, the
+on/off switch, the primary pack and the pack-and-area precedence go.
 
 ### C. One kind on the screen, archives still mounted underneath
 
-The list shows areas only, and an archive is an immutable segment the store's index points into. No unpacking and no
-double space. Risks: reshaping or refreshing a part cannot free space inside an archive; holes and overlays appear in
-the index; two storage forms for good. It hides the second kind without removing it. Who else: log-structured stores,
-which pay for this with compaction.
-Exit cost: high (the same two forms as A). Moving parts: a segment index, a compactor if space is to come back.
+An archive is an immutable segment the index points into. No unpacking. Risks: a reshape or refresh cannot free space
+inside it, so deleted parts need markers (as in overlayfs) or compaction (as in Haystack); two forms on disk for good.
+Exit cost: high. Moving parts: a segment index, markers, a compactor.
 
-**User settings, all options:** the two of ADR 0060 (automatic refresh, daily amount) and no new one. Detail stays a
-choice per area, not a setting.
+**User settings, all options:** the two of ADR 0060 (automatic refresh, daily amount) and no new one. Detail is a
+choice per area.
 
-## Question 2. How kept tiles lie on disk
+## Question 2. The unit
 
-Kept cells are complete by rule (whole cells, ADR 0079), so a cell can be written once and replaced whole.
+The owner's grid stands: if anything in a square is asked for, the square goes to that depth. The question is its shape.
 
-| | L1. A file per tile (today) | L2. A file per kept cell | L3. One SQLite database |
+- **U1. A square at every zoom** (today): 8 by 8 map tiles or 4 by 4 elevation tiles, per zoom. A z12 square covers a
+  z9 tile, so a small shape pulls in shallow tiles far around it.
+- **U2. One square through its zooms: a block.** Map: a z11 tile with its z12 to z14 (85 tiles). Elevation: a z13 tile
+  with its z14 and z15 (21 tiles). Everything shallower is the **trunk**: single tiles, held when they lie above a
+  wanted block.
+- **U3. Exact tiles**, squares for bookkeeping only. Least data; but a routing piece is then built from part of a
+  square, and the depth can change inside it, where T456 found 41 to 63 of 200 seam nodes with no partner.
+
+Tiles and estimated MB, elevation at z8 to z15 and map at z8 to z14 (arithmetic on the grid; 160 kB an elevation tile,
+10 to 30 kB a map tile; no margin):
+
+| Shape | U3 exact | U1 today | U2 blocks |
 |---|---|---|---|
-| What it is | temp, fsync, rename per tile | an index of offsets, the tiles, a checksum; temp, fsync, rename | rowid table, WAL, one writer |
-| Files at 1 to 5 million tiles | 1 to 5 million | about 30,000 to 300,000 (estimate) | a few |
-| Remove or refresh a cell | immediate, 16 to 64 deletes | one delete or rename | rows, then a vacuum to return space |
-| A new dependency | none | none | a bundled SQLite in `shared` |
+| 5 km circle, Rainier | 270 tiles, 33 MB | 788, 72 MB | 478, 51 MB |
+| 20 km circle, Rainier | 3,305, 424 MB | 4,822, 546 MB | 4,204, 494 MB |
+| Rainier park box | 6,828, 884 MB | 8,844, 1,021 MB | 7,964, 956 MB |
+
+U2 keeps the grid's gains (complete or absent, one routing piece, no seams of depth inside a square) and drops about
+half of its extra data. "Complete to depth d" becomes one fact of one block.
+
+## Question 3. How kept blocks lie on disk
+
+| | L1. A file per tile (today) | L2. A file per block | L3. SQLite, a file per dataset |
+|---|---|---|---|
+| What it is | temp, fsync, rename per tile | an index of offsets, the tiles, a checksum; temp, fsync, rename | rowid table, WAL, one writer, a transaction per block |
+| Files at 5 million map tiles | 5 million | about 60,000 | a few |
+| Remove or refresh a block | immediate, 21 to 85 deletes | one delete or rename | rows, then a vacuum to return space |
+| Dependency | none | none | SQLDelight, already in `shared` for tracks |
 | Exit cost | baseline | unpack to tiles | export every row |
 | Moving parts | none | our own versioned format | a database, its checkpoints and vacuum |
 
-In all three, browsed tiles stay loose files under the cache budget: they arrive one at a time and their cells are
-partial. **Measurement:** running on an emulator (writes with a commit per cell, reads at p50 and p99, start-up, space
-returned after deleting half, the cost of replacing one tile). Results and the choice go here.
+The surveys split: the storage survey chose L2, the clean sheet and the second study L3, all by reasoning. SQLite's own
+figures (2011, 2017) favour the database below about 100 kB a tile and files above; our map tiles are below, elevation
+above. **Measurement:** running on an emulator: writes with a commit per block, reads at p50 and p99, start-up, space
+returned after deleting half, replacing one tile. Results and the choice go here.
 
-## Question 3. Which copy answers
+In all three, browsed tiles and the trunk are single tiles; browsed ones stay under the cache budget.
+
+## Question 4. Which copy answers
 
 ### P1. Per tile, one order for every reader
 
-Today's `Holdings` order used everywhere. Simple, but a road network can change datasets at any tile border, which is
-where graphs fail to join, and one place may be drawn from one copy and routed on another.
+Simple, but a road network can change datasets at any tile border, and one place may be drawn from one copy and routed
+on another.
 
-### P2. Per column, one pick for every reader
+### P2. Per block, one pick for every reader
 
-A column is one z11 tile with everything under it: one z14 vector cell, one routing partition. For each column and
-layer the store picks **one** dataset; the map, water, names, routing and search read that pick. The order:
+For each block and layer the store picks **one** dataset; map, water, names, routing and search read that pick:
 
-1. a complete kept cell before a partial one;
+1. complete to the wanted depth, judged by the tiles it holds, never by an outline;
 2. the deeper (the owner: "take the highest resolution from the two");
-3. at equal depth the outdoors schema before the public one (it carries trail grade, cliffs, springs, drive limits);
+3. at equal depth the outdoors schema (trail grade, cliffs, springs, drive limits), then public, then unknown origin;
 4. the newer data;
 5. the dataset's key, so the answer is stable.
 
-At zooms shallower than 11 the same order runs per cell of that zoom. Where the pick has no tile, the drawing falls through: the next
-dataset, browsed tiles, online, a deeper ancestor, the built-in overview. Routing and search never fall through
-to browsed tiles (as now). Elevation uses the same order without step 3, and keeps its blend where depth changes.
+A tile the pick lacks is drawn from its ancestor in the same dataset, then from browsed tiles, online, and the overview.
+Routing and search never read browsed tiles (as now). Elevation has no step 3 and keeps its blend where depth changes.
 
-This is the owner's stack of overlays made exact: overview at the bottom, then browsed, then kept, and within
-kept the deepest on top. One route search reads one copy per column, which closes the finding of 2026-12-21.
-Cost: a pick table per column, recomputed when a cell lands or goes. Risk: step 2 before step 3 changes today's rule:
-a z14 public area now beats a z13 outdoors one, so trail grade is lost there although it was on the phone.
+This is the owner's stack of overlays made exact, and it closes the finding of 2026-12-21. Neither study found a
+published comparison of per tile, per block and per region: P2 rests on reasoning and on the failures above. One study
+puts schema before depth. It matters only where an outdoors copy is shallower than a public one, since both reach z14;
+an outdoors file cut at z13 is the case. Depth first follows the owner's words.
+
+## Fetching, refreshing, deriving
+
+- **Order.** First the trunk of every new area, which draws all of it coarsely; then blocks, the open view first, then
+  outward. New areas before refreshes; T443i's tiers stay among refreshes, oldest checked first within a tier.
+- **Knowing what changed.** With a server: one hash per block over tiles written in a stable order without the
+  builder's ids, listed for the wanted blocks. Of z14 squares 40% changed in a week as stored, and about 16% once ids and
+  order are left out (T442; 40 squares decoded).
+  From the public host: age, and only on a tap.
+- **Cost of keeping up.** Elevation hardly changes and is most of the bytes (Rainier park box: 932 of 956 MB). At the
+  measured state's sizes, 40% of its map layer is about 135 MB a week, and about 1.8 GB for a France-sized one: both
+  inside 1 GB a day.
+- **Routing pieces**, one per map block, keyed by the pick and the hashes of its tiles and heights. Borders join by the
+  tolerant twin T456 measured (within 1.94 m). Where neighbours of different age do not meet, the road ends there.
+  **A route reaches its end or says it could not.** A stale piece answers until its successor is committed.
+- **Build time is the weak point.** At an estimated 4 s a rural piece, the measured state (1,314 blocks) is about 90
+  minutes and France many hours. So pieces are built near the user and on use, not all at once; and a server sends pieces
+  with its archives, under the same key, so a sent piece and a built one are the same thing.
+- **Search** keeps T460's shards, over the pick.
 
 ## What the user sees (built in alpha, ADR 0031)
 
-1. **One entrance.** "Download this area" opens the polygon editor on the view. A search result (a park, an airport),
-   a country or "around here" opens the same editor with its shape drawn.
+1. **One entrance.** "Download this area" opens the polygon editor on the view. A search result, a country or "around
+   here" opens the same editor with its shape drawn.
 2. **The editor holds shape and detail**, with one live line: "Downloads 40 MB (120 MB already on this phone)", or for
-   a saved area "Downloads 40 MB, frees 12 MB".
-3. **Usable while it downloads.** The whole area coarsely first, then finer, the open view first: "Map ready, adding
-   detail: 60%". Routes and search say so while they lag. The outline shades what is not there yet.
+   a saved area "Downloads 40 MB, frees 12 MB". The held squares are tinted, so the rounding is visible.
+3. **Usable while it downloads**: "Map ready, adding detail: 60%". Routes and search say so while they lag.
 4. **One list, one kind of row**: name, detail, size, and a state only when something is not current.
-5. **Remove says what comes back**: "Frees 40 MB. 120 MB stays: other saved areas use it."
+5. **Remove says what comes back**: "Frees 40 MB. 120 MB stays: other saved areas use it." The space returns at once.
 
-**Flows that go (the owner, 2026-12-22: "Those are all fine"):** the separate Detail sheet (into the editor); a pack's "Use on this phone"
-switch (nothing replaces it: with one copy per place there is nothing to switch between); "With routing and place
-search" against "Map only" (every area routes and searches, as far as its detail carries it); the separate pack rows
-and their Update button; choosing a "primary" pack.
+**Flows that go (the owner, 2026-12-22: "Those are all fine"):** the separate Detail sheet; a pack's "Use on this phone"
+switch; "With routing and place search" against "Map only"; the separate pack rows and their Update button; choosing a
+primary pack.
 
 ## Recommendation
 
-**B, with P2.** The layout (question 2) follows the measurement; the working assumption is L2.
+**B, with U2 and P2**; the layout follows the measurement.
 
-- B over A: the defects listed above come from two stores with a rule per reader. A keeps both and asks each future
-  reader to get it right. B over C: C keeps the second form on disk and cannot give space back.
-- P2 over P1: the column is already the routing partition, so one pick per column makes "which copy" one question for
-  the map, routes and search.
-- The shipped graph goes. A rural partition is estimated at about 4 s on the phone (proposal 0081), and T457 builds
-  only changed ones. If building a large catalogue area takes too long, a server can ship partition graphs beside the
-  archive, keyed by the cell's content: an addition, not a second path.
-- Trail detail still depends on the user's server: only it can build outdoors tiles. In direct mode an area has the
-  public schema. Unchanged by this proposal; the size line says which one an area will get.
+- B over A: the defects above come from two stores with a rule per reader. B over C: C cannot give space back.
+- U2 over U1: about half the extra data. U2 over U3: whole routing pieces.
+- P2 over P1: the block is already the routing piece, so "which copy" is one question.
+- Trail detail still depends on the user's server or a file: only they carry outdoors tiles.
 
-**Migration.** At the first opening each installed pack is unpacked, one at a time, in the background with a
-notification; its row reads "Preparing, N%". It resumes after a stop, and the archive is deleted only when all its
-cells are in the ledger. Until then a read-only shim serves the archive; the shim is deleted two releases later. With
-too little space the row says how much is needed and offers Remove. Areas saved over a pack are re-planned afterwards,
-which fills their holes from the unpacked cells.
+**Migration.** Each installed pack is unpacked in the background with a notification, resumable; its row reads
+"Preparing, N%". Its archive is deleted when all its blocks are held. A read-only shim serves it until then and is
+deleted two releases later. With too little space the row says how much is needed and offers Remove. Loose tiles of
+today's areas become blocks the same way, and the reconciler fills the holes under old packs.
 
-**Build order** (tasks for the next wave; each leaves the app working):
-1. Datasets with a schema in the store, and the outdoors route. No behaviour changes. **The first step.**
-2. The pick per column, pure in `shared`, with a devtool command that prints it for a place.
-3. The kept-cell layout of question 2, and the move of tiles already kept.
-4. Every reader on the one lookup: map, elevation, contours and shade, water, exposure, names, been there, sky views.
-5. Routing by partitions on the pick (T457 rewritten); search shards on the pick (T458).
-6. The unpacker as the end of every delivery: server build, catalogue, import, peers; then the migration.
-7. The planner's delivery choice; refresh for archive-delivered cells (T443k rewritten: only changed cells are written).
-8. The editor as the one entrance, Edit shape, adds and frees, the list (T445, T445b, T445c, T444e, T444g, T443e).
+**Build order** (each step leaves the app working):
+1. Pure in `shared`, with property tests and a devtool command: blocks, wanted, the pick. **The first step.**
+2. The block store and the dataset table; today's kept tiles moved into it.
+3. The reconciler in place of the walk per area, with its safety rules; the order of fetching.
+4. Every reader on the one lookup: map, elevation, contours, shade, water, exposure, names, been there, sky views.
+5. Routing pieces and search shards on the pick (T457 and T458 rewritten).
+6. The unpacker as the end of every delivery; then the migration of packs.
+7. The editor as the one entrance, Edit shape, the list, the states (T445, T445b, T445c, T444e, T443e).
+8. The server's block hashes and routing pieces; refresh by them.
 9. Pack code, routes and tools removed; the sweep's `two-maps` part rewritten for two overlapping areas.
 
-T444d (packs as wants) and the "pack behind the want" rule fall away. T444f, T444i, T447b and T443f keep their
+T444d, T443k's pack step and the "pack behind the want" rule fall away. T444f, T444g, T444i, T447b and T443f keep their
 goals and are re-read against `main`.
+
+## Invariants (the property tests of steps 1 and 3)
+
+1. Wanted depends only on the set of areas, not on order; adding an area never lowers a depth.
+2. The blocks of a shape cover it; every wanted block's trunk is wanted.
+3. After a run with no failure held equals wanted, and a second run does nothing.
+4. Stopped at any point and started again, it ends in the same state; at most the block in flight is fetched twice.
+5. No wanted block is ever freed. An unreadable area list frees nothing.
+6. A reader sees a block wholly old or wholly new.
+7. The pick is a copy that exists, whatever the order of arrival; removing it reveals the next.
+8. A route over pieces equals the route over one graph of the same tiles, however areas divide the ground.
+9. Pieces and shards built step by step equal a clean rebuild.
+10. The public host gets no request without a tap, and at most 3,000 tiles or 50 MB for one.
 
 ## What would change this recommendation
 
-- The measurement shows SQLite reading as fast as a cell file and returning at least 90% of the space after a delete:
-  L3 instead of L2. B and P2 stand.
-- Unpacking plus building routes for a catalogue area of about 1 GB takes over 30 minutes on the owner's phone: the
-  server ships partition graphs, or C is looked at again for imported files only.
-- The host allows bulk reads of its planet file: a new delivery; nothing else moves.
-- The pick order loses trail grades in a place the owner uses: steps 2 and 3 swap for zooms 13 and 14.
+- The measurement decides question 3; B, U2 and P2 stand either way.
+- Real tiles break invariant 8 at borders more often than T456 measured: pieces overlap by a band.
+- Routes in a large area wait minutes for pieces on the owner's phone, with no server: pieces are built during the
+  download, as today.
+- The host allows bulk reads: a new delivery; nothing else moves.
+- The pick loses trail grades in a place the owner uses: steps 2 and 3 of the pick swap.
 
 ## Claims to verify
 
-- Areas and cache are assumed `OPENMAPTILES`: `Areas.kt` (`lookupHoldings`), `online/OnlineTiles.kt`.
-- Water, exposure, end names, known heights and been there read packs only: `routing/RouteWater.kt`,
-  `routing/RouteExposure.kt`, `routing/RouteControls.kt`, `tracking/LongPressMenu.kt`, `beenthere/BeenThereStore.kt`.
-- A pack wins at a route's end without a look at age or depth: `routing/AreaRouting.kt` (`select`).
-- The cell key can carry an `outdoors` route with no change of format: `areas/Cells.kt`, `areas/CellLedgerFormat.kt`,
-  `online/TileIndex.kt` (at most 2,047 prefix groups).
-- An archive clipped to a box leaves partial cells at its edge, and an edge tile may be incomplete unless `wholeTiles`
-  is set: `packs/PackPrecedence.kt`. The unpacker must store such a cell as partial, never as complete.
-- The walk fetches coarse zooms first inside an area, and T443i's ranker keeps that: `areas/RefreshPlan.kt`.
-- A z14 vector cell is exactly one z11 tile: 8 by 8 tiles, `areas/Cells.kt`.
-- Whether today's v0.1.x peers can still read an area sent by a phone with no packs: `share/PeerServe.kt`.
-- About 4 s for a rural partition is proposal 0081's estimate, not a figure from the owner's phone.
+- Areas and cache are assumed `OPENMAPTILES`: `areas/Areas.kt` (`lookupHoldings`), `online/OnlineTiles.kt`.
+- Packs-only readers: `routing/RouteWater.kt`, `RouteExposure.kt`, `RouteControls.kt`, `tracking/LongPressMenu.kt`,
+  `beenthere/BeenThereStore.kt`.
+- A pack wins at a route's end: `routing/AreaRouting.kt` (`select`, `inPack`).
+- The table of question 2: arithmetic on the tile grid by the coordinator's script, not a run of the planner; the byte
+  figures are means. T466's x2.03 is the planner's own figure for the 5 km circle.
+- An archive clipped to a box leaves incomplete edge tiles unless `wholeTiles` is set (`packs/PackPrecedence.kt`): the
+  unpacker must never call such a block complete.
+- What the ledger (T443, T443b), the want record (T444c) and `RefreshPlan` (T443i) lose when the key becomes a block.
+- The weekly refresh sizes: France scaled by tile count from one state's bytes, and the state's own changed share.
+- About 4 s for a rural piece is proposal 0081's estimate; no figure from a phone exists.
+- SQLDelight is a dependency of `shared` (`shared/build.gradle.kts`); its driver on iOS is not checked.
+- Kubernetes, Mapbox TileStore, S2, customizable route planning and Roaring were read as search summaries only.
 
 ## Critic's objections and responses
 

@@ -14,7 +14,7 @@ Resume: ADR 0060, ADR 0079, the `proposal` skill, the board's section "Map-data 
 
 ## Next
 
-1. Proposal 0089 is a draft to be tested, not the design: the owner, 2026-12-22: "I want a full review, research, and critic step before we finalize the design though. Lets look at this with a fresh eye as though we were designing it from scratch. There's probably documented algorithms we can use." Running: a clean-sheet design that has not seen the draft, two studies of documented algorithms, the storage measurement. Then compare them with the draft, rewrite it, the critic, the revision, the ADR.
+1. Proposal 0089 is a draft to be tested, not the design: the owner, 2026-12-22: "I want a full review, research, and critic step before we finalize the design though. Lets look at this with a fresh eye as though we were designing it from scratch. There's probably documented algorithms we can use." The clean-sheet design and two studies of documented algorithms are in; the proposal's second version compares them. Left: the storage measurement (question 3, running), then the critic, the revision, the ADR.
    The flows that go (the proposal's list) the owner approved the same day: "Those are all fine."
 2. Plan the next wave from the ADR: re-read the carried tasks (T443e to T443f) against `main`; T457 also against T559's `RoutePlanner` and `GraphBuilds`.
 3. Following an aircraft (P3a and P3b), noted for wave 61, needs a new place: the owner's choice, asked with the plan. The wave 60 session does not launch it.
