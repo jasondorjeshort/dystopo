@@ -770,7 +770,7 @@ object HorizonData {
         val v = AircraftPoller.view.value
         val profile = h?.profile
         val eye = eyeOf(ViewLocationHolder.resolve(fix, down, profile?.groundM))
-        val list = HorizonFlights.of(v.aircraft, eye, profile, range, now, down, h?.terrain?.takeIf { down }) // T499: below the level, tested on the sweep's terrain
+        val list = HorizonFlights.of(v.aircraft, eye, profile, range, now, down, h?.terrain?.takeIf { down || h.aloft }) // T499: below the level, tested on the sweep's terrain; T532: from the air also in the views that do not turn over
         return Flights(
             list, v.state, v.message, v.aircraft.size, v.aircraft.count { HorizonFlights.onGround(it) }, HorizonFlights.unplaced(v.aircraft),
             range, AircraftPoller.credit, v.atMs, v.owners, down, eye,

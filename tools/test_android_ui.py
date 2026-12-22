@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -343,7 +343,7 @@ for line in ("This build: 0.1.19-alpha", "Up to date · 0.1.19-alpha"):
 assert re.match(ui.UPDATE_LINE, "Up to date · 0.1.19-alpha")
 # T305: the failure sentences end the wait for a result; one answered by GitHub's rate limit, or a spent quota, is a skip.
 for line in ("The update check did not work. Try again later.", "GitHub did not answer. Try again later.", "No connection.",
-             "Could not read the release list.", "Update check failed: HTTP 500"):
+             "The connection was cut. Try again later.", "Could not read the release list.", "Update check failed: HTTP 500"):
     assert re.match(ui.UPDATE_LINE, line), line
 limited = ["11-18 10:37:46.179 W/DystopoUpdate( 5920): update check failed (attempt 1): other 403: HTTP 403 from api.github.com (rate limited; try later)",
            "11-18 10:37:46.181 I/DystopoUpdate( 5920): update failed: The update check did not work. Try again later."]
@@ -1868,3 +1868,14 @@ assert len(_f) == 5 and "flights off" in _f[0] and "centre" in _f[1] and "does n
 assert ui.view_location_faults(None, None) == ["no GET /viewlocation answer"]
 print("test_android_ui (T531): ok")
 # end T531
+
+# T532: the panorama-height step in the sky half before view-location; the checks of a sweep and a Panorama at a height.
+assert "panorama-height" in ui.REBOOT_BEFORE_STEPS and ui.feature_half("sky").index("panorama-height") == ui.feature_half("sky").index("view-location") - 1
+assert ui.height_sweep_faults({"altM": 6000, "aloft": True, "bearingsWithoutData": 0}, 6000) == []
+assert ui.height_sweep_faults(None, 6000) == ["no sweep at 6000 m"] and len(ui.height_sweep_faults({"altM": None, "aloft": False, "bearingsWithoutData": 3}, 6000)) == 2
+_p = {"work": {"height": {"altM": 6000, "aloft": True, "landKm": 200}}, "layersDrawn": [{}], "water": {"record": {"bins": 720}, "reason": None}}
+assert ui.panorama_height_faults(_p, 6000) == [] and ui.panorama_height_faults(dict(_p, water={}), 6000, record=False) == []
+assert len(ui.panorama_height_faults(dict(_p, water={"reason": "waiting"}, layersDrawn=None), 3000, land_km=60)) == 4
+assert ui.PH_LAND.search("At Columbia Crest · 19685 ft above sea level · Land drawn to 37 mi") and not ui.PH_LAND.search("At Columbia Crest")
+print("test_android_ui (T532): ok")
+# end T532

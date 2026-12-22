@@ -145,6 +145,7 @@ plus eye height (`ViewLocationResolver`), with a test.
 ```
 {"checks":[{"name":"height-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*PanoramaHeightSweepTest*","--tests","*LookDownTest*","--tests","*PanoramaSceneTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (ee71934d), MERGE WITH NOTES. Follow-ups: reading the coarse far window first would show land at a new place in about 2 s instead of 3 to 30 (it changes ADR 0085's cap); no hysteresis at 300 m above the ground, so GPS height noise there can flip the reach (the Horizon view has the same rule); a features step for the ended read (a cold point, then a height: `pacing.left` at least 1); read, not seen: on a slow connection in cruise every new place may stay capped while a whole older one is not kept; the Horizon view may wait behind a replaced place the same way; the water's cost at height is not timed on a phone; T499's rest (Overhead, the sun line in the Panorama and List).
 
 ### T533. P2b: the height control and `FL` parsing (with T499's sun line)
 **Goal:** spec §2: Ground (default), Above ground, Above sea level, In the air (`AboveGround` 3,000 m draft default); `FL<nnn>`
@@ -153,6 +154,8 @@ T499's follow-up: SunSection (`SkyViewSections.kt:215`) stops saying "Now below 
 it: the line follows the drawn horizon's altitude at the sun's bearing, not the astronomical one [C2, C14]. (`POST /horizon?sunAt=` is
 documented already, T499: `HorizonRoutes.kt` KDoc and `android-debug-routes.md` [S7].)
 The line's text is built in `app/horizon/HorizonText.kt:76-78` (`altDeg < -0.5`), not in `SkyViewSections.kt`.
+From T532: the Panorama's and the List's help say "your view range"; from 300 m above the ground it is 200 km of land and
+names to 120 km (`PanoramaScreen.kt:432`, `SkyListScreen.kt:307`, that line only): one sentence each, true at both heights.
 **Owns:** `HorizonScreen.kt` (the control), `SkyViewSections.kt`, `SkyViewParts.kt` (the height line), `HorizonText.kt` and
 its test (the sun line), `PanoramaScreen.kt` (the control), `ViewLocationHolder.kt` (the height), `HorizonData.kt` (`waterFor` `:549` and
 `flightsFor` follow the view's height) [S7], a new pure parser in
@@ -205,6 +208,7 @@ Sonnet-class implementer; deletes the idea file.
 ### T538. The trip card header runs under the top row at font 2 (idea 2026-12-13)
 **Goal, Owns, Done when:** the idea's Plan (`app/trips/TripControls.kt`, reads `MapInsets`; `tools/a11y-baseline.json` its
 two entries); `trip-offer` at 1.0 and 2.0; deletes the idea file. **Checks:** none.
+**Status:** merged 2026-12-22 (6f6e4f5e), MERGE WITH NOTES. Follow-ups: at 2.0 the trip's end marker can sit partly under the Waypoint chip after the fit; the card over the activity picker or the recording panel at 2.0 was not tried, and the comment in `TripControls.kt` names the Tracks list instead of them; a possible flicker in a narrow window when the cap falls back to the top row and the chips hide (read, not seen).
 
 ### T539. Flights crowd the map near a busy airport (idea 2026-12-02)
 **Goal:** the idea's Plan, without the readout "?" (that read is T536's area; T539 records it as a finding if seen) [C12].
@@ -227,6 +231,7 @@ succeeds and reports one retry; a test that a 4xx is still not retried; the sent
 ```
 {"checks":[{"name":"update-retry","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*UpdateFailureTest*","--tests","*UpdaterColdStartTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (1fa9b445), MERGE WITH NOTES. Follow-ups: the exception classes Android's HTTP client throws for a cut were not seen on a device; a reset inside the TLS handshake still reads as OTHER, not retried; `check()`'s KDoc in `Updater.kt` names only a 5xx or a timeout before the added sentence; a cut download is fetched again from byte 0, possibly on mobile data.
 
 ### T541. A route fit in landscape honours the card's side (T518's follow-up)
 **Goal:** `FitPadding` (`app/MapInsets.kt:80`) takes the card's side in landscape, not the top chrome only [C12]; T510's

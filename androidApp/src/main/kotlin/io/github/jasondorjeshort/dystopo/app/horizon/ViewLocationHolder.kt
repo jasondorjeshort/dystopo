@@ -164,17 +164,19 @@ object ViewLocationHolder {
      * The place line of a sky view with the fix [fix] in [units] ([note] the fix's own, T429), [flightsOn] whether its Flights
      * layer draws, [radiusNm] its poll's radius: at the fix [HorizonPlace.line]'s, unchanged; at a chosen point
      * [ViewLocationPlaceLine.line] (the place, the height when not the ground, "Flights as of" the answered poll at the centre,
-     * the phone's clock and UTC offset). [groundM] a profile's ground at the place when the caller holds one.
+     * the phone's clock and UTC offset). T532: [landM] how far the Panorama's or the List's land is drawn while its far part
+     * is still being read (`PanoramaData.landShortM`), said at the fix too. [groundM] a profile's ground at the place when the caller holds one.
      */
-    fun line(fix: android.location.Location?, units: io.github.jasondorjeshort.dystopo.render.ContourUnits, note: String?, flightsOn: Boolean, radiusNm: Int, groundM: Double? = null): PlaceLine {
+    fun line(fix: android.location.Location?, units: io.github.jasondorjeshort.dystopo.render.ContourUnits, note: String?, flightsOn: Boolean, radiusNm: Int, groundM: Double? = null, landM: Double? = null): PlaceLine {
         val p = point
         val held = if (p != null && p.name == null) held() else emptyList()
         val base = HorizonPlace.line(p, fix?.latitude, fix?.longitude, units, note, held)
+            .let { b -> if (p != null || landM == null) b else b.copy(text = b.text + ViewLocationPlaceLine.SEP + ViewLocationPlaceLine.landTo(landM, units)) } // T532: at the fix aloft too
         if (p == null || !base.moved) return base
         val vf = resolve(fix, groundM = groundM) ?: return base
         val asOf = if (flightsOn) io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.answeredAtMs(vf.lat, vf.lon, radiusNm) else null
         val offset = java.util.TimeZone.getDefault().getOffset(asOf ?: System.currentTimeMillis()).toLong()
-        return ViewLocationPlaceLine.line(vf, p, held, units, asOf, offset, io.github.jasondorjeshort.dystopo.app.ClockFormat.style()).copy(distanceM = base.distanceM)
+        return ViewLocationPlaceLine.line(vf, p, held, units, asOf, offset, io.github.jasondorjeshort.dystopo.app.ClockFormat.style(), landM).copy(distanceM = base.distanceM)
     }
 
     /** `GET /viewlocation` (ADR 0085 rule 9): the source, the height, the resolved fix, the layers off, the flights' centre and the mark. */
