@@ -142,7 +142,7 @@ object ReasonText {
 
     /**
      * The glance view's lines for what went wrong in the last minute at [nowElapsedMs], newest first: each fault of
-     * [record] ended within [RECENT_MS] (a gap still going is left out: the values' own lines say it), the late fixes
+     * [record] ended within [RECENT_MS] (a gap still going is left out: the values' own lines say it, and the GPS area for how long), the late fixes
      * as one line with their count; distances in [units].
      */
     fun recent(record: List<ReadoutFault>, nowElapsedMs: Long, units: ContourUnits): List<String> {
@@ -157,7 +157,10 @@ object ReasonText {
         return out.sortedByDescending { it.first }.map { it.second }
     }
 
-    /** One fault as a line ("GPS lost for 9 s, 40 s ago"), or null for a kind or cause with no words. */
+    /**
+     * One fault as a line ("GPS lost for 9 s, 40 s ago"), or null for a kind or cause with no words. T536: a gap is always
+     * one between two GPS fixes (the estimator records none for network fixes), so its words may name GPS.
+     */
     fun fault(f: ReadoutFault, nowElapsedMs: Long, units: ContourUnits): String? {
         val ago = span(nowElapsedMs - endedAt(f))
         return when (f.kind) {

@@ -110,6 +110,17 @@ class ViewLocationTest {
         assertEquals(3000.0, air.eyeM)
         assertTrue(air.aloft)
         assertEquals(Height.FromSource, resolve(ViewLocationSource.Here, down = true)!!.height)
+        // T532: a GPS altitude under the ground plus eye height stands at eye height, where the sweeps stand it
+        // (LookDown.heightAboveGround), so the flights' eye and the terrain's are one.
+        for (alt in listOf(560.0, 600.0, 601.0)) {
+            val low = resolve(ViewLocationSource.Here, ground = 600.0, f = fix.copy(altM = alt), flying = true)!!
+            assertTrue(low.clamped, "$alt")
+            assertNull(low.altM)
+            assertEquals(600.0 + LookDown.heightAboveGround(alt, 600.0), low.eyeM, 1e-9)
+            assertFalse(low.aloft)
+        }
+        assertFalse(air.clamped)
+        assertEquals(650.0, resolve(ViewLocationSource.Here, ground = 600.0, f = fix.copy(altM = 650.0), flying = true)!!.eyeM)
         // Without a ground, an altitude is still one (aloft by default); without a fix, nothing.
         assertTrue(resolve(ViewLocationSource.Here, f = fix.copy(altM = 3000.0), flying = true)!!.aloft)
         assertNull(resolve(ViewLocationSource.Here, f = null))

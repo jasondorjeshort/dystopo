@@ -51,7 +51,7 @@ class DimLatch {
 
 /**
  * T362: one thing that went wrong lately ([RecentFaults]), for the glance view (T363) and `GET /readout` › `readout.recent`.
- * [kind] is a code: [GAP] (no fix for [lengthMs], from [atElapsedMs]), [RESTART] (the position or the height started
+ * [kind] is a code: [GAP] (no GPS fix for [lengthMs], from [atElapsedMs]; T536: between two GPS fixes, whatever network fixes came), [RESTART] (the position or the height started
  * afresh, [cause] `jump`, `clock` or `activity`), [BAROMETER_SILENT] (no pressure sample for [lengthMs] at the time of a
  * fix), [LATE_FIX] (a fix not newer than the last, skipped). [ongoing]: still going at the read (a gap only). [detail]:
  * the jump's distance (m) or how far the clock went back (s).

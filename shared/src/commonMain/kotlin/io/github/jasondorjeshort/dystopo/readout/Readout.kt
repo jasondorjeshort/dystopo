@@ -562,6 +562,8 @@ class ReadoutEstimator(
 
     // T362: the dim on elapsed time, the height held across a clock going back, the jump's last position, the record.
     private val latch = DimLatch()
+    /** T536: the elapsed time of the last GPS-class fix ([FixKind.gpsClass]; not a network or passive one), null before one: [ReadoutFault.GAP] is between two of them. */
+    private var lastGpsElapsedMs: Long? = null
     private var held: HeldHeight? = null
     private var lastPos: Triple<Double, Double, Long>? = null
     /** The elapsed time of the latest input (fix or sample), for a restart's time. */
@@ -662,8 +664,12 @@ class ReadoutEstimator(
         bump("fixes")
         lastPos = Triple(fix.lat, fix.lon, fix.time)
         profileRestart = false
-        val interval = latch.onFix(elapsedMs, gapMs)
-        if (interval != null && interval > gapMs) faults.add(ReadoutFault(ReadoutFault.GAP, elapsedMs - interval, lengthMs = interval))
+        latch.onFix(elapsedMs, gapMs)
+        if (FixKind.of(fix.source, "readout").gpsClass) { // T536: a network fix neither ends a GPS gap nor makes one
+            val since = lastGpsElapsedMs?.let { elapsedMs - it }
+            if (since != null && since > gapMs) faults.add(ReadoutFault(ReadoutFault.GAP, elapsedMs - since, lengthMs = since))
+            lastGpsElapsedMs = elapsedMs
+        }
         val sampleMs = lastSampleMs
         if (baroAllowed && sampleMs != null && fix.time - sampleMs > ElevationFilter.BARO_FRESH_MS && silenceNotedFor != sampleMs) {
             silenceNotedFor = sampleMs
@@ -967,9 +973,9 @@ class ReadoutEstimator(
             climbWindowS = if (windowed) options.climbWindowS else null,
             climbFilledS = if (windowed) minOf(climbSpanS, options.climbWindowS.toDouble()) else null,
             pressure = pressure, accuracy = accuracy, fixAge = fixAge,
-            // T362: an ongoing gap is the record's last entry until the fix that ends it records it whole.
+            // T362: an ongoing gap is the record's last entry until the fix that ends it records it whole; T536: a GPS fix, whatever network fixes came.
             elapsedMs = elapsedNowMs, dimReason = dimReason, lastRestart = lastRestart,
-            recent = faults.at(elapsedNowMs, if (gap != null && sinceFixMs != null) ReadoutFault(ReadoutFault.GAP, elapsedNowMs - sinceFixMs, lengthMs = sinceFixMs, ongoing = true) else null))
+            recent = faults.at(elapsedNowMs, lastGpsElapsedMs?.takeIf { elapsedNowMs - it > gapMs }?.let { ReadoutFault(ReadoutFault.GAP, it, lengthMs = elapsedNowMs - it, ongoing = true) }))
     }
 
     /** Where the height comes from at [nowMs]: `barometer` (fused), `dem` (the DEM alone so far), `gnss+dem`, `gnss`. */

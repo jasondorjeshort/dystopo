@@ -7,8 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.BuildConfig
 import io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
@@ -50,7 +52,7 @@ object Updater {
     private const val POLL_MS = 30L * 60 * 1000
     private const val MAX_APK_BYTES = 300L shl 20
     private const val MAX_TEXT_BYTES = 4L shl 20
-    /** T247: a 5xx or a timeout is tried once more after this, quietly (GitHub's gateway timeouts last seconds). */
+    /** T247: a 5xx, a timeout or (T540) a cut connection is tried once more after this, quietly (GitHub's gateway timeouts last seconds). */
     const val RETRY_DELAY_MS = UpdateFailure.RETRY_DELAY_MS
 
     enum class Phase { IDLE, CHECKING, UP_TO_DATE, DOWNLOADING, READY, INSTALLING, INSTALLED, DECLINED, REFUSED, FAILED }
@@ -67,7 +69,7 @@ object Updater {
         val at: Long = 0,
         /** T247: why a [Phase.FAILED] check failed (its kind, status code and raw text; the row's Technical details). */
         val failure: UpdateFailure? = null,
-        /** T247: the attempts the last check made (2 when a 5xx or a timeout was tried again after [RETRY_DELAY_MS]). */
+        /** T247: the attempts the last check made (2 when a 5xx, a timeout or a cut connection was tried again after [RETRY_DELAY_MS]). */
         val attempts: Int = 0,
     ) {
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -199,7 +201,8 @@ object Updater {
      * Runs a check on the update thread. [manual]: "Check for updates" (shows a declined or refused version again).
      * T247: a failure says one sentence of its kind ([UpdateFailure]); a 5xx or a timeout is first tried once more after
      * [RETRY_DELAY_MS], the row still "Checking" meanwhile, and only a second failure is shown. The code and the raw
-     * text go to the log and the row's Technical details.
+     * text go to the log and the row's Technical details. T540: the APK's download is part of the attempt ([doCheck]), so
+     * a cut one is retried here too, once in all; the second attempt starts the file over ([receive]).
      */
     fun check(manual: Boolean): Future<State> = worker.submit<State> {
         checks.incrementAndGet()
@@ -528,13 +531,26 @@ object Updater {
     private fun download(url: String, part: File, size: Long, tag: String, name: String, manual: Boolean) {
         if (size > MAX_APK_BYTES) throw IOException("the APK is ${size shr 20} MB, over the ${MAX_APK_BYTES shr 20} MB limit")
         val c = connect(url, json = false)
-        var ok = false
         try {
             val total = c.contentLengthLong.takeIf { it > 0 } ?: size
+            set(State(Phase.DOWNLOADING, tag, name, null, "Downloading $name", 0, total, manual))
+            receive({ c.inputStream }, part, total) { state = state.copy(bytes = it) }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /**
+     * Writes a download's body into [part], from its first byte (nothing is resumed). A body that ends before [total] bytes
+     * (0: not known) is a cut one, an [EOFException] ([UpdateFailure.Kind.CUT]); on any failure [part] is deleted, so no half
+     * file is left for the checks or the installer. [progress]: the bytes so far, every 512 KB and at the end.
+     */
+    internal fun receive(open: () -> InputStream, part: File, total: Long, progress: (Long) -> Unit) {
+        var ok = false
+        try {
             var got = 0L
             var shown = 0L
-            set(State(Phase.DOWNLOADING, tag, name, null, "Downloading $name", 0, total, manual))
-            c.inputStream.use { input ->
+            open().use { input ->
                 part.outputStream().use { out ->
                     val buf = ByteArray(64 shl 10)
                     while (true) {
@@ -545,16 +561,16 @@ object Updater {
                         if (got > MAX_APK_BYTES) throw IOException("the download is over ${MAX_APK_BYTES shr 20} MB")
                         if (got - shown >= (512 shl 10)) {
                             shown = got
-                            state = state.copy(bytes = got)
+                            progress(got)
                         }
                     }
                 }
             }
-            if (total > 0 && got != total) throw IOException("the download stopped at $got of $total bytes")
-            state = state.copy(bytes = got)
+            if (total > 0 && got < total) throw EOFException("the download stopped at $got of $total bytes")
+            if (total > 0 && got > total) throw IOException("the download has $got bytes, not $total")
+            progress(got)
             ok = true
         } finally {
-            c.disconnect()
             if (!ok) part.delete()
         }
     }
@@ -583,15 +599,17 @@ data class UpdateFailure(val kind: Kind, val code: Int?, val detail: String) {
         SERVER("server"),
         /** No answer in time (connect or read). Tried once more. */
         TIMEOUT("timeout"),
-        /** No way to the server: no network, the name not found, the connection refused or reset. */
+        /** No way to the server: no network, the name not found, the connection refused. */
         NETWORK("network"),
+        /** T540: the connection was made and broke off: a body that ended early, a reset or a closed socket. Tried once more. */
+        CUT("cut"),
         /** An answer that is not a release list (or a `version.json`) we can read. */
         PARSE("parse"),
-        /** Anything else: a 4xx (the rate limit included), a refused redirect, an oversized answer, a cut download. */
+        /** Anything else: a 4xx (the rate limit included), a refused redirect, an oversized answer, a certificate not accepted. */
         OTHER("other"),
     }
 
-    val retryable: Boolean get() = kind == Kind.SERVER || kind == Kind.TIMEOUT
+    val retryable: Boolean get() = kind == Kind.SERVER || kind == Kind.TIMEOUT || kind == Kind.CUT
 
     /** What the Updates row says. */
     val sentence: String get() = sentence(kind)
@@ -612,12 +630,14 @@ data class UpdateFailure(val kind: Kind, val code: Int?, val detail: String) {
         const val RETRY_DELAY_MS = 60_000L
         const val SERVER_SENTENCE = "GitHub did not answer. Try again later."
         const val NETWORK_SENTENCE = "No connection."
+        const val CUT_SENTENCE = "The connection was cut. Try again later."
         const val PARSE_SENTENCE = "Could not read the release list."
         const val OTHER_SENTENCE = "The update check did not work. Try again later."
 
         fun sentence(kind: Kind): String = when (kind) {
             Kind.SERVER, Kind.TIMEOUT -> SERVER_SENTENCE
             Kind.NETWORK -> NETWORK_SENTENCE
+            Kind.CUT -> CUT_SENTENCE
             Kind.PARSE -> PARSE_SENTENCE
             Kind.OTHER -> OTHER_SENTENCE
         }
@@ -627,10 +647,24 @@ data class UpdateFailure(val kind: Kind, val code: Int?, val detail: String) {
             return when (e) {
                 is HttpStatus -> UpdateFailure(if (e.code in 500..599) Kind.SERVER else Kind.OTHER, e.code, detail)
                 is java.net.SocketTimeoutException -> UpdateFailure(Kind.TIMEOUT, null, "$detail (${e.javaClass.simpleName})")
-                is java.net.UnknownHostException, is java.net.ConnectException, is java.net.NoRouteToHostException,
-                is java.net.SocketException -> UpdateFailure(Kind.NETWORK, null, "$detail (${e.javaClass.simpleName})")
+                is java.net.UnknownHostException, is java.net.ConnectException, is java.net.NoRouteToHostException ->
+                    UpdateFailure(Kind.NETWORK, null, "$detail (${e.javaClass.simpleName})")
                 is IllegalArgumentException, is IllegalStateException, is ClassCastException -> UpdateFailure(Kind.PARSE, null, detail)
-                else -> UpdateFailure(Kind.OTHER, null, detail)
+                else -> if (cut(e)) UpdateFailure(Kind.CUT, null, "$detail (${e.javaClass.simpleName})") else UpdateFailure(Kind.OTHER, null, detail)
+            }
+        }
+
+        /**
+         * T540: whether [e], or what it wraps, is a connection that broke off, by the classes a pack's download calls a lost
+         * connection (`DownloadStatus.classify`), less those that say it was never made. Android's client throws a
+         * `ProtocolException` ("unexpected end of stream") for a short body, and an `IOException` around an `EOFException`
+         * when the answer never began. A failed TLS handshake (a certificate not accepted) is not a cut.
+         */
+        private fun cut(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(8).any { t ->
+            when (t) {
+                is java.net.ConnectException, is java.net.NoRouteToHostException -> false
+                is javax.net.ssl.SSLHandshakeException, is javax.net.ssl.SSLPeerUnverifiedException -> return false
+                else -> t is java.net.ProtocolException || t is EOFException || t is java.net.SocketException || t is javax.net.ssl.SSLException
             }
         }
 

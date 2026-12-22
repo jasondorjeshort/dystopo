@@ -144,7 +144,8 @@ data class FixIn(val lat: Double, val lon: Double, val altM: Double? = null, val
  * the place (null where no terrain is held). [inEffectM] the eye's height above sea level in effect (null while the ground
  * is unknown on the ground, or an [Height.AboveGround] waits for it). [eyeM] the eye for the sky layers ([inEffectM], else
  * sea level plus eye height: rule 1 of the amendment, "the line saying the height is unknown"). [aloft] 300 m or more
- * above the ground ([LookDown.aloft]). [clamped] an [Height.AboveSea] under the ground stood at eye height; [waits] an
+ * above the ground ([LookDown.aloft]). [clamped] an [Height.AboveSea] or (T532) a [Height.FromSource]
+ * altitude under the ground stood at eye height; [waits] an
  * [Height.AboveGround] with no ground known. [summit] the summit rule the views sweep under (a chosen point on the ground).
  * [asOfMs] a moving source's own position time; null for `Here` and `At` (rule 2).
  */
@@ -194,7 +195,11 @@ object ViewLocationResolver {
         // The altitude the views sweep from (null: on the ground at eye height).
         val altM: Double? = when (h) {
             Height.Ground -> null
-            Height.FromSource -> if (at != null) at.point.altM else fix?.altM
+            // T532: an altitude under the ground plus eye height (a GPS error, the geoid) stands at eye height, as the sweeps
+            // do (LookDown.heightAboveGround), so the flights' eye and the terrain's agree.
+            Height.FromSource -> (if (at != null) at.point.altM else fix?.altM).let { a ->
+                if (a != null && ground != null && a < ground + EYE) { clamped = true; null } else a
+            }
             is Height.AboveGround -> if (ground == null) { waits = true; null } else ground + maxOf(h.m, EYE).also { clamped = h.m < EYE }
             is Height.AboveSea -> if (ground != null && h.m < ground + EYE) { clamped = true; null } else h.m
         }

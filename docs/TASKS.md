@@ -145,6 +145,7 @@ plus eye height (`ViewLocationResolver`), with a test.
 ```
 {"checks":[{"name":"height-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*PanoramaHeightSweepTest*","--tests","*LookDownTest*","--tests","*PanoramaSceneTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (ee71934d), MERGE WITH NOTES. Follow-ups: reading the coarse far window first would show land at a new place in about 2 s instead of 3 to 30 (it changes ADR 0085's cap); no hysteresis at 300 m above the ground, so GPS height noise there can flip the reach (the Horizon view has the same rule); a features step for the ended read (a cold point, then a height: `pacing.left` at least 1); read, not seen: on a slow connection in cruise every new place may stay capped while a whole older one is not kept; the Horizon view may wait behind a replaced place the same way; the water's cost at height is not timed on a phone; T499's rest (Overhead, the sun line in the Panorama and List).
 
 ### T533. P2b: the height control and `FL` parsing (with T499's sun line)
 **Goal:** spec §2: Ground (default), Above ground, Above sea level, In the air (`AboveGround` 3,000 m draft default); `FL<nnn>`
@@ -153,6 +154,8 @@ T499's follow-up: SunSection (`SkyViewSections.kt:215`) stops saying "Now below 
 it: the line follows the drawn horizon's altitude at the sun's bearing, not the astronomical one [C2, C14]. (`POST /horizon?sunAt=` is
 documented already, T499: `HorizonRoutes.kt` KDoc and `android-debug-routes.md` [S7].)
 The line's text is built in `app/horizon/HorizonText.kt:76-78` (`altDeg < -0.5`), not in `SkyViewSections.kt`.
+From T532: the Panorama's and the List's help say "your view range"; from 300 m above the ground it is 200 km of land and
+names to 120 km (`PanoramaScreen.kt:432`, `SkyListScreen.kt:307`, that line only): one sentence each, true at both heights.
 **Owns:** `HorizonScreen.kt` (the control), `SkyViewSections.kt`, `SkyViewParts.kt` (the height line), `HorizonText.kt` and
 its test (the sun line), `PanoramaScreen.kt` (the control), `ViewLocationHolder.kt` (the height), `HorizonData.kt` (`waterFor` `:549` and
 `flightsFor` follow the view's height) [S7], a new pure parser in
@@ -183,6 +186,7 @@ idea file. **Checks:** (both classes NEW)
 ```
 {"checks":[{"name":"skyplot-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*SkyPlotCountTest*","--tests","*SkyPlotLabelOverlapTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (891dc017), MERGE WITH NOTES. Follow-ups: the plate over the marks could move to the emptiest sector (the owner may adjust); a satellite's number still avoids labels only, not other marks (24 on the pentagon by 11, 194 under square 8); `peaks-online` red once with all 111 tiles from the cache.
 
 ### T536. A network position ends a GPS gap every 20 s (idea 2026-12-13)
 **Goal:** the idea's Plan (its "ReadoutTest" is no class: the cases go in `ReadoutNetworkGapTest`, NEW). **Owns:**
@@ -193,16 +197,18 @@ idea file. **Checks:** (both classes NEW)
 ```
 {"checks":[{"name":"gap-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*ReadoutNetworkGapTest*","--tests","*PositionRuleTest*","--tests","*ReadoutReasonsTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
-**Status:** merged 2026-12-21 (891dc017), MERGE WITH NOTES. Follow-ups: the plate over the marks could move to the emptiest sector (the owner may adjust); a satellite's number still avoids labels only, not other marks (24 on the pentagon by 11, 194 under square 8); `peaks-online` red once with all 111 tiles from the cache.
+**Status:** merged 2026-12-22 (cff67c84), MERGE WITH NOTES. Follow-ups: the readout bar's caption still says "fix age" for a network fix (`StripText.kt`); "late GPS fix skipped" could name GPS for a late network fix (read in the code, not seen); the glance view on its side and in the night style was not looked at.
 
 ### T537. A long press on the readout bar does nothing (idea 2026-12-03)
 **Goal, Owns, Done when:** the idea's Plan (`ReadoutStrip.kt:372`; its `GlanceView.kt` label, before T536 in lane B);
 Sonnet-class implementer; deletes the idea file.
 **Checks:** none.
+**Status:** merged 2026-12-21 (3c6dd2aa), MERGE WITH NOTES. Follow-ups: a long press in the bar's padding strip (about 6 dp at each side) still reaches the map; moving `pointerInput` before `.padding` in `ReadoutStrip.kt` would cover it, if the owner wants the edge to do nothing too.
 
 ### T538. The trip card header runs under the top row at font 2 (idea 2026-12-13)
 **Goal, Owns, Done when:** the idea's Plan (`app/trips/TripControls.kt`, reads `MapInsets`; `tools/a11y-baseline.json` its
 two entries); `trip-offer` at 1.0 and 2.0; deletes the idea file. **Checks:** none.
+**Status:** merged 2026-12-22 (6f6e4f5e), MERGE WITH NOTES. Follow-ups: at 2.0 the trip's end marker can sit partly under the Waypoint chip after the fit; the card over the activity picker or the recording panel at 2.0 was not tried, and the comment in `TripControls.kt` names the Tracks list instead of them; a possible flicker in a narrow window when the cap falls back to the top row and the chips hide (read, not seen).
 
 ### T539. Flights crowd the map near a busy airport (idea 2026-12-02)
 **Goal:** the idea's Plan, without the readout "?" (that read is T536's area; T539 records it as a finding if seen) [C12].
@@ -213,7 +219,6 @@ order in its file (named in the report; not `MapMarks.kt`), the rule's test; del
 ```
 {"checks":[{"name":"crowd-rule","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftCrowdRuleTest*","--tests","*AircraftTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
-**Status:** merged 2026-12-21 (3c6dd2aa), MERGE WITH NOTES. Follow-ups: a long press in the bar's padding strip (about 6 dp at each side) still reaches the map; moving `pointerInput` before `.padding` in `ReadoutStrip.kt` would cover it, if the owner wants the edge to do nothing too.
 
 ### T540. A cut update download is retried (T511's follow-up)
 **Goal:** a cut download (`ProtocolException`, `EOFException`, the connection-class errors `DownloadStatus.kt:94` lists)
@@ -226,6 +231,7 @@ succeeds and reports one retry; a test that a 4xx is still not retried; the sent
 ```
 {"checks":[{"name":"update-retry","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*UpdateFailureTest*","--tests","*UpdaterColdStartTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (1fa9b445), MERGE WITH NOTES. Follow-ups: the exception classes Android's HTTP client throws for a cut were not seen on a device; a reset inside the TLS handshake still reads as OTHER, not retried; `check()`'s KDoc in `Updater.kt` names only a 5xx or a timeout before the added sentence; a cut download is fetched again from byte 0, possibly on mobile data.
 
 ### T541. A route fit in landscape honours the card's side (T518's follow-up)
 **Goal:** `FitPadding` (`app/MapInsets.kt:80`) takes the card's side in landscape, not the top chrome only [C12]; T510's
@@ -365,6 +371,9 @@ with `POST /areas/fixture/graph-stale?id=<area>` on a public area (`rainier-park
 graph once it is ready, without a second ask (`last.ends[].layer` `area`); the heap figures before and after the fix;
 `features-routes` `route-build-notified` green; `./gradlew check` green. The API 31 behaviour is reasoned from the code and
 the platform docs if no API 31 image is installed; a phone test entry in `docs/operator/` for the owner.
+**Amended** (the coordinator, 2026-12-22): the 10 s is judged as displayed to notification, at most 5 s, the total recorded and red over 30 s: at 10.4 to 19.8 s
+in all, the app's own part was 1.2 to 3.9 s and the rest the debug build's cold start on a loaded PC, which the `startup` part judges. Widened by the fix rounds:
+pack graphs build under the notification too, a re-plan leaves a running navigation alone, and the `features-routes` ceiling.
 **Checks:** none.
 **Verifier:** a runner with `-Mapped -SweepParts features-routes`; then a judge.
 
@@ -395,6 +404,19 @@ departure row in ADR 0038 and a carry-back), `docs/reference/devtool-commands.md
 **Done when:** a run with the PC otherwise idle is green, lists the same case ids as the unsplit run, and takes under half its
 time; at most four parts at once.
 **Checks:** none (the timing needs an idle PC; the runner's `check` covers the rest).
+**Status:** merged 2026-12-22 (31fbf117), MERGE WITH NOTES. Follow-ups: a left-out case whose id is a digit prefix of another's is not missed (T562); the idle-PC figure at the wave's close; the carry-back to Hatchery (ADR 0038's row, "to send"); a template repository for the PV, GW and PJ cases would save about 11 git starts each (base-owned; for the carry-back).
+
+### T562. Small faults in the test and log tools [coordinator, 2026-12-22]
+**Goal:** (1) `run-tool-tests.py`'s check of the hook parts misses a left-out case whose id is a digit prefix of another's
+(GO19 of GO190; T561's judge reproduced it): compare whole ids, family ids (GW20a) still matching. (2) `merge-log.py`
+looks for `**Done when:**` past the task's own section, so a task written "**Goal, Owns, Done when:**" got its Status line
+under the next task (T535, T537): stay inside the section, end at the next heading, and keep `## Unreleased` after a cut.
+(3) Hook case AM08's one second reads 1034 ms on a loaded PC (357 ms alone): measure against a node start taken in the
+same run, or a limit that a loaded PC holds, still red for a slow parse. (4) `ShareListenerTest` line 278 was red once
+under load (expected 1, was 0; T561): the cause named, the product or the test fixed.
+**Owns:** `tools/run-tool-tests.py`, `tools/merge-log.py`, their tests, AM08 in `.claude/hooks/test-hooks.js` (a base file:
+ADR 0038's row), `ShareListenerTest` and the listener only if it is the cause.
+**Done when:** a test per fault, red before its fix; (4) with evidence. **Checks:** none (the runner's `check` covers them).
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the
