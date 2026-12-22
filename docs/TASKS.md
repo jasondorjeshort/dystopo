@@ -396,6 +396,19 @@ departure row in ADR 0038 and a carry-back), `docs/reference/devtool-commands.md
 **Done when:** a run with the PC otherwise idle is green, lists the same case ids as the unsplit run, and takes under half its
 time; at most four parts at once.
 **Checks:** none (the timing needs an idle PC; the runner's `check` covers the rest).
+**Status:** merged 2026-12-22 (31fbf117), MERGE WITH NOTES. Follow-ups: a left-out case whose id is a digit prefix of another's is not missed (T562); the idle-PC figure at the wave's close; the carry-back to Hatchery (ADR 0038's row, "to send"); a template repository for the PV, GW and PJ cases would save about 11 git starts each (base-owned; for the carry-back).
+
+### T562. Small faults in the test and log tools [coordinator, 2026-12-22]
+**Goal:** (1) `run-tool-tests.py`'s check of the hook parts misses a left-out case whose id is a digit prefix of another's
+(GO19 of GO190; T561's judge reproduced it): compare whole ids, family ids (GW20a) still matching. (2) `merge-log.py`
+looks for `**Done when:**` past the task's own section, so a task written "**Goal, Owns, Done when:**" got its Status line
+under the next task (T535, T537): stay inside the section, end at the next heading, and keep `## Unreleased` after a cut.
+(3) Hook case AM08's one second reads 1034 ms on a loaded PC (357 ms alone): measure against a node start taken in the
+same run, or a limit that a loaded PC holds, still red for a slow parse. (4) `ShareListenerTest` line 278 was red once
+under load (expected 1, was 0; T561): the cause named, the product or the test fixed.
+**Owns:** `tools/run-tool-tests.py`, `tools/merge-log.py`, their tests, AM08 in `.claude/hooks/test-hooks.js` (a base file:
+ADR 0038's row), `ShareListenerTest` and the listener only if it is the cause.
+**Done when:** a test per fault, red before its fix; (4) with evidence. **Checks:** none (the runner's `check` covers them).
 
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the
