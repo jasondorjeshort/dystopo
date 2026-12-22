@@ -537,6 +537,9 @@ object LiveReadout {
     @Volatile var lastFix: LocationFix? = null
         private set
 
+    /** T536: [lastFix], whose age the fix-age entry shows, is a network or passive one, not GPS. */
+    val lastFixFromNetwork: Boolean get() = lastFix?.let { !io.github.jasondorjeshort.dystopo.readout.FixKind.of(it.source, "readout").gpsClass } ?: false
+
     /** T384: when [lastFix] came (elapsed realtime), for its age in the glance view's position line. */
     @Volatile var lastFixAt = 0L
         private set
