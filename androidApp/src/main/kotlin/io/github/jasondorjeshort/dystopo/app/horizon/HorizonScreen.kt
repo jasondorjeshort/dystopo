@@ -214,9 +214,23 @@ object HorizonUi {
     fun markOpened(v: io.github.jasondorjeshort.dystopo.horizon.SkyView, ms: Long) {
         openedMs = ms
         frames.clear()
-        val afresh = SkyOpening.opened(v, ms)
-        if (v == io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON) shown = null
-        else if (afresh) io.github.jasondorjeshort.dystopo.app.panorama.PanoramaData.opened()
+        SkyOpening.opened(v, ms)
+    }
+
+    /** T534: how often a sky view was opened again in place ([openedAgain]): the views read it, so they draw at once. */
+    var openings by objectStateOf(0)
+        private set
+
+    /**
+     * T534: the app came back with a sky view open, or the views went to another place (`ViewLocationHolder`): as an opening,
+     * the last place's land, names and water stand in no more, and the first frames count from here. Main thread.
+     */
+    fun openedAgain() {
+        val ms = android.os.SystemClock.elapsedRealtime()
+        openedMs = ms
+        frames.clear()
+        SkyOpening.afresh(ms)
+        openings++
     }
 
     /** T408: whether the view looks down now ([LookDown.down]: the activity, picked or remembered, and [lookOverride]). */
@@ -248,7 +262,7 @@ object HorizonUi {
     /**
      * T415: the horizon to draw and its peaks ([wantPeaks]: the Peaks layer on). A new horizon followed from the fix is
      * drawn once its peaks are read, so the skyline, the names and the list change in one frame; meanwhile the last one
-     * and its names stay up (T534: not across an opening, [markOpened]). A chosen point's, the first one, or one without a profile is drawn as it comes.
+     * and its names stay up (T534: not across an opening, [SkyOpening]). A chosen point's, the first one, or one without a profile is drawn as it comes.
      */
     fun settle(fresh: Gnss.HorizonState?, wantPeaks: Boolean): Pair<Gnss.HorizonState?, HorizonData.Peaks?> {
         if (fresh == null) {
@@ -257,7 +271,7 @@ object HorizonUi {
         }
         val freshPeaks = if (wantPeaks) HorizonData.peaksFor(fresh) else null
         val s = shown
-        if (!wantPeaks || freshPeaks != null || s == null || s === fresh || fresh.profile == null || !fresh.follow || !s.follow || s.aloft != fresh.aloft) {
+        if (!wantPeaks || freshPeaks != null || s == null || s === fresh || !SkyOpening.drew(s) || fresh.profile == null || !fresh.follow || !s.follow || s.aloft != fresh.aloft) {
             shown = fresh
             return fresh to freshPeaks
         }
@@ -276,7 +290,7 @@ object HorizonUi {
 
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before a debug route's thread reads it (T226). */
     fun prepare() {
-        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs; namesLanded
+        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs; namesLanded; openings
         ViewLocationHolder.prepare() // T510
     }
 
@@ -390,6 +404,7 @@ object HorizonUi {
 fun HorizonScreen() {
     if (!HorizonUi.open || HorizonUi.view != io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON) return // T326: the Panorama hosts the same pane
     @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+    @Suppress("UNUSED_VARIABLE") val again = HorizonUi.openings // T534
     // T312: the Flights layer and its button only while Flight tracking (T311's setting) is on.
     val tracking = AppSettings.AIRCRAFT.value
     // T317: at a chosen point the Satellites and Flights layers do not draw (the phone's own sky), their settings untouched.

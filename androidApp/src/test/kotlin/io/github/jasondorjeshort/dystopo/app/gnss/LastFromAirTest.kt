@@ -73,6 +73,13 @@ class LastFromAirTest {
         assertEquals(1_000L, h.usedMs, "not used")
     }
 
+    /** Read again where it stands (a map opened): its own land stays, whenever it was drawn. */
+    @Test
+    fun thePlacesOwnLandStandsInAcrossAnOpening() {
+        val h = horizon(46.0, -121.0, 1_000L)
+        assertSame(h, lastFromAir(listOf(h), north(0.05), 4_000L, sinceMs = 4_000L))
+    }
+
     /** Drawn since the opening it stands in as the phone moves, and each use keeps it. */
     @Test
     fun drawnSinceTheOpeningItStandsInWhileThePhoneMoves() {

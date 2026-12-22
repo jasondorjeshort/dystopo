@@ -340,6 +340,9 @@ object Gnss {
     /** The fix the summary describes (accuracy, age, height, speed, course): as [position]. */
     fun fix(): Location? = position()
 
+    /** T534: when the position's fix was taken (`elapsedRealtime`, ms), or null without one or its time. */
+    fun fixMs(): Long? = io.github.jasondorjeshort.dystopo.app.Position.location()?.elapsedRealtimeNanos?.takeIf { it > 0 }?.let { it / 1_000_000 }
+
     /** T408: whether the readout's activity is Flying (the pacing's interval and the stand-in's reach). */
     private fun flying(): Boolean = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
 
@@ -439,6 +442,8 @@ object Gnss {
     fun horizonAt(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule? = null, altM: Double? = null, follow: Boolean = false): HorizonState? {
         val now = TerrainRead.epoch()
         val rangeM = groundRangeM()
+        // T534: back in the app the fix may be the one from before leaving: what is drawn there does not count as drawn since.
+        val counts = !follow || io.github.jasondorjeshort.dystopo.app.horizon.SkyOpening.fixCounts(fixMs(), io.github.jasondorjeshort.dystopo.app.horizon.SkyOpening.horizonMs)
         synchronized(horizons) {
             horizons.removeAll { it.stale(now) } // T340: no "none" or partial answer kept past a map opening or closing or the network returning
             horizons.removeAll { !it.aloft && it.profile != null && it.profile.rangeM != rangeM } // T430: the view range changed
@@ -447,12 +452,12 @@ object Gnss {
                 val h = horizons.removeAt(i)
                 horizons.add(0, h)
                 h.usedMs = SystemClock.elapsedRealtime()
-                h.seenMs = h.usedMs
+                if (counts) h.seenMs = h.usedMs
                 if (follow) thresholdM = h.moveThresholdM(true)
                 return h
             }
         }
-        ask(Ask(lat, lon, summit, altM, follow))
+        ask(Ask(lat, lon, summit, altM, follow, if (counts) SystemClock.elapsedRealtime() else 0L))
         // T415: a view following the fix keeps the last horizon it followed until the next is swept (never cleared). T534: one
         // it followed since it was opened; opened again after a move it has none until its own place is swept.
         if (follow) standIn(lat, lon, summit, altM)?.let { standIns.incrementAndGet(); return it }
@@ -478,10 +483,10 @@ object Gnss {
     // ---- T415: the pacing ----
 
     /** A sweep asked for: the latest wins. */
-    private class Ask(val lat: Double, val lon: Double, val summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, val altM: Double?, val follow: Boolean) {
-        /** T534: when it was asked. */
-        val atMs = SystemClock.elapsedRealtime()
-
+    private class Ask(val lat: Double, val lon: Double, val summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, val altM: Double?, val follow: Boolean,
+        /** T534: when it was asked, 0 for a fix from before the view's opening ([HorizonState.seenMs]). */
+        val atMs: Long,
+    ) {
         fun same(o: Ask): Boolean = summit == o.summit && follow == o.follow && altM == o.altM && TrackStats.distanceM(lat, lon, o.lat, o.lon) < 1.0
     }
 
@@ -734,10 +739,15 @@ object Gnss {
     private fun r1(v: Double) = Math.round(v * 10) / 10.0
 }
 
-/** T534: whether this may stand in at [lat], [lon]: under the same rule, asked for or drawn since [sinceMs] (the view's opening), within [SweepPacing.standsIn]'s limits. */
-private fun Gnss.HorizonState.mayStandIn(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, air: Boolean, nowMs: Long, sinceMs: Long): Boolean =
-    profile != null && this.summit == summit && seenMs >= sinceMs &&
-        SweepPacing.standsIn(nowMs - usedMs, TrackStats.distanceM(this.lat, this.lon, lat, lon), air)
+/**
+ * T534: whether this may stand in at [lat], [lon]: under the same rule, within [SweepPacing.standsIn]'s limits, and asked for or
+ * drawn since [sinceMs] (the view's opening) or this place's own (read again for a map opened or closed).
+ */
+private fun Gnss.HorizonState.mayStandIn(lat: Double, lon: Double, summit: io.github.jasondorjeshort.dystopo.dem.SummitRule?, air: Boolean, nowMs: Long, sinceMs: Long): Boolean {
+    val awayM = TrackStats.distanceM(this.lat, this.lon, lat, lon)
+    return profile != null && this.summit == summit && SweepPacing.standsIn(nowMs - usedMs, awayM, air) &&
+        (seenMs >= sinceMs || awayM < moveThresholdM(true))
+}
 
 private fun Gnss.HorizonState.used(nowMs: Long) {
     usedMs = nowMs

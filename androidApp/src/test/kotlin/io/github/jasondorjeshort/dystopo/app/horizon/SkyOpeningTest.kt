@@ -4,10 +4,12 @@ import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.app.panorama.PanoramaData
 import io.github.jasondorjeshort.dystopo.app.panorama.standsAt
 import io.github.jasondorjeshort.dystopo.dem.HorizonProfile
+import io.github.jasondorjeshort.dystopo.horizon.HorizonPoint
 import io.github.jasondorjeshort.dystopo.horizon.SkyView
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -43,6 +45,7 @@ class SkyOpeningTest {
         hold("before", null)
         hold("peaksPending", null)
         SkyOpening.closed()
+        SkyOpening.afresh(0L)
         HorizonUi.markOpened(SkyView.HORIZON, 0L)
     }
 
@@ -84,13 +87,51 @@ class SkyOpeningTest {
 
     @Test
     fun thePanoramaAndTheListGoOnFollowingOnePlace() {
-        assertTrue(SkyOpening.opened(SkyView.PANORAMA, 1L), "from the map")
-        assertFalse(SkyOpening.opened(SkyView.LIST, 2L), "the List over the Panorama's place")
-        assertFalse(SkyOpening.opened(SkyView.PANORAMA, 3L), "and back")
-        SkyOpening.opened(SkyView.HORIZON, 4L)
-        assertTrue(SkyOpening.opened(SkyView.PANORAMA, 5L), "from the Horizon view")
+        fun since(v: SkyView, ms: Long): Long { SkyOpening.opened(v, ms); return SkyOpening.panoramaMs }
         SkyOpening.closed()
-        assertTrue(SkyOpening.opened(SkyView.LIST, 6L), "from the map")
+        assertEquals(1L, since(SkyView.PANORAMA, 1L), "from the map")
+        assertEquals(1L, since(SkyView.LIST, 2L), "the List over the Panorama's place")
+        assertEquals(1L, since(SkyView.PANORAMA, 3L), "and back")
+        since(SkyView.HORIZON, 4L)
+        assertEquals(4L, SkyOpening.horizonMs)
+        assertEquals(5L, since(SkyView.PANORAMA, 5L), "from the Horizon view")
+        SkyOpening.closed()
+        assertEquals(6L, since(SkyView.LIST, 6L), "from the map")
+    }
+
+    /** The app brought back, a place chosen, "Back to here": with no new composition, what was drawn before stands in no more. */
+    @Test
+    fun openedAgainInPlaceNothingDrawnBeforeStandsIn() {
+        val old = horizon(1_000L, aloft = true)
+        val fresh = horizon(5_000L, aloft = true)
+        hold("peaks", peaksOf(old))
+        hold("peaksPending", fresh)
+        HorizonUi.settle(old, true)
+        SkyOpening.afresh(4_000L)
+        assertFalse(SkyOpening.drew(old), "the horizon")
+        assertNull(HorizonData.peaksFor(fresh), "its names")
+        assertFalse(HorizonData.rimStands(peaksOf(old), true, peaksOf(fresh), true), "its names laid out")
+        assertSame(fresh, HorizonUi.settle(fresh, true).first, "its skyline")
+        assertEquals(4_000L, SkyOpening.panoramaMs, "the Panorama's place")
+    }
+
+    @Test
+    fun anotherPlaceIsAnOpeningAndAnotherHeightIsNot() {
+        val a = HorizonPoint(46.8, -121.7)
+        assertTrue(SkyOpening.elsewhere(null, a), "chosen")
+        assertTrue(SkyOpening.elsewhere(a, null), "Back to here")
+        assertTrue(SkyOpening.elsewhere(a, HorizonPoint(46.9, -121.7)), "a peak's View from here")
+        assertFalse(SkyOpening.elsewhere(a, a.copy(altM = 5_000.0)))
+        assertFalse(SkyOpening.elsewhere(null, null))
+    }
+
+    /** Back in the app the first fix is the one from before leaving: drawn there is not drawn since the opening. */
+    @Test
+    fun aFixFromBeforeLeavingDoesNotCount() {
+        assertFalse(SkyOpening.fixCounts(100_000L, 160_000L), "a minute before")
+        assertTrue(SkyOpening.fixCounts(159_000L, 160_000L), "a second before, as from the map")
+        assertTrue(SkyOpening.fixCounts(161_000L, 160_000L), "after")
+        assertTrue(SkyOpening.fixCounts(null, 160_000L), "at a chosen place")
     }
 
     /** Before its land is swept a place answers within 100 m; at another height not at all. */

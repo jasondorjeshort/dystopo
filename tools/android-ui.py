@@ -15587,7 +15587,8 @@ def sky_first_second_step(dev, args):
     of SFS_CASES: the view open at Paradise until its land is swept there, left for the map, the fix moved, the view opened
     again (or opened again first and moved while open): `firstFrames` of GET /horizon or /panorama says how far away the land each frame draws was swept (`fromM`) and its
     water (`waterSpans`), and the same of its names (`namesFromM`); a frame `sky-first-second-<label>` as soon as it is up. Another place's land, names or water after an
-    opening fails the step, as does an open view that blanks (`first_second_faults`); then its own land must come. Then T533's note: at Mount Rainier's summit at FL350, the font changed to 2.0 before the view
+    opening fails the step, as does an open view that blanks (`first_second_faults`); then its own land must come. The same after "Back to here" from a chosen place in the air
+    (`back-here`) and after the app was left for the home screen and brought back (`return`). Then T533's note: at Mount Rainier's summit at FL350, the font changed to 2.0 before the view
     ever swept there, the line under the height field says the height above the ground there, as GET /viewlocation does (`sky-first-second-height`). Always after: the
     font, the settings, the look and the tracking back, the place let go."""
     t0 = time.time()
@@ -15638,8 +15639,7 @@ def sky_first_second_step(dev, args):
                 continue
             time.sleep(3)  # its names and its water
             srv.call("POST", "/horizon/switch?to=map", timeout=60)
-            if not moved_open:
-                fix(to, alt)
+            fix(PARADISE if moved_open else to, alt)
             time.sleep(1)
             srv.call("POST", f"/horizon/switch?to={view}", timeout=60)
             if moved_open:
@@ -15653,6 +15653,35 @@ def sky_first_second_step(dev, args):
             if to != SFS_BEYOND and not settled(view, to):  # St. Helens is outside the Rainier pack
                 errors.append(f"{label}: its own land not swept in 300 s")
             srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        # Two more openings, the view on screen all along. "Back to here": from a chosen place in the air, the fix 15 km off.
+        def again(label):
+            time.sleep(3)
+            _, j = _get_again(srv, "/horizon")
+            ff = ((j or {}).get("drawn") or {}).get("firstFrames") or []
+            out[label] = first_second_brief(ff)
+            errors.extend(first_second_faults(label, "horizon", ff))
+
+        fix(SFS_NEAR, 5000)
+        srv.call("POST", f"/horizon/ui?lat={SFS_FAR[0]}&lon={SFS_FAR[1]}&altM=5000&down=1", timeout=60)
+        _, j = _get_again(srv, "/horizon?wait=60000", timeout=180)
+        if not (j or {}).get("horizon"):
+            errors.append("back-here: no land swept at the chosen place")
+        time.sleep(2)
+        srv.call("POST", "/horizon/ui?back=1", timeout=60)
+        again("back-here")
+        # The app left for the home screen with the view open, the fix moved, the app brought back.
+        srv.call("POST", "/horizon?down=0")
+        fix(PARADISE, None)
+        if not settled("horizon", PARADISE):
+            errors.append("return: no land swept at Paradise in 300 s")
+        dev.shell("input", "keyevent", "KEYCODE_HOME")
+        stopped = time.time() + 20
+        while time.time() < stopped and ((srv.call("GET", "/debug/cpu")[1] or {}).get("foreground") or {}).get("started") is not False:
+            time.sleep(1)
+        fix(SFS_NEAR, None)
+        dev.shell("am", "start", "-W", "-n", debug.activity(pkg), timeout=60)
+        again("return")
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
         # T533's note: the control first drawn with no ground known here, then the sweep's.
         # The fix where no ground was read: neither place's is held.
         srv.call("POST", "/horizon?down=auto")

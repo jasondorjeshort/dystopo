@@ -172,6 +172,7 @@ fun PanoramaScreen() {
     if (!HorizonUi.open || HorizonUi.view != SkyView.PANORAMA) return
     remember { android.os.SystemClock.elapsedRealtime().also { HorizonUi.markOpened(SkyView.PANORAMA, it) } } // T534: the first frames, as the Horizon view's
     @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+    @Suppress("UNUSED_VARIABLE") val again = HorizonUi.openings // T534
     @Suppress("UNUSED_VARIABLE") val data = PanoramaData.revision
     val tracking = AppSettings.AIRCRAFT.value
     val point = HorizonUi.point

@@ -607,7 +607,9 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
   down the land disc, the Panorama its "Reading the terrain..." line. Not moved, its land is there at once. A stand-in is only
   what was asked for or drawn since the opening (`app/horizon/SkyOpening.kt`: the horizon, `HorizonUi.settle`'s last skyline, the
   names from the air and the last names laid out; the Panorama and the List, one place between them, drop the fix's old place in
-  `PanoramaData.requestFix`). While the view stays open and the phone moves, the stand-in holds: on the ground within 5 km and
+  `PanoramaData.requestFix`). The app brought back with a sky view open, a place chosen and "Back to here" are openings too
+  (`HorizonUi.openedAgain`); land drawn at a fix over 10 s older than the opening is not drawn since it (back in the app the
+  first fix is the one from before leaving). While the view stays open and the phone moves, the stand-in holds: on the ground within 5 km and
   2 minutes, at an altitude (a chosen point's too) within 50 km and 2 minutes since its last use (`SweepPacing.standsIn`, for
   `Gnss.standIn` and `lastFromAir` alike; before T534 the air's last fallback had no limit). An open view asks each second, which renews the 2 minutes; at 250 m/s
   it keeps a stand-in while a sweep takes under about 100 s (two sweeps' way within 50 km). `drawn.firstFrames` (`GET /panorama` `firstFrames`) says it: `fromM`, how far from the

@@ -65,7 +65,9 @@ object ViewLocationHolder {
     fun set(p: HorizonPoint, via: ViewVia) {
         val fix = Gnss.position()
         val same = via == ViewVia.KEPT && p == point // T533
+        val from = point
         source = ViewLocationRule.chosen(p, via, fix?.latitude, fix?.longitude)
+        if (SkyOpening.elsewhere(from, point)) HorizonUi.openedAgain() // T534: the last place's land never stands in at this one
         if (!same || source !is ViewLocationSource.At) {
             height = null // T531: a new place starts at its source's default height
             flightLevel = null // T533
@@ -78,7 +80,9 @@ object ViewLocationHolder {
     fun release(event: ViewEvent) {
         val next = ViewLocationRule.after(source, event)
         if (next == source) return
+        val from = point
         source = next
+        if (SkyOpening.elsewhere(from, point)) HorizonUi.openedAgain() // T534: nor the chosen place's at the phone's position
         height = null
         flightLevel = null // T533
         changed("release:${event.name.lowercase()}")

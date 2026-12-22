@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.app.horizon.HorizonData
+import io.github.jasondorjeshort.dystopo.app.horizon.SkyOpening
 import io.github.jasondorjeshort.dystopo.app.gnss.GnssText
 import io.github.jasondorjeshort.dystopo.app.terrain.TerrainRead
 import io.github.jasondorjeshort.dystopo.dem.ElevationGrid
@@ -281,13 +282,8 @@ object PanoramaData {
         return n
     }
 
-    /** T534: the Panorama or the List was opened and the fix's place not asked for since. Main thread. */
-    private var reopened = false
-
-    /** T534: the Panorama or the List came on screen (not one from the other): the fix's place is followed afresh. Main thread. */
-    fun opened() {
-        reopened = true
-    }
+    /** T534: the opening ([SkyOpening.panoramaMs]) since which the fix's place is followed. Main thread. */
+    private var followedMs = 0L
 
     /** T415: the fix's place last drawn (it stays until the next is complete). */
     @Volatile var shownFix: Place? = null
@@ -325,8 +321,10 @@ object PanoramaData {
     private fun requestFix(lat: Double, lon: Double, rangeM: Double, steps: List<Double>, altM: Double?): Place {
         val t = SystemClock.elapsedRealtime()
         // T534: opened again after a move, the last place neither stands in nor is read on: the plot waits for this one.
-        if (reopened) {
-            reopened = false
+        // Until a fix as new as the opening comes (back in the app the first is the one from before leaving) it is asked again.
+        val openedMs = SkyOpening.panoramaMs
+        if (followedMs != openedMs) {
+            if (SkyOpening.fixCounts(Gnss.fixMs(), openedMs)) followedMs = openedMs
             places.removeAll { it.isFix && !it.standsAt(lat, lon, altM) }
         }
         var shown = shownFix?.takeIf { it.rangeM == rangeM && places.contains(it) }
