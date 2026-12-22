@@ -11250,7 +11250,7 @@ def background_work_step(dev, args):
 # scale bar, the route card itself), each grown by RF_MARGIN_DP: an end inside one fails the step. Frames
 # `route-fit-<route>-<config>` and `...-expanded`. Then the readout (phone width, the drive's card open): fixes at rest
 # (`POST /location?...&speed=0`) hide it (`GET /readout` `shown` false, `hiddenBecause` `routePlanning`, frame
-# `route-fit-readout-hidden`); moving fixes (`speed=3`, 3 m a second north) show it (frame `route-fit-readout-shown`); at rest
+# `route-fit-readout-hidden`; T541 first turns the phone on its side, its block at the file's end); moving fixes (`speed=3`, 3 m a second north) show it (frame `route-fit-readout-shown`); at rest
 # again with the card cleared it shows. Always after: the font scale and density put back, the route cleared, the device's
 # location given back.
 RF_MARGIN_DP = 8  # an end's mark is about this far round its point
@@ -11386,6 +11386,7 @@ def route_fit_step(dev, args):
                         srv.call("POST", "/route/card?expanded=0")
                         time.sleep(1)
         _rs_config(dev, 1.0, None)
+        rf_landscape(dev, srv, out, errors, w)  # T541: on its side, the route card, then the navigation card, open
         # The readout: the drive's card open at phone width; fixes at rest hide it, moving fixes show it.
         rd = out["readout"] = {}
         a, b = RS_DRIVE[1], RS_DRIVE[2]
@@ -15451,6 +15452,81 @@ def gnss_step(dev, args):
     return {"ok": not errors, "png": frames.get("gnss"), "frames": frames, "rows": rows, "seconds": round(time.time() - t0, 1),
             **({"error": "; ".join(errors)} if errors else {})}
 # end T535
+
+
+# T541
+# --- features, route-fit on its side: the route clear of the card at the side it stands (T518's follow-up) ------------------
+# Called by route_fit_step: the phone on its side, the drive (RS_DRIVE) planned with the route card open (`fits`
+# `drive-landscape`), then navigation on the short Rainier walk started and the drive planned again, whose fit runs with the
+# navigation card at the start side, at the phone's own display size and font scale 1.0 (`drive-landscape-nav`) and at font 2.0
+# on a large display size, RF_LARGE_DP wide upright (`drive-landscape-nav-large`: the columns leave no 160 dp between them there,
+# and before T541 the route was framed under the card). `GET /route` `ui.lastFit.landed.boxPx`, the whole line's box on the
+# screen, must not meet the card's rectangle in `GET /layout`. Frames `route-fit-<name>`; the rotation, the font scale and the
+# display size are put back.
+RF_LARGE_DP = 332  # the display size at which the navigation card and the chips leave under 160 dp between them
+
+
+def fit_box_clear(fit, elements, name):
+    """T541, pure (test_android_ui.py): the faults of a landed `fit` (`GET /route` `ui.lastFit`) against the drawn element
+    `name` of `GET /layout`'s `elements`: no landing, no such element drawn, or the line's box over its rectangle."""
+    box = ((fit or {}).get("landed") or {}).get("boxPx")
+    if not box:
+        return ["the fit did not land"]
+    r = next((e.get("rectPx") for e in elements or [] if e.get("name") == name and e.get("rectPx") and e.get("state") != "hidden"), None)
+    if not r:
+        return [f"no {name} drawn"]
+    return [f"the route's box {box} is over {name} {r}"] if box[0] < r[2] and r[0] < box[2] and box[1] < r[3] and r[1] < box[3] else []
+
+
+def rf_landscape(dev, srv, out, errors, width_px):
+    """T541: the route's fit on the phone's side with the route card, then the navigation card, open (the block's comment)."""
+    before = {k: dev.shell("settings", "get", "system", k, check_ok=False).strip() for k in ("user_rotation", "accelerometer_rotation")}
+
+    def fit_drive(name, card):
+        prev = _rf_last_fit(srv).get("atMs")
+        _n, a, b, mode = RS_DRIVE
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+        if code != 200:
+            errors.append(f"{name}: POST /route {code} {str(r)[:200]}")
+            return
+        fit = _rf_fit(srv, "plan", prev)
+        time.sleep(1.0)
+        _, lay = srv.call("GET", "/layout", timeout=60)
+        els = (lay or {}).get("elements") or []
+        faults = fit_box_clear(fit, els, card)
+        landed = fit.get("landed") or {}
+        out["fits"][name] = {"card": next((e.get("rectPx") for e in els if e.get("name") == card), None), "box": landed.get("boxPx"),
+                             "ends": landed.get("endsPx"), "paddingPx": fit.get("paddingPx"), "beside": fit.get("beside"),
+                             "inView": landed.get("inView"), "zoom": landed.get("zoom"), "hits": faults}
+        out["frames"][name] = dev.screencap(f"route-fit-{name}")[0]
+        errors.extend(f"{name}: {f}" for f in faults)
+
+    try:
+        srv.call("POST", "/route/clear")
+        _nl_rotate(dev, 1)
+        fit_drive("drive-landscape", "planningCard")
+        srv.call("POST", "/route/clear")
+        _n, a, b, mode = RS_WALK_RAINIER
+        srv.call("POST", f"/location?lat={a[0]}&lon={a[1]}&speed=0&accuracy=5&alt=1650")
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
+        if code == 200:
+            code, r = srv.call("POST", "/nav/start?route=current", timeout=60)
+        if code != 200:
+            errors.append(f"landscape: navigation on the walk did not start: {code} {str(r)[:200]}")
+            return
+        time.sleep(2.0)
+        fit_drive("drive-landscape-nav", "navigationCard")
+        _rs_config(dev, 2.0, int(round(width_px * 160 / RF_LARGE_DP)))
+        fit_drive("drive-landscape-nav-large", "navigationCard")
+    finally:
+        srv.call("POST", "/nav/stop", timeout=60)
+        srv.call("POST", "/route/clear")
+        _rs_config(dev, 1.0, None)
+        for k in ("user_rotation", "accelerometer_rotation"):
+            v = before[k] if before[k] not in ("", "null") else "0"
+            dev.shell("settings", "put", "system", k, v, check_ok=False)
+        time.sleep(4)
+# end T541
 
 
 if __name__ == "__main__":

@@ -1999,3 +1999,12 @@ assert ui.VH_REFUSED.search("That is not a height. Type a height such as 3000, 3
 assert ui.VH_SUN.match("Now in view, 1.2° below the level, toward SW.") and not ui.VH_SUN.match("Now below the horizon.")
 print("test_android_ui (T533): ok")
 # end T533
+
+# T541: route-fit on its side: the landed line's box against the card's rectangle.
+_fl = {"landed": {"boxPx": [1002, 131, 1401, 653]}}
+_fe = [{"name": "navigationCard", "rectPx": [154, 273, 1162, 784], "state": "shown"}, {"name": "planningCard", "rectPx": [0, 0, 9, 9], "state": "hidden"}]
+assert ui.fit_box_clear(_fl, _fe, "navigationCard") == ["the route's box [1002, 131, 1401, 653] is over navigationCard [154, 273, 1162, 784]"]
+assert ui.fit_box_clear({"landed": {"boxPx": [1214, 131, 1613, 653]}}, _fe, "navigationCard") == []
+assert ui.fit_box_clear(_fl, _fe, "planningCard") == ["no planningCard drawn"] and ui.fit_box_clear({}, _fe, "navigationCard") == ["the fit did not land"]
+print("test_android_ui (T541): ok")
+# end T541

@@ -32,7 +32,7 @@
 {"screen": "coverage-panel:2.0", "kind": "contrast", "label": "Offline maps ›", "boundsDp": [18, 369, 125, 398]},
 {"screen": "coverage-panel:2.0", "kind": "contrast", "label": "Viewed earlier: # B of # B", "boundsDp": [18, 235, 223, 253]},
 {"screen": "coverage-panel:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 199, 88]},
-{"screen": "download-card-over:1.0", "kind": "textOutside", "label": "z#", "boundsDp": [108, 771, 136, 786]},
+{"screen": "download-card-over:1.0", "kind": "textOutside", "label": "z#", "boundsDp": [108, 771, 136, 786], "comesAndGoes": "T541: the scale bar's zoom label under the card, in a gap of the card's text in some runs"},
 {"screen": "download-card-over:1.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 214, 84]},
 {"screen": "download-card-over:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 199, 88]},
 {"screen": "download-card:1.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 214, 84]},

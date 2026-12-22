@@ -157,6 +157,31 @@ object FitPadding {
         if (mapWidthPx - pad[0] - pad[2] < px(MIN_FRAME_DP) || mapHeightPx - pad[1] - pad[3] < px(MIN_TOP_DP)) return null
         return pad
     }
+
+    /**
+     * T541: [pad] (left, top, right, bottom) clear of the navigation or free-tracking card ([cardPx], a rectangle, px),
+     * which in a window wider than tall stands at one side rather than across the top (`nav/NavCardSide.kt`), so the top's
+     * chrome does not count it: where the card reaches into the frame, the side it stands at is padded past it by
+     * [MARGIN_DP]. The other side is padded past the [chromePx] (rectangles, px) that reaches into the frame there, as far as
+     * [MIN_FRAME_DP] of width allows: the chips give way before the card. With no room even at [SIDE_DP] there, [pad] as it
+     * is. Upright (the card is in the top's chrome) or with no card, [pad] as it is. Pure, `FitPaddingTest`.
+     */
+    fun clearCard(pad: IntArray, cardPx: FloatArray?, chromePx: List<FloatArray>, mapWidthPx: Int, mapHeightPx: Int, density: Float): IntArray {
+        val c = cardPx?.takeIf { it[2] > it[0] && it[3] > it[1] } ?: return pad
+        if (mapWidthPx <= mapHeightPx || mapWidthPx <= 0) return pad
+        fun px(dp: Int) = (dp * density).toInt()
+        fun inBand(r: FloatArray) = r[1] < mapHeightPx - pad[3] && r[3] > pad[1]
+        if (c[0] >= mapWidthPx - pad[2] || c[2] <= pad[0] || !inBand(c)) return pad
+        val mid = mapWidthPx / 2f
+        val atLeft = (c[0] + c[2]) / 2 < mid
+        val cardSide = if (atLeft) maxOf(pad[0], c[2].toInt() + px(MARGIN_DP)) else maxOf(pad[2], mapWidthPx - c[0].toInt() + px(MARGIN_DP))
+        val room = mapWidthPx - cardSide - px(MIN_FRAME_DP)
+        if (room < px(SIDE_DP)) return pad
+        val across = chromePx.filter { it[2] > it[0] && inBand(it) && ((it[0] + it[2]) / 2 >= mid) == atLeft }
+            .maxOfOrNull { (if (atLeft) mapWidthPx - it[0] else it[2]).toInt() + px(MARGIN_DP) } ?: 0
+        val other = minOf(maxOf(if (atLeft) pad[2] else pad[0], across), room)
+        return if (atLeft) intArrayOf(cardSide, pad[1], other, pad[3]) else intArrayOf(other, pad[1], cardSide, pad[3])
+    }
 }
 
 /**
@@ -173,7 +198,8 @@ object CameraFit {
      * that long ([minSpanBox]), a street-level view rather than the map's deepest zoom or the zoom it had; [onLanded] runs
      * when the camera lands with what it shows ([landed]). The fit's report (`bounds` west, south, east, north with east
      * past 180 the short way across the seam, `shortWay`, `framed` the box framed, `widened` when it is [MIN_SPAN_M]'s,
-     * `paddingPx`, `chromeBottomPx`, `cardTopPx`, `mapHeightPx`, `clearOfChrome`), or null with no map or no point.
+     * `paddingPx`, `chromeBottomPx`, `cardTopPx`, `mapHeightPx`, `clearOfChrome`; T541: `navCardPx`, the navigation or
+     * free-tracking card, null while hidden), or null with no map or no point.
      */
     fun fit(
         points: List<Pair<Double, Double>>, cardTopDp: Float, ms: Int, onPaddingDropped: () -> Unit = {},
@@ -204,7 +230,8 @@ object CameraFit {
         // T422: a phone on its side, where the band between the chrome and the card is too short: the line framed between
         // the chrome's left and right columns instead, from under the status bar ([FitPadding.beside]).
         val beside = if (roomPx < (FitPadding.MIN_FRAME_DP * d).toInt()) FitPadding.beside(chromeRectsPx(), mapW, mapH, statusBarPx(), cardPx, d) else null
-        val pad = beside ?: vertical
+        val navCard = navCardPx()
+        val pad = FitPadding.clearCard(beside ?: vertical, navCard, chromeRectsPx(), mapW, mapH, d) // T541: beside the card, on its side
         val update = org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.from(fn, fe, fs, fw), pad[0], pad[1], pad[2], pad[3])
         m.animateCamera(update, ms, object : org.maplibre.android.maps.MapLibreMap.CancelableCallback {
             override fun onCancel() = done(false)
@@ -218,6 +245,7 @@ object CameraFit {
             "bounds" to listOf(w, s, e, n), "shortWay" to (e > 180.0), "framed" to framed, "widened" to (framed != listOf(w, s, e, n)),
             "paddingPx" to pad.toList(), "beside" to (beside != null), "chromeBottomPx" to chrome, "cardTopPx" to cardPx, "controlsTopPx" to controlsTopPx,
             "mapHeightPx" to mapH, "clearOfChrome" to (beside != null || pad[1] >= chrome),
+            "navCardPx" to navCard?.map { Math.round(it) }, // T541
         )
     }
 
@@ -244,6 +272,12 @@ object CameraFit {
     private fun statusBarPx(): Int {
         val v = DystopoApp.instance.map.mapView ?: return 0
         return androidx.core.view.ViewCompat.getRootWindowInsets(v)?.getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars())?.top ?: 0
+    }
+
+    /** T541: the navigation or free-tracking card as the layout last placed it, px; null while hidden. */
+    private fun navCardPx(): FloatArray? {
+        val ids = io.github.jasondorjeshort.dystopo.ui.OverlayIds
+        return MapLayout.controls.lastRectOf(ids.NAMES[ids.NAV_CARD] ?: ids.NAV_CARD)
     }
 
     /** T422: the chrome at the top as the layout last placed it (Search, the settings row, the online and track columns, the Routes chip), px. */
