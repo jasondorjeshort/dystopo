@@ -9561,13 +9561,57 @@ def route_build_notified_step(dev, args):
 # --- route-build-notified, T559 (issue #39; the owner's report on v0.1.59): two scenarios added to the step ------------------------
 # (a) an upgrade: the area's graph file set to an older version (its header's version byte, 6, with run-as) and its mark to a
 # pre-T559 one (no format line), as v0.1.59 found the phone's held areas; opened on screen, the notification "Building routes"
-# shows within 10 s (no route asked), `GET /route/status` `build.owed[].why` read `format` and the area's `rebuildReason`
-# `unreadable`; sent Home mid-build, `build.state` reads `running` with `/debug/cpu` `foreground.started` false and the
+# shows within 10 s (no route asked) and the build stage's log line names the reason `format` (`GET /route/status`
+# `build.owed[].why` reads `format` only until the load drops the mark, then `stale`), the area's `rebuildReason` `unreadable`;
+# the time is the system's own on the device's clock, from just before `am start` to the notification record's creation
+# (`mCreationTimeMs`): before, it ran to the step's first look, after `am start -W`, a 3 s sleep, the debug server's connection
+# and a fixture call. `timelineS` splits it (the start, the activity displayed, the ask, the foreground, the stage), so a red
+# says whether the PC's slow cold start or the app after it took the time; sent Home mid-build, `build.state` reads `running` with `/debug/cpu` `foreground.started` false and the
 # notification's line quoted from `dumpsys notification` (frame `t559-upgrade-home`, the shade open), and it ends done.
 # (b) a route asked mid-build past a short wait (on discs, or failed `area-building`) is planned again on the area's graph once it
 # is ready, with no second ask: `areaRouting.last.ends[].layer` both `area`, `areaRouting.replan.last.area` the area (frame
 # `t559-replanned`).
 T559_UPGRADE_WAIT_S = 10
+T559_TIMELINE = (
+    ("start", r"ActivityTaskManager: START .*{pkg}/"),
+    ("displayed", r"ActivityTaskManager: Displayed {pkg}/"),
+    ("asked", r"DystopoResume: build-only work (?:start|foreground)\b.*: asked for "),
+    ("foreground", r"DystopoResume: \S+ worker in the foreground \(the routes of "),
+    ("stage", r"DystopoResume: build stage: routes for "),
+)
+
+
+def t559_timeline(log, opened_s):
+    """T559, pure (test_android_ui.py): from a `logcat -v epoch` text, the seconds after [opened_s] (the device's clock) of the
+    first line of each of T559_TIMELINE at or after it (absent when there is none), and the reason the first build stage names
+    ("build stage: routes for <area> (format), ..."), or None."""
+    out, why = {}, None
+    pats = [(k, re.compile(p.replace("{pkg}", re.escape(debug.DEBUG_PACKAGE)))) for k, p in T559_TIMELINE]
+    for line in (log or "").splitlines():
+        m = re.match(r"\s*(\d+\.\d+)\s", line)
+        if not m or float(m.group(1)) < opened_s:
+            continue
+        for k, p in pats:
+            if k not in out and p.search(line):
+                out[k] = round(float(m.group(1)) - opened_s, 2)
+                if k == "stage":
+                    w = re.search(r"\((\w+)\), \w+\s*$", line)
+                    why = w and w.group(1)
+    return out, why
+
+
+def t559_posted(dump):
+    """T559, pure (test_android_ui.py): when the debug build's "Building routes" notification was first posted (its record's
+    `mCreationTimeMs`, the device's clock, in seconds) and its text, from a `dumpsys notification` text; (None, None) without
+    one, (None, text) where the platform prints no creation time."""
+    for rec in re.split(r"(?m)^\s*(?=NotificationRecord\()", dump or ""):
+        if not re.match(r"NotificationRecord\(.*pkg=" + re.escape(debug.DEBUG_PACKAGE) + r"\s", rec):
+            continue
+        t = re.search(r"android\.text=\w+ \((Building routes[^)]*)\)", rec)
+        if t:
+            c = re.search(r"\bmCreationTimeMs=(\d+)", rec)
+            return (int(c.group(1)) / 1000 if c else None), t.group(1)
+    return None, None
 
 
 def _t559_patch_old(dev, area):
@@ -9589,19 +9633,22 @@ def t559_scenarios(dev, srv, area, launch, restart, out, errors):
         dev.shell("am", "force-stop", debug.DEBUG_PACKAGE, check_ok=False)
         time.sleep(1)
         r["patched"] = _t559_patch_old(dev, area)
-        t_open = time.time()
+        device_s = lambda: float((dev.shell("date", "+%s.%N", check_ok=False) or "0").strip() or 0)
+        t_open, opened_s = time.time(), device_s()
         srv = launch()
         srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
         first, owed, ask = None, None, None
         while time.time() - t_open < 30 and first is None:
-            notes = [t for _t, t in _rb_notes(dev) if (t or "").startswith("Building routes")]
+            posted, text = t559_posted(dev.shell("dumpsys", "notification", "--noredact", check_ok=False))
             if owed is None:
                 b = _rb_build(srv)
                 owed = [o.get("why") for o in b.get("owed") or []]
-            if notes:
-                first = round(time.time() - t_open, 1)
-                r["firstLine"] = notes[0]
+            if text:
+                r["seenAfterS"] = round(time.time() - t_open, 1)  # this loop's look, what the step measured before
+                first = round(posted - opened_s, 1) if posted else r["seenAfterS"]
+                r["firstLine"] = text
             time.sleep(0.5)
+        r["timelineS"], r["stageWhy"] = t559_timeline(dev.shell("logcat", "-d", "-v", "epoch", "-s", "ActivityTaskManager:I", "DystopoResume:I", check_ok=False), opened_s)
         _, rsm = srv.call("GET", "/areas/resume")
         ask = (((rsm or {}).get("chain") or {}).get("build") or {}).get("lastAsk")
         r.update({"notificationAfterS": first, "owedWhy": owed, "lastAsk": ask})
@@ -9623,6 +9670,8 @@ def t559_scenarios(dev, srv, area, launch, restart, out, errors):
         r["rebuildReason"] = [a.get("rebuildReason") for a in ((st or {}).get("areaRouting") or {}).get("areas") or [] if a.get("area") == area]
         if first is None or first > T559_UPGRADE_WAIT_S:
             errors.append(f"(T559 a) no 'Building routes' notification within {T559_UPGRADE_WAIT_S} s of an opening with an old-format graph: {r}")
+        if r["stageWhy"] != "format":
+            errors.append(f"(T559 a) the opening's build stage was not for `format`: {r['stageWhy']} {r['timelineS']}")
         if (home.get("build") or {}).get("state") != "running" or home.get("started") is not False or not home.get("dumpsys"):
             errors.append(f"(T559 a) at Home the build did not go on under its notification: {home}")
         if w["last"].get("state") != "done":

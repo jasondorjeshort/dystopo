@@ -1115,6 +1115,28 @@ assert ui._rb_top_series(_one) == [0, 1, 2] and ui._rb_top_series({}) == []  # o
 print("test_android_ui (T513): ok")
 # end T513
 
+# T559: the notification's own creation time and the opening's timeline, on the device's clock.
+_t559_rec = lambda pkg, text, ms: (f"    NotificationRecord(0x1: pkg={pkg} user=UserHandle{{0}} id=157 tag=null key=0|{pkg}|157: Notification(x))\n"
+                                   f"                android.text=String ({text})\n" + (f"      mCreationTimeMs={ms}\n" if ms else ""))
+_pkg = ui.debug.DEBUG_PACKAGE
+_d = _t559_rec("android", "Building routes: other", 1000) + _t559_rec(_pkg, "12 of 40 tiles", 2000) + _t559_rec(_pkg, "Building routes: 0 of 9 pieces", 105500)
+assert ui.t559_posted(_d) == (105.5, "Building routes: 0 of 9 pieces"), ui.t559_posted(_d)
+assert ui.t559_posted(_t559_rec(_pkg, "Building routes", None)) == (None, "Building routes")
+assert ui.t559_posted(_t559_rec(_pkg, "12 of 40 tiles", 2000)) == ui.t559_posted("") == ui.t559_posted(None) == (None, None)
+_log = f"""--------- beginning of main
+          99.000   10   10 I DystopoResume: build stage: routes for Rainier routes (stale), queued
+         100.200  614  700 I ActivityTaskManager: START u0 {{act=x cmp={_pkg}/a.MainActivity}} from uid 0
+         104.000  614  637 I ActivityTaskManager: Displayed {_pkg}/a.MainActivity for user 0: +3s800ms
+         105.250   11   12 I DystopoResume: build-only work start: asked for Rainier routes
+         105.500   11   13 I DystopoResume: build worker in the foreground (the routes of Rainier routes)
+         105.520   11   13 I DystopoResume: build stage: routes for Rainier routes (format), queued
+         105.900   11   14 I DystopoResume: build-only work graph of Rainier routes not current at its load: asked for Rainier routes
+"""
+assert ui.t559_timeline(_log, 100.0) == ({"start": 0.2, "displayed": 4.0, "asked": 5.25, "foreground": 5.5, "stage": 5.52}, "format"), ui.t559_timeline(_log, 100.0)
+assert ui.t559_timeline(_log, 99.0)[1] == "stale" and ui.t559_timeline("", 0) == ui.t559_timeline(None, 0) == ({}, None)
+print("test_android_ui (T559): ok")
+# end T559
+
 
 # T492: the reboot at a step boundary. tools/android_emu_reboot.py decides from the emulator's private bytes (no reboot at
 # or under the sweep's line, nor without its settings or for another serial) and asks the sweep; android-ui.py's Run
