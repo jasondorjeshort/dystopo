@@ -1,7 +1,7 @@
 # Wave 60
 
-Updated: 2026-12-22, at commit ee71934d, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
-Summary: active; wave 60, the view location; 11 merged; T554, T556 and T560 in verification, T533 and T539 in work
+Updated: 2026-12-22, at commit d69b6b54, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
+Summary: active; wave 60, the view location; 12 merged; T539, T554 and T556 in verification, T533 in work
 Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release` skills, ADR 0085 (`0085-following-and-the-place-line.md`, as amended), ADR 0082's amendment of 2026-12-20, the plan below, the last closed wave's record `docs/tasks/wave-59.md`.
 
 ## Now
@@ -9,12 +9,11 @@ Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release`
 - **Resumed 2026-12-21 after the reboot;** the live server on 8765 was restarted. Agent ids: the second checkout's `out/w60/scratch/agent-ids.txt` [no-check: gitignored out/].
 - **Verification is by the task's own steps from now on: ADR 0088** (the owner's ruling; critic done).
 - **Merged:** T555 (87ee2001), T537 (3c6dd2aa), T558 (c48e6bda; android-emu.ps1 exits 5 when a hung boot needs a netsimd reset that other emulators block: drain the lanes), T530 (3e6dfe9c; features-sky timed out at the branch's old 2700 s ceiling, merged without a rerun, the closing sweep covers it; ADR 0085 outcomes d6ceccbe). Log entries in `docs/PLANNING.md`.
-- **T535** (891dc017), **T531** (68a09a5a), **T536** (cff67c84), **T561** (31fbf117: `check` takes about 27 min instead of over an hour), **T538** (6f6e4f5e), **T540** (1fa9b445) and **T532** (ee71934d) merged, by ADR 0088.
-- **In verification** (runners queue behind one gate script, `out/w60/scratch/gated-verify.ps1` [no-check: gitignored out/]; output in `<id>-verify/` beside it), each with T561 merged in:, **T554** at bec77977 (with the tour), **T556** at fc668c05 (no emulator). After a green run: a Sonnet judge, then the merge.
-- **T560** (the verify script takes the steps itself, ADR 0088) at f4ed2dbf: the judge's FIX (a skipped named step read green) is in; the delta run writes `T560-verify-3/`, then a small judge (the first verdict's other points stand).
+- **T535** (891dc017), **T531** (68a09a5a), **T536** (cff67c84), **T561** (31fbf117: `check` takes about 27 min instead of over an hour), **T538** (6f6e4f5e), **T540** (1fa9b445), **T532** (ee71934d) and **T560** (d69b6b54) merged, by ADR 0088.
+- **In verification** (runners queue behind one gate script, `out/w60/scratch/gated-verify.ps1` [no-check: gitignored out/]; output in `<id>-verify/` beside it), each with T561 merged in: **T554** at bec77977 (with the tour), **T556** at fc668c05 (no emulator), **T539** at 79caa2ba (the crowd scenario twice; look at z7: one frame had no planes). After a green run: a Sonnet judge, then the merge.
+- **From now on** the coordinator's verify runs use `-Steps <names>` (T560) from a checkout that holds d69b6b54 instead of a hand-written scenario script.
 - **T554's tour** was red once: the offline step's `pacific-z3` read water 0 with 10 tile requests, its frame showing the sea; 4 and 5 in every earlier tour on file. A counted tour rerun decides (`T554-verify-2/`): green, then the judge and a finding; the same red, back to its implementer.
 - **T533** (lane A): an Opus implementer, console 5610, host port 8710; single verifier by its text.
-- **T539** (lane B): an Opus implementer, console 5608, host port 8708.
 - **T562** (four small tool faults) is on the board, not started.
 - **Lane C outside the plan:** T559 (another session's, `origin/task/T559`), which that session verifies and merges itself.
 - **Standing:** launches pass the load gate (`tools/pc-load.ps1 -Gate -CostGB <n>`; T550); two lanes at once need distinct `-SweepArgs "-BasePort ..."`; even consoles 5554-5682; a blank line before every `### Tnn` heading (`merge-log.py`); worktrees belong to the main checkout, so remove them with its `tools/worktree-remove.ps1 -Main <main checkout>`; the live server on 8765 runs from main via the installDist launcher (PID in the main checkout's `out/coordinator-pids.txt` [no-check: gitignored out/]). Meter 35% of the week; reset Dec 24 21:00 Denver.
