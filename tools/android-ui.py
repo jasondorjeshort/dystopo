@@ -5261,7 +5261,7 @@ BELOW = {"install-previous": ("previous", 1), "lower-quiet": ("current", 1)}
 # T223: the Updates row's version line, short; the whole build id behind Details ("This build: 0.1.19-alpha", before it the whole id).
 VERSION_LINE = r"^(This build: |Up to date · )"
 # T305: with the failure sentences of UpdateFailure (Updater.kt) since T301, so a failed check ends the wait at once.
-UPDATE_FAILED = r"(Update check failed.*|The update check did not work\..*|GitHub did not answer\..*|No connection\.|Could not read the release list\.)"
+UPDATE_FAILED = r"(Update check failed.*|The update check did not work\..*|GitHub did not answer\..*|No connection\.|The connection was cut\..*|Could not read the release list\.)"
 UPDATE_LINE = r"^(Up to date.*|Update to .* (refused|is ready|not installed).*|No release with an APK.*|" + UPDATE_FAILED + r")$"
 GITHUB_RATE_LIMIT_URL = "https://api.github.com/rate_limit"  # T305: read without spending the quota it reports
 

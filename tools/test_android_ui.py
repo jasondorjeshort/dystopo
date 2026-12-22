@@ -343,7 +343,7 @@ for line in ("This build: 0.1.19-alpha", "Up to date · 0.1.19-alpha"):
 assert re.match(ui.UPDATE_LINE, "Up to date · 0.1.19-alpha")
 # T305: the failure sentences end the wait for a result; one answered by GitHub's rate limit, or a spent quota, is a skip.
 for line in ("The update check did not work. Try again later.", "GitHub did not answer. Try again later.", "No connection.",
-             "Could not read the release list.", "Update check failed: HTTP 500"):
+             "The connection was cut. Try again later.", "Could not read the release list.", "Update check failed: HTTP 500"):
     assert re.match(ui.UPDATE_LINE, line), line
 limited = ["11-18 10:37:46.179 W/DystopoUpdate( 5920): update check failed (attempt 1): other 403: HTTP 403 from api.github.com (rate limited; try later)",
            "11-18 10:37:46.181 I/DystopoUpdate( 5920): update failed: The update check did not work. Try again later."]
