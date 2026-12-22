@@ -219,6 +219,7 @@ order in its file (named in the report; not `MapMarks.kt`), the rule's test; del
 ```
 {"checks":[{"name":"crowd-rule","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftCrowdRuleTest*","--tests","*AircraftTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (2399687a), MERGE WITH NOTES. Follow-ups: why z10 draws about half of the picked labels (6 of 12 on the final head, 11 of 13 on the build before the last merge of main; UAL817D has no visible obstacle); silhouettes still cover parts of town names; the readout's "?" beside elevation while the position shows (first z7 frame, T363's mark), its reason not read.
 
 ### T540. A cut update download is retried (T511's follow-up)
 **Goal:** a cut download (`ProtocolException`, `EOFException`, the connection-class errors `DownloadStatus.kt:94` lists)
