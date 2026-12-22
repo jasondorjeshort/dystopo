@@ -15130,7 +15130,20 @@ def view_height_step(dev, args):
     def vl():
         return srv.call("GET", "/viewlocation")[1] or {}
 
+    def clear():
+        """Closes another app's "isn't responding" dialog, which covers the view (Messages after a boot)."""
+        try:
+            if dev.close_other_anr(dev.nodes()):
+                time.sleep(1)
+        except Exception:  # no dump on a busy guest: the step's own checks say what is wrong
+            pass
+
+    def frame(name):
+        clear()
+        return dev.screencap(f"view-height-{name}")[0]
+
     def tap(tag):
+        clear()
         if not tap_tag_visible(dev, srv, tag):
             raise RuntimeError(f"no {tag} to tap")
         time.sleep(0.8)
@@ -15200,7 +15213,7 @@ def view_height_step(dev, args):
         time.sleep(1)
         # 1. The control at the chosen point, on the ground.
         check("ground", "ground")
-        frames["ground"] = dev.screencap("view-height-ground")[0]
+        frames["ground"] = frame("ground")
         # 2. In the air: 3,000 m above the ground at one tap.
         tap("viewHeight.air")
         v = until("air", 3000)
@@ -15209,7 +15222,7 @@ def view_height_step(dev, args):
         errors.extend(bad)
         time.sleep(1)
         check("air", "air", re.compile(r"^That is \d+ (m|ft) above sea level here\.$"))
-        frames["air"] = dev.screencap("view-height-air")[0]
+        frames["air"] = frame("air")
         # 3. A flight level typed.
         type_height("msl", "FL350")
         until("msl", 10668)
@@ -15217,14 +15230,14 @@ def view_height_step(dev, args):
         errors.extend(bad)
         time.sleep(1)
         v = check("level", "msl", re.compile(r"^FL350 is about \d+ (m|ft) above sea level, \d+ (m|ft) above the ground here\.$"))
-        frames["level"] = dev.screencap("view-height-level")[0]
+        frames["level"] = frame("level")
         if (v.get("height") or {}).get("flightLevel") != 350 or "About " not in (v.get("placeLine") or ""):
             errors.append(f"FL350 is not said with About: {v.get('placeLine')!r}")
         # 4. What is no height changes nothing and names the forms.
         type_height("msl", "high")
         time.sleep(1)
         v = check("refused", "msl", VH_REFUSED)
-        frames["refused"] = dev.screencap("view-height-refused")[0]
+        frames["refused"] = frame("refused")
         if abs(((v.get("height") or {}).get("valueM") or 0) - 10668) > 0.5:
             errors.append(f"a refused text changed the height: {v.get('height')}")
         # 5. Two typed heights inside the fix's band keep two horizons.
@@ -15246,7 +15259,7 @@ def view_height_step(dev, args):
         srv.call("POST", "/panorama?layers=1")
         time.sleep(1.5)
         check("panorama", "msl", re.compile(r"^That is \d+ (m|ft) above the ground here\.$"))
-        frames["panorama"] = dev.screencap("view-height-panorama")[0]
+        frames["panorama"] = frame("panorama")
         type_height("agl", "500 m")
         until("air", 500)
         srv.call("GET", "/panorama?wait=240000", timeout=300)
@@ -15276,7 +15289,7 @@ def view_height_step(dev, args):
             errors.append(f"the sun over the land's edge never read as in view (flatSunsetMs {sunset})")
         srv.call("POST", "/horizon?scroll=4000")
         time.sleep(1.5)
-        frames["sun"] = dev.screencap("view-height-sun")[0]
+        frames["sun"] = frame("sun")
         out.setdefault("sun", {})["drawn"] = ((srv.call("GET", "/horizon")[1] or {}).get("drawn") or {}).get("sunNowDrawn")
         if not out["sun"]["drawn"]:
             errors.append("the sun in view under the level is not drawn")
@@ -15285,13 +15298,13 @@ def view_height_step(dev, args):
         srv.call("POST", f"/viewlocation?source=at&lat={SKY_WATER_POND[0]}&lon={SKY_WATER_POND[1]}&radius=0&height=agl:3000")
         j = water("horizon")
         out["waterHorizon"] = {k: (j.get("water") or {}).get(k) for k in ("reason", "spans", "drawn")}
-        frames["water-horizon"] = dev.screencap("view-height-water-horizon")[0]
+        frames["water-horizon"] = frame("water-horizon")
         srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
         b, t, fov = SKY_WATER_POND_AIM
         srv.call("POST", f"/panorama?bearing={b}&tilt=-30&fov=60")
         j = water("panorama")
         out["waterPanorama"] = {k: (j.get("water") or {}).get(k) for k in ("reason", "spans", "drawn")}
-        frames["water-panorama"] = dev.screencap("view-height-water-panorama")[0]
+        frames["water-panorama"] = frame("water-panorama")
         for k in ("waterHorizon", "waterPanorama"):
             if not (out[k].get("spans") or 0) > 0 or not (out[k].get("drawn") or 0) > 0:
                 errors.append(f"{k} at 3,000 m above the pond: {out[k]}")
@@ -15300,7 +15313,7 @@ def view_height_step(dev, args):
         j = water("horizon", "aloft")
         ns = show("skyWaterLine")
         out["noWater"] = {"reason": (j.get("water") or {}).get("reason"), "line": node_text(tagged(ns, "skyWaterLine"))}
-        frames["no-water"] = dev.screencap("view-height-no-water")[0]
+        frames["no-water"] = frame("no-water")
         if out["noWater"]["reason"] != "aloft" or not (out["noWater"]["line"] or "").startswith("In the air, water comes from downloaded maps only"):
             errors.append(f"aloft with no map, the water's line: {out['noWater']}")
         # 9. Font scale 2.0: the control in both views.
@@ -15312,13 +15325,13 @@ def view_height_step(dev, args):
         await_height_sweep(srv, 10668)
         time.sleep(1)
         check("font2", "msl", re.compile(r"^FL350 is about "))
-        frames["font2"] = dev.screencap("view-height-font2")[0]
+        frames["font2"] = frame("font2")
         srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
         srv.call("GET", "/panorama?wait=240000", timeout=300)
         srv.call("POST", "/panorama?layers=1")
         time.sleep(1.5)
         check("font2Panorama", "msl", re.compile(r"^FL350 is about "))
-        frames["font2-panorama"] = dev.screencap("view-height-font2-panorama")[0]
+        frames["font2-panorama"] = frame("font2-panorama")
     except Exception as e:  # reported like Run.step does, after the cleanup
         errors.append(f"{type(e).__name__}: {e}")
     finally:
