@@ -9597,12 +9597,15 @@ def route_build_notified_step(dev, args):
 # (b) a route asked mid-build past a short wait (on discs, or failed `area-building`) is planned again on the area's graph once it
 # is ready, with no second ask: `areaRouting.last.ends[].layer` both `area`, `areaRouting.replan.last.area` the area (frame
 # `t559-replanned`).
-# (c) as (a) for a pack: a pack over Paradise switched on, its graph built and then made old: the opening builds it under the same
+# Navigation starts on that route before the build ends: while it runs the route's id, its line, the session file and the camera
+# stay as they were (`areaRouting.replan.card.did` `held`); the re-plan comes once it stops.
+# (c) as (a) for a pack (none over Paradise fails the step): a pack over Paradise switched on, its graph built and then made old: the opening builds it under the same
 # notification, at Home too, and it ends done (`build.area` `pack:<name>`; frame `t559-pack-home`).
 # In (a) and (c) no work is left before the force-stop (`leftWork`), and the build must be the opening's own: `asked` present and
 # before `foreground`, else a run WorkManager took up again from the process before is what was timed. `pcCpu` is the PC's CPU in
 # percent just before the opening and until the notification was seen: it excuses nothing, it says how to read a red.
 T559_UPGRADE_WAIT_S = 10
+T559_NAV_HOLD_MS = 5000  # before each piece in (b): the route, the fix and the start of navigation come before the build ends
 T559_TIMELINE = (
     ("start", r"ActivityTaskManager: START .*{pkg}/"),
     ("displayed", r"ActivityTaskManager: Displayed {pkg}/"),
@@ -9677,6 +9680,37 @@ def t559_opening_errors(what, r):
     if t.get("asked") is None or t.get("foreground") is None or t["asked"] > t["foreground"]:
         out.append(f"({what}) the notified build is not the opening's own (asked, then foreground): {t}")
     return out
+
+
+def t559_nav_faults(before, after, replan, area):
+    """T559, pure (test_android_ui.py): what changed under a running navigation when the build a route waited for ended:
+    [before] and [after] are _t559_nav_state's; [replan] is `areaRouting.replan`."""
+    out = []
+    if before.get("building") is not True or not before.get("routeId") or not before.get("session"):
+        return [f"(T559 b) navigation did not start on the disc route while the graph was built (the scenario did not happen): {before}"]
+    for k in ("routeId", "line", "session", "navigating"):
+        if before.get(k) != after.get(k):
+            out.append(f"(T559 b) {k} changed while navigating: {before.get(k)} -> {after.get(k)}")
+    b, a = before.get("camera") or {}, after.get("camera") or {}
+    for k, tol in (("lat", 2e-4), ("lon", 2e-4), ("zoom", 0.05)):
+        if b.get(k) is None or a.get(k) is None or abs(a[k] - b[k]) > tol:
+            out.append(f"(T559 b) the camera moved while navigating ({k}): {b} -> {a}")
+            break
+    card, last = (replan or {}).get("card") or {}, (replan or {}).get("last") or {}
+    if last.get("area") != area or last.get("end") != "ready" or card.get("did") != "held" or card.get("routeBefore") != before.get("routeId"):
+        out.append(f"(T559 b) the re-plan was not held for the navigation: {replan}")
+    return out
+
+
+def _t559_nav_state(dev, srv):
+    """T559: what a re-plan would change: the route's id, its line (points, length, styles), the session file's sum, the camera."""
+    _, r = srv.call("GET", "/route?wait=0", timeout=60)
+    route, u = (r or {}).get("route") or {}, (r or {}).get("ui") or {}
+    _, cam = srv.call("GET", "/camera")
+    _, nav = srv.call("GET", "/nav/status")
+    return {"routeId": route.get("id"), "line": [route.get("distanceM"), u.get("overlayStyles")], "navigating": (nav or {}).get("active"),
+            "session": (dev.shell("run-as", debug.DEBUG_PACKAGE, "md5sum", "files/route-session.json", check_ok=False) or "").split(" ")[0].strip(),
+            "camera": {k: (cam or {}).get(k) for k in ("lat", "lon", "zoom")}}
 
 
 def _t559_drain(srv, timeout=120):
@@ -9780,8 +9814,8 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
         srv = launch()
 
         # (b) a route mid-build past a short wait, re-planned on the area's graph once it is ready
-        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS}&ask=1")
-        asked = {}
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={T559_NAV_HOLD_MS}&ask=1")
+        asked, nav = {}, {}
 
         def route(_b):
             code, body = srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=2000", timeout=120)
@@ -9789,8 +9823,24 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
             last = ((st or {}).get("areaRouting") or {}).get("last") or {}
             asked.update(code=code, error=(body or {}).get("error"), message=((body or {}).get("ui") or {}).get("message"),
                          layers=[e.get("layer") for e in last.get("ends") or []], why=[e.get("discBecause") for e in last.get("ends") or []])
+            start = ((body or {}).get("route") or {}).get("start") or {}
+            fix = f"/location?lat={start.get('lat') or RB_FROM[0]}&lon={start.get('lon') or RB_FROM[1]}&speed=0&accuracy=5"
+            srv.call("POST", fix)
+            nav["startCode"], _s = srv.call("POST", "/nav/start?route=current", timeout=60)
+            srv.call("POST", fix)
+            time.sleep(4)  # the start's own camera move
+            nav["before"] = _t559_nav_state(dev, srv)
+            nav["before"]["building"] = _rb_build(srv).get("state") == "running"
 
         w = _rb_watch(dev, srv, on_running=route, timeout=300, ident=area)
+        time.sleep(8)  # a re-plan, its line and its camera fit would have come by now
+        nav["after"] = _t559_nav_state(dev, srv)
+        _, st = srv.call("GET", "/route/status")
+        nav["replan"] = ((st or {}).get("areaRouting") or {}).get("replan")
+        nav["frame"] = dev.screencap("t559-navigating")[0]
+        r["navigating"] = nav
+        errors += t559_nav_faults(nav.get("before") or {}, nav["after"], nav["replan"], area)
+        srv.call("POST", "/nav/stop")
         rep = {}
         until = time.time() + 60
         while time.time() < until:
@@ -9812,6 +9862,8 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
             errors.append(f"(T559 b) the route was not planned again on the area's graph once ready: {r['route']}")
         srv.call("POST", "/route/clear")
 
+        if not packs:
+            errors.append("(T559 c) no pack on the debug build covers Paradise: a pack's graph was not tried")
         # (c) a pack's graph, as (a): the pack on again, its graph built if it had none, made old, then an opening on screen
         if packs:
             srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")

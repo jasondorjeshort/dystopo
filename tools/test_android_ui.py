@@ -1144,6 +1144,24 @@ assert len(ui.t559_opening_errors("a", {**_ok, "timelineS": {"foreground": 4.55}
 _slow = ui.t559_opening_errors("a", {**_ok, "notificationAfterS": 14.8, "pcCpu": {"before": 100, "during": 100}})
 assert len(_slow) == 1 and "'before': 100" in _slow[0], _slow
 assert len(ui.t559_opening_errors("a", {})) == 3
+_nb = {"routeId": "r1", "line": [2100.0, {"solid": 1}], "session": "ab", "navigating": True, "building": True, "camera": {"lat": 46.7864, "lon": -121.7366, "zoom": 16.0}}
+_nr = {"waiting": [], "last": {"area": "a1", "end": "ready"}, "card": {"did": "held", "routeBefore": "r1"}}
+assert ui.t559_nav_faults(_nb, dict(_nb), _nr, "a1") == []
+for _k, _v in (("routeId", "r2"), ("line", [2050.0, {"solid": 1}]), ("session", "cd"), ("navigating", False), ("camera", {**_nb["camera"], "zoom": 13.2}), ("camera", {})):
+    assert len(ui.t559_nav_faults(_nb, {**_nb, _k: _v}, _nr, "a1")) == 1, _k
+assert len(ui.t559_nav_faults(_nb, _nb, {**_nr, "card": {"did": "planned", "routeBefore": "r1"}}, "a1")) == 1
+assert "did not happen" in ui.t559_nav_faults({**_nb, "building": False}, _nb, _nr, "a1")[0] and "did not happen" in ui.t559_nav_faults({}, {}, None, "a1")[0]
+_noPack = []  # (c) without a pack over Paradise is a red, not a pass
+_quiet = types.SimpleNamespace(call=lambda *a, **k: (200, {}))
+_keep = {k: getattr(ui, k) for k in ("_t559_opening", "_t559_check", "_rb_watch", "_t559_nav_state")}
+ui._t559_opening, ui._t559_check = (lambda *a, **k: ({}, _quiet)), (lambda *a, **k: None)
+ui._rb_watch, ui._t559_nav_state = (lambda *a, **k: {"last": {}}), (lambda *a, **k: {})
+_time, ui.time = ui.time, types.SimpleNamespace(sleep=lambda s: None, time=iter(range(0, 10**6, 100)).__next__)
+ui.t559_scenarios(types.SimpleNamespace(screencap=lambda n: (n,)), _quiet, "a1", [], lambda: _quiet, None, {"frames": {}}, _noPack)
+ui.time = _time
+for _k, _v in _keep.items():
+    setattr(ui, _k, _v)
+assert any("(T559 c) no pack" in e for e in _noPack), _noPack
 assert ui.t559_cpu((100, 200), (150, 400)) == 75 and ui.t559_cpu(None, (1, 2)) is None and ui.t559_cpu((1, 2), (1, 2)) is None
 _rows = {"rows": [{"pack": "default", "bounds": [-122, 46, -121, 47], "off": False}, {"pack": "wide", "bounds": [-122, 46, -121, 47], "off": None},
                   {"pack": "gone", "bounds": [-122, 46, -121, 47], "off": True}, {"pack": "far", "bounds": [6, 45, 7, 46]}, {"id": "area:1", "bounds": [-122, 46, -121, 47]}]}

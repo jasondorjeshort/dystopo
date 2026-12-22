@@ -24,7 +24,7 @@ interface GraphBuild {
  * graph is the shorter build. A pack's graph is owed when its file is there but not current (its format, or the pack changed), or
  * when a use this process made it build; a pack never routed on has no graph and owes none at an opening (T149: built on first use).
  *
- * [whenReady] holds the routes waiting for a network to be planned again on it.
+ * [whenEnded] holds the routes waiting for a network.
  */
 object GraphBuilds {
     private const val PACK = "pack:"
@@ -72,27 +72,43 @@ object GraphBuilds {
 
     // ---- Routes waiting for a network ----
 
+    /** How a network's build ended: open now; no longer on the phone or in use; refused by the heap guard; cancelled by the user; failed. */
+    enum class End { READY, GONE, REFUSED, CANCELLED, FAILED }
+
+    /** Pure: how a build in [status] ended (null status: there is none any more), or null while it goes on. */
+    fun endOf(status: String?): End? = when (status) {
+        null -> End.GONE
+        "ready" -> End.READY
+        "refused" -> End.REFUSED
+        "cancelled" -> End.CANCELLED
+        "error" -> End.FAILED
+        else -> null
+    }
+
+    /** How [id]'s build has ended, or null while it goes on. */
+    fun endNow(id: String): End? = endOf(packOf(id)?.let { RoutePlanner.statusOf(it) } ?: if (packOf(id) == null) AreaRouting.statusOf(id) else null)
+
     /**
-     * T559 (2): what runs once when a network is next ready: the route the card answered on discs, or failed, while it built past
-     * the plan's wait is planned again on it ([RouteSession]). One per network (the latest route's); fired on the build's thread,
-     * so the callback only hands its work on.
+     * T559 (2): what runs once when a network's build ends, however it ends: the route the card answered without it is planned
+     * again, or its line stops saying the build goes on ([RouteSession]). One per network (the latest route's); run on the build's
+     * thread, so the callback only hands its work on.
      */
-    private val waiters = ConcurrentHashMap<String, () -> Unit>()
-    @Volatile private var lastReady: Map<String, Any?>? = null
+    private val waiters = ConcurrentHashMap<String, (End) -> Unit>()
+    @Volatile private var lastEnd: Map<String, Any?>? = null
 
-    /** Runs [then] once when [id]'s network is ready, at once when [ready] says it is already. */
-    fun whenReady(id: String, ready: () -> Boolean, then: () -> Unit) {
+    /** Runs [then] once when [id]'s build ends, at once when [now] says it already has. */
+    fun whenEnded(id: String, now: () -> End? = { endNow(id) }, then: (End) -> Unit) {
         waiters[id] = then
-        if (ready()) fire(id)
+        now()?.let { ended(id, it) }
     }
 
-    fun fire(id: String) {
+    fun ended(id: String, how: End) {
         val cb = waiters.remove(id) ?: return
-        lastReady = linkedMapOf("area" to id, "at" to System.currentTimeMillis())
-        runCatching { Log.i(RoutePlanner.TAG, "route network $id ready: the route answered while it built is planned again") }
-        runCatching { cb() }.onFailure { Log.w(RoutePlanner.TAG, "the re-plan after $id's graph", it) }
+        lastEnd = linkedMapOf("area" to id, "at" to System.currentTimeMillis(), "end" to how.name.lowercase())
+        runCatching { Log.i(RoutePlanner.TAG, "route network $id: its build ended (${how.name.lowercase()}), a route waits for it") }
+        runCatching { cb(how) }.onFailure { Log.w(RoutePlanner.TAG, "the route waiting for $id's graph", it) }
     }
 
-    /** `GET /route/status` `areaRouting.replan`: the networks a route waits for, and the last one that fired. */
-    fun replanJson(): Map<String, Any?> = linkedMapOf("waiting" to waiters.keys.toList(), "last" to lastReady)
+    /** `GET /route/status` `areaRouting.replan`: the networks a route waits for, the last build that ended for one, and what the card did. */
+    fun replanJson(): Map<String, Any?> = linkedMapOf("waiting" to waiters.keys.toList(), "last" to lastEnd, "card" to RouteSession.lastReplan)
 }

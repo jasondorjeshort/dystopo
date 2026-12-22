@@ -201,7 +201,6 @@ object AreaRouting {
                     s.loadMs = SystemClock.elapsedRealtime() - t0
                     s.status = "ready"
                     writeMark(s, BuildMark.BUILT) // T473: the next start knows it current without a scan
-                    GraphBuilds.fire(r.id) // T559 (2)
                     return
                 }
                 runCatching { opened?.second?.close() }
@@ -239,7 +238,7 @@ object AreaRouting {
                 Log.i(RoutePlanner.TAG, "area graph for ${r.name} refused (${size.tiles} tiles, estimate ${ask shr 20} MB${if (sizes != null) " for its densest partition" else ""}): its routes use end discs")
                 return
             }
-            if (s.cancelled) return
+            if (s.cancelled) throw Cancelled() // T559: said as cancelled, not left as waiting
             s.status = "building"
             val w = HeapGuard.watch("area-graph")
             s.heapStartBytes = w.startBytes
@@ -263,7 +262,7 @@ object AreaRouting {
                 }
                 // T472: the file read on demand, as a pack's graph is.
                 val (a, source) = AreaGraphFiles.open(s.file)
-                if (s.cancelled) { source.close(); return }
+                if (s.cancelled && !s.userCancelled) { source.close(); throw Cancelled() } // T559: a Cancel after the last piece comes too late
                 s.archive = a
                 s.source = source
                 s.buildMs = SystemClock.elapsedRealtime() - t0
@@ -274,7 +273,6 @@ object AreaRouting {
                 w.close()
                 s.peakHeapBytes = w.peakBytes
             }
-            GraphBuilds.fire(r.id) // T559 (2)
         } catch (e: PartitionRefused) {
             s.guard = e.admission
             refuse(s, false)
@@ -297,6 +295,9 @@ object AreaRouting {
             Log.w(RoutePlanner.TAG, "area graph for ${r.name} failed", e)
         } finally {
             s.finished.countDown()
+            // T559 (2): a route waits for the end, however it came; not when a newer state builds the area now
+            val now = states[r.id]
+            if (now == null || now === s) GraphBuilds.ended(r.id, GraphBuilds.endOf(now?.status) ?: GraphBuilds.End.FAILED)
         }
     }
 
@@ -505,8 +506,8 @@ object AreaRouting {
     @Volatile var waiting: AreaState? = null
         private set
 
-    /** T559: whether [areaId]'s graph is open now ([GraphBuilds.whenReady]). */
-    fun ready(areaId: String): Boolean = states[areaId]?.status == "ready"
+    /** T559: [areaId]'s build state now, null without one ([GraphBuilds.endNow]). */
+    fun statusOf(areaId: String): String? = states[areaId]?.status
 
     /**
      * T473 (ADR 0071 rules 1 and 3): the build goes on only on screen or under a notified job ([Foreground.blockForWork], never
@@ -757,7 +758,7 @@ object AreaRouting {
      * its A (waiting up to [waitMs] for it to load or build), or, where A is refused, a disc. Off the routing worker; blocks.
      * T472: an end whose A is still building past the wait takes a disc too ([endLayer]), instead of failing the route.
      */
-    fun select(app: DystopoApp, ends: List<Pair<Double, Double>>, waitMs: Long, inPack: (Double, Double) -> Boolean): Selection {
+    fun select(app: DystopoApp, ends: List<Pair<Double, Double>>, waitMs: Long, asks: Boolean = true, inPack: (Double, Double) -> Boolean): Selection {
         val t0 = SystemClock.elapsedRealtime()
         val deadline = t0 + waitMs
         val out = ArrayList<End>()
@@ -770,6 +771,11 @@ object AreaRouting {
             if (r == null) { out += End(la, lo, "none"); continue }
             records[r.id] = r
             // T473: a route asks the build under the notification (its cancel mark goes): the build-only work watches it
+            // T559: a re-plan the app makes itself ([asks] false) leaves a build the user cancelled alone
+            if (!asks && readMark(app, r.id)?.let { it.word == BuildMark.CANCELLED && it.holds(r) } == true) {
+                out += End(la, lo, "disc", r, why = "cancelled"); needDisc.getOrPut(r.id) { ArrayList() } += i
+                continue
+            }
             clearCancel(app, r)
             val s = ensure(app, r)
             if (s.busy) runCatching { io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker.askBuild("route") }

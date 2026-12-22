@@ -27,6 +27,7 @@ import io.github.jasondorjeshort.dystopo.routing.GraphTileCache
 import io.github.jasondorjeshort.dystopo.routing.GraphBuildSize
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
 import io.github.jasondorjeshort.dystopo.routing.GraphTiler
+import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.Router
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraph
@@ -91,6 +92,8 @@ object RoutePlanner {
         override val buildId: String get() = GraphBuilds.packId(pack)
         /** T559: the user's Cancel: the build stops at its next tile ([checkpoint]). */
         @Volatile var cancelled = false
+        /** T559: the pack left the phone, was switched off or changed: the build stops the same way, writes nothing and leaves no state. */
+        @Volatile var stopped = false
         @Volatile override var status = "queued" // queued, loading, downloading (T189: a shipped graph), waiting (T149: for the heap guard), building, paused (T559), ready, refused (T149), cancelled (T559), error
         /** T189: the shipped graph's download while the state is `downloading` (bytes, status, time waited). */
         @Volatile var download: Map<String, Any?>? = null
@@ -223,7 +226,7 @@ object RoutePlanner {
         val list = regions(app).map { ensureRegion(it, rebuild, force) }
         // Packs that left the device (or changed) drop their state and tiles.
         val live = list.map { it.vector.path }.toSet()
-        for ((k, s) in states) if (k !in live && !s.busy) { states.remove(k); close(s) }
+        for ((k, s) in states) if (k !in live) { stop(s); states.remove(k); close(s) } // T559: its build stops too
         return list.firstOrNull()
     }
 
@@ -233,7 +236,7 @@ object RoutePlanner {
         // T149: a refused build is asked again by a use after REFUSED_RETRY_MS (the heap may have room by then).
         val retry = cur?.status == "refused" && SystemClock.elapsedRealtime() - cur.refusedAt >= REFUSED_RETRY_MS
         if (cur != null && cur.matches(region.name, vector) && !retry && (!rebuild || cur.busy)) return cur
-        cur?.let { close(it) }
+        cur?.let { stop(it); close(it) } // T559: a build of the archive that was here before stops
         val dir = vector.absoluteFile.parentFile
         val h = region.osm.header
         val state = State(
@@ -304,14 +307,47 @@ object RoutePlanner {
     @Synchronized
     private fun ensurePack(r: PackSet.Region): State = ensureRegion(r, rebuild = false, force = false)
 
-    /** T559: the notification's Cancel of pack [name]'s build: it stops at its next tile and the pack is marked. True when a build was running. */
+    /**
+     * T559: the notification's Cancel of pack [name]'s build: it stops at its next tile and the pack is marked. True when a build
+     * was running, also one of a pack switched off or deleted a moment ago (no mark beside an archive that is gone).
+     */
     fun cancelBuild(app: DystopoApp, name: String): Boolean {
+        states.values.firstOrNull { it.pack == name && it.busy }?.let { s ->
+            synchronized(s) {
+                s.cancelled = true
+                if (s.vector.isFile) writeMark(s.file, s.stamp, AreaRouting.BuildMark.CANCELLED)
+            }
+            return true
+        }
         val r = regions(app).firstOrNull { it.name == name } ?: return false
         writeMark(graphFile(r.osm!!.file), stampOf(r), AreaRouting.BuildMark.CANCELLED)
-        val s = states[r.osm.file.path]?.takeIf { it.busy } ?: return false
-        s.cancelled = true
-        return true
+        return false
     }
+
+    /** T559: [s]'s build, if it goes on, stops at its next tile and writes nothing (under its lock, as [commit] moves the file in). */
+    private fun stop(s: State) = synchronized(s) { if (s.busy) { s.stopped = true; s.cancelled = true } }
+
+    /** T559: whether [s]'s archive is still one of the packs in use (not deleted, not switched off). */
+    private fun inUse(s: State): Boolean = runCatching { regions(DystopoApp.instance).any { it.osm!!.file.path == s.vector.path } }.getOrDefault(true)
+
+    /** T559: ends the build here when the user cancelled it or its pack is no longer in use. */
+    private fun stopPoint(s: State) {
+        if (!s.cancelled && !inUse(s)) stop(s)
+        if (s.cancelled) throw Cancelled()
+    }
+
+    /** T559: moves the built [tmp] in as [s]'s graph, unless the build was cancelled or its pack left meanwhile: then no file is left. */
+    private fun commit(s: State, tmp: File) = synchronized(s) {
+        if (!keepsBuild(s.cancelled, inUse(s), s.vector.isFile)) {
+            tmp.delete()
+            if (!s.cancelled) s.stopped = true
+            throw Cancelled()
+        }
+        if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
+    }
+
+    /** T559, pure (`GraphBuildsTest`): whether a finished build's file is kept. */
+    internal fun keepsBuild(cancelled: Boolean, inUse: Boolean, archiveThere: Boolean): Boolean = !cancelled && inUse && archiveThere
 
     /** T559: a route between [ends] asks again for the packs there whose build the user cancelled. */
     @Synchronized
@@ -325,8 +361,8 @@ object RoutePlanner {
         }
     }
 
-    /** T559: whether pack [name]'s graph is open now ([GraphBuilds.whenReady]). */
-    fun ready(name: String): Boolean = states.values.any { it.pack == name && it.archive != null }
+    /** T559: pack [name]'s build state now, null without one ([GraphBuilds.endNow]). */
+    fun statusOf(name: String): String? = states.values.firstOrNull { it.pack == name }?.status
 
     /** T559: `GET /route/status` `build.marks`: the packs' marks. */
     fun marksJson(app: DystopoApp): List<LinkedHashMap<String, Any?>> = runCatching {
@@ -338,7 +374,7 @@ object RoutePlanner {
      * here as `paused` ([io.github.jasondorjeshort.dystopo.app.Foreground.blockForWork]) and goes on when either returns.
      */
     private fun checkpoint(s: State) {
-        if (s.cancelled) throw Cancelled()
+        stopPoint(s)
         val fg = io.github.jasondorjeshort.dystopo.app.Foreground
         if (fg.workAllowed) return
         val was = s.status
@@ -347,13 +383,12 @@ object RoutePlanner {
         fg.blockForWork()
         s.status = was
         Log.i(TAG, "routes for ${s.pack}: going on (${fg.workWhy()})")
-        if (s.cancelled) throw Cancelled()
+        stopPoint(s)
     }
 
     private fun ready(s: State) {
         s.status = "ready"
         markFile(s.file).delete()
-        GraphBuilds.fire(s.buildId)
     }
     // end T559
 
@@ -412,7 +447,7 @@ object RoutePlanner {
                     checkpoint(s)
                     // T189: a graph shipped with the pack (downloading with it, or offered by the server for these archives) is
                     // waited for and opened instead of a build; none, a mismatch or a stall falls back to building (ADR 0049).
-                    if (!rebuild && RouteSession.shippedGraphs.awaitShipped(s.pack, s.vector, s.dem) { p -> if (s.cancelled) throw Cancelled(); s.status = "downloading"; s.download = p }) {
+                    if (!rebuild && RouteSession.shippedGraphs.awaitShipped(s.pack, s.vector, s.dem) { p -> stopPoint(s); s.status = "downloading"; s.download = p }) {
                         val a = runCatching { open(s) }.getOrNull()
                         if (a != null && a.source.fingerprint == fingerprint && a.source.demFingerprint == demFingerprint && a.tileZoom == GraphTiler.ZOOM) {
                             s.archive = a
@@ -430,6 +465,7 @@ object RoutePlanner {
                     HeapGuard.buildTurn {
                         val admission = HeapGuard.admitBuild("graph ${s.pack}", size.estimateBytes, force, guardMaxBytes)
                         s.guard = admission
+                        stopPoint(s) // T559: stopped while it waited: no refusal, no mark
                         if (admission.refused) {
                             s.refusedAt = SystemClock.elapsedRealtime()
                             s.status = "refused"
@@ -455,6 +491,8 @@ object RoutePlanner {
             }
         } catch (e: Cancelled) {
             s.status = "cancelled" // T559: the pack is marked by the Cancel
+            if (s.stopped) states.remove(s.vector.path, s) // switched on again, it is asked anew
+            if (!s.vector.isFile) graphFiles(s.vector).forEach { it.delete() }
             Log.i(TAG, "routing graph for ${s.pack}: cancelled at ${s.done} of ${s.total} tiles")
         } catch (e: Exception) {
             s.error = "${e.javaClass.simpleName}: ${e.message}"
@@ -463,6 +501,9 @@ object RoutePlanner {
         } finally {
             s.decided.countDown()
             s.finished.countDown()
+            // T559 (2): a route waits for the end, however it came; not when a newer state builds the pack now
+            val now = states[s.vector.path]
+            if (now == null || now === s) GraphBuilds.ended(s.buildId, GraphBuilds.endOf(now?.status) ?: GraphBuilds.End.FAILED)
         }
     }
 
@@ -486,7 +527,7 @@ object RoutePlanner {
         val bytes = GraphTileFile.encode(g)
         val tmp = File(s.file.path + ".tmp")
         tmp.writeBytes(bytes)
-        if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
+        commit(s, tmp) // T559
         s.archive = open(s)
         s.nodes = g.nodeCount
         s.buildMs = SystemClock.elapsedRealtime() - t0
@@ -508,19 +549,34 @@ object RoutePlanner {
     fun router(waitMs: Long, points: List<Pair<Double, Double>> = emptyList()): Router = network(waitMs, points).router
 
     /** T559: a route's network: its [router], the areas' [selection] made for it, and the pack an end lies in whose graph still builds. */
-    private class Network(val router: Router, val selection: AreaRouting.Selection?, val building: State?)
+    private class Network(val router: Router, val selection: AreaRouting.Selection?, val building: State?, val uncovered: Set<Int> = emptySet())
+
+    /**
+     * T559, pure (`GraphBuildsTest`): whether a plan's failure for [reason] is the missing network's: a pack still building holds the
+     * ends [uncovered] (0 the start, 1 the end) and no other network does. Any other failure keeps its own reason.
+     */
+    fun buildIsCause(reason: RouteFailure, uncovered: Set<Int>): Boolean = when (reason) {
+        RouteFailure.START_OFF_NETWORK -> 0 in uncovered
+        RouteFailure.END_OFF_NETWORK -> 1 in uncovered
+        RouteFailure.NOT_CONNECTED, RouteFailure.EMPTY_GRAPH, RouteFailure.REMOTE_UNAVAILABLE -> uncovered.isNotEmpty()
+        else -> false
+    }
 
     /** T559: a plan's answer with what it was planned on, so the caller never reads another plan's ([AreaRouting.last]). */
-    class Planned(val result: RouteResult, val selection: AreaRouting.Selection? = null, building: State? = null) {
+    class Planned(val result: RouteResult, val selection: AreaRouting.Selection? = null, building: State? = null, private val uncovered: Set<Int> = emptySet()) {
         /** The id ([GraphBuilds]) of the pack an end lies in whose graph was still building past the wait, or null. */
         val packBuilding: String? = building?.buildId
+        val packName: String? = building?.buildName
+
+        /** Whether that build is why the plan failed ([buildIsCause]). */
+        val buildIsCause: Boolean get() = packBuilding != null && result is RouteResult.Failed && buildIsCause(result.reason, uncovered)
 
         /** The area an end left for a disc because its graph was still building past the wait, or null. */
         val areaBuilding: Areas.Record? get() = selection?.takeIf { it.building }?.ends?.firstOrNull { it.why == "building" }?.area
     }
 
-    private fun network(waitMs: Long, points: List<Pair<Double, Double>>): Network {
-        if (points.size == 2) releaseCancel(DystopoApp.instance, points) // T559: a route asks again for what the user cancelled there
+    private fun network(waitMs: Long, points: List<Pair<Double, Double>>, asks: Boolean = true): Network {
+        if (points.size == 2 && asks) releaseCancel(DystopoApp.instance, points) // T559: a route asks again for what the user cancelled there
         val primary = ensure()
         val wanted = states.values.filter { it.near(points, NEAR_M) }.ifEmpty { listOfNotNull(primary) }
         val deadline = SystemClock.elapsedRealtime() + waitMs
@@ -533,14 +589,19 @@ object RoutePlanner {
         // T432 (ADR 0073, layer A): an end in no ready pack's box but in an area kept as tiles routes on the area's graph, or
         // on an end disc where that graph is too large (AreaRouting's precedence: a pack, then the area's A, then a disc).
         val ends = if (points.size >= 2) listOf(points.first(), points.last()) else points
-        val area = if (ends.isEmpty()) null else AreaRouting.select(DystopoApp.instance, ends, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)) { la, lo ->
+        val area = if (ends.isEmpty()) null else AreaRouting.select(DystopoApp.instance, ends, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0), asks) { la, lo ->
             ready.any { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }
         }
+        // T559: the ends the pack still building holds and no whole network does (a disc near an end is not one)
+        val uncovered = if (building == null) emptySet() else ends.indices.filter { i ->
+            val (la, lo) = ends[i]
+            lo in building.bounds[0]..building.bounds[2] && la in building.bounds[1]..building.bounds[3] && area?.ends?.getOrNull(i)?.layer.let { it != "pack" && it != "area" }
+        }.toSet()
         val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
         val server = remote()
         if (archives.isEmpty()) {
             // T77: no pack here (or none on the device): the server plans it when one is set.
-            if (server != null) return Network(Measured(FallbackRouter(null, server) { _, _ -> false }), area, building)
+            if (server != null) return Network(Measured(FallbackRouter(null, server) { _, _ -> false }), area, building, uncovered)
             throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary)
         }
         // T472 (item 5): a search with an end on an area's graph settles up to the area's limit, held under the heap guard.
@@ -555,9 +616,9 @@ object RoutePlanner {
             },
             deadline,
         )
-        if (server == null) return Network(Measured(local), area, building)
+        if (server == null) return Network(Measured(local), area, building, uncovered)
         val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
-        return Network(Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }), area, building)
+        return Network(Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }), area, building, uncovered)
     }
 
     /**
@@ -698,8 +759,8 @@ object RoutePlanner {
     fun plan(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, name: String, waitMs: Long, snapM: Double = AppSettings.routeSnapM.toDouble()): RouteResult =
         planned(fromLat, fromLon, toLat, toLon, mode, name, waitMs, snapM).result
 
-    /** T559: [plan] with the selection it was planned on ([Planned]). */
-    fun planned(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, name: String, waitMs: Long, snapM: Double = AppSettings.routeSnapM.toDouble()): Planned {
+    /** T559: [plan] with the selection it was planned on ([Planned]). [asks] false: a re-plan of the app's own, which leaves a build the user cancelled alone. */
+    fun planned(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, name: String, waitMs: Long, snapM: Double = AppSettings.routeSnapM.toDouble(), asks: Boolean = true): Planned {
         if (mode == TravelMode.CROW) {
             val elevation = runCatching { io.github.jasondorjeshort.dystopo.app.trips.Trips.demSampler() }.getOrNull()
             return Planned(RouteResult.Found(io.github.jasondorjeshort.dystopo.routing.Crow.plan(fromLat, fromLon, toLat, toLon, elevation, name, units = AppSettings.units)))
@@ -715,11 +776,11 @@ object RoutePlanner {
                 return Planned(f)
             }
         }
-        val net = network(waitMs, listOf(fromLat to fromLon, toLat to toLon))
+        val net = network(waitMs, listOf(fromLat to fromLon, toLat to toLon), asks)
         val router = net.router
         val r = router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
-        if (r !is RouteResult.Failed) return Planned(r, net.selection, net.building)
-        return Planned(OffNetwork.explain(router, r, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode), net.selection, net.building)
+        if (r !is RouteResult.Failed) return Planned(r, net.selection, net.building, net.uncovered)
+        return Planned(OffNetwork.explain(router, r, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode), net.selection, net.building, net.uncovered)
     }
 
     /**
@@ -799,10 +860,20 @@ object RoutePlanner {
         return listOf(name, RoutingGraph.legacyFileNameFor(vector.name), "$name.part", "$name.tmp", name.removeSuffix(".idx") + ".mark").distinct().map { File(dir, it) }.filter { it.isFile }
     }
 
-    /** T49: drops the loaded graph of pack [name] (being deleted). */
+    /**
+     * T49: drops the loaded graph of pack [name] (being deleted, or its graph file replaced by an imported or downloaded one). T559:
+     * a build of it stops ([stop]), and with its archive gone no graph file, part or mark is left; one still waiting for the
+     * shipped graph goes on and opens the file that came.
+     */
     @Synchronized
     fun forget(name: String) {
-        for ((k, s) in states) if (s.pack == name) { states.remove(k); close(s) }
+        for ((k, s) in states) if (s.pack == name) {
+            val gone = !s.vector.isFile
+            if (gone || s.status in listOf("waiting", "building", "paused")) stop(s)
+            states.remove(k)
+            close(s)
+            if (gone) synchronized(s) { graphFiles(s.vector).forEach { it.delete() } }
+        }
         if (current?.pack == name) current = null
     }
 

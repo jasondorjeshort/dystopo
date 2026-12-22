@@ -96,8 +96,10 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   card reads "Building routes for <area>: N of M" in place of "Planning..."; a route found past the wait on discs while the
  *   graph builds reads "Routes in <area> are still being built; this route uses the roads near each end".
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
- *   card holds the same ends and mode (`GraphBuilds.whenReady`); `areaRouting.replan` has `waiting` (the areas a route waits for)
- *   and `last` (`area`, `at`). `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
+ *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing
+ *   changes until that is over, and a route saved or exported stays. `areaRouting.replan` has `waiting` (the networks a route
+ *   waits for), `last` (`area`, `at`, `end` `ready|gone|refused|cancelled|failed`) and `card` (what the card did: `did`
+ *   `planned|kept|failed|said|held|dropped`, `routeBefore`). A build that ended without a graph changes the card's line only. `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
  *   A pack's graph is among them as `pack:<name>` (`build.area`, `build.owed`, `build.marks`, `areaRouting.replan`): owed when its
  *   file is there but not current (`format`, `stale`) or a use builds it (`missing`, `requested`), built under the same
  *   notification; `packs[].status` adds `paused` (off the screen, no notified job) and `cancelled` (the notification's Cancel).

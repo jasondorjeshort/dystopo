@@ -443,10 +443,15 @@ $ceilings['two-maps'] = 1500
 # the part features-routes (install-map and the step, about 700 s): 1500 s, twice that.
 $ceilings['features'] = 2100
 $ceilings['features-sky'] = 2100
-$ceilings['features-routes'] = 1500
+# T559: features-routes has 11 steps now. Its counted time was 1455 and 1427 s before T559 (wave 59's sweeps,
+# route-build-notified 520 s in them); T559's scenarios take that step to 650 to 830 s, and T559's verification runs counted
+# 1688 and 1903 s, a third about 2100 s: the old 1500 and 2100 s had no margin. 1.5 times (T528's rule) the slowest counted
+# run is 3150, so 3200 s on dorje-pc; elsewhere 2700 s, 1.5 times the 1455 s with the longest T559 step in it.
+$ceilings['features-routes'] = 2700
 # T488: per machine as T481's a11y (the label read above): T470's mapped verification stopped features at 2100 s during drive
 # with 16 steps unrun (T475's needed about 2200 s, settings-from-views adds about 110 s), and the later tasks' route steps go
-# to features-routes (FEATURES_ROUTES in tools/android-ui.py): 2700 s and 2100 s on dorje-pc; any other PC keeps 2100 and 1500.
+# to features-routes (FEATURES_ROUTES in tools/android-ui.py): 2700 s and 2100 s on dorje-pc; any other PC keeps 2100 and 1500
+# (features-routes raised by T559, above).
 # T500: features-sky counted about 2060 s at T497's verify with 4 reboots (their time moves the deadline on, not counted)
 # and panorama-1x adds about 110 s plus a reboot, so 2700 s on dorje-pc too; any other PC keeps 2100.
 # T555 (wave 59's close): features-sky's steps alone now sum to about 2575 s before sky-water (both closing sweeps; the
@@ -455,7 +460,7 @@ $ceilings['features-routes'] = 1500
 # run that exits 0 is recorded. No split: the halves are android-ui.py's (--features-half). T555's own run beside another
 # lane's emulator counted 3441 s (7 restarts inside it, 1283 s not counted). So 5200 s on dorje-pc: T528's 1.5 times the
 # slowest counted run, with room for T535's gnss step.
-$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 2100; 'features-sky' = 5200 } }
+$featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 3200; 'features-sky' = 5200 } }
 if ($machineLabel -and $featuresCeilingByMachine.ContainsKey($machineLabel)) { foreach ($k in $featuresCeilingByMachine[$machineLabel].Keys) { $ceilings[$k] = $featuresCeilingByMachine[$machineLabel][$k] } }
 # end T488
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
