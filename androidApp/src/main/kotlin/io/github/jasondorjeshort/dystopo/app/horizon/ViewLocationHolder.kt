@@ -161,19 +161,17 @@ object ViewLocationHolder {
     // end T533
 
     /** The ground last read at a place (lat, lon, metres): a sweep's (the Horizon view notes it) or the debug route's read. */
-    @Volatile private var ground: Triple<Double, Double, Double>? = null
+    private val ground = NotedGround { main.post(it) } // T534: a composition that read it is drawn again when it changes
 
     /** Notes the ground [groundM] read at [lat], [lon] (null or NaN: nothing kept). Any thread. */
     fun noteGround(lat: Double, lon: Double, groundM: Double?) {
         if (groundM == null || groundM.isNaN()) return
-        ground = Triple(lat, lon, groundM)
+        ground.note(lat, lon, groundM)
         settle(lat, lon, groundM) // T533
     }
 
     /** The ground kept within [GROUND_NEAR_M] of [lat], [lon], or null. */
-    fun groundAt(lat: Double, lon: Double): Double? = ground?.takeIf { (gl, go) ->
-        io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(gl, go, lat, lon) <= GROUND_NEAR_M
-    }?.third
+    fun groundAt(lat: Double, lon: Double): Double? = ground.at(lat, lon, GROUND_NEAR_M)
 
     /** A ground read this close to the place (metres) is its ground (a sweep's centre at the place, or the summit rule's top). */
     const val GROUND_NEAR_M = 100.0
@@ -289,5 +287,30 @@ object ViewLocationHolder {
     /** Makes the Compose state on the main thread (with `HorizonUi.prepare`). */
     fun prepare() {
         source; height; flightLevel // T533: the height and its level too
+    }
+}
+
+/**
+ * T534: the ground last read at a place, readable from any thread at once and Compose state to its readers. The sky views note
+ * it while they compose, so the count its readers observe ([revision]) is raised by [later] (the main thread, after the
+ * composition), and only when the ground changed: the height control composes apart from the view and skips the view's own
+ * redraws, so without it the line under its field kept the ground it was first drawn with (none, just opened).
+ */
+internal class NotedGround(private val later: (() -> Unit) -> Unit) {
+    @Volatile private var last: Triple<Double, Double, Double>? = null
+    private val revision = io.github.jasondorjeshort.dystopo.app.objectIntStateOf(0)
+
+    /** Keeps [groundM] (metres) as the ground at [lat], [lon]. Any thread. */
+    fun note(lat: Double, lon: Double, groundM: Double) {
+        val now = Triple(lat, lon, groundM)
+        if (now == last) return
+        last = now
+        later { revision.intValue++ }
+    }
+
+    /** The ground kept within [nearM] metres of [lat], [lon], or null; a composition reading it follows its changes. */
+    fun at(lat: Double, lon: Double, nearM: Double): Double? {
+        revision.intValue
+        return last?.takeIf { (gl, go) -> io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(gl, go, lat, lon) <= nearM }?.third
     }
 }

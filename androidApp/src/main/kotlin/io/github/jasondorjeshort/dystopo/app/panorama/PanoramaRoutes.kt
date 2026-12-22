@@ -476,7 +476,7 @@ object PanoramaRoutes {
                 )
             },
             "layersOpen" to PanoramaUi.layersOpen, "layersPx" to PanoramaUi.layersPx,
-            "drawn" to PanoramaUi.drawn,
+            "drawn" to PanoramaUi.drawn, "firstFrames" to HorizonUi.firstFrames(), // T534
             "place" to linkedMapOf(
                 "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) },
                 "placeLine" to line.text, "moved" to line.moved,

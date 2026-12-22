@@ -190,11 +190,16 @@ object HorizonUi {
     @Volatile private var openedMs = 0L
     private val frames = java.util.concurrent.ConcurrentLinkedQueue<Map<String, Any?>>()
 
-    /** T424: notes one composed frame of the plot within 3 s of opening (looking down, land drawn, the land pending, the rim). */
-    fun noteFrame(down: Boolean, land: Boolean, pending: Boolean, beyondDeg: Double) {
+    /**
+     * T424: notes one composed frame of the plot within 3 s of opening (looking down, land drawn, the land pending, the rim).
+     * T534: how far from the view's place [pos] the horizon drawn, [h], was swept (`fromM`, metres; null: no land drawn) and
+     * the [water] spans drawn on it; the Panorama notes its own frames here too.
+     */
+    fun noteFrame(down: Boolean, land: Boolean, pending: Boolean, beyondDeg: Double, h: Gnss.HorizonState? = null, pos: Pair<Double, Double>? = null, water: Int = 0) {
         val t = android.os.SystemClock.elapsedRealtime() - openedMs
         if (t > 3000 || frames.size >= 40) return
-        frames += linkedMapOf("ms" to t, "down" to down, "land" to land, "pending" to pending, "sky" to (!land && !pending), "beyondDeg" to beyondDeg)
+        frames += linkedMapOf("ms" to t, "down" to down, "land" to land, "pending" to pending, "sky" to (!land && !pending), "beyondDeg" to beyondDeg,
+            "fromM" to if (!land || h == null || pos == null) null else Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(h.lat, h.lon, pos.first, pos.second)), "waterSpans" to water) // T534
     }
 
     /** T424: the frames noted since the view was last opened. */
@@ -418,7 +423,7 @@ fun HorizonScreen() {
     // T424: looking down with nothing swept yet the disc is the land (no white sky first); swept with no land, it says so.
     val landPending = down && h == null && pos != null
     val noLand = if (h != null && horizon == null) HorizonText.NO_LAND else null
-    HorizonUi.noteFrame(down, horizon != null, landPending, beyond)
+    HorizonUi.noteFrame(down, horizon != null, landPending, beyond, h, pos, water?.spans?.spans?.size ?: 0)
     val fn = horizon?.let { p -> { az: Double -> p.angleAt(az) } }
     val sats = if (layers.satellites) Gnss.satellites else emptyList()
     val plotted = plotSats(sats)
@@ -959,7 +964,7 @@ internal val HORIZON_HELP: List<HelpText> = run {
         ) { units ->
             "How high the sky views stand at a chosen place, one height for all of them. A number alone is in " +
                 "${if (units == io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET) "feet" else "metres"}; you can also add a unit, or type a flight level such as FL350, which goes by air pressure, so " +
-                "its height is approximate. In the air starts ${UnitFormat.elevation(io.github.jasondorjeshort.dystopo.horizon.HeightEntry.IN_THE_AIR_M, units)} above the ground."
+                "its height is approximate. Tap In the air to stand ${UnitFormat.elevation(io.github.jasondorjeshort.dystopo.horizon.HeightEntry.IN_THE_AIR_M, units)} above the ground."
         },
         // end T533
         HelpText("horizon.peaks", HorizonText.PEAKS, "$placed › ${HorizonText.PEAKS}", show = show) { units ->

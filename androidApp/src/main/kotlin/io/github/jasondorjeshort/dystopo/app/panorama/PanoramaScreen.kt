@@ -170,6 +170,7 @@ object PanoramaStrings {
 @Composable
 fun PanoramaScreen() {
     if (!HorizonUi.open || HorizonUi.view != SkyView.PANORAMA) return
+    remember { HorizonUi.markOpened(android.os.SystemClock.elapsedRealtime()) } // T534: the first frames, as the Horizon view's
     @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
     @Suppress("UNUSED_VARIABLE") val data = PanoramaData.revision
     val tracking = AppSettings.AIRCRAFT.value
@@ -220,6 +221,7 @@ fun PanoramaScreen() {
             val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange), landM = PanoramaData.landShortM(work)) // T429; T531: the place line at a chosen point; T532: how far the land is drawn
             val h = work?.state
             h?.profile?.let { io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.noteGround(it.lat, it.lon, it.groundM) } // T531: the ground the view location stands on, also when the Horizon view never opened
+            HorizonUi.noteFrame(HorizonUi.lookingDown(), h?.profile != null, pos != null && h == null && work?.reason == null, 0.0, h, pos, work?.water?.spans?.spans?.size ?: 0) // T534
             val peaks = if (layers.peaks) work?.peaks else null
             val towns = if (layers.towns) work?.peaks else null // T419: read with the peaks, drawn by its own toggle
             val selected = HorizonUi.selected
