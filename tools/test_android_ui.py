@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -2008,3 +2008,17 @@ assert ui.fit_box_clear({"landed": {"boxPx": [1214, 131, 1613, 653]}}, _fe, "nav
 assert ui.fit_box_clear(_fl, _fe, "planningCard") == ["no planningCard drawn"] and ui.fit_box_clear({}, _fe, "navigationCard") == ["the fit did not land"]
 print("test_android_ui (T541): ok")
 # end T541
+
+# T534: the sky-first-second step before view-height; the first frames in short and what none may show.
+_sky = ui.feature_half("sky")
+assert _sky.index("sky-first-second") + 1 == _sky.index("view-height") and "sky-first-second" in ui.REBOOT_BEFORE_STEPS
+_ff = [{"ms": 20, "land": True, "fromM": 3654, "waterSpans": 1}, {"ms": 1100, "land": True, "fromM": 3654, "waterSpans": 1}, {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 0}]
+assert ui.first_second_brief(_ff) == {"frames": 3, "firstMs": 20, "firstFromM": 3654, "firstWaterSpans": 1, "oldUntilMs": 1100, "replaced": True}
+assert ui.first_second_brief([{"ms": 9, "land": False, "fromM": None, "waterSpans": 0}])["oldUntilMs"] is None and ui.first_second_brief([])["frames"] == 0
+assert ui.first_second_faults("up", "horizon", None, _ff) == []  # within the ground's reach: the stand-in
+_far = [{"ms": 9, "land": True, "fromM": 15132, "waterSpans": 0}]
+assert len(ui.first_second_faults("up-far", "horizon", None, _far)) == 1 and ui.first_second_faults("down", "horizon", 5000, _far) == []
+assert len(ui.first_second_faults("up", "horizon", None, [])) == 1
+assert len(ui.first_second_faults("up", "horizon", None, [{"ms": 9, "land": False, "fromM": None, "waterSpans": 4}])) == 1
+print("test_android_ui (T534): ok")
+# end T534

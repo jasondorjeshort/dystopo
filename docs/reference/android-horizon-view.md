@@ -558,6 +558,8 @@ starts at Ground again, and the kept place reopened from the map (`ViewVia.KEPT`
   else changes nothing, and the line under the field names the forms.
 - **The line under it** (`HorizonText.heightLine`): the other reference of the height ("That is 7392 m above sea level
   here."), a height under the ground, or one waiting for the ground to be read (it settles when a sweep reads it).
+  T534: its ground is the chosen place's or none, never the one at the phone, and the line is drawn again when a sweep notes
+  it (`NotedGround`, `NotedGroundTest`).
 - **One altitude.** A height above the ground keeps the ground it was set from (the held elevation, else the sweep's), so
   the sweeps, the flights' eye, the water and `/agree` stand at one altitude.
 - **Two horizons.** A chosen point's height matches a kept horizon exactly in the Horizon view too (`Gnss.HorizonState
@@ -599,6 +601,13 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
   distance that grows with the height (`LookDown.moveThresholdM`: 100 m on foot, 30 % of the height aloft, 3 km at 10 km
   up, about 12 s at 250 m/s). While the next is swept, the last horizon (and its peaks) from the air stands in, so the
   view does not blank every few kilometres. Up to `Gnss.HORIZON_KEEP` (3) are kept as before.
+  T534, a view opened again after the phone moved: the stand-in is given out then too, so the first frames draw the land, the
+  names and the water of the last place until the next sweep and its names are ready. On the ground (the Panorama too) that is
+  within 5 km and 2 minutes, else the plot is empty sky while it works. At an altitude (a chosen point's too) nothing limits it: past
+  `Gnss.standIn`'s 50 km and 2 minutes `Gnss.horizonAt` still answers with the last horizon from the air (seen from 75 km
+  away, and from 16 km after 125 s). `drawn.firstFrames` (`GET /panorama` `firstFrames`) says it: `fromM`, how far from the
+  view's place the land drawn was swept, and `waterSpans`. Sweep: `android-ui.py features` step `sky-first-second`
+  (features-sky, before `view-height`), which reports the stand-in and does not judge it.
 - **Measured** (T408, API 35 emulator, the Rainier pack and the online elevation, `POST /horizon/ui?lat=46.8529&lon=-122.2855&altM=10000&down=1`):
   Mount Rainier at 8.11 degrees below the level (computed 8.11: 5,608 m below the eye over 40.1 km, plus curvature less
   refraction), Columbia Crest named as the dominant peak; the sweep 1.8 s with its tiles cached (231 s the first time on a

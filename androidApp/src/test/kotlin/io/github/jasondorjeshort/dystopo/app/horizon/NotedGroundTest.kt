@@ -17,7 +17,7 @@ class NotedGroundTest {
     /** Runs what was posted; the states it changed. */
     private fun changed(): Set<Any> {
         val out = HashSet<Any>()
-        val handle = Snapshot.registerApplyObserver { states, _ -> out += states }
+        val handle = Snapshot.registerApplyObserver { states, _ -> out.addAll(states) }
         try {
             posted.toList().also { posted.clear() }.forEach { Snapshot.withMutableSnapshot(it) }
         } finally {
@@ -49,5 +49,16 @@ class NotedGroundTest {
     fun theGroundOfAnotherPlaceIsNotThisOnes() {
         ground.note(lat, lon, 4392.0)
         assertNull(ground.at(lat + 0.01, lon, 100.0))
+    }
+
+    @Test
+    fun aChosenPlaceNeverStandsOnTheGroundAtThePhone() {
+        val phone = 46.81 to -121.77
+        ground.note(phone.first, phone.second, 2059.0)
+        assertNull(ground.under(lat to lon, phone, 100.0), "none read at the chosen place yet")
+        assertEquals(2059.0, ground.under(null, phone, 100.0), "at the fix, the fix's")
+        ground.note(lat, lon, 4392.0)
+        assertEquals(4392.0, ground.under(lat to lon, phone, 100.0))
+        assertNull(ground.under(null, null, 100.0))
     }
 }

@@ -115,6 +115,7 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   (the table and the ramp in force: `fade`, `power`, `table` by class `rgb` and `opacity`, `default`). `POST` adds
  *   `water=1|0` (the layer in both views; T548's setting takes it over), `classes=all|water` and `tint=<class|water>:rrggbb[@opacity],fade:<0..1>,power:<x>|reset`
  *   (debug only, no rebuild: e.g. `tint=water:3a78c2@0.9,fade:0.4`).
+ * - T534: `firstFrames`, the frames in the first 3 s after the view came on screen, as `GET /horizon` `drawn.firstFrames`.
  * - T532 (ADR 0085 stage 2, the height): `work.height` (`altM` the altitude it stands at, null on the ground; `aboveGroundM`,
  *   `aloft`, `landKm` how far the land is swept, `namesKm`, `capped` while the far land is still being read, `capMs` when the
  *   cap bit, `capAtMs` the cap); `pacing.capped` (how often it bit), `pacing.capMs`, `pacing.farHold`. `wait=` waits for the

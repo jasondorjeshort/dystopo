@@ -188,7 +188,8 @@ object ViewLocationHolder {
         val at = (s as? ViewLocationSource.At)?.point
         // T533: a height above the ground stands on the ground it was set from, so every view and layer has one altitude (ADR 0077).
         val set = (height as? Height.AboveGround)?.let { h -> at?.altM?.minus(above(h)) }
-        val g = set ?: groundM ?: (at?.let { groundAt(it.lat, it.lon) } ?: fix?.let { groundAt(it.latitude, it.longitude) })
+        // T534: at a chosen point its own ground or none, never the ground at the phone.
+        val g = set ?: groundM ?: ground.under(at?.let { it.lat to it.lon }, fix?.let { it.latitude to it.longitude }, GROUND_NEAR_M)
         return ViewLocationResolver.resolve(s, height, fixIn(fix), down, HorizonUi.flying(), g)
     }
 
@@ -313,4 +314,8 @@ internal class NotedGround(private val later: (() -> Unit) -> Unit) {
         revision.intValue
         return last?.takeIf { (gl, go) -> io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(gl, go, lat, lon) <= nearM }?.third
     }
+
+    /** The ground under the view: at the [chosen] point when there is one (null while none is read there), else at the [fix]. */
+    fun under(chosen: Pair<Double, Double>?, fix: Pair<Double, Double>?, nearM: Double): Double? =
+        (chosen ?: fix)?.let { (lat, lon) -> at(lat, lon, nearM) }
 }
