@@ -45,6 +45,7 @@ import io.github.jasondorjeshort.dystopo.app.gnss.Mark
 import io.github.jasondorjeshort.dystopo.app.gnss.MarkIcon
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.dem.PeakView
+import io.github.jasondorjeshort.dystopo.horizon.HorizonFlights
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayer
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
 import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
@@ -212,9 +213,11 @@ fun pickedFlight(): AircraftNow? = HorizonUi.selectedFlight?.let { hex -> Aircra
 
 /**
  * T312: T311's flight card for [a], hosted by the sky view (the view is drawn above the map, so the map's card would open
- * underneath); its Close lets the pick go. T325: [modifier] places it (the host knows where its plot and pane are).
+ * underneath); its Close lets the pick go. T325: [modifier] places it (the host knows where its plot and pane are). T531
+ * (ADR 0085 rule 7): its distance, direction and angle are from [eye], the one the view's flights are placed from (null, the
+ * layer off: the resolved view location's), never from the phone.
  */
 @Composable
-fun FlightCardHost(a: AircraftNow, modifier: Modifier) {
-    FlightCard(a, { HorizonUi.selectedFlight = null }, modifier.testTag("horizonFlightCard"))
+fun FlightCardHost(a: AircraftNow, modifier: Modifier, eye: HorizonFlights.Eye?) {
+    FlightCard(HorizonFlights.seenFrom(a, eye ?: HorizonData.eyeOf(ViewLocationHolder.resolve())), { HorizonUi.selectedFlight = null }, modifier.testTag("horizonFlightCard"))
 }

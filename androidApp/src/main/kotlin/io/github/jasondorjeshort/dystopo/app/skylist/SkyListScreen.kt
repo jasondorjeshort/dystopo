@@ -260,7 +260,7 @@ fun SkyListScreen() {
             flight?.let { a ->
                 FlightCardHost(
                     a,
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight * 0.6f).padding(8.dp).padding(bottom = switchRoom - 8.dp),
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight * 0.6f).padding(8.dp).padding(bottom = switchRoom - 8.dp), flights?.eye,
                 )
             }
             SideEffect {

@@ -491,7 +491,8 @@ ADR 0085 stage 1 (`docs/design/decisions/0085-the-view-location.md`, as amended;
   asked (a new place waits for the settle or the interval; the waiting line says how long). The eye for the layer is the
   resolved one always (`HorizonData.flightsFor`, `ViewFix.eyeM`): the profile's ground plus eye height, the altitude aloft,
   sea level plus eye height where no ground is held. The tracker keeps the phone as its observer (the map's nearest order
-  and `GET /aircraft` unchanged). Divergence (ADR 0085 rule 7): the aircraft's altitudes take the phone's geoid undulation
+  and `GET /aircraft` unchanged); a sky view's flight card is measured from the view's eye instead (`HorizonFlights.seenFrom`,
+  ADR 0085 rule 7), so it agrees with the plot. Divergence (ADR 0085 rule 7): the aircraft's altitudes take the phone's geoid undulation
   even at a far place (tens of metres of altitude error there; no geoid model on the phone).
 - **The place line at a chosen point** (`shared/.../horizon/ViewLocationPlaceLine.kt`, `ViewLocationPlaceLineTest`;
   `ViewLocationHolder.line`): the parts joined by " · ": the place ("At <name>" when chosen by name; else "Near <name>", the

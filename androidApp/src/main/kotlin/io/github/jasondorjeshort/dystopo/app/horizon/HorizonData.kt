@@ -762,6 +762,8 @@ object HorizonData {
         val range: SkyRange, val credit: String, val atMs: Long, val owners: Set<String>,
         /** T499: the view looks down: [list] holds the aircraft below the level, Overhead mirrored (`HorizonFlights.of`). */
         val down: Boolean = false,
+        /** T531: the eye [list] is placed from, for the picked flight's card (`HorizonFlights.seenFrom`). */
+        val eye: HorizonFlights.Eye? = null,
     )
 
     fun flightsFor(h: Gnss.HorizonState?, fix: android.location.Location?, range: SkyRange, now: Long = System.currentTimeMillis(), down: Boolean = false): Flights {
@@ -771,7 +773,7 @@ object HorizonData {
         val list = HorizonFlights.of(v.aircraft, eye, profile, range, now, down, h?.terrain?.takeIf { down }) // T499: below the level, tested on the sweep's terrain
         return Flights(
             list, v.state, v.message, v.aircraft.size, v.aircraft.count { HorizonFlights.onGround(it) }, HorizonFlights.unplaced(v.aircraft),
-            range, AircraftPoller.credit, v.atMs, v.owners, down,
+            range, AircraftPoller.credit, v.atMs, v.owners, down, eye,
         )
     }
 

@@ -333,7 +333,7 @@ fun PanoramaScreen() {
                 val top = with(density) { (free?.top ?: 0.0).toFloat().toDp() }
                 val bandH = with(density) { ((free?.let { it.bottom - it.top } ?: hPx)).toFloat().toDp() }
                 Box(Modifier.offset(y = top).size(plotW, bandH)) {
-                    FlightCardHost(a, Modifier.align(Alignment.BottomCenter).widthIn(max = 480.dp).fillMaxWidth().heightIn(max = bandH).padding(horizontal = 8.dp))
+                    FlightCardHost(a, Modifier.align(Alignment.BottomCenter).widthIn(max = 480.dp).fillMaxWidth().heightIn(max = bandH).padding(horizontal = 8.dp), flights?.eye)
                 }
             }
             // T351: the layers' panel over the lens while open.

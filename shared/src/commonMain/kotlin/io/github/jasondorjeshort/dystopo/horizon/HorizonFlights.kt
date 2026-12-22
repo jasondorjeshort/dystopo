@@ -182,6 +182,19 @@ object HorizonFlights {
         }.sortedWith(compareBy<SkyFlight> { it.distanceM }.thenBy { it.hex })
     }
 
+    /**
+     * T531 (ADR 0085 rule 7): [a] with its distance, bearing and angle measured from [eye] as [of] measures them, for a sky
+     * view's card: the tracker's own are from the phone, which a view standing at a chosen point is not. No [eye]: as given.
+     */
+    fun seenFrom(a: AircraftNow, eye: Eye?): AircraftNow {
+        eye ?: return a
+        val d = AircraftGeo.distanceM(eye.lat, eye.lon, a.lat, a.lon)
+        return a.copy(
+            distanceM = d, bearingDeg = AircraftGeo.bearingDeg(eye.lat, eye.lon, a.lat, a.lon),
+            elevationDeg = a.altitudeM?.let { AircraftGeo.elevationAngleDeg(d, eye.heightM, it) },
+        )
+    }
+
     /** On the ground (the feed's word or the altitude's kind): left out of the layer and the list (the owner, 2026-11-20). */
     fun onGround(a: AircraftNow): Boolean = a.report.onGround || a.altitudeKind == io.github.jasondorjeshort.dystopo.aircraft.AltitudeKind.GROUND
 

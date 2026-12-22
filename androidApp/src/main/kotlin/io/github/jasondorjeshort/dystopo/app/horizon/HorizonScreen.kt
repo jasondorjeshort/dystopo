@@ -596,6 +596,7 @@ fun HorizonScreen() {
                     (if (landscape) Modifier.align(Alignment.BottomEnd).width(maxWidth - side) else Modifier.align(Alignment.BottomCenter).fillMaxWidth())
                         .heightIn(max = (if (landscape) maxHeight else maxHeight - side) * 0.9f).padding(8.dp)
                         .padding(bottom = if (landscape) 0.dp else switchRoom - 8.dp), // T315: above the switch in portrait
+                    flights?.eye,
                 )
             }
             SideEffect {
