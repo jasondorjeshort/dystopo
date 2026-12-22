@@ -1312,9 +1312,11 @@ def behind_wait(server, max_s=40.0):
 
 
 def features_drawn(server, layers, max_s=20.0):
-    """T554: ({layer: features drawn}, what was seen while waiting). GET /features answers `ready: false` and no layers while
-    a style is loading, which read as nothing drawn when the app reloaded its style between the screenshot and this read:
-    asked again until every one of `layers` is drawn, at most max_s. A layer that never comes still reads 0."""
+    """T554: ({layer: features drawn}, what was seen while waiting). For up to about a second after the app reloads its style
+    (it does so by itself, once the renders a 503 stood for are done) GET /features counts 0 of a layer the map had just
+    drawn, and it answers `ready: false` with no layers while the style itself loads; read once, a reload between the
+    screenshot and the read was taken for an empty map. Asked again until every one of `layers` is drawn, at most
+    max_s; a layer that never comes still reads 0."""
     t0, not_ready = time.time(), 0
     while True:
         f = server.json("/features", timeout=60)
