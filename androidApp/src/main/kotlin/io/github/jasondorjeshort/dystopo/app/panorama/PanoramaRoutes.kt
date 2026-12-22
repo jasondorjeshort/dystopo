@@ -385,7 +385,7 @@ object PanoramaRoutes {
                 val pos = HorizonPlace.source(HorizonUi.point, Gnss.position()?.latitude, Gnss.position()?.longitude) ?: return "no position"
                 val s = io.github.jasondorjeshort.dystopo.nav.Sun.position(pos.first, pos.second, PanoramaUi.sunAtMs ?: System.currentTimeMillis())
                 if (PanoramaUi.targets.target?.kind == TargetKind.SUN) PanoramaUi.turnToTarget()
-                else PanoramaUi.apply(PanoramaTargets.SunTapped(io.github.jasondorjeshort.dystopo.app.horizon.HorizonText.sunUp(s.apparentAltitudeDeg)))
+                else PanoramaUi.apply(PanoramaTargets.SunTapped(io.github.jasondorjeshort.dystopo.app.horizon.HorizonText.sunUp(s.apparentAltitudeDeg, PanoramaData.kept.firstOrNull()?.state?.profile?.angleAt(s.azimuthDeg)))) // T533
             }
             TargetKind.FLIGHT -> {
                 val a = io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.view.value.aircraft.firstOrNull { it.hex.equals(name, ignoreCase = true) }

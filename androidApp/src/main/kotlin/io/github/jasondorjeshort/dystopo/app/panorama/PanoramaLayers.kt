@@ -43,6 +43,8 @@ class LensLayers(
     val night: Boolean,
     /** T419: the towns and cities ranked ([io.github.jasondorjeshort.dystopo.horizon.TownRim.rank]); empty while the layer is off. */
     val towns: List<HorizonLabels.Scored> = emptyList(),
+    /** T533: the drawn horizon's angle at the sun's bearing (`HorizonText.sunUp`); null without one. */
+    val sunEdgeDeg: Double? = null,
 ) {
     val empty: Boolean get() = sunDay == null && sunNow == null && !satellitesOn && flights == null && towns.isEmpty()
 }
@@ -84,11 +86,11 @@ class LensPaints(density: Float, pal: GnssPalette) {
     }
 }
 
-internal fun DrawScope.drawSunOnLens(lens: LensView, day: HorizonData.SunDay?, now: Sun.Position?, pal: GnssPalette, night: Boolean, marks: MutableList<LensMark>, paints: LensPaints): Map<String, Any?> {
+internal fun DrawScope.drawSunOnLens(lens: LensView, day: HorizonData.SunDay?, now: Sun.Position?, pal: GnssPalette, night: Boolean, marks: MutableList<LensMark>, paints: LensPaints, edgeDeg: Double? = null): Map<String, Any?> { // T533: edgeDeg
     var samplesOnView = 0
     var hoursOnView = 0
     // The sun now, where it falls while it is up (drawn over the path; an hour's label under it gives way).
-    val nowAt: Offset? = now?.takeIf { HorizonText.sunUp(it.apparentAltitudeDeg) }?.let { lens.at(it.apparentAltitudeDeg, it.azimuthDeg) }
+    val nowAt: Offset? = now?.takeIf { HorizonText.sunUp(it.apparentAltitudeDeg, edgeDeg) }?.let { lens.at(it.apparentAltitudeDeg, it.azimuthDeg) }
     day?.let { d ->
         val path = d.sun.path
         val colour = sunColour(night)
