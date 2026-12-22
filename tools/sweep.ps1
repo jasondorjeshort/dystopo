@@ -444,7 +444,7 @@ $ceilings['two-maps'] = 1500
 $ceilings['features'] = 2100
 $ceilings['features-sky'] = 2100
 # T559: features-routes has 11 steps now. Its counted time was 1455 and 1427 s before T559 (wave 59's sweeps,
-# route-build-notified 520 s in them); T559's scenarios take that step to 650 to 830 s, and T559's verification runs counted
+# route-build-notified 520 s in them); T559's scenarios take that step to 650 to 880 s, and T559's verification runs counted
 # 1688 and 1903 s, a third about 2100 s: the old 1500 and 2100 s had no margin. 1.5 times (T528's rule) the slowest counted
 # run is 3150, so 3200 s on dorje-pc; elsewhere 2700 s, 1.5 times the 1455 s with the longest T559 step in it.
 $ceilings['features-routes'] = 2700
