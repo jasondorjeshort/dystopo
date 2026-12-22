@@ -1,8 +1,8 @@
 # 0089. One kind of map download: areas over one store of blocks, archives as a way to deliver them
 
 Date: 2026-12-22
-Status: under review (third version: revised on the critic's 17 objections; the first version is at 148ec5b8, the one
-the critic read at 3551847d)
+Status: under review (fourth version: revised on the critic's 26 objections in two looks; the versions it read are at
+3551847d and aeeb35ee, the first one is at 148ec5b8)
 
 ## Question
 
@@ -67,7 +67,7 @@ saved area. One documents that overlapping tiles are stored once and that deleti
 
 | Part | Method and source | Taken | Not taken |
 |---|---|---|---|
-| Downloading | level-triggered reconciliation (Kubernetes controllers); mark from roots (Nix, OSTree) | wanted minus held, repeated; with its companions: a generation on the list, make before break, a guard on bulk deletes | reference counts: they drift after a crash |
+| Downloading | level-triggered reconciliation (Kubernetes controllers); mark from roots (Nix, OSTree) | wanted minus held, repeated; with its companions: a generation on the list, make before break, recorded releases (tombstones) | reference counts: they drift after a crash |
 | Coverage | region quadtree on the tile pyramid; multi-order coverage maps (IVOA MOC 2.0) | sorted keys per level, union by maximum depth | S2 cells (they do not line up with tiles); Roaring bitmaps (not needed at 60,000 blocks) |
 | Overlap in one store | MapLibre's offline database | tiles shared by all areas | its row per area and tile: millions of rows |
 | Mosaic | ordered sources with fall-through (rio-tiler, GDAL) | one ordered pick; elevation falls through where empty | merging vector sources: they draw twice (seen in Organic Maps) |
@@ -103,32 +103,40 @@ Exit cost: high and growing with each reader. Moving parts: none new, two stores
   block. The planner chooses; the user never sees which.
 - An imported file becomes an area of the file's bounds, "From a file", with Edit shape like any other.
 
-**What satisfies a want.** A complete block of **any** dataset at or past the wanted depth. So a changed server
-address, a new schema version or an imported file never makes held ground "missing".
+**The source.** One setting of the phone, as today: the user's server or the public host. A server is known by an
+identity it announces, not by its address; an older server without one is known by its address.
 
-**What a refresh fetches.** The area's own source, only where the pick (question 4) is stale and comes from that source,
-or where the source's copy would win the pick. Where a file's copy wins, nothing is fetched under it and the ground
-keeps the file's age; the row shows that age and offers "Update from <the current source>", which says what is lost
-("Trail grades from the file go") and replaces the file's blocks in that area.
+**When a want is met.** Where the picked block (question 4) is complete to the wanted depth and is, by steps 2 and 3 of the
+pick alone, at least as good as what the source would give. Downloads and refreshes use this one test. Age and names
+never make ground "missing", so a changed address, a new version or an imported outdoors file fetches nothing again.
 
-**What is freed, and when.**
-1. By the user's act (Remove, a smaller shape, less detail) or a trip's release: blocks no area wants are deleted in
-   that run, after the confirmation that named the bytes.
-2. A copy that lost the pick to a newly committed block is deleted after that commit, never before.
-3. Everything else that is held and not wanted is **unpinned**, not deleted: it joins the browsed cache and its budget.
-4. **The guard:** a run that would unpin more than 5% of the held blocks with no act of kind 1 behind it unpins nothing,
-   keeps every map and says so: "Dystopo found N GB of maps that no saved area uses. Nothing was removed." with Review on the
-   Storage screen (and a debug route) to list and release them.
-5. The area list carries a generation. A free and a commit are both checked against the current one, so an edit made
-   during a run counts. A list that is missing or unreadable stops frees and unpins; the maps stay usable, and T444c's
-   screen for a lost list offers to restore the areas from what is held.
+**When met ground is refreshed.** Where the source's data is newer than the picked block's and the block is not
+**protected**. This is ordinary refresh work: oldest first, inside the daily amount, replaced block by block.
+
+**Protected blocks** came with an imported file or a peer, or are a pack still mounted: nobody can fetch them again. They
+belong to their own area, are never refreshed over and never deleted for losing a pick. Ground held twice this way is
+paid for twice, and the row says so. The row also shows the file's age and offers "Update from <the source>", which says
+what is lost ("Trail grades from the file go") and releases the file's blocks in that area.
+
+**What is deleted: only what was released.** An act releases blocks, and nothing else does:
+1. The user's Remove, smaller shape, less detail or "Update from ...": exactly the blocks its confirmation counted, which
+   is what was wanted before the act and is not after.
+2. The app's own ends: a trip released, a read ahead of a navigation expired, a sky view's peak names dropped. The same
+   difference, for that one ask.
+3. A copy that lost the pick to a newly committed block, if it is not protected: after that commit, never before.
+
+A release is written down with the area list's generation before anything is deleted, so a kill half-way finishes later;
+each block is checked against the current list again just before it goes. **Whatever is held, unwanted and not
+released stays**, is read like any other block, and meets a want again without a fetch. Storage lists it: "Maps no saved
+area uses: 1.2 GB. Remove". So a wrong "wanted" can waste space, never lose a map. A list that is missing or
+unreadable stops new downloads and deletes; T444c's screen offers to restore the areas from what is held.
 
 Cost: every pack reader moves to one lookup; the unpacker; migration; tools that name packs. Risks: an archive may need
 its own size plus its blocks for a while; many files change. Who else: MapLibre's offline database; Mapbox's TileStore
 fetches only missing or expired tiles of a region (search summary).
 Exit cost: high once the pack readers are deleted (the last step): blocks export to archives with the devtool's writer,
 but mounting archives again means writing those readers again. Until that step it is low.
-Moving parts, new: the block store and its format, the reconciler with its guard, the dataset table, loose trunk tiles
+Moving parts, new: the block store and its format, the reconciler with its record of releases, the dataset table, loose trunk tiles
 beside blocks, the unpacker, the shim for old archives, the queue of routing pieces, the server's listing. Gone: the pack
 set, pack jobs, `ShippedGraphs`, the on/off switch, the primary pack, the pack-and-area precedence.
 
@@ -157,7 +165,8 @@ The owner's grid stands: if anything in a square is asked for, the square goes t
 - *Elevation, d of 13 or more:* every z13 square the cover reaches, to depth d; and, where the area has the map at z11 or
   deeper, all 16 z13 tiles of each of its z11 squares, so a routing piece never has heights for part of its roads.
 - *Trunk:* every ancestor of the above, up to z8. An area shallower than a block's root (Main roads only at z7, elevation
-  capped at z12) is trunk only: the tiles of its cover at its depth, and their ancestors.
+  capped at z12) is trunk only: the tiles of its cover at its depth, and their ancestors. With the map at z11 or deeper
+  that elevation is the whole of each z11 square too (its four z12 tiles).
 - Trunk tiles are single files, wanted, pinned and picked per tile. A block's header names its root zoom and levels, so a
   deeper source later adds a second level of block and changes no existing one.
 
@@ -210,14 +219,15 @@ reads no worse than today. L3 wins where one tile is replaced and on isolated co
 to a phone; times do not. Not measured: real flash, power loss, blocks of 85 tiles at mixed zooms.
 
 **The block file.** Versioned; a header (dataset, root, levels, depth, the source's version, fetched-at); an index with,
-per tile, its offset, length, a CRC32C (checks one read without reading the block), a content hash (for
+per tile, its offset, length, a CRC32C (checks one read without reading the block), the server's content hash (for
 refreshing, below) and a mark for "asked, and the source has none"; then the tiles. Written to a temporary name, synced,
 renamed, the folder synced. The files are the truth of what is held; the ledger (failures, last checked) is rebuilt from
 them and names nothing they do not. Presence is read from file names, never by opening every block.
 Numbers of files: 5 million map tiles are about 60,000 blocks; 5 million elevation tiles would be about 240,000.
 
-Browsed tiles stay single files under the cache budget, and are the staging place for a block still arriving: a download
-that stops after 60 of 85 tiles keeps the 60.
+Browsed tiles stay single files under the cache budget. A block still arriving is collected in memory (up to about 3 MB)
+and committed once. When a download stops (the cap, Cancel, no network) its tiles are written to a staging folder that no
+budget evicts, and the next run starts from them. A kill loses the blocks in flight and nothing else.
 
 ## Question 4. Which copy answers
 
@@ -235,11 +245,13 @@ For each block and layer the store picks **one** dataset; map, water, names, rou
 2. the deeper (the owner: "take the highest resolution from the two");
 3. at equal depth the outdoors schema (trail grade, cliffs, springs, drive limits), then public, then unknown origin;
 4. the newer data (so between schemas age does not count: an old outdoors file outranks fresher public tiles until
-   "Update from ..." is tapped, and the row shows its age);
+   "Update from ..." is tapped);
 5. the dataset's key, so the answer is stable.
 
 A tile the pick lacks is drawn from its ancestor in the same dataset, then from browsed tiles, online, and the overview.
-Routing and search never read browsed tiles (as now). Elevation has no step 3 and keeps its blend where depth changes.
+Routing and search never read browsed tiles (as now). For
+elevation step 3 is ADR 0079 item 9's rank of sources (finer survey, bare earth over a surface model); its blend stays
+where depth changes.
 
 This is the owner's stack of overlays made exact, and it closes the finding of 2026-12-21. Neither study found a
 published comparison of per tile, per block and per region: P2 rests on reasoning and on the failures above. One study
@@ -256,17 +268,20 @@ an outdoors file cut at z13 is the case. Depth first follows the owner's words.
   worth of blocks in the fetch order, never started without the tap. ADR 0074's rule stands; its fixed cut goes.
 - **Blocks that cannot be completed.** A tile the source answers with "none" is recorded and counts as held. A failure
   is counted per block; three failed runs hold it back, with ADR 0060's Retry and one try per automatic run (T443e's
-  row). A file never gets requests: what it lacks is wanted from the area's source, if there is one.
+  row). A file never gets requests: what it lacks is wanted from the source, if there is one.
 - **Knowing what changed.** The server lists, per wanted block, one hash, and for a block that differs its tiles' hashes,
-  over tiles written in a stable order without the builder's ids. The phone fetches the tiles that differ and rewrites
-  the block (14 to 30 ms measured). Of z14 squares 40% changed in a week as stored; in the 20 decoded, 79 of 1,187 tiles
-  had a real change (T442), so about 3% of all tiles against 16% of squares: a small sample.
+  computed over decoded content in a stable order without the builder's ids; the phone stores them as listed. It fetches the tiles that differ and rewrites
+  the block (14 to 30 ms measured). A block that came without hashes (the public host, a file) refreshes whole the first time. Of z14 squares 40% changed in a week as stored; in the 20 decoded, 79 of 1,187 tiles
+  had a real change (T442), so about 3% of z14 tiles against 16% of squares: a small sample. Their ancestors change more often; by bytes it
+  is perhaps 10%, unmeasured.
 - **Cost of keeping up.** Elevation hardly changes and is most of the bytes. A France-sized map layer is about 4.6 GB:
-  1.8 GB a week in whole blocks as stored, a few hundred MB by tiles. Both are inside 1 GB a day.
+  1.8 GB a week in whole blocks as stored, perhaps 450 MB by tiles. Both are inside 1 GB a day.
 - **With no server** nothing refreshes by itself: the terms want a tap for each download. The row says how old the map
   is; a state is about 36 taps to refresh. That is the answer until the host allows more.
 - **Routing pieces**, one per map block. The key: the pick, the hashes of its map tiles and z13 heights, the hash of
-  each neighbour's border band (or "absent"), and the builder's version. Borders join by the tolerant twin T456 measured
+  each neighbour's **input** tiles that touch the shared edge (or "absent"), and the builder's version. Inputs only, so a
+  change stops after one ring of neighbours. A changed piece is rebuilt when a route next uses it, at most once a day,
+  or after a tapped Update; until then the old one answers. Borders join by the tolerant twin T456 measured
   (within 1.94 m, one source on both sides; between schemas unmeasured, step 10). A server's piece carries the same key: inside
   a delivered area it matches and is used; at its rim, where the phone holds other neighbours, the phone builds its own.
 - **A route reaches its end or says it could not**: "This route stops at <place>: the maps on each side do not join
@@ -318,13 +333,14 @@ the lookup; the unpacking comes last.
 *First wave: what users notice.*
 1. Pure in `shared`, with property tests and a devtool command: wanted, blocks, the pick, the freeing rules. **The first
    step.**
-2. The schema in the source key.
+2. The schema in the source key; a stored tile without one reads as the public schema, so nothing held is orphaned.
 3. The pick in `Holdings` and `AreaRouting.select`, a mounted archive judged by its tiles (closes the 2026-12-21 finding).
 4. The packs-only readers on that lookup: water, exposure, end names, known heights, been there, cliff side.
 5. Contours, shade and sky views on it, with their cache identities.
 6. The block store with its crash tests, read through the lookup.
-7. The reconciler: the guard, the grant, held-back blocks, the order. Packs' coverage is still subtracted.
-8. Today's area tiles moved into blocks; the downgrade test.
+7. Today's area tiles assembled into blocks; the downgrade test. A block at the edge of an area saved before T466 lacks
+   tiles: they go to staging and are fetched like any missing ones (from the public host under the area's next tap).
+8. The reconciler: releases, the grant, held-back blocks, the order. Packs' coverage is still subtracted.
 9. The editor as the one entrance (T445, T445c); Edit shape with adds and frees (T445b, T444e); the list and its states.
 
 *Second wave: packs go.*
@@ -350,27 +366,28 @@ the "pack behind the want" rule fall away. T444f, T444i, T447b and T443f are re-
 | `TileCache.kt`, `TileIndex.kt` | kept for browsed and trunk tiles |
 | `packs/` in app and `shared`, `Packs.kt`, `PacksRoutes.kt`, `RegionDownload.kt` | deleted in the second wave, but for the archive reader and writer |
 
-## Invariants (the property tests of steps 1 and 7)
+## Invariants (the property tests of steps 1 and 8)
 
 1. Wanted depends only on the set of areas, not on order; adding an area never lowers a depth.
 2. The blocks of a shape cover it; every wanted block's trunk is wanted.
 3. After a run with no failure every want is met or its rest is known absent or held back; a second run does nothing.
-4. Stopped at any point and started again, it ends in the same state; at most the tiles in flight are fetched twice.
-5. No block that meets a want is deleted unless a better one is committed. With no act of the user or a trip's release,
-   nothing is deleted but losers of the pick and unpinned blocks over the budget. An unreadable list, a changed source, a new
-   schema version and a bulk unpin delete nothing. An edit during a run is honoured.
+4. Stopped or killed at any point and started again, it ends in the same state. After a stop no tile is fetched twice;
+   after a kill at most the blocks in flight are.
+5. A block is deleted only if a release names it and no area wants it at that moment, or it lost the pick and is not
+   protected. An unreadable list, a changed address, a new schema version, an edit during a run or any fault in "wanted"
+   deletes nothing.
 6. A reader sees a block wholly old or wholly new.
 7. The pick is a copy that exists, whatever the order of arrival; removing it reveals the next.
 8. A route over pieces equals the route over one graph of the same tiles, however areas divide the ground.
 9. Pieces and shards built step by step equal a clean rebuild.
-10. The public host gets no request without a tap, and at most 3,000 tiles or 50 MB for one.
+10. The public host gets no request without a tap, and at most 3,000 tiles and 50 MB for one.
 
 ## Refusals and who lifts them
 
 | Refusal | What it says, and the lift |
 |---|---|
 | The area list cannot be read | T444c's screen: "Your list of areas could not be read. The maps are still here." Restore from what is held |
-| The guard on a bulk unpin | "Nothing was removed", Review on Storage; a debug route |
+| Held but wanted by no area: not deleted | Storage: "Maps no saved area uses: N GB. Remove"; a debug route |
 | The host's cap | "Continue (about n more taps)" on the row |
 | Too little space | names the space needed; free some, a smaller shape, less detail |
 | A held-back block | "N places could not be fetched", Retry |
@@ -380,13 +397,13 @@ the "pack behind the want" rule fall away. T444f, T444i, T447b and T443f are re-
 ## Predictions
 
 - At the first wave's sweep: removing one of two overlapping areas fetches nothing and frees exactly the other's
-  complement, in bytes; a kill at any point refetches at most the tiles in flight.
+  complement, in bytes; a kill refetches at most the blocks in flight, a stop nothing.
 - At the first wave's sweep: a 5 km circle at Full takes under 75% of the bytes the release before took.
 - At the first wave's sweep: the finding's bike route is 7,465 m (within 1%) with the wide pack on and with it off.
 - By 2027-02-28, on the owner's phone: opening a held z14 view shows its last tile within 0.2 s of the time the release
   before took. If not, L3 is measured on that phone.
 - Two releases after the second wave: no report of a map that vanished without a tap. One such report reopens the
-  freeing rules.
+  rules of release.
 
 ## What would change this recommendation
 
@@ -415,11 +432,11 @@ the "pack behind the want" rule fall away. T444f, T444i, T447b and T443f are re-
 
 ## Critic's objections and responses
 
-The review is `0089-critic-review.md` (2 blocking, 8 serious, 7 minor). All are accepted, three with a change.
+The review is `0089-critic-review.md` (2 blocking, 8 serious, 7 minor). All are accepted, four with a change. Its
+second look, at aeeb35ee, adds objections 18 to 26 and closes or narrows the first 17; the answers below are to the text as it is
+now.
 
-1. **Wanted has no dataset (blocking).** Accepted, with a change. "What satisfies a want", "What a refresh fetches" and
-   "What is freed" define it. The change: the review leaves demoted blocks to the cache budget, but that budget would then
-   delete them soon after, so the guard stops the unpinning itself, not only the delete.
+1. **Wanted has no dataset (blocking).** Accepted, with a change: see 18 to 21.
 2. **The unit below a block's root (blocking).** Accepted, with a correction. "Wanted, exactly" defines trunk-only
    areas and whole z13 heights per routing square; the table is redone with both. The premise that direct-mode elevation
    stops at z12 holds for browsing only: downloads read to z14 (`DirectSources.DEFAULT_DOWNLOAD_MAX_ZOOM`, T398). The hole
@@ -440,9 +457,21 @@ The review is `0089-critic-review.md` (2 blocking, 8 serious, 7 minor). All are 
 11. **Schema over age.** Accepted as "say it has none": no bound in time, since a bound would drop trail grades on a day the
     user did not choose. The row shows the age and offers the update.
 12. **A checksum per tile; the truth for presence.** Accepted: CRC32C per tile; the files are the truth.
-13. **Missing companions.** Accepted: generation, make before break, the guard, ranged reads. No tombstone delay: a
-    delete follows a confirmed tap, and everything else is unpinned first.
+13. **Missing companions.** Accepted: generation, make before break, ranged reads, and releases written down before
+    a delete.
 14. **Fixed depths.** Accepted: the header names root and levels.
 15. **The table understates today.** Accepted: redone with the margin; it now agrees with the planner within 9%.
 16. **Small corrections.** Taken. The fsync and inode figures do have records, now cited.
 17. **Direct mode's refresh.** Accepted: said plainly.
+18. **Two rules that contradict; the source; a refetch by name (serious).** Accepted, with a change: one test for downloads and
+    refreshes, by steps 2 and 3 of the pick; the source defined, with an announced identity. The change: a refresh is not
+    limited to blocks of the same source, or ground from a replaced server would never be refreshed.
+19. **Any act lifts the guard (serious).** Accepted: an act releases exactly the set its confirmation counted.
+20. **A file's data deleted without a tap (blocking).** Accepted: protected blocks.
+21. **The guard is blind to rate and size (serious).** Accepted, by dropping the guard and unpinning altogether. What is unwanted
+    and not released stays and is listed. That needs no share, window or floor, and no fault can turn into a delete.
+22. **Staging (serious).** Accepted: memory first, a folder no budget evicts on a stop.
+23. **The band (serious).** Accepted: inputs only; when a piece is rebuilt is stated.
+24. **Steps 2, 7 and 8 (serious).** Accepted: the tiles move before the reconciler; a missing schema reads as public; old edge
+    blocks are fetched.
+25. **The hash (minor).** Accepted. 26. **Elevation's rank (minor).** Accepted.

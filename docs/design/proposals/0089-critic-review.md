@@ -271,3 +271,123 @@ about 75%, resting on reasoning as the proposal admits. That the whole of it fit
 about 60%. Residual risks after the revision: piece build time on a real phone with no server; borders between
 schemas; the trunk's loose files on a country-sized low-detail area; and one-way migration of files the user
 imported.
+
+## Second look, at aeeb35ee
+
+Read whole at aeeb35ee; `<scratchpad>/cells89b.py` run again; no Gradle, emulator or server. **Verdict:** the shape
+is now right and needs no change of design, but it cannot be locked yet: the new text on satisfying, refreshing and
+freeing opened 1 blocking and 6 serious holes, each closed by a sentence or two. 2 minor.
+
+### The 17 objections
+
+| # | Status | What is left |
+|---|---|---|
+| 1 (blocking) | Closed in part | Satisfaction, make before break, the generation and a guard are all there. Left: objections 18 to 21 below, all inside the new rules. |
+| 2 (blocking) | **Closed** | See the premise, below. One clause: an area with the map at z11 or deeper and elevation capped at z12 gets exact z12 tiles, so its pieces again have part of their heights; give it the four z12 tiles of each z11 square. |
+| 3 | Closed in part | The grant, the row's words and "and" are right. Staging is objection 22. |
+| 6 | Closed in part | Neighbours, builder version, T472's figure, discs meanwhile, the overlay, the shipped graph kept: all there. The band's definition and the rebuild after a refresh are objection 23. |
+| 8 | Closed in part | The two-wave order is the right one. Steps 2, 7 and 8 are objection 24. |
+
+**Closed** outright: 4, 5 (the hash's definition is objection 25), 7, 9 and 10. Minor ones not closed: **16** in one
+word (invariant 10 still reads "3,000 tiles or 50 MB"); on 13 the proposal declines a grace before reclaiming, and
+objection 21 says why that needs another look.
+
+**The premise of objection 2.** I was wrong and the correction is right: `DEFAULT_DOWNLOAD_MAX_ZOOM = 14`
+(`DirectSources.kt:1448`); 12 (`:1442`) is the browsing depth. Direct-mode downloads do reach elevation blocks; the
+hole was real only for areas shallower than a root, which "Wanted, exactly" now covers.
+
+### The figures that changed
+
+- **The question 2 table reproduces exactly** from `cells89b.py`, all three rows. "About 60% of the extra" is 67%, 64%
+  and 59%: fair. "Within 9% of the planner" (127 against 139 MB) holds; the prediction "under 75%" has room (65%).
+- **"About 3% of all tiles" is right as arithmetic and narrow as a claim.** T442's finding, lines 74 to 77: 79 of the
+  changed squares' 1,187 tiles differ in features; times 40% is 2.7%. But those are z14 tiles. A block also holds
+  their ancestors, which change when any descendant does and are larger: by the proposal's own bytes per tile that is
+  near 10% of a block's bytes. France is then about 450 MB a week, still inside the daily amount, so the conclusion
+  stands; write "3% of z14 tiles, perhaps 10% of bytes, unmeasured".
+- "14 to 30 ms" is the replace row; the blocks a tap and the 36 taps hold; the inode figure is in T443j's log entry.
+
+### New objections
+
+**18. Serious. "What satisfies a want" and "What a refresh fetches" contradict each other, and "would win the pick"
+can refetch everything.** (a) A first download over ground an imported file of unknown schema holds is satisfied
+("any dataset"), so nothing is fetched; yet the refresh rule fetches there, since the public copy would win step 3. The
+same ground is met and not met. (b) "The area's own source" has no referent: an area is "a shape, a depth per layer, a
+name, a reason". Today the source is the phone's one setting, and its key is an address (`CellKey.source`,
+`Cells.kt:6-7`). (c) After a server's address changes, its copy is a new dataset at equal depth and schema; it "would
+win the pick" at step 4 if a day newer, or at step 5 by the order of two keys, and the whole collection is fetched
+again: the case the satisfaction rule was written to stop. Resolve with one predicate used by both downloads and
+refreshes: a want is met where the pick among held complete blocks is at least as good, by steps 2 and 3 only, as the
+phone's current source would give; a refresh fetches only where that pick is the current source's own and stale. Say
+that "source" is the server's announced identity, never its address, and that steps 4 and 5 never start a fetch.
+
+**19. Serious. Rule 1 lets any act delete everything unwanted, and so lifts the guard.** "Blocks no area wants are
+deleted in that run" and the guard applies only "with no act of kind 1 behind it". Removing a small area in a run where
+"wanted" is wrong for another reason deletes it all, with no unpin and no guard. Resolve: an act frees exactly the set
+its confirmation counted (wanted before the act minus wanted after, under one generation); anything else unwanted in
+that run goes through rules 3 and 4.
+
+**20. Blocking. Rule 2 deletes an imported file's data, without a tap, when a deeper public copy arrives.** A
+"From a file" area holds outdoors blocks to z13. An overlapping area asks z14; the public copy is committed, wins step
+2, and by rule 2 the file's blocks are "a copy that lost the pick" and are deleted. The file's area still exists (any
+dataset satisfies it) and now shows public tiles; the trail grades cannot be fetched again; and "What would change
+this" promises to swap steps 2 and 3 if the owner loses trail grades this way, when the data is already gone. The
+answer to objection 11 refuses to drop trail grades "on a day the user did not choose"; this rule does. Resolve: a
+loser is deleted only if its dataset can be fetched again and no area was made from it; a file's or a peer's blocks
+are wanted by their own area while it exists and go only by Remove or "Update from ...". Say that this overlap is paid
+twice. In the first wave the same exemption covers a mounted pack, which cannot be deleted in part.
+
+**21. Serious. The guard is blind to rate and to size, and "unpinned" can mean "deleted".** (a) Rule 3 moves
+unpinned blocks to the browsed cache's budget; with that cache at its budget they are evicted at once, and invariant 5
+allows it. So below 5% an unpin is a delete with no tap. (b) A fault that drops 4% a run never trips the guard and
+empties the store in twenty-five runs. (c) With twenty blocks held, 5% is one block: every release the app makes for
+itself (a prefetch ahead that expires, a view's peak names) trips it, and those releases are not "the user's act or a
+trip's release". (d) Whether an unpinned block still satisfies a want and is still read by routing is not said.
+Resolve: count unpins with no act over a window (say seven days) against what was held at its start, with an absolute
+floor; name the app's own releases as acts; an unpinned block is not evicted for a stated time unless the phone is
+short of space, re-pins without a fetch, and is read until evicted. That is the grace the answer to objection 13
+declined; without it rule 3 protects nothing on a full cache.
+
+**22. Serious. Staging in the browsed cache loses to the budget and brings L1's cost back.** (a) Staged tiles are
+evictable; with the cache at its budget a block of up to 3 MB can lose its first tiles before its last arrive and
+never complete, each try charged to the host's grant. (b) Invariant 4 and the first prediction now say a kill refetches
+"at most the tiles in flight". That needs every tile written durably as its own file before the block's commit: 85
+syncs, creates and deletes a block, the 198 s row that L2 was chosen to avoid. Resolve: staged tiles of a wanted,
+unfinished block are exempt from eviction and counted in the area's size; they are written without a sync (the
+harness's unsynced loose writes cost 0.2 to 0.4 ms a tile, and T279 already treats an empty file as a miss) or kept
+in memory and spilled only when a download stops; the invariant then reads "at most the blocks in flight after a kill,
+at most the tiles in flight after a stop".
+
+**23. Serious. A piece's key can be read as circular.** "The hash of each neighbour's border band" does not say
+band of what. If it is the neighbour's built piece, A's key needs B's output and B's needs A's: no fixed point, and
+a change travels down a chain of neighbours. If it is the neighbour's tiles inside the band, a change stops after one
+ring and invariant 9 can be tested. Say inputs only, with the band's width, hashed without the builder's ids (or 40%
+of pieces rebuild weekly where 16% changed), and say when a refreshed block's piece is rebuilt: ADR 0079's rule (stale
+until used, at most once a day) or at the refresh, which at 4.9 s a piece is tens of minutes a week for a state.
+
+**24. Serious. Steps 2, 7 and 8 do not leave the app working as ordered.** Step 7's reconciler compares wanted
+with held blocks, and until step 8 every area's tiles are loose files: it sees nothing held and fetches every area
+again (in direct mode, shows them unsaved and asks for taps). Either step 8 comes first (it needs only steps 1 and 6),
+or step 7 counts pinned loose tiles as staged and assembles blocks from them, which is then the migration. Areas saved
+before T466 hold exact tiles, so their edge blocks are incomplete after the move: say that they are fetched, and under
+whose tap. Step 2 changes a key every held tile is found by: say the schema is added so that a tile without one reads
+as the public schema, or step 2 alone orphans the store.
+
+**25. Minor. The tile's content hash is not defined.** ADR 0079 found one tile's bytes differ by transport. Say the
+hash is the server's, over decoded content without ids, stored as listed; a block that arrived with none (the public
+host, a file) refreshes whole the first time.
+
+**26. Minor. Elevation's pick falls to "the newer data" between sources**, so a public copy fetched later outranks a
+server's finer survey at the same zoom. ADR 0079 item 9's rank belongs between steps 2 and 4 for elevation.
+
+### Can it be locked?
+
+Not as it stands; after these sentences, yes. No further option work or measurement is needed. To change: "What
+satisfies a want" and "What a refresh fetches" (one predicate, steps 2 and 3 only, the source's identity: 18); freeing
+rule 1 ("the set its confirmation counted": 19); rule 2 (not for a dataset that cannot be fetched again, nor a mounted
+pack: 20); rules 3 and 4 (the window, the floor, the app's own releases, a time before eviction: 21); "Browsed tiles
+... are the staging place", invariant 4 and the first prediction (22); "the hash of each neighbour's border band" and
+when pieces rebuild (23); build steps 2, 7 and 8 (24); invariant 10's "or"; "3% of z14 tiles"; and 25 and 26.
+
+With those, I would promote it. Confidence in B, L2 and P2 is unchanged (about 80, 75 and 75%); that the first wave
+fits fifteen points as now ordered, about 60%.

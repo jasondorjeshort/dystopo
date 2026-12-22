@@ -10,7 +10,7 @@ Resume: ADR 0060, ADR 0079, the `proposal` skill, the board's section "Map-data 
 - The owner's answers, 2026-12-22 (multiple choice): packs become "One kind only": everything downloaded is an area in one shared store, and a pack file is only a way to deliver tiles, unpacked into it. This reverses ADR 0079 item 4 and pulls ADR 0060's P3 forward.
 - The owner on "stream": "Maps are basically streamed overlays on top of each other, informing how overlapping works. However now is a good time to look at the map download design from scratch and we can try to finish it in the next wave."
 - The letter to the public tile host was never sent, so bulk download from its planet file stays out of the design until it answers.
-- Proposal 0089 is under review: the research is done and its four questions are answered; the critic's 17 objections (2 blocking) are answered in its third version; the critic checks the answers. It plans two waves. No code is being changed.
+- Proposal 0089 is under review: the research is done and its four questions are answered; the critic's 26 objections (3 blocking, two looks) are answered in its fourth version; a last narrow look at the rules of deleting runs. It plans two waves. No code is being changed.
 
 ## Next
 
