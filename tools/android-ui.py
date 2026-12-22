@@ -5560,22 +5560,7 @@ def part_update(args):
                 **({} if ok else {"error": "after the update: " + ", ".join(k for k, v in checks.items() if not v)})}
 
     def real_api():
-        # The real GitHub API, read only: nothing newer than this branch's build is published, so it is quiet.
-        # T305: GitHub's unauthenticated quota is per public address, shared with every device behind it; spent, the
-        # app's check is answered 403, so the step is a skip with its reason (`skipped`), never a pass or a failure.
-        quota = github_core_quota()
-        why = rate_limited_skip(None, [], quota)
-        if why:
-            return {"ok": True, "skipped": why, "quota": quota}
-        dev.shell("rm", "-f", UPDATE_API_FILE, check_ok=False)
-        line, png = check_for_updates(dev, timeout=120)
-        close_sheet(dev)
-        why = rate_limited_skip(line, log.lines(), None)
-        if why:
-            return {"ok": True, "skipped": why, "line": line, "rowPng": png, "quota": quota}
-        banner, _ = dev.wait_for(r"^Update to ", 3)
-        ok = line.startswith("Up to date") and banner is None
-        return {"ok": ok, "line": line, "rowPng": png, "quota": quota, **({} if ok else {"error": f"real API: {line}"})}
+        return real_api_step(dev, log)  # T556
 
     try:
         for name, fn in (("install-previous", previous), ("create-data", data), ("install-current", current),
@@ -5596,6 +5581,47 @@ def part_update(args):
                       versions={"previous": [prev_code, prev_name], "current": [cur_code, cur_name], "new": [new_code, new_name]},
                       updaterLog=log.path, updaterLines=log.lines()[-60:], served=mock.served)  # T511: each file's bytes and linger
 
+
+# T556: the `update` part's real-api step, outside part_update so that a test can run it without a device or the network.
+# The app's log line for a releases API that answered 404 (Updater.kt, check): "other 404: HTTP 404 from api.github.com".
+CHECK_FAILED_LINE = r"update check failed \(attempt \d+\): (.*)$"
+RELEASES_404 = r"other 404: HTTP 404 from api\.github\.com\b"
+
+
+def not_public_skip(line, log_lines):
+    """T556: the reason the real-API step is a skip rather than a failure, or None: the app's check failed and the last
+    failure in [log_lines] (this check's own) is a 404 of the releases API, GitHub's answer without a token for a
+    repository that is not public. Any other failure (a 5xx, a timeout, a body that does not parse, a 404 of another
+    host) is None and stays a failure."""
+    if not (line and re.match("^" + UPDATE_FAILED + "$", line)):
+        return None
+    failures = [m.group(1) for m in (re.search(CHECK_FAILED_LINE, l) for l in log_lines) if m]
+    if failures and re.match(RELEASES_404, failures[-1]):
+        return f"the releases API answered 404: the repository is not public, or not reachable without a token ({line})"
+    return None
+
+
+def real_api_step(dev, log):
+    """The real GitHub API, read only: nothing newer than this branch's build is published, so it is quiet.
+    T305: GitHub's unauthenticated quota is per public address, shared with every device behind it; spent, the app's
+    check is answered 403, so the step is a skip with its reason (`skipped`), never a pass or a failure. T556: so is a
+    404, the repository's visibility and not the app."""
+    quota = github_core_quota()
+    why = rate_limited_skip(None, [], quota)
+    if why:
+        return {"ok": True, "skipped": why, "quota": quota}
+    dev.shell("rm", "-f", UPDATE_API_FILE, check_ok=False)
+    before = len(log.lines())
+    line, png = check_for_updates(dev, timeout=120)
+    close_sheet(dev)
+    lines = log.lines()
+    why = rate_limited_skip(line, lines, None) or not_public_skip(line, lines[before:])
+    if why:
+        return {"ok": True, "skipped": why, "line": line, "rowPng": png, "quota": quota}
+    banner, _ = dev.wait_for(r"^Update to ", 3)
+    ok = line.startswith("Up to date") and banner is None
+    return {"ok": ok, "line": line, "rowPng": png, "quota": quota, **({} if ok else {"error": f"real API: {line}"})}
+# end T556
 
 
 # --- a cold start with an update check in flight (T440) ------------------------------------------------------------

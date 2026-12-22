@@ -1808,3 +1808,71 @@ assert len(_f) == 5 and "flights off" in _f[0] and "centre" in _f[1] and "does n
 assert ui.view_location_faults(None, None) == ["no GET /viewlocation answer"]
 print("test_android_ui (T531): ok")
 # end T531
+
+
+# T556: the real-api step whole, with the screen, the log and the quota simulated: a 404 of the releases API is a skip
+# that names the repository's visibility; every other failure stays a failure.
+class _ApiDev:
+    def shell(self, *a, **k):
+        return ""
+
+    def wait_for(self, pattern, timeout):
+        return None, []
+
+
+class _ApiLog:
+    def __init__(self, earlier, failures):
+        self.kept, self.failures = list(earlier), failures
+
+    def lines(self):
+        return list(self.kept)
+
+
+def _failed(attempt, what):
+    return [f"12-20 10:00:0{attempt}.000 W/DystopoUpdate( 5920): update check failed (attempt {attempt}): {what}",
+            "12-20 10:00:09.000 W/DystopoUpdate( 5920): \tat app.Updater.check(Updater.kt:207)"]
+
+
+def _real_api(sentence, *failures, earlier=()):
+    """The step's record as the part reports it, and the part's report as sweep-summary.py reads it."""
+    log = _ApiLog(earlier, failures)
+
+    def check(dev, timeout):
+        for n, what in enumerate(log.failures, 1):
+            log.kept += _failed(n, what)
+        return sentence, "updates-row.png"
+
+    kept = ui.github_core_quota, ui.check_for_updates, ui.close_sheet
+    ui.github_core_quota, ui.check_for_updates, ui.close_sheet = (lambda: {"remaining": 60, "limit": 60, "reset": 0}), check, (lambda dev: None)
+    try:
+        run = ui.Run()
+        run.step("real-api", lambda: ui.real_api_step(_ApiDev(), log))
+    finally:
+        ui.github_core_quota, ui.check_for_updates, ui.close_sheet = kept
+    report = run.report()
+    return run.steps[0], report, summary.ui_steps(report)
+
+
+_other, _server = "The update check did not work. Try again later.", "GitHub did not answer. Try again later."
+_404 = "other 404: HTTP 404 from api.github.com"
+_step, _report, _read = _real_api(_other, _404)
+_why = ("the releases API answered 404: the repository is not public, or not reachable without a token "
+        "(The update check did not work. Try again later.)")
+assert _step["ok"] and _step["skipped"] == _why and "error" not in _step, _step
+assert _report["ok"] and _read == {"steps": {"real-api": True}, "skippedSteps": {"real-api": _why}}, (_report, _read)
+_500, _timeout = "server 500: HTTP 500 from api.github.com", "timeout: timeout (SocketTimeoutException)"
+for _sentence, _failures, _earlier in (
+        (_server, (_500, _500), ()), (_server, (_timeout, _timeout), ()),
+        ("Could not read the release list.", ("parse: no array in the body",), ()),  # a wrong body
+        ("No connection.", ("network: refused (ConnectException)",), ()),
+        (_other, ("other 401: HTTP 401 from api.github.com",), ()),
+        (_other, ("other 404: HTTP 404 from github.com",), ()),  # a file of a release, not the releases API
+        (_other, ("other: too many redirects",), _failed(1, _404)),  # an earlier check's 404 says nothing about this one
+        (_other, (), ()), ("Update to 0.1.60-alpha is ready", (), ())):
+    _step, _report, _read = _real_api(_sentence, *_failures, earlier=_earlier)
+    assert not _step["ok"] and "skipped" not in _step and _step["error"] == f"real API: {_sentence}", _step
+    assert not _report["ok"] and _read["error"] == f"real-api: real API: {_sentence}", (_report, _read)
+_step, _report, _read = _real_api("Up to date · 0.1.59-alpha")
+assert _step["ok"] and "skipped" not in _step and "skippedSteps" not in _read, _step
+print("test_android_ui (T556): ok")
+# end T556
