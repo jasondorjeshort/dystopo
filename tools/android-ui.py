@@ -15644,6 +15644,13 @@ def sky_first_second_step(dev, args):
         errors.extend(bad)
         time.sleep(2)
         out["heightLine"] = node_text(tagged(sem_nodes(srv)[0], "viewHeightLine"))
+        for _ in range(16):  # the line on screen for the frame
+            ns, scr = sem_nodes(srv)
+            b = (tagged(ns, "viewHeightLine") or {}).get("boundsPx") or [0, 0, 0, 0]
+            if b[3] > b[1] and b[3] <= scr[1] * 0.9:
+                break
+            dev.shell("input", "swipe", str(scr[0] // 2), str(scr[1] * 8 // 10), str(scr[0] // 2), str(scr[1] * 73 // 100), "900")
+            time.sleep(0.8)
         frames["height"] = dev.screencap("sky-first-second-height")[0]
         out["heightLineRoute"] = (((srv.call("GET", "/viewlocation")[1] or {}).get("height")) or {}).get("line")
         if not SFS_LINE.search(out["heightLine"] or "") or out["heightLine"] != out["heightLineRoute"]:
