@@ -205,6 +205,7 @@ Sonnet-class implementer; deletes the idea file.
 ### T538. The trip card header runs under the top row at font 2 (idea 2026-12-13)
 **Goal, Owns, Done when:** the idea's Plan (`app/trips/TripControls.kt`, reads `MapInsets`; `tools/a11y-baseline.json` its
 two entries); `trip-offer` at 1.0 and 2.0; deletes the idea file. **Checks:** none.
+**Status:** merged 2026-12-22 (6f6e4f5e), MERGE WITH NOTES. Follow-ups: at 2.0 the trip's end marker can sit partly under the Waypoint chip after the fit; the card over the activity picker or the recording panel at 2.0 was not tried, and the comment in `TripControls.kt` names the Tracks list instead of them; a possible flicker in a narrow window when the cap falls back to the top row and the chips hide (read, not seen).
 
 ### T539. Flights crowd the map near a busy airport (idea 2026-12-02)
 **Goal:** the idea's Plan, without the readout "?" (that read is T536's area; T539 records it as a finding if seen) [C12].
@@ -215,7 +216,6 @@ order in its file (named in the report; not `MapMarks.kt`), the rule's test; del
 ```
 {"checks":[{"name":"crowd-rule","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftCrowdRuleTest*","--tests","*AircraftTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
-**Status:** merged 2026-12-22 (6f6e4f5e), MERGE WITH NOTES. Follow-ups: at 2.0 the trip's end marker can sit partly under the Waypoint chip after the fit; the card over the activity picker or the recording panel at 2.0 was not tried, and the comment in `TripControls.kt` names the Tracks list instead of them; a possible flicker in a narrow window when the cap falls back to the top row and the chips hide (read, not seen).
 
 ### T540. A cut update download is retried (T511's follow-up)
 **Goal:** a cut download (`ProtocolException`, `EOFException`, the connection-class errors `DownloadStatus.kt:94` lists)
