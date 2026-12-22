@@ -183,6 +183,7 @@ idea file. **Checks:** (both classes NEW)
 ```
 {"checks":[{"name":"skyplot-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*SkyPlotCountTest*","--tests","*SkyPlotLabelOverlapTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (891dc017), MERGE WITH NOTES. Follow-ups: the plate over the marks could move to the emptiest sector (the owner may adjust); a satellite's number still avoids labels only, not other marks (24 on the pentagon by 11, 194 under square 8); `peaks-online` red once with all 111 tiles from the cache.
 
 ### T536. A network position ends a GPS gap every 20 s (idea 2026-12-13)
 **Goal:** the idea's Plan (its "ReadoutTest" is no class: the cases go in `ReadoutNetworkGapTest`, NEW). **Owns:**
@@ -193,12 +194,13 @@ idea file. **Checks:** (both classes NEW)
 ```
 {"checks":[{"name":"gap-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*ReadoutNetworkGapTest*","--tests","*PositionRuleTest*","--tests","*ReadoutReasonsTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
-**Status:** merged 2026-12-21 (891dc017), MERGE WITH NOTES. Follow-ups: the plate over the marks could move to the emptiest sector (the owner may adjust); a satellite's number still avoids labels only, not other marks (24 on the pentagon by 11, 194 under square 8); `peaks-online` red once with all 111 tiles from the cache.
+**Status:** merged 2026-12-22 (cff67c84), MERGE WITH NOTES. Follow-ups: the readout bar's caption still says "fix age" for a network fix (`StripText.kt`); "late GPS fix skipped" could name GPS for a late network fix (read in the code, not seen); the glance view on its side and in the night style was not looked at.
 
 ### T537. A long press on the readout bar does nothing (idea 2026-12-03)
 **Goal, Owns, Done when:** the idea's Plan (`ReadoutStrip.kt:372`; its `GlanceView.kt` label, before T536 in lane B);
 Sonnet-class implementer; deletes the idea file.
 **Checks:** none.
+**Status:** merged 2026-12-21 (3c6dd2aa), MERGE WITH NOTES. Follow-ups: a long press in the bar's padding strip (about 6 dp at each side) still reaches the map; moving `pointerInput` before `.padding` in `ReadoutStrip.kt` would cover it, if the owner wants the edge to do nothing too.
 
 ### T538. The trip card header runs under the top row at font 2 (idea 2026-12-13)
 **Goal, Owns, Done when:** the idea's Plan (`app/trips/TripControls.kt`, reads `MapInsets`; `tools/a11y-baseline.json` its
@@ -213,7 +215,6 @@ order in its file (named in the report; not `MapMarks.kt`), the rule's test; del
 ```
 {"checks":[{"name":"crowd-rule","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftCrowdRuleTest*","--tests","*AircraftTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
-**Status:** merged 2026-12-21 (3c6dd2aa), MERGE WITH NOTES. Follow-ups: a long press in the bar's padding strip (about 6 dp at each side) still reaches the map; moving `pointerInput` before `.padding` in `ReadoutStrip.kt` would cover it, if the owner wants the edge to do nothing too.
 
 ### T540. A cut update download is retried (T511's follow-up)
 **Goal:** a cut download (`ProtocolException`, `EOFException`, the connection-class errors `DownloadStatus.kt:94` lists)
