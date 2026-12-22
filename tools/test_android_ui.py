@@ -1148,6 +1148,12 @@ assert ui.t559_cpu((100, 200), (150, 400)) == 75 and ui.t559_cpu(None, (1, 2)) i
 _rows = {"rows": [{"pack": "default", "bounds": [-122, 46, -121, 47], "off": False}, {"pack": "wide", "bounds": [-122, 46, -121, 47], "off": None},
                   {"pack": "gone", "bounds": [-122, 46, -121, 47], "off": True}, {"pack": "far", "bounds": [6, 45, 7, 46]}, {"id": "area:1", "bounds": [-122, 46, -121, 47]}]}
 assert ui._packs_over(types.SimpleNamespace(call=lambda *a, **k: (200, _rows)), 46.78, -121.73) == ["default", "wide"]
+# A watch for an area ends on that area's build, not on the pack's `done` that was the last build before it.
+_seq = [{"area": "pack:default", "state": "done", "done": 480, "of": 480}, {"area": "a1", "state": "running", "done": 1, "of": 9}, {"area": "a1", "state": "done", "done": 9, "of": 9}]
+_srv = types.SimpleNamespace(call=lambda *a, **k: (200, {"build": _seq.pop(0)}))
+_ran = []
+_w = ui._rb_watch(types.SimpleNamespace(shell=lambda *a, **k: ""), _srv, on_running=lambda b: _ran.append(b["area"]), timeout=30, ident="a1")
+assert _w["states"] == [None, "running", "done"] and _ran == ["a1"] and _w["last"]["area"] == "a1", _w
 print("test_android_ui (T559): ok")
 # end T559
 

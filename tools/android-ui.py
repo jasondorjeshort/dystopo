@@ -9235,15 +9235,18 @@ def _rb_build(srv):
     return (st or {}).get("build") or {}
 
 
-def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_running=None, stop_after=False):
+def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_running=None, stop_after=False, ident=None):
     """T473: reads `build` and the notification each second until `build.state` is in [until_states] for this area; the
     states seen, the notification's counts, and the frame [shot] (the shade open once the count passes 1). [on_running] is
-    called once with the build under way (past its first piece); [stop_after]: the watch ends after it (it killed the app)."""
+    called once with the build under way (past its first piece); [stop_after]: the watch ends after it (it killed the app).
+    T559: with [ident] (an area's id) the last build of another (a pack's `done`) reads as none yet."""
     seen, by_key, frames = [], {}, {}
     deadline = time.time() + timeout
     b = {}
     while time.time() < deadline:
         b = _rb_build(srv)
+        if ident and b.get("area") != ident:
+            b = {}
         if not seen or seen[-1] != b.get("state"):
             seen.append(b.get("state"))
         _rb_add_counts(by_key, _rb_notes(dev, keyed=True))
@@ -9454,7 +9457,7 @@ def route_build_notified_step(dev, args):
             time.sleep(3)
             dead["pidBefore"] = pid
 
-        _rb_watch(dev, srv, on_running=kill, stop_after=True, timeout=120)
+        _rb_watch(dev, srv, on_running=kill, stop_after=True, timeout=120, ident=area)
         time.sleep(2)
         # `JOB androidx.work.systemjobscheduler:u0a209/73: 2aeabb8 @...@<pkg>/androidx.work...` (API 35; the namespace before the uid)
         work_jobs = lambda: sorted(set(re.findall(r"JOB (?:(\S+):)?u\d+a\d+/(\d+): \S+ \S*" + re.escape(pkg) + r"/androidx\.work", dev.shell("dumpsys", "jobscheduler", check_ok=False) or "")))
@@ -9514,7 +9517,7 @@ def route_build_notified_step(dev, args):
                 or (f.get("buildRuns") is not None and m.get("buildRuns") is not None and f.get("buildRuns") != m.get("buildRuns")):
             errors.append(f"(6) a start without a screen: {dead}")
         srv = launch()
-        w = _rb_watch(dev, srv)
+        w = _rb_watch(dev, srv, ident=area)
         out["noScreenOpened"] = w
         if w["last"].get("state") != "done":
             errors.append(f"(6) opening the app did not build it: {w['last']}")
@@ -9525,7 +9528,7 @@ def route_build_notified_step(dev, args):
             net(False)
             time.sleep(3)
             srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
-            w = _rb_watch(dev, srv)
+            w = _rb_watch(dev, srv, ident=area)
             out["offline"] = w
             if w["last"].get("state") != "done":
                 errors.append(f"(7) offline: {w['last']}")
@@ -9539,7 +9542,7 @@ def route_build_notified_step(dev, args):
                 net(False)
                 drop["at"] = _b.get("done")
 
-            w = _rb_watch(dev, srv, on_running=drop_net, timeout=600)
+            w = _rb_watch(dev, srv, on_running=drop_net, timeout=600, ident=area)
             _, rsm = srv.call("GET", "/areas/resume")
             chain = (rsm or {}).get("chain") or {}
             _, dlj = srv.call("GET", "/areas/download/job")  # T508: on API 34+ the user-initiated job runs the download, not the chain
@@ -9786,7 +9789,7 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
             asked.update(code=code, error=(body or {}).get("error"), message=((body or {}).get("ui") or {}).get("message"),
                          layers=[e.get("layer") for e in last.get("ends") or []], why=[e.get("discBecause") for e in last.get("ends") or []])
 
-        w = _rb_watch(dev, srv, on_running=route, timeout=300)
+        w = _rb_watch(dev, srv, on_running=route, timeout=300, ident=area)
         rep = {}
         until = time.time() + 60
         while time.time() < until:
