@@ -312,7 +312,8 @@ each finer one. T430 (ADR 0077 decision 3): by the Horizon view's rule, the sour
 so where no offline map and no area answers the names are read from the online map and kept as an area, "Seen from the
 Panorama, 100 km around ..." (`OnlinePeaks.View.PANORAMA`; before T430 the Panorama read no online names), and the map viewed
 earlier is asked online too; at the fix aloft (Flying or looking down, 300 m or more above the ground: the Horizon view's
-test) `namesAloft`, no online read (ADR 0060's limits); the Panorama has no look-down, so aloft it keeps the view range.
+test) `namesAloft`, no online read (ADR 0060's limits). T532: from 300 m above the ground, at the fix or a chosen point, it stands at
+the height and reads the Horizon view's 200 km (`android-horizon-view.md` › The Panorama and the List at the height).
 `GET /panorama` `work.peaks` adds `purpose`, `rangeM`, `zoom` and `online` (the online read's outcome). The Horizon view
 now reads to the same view range (`android-horizon-view.md`, One range, one names rule). The point's elevation is the
 viewshed's plan's (its fine band's 15 m cells, z13 at Rainier) where the Horizon view's is the deepest map's (z14): a

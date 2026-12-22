@@ -168,7 +168,6 @@ fun SkyListScreen() {
     )
     val tick = clock.tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange)) // T429; T531: the place line at a chosen point
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     val scroll = rememberScrollState()
@@ -185,7 +184,8 @@ fun SkyListScreen() {
             // The Panorama's place and steps: those its plot last asked for, else the opening's for this window's width.
             val wPx = with(density) { maxWidth.toPx() }.toDouble()
             val steps = PanoramaUi.wanted.ifEmpty { PanoramaSweep.steps(PanoramaAim.OPENING_FOV_DEG, wPx) }
-            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point)) } // T469: the summit rule at a chosen point
+            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point), HorizonUi.altitudeFor(point, fix, HorizonUi.lookingDown())) } // T469: the summit rule at a chosen point; T532: at the view location's height
+            val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange), landM = PanoramaData.landShortM(work)) // T429; T531: the place line at a chosen point; T532: how far the land is drawn
             val h = work?.state
             h?.profile?.let { io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.noteGround(it.lat, it.lon, it.groundM) } // T531: the ground the view location stands on, also when the Horizon view never opened
             val peaks = if (layers.peaks) work?.peaks else null
@@ -236,10 +236,10 @@ fun SkyListScreen() {
                         }
                         // T419: the towns and cities in view; bold those the Panorama last named.
                         if (layers.towns) io.github.jasondorjeshort.dystopo.app.horizon.TownsSection(
-                            hr, towns, pal, units, help = "horizon.towns", rangeM = rangeM, named = PanoramaUi.townNames.map { it.hex }.toSet(),
+                            hr, towns, pal, units, help = "horizon.towns", rangeM = work?.namesM ?: rangeM, named = PanoramaUi.townNames.map { it.hex }.toSet(),
                         )
                         if (layers.peaks) PeaksSection(
-                            hr, peaks, selected, pal, units, help = "panorama.peaks", rangeM = rangeM,
+                            hr, peaks, selected, pal, units, help = "panorama.peaks", rangeM = work?.namesM ?: rangeM,
                             onRow = { key, p -> SkyList.show(PanoramaTargets.PeakPicked(key, p.peak.name), TargetKind.PEAK, key) },
                         )
                         if (layers.sun) io.github.jasondorjeshort.dystopo.app.horizon.SunSection(
@@ -272,7 +272,7 @@ fun SkyListScreen() {
                     "point" to point?.let { p -> linkedMapOf("lat" to p.lat, "lon" to p.lon, "name" to p.name) }, "placeLine" to place.text,
                     "moved" to place.moved, "backShown" to moved, "rangeKm" to rangeM / 1000, "steps" to steps,
                     "placeNote" to place.note, "position" to io.github.jasondorjeshort.dystopo.app.Position.brief(fix), // T429
-                    "terrain" to (h?.profile != null), "peaksLine" to (if (layers.peaks) peaksLine(hr, peaks, units, rangeM) else null),
+                    "terrain" to (h?.profile != null), "peaksLine" to (if (layers.peaks) peaksLine(hr, peaks, units, work?.namesM ?: rangeM) else null),
                     "peaks" to peaks?.candidates?.map { it.peak.name }, "selected" to picked?.peak?.name,
                     "towns" to towns?.towns?.map { it.town.name }, // T419
                     "flightsListed" to flights?.list?.size, "flightCard" to (flight != null), "selectedFlight" to flight?.hex,
