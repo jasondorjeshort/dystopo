@@ -26,6 +26,22 @@ object AircraftFixtures {
     private val CVG = Airport("KCVG", "CVG", 39.0488, -84.6678, "Cincinnati Northern Kentucky International Airport", "Covington")
     private val YKM = Airport("KYKM", "YKM", 46.5682, -120.5440, "Yakima Air Terminal", "Yakima")
 
+    /**
+     * T539: sixty synthetic aircraft in one cell round Seattle-Tacoma's airport (`sea-tac` in areas.json), as the tracker
+     * hands them over: `c00000` at the airport, each next one farther out on a spiral to about 0.4 degrees of latitude; every tenth
+     * (`c00000`, `c0000a`, ...) stands on the ground.
+     */
+    fun crowd(): List<AircraftNow> = (0 until 60).map { i ->
+        val turn = i * 2.4
+        val out = i * 0.4 / 60
+        val lat = SEA.lat + out * kotlin.math.cos(turn)
+        val lon = SEA.lon + out * kotlin.math.sin(turn) / kotlin.math.cos(SEA.lat * kotlin.math.PI / 180)
+        val hex = "c000" + i.toString(16).padStart(2, '0')
+        val ground = i % 10 == 0
+        val r = AircraftReport(hex, "TST$i", null, null, null, lat, lon, 8000.0, 8000.0, ground, 120.0, 250.0, 0.0, 0.0)
+        AircraftNow(r, lat, lon, 0.0, 2400.0, if (ground) AltitudeKind.GROUND else AltitudeKind.GEOMETRIC, 0.0, false, null, null, null, null, "TST$i SEA > DEN", emptyList())
+    }
+
     fun table(): String = RouteTable.write(
         listOf(SEA, DEN, PDX, CVG, YKM),
         listOf(intArrayOf(0, 1), intArrayOf(2, 0), intArrayOf(2, 0, 3), intArrayOf(0, 4)),

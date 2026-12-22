@@ -486,7 +486,7 @@ private fun DrawScope.drawLensLayers(scene: PanoramaScene, ll: LensLayers?, pal:
     val drawn = LinkedHashMap<String, Any?>()
     var flights: List<io.github.jasondorjeshort.dystopo.app.horizon.FlightMark> = emptyList()
     if (ll != null) {
-        if (ll.sunDay != null || ll.sunNow != null) drawn["sun"] = drawSunOnLens(scene.lens, ll.sunDay, ll.sunNow, pal, ll.night, marks, paints)
+        if (ll.sunDay != null || ll.sunNow != null) drawn["sun"] = drawSunOnLens(scene.lens, ll.sunDay, ll.sunNow, pal, ll.night, marks, paints, ll.sunEdgeDeg)
         if (ll.satellitesOn) drawn["satellites"] = drawSatellitesOnLens(scene.lens, ll.sats, pal, marks, paints)
         // T419: the towns' squares and names, placed around the peaks' names (a peak's name wins), held during a gesture.
         val towns = if (ll.towns.isEmpty()) emptyList() else placeTownNames(scene, ll.towns, nameText, if (PanoramaUi.gesturing) PanoramaUi.townNames else null)

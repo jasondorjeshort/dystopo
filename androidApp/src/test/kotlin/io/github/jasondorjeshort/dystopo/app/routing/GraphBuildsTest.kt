@@ -1,0 +1,184 @@
+package io.github.jasondorjeshort.dystopo.app.routing
+
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPoint
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.routing.RouteFailure
+import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * T559 (issue #39; ADR 0071): which pack graphs the notified build stage owes ([GraphBuilds.packOwes]), the routes waiting for a
+ * network ([GraphBuilds.whenEnded]) and what the card does with it ([ReplanWait]), and a plan's own selection ([RoutePlanner.Planned]), never the last one made.
+ */
+class GraphBuildsTest {
+    private fun owes(file: String?, status: String? = null, busy: Boolean = false, building: Boolean = false, held: Boolean = false) =
+        GraphBuilds.packOwes(file, status, busy, building, held)
+
+    @Test
+    fun anOpeningOwesAPackGraphThatIsThereButNotCurrent() {
+        assertEquals("format", owes("format"), "an upgrade changed the graph version")
+        assertEquals("stale", owes("stale"), "the pack changed under its graph")
+        assertNull(owes(null), "a current graph")
+        assertNull(owes("missing"), "a pack never routed on builds on its first use, not at an opening (T149)")
+    }
+
+    @Test
+    fun aCancelOrARefusalHoldsAPackGraph() {
+        assertNull(owes("format", held = true))
+        assertNull(owes("stale", held = true))
+    }
+
+    @Test
+    fun aBuildAUseBeganIsOwedSoTheNotifiedStageAdoptsIt() {
+        assertEquals("missing", owes("missing", "building", busy = true, building = true))
+        assertEquals("format", owes("format", "paused", busy = true, building = true))
+        assertEquals("missing", owes("missing", "queued", busy = true, held = true), "a route asked again after a Cancel")
+        assertEquals("requested", owes(null, "building", busy = true, building = true), "a rebuild of a current graph")
+        assertNull(owes(null, "loading", busy = true), "a current graph being opened is no build")
+    }
+
+    @Test
+    fun aStateThisProcessEndedIsNotBuiltTwice() {
+        for (s in listOf("ready", "refused", "error", "cancelled")) assertNull(owes("format", s), s)
+    }
+
+    @Test
+    fun aPacksIdIsToldFromAnAreas() {
+        assertEquals("pack:default", GraphBuilds.packId("default"))
+        assertEquals("default", GraphBuilds.packOf(GraphBuilds.packId("default")))
+        assertNull(GraphBuilds.packOf("a77d1067270fd6927"))
+    }
+
+    @Test
+    fun aWaitingRouteHearsTheEndOnceHoweverItComes() {
+        val ran = ArrayList<String>()
+        GraphBuilds.whenEnded("pack:t1", { null }) { ran += "first $it" }
+        GraphBuilds.whenEnded("pack:t1", { null }) { ran += "latest $it" }
+        GraphBuilds.whenEnded("t2", { null }) { ran += "other $it" }
+        assertEquals(emptyList(), ran)
+        GraphBuilds.ended("pack:t1", GraphBuilds.End.READY)
+        GraphBuilds.ended("pack:t1", GraphBuilds.End.READY)
+        assertEquals(listOf("latest READY"), ran, "the latest route's, once")
+        GraphBuilds.whenEnded("pack:t1", { GraphBuilds.End.READY }) { ran += "at once" }
+        assertEquals(listOf("latest READY", "at once"), ran, "a build that ended before the wait was set")
+        GraphBuilds.ended("t2", GraphBuilds.End.REFUSED)
+        assertEquals("other REFUSED", ran.last(), "an end without a graph is heard too")
+    }
+
+    @Test
+    fun aBuildsEndIsReadFromItsStatus() {
+        for (s in listOf("queued", "loading", "measuring", "downloading", "waiting", "building", "paused")) assertNull(GraphBuilds.endOf(s), s)
+        assertEquals(
+            listOf(GraphBuilds.End.READY, GraphBuilds.End.REFUSED, GraphBuilds.End.CANCELLED, GraphBuilds.End.FAILED, GraphBuilds.End.GONE),
+            listOf("ready", "refused", "cancelled", "error", null).map { GraphBuilds.endOf(it) },
+        )
+    }
+
+    // ---- What the card does with a build that ended ----
+
+    private val a1 = RouteOrigin.End(46.7864, -121.7366)
+    private val b1 = RouteOrigin.End(46.8021, -121.7290)
+    private val shown = ReplanWait("a0001", "Rainier", a1, b1, TravelMode.HIKE, "Route", "r1", "line")
+    private val failedCard = ReplanWait("a0001", "Rainier", a1, b1, TravelMode.HIKE, "Route", null, "line")
+    private fun card(phase: String = "route", from: RouteOrigin.End? = a1, to: RouteOrigin.End? = b1, mode: TravelMode = TravelMode.HIKE, plan: String? = "r1", taken: String? = null, busy: Boolean = false) =
+        CardNow(phase, from, to, mode, plan, taken, busy)
+
+    @Test
+    fun aReplanChangesNothingWhileNavigatingAndRunsOnceThatIsOver() {
+        assertEquals(ReplanStep.RUN, shown.step(card()))
+        assertEquals(ReplanStep.HOLD, shown.step(card(busy = true)))
+        assertEquals(ReplanStep.HOLD, failedCard.step(card(phase = "failed", plan = null, busy = true)), "a track is followed beside a failed card")
+        assertEquals(ReplanStep.RUN, failedCard.step(card(phase = "failed", plan = null)))
+    }
+
+    @Test
+    fun aRouteTheUserChangedSavedOrClearedIsLeftAlone() {
+        val gone = linkedMapOf(
+            "cleared" to card(phase = "idle", from = null, to = null, plan = null),
+            "reversed" to card(from = b1, to = a1, plan = "r2"),
+            "another end, equal coordinates" to card(to = b1.copy()),
+            "another mode" to card(mode = TravelMode.BIKE, plan = "r3"),
+            "planned again" to card(plan = "r4"),
+            "planning" to card(phase = "planning", plan = null),
+            "picking a start" to card(phase = "pickStart", from = null, plan = null),
+            "saved or exported" to card(taken = "r1"),
+        )
+        for ((what, c) in gone) assertEquals(ReplanStep.DROP, shown.step(c), what)
+        assertEquals(ReplanStep.DROP, shown.step(card(taken = "r1", busy = true)), "saved, then navigated")
+        assertEquals(ReplanStep.RUN, shown.step(card(taken = "r0")), "another route was saved before")
+        assertEquals(ReplanStep.DROP, failedCard.step(card()), "a route is shown now")
+    }
+
+    @Test
+    fun theCardsLinesSayWhatBecameOfABuild() {
+        val end = GraphBuilds.End.entries.filter { it != GraphBuilds.End.READY && it != GraphBuilds.End.GONE }
+        for (e in end) {
+            assertEquals("Routes in Rainier were not built; this route does without them", buildEndedLine("Rainier", e, found = true))
+            assertFalse("still" in buildEndedLine("Rainier", e, found = false), "$e")
+        }
+        assertEquals(end.size, end.map { buildEndedLine("Rainier", it, found = false) }.toSet().size, "each end its own line")
+        assertEquals("Routes in Rainier are still being built; this route is planned again once they are", packBuildingLine("Rainier"))
+    }
+
+    @Test
+    fun aBuildsEndReplacesOnlyTheLineThatNamedIt() {
+        assertTrue(shown.ownsLine("line"))
+        assertFalse(shown.ownsLine("Saved to routes"), "the card says something else now")
+        val other = ReplanWait("a0001", "Rainier", a1, b1, TravelMode.HIKE, "Route", null, "No trail near the start", blamed = false)
+        assertFalse(other.ownsLine("No trail near the start"), "a true reason stays when a build elsewhere is cancelled")
+    }
+
+    @Test
+    fun onlyAFailureForWantOfTheNetworkIsBlamedOnItsBuild() {
+        fun cause(r: RouteFailure, vararg ends: Int) = RoutePlanner.buildIsCause(r, ends.toSet())
+        assertTrue(cause(RouteFailure.START_OFF_NETWORK, 0))
+        assertFalse(cause(RouteFailure.START_OFF_NETWORK, 1), "the start is on a whole network, and off it")
+        assertTrue(cause(RouteFailure.END_OFF_NETWORK, 1))
+        assertTrue(cause(RouteFailure.NOT_CONNECTED, 1))
+        assertFalse(cause(RouteFailure.NOT_CONNECTED), "both ends on ready networks")
+        for (r in listOf(RouteFailure.DRIVE_UNSUPPORTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)) assertFalse(cause(r, 0, 1), r.name)
+    }
+
+    @Test
+    fun aBuildOfAPackThatLeftKeepsNoFile() {
+        assertTrue(RoutePlanner.keepsBuild(cancelled = false, inUse = true, archiveThere = true))
+        assertFalse(RoutePlanner.keepsBuild(cancelled = true, inUse = true, archiveThere = true))
+        assertFalse(RoutePlanner.keepsBuild(cancelled = false, inUse = false, archiveThere = true), "switched off")
+        assertFalse(RoutePlanner.keepsBuild(cancelled = false, inUse = true, archiveThere = false), "deleted")
+    }
+
+    private val area = Areas.Record(
+        id = "a0001", name = "Paradise", area = AreaOfInterest(AreaShape.Corridor(listOf(AreaPoint(46.7859, -121.7356)), 5000.0), 8, 14, "Paradise"),
+        createdAt = 1L, state = "done", source = "sources", tiles = 100, bytes = 100_000L, downloadMs = 5_000L, versions = emptyMap(),
+    )
+    private val failed = RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no path")
+    private fun end(layer: String, why: String? = null) = AreaRouting.End(46.7864, -121.7366, layer, area.takeIf { layer != "pack" }, why = why)
+
+    @Test
+    fun aPlanSaysWhichNetworkStillBuildsFromItsOwnSelection() {
+        val building = AreaRouting.Selection(listOf(end("disc", "building"), end("disc", "building")), emptyList())
+        val later = AreaRouting.Selection(listOf(end("pack")), emptyList()) // a track's fit, the avoided-road check
+        val plan = RoutePlanner.Planned(failed, building)
+        assertNull(RoutePlanner.Planned(failed, later).areaBuilding)
+        assertEquals("a0001", plan.areaBuilding?.id, "a selection made after this plan's changes nothing")
+        assertNull(RoutePlanner.Planned(failed, AreaRouting.Selection(listOf(end("disc", "refused")), emptyList())).areaBuilding)
+        assertNull(plan.packBuilding)
+        val pack = RoutePlanner.State("default", File("a.pmtiles"), null, File("a-graph.idx"), 0L, 0L, doubleArrayOf(0.0, 0.0, 1.0, 1.0))
+        assertEquals("pack:default", RoutePlanner.Planned(failed, null, pack).packBuilding)
+    }
+
+    @Test
+    fun theCardNeverReadsTheLastSelectionMade() {
+        val src = listOf("src/main/kotlin", "androidApp/src/main/kotlin").map { File(it, "io/github/jasondorjeshort/dystopo/app/routing/RouteSession.kt") }.first { it.isFile }.readLines()
+        assertFalse(src.any { "AreaRouting.last" in it && "//" !in it }, "RouteSession reads its plan's own selection ([RoutePlanner.Planned])")
+        assertTrue(src.any { "RoutePlanner.planned(" in it })
+    }
+}

@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -343,7 +343,7 @@ for line in ("This build: 0.1.19-alpha", "Up to date · 0.1.19-alpha"):
 assert re.match(ui.UPDATE_LINE, "Up to date · 0.1.19-alpha")
 # T305: the failure sentences end the wait for a result; one answered by GitHub's rate limit, or a spent quota, is a skip.
 for line in ("The update check did not work. Try again later.", "GitHub did not answer. Try again later.", "No connection.",
-             "Could not read the release list.", "Update check failed: HTTP 500"):
+             "The connection was cut. Try again later.", "Could not read the release list.", "Update check failed: HTTP 500"):
     assert re.match(ui.UPDATE_LINE, line), line
 limited = ["11-18 10:37:46.179 W/DystopoUpdate( 5920): update check failed (attempt 1): other 403: HTTP 403 from api.github.com (rate limited; try later)",
            "11-18 10:37:46.181 I/DystopoUpdate( 5920): update failed: The update check did not work. Try again later."]
@@ -352,6 +352,74 @@ assert ui.rate_limited_skip("The update check did not work. Try again later.", l
 assert ui.rate_limited_skip("Up to date · 0.1.32-alpha", limited, None) is None
 assert "resets 18:47 UTC" in ui.rate_limited_skip(None, [], {"remaining": 0, "limit": 60, "reset": 1795027678})
 assert ui.rate_limited_skip(None, [], {"remaining": 12, "limit": 60, "reset": 1795027678}) is None and ui.rate_limited_skip(None, [], None) is None
+
+
+# T556: the real-api step whole, with the screen, the log and the quota simulated: a 404 of the releases API is a skip
+# that names the repository's visibility; every other failure stays a failure.
+class _ApiDev:
+    def shell(self, *a, **k):
+        return ""
+
+    def wait_for(self, pattern, timeout):
+        return None, []
+
+
+class _ApiLog:
+    def __init__(self, earlier, failures):
+        self.kept, self.failures = list(earlier), failures
+
+    def lines(self):
+        return list(self.kept)
+
+
+def _failed(attempt, what):
+    return [f"12-20 10:00:0{attempt}.000 W/DystopoUpdate( 5920): update check failed (attempt {attempt}): {what}",
+            "12-20 10:00:09.000 W/DystopoUpdate( 5920): \tat app.Updater.check(Updater.kt:207)"]
+
+
+def _real_api(sentence, *failures, earlier=()):
+    """The step's record as the part reports it, and the part's report as sweep-summary.py reads it."""
+    log = _ApiLog(earlier, failures)
+
+    def check(dev, timeout):
+        for n, what in enumerate(log.failures, 1):
+            log.kept += _failed(n, what)
+        return sentence, "updates-row.png"
+
+    kept = ui.github_core_quota, ui.check_for_updates, ui.close_sheet
+    ui.github_core_quota, ui.check_for_updates, ui.close_sheet = (lambda: {"remaining": 60, "limit": 60, "reset": 0}), check, (lambda dev: None)
+    try:
+        run = ui.Run()
+        run.step("real-api", lambda: ui.real_api_step(_ApiDev(), log))
+    finally:
+        ui.github_core_quota, ui.check_for_updates, ui.close_sheet = kept
+    report = run.report()
+    return run.steps[0], report, summary.ui_steps(report)
+
+
+_other, _server = "The update check did not work. Try again later.", "GitHub did not answer. Try again later."
+_404 = "other 404: HTTP 404 from api.github.com"
+_step, _report, _read = _real_api(_other, _404)
+_why = ("the releases API answered 404: the repository is not public, or not reachable without a token "
+        "(The update check did not work. Try again later.)")
+assert _step["ok"] and _step["skipped"] == _why and "error" not in _step, _step
+assert _report["ok"] and _read == {"steps": {"real-api": True}, "skippedSteps": {"real-api": _why}}, (_report, _read)
+_500, _timeout = "server 500: HTTP 500 from api.github.com", "timeout: timeout (SocketTimeoutException)"
+for _sentence, _failures, _earlier in (
+        (_server, (_500, _500), ()), (_server, (_timeout, _timeout), ()),
+        ("Could not read the release list.", ("parse: no array in the body",), ()),  # a wrong body
+        ("No connection.", ("network: refused (ConnectException)",), ()),
+        (_other, ("other 401: HTTP 401 from api.github.com",), ()),
+        (_other, ("other 404: HTTP 404 from github.com",), ()),  # a file of a release, not the releases API
+        (_other, ("other: too many redirects",), _failed(1, _404)),  # an earlier check's 404 says nothing about this one
+        (_other, (), ()), ("Update to 0.1.60-alpha is ready", (), ())):
+    _step, _report, _read = _real_api(_sentence, *_failures, earlier=_earlier)
+    assert not _step["ok"] and "skipped" not in _step and _step["error"] == f"real API: {_sentence}", _step
+    assert not _report["ok"] and _read["error"] == f"real-api: real API: {_sentence}", (_report, _read)
+_step, _report, _read = _real_api("Up to date · 0.1.59-alpha")
+assert _step["ok"] and "skipped" not in _step and "skippedSteps" not in _read, _step
+print("test_android_ui (T556): ok")
+# end T556
 
 
 # T305: the Diagnostics row's own fold, not the Updates row's of the same name (open on Hide after a failed check).
@@ -1115,6 +1183,85 @@ assert ui._rb_top_series(_one) == [0, 1, 2] and ui._rb_top_series({}) == []  # o
 print("test_android_ui (T513): ok")
 # end T513
 
+# T559: the notification's own creation time and the opening's timeline, on the device's clock.
+_t559_rec = lambda pkg, text, ms: (f"    NotificationRecord(0x1: pkg={pkg} user=UserHandle{{0}} id=157 tag=null key=0|{pkg}|157: Notification(x))\n"
+                                   f"                android.text=String ({text})\n" + (f"      mCreationTimeMs={ms}\n" if ms else ""))
+_pkg = ui.debug.DEBUG_PACKAGE
+_d = _t559_rec("android", "Building routes: other", 1000) + _t559_rec(_pkg, "12 of 40 tiles", 2000) + _t559_rec(_pkg, "Building routes: 0 of 9 pieces", 105500)
+assert ui.t559_posted(_d) == (105.5, "Building routes: 0 of 9 pieces"), ui.t559_posted(_d)
+assert ui.t559_posted(_t559_rec(_pkg, "Building routes", None)) == (None, "Building routes")
+assert ui.t559_posted(_t559_rec(_pkg, "12 of 40 tiles", 2000)) == ui.t559_posted("") == ui.t559_posted(None) == (None, None)
+_log = f"""--------- beginning of main
+          99.000   10   10 I DystopoResume: build stage: routes for Rainier routes (stale), queued
+         100.200  614  700 I ActivityTaskManager: START u0 {{act=x cmp={_pkg}/a.MainActivity}} from uid 0
+         104.000  614  637 I ActivityTaskManager: Displayed {_pkg}/a.MainActivity for user 0: +3s800ms
+         105.250   11   12 I DystopoResume: build-only work start: asked for Rainier routes
+         105.500   11   13 I DystopoResume: build worker in the foreground (the routes of Rainier routes)
+         105.520   11   13 I DystopoResume: build stage: routes for Rainier routes (format), queued
+         105.900   11   14 I DystopoResume: build-only work graph of Rainier routes not current at its load: asked for Rainier routes
+"""
+assert ui.t559_timeline(_log, 100.0) == ({"start": 0.2, "displayed": 4.0, "asked": 5.25, "foreground": 5.5, "stage": 5.52}, "format"), ui.t559_timeline(_log, 100.0)
+assert ui.t559_timeline(_log, 99.0)[1] == "stale" and ui.t559_timeline("", 0) == ui.t559_timeline(None, 0) == ({}, None)
+# The build must be the opening's own (asked, then the foreground), under the limit and for `format`; the PC's CPU excuses nothing.
+import types
+_ok = {"notificationAfterS": 7.5, "postedAfterS": 7.45, "stageWhy": "format", "timelineS": {"displayed": 5.6, "asked": 6.7, "foreground": 7.4}, "pcCpu": {"before": 30, "during": 60}}
+assert ui.t559_opening_errors("a", _ok) == []
+_left = ui.t559_opening_errors("a", {**_ok, "notificationAfterS": 4.6, "postedAfterS": 4.6, "timelineS": {"displayed": 4.0, "foreground": 4.55, "asked": 9.31}})
+assert len(_left) == 1 and "not the opening's own" in _left[0], _left
+assert len(ui.t559_opening_errors("a", {**_ok, "timelineS": {"displayed": 5.6, "foreground": 4.55}})) == 1
+# Judged from the activity displayed to the notification's posting, at most 5 s; the total from `am start` only past 30 s.
+_at = lambda shown, asked, posted, **k: ui.t559_opening_errors("a", {**_ok, "notificationAfterS": posted, "postedAfterS": posted, "timelineS": {"displayed": shown, "asked": asked, "foreground": asked and asked + 0.1}, **k})
+assert _at(15.9, 18.66, 19.8) == [] and _at(9.8, 11.7, 14.8) == []  # a slow launch is `startup`'s to judge
+_slow = _at(5.6, 10.5, 10.7, pcCpu={"before": 100, "during": 100})
+assert len(_slow) == 1 and "5.1 s after the activity was displayed" in _slow[0] and "'before': 100" in _slow[0], _slow
+_hung = _at(28.0, 29.5, 30.2)
+assert len(_hung) == 1 and "the start hung" in _hung[0], _hung
+assert _at(28.0, 29.5, 30.0) == []
+_none = _at(None, 6.7, 7.5)
+assert len(_none) == 1 and "displayed (None)" in _none[0], _none
+_none = ui.t559_opening_errors("a", {**_ok, "postedAfterS": None})  # seen by the step, the record without its time
+assert len(_none) == 1 and "posting (None)" in _none[0], _none
+assert _at(5.6, 4.0, 4.5) == []  # asked and posted before the activity was displayed
+_early = _at(5.6, 5.0, 4.5)
+assert len(_early) == 1 and "no ask before it" in _early[0], _early
+_early = _at(5.6, None, 4.5)
+assert any("no ask before it" in e for e in _early) and any("not the opening's own" in e for e in _early), _early
+assert len(ui.t559_opening_errors("a", {})) == 3
+_nb = {"routeId": "r1", "line": [2100.0, {"solid": 1}], "session": "ab", "navigating": True, "building": True, "camera": {"lat": 46.7864, "lon": -121.7366, "zoom": 16.0}}
+_nr = {"waiting": [], "last": {"area": "a1", "end": "ready"}, "card": {"did": "held", "routeBefore": "r1"}}
+assert ui.t559_nav_faults(_nb, dict(_nb), _nr, "a1") == []
+for _k, _v in (("routeId", "r2"), ("line", [2050.0, {"solid": 1}]), ("session", "cd"), ("navigating", False), ("camera", {**_nb["camera"], "zoom": 13.2}), ("camera", {})):
+    assert len(ui.t559_nav_faults(_nb, {**_nb, _k: _v}, _nr, "a1")) == 1, _k
+assert len(ui.t559_nav_faults(_nb, _nb, {**_nr, "card": {"did": "planned", "routeBefore": "r1"}}, "a1")) == 1
+assert "did not happen" in ui.t559_nav_faults({**_nb, "building": False}, _nb, _nr, "a1")[0] and "did not happen" in ui.t559_nav_faults({}, {}, None, "a1")[0]
+_taken = {"replan": {"card": {"did": "planned"}}, "routeId": "r2"}
+assert ui.t559_taken_faults("r1", _taken) == []
+for _bad in ({**_taken, "routeId": "r1"}, {**_taken, "routeId": None}, {**_taken, "replan": {"card": {"did": "held"}}}, {}):
+    assert len(ui.t559_taken_faults("r1", _bad)) == 1, _bad
+_noPack = []  # (c) without a pack over Paradise is a red, not a pass
+_quiet = types.SimpleNamespace(call=lambda *a, **k: (200, {}))
+_keep = {k: getattr(ui, k) for k in ("_t559_opening", "_t559_check", "_rb_watch", "_t559_nav_state")}
+ui._t559_opening, ui._t559_check = (lambda *a, **k: ({}, _quiet)), (lambda *a, **k: None)
+ui._rb_watch, ui._t559_nav_state = (lambda *a, **k: {"last": {}}), (lambda *a, **k: {})
+_time, ui.time = ui.time, types.SimpleNamespace(sleep=lambda s: None, time=iter(range(0, 10**6, 100)).__next__)
+ui.t559_scenarios(types.SimpleNamespace(screencap=lambda n: (n,)), _quiet, "a1", [], lambda: _quiet, None, {"frames": {}}, _noPack)
+ui.time = _time
+for _k, _v in _keep.items():
+    setattr(ui, _k, _v)
+assert any("(T559 c) no pack" in e for e in _noPack), _noPack
+assert ui.t559_cpu((100, 200), (150, 400)) == 75 and ui.t559_cpu(None, (1, 2)) is None and ui.t559_cpu((1, 2), (1, 2)) is None
+_rows = {"rows": [{"pack": "default", "bounds": [-122, 46, -121, 47], "off": False}, {"pack": "wide", "bounds": [-122, 46, -121, 47], "off": None},
+                  {"pack": "gone", "bounds": [-122, 46, -121, 47], "off": True}, {"pack": "far", "bounds": [6, 45, 7, 46]}, {"id": "area:1", "bounds": [-122, 46, -121, 47]}]}
+assert ui._packs_over(types.SimpleNamespace(call=lambda *a, **k: (200, _rows)), 46.78, -121.73) == ["default", "wide"]
+# A watch for an area ends on that area's build, not on the pack's `done` that was the last build before it.
+_seq = [{"area": "pack:default", "state": "done", "done": 480, "of": 480}, {"area": "a1", "state": "running", "done": 1, "of": 9}, {"area": "a1", "state": "done", "done": 9, "of": 9}]
+_srv = types.SimpleNamespace(call=lambda *a, **k: (200, {"build": _seq.pop(0)}))
+_ran = []
+_w = ui._rb_watch(types.SimpleNamespace(shell=lambda *a, **k: ""), _srv, on_running=lambda b: _ran.append(b["area"]), timeout=30, ident="a1")
+assert _w["states"] == [None, "running", "done"] and _ran == ["a1"] and _w["last"]["area"] == "a1", _w
+print("test_android_ui (T559): ok")
+# end T559
+
 
 # T492: the reboot at a step boundary. tools/android_emu_reboot.py decides from the emulator's private bytes (no reboot at
 # or under the sweep's line, nor without its settings or for another serial) and asks the sweep; android-ui.py's Run
@@ -1808,3 +1955,47 @@ assert len(_f) == 5 and "flights off" in _f[0] and "centre" in _f[1] and "does n
 assert ui.view_location_faults(None, None) == ["no GET /viewlocation answer"]
 print("test_android_ui (T531): ok")
 # end T531
+
+# T560: --feature-steps refuses a name outside the chosen half (exit 2, naming it) before it asks for a device; a good list
+# passes on to that question. Every step is known in its own half and in "all".
+assert ui.feature_steps_unknown("", "all") == [] and ui.feature_steps_unknown(",".join(ui.FEATURE_STEPS), "all") == []
+assert ui.feature_steps_unknown("sky-names,sky-water", "sky") == [] and ui.feature_steps_unknown("sky-water,sky-wter", "all") == ["sky-wter"]
+assert ui.feature_steps_unknown("search,sky-water", "map") == ["sky-water"] and ui.feature_steps_unknown("sky-names, sky-water", "sky") == [" sky-water"]
+
+
+def _steps_exit(*extra):
+    env = {k: v for k, v in os.environ.items() if k != "ANDROID_SERIAL"}  # no device, whatever the caller's shell names
+    p = subprocess.run([sys.executable, "-I", os.path.join(here, "android-ui.py"), "features", *extra], capture_output=True, text=True, timeout=120, env=env)
+    return p.returncode, p.stderr
+
+
+_c, _e = _steps_exit("--feature-steps", "sky-wter")
+assert _c == 2 and "no step 'sky-wter' in --features-half all" in _e, _e
+_c, _e = _steps_exit("--features-half", "map", "--feature-steps=search,sky-water")
+assert _c == 2 and "no step 'sky-water' in --features-half map" in _e, _e
+_c, _e = _steps_exit("--features-half", "sky", "--feature-steps", "sky-water")
+assert _c == 2 and "--serial is required" in _e and "no step" not in _e, _e
+print("test_android_ui (T560): ok")
+# end T560
+
+# T532: the panorama-height step in the sky half before view-location; the checks of a sweep and a Panorama at a height.
+assert "panorama-height" in ui.REBOOT_BEFORE_STEPS and ui.feature_half("sky").index("panorama-height") == ui.feature_half("sky").index("view-location") - 1
+assert ui.height_sweep_faults({"altM": 6000, "aloft": True, "bearingsWithoutData": 0}, 6000) == []
+assert ui.height_sweep_faults(None, 6000) == ["no sweep at 6000 m"] and len(ui.height_sweep_faults({"altM": None, "aloft": False, "bearingsWithoutData": 3}, 6000)) == 2
+_p = {"work": {"height": {"altM": 6000, "aloft": True, "landKm": 200}}, "layersDrawn": [{}], "water": {"record": {"bins": 720}, "reason": None}}
+assert ui.panorama_height_faults(_p, 6000) == [] and ui.panorama_height_faults(dict(_p, water={}), 6000, record=False) == []
+assert len(ui.panorama_height_faults(dict(_p, water={"reason": "waiting"}, layersDrawn=None), 3000, land_km=60)) == 4
+assert ui.PH_LAND.search("At Columbia Crest · 19685 ft above sea level · Land drawn to 37 mi") and not ui.PH_LAND.search("At Columbia Crest")
+print("test_android_ui (T532): ok")
+# end T532
+
+# T533: the view-height step in the sky half before panorama-height; the check of the height control against its route.
+assert "view-height" in ui.REBOOT_BEFORE_STEPS and ui.feature_half("sky").index("view-height") == ui.feature_half("sky").index("panorama-height") - 1
+_vh = [{"testTag": f"viewHeight.{k}", "selected": k == "air"} for k in ui.VH_ENTRIES] + [{"testTag": "viewHeightLine", "text": ["That is 7392 m above sea level here."]}]
+assert ui.view_height_faults(_vh, {"height": {"entry": "air"}}, "air", ui.re.compile("above sea level here")) == []
+_f = ui.view_height_faults(_vh[1:], {"height": {"entry": "msl"}}, "msl", ui.VH_REFUSED)
+assert len(_f) == 4 and "no 'Ground' entry" in _f[0] and "line under the control" in _f[-1], _f
+assert ui.VH_REFUSED.search("That is not a height. Type a height such as 3000, 3000 m, 9800 ft or FL350. A number alone is in metres.")
+assert ui.VH_SUN.match("Now in view, 1.2° below the level, toward SW.") and not ui.VH_SUN.match("Now below the horizon.")
+print("test_android_ui (T533): ok")
+# end T533

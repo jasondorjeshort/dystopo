@@ -196,9 +196,12 @@ class LocationPuck {
     /**
      * T251: moves the puck's layers back above any added after them (the track overlay's start, head and end marks are
      * installed later and drew over it, hiding the grey look), so the marker is always the top mark. Only when it is not.
+     * T539: the Flights layer asks for it too once its layers are on the style (near a busy airport the planes hid the dot);
+     * [on] is that style, and a puck still on another one is left alone: its own install on the new style puts it on top.
      */
-    private fun raise() {
+    fun raise(on: org.maplibre.android.maps.Style? = style) {
         val st = style ?: return
+        if (st !== on) return
         val layers = listOfNotNull(fixLine, fixDot, accuracy, ringLayer, whiteRing, dot)
         if (layers.size != 6) return
         runCatching {

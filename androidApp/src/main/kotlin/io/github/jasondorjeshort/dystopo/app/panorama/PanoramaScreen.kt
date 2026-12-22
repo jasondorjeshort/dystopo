@@ -197,7 +197,6 @@ fun PanoramaScreen() {
     PanoramaOrientation.Hold() // T426: wide when held sideways while the Panorama is up, whatever the rotation lock
     @Suppress("UNUSED_VARIABLE") val tick = clock.tick // read so the view redraws on the clock's tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange)) // T429; T531: the place line at a chosen point
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     // T331 (choice (h)): the weak-compass line while the compass reads weak in Follow.
@@ -217,7 +216,8 @@ fun PanoramaScreen() {
             // The place the view stands on, swept to the view range at the steps the zoom asks for (choice f).
             val aim = PanoramaUi.aim
             val steps = PanoramaSweep.steps(aim?.fovDeg ?: io.github.jasondorjeshort.dystopo.horizon.PanoramaAim.OPENING_FOV_DEG, wPx)
-            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point)) } // T469: the summit rule at a chosen point
+            val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point), HorizonUi.altitudeFor(point, fix, HorizonUi.lookingDown())) } // T469: the summit rule at a chosen point; T532: at the view location's height
+            val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange), landM = PanoramaData.landShortM(work)) // T429; T531: the place line at a chosen point; T532: how far the land is drawn
             val h = work?.state
             h?.profile?.let { io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.noteGround(it.lat, it.lon, it.groundM) } // T531: the ground the view location stands on, also when the Horizon view never opened
             val peaks = if (layers.peaks) work?.peaks else null
@@ -233,7 +233,7 @@ fun PanoramaScreen() {
             val plotted = plotSats(sats)
             val flights = if (layers.flights) HorizonData.flightsFor(h, fix, skyRange, System.currentTimeMillis()) else null
             val flight = pickedFlight()
-            val lens = LensLayers(sunDay?.takeIf { pos != null }, sunNow, plotted, layers.satellites, flights, HorizonUi.selectedFlight, night, towns?.townsRanked.orEmpty())
+            val lens = LensLayers(sunDay?.takeIf { pos != null }, sunNow, plotted, layers.satellites, flights, HorizonUi.selectedFlight, night, towns?.townsRanked.orEmpty(), sunNow?.let { h?.profile?.angleAt(it.azimuthDeg) }) // T533: the land's edge under the sun
             // T327: the target follows the picks (a row, a name, the pick's ×, the card's Close, Back), and its direction now.
             val target = PanoramaUi.targets.target
             val dir = when (target?.kind) {
@@ -281,7 +281,7 @@ fun PanoramaScreen() {
                 if (sensor && follow) slots[Item.CAMERA] = { CameraButton(cam.showing, pal, cam.toggle) } // T497: only while following
             }
             cam.line?.let { line -> slots[Item.CAMERA_LINE] = { CameraLine(line, pal, cam) } } // T497
-            if (moved || place.note != null) slots[Item.PLACE] = { PlaceRow(place, moved, pal, night) } // T429: and on a coarse or old fix
+            if (moved || place.note != null || PanoramaData.landShortM(work) != null) slots[Item.PLACE] = { PlaceRow(place, moved, pal, night) } // T429: and on a coarse or old fix
             if (picked != null) slots[Item.PICKED] = { PickedPeak(picked, pal, units) }
             if (hint) slots[Item.HINT] = {
                 BasicText(
@@ -346,6 +346,7 @@ fun PanoramaScreen() {
                     waterLine = { io.github.jasondorjeshort.dystopo.app.horizon.WaterLine(work?.let { PanoramaData.water(it) }, pal, units) },
                 ) {
                     SkyViewHeading(PanoramaStrings.TITLE, help = "panorama.view", pal = pal)
+                    if (moved) io.github.jasondorjeshort.dystopo.app.horizon.HeightControl(pal, units, help = "horizon.height", modifier = Modifier.padding(horizontal = 16.dp)) // T533: how high the views stand
                 }
             } else PanoramaUi.layersPx = null
             // T327: the target follows HorizonUi's picks, whatever changed them (a row, a name, the pick's ×, the card's Close, Back).
@@ -428,8 +429,9 @@ internal val PANORAMA_HELP: List<HelpText> = run {
     listOf(
         HelpText("panorama.view", PanoramaStrings.TITLE, placed, show = show) { units ->
             // T331: shortened to make room for Follow phone's sentence (the help's 330-character cap).
-            "The skyline one way, as through a lens, ridges to ${UnitFormat.distance(AppSettings.viewRangeKm * 1000.0, units)} " +
-                "(your view range) far to near. Drag to turn and tilt; pinch or the buttons zoom. Tap a row or a name to turn to it; " +
+            // T533: the reach at any height (T532: 200 km from 300 m above the ground).
+            "The skyline one way, as through a lens, to ${HorizonText.reach(AppSettings.viewRangeKm * 1000.0, io.github.jasondorjeshort.dystopo.horizon.LookDown.RANGE_M, units)}. " +
+                "Drag to turn and tilt; pinch or the buttons zoom. Tap a row or a name to turn to it; " +
                 "an edge arrow points to it while out of view. With Follow phone on, point the phone; drag sideways to adjust the " +
                 "compass, and Reset undoes it."
         },

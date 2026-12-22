@@ -65,6 +65,7 @@ class ViewLocationPlaceLineTest {
         val msl = fixAt(bare, Height.AboveSea(6000.0), ground = 3800.0)
         assertEquals("Near Aiguille du Goûter · 6000 m above sea level · Flights as of 14:05 UTC-8", ViewLocationPlaceLine.line(msl, bare, listOf(gouter), ContourUnits.METERS, t, pst).text)
         assertEquals("45.84, 6.84 · 19685 ft above sea level", ViewLocationPlaceLine.line(msl, bare, emptyList(), ContourUnits.FEET, null, pst).text)
+        assertEquals("45.84, 6.84 · About 19685 ft above sea level", ViewLocationPlaceLine.line(msl, bare, emptyList(), ContourUnits.FEET, null, pst, about = true).text) // T533: a flight level
         assertEquals("45.84, 6.84 · 300 m above ground", ViewLocationPlaceLine.line(fixAt(bare, Height.AboveGround(300.0), 3800.0), bare, emptyList(), ContourUnits.METERS, null, pst).text)
         // Clamped under the ground: on the ground, no height said.
         assertEquals("45.84, 6.84", ViewLocationPlaceLine.line(fixAt(bare, Height.AboveSea(100.0), 3800.0), bare, emptyList(), ContourUnits.METERS, null, pst).text)

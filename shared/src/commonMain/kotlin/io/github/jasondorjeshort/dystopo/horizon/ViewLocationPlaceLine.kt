@@ -16,7 +16,9 @@ import kotlin.math.roundToLong
  * 1. **The place** ([place]): "At <name>" when chosen by name; else "Near <name>", the nearest named peak or town already
  *    held offline within [NEAR_M] ([Named], no new read); else the coordinates to two decimals (about 1 km).
  * 2. **The height** ([height]) when it is not the ground: "3000 m above sea level", "300 m above ground"; "Height
- *    unknown" where no ground is held (the eye then stands at sea level plus eye height, section 1).
+ *    unknown" where no ground is held (the eye then stands at sea level plus eye height, section 1). T533: a typed flight
+ *    level's with "About" before it (section 2: a pressure altitude, several hundred metres off the geometric one).
+ *    T532: then "Land drawn to 60 km" ([landTo]) while the Panorama's or the List's far land is still being read.
  * 3. **The flights' time** ([asOf]) when flights draw and the poll at this centre answered: "Flights as of 14:05 UTC-7",
  *   the phone's local clock with its numeric UTC offset (section 4 settles ADR 0085's open time basis).
  *
@@ -50,13 +52,13 @@ object ViewLocationPlaceLine {
     /**
      * The height part for [fix] in [units], or null on the ground: [HEIGHT_UNKNOWN] while no ground is held (or an
      * above-ground height waits for it); an altitude above sea level as the height in effect (a clamped one is on the
-     * ground: null); an above-ground height as set.
+     * ground: null); an above-ground height as set. T533: [about] the height was typed as a flight level ("About 35000 ft above sea level").
      */
-    fun height(fix: ViewFix, units: ContourUnits): String? = when {
+    fun height(fix: ViewFix, units: ContourUnits, about: Boolean = false): String? = when {
         fix.heightUnknown -> HEIGHT_UNKNOWN
         fix.altM == null -> null
         fix.height is Height.AboveGround -> "${UnitFormat.elevation((fix.height as Height.AboveGround).m.coerceAtLeast(io.github.jasondorjeshort.dystopo.dem.Horizon.EYE_HEIGHT_M), units)} above ground"
-        else -> "${UnitFormat.elevation(fix.altM, units)} above sea level"
+        else -> "${if (about) "About " else ""}${UnitFormat.elevation(fix.altM, units)} above sea level"
     }
 
     /**
@@ -81,14 +83,18 @@ object ViewLocationPlaceLine {
     /** "Flights as of 14:05 UTC-7": the answered poll at [atMs], the phone's clock at [offsetMs] east of UTC. */
     fun asOf(atMs: Long, offsetMs: Long, style: ClockStyle = ClockStyle.H24): String = "Flights as of ${clock(atMs, offsetMs, style)} ${utcOffset(offsetMs)}"
 
+    /** T532: "Land drawn to 60 km": the land of a sky view aloft while its far part is still being read ([PanoramaReach.CAP_MS]). */
+    fun landTo(landM: Double, units: ContourUnits): String = "Land drawn to ${UnitFormat.distance(landM, units)}"
+
     /**
      * The line at [fix] standing on [point] (a non-`Here` source): the place ([place] with [held]), the height ([height]),
      * and "Flights as of" when [flightsAtMs] (the answered poll at this centre; null while flights do not draw or have not
-     * answered here) is given, the phone's offset [offsetMs].
+     * answered here) is given, the phone's offset [offsetMs]. T532: [landM] how far the land is drawn while that is less than
+     * the view's reach ([landTo], after the height), else null. T533: [about] as [height]'s.
      */
-    fun line(fix: ViewFix, point: HorizonPoint, held: List<Named>, units: ContourUnits, flightsAtMs: Long?, offsetMs: Long, style: ClockStyle = ClockStyle.H24): PlaceLine {
+    fun line(fix: ViewFix, point: HorizonPoint, held: List<Named>, units: ContourUnits, flightsAtMs: Long?, offsetMs: Long, style: ClockStyle = ClockStyle.H24, landM: Double? = null, about: Boolean = false): PlaceLine {
         val (place, kind) = place(point, held)
-        val text = listOfNotNull(place, height(fix, units), flightsAtMs?.let { asOf(it, offsetMs, style) }).joinToString(SEP)
+        val text = listOfNotNull(place, height(fix, units, about), landM?.let { landTo(it, units) }, flightsAtMs?.let { asOf(it, offsetMs, style) }).joinToString(SEP)
         return PlaceLine(text, true, kind, null, null)
     }
 

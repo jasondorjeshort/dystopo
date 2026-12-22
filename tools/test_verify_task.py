@@ -20,6 +20,10 @@ the JSON files); a failed step's error and its log tails under "The first red st
 before the stop, its output quoted, a red scenario, a missing or wrong-kind file; and the writer on a recorded summary
 (T467's verify folder of 2026-12-07, paths replaced, the commands left out) by -Only judge-input, with a sweep summary
 whose part carries T481's kind, known and flaked, copied as they are.
+T560's cases: -Steps builds the release APK after check and the boot and runs those steps with --apk, each step that ran
+listed; an unknown name stops before check; a named step missing from the result, a red one, an unreadable or missing
+result and a missing APK fail; the refused combinations; and a fresh worktree with the default -Out, in a throwaway
+repository with real git.
 
     python -I -m unittest discover -s tools -p test_verify_task.py
 """
@@ -28,6 +32,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -851,6 +856,184 @@ class T474JudgeInput(Base):
                             "-Only", "judge-input"], capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 2)
         self.assertIn("which is not there", p.stdout)
+
+
+APK = os.path.join("wt", "androidApp", "build", "outputs", "apk", "release", "androidApp-x86_64-release.apk")
+
+
+def ui_result(*rows, ok=None):
+    rows = [{"step": n, "s": 1.5, "ok": good, **({} if good else {"error": n + " broke"})} for n, good in rows]
+    return json.dumps({"part": "features", "ok": all(r["ok"] for r in rows) if ok is None else ok, "steps": rows, "screenshots": []})
+
+
+GREEN = (("install-map", True), ("sky-names", True), ("sky-water", True), ("alive", True))
+
+
+class T560Steps(Base):
+    def steps_case(self, result, names="sky-names,sky-water", args=(), codes=None, apk=True, answers=None, parts=False,
+                   built="0.1.40-alpha-7-gabc1234-sweep"):
+        root = self.tmp()
+        fixture(root, codes=codes, answers={"abi": "x86_64", "commitCount": "4321", "describe": "v0.1.40-alpha-7-gabc1234", **(answers or {})},
+                logs_extra=None if result is None else {"steps.out.log": result})
+        if apk:
+            write(os.path.join(root, APK), "apk")
+            write(os.path.join(root, os.path.dirname(APK), "output-metadata.json"), json.dumps({"elements": [
+                {"versionCode": 4321, "versionName": built, "outputFile": os.path.basename(APK)}]}))
+        now = time.time()
+        for name, at in (("sky-water.png", now + 3600), ("old-step.png", now - 3600)):  # this run's frame, and an earlier run's
+            write(os.path.join(root, "ui", "steps", name), "png")
+            os.utime(os.path.join(root, "ui", "steps", name), (at, at))
+        p, s, text = run(root, "-Steps", names, *args, parts=parts)
+        self.assertIsNotNone(s, p.stdout[-800:] + p.stderr[-800:])
+        with open(os.path.join(root, "judge-input.md"), encoding="utf-8") as f:
+            return p, s, text, f.read()
+
+    def test_a_good_name(self):
+        p, s, text, md = self.steps_case(ui_result(*GREEN), args=("-Skip", "tour", "-UiArgs", "--server=http://10.0.2.2:9"))
+        self.assertEqual(p.returncode, 0, text)
+        ran = [x["name"] for x in s["steps"] if x["status"] == "ok"]
+        self.assertEqual(ran, ["fetch", "worktree", "step-names", "base", "privacy", "data", "check", "slot", "boot", "release-apk", "steps", "stop",
+                               "guard", "judge-input"])
+        st = steps(s)["steps"]
+        self.assertEqual((st["named"], st["missing"], st["partOk"]), (["sky-names", "sky-water"], [], True))
+        self.assertEqual([(r["name"], r["ok"], r["seconds"]) for r in st["ran"]], [(n, True, 1.5) for n, _ in GREEN])
+        cmds = {c["id"]: c for c in s["commands"]}
+        ids = [c["id"] for c in s["commands"]]
+        self.assertLess(ids.index("check"), ids.index("boot"))
+        self.assertLess(ids.index("boot"), ids.index("release-apk"))
+        self.assertIn(":androidApp:assembleRelease -PdystopoVersion=0.1.40-alpha-7-gabc1234-sweep -PdystopoVersionCode=4321 --no-daemon", cmds["release-apk"]["command"])
+        self.assertRegex(cmds["steps"]["command"], r"android-ui\.py features --server=\S+ --serial emulator-5570 --port 8694 --out \S+ "
+                                                   r"--apk \S+androidApp-x86_64-release\.apk --feature-steps sky-names,sky-water$")
+        self.assertIn("ran install-map ok, sky-names ok, sky-water ok, alive ok", text)
+        for line in ("named: sky-names, sky-water", "- `install-map`: ok; 1.5 s", "- `sky-water`: ok; 1.5 s; named"):
+            self.assertIn(line, md)
+        self.assertTrue(any(x.endswith("sky-water.png") for x in s["screenshots"]))
+        self.assertNotIn("old-step.png", md + json.dumps(s["screenshots"]))  # a reused -Out: an earlier run's frames are gone
+
+    def test_an_unknown_name_stops_before_check(self):
+        p, s, text, md = self.steps_case(ui_result(*GREEN), names="sky-water,sky-wter")
+        self.assertEqual((p.returncode, s["failedStep"], steps(s)["check"]["status"], steps(s)["boot"]["status"]), (1, "step-names", "not run", "not run"))
+        self.assertIn("features: sky-wter (its steps: install-map, ", steps(s)["step-names"]["error"])
+
+    def test_a_named_step_that_did_not_run_fails(self):
+        p, s, text, md = self.steps_case(ui_result(GREEN[0], GREEN[1], GREEN[3]))  # the part itself says ok and exits 0
+        st = steps(s)
+        self.assertEqual((p.returncode, s["failedStep"], st["steps"]["missing"], st["steps"]["partOk"]), (1, "steps", ["sky-water"], True))
+        self.assertIn("did not run: sky-water", st["steps"]["error"])
+        self.assertIn("- `sky-water`: DID NOT RUN", md)
+        self.assertEqual(st["stop"]["status"], "ok")  # the emulator is still stopped
+
+    def test_a_red_step_and_a_red_alive(self):
+        p, s, text, md = self.steps_case(ui_result(*GREEN[:2], ("sky-water", False), ("alive", False)), codes={"steps": 1})
+        self.assertEqual((p.returncode, s["failedStep"], steps(s)["steps"]["missing"]), (1, "steps", []))
+        self.assertIn("exit 1: red: sky-water (sky-water broke); alive (alive broke)", steps(s)["steps"]["error"])
+        self.assertIn("- `sky-water`: red; 1.5 s; named; sky-water broke", md)
+
+    def test_a_skipped_step(self):
+        # sync without --server says ok and skipped: named, it proved nothing, so it is red; not named, it is only shown.
+        def result(name):
+            j = json.loads(ui_result(*GREEN))
+            next(r for r in j["steps"] if r["step"] == name)["skipped"] = "no --server"
+            return json.dumps(j)
+        p, s, text, md = self.steps_case(result("sky-water"))
+        self.assertEqual((p.returncode, s["failedStep"], steps(s)["steps"]["missing"]), (1, "steps", []))
+        self.assertIn("named but skipped: sky-water (no --server)", steps(s)["steps"]["error"])
+        self.assertIn("named but skipped: sky-water (no --server)", text)
+        self.assertIn("- `sky-water`: SKIPPED (no --server); 1.5 s; named", md)
+        p, s, text, md = self.steps_case(result("alive"))
+        self.assertEqual((p.returncode, s["ok"]), (0, True), text)
+        self.assertIn("alive skipped (no --server)", text)
+        self.assertIn("- `alive`: SKIPPED (no --server); 1.5 s", md)
+
+    def test_an_older_heads_apk_is_refused(self):
+        p, s, text, md = self.steps_case(ui_result(*GREEN), args=("-Skip", "release-apk"))
+        self.assertTrue(s["ok"], text)  # this head's build, kept from an earlier run
+        p, s, text, md = self.steps_case(ui_result(*GREEN), args=("-Skip", "release-apk"), built="0.1.40-alpha-6-gdef5678-sweep")
+        self.assertEqual((p.returncode, s["failedStep"]), (1, "steps"))
+        self.assertIn("is 0.1.40-alpha-6-gdef5678-sweep, not this head's 0.1.40-alpha-7-gabc1234-sweep", steps(s)["steps"]["error"])
+        self.assertFalse(any(c["id"] == "steps" for c in s["commands"]))
+
+    def test_no_result_or_an_unreadable_one_fails(self):
+        for result in (None, "", "Traceback: no JSON", ui_result(*GREEN)[:-20], "{}"):
+            with self.subTest(result=result):
+                p, s, text, md = self.steps_case(result)
+                self.assertEqual((p.returncode, s["failedStep"]), (1, "steps"))
+                self.assertIn("did not run: install-map, sky-names, sky-water, alive", steps(s)["steps"]["error"])
+                self.assertIn("(no step is known to have run)", md)
+        p, s, text, md = self.steps_case(ui_result(*GREEN), codes={"steps": 1})  # green rows, a red exit
+        self.assertEqual((p.returncode, s["failedStep"]), (1, "steps"))
+        p, s, text, md = self.steps_case(ui_result(*GREEN, ok=False))
+        self.assertIn("the part's ok is false", steps(s)["steps"]["error"])
+
+    def test_the_release_build(self):
+        p, s, text, md = self.steps_case(ui_result(*GREEN), codes={"release-apk": 1})
+        self.assertEqual((s["failedStep"], steps(s)["steps"]["status"], steps(s)["stop"]["status"]), ("release-apk", "not run", "ok"))
+        p, s, text, md = self.steps_case(ui_result(*GREEN), apk=False)
+        self.assertEqual(s["failedStep"], "release-apk")
+        self.assertIn("no release APK for x86_64", steps(s)["release-apk"]["error"])
+
+    def test_combinations(self):
+        def refused(*extra):
+            p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Task", "T999", "-DryRun", *extra],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(p.returncode, 2, p.stdout)
+            return p.stdout
+        for extra in (("-Mapped",), ("-SweepParts", "a11y"), ("-SweepThrough", "a11y")):
+            self.assertIn("run twice", refused("-Steps", "sky-water", *extra))
+        self.assertIn("drop one of the two", refused("-Steps", "sky-water", "-Parts", "features"))
+        self.assertIn("names no step", refused("-Steps", ","))
+        self.assertIn("got 'Sky water'", refused("-Steps", "Sky water"))
+        p, s, text, md = self.steps_case(ui_result(*GREEN), parts=True)  # another part goes with -Steps
+        self.assertEqual((s["ok"], steps(s)["ui-routes"]["status"], steps(s)["steps"]["status"]), (True, "ok", "ok"), text)
+
+
+class T560FreshWorktree(Base):
+    """The default -Out is inside <wt>-verify: nothing may be made there before git worktree add."""
+
+    def git(self, cwd, *args):
+        subprocess.run(["git", "-C", cwd, "-c", "core.hooksPath=", "-c", "user.name=t560", "-c", "user.email=t560@example.invalid", *args],
+                       check=True, capture_output=True, timeout=60)
+
+    def go(self, main, root, task, tmp):
+        env = {**os.environ, "TEMP": tmp, "TMP": tmp}
+        return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(main, "tools", "verify-task.ps1"), "-Task", task,
+                               "-WorktreeRoot", root, "-JavaHome", main, "-Only", "fetch,worktree,base"], capture_output=True, text=True, timeout=180, env=env)
+
+    def test_the_default_out(self):
+        d = os.path.realpath(self.tmp())
+        main, origin, root, tmp = (os.path.join(d, n) for n in ("main", "origin.git", "wts", "tmp"))
+        for n in (root, tmp):
+            os.makedirs(n)
+        os.makedirs(os.path.join(main, "tools"))
+        shutil.copy(SCRIPT, os.path.join(main, "tools"))
+        subprocess.run(["git", "init", "-q", "--bare", origin], check=True, capture_output=True, timeout=60)
+        subprocess.run(["git", "init", "-q", "-b", "main", main], check=True, capture_output=True, timeout=60)
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "start")
+        self.git(main, "remote", "add", "origin", origin)
+        self.git(main, "push", "-q", "origin", "main", "main:refs/heads/task/T998")
+        out = os.path.join(root, "T998-verify", "out", "verify")
+        p = self.go(main, root, "T998", tmp)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-800:])
+        with open(os.path.join(out, "verify-summary.json"), encoding="utf-8") as f:
+            s = json.load(f)
+        self.assertEqual((s["ok"], steps(s)["worktree"]["reused"], os.path.normcase(s["out"])), (True, False, os.path.normcase(out)))
+        for n in ("judge-input.md", "verify-summary.txt", os.path.join("logs", "fetch.out.log"), os.path.join("logs", "worktree.out.log")):
+            self.assertTrue(os.path.isfile(os.path.join(out, n)), n)
+        self.assertEqual([n for n in os.listdir(tmp) if n.startswith("dystopo-verify-")], [])
+        # The same command again: the worktree is there, so it is reused.
+        p = self.go(main, root, "T998", tmp)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:])
+        with open(os.path.join(out, "verify-summary.json"), encoding="utf-8") as f:
+            self.assertTrue(steps(json.load(f))["worktree"]["reused"])
+        # A run that fails before the worktree is there leaves no folder in its place, and keeps its summary.
+        p = self.go(main, root, "T997", tmp)
+        self.assertEqual(p.returncode, 1, p.stdout[-1500:])
+        self.assertFalse(os.path.exists(os.path.join(root, "T997-verify")))
+        kept = [n for n in os.listdir(tmp) if n.startswith("dystopo-verify-T997-")]
+        self.assertEqual(len(kept), 1)
+        self.assertIn(kept[0], p.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(tmp, kept[0], "judge-input.md")))
 
 
 if __name__ == "__main__":

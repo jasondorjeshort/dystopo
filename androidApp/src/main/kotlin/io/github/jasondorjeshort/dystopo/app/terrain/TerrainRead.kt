@@ -86,6 +86,9 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
         onlineByDepth,
     )
 
+    /** T532: asked before each online tile: true ends the read with a [java.util.concurrent.CancellationException] (nobody waits for it). */
+    @Volatile var left: (() -> Boolean)? = null
+
     @Volatile private var onlinePyramid: DemPyramid? = null
     @Volatile var onlineTiles = 0
         private set
@@ -99,6 +102,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
      */
     private fun onlinePyramid(o: OnlineTiles): DemPyramid = onlinePyramid ?: synchronized(this) {
         onlinePyramid ?: DemPyramid(o.demMinZoom, OnlineTiles.DEM_MAX_ZOOM, TileService.demDecoder(), cacheTiles = 48) { z, x, y ->
+            if (left?.invoke() == true) throw java.util.concurrent.CancellationException("the read was left")
             if (z !in o.demMinZoom..OnlineTiles.DEM_MAX_ZOOM) null
             else (o.fetcher.get("dem", "$z/$x/$y.png") as? io.github.jasondorjeshort.dystopo.app.online.Fetch.Hit)?.bytes?.also { b -> synchronized(this) { onlineTiles++; onlineBytes += b.size; onlineZooms[z] = (onlineZooms[z] ?: 0) + 1 } } // T368: and their bytes; T425: their zooms
         }.also { onlinePyramid = it }

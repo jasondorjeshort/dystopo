@@ -67,8 +67,10 @@ import java.util.concurrent.TimeUnit
  */
 object AreaRouting {
     /** One area's graph: its state and figures. Fields are written by [worker]. */
-    class AreaState(val record: Areas.Record, val file: File) {
-        @Volatile var status = "queued" // queued, loading, measuring, waiting, building, paused (T473), ready, refused, error, cancelled (T473)
+    class AreaState(val record: Areas.Record, val file: File) : GraphBuild {
+        override val buildId: String get() = record.id
+        override val buildName: String get() = record.name
+        @Volatile override var status = "queued" // queued, loading, measuring, waiting, building, paused (T473), ready, refused, error, cancelled (T473)
         @Volatile var size: GraphBuildSize? = null
         @Volatile var guard: HeapGuard.Admission? = null
         @Volatile var buildMs: Long? = null
@@ -90,8 +92,8 @@ object AreaRouting {
         @Volatile var source: FileRangeSource? = null
         @Volatile var nodes: Int? = null
         @Volatile var tiles: Int? = null
-        @Volatile var done = 0
-        @Volatile var total = 0
+        @Volatile override var done = 0
+        @Volatile override var total = 0
         /** T472: the partitions measured ([AreaGraphFiles.measure]); null for an area read above z11 (built in one pass). */
         @Volatile var sizes: Sizes? = null
         /** T472: `partitioned` or `one-pass`. */
@@ -102,7 +104,7 @@ object AreaRouting {
         @Volatile var cancelled = false
         val finished = CountDownLatch(1)
         val stamp: String = stampOf(record)
-        val busy: Boolean get() = status in BUSY
+        override val busy: Boolean get() = status in BUSY
         /** T472: the staging of this fingerprint's build ([AreaGraphFiles.stagingFor]). */
         val staging: File get() = AreaGraphFiles.stagingFor(file, stamp)
 
@@ -203,6 +205,7 @@ object AreaRouting {
                 }
                 runCatching { opened?.second?.close() }
                 s.rebuildReason = if (a == null) "unreadable" else "stale (the area's tiles changed)"
+                staleAtLoad(s) // T559
             } else {
                 s.rebuildReason = if (rebuild) "requested" else "missing"
             }
@@ -235,7 +238,7 @@ object AreaRouting {
                 Log.i(RoutePlanner.TAG, "area graph for ${r.name} refused (${size.tiles} tiles, estimate ${ask shr 20} MB${if (sizes != null) " for its densest partition" else ""}): its routes use end discs")
                 return
             }
-            if (s.cancelled) return
+            if (s.cancelled) throw Cancelled() // T559: said as cancelled, not left as waiting
             s.status = "building"
             val w = HeapGuard.watch("area-graph")
             s.heapStartBytes = w.startBytes
@@ -259,7 +262,7 @@ object AreaRouting {
                 }
                 // T472: the file read on demand, as a pack's graph is.
                 val (a, source) = AreaGraphFiles.open(s.file)
-                if (s.cancelled) { source.close(); return }
+                if (s.cancelled && !s.userCancelled) { source.close(); throw Cancelled() } // T559: a Cancel after the last piece comes too late
                 s.archive = a
                 s.source = source
                 s.buildMs = SystemClock.elapsedRealtime() - t0
@@ -292,7 +295,23 @@ object AreaRouting {
             Log.w(RoutePlanner.TAG, "area graph for ${r.name} failed", e)
         } finally {
             s.finished.countDown()
+            // T559 (2): a route waits for the end, however it came; not when a newer state builds the area now
+            val now = states[r.id]
+            if (now == null || now === s) GraphBuilds.ended(r.id, GraphBuilds.endOf(now?.status) ?: GraphBuilds.End.FAILED)
         }
+    }
+
+    /**
+     * T559: the load found [s]'s file not current though its mark may have said it was (a change the stamp and [GRAPH_FORMAT] do not
+     * see): the mark goes, so [owed] names the area, and the build-only work is asked, so the rebuild that follows runs under its
+     * notification (on screen it gets it; ADR 0071 rule 1) and not unnotified in the app's process.
+     */
+    private fun staleAtLoad(s: AreaState) {
+        runCatching {
+            val f = markFile(s.file, s.record.id)
+            if (f.isFile && BuildMark.parse(f.readText())?.word == BuildMark.BUILT) f.delete()
+        }
+        GraphBuilds.askUnlessWatched(s.record.id, "graph of ${s.record.name} not current at its load")
     }
 
     private fun refuse(s: AreaState, never: Boolean) {
@@ -356,8 +375,9 @@ object AreaRouting {
      * mid-build: no start runs it again). A mark at another stamp says nothing ([graphNeeded]); a cancel or refusal holds while the
      * area's content is the same ([holds]). Derived data, not a record format.
      */
-    data class BuildMark(val stamp: String, val word: String) {
-        fun text(): String = "$stamp\n$word\n"
+    data class BuildMark(val stamp: String, val word: String, val format: String? = null) {
+        /** T559: the third line is the graph file's [format] ([GRAPH_FORMAT]); a mark written before T559 has none. */
+        fun text(): String = "$stamp\n$word\n" + (format?.let { "$it\n" } ?: "")
 
         /**
          * Whether this mark keeps [r]'s build from running: a [CANCELLED] or [REFUSED] mark at [r]'s content ([contentOf]: its id,
@@ -375,10 +395,19 @@ object AreaRouting {
             fun parse(text: String): BuildMark? {
                 val lines = text.split('\n').map { it.trim() }
                 val word = lines.getOrNull(1) ?: return null
-                return if (lines[0].isEmpty() || word !in setOf(BUILT, CANCELLED, REFUSED)) null else BuildMark(lines[0], word)
+                return if (lines[0].isEmpty() || word !in setOf(BUILT, CANCELLED, REFUSED)) null else BuildMark(lines[0], word, lines.getOrNull(2)?.takeIf { it.isNotEmpty() })
             }
         }
     }
+
+    /**
+     * T559: the graph file's format as a [BuildMark.BUILT] mark records it: [GraphTileFile.VERSION] and the graph tiles' zoom
+     * ([GraphTiler.ZOOM]), what [run]'s load checks besides the area's tiles. A [BuildMark.BUILT] mark of another format (or of
+     * none, written before T559) says nothing ([graphNeeded]: `format`), so a version change (6 to 8 in T524 and T525) makes every
+     * held area's graph owed at the next opening and it is built under the notification; before T559 the mark kept it current, the
+     * opening asked nothing, and the first route rebuilt it in the app's process with no notification, paused at Home.
+     */
+    val GRAPH_FORMAT: String = "dysg${GraphTileFile.VERSION}-z${GraphTiler.ZOOM}"
 
     const val MARK_SUFFIX = "-graph.mark"
 
@@ -396,14 +425,16 @@ object AreaRouting {
      * absent (`missing`), or no [BuildMark.BUILT] at the area's stamp ([stampOf]; `stale`). None for an area marked
      * [BuildMark.CANCELLED] or [BuildMark.REFUSED] at its content ([BuildMark.holds]: the stamp less its bytes and time, so an
      * automatic refresh that changes neither versions nor tiles keeps it); any other mark at another stamp is as none.
+     * T559: a [BuildMark.BUILT] mark at the stamp but of another graph [format] than this app's ([GRAPH_FORMAT]) is owed as `format`.
      */
-    fun graphNeeded(records: List<Areas.Record>, files: Map<String, GraphFiles>): List<Owed> = records.mapNotNull { r ->
+    fun graphNeeded(records: List<Areas.Record>, files: Map<String, GraphFiles>, format: String = GRAPH_FORMAT): List<Owed> = records.mapNotNull { r ->
         val f = files[r.id] ?: GraphFiles(false, null)
         val mark = f.mark?.takeIf { it.stamp == stampOf(r) }
         when {
             f.mark?.holds(r) == true -> null
             !f.graph -> Owed(r.id, "missing")
             mark?.word != BuildMark.BUILT -> Owed(r.id, "stale")
+            mark.format != format -> Owed(r.id, "format") // T559
             else -> null
         }
     }
@@ -416,7 +447,7 @@ object AreaRouting {
     private fun writeMark(s: AreaState, word: String) {
         runCatching {
             val f = markFile(s.file, s.record.id)
-            val m = BuildMark(s.stamp, word)
+            val m = BuildMark(s.stamp, word, GRAPH_FORMAT) // T559: the format too
             if (f.isFile && BuildMark.parse(f.readText()) == m) return
             f.parentFile?.mkdirs()
             f.writeText(m.text())
@@ -475,9 +506,8 @@ object AreaRouting {
     @Volatile var waiting: AreaState? = null
         private set
 
-    /** T473: the last build started this process (past the check that its file is current), for `GET /route/status` `build`. */
-    @Volatile var lastBuild: AreaState? = null
-        private set
+    /** T559: [areaId]'s build state now, null without one ([GraphBuilds.endNow]). */
+    fun statusOf(areaId: String): String? = states[areaId]?.status
 
     /**
      * T473 (ADR 0071 rules 1 and 3): the build goes on only on screen or under a notified job ([Foreground.blockForWork], never
@@ -505,7 +535,7 @@ object AreaRouting {
         fun start(s: AreaState) {
             t0 = SystemClock.elapsedRealtime()
             lastStep = -1
-            lastBuild = s
+            GraphBuilds.last = s
             Log.i(RoutePlanner.TAG, "routes for ${s.record.name}: build started (${s.rebuildReason}; heap ${HeapGuard.Heap.now().usedBytes shr 20} MB used)")
         }
 
@@ -521,7 +551,7 @@ object AreaRouting {
     fun stepOf(done: Int, total: Int): Int = if (total <= 0) 0 else (done.toLong() * 20 / total).toInt().coerceIn(0, 20)
 
     /** T473: the word `GET /route/status` `build.state` gives [s]'s status: running, paused, done, cancelled, refused or error. */
-    fun buildWord(s: AreaState): String = when (s.status) {
+    fun buildWord(s: GraphBuild): String = when (s.status) {
         "ready" -> "done"
         "paused", "cancelled", "refused", "error" -> s.status
         else -> "running"
@@ -529,13 +559,13 @@ object AreaRouting {
 
     /** T473: `GET /route/status` `build`: the last build this process (`{area, name, done, of, state}`), the areas owed and marked. */
     fun buildJson(app: DystopoApp): Map<String, Any?> {
-        val s = lastBuild
+        val s = GraphBuilds.last
         val records = runCatching { AreaTiles.areas() }.getOrDefault(emptyList())
-        val marks = records.mapNotNull { r -> readMark(app, r.id)?.let { m -> linkedMapOf("area" to r.id, "name" to r.name, "mark" to m.word, "current" to (m.stamp == stampOf(r) || m.holds(r))) } }
-        val base: Map<String, Any?> = if (s != null) linkedMapOf("area" to s.record.id, "name" to s.record.name, "done" to s.done, "of" to s.total, "state" to buildWord(s))
+        val marks = records.mapNotNull { r -> readMark(app, r.id)?.let { m -> linkedMapOf("area" to r.id, "name" to r.name, "mark" to m.word, "current" to (m.stamp == stampOf(r) || m.holds(r))) } } + RoutePlanner.marksJson(app) // T559: the packs' too
+        val base: Map<String, Any?> = if (s != null) linkedMapOf("area" to s.buildId, "name" to s.buildName, "done" to s.done, "of" to s.total, "state" to buildWord(s))
         else marks.firstOrNull { it["current"] == true && it["mark"] != BuildMark.BUILT }?.let { linkedMapOf("area" to it["area"], "name" to it["name"], "done" to null, "of" to null, "state" to it["mark"]) }
             ?: linkedMapOf("area" to null, "state" to null)
-        return base + linkedMapOf("owed" to owed(app).map { (r, why) -> linkedMapOf("area" to r.id, "name" to r.name, "why" to why) }, "marks" to marks)
+        return base + linkedMapOf("owed" to GraphBuilds.owed(app).map { o -> linkedMapOf("area" to o.id, "name" to o.name, "why" to o.why) }, "marks" to marks)
     }
     /**
      * T473: the rows' builds ([io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.RouteBuild]) of [records]: a build running
@@ -563,7 +593,7 @@ object AreaRouting {
      */
     fun dropGraph(app: DystopoApp, id: String): Int {
         synchronized(states) { states.remove(id)?.let { close(it) } }
-        if (lastBuild?.record?.id == id) lastBuild = null
+        if (GraphBuilds.last?.buildId == id) GraphBuilds.last = null
         val dir = File(app.filesDir, Areas.DIR)
         return dir.listFiles { f -> f.name == id + SUFFIX || f.name == "$id$SUFFIX.tmp" || f.name == id + MARK_SUFFIX || AreaGraphFiles.stagingArea(f) == id }.orEmpty().count { it.delete() }
     }
@@ -684,10 +714,6 @@ object AreaRouting {
         val building: Boolean get() = ends.any { it.layer == "disc" && it.why == "building" }
         /** The route's outcome where this layer explains it (`discs-apart`), for `GET /route/status`; null otherwise. */
         @Volatile var outcome: String? = null
-        /** Whether this selection was made for a route between these ends (within a metre). */
-        fun isFor(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): Boolean =
-            ends.size >= 2 && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends.first().lat, ends.first().lon, fromLat, fromLon) < 1.0 &&
-                io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends.last().lat, ends.last().lon, toLat, toLon) < 1.0
         fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size, "discsApart" to discsApart, "building" to building, "outcome" to outcome, "ms" to ms)
     }
 
@@ -705,7 +731,10 @@ object AreaRouting {
     /** The failure's reason code for [DISCS_APART]. */
     const val DISCS_APART_REASON = "discs-apart"
 
-    /** The last selection made ([select]), for `GET /route/status`. */
+    /**
+     * The last selection made ([select]), for `GET /route/status` only: any later one overwrites it (the avoided-road check, a
+     * track's fit), so a route reads its own ([RoutePlanner.Planned.selection], T559).
+     */
     @Volatile var last: Selection? = null
         private set
 
@@ -729,7 +758,7 @@ object AreaRouting {
      * its A (waiting up to [waitMs] for it to load or build), or, where A is refused, a disc. Off the routing worker; blocks.
      * T472: an end whose A is still building past the wait takes a disc too ([endLayer]), instead of failing the route.
      */
-    fun select(app: DystopoApp, ends: List<Pair<Double, Double>>, waitMs: Long, inPack: (Double, Double) -> Boolean): Selection {
+    fun select(app: DystopoApp, ends: List<Pair<Double, Double>>, waitMs: Long, asks: Boolean = true, inPack: (Double, Double) -> Boolean): Selection {
         val t0 = SystemClock.elapsedRealtime()
         val deadline = t0 + waitMs
         val out = ArrayList<End>()
@@ -742,6 +771,11 @@ object AreaRouting {
             if (r == null) { out += End(la, lo, "none"); continue }
             records[r.id] = r
             // T473: a route asks the build under the notification (its cancel mark goes): the build-only work watches it
+            // T559: a re-plan the app makes itself ([asks] false) leaves a build the user cancelled alone
+            if (!asks && readMark(app, r.id)?.let { it.word == BuildMark.CANCELLED && it.holds(r) } == true) {
+                out += End(la, lo, "disc", r, why = "cancelled"); needDisc.getOrPut(r.id) { ArrayList() } += i
+                continue
+            }
             clearCancel(app, r)
             val s = ensure(app, r)
             if (s.busy) runCatching { io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker.askBuild("route") }
@@ -873,6 +907,7 @@ object AreaRouting {
         "discs" to synchronized(discs) { discs.map { it.json() } },
         "last" to last?.json(),
         "discRule" to linkedMapOf("startM" to EndDiscs.START_M, "minM" to EndDiscs.MIN_M, "maxM" to EndDiscs.MAX_M, "keep" to EndDiscs.KEEP),
+        "replan" to GraphBuilds.replanJson(), // T559 (2)
     )
 
     /** The areas' boxes (minLon, minLat, maxLon, maxLat), for the server fallback: an end in an area never goes to the server. */
@@ -883,7 +918,7 @@ object AreaRouting {
      *  measures and builds again under the heap guard's limit (a debug cap then forces discs). Returns the files deleted. */
     fun forgetAll(app: DystopoApp? = null): Int {
         synchronized(states) { states.values.forEach { close(it) }; states.clear() }
-        lastBuild = null // T473
+        GraphBuilds.last = null // T473
         synchronized(discs) { discs.forEach { RoutePlanner.tileCache.forget(it.archive) }; discs.clear() }
         if (app == null) return 0
         return File(app.filesDir, Areas.DIR).listFiles { f -> f.name.endsWith(SUFFIX) || f.name.endsWith(MARK_SUFFIX) || AreaGraphFiles.stagingArea(f) != null }.orEmpty().count { it.delete() } // T472: stagings too; T473: marks

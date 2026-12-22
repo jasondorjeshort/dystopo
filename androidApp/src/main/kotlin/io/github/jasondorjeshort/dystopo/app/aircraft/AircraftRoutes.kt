@@ -16,7 +16,9 @@ import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
  *   request's rounded centre, radius and path), `lastUrl`, `lastResponseMs`, `lastCount`, `requests` (live requests this
  *   run), `skippedLimited`, `quota` (`utcDay`, `spentToday`, `leftToday`, `daily`, `limited`, `limitedForS`) and
  *   `quotaLine` (the settings row's line), `observer` (`heightM`, `undulationM`, `undulationOverride`; no position),
- *   `routes` (the table's counts and `loadMs`), `count`, `stale`, `labelled`, `selected`, `drawing` (the credit line
+ *   `routes` (the table's counts and `loadMs`), `count`, `stale`, `labelled` (any flight given a label;
+ *   T539: `labelCap`, the most at this zoom, and `labelledHexes`, the ones picked, first the first placed; one that would
+ *   touch a place name or a silhouette on every side is still left out), `selected`, `drawing` (the credit line
  *   names the feed), `installedOnStyle`, `pushes`, `ticks`, `card` (the card's `lines` and `heightPx` while one is
  *   selected), and `aircraft`, closest first: `hex`, `callSign`, `registration`, `type`, `lat`, `lon` (moved up),
  *   `reportedLat`, `reportedLon`, `movedS`, `altitudeM` (EGM2008), `altitudeKind` (`geometric`, `barometric`, `ground`,

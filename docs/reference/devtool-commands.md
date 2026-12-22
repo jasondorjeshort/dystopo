@@ -174,6 +174,10 @@ view's bins.
 ./gradlew :devtool:run --args="panorama --area flevoland --peaks-online --water --eye-m 2000"   # a raised eye
 ```
 
+T532: with `--eye-m` 300 or more `panorama` reads what the phone's reads from the air: `Horizon.windowsAloft` to
+`--range-km` (default 200, at most 200), the names to 120 km. `eyeM`, `aloft`, `rangeKm`, `terrainCells` in the JSON; e.g.
+`panorama --area rainier --eye-m 10000`, and `--range-km 60` for the near land the phone draws at its time cap.
+
 `panorama --water` (T545, ADR 0087; shared `dem/Horizon.kt` `GroundRecord`, `horizon/SkyGround.kt`): the view range's sweep
 keeps its record of the visible ground (each rise of a ray's running maximum, distance and tangent, and the no-data samples
 the sea at 0 m would show, `Horizon.sweep(record = true)`; the 3, 10 and 30 km sweeps never) at 0.5 degree (1 degree where

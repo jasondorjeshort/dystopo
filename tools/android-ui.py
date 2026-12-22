@@ -3674,8 +3674,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3684,7 +3684,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -3698,6 +3698,11 @@ def feature_half(half):
     if half == "map":
         return tuple(s for s in FEATURE_STEPS if s not in FEATURES_SKY and s not in FEATURES_ROUTES)
     raise ValueError(f"--features-half is all, map, sky or routes, not {half!r}")
+
+
+def feature_steps_unknown(names, half):
+    """T560: the names of a --feature-steps list that are no step of the half: the part would skip each without a word."""
+    return [n for n in names.split(",") if n not in feature_half(half)] if names else []
 
 
 def part_features(args):
@@ -4014,6 +4019,8 @@ def part_features(args):
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
                      ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
                      ("summit-log", lambda: summit_log_step(dev, args)),  # T507: the routes half
+                     ("view-height", lambda: view_height_step(dev, args)),  # T533: the sky half, before panorama-height
+                     ("panorama-height", lambda: panorama_height_step(dev, args)),  # T532: the sky half, before view-location
                      ("view-location", lambda: view_location_step(dev, args)),  # T531: the sky half, before sky-water
                      ("sky-water", lambda: sky_water_step(dev, args)),  # T547: the sky half
                      ("gnss", lambda: gnss_step(dev, args))):  # T535: the sky half
@@ -5261,7 +5268,7 @@ BELOW = {"install-previous": ("previous", 1), "lower-quiet": ("current", 1)}
 # T223: the Updates row's version line, short; the whole build id behind Details ("This build: 0.1.19-alpha", before it the whole id).
 VERSION_LINE = r"^(This build: |Up to date · )"
 # T305: with the failure sentences of UpdateFailure (Updater.kt) since T301, so a failed check ends the wait at once.
-UPDATE_FAILED = r"(Update check failed.*|The update check did not work\..*|GitHub did not answer\..*|No connection\.|Could not read the release list\.)"
+UPDATE_FAILED = r"(Update check failed.*|The update check did not work\..*|GitHub did not answer\..*|No connection\.|The connection was cut\..*|Could not read the release list\.)"
 UPDATE_LINE = r"^(Up to date.*|Update to .* (refused|is ready|not installed).*|No release with an APK.*|" + UPDATE_FAILED + r")$"
 GITHUB_RATE_LIMIT_URL = "https://api.github.com/rate_limit"  # T305: read without spending the quota it reports
 
@@ -5560,22 +5567,7 @@ def part_update(args):
                 **({} if ok else {"error": "after the update: " + ", ".join(k for k, v in checks.items() if not v)})}
 
     def real_api():
-        # The real GitHub API, read only: nothing newer than this branch's build is published, so it is quiet.
-        # T305: GitHub's unauthenticated quota is per public address, shared with every device behind it; spent, the
-        # app's check is answered 403, so the step is a skip with its reason (`skipped`), never a pass or a failure.
-        quota = github_core_quota()
-        why = rate_limited_skip(None, [], quota)
-        if why:
-            return {"ok": True, "skipped": why, "quota": quota}
-        dev.shell("rm", "-f", UPDATE_API_FILE, check_ok=False)
-        line, png = check_for_updates(dev, timeout=120)
-        close_sheet(dev)
-        why = rate_limited_skip(line, log.lines(), None)
-        if why:
-            return {"ok": True, "skipped": why, "line": line, "rowPng": png, "quota": quota}
-        banner, _ = dev.wait_for(r"^Update to ", 3)
-        ok = line.startswith("Up to date") and banner is None
-        return {"ok": ok, "line": line, "rowPng": png, "quota": quota, **({} if ok else {"error": f"real API: {line}"})}
+        return real_api_step(dev, log)  # T556
 
     try:
         for name, fn in (("install-previous", previous), ("create-data", data), ("install-current", current),
@@ -5596,6 +5588,47 @@ def part_update(args):
                       versions={"previous": [prev_code, prev_name], "current": [cur_code, cur_name], "new": [new_code, new_name]},
                       updaterLog=log.path, updaterLines=log.lines()[-60:], served=mock.served)  # T511: each file's bytes and linger
 
+
+# T556: the `update` part's real-api step, outside part_update so that a test can run it without a device or the network.
+# The app's log line for a releases API that answered 404 (Updater.kt, check): "other 404: HTTP 404 from api.github.com".
+CHECK_FAILED_LINE = r"update check failed \(attempt \d+\): (.*)$"
+RELEASES_404 = r"other 404: HTTP 404 from api\.github\.com\b"
+
+
+def not_public_skip(line, log_lines):
+    """T556: the reason the real-API step is a skip rather than a failure, or None: the app's check failed and the last
+    failure in [log_lines] (this check's own) is a 404 of the releases API, GitHub's answer without a token for a
+    repository that is not public. Any other failure (a 5xx, a timeout, a body that does not parse, a 404 of another
+    host) is None and stays a failure."""
+    if not (line and re.match("^" + UPDATE_FAILED + "$", line)):
+        return None
+    failures = [m.group(1) for m in (re.search(CHECK_FAILED_LINE, l) for l in log_lines) if m]
+    if failures and re.match(RELEASES_404, failures[-1]):
+        return f"the releases API answered 404: the repository is not public, or not reachable without a token ({line})"
+    return None
+
+
+def real_api_step(dev, log):
+    """The real GitHub API, read only: nothing newer than this branch's build is published, so it is quiet.
+    T305: GitHub's unauthenticated quota is per public address, shared with every device behind it; spent, the app's
+    check is answered 403, so the step is a skip with its reason (`skipped`), never a pass or a failure. T556: so is a
+    404, the repository's visibility and not the app."""
+    quota = github_core_quota()
+    why = rate_limited_skip(None, [], quota)
+    if why:
+        return {"ok": True, "skipped": why, "quota": quota}
+    dev.shell("rm", "-f", UPDATE_API_FILE, check_ok=False)
+    before = len(log.lines())
+    line, png = check_for_updates(dev, timeout=120)
+    close_sheet(dev)
+    lines = log.lines()
+    why = rate_limited_skip(line, lines, None) or not_public_skip(line, lines[before:])
+    if why:
+        return {"ok": True, "skipped": why, "line": line, "rowPng": png, "quota": quota}
+    banner, _ = dev.wait_for(r"^Update to ", 3)
+    ok = line.startswith("Up to date") and banner is None
+    return {"ok": ok, "line": line, "rowPng": png, "quota": quota, **({} if ok else {"error": f"real API: {line}"})}
+# end T556
 
 
 # --- a cold start with an update check in flight (T440) ------------------------------------------------------------
@@ -5930,6 +5963,8 @@ def main():
     ap.add_argument("--known", default="", help="comma-separated known defects reported but not failed (filed follow-ups)")
     ap.add_argument("--out", default=os.path.join("out", "ui"))
     args = ap.parse_args()
+    if args.part == "features" and (unknown := feature_steps_unknown(args.feature_steps, args.features_half)):  # T560
+        ap.error(f"--feature-steps: no step {', '.join(map(repr, unknown))} in --features-half {args.features_half} ({', '.join(feature_half(args.features_half))})")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     if args.part not in ("strings",) and not args.serial:
@@ -6016,6 +6051,23 @@ def _paradise_pack(srv):
         if r.get("pack") and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
             names.append(r["pack"])
     return next((n for n in names if n == "rainier"), names[0] if names else None)
+
+
+def _packs_over(srv, lat, lon):
+    """T559: the packs in use (not switched off) whose box holds (lat, lon), from `GET /areas/rows`."""
+    _, rows = srv.call("GET", "/areas/rows")
+    out = []
+    for r in (rows or {}).get("rows") or []:
+        b = r.get("bounds")
+        if r.get("pack") and r.get("off") is not True and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
+            out.append(r["pack"])
+    return out
+
+
+def _switch_packs(srv, packs, off):
+    """T559: each of [packs] switched off or on (`POST /areas/rows/off`)."""
+    for name in packs:
+        srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(name)}&off={1 if off else 0}")
 
 
 def _area_status(srv, area_id, timeout=180):
@@ -9219,15 +9271,18 @@ def _rb_build(srv):
     return (st or {}).get("build") or {}
 
 
-def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_running=None, stop_after=False):
+def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_running=None, stop_after=False, ident=None):
     """T473: reads `build` and the notification each second until `build.state` is in [until_states] for this area; the
     states seen, the notification's counts, and the frame [shot] (the shade open once the count passes 1). [on_running] is
-    called once with the build under way (past its first piece); [stop_after]: the watch ends after it (it killed the app)."""
+    called once with the build under way (past its first piece); [stop_after]: the watch ends after it (it killed the app).
+    T559: with [ident] (an area's id) the last build of another (a pack's `done`) reads as none yet."""
     seen, by_key, frames = [], {}, {}
     deadline = time.time() + timeout
     b = {}
     while time.time() < deadline:
         b = _rb_build(srv)
+        if ident and b.get("area") != ident:
+            b = {}
         if not seen or seen[-1] != b.get("state"):
             seen.append(b.get("state"))
         _rb_add_counts(by_key, _rb_notes(dev, keyed=True))
@@ -9279,6 +9334,10 @@ def route_build_notified_step(dev, args):
         time.sleep(3)
         return DebugServer(port, args.serial)
 
+    def launch_now():  # T559: without `-W` or a sleep, so the hold before each piece is set before the build begins
+        dev.shell("am", "start", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+        return DebugServer(port, args.serial)
+
     def restart():
         dev.shell("am", "force-stop", pkg, check_ok=False)
         time.sleep(1)
@@ -9286,7 +9345,7 @@ def route_build_notified_step(dev, args):
 
     errors, out = [], {"frames": {}}
     srv = restart()
-    found, pack, area = None, None, None
+    found, packs, area = None, [], None
     try:
         found, pinned = _pin_server(srv, args.server)
         if not pinned:
@@ -9297,9 +9356,10 @@ def route_build_notified_step(dev, args):
         out["leftovers"] = [a.get("id") for a in (held or {}).get("areas") or [] if a.get("name") == RB_NAME]
         for old in out["leftovers"]:
             srv.call("DELETE", f"/areas/{old}", timeout=120)
-        pack = _paradise_pack(srv)
-        if pack:
-            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
+        # T559: every pack over Paradise, not one: another left on (an interrupted two-maps part's) answers the routes before the area
+        packs = _packs_over(srv, *PARADISE)
+        out["packsOff"] = packs
+        _switch_packs(srv, packs, off=True)
         srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
         dev.shell("logcat", "-c", check_ok=False)
 
@@ -9418,6 +9478,8 @@ def route_build_notified_step(dev, args):
         if w["last"].get("state") != "done" or (home.get("foreground") or {}).get("started") is not False or len(w["counts"]) < 2:
             errors.append(f"(5) in the background: {home} {w['states']} {w['counts']}")
 
+        srv = t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors)  # T559: an upgraded graph's build; a route re-planned when ready
+
         # (6) a start without a screen: killed with a graph owed, the work run by JobScheduler, no activity
         srv = launch()  # on screen, so the build runs under its notification until the kill (off the screen the ask is refused)
         srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
@@ -9431,7 +9493,7 @@ def route_build_notified_step(dev, args):
             time.sleep(3)
             dead["pidBefore"] = pid
 
-        _rb_watch(dev, srv, on_running=kill, stop_after=True, timeout=120)
+        _rb_watch(dev, srv, on_running=kill, stop_after=True, timeout=120, ident=area)
         time.sleep(2)
         # `JOB androidx.work.systemjobscheduler:u0a209/73: 2aeabb8 @...@<pkg>/androidx.work...` (API 35; the namespace before the uid)
         work_jobs = lambda: sorted(set(re.findall(r"JOB (?:(\S+):)?u\d+a\d+/(\d+): \S+ \S*" + re.escape(pkg) + r"/androidx\.work", dev.shell("dumpsys", "jobscheduler", check_ok=False) or "")))
@@ -9491,7 +9553,7 @@ def route_build_notified_step(dev, args):
                 or (f.get("buildRuns") is not None and m.get("buildRuns") is not None and f.get("buildRuns") != m.get("buildRuns")):
             errors.append(f"(6) a start without a screen: {dead}")
         srv = launch()
-        w = _rb_watch(dev, srv)
+        w = _rb_watch(dev, srv, ident=area)
         out["noScreenOpened"] = w
         if w["last"].get("state") != "done":
             errors.append(f"(6) opening the app did not build it: {w['last']}")
@@ -9502,7 +9564,7 @@ def route_build_notified_step(dev, args):
             net(False)
             time.sleep(3)
             srv.call("POST", f"/areas/fixture/graph-stale?id={area}&ask=1")
-            w = _rb_watch(dev, srv)
+            w = _rb_watch(dev, srv, ident=area)
             out["offline"] = w
             if w["last"].get("state") != "done":
                 errors.append(f"(7) offline: {w['last']}")
@@ -9516,7 +9578,7 @@ def route_build_notified_step(dev, args):
                 net(False)
                 drop["at"] = _b.get("done")
 
-            w = _rb_watch(dev, srv, on_running=drop_net, timeout=600)
+            w = _rb_watch(dev, srv, on_running=drop_net, timeout=600, ident=area)
             _, rsm = srv.call("GET", "/areas/resume")
             chain = (rsm or {}).get("chain") or {}
             _, dlj = srv.call("GET", "/areas/download/job")  # T508: on API 34+ the user-initiated job runs the download, not the chain
@@ -9538,8 +9600,7 @@ def route_build_notified_step(dev, args):
                 srv.call("DELETE", f"/areas/{area}", timeout=120)
             for row in _roads_rows(srv).get("rows") or []:  # the country's roads row a new area's tap queues (T434)
                 srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
-            if pack:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
+            _switch_packs(srv, packs, off=False)
             if found:
                 _restore_server(srv, found)
         except Exception as e:
@@ -9555,6 +9616,343 @@ def route_build_notified_step(dev, args):
     png = out["frames"].get("route-build-notification")
     return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T473
+
+
+# T559
+# --- route-build-notified, T559 (issue #39; the owner's report on v0.1.59): three scenarios added to the step ----------------------
+# (a) an upgrade: the area's graph file set to an older version (its header's version byte, 6, with run-as) and its mark to a
+# pre-T559 one (no format line), as v0.1.59 found the phone's held areas; opened on screen, the notification "Building routes"
+# shows within 5 s of the activity displayed (no route asked) and the build stage's log line names the reason `format` (`GET /route/status`
+# `build.owed[].why` reads `format` only until the load drops the mark, then `stale`), the area's `rebuildReason` `unreadable`;
+# the time is the system's own on the device's clock, from just before `am start` to the notification record's creation
+# (`mCreationTimeMs`): before, it ran to the step's first look, after `am start -W`, a 3 s sleep, the debug server's connection
+# and a fixture call. `timelineS` splits it (the start, the activity displayed, the ask, the foreground, the stage), so a red
+# says whether the PC's slow cold start or the app after it took the time; sent Home mid-build, `build.state` reads `running` with `/debug/cpu` `foreground.started` false and the
+# notification's line quoted from `dumpsys notification` (frame `t559-upgrade-home`, the shade open), and it ends done.
+# (b) a route asked mid-build past a short wait (on discs, or failed `area-building`) is planned again on the area's graph once it
+# is ready, with no second ask: `areaRouting.last.ends[].layer` both `area`, `areaRouting.replan.last.area` the area (frame
+# `t559-replanned`).
+# Navigation starts on that route before the build ends: while it runs the route's id, its line, the session file and the camera
+# stay as they were (`areaRouting.replan.card.did` `held`); the re-plan comes once it stops.
+# (c) as (a) for a pack (none over Paradise fails the step): a pack over Paradise switched on, its graph built and then made old: the opening builds it under the same
+# notification, at Home too, and it ends done (`build.area` `pack:<name>`; frame `t559-pack-home`).
+# In (a) and (c) no work is left before the force-stop (`leftWork`), and the build must be the opening's own: `asked` present and
+# before `foreground`, else a run WorkManager took up again from the process before is what was timed. `pcCpu` is the PC's CPU in
+# percent just before the opening and until the notification was seen: it excuses nothing, it says how to read a red.
+# The limit runs from `displayed` to the notification's posting: 1.2 to 2.0 s in ten openings, 2.1 and 3.9 s on a loaded PC. The
+# launch before it (5.2 to 8.4 s for the debug build, 9.8 and 15.9 s on the loaded PC) is the sweep's `startup` part's to judge:
+# the total from `am start` (`notificationAfterS`) is kept, and fails only past T559_TOTAL_S, a start that hangs.
+T559_SHOWN_WAIT_S = 5
+T559_TOTAL_S = 30
+T559_NAV_HOLD_MS = 5000  # before each piece in (b): the route, the fix and the start of navigation come before the build ends
+T559_TIMELINE = (
+    ("start", r"ActivityTaskManager: START .*{pkg}/"),
+    ("displayed", r"ActivityTaskManager: Displayed {pkg}/"),
+    ("asked", r"DystopoResume: build-only work (?:start|foreground)\b.*: asked for "),
+    ("foreground", r"DystopoResume: \S+ worker in the foreground \(the routes of "),
+    ("stage", r"DystopoResume: build stage: routes for "),
+)
+
+
+def t559_timeline(log, opened_s):
+    """T559, pure (test_android_ui.py): from a `logcat -v epoch` text, the seconds after [opened_s] (the device's clock) of the
+    first line of each of T559_TIMELINE at or after it (absent when there is none), and the reason the first build stage names
+    ("build stage: routes for <area> (format), ..."), or None."""
+    out, why = {}, None
+    pats = [(k, re.compile(p.replace("{pkg}", re.escape(debug.DEBUG_PACKAGE)))) for k, p in T559_TIMELINE]
+    for line in (log or "").splitlines():
+        m = re.match(r"\s*(\d+\.\d+)\s", line)
+        if not m or float(m.group(1)) < opened_s:
+            continue
+        for k, p in pats:
+            if k not in out and p.search(line):
+                out[k] = round(float(m.group(1)) - opened_s, 2)
+                if k == "stage":
+                    w = re.search(r"\((\w+)\), \w+\s*$", line)
+                    why = w and w.group(1)
+    return out, why
+
+
+def t559_posted(dump):
+    """T559, pure (test_android_ui.py): when the debug build's "Building routes" notification was first posted (its record's
+    `mCreationTimeMs`, the device's clock, in seconds) and its text, from a `dumpsys notification` text; (None, None) without
+    one, (None, text) where the platform prints no creation time."""
+    for rec in re.split(r"(?m)^\s*(?=NotificationRecord\()", dump or ""):
+        if not re.match(r"NotificationRecord\(.*pkg=" + re.escape(debug.DEBUG_PACKAGE) + r"\s", rec):
+            continue
+        t = re.search(r"android\.text=\w+ \((Building routes[^)]*)\)", rec)
+        if t:
+            c = re.search(r"\bmCreationTimeMs=(\d+)", rec)
+            return (int(c.group(1)) / 1000 if c else None), t.group(1)
+    return None, None
+
+
+def _pc_times():
+    """T559: the PC's (idle, busy + idle) processor time so far, or None off Windows."""
+    try:
+        import ctypes
+        idle, kernel, user = ctypes.c_ulonglong(), ctypes.c_ulonglong(), ctypes.c_ulonglong()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        return idle.value, kernel.value + user.value  # the kernel's time holds the idle time
+    except (AttributeError, OSError):
+        return None
+
+
+def t559_cpu(a, b):
+    """T559, pure (test_android_ui.py): the PC's CPU use in percent between two `_pc_times()`; None without both."""
+    if not a or not b or b[1] <= a[1]:
+        return None
+    return round(100 * (1 - (b[0] - a[0]) / (b[1] - a[1])))
+
+
+def t559_opening_errors(what, r):
+    """T559, pure (test_android_ui.py): what is wrong with an opening's reading [r] (_t559_opening): no time of the
+    activity displayed or of the notification's posting, one posted over T559_SHOWN_WAIT_S after the activity was displayed, or
+    before it with no ask before the posting, a total from `am start` over T559_TOTAL_S, a stage not for `format`, or a build the opening did not ask for (`asked` absent, or after
+    `foreground`: work left by the process before, which measures nothing)."""
+    out, t = [], r.get("timelineS") or {}
+    posted, shown, total = r.get("postedAfterS"), t.get("displayed"), r.get("notificationAfterS")
+    if posted is None or shown is None:
+        out.append(f"({what}) no time of the 'Building routes' notification's posting ({posted}) or of the activity displayed ({shown}) at an opening with an old-format graph: {r}")
+    elif posted < shown and (t.get("asked") is None or t["asked"] > posted):
+        out.append(f"({what}) the notification was posted at {posted} s, before the activity was displayed and with no ask before it: {t}")
+    elif posted - shown > T559_SHOWN_WAIT_S:
+        out.append(f"({what}) the 'Building routes' notification came {posted - shown:.1f} s after the activity was displayed, over {T559_SHOWN_WAIT_S} s (the PC's CPU: {r.get('pcCpu')}): {r}")
+    if total is not None and total > T559_TOTAL_S:
+        out.append(f"({what}) the notification came {total} s after `am start`, over {T559_TOTAL_S} s: the start hung (the PC's CPU: {r.get('pcCpu')}): {t}")
+    if r.get("stageWhy") != "format":
+        out.append(f"({what}) the opening's build stage was not for `format`: {r.get('stageWhy')} {t}")
+    if t.get("asked") is None or t.get("foreground") is None or t["asked"] > t["foreground"]:
+        out.append(f"({what}) the notified build is not the opening's own (asked, then foreground): {t}")
+    return out
+
+
+def t559_nav_faults(before, after, replan, area):
+    """T559, pure (test_android_ui.py): what changed under a running navigation when the build a route waited for ended:
+    [before] and [after] are _t559_nav_state's; [replan] is `areaRouting.replan`."""
+    out = []
+    if before.get("building") is not True or not before.get("routeId") or not before.get("session"):
+        return [f"(T559 b) navigation did not start on the disc route while the graph was built (the scenario did not happen): {before}"]
+    for k in ("routeId", "line", "session", "navigating"):
+        if before.get(k) != after.get(k):
+            out.append(f"(T559 b) {k} changed while navigating: {before.get(k)} -> {after.get(k)}")
+    b, a = before.get("camera") or {}, after.get("camera") or {}
+    for k, tol in (("lat", 2e-4), ("lon", 2e-4), ("zoom", 0.05)):
+        if b.get(k) is None or a.get(k) is None or abs(a[k] - b[k]) > tol:
+            out.append(f"(T559 b) the camera moved while navigating ({k}): {b} -> {a}")
+            break
+    card, last = (replan or {}).get("card") or {}, (replan or {}).get("last") or {}
+    if last.get("area") != area or last.get("end") != "ready" or card.get("did") != "held" or card.get("routeBefore") != before.get("routeId"):
+        out.append(f"(T559 b) the re-plan was not held for the navigation: {replan}")
+    return out
+
+
+def t559_taken_faults(before_id, rep):
+    """T559, pure (test_android_ui.py): whether the card took the re-planned route once navigation stopped: [rep] has
+    `replan` (`card.did` `planned`) and the card's `routeId`, another than [before_id]."""
+    did, now = ((rep.get("replan") or {}).get("card") or {}).get("did"), rep.get("routeId")
+    if did == "planned" and now and now != before_id:
+        return []
+    return [f"(T559 b) the card did not take the re-planned route after navigation: did {did!r}, route {before_id} -> {now}"]
+
+
+def _t559_nav_state(dev, srv):
+    """T559: what a re-plan would change: the route's id, its line (points, length, styles), the session file's sum, the camera."""
+    _, r = srv.call("GET", "/route?wait=0", timeout=60)
+    route, u = (r or {}).get("route") or {}, (r or {}).get("ui") or {}
+    _, cam = srv.call("GET", "/camera")
+    _, nav = srv.call("GET", "/nav/status")
+    return {"routeId": route.get("id"), "line": [route.get("distanceM"), u.get("overlayStyles")], "navigating": (nav or {}).get("active"),
+            "session": (dev.shell("run-as", debug.DEBUG_PACKAGE, "md5sum", "files/route-session.json", check_ok=False) or "").split(" ")[0].strip(),
+            "camera": {k: (cam or {}).get(k) for k in ("lat", "lon", "zoom")}}
+
+
+def _t559_drain(srv, timeout=120):
+    """T559: waits until no build-only work is enqueued or running and no download runs (`GET /areas/resume` `chain`), so a
+    force-stop leaves none for the next process to take up before the opening's own ask; what is left, or None."""
+    until, left = time.time() + timeout, None
+    while time.time() < until:
+        _, j = srv.call("GET", "/areas/resume")
+        chain = (j or {}).get("chain") or {}
+        b = chain.get("build") or {}
+        left = {"build": [b.get("enqueued"), b.get("running")], "download": chain.get("running"), "job": chain.get("runningHere")}
+        if not b.get("enqueued") and not b.get("running") and not chain.get("running") and not chain.get("runningHere"):
+            return None
+        time.sleep(1)
+    return left
+
+
+def _t559_patch_old(dev, graph, mark=None):
+    """T559: the graph file (and an area's mark) as an app before T559 left them after the graph version changed: the header's
+    version byte (offset 4, after "DYSG") set to 6, the mark cut to its first two lines. Run with the app stopped."""
+    pkg = debug.DEBUG_PACKAGE
+    dev.shell("run-as", pkg, "sh", "-c", f"'printf \"\\006\" | dd of={graph} bs=1 seek=4 count=1 conv=notrunc'", check_ok=False)
+    if mark:
+        dev.shell("run-as", pkg, "sh", "-c", f"'head -n 2 {mark} > {mark}.t && mv {mark}.t {mark}'", check_ok=False)
+    head = dev.shell("run-as", pkg, "sh", "-c", f"'od -An -tu1 -N5 {graph}{'; cat ' + mark if mark else ''}'", check_ok=False) or ""
+    return head.strip().splitlines()
+
+
+def _t559_opening(dev, srv, launch_now, graph, mark=None):
+    """T559: the app stopped with no work left, [graph] made old, the app opened on screen, then sent Home mid-build. Returns
+    (the reading, the server): `notificationAfterS` (the total from `am start`), `postedAfterS` (the same from the record's own time
+    only), `timelineS`, `stageWhy`, `pcCpu` (the PC's CPU in percent in the second
+    before the opening and until the notification was seen), `upgrade` (the build's watch, and what holds at Home), `frame`."""
+    r = {"leftWork": _t559_drain(srv)}
+    dev.shell("am", "force-stop", debug.DEBUG_PACKAGE, check_ok=False)
+    time.sleep(1)
+    r["patched"] = _t559_patch_old(dev, graph, mark)
+    c0 = _pc_times()
+    time.sleep(1)
+    c1 = _pc_times()
+    t_open, opened_s = time.time(), float((dev.shell("date", "+%s.%N", check_ok=False) or "0").strip() or 0)
+    srv = launch_now()
+    srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+    first, owed = None, None
+    while time.time() - t_open < 40 and first is None:
+        posted, text = t559_posted(dev.shell("dumpsys", "notification", "--noredact", check_ok=False))
+        if owed is None:
+            owed = [o.get("why") for o in _rb_build(srv).get("owed") or []] or None
+        if text:
+            r["seenAfterS"] = round(time.time() - t_open, 1)  # this loop's look
+            first = round(posted - opened_s, 1) if posted else r["seenAfterS"]
+            r["postedAfterS"] = round(posted - opened_s, 2) if posted else None
+            r["firstLine"] = text
+        time.sleep(0.5)
+    r["pcCpu"] = {"before": t559_cpu(c0, c1), "during": t559_cpu(c1, _pc_times())}
+    r["timelineS"], r["stageWhy"] = t559_timeline(dev.shell("logcat", "-d", "-v", "epoch", "-s", "ActivityTaskManager:I", "DystopoResume:I", check_ok=False), opened_s)
+    _, rsm = srv.call("GET", "/areas/resume")
+    r.update({"notificationAfterS": first, "owedWhy": owed, "lastAsk": (((rsm or {}).get("chain") or {}).get("build") or {}).get("lastAsk")})
+    home = {}
+
+    def go_home(_b):
+        dev.shell("input", "keyevent", "KEYCODE_HOME")
+        t_home = time.time()
+        while True:  # the activity stops once the launcher has drawn: seconds on a busy PC, so waited for, not assumed
+            time.sleep(1)
+            _, cpu = srv.call("GET", "/debug/cpu")
+            home["started"] = ((cpu or {}).get("foreground") or {}).get("started")
+            if home["started"] is False or time.time() - t_home > 20:
+                break
+        home["stoppedAfterS"] = round(time.time() - t_home, 1)
+        time.sleep(2)  # what follows holds off the screen, not on the way there
+        home["build"] = {k: _rb_build(srv).get(k) for k in ("state", "done", "of")}
+        dump = dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or ""
+        home["dumpsys"] = [s.strip() for s in dump.splitlines() if "android.text=String (Building routes" in s][:2]
+
+    w = _rb_watch(dev, srv, on_running=go_home, shot="route-build-background", timeout=300)
+    r["frame"] = w.pop("frames").get("route-build-background")
+    r["upgrade"] = {**w, **home}
+    return r, srv
+
+
+def _t559_check(what, r, ident, errors):
+    """T559: an opening's reading judged: its own ask and time, at Home under the notification, done."""
+    errors += t559_opening_errors(what, r)
+    up = r["upgrade"]
+    if r["leftWork"]:
+        errors.append(f"({what}) work was left before the opening: {r['leftWork']}")
+    if (up.get("build") or {}).get("state") != "running" or up.get("started") is not False or not up.get("dumpsys"):
+        errors.append(f"({what}) at Home the build did not go on under its notification: {up}")
+    if up["last"].get("state") != "done" or up["last"].get("area") != ident:
+        errors.append(f"({what}) the upgraded graph's build did not end done: {up['last']}")
+
+
+def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
+    """T559: the scenarios (a) to (c) of the block's comment, inside route-build-notified; returns the server to go on with."""
+    r = {}
+    try:
+        # (a) the upgrade: an old-format graph and mark, then an opening on screen
+        r, srv = _t559_opening(dev, srv, launch_now, f"files/areas/{area}-graph.idx", f"files/areas/{area}-graph.mark")
+        _, st = srv.call("GET", "/route/status")
+        r["rebuildReason"] = [a.get("rebuildReason") for a in ((st or {}).get("areaRouting") or {}).get("areas") or [] if a.get("area") == area]
+        _t559_check("T559 a", r, area, errors)
+        srv = launch()
+
+        # (b) a route mid-build past a short wait, re-planned on the area's graph once it is ready
+        srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={T559_NAV_HOLD_MS}&ask=1")
+        asked, nav = {}, {}
+
+        def route(_b):
+            code, body = srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=2000", timeout=120)
+            _, st = srv.call("GET", "/route/status")
+            last = ((st or {}).get("areaRouting") or {}).get("last") or {}
+            asked.update(code=code, error=(body or {}).get("error"), message=((body or {}).get("ui") or {}).get("message"),
+                         layers=[e.get("layer") for e in last.get("ends") or []], why=[e.get("discBecause") for e in last.get("ends") or []])
+            start = ((body or {}).get("route") or {}).get("start") or {}
+            fix = f"/location?lat={start.get('lat') or RB_FROM[0]}&lon={start.get('lon') or RB_FROM[1]}&speed=0&accuracy=5"
+            srv.call("POST", fix)
+            nav["startCode"], _s = srv.call("POST", "/nav/start?route=current", timeout=60)
+            srv.call("POST", fix)
+            time.sleep(4)  # the start's own camera move
+            nav["before"] = _t559_nav_state(dev, srv)
+            nav["before"]["building"] = _rb_build(srv).get("state") == "running"
+
+        w = _rb_watch(dev, srv, on_running=route, timeout=300, ident=area)
+        time.sleep(8)  # a re-plan, its line and its camera fit would have come by now
+        nav["after"] = _t559_nav_state(dev, srv)
+        _, st = srv.call("GET", "/route/status")
+        nav["replan"] = ((st or {}).get("areaRouting") or {}).get("replan")
+        nav["frame"] = dev.screencap("t559-navigating")[0]
+        r["navigating"] = nav
+        errors += t559_nav_faults(nav.get("before") or {}, nav["after"], nav["replan"], area)
+        srv.call("POST", "/nav/stop")
+        rep = {}
+        until = time.time() + 60
+        while time.time() < until:
+            _, st = srv.call("GET", "/route/status")
+            ar = (st or {}).get("areaRouting") or {}
+            rep = {"layers": [e.get("layer") for e in (ar.get("last") or {}).get("ends") or []], "replan": ar.get("replan")}
+            # the selection is made before the card takes the route: both are waited for
+            if rep["layers"] and all(x == "area" for x in rep["layers"]) and ((rep["replan"] or {}).get("card") or {}).get("did") == "planned":
+                break
+            time.sleep(1)
+        _, cur = srv.call("GET", "/route?wait=0")
+        rep["routeId"] = ((cur or {}).get("route") or {}).get("id")
+        rep["phase"] = ((cur or {}).get("ui") or {}).get("phase")
+        rep["message"] = ((cur or {}).get("ui") or {}).get("message")
+        r["route"] = {"asked": asked, "built": w["last"], "after": rep}
+        time.sleep(6)  # the card is published before the line is drawn and the camera fitted (seconds on a busy PC)
+        r["replannedFrame"] = dev.screencap("t559-replanned")[0]
+        if not asked.get("layers") or all(x == "area" for x in asked["layers"]):
+            errors.append(f"(T559 b) the route asked mid-build was not answered on discs past its wait (the scenario did not happen): {asked}")
+        elif not rep["layers"] or any(x != "area" for x in rep["layers"]) or ((rep.get("replan") or {}).get("last") or {}).get("area") != area:
+            errors.append(f"(T559 b) the route was not planned again on the area's graph once ready: {r['route']}")
+        errors += t559_taken_faults((nav.get("before") or {}).get("routeId"), rep)
+        srv.call("POST", "/route/clear")
+
+        if not packs:
+            errors.append("(T559 c) no pack on the debug build covers Paradise: a pack's graph was not tried")
+        # (c) a pack's graph, as (a): the pack on again, its graph built if it had none, made old, then an opening on screen
+        if packs:
+            srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+            _switch_packs(srv, packs[:1], off=False)
+            try:
+                srv.call("POST", "/route/build", timeout=120)
+                entry, until = {}, time.time() + 180
+                while time.time() < until and entry.get("status") not in ("ready", "error", "refused"):
+                    time.sleep(1)
+                    _, st = srv.call("GET", "/route/status")
+                    entry = next((p for p in (st or {}).get("packs") or [] if p.get("pack") == packs[0]), {})
+                if entry.get("status") != "ready":
+                    errors.append(f"(T559 c) the graph of pack {packs[0]} was not built: {entry.get('status')} {entry.get('error')}")
+                else:
+                    r["pack"], srv = _t559_opening(dev, srv, launch_now, entry["file"])
+                    _t559_check("T559 c", r["pack"], f"pack:{packs[0]}", errors)
+                    srv = launch()
+            finally:
+                _switch_packs(srv, packs[:1], off=True)
+                srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+    except Exception as e:
+        errors.append(f"(T559) {type(e).__name__}: {e}")
+    out["t559"] = r
+    if r.get("frame"):
+        out["frames"]["t559-upgrade-home"] = r["frame"]
+    if (r.get("pack") or {}).get("frame"):
+        out["frames"]["t559-pack-home"] = r["pack"]["frame"]
+    return srv
+# end T559
 
 
 # T475
@@ -11098,7 +11496,14 @@ def route_avoided_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors, out = [], {"from": AV_FROM, "to": AV_TO, "frames": {}}
+    others = []
     try:
+        # T559: the route is planned on one pack: any other in use there joins its network and lengthens the route (each holds its
+        # own copy of the roads), so every other one is off for the step
+        keep = _paradise_pack(srv)
+        others = [p for p in dict.fromkeys(_packs_over(srv, *AV_FROM) + _packs_over(srv, *AV_TO) + _packs_over(srv, *PARADISE)) if p != keep]
+        out["pack"], out["packsOff"] = keep, others
+        _switch_packs(srv, others, off=True)
         srv.call("POST", "/route/clear")
         a, b = AV_FROM, AV_TO
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=bike&wait=240000", timeout=300)
@@ -11147,6 +11552,7 @@ def route_avoided_step(dev, args):
         errors.append(f"{type(e).__name__}: {e}")
     finally:
         try:
+            _switch_packs(srv, others, off=False)
             srv.call("POST", "/help/close")
             srv.call("POST", "/route/card?expanded=0")
             srv.call("POST", "/route/clear")
@@ -14344,7 +14750,8 @@ def view_location_step(dev, args):
     (`view-location-panorama`) and the List (`view-location-list`, its feed credit under Flights): the place line read on screen
     and from the view's route, GET /viewlocation checked (view_location_faults). Then the prediction (ADR 0085): four centre
     changes within about 4 s (VL_HOPS) make one poll: `GET /aircraft` `polls` before and 16 s after (a replay makes no live request). Last, a height
-    (`msl:6000`): the line says it (`view-location-height`). Always after: the place let go, the replay stopped, the layers
+    (`msl:6000`): the line says it over the skyline swept there (`view-location-height`; T532: after GET /horizon?wait answers
+    with the sweep at 6000 m, not a fixed wait: the frame before it was an unfinished sweep). Always after: the place let go, the replay stopped, the layers
     and Flight tracking put back, the debug build stopped if it was not running."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
@@ -14440,7 +14847,9 @@ def view_location_step(dev, args):
         srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}")  # back on the summit, named
         # A height at the place: the line says it.
         srv.call("POST", "/viewlocation?height=msl:6000")
-        time.sleep(3)
+        out["heightSweep"], bad = await_height_sweep(srv, 6000)
+        errors.extend(bad)
+        time.sleep(2)  # the frame that draws it
         out["lines"]["height"] = on_screen()
         out["frames"]["view-location-height"] = dev.screencap("view-location-height")[0]
         if not out["lines"]["height"] or "above sea level" not in out["lines"]["height"]:
@@ -14465,6 +14874,497 @@ def view_location_step(dev, args):
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, "png": out["frames"].get("view-location-horizon"), **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T531
+
+
+# --- T532: features-sky: the Panorama at the view location's height (ADR 0085 stage 2) ---
+# Public places only: Mount Rainier's summit (VL_POINT), and a cruise leg eastward past it at 10,000 m from SKY_AGREE_ALOFT's side.
+PH_LAND = re.compile(r"Land drawn to [\d.]+ (km|mi)")
+PH_LEG = {"lat": 46.8529, "lon": -122.2, "altM": 10000, "speed": 250, "seconds": 75}
+PH_PLACES_A_MINUTE = 5  # ADR 0085's prediction
+
+
+def height_sweep_faults(h, alt):
+    """T532, pure (test_android_ui.py): the faults of GET /horizon's `horizon` `h` for a view at `alt` m above the sea in the
+    air: a sweep, made for that altitude, aloft, every bearing with land."""
+    if not h:
+        return [f"no sweep at {alt} m"]
+    f = []
+    if h.get("altM") != alt or h.get("aloft") is not True:
+        f.append(f"the sweep stands at {h.get('altM')} m (aloft {h.get('aloft')}), not {alt}")
+    if h.get("bearingsWithoutData"):
+        f.append(f"{h['bearingsWithoutData']} bearings without land at {alt} m")
+    return f
+
+
+def await_height_sweep(srv, alt, seconds=300):
+    """T532: waits for the Horizon view's sweep at `alt` m (GET /horizon?wait), a cold read of 200 km taking minutes: the
+    sweep in short and its faults."""
+    deadline = time.time() + seconds
+    h, bad = None, []
+    while True:
+        _, r = srv.call("GET", "/horizon?wait=60000", timeout=180)
+        h = (r or {}).get("horizon")
+        bad = height_sweep_faults(h, alt)
+        if not bad or time.time() > deadline:
+            break
+        time.sleep(1)
+    return {k: (h or {}).get(k) for k in ("altM", "aloft", "ms", "rangeM", "highestDeg", "bearingsWithoutData")}, bad
+
+
+def panorama_height_faults(p, alt, land_km=200, record=True):
+    """T532, pure (test_android_ui.py): the faults of GET /panorama `p` standing at `alt` m above the sea: the place's height
+    and reach (`work.height`), a skyline drawn, and (`record`) the water worked out on its record."""
+    f = []
+    w = (p or {}).get("work") or {}
+    h = w.get("height") or {}
+    if h.get("altM") != alt or h.get("aloft") is not True:
+        f.append(f"the Panorama stands at {h.get('altM')} m (aloft {h.get('aloft')}), not {alt}")
+    if h.get("landKm") != land_km:
+        f.append(f"at {alt} m the land reaches {h.get('landKm')} km, not {land_km}")
+    if not (p or {}).get("layersDrawn"):
+        f.append(f"no land drawn at {alt} m")
+    water = (p or {}).get("water") or {}
+    if record and (not water.get("record") or water.get("reason") == "waiting"):
+        f.append(f"water does not answer at {alt} m: {water.get('reason')!r}, record {water.get('record')}")
+    return f
+
+
+def panorama_height_step(dev, args):
+    """T532 (ADR 0085 stage 2), on the debug build beside the release one, no control: the heights by debug routes. At Mount
+    Rainier's summit at 6,000 m: with the far window held (`POST /panorama?farHold=1`) the time cap bites and the line says how
+    far the land is drawn (`panorama-height-land`), released the land reaches 200 km and the line goes (`panorama-height`),
+    and GET /agree has one height over the three views, nothing undocumented; the List at the same height
+    (`panorama-height-list`). At 10,000 and 3,000 m over a point off the summit the water answers (GET /panorama `water`).
+    Last a cruise leg (PH_LEG) replayed a fix a second while Flying: at most 5 places a minute (`pacing.fixPlaces`).
+    Flight tracking is off meanwhile. Always after: the hold off, the tracking back, the place let go, the activity and the fix put back."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step sets the height through debug routes")
+    was_running = debug.app_pid(debug.adb_path(), args.serial, pkg) is not None
+    dev.adb("emu", "geo", "fix", str(VL_FIX[1]), str(VL_FIX[0]), "1629", check_ok=False)
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={VL_FIX[0]}&lon={VL_FIX[1]}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, frames, out = [], {}, {}
+    activity, tracking = None, False
+
+    def pano(wait=240000):
+        return srv.call("GET", f"/panorama?wait={wait}", timeout=300)[1] or {}
+
+    def brief(p):
+        w = p.get("work") or {}
+        return {"height": w.get("height"), "sweeps": w.get("sweeps"), "terrainMs": (w.get("terrain") or {}).get("ms"), "placeLine": (p.get("drawn") or {}).get("placeLine"),
+                "water": {k: (p.get("water") or {}).get(k) for k in ("reason", "spans", "rangeKm")}}
+
+    try:
+        time.sleep(3)
+        activity = (srv.call("GET", "/settings")[1] or {}).get("trackActivity")
+        tracking = bool((srv.call("GET", "/horizon")[1] or {}).get("flightTracking"))
+        srv.call("POST", "/settings?aircraft=0")  # no live flights in the frames, no request to their source
+        srv.call("POST", f"/location?lat={VL_FIX[0]:.6f}&lon={VL_FIX[1]:.6f}&accuracy=8")
+        srv.call("POST", "/panorama?farHold=1")
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}&height=msl:6000")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        # The cap: the near land drawn, the line naming how far.
+        p = pano()
+        time.sleep(1)
+        p = pano(0)
+        out["capped"] = brief(p)
+        errors.extend(panorama_height_faults(p, 6000, land_km=60, record=False))
+        line = next((t for t in dev.texts(dev.nodes()) if PH_LAND.search(t)), None)
+        out["capped"]["screen"] = line
+        frames["land"] = dev.screencap("panorama-height-land")[0]
+        if not line:
+            errors.append("the far land held: no line on the screen says how far the land is drawn")
+        # Released: the whole land, the line gone.
+        srv.call("POST", "/panorama?farHold=0")
+        p = pano()
+        time.sleep(1)
+        p = pano(0)
+        out["whole"] = brief(p)
+        errors.extend(panorama_height_faults(p, 6000))
+        frames["whole"] = dev.screencap("panorama-height")[0]
+        if PH_LAND.search((p.get("drawn") or {}).get("placeLine") or ""):
+            errors.append(f"the whole land drawn, yet the line is {(p.get('drawn') or {}).get('placeLine')!r}")
+        a, bad = _agree(srv, *VL_POINT)
+        out["heights"] = {v: r.get("viewHeightM") for v, r in ((a or {}).get("readings") or {}).items() if "viewHeightM" in r}
+        if set(out["heights"]) != {"viewlocation", "horizon", "panorama", "list"} or set(out["heights"].values()) != {6000}:
+            errors.append(f"/agree does not have one height of 6000 m: {out['heights']}")
+        if bad:
+            errors.append(f"/agree undocumented {bad}")
+        srv.call("POST", "/horizon/switch?to=list", timeout=60)
+        time.sleep(3)
+        frames["list"] = dev.screencap("panorama-height-list")[0]
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        for alt in (10000, 3000):
+            srv.call("POST", f"/viewlocation?source=at&lat={VL_FIX[0]}&lon={VL_FIX[1] - 0.2}&radius=0&height=msl:{alt}")
+            p = pano()
+            deadline = time.time() + 30  # the water is worked out after the names
+            while time.time() < deadline and panorama_height_faults(p, alt):
+                time.sleep(1)
+                p = pano(0)
+            out[f"at{alt}"] = brief(p)
+            errors.extend(panorama_height_faults(p, alt))
+        # The cruise leg.
+        srv.call("POST", "/viewlocation?source=here")
+        srv.call("POST", "/settings?trackActivity=air")
+
+        def fly(t):
+            lon = PH_LEG["lon"] + PH_LEG["speed"] * t / (111195.0 * math.cos(math.radians(PH_LEG["lat"])))
+            srv.call("POST", f"/location?lat={PH_LEG['lat']}&lon={lon:.6f}&accuracy=5&provider=gps&altM={PH_LEG['altM']}&bearing=90&speed={PH_LEG['speed']}")
+
+        fly(0)
+        pano()
+        start = time.time()
+        first = (pano(0).get("pacing") or {})
+        swept, blank = [], 0
+        while time.time() - start < PH_LEG["seconds"]:
+            t = time.time() - start
+            fly(t)
+            p = pano(0)
+            n = (p.get("pacing") or {}).get("fixPlaces")
+            if n is not None and (not swept or n != swept[-1][1]):
+                swept.append((round(t, 1), n))
+            blank += not p.get("layersDrawn")
+            time.sleep(max(0, 1 - (time.time() - start - t)))
+        last = (p.get("pacing") or {})
+        made = [t for t, _ in swept[1:]]
+        most = max([sum(1 for x in made if a0 <= x < a0 + 60) for a0 in made] or [0])
+        out["cruise"] = {"seconds": round(time.time() - start, 1), "placesAt": made, "mostInAMinute": most, "blankFrames": blank,
+                         "sweepsRun": (last.get("sweepsRun") or 0) - (first.get("sweepsRun") or 0), "capped": (last.get("capped") or 0) - (first.get("capped") or 0),
+                         "lastPlaceMs": last.get("lastPlaceMs"), "intervalMs": last.get("intervalMs"), "thresholdM": last.get("thresholdM")}
+        if most > PH_PLACES_A_MINUTE:
+            errors.append(f"{most} Panorama sweeps in a minute at 10,000 m, more than {PH_PLACES_A_MINUTE}")
+        if len(made) < 2:
+            errors.append(f"the Panorama does not follow the cruise: places at {made}")
+        if blank:
+            errors.append(f"{blank} seconds of the cruise with no land drawn")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/panorama?farHold=0")
+            srv.call("POST", "/viewlocation?source=here")
+            srv.call("POST", "/location?device=1")
+            if tracking:
+                srv.call("POST", "/settings?aircraft=1")
+            if activity:
+                srv.call("POST", f"/settings?trackActivity={activity}")
+            srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/horizon/ui?open=0")
+        except Exception as e:  # never raised over the result
+            print(f"[ui] panorama-height cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+    return {"ok": not errors, "png": frames.get("whole"), "frames": frames, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T532
+
+
+# T533
+# --- features-sky: the height control in the Horizon view and the Panorama (ADR 0085 stage 2, its specification section 2) ---
+# Public places only: Paradise and the summit (VL_FIX, VL_POINT), T546's pond (SKY_WATER_POND), Everest (areas.json).
+VH_ENTRIES = {"ground": "Ground", "agl": "Above ground", "msl": "Above sea level", "air": "In the air"}  # HorizonText.heightEntry
+VH_NO_MAP = (27.9881, 86.925)  # Everest: outside the emulator's packs, and no other step reads a map online there (a read is kept, and then drawn aloft)
+VH_IN_BAND = (3000, 3025)  # m above the sea over Paradise: 25 m apart, inside the fix's band (LookDown.sameHeight: 70 m at 1,400 m up)
+VH_REFUSED = re.compile(r"^That is not a height\. Type a height such as .+FL350\.")
+VH_SUN = re.compile(r"^Now in view, [\d.]+° below the level, toward [NESW]{1,3}\.$")
+
+
+def view_height_faults(nodes, vl, entry, line=None):
+    """T533, pure (test_android_ui.py): the faults of the height control in the semantics `nodes` against GET /viewlocation
+    `vl`: its four entries drawn, only `entry` filled, the route on the same entry, the line under it matching `line` (a
+    compiled pattern; None: not read)."""
+    f = []
+    for k, label in VH_ENTRIES.items():
+        n = tagged(nodes, f"viewHeight.{k}")
+        if n is None:
+            f.append(f"no {label!r} entry")
+        elif bool(n.get("selected")) != (k == entry):
+            f.append(f"{label!r} is {'filled' if n.get('selected') else 'not filled'} at {entry}")
+    got = ((vl or {}).get("height") or {}).get("entry")
+    if got != entry:
+        f.append(f"GET /viewlocation is at {got!r}, not {entry!r}")
+    if line is not None:
+        t = node_text(tagged(nodes, "viewHeightLine"))
+        if not t or not line.search(t):
+            f.append(f"the line under the control reads {t!r}")
+    return f
+
+
+def node_text(n):
+    """T533, pure: a semantics node's text (`text` a string or a list), or None."""
+    t = (n or {}).get("text")
+    return " ".join(t) if isinstance(t, list) else t
+
+
+def view_height_step(dev, args):
+    """T533 (ADR 0085 stage 2), on the debug build beside the release one, the control driven by taps and typing. At Mount
+    Rainier's summit in the Horizon view: Ground filled (`view-height-ground`); "In the air" tapped (`view-height-air`: 3,000 m
+    above the ground, swept there); `FL350` typed under Above sea level (`view-height-level`: "About" on the place line);
+    `high` typed (`view-height-refused`: the line names the forms, the height as it was). Over Paradise, two heights typed 25 m apart
+    (VH_IN_BAND) keep two horizons: each swept at its own altitude, the first back with no new sweep. The Panorama's Layers panel has the
+    same height (`view-height-panorama`), and GET /agree one height over the views. The sun between the level and the
+    land's edge from 10,000 m reads "Now in view, ..." (`view-height-sun`, `sunAt` after the flat sunset). 3,000 m above a pond the water of
+    the offline map is drawn in both views (`view-height-water-horizon`, `-panorama`); at 12,000 m over Everest, no map there, the
+    line under the Water button says why (`view-height-no-water`). Last the control at font 2.0 in both views
+    (`view-height-font2`, `view-height-font2-panorama`). Flight tracking is off meanwhile. Always after: the font, the settings and the
+    tracking back, the place let go."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the views through debug routes")
+    was_running = debug.app_pid(debug.adb_path(), args.serial, pkg) is not None
+    dev.adb("emu", "geo", "fix", str(VL_FIX[1]), str(VL_FIX[0]), "1629", check_ok=False)
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={VL_FIX[0]}&lon={VL_FIX[1]}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, frames, out = [], {}, {}
+    before, layers, tracking = {}, {}, False
+    font = dev.shell("settings", "get", "system", "font_scale", check_ok=False).strip()
+
+    def vl():
+        return srv.call("GET", "/viewlocation")[1] or {}
+
+    def clear():
+        """Closes another app's "isn't responding" dialog, which covers the view (Messages after a boot)."""
+        try:
+            if dev.close_other_anr(dev.nodes()):
+                time.sleep(1)
+        except Exception:  # no dump on a busy guest: the step's own checks say what is wrong
+            pass
+
+    def frame(name):
+        clear()
+        return dev.screencap(f"view-height-{name}")[0]
+
+    def tap(tag):
+        clear()
+        if not tap_tag_visible(dev, srv, tag):
+            raise RuntimeError(f"no {tag} to tap")
+        time.sleep(0.8)
+
+    def type_height(entry, text):
+        """The entry's field opened, `text` typed over what it holds, Set tapped."""
+        if not tagged(sem_nodes(srv)[0], f"viewHeight.{entry}").get("selected"):
+            tap(f"viewHeight.{entry}")
+        tap("viewHeightField")
+        dev.shell("input", "keyevent", "KEYCODE_MOVE_END")
+        dev.shell("input", "keyevent", *(["KEYCODE_DEL"] * 20))
+        type_text(dev, text.replace(" ", "%s"))
+        tap("viewHeightSet")
+
+    def until(entry, value=None, seconds=20):
+        """GET /viewlocation once the height stands under `entry` (at `value` m)."""
+        deadline = time.time() + seconds
+        while True:
+            v = vl()
+            h = v.get("height") or {}
+            if (h.get("entry") == entry and (value is None or abs((h.get("valueM") or -1e9) - value) < 0.5)) or time.time() > deadline:
+                return v
+            time.sleep(0.3)
+
+    def show(tag, tries=8):
+        """Scrolls the pane until the node tagged `tag` is wholly on screen."""
+        for _ in range(tries):
+            ns, scr = sem_nodes(srv)
+            n = tagged(ns, tag)
+            b = (n or {}).get("boundsPx") or [0, 0, 0, 0]
+            if n is None or (b[1] >= scr[1] * 0.05 and b[3] <= scr[1] * 0.93):
+                return ns
+            dev.shell("input", "swipe", str(scr[0] // 2), str(scr[1] * 8 // 10), str(scr[0] // 2), str(scr[1] * 65 // 100), "400")
+            time.sleep(0.8)
+        return sem_nodes(srv)[0]
+
+    def check(label, entry, line=None):
+        ns = show("viewHeightLine")
+        v = vl()
+        errors.extend(f"{label}: {x}" for x in view_height_faults(ns, v, entry, line))
+        out[label] = {"height": v.get("height"), "placeLine": v.get("placeLine"), "line": node_text(tagged(ns, "viewHeightLine"))}
+        return v
+
+    def water(view, want_reason=None, seconds=240):
+        """GET /<view> `water` once it has landed at the height."""
+        deadline = time.time() + seconds
+        while True:
+            j = _get_again(srv, f"/{view}?wait=180000", timeout=300)[1] or {}
+            w = j.get("water") or {}
+            if ((w.get("spans") or 0) > 0 and (w.get("drawn") or 0) > 0 and want_reason is None) or (want_reason and w.get("reason") == want_reason) or time.time() > deadline:
+                time.sleep(1)
+                return j
+            time.sleep(1)
+
+    try:
+        time.sleep(3)
+        st = settings_now(srv)
+        _, h0 = srv.call("GET", "/horizon")
+        layers, tracking = (h0 or {}).get("layers") or {}, bool((h0 or {}).get("flightTracking"))
+        pins = {k: v for k, v in SKY_WATER_PINS.items() if k not in ("horizonSun", "horizonSatellites")}
+        before = {k: st.get(k) for k in pins}
+        srv.call("POST", "/settings?" + "&".join(f"{k}={v}" for k, v in {**pins, "aircraft": "0"}.items()))
+        srv.call("POST", f"/location?lat={VL_FIX[0]:.6f}&lon={VL_FIX[1]:.6f}&accuracy=8")
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        srv.call("GET", "/horizon?wait=120000", timeout=180)
+        time.sleep(1)
+        # 1. The control at the chosen point, on the ground.
+        check("ground", "ground")
+        frames["ground"] = frame("ground")
+        # 2. In the air: 3,000 m above the ground at one tap.
+        tap("viewHeight.air")
+        v = until("air", 3000)
+        alt = round(((v.get("fix") or {}).get("altM")) or 0)
+        out["airSweep"], bad = await_height_sweep(srv, alt)
+        errors.extend(bad)
+        time.sleep(1)
+        check("air", "air", re.compile(r"^That is \d+ (m|ft) above sea level here\.$"))
+        frames["air"] = frame("air")
+        # 3. A flight level typed.
+        type_height("msl", "FL350")
+        until("msl", 10668)
+        out["levelSweep"], bad = await_height_sweep(srv, 10668)
+        errors.extend(bad)
+        time.sleep(1)
+        v = check("level", "msl", re.compile(r"^FL350 is about \d+ (m|ft) above sea level, \d+ (m|ft) above the ground here\.$"))
+        frames["level"] = frame("level")
+        if (v.get("height") or {}).get("flightLevel") != 350 or "About " not in (v.get("placeLine") or ""):
+            errors.append(f"FL350 is not said with About: {v.get('placeLine')!r}")
+        # The map and back: the kept place reopens at the height it was left at.
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        out["reopened"] = {k: (vl().get("height") or {}).get(k) for k in ("entry", "valueM", "flightLevel")}
+        if out["reopened"] != {"entry": "msl", "valueM": 10668, "flightLevel": 350}:
+            errors.append(f"the map and back did not keep FL350: {out['reopened']}")
+        # 4. What is no height changes nothing and names the forms.
+        type_height("msl", "high")
+        time.sleep(1)
+        v = check("refused", "msl", VH_REFUSED)
+        frames["refused"] = frame("refused")
+        if abs(((v.get("height") or {}).get("valueM") or 0) - 10668) > 0.5:
+            errors.append(f"a refused text changed the height: {v.get('height')}")
+        # 5. Two typed heights inside the fix's band keep two horizons.
+        srv.call("POST", "/location?lat=46.70&lon=-121.90&accuracy=8")  # the fix away from Paradise, so the place is a chosen one
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_FIX[0]}&lon={VL_FIX[1]}")
+        sweeps = []
+        for m in (VH_IN_BAND[0], VH_IN_BAND[1], VH_IN_BAND[0]):
+            type_height("msl", f"{m} m")
+            until("msl", m)
+            _, bad = await_height_sweep(srv, m)
+            errors.extend(bad)
+            sweeps.append((srv.call("GET", "/horizon")[1] or {}).get("horizonSweeps"))
+        out["inBand"] = {"heights": list(VH_IN_BAND) + [VH_IN_BAND[0]], "sweeps": sweeps}
+        if None in sweeps or sweeps[1] - sweeps[0] != 1 or sweeps[2] != sweeps[1]:
+            errors.append(f"heights 25 m apart do not keep two horizons: sweeps {sweeps}")
+        # 6. The Panorama's panel: the same height, one in /agree.
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        srv.call("GET", "/panorama?wait=240000", timeout=300)
+        srv.call("POST", "/panorama?layers=1")
+        time.sleep(1.5)
+        check("panorama", "msl", re.compile(r"^That is \d+ (m|ft) above the ground here\.$"))
+        frames["panorama"] = frame("panorama")
+        type_height("agl", "500 m")
+        until("air", 500)
+        srv.call("GET", "/panorama?wait=240000", timeout=300)
+        check("panoramaTyped", "air")
+        a, bad = _agree(srv, *VL_FIX)
+        out["heights"] = {k: r.get("viewHeightM") for k, r in ((a or {}).get("readings") or {}).items() if "viewHeightM" in r}
+        if len(out["heights"]) != 4 or None in out["heights"].values() or max(out["heights"].values()) - min(out["heights"].values()) > 1:
+            errors.append(f"/agree does not have one height: {out['heights']}")
+        srv.call("POST", "/panorama?layers=0")
+        # 7. The sun under the level, over the land's edge, from 10,000 m, looking up.
+        srv.call("POST", "/horizon?sun=1&down=0")
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_FIX[0]}&lon={VL_FIX[1]}&height=msl:10000")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        _, bad = await_height_sweep(srv, 10000)
+        errors.extend(bad)
+        _, h = srv.call("GET", "/horizon")
+        sunset = ((h or {}).get("sun") or {}).get("flatSunsetMs")
+        line = None
+        for m in BELOW_SUN_MIN if sunset else ():
+            srv.call("POST", f"/horizon?peaks=0&towns=0&satellites=0&sunAt={below_sun_at(sunset, m)}")
+            time.sleep(1.5)
+            line = next((node_text(n) for n in sem_nodes(srv)[0] if VH_SUN.match(node_text(n) or "")), None)
+            if line:
+                out["sun"] = {"minutesAfterSunset": m, "line": line}
+                break
+        if not line:
+            errors.append(f"the sun over the land's edge never read as in view (flatSunsetMs {sunset})")
+        srv.call("POST", "/horizon?scroll=4000")
+        time.sleep(1.5)
+        frames["sun"] = frame("sun")
+        out.setdefault("sun", {})["drawn"] = ((srv.call("GET", "/horizon")[1] or {}).get("drawn") or {}).get("sunNowDrawn")
+        if not out["sun"]["drawn"]:
+            errors.append("the sun in view under the level is not drawn")
+        srv.call("POST", "/horizon?sunAt=none&peaks=1&scroll=0")
+        # 8. Water at 3,000 m above a pond, from the offline map, in both views; then where no map is held.
+        srv.call("POST", f"/viewlocation?source=at&lat={SKY_WATER_POND[0]}&lon={SKY_WATER_POND[1]}&radius=0&height=agl:3000")
+        j = water("horizon")
+        out["waterHorizon"] = {k: (j.get("water") or {}).get(k) for k in ("reason", "spans", "drawn")}
+        frames["water-horizon"] = frame("water-horizon")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        b, t, fov = SKY_WATER_POND_AIM
+        srv.call("POST", f"/panorama?bearing={b + 16}&tilt=-30&fov=60")  # the pond clear of the zoom buttons
+        j = water("panorama")
+        out["waterPanorama"] = {k: (j.get("water") or {}).get(k) for k in ("reason", "spans", "drawn")}
+        frames["water-panorama"] = frame("water-panorama")
+        for k in ("waterHorizon", "waterPanorama"):
+            if not (out[k].get("spans") or 0) > 0 or not (out[k].get("drawn") or 0) > 0:
+                errors.append(f"{k} at 3,000 m above the pond: {out[k]}")
+        # Set from the map, and above sea level: over ground not held yet, "above ground" stands at eye height first, where the map is read online.
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        srv.call("POST", f"/viewlocation?source=at&lat={VH_NO_MAP[0]}&lon={VH_NO_MAP[1]}&radius=0&height=msl:12000")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        j = water("horizon", "aloft")
+        ns = show("skyWaterLine")
+        out["noWater"] = {"reason": (j.get("water") or {}).get("reason"), "line": node_text(tagged(ns, "skyWaterLine"))}
+        frames["no-water"] = frame("no-water")
+        if out["noWater"]["reason"] != "aloft" or not (out["noWater"]["line"] or "").startswith("In the air, water comes from downloaded maps only"):
+            errors.append(f"aloft with no map, the water's line: {out['noWater']}")
+        # 9. Font scale 2.0: the control in both views.
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}&typed=FL350")
+        dev.shell("settings", "put", "system", "font_scale", "2.0")
+        time.sleep(4)
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        srv.call("POST", "/horizon?scroll=0")
+        await_height_sweep(srv, 10668)
+        time.sleep(1)
+        check("font2", "msl", re.compile(r"^FL350 is about "))
+        frames["font2"] = frame("font2")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        srv.call("GET", "/panorama?wait=240000", timeout=300)
+        srv.call("POST", "/panorama?layers=1")
+        time.sleep(1.5)
+        check("font2Panorama", "msl", re.compile(r"^FL350 is about "))
+        frames["font2-panorama"] = frame("font2-panorama")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        dev.shell("settings", "put", "system", "font_scale", font if re.match(r"^\d", font) else "1.0", check_ok=False)
+        try:
+            srv.call("POST", "/panorama?layers=0")
+            srv.call("POST", "/horizon?sunAt=none&down=auto&scroll=0")
+            srv.call("POST", "/viewlocation?source=here")
+            srv.call("POST", "/location?device=1")
+            srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/horizon/ui?open=0")
+            on = "&".join(f"{k}={1 if layers[k] else 0}" for k in ("sun", "peaks", "towns", "satellites") if isinstance(layers.get(k), bool))
+            if on:
+                srv.call("POST", f"/horizon?{on}")
+            sets = "&".join(f"{k}={sky_water_value(k, v)}" for k, v in before.items() if v is not None and not isinstance(v, (dict, list)))
+            if sets or tracking:
+                srv.call("POST", f"/settings?{sets}{'&' if sets and tracking else ''}{'aircraft=1' if tracking else ''}")
+        except Exception as e:  # never raised over the result
+            print(f"[ui] view-height cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+    return {"ok": not errors, "png": frames.get("air"), "frames": frames, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T533
 
 
 # T535: the Horizon view's Satellites layer (the GNSS screen), which no other step opened.

@@ -145,6 +145,7 @@ plus eye height (`ViewLocationResolver`), with a test.
 ```
 {"checks":[{"name":"height-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*PanoramaHeightSweepTest*","--tests","*LookDownTest*","--tests","*PanoramaSceneTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (ee71934d), MERGE WITH NOTES. Follow-ups: reading the coarse far window first would show land at a new place in about 2 s instead of 3 to 30 (it changes ADR 0085's cap); no hysteresis at 300 m above the ground, so GPS height noise there can flip the reach (the Horizon view has the same rule); a features step for the ended read (a cold point, then a height: `pacing.left` at least 1); read, not seen: on a slow connection in cruise every new place may stay capped while a whole older one is not kept; the Horizon view may wait behind a replaced place the same way; the water's cost at height is not timed on a phone; T499's rest (Overhead, the sun line in the Panorama and List).
 
 ### T533. P2b: the height control and `FL` parsing (with T499's sun line)
 **Goal:** spec §2: Ground (default), Above ground, Above sea level, In the air (`AboveGround` 3,000 m draft default); `FL<nnn>`
@@ -153,6 +154,8 @@ T499's follow-up: SunSection (`SkyViewSections.kt:215`) stops saying "Now below 
 it: the line follows the drawn horizon's altitude at the sun's bearing, not the astronomical one [C2, C14]. (`POST /horizon?sunAt=` is
 documented already, T499: `HorizonRoutes.kt` KDoc and `android-debug-routes.md` [S7].)
 The line's text is built in `app/horizon/HorizonText.kt:76-78` (`altDeg < -0.5`), not in `SkyViewSections.kt`.
+From T532: the Panorama's and the List's help say "your view range"; from 300 m above the ground it is 200 km of land and
+names to 120 km (`PanoramaScreen.kt:432`, `SkyListScreen.kt:307`, that line only): one sentence each, true at both heights.
 **Owns:** `HorizonScreen.kt` (the control), `SkyViewSections.kt`, `SkyViewParts.kt` (the height line), `HorizonText.kt` and
 its test (the sun line), `PanoramaScreen.kt` (the control), `ViewLocationHolder.kt` (the height), `HorizonData.kt` (`waterFor` `:549` and
 `flightsFor` follow the view's height) [S7], a new pure parser in
@@ -166,10 +169,15 @@ lake from offline tiles, and one aloft with no map reading the "why no water" li
 ```
 {"checks":[{"name":"height-parser","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*ViewHeightParserTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (80b6619c), MERGE WITH NOTES. To T534: the help's "In the air starts" (the entry lights from 300 m) and the line under the field without its ground half after a font change. Follow-ups: over ground not held yet "Above ground" stands at eye height first, so map tiles are read online for it and kept for the view aloft; "Download a map here, or land." reads oddly at a chosen height; peak names are cut at the round plot's edge (at Ground too).
 
 ### T534. The sky views' first second shows old data (idea 2026-12-02)
 **Goal:** the idea's Plan, debug-first; when the cause is the deliberate stand-in, it stops and reports (the owner's choice).
-**Owns:** `SkyViewEffects.kt`, `SkyViewHolds`, `HorizonScreen.kt` and `HorizonUi` (the remembered state), `app/gnss/Gnss.kt`
+From T533's verifier, whatever the first part's outcome: the height control's help says "In the air starts <3000 m> above the
+ground", but the entry lights from 300 m (`LookDown.AIR_MIN_M`): say what a tap does; and the line under the field can miss
+its ground half after a font change while `GET /viewlocation` has it (likely `ViewLocationHolder.ground`, a volatile Compose
+does not observe), with a test or a frame.
+**Owns:** `ViewLocationHolder.kt` and `SkyViewParts.kt` (T533's two notes); `SkyViewEffects.kt`, `SkyViewHolds`, `HorizonScreen.kt` and `HorizonUi` (the remembered state), `app/gnss/Gnss.kt`
 (`HORIZON_KEEP`), `SkyWater.kt` (`revision`, `rimDrawn`: per-fix state) [S7], the tests the Plan names under `androidApp/src/test`; `tools/android-ui.py` (an end block);
 `android-horizon-view.md` (The cache); deletes the idea file when done [C5, C12].
 **Done when:** the idea's reproduction's 100 ms frames show no horizon for the old fix (up, down, Panorama), quoted with
@@ -205,6 +213,7 @@ Sonnet-class implementer; deletes the idea file.
 ### T538. The trip card header runs under the top row at font 2 (idea 2026-12-13)
 **Goal, Owns, Done when:** the idea's Plan (`app/trips/TripControls.kt`, reads `MapInsets`; `tools/a11y-baseline.json` its
 two entries); `trip-offer` at 1.0 and 2.0; deletes the idea file. **Checks:** none.
+**Status:** merged 2026-12-22 (6f6e4f5e), MERGE WITH NOTES. Follow-ups: at 2.0 the trip's end marker can sit partly under the Waypoint chip after the fit; the card over the activity picker or the recording panel at 2.0 was not tried, and the comment in `TripControls.kt` names the Tracks list instead of them; a possible flicker in a narrow window when the cap falls back to the top row and the chips hide (read, not seen).
 
 ### T539. Flights crowd the map near a busy airport (idea 2026-12-02)
 **Goal:** the idea's Plan, without the readout "?" (that read is T536's area; T539 records it as a finding if seen) [C12].
@@ -215,6 +224,7 @@ order in its file (named in the report; not `MapMarks.kt`), the rule's test; del
 ```
 {"checks":[{"name":"crowd-rule","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*AircraftCrowdRuleTest*","--tests","*AircraftTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (2399687a), MERGE WITH NOTES. Follow-ups: why z10 draws about half of the picked labels (6 of 12 on the final head, 11 of 13 on the build before the last merge of main; UAL817D has no visible obstacle); silhouettes still cover parts of town names; the readout's "?" beside elevation while the position shows (first z7 frame, T363's mark), its reason not read.
 
 ### T540. A cut update download is retried (T511's follow-up)
 **Goal:** a cut download (`ProtocolException`, `EOFException`, the connection-class errors `DownloadStatus.kt:94` lists)
@@ -227,6 +237,7 @@ succeeds and reports one retry; a test that a 4xx is still not retried; the sent
 ```
 {"checks":[{"name":"update-retry","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*UpdateFailureTest*","--tests","*UpdaterColdStartTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (1fa9b445), MERGE WITH NOTES. Follow-ups: the exception classes Android's HTTP client throws for a cut were not seen on a device; a reset inside the TLS handshake still reads as OTHER, not retried; `check()`'s KDoc in `Updater.kt` names only a 5xx or a timeout before the added sentence; a cut download is fetched again from byte 0, possibly on mobile data.
 
 ### T541. A route fit in landscape honours the card's side (T518's follow-up)
 **Goal:** `FitPadding` (`app/MapInsets.kt:80`) takes the card's side in landscape, not the top chrome only [C12]; T510's
@@ -282,12 +293,16 @@ part matching a known case; a `features-sky` run's record with the counted time 
 reachable without a token) instead of a product red; the app's own message is unchanged. **Owns:** the `update` step's
 `real_api` in `tools/android-ui.py` (an end block, `:5580`), `docs/reference/` line for the step if it names the reasons.
 No Gradle. **Done when:** the step's result for a 404 quoted (simulated). **Checks:** none (judge reads the quote).
+**Status:** merged 2026-12-22 (00b257b4), MERGE WITH NOTES. Follow-ups: in T557 (the releases address pinned by a test, the earlier check's 404 without a new failure line, the skip named by the release skill).
 
 ### T557. upgrade's `survived` loses the track recorded at the install (wave 59's close) [W59R]
 **Goal:** the finding's Next 3: whether a track recording at the install can drop out of the list (the app's recording
 store at a kill, `app/tracking/`) or the step reads the list too early (`survived` in `tools/android-ui.py:5542`,
 `same_first_track`); a wait or a retry only once the store is ruled out. **Owns:** the `survived` step (an end block; in
 series with T556, same step family), and `app/tracking/` files only if the store is the cause, with a unit test.
+From T556's judge: a unit test pins the app's releases address (`UpdateFeed.DEFAULT_API`; a wrong one would read as T556's
+skip); the `real_api_step` test gets an earlier check's 404 with no failure line in this check; the `release` skill quotes
+`skippedSteps` when it reads the sweep's summary (one line; `test_android_ui.py`, `UpdateFeedTest`, that skill).
 **Done when:** the cause named with evidence (the list read at intervals after the update, or the store's write order);
 the `update` part's `survived` green twice running. **Checks:** a test class if the store changes (named in the report).
 
@@ -366,8 +381,12 @@ with `POST /areas/fixture/graph-stale?id=<area>` on a public area (`rainier-park
 graph once it is ready, without a second ask (`last.ends[].layer` `area`); the heap figures before and after the fix;
 `features-routes` `route-build-notified` green; `./gradlew check` green. The API 31 behaviour is reasoned from the code and
 the platform docs if no API 31 image is installed; a phone test entry in `docs/operator/` for the owner.
+**Amended** (the coordinator, 2026-12-22): the 10 s is judged as displayed to notification, at most 5 s, the total recorded and red over 30 s: at 10.4 to 19.8 s
+in all, the app's own part was 1.2 to 3.9 s and the rest the debug build's cold start on a loaded PC, which the `startup` part judges. Widened by the fix rounds:
+pack graphs build under the notification too, a re-plan leaves a running navigation alone, and the `features-routes` ceiling.
 **Checks:** none.
 **Verifier:** a runner with `-Mapped -SweepParts features-routes`; then a judge.
+**Status:** merged 2026-12-22 (6b7bf386), MERGE WITH NOTES. Follow-ups: in Later (T559); the phone test in `docs/operator/`; issue #39 stays open until it.
 
 ### T560. The verify script runs a task's own steps (ADR 0088) [coordinator, 2026-12-21]
 **Goal:** `tools/verify-task.ps1 -Steps <names>`: after the boot it builds the release APK, runs `android-ui.py features`
@@ -385,6 +404,7 @@ result, and a fresh worktree with the default `-Out`; one real run on an emulato
 ```
 {"checks":[{"name":"verify-task-tests","run":["python","-I","tools/test_verify_task.py"],"exit":0,"timeout":1200},{"name":"sweep-parts-tests","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"android-ui-tests","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}
 ```
+**Status:** merged 2026-12-22 (d69b6b54), FIX then MERGE WITH NOTES. Follow-ups: a tag pushed on an ancestor while the APK builds refuses a right APK (red, a rerun clears it); `--apk` and `{wt}` under a path with a space are not proven by a run.
 
 ### T561. The hook tests run in parts [coordinator, 2026-12-21]
 **Goal:** `toolsTest` runs `.claude/hooks/test-hooks.js` in independent parts side by side, so it no longer hits its 3600 s
@@ -481,6 +501,8 @@ Wave 55's tasks that never launched, moved here unchanged at its close (2026-12-
 
 ### T457. The routing graph by partitions on the phone (ADR 0079 item 6 as T459 settles it)
 **Goal:** (2026-12-11: wave 57's T473 runs the area build as a stage of the download worker under its notification, with `graphNeeded` and the card's build line; this task swaps the build behind those calls and its two-stage queue reuses that stage and notification rather than a queue notification of its own: re-read after T473 merges. 2026-12-07: wave 56's T472 builds an area's graph by partitions and measures the emulator heap T456 left to this task; T457 inherits that build and its staging.) layer A becomes one graph tile per held z14 `osm` cell of every want with routing, shared across wants, built with T456's partitioned builder; a want shallower than z14 as T459 decides; a partition is used stale and rebuilt on use at most once a calendar day or right after a tapped refresh, and a route planned on it carries "Map updated since this was built"; precedence a pack's graph, then the partition graph, then an end disc for a refused partition. **From proposal 0081 as adopted (2026-12-05):** the partition sampler (elevation from held data only at z13: the z13 DEM cell, else a pack read at z13, else held ancestor cells, else flat; never the tile cache, never `BEHIND`, no fetch) and a key naming exactly those inputs; a Full want's climb figures come from z13 rather than z15, listed in the report with the route card's before and after (ADR 0031); the deepest zoom per partition (ADR 0079's amendment after T456, the owner: "Deepest needs to win", and whole cells, T466): a partition is built from z14 when a z14 cell is held there and from z13 only when none is, with no cut piece; the seam between depths at partition borders joined by the twin at a tolerance this task measures; a partition's build takes its neighbours' border bands (the twin ambiguity over 1 in 200 at Greenwich and London, T456); the join under partitions: an end's map is the partitions its disc reaches, a drive over `DIRECT_JOIN_KM` (100 km to start, set from T456's settle counts) goes straight to layer B, a shorter one searches locally and joins on `SEARCH_LIMIT`, `NOT_CONNECTED`, an unbuilt partition (a hole) or a 128 MB budget of loaded pieces, other modes stay local within `MAX_SETTLED`; a hole mid-route crossed on B for a drive and named for other modes; a two-stage build queue (the ends' partitions, then the planned route's holes while the route card is open, "Preparing routes: N of M pieces"; a build a user waits on goes first); `separate()`'s failure names a place, not a file; the Storage screen's "Route network and place index" row. ADR 0049 C's phone items: the sentence naming the partition reached, and `POST /route/build?onepass=1` kept one wave for measurement. The per-area file `files/areas/<id>-graph.idx` (`AreaRouting.kt:93-95`) goes as derived data (ADR 0033 §2): deleted at the first start after the upgrade, its bytes read before and after in `GET /storage` and `GET /debug/cache`. ADR 0049's 200 MB prediction read here on the 576 MB emulator heap (its outcome line, the coordinator's from the report). Re-read against T459's adopted text before launch.
+T559 (6b7bf386) since changed `routing/RoutePlanner.kt` (a route planned again when its graph is ready) and added `routing/GraphBuilds.kt`:
+read both before launching.
 **Owns:** `app/routing/AreaRouting.kt`, `RoutePlanner.kt`, `LongRoutes.kt`, `RouteControls.kt` (the line and the hole strings), `app/storage/Storage.kt` (the one row; after T443d, which also edits it), `shared/.../routing/Router.kt` (`separate()`'s wording only), `app/RouteRoutes.kt` (`GET /route/status` `partitions`, `onepass`, KDoc), new `test/routing/PartitionGraphsTest.kt`, `tools/android-ui.py` (a `features` step `partitions-rebuild` before `drive`), `docs/reference/android-app.md` › The trail graph, `android-debug-routes.md`. After T456, T459's adoption, T466, T443c and T444i.
 **Interacts with:** T458 (the same cells keyed for search); T443c (versions per cell, the `cells=` fixture); T445 (polygon downloads that route).
 **Done when:** on a debug emulator against the sweep's server: a route across two adjacent Rainier areas downloaded separately follows trails across their border; `cells=1` on one area and a refresh rebuild that partition only (`GET /route/status` `partitions` counts) and a route planned before it carries the line (frame in `partitions-rebuild`); with `POST /route/guard?maxBytes=` below a Rainier area's one-pass size, the area routes on trails in its middle (`source` partition, no disc); a Less-detail area beside a Full one routes by rule (iii) and adding the Less area leaves the Full area's route unchanged; two builds of one partition give identical bytes and `PointRead`'s `behind.route` counter does not move during a build; a drive across a state-sized box (ADR 0049's 3 degree box, public) is planned through the join; a hole mid-route shows its string; `peakHeapBytes` on the emulator under the prediction or the outcome said; the old graph file gone after the upgrade; `check` green.
@@ -580,6 +602,7 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 
 ## Later
 
+- From T559's merge (2026-12-22): **one route search should not mix two overlapping copies of a road network, and whether a newer or more detailed area should answer before a pack** (finding `2026-12-21-a-pack-answers-a-route-before-a-newer-area.md`; a proposal first: it changes how routes are planned; next in line if the owner's phone holds a pack over an area); several downloads built together after a quiet spell (the owner's idea); the heap guard's refusal tested under a state-sized area; API 26 or 31 in the sweep; a route on discs planned again after a process restart; a pack and an area building at once share one card line; "still being built" shown for a pack that is only loading (suspected); a pack build paused off screen holds the routing thread; a pack with no area record titled "default" in the notification; a button to try again on the cancelled card.
 - From T469's merge (2026-12-08; finding 2026-11-29, resolved): Liberty Cap's viewshed sees 13.5 % of the ground within 300 m against the 15 % the summit fix aimed for; the server path's elevation credit lists the default sources, not the tiles' provenance; from Columbia Crest the separate "Mount Rainier" node 231 m east is still listed as a peak (the own-feature rule matches the same name or two fine cells only); T469's Done when named "View from here" on Liberty Cap from Paradise, which T468's DEM re-check made unreachable (Liberty Cap is no candidate there).
 - From wave 56's critic (2026-12-07, objection 3): wave 55 follow-ups T443d's entry does not carry, for the refresh's next task: T443i's persisted pending taps, the persistence of `heldBackTried` (T443d keeps it in memory per run, the second critic's objection 6) and when each version was first seen (`docs/tasks/wave-55.md`, T443i's status); T443b's "the plan and budget check still count the manifest's tiles".
 - From wave 56's plan (2026-12-06): the readout's rule (T362, T363, T385; finding 2026-11-23, resolved) was never tuned on a recorded weak-GPS trace: the 60 s hold, the release on the second fix, the 100 m re-anchor and the dim's strength are first values; `devtool readout` reads only at fix times, so it cannot show the dim. Take it up if the owner sees the dash or blink again.

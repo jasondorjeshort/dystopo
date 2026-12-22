@@ -9,13 +9,17 @@ import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
 import io.github.jasondorjeshort.dystopo.app.horizon.HorizonData
 import io.github.jasondorjeshort.dystopo.app.gnss.GnssText
 import io.github.jasondorjeshort.dystopo.app.terrain.TerrainRead
+import io.github.jasondorjeshort.dystopo.dem.ElevationGrid
 import io.github.jasondorjeshort.dystopo.dem.Peak
 import io.github.jasondorjeshort.dystopo.dem.SummitRule
 import io.github.jasondorjeshort.dystopo.dem.Terrain
 import io.github.jasondorjeshort.dystopo.dem.Viewshed
+import io.github.jasondorjeshort.dystopo.geo.MercatorWindow
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.horizon.LayeredSkyline
+import io.github.jasondorjeshort.dystopo.horizon.LookDown
 import io.github.jasondorjeshort.dystopo.horizon.NameLevel
+import io.github.jasondorjeshort.dystopo.horizon.PanoramaReach
 import io.github.jasondorjeshort.dystopo.horizon.PanoramaText
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.SkyNames
@@ -45,12 +49,18 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  *
  * T430 (ADR 0077 decision 3): the names are read by the Horizon view's rule (`HorizonData.readPeaksAt` with the resolver's
  * purpose): on the ground `NAMES`, the online read included (kept as an area named "Seen from the Panorama, ..."), before T430
- * none; at the fix aloft (Flying, or looking down, and 300 m or more above the ground: the Horizon view's test) `NAMES_ALOFT`,
+ * none; aloft (300 m or more above the ground: the Horizon view's test) `NAMES_ALOFT`,
  * no online read. The range and zoom are the Horizon view's ([HorizonData.namesZoom]).
  *
  * T469 (finding 2026-11-29): at a chosen point the skylines are swept under T397's summit rule ([Place.summit],
  * `HorizonPlace.summitRule`, as the Horizon view's): the observer stands on the summit's top or its tag, not on the bilinear
  * ground metres under it, and its own feature is no peak in view (`Viewshed.peaks`). At the fix, none.
+ *
+ * T532 (ADR 0085 stage 2): a place stands at the view location's height ([Place.altM], `HorizonUi.altitudeFor`, the Horizon
+ * view's own). From 300 m above the ground it is read and swept as the Horizon view aloft is (200 km over
+ * `Horizon.windowsAloft`, the names to 120 km), whatever the view range. The rules are `PanoramaReach`'s: when it is swept
+ * again, the steps, and the time cap: the near land (60 km) is drawn when the far window is not read
+ * [PanoramaReach.CAP_MS] after the start ([Place.capped], the place line saying so), the far land when its read ends.
  */
 object PanoramaData {
     /** Two requests within this of each other (metres) are the same place. */
@@ -81,7 +91,20 @@ object PanoramaData {
      * network (T340: the merged read's [answered]), the skylines by step, the peaks. T469: [summit] the chosen point's
      * summit rule its skylines stand under (null at the fix); a place answers only a request under the same rule.
      */
-    class Place(val lat: Double, val lon: Double, val rangeM: Double, val isFix: Boolean, val summit: SummitRule? = null) {
+    class Place(val lat: Double, val lon: Double, val rangeM: Double, val isFix: Boolean, val summit: SummitRule? = null, val altM: Double? = null) {
+        /** T532: the eye's height above the ground, metres, and whether it is aloft (both once the ground is read). */
+        @Volatile var heightM: Double = Viewshed.EYE_HEIGHT_M
+        @Volatile var aloft = false
+        /** T532: how far the land is swept, metres: the view range on the ground, aloft 200 km, or 60 km while [capped]. */
+        @Volatile var landM = rangeM
+        /** T532: aloft with the near land alone, the far window still being read ([PanoramaReach.CAP_MS]); [capMs] when it bit, ms after the start. */
+        @Volatile var capped = false
+        @Volatile var capMs: Long? = null
+        /** T532: each window aloft as read: its zoom, side in cells and ms (`GET /panorama` `work.height.windows`). */
+        val windowMs = java.util.concurrent.CopyOnWriteArrayList<Triple<Int, Int, Long>>()
+        /** T532: how far the names are read, metres (the Horizon view's rule, `HorizonData.namesRangeM`). */
+        val namesM: Double get() = if (aloft) LookDown.NAMES_M else rangeM
+
         val createdMs = SystemClock.elapsedRealtime()
         @Volatile var usedMs = createdMs
         @Volatile var terrain: Terrain? = null
@@ -128,19 +151,22 @@ object PanoramaData {
         /** The finest skyline swept so far, or null. */
         val finest: LayeredSkyline? get() = skylines.keys.minOrNull()?.let { skylines[it] }
 
-        fun same(lat: Double, lon: Double, rangeM: Double, summit: SummitRule? = null): Boolean =
-            rangeM == this.rangeM && summit == this.summit && TrackStats.distanceM(this.lat, this.lon, lat, lon) <= SAME_PLACE_M
+        fun same(lat: Double, lon: Double, rangeM: Double, summit: SummitRule? = null, altM: Double? = null): Boolean =
+            rangeM == this.rangeM && summit == this.summit && PanoramaReach.sameHeight(this.altM, altM, heightM, exact = true) && TrackStats.distanceM(this.lat, this.lon, lat, lon) <= SAME_PLACE_M
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "lat" to lat, "lon" to lon, "rangeKm" to rangeM / 1000, "fix" to isFix, "reason" to reason,
             // T469: the observer's ground as the Horizon view's `horizon.observer` reports it (`groundM`, `chosenBy`, ...).
             "observer" to finest?.outer?.let { it.observer.json() + ("summitRule" to (summit != null)) },
+            // T532: the height it stands at and how far its land and names reach.
+            "height" to linkedMapOf("altM" to altM, "aboveGroundM" to Math.round(heightM * 10) / 10.0, "aloft" to aloft, "landKm" to landM / 1000, "namesKm" to namesM / 1000, "capped" to capped, "capMs" to capMs, "capAtMs" to PanoramaReach.CAP_MS,
+                "windows" to windowMs.map { (z, side, ms) -> linkedMapOf("zoom" to z, "side" to side, "ms" to ms) }),
             "terrain" to (linkedMapOf<String, Any?>("ms" to terrainMs, "tiles" to tilesRead, "bytes" to bytesRead, "network" to (answered?.online == true), "demPacks" to demPacks,
                 "layers" to terrain?.layers?.map { l -> linkedMapOf("zoom" to l.window.zoom, "width" to l.window.width, "height" to l.window.height) }) + (answered?.json() ?: emptyMap()) + (if (terrain == null) mapOf("text" to null) else emptyMap())), // T340: no terrain horizon, no source named
             "sweeps" to sweeps.map { s -> linkedMapOf("stepDeg" to s.stepDeg, "samples" to s.samples, "ms" to s.ms, "atMs" to s.atMs) },
             "pending" to pending.sorted(),
             "peaks" to linkedMapOf("tiles" to peakTiles, "maps" to peakMaps, "read" to found?.size, "candidates" to peaks?.candidates?.size, "testedOnStepDeg" to peaksStep, "ms" to peaks?.ms,
-                "purpose" to namesPurpose?.word, "rangeM" to Math.round(rangeM), "zoom" to namesZoom, "online" to peakOnline?.json()), // T430
+                "purpose" to namesPurpose?.word, "rangeM" to Math.round(namesM), "zoom" to namesZoom, "online" to peakOnline?.json()), // T430
             "names" to names?.let { n -> linkedMapOf("level" to n.inputs.level.key, "names" to n.layout.names.size, "considered" to n.layout.considered, "ms" to n.layout.ms, "carried" to (carried != null)) },
         )
     }
@@ -205,21 +231,44 @@ object PanoramaData {
     /**
      * The place at ([lat], [lon]) to [rangeM] ([isFix]: the view stands at the phone's fix), its missing [steps] queued in
      * order (the coarse first). Main thread; never blocks. A place of another range is dropped (the setting changed).
-     * T469: [summit] a chosen point's rule (`HorizonPlace.summitRule(point)`); ignored at the fix.
+     * T469: [summit] a chosen point's rule (`HorizonPlace.summitRule(point)`); ignored at the fix. T532: [altM] the altitude
+     * the views stand at (`HorizonUi.altitudeFor`; null: on the ground at eye height).
      */
-    fun request(lat: Double, lon: Double, rangeM: Double, steps: List<Double>, isFix: Boolean, summit: SummitRule? = null): Place {
+    fun request(lat: Double, lon: Double, rangeM: Double, steps: List<Double>, isFix: Boolean, summit: SummitRule? = null, altM: Double? = null): Place {
         places.removeAll { it.rangeM != rangeM }
         val now = TerrainRead.epoch()
         places.removeAll { it.stale(now) } // T340
-        if (isFix) return requestFix(lat, lon, rangeM, steps)
-        val p = places.firstOrNull { it.same(lat, lon, rangeM, summit) } ?: add(Place(lat, lon, rangeM, isFix, summit))
+        if (isFix) {
+            chosen = null
+            return requestFix(lat, lon, rangeM, steps, altM)
+        }
+        val p = places.firstOrNull { it.same(lat, lon, rangeM, summit, altM) } ?: add(Place(lat, lon, rangeM, isFix, summit, altM))
         p.usedMs = SystemClock.elapsedRealtime()
+        chosen = p
         queue(p, steps)
         return p
     }
 
-    private fun queue(p: Place, steps: List<Double>) {
-        for (s in steps) if (!p.skylines.containsKey(s) && p.pending.add(s)) worker.execute { work(p, s) }
+    /** T532: the chosen point's place asked for last, null while the views stand at the fix. */
+    @Volatile private var chosen: Place? = null
+
+    /**
+     * T532: whether [p], a chosen point's, is asked for no more. Its read then ends at the next online tile and its sweeps do
+     * not start: a cold read takes up to minutes, and the next place (the same point at another height) would wait for it.
+     */
+    private fun left(p: Place): Boolean = !p.isFix && chosen !== p
+
+    /** T532: how many places were left before they were drawn (`GET /panorama` `pacing.left`). */
+    val leftPlaces = AtomicLong()
+
+    /** T532: drops [p], left before it was drawn: asked for again, it is made anew. */
+    private fun drop(p: Place) {
+        if (places.remove(p)) leftPlaces.incrementAndGet()
+    }
+
+    /** T532: [behind] the place is drawn only once complete (another stands in), so at an altitude its coarse step is skipped. */
+    private fun queue(p: Place, steps: List<Double>, behind: Boolean = false) {
+        for (s in if (p.altM == null) steps else PanoramaReach.steps(steps, behind, p.skylines.keys)) if (!p.skylines.containsKey(s) && p.pending.add(s)) worker.execute { work(p, s) }
     }
 
     /** Adds [n], dropping the least used beyond [KEEP] (a chosen point's before the fix's), never [n] nor the place drawn. */
@@ -247,50 +296,55 @@ object PanoramaData {
     val standIns = AtomicLong()
 
     /** T415: the distance the place drawn answers within, metres. */
-    fun thresholdM(p: Place?): Double = SweepPacing.moveThresholdM(p?.finest?.outer?.let { SweepPacing.nearestRidgeM(it.distanceM) })
+    fun thresholdM(p: Place?): Double = PanoramaReach.moveThresholdM(p?.heightM?.takeIf { p.aloft }, p?.finest?.outer?.let { SweepPacing.nearestRidgeM(it.distanceM) })
 
     /** T415: whether the activity is Flying (the interval's floor and the stand-in's reach). */
     private fun flying(): Boolean = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.activity() == io.github.jasondorjeshort.dystopo.model.Activity.AIR
 
     /** T415: the least time between two fix places, ms. */
-    fun intervalMs(): Long = SweepPacing.intervalMs(lastFixMs, flying())
+    fun intervalMs(): Long = PanoramaReach.intervalMs(lastFixMs, flying(), shownFix?.takeIf { it.aloft }?.heightM)
 
     /** T415: complete: read and swept at every step queued, its peaks tested (or no terrain, with its reason). */
     private fun complete(p: Place): Boolean = p.pending.isEmpty() && (p.reason != null || (p.finest != null && p.peaks != null))
+
+    /** T532: whether [p] takes over from [shown] ([PanoramaReach.replaces]: the near land alone never replaces the whole). */
+    private fun replaces(p: Place, shown: Place): Boolean = PanoramaReach.replaces(complete(p), p.capped, shown.capped)
 
     /**
      * T415: the fix's place: the newest one made for the fix when it answers (within [thresholdM] of the place drawn), else a
      * new one once [intervalMs] has passed since the last. Answers the place drawn ([shownFix]) until the newest is complete.
      */
-    private fun requestFix(lat: Double, lon: Double, rangeM: Double, steps: List<Double>): Place {
+    private fun requestFix(lat: Double, lon: Double, rangeM: Double, steps: List<Double>, altM: Double?): Place {
         val t = SystemClock.elapsedRealtime()
         var shown = shownFix?.takeIf { it.rangeM == rangeM && places.contains(it) }
         if (shown == null) shownFix = null
         // A stand-in used lately and near (5 km; 50 km while Flying, as the Horizon view's): a view opened again far off starts afresh.
-        if (shown != null && (t - shown.usedMs > SweepPacing.STAND_IN_MAX_AGE_MS || TrackStats.distanceM(shown.lat, shown.lon, lat, lon) > SweepPacing.standInMaxM(flying()))) {
+        // T532: one from the ground never stands in for one at an altitude, nor the other way.
+        if (shown != null && ((shown.altM == null) != (altM == null) || t - shown.usedMs > SweepPacing.STAND_IN_MAX_AGE_MS || TrackStats.distanceM(shown.lat, shown.lon, lat, lon) > SweepPacing.standInMaxM(flying()))) {
             shown = null
             shownFix = null
         }
-        var newest = places.filter { it.isFix && it.rangeM == rangeM }.maxByOrNull { it.createdMs }
+        var newest = places.filter { it.isFix && it.rangeM == rangeM && (it.altM == null) == (altM == null) }.maxByOrNull { it.createdMs }
         val threshold = maxOf(SAME_PLACE_M, thresholdM(newest?.takeIf { it.finest != null } ?: shown))
         // One place at a time: while the next is read and swept no other is made; once it is drawn, the next is made at the
         // position the fix has then (the latest wins), past the distance and the interval.
         val busy = newest != null && newest !== shown && !complete(newest)
-        if (newest == null || (!busy && TrackStats.distanceM(newest.lat, newest.lon, lat, lon) > threshold)) {
+        // T532: a climb past the height band (LookDown.sameHeight) sweeps again too.
+        if (newest == null || (!busy && (TrackStats.distanceM(newest.lat, newest.lon, lat, lon) > threshold || !PanoramaReach.sameHeight(newest.altM, altM, newest.heightM, exact = false)))) {
             if (shown == null || SweepPacing.waitMs(t, lastFixAtMs, intervalMs()) == 0L) {
-                newest = add(Place(lat, lon, rangeM, true).also { it.carried = shown?.names?.layout?.state }) // T514: the names carried while at the fix
+                newest = add(Place(lat, lon, rangeM, true, altM = altM).also { it.carried = shown?.names?.layout?.state }) // T514: the names carried while at the fix
                 lastFixAtMs = t
                 fixPlaces.incrementAndGet()
             } else held.incrementAndGet()
         }
         val target = newest!!
-        queue(target, steps)
-        if (shown == null || target === shown || complete(target)) target.usedMs = t // the place drawn is the one used last (`kept`'s first)
+        queue(target, steps, behind = shown != null && target !== shown)
+        if (shown == null || target === shown || replaces(target, shown)) target.usedMs = t // the place drawn is the one used last (`kept`'s first)
         if (shown == null || target === shown) {
             shownFix = target // the first place after opening draws as it comes, coarse first
             return target
         }
-        if (complete(target)) {
+        if (replaces(target, shown)) {
             lastFixMs = target.sweeps.maxOfOrNull { it.atMs } // made to complete, ms: the next interval adapts to it
             shownFix = target
             return target
@@ -306,44 +360,43 @@ object PanoramaData {
     fun pacingJson(): Map<String, Any?> = linkedMapOf(
         "fixPlaces" to fixPlaces.get(), "held" to held.get(), "standIns" to standIns.get(), "lastPlaceMs" to lastFixMs,
         "intervalMs" to intervalMs(), "thresholdM" to Math.round(maxOf(SAME_PLACE_M, thresholdM(shownFix))), "sweepsRun" to sweepsRun.get(),
-        "kept" to places.size,
+        "kept" to places.size, "capped" to cappedPlaces.get(), "capMs" to PanoramaReach.CAP_MS, "farHold" to farHold, "left" to leftPlaces.get(), // T532
     )
 
     private fun work(p: Place, step: Double) {
         try {
             if (!places.contains(p)) return
+            if (p.skylines.isEmpty() && left(p)) return drop(p)
             if (p.terrain == null && p.reason == null) readTerrain(p)
             val terrain = p.terrain ?: return
             val t0 = SystemClock.elapsedRealtime()
             // T469; T546 (ADR 0087 item 2): with the water on, the view range's sweep keeps the record of the visible ground at
             // 0.5 and 1 degree.
-            val sky = LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.rangeM), step, Viewshed.EYE_HEIGHT_M, p.summit, record = keepsRecord(step))
+            val sky = sweepAt(p, terrain, step, keepsRecord(step))
             sweepsRun.incrementAndGet()
             p.skylines[step] = sky
             p.sweeps += Sweep(step, sky.profiles.sumOf { it.samples }, SystemClock.elapsedRealtime() - t0, SystemClock.elapsedRealtime() - p.createdMs)
             val finestStep = p.skylines.keys.min()
-            p.state = Gnss.HorizonState(p.lat, p.lon, p.finest!!.outer, null, p.answered?.text, null, p.terrainMs + (SystemClock.elapsedRealtime() - t0), terrain, p.epoch, p.answered)
+            p.state = stateOf(p, terrain, p.terrainMs + (SystemClock.elapsedRealtime() - t0))
             // The peaks: read once per place and range, tested again on each finer skyline.
             if (p.found == null) {
                 // T430: the Horizon view's rule: the resolver's purpose (an online read on the ground), its zoom for the range.
-                val purpose = io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.names(aloftAt(p, terrain))
-                val zoom = HorizonData.namesZoom(p.lat, p.rangeM)
+                val purpose = io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.names(p.aloft)
+                val zoom = HorizonData.namesZoom(p.lat, p.namesM)
                 p.namesPurpose = purpose
                 p.namesZoom = zoom
-                val read = HorizonData.readPeaksAt(p.lat, p.lon, p.rangeM, zoom, purpose, view = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.View.PANORAMA)
+                val read = HorizonData.readPeaksAt(p.lat, p.lon, p.namesM, zoom, purpose, view = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.View.PANORAMA)
                 p.peakTiles = read.tiles
                 p.peakMaps = read.maps
                 p.peakKinds = read.kinds
                 p.peakOnline = read.online
-                p.foundTowns = HorizonData.readTownsAt(p.lat, p.lon, p.rangeM, zoom) // T419
+                p.foundTowns = HorizonData.readTownsAt(p.lat, p.lon, p.namesM, zoom) // T419
                 p.found = read.found
             }
-            if (p.peaksStep == null || finestStep < p.peaksStep!!) {
-                p.peaks = HorizonData.peaksOn(p.state!!, terrain, p.finest!!.outer, p.found.orEmpty(), p.peakTiles, maps = p.peakMaps, kinds = p.peakKinds, towns = p.foundTowns)
-                    .let { pk -> if (p.peakOnline == null) pk else pk.withOnline(p.peakOnline) }
-                p.peaksStep = finestStep
-            }
+            if (p.peaksStep == null || finestStep < p.peaksStep!!) testPeaks(p, terrain, finestStep)
             if (io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on) workWater(p) // T546: after the names read, on the finest record
+        } catch (e: java.util.concurrent.CancellationException) {
+            drop(p)
         } catch (e: Exception) {
             android.util.Log.w("Dystopo", "panorama sweep failed", e)
             if (p.terrain == null) p.reason = "${GnssText.NO_TERRAIN_ERROR} (${e.javaClass.simpleName})" // T340: the Horizon view's sentences
@@ -354,10 +407,136 @@ object PanoramaData {
         }
     }
 
+    /** The skylines of [p] at [step] over [terrain], from its height above the ground to its land's reach (T532). */
+    private fun sweepAt(p: Place, terrain: Terrain, step: Double, record: Boolean): LayeredSkyline =
+        // Aloft no summit rule, as the Horizon view's (`Gnss.sweep`): the eye stands at the altitude over the bilinear ground.
+        LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.landM), step, p.heightM, p.summit.takeIf { !p.aloft }, record = record)
+
+    private fun stateOf(p: Place, terrain: Terrain, ms: Long) =
+        Gnss.HorizonState(p.lat, p.lon, p.finest!!.outer, null, p.answered?.text, null, ms, terrain, p.epoch, p.answered, p.summit, p.altM, p.aloft)
+
+    /** [p]'s names tested on its finest skyline, at [step]. */
+    private fun testPeaks(p: Place, terrain: Terrain, step: Double) {
+        p.peaks = HorizonData.peaksOn(p.state!!, terrain, p.finest!!.outer, p.found.orEmpty(), p.peakTiles, maps = p.peakMaps, kinds = p.peakKinds, towns = p.foundTowns)
+            .let { pk -> if (p.peakOnline == null) pk else pk.withOnline(p.peakOnline) }
+        p.peaksStep = step
+    }
+
+    // ---- T532: the land aloft and its time cap ----
+
+    /** T532: reads the far windows, one place at a time, so the sweeps go on meanwhile. */
+    private val farReader = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-panorama-far").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
+
+    /** T532, debug (`POST /panorama?farHold=1`): the far window waits unread, so the cap bites and its line can be shown. */
+    @Volatile var farHold = false
+
+    /** T532: how far [p]'s land is drawn while that is short of the reach aloft (the place line says it), else null. */
+    fun landShortM(p: Place?): Double? = p?.takeIf { it.aloft && it.landM < LookDown.RANGE_M }?.landM
+
+    /** T532: how often the cap bit since the app started (`GET /panorama` `pacing.capped`). */
+    val cappedPlaces = AtomicLong()
+
+    /**
+     * T532: [p]'s terrain from the air through [r]: the ground under it first; at 300 m or more above it the near windows,
+     * then the far one within [PanoramaReach.CAP_MS] of the place's start. Answers whether the place is aloft (else the caller reads the ground's
+     * plan), and whether the far read goes on after this returns (it then closes [r]).
+     */
+    private fun readAloft(p: Place, r: TerrainRead): Pair<Boolean, Boolean> {
+        val alt = p.altM ?: return false to false
+        val zoom = r.pointZoom(p.lat, p.lon, io.github.jasondorjeshort.dystopo.tiles.ShadeTiles.POINT_ZOOM) ?: return false to false
+        val grids = HashMap<MercatorWindow, ElevationGrid>()
+        val read = { w: MercatorWindow ->
+            grids.getOrPut(w) {
+                val t0 = SystemClock.elapsedRealtime()
+                r.read(w).also { p.windowMs += Triple(w.zoom, w.width, SystemClock.elapsedRealtime() - t0) }
+            }
+        }
+        val near = PanoramaReach.nearWindows(p.lat, p.lon, zoom)
+        val ground = Terrain.read(listOf(near[0].first to Double.POSITIVE_INFINITY), read).elevationAt(p.lat, p.lon)
+        if (ground.isNaN()) return false to false
+        val height = LookDown.heightAboveGround(alt, ground)
+        if (!LookDown.aloft(height)) return false to false
+        val nearLand = Terrain.read(near, read)
+        fun take(t: Terrain, landM: Double) {
+            p.heightM = height
+            p.aloft = true
+            p.landM = landM
+            noteRead(p, r)
+            p.terrain = t
+        }
+        noteRead(p, r) // before the far read counts on the same tally from its own thread
+        val far = java.util.concurrent.CompletableFuture.supplyAsync({
+            while (farHold && places.contains(p)) Thread.sleep(100)
+            if (places.contains(p)) Terrain.read(PanoramaReach.windows(p.lat, p.lon, zoom), read) else null
+        }, farReader)
+        val left = PanoramaReach.farWaitMs(SystemClock.elapsedRealtime() - p.createdMs)
+        val whole = try {
+            far.get(left, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            p.capped = true
+            p.capMs = SystemClock.elapsedRealtime() - p.createdMs
+            cappedPlaces.incrementAndGet()
+            p.heightM = height
+            p.aloft = true
+            p.landM = PanoramaReach.NEAR_LAND_M
+            p.terrain = nearLand
+            far.whenComplete { t, e2 ->
+                if (e2?.cause is java.util.concurrent.CancellationException) drop(p) else if (e2 != null) android.util.Log.w("Dystopo", "panorama far land failed", e2)
+                if (t != null) noteRead(p, r)
+                r.close()
+                if (t != null) worker.execute { extend(p, t) }
+            }
+            return true to true
+        } catch (e: java.util.concurrent.ExecutionException) {
+            (e.cause as? java.util.concurrent.CancellationException)?.let { throw it }
+            android.util.Log.w("Dystopo", "panorama far land failed", e)
+            null // the near land stands, its line saying how far
+        }
+        take(whole ?: nearLand, if (whole != null) LookDown.RANGE_M else PanoramaReach.NEAR_LAND_M)
+        return true to false
+    }
+
+    /** T532: [p]'s far land has been read ([t]): its skylines swept again to the whole reach, its names tested on them (on the worker). */
+    private fun extend(p: Place, t: Terrain) {
+        try {
+            if (!places.contains(p)) return
+            val t0 = SystemClock.elapsedRealtime()
+            val steps = p.skylines.keys.sorted()
+            p.landM = LookDown.RANGE_M
+            p.terrain = t
+            for (s in steps) {
+                val at = SystemClock.elapsedRealtime()
+                val sky = sweepAt(p, t, s, keepsRecord(s))
+                sweepsRun.incrementAndGet()
+                p.skylines[s] = sky
+                p.sweeps += Sweep(s, sky.profiles.sumOf { it.samples }, SystemClock.elapsedRealtime() - at, SystemClock.elapsedRealtime() - p.createdMs)
+            }
+            if (steps.isNotEmpty()) {
+                p.state = stateOf(p, t, SystemClock.elapsedRealtime() - t0)
+                if (p.found != null) testPeaks(p, t, steps.first())
+            }
+            if (io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on) workWater(p)
+        } catch (e: Exception) {
+            android.util.Log.w("Dystopo", "panorama far land failed", e)
+        } finally {
+            p.capped = false
+            main.post { revision++ }
+        }
+    }
+
+    /** What [r] has read so far, noted on [p]. */
+    private fun noteRead(p: Place, r: TerrainRead) {
+        val a = r.answered()
+        p.answered = a
+        p.tilesRead = r.tilesRead
+        p.bytesRead = r.bytesRead
+        p.demPacks = a.maps
+    }
+
     // ---- T546: water (ADR 0087) ----
 
     /** T546: the finest step that keeps the record (ADR 0087 item 2: 0.5 degree, the 1 degree one standing in until it lands). */
-    const val RECORD_MIN_STEP_DEG = 0.5
+    const val RECORD_MIN_STEP_DEG = PanoramaReach.RECORD_MIN_STEP_DEG
 
     /** T546: whether a sweep at [step] keeps the record: the water on, and the step [RECORD_MIN_STEP_DEG] or coarser. */
     private fun keepsRecord(step: Double): Boolean = io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on && step >= RECORD_MIN_STEP_DEG
@@ -397,7 +576,7 @@ object PanoramaData {
     private fun resweep(p: Place): io.github.jasondorjeshort.dystopo.dem.GroundRecord? {
         val terrain = p.terrain ?: return null
         val step = p.skylines.keys.filter { it >= RECORD_MIN_STEP_DEG }.minOrNull() ?: return null
-        val sky = LayeredSkyline.sweep(terrain, p.lat, p.lon, LayeredSkyline.ranges(p.rangeM), step, Viewshed.EYE_HEIGHT_M, p.summit, record = true)
+        val sky = sweepAt(p, terrain, step, record = true)
         sweepsRun.incrementAndGet()
         p.skylines[step] = sky
         return sky.ground
@@ -413,7 +592,8 @@ object PanoramaData {
             p.water?.let { if (it.record === rec && it.landCover == all) return }
             p.waterAsked = rec to all
             val purpose = p.namesPurpose ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.NAMES
-            p.water = sw.compute(rec, p.lat, p.rangeM, p.namesZoom ?: HorizonData.namesZoom(p.lat, p.rangeM), purpose, aloft = purpose == io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.NAMES_ALOFT)
+            val land = p.landM // T532: aloft to the land's reach at its own zoom, as the Horizon view's water (`HorizonData.waterFor`)
+            p.water = sw.compute(rec, p.lat, land, if (p.aloft) HorizonData.namesZoom(p.lat, land) else p.namesZoom ?: HorizonData.namesZoom(p.lat, p.rangeM), purpose, aloft = purpose == io.github.jasondorjeshort.dystopo.packs.Holdings.Purpose.NAMES_ALOFT)
         } catch (e: Exception) {
             android.util.Log.w("Dystopo", "panorama water failed", e)
         } finally {
@@ -436,18 +616,6 @@ object PanoramaData {
         main.postDelayed(check, WATCH_MS)
     }
 
-    /**
-     * T430: whether the fix's place [p] stands aloft by the Horizon view's test (`HorizonUi.altitudeFor`: Flying or looking
-     * down, the fix's altitude; `LookDown.aloft`: 300 m or more above the ground here). A chosen point never is.
-     */
-    fun aloftAt(p: Place, terrain: Terrain): Boolean {
-        if (!p.isFix) return false
-        val ui = io.github.jasondorjeshort.dystopo.app.horizon.HorizonUi
-        val alt = runCatching { ui.altitudeFor(null, Gnss.position(), ui.lookingDown()) }.getOrNull() ?: return false
-        val ground = terrain.elevationAt(p.lat, p.lon)
-        return !ground.isNaN() && io.github.jasondorjeshort.dystopo.horizon.LookDown.aloft(io.github.jasondorjeshort.dystopo.horizon.LookDown.heightAboveGround(alt, ground))
-    }
-
     /** T340: how often a place read with no network looks for it, ms. */
     const val WATCH_MS = 2_000L
 
@@ -459,21 +627,24 @@ object PanoramaData {
     private fun readTerrain(p: Place) {
         val t0 = SystemClock.elapsedRealtime()
         terrainReads.incrementAndGet()
+        val r = TerrainRead.open()
+        r.left = { left(p) }
+        var handedOver = false // T532: the far read goes on and closes it
         try {
-            TerrainRead.open().use { r ->
-                if (r.sources.isEmpty()) {
-                    p.reason = GnssText.NO_TERRAIN
-                    return
-                }
-                val terrain = Viewshed.terrain(Viewshed.plan(p.lat, p.lon, p.rangeM)) { w -> r.read(w) }
-                val a = r.answered()
-                p.answered = a
-                p.tilesRead = r.tilesRead
-                p.bytesRead = r.bytesRead
-                p.demPacks = a.maps
-                if (terrain.elevationAt(p.lat, p.lon).isNaN()) p.reason = GnssText.NO_TERRAIN_HERE else p.terrain = terrain
+            if (r.sources.isEmpty()) {
+                p.reason = GnssText.NO_TERRAIN
+                return
             }
+            val (aloft, goesOn) = readAloft(p, r)
+            handedOver = goesOn
+            if (aloft) return
+            val terrain = Viewshed.terrain(Viewshed.plan(p.lat, p.lon, p.rangeM)) { w -> r.read(w) }
+            noteRead(p, r)
+            val ground = terrain.elevationAt(p.lat, p.lon)
+            if (!ground.isNaN()) p.altM?.let { p.heightM = LookDown.heightAboveGround(it, ground) } // T532: under 300 m, the eye at its height
+            if (ground.isNaN()) p.reason = GnssText.NO_TERRAIN_HERE else p.terrain = terrain
         } finally {
+            if (!handedOver) r.close()
             p.terrainMs = SystemClock.elapsedRealtime() - t0
         }
     }

@@ -7,6 +7,8 @@
 #             which the verifier reports ("behind by N") and reruns with -AllowBehind: nobody rebases a pushed branch
 #             (the harness refuses every force push), the coordinator's --no-ff merge integrates main, and only a
 #             conflict sends the implementer a git merge origin/main and a plain push
+#   step-names (T560, -Steps <names>) each name read against FEATURE_STEPS in the branch's own tools/android-ui.py: an
+#             unknown one fails here, before check
 #   privacy   the branch's commit messages (git log origin/main..origin/task/<Task> --format=%B), and -ReportFile, through
 #             java tools/PrivacyCheck.java scan; any hit fails
 #   data      local.properties and the Rainier packs (rainier-dem, rainier-outdoors) copied from the main checkout into
@@ -20,6 +22,10 @@
 #             -SlotWaitMinutes (60), so at the cap it waits for a slot, and its ceiling grows by that wait
 #   tour      python -I tools/android-check.py --views-file tools/android-tour.txt --server <Server>: views ok, the sheet
 #   ui-<part> python -I tools/android-ui.py <part> for each of -Parts (with --serial, --port, --out and -UiArgs)
+#   release-apk (T560, -Steps) gradlew :androidApp:assembleRelease --no-daemon in the worktree, after check and the boot's
+#             debug build have ended, with the version properties tools\sweep.ps1 gives its own: install-map installs it
+#   steps     (T560, -Steps) python -I tools/android-ui.py features --feature-steps <names> --apk <that APK> on this run's
+#             emulator; every step that ran is listed with its result, and a named one that did not run fails it
 #   sweep     (T296, -SweepThrough <part>) tools\sweep.ps1 from its first part through <part>, in the order the branch's
 #             sweep.ps1 -ListParts prints (never an order written here), -Skip for every later part and for the sweep's
 #             own check (this script's check step is that), -NoBothUnits unless <part> is bothunits, on the brief's AVD
@@ -52,13 +58,15 @@
 # Everything goes to -Out (default <worktree>\out\verify): verify-summary.json (each step's ok, timing, counts, the
 # screenshot paths), verify-summary.txt (the same in lines an agent reads in one go), judge-input.md, logs\<id>.out.log
 # and .err.log per program, tour\, ui\<part>\ and scenario\ with the screenshots. Exit 0 when every step that ran
-# passed, 1 when one failed.
+# passed, 1 when one failed. T560: while the worktree is not there yet, an -Out inside it would make its folder, which
+# git worktree add then refuses: the run's files start in a temporary folder and move to -Out once the worktree step passed.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\verify-task.ps1 -Task T246 -WorktreeRoot C:\...\dystopo-wt `
 #       -Avd dystopo35-T246v -AvdHome E:\dystopo-avd -EmuPort 5570 -Port 8694
 #   ... -DryRun                       # prints every command, runs nothing
 #   ... -Skip boot,tour,stop,guard    # no emulator (a docs-only or tool-only task)
 #   ... -Parts routes,search          # debug-build parts of android-ui.py after the tour
+#   ... -Skip tour -Steps sky-names,sky-water   # T560: the task's own steps of android-ui.py features (ADR 0088)
 #   ... -KeepEmulator                 # leave the emulator for the report's scenario; stop it with the printed command
 #   ... -Only stop,guard              # later: stop it and read the guard; the other steps stay in the summary
 #   ... -SweepThrough a11y            # T296: the sweep through a new part, in sweep order (-SweepArgs "-BasePort 9100")
@@ -97,6 +105,9 @@ param(
     [string]$Owner = '',
     [string[]]$Parts = @(),
     [string[]]$UiArgs = @(),
+    # T560: steps of android-ui.py features (its FEATURE_STEPS), run on the release APK this run builds. ADR 0088. The
+    # variable has another name because $script:steps, the run's own steps, is the same variable as $Steps here.
+    [Alias('Steps')] [string[]]$TaskSteps = @(),
     # The implementer's report as a text file: scanned with the commit messages.
     [string]$ReportFile = '',
     [string]$Out = '',
@@ -141,6 +152,12 @@ if ($mappedRun) {
     if ($Parts.Count) { Write-Output 'verify-task: -Mapped or -SweepParts with -Parts: the sweep runs its parts on its own emulator'; exit 2 }
 }
 $SweepArgs = @($SweepArgs | ForEach-Object { "$_" -split '\s+' } | Where-Object { $_ })
+# T560: the task's own steps. A wide run is a second run (ADR 0088, 5): the sweep has its own emulator and release build.
+$ownSteps = @(Csv $TaskSteps | Select-Object -Unique)
+if ($PSBoundParameters.ContainsKey('TaskSteps') -and -not $ownSteps.Count) { Write-Output 'verify-task: -Steps names no step'; exit 2 }
+foreach ($p in $ownSteps) { if ($p -notmatch '^[a-z0-9-]+$') { Write-Output "verify-task: -Steps names steps of android-ui.py features (got '$p')"; exit 2 } }
+if ($ownSteps.Count -and ($mappedRun -or $SweepThrough)) { Write-Output 'verify-task: -Steps with -SweepThrough, -Mapped or -SweepParts: the sweep runs on its own emulator, so run twice: this command with -Steps alone, then the sweep''s with -Skip check and another -Out'; exit 2 }
+if ($ownSteps.Count -and $Parts -contains 'features') { Write-Output 'verify-task: -Steps with -Parts features: that part runs every step already; drop one of the two (other -Parts go with -Steps)'; exit 2 }
 
 if ($Task -notmatch '^T\d+[a-z]?$') { Write-Output "verify-task: -Task is a task id such as T246 (got '$Task')"; exit 2 }
 foreach ($p in $Parts) { if ($p -notmatch '^[a-z]+$') { Write-Output "verify-task: -Parts names android-ui.py parts (got '$p')"; exit 2 } }
@@ -185,7 +202,7 @@ if ($Scenario) {
     if (-not (Test-Path -LiteralPath $Scenario -PathType Leaf)) { Write-Output "verify-task: no -Scenario file $Scenario"; exit 2 }
     if ($Scenario -notmatch '\.(py|ps1)$') { Write-Output "verify-task: -Scenario is a .py or .ps1 file (got $Scenario)"; exit 2 }
 }
-$stepNames = @('fetch', 'worktree', 'base', 'privacy', 'data', 'check') + @($(if ($mappedRun) { 'map' })) + @('slot', 'boot', 'tour') + @($Parts | ForEach-Object { "ui-$_" }) +
+$stepNames = @('fetch', 'worktree') + @($(if ($ownSteps.Count) { 'step-names' })) + @('base', 'privacy', 'data', 'check') + @($(if ($mappedRun) { 'map' })) + @('slot', 'boot', 'tour') + @($Parts | ForEach-Object { "ui-$_" }) + @($(if ($ownSteps.Count) { 'release-apk', 'steps' })) +
     @($(if ($SweepThrough -or $mappedRun) { 'sweep' })) + @($(if ($mappedRun) { 'startup' })) + @($script:checkList | ForEach-Object { "chk-$($_.name)" }) +
     @($(if ($Scenario) { 'scenario' })) + @('stop', 'guard', 'judge-input')
 foreach ($s in $Skip + $Only) { if ($stepNames -notcontains $s) { Write-Output "verify-task: unknown step '$s' (steps: $($stepNames -join ', '))"; exit 2 } }
@@ -196,7 +213,7 @@ $sweepWhy = if ($SweepThrough) { '-SweepThrough' } else { '-Mapped/-SweepParts' 
 if ($SweepThrough -or $mappedRun) { foreach ($n in @('boot', 'tour', 'stop')) { if ($Skip -notcontains $n) { $Skip += $n; $autoSkipped[$n] = "${sweepWhy}: the sweep boots, tours and stops its own emulator" } } }
 # T401: a mapped sweep asks for the emulator's arguments only when its set holds a device part (the sweep step says so);
 # T454: so does -SweepThrough, whose range may boot none (through roads-fitness, say).
-$deviceSteps = @('boot', 'tour', 'stop') + @($Parts | ForEach-Object { "ui-$_" })
+$deviceSteps = @('boot', 'tour', 'stop') + @($Parts | ForEach-Object { "ui-$_" }) + @($(if ($ownSteps.Count) { 'steps' }))
 function Selected([string]$name) { (-not $Only.Count -or $Only -contains $name) -and $Skip -notcontains $name }
 # T375: stop runs only after a boot (or by -Only stop), so a run with -Skip boot,tour (verifier.md's no-emulator line) needs
 # no emulator arguments; before, it exited 2 asking for them.
@@ -256,6 +273,15 @@ function Write-JudgeInput([string]$summaryFile, [string]$dest) {
         $L.Add("``$($first.name)``: $($first.error)")
         foreach ($w in @('out', 'err')) { Block (Join-Path $dir "logs\$($first.name).$w.log") 40 }
     } else { $L.Add('none: every step that ran passed') }
+
+    $os = $byName['steps'] # T560
+    if ($os) {
+        $L.Add(''); $L.Add("## The task's own steps (android-ui.py features; $($os.status))"); $L.Add('')
+        $L.Add("named: $(@($os.named) -join ', ')")
+        foreach ($m in @($os.missing | Where-Object { $_ })) { $L.Add("- ``$m``: DID NOT RUN") }
+        foreach ($r in @($os.ran | Where-Object { $_ })) { $L.Add("- ``$($r.name)``: $(if ($r.ok -ne $true) { 'red' } elseif ($r.skipped) { "SKIPPED ($($r.skipped))" } else { 'ok' }); $($r.seconds) s$(if (@($os.named) -contains $r.name) { '; named' })$(if ($r.error) { "; $($r.error)" })") }
+        if (-not @($os.ran | Where-Object { $_ }).Count) { $L.Add('(no step is known to have run)') }
+    }
 
     $sw = $byName['sweep']
     $sweepDir = ''
@@ -371,6 +397,21 @@ if (-not $Fixture) {
     if ("$env:GRADLE_OPTS" -notmatch 'org\.gradle\.jvmargs=') { $env:GRADLE_OPTS = ("$env:GRADLE_OPTS -Dorg.gradle.jvmargs=-Xmx5g").Trim() }
     if ("$env:GRADLE_OPTS" -notmatch 'kotlin\.compiler\.execution\.strategy=') { $env:GRADLE_OPTS = ("$env:GRADLE_OPTS -Dkotlin.compiler.execution.strategy=in-process").Trim() }
 }
+# T560: an -Out inside a worktree that is not there yet waits in a temporary folder (Move-Stage, after the worktree step).
+$finalOut = ''
+if (-not $DryRun -and -not $Fixture -and -not (Test-Path (Join-Path $wt '.git')) -and "$Out\".StartsWith("$wt\", [StringComparison]::OrdinalIgnoreCase)) {
+    $finalOut = $Out
+    $Out = Join-Path ([IO.Path]::GetTempPath()) "dystopo-verify-$Task-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+    Say "until the worktree is there, this run's files are in $Out"
+}
+function Move-Stage {
+    if (-not $script:finalOut) { return }
+    $from = $script:Out
+    New-Item -ItemType Directory -Force $script:finalOut | Out-Null
+    Get-ChildItem -Force -LiteralPath $from | Copy-Item -Destination $script:finalOut -Recurse -Force
+    $script:Out = $script:finalOut; $script:logs = Join-Path $script:Out 'logs'; $script:finalOut = ''
+    Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue
+}
 $logs = Join-Path $Out 'logs'
 if (-not $DryRun) { New-Item -ItemType Directory -Force $logs | Out-Null }
 
@@ -421,6 +462,19 @@ function Query([string]$key, [string]$exe, [string[]]$argv) {
     $null = Invoke-Program "q-$key" $exe $argv $main 120
     if ($DryRun) { return '' }
     Log-Text "q-$key"
+}
+
+# T296: a program run to completion with its output read back, also in a dry run (only for read-only queries such as
+# sweep.ps1 -ListParts); at the ceiling its process tree is killed by its PID.
+function Read-Program([string]$exe, [string[]]$argv, [string]$cwd, [int]$timeoutS) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe; $psi.Arguments = (($argv | ForEach-Object { Quote $_ }) -join ' '); $psi.WorkingDirectory = $cwd
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $outTask = $p.StandardOutput.ReadToEndAsync(); $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($timeoutS * 1000)) { $null = Stop-Tree $p.Id; return @{ code = -1; out = ''; err = "timed out at $timeoutS s" } }
+    $p.WaitForExit()
+    @{ code = $p.ExitCode; out = $outTask.Result; err = $errTask.Result }
 }
 
 # --- the summary ---------------------------------------------------------------------------------------------------
@@ -527,7 +581,26 @@ Run-Step 'worktree' {
     }
     $c = Invoke-Program 'worktree' 'git' (GitArgs @('worktree', 'add', '--detach', $wt, $remoteRef)) $main 600
     if ($c -ne 0) { Fail "git worktree add exit ${c}: $(Log-Tail 'worktree')" }
+    if (-not $DryRun) { Move-Stage }
     @{ path = $wt; reused = $false }
+}
+
+# T560: -Steps against the branch's own list, read from its tools/android-ui.py (never written here), before the hour of
+# check. A branch older than android-ui.py's own refusal skips a misspelt name without a word, so it is asked here too.
+if ($ownSteps.Count) {
+    Run-Step 'step-names' {
+        $root = if ($Fixture) { $here } else { $wt }
+        $ui = Join-Path $root 'tools\android-ui.py'
+        if ($DryRun -and -not (Test-Path -LiteralPath $ui)) { Put "  read the step names of $ui once the worktree is there"; return @{} }
+        $code = 'import importlib.util as u,json,sys; s=u.spec_from_file_location(''ui'',sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); print(json.dumps(list(m.feature_half(''all''))))'
+        $o = Read-Program 'python' @('-I', '-B', '-c', $code, $ui) $root 120
+        $known = $null
+        try { $list = $o.out | ConvertFrom-Json; $known = @($list | ForEach-Object { "$_" }) } catch { }
+        if ($o.code -ne 0 -or -not $known) { Fail "no step names read from $ui (exit $($o.code)): $((("$($o.out) $($o.err)") -replace '\s+', ' ').Trim())" }
+        $bad = @($ownSteps | Where-Object { $known -cnotcontains $_ })
+        if ($bad.Count) { Fail "-Steps names no step of android-ui.py features: $($bad -join ', ') (its steps: $($known -join ', '))" }
+        @{ named = $ownSteps; note = "$($ownSteps -join ', '): in the branch's $($known.Count) steps" }
+    }
 }
 
 Run-Step 'base' {
@@ -622,19 +695,6 @@ Run-Step 'check' {
         Fail "gradlew check exit ${c}: $(if ($what) { $what } else { Log-Tail 'check' }) ($($f.note))"
     }
     $f
-}
-
-# T296: a program run to completion with its output read back, also in a dry run (only for read-only queries such as
-# sweep.ps1 -ListParts); at the ceiling its process tree is killed by its PID.
-function Read-Program([string]$exe, [string[]]$argv, [string]$cwd, [int]$timeoutS) {
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $exe; $psi.Arguments = (($argv | ForEach-Object { Quote $_ }) -join ' '); $psi.WorkingDirectory = $cwd
-    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $outTask = $p.StandardOutput.ReadToEndAsync(); $errTask = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit($timeoutS * 1000)) { $null = Stop-Tree $p.Id; return @{ code = -1; out = ''; err = "timed out at $timeoutS s" } }
-    $p.WaitForExit()
-    @{ code = $p.ExitCode; out = $outTask.Result; err = $errTask.Result }
 }
 
 # T296: the sweep's parts in their run order, from the branch's own tools\sweep.ps1 -ListParts (T292), never written here.
@@ -858,6 +918,80 @@ foreach ($part in $Parts) {
             Fail "android-ui.py $part exit ${c}: $(if ($j -and $j.error) { "$($j.error)".Substring(0, [math]::Min(300, "$($j.error)".Length)) } else { Log-Tail "ui-$part" })"
         }
         $f.note = "ok, $($shots.Count) screenshots"
+        $f
+    }
+}
+
+# T560: the release APK install-map installs, and the task's own steps on this run's emulator. The build starts after check
+# and after the boot's debug build have exited, so no two Gradle runs share the worktree; its version properties are the
+# sweep's (tools\sweep.ps1, Build-Release), so the APK is the one the closing sweep would test. A worktree holds no release
+# key, so it carries the debug key; install-map uninstalls first, so no re-signing is needed.
+function Get-ReleaseApk {
+    $abi = Query 'abi' $adb @('-s', $serial, 'shell', 'getprop', 'ro.product.cpu.abi')
+    $dir = Join-Path $wt 'androidApp\build\outputs\apk\release'
+    if ($DryRun) { return (Join-Path $dir 'androidApp-<abi>-release.apk') }
+    if (-not $abi) { Fail "$serial did not answer its ABI (adb getprop ro.product.cpu.abi)" }
+    $apk = Join-Path $dir "androidApp-$abi-release.apk"
+    if (-not (Test-Path -LiteralPath $apk)) { $apk = Join-Path $dir 'androidApp-universal-release.apk' }
+    if (-not (Test-Path -LiteralPath $apk)) { Fail "no release APK for $abi in $dir" }
+    # With -Skip release-apk a reused worktree can hold an older head's build: Gradle's own record names its version.
+    $built = ''
+    try { $built = "$(@((Get-Content -Raw -LiteralPath (Join-Path $dir 'output-metadata.json') | ConvertFrom-Json).elements)[0].versionName)" } catch { }
+    $want = "$((Query 'describe' 'git' @('-C', $wt, 'describe', '--tags', '--always')) -replace '^v', '')-sweep"
+    if ($built -cne $want) { Fail "the release APK in $dir is $(if ($built) { $built } else { 'of an unread version' }), not this head's ${want}: run without -Skip release-apk" }
+    $apk
+}
+if ($ownSteps.Count) {
+    # A reused -Out: an earlier run's frames would be listed as this one's, also when this run stops before its steps.
+    if ((Selected 'steps') -and -not $DryRun) {
+        Get-ChildItem -LiteralPath (Join-Path $Out 'ui\steps') -Recurse -File -Filter '*.png' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $started } | Remove-Item -Force
+    }
+    Run-Step 'release-apk' {
+        $count = Query 'commitCount' 'git' @('-C', $wt, 'rev-list', '--count', 'HEAD')
+        $desc = (Query 'describe' 'git' @('-C', $wt, 'describe', '--tags', '--always')) -replace '^v', ''
+        if ($DryRun) { $count = '<commit count>'; $desc = '<git describe>' }
+        elseif (-not $count -or -not $desc) { Fail "no version for the release build (git rev-list --count: '$count'; git describe: '$desc')" }
+        $c = Invoke-Program 'release-apk' (Join-Path $wt 'gradlew.bat') @(':androidApp:assembleRelease', "-PdystopoVersion=$desc-sweep", "-PdystopoVersionCode=$count", '--no-daemon', '--console=plain') $wt 2400
+        if ($c -ne 0) { Fail "gradlew :androidApp:assembleRelease exit ${c}: $(Log-Tail 'release-apk')" }
+        $apk = Get-ReleaseApk
+        if ($DryRun) { return @{} }
+        @{ apk = $apk; version = "$desc-sweep"; versionCode = [int]$count; note = "$([IO.Path]::GetFileName($apk)), $desc-sweep ($count)" }
+    }
+    Run-Step 'steps' {
+        $dir = Join-Path $Out 'ui\steps'
+        if (-not $DryRun -and -not $Fixture) { New-Item -ItemType Directory -Force $dir | Out-Null }
+        $apk = Get-ReleaseApk
+        # -UiArgs (--server for a step of the routes half) goes first: argparse keeps the last value, so these flags win.
+        $c = Invoke-Program 'steps' 'python' (@('-I', 'tools/android-ui.py', 'features') + $UiArgs + @('--serial', $serial, '--port', "$Port", '--out', $dir,
+            '--apk', $apk, '--feature-steps', ($ownSteps -join ','))) $wt (900 + 900 * $ownSteps.Count)
+        if ($DryRun) { return @{} }
+        $j = $null
+        try { $j = (Log-Text 'steps') | ConvertFrom-Json } catch { }
+        $shots = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.png' -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object { $_.FullName })
+        foreach ($s in $shots) { $script:screens.Add($s) }
+        $ran = @(if ($j) { foreach ($r in @($j.steps | Where-Object { $_ -and $_.step })) {
+            $row = [ordered]@{ name = "$($r.step)"; ok = ($r.ok -is [bool] -and $r.ok); seconds = $r.s }
+            if ($r.error) { $row.error = "$($r.error)" }
+            if ($r.skipped) { $row.skipped = "$($r.skipped)" } # ok with a skip: the step ran and tested nothing (sync without --server)
+            [pscustomobject]$row
+        } })
+        # install-map and alive run in every such call and count as the task's own (ADR 0088, 6): their absence is a failure too.
+        $missing = @(@('install-map') + $ownSteps + @('alive') | Select-Object -Unique | Where-Object { @($ran | ForEach-Object { $_.name }) -cnotcontains $_ })
+        $red = @($ran | Where-Object { -not $_.ok })
+        $skippedNamed = @($ran | Where-Object { $_.ok -and $_.skipped -and $ownSteps -ccontains $_.name })
+        $f = [ordered]@{ named = $ownSteps; ran = $ran; missing = $missing; partOk = [bool]($j -and $j.ok -is [bool] -and $j.ok); apk = $apk; screenshots = $shots.Count
+            json = (Join-Path $logs 'steps.out.log') }
+        $why = @()
+        if (-not $j) { $why += "no readable result in $($f.json)" }
+        if ($missing.Count) { $why += "did not run: $($missing -join ', ')" }
+        if ($red.Count) { $why += "red: $(@($red | ForEach-Object { "$($_.name)$(if ($_.error) { " ($("$($_.error)".Substring(0, [math]::Min(300, "$($_.error)".Length))))" })" }) -join '; ')" }
+        if ($skippedNamed.Count) { $why += "named but skipped: $(@($skippedNamed | ForEach-Object { "$($_.name) ($($_.skipped))" }) -join ', ')" }
+        if (-not $why.Count -and -not $f.partOk) { $why += "the part's ok is false$(if ($j.error) { ": $($j.error)" })" }
+        if ($c -ne 0 -or $why.Count) {
+            foreach ($k in @($f.Keys)) { $script:steps['steps'][$k] = $f[$k] }
+            Fail "android-ui.py features --feature-steps $($ownSteps -join ',') exit ${c}: $(if ($why.Count) { $why -join '; ' } else { 'every step green' })$(if (-not $j) { ": $(Log-Tail 'steps')" })"
+        }
+        $f.note = "ran $(@($ran | ForEach-Object { "$($_.name) $(if ($_.skipped) { "skipped ($($_.skipped))" } else { 'ok' })" }) -join ', '); $($shots.Count) screenshots"
         $f
     }
 }

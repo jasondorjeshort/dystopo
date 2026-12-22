@@ -115,6 +115,10 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   (the table and the ramp in force: `fade`, `power`, `table` by class `rgb` and `opacity`, `default`). `POST` adds
  *   `water=1|0` (the layer in both views; T548's setting takes it over), `classes=all|water` and `tint=<class|water>:rrggbb[@opacity],fade:<0..1>,power:<x>|reset`
  *   (debug only, no rebuild: e.g. `tint=water:3a78c2@0.9,fade:0.4`).
+ * - T532 (ADR 0085 stage 2, the height): `work.height` (`altM` the altitude it stands at, null on the ground; `aboveGroundM`,
+ *   `aloft`, `landKm` how far the land is swept, `namesKm`, `capped` while the far land is still being read, `capMs` when the
+ *   cap bit, `capAtMs` the cap); `pacing.capped` (how often it bit), `pacing.capMs`, `pacing.farHold`. `wait=` waits for the
+ *   far land. `POST` adds `farHold=1|0`: the far window waits unread, so the cap bites and its line can be shown.
  */
 object PanoramaRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -144,6 +148,7 @@ object PanoramaRoutes {
         }
         fun num(key: String): Double? = q[key]?.let { it.toDoubleOrNull()?.takeIf { v -> v.isFinite() } ?: return null }
         for (k in listOf("bearing", "tilt", "fov", "pinch")) if (q.containsKey(k) && num(k) == null) return bad("$k must be a number")
+        q["farHold"]?.let { v -> PanoramaData.farHold = when (v) { "1" -> true; "0" -> false; else -> return bad("farHold must be 1 or 0") } } // T532
         val bearing = num("bearing")
         val tilt = num("tilt")
         val fov = num("fov")
@@ -380,7 +385,7 @@ object PanoramaRoutes {
                 val pos = HorizonPlace.source(HorizonUi.point, Gnss.position()?.latitude, Gnss.position()?.longitude) ?: return "no position"
                 val s = io.github.jasondorjeshort.dystopo.nav.Sun.position(pos.first, pos.second, PanoramaUi.sunAtMs ?: System.currentTimeMillis())
                 if (PanoramaUi.targets.target?.kind == TargetKind.SUN) PanoramaUi.turnToTarget()
-                else PanoramaUi.apply(PanoramaTargets.SunTapped(io.github.jasondorjeshort.dystopo.app.horizon.HorizonText.sunUp(s.apparentAltitudeDeg)))
+                else PanoramaUi.apply(PanoramaTargets.SunTapped(io.github.jasondorjeshort.dystopo.app.horizon.HorizonText.sunUp(s.apparentAltitudeDeg, PanoramaData.kept.firstOrNull()?.state?.profile?.angleAt(s.azimuthDeg)))) // T533
             }
             TargetKind.FLIGHT -> {
                 val a = io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.view.value.aircraft.firstOrNull { it.hex.equals(name, ignoreCase = true) }
@@ -416,10 +421,10 @@ object PanoramaRoutes {
             val ready = app.map.onMain {
                 val place = PanoramaData.kept.firstOrNull()
                 val s = PanoramaUi.scene
-                HorizonUi.open && HorizonUi.view == SkyView.PANORAMA && place != null && place.pending.isEmpty() &&
+                HorizonUi.open && HorizonUi.view == SkyView.PANORAMA && place != null && place.pending.isEmpty() && (!place.capped || PanoramaData.farHold) && // T532: the far land too, unless it is held
                     place.rangeM == AppSettings.viewRangeKm * 1000.0 && (
                         place.reason != null || // T340: no terrain, its sentence said: nothing more to wait for
-                            s != null && place.skylines.isNotEmpty() && place.peaks != null && PanoramaUi.wanted.all { place.skylines.containsKey(it) } &&
+                            s != null && place.skylines.isNotEmpty() && place.peaks != null && (PanoramaUi.wanted.all { place.skylines.containsKey(it) } || place.altM != null && PanoramaUi.wanted.minOrNull()?.let { place.skylines.containsKey(it) } == true) && // T532: at an altitude the coarse step may be skipped
                             place.finest === place.skylines[place.skylines.keys.min()]
                         )
             }
@@ -439,7 +444,7 @@ object PanoramaRoutes {
         val place = PanoramaData.kept.firstOrNull()
         val fix = Gnss.position()
         val point = HorizonUi.point
-        val line = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note(), AppSettings.horizonLayers.effective(AppSettings.AIRCRAFT.value).flights, io.github.jasondorjeshort.dystopo.app.horizon.HorizonData.radiusNm(AppSettings.skyRange)) // T429; T531: the view's own line
+        val line = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note(), AppSettings.horizonLayers.effective(AppSettings.AIRCRAFT.value).flights, io.github.jasondorjeshort.dystopo.app.horizon.HorizonData.radiusNm(AppSettings.skyRange), landM = PanoramaData.landShortM(place)) // T429; T531: the view's own line; T532
         val ranked = place?.peaks?.ranked.orEmpty()
         val open = HorizonUi.open && HorizonUi.view == SkyView.PANORAMA
         return linkedMapOf(
@@ -502,7 +507,7 @@ object PanoramaRoutes {
             // T340: the plot's line while it has no skyline, and the Peaks section's first line, as the screen says them.
             "waiting" to if (scene == null) PanoramaData.waiting(place) else null,
             "peaksLine" to place?.let { pl ->
-                io.github.jasondorjeshort.dystopo.app.horizon.peaksLine(pl.state ?: pl.reason?.let { Gnss.HorizonState(pl.lat, pl.lon, null, it, null, null, 0) }, pl.peaks, AppSettings.units, pl.rangeM)
+                io.github.jasondorjeshort.dystopo.app.horizon.peaksLine(pl.state ?: pl.reason?.let { Gnss.HorizonState(pl.lat, pl.lon, null, it, null, null, 0) }, pl.peaks, AppSettings.units, pl.namesM)
             },
             "pickedOnPlot" to scene?.names?.firstOrNull { (it.label.ref as? PeakView)?.let { v -> HorizonUi.keyOf(v) } == HorizonUi.selected }?.label?.name,
             "tape" to scene?.tape?.let { t -> linkedMapOf("tickStepDeg" to t.tickStepDeg, "labelStepDeg" to t.labelStepDeg, "labels" to t.labels.map { it.text }) },
