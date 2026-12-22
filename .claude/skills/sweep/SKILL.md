@@ -9,6 +9,14 @@ Moved from `CLAUDE.md` (Coordinating a wave, Post-wave sweeps) in T84. The coord
 sweep; it never runs it itself (ADR 0026): a Haiku-class agent runs it when only the JSON summary is
 needed, a Sonnet-class agent when a part fails or a sheet must be viewed.
 
+## Suspects of a red part (ADR 0088)
+
+Tasks are verified by their own steps, so a regression elsewhere first shows here. For each red part that is not
+known-red, flaked or the machine's: run `python -I tools/sweep-parts.py --commit <merge>` for each of the wave's merge
+commits; the suspects are those whose `parts` hold the red part, those that changed the red step's own code first. A
+Sonnet-class agent reads the red against their diffs, and only then reruns the step at a suspect's merge commit and at its
+first parent. The closing log entry records how many reds traced to the wave's own tasks and the hours to place each.
+
 ## The command
 
 Before the closing sweep starts, the coordinator sets the hold on `main` and clears it once the summary is

@@ -19,7 +19,7 @@ Files the coordinator wrote: the report `<report.txt>`, the Checks `<checks.json
    context again; the context the wait holds must stay small):
    `powershell -ExecutionPolicy Bypass -File <main>\tools\verify-task.ps1 -Task Tnn -WorktreeRoot <worktrees> -Avd <avd>
    -AvdHome <avd home> -EmuPort <n> -Port <p> -Out <scratchpad>\Tnn-verify -ReportFile <report.txt> -JavaHome <jdk>
-   -Cache <main>\cache [-Mapped -SweepParts <parts>] [-SweepThrough <part>] [-Checks <checks.json>] [-Scenario <file>]`
+   -Cache <main>\cache [-Skip tour] [-SweepThrough <part>] [-SweepParts <part>] [-Checks <checks.json>] [-Scenario <file>]`
    (no emulator: `-Skip boot,tour`; never `-KeepEmulator`: your emulator stops when you end, `.claude/hooks/emulator-stop.js`).
 2. Wait once, on its exit notice: no polling, no `sleep`, no Monitor, no command between the start and the notice. A
    message that arrives meanwhile is answered in one line, with no command.
@@ -29,6 +29,12 @@ Files the coordinator wrote: the report `<report.txt>`, the Checks `<checks.json
 
 Report (under 10 lines): the RESULT line verbatim, the path of `judge-input.md` (the `judge-input` step's line), the
 head SHA, each rerun and why. Leave the verify worktree for the judge (the sweep's PNGs are in it).
+
+**The task's own steps** (ADR 0088; the coordinator writes both files, until T560's `-Steps`): `-Skip tour` (kept for a
+change to the map screen), a Checks entry that builds the release APK `install-map` needs, and a scenario `.ps1`. Checks:
+`{"name":"assemble-release","run":["{wt}/gradlew.bat",":androidApp:assembleRelease","--no-daemon","--console=plain"],"exit":0,"timeout":2400}`.
+Scenario: `python -I tools/android-ui.py features --serial $env:VERIFY_SERIAL --port $env:VERIFY_PORT --out $env:VERIFY_OUT
+--feature-steps=<own>,<neighbour>; exit $LASTEXITCODE` (one line). `-Mapped` is not passed for a task.
 
 ## Judge (Sonnet-class)
 
@@ -45,7 +51,9 @@ Interacts with: <Tmm, its merge SHA or "not merged", the shared mechanism, where
 1. Read `judge-input.md` whole: RESULT, each step's verdict and figures, the first red step verbatim, the sweep's parts
    (with `kind`, `known` and `flaked` where a part carries them, as `docs/reference/verifying-a-task.md` defines them),
    the scenario's output. A red step is a finding of the verification (FIX, or MERGE WITH NOTES for a known flake),
-   unless the file shows it was the machine's (say which line shows it).
+   unless the file shows it was the machine's (say which line shows it); `install-map` and `alive` count as the task's
+   own. Only in a whole part run as an ADR 0088 exception may you pass a red that no changed line reaches: name it.
+   Confirm that each step the brief names ran and is green in the steps' JSON: a misspelt name is skipped silently.
 2. View every PNG it lists (the sheets first) and say what each shows.
 3. Check each Done-when item against the file's figures, the PNGs and the diff: <the Done-when line>. An item that
    needs a live look nothing recorded is not yours to run: name it, and the coordinator sends a runner with a
@@ -67,9 +75,9 @@ as the judge (its report, Interacts with, Done when) plus the runner's machine f
    diff or the report, and wait once on its exit notice; then read the summary and `judge-input.md`. Its `base` and
    machine reruns as the runner's step 3. A red `check`, a failed tour view, a privacy hit or a `stop.log` line is a
    finding (FIX, or MERGE WITH NOTES for a known flake retried once). Options by task (`verifying-a-task.md`):
-   `-Mapped -SweepParts <the task's Verifier's parts>` (a launch-path change adds `startup`, judged only with the PC
-   alone, else "startup not judged: PC busy", reported as it reads); a sweep part in Owns, `-SweepThrough <part>`
-   (never the part alone); a change to when something starts, the parts that use it too (the map's `@launch`).
+   the task's own steps (above; ADR 0088); a launch-path change adds a second run with `startup`, judged only with the
+   PC alone, else "startup not judged: PC busy", reported as it reads; a sweep part in Owns, `-SweepThrough <part>`
+   (never the part alone).
 2. View every screenshot `judge-input.md` lists (the sheet first) and say what each shows.
 3. Repeat the report's key runs the script does not cover (<list them>) on the kept emulator, then `-Only stop,guard`
    with the same arguments and quote `adb devices` (a verifier once reported one stopped that still ran, holding 8 GB);

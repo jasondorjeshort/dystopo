@@ -51,6 +51,9 @@ object GnssText {
         if (units == ContourUnits.FEET) String.format(java.util.Locale.US, "%.1f mph", mps * 2.236936) else String.format(java.util.Locale.US, "%.1f km/h", mps * 3.6)
 
     fun usedOf(used: Int, inView: Int) = "$used used of $inView in view"
+
+    /** T535: the line when satellites are listed but none is heard ([SkyHearing]): "Hearing 0 of 30 satellites: indoors or in an aircraft?" */
+    fun hearingNone(listed: Int) = "Hearing 0 of $listed satellite${if (listed == 1) "" else "s"}: indoors or in an aircraft?"
     const val BAND_UNKNOWN = "band not reported"
 
     /** "1,650 m GPS · 1,648 m map". */
