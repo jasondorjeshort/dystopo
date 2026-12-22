@@ -113,8 +113,13 @@ internal class WorkPool(val name: String, val workers: Int, threadPriority: Int 
  * worker takes it and none of its askers wants it. A finished render, made or failed, leaves [inFlight] before its future
  * completes, so the next ask after a failure or a drop makes a new render (Kotlin's `lazy`, which held these before,
  * re-ran the failed block once per waiter). Pure JVM, tested (`RenderQueueTest`).
+ *
+ * T554: an asker looks for a kept tile before it asks here, and a render can finish between the two: kept, then out of
+ * [inFlight], so the asker finds neither and makes a new job. So a job looks once more ([kept]) when it is claimed and
+ * takes what it finds instead of rendering. The work must keep its result before it returns: then a job made after another
+ * left [inFlight] always finds that one's tile, and a tile that stays kept is rendered once.
  */
-internal class SharedRenders<V>(private val pool: WorkPool, private val stale: (key: String) -> Exception) {
+internal class SharedRenders<V>(private val pool: WorkPool, private val kept: (key: String) -> V?, private val stale: (key: String) -> Exception) {
     /** A render of [key]: its future, whether someone runs or dropped it, and its askers' `wanted`. */
     inner class Job(val key: String) {
         val future = CompletableFuture<V>()
@@ -169,7 +174,7 @@ internal class SharedRenders<V>(private val pool: WorkPool, private val stale: (
     private fun run(job: Job, work: (Job) -> V) {
         if (!job.claimed.compareAndSet(false, true)) return
         val result = try {
-            work(job)
+            kept(job.key) ?: work(job)
         } catch (e: Throwable) {
             finish(job)
             job.future.completeExceptionally(e)
