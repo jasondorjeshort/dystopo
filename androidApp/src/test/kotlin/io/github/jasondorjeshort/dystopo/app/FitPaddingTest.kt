@@ -99,4 +99,50 @@ class FitPaddingTest {
         // No map measured yet: fit as before.
         assertFalse(FitPadding.foldCardFirst(cardCompact = false, chromeBottomPx = 265, cardTopPx = 1624, mapHeightPx = 0, density = d))
     }
+
+    @Test
+    fun onItsSideTheLineClearsTheNavigationCardOnTheSideItStands() {
+        // T541: a 1,600 x 720 dp window at 1.5 px per dp, the navigation card open at the start side (8 dp in, 560 dp wide).
+        val d = 1.5f
+        val none = emptyList<FloatArray>()
+        val pad = FitPadding.of(chromeBottomPx = 300, cardTopPx = 300, mapHeightPx = 1080, density = d)
+        assertContentEquals(intArrayOf(60, 324, 60, 324), pad) // the top's chrome alone: the frame starts under the card
+        val card = floatArrayOf(12f, 126f, 852f, 700f)
+        assertContentEquals(intArrayOf(852 + 24, 324, 60, 324), FitPadding.clearCard(pad, card, none, 2400, 1080, d))
+        // At the other side (a mirrored layout) the right is padded instead.
+        assertContentEquals(intArrayOf(60, 324, 852 + 24, 324), FitPadding.clearCard(pad, floatArrayOf(1548f, 126f, 2388f, 700f), none, 2400, 1080, d))
+        // A card that ends above the frame, one already cleared, or none changes nothing.
+        assertContentEquals(pad, FitPadding.clearCard(pad, floatArrayOf(12f, 126f, 852f, 320f), none, 2400, 1080, d))
+        val clear = intArrayOf(900, 80, 500, 324)
+        assertContentEquals(clear, FitPadding.clearCard(clear, card, none, 2400, 1080, d))
+        assertContentEquals(pad, FitPadding.clearCard(pad, null, none, 2400, 1080, d))
+    }
+
+    @Test
+    fun besideTheCardTheOtherSideGivesWayBeforeTheFrameIsASliver() {
+        // T541: 2.625 px per dp, a 1,500 px wide window: the card to 700 px and a 500 px pad at the right leave under 420 px.
+        val none = emptyList<FloatArray>()
+        val card = floatArrayOf(21f, 221f, 700f, 800f)
+        val p = FitPadding.clearCard(intArrayOf(105, 105, 500, 300), card, none, 1500, 1080, d)
+        assertContentEquals(intArrayOf(742, 105, 1500 - 742 - 420, 300), p)
+        // Read on the emulator at font scale 2.0 and a large display size (3.25 px per dp), where the frame stood under the
+        // card: past it at the left, and at the right past the Waypoint chip (from 1,729 px) as far as 160 dp allow.
+        val chips = listOf(floatArrayOf(1773f, 117f, 2361f, 247f), floatArrayOf(1729f, 267f, 2374f, 391f), floatArrayOf(26f, 104f, 741f, 236f))
+        assertContentEquals(
+            intArrayOf(1162 + 52, 130, 2400 - 1214 - 520, 430),
+            FitPadding.clearCard(intArrayOf(130, 130, 130, 430), floatArrayOf(154f, 273f, 1162f, 784f), chips, 2400, 1080, 3.25f),
+        )
+        // With room for both, the chips are cleared by the whole margin; ones above the frame do not count.
+        assertContentEquals(intArrayOf(742, 105, 2400 - 1900 + 42, 300), FitPadding.clearCard(intArrayOf(105, 105, 105, 300), card, listOf(floatArrayOf(1900f, 200f, 2380f, 300f), floatArrayOf(1500f, 0f, 2380f, 100f)), 2400, 1080, d))
+        // No room beside it even at the least side padding: as it was.
+        assertContentEquals(intArrayOf(105, 105, 500, 300), FitPadding.clearCard(intArrayOf(105, 105, 500, 300), floatArrayOf(21f, 221f, 1000f, 800f), none, 1500, 1080, d))
+    }
+
+    @Test
+    fun uprightTheCardAcrossTheTopLeavesTheFitAsItWas() {
+        // T541: the card is in the top's chrome upright; where the top gave way over it (font scale 2.0) the sides stay.
+        val none = emptyList<FloatArray>()
+        val pad = FitPadding.of(1300, 800, 2200, d)
+        assertContentEquals(pad, FitPadding.clearCard(pad, floatArrayOf(21f, 221f, 1059f, 1300f), none, 1080, 2200, d))
+    }
 }

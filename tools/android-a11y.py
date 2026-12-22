@@ -44,6 +44,7 @@ list (`baseline.new`; a new label, or a kind that changed); `baseline.gone` list
 `counts` has new, moved, gone and matched. `--replay <a11y.json> --baseline <file>` makes the same comparison from a saved
 run's report with no device (no --serial or --port), prints it, and exits 1 when anything is new, as a live run does;
 T491: with `--prune` it also strikes the gone entries and re-records the moved ones in the baseline file (new ones stay red).
+T541: a line with a `comesAndGoes` reason (seen in some runs only) is never listed as gone, so --prune keeps it.
 Every run writes `baseline-candidate.json` in --out, the file's format, from its non-advisory findings. A screen whose setup
 fails is `skipped` with the reason (red unless --allow-skips). Exit 0 when nothing is new (or no --baseline and no error).
 
@@ -470,7 +471,8 @@ def compare(baseline, entries):
                 paired[j] = i
     new = [f for j, f in enumerate(entries) if j not in paired]
     taken = set(paired.values())
-    gone = [e for i, e in enumerate(baseline) if i not in taken]
+    # T541: a line with `comesAndGoes` (a finding seen in some runs and not in others) is never gone, so --prune keeps it.
+    gone = [e for i, e in enumerate(baseline) if i not in taken and not e.get("comesAndGoes")]
     moved = [dict(entries[j], wasDp=list(baseline[i]["boundsDp"])) for j, i in sorted(paired.items())
              if not matches(baseline[i], entries[j])]
     return new, gone, len(paired), moved

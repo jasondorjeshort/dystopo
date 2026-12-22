@@ -1447,4 +1447,12 @@ finally:
     a11y.time.sleep = _sleep
 # end T518
 
+# T541: a baseline line marked comesAndGoes matches when its finding is there and is not gone when it is not (--prune would
+# strike it, and the next run that has the finding would be red); the committed baseline marks the Download card's "z#".
+_cg = dict(_e("a:1.0", "z#", [108, 771, 136, 786], "textOutside"), comesAndGoes="why")
+_seen = _e("a:1.0", "z#", [108, 771, 136, 786], "textOutside")
+assert a11y.compare([_cg], [_seen]) == ([], [], 1, []) and a11y.compare([_cg], []) == ([], [], 0, [])
+assert [e["label"] for e in a11y.load_baseline(os.path.join(here, "a11y-baseline.json")) if e.get("comesAndGoes")] == ["z#"]
+# end T541
+
 print("test_android_a11y: ok")
