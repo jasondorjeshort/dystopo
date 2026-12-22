@@ -125,6 +125,7 @@ run) [C10].
 ```
 {"checks":[{"name":"viewlocation-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*ViewLocationTest*","--tests","*HorizonPlaceTest*","--tests","*ViewLocationPlaceLineTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-21 (68a09a5a), MERGE WITH NOTES. Follow-ups: the `view-location` step's height frame waits a fixed 3 s and showed no skyline in the verified run (T532); the List says "flights in the air around you" at a chosen point (`HorizonText.flightsCount`); at the phone's own place with a GPS altitude under the ground plus eye height, the flights' eye is not clamped as the sweep's is (`ViewLocationResolver`, `Height.FromSource`; read, not reproduced; T532).
 
 ### T532. P2a: the Panorama and the Sky list at the height, measured (no control)
 **Goal:** spec §2's last item: both sweep at the resolved height; the aloft re-sweep threshold `LookDown.moveThresholdM`; a
@@ -136,6 +137,10 @@ depend on the height; their tests; `android-horizon-view.md` (its section).
 height in `/agree`; over a replayed cruise leg at 10,000 m at most 5 sweeps a minute (ADR 0085's figure) [C14]; the cap's
 line in a frame where it bites. The height sweeps keep `record = true` (T546's water reads it: `PanoramaData.kt`, `Gnss.kt`),
 and `GET /panorama` `water` still answers at 3,000 and 10,000 m [S7].
+From T531: `tools/android-ui.py`'s `view-location` step waits for the sweep (`GET /horizon`) before its height frame, not a
+fixed 3 s, and the frame at 6000 m shows the skyline (T531's verified run showed none: settle whether the sweep was
+unfinished or the land is missing); the flights' eye and the sweep's eye agree when a GPS altitude lies under the ground
+plus eye height (`ViewLocationResolver`), with a test.
 **Checks:** (`PanoramaHeightSweepTest` NEW; timings and the sweep rate are the judge's)
 ```
 {"checks":[{"name":"height-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*PanoramaHeightSweepTest*","--tests","*LookDownTest*","--tests","*PanoramaSceneTest*","--no-daemon"],"exit":0,"timeout":2400}]}
