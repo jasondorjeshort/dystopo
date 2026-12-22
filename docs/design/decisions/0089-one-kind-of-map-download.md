@@ -41,8 +41,9 @@ root is trunk only. Several areas: the deepest wins per square.
 **4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
 per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. The header also
 names the origin (source, file, peer), the data date and the dataset's record (credits, licence, profile). A clipped tile
-of a file is kept and marked. What lies outside a block's levels (z0 to z7, a map's z15, heights above z15) is loose, as
-the trunk is. Temporary name, sync, rename, sync of the folder. Files are the truth of what is held and presence is read from their names; the ledger
+of a file is kept and marked. A map's z15, where a file has it, is a level of its block. What else a file
+holds outside the blocks (z0 to z10, heights above z15) lies in one trunk file of its dataset, with the file's header and
+metadata as they were. Temporary name, sync, rename, sync of the folder. Files are the truth of what is held and presence is read from their names; the ledger
 (failures, last checked) is rebuilt from them. Browsed tiles stay loose under the cache budget. A block arriving is held in
 memory; on a stop its tiles go to a staging folder no budget evicts.
 
@@ -61,7 +62,7 @@ keeps working. Search reads browsed tiles last (the owner, 2026-12-02, T439); ro
   and 3. Where it would be worse the ground keeps its age, and the row shows it with "Update from <the source>".
 - *Newer* means a later data date, announced by a server or carried by the public host's build name; versions of two
   sources are never compared; without a date, fetched-at under ADR 0060's ages (30 days map, 365 elevation).
-- *Protected:* blocks from an imported file, from a peer where the source has no such dataset, or of a pack still mounted, for as long
+- *Protected:* blocks and trunk files from any archive unpacked on the phone (an imported file, a pack), from a peer where the source has no such dataset, or of a pack still mounted, for as long
   as their own area holds them; when that area goes and another still wants the ground, they become ordinary and the
   confirmation says so.
 - "Update from ..." names what is lost, fetches first, and releases the old blocks as each new one is committed.
@@ -70,14 +71,15 @@ keeps working. Search reads browsed tiles last (the owner, 2026-12-02, T439); ro
 protected. Acts that release: Remove, a smaller shape, less detail, "Update from ...", Remove on Storage (exactly the blocks
 the confirmation counted); a trip's end, an expired read ahead, a dropped view's names. A release is written down with the
 area list's generation before any delete, and each block is checked against the current list just before it goes. A
-commit is checked the same way: what no area wants at that moment is dropped. Less detail rewrites the block without its
+commit is checked the same way: what no area wants at that moment is dropped (not what a file brings, item 8). Less detail rewrites the block without its
 lower levels. What is held, unwanted and unreleased stays, is read, and is listed on Storage: "Maps no saved area uses: N GB.
 Remove". An unreadable area list stops downloads and deletes; T444c's screen offers to restore.
 
 **8. Deliveries.** Tile requests, an archive built by the user's server (read by ranges), a server's ready-made archive, an
 imported file, a peer: each ends in the one call that commits a block. The planner chooses; the user never sees which.
 An archive's clipped edge tiles never count as complete. An archive is
-deleted only when every tile of its directory is accounted for in the store; what a file brought is dropped by no commit
+deleted only when every tile it addresses is accounted for in the store, counted again at a later start of the app than the one
+that unpacked it. A file's area is recorded first and wants exactly what its dataset holds, so it never fetches. What a file brought is dropped by no commit
 and no refresh, only by the user's Remove or "Update from ...".
 
 **9. Order and the cap.** The trunk of new areas, then blocks from the open view outward, then refreshes (T443i's tiers,
@@ -104,7 +106,7 @@ the owner's "Those are all fine": the separate Detail sheet, "Use on this phone"
 **13. Build order, one wave** (the owner, 2026-12-22: "If it's more work to split it up I don't like that"; it is: a stand-in for
 the routing pieces, rules for packs beside blocks, a second plan and close), with an alpha inside it. Before that alpha: the pure core, the schema in the key, the pick and all
 readers over today's stores, the block store, today's area tiles into blocks together with the reconciler (one merge),
-the editor and list. The rest: pieces, shards, the server's hashes and pieces, the unpacker, the packs' migration, pack
+routing pieces and search shards over the pick, the server's pieces, the editor and list. The rest: the server's hashes, the unpacker's callers, the packs' migration, pack
 code removed. Packs are unpacked no earlier than the release after the one that
 brings the block store; every block is compared with the
 archive before it is deleted; the shim that reads an archive has no end date.
@@ -126,11 +128,11 @@ piece: a long route over its budget on the phone. A second level of block: a sou
 - Would supersede this: the phone prediction below failing (SQLite), or a source that is not a tile pyramid.
 
 Predictions (the trigger scan reads these).
-- Prediction, check at the first wave's sweep: removing one of two overlapping areas fetches nothing and frees exactly the
+- Prediction, check at the block alpha's sweep: removing one of two overlapping areas fetches nothing and frees exactly the
   blocks outside the other, in bytes; a kill refetches at most the blocks in flight, a stop nothing.
-- Prediction, check at the first wave's sweep: a 5 km circle at Full takes under 75% of the bytes the release before took.
-- Prediction, check at the first wave's sweep: the bike route of the 2026-12-21 finding is 7,465 m within 1% with the wide pack
+- Prediction, check at the block alpha's sweep: a 5 km circle at Full takes under 75% of the bytes the release before took.
+- Prediction, check at the block alpha's sweep: the bike route of the 2026-12-21 finding is 7,465 m within 1% with the wide pack
   on and with it off.
 - Prediction, check by 2027-02-28 on the owner's phone: a held z14 view shows its last tile within 0.2 s of the time the
   release before took. If not, SQLite is measured on that phone.
-- Prediction, check two releases after the second wave: no report of a map that vanished without a tap.
+- Prediction, check two releases after packs are unpacked: no report of a map that vanished without a tap.
