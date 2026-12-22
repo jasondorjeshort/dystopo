@@ -10,10 +10,11 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 - The owner's answers, 2026-12-22 (multiple choice): packs become "One kind only": everything downloaded is an area in one shared store, and a pack file is only a way to deliver tiles, unpacked into it. This reverses ADR 0079 item 4 and pulls ADR 0060's P3 forward.
 - The owner on "stream": "Maps are basically streamed overlays on top of each other, informing how overlapping works. However now is a good time to look at the map download design from scratch and we can try to finish it in the next wave."
 - The letter to the public tile host was never sent, so bulk download from its planet file stays out of the design until it answers.
-- ADR 0089 is accepted: the owner's full review, research and critic are done (three looks, 31 objections answered). It builds in two waves. No code is being changed.
+- ADR 0089 is accepted: the owner's full review, research and critic are done (three looks, 31 objections answered). No code is being changed.
+- The owner's answers, 2026-12-22 (multiple choice): build it in two waves; an imported trail file outranks a newer public map of equal detail until "Update from ..." is tapped (ADR 0089 item 5 as written); and, asked where following an aircraft goes: "We'll delay everything else (except bug fixes) until after the map waves."
 
 ## Next
 
 1. Plan the first wave from ADR 0089 and the proposal's steps 1 to 9, with its own critic.
 2. While planning, re-read the carried tasks (T443e to T443f) against `main`; T457 also against T559's `RoutePlanner` and `GraphBuilds`.
-3. Following an aircraft (P3a and P3b), noted for wave 61, needs a new place: the owner's choice, asked with the plan. The wave 60 session does not launch it.
+3. The waves after wave 60 are the two map waves plus bug fixes; following an aircraft (P3a, P3b) and every other queued feature wait until both are done.
