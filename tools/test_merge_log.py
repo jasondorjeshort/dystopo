@@ -43,6 +43,24 @@ for task, status in (("T1", S1), ("T2", S2)):
     except AssertionError:
         pass
 
+# T562: a task written "**Goal, Owns, Done when:**" (T535 and T537, whose Status lines landed under the next task), the
+# first with a fenced Checks block; the last task before a "## " heading; one with no blank line before the next heading.
+MERGED = ("# Tasks\n\n## Wave 60\n\n"
+          "### T535. Sky plot\n**Goal, Owns, Done when:** the idea's Plan. **Checks:**\n```\n{\"checks\":[]}\n```\n\n"
+          "### T536. Gap\n**Goal:** g.\n**Done when:** d.\n\n"
+          "### T537. Long press\n**Goal, Owns, Done when:** the idea's Plan.\n**Checks:** none, a `**Status:**` line comes later.\n"
+          "### T538. Trip card\n**Goal, Owns, Done when:** p.\n\n"
+          "## Later\n\n- **Done when:** not a task.\n")
+for t, before, after in (("T535", "```", "\n\n### T536. "), ("T536", "**Done when:** d.", "\n\n### T537. "),
+                         ("T537", "line comes later.", "\n### T538. "), ("T538", "**Goal, Owns, Done when:** p.", "\n\n## Later\n")):
+    out, _ = ml.add_status(MERGED, t, S1)
+    assert before + "\n" + S1 + after in out, f"{t}'s Status line is not at the end of its own section:\n{out}"
+    assert out.replace("\n" + S1, "") == MERGED, out
+every = MERGED
+for t in ("T535", "T536", "T537", "T538"):  # one task's Status line does not refuse another's
+    every, _ = ml.add_status(every, t, S1)
+assert every.count(S1) == 4, every
+
 # The log entry before the anchor; the same task refused twice.
 entry = "**2026-10-27: T2 merged: second task.** Did it."
 log = ml.add_log(PLANNING, "T2", entry)
@@ -59,6 +77,13 @@ assert line == "- T2: Second task", line
 assert "## Unreleased\n\n### 2026-10-27\n\n- T2: Second task\n\n## v0.1.0" in cl, cl
 cl, _ = ml.add_changelog(cl, "T1", "T1. First task", "**2026-10-27: T1 merged: first.** x", "12")
 assert "### 2026-10-27\n\n- T1: First task (#12)\n- T2: Second task\n" in cl, cl
+
+# T562: a release cut renames `## Unreleased` to the release (v0.1.58, v0.1.59): the section comes back above it.
+CUT = CHANGELOG.replace("## Unreleased\n\n(nothing yet)", "## v0.1.1 (2026-10-26)\n\n### 2026-10-26\n\n- T0: Zero")
+cl, _ = ml.add_changelog(CUT, "T2", "T2. Second task", entry)
+assert cl == CUT.replace("## v0.1.1", "## Unreleased\n\n### 2026-10-27\n\n- T2: Second task\n\n## v0.1.1"), cl
+cl, _ = ml.add_changelog("# Changelog\n", "T2", "T2. Second task", entry)
+assert cl == "# Changelog\n\n## Unreleased\n\n### 2026-10-27\n\n- T2: Second task\n\n", repr(cl)
 
 # T185: the opening checked; a dash entry, an undated one, another task's and one with no closing bold are refused.
 assert ml.check_entry("T2", entry) == "2026-10-27"

@@ -5,8 +5,8 @@ Usage (from anywhere inside the repo, after the coordinator's merge; the `wave` 
 
 - <entry-file>: the dated log paragraph for docs/PLANNING.md. It starts with
   **YYYY-MM-DD: Tnn merged: title.** (older entries carry `(PR #n)`) and is inserted at the end of the development log.
-- <status-file>: the **Status: merged.** line with follow-ups, appended to the task in docs/TASKS.md (a task is on the board until its wave closes).
-- CHANGELOG.md gets one line under the entry's date in the Unreleased section (newest first).
+- <status-file>: the **Status: merged.** line with follow-ups, put at the end of the task's own section in docs/TASKS.md (a task is on the board until its wave closes).
+- CHANGELOG.md gets one line under the entry's date in the Unreleased section (newest first); a section that a release cut renamed is put back.
 T185 (the wave 22 close): an entry that does not start with the bold date and the task, `**YYYY-MM-DD: Tnn merged: <title>.**`
 (or the older `**YYYY-MM-DD: Tnn merged (PR #n): <title>.**`), is refused before any file is written: wave 22's entries
 began with a dash and the script printed a changelog line it never wrote.
@@ -47,16 +47,16 @@ def add_log(s, task, entry):
 
 
 def add_status(s, task, status):
-    """docs/TASKS.md: the Status line appended after the task's Done-when paragraph. Returns (text, title), the title
-    such as "T59. Norway and Austria bare-earth elevation". The paragraph ends at the next blank line, or (T154: the last
-    task of the board, the file ending without a blank line) at the end of the file."""
-    h = s.index('### ' + task + '. ')  # the dot and space end the id: T443 never matches the heading of T443b
-    title = s[h + 4:s.index('\n', h)].strip()
-    d = s.index('**Done when:**', h)
-    j = s.find('\n\n', d)
-    if j < 0:
-        j = len(s.rstrip('\n'))
-    assert '**Status:' not in s[h:j], 'task already has a Status line'
+    """docs/TASKS.md: the Status line put at the end of the task's own section, after its last line of text. Returns
+    (text, title), the title such as "T59. Norway and Austria bare-earth elevation". The section ends at the next `##` or
+    `###` heading, or at the end of the file. T562: until then the line went after the first `**Done when:**` paragraph
+    from the heading on, which for a task written `**Goal, Owns, Done when:**` was the next task's (T535, T537)."""
+    m = re.search(r'^### ' + re.escape(task) + r'\. .*', s, re.M)  # the dot and space end the id: not T443b for T443
+    assert m, f'no heading "### {task}. " on the board'
+    h, title = m.start(), m.group()[4:].strip()
+    nxt = re.compile(r'^###? ', re.M).search(s, m.end())
+    j = h + len(s[h:nxt.start() if nxt else len(s)].rstrip())
+    assert not re.search(r'^\*\*Status:', s[h:j], re.M), 'task already has a Status line'
     tail = s[j:] if s[j:] else '\n'
     return s[:j] + '\n' + status.strip() + tail, title
 
@@ -74,6 +74,11 @@ def add_changelog(s, task, title, entry, pr=None):
     if not date:
         return s, line
     head = f'### {date}\n'
+    if not re.search(r'^## Unreleased\n', s, re.M):
+        # T562: a release cut renames the section, so the first merge after it puts a new one above the newest release.
+        rel = re.search(r'^## ', s, re.M)
+        i = rel.start() if rel else len(s)
+        s = s[:i] + ('' if rel else '\n') + '## Unreleased\n\n' + s[i:]
     # Only the Unreleased section is edited: it runs from its heading to the next "## " heading.
     u0 = s.index('## Unreleased\n')
     nxt = s.find('\n## ', u0 + 1)

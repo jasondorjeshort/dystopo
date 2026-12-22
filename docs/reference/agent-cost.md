@@ -74,7 +74,7 @@ The gate's append runs after its verdict inside a `try`: a fault loses the line,
 deny. `agent-meter.js` exits 0 with nothing on stdout on every path, reads the transcript in 1 MB chunks (never whole),
 parses only lines holding `"usage"` and `"assistant"`, stops at 600 ms and says so in `note`, skips a line over 64 MB,
 and ends itself after 2 s whatever stdin does; `settings.json` gives it 10 s. Measured: 84 MB in 0.37 s, 300 MB of
-filler with a 70 MB line in 0.26 s, both with node's start. Test seam: `AGENT_METER_DEADLINE_MS`. Cases AM01 to AM12
+filler with a 70 MB line in 0.26 s, both with node's start. Test seam: `AGENT_METER_DEADLINE_MS`. Cases AM01 to AM14
 in `node .claude/hooks/test-hooks.js --only AM`; one recorded input by hand:
 `node .claude/hooks/test-hooks.js --input <file> agent-meter --home <scratch>`.
 

@@ -112,7 +112,7 @@ class RunToolTests(unittest.TestCase):
         return "\n".join(lines + [f"elsewhere: {' '.join(left)}", "", f"{len(ran) - len(fail)} passed, {len(fail)} failed, {len(ran)} total"])
 
     def test_the_hook_parts_each_have_a_row_and_sum_to_the_whole(self):
-        code, rep, files = self.run_parts([self.part(["A1", "A2"], ["B1", "C"]), self.part(["B1"], ["A1", "A2", "D1"]),
+        code, rep, files = self.run_parts([self.part(["A1", "A2"], ["B1", "C1"]), self.part(["B1"], ["A1", "A2", "D1"]),
                                            self.part(["C1a", "C1b"], ["A1"]), self.part(["D1"], [])])
         self.assertEqual((code, rep["failed"]), (0, []), rep)
         self.assertEqual([files[f"{HOOKS} {k}/4"]["cases"] for k in (1, 2, 3, 4)], [2, 1, 2, 1])
@@ -132,11 +132,14 @@ class RunToolTests(unittest.TestCase):
     def test_a_case_in_no_part_or_in_two_or_a_part_cut_short_fails_the_whole(self):
         ok = [self.part(["B1"], []), self.part(["C1"], []), self.part(["D1"], [])]
         for first, fault in ((self.part(["A1"], ["Z9"]), "Z9 ran in no part"),
+                             # T562: GO19 is not a family of GO190, nor GW20a one of GW20ab; GW20 is one of GW20ab.
+                             (self.part(["A1", "GO190"], ["GO19"]), "GO19 ran in no part"),
+                             (self.part(["A1", "GW20ab"], ["GW20", "GW20a"]), "GW20a ran in no part"),
                              (self.part(["A1", "B1"], []), "B1 ran in parts 1/4 and 2/4"),
                              (self.part(["A1"], []).replace("1 total", "2 total"), "part 1/4 counts 2 cases and lists 1"),
                              ("PASS A1 a case", "part 1/4 did not reach its end")):
             code, rep, files = self.run_parts([first] + ok)
-            self.assertEqual((code, rep["failed"], files[HOOKS]["faults"]), (1, [HOOKS], [fault]))
+            self.assertEqual((code, rep["failed"], files[HOOKS].get("faults")), (1, [HOOKS], [fault]))
 
 
 class HarnessParts(unittest.TestCase):

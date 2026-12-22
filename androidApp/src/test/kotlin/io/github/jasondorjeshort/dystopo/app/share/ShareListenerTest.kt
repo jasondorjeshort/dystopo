@@ -14,7 +14,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -210,15 +209,26 @@ class ShareListenerTest {
         assertEquals(0, l.json()["lingering"])
     }
 
-    /** [n] clients that each read their reply and keep the socket open (as a client behind a slow relay is, to the listener). */
-    private fun waitingClients(l: ShareListener, n: Int): List<Socket> = (1..n).map {
+    /**
+     * [n] clients that each read their [body]-byte reply and keep the socket open (as a client behind a slow relay is, to the
+     * listener). T562: each is waited for until the listener has it among the waiting ones ([accounted]). The client has its
+     * whole reply before the worker hands the socket over, and a loaded PC can hold that worker for longer than any fixed sleep.
+     */
+    private fun waitingClients(l: ShareListener, n: Int, body: Int = 100): List<Socket> = (1..n).map {
         Socket(InetAddress.getLoopbackAddress(), l.localPort).also { s ->
             closers += s
             s.soTimeout = 10_000
-            s.getOutputStream().write("GET /x HTTP/1.1\r\n\r\n".toByteArray())
-            assertEquals(100, readReply(s))
+            s.getOutputStream().write("GET /x?n=$body HTTP/1.1\r\n\r\n".toByteArray())
+            assertEquals(body, readReply(s))
+            val deadline = System.currentTimeMillis() + 10_000
+            while (accounted(l) < l.requests.get() && System.currentTimeMillis() < deadline) Thread.sleep(2)
+            assertEquals(l.requests.get(), accounted(l), "every reply so far waits or was ended")
         }
     }
+
+    /** The replies whose end the listener has dealt with: waiting for the client's close, or ended and counted. */
+    private fun accounted(l: ShareListener): Long =
+        (l.json()["lingering"] as Int) + l.lingerEvicted.get() + l.lingerEvictedHard.get() + l.clientClosed.get() + l.lingerTimeouts.get()
 
     /** True when the listener has not closed [s] (a read times out instead of seeing the end). */
     private fun stillOpen(s: Socket): Boolean {
@@ -228,6 +238,12 @@ class ShareListenerTest {
         } catch (_: java.net.SocketTimeoutException) {
             true
         }
+    }
+
+    /** The listener's close of [s] arrives (it is counted just before the socket is closed). */
+    private fun assertClosed(s: Socket, why: String) {
+        s.soTimeout = 10_000
+        assertEquals(-1, s.getInputStream().read(), why)
     }
 
     /**
@@ -241,7 +257,6 @@ class ShareListenerTest {
         l.start()
         closers += AutoCloseable { l.stop() }
         val clients = waitingClients(l, 20)
-        Thread.sleep(100)
         assertEquals(0L, l.lingerEvicted.get() + l.lingerEvictedHard.get(), "none closed early")
         assertEquals(20, l.json()["lingering"])
         assertTrue(clients.all(::stillOpen))
@@ -254,29 +269,43 @@ class ShareListenerTest {
 
     /** T106: beyond the soft bound an idle one goes (the oldest of those that waited long enough); at the hard bound the oldest. */
     @Test
-    fun beyondTheSoftBoundAnIdleOneGoesAndAtTheHardBoundTheOldest() {
-        val l = ShareListener(0, handler = { Response(200, "text/plain", ByteArray(100)) }, bindAddress = "127.0.0.1", maxLingering = 4, hardLingering = 8, idleMs = 1_500)
+    fun beyondTheSoftBoundAnIdleOneGoesAndAtTheHardBoundTheOldest() = softThenHardBound(stepPauseMs = 0)
+
+    /**
+     * T562: the same on a PC that stops for 1.6 s between the steps. The test gave every reply one idle time of 1.5 s, so
+     * when the steps took longer the replies "just written" were idle too, the fifth of the last five closed an idle one,
+     * and none went at the hard bound (expected 1, was 0).
+     */
+    @Test
+    fun theBoundsHoldWhenTheStepsAreSlow() = softThenHardBound(stepPauseMs = 1_600)
+
+    /**
+     * Idle comes from the reply's size here, not from the test's pace: at 4 bytes/s a 1-byte reply is idle after 250 ms and
+     * a 1000-byte one after 250 s, so a pause of any length leaves the first idle and the second not.
+     */
+    private fun softThenHardBound(stepPauseMs: Long) {
+        val l = ShareListener(0, handler = { Response(200, "text/plain", ByteArray(it.query.getValue("n").toInt())) }, bindAddress = "127.0.0.1", maxLingering = 4, hardLingering = 8, idleMs = 0, idleBytesPerSec = 4)
         l.start()
         closers += AutoCloseable { l.stop() }
-        val old = waitingClients(l, 4)
-        Thread.sleep(1_700) // these four are idle now; the ones below stay younger than 1.5 s to the end
-        val fresh = waitingClients(l, 2) // over the soft bound: the two oldest idle ones go
-        Thread.sleep(100)
+        val old = waitingClients(l, 4, body = 1)
+        Thread.sleep(300 + stepPauseMs) // these four are idle now; the ones below are not before 250 s
+        val fresh = waitingClients(l, 2, body = 1000) // over the soft bound: the two oldest idle ones go
         assertEquals(2L, l.lingerEvicted.get())
-        assertFalse(stillOpen(old[0]))
-        assertFalse(stillOpen(old[1]))
+        assertClosed(old[0], "the oldest idle one went")
+        assertClosed(old[1], "the next oldest idle one went")
         assertTrue(stillOpen(old[2]) && stillOpen(old[3]))
         assertTrue(fresh.all(::stillOpen), "the replies just written stay")
+        Thread.sleep(stepPauseMs)
         // Two more: the two old ones left are idle, so they go first.
-        waitingClients(l, 2)
-        Thread.sleep(100)
+        waitingClients(l, 2, body = 1000)
         assertEquals(4L, l.lingerEvicted.get())
         assertEquals(0L, l.lingerEvictedHard.get())
+        Thread.sleep(stepPauseMs)
         // Now nothing waiting is idle: four more fill the hard bound, the fifth closes the oldest anyway.
-        val more = waitingClients(l, 5)
-        Thread.sleep(100)
+        val more = waitingClients(l, 5, body = 1000)
         assertEquals(1L, l.lingerEvictedHard.get())
-        assertFalse(stillOpen(fresh[0]), "the oldest went at the hard bound")
+        assertEquals(4L, l.lingerEvicted.get(), "no idle one was left to go")
+        assertClosed(fresh[0], "the oldest went at the hard bound")
         assertTrue(more.all(::stillOpen))
         assertEquals(8, l.json()["lingering"])
     }
