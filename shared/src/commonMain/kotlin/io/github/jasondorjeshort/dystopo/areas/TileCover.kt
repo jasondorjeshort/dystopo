@@ -254,9 +254,13 @@ object TileCover {
                 val xb = ax + (bx - ax) * t1
                 min(xa, xb) to max(xa, xb)
             }
-            for (tx in floor(sx0 - r).toInt().coerceIn(0, n)..floor(sx1 + r).toInt().coerceIn(0, n)) {
-                if (!t.contains(tx, ty) && rectSegmentDistance(tx.toDouble(), ty.toDouble(), tx + 1.0, ty + 1.0, ax, ay, bx, by) <= r) t.add(tx, ty)
-            }
+            // The tiles near a segment are one run on a row, so only its ends are measured (T563: a wide buffer, a country's).
+            fun near(tx: Int) = rectSegmentDistance(tx.toDouble(), ty.toDouble(), tx + 1.0, ty + 1.0, ax, ay, bx, by) <= r
+            var x0 = floor(sx0 - r).toInt().coerceIn(0, n)
+            var x1 = floor(sx1 + r).toInt().coerceIn(0, n)
+            while (x0 <= x1 && !near(x0)) x0++
+            while (x1 > x0 && !near(x1)) x1--
+            t.addRow(ty, x0, x1)
         }
     }
 

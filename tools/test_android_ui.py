@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -2075,3 +2075,27 @@ assert not ui.list_torn(_BAR + _HEAD + ["All · 1", "Tracks · 0", "Routes · 1"
 assert ui.list_counts(_GOING) == ["All · 2", "Tracks · 1", "Routes · 1", "Summits · 0"]
 print("test_android_ui (T557, the list's rows): ok")
 # end T557
+
+# T534: the sky-first-second step before view-height; the first frames in short and what none may show.
+_sky = ui.feature_half("sky")
+assert _sky.index("sky-first-second") + 1 == _sky.index("view-height") and "sky-first-second" in ui.REBOOT_BEFORE_STEPS
+_ff = [{"ms": 20, "land": True, "fromM": 3654, "waterSpans": 1, "namesFromM": 3654}, {"ms": 1100, "land": True, "fromM": 3654, "waterSpans": 1}, {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 0}]
+assert ui.first_second_brief(_ff) == {"frames": 3, "firstMs": 20, "firstFromM": 3654, "firstWaterSpans": 1, "namesFromM": 3654, "oldUntilMs": 1100, "replaced": True}
+_none = {"ms": 9, "land": False, "fromM": None, "waterSpans": 0, "namesFromM": None}
+_own = {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 9, "namesFromM": 0}
+assert ui.first_second_brief([_none])["oldUntilMs"] is None and ui.first_second_brief([])["frames"] == 0
+assert ui.first_second_faults("up", "horizon", _ff) == ["up: opened after a move, land swept 3654 m away drawn", "up: opened after a move, names read 3654 m away drawn"]
+assert ui.first_second_faults("up", "horizon", [_none, _own]) == []  # empty, then the right land
+assert ui.first_second_faults("down", "horizon", [_none, {**_own, "namesFromM": 15941}]) == ["down: opened after a move, names read 15941 m away drawn"]
+assert len(ui.first_second_faults("up", "horizon", [])) == 1
+assert ui.first_second_faults("return", "horizon", [_none, _own], opened=(3, 4)) == []
+assert ui.first_second_faults("return", "horizon", [_own], opened=(3, 3)) == ["return: not taken for an opening"]  # an earlier opening's frames
+assert len(ui.first_second_faults("up", "horizon", [{**_none, "waterSpans": 4}])) == 1
+_stand = {**_own, "fromM": 3654, "namesFromM": 3654}
+assert ui.first_second_faults("up-open", "horizon", [_own, _stand], True) == []  # open and moving: the stand-in
+assert ui.first_second_faults("up-open", "horizon", [_own, _none], True) == ["up-open: blank while open and moving"]
+assert ui.first_second_faults("up-open", "horizon", [_none, _own], True) == ["up-open: opened where it was, its own land not in the first frame"]
+assert ui.first_second_faults("down-beyond-open", "horizon", [_own, _none], True, stands=False) == []
+assert ui.first_second_faults("down-beyond-open", "horizon", [_own, {**_own, "fromM": 74890}], True, stands=False) == ["down-beyond-open: land swept 74890 m away drawn, past 50000 m"]
+print("test_android_ui (T534): ok")
+# end T534

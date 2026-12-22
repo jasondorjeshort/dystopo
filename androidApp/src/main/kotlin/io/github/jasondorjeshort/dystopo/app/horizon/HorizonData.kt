@@ -84,7 +84,8 @@ object HorizonData {
 
     /**
      * The peaks on [h] (starting their reading when not yet read), or null while they are read. T408: aloft, the last peaks
-     * read from the air stand in while the next are read (as the horizon does, `Gnss.horizonAt`).
+     * read from the air stand in while the next are read (as the horizon does, `Gnss.horizonAt`). T534: only those of a horizon
+     * drawn since the view was opened, never the last place's over the new land.
      */
     fun peaksFor(h: Gnss.HorizonState): Peaks? {
         peaksKept(h)?.let { return it }
@@ -97,7 +98,7 @@ object HorizonData {
                 if (peaksPending === h) peaksPending = null
             }
         }
-        return if (h.aloft) peaks?.takeIf { it.horizon.aloft && it.horizon.summit == h.summit } else null
+        return if (h.aloft) peaks?.takeIf { it.horizon.aloft && it.horizon.summit == h.summit && SkyOpening.drew(it.horizon) } else null
     }
 
     // ---- T514: the round plot's names ----
@@ -144,8 +145,15 @@ object HorizonData {
             rimAsked = inputs to pk
             worker.execute { rimLayOut(pk, inputs) }
         }
-        return n?.takeIf { it.peaks === pk || (it.inputs.here && inputs.here) }
+        return n?.takeIf { rimStands(it.peaks, it.inputs.here, pk, inputs.here) }
     }
+
+    /**
+     * T514: whether the names laid out for [last] stand while [pk]'s are laid out: the same peaks, or both at the phone's
+     * position ([lastHere], [here]). T534: then only those of a horizon drawn since the view was opened.
+     */
+    internal fun rimStands(last: Peaks, lastHere: Boolean, pk: Peaks, here: Boolean): Boolean =
+        last === pk || (lastHere && here && SkyOpening.drew(last.horizon))
 
     /**
      * T514: the round plot's last layouts (the newest last, at most [RIM_KEPT]): turning back to an orientation or a turn

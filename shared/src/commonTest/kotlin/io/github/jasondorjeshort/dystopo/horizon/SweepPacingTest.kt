@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.horizon
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -53,6 +54,16 @@ class SweepPacingTest {
         val moved = 250.0 * (SweepPacing.MAX_INTERVAL_MS / 1000.0 + 20)
         assertTrue(moved > SweepPacing.standInMaxM(false))
         assertTrue(moved < SweepPacing.standInMaxM(true))
+    }
+
+    /** T534: 50 km and 2 minutes from the air, 5 km and 2 minutes on the ground. */
+    @Test
+    fun aStandInHoldsToBothLimits() {
+        assertTrue(SweepPacing.standsIn(3_000L, 15_941.0, aloft = true))
+        assertFalse(SweepPacing.standsIn(3_000L, 74_890.0, aloft = true), "past 50 km")
+        assertFalse(SweepPacing.standsIn(125_000L, 15_941.0, aloft = true), "past 2 minutes")
+        assertTrue(SweepPacing.standsIn(3_000L, 3_654.0, aloft = false))
+        assertFalse(SweepPacing.standsIn(3_000L, 15_941.0, aloft = false), "past 5 km")
     }
 
     @Test

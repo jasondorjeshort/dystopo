@@ -3708,8 +3708,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3718,7 +3718,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4053,6 +4053,7 @@ def part_features(args):
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
                      ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
                      ("summit-log", lambda: summit_log_step(dev, args)),  # T507: the routes half
+                     ("sky-first-second", lambda: sky_first_second_step(dev, args)),  # T534: the sky half, before view-height
                      ("view-height", lambda: view_height_step(dev, args)),  # T533: the sky half, before panorama-height
                      ("panorama-height", lambda: panorama_height_step(dev, args)),  # T532: the sky half, before view-location
                      ("view-location", lambda: view_location_step(dev, args)),  # T531: the sky half, before sky-water
@@ -15570,6 +15571,217 @@ def rf_landscape(dev, srv, out, errors, width_px):
             dev.shell("settings", "put", "system", k, v, check_ok=False)
         time.sleep(4)
 # end T541
+
+
+# T534
+# --- features-sky: sky-first-second ---------------------------------------------------------------------------------------
+# (label, view, looking down, altitude m, where to, the move while open): the fix at Paradise, the view left, the fix moved, the view opened again.
+# The `-open` ones are opened again at Paradise and the fix moved at once, the view staying open. 3.6 km on: within the ground's
+# stand-in reach (5 km); 15 km on: within it aloft (50 km); 75 km on (Mount St. Helens): past it aloft too.
+SFS_NEAR = (46.8100, -121.7700)
+SFS_FAR = (46.9145, -121.6425)
+SFS_BEYOND = (46.1912, -122.1944)
+SFS_CASES = (("up", "horizon", 0, None, SFS_NEAR, False), ("down", "horizon", 1, 5000, SFS_FAR, False),
+             ("panorama", "panorama", 0, None, SFS_NEAR, False), ("up-open", "horizon", 0, None, SFS_NEAR, True),
+             ("panorama-open", "panorama", 0, None, SFS_NEAR, True), ("down-beyond-open", "horizon", 1, 5000, SFS_BEYOND, True))
+SFS_UNREAD = (46.70, -121.90)
+SFS_BACK = (46.7700, -121.7000)  # 3.3 km from Paradise, where no other case sweeps: its own land, held, would answer `return` at once
+SFS_AIR_REACH_M = 50000  # SweepPacing.STAND_IN_ALOFT_M
+SFS_OWN_M = 2000  # nearer than this the land may be the place's own (LookDown.moveThresholdM: 30 % of the height above the ground)
+SFS_LINE = re.compile(r"^FL350 is about \d+ (m|ft) above sea level, \d+ (m|ft) above the ground here\.$")
+
+
+def first_second_brief(frames):
+    """T534, pure (test_android_ui.py): `firstFrames` in short: how many, the first one's land and water, how long land swept
+    more than 1 km from the view's place stayed (`oldUntilMs`, None: never drawn; `replaced` whether it went within the frames)."""
+    old = [f for f in frames if (f.get("fromM") or 0) > 1000]
+    return {"frames": len(frames), "firstMs": frames[0]["ms"] if frames else None, "firstFromM": frames[0].get("fromM") if frames else None,
+            "firstWaterSpans": frames[0].get("waterSpans") if frames else None, "namesFromM": max((f.get("namesFromM") or 0 for f in frames), default=0), "oldUntilMs": old[-1]["ms"] if old else None,
+            "replaced": bool(old) and any(f["ms"] > old[-1]["ms"] and f.get("fromM") is not None for f in frames)}
+
+
+def first_second_faults(label, view, frames, moved_open=False, stands=True, opened=None):
+    """T534, pure (the owner, 2026-12-22: empty, then the right land): what no first second may show. No frame noted; water with no
+    land under it; opened after a move, another place's land or names. `moved_open`, opened where it was and moved while open:
+    its own land missing from the first frame; where the stand-in reaches (`stands`) a later frame without land; land swept
+    past the 50 km a stand-in may ever reach. `opened`: the view's `openings` before and after, for a view opened again in place:
+    no more of them, and `frames` are an earlier opening's."""
+    f = []
+    if opened and not (opened[1] or 0) > (opened[0] or 0):
+        f.append(f"{label}: not taken for an opening")
+    if not frames:
+        f.append(f"{label}: no first frames noted")
+    far, names = (max((x.get(k) or 0 for x in frames), default=0) for k in ("fromM", "namesFromM"))
+    if not moved_open:
+        if far > SFS_OWN_M:
+            f.append(f"{label}: opened after a move, land swept {far} m away drawn")
+        if names > SFS_OWN_M:
+            f.append(f"{label}: opened after a move, names read {names} m away drawn")
+    else:
+        if frames and (not frames[0].get("land") or (frames[0].get("fromM") or 0) > SFS_OWN_M):
+            f.append(f"{label}: opened where it was, its own land not in the first frame")
+        if stands and any(not x.get("land") for x in frames[1:]):
+            f.append(f"{label}: blank while open and moving")
+        if far > SFS_AIR_REACH_M:
+            f.append(f"{label}: land swept {far} m away drawn, past {SFS_AIR_REACH_M} m")
+    if any(x.get("waterSpans") and not x.get("land") for x in frames):
+        f.append(f"{label}: water drawn with no land")
+    return f
+
+
+def sky_first_second_step(dev, args):
+    """T534 (the owner, 2026-12-02: "the first second of display is weird. Some very old cached data?"), on the debug build. Each
+    of SFS_CASES: the view open at Paradise until its land is swept there, left for the map, the fix moved, the view opened
+    again (or opened again first and moved while open): `firstFrames` of GET /horizon or /panorama says how far away the land each frame draws was swept (`fromM`) and its
+    water (`waterSpans`), and the same of its names (`namesFromM`); a frame `sky-first-second-<label>` as soon as it is up. Another place's land, names or water after an
+    opening fails the step, as does an open view that blanks (`first_second_faults`); then its own land must come. The same after "Back to here" from a chosen place in the air
+    (`back-here`) and after the app was left for the home screen and brought back (`return`). Then T533's note: at Mount Rainier's summit at FL350, the font changed to 2.0 before the view
+    ever swept there, the line under the height field says the height above the ground there, as GET /viewlocation does (`sky-first-second-height`). Always after: the
+    font, the settings, the look and the tracking back, the place let go."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the views through debug routes")
+    was_running = debug.app_pid(debug.adb_path(), args.serial, pkg) is not None
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={PARADISE[0]}&lon={PARADISE[1]}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, frames, out = [], {}, {}
+    before, layers, tracking = {}, {}, False
+    font = dev.shell("settings", "get", "system", "font_scale", check_ok=False).strip()
+
+    def fix(at, alt):
+        srv.call("POST", f"/location?lat={at[0]}&lon={at[1]}&accuracy=8" + (f"&altM={alt}" if alt else ""))
+
+    def settled(view, at, seconds=300):
+        """Waits until the view draws land swept at [at]."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            _, j = _get_again(srv, f"/{view}?wait=60000", timeout=180)
+            j = j or {}
+            if view == "horizon":
+                d = (j.get("look") or {}).get("sweptFromViewM")
+                if d is not None and d < 100 and j.get("horizon"):
+                    return True
+            elif any(k.get("fix") and k.get("steps") and abs(k["lat"] - at[0]) < 1e-3 and abs(k["lon"] - at[1]) < 1e-3 for k in (j.get("kept") or [])[:1]):
+                return True
+            time.sleep(1)
+        return False
+
+    try:
+        time.sleep(3)
+        st = settings_now(srv)
+        _, h0 = srv.call("GET", "/horizon")
+        layers, tracking = (h0 or {}).get("layers") or {}, bool((h0 or {}).get("flightTracking"))
+        before = {k: st.get(k) for k in SKY_WATER_PINS}
+        srv.call("POST", "/settings?" + "&".join(f"{k}={v}" for k, v in {**SKY_WATER_PINS, "aircraft": "0"}.items()))
+        for label, view, down, alt, to, moved_open in SFS_CASES:
+            srv.call("POST", f"/horizon?down={down}")
+            fix(PARADISE, alt)
+            time.sleep(1)
+            srv.call("POST", f"/horizon/switch?to={view}", timeout=60)
+            if not settled(view, PARADISE):
+                errors.append(f"{label}: no land swept at Paradise in 300 s")
+                continue
+            time.sleep(3)  # its names and its water
+            srv.call("POST", "/horizon/switch?to=map", timeout=60)
+            fix(PARADISE if moved_open else to, alt)
+            time.sleep(1)
+            srv.call("POST", f"/horizon/switch?to={view}", timeout=60)
+            if moved_open:
+                fix(to, alt)
+            frames[label] = dev.screencap(f"sky-first-second-{label}")[0]
+            time.sleep(3)
+            _, j = _get_again(srv, f"/{view}")
+            ff = (((j or {}).get("drawn") or {}) if view == "horizon" else (j or {})).get("firstFrames") or []
+            out[label] = first_second_brief(ff)
+            errors.extend(first_second_faults(label, view, ff, moved_open, stands=to != SFS_BEYOND))
+            if to != SFS_BEYOND and not settled(view, to):  # St. Helens is outside the Rainier pack
+                errors.append(f"{label}: its own land not swept in 300 s")
+            srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        # Two more openings, the view on screen all along. "Back to here": from a chosen place in the air, the fix 15 km off.
+        def openings():
+            return (((_get_again(srv, "/horizon")[1] or {}).get("drawn")) or {}).get("openings")
+
+        def again(label, was):
+            time.sleep(3)
+            _, j = _get_again(srv, "/horizon")
+            ff = ((j or {}).get("drawn") or {}).get("firstFrames") or []
+            out[label] = first_second_brief(ff)
+            errors.extend(first_second_faults(label, "horizon", ff, opened=(was, ((j or {}).get("drawn") or {}).get("openings"))))
+
+        t1 = time.time()
+        fix(SFS_NEAR, 5000)
+        srv.call("POST", f"/horizon/ui?lat={SFS_FAR[0]}&lon={SFS_FAR[1]}&altM=5000&down=1", timeout=60)
+        _, j = _get_again(srv, "/horizon?wait=60000", timeout=180)
+        if not (j or {}).get("horizon"):
+            errors.append("back-here: no land swept at the chosen place")
+        time.sleep(2)
+        was = openings()
+        srv.call("POST", "/horizon/ui?back=1", timeout=60)
+        again("back-here", was)
+        # The app left for the home screen with the view open, the fix moved, the app brought back.
+        srv.call("POST", "/horizon?down=0")
+        fix(PARADISE, None)
+        if not settled("horizon", PARADISE):
+            errors.append("return: no land swept at Paradise in 300 s")
+        was = openings()
+        dev.shell("input", "keyevent", "KEYCODE_HOME")
+        stopped = time.time() + 20
+        while time.time() < stopped and ((srv.call("GET", "/debug/cpu")[1] or {}).get("foreground") or {}).get("started") is not False:
+            time.sleep(1)
+        fix(SFS_BACK, None)
+        dev.shell("am", "start", "-W", "-n", debug.activity(pkg), timeout=60)
+        again("return", was)
+        out["againSeconds"] = round(time.time() - t1, 1)
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        # T533's note: the control first drawn with no ground known here, then the sweep's.
+        # The fix where no ground was read: neither place's is held.
+        srv.call("POST", "/horizon?down=auto")
+        fix(SFS_UNREAD, None)
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}&typed=FL350")
+        dev.shell("settings", "put", "system", "font_scale", "2.0")
+        time.sleep(4)
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        _, bad = await_height_sweep(srv, 10668)
+        errors.extend(bad)
+        time.sleep(2)
+        out["heightLine"] = node_text(tagged(sem_nodes(srv)[0], "viewHeightLine"))
+        for _ in range(16):  # the line on screen for the frame
+            ns, scr = sem_nodes(srv)
+            b = (tagged(ns, "viewHeightLine") or {}).get("boundsPx") or [0, 0, 0, 0]
+            if b[3] > b[1] and b[3] <= scr[1] * 0.9:
+                break
+            dev.shell("input", "swipe", str(scr[0] // 2), str(scr[1] * 8 // 10), str(scr[0] // 2), str(scr[1] * 73 // 100), "900")
+            time.sleep(0.8)
+        frames["height"] = dev.screencap("sky-first-second-height")[0]
+        out["heightLineRoute"] = (((srv.call("GET", "/viewlocation")[1] or {}).get("height")) or {}).get("line")
+        if not SFS_LINE.search(out["heightLine"] or "") or out["heightLine"] != out["heightLineRoute"]:
+            errors.append(f"the line under the height field reads {out['heightLine']!r}, GET /viewlocation {out['heightLineRoute']!r}")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        dev.shell("settings", "put", "system", "font_scale", font if re.match(r"^\d", font) else "1.0", check_ok=False)
+        try:
+            srv.call("POST", "/horizon?down=auto")
+            srv.call("POST", "/viewlocation?source=here")
+            srv.call("POST", "/location?device=1")
+            srv.call("POST", "/horizon/ui?open=0")
+            on = "&".join(f"{k}={1 if layers[k] else 0}" for k in ("sun", "peaks", "towns", "satellites") if isinstance(layers.get(k), bool))
+            if on:
+                srv.call("POST", f"/horizon?{on}")
+            sets = "&".join(f"{k}={sky_water_value(k, v)}" for k, v in before.items() if v is not None and not isinstance(v, (dict, list)))
+            if sets or tracking:
+                srv.call("POST", f"/settings?{sets}{'&' if sets and tracking else ''}{'aircraft=1' if tracking else ''}")
+        except Exception as e:  # never raised over the result
+            print(f"[ui] sky-first-second cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+    return {"ok": not errors, "png": frames.get("up"), "frames": frames, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T534
 
 
 if __name__ == "__main__":
