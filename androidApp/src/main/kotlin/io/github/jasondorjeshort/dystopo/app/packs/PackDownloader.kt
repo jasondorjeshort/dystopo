@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.gunzip
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.DerivedFile
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
 import io.github.jasondorjeshort.dystopo.packs.PackDownload
@@ -449,9 +450,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             },
         )
         val f = File(stateDir, "${job.name}.json")
-        val tmp = File(stateDir, "${job.name}.json.tmp")
-        tmp.writeText(MiniJson.encode(m))
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        ReplaceFile.write(f, MiniJson.encode(m)) // T592: the old state or the new one, never none
     }
 
     private class Cancelled : Exception()
@@ -720,10 +719,11 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
 
     /** T189: moves a verified graph in beside its vector archive, drops the planner's open graph of the pack and records where it came from. */
     private fun installGraph(job: Job, g: FileJob) {
-        g.target.delete()
-        if (!g.part.renameTo(g.target)) {
+        try {
+            ReplaceFile.replace(g.part, g.target) // T592: a graph already there stays when this fails
+        } catch (e: IOException) {
             g.status = "failed"
-            g.reason = "rename ${g.part.name} -> ${g.target.name} failed"
+            g.reason = e.message
             g.part.delete()
             return
         }
@@ -779,8 +779,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             f.status = "verified"
             return
         }
-        f.target.delete()
-        if (!f.part.renameTo(f.target)) throw IOException("rename ${f.part} -> ${f.target} failed")
+        ReplaceFile.replace(f.part, f.target) // T592: over a file already there, which stays when this fails
         f.done.set(size)
         f.total = size
         f.status = "done"

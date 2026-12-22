@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.gunzip
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaRecord
 import io.github.jasondorjeshort.dystopo.areas.Ask
 import io.github.jasondorjeshort.dystopo.areas.PackFile
@@ -20,7 +21,6 @@ import io.github.jasondorjeshort.dystopo.pmtiles.Compression
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
 import java.io.File
-import java.io.FileOutputStream
 import kotlin.random.Random
 
 /**
@@ -85,8 +85,8 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
             }
         }
         if (r.counters.storeLost) {
-            bad.delete()
-            if (!store.renameTo(bad)) store.copyTo(bad, overwrite = true)
+            // T592: a stop after this and before the save leaves no store, and the next start adopts the stubs as this one does.
+            runCatching { ReplaceFile.replace(store, bad) }.onFailure { store.copyTo(bad, overwrite = true) }
         }
         val deleted = expireCopies()
         save(r.store)
@@ -124,13 +124,7 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
     private fun write(f: File, text: String, stepName: String) {
         if (written[f.name] == text && f.isFile) return
         step(stepName)
-        val tmp = File(dir, f.name + TMP_SUFFIX)
-        FileOutputStream(tmp).use { out ->
-            out.write(text.encodeToByteArray())
-            out.flush()
-            out.fd.sync()
-        }
-        if (!tmp.renameTo(f)) { f.delete(); check(tmp.renameTo(f)) { "rename ${tmp.name} failed" } }
+        ReplaceFile.write(f, text) // T592: the old text or the new one, whole
         written[f.name] = text
     }
 
@@ -141,7 +135,7 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
         const val SIBLING = "areas2.json"
         const val COPY_SUFFIX = ".pre-wants"
         const val BAD_SUFFIX = ".bad"
-        const val TMP_SUFFIX = ".tmp"
+        const val TMP_SUFFIX = ReplaceFile.TMP_SUFFIX
         const val COPIES_KEPT_MS = 30L * 24 * 3600 * 1000
         const val STEP_COPY = "copy"
         const val STEP_STORE = "store"

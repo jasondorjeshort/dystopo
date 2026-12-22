@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.VersionPins
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
@@ -1302,17 +1303,14 @@ object Areas : VersionPins {
         if (save && legacy) runCatching {
             // T140 (ADR 0041 §2): the sibling first, so a record moving into it is never in neither file; each written whole.
             val files = AreaFiles(all, unreadable.toList())
-            files.siblingText()?.let { writeAtomically(sibling, it) } ?: sibling.delete()
-            writeAtomically(file, files.mainText())
+            // T592: a sibling no longer needed goes last, so a record moving out of it is in one of the two as well.
+            val siblingText = files.siblingText()
+            siblingText?.let { ReplaceFile.write(sibling, it) }
+            ReplaceFile.write(file, files.mainText())
+            if (siblingText == null) sibling.delete()
         }.onFailure { Log.w(TAG, "saving areas failed", it) }
         // T444c: the records written into the want store, then the store and the stubs in their order ([WantFiles.save]).
         if (save && !legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
-    }
-
-    private fun writeAtomically(f: File, text: String) {
-        val tmp = File(dir, f.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
     }
 
     /** [AheadPrefetch]: pins [cover] (fetched at [versions], T95) under [key] until [unpinTransient]. */
