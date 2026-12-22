@@ -1,5 +1,10 @@
 package io.github.jasondorjeshort.dystopo.aircraft
 
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+
 /**
  * T311: one aircraft as a feed reported it (the readsb "v2" JSON that adsb.lol answers; [ReadsbParser]). Heights are the
  * feed's own, in feet: [altGeomFt] above the WGS84 ellipsoid (readsb's `alt_geom`), [altBaroFt] pressure altitude
@@ -171,6 +176,49 @@ object AircraftRules {
     /** Labels from this map zoom (tar1090 shows labels from zoom 8) or while at most [LABEL_MAX_COUNT] are in view (RadarBox: 250). */
     const val LABEL_MIN_ZOOM = 8.0
     const val LABEL_MAX_COUNT = 250
+
+    /** T539: how many labels a view gets ([labelCap]): this many at z8, times [LABEL_CAP_GROWTH] a zoom, never under [LABEL_CAP_MIN]. */
+    const val LABEL_CAP_Z8 = 12
+    const val LABEL_CAP_GROWTH = 1.6
+    const val LABEL_CAP_MIN = 6
+
+    /**
+     * T539: at most this many flights are labelled at map zoom [zoom]: 6 to z6, 7 at z7, 12 at z8, 14 at z8.4, 30 at z10,
+     * 78 at z12, up to [LABEL_MAX_COUNT]. Near a busy airport sixty labels at z8.4 covered one another and the town names.
+     */
+    fun labelCap(zoom: Double): Int =
+        (LABEL_CAP_Z8 * LABEL_CAP_GROWTH.pow(zoom - LABEL_MIN_ZOOM)).coerceIn(LABEL_CAP_MIN.toDouble(), LABEL_MAX_COUNT.toDouble()).toInt()
+
+    /** T539: the map view's box as [labelled] reads it (degrees; across the antimeridian [maxLon] is past 180 or below [minLon]). */
+    data class LabelView(val minLat: Double, val minLon: Double, val maxLat: Double, val maxLon: Double)
+
+    /**
+     * T539: the hex codes of the flights that get a label at [zoom], the most important first (the order they claim room on
+     * the map in): the [selected] one, wherever it is, then those in the air inside [view], the nearest its centre first;
+     * [labelCap] in all. An aircraft on the ground is labelled only when selected (the owner, 2026-11-20). Below
+     * [LABEL_MIN_ZOOM] with more than [LABEL_MAX_COUNT] in view, only the selected one. With no [view] yet, in the list's order.
+     */
+    fun labelled(aircraft: List<AircraftNow>, zoom: Double, view: LabelView?, selected: String?): List<String> {
+        val first = aircraft.firstOrNull { it.hex == selected }
+        val midLat = view?.let { (it.minLat + it.maxLat) / 2 } ?: 0.0
+        val lonSpan = view?.let { it.maxLon - it.minLon + if (it.maxLon < it.minLon) 360.0 else 0.0 } ?: 0.0
+        val inView = ArrayList<Pair<AircraftNow, Double>>()
+        for (a in aircraft) {
+            if (a.report.onGround) continue
+            if (view == null) { inView += a to 0.0; continue }
+            val dLat = a.lat - midLat
+            val east = (a.lon - (view.minLon + lonSpan / 2) + 540.0).mod(360.0) - 180.0
+            if (abs(dLat) > (view.maxLat - view.minLat) / 2 || abs(east) > lonSpan / 2) continue
+            val dLon = east * cos(midLat * PI / 180)
+            inView += a to dLat * dLat + dLon * dLon
+        }
+        val picked = ArrayList<String>()
+        if (first != null) picked += first.hex
+        if (zoom < LABEL_MIN_ZOOM && inView.size > LABEL_MAX_COUNT) return picked
+        val room = labelCap(zoom) - picked.size
+        inView.filter { it.first.hex != selected }.sortedWith(compareBy({ it.second }, { it.first.hex })).take(room).mapTo(picked) { it.first.hex }
+        return picked
+    }
 
     /** The refresh interval's choices and default (seconds; the finding's recommendation 7; T316: 2 and 3 minutes, the owner's). */
     val REFRESH_CHOICES_S = listOf(10, 20, 30, 60, 120, 180)

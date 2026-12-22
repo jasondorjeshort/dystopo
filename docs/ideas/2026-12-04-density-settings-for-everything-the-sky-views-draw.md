@@ -1,7 +1,7 @@
 ---
 date: 2026-12-04
 kind: feature
-related: [2026-12-04-ridge-lines-vanish-where-two-ridges-share-a-shade.md, 2026-12-02-flights-crowd-the-map-near-a-busy-airport.md]
+related: [2026-12-04-ridge-lines-vanish-where-two-ridges-share-a-shade.md]
 ---
 
 # A density setting for everything the views draw

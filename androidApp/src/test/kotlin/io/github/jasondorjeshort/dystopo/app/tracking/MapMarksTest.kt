@@ -37,7 +37,7 @@ class MapMarksTest {
         RouteOverlay.POINTS,
         WaterMarkers(RouteOverlay.SOURCE).layer, WaterMarkers(TripOverlay.SOURCE).layer,
         DivergenceLayer.DOTS,
-        AircraftLayer.PLANES, AircraftLayer.RING, AircraftLayer.RING_OUTER,
+        AircraftLayer.PLANES, AircraftLayer.LABELS, AircraftLayer.RING, AircraftLayer.RING_OUTER,
         CatalogOverlay.LABEL,
         ViewLocationOverlay.PLACE, ViewLocationOverlay.AT_FIX, // T510
     )

@@ -53,6 +53,7 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.PropertyValue
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
@@ -75,13 +76,18 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * age, old ones gone (T316: the move cap, the stale and the drop times scale with the refresh interval, at least 30, 30
  * and 60 s; `AircraftRules`).
  *
- * Drawn on the map in a GeoJSON source and four layers of its own, added on every style load (as
+ * Drawn on the map in a GeoJSON source and layers of its own, added on every style load (as
  * [io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer]): each aircraft a silhouette turned to its track
  * (drawn here with `style.addImage`; filled, hollow when stale, larger and orange when tapped: shape and size carry the
  * state, not colour alone), a short trail coloured by altitude ([AircraftText.ALTITUDE_COLOURS], one fixed scale), labels
- * from zoom [AircraftRules.LABEL_MIN_ZOOM] or under [AircraftRules.LABEL_MAX_COUNT] in view; a tap on one selects it: its
+ * for the few flights [AircraftRules.labelled] picks (T539: a cap by zoom, the nearest the view's centre); a tap on one selects it: its
  * track since the layer saw it solid, the remaining great circle to its destination dashed when its route is plausible,
  * and the card ([AircraftCard]).
+ *
+ * T539, a busy airport: the labels are a layer of their own ([LABELS]) under the map's place names ([belowPlaceNames]).
+ * MapLibre places the topmost symbol layer first, so a label that would touch a name is left out, not the name; only the
+ * selected flight's label stays with the silhouettes on top. The position puck is raised over the layer's marks when they
+ * are added ([io.github.jasondorjeshort.dystopo.app.MapController.raisePuck]).
  *
  * T314: which flights get which route lines is [RouteLines.plan]'s (pure, in shared); this layer only draws its output.
  * The selected flight also gets the path before the app saw it, dotted and lighter (round dots `[0.5, 2]`, 0.6 opacity):
@@ -115,6 +121,7 @@ object AircraftLayer {
     const val TRACK = "dystopo-aircraft-track"
     const val ROUTE = "dystopo-aircraft-route"
     const val PLANES = "dystopo-aircraft-planes"
+    const val LABELS = "dystopo-aircraft-labels" // T539
     const val RING = "dystopo-aircraft-emergency"
     const val RING_OUTER = "dystopo-aircraft-emergency-outer"
     const val ESTIMATED = "dystopo-aircraft-estimated" // T314
@@ -136,8 +143,10 @@ object AircraftLayer {
         private set
     @Volatile var drawnCount = 0
         private set
-    @Volatile var labelled = false
+    /** T539: the flights given a label at the last push ([AircraftRules.labelled]), and the zoom's cap. */
+    @Volatile var labelledHexes: List<String> = emptyList()
         private set
+    @Volatile private var labelCap = 0
     @Volatile var installedOnStyle = false
         private set
     @Volatile var drawn: List<AircraftNow> = emptyList()
@@ -334,18 +343,32 @@ object AircraftLayer {
                 PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.symbolSortKey(Expression.get("sort")),
-                PropertyFactory.textField(Expression.get("label")),
-                PropertyFactory.textFont(arrayOf(MapLibreStyle.FONT_MEDIUM)),
-                PropertyFactory.textSize(12f), PropertyFactory.textColor("#1d2a3a"),
-                PropertyFactory.textHaloColor("#ffffff"), PropertyFactory.textHaloWidth(1.6f),
-                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP), PropertyFactory.textOffset(arrayOf(0f, 1.3f)),
-                PropertyFactory.textOptional(true),
+                PropertyFactory.textOptional(true), *labelText("label"),
             ))
+            // T539: the other flights' labels, placed after the map's names and in rank order (the lowest key first).
+            val labels = SymbolLayer(LABELS, SOURCE).withFilter(Expression.all(kind("plane"), Expression.has("rank")))
+                .withProperties(PropertyFactory.symbolSortKey(Expression.get("rank")), *labelText("name"))
+            val names = belowPlaceNames(style)
+            if (names != null) style.addLayerBelow(labels, names) else style.addLayerBelow(labels, PLANES)
+            DystopoApp.instance.map.raisePuck(style)
         }
         installedOnStyle = true
         faintDirty = true // T314: a new style has an empty faint source
         pushNow()
     }
+
+    /** A flight label's text, from the feature's [property]. */
+    private fun labelText(property: String): Array<PropertyValue<*>> = arrayOf(
+        PropertyFactory.textField(Expression.get(property)),
+        PropertyFactory.textFont(arrayOf(MapLibreStyle.FONT_MEDIUM)),
+        PropertyFactory.textSize(12f), PropertyFactory.textColor("#1d2a3a"),
+        PropertyFactory.textHaloColor("#ffffff"), PropertyFactory.textHaloWidth(1.6f),
+        PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP), PropertyFactory.textOffset(arrayOf(0f, 1.3f)),
+    )
+
+    /** T539: the style's lowest layer of names (contour figures aside), which the flight labels go under; null when it has none. */
+    private fun belowPlaceNames(style: Style): String? =
+        style.layers.firstOrNull { it is SymbolLayer && it.id != "contour-labels" && !it.id.startsWith("dystopo-") }?.id
 
     /** The image name of [kind]'s silhouette: [variant] "" (filled), "-hollow" (stale) or "-selected". */
     fun icon(kind: AircraftKind, variant: String) = "dystopo-aircraft-${kind.json}$variant"
@@ -439,14 +462,14 @@ object AircraftLayer {
         val sel = selected
         val box = MapViewport.current
         val zoom = zoomNow
-        // On the ground: hidden below the airport zoom, never labelled, not counted for the label cap (the owner, 2026-11-20).
+        // On the ground: hidden below the airport zoom, never labelled unless selected, not counted for the label cap (the owner, 2026-11-20).
         val groundShown = zoom >= AircraftRules.GROUND_MIN_ZOOM
         hiddenOnGround = if (groundShown) 0 else all.count { it.report.onGround }
         val list = if (groundShown) all else all.filter { !it.report.onGround }
-        val airborne = list.filter { !it.report.onGround }
-        val inView = if (box == null) airborne.size else airborne.count { it.lon in box.minLon..box.maxLon && it.lat in box.minLat..box.maxLat }
-        val labels = zoom >= AircraftRules.LABEL_MIN_ZOOM || inView <= AircraftRules.LABEL_MAX_COUNT
-        labelled = labels
+        val labels = AircraftRules.labelled(list, zoom, box?.let { AircraftRules.LabelView(it.minLat, it.minLon, it.maxLat, it.maxLon) }, sel) // T539
+        val rank = HashMap<String, Int>().apply { labels.forEachIndexed { i, h -> put(h, i) } }
+        labelledHexes = labels
+        labelCap = AircraftRules.labelCap(zoom)
         val fs = ArrayList<Feature>()
         for (a in list) {
             val pts = a.trail
@@ -493,7 +516,8 @@ object AircraftLayer {
                 addStringProperty("icon", icon(a.report.kind, if (isSel) "-selected" else if (a.stale) "-hollow" else ""))
                 addNumberProperty("rot", if (a.report.kind == AircraftKind.BALLOON) 0.0 else a.report.trackDeg ?: 0.0)
                 addNumberProperty("sort", if (isSel) 3 else if (a.report.emergency != null) 2 else if (a.stale) 0 else 1)
-                addStringProperty("label", if ((labels && !a.report.onGround) || isSel) a.label else "")
+                addStringProperty("label", if (isSel) a.label else "")
+                if (!isSel) rank[a.hex]?.let { addStringProperty("name", a.label); addNumberProperty("rank", it) } // T539
             }
             if (a.report.emergency != null) fs += Feature.fromGeometry(Point.fromLngLat(a.lon, a.lat)).apply {
                 addStringProperty("kind", "emergency"); addStringProperty("hex", a.hex)
@@ -560,7 +584,7 @@ object AircraftLayer {
         val m = clickMap ?: return false
         val p = m.projection.toScreenLocation(latLng)
         val r = TAP_RADIUS_DP * DystopoApp.instance.resources.displayMetrics.density
-        val hit = m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), PLANES).minByOrNull { f ->
+        val hit = m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), PLANES, LABELS).minByOrNull { f ->
             val g = f.geometry() as? Point ?: return@minByOrNull Float.MAX_VALUE
             val q: PointF = m.projection.toScreenLocation(LatLng(g.latitude(), g.longitude()))
             (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y)
@@ -601,7 +625,8 @@ object AircraftLayer {
         return LinkedHashMap(AircraftPoller.json()).apply {
             put("mapAsksBecause", foregroundReason)
             put("mapShown", shown); put("clears", clears); put("pushesSkipped", pushesSkipped) // T364
-            put("count", list.size); put("stale", list.count { it.stale }); put("labelled", labelled)
+            put("count", list.size); put("stale", list.count { it.stale }); put("labelled", labelledHexes.isNotEmpty())
+            put("labelCap", labelCap); put("labelledHexes", labelledHexes) // T539
             put("hiddenOnGround", hiddenOnGround); put("groundMinZoom", AircraftRules.GROUND_MIN_ZOOM)
             put("emergencies", list.count { it.report.emergency != null })
             put("selected", selected); put("drawing", drawing); put("installedOnStyle", installedOnStyle); put("pushes", pushes)
