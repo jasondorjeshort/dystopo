@@ -256,7 +256,7 @@ object PanoramaData {
      * T532: whether [p], a chosen point's, is asked for no more. Its read then ends at the next online tile and its sweeps do
      * not start: a cold read takes up to minutes, and the next place (the same point at another height) would wait for it.
      */
-    private fun left(p: Place): Boolean = !p.isFix && chosen !== p
+    private fun left(p: Place): Boolean = (!p.isFix && chosen !== p) || !places.contains(p) // T534: or dropped at an opening
 
     /** T532: how many places were left before they were drawn (`GET /panorama` `pacing.left`). */
     val leftPlaces = AtomicLong()
@@ -279,6 +279,14 @@ object PanoramaData {
             places.remove(drop)
         }
         return n
+    }
+
+    /** T534: the Panorama or the List was opened and the fix's place not asked for since. Main thread. */
+    private var reopened = false
+
+    /** T534: the Panorama or the List came on screen (not one from the other): the fix's place is followed afresh. Main thread. */
+    fun opened() {
+        reopened = true
     }
 
     /** T415: the fix's place last drawn (it stays until the next is complete). */
@@ -316,6 +324,11 @@ object PanoramaData {
      */
     private fun requestFix(lat: Double, lon: Double, rangeM: Double, steps: List<Double>, altM: Double?): Place {
         val t = SystemClock.elapsedRealtime()
+        // T534: opened again after a move, the last place neither stands in nor is read on: the plot waits for this one.
+        if (reopened) {
+            reopened = false
+            places.removeAll { it.isFix && !it.standsAt(lat, lon, altM) }
+        }
         var shown = shownFix?.takeIf { it.rangeM == rangeM && places.contains(it) }
         if (shown == null) shownFix = null
         // A stand-in used lately and near (5 km; 50 km while Flying, as the Horizon view's): a view opened again far off starts afresh.
@@ -656,4 +669,10 @@ object PanoramaData {
         p.terrain == null -> PanoramaStrings.READING
         else -> PanoramaStrings.WORKING
     }
+}
+
+/** T534: whether the fix's place answers a view opened at [lat], [lon] and [altM]: within the move that sweeps again, at the same height. */
+internal fun PanoramaData.Place.standsAt(lat: Double, lon: Double, altM: Double?): Boolean {
+    val near = PanoramaReach.moveThresholdM(heightM.takeIf { aloft }, finest?.outer?.let { SweepPacing.nearestRidgeM(it.distanceM) })
+    return TrackStats.distanceM(this.lat, this.lon, lat, lon) <= maxOf(PanoramaData.SAME_PLACE_M, near) && PanoramaReach.sameHeight(this.altM, altM, heightM, exact = false)
 }

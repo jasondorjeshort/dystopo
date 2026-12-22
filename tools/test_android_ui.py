@@ -2012,18 +2012,21 @@ print("test_android_ui (T541): ok")
 # T534: the sky-first-second step before view-height; the first frames in short and what none may show.
 _sky = ui.feature_half("sky")
 assert _sky.index("sky-first-second") + 1 == _sky.index("view-height") and "sky-first-second" in ui.REBOOT_BEFORE_STEPS
-_ff = [{"ms": 20, "land": True, "fromM": 3654, "waterSpans": 1}, {"ms": 1100, "land": True, "fromM": 3654, "waterSpans": 1}, {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 0}]
-assert ui.first_second_brief(_ff) == {"frames": 3, "firstMs": 20, "firstFromM": 3654, "firstWaterSpans": 1, "oldUntilMs": 1100, "replaced": True}
-assert ui.first_second_brief([{"ms": 9, "land": False, "fromM": None, "waterSpans": 0}])["oldUntilMs"] is None and ui.first_second_brief([])["frames"] == 0
-assert ui.first_second_faults("up", "horizon", None, _ff) == []  # within the ground's reach: the stand-in
-_far = [{"ms": 9, "land": True, "fromM": 15132, "waterSpans": 0}]
-assert len(ui.first_second_faults("up-far", "horizon", None, _far)) == 1 and ui.first_second_faults("down", "horizon", 5000, _far) == []
-_beyond = [{"ms": 7, "land": True, "fromM": 74890, "waterSpans": 955}]
-assert ui.first_second_faults("down-beyond", "horizon", 5000, _beyond) == ["down-beyond: land swept 74890 m away drawn, past 50000 m"]
-assert ui.first_second_faults("down-late", "horizon", 5000, _far, 125) == ["down-late: land swept 15132 m away drawn after 125 s away, past 120 s"]
-assert ui.first_second_faults("down-late", "horizon", 5000, [{"ms": 5, "land": False, "fromM": None, "waterSpans": 0}, {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 9}], 125) == []
-assert {c[0] for c in ui.SFS_CASES} == {"up", "up-far", "down", "down-beyond", "down-late", "panorama"}
-assert len(ui.first_second_faults("up", "horizon", None, [])) == 1
-assert len(ui.first_second_faults("up", "horizon", None, [{"ms": 9, "land": False, "fromM": None, "waterSpans": 4}])) == 1
+_ff = [{"ms": 20, "land": True, "fromM": 3654, "waterSpans": 1, "namesFromM": 3654}, {"ms": 1100, "land": True, "fromM": 3654, "waterSpans": 1}, {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 0}]
+assert ui.first_second_brief(_ff) == {"frames": 3, "firstMs": 20, "firstFromM": 3654, "firstWaterSpans": 1, "namesFromM": 3654, "oldUntilMs": 1100, "replaced": True}
+_none = {"ms": 9, "land": False, "fromM": None, "waterSpans": 0, "namesFromM": None}
+_own = {"ms": 2100, "land": True, "fromM": 0, "waterSpans": 9, "namesFromM": 0}
+assert ui.first_second_brief([_none])["oldUntilMs"] is None and ui.first_second_brief([])["frames"] == 0
+assert ui.first_second_faults("up", "horizon", _ff) == ["up: opened after a move, land swept 3654 m away drawn", "up: opened after a move, names read 3654 m away drawn"]
+assert ui.first_second_faults("up", "horizon", [_none, _own]) == []  # empty, then the right land
+assert ui.first_second_faults("down", "horizon", [_none, {**_own, "namesFromM": 15941}]) == ["down: opened after a move, names read 15941 m away drawn"]
+assert len(ui.first_second_faults("up", "horizon", [])) == 1
+assert len(ui.first_second_faults("up", "horizon", [{**_none, "waterSpans": 4}])) == 1
+_stand = {**_own, "fromM": 3654, "namesFromM": 3654}
+assert ui.first_second_faults("up-open", "horizon", [_own, _stand], True) == []  # open and moving: the stand-in
+assert ui.first_second_faults("up-open", "horizon", [_own, _none], True) == ["up-open: blank while open and moving"]
+assert ui.first_second_faults("up-open", "horizon", [_none, _own], True) == ["up-open: opened where it was, its own land not in the first frame"]
+assert ui.first_second_faults("down-beyond-open", "horizon", [_own, _none], True, stands=False) == []
+assert ui.first_second_faults("down-beyond-open", "horizon", [_own, {**_own, "fromM": 74890}], True, stands=False) == ["down-beyond-open: land swept 74890 m away drawn, past 50000 m"]
 print("test_android_ui (T534): ok")
 # end T534
