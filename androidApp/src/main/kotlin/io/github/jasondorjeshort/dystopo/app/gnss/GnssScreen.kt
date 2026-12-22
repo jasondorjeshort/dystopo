@@ -105,6 +105,7 @@ object GnssUi {
             "orientation" to orientation.key, "followsHeading" to (orientation == SkyPlotOrientation.PHONE && heading != null),
             "horizonDrawn" to horizonDrawn, "sunDrawn" to sunDrawn, "night" to night,
             "check" to GnssCheck.state.code,
+            "unheard" to SkyHearing.listedUnheard(plotted.map { it.sat }), // T535: the count the plot's line says, null without one
         )
     }
 }
@@ -146,7 +147,7 @@ fun SatellitesSection(sats: List<io.github.jasondorjeshort.dystopo.gnss.Satellit
         }
         GnssUi.message?.let { BasicText(it, style = TextStyle(color = pal.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)) }
         if (!Gnss.permitted()) BasicText(GnssText.NO_PERMISSION, style = TextStyle(color = pal.ink, fontSize = 14.sp))
-        Summary(summary, pal, units, tick)
+        Summary(summary, SkyHearing.listedUnheard(sats), pal, units, tick)
         CheckSection(pal, tick, bump)
         Legend(plotted.map { it.sat.constellation }.distinct(), pal)
         SatelliteList(sats, fn, pal, onRow, chosen)
@@ -154,12 +155,13 @@ fun SatellitesSection(sats: List<io.github.jasondorjeshort.dystopo.gnss.Satellit
 }
 
 @Composable
-private fun Summary(s: GnssHealth.Summary, pal: GnssPalette, units: io.github.jasondorjeshort.dystopo.render.ContourUnits, tick: Int) {
+private fun Summary(s: GnssHealth.Summary, unheard: Int?, pal: GnssPalette, units: io.github.jasondorjeshort.dystopo.render.ContourUnits, tick: Int) {
     @Suppress("UNUSED_VARIABLE") val t = tick // the fix's age, height and time are read again each second
     val f = Gnss.fix()
     val now = SystemClock.elapsedRealtimeNanos()
     val rows = listOf(
-        GnssText.L_SATELLITES to if (s.inView == 0) GnssText.NONE_YET else GnssText.usedOf(s.used, s.inView),
+        // T535: listed but none heard says so, with the count the plot draws hollow.
+        GnssText.L_SATELLITES to if (s.inView == 0) unheard?.let { GnssText.hearingNone(it) } ?: GnssText.NONE_YET else GnssText.usedOf(s.used, s.inView),
         GnssText.L_SIGNAL to (s.best4Mean?.let { "${Math.round(it)} dB-Hz average (" + s.best4.joinToString(", ") { v -> Math.round(v).toString() } + ")" } ?: GnssText.DASH),
         GnssText.L_SYSTEMS to s.constellations.joinToString(", ") { it.label }.ifEmpty { GnssText.DASH },
         GnssText.L_BANDS to (s.bandLine ?: if (s.inView == 0) GnssText.DASH else GnssText.BAND_UNKNOWN),

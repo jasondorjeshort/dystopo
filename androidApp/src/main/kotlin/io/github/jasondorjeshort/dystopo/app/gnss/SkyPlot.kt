@@ -22,6 +22,9 @@ import io.github.jasondorjeshort.dystopo.dem.HorizonProfile
 import io.github.jasondorjeshort.dystopo.gnss.Constellation
 import io.github.jasondorjeshort.dystopo.gnss.Satellite
 import io.github.jasondorjeshort.dystopo.horizon.LookDown
+import io.github.jasondorjeshort.dystopo.horizon.RimBox
+import io.github.jasondorjeshort.dystopo.horizon.RimGeometry
+import io.github.jasondorjeshort.dystopo.horizon.RimPt
 import io.github.jasondorjeshort.dystopo.maplibre.NightColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -152,7 +155,9 @@ fun SkyPlot(
     /** T308: drawn last, over the satellites (the peaks' names, so a satellite never hides one). */
     over: (DrawScope.(PlotGeometry) -> Unit)? = null,
 ) {
-    Canvas(modifier.semantics { contentDescription = description }) {
+    // T535: the line in words is read out with the plot.
+    val said = SkyHearing.listedUnheard(sats.map { it.sat })?.let { "$description. ${GnssText.hearingNone(it)}" } ?: description
+    Canvas(modifier.semantics { contentDescription = said }) {
         val g = PlotGeometry.of(this.size.width, this.size.height, density, rotationDeg, down, beyondDeg)
         val c = g.c
         val labelPx = g.labelPx
@@ -189,7 +194,7 @@ fun SkyPlot(
             drawContext.canvas.nativeCanvas.drawText(label, p.x + 3.dp.toPx(), p.y - 3.dp.toPx(), text)
         }
         if (beyondDeg > 0) { // T424: the rim's own angle, at RIM_LABEL_DEG on screen
-            val p = at(if (down) beyondDeg else -beyondDeg, rotationDeg + io.github.jasondorjeshort.dystopo.horizon.RimGeometry.RIM_LABEL_DEG)
+            val p = at(if (down) beyondDeg else -beyondDeg, rotationDeg + RimGeometry.RIM_LABEL_DEG)
             drawContext.canvas.nativeCanvas.drawText(LookDown.rimLabel(beyondDeg, down), p.x + 3.dp.toPx(), p.y - 3.dp.toPx(), text)
         }
         noLand?.takeIf { horizon == null }?.let { msg ->
@@ -209,9 +214,19 @@ fun SkyPlot(
         northMark(c, radius, rotationDeg, pal.link)
         extra?.invoke(this, g)
         sun(sunAzDeg, sunAltDeg, ::at, pal)
-        // The satellites.
+        // The satellites. T535: each number keeps off the ring labels, the compass letters and the north mark.
         val svid = android.graphics.Paint().apply { isAntiAlias = true; textSize = 10.5f.dp.toPx(); color = pal.ink.toArgb() }
-        for (ps in sats) satelliteMark(ps, at(ps.sat.elevationDeg, ps.sat.azimuthDeg), pal, svid)
+        val rim = RimGeometry(c.x.toDouble(), c.y.toDouble(), radius.toDouble(), rotationDeg, density.toDouble(), down, beyondDeg)
+        val compassPaint = android.graphics.Paint(points).apply { isFakeBoldText = true }
+        val rfm = text.fontMetrics
+        val cfm = compassPaint.fontMetrics
+        val blocked = SatNumbers.labelBoxes(
+            rim, { text.measureText(it).toDouble() }, rfm.ascent.toDouble(), rfm.descent.toDouble(),
+            { compassPaint.measureText(it).toDouble() }, cfm.ascent.toDouble(), cfm.descent.toDouble(),
+        )
+        for (ps in sats) satelliteMark(ps, at(ps.sat.elevationDeg, ps.sat.azimuthDeg), pal, svid, blocked)
+        // T535: satellites listed but none heard: the line in words, over the marks below the centre.
+        SkyHearing.listedUnheard(sats.map { it.sat })?.let { n -> hearingLine(GnssText.hearingNone(n), c, radius, pal) }
         over?.invoke(this, g)
     }
 }
@@ -220,14 +235,96 @@ fun SkyPlot(
  * One satellite's mark at [p]: its system's shape 8 dp across filled by [Cn0Ramp] when heard, a thick outline when used in
  * the fix, a ring when heard on a second band, its number beside it in [svid]. T327: shared with the Panorama's lens.
  */
-internal fun DrawScope.satelliteMark(ps: PlotSat, p: Offset, pal: GnssPalette, svid: android.graphics.Paint) {
+internal fun DrawScope.satelliteMark(ps: PlotSat, p: Offset, pal: GnssPalette, svid: android.graphics.Paint, blocked: List<RimBox> = emptyList()) {
     val s = ps.sat
     val r = 8.dp.toPx()
     val path = markPath(markOf(s.constellation), p, r)
     if (s.tracked) drawPath(path, Cn0Ramp.of(s.cn0))
     drawPath(path, pal.ink, style = Stroke(if (s.used) 3.dp.toPx() else 1.dp.toPx()))
     if (ps.secondBand) drawCircle(pal.ink, r + 4.dp.toPx(), p, style = Stroke(1.dp.toPx()))
-    drawContext.canvas.nativeCanvas.drawText(s.svid.toString(), p.x + r + 3.dp.toPx(), p.y - r * 0.4f, svid)
+    val label = s.svid.toString()
+    val fm = svid.fontMetrics
+    // T535: beside the mark, or the first other side clear of [blocked] (the plot's labels; the lens passes none).
+    val box = SatNumbers.place(RimPt(p.x.toDouble(), p.y.toDouble()), r.toDouble(), svid.measureText(label).toDouble(), fm.ascent.toDouble(), fm.descent.toDouble(), density.toDouble(), blocked)
+    drawContext.canvas.nativeCanvas.drawText(label, box.left.toFloat(), (box.top - fm.ascent).toFloat(), svid)
+}
+
+/**
+ * T535: the plot's line when satellites are listed but none is heard ([GnssText.hearingNone]), in two lines at its colon on
+ * a card-coloured plate below the centre, smaller where a line would not fit the disc there.
+ */
+private fun DrawScope.hearingLine(line: String, c: Offset, radius: Float, pal: GnssPalette) {
+    val cut = line.indexOf(": ")
+    val lines = if (cut > 0) listOf(line.substring(0, cut + 1), line.substring(cut + 2)) else listOf(line)
+    val paint = android.graphics.Paint().apply { isAntiAlias = true; textSize = 13.dp.toPx(); color = pal.ink.toArgb(); textAlign = android.graphics.Paint.Align.CENTER; isFakeBoldText = true }
+    val room = radius * 1.5f // the chord at half the radius below the centre is 1.73 radii; a margin on each side
+    val widest = lines.maxOf { paint.measureText(it) }
+    if (widest > room) paint.textSize *= room / widest
+    val fm = paint.fontMetrics
+    val lineH = fm.descent - fm.ascent
+    val w = lines.maxOf { paint.measureText(it) }
+    val pad = 6.dp.toPx()
+    val top = c.y + radius * 0.5f - lineH * lines.size / 2
+    val plate = androidx.compose.ui.geometry.Rect(c.x - w / 2 - pad, top - pad, c.x + w / 2 + pad, top + lineH * lines.size + pad)
+    drawRoundRect(pal.card.copy(alpha = 0.92f), plate.topLeft, plate.size, androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()))
+    drawRoundRect(pal.line, plate.topLeft, plate.size, androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()), style = Stroke(1.dp.toPx()))
+    lines.forEachIndexed { i, l -> drawContext.canvas.nativeCanvas.drawText(l, c.x, top + i * lineH - fm.ascent, paint) }
+}
+
+/**
+ * T535: the satellites the plot lists when the phone hears none of them: their count (one per satellite, whatever the
+ * bands), or null when none is listed or any is heard (C/N0 above 0). Thirty hollow marks with no fix are positions
+ * predicted from the almanac or ephemeris with nothing received (the idea of 2026-12-02: a flight's metal fuselage).
+ */
+object SkyHearing {
+    fun listedUnheard(sats: List<Satellite>): Int? {
+        if (sats.isEmpty() || sats.any { it.tracked }) return null
+        return sats.map { it.id }.distinct().size
+    }
+}
+
+/**
+ * T535: where a satellite's number stands: beside its mark on the right as before, else on the left, below or above,
+ * the first clear of [place]'s blocked boxes (the ring labels, the compass letters and the north mark, [labelBoxes]
+ * through [RimGeometry] as the peak names keep off them); where every side touches one, the side touching least. Pure,
+ * px; the app's unit test checks no number overlaps a label.
+ */
+object SatNumbers {
+    /** The number's box ([width], [ascent] negative and [descent] of its text) beside a mark of half-size [markR] at [p]. */
+    fun place(p: RimPt, markR: Double, width: Double, ascent: Double, descent: Double, dp: Double, blocked: List<RimBox>): RimBox {
+        val gap = 3 * dp
+        val besideBase = p.y - markR * 0.4
+        val sides = listOf(
+            RimBox(p.x + markR + gap, besideBase + ascent, p.x + markR + gap + width, besideBase + descent), // right (T307's)
+            RimBox(p.x - markR - gap - width, besideBase + ascent, p.x - markR - gap, besideBase + descent), // left
+            RimBox(p.x - width / 2, p.y + markR + gap, p.x + width / 2, p.y + markR + gap - ascent + descent), // below
+            RimBox(p.x - width / 2, p.y - markR - gap + ascent - descent, p.x + width / 2, p.y - markR - gap), // above
+        )
+        if (blocked.isEmpty()) return sides[0]
+        return sides.firstOrNull { b -> blocked.none { it.overlaps(b) } } ?: sides.minBy { b -> blocked.sumOf { overlap(it, b) } }
+    }
+
+    private fun overlap(a: RimBox, b: RimBox): Double =
+        maxOf(0.0, minOf(a.right, b.right) - maxOf(a.left, b.left)) * maxOf(0.0, minOf(a.bottom, b.bottom) - maxOf(a.top, b.top))
+
+    /**
+     * The plot's labels as [SkyPlot] draws them on [rim]: the ring labels (0, 30 and 60 degrees, and the rim's own past the
+     * level), measured by [ringWidth] with [ringAscent] and [ringDescent] (12 dp text), and the compass letters with the
+     * north mark ([RimGeometry.compassBoxes], [compassWidth] at [RimGeometry.COMPASS_DP]).
+     */
+    fun labelBoxes(
+        rim: RimGeometry, ringWidth: (String) -> Double, ringAscent: Double, ringDescent: Double,
+        compassWidth: (String) -> Double, compassAscent: Double, compassDescent: Double,
+    ): List<RimBox> {
+        val out = ArrayList<RimBox>()
+        for (el in listOf(0.0) + LookDown.RINGS) {
+            out += rim.ringLabel(if (rim.down) -el else el, ringWidth(LookDown.ringLabel(el, rim.down)), ringAscent, ringDescent)
+        }
+        if (rim.beyondDeg > 0) {
+            out += rim.ringLabel(if (rim.down) rim.beyondDeg else -rim.beyondDeg, ringWidth(LookDown.rimLabel(rim.beyondDeg, rim.down)), ringAscent, ringDescent, RimGeometry.RIM_LABEL_DEG)
+        }
+        return out + rim.compassBoxes(compassWidth, compassAscent, compassDescent)
+    }
 }
 
 /**
