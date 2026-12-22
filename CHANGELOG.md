@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-22
 
+- T560: The verify script runs a task's own steps (ADR 0088) [coordinator, 2026-12-21]
 - T532: P2a: the Panorama and the Sky list at the height, measured (no control)
 - T540: A cut update download is retried (T511's follow-up)
 - T538: The trip card header runs under the top row at font 2 (idea 2026-12-13)

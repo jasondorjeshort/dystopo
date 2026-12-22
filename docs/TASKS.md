@@ -393,6 +393,7 @@ result, and a fresh worktree with the default `-Out`; one real run on an emulato
 ```
 {"checks":[{"name":"verify-task-tests","run":["python","-I","tools/test_verify_task.py"],"exit":0,"timeout":1200},{"name":"sweep-parts-tests","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"android-ui-tests","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}
 ```
+**Status:** merged 2026-12-22 (d69b6b54), FIX then MERGE WITH NOTES. Follow-ups: a tag pushed on an ancestor while the APK builds refuses a right APK (red, a rerun clears it); `--apk` and `{wt}` under a path with a space are not proven by a run.
 
 ### T561. The hook tests run in parts [coordinator, 2026-12-21]
 **Goal:** `toolsTest` runs `.claude/hooks/test-hooks.js` in independent parts side by side, so it no longer hits its 3600 s
