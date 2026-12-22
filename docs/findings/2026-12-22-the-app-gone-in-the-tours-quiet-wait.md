@@ -26,8 +26,8 @@ Two of T554's verification tours stopped before their first view: `GET /health` 
 - The guest is overloaded then, whichever APK runs: three of the four boots had 5 or 6 ANRs in the system's own apps (Google
   Play services; Messages once), one of them on origin/main, and the app's main thread skipped up to 907 frames. In one a
   "Messages isn't responding" dialog lay over the app and failed the tour's `planScrollDescribed`.
-- The app is killed this way without T554's change too: on T533's branch the same day, on a busy new emulator, the system
-  logged `ANR in` the app, "failed to complete startup", and killed it as `bg anr`. That was during its start, earlier than here.
+- The system can kill the app on a busy new emulator without T554's change: on T533's branch the same day, on a busy new emulator, the system
+  logged `ANR in` the app, "failed to complete startup", and killed it as `bg anr`. That was during its start, earlier than here, so it shows a possible cause, not the cause of these deaths.
 - T554's change adds one index look-up and, on a hit, one cache read to a render job, on the thread that would render. No
   logged lock wait of the runs goes through it. That makes it an unlikely cause; it does not rule it out.
 

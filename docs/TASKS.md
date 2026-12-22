@@ -279,6 +279,7 @@ timing (`RenderQueueTest.manyContourWindowsOverAColdSourceAllFinishOnTwoWorkers`
 ```
 {"checks":[{"name":"render-queue","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*RenderQueueTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (9615ddf4), MERGE WITH NOTES. To T557: a logcat timeout that escapes the tour's crash and app-gone readings. Follow-ups: no unit test drives `DirectSources.keptRender` or its wiring; the tour's offline and per-view `/features` readings are still taken once, so a style reload can turn them red; in its two world views a layer drawn late now passes.
 
 ### T555. features-sky's ceiling counts its emulator restarts (wave 59's close) [W59R]
 **Goal:** the finding's Next 2: the part's counted time leaves out the in-part restarts at the 6 GB line (about 180 s
@@ -308,6 +309,8 @@ skip); the `real_api_step` test gets an earlier check's 404 with no failure line
 `skippedSteps` when it reads the sweep's summary (one line; `test_android_ui.py`, `UpdateFeedTest`, that skill).
 From T541's judge, in the `route-fit` step (`tools/android-ui.py`): on a timeout `_rf_fit` returns the previous fit, which has
 already landed, so `fit_drive` also asks that the fit is newer than the last one; `fit_box_clear` also asks `landed.inView`.
+From T554's judge, in `tools/android_debug.py` (and `test_android_debug.py`): a `TimeoutExpired` of `adb logcat` or `dumpsys` with the
+emulator gone escapes `raise_if_crashed` and `app_death`, so the tour ends in a traceback with no `tour.json`; it still fails, but says why.
 **Done when:** the cause named with evidence (the list read at intervals after the update, or the store's write order);
 the `update` part's `survived` green twice running. **Checks:** a test class if the store changes (named in the report).
 
