@@ -69,17 +69,17 @@ class LookDownTest {
         assertEquals(HorizonLayers(satellites = false, peaks = true, sun = true, flights = true), HorizonPlace.layers(all, moved = false, down = true))
         assertEquals(setOf(HorizonLayer.SATELLITES), HorizonPlace.disabled(false, down = true))
         assertEquals(all, HorizonPlace.layers(all, moved = false), "up and at the fix, as before")
-        // At a chosen point looking down: Satellites and Flights muted, the sun still drawn.
-        assertEquals(HorizonLayers(satellites = false, peaks = true, sun = true, flights = false), HorizonPlace.layers(all, moved = true, down = true))
-        assertEquals(setOf(HorizonLayer.SATELLITES, HorizonLayer.FLIGHTS), HorizonPlace.disabled(true, down = true))
+        // At a chosen point looking down: Satellites muted, the sun and (T531) the flights still drawn.
+        assertEquals(HorizonLayers(satellites = false, peaks = true, sun = true, flights = true), HorizonPlace.layers(all, moved = true, down = true))
+        assertEquals(setOf(HorizonLayer.SATELLITES), HorizonPlace.disabled(true, down = true))
         // A setting off stays off; muting never turns a layer on.
         assertFalse(HorizonPlace.layers(all.copy(flights = false, sun = false), moved = false, down = true).let { it.flights || it.sun })
         // A reason per case, and none for a button that is not muted.
         assertEquals("Satellites show only when looking up.", HorizonPlace.reason(HorizonLayer.SATELLITES, moved = false, down = true))
-        assertEquals("Satellites and flights show only at your location.", HorizonPlace.reason(HorizonLayer.SATELLITES, moved = true))
-        assertEquals("Satellites and flights show only at your location.", HorizonPlace.reason(HorizonLayer.FLIGHTS, moved = true, down = true))
+        assertEquals("Satellites show only at your location: they are the ones your phone hears.", HorizonPlace.reason(HorizonLayer.SATELLITES, moved = true))
+        assertNull(HorizonPlace.reason(HorizonLayer.FLIGHTS, moved = true, down = true), "T531: flights draw at a chosen point")
         assertEquals(
-            "Satellites show only when looking up. Satellites and flights show only at your location.",
+            "Satellites show only when looking up. Satellites show only at your location: they are the ones your phone hears.",
             HorizonPlace.reason(HorizonLayer.SATELLITES, moved = true, down = true), "both cases, both sentences",
         )
         assertNull(HorizonPlace.reason(HorizonLayer.FLIGHTS, moved = false, down = true), "flights are not muted looking down")

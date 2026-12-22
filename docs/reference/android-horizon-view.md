@@ -408,23 +408,22 @@ DEM; `horizon.observer` says how the ground was chosen). The viewshed's press st
 (`android-app.md`, What can I see from here). The terrain's
 horizon, the peaks and the sun are the point's (`Gnss.horizonAt(lat, lon)`; T321: up to `Gnss.HORIZON_KEEP`, 3, horizons
 are kept, the least recently used dropped first but never the one at the fix, so "Back to here" and a hop between points
-sweep nothing again); the Satellites and Flights layers do not draw there (the GNSS the phone hears, the poll centred on its fix),
-their buttons shown without a tick and muted, with "Satellites and flights show only at your location." under
-them (T499: a tap on either says why, below, Below you); their synced settings are not touched (`shared/.../horizon/HorizonPlace.kt`: `source`, `layers`, `disabled`, `reason`).
+sweep nothing again); T531: the Satellites layer does not draw there (the GNSS the phone hears), its button shown without
+a tick and muted, with "Satellites show only at your location: they are the ones your phone hears." under the toggles
+(T499: a tap says why, below, Below you); Flights draw there, polled at the place (below, The view location). The synced
+settings are not touched (`shared/.../horizon/HorizonPlace.kt`: `source`, `layers`, `layersOff`).
 
 - **The place line**, always shown: just below the plot in portrait, at the top of the right pane in landscape, above the
   heading. At the fix (or within 50 m of it, `HorizonPlace.HERE_M`): "Your location" beside a dot in the link colour.
-  Elsewhere, bold on an amber band with a 2 dp edge: "At Mount Rainier, 7.6 km NNW of you" on a named feature, "12.0 km
-  SSE of you" otherwise (16-point compass, units per ADR 0022; "At <name>" alone or the coordinates with no fix),
-  recomputed every second as the fix moves (`HorizonPlace.line`, pure, `HorizonPlaceTest`). The plot's spoken label
-  starts "Horizon from: <the line>".
+  Elsewhere, bold on an amber band with a 2 dp edge; T531: the place alone, never a distance or direction from the phone
+  (below, The view location: "At Mount Rainier", "Near <name>", "46.85, -121.76", with the height and the flights' time).
+  The plot's spoken label starts "Horizon from: <the line>".
 - **"Back to here"** (a filled button at the band's right, tag `horizonBackToHere`) returns to the fix. A chosen point is
   held in memory only: never snapped back on a timer, gone when the app restarts. T510: Back and the switch's "Map" keep
   it and the map marks it (below, The current view on the map); "Back to here" and an opening at the fix let it go.
 - **"View from here"** (T321): the picked peak's line under the heading carries a button of its own (at least 48 dp tall,
   tag `horizonViewFromHere`; the rest of the line still lets the peak go; above font scale 1.3 it stands under the line): the view moves to stand on the peak, named
-  (`HorizonPlace.pointOf`, "At Little Tahoma, 7.3 km NNE of you"), the pick let go and the list scrolled to its top. From
-  a chosen point it hops; the line is always measured from the fix.
+  (`HorizonPlace.pointOf`, "At Little Tahoma"), the pick let go and the list scrolled to its top. From a chosen point it hops.
 - **Debug**: `POST /horizon/ui?lat=&lon=` and `?back=1`, `POST /horizon?viewFrom=<peak name>`, `POST /horizon/switch?to=horizon`
   (answers `from` and `point`), `GET /horizon` `point`, `placeLine`, `horizonSweeps` and `horizonsKept` (`android-debug-routes.md`).
   Sweep: `android-ui.py features` step `horizon` checks "Your location" at the fix, then `sky_from_here`: the map at the
@@ -441,7 +440,7 @@ position and the current view it shows one way, but if we move the current view 
 point we're viewing from and leaves the current location." A survey and two critic reads came before (wave 58); the
 owner's four choices of 2026-12-13 are built.
 
-- **One holder** (`app/horizon/ViewLocationHolder.kt`): where the sky views look from is a `ViewSource` (`shared/.../horizon/ViewLocation.kt`,
+- **One holder** (`app/horizon/ViewLocationHolder.kt`): where the sky views look from is a `ViewLocationSource` (`shared/.../horizon/ViewLocation.kt`,
   pure, `ViewLocationTest`): `Here` (the default: the views and the mark follow the fix as the phone moves) or `At(point, via)`, a
   fixed place (`via` `longPress|search|peak|kept|debug`). `HorizonUi.point` reads it (null at `Here`), so the Horizon view,
   the Panorama and the List are unchanged. A place chosen within `HorizonPlace.HERE_M` (50 m) of the fix with no height of
@@ -470,6 +469,47 @@ owner's four choices of 2026-12-13 are built.
   (features-sky, the debug build beside the release one): its frames `view-marker-fix`, `-fix-moved`, `-stale`, `-flying`,
   `-longpress`, `-reopen-kept`, `-system-back`, `-peak-z13`, `-peak-z15`, `-search`, `-z10`, `-trail`, `-flights`,
   `-night`, `-card`, `-back-to-here`, each with its `marker` quoted and the pointer's fill found dark above the point.
+
+## The view location (T531)
+
+ADR 0085 stage 1 (`docs/design/decisions/0085-the-view-location.md`, as amended; its specification
+`0085-following-and-the-place-line.md` sections 1 and 4): one resolved place every sky view and its layers stand at.
+
+- **The model** (`shared/.../horizon/ViewLocation.kt`, pure, `ViewLocationTest`): the holder's `ViewLocationSource` (`Here`,
+  `At`) and a `Height` (`Ground`, `AboveGround(m)`, `AboveSea(m)`, `FromSource`) resolve to a `ViewFix`
+  (`ViewLocationResolver.resolve`: the source, the height, the fix, looking down and Flying, the ground at the place).
+  Defaults: `Here` the fix's altitude while Flying or looking down, else the ground at eye height; `At` the ground at eye
+  height (the summit rule on a named peak), or a debug `altM` as `AboveSea`. `AboveGround` waits for the ground (none held:
+  "Height unknown"); `AboveSea` under the ground is clamped to eye height. No height control users see in stage 1: only
+  `POST /viewlocation?height=` sets one; a height set at `Here` makes it an `At` at the fix. The holder notes the ground
+  each sky view's sweep stands on (`ViewLocationHolder.noteGround`). In memory only.
+- **Layers** (`HorizonPlace.layersOff`, which replaced `disabled/reason`): at a chosen point Flights draw and Satellites are
+  off with "Satellites show only at your location: they are the ones your phone hears."; looking down Satellites are off
+  with "Satellites show only when looking up." (both sentences when both apply).
+- **Flights**: the three views poll at the resolved place (`ViewLocationHolder.centre`; the fix at `Here`), owner
+  `horizon`; a changed centre replaces the ask in place (`SkyViewEffects`), so T530's request rule decides when the feed is
+  asked (a new place waits for the settle or the interval; the waiting line says how long). The eye for the layer is the
+  resolved one always (`HorizonData.flightsFor`, `ViewFix.eyeM`): the profile's ground plus eye height, the altitude aloft,
+  sea level plus eye height where no ground is held. The tracker keeps the phone as its observer (the map's nearest order
+  and `GET /aircraft` unchanged); a sky view's flight card is measured from the view's eye instead (`HorizonFlights.seenFrom`,
+  ADR 0085 rule 7), so it agrees with the plot. Divergence (ADR 0085 rule 7): the aircraft's altitudes take the phone's geoid undulation
+  even at a far place (tens of metres of altitude error there; no geoid model on the phone).
+- **The place line at a chosen point** (`shared/.../horizon/ViewLocationPlaceLine.kt`, `ViewLocationPlaceLineTest`;
+  `ViewLocationHolder.line`): the parts joined by " · ": the place ("At <name>" when chosen by name; else "Near <name>", the
+  nearest peak or town already held (the Horizon view's last read, the Panorama's kept places) within 5 km; else the
+  coordinates to two decimals); the height when not the ground ("6000 m above sea level", "300 m above ground", "Height
+  unknown"); "Flights as of 14:05 UTC-8" while Flights draw and the poll at this centre answered (`AircraftPoller
+  .answeredAtMs`), the phone's clock in its 12/24-hour form (T218) with its numeric UTC offset ("UTC" at zero; CLDR's short
+  form with UTC for GMT, T531's survey). No distance or direction from the phone (the owner,
+  2026-12-18: "No 'of you', coarse place"). At `Here` the line is unchanged ("Your location", or the fix's note).
+- **The List's credit**: under its Flights section while flights are listed (tag `skyListFlightsCredit`), as the Horizon
+  view and the Panorama carry it.
+- **Debug**: `GET|POST /viewlocation`, `GET /agree` `viewPlace`, `viewHeightM`, `flightsCentre` (`android-debug-routes.md`);
+  `devtool viewlocation` (`devtool-commands.md`). Sweep: `android-ui.py features` step `view-location` (features-sky,
+  the debug build beside the release one): the views at Mount Rainier's summit with the replay fixture, frames
+  `view-location-horizon`, `-panorama`, `-list` with the place line read on screen and from each route, GET
+  /viewlocation checked; four centre changes within about 4 s and `GET /aircraft` `polls` over the next 16 s (ADR 0085's
+  prediction: one; a replay makes no live request, so `requests` stays); a height `msl:6000` said on the line (`view-location-height`).
 
 ## Looking down (T408)
 
@@ -531,11 +571,11 @@ Code: `shared/.../horizon/HorizonFlights.kt` (pure: the sky position, the terrai
   options › Show flights; the old `horizonFlights` is folded into it at load), synced and on by default
   (`HorizonLayers.effective` / `buttons`). While the view is open, started and
   the layer on, it asks the poller as owner `horizon` (`AircraftPoller.request`, released on close or when the layer goes
-  off) for the phone's position, rounded to 0.1° by the poller, at a radius by Sky range: Overhead 15 nm, Near 30 nm, All
+  off) for the view location (T531: the phone's position at `Here`, the chosen place at `At`), rounded to 0.1° by the poller, at a radius by Sky range: Overhead 15 nm, Near 30 nm, All
   100 nm (185 km, where a cruising aircraft stands about 1° above a flat horizon). The map's own request is released while
   the view is open (T311), so one query is polled.
 - **Where:** each aircraft at its bearing and elevation angle from the profile's own point and eye height (`groundM +
-  observerHeightM`; the phone's fix without a profile) by T311's `AircraftGeo.elevationAngleDeg` (the earth's curvature,
+  observerHeightM`; T531: the resolved view location's eye without one, never the phone's fix) by T311's `AircraftGeo.elevationAngleDeg` (the earth's curvature,
   no refraction). Below 0° it stands at its angle down to the rim, past which it sits on the rim (T424). T499: looking down
   the layer holds the aircraft below the level (above, Below you). Aircraft on the ground are left out of the layer and the list (the owner,
   2026-11-20); one with no altitude has no angle and is left out (`noAltitude`).

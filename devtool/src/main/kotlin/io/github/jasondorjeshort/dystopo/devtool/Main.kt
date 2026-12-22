@@ -81,4 +81,7 @@ fun main(args: Array<String>) = useUtf8Output().let { Devtool() }
     // T446: the elevation footprints, z10 masks built from each provider's catalogue (ADR 0079 item 8).
     .subcommands(FootprintsCommand())
     // end T446
+    // T531: the view location at a chosen point (ADR 0085), offline.
+    .subcommands(ViewLocationCommand())
+    // end T531
     .main(args)

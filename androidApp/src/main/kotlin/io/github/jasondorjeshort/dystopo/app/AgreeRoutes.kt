@@ -52,6 +52,9 @@ import kotlin.math.floor
  *   compass held flat; the Panorama the attitude sensor's lens bearing while it follows the phone, `PanoramaUi.aim`): finding
  *   2026-12-02-the-views-read-different-positions-and-names item 10, unresolved.
  * - `ms`: the time taken.
+ * - T531 (ADR 0085 rule 9): `viewlocation` and per sky view (`horizon`, `panorama`, `list`) `viewPlace`, `viewHeightM` (the
+ *   Panorama's and the List's aloft carry [HEIGHT_RECORD] until stage 2) and, for the showing view while it asks for flights,
+ *   `flightsCentre` (the poll's rounded centre) against the resolved view location's.
  * - T548: per sky view `waterOn` (the `skyWater` setting through `SkyWater.on`), `waterZoom` and `waterMembers` (the water's
  *   tiles are the names read's: its purpose's members less the network, at the names' zoom; the Horizon view aloft with T408's
  *   record). end T548
@@ -95,6 +98,39 @@ object AgreeRoutes {
     }
 
     private fun round1(v: Double): Double? = if (v.isNaN()) null else Math.round(v * 10) / 10.0
+
+    /** T531: the record for the Panorama's and the List's height aloft: they sweep at eye height until ADR 0085's stage 2 (P2a). */
+    const val HEIGHT_RECORD = "ADR 0085 stage 2: the Panorama and the List sweep at eye height over the ground until P2a (android-horizon-view.md, The view location)"
+
+    /**
+     * T531: the view location's readings ([io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.resolve]) beside
+     * each sky view's own: `viewPlace` (`lat,lon` to 6 places), `viewHeightM` (whole metres above sea level the view's eye
+     * stands at; the Panorama's and the List's aloft carry [HEIGHT_RECORD]) and `flightsCentre` (the poll's rounded centre,
+     * only for the showing sky view while its Flights layer asks).
+     */
+    private fun viewLocation(add: (String, String, Any?, String?) -> Unit) {
+        val vh = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder
+        val fix = Gnss.position()
+        val down = runCatching { HorizonUi.lookingDown() }.getOrDefault(false)
+        val vf = runCatching { vh.resolve(fix, down) }.getOrNull() ?: return
+        val eye = io.github.jasondorjeshort.dystopo.dem.Horizon.EYE_HEIGHT_M
+        add("viewlocation", "viewPlace", "${r6(vf.lat)},${r6(vf.lon)}", null)
+        add("viewlocation", "viewHeightM", vf.inEffectM?.let { Math.round(it).toDouble() }, null)
+        val point = runCatching { HorizonUi.point }.getOrNull()
+        val src = io.github.jasondorjeshort.dystopo.horizon.HorizonPlace.source(point, fix?.latitude, fix?.longitude)?.let { "${r6(it.first)},${r6(it.second)}" }
+        for (v in listOf("horizon", "panorama", "list")) add(v, "viewPlace", src, null)
+        val hAlt = runCatching { HorizonUi.altitudeFor(point, fix, down) }.getOrNull()
+        val onGround = vf.groundM?.let { Math.round(it + eye).toDouble() }
+        add("horizon", "viewHeightM", if (vf.waits) null else (hAlt?.let { a -> Math.round(if (vf.groundM != null) maxOf(a, vf.groundM!! + eye) else a).toDouble() } ?: onGround), null)
+        for (v in listOf("panorama", "list")) add(v, "viewHeightM", if (vf.waits) null else onGround, if (vf.altM != null) HEIGHT_RECORD else null)
+        val showing = runCatching { if (HorizonUi.open) HorizonUi.view.key else null }.getOrNull()
+        val ask = io.github.jasondorjeshort.dystopo.app.aircraft.AircraftPoller.askOf(HorizonData.FLIGHTS_OWNER)
+        if (showing != null && ask != null) {
+            val c = vh.centre(fix)
+            add("viewlocation", "flightsCentre", c?.let { "${io.github.jasondorjeshort.dystopo.aircraft.AircraftQuery.round(it.first)},${io.github.jasondorjeshort.dystopo.aircraft.AircraftQuery.round(((it.second + 540.0) % 360.0) - 180.0)}" }, null)
+            add(showing, "flightsCentre", "${ask.lat},${ask.lon}", null)
+        }
+    }
 
     fun agree(lat: Double, lon: Double, altM: Double?, readNames: Boolean): Map<String, Any?> {
         val t0 = SystemClock.elapsedRealtime()
@@ -180,6 +216,9 @@ object AgreeRoutes {
             add(v, "waterMembers", HorizonData.resolve(Purpose.names(aloft)).members.filter { it != Holdings.From.NETWORK }.map { it.word }, Purpose.names(aloft).record)
         }
         // end T548
+        // T531 (ADR 0085 rule 9: a new reader joins /agree): the view location the sky views stand at, against the place each
+        // view reads, the height in effect each sweeps at, and the flights' centre the showing view asks.
+        viewLocation(::add)
         val found = Holdings.agree(readings, mapOf("elevationM" to ELEVATION_TOL_M))
         val online = HorizonData.onlineMember()
         val panoramaAim = PanoramaUi.aim

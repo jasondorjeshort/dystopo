@@ -36,7 +36,8 @@ import io.github.jasondorjeshort.dystopo.app.Response
  *   fix` reads `searching`, and the accuracy's and the fix age's `reason` (else the first lines reading `searching`) say
  *   for how long, the satellites and the best signal. `position` has `lat`, `lon`, `source` (`gps` or `network`),
  *   `provider` (`gps`, `network`, `passive`, `debug` for an injected fix), `ageS`, `accuracyM`, `text` and `line` as drawn
- *   (`source` null before any fix).
+ *   (`source` null before any fix). T536: while the last fix is a network one, the fix age's `caption` is "network fix
+ *   age" and it is `dimmed`.
  * - T385: `clock` is the GPS clock fault the view read ([ClockLog.fault]: `kind` `disagree` or `unreliable`, `offS`, `lasted`),
  *   null while the clocks agree. Then, unless the GPS searches, the accuracy's `reason` (else the fix age's, else the
  *   position's) reads "GPS clock unreliable" or that the two clocks differ (`reasonCode` `gps clock`; the fix is still

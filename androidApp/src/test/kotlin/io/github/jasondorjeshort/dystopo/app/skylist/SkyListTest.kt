@@ -44,6 +44,12 @@ class SkyListTest {
         assertTrue(Regex("""onRow\s*=\s*\{\s*s\s*->\s*SkyList\.show""").containsMatchIn(list), "a satellite's row shows the Panorama")
     }
 
+    /** T531: opened straight at a chosen point, each view notes its own profile's ground, or its place line says "Height unknown" over held terrain. */
+    @Test
+    fun eachViewNotesTheGroundItStandsOn() {
+        for ((name, body) in listOf("the List" to list, "the Panorama" to panorama)) assertTrue("ViewLocationHolder.noteGround(" in body, "$name does not note its ground")
+    }
+
     @Test
     fun thePanoramaKeepsItsPlaceLineHeadingAndPickAndLosesTheList() {
         for (p in listOf("PlaceRow(", "SkyViewHeading(", "PickedPeak(", "FlightCardHost(", "ListButton(")) assertTrue(p in panorama, "the Panorama lost $p")

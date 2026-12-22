@@ -439,7 +439,7 @@ object PanoramaRoutes {
         val place = PanoramaData.kept.firstOrNull()
         val fix = Gnss.position()
         val point = HorizonUi.point
-        val line = HorizonPlace.line(point, fix?.latitude, fix?.longitude, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429
+        val line = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, AppSettings.units, io.github.jasondorjeshort.dystopo.app.Position.note(), AppSettings.horizonLayers.effective(AppSettings.AIRCRAFT.value).flights, io.github.jasondorjeshort.dystopo.app.horizon.HorizonData.radiusNm(AppSettings.skyRange)) // T429; T531: the view's own line
         val ranked = place?.peaks?.ranked.orEmpty()
         val open = HorizonUi.open && HorizonUi.view == SkyView.PANORAMA
         return linkedMapOf(

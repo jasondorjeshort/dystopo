@@ -360,6 +360,21 @@ class HorizonViewTest {
         assertEquals(emptyList(), HorizonFlights.of(now(listOf(report("far", 0.0, 30_000.0, 1118.0))), null, p, SkyRange.ALL, T0))
     }
 
+    /** T531 (ADR 0085 rule 7): a sky view's card measures from the view's eye, as the plot does, not from the phone. */
+    @Test
+    fun theCardIsMeasuredFromTheViewsEye() {
+        val a = now(listOf(report("a1", 90.0, 50_000.0, 10_000.0))).single()
+        val eye = HorizonFlights.Eye(lat + 0.1, lon, 4_393.7) // 11 km north of the phone's place, a summit's height
+        val f = HorizonFlights.of(listOf(a), eye, null, SkyRange.ALL, T0).single()
+        val card = HorizonFlights.seenFrom(a, eye)
+        assertEquals(f.distanceM, card.distanceM)
+        assertEquals(f.bearingDeg, card.bearingDeg)
+        assertEquals(f.elevationDeg, card.elevationDeg)
+        assertTrue(card.bearingDeg!! > 100.0, "south of east from the eye, due east from the phone: ${card.bearingDeg}")
+        assertEquals(a, HorizonFlights.seenFrom(a, null))
+        assertNull(HorizonFlights.seenFrom(a.copy(altitudeM = null), eye).elevationDeg, "no altitude, no angle")
+    }
+
     @Test
     fun aStalePositionIsHollow() {
         val p = profile(0.0, 0.0)

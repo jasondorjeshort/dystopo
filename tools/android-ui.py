@@ -2197,7 +2197,7 @@ SUMMIT = (46.8529, -121.7604)  # Mount Rainier's summit (Columbia Crest), a publ
 SKY_FROM_HERE = "^Sky from here$"
 BACK_TO_HERE = "^Back to here$"
 PLACE_HERE = "Your location"
-PLACE_MOVED = r"^(At .+|.+ (N|NNE|NE|ENE|E|ESE|SE|SSE|S|SSW|SW|WSW|W|WNW|NW|NNW) of you|-?\d+\.\d+, -?\d+\.\d+)$"
+PLACE_MOVED = r"^(At .+|Near .+|-?\d+\.\d\d, -?\d+\.\d\d)( · .+)*$"  # T531: the place alone (ADR 0085 section 4), no "of you"
 
 
 def sky_from_here(dev):
@@ -2229,7 +2229,7 @@ def sky_from_here(dev):
     place = next((t for t in texts if re.match(PLACE_MOVED, t)), None)
     toggles = sorted(horizon_toggles(dev, nodes))
     out.update({"placeLine": place, "toggles": toggles, "satellitesListed": any(re.search(r"^\d+ used of \d+ in view|^No satellites heard", t) for t in texts),
-                "movedNote": any(t.startswith("Satellites and flights show only") for t in texts)})
+                "movedNote": any(t.startswith("Satellites show only at your location") for t in texts)})  # T531
     errors = []
     if not place:
         errors.append(f"no place line naming the point (texts: {texts[:20]})")
@@ -2281,7 +2281,7 @@ def back_to_fix_and_map(dev, out, errors):
 def horizon_from_switch(dev):
     """T321: the map at Mount Rainier's summit, a long-press at its centre (the card opens), then the switch's "Horizon"
     tapped with the card still open: the view opens there (the frame `horizon-from-switch`), the place line naming the
-    point ("At Mount Rainier, ... of you" on the summit's feature) with "Back to here"; "Map" shows the card closed."""
+    point ("At Mount Rainier" on the summit's feature) with "Back to here"; "Map" shows the card closed."""
     out = {"frames": {}}
     errors = []
     w, h, d = screen(dev)
@@ -2315,7 +2315,7 @@ def horizon_from_switch(dev):
 def horizon_from_peak(dev):
     """T321: with nothing selected the switch's "Horizon" opens the view at the fix ("Your location", the frame
     `horizon-switch-here`); Mount Rainier's row in the Peaks list (scrolled to) picks it, and its "View from here" stands the
-    view on the summit (the frame `horizon-from-peak`): the place line "At Mount Rainier, ... of you", "Back to here"."""
+    view on the summit (the frame `horizon-from-peak`): the place line "At Mount Rainier", "Back to here"."""
     out = {"frames": {}}
     errors = []
     n, nodes, _b = back_until(dev, HORIZON_SEGMENT)
@@ -2498,7 +2498,7 @@ def panorama_step(dev):
             out["pointLabel"] = (panorama_plot(nodes) or {}).get("desc")
             # The summit's named feature: Columbia Crest on the Rainier pack (Mount Rainier's own point lies 100 m off).
             if not place or not place.startswith("At "):
-                errors.append(f"the place line at the summit is {place!r}, not a named feature's ('At ..., ... of you')")
+                errors.append(f"the place line at the summit is {place!r}, not a named feature's ('At ...')")
         panorama_back_to_fix_and_map(dev, out, errors)  # T351
     panorama_follow(dev, out, errors)  # T331
     frames = out.pop("frames")
@@ -3674,8 +3674,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water", "gnss")  # T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3684,7 +3684,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-water", "gnss")  # T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4014,6 +4014,7 @@ def part_features(args):
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
                      ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
                      ("summit-log", lambda: summit_log_step(dev, args)),  # T507: the routes half
+                     ("view-location", lambda: view_location_step(dev, args)),  # T531: the sky half, before sky-water
                      ("sky-water", lambda: sky_water_step(dev, args)),  # T547: the sky half
                      ("gnss", lambda: gnss_step(dev, args))):  # T535: the sky half
         if name != "install-map" and args.feature_steps and name not in args.feature_steps.split(","):
@@ -11796,7 +11797,7 @@ def linger_until_closed(sock, timeout_s=MOCK_LINGER_S, clock=time.time):
 # T499
 # --- features-sky: flights and the sun below you, and a muted button says why (the idea of 2026-12-07) ----------------------
 HORIZON_REASON_UP = "Satellites show only when looking up."  # HorizonPlace.UP_ONLY
-HORIZON_REASON_HERE = "Satellites and flights show only at your location."  # HorizonPlace.HERE_ONLY
+HORIZON_REASON_HERE = "Satellites show only at your location: they are the ones your phone hears."  # HorizonPlace.HERE_ONLY (T531)
 SATELLITES_MUTED = "^Satellites$"  # a muted toggle: no tick
 # 6 km west of Mount Rainier's summit (a public place, inside areas.json's rainier box) at 5,000 m: the summit stands between
 # the eye and the low aircraft to its east. The summit is the chosen point for the reasons.
@@ -14587,6 +14588,177 @@ def flights_distance(dev, out, errors):
     dev.shell("input", "swipe", str(w // 2), str(h * 2 // 5), str(w // 2), str(h * 4 // 5), "600")
     time.sleep(1)
 # end T530
+
+
+# T531
+# --- features-sky: the view location at a chosen point (ADR 0085 stage 1): flights polled there, the place line in each view --
+# Public places only (areas.json `rainier`): the fix at Paradise; the chosen point Mount Rainier's summit (its named feature);
+# the hops north of it, 22 to 33 km apart (the last 100 km from the answered centre, past the 50 km distance), within about 4 s.
+VL_FIX = PARADISE
+VL_POINT = (46.8529, -121.7604)
+VL_HOPS = ((47.05, -121.76), (47.25, -121.76), (47.45, -121.76), (47.75, -121.76))  # the last 100 km north: past the rule's 50 km
+VL_REASON = "Satellites show only at your location: they are the ones your phone hears."  # HorizonPlace.HERE_ONLY
+VL_AS_OF = re.compile(r"Flights as of \d{1,2}:\d\d(\s[AP]M)? UTC([+-]\d+(:\d\d)?)?")  # the phone's 12/24-hour form; bare UTC at zero
+
+
+def view_location_faults(vl, line, want_as_of=True):
+    """T531, pure (test_android_ui.py): the faults of GET /viewlocation `vl` and a view's place line `line` at a chosen point:
+    the source `at`, Satellites off with their reason and Flights not off, the flights' centre the place's (0.1 degree),
+    the view asking (`horizon` among the owners), and the line the place alone (PLACE_MOVED, no "of you"), with "Flights as
+    of <time> UTC<offset>" when `want_as_of`."""
+    f = []
+    if not vl:
+        return ["no GET /viewlocation answer"]
+    if (vl.get("source") or {}).get("kind") != "at":
+        f.append(f"source {(vl.get('source') or {}).get('kind')!r}, not 'at'")
+    off = vl.get("layersOff") or {}
+    if off.get("satellites") != VL_REASON:
+        f.append(f"satellites not off with their reason: {off}")
+    if "flights" in off:
+        f.append("flights off at a chosen point")
+    fx = vl.get("fix") or {}
+    c = ((vl.get("flights") or {}).get("centre")) or {}
+    if fx.get("lat") is None or c.get("lat") is None or abs(c["lat"] - fx["lat"]) > 0.06 or abs(c["lon"] - fx["lon"]) > 0.06:
+        f.append(f"the flights' centre {c} is not the place's ({fx.get('lat')}, {fx.get('lon')})")
+    if "horizon" not in ((vl.get("flights") or {}).get("owners") or []):
+        f.append("the sky view does not ask for flights at the place")
+    if not line or not re.match(PLACE_MOVED, line):
+        f.append(f"the place line {line!r} is not the place alone")
+    elif "of you" in line:
+        f.append(f"the place line {line!r} names a distance from the phone")
+    if want_as_of and line and not VL_AS_OF.search(line):
+        f.append(f"the place line {line!r} has no 'Flights as of <time> UTC<offset>'")
+    return f
+
+
+def view_location_step(dev, args):
+    """T531 (ADR 0085 stage 1, its specification sections 1 and 4), on the debug build beside the release one. The fix at
+    Paradise; Flight tracking on with the replay fixture; the views stood at Mount Rainier's summit (`POST /viewlocation
+    ?source=at`). In each sky view, after the flights there answered: the Horizon view (`view-location-horizon`), the Panorama
+    (`view-location-panorama`) and the List (`view-location-list`, its feed credit under Flights): the place line read on screen
+    and from the view's route, GET /viewlocation checked (view_location_faults). Then the prediction (ADR 0085): four centre
+    changes within about 4 s (VL_HOPS) make one poll: `GET /aircraft` `polls` before and 16 s after (a replay makes no live request). Last, a height
+    (`msl:6000`): the line says it (`view-location-height`). Always after: the place let go, the replay stopped, the layers
+    and Flight tracking put back, the debug build stopped if it was not running."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step sets the place through debug routes")
+    exe = debug.adb_path()
+    was_running = debug.app_pid(exe, args.serial, pkg) is not None
+    dev.adb("emu", "geo", "fix", str(VL_FIX[1]), str(VL_FIX[0]), "1629", check_ok=False)
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={VL_FIX[0]}&lon={VL_FIX[1]}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, out = [], {"frames": {}, "lines": {}}
+    before = {}
+
+    def vl():
+        return srv.call("GET", "/viewlocation")[1] or {}
+
+    def on_screen():
+        return next((t for t in dev.texts(dev.nodes()) if re.match(PLACE_MOVED, t)), None)
+
+    def answered(seconds=60):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            v = vl()
+            if (v.get("flights") or {}).get("answered"):
+                return v
+            time.sleep(2)
+        return vl()
+
+    try:
+        time.sleep(3)
+        srv.call("POST", f"/location?lat={VL_FIX[0]:.6f}&lon={VL_FIX[1]:.6f}&accuracy=8")
+        _, h0 = srv.call("GET", "/horizon")
+        before = {"layers": (h0 or {}).get("layers") or {}, "skyRange": (h0 or {}).get("skyRange")}
+        with open(REPLAY_FIXTURE, "rb") as f:
+            srv.call("POST", f"/aircraft/replay?name=rainier-replay&undulationM={REPLAY_UNDULATION_M}&wait=3500", body=f.read())
+        srv.call("POST", "/horizon?flights=1&skyRange=all")
+        _, v = srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}")
+        out["set"] = {k: (v or {}).get(k) for k in ("source", "height", "fix")}
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        srv.call("GET", "/horizon?wait=120000", timeout=180)
+        # Each frame's name written out, so sweep-diff.py --check-first finds its writer.
+        shots = {"horizon": lambda: dev.screencap("view-location-horizon"), "panorama": lambda: dev.screencap("view-location-panorama"),
+                 "list": lambda: dev.screencap("view-location-list")}
+        for view, frame, route in (("horizon", "view-location-horizon", "/horizon"), ("panorama", "view-location-panorama", "/panorama"), ("list", "view-location-list", "/skylist")):
+            if view != "horizon":
+                srv.call("POST", f"/horizon/switch?to={view}", timeout=60)
+            v = answered()
+            if view == "panorama":
+                wait_panorama_ready(dev, dev.nodes())  # the skyline drawn before the frame
+            time.sleep(3)
+            line = on_screen()
+            _, r = srv.call("GET", route)
+            drawn = (r or {}).get("drawn") or {}
+            pl = (r or {}).get("placeLine")
+            route_line = drawn.get("placeLine") or (pl.get("text") if isinstance(pl, dict) else pl)
+            out["frames"][frame] = shots[view]()[0]
+            out["lines"][view] = {"screen": line, "route": route_line, "credit": drawn.get("creditShown"), "flightsListed": drawn.get("flightsListed")}
+            errors.extend(f"{view}: {x}" for x in view_location_faults(v, line))
+            if view == "list" and (drawn.get("flightsListed") or 0) > 0 and not drawn.get("creditShown"):
+                errors.append("list: flights listed with no feed credit")
+        out["viewlocation"] = {k: vl().get(k) for k in ("source", "height", "fix", "layersOff", "flights", "placeLine")}
+        # The prediction: four centre changes within about 4 s make one poll (the rule's settle and floor).
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        # Just after a poll, then past the 10 s floor and before the 20 s interval: the hops' one poll is the distance's.
+        _, a = srv.call("GET", "/aircraft")
+        last = max([e.get("atMs") or 0 for e in (a or {}).get("pollLog") or []] or [0])
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            time.sleep(0.5)
+            _, a = srv.call("GET", "/aircraft")
+            if max([e.get("atMs") or 0 for e in (a or {}).get("pollLog") or []] or [0]) > last:
+                break
+        time.sleep(10.5)
+        _, a0 = srv.call("GET", "/aircraft")
+        r0, p0 = (a0 or {}).get("requests"), (a0 or {}).get("polls")  # requests: the live feed's; polls: every poll the rule made, a replay's too
+        h0t = time.time()
+        for lat, lon in VL_HOPS:
+            srv.call("POST", f"/viewlocation?source=at&lat={lat}&lon={lon}&radius=0")
+            time.sleep(0.7)
+        out["hopsS"] = round(time.time() - h0t, 1)
+        time.sleep(16)  # inside one 20 s interval from the first hop
+        _, a1 = srv.call("GET", "/aircraft")
+        p1 = (a1 or {}).get("polls")
+        made = [e for e in (a1 or {}).get("pollLog") or [] if (e.get("atMs") or 0) >= h0t * 1000 - 1000]
+        out["prediction"] = {"requestsBefore": r0, "requestsAfter": (a1 or {}).get("requests"), "pollsBefore": p0, "pollsAfter": p1,
+                             "hops": len(VL_HOPS), "made": made}
+        if p0 is not None and p1 is not None and p1 - p0 != 1:
+            errors.append(f"four centre changes made {p1 - p0} polls, not one")
+        elif made and (made[-1].get("why") != "distance" or abs((made[-1].get("lat") or 0) - VL_HOPS[-1][0]) > 0.1):
+            errors.append(f"the hops' poll was not the distance's at the last hop: {made[-1]}")
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}")  # back on the summit, named
+        # A height at the place: the line says it.
+        srv.call("POST", "/viewlocation?height=msl:6000")
+        time.sleep(3)
+        out["lines"]["height"] = on_screen()
+        out["frames"]["view-location-height"] = dev.screencap("view-location-height")[0]
+        if not out["lines"]["height"] or "above sea level" not in out["lines"]["height"]:
+            errors.append(f"the line at 6000 m does not say the height: {out['lines']['height']!r}")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/viewlocation?source=here")
+            srv.call("POST", "/aircraft/replay?stop=1&undulationM=none&wait=0")
+            srv.call("POST", "/horizon/ui?open=0")
+            srv.call("POST", "/horizon/switch?to=map")
+            layers = before.get("layers") or {}
+            if "flights" in layers and not isinstance(layers["flights"], (dict, list)):
+                srv.call("POST", f"/horizon?flights={1 if layers['flights'] else 0}" + (f"&skyRange={before['skyRange']}" if before.get("skyRange") else ""))
+        except Exception as e:  # never raised over the result
+            print(f"[ui] view-location cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+    out["seconds"] = round(time.time() - t0, 1)
+    return {"ok": not errors, "png": out["frames"].get("view-location-horizon"), **out, **({"error": "; ".join(errors)} if errors else {})}
+# end T531
 
 
 # T535: the Horizon view's Satellites layer (the GNSS screen), which no other step opened.
