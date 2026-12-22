@@ -14531,7 +14531,7 @@ def panorama_height_step(dev, args):
     and GET /agree has one height over the three views, nothing undocumented; the List at the same height
     (`panorama-height-list`). At 10,000 and 3,000 m over a point off the summit the water answers (GET /panorama `water`).
     Last a cruise leg (PH_LEG) replayed a fix a second while Flying: at most 5 places a minute (`pacing.fixPlaces`).
-    Always after: the hold off, the place let go, the activity and the fix put back."""
+    Flight tracking is off meanwhile. Always after: the hold off, the tracking back, the place let go, the activity and the fix put back."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
@@ -14543,7 +14543,7 @@ def panorama_height_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors, frames, out = [], {}, {}
-    activity = None
+    activity, tracking = None, False
 
     def pano(wait=240000):
         return srv.call("GET", f"/panorama?wait={wait}", timeout=300)[1] or {}
@@ -14556,6 +14556,8 @@ def panorama_height_step(dev, args):
     try:
         time.sleep(3)
         activity = (srv.call("GET", "/settings")[1] or {}).get("trackActivity")
+        tracking = bool((srv.call("GET", "/horizon")[1] or {}).get("flightTracking"))
+        srv.call("POST", "/settings?aircraft=0")  # no live flights in the frames, no request to their source
         srv.call("POST", f"/location?lat={VL_FIX[0]:.6f}&lon={VL_FIX[1]:.6f}&accuracy=8")
         srv.call("POST", "/panorama?farHold=1")
         srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}&height=msl:6000")
@@ -14641,6 +14643,8 @@ def panorama_height_step(dev, args):
             srv.call("POST", "/panorama?farHold=0")
             srv.call("POST", "/viewlocation?source=here")
             srv.call("POST", "/location?device=1")
+            if tracking:
+                srv.call("POST", "/settings?aircraft=1")
             if activity:
                 srv.call("POST", f"/settings?trackActivity={activity}")
             srv.call("POST", "/horizon/switch?to=map")

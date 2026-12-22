@@ -529,6 +529,8 @@ rules in `shared/.../horizon/PanoramaReach.kt`, `PanoramaHeightSweepTest`; the w
 - **Sweeping again.** Past 30 % of the height above the ground (`LookDown.moveThresholdM`), no sooner than 2 ms per metre of
   that height, 5 to 12 s (`PanoramaReach.paceMs`): at most 5 places a minute at 10,000 m, over high ground too. A place
   drawn only once complete skips the coarse step, so it is one sweep.
+- **A place left.** A chosen point's place that another replaces before it is drawn (the point, then its height) ends its
+  read at the next online tile, so the next does not wait for it (`PanoramaData.left`, `pacing.left`).
 - **Kept places.** A height the user set matches a kept place exactly; the fix's altitude keeps T408's band.
 - **An altitude under the ground** (a GPS error) stands at eye height in the resolver as in the sweeps, so the flights' eye
   and the terrain's agree (`ViewLocationResolver`, `clamped`).

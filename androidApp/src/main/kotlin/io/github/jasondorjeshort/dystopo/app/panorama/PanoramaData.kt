@@ -238,11 +238,32 @@ object PanoramaData {
         places.removeAll { it.rangeM != rangeM }
         val now = TerrainRead.epoch()
         places.removeAll { it.stale(now) } // T340
-        if (isFix) return requestFix(lat, lon, rangeM, steps, altM)
+        if (isFix) {
+            chosen = null
+            return requestFix(lat, lon, rangeM, steps, altM)
+        }
         val p = places.firstOrNull { it.same(lat, lon, rangeM, summit, altM) } ?: add(Place(lat, lon, rangeM, isFix, summit, altM))
         p.usedMs = SystemClock.elapsedRealtime()
+        chosen = p
         queue(p, steps)
         return p
+    }
+
+    /** T532: the chosen point's place asked for last, null while the views stand at the fix. */
+    @Volatile private var chosen: Place? = null
+
+    /**
+     * T532: whether [p], a chosen point's, is asked for no more. Its read then ends at the next online tile and its sweeps do
+     * not start: a cold read takes up to minutes, and the next place (the same point at another height) would wait for it.
+     */
+    private fun left(p: Place): Boolean = !p.isFix && chosen !== p
+
+    /** T532: how many places were left before they were drawn (`GET /panorama` `pacing.left`). */
+    val leftPlaces = AtomicLong()
+
+    /** T532: drops [p], left before it was drawn: asked for again, it is made anew. */
+    private fun drop(p: Place) {
+        if (places.remove(p)) leftPlaces.incrementAndGet()
     }
 
     /** T532: [behind] the place is drawn only once complete (another stands in), so at an altitude its coarse step is skipped. */
@@ -339,12 +360,13 @@ object PanoramaData {
     fun pacingJson(): Map<String, Any?> = linkedMapOf(
         "fixPlaces" to fixPlaces.get(), "held" to held.get(), "standIns" to standIns.get(), "lastPlaceMs" to lastFixMs,
         "intervalMs" to intervalMs(), "thresholdM" to Math.round(maxOf(SAME_PLACE_M, thresholdM(shownFix))), "sweepsRun" to sweepsRun.get(),
-        "kept" to places.size, "capped" to cappedPlaces.get(), "capMs" to PanoramaReach.CAP_MS, "farHold" to farHold, // T532
+        "kept" to places.size, "capped" to cappedPlaces.get(), "capMs" to PanoramaReach.CAP_MS, "farHold" to farHold, "left" to leftPlaces.get(), // T532
     )
 
     private fun work(p: Place, step: Double) {
         try {
             if (!places.contains(p)) return
+            if (p.skylines.isEmpty() && left(p)) return drop(p)
             if (p.terrain == null && p.reason == null) readTerrain(p)
             val terrain = p.terrain ?: return
             val t0 = SystemClock.elapsedRealtime()
@@ -373,6 +395,8 @@ object PanoramaData {
             }
             if (p.peaksStep == null || finestStep < p.peaksStep!!) testPeaks(p, terrain, finestStep)
             if (io.github.jasondorjeshort.dystopo.app.horizon.SkyWater.on) workWater(p) // T546: after the names read, on the finest record
+        } catch (e: java.util.concurrent.CancellationException) {
+            drop(p)
         } catch (e: Exception) {
             android.util.Log.w("Dystopo", "panorama sweep failed", e)
             if (p.terrain == null) p.reason = "${GnssText.NO_TERRAIN_ERROR} (${e.javaClass.simpleName})" // T340: the Horizon view's sentences
@@ -457,13 +481,14 @@ object PanoramaData {
             p.landM = PanoramaReach.NEAR_LAND_M
             p.terrain = nearLand
             far.whenComplete { t, e2 ->
-                if (e2 != null) android.util.Log.w("Dystopo", "panorama far land failed", e2)
+                if (e2?.cause is java.util.concurrent.CancellationException) drop(p) else if (e2 != null) android.util.Log.w("Dystopo", "panorama far land failed", e2)
                 if (t != null) noteRead(p, r)
                 r.close()
                 if (t != null) worker.execute { extend(p, t) }
             }
             return true to true
         } catch (e: java.util.concurrent.ExecutionException) {
+            (e.cause as? java.util.concurrent.CancellationException)?.let { throw it }
             android.util.Log.w("Dystopo", "panorama far land failed", e)
             null // the near land stands, its line saying how far
         }
@@ -603,6 +628,7 @@ object PanoramaData {
         val t0 = SystemClock.elapsedRealtime()
         terrainReads.incrementAndGet()
         val r = TerrainRead.open()
+        r.left = { left(p) }
         var handedOver = false // T532: the far read goes on and closes it
         try {
             if (r.sources.isEmpty()) {
