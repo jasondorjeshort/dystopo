@@ -2365,8 +2365,8 @@ def tour(state):
         summary["error"] = f"cannot reach the app on port {args.port}: {e}"
         summary["connection"] = {**server.counters, "events": server.events}  # T185
         summary["captureRetries"] = SCREENCAP_STATS["retries"]  # T305: adb screencaps asked again (cut short or failed)
-        summary.update(ok=False, views=[], viewsOk=0, viewsTotal=len(views))  # T557: the file too, for whoever reads tour.json
-        write_summary(stem, summary)
+        state["planned"] = views
+        write_summary(stem, stopped_summary(state, summary["error"]))  # T557: the file too, for whoever reads tour.json
         print(json.dumps(summary, indent=2))
         return 2
 
@@ -2705,11 +2705,10 @@ def write_summary(stem, summary):
         json.dump(summary, f, indent=2)
 
 
-def stopped_summary(state, e):
-    """T557: the summary of a tour that [e] ended part way (the app crashed, or the emulator is gone): what it had, never `ok`,
-    the reason in `error` and, when views were left, on the first of those as a failed view."""
+def stopped_summary(state, why):
+    """T557: the summary of a tour that ended part way (the app crashed, or the emulator is gone): what it had, never `ok`, the
+    reason [why] in `error` and, when views were left, on the first of those as a failed view."""
     summary, reports, views = state["summary"], state.get("reports") or [], state.get("planned") or []
-    why = f"the tour stopped: {e}"
     if len(reports) < len(views):
         v = views[len(reports)]
         reports = reports + [{"index": len(reports), "label": v["label"], "view": v["view"], "checks": {}, "ok": False,
@@ -2729,7 +2728,7 @@ def main():
     except (RuntimeError, subprocess.SubprocessError) as e:
         if "summary" not in state:
             raise
-        summary = stopped_summary(state, e)
+        summary = stopped_summary(state, f"the tour stopped: {e}")
         write_summary(state["stem"], summary)
         print(f"FAIL {summary['error']}; summary {state['stem']}.json", file=sys.stderr)
         print(json.dumps(summary, indent=2))
