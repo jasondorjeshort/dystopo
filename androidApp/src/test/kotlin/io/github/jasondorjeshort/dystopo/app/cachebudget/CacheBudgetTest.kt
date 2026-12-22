@@ -138,6 +138,8 @@ class CacheBudgetTest {
         names.forEachIndexed { i, n -> File(sourcesDir, "copernicus/$n").apply { parentFile.mkdirs(); writeBytes(ByteArray(1000)); setLastModified(now - (3 - i) * 60_000L) } }
         File(sourcesDir, "openfreemap/planet.json").apply { parentFile.mkdirs(); writeBytes(ByteArray(10)) }
         val store = DirStore(CacheKind.SOURCES, sourcesDir, keepNames = setOf("planet.json"), walkEveryMs = 0) { now }
+        assertEquals(0L, store.total(), "T559: a write's check never walks the directory (0 before the budget thread's first walk)")
+        store.refresh()
         assertEquals(3000L, store.total(), "planet.json is not counted")
         val run = BudgetEngine(listOf(store), { total }, CacheGuard({ null }), slack = { 0L }).enforce { now }
         assertEquals(mapOf("sources" to 1000L), run.freedByKind)

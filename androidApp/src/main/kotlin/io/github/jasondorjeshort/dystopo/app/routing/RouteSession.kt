@@ -442,87 +442,114 @@ object RouteSession {
         dropCompare() // T285: the comparison of the route before is dropped
         ui { phase = "planning"; mode = travel; plan = null; fuel = null; avoided = null; tripKind = byMode; kindReason = byMode?.let { KindReason.MODE }; message = "Planning..."; fromOpen = false }
         overlay.show(null, start, end)
-        val result = try {
-            RoutePlanner.plan(fromLat, fromLon, toLat, toLon, travel, name, waitMs).let { r ->
-                // T114: an end that is the phone's position, off the network, is said so ("of your location").
-                if (r !is RouteResult.Failed) r
-                else {
-                    val drive = travel == TravelMode.DRIVE
-                    var f: RouteResult.Failed = r
-                    if (fromAs?.isFix == true) f = OffNetwork.atFix(f, start = true, AppSettings.units, drive)
-                    if (toAs?.isFix == true) f = OffNetwork.atFix(f, start = false, AppSettings.units, drive)
-                    f
-                }
-            }
+        val a = answer(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs)
+        a.notReady?.let { e ->
+            uiq.publish(PUBLISH_MS) { phase = "failed"; message = a.line }
+            waitForBuilds(a, null, travel, name) // T559 (2)
+            throw e
+        }
+        val found = a.result as? RouteResult.Found
+        if (found == null) {
+            failed(a.result as RouteResult.Failed)
+            waitForBuilds(a, null, travel, name)
+            return a.result
+        }
+        failure = null
+        val kind = TripKinds.of(found.plan, tappedKind) // T276: the mode's, the tapped chip's, or the guess
+        kindFor(found.plan, kind)
+        // T285: what the drive was asked for, and the comparison to come (least fuel on the phone's packs).
+        val compare = FuelComparison.of(found.plan, AppSettings.drivePreference)
+        val sessionFuel = compare?.let { SessionFuel(found.plan.route.id, it) }
+        persist(found.plan, kind, compare) // T108: outlives the process
+        uiq.publish(PUBLISH_MS) { phase = "route"; plan = found.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = a.line } // T119: before the caller answers
+        waitForBuilds(a, found.plan.route.id, travel, name) // T559 (2): after the card shows it, so a build ended meanwhile finds it
+        if (compare?.wantsLeastTime == true) compareLater(found.plan, compare, fromLat, fromLon, toLat, toLon)
+        avoidLater(found.plan, fromLat, fromLon, toLat, toLon) // T480: after the card shows the route
+        overlay.show(found.plan.route.points, null, null, found.plan.layers) // T448: B dashed
+        // T49: show the whole route. T114: once the finished card has been measured (it grows by the numbers, the
+        // trails and the actions after planning, and the fit used to leave the start, the phone's position, under it).
+        main.postDelayed({ if (plan === found.plan) fitCamera(found.plan) }, FIT_AFTER_MS)
+        return found
+    }
+
+    /**
+     * T559: a plan's answer before anything of the card's changes: the route or the worded failure ([result]), or [notReady] with
+     * no network; [line], the card's line; [waits], the builds (id and name) that were still going on where an end lies.
+     */
+    private class Answer(val result: RouteResult?, val line: String?, val waits: List<Pair<String, String>> = emptyList(), val notReady: RoutePlanner.NotReady? = null) {
+        /** Whether a failure's [line] is a build's ("still being built"), not a reason of its own. */
+        val blamed: Boolean get() = notReady != null || (result as? RouteResult.Failed)?.details?.get("reason") == "area-building"
+    }
+
+    /** Plans and words the answer; touches neither the card, the saved route, the line nor the camera. Blocking. */
+    private fun answer(
+        fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, travel: TravelMode, name: String, waitMs: Long,
+        fromAs: RouteOrigin.End?, toAs: RouteOrigin.End?, asks: Boolean = true,
+    ): Answer {
+        fun no(f: RouteResult.Failed, waits: List<Pair<String, String>> = emptyList()) = Answer(f, f.message, waits)
+        val planned = try {
+            RoutePlanner.planned(fromLat, fromLon, toLat, toLon, travel, name, waitMs, asks = asks)
         } catch (e: AreaRouting.DiscRefused) {
             // T432 (ADR 0073): an end's disc does not fit the heap even at 1 km.
-            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, DISC_TOO_DENSE, mapOf("reason" to "disc-refused", "disc" to e.plan.json())))
+            return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, DISC_TOO_DENSE, mapOf("reason" to "disc-refused", "disc" to e.plan.json())))
         } catch (e: LongRoutes.RoadsRefused) {
             // T448 (ADR 0073, Refusals): the heap guard refused B; lifted by Try again, the guard's retry or `POST /route/build?roads=1&force=1`.
-            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, LongRoutes.refusedSentence(e.needBytes), mapOf("reason" to io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, "needBytes" to e.needBytes)))
+            return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, LongRoutes.refusedSentence(e.needBytes), mapOf("reason" to io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, "needBytes" to e.needBytes)))
         } catch (e: LongRoutes.RoadsBuilding) {
             // T448: B is still being built past the wait.
-            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, LongRoutes.ROADS_BUILDING, mapOf("reason" to ROADS_BUILDING_REASON, "roads" to e.state.json())))
+            return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, LongRoutes.ROADS_BUILDING, mapOf("reason" to ROADS_BUILDING_REASON, "roads" to e.state.json())))
         } catch (e: AreaRouting.Building) {
             // T432: the area's route network is still being built past the wait.
-            return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, AREA_BUILDING, mapOf("reason" to "area-building", "area" to e.state.json())))
+            return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, AREA_BUILDING, mapOf("reason" to "area-building", "area" to e.state.json())), listOf(e.state.buildId to e.state.buildName))
         } catch (e: RoutePlanner.NotReady) {
             // T255: an end no offline map with a vector archive covers: no trail network to wait for there; a failure that
             // says why (the Offline maps link, Try Crow), whatever the graph of a pack elsewhere is doing.
             val cov = coverage(fromLat, fromLon, toLat, toLon)
-            if (cov != MapCoverage.VECTOR) return failed(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, routeSentence(cov), mapOf("reason" to cov.code)))
+            if (cov != MapCoverage.VECTOR) return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, routeSentence(cov), mapOf("reason" to cov.code)))
             val s = e.state
             val why = when {
                 s == null -> "this map has no trail data (no vector archive)"
                 s.status == "refused" -> GRAPH_TOO_LARGE // T149: the heap guard refused the build
                 s.status == "downloading" -> GRAPH_DOWNLOADING // T189: the graph shipped with the map is still arriving
+                s.status == "cancelled" -> buildEndedLine(s.buildName, GraphBuilds.End.CANCELLED, found = false) // T559
                 s.status == "error" -> "the trail network could not be built: ${s.error}"
                 else -> "the trail network is still being built (${s.json()["progress"] ?: s.status}); try again in a moment"
             }
-            uiq.publish(PUBLISH_MS) { phase = "failed"; message = why }
-            throw e
+            return Answer(null, why, listOfNotNull(s?.takeIf { it.busy }?.let { it.buildId to it.buildName }), e)
         }
-        when (result) {
-            is RouteResult.Found -> {
-                failure = null
-                val kind = TripKinds.of(result.plan, tappedKind) // T276: the mode's, the tapped chip's, or the guess
-                kindFor(result.plan, kind)
-                // T285: what the drive was asked for, and the comparison to come (least fuel on the phone's packs).
-                val compare = FuelComparison.of(result.plan, AppSettings.drivePreference)
-                val sessionFuel = compare?.let { SessionFuel(result.plan.route.id, it) }
-                persist(result.plan, kind, compare) // T108: outlives the process
-                // T473: found on the roads near the ends because the area's graph is still being built past the wait: the card says so
-                val stillBuilding = AreaRouting.last?.takeIf { it.isFor(fromLat, fromLon, toLat, toLon) && it.building }?.ends?.firstOrNull { it.why == "building" }?.area?.name?.let { stillBuildingLine(it) }
-                uiq.publish(PUBLISH_MS) { phase = "route"; plan = result.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = stillBuilding } // T119: before the caller answers
-                if (compare?.wantsLeastTime == true) compareLater(result.plan, compare, fromLat, fromLon, toLat, toLon)
-                avoidLater(result.plan, fromLat, fromLon, toLat, toLon) // T480: after the card shows the route
-                overlay.show(result.plan.route.points, null, null, result.plan.layers) // T448: B dashed
-                // T49: show the whole route. T114: once the finished card has been measured (it grows by the numbers, the
-                // trails and the actions after planning, and the fit used to leave the start, the phone's position, under it).
-                main.postDelayed({ if (plan === result.plan) fitCamera(result.plan) }, FIT_AFTER_MS)
-            }
-            is RouteResult.Failed -> {
-                // T448 (ADR 0073): the ends are on different maps and the phone holds no major roads to join them.
-                if (result.reason == RouteFailure.ROADS_MISSING) return failed(result.copy(message = LongRoutes.ROADS_MISSING_SENTENCE, details = result.details + ("reason" to result.reason.code)))
-                // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
-                // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
-                // and bike routes are never joined and keep this sentence.
-                // T465: a walk, hike or bike route between maps apart, refused before any build: its line says to plan a drive.
-                // T472: a walk, hike or bike route on one area's graph past the search's limit: its own line, as the drive-only one.
-                if (result.details["reason"] == LongRoutes.DRIVE_ONLY_REASON || result.details["reason"] == LongRoutes.AREA_SEARCH_LIMIT_REASON) return failed(result)
-                val sel = AreaRouting.last
-                if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
-                    // T472: on discs only while the area's graph builds past the wait: the area routes once it is built, so say that.
-                    if (sel.building) return failed(result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building")))
-                    sel.outcome = AreaRouting.DISCS_APART_REASON
-                    return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
-                }
-                // T255: the reason code; an end with map tiles only (or nothing) says so rather than the far pack's "off the network".
-                val cov = coverage(fromLat, fromLon, toLat, toLon)
-                return failed(if (cov == MapCoverage.VECTOR) result.copy(details = result.details + ("reason" to cov.code)) else result.copy(message = routeSentence(cov), details = result.details + ("reason" to cov.code)))
-            }
+        // T559 (2): the builds still going on past the wait where an end lies: the route is planned again once one is ready.
+        val waits = listOfNotNull(planned.packBuilding?.let { it to planned.packName.orEmpty() }, planned.areaBuilding?.let { it.id to it.name })
+        val r = planned.result
+        if (r !is RouteResult.Failed) return Answer(r, when {
+            planned.packBuilding != null -> packBuildingLine(planned.packName.orEmpty())
+            else -> planned.areaBuilding?.name?.let { stillBuildingLine(it) } // T473: found on the roads near the ends
+        }, waits)
+        // T114: an end that is the phone's position, off the network, is said so ("of your location").
+        var result: RouteResult.Failed = r
+        val drive = travel == TravelMode.DRIVE
+        if (fromAs?.isFix == true) result = OffNetwork.atFix(result, start = true, AppSettings.units, drive)
+        if (toAs?.isFix == true) result = OffNetwork.atFix(result, start = false, AppSettings.units, drive)
+        // T448 (ADR 0073): the ends are on different maps and the phone holds no major roads to join them.
+        if (result.reason == RouteFailure.ROADS_MISSING) return no(result.copy(message = LongRoutes.ROADS_MISSING_SENTENCE, details = result.details + ("reason" to result.reason.code)), waits)
+        // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
+        // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
+        // and bike routes are never joined and keep this sentence.
+        // T465: a walk, hike or bike route between maps apart, refused before any build: its line says to plan a drive.
+        // T472: a walk, hike or bike route on one area's graph past the search's limit: its own line, as the drive-only one.
+        if (result.details["reason"] == LongRoutes.DRIVE_ONLY_REASON || result.details["reason"] == LongRoutes.AREA_SEARCH_LIMIT_REASON) return no(result, waits)
+        val stillBuilding = result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building"))
+        // T559: an end only in a pack whose graph is still being built; any other failure keeps its own reason.
+        if (planned.buildIsCause) return no(stillBuilding, waits)
+        val sel = planned.selection
+        if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.discsApart) {
+            // T472: on discs only while the area's graph builds past the wait: the area routes once it is built, so say that.
+            if (sel.building) return no(stillBuilding, waits)
+            sel.outcome = AreaRouting.DISCS_APART_REASON
+            return no(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)), waits)
         }
-        return result
+        // T255: the reason code; an end with map tiles only (or nothing) says so rather than the far pack's "off the network".
+        val cov = coverage(fromLat, fromLon, toLat, toLon)
+        return no(if (cov == MapCoverage.VECTOR) result.copy(details = result.details + ("reason" to cov.code)) else result.copy(message = routeSentence(cov), details = result.details + ("reason" to cov.code)), waits)
     }
 
     /**
@@ -564,6 +591,107 @@ object RouteSession {
             ui { if (plan === p && token == compareToken.get()) avoided = SessionAvoided(p.route.id, a) }
         }
     }
+
+    // ---- T559 (2): the card's route once a build it did without has ended ----
+
+    /** What the card did when a build a route waited for ended (`GET /route/status` `areaRouting.replan.card`). */
+    @Volatile var lastReplan: Map<String, Any?>? = null
+        private set
+
+    /** The route the user has a copy of (saved, exported): the card keeps showing that one. */
+    @Volatile private var takenId: String? = null
+
+    /** The card now, for [ReplanWait.step]. Main thread. */
+    private fun cardNow() = CardNow(
+        phase, fromEnd, toEnd, mode, plan?.route?.id, takenId,
+        busy = io.github.jasondorjeshort.dystopo.app.nav.NavSession.active || plan?.let { RouteSaveUiState.isOpen(it) } == true,
+    )
+
+    /** Waits for [a]'s builds with the card as it stands ([planId]: the route shown, null for a failure). Called once the card shows [a]. */
+    private fun waitForBuilds(a: Answer, planId: String?, travel: TravelMode, name: String, line: String? = a.line) {
+        val s = fromEnd ?: return
+        val e = toEnd ?: return
+        for ((id, build) in a.waits) {
+            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed)
+            GraphBuilds.whenEnded(id) { how -> worker.execute { settle(w, how) } }
+        }
+    }
+
+    /**
+     * [w]'s build ended [how], on the planning worker. While navigating, or with the name field open, nothing of the card's changes:
+     * it is looked at again each [HOLD_MS], and done once that is over if the card still holds the same route. Not dropped then:
+     * the card comes back after navigation with its line "still being built", which would stay for ever.
+     */
+    private fun settle(w: ReplanWait, how: GraphBuilds.End) {
+        when (runCatching { DystopoApp.instance.map.onMain { w.step(cardNow()) } }.getOrDefault(ReplanStep.HOLD)) {
+            ReplanStep.DROP -> did(w, how, "dropped")
+            ReplanStep.HOLD -> { did(w, how, "held"); main.postDelayed({ worker.execute { settle(w, how) } }, HOLD_MS) }
+            ReplanStep.RUN ->
+                if (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) replan(w, how)
+                else {
+                    say(w, buildEndedLine(w.name, how, found = w.planId != null))
+                    did(w, how, "said")
+                }
+        }
+    }
+
+    /** The card's line, only while it is still the one that said [w]'s build goes on (a failure of another cause keeps its reason). */
+    private fun say(w: ReplanWait, text: String?) {
+        change(w) {
+            if (!w.ownsLine(message)) return@change
+            message = text
+            failure = failure?.takeIf { it.details["reason"] == "area-building" }?.let { it.copy(message = text ?: it.message, details = it.details + ("reason" to "area-not-built")) } ?: failure
+        }
+    }
+
+    /** Runs [block] on the main thread if [w] still holds then (navigation may have begun since [settle] looked); whether it ran. */
+    private fun change(w: ReplanWait, block: () -> Unit): Boolean =
+        runCatching { DystopoApp.instance.map.onMain { (w.step(cardNow()) == ReplanStep.RUN).also { if (it) block() } } }.getOrDefault(false)
+
+    private fun did(w: ReplanWait, how: GraphBuilds.End, what: String) {
+        if (what == "held" && lastReplan?.let { it["did"] == what && it["area"] == w.id && it["routeBefore"] == w.planId } == true) return // said once
+        lastReplan = linkedMapOf("area" to w.id, "end" to how.name.lowercase(), "did" to what, "routeBefore" to w.planId, "at" to System.currentTimeMillis())
+        Log.i(RoutePlanner.TAG, "route waiting for ${w.id} (${how.name.lowercase()}): $what")
+    }
+
+    /**
+     * [w]'s route planned again, aside: the card, the saved route, the line and the camera change only once there is a better answer
+     * ([change]). A route shown stays when the new plan fails; a failure shown takes the new reason. The camera moves only
+     * where no route was shown: the ends are the same, and the user may be looking elsewhere.
+     */
+    private fun replan(w: ReplanWait, how: GraphBuilds.End) {
+        val a = runCatching { answer(w.from.lat, w.from.lon, w.to.lat, w.to.lon, w.travel, w.routeName, REPLAN_WAIT_MS, w.from, w.to, asks = false) }
+            .getOrElse { e -> Log.w(RoutePlanner.TAG, "the re-plan after ${w.id}", e); Answer(null, null) }
+        val p = (a.result as? RouteResult.Found)?.plan
+        if (p == null) {
+            val f = a.result as? RouteResult.Failed
+            // The route shown stays, and its line too while another build it waits for goes on.
+            if (w.planId != null) { if (a.waits.isEmpty()) say(w, null) }
+            else change(w) { if (f != null) failure = f; message = a.line ?: buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
+            did(w, how, if (w.planId != null) "kept" else "failed")
+            waitForBuilds(a, w.planId, w.travel, w.routeName, if (w.planId != null) w.line else a.line)
+            return
+        }
+        val kind = TripKinds.of(p, tappedKind)
+        val compare = FuelComparison.of(p, AppSettings.drivePreference)
+        val shown = change(w) {
+            dropCompare()
+            failure = null
+            kindFor(p, kind)
+            phase = "route"; plan = p; fuel = compare?.let { SessionFuel(p.route.id, it) }; avoided = null
+            tripKind = kind.kind; kindReason = kind.reason; message = a.line
+            overlay.show(p.route.points, null, null, p.layers)
+            if (w.planId == null) main.postDelayed({ if (plan === p && !io.github.jasondorjeshort.dystopo.app.nav.NavSession.active) fitCamera(p) }, FIT_AFTER_MS)
+        }
+        if (!shown) return settle(w, how) // the card changed, or navigation began, while it planned
+        if (plan === p) persist(p, kind, compare)
+        if (fromEnd == null) persist(null) // cleared meanwhile
+        did(w, how, "planned")
+        waitForBuilds(a, p.route.id, w.travel, w.routeName)
+        if (compare?.wantsLeastTime == true) compareLater(p, compare, w.from.lat, w.from.lon, w.to.lat, w.to.lon)
+        avoidLater(p, w.from.lat, w.from.lon, w.to.lat, w.to.lon)
+    }
+    // end T559
 
     /** The failure made the session's: no plan, the message, the ends on the map. */
     private fun failed(result: RouteResult.Failed): RouteResult.Failed {
@@ -687,13 +815,14 @@ object RouteSession {
         val route = if (name.isNullOrBlank()) p.route else p.route.copy(name = name)
         return RoutePlanner.save(route).also { f ->
             lastFile = f
+            takenId = p.route.id // T559
             ui { message = "Saved to routes/${f.name}" }
             Log.i(RoutePlanner.TAG, "saved route ${route.id} to ${f.path}")
         }
     }
 
     /** T219: a line on the card ([io.github.jasondorjeshort.dystopo.app.SaveFile]'s "Saved ..."). */
-    fun say(text: String) = ui { message = text }
+    fun say(text: String) = ui { message = text; takenId = plan?.route?.id } // T559: the file has this route
 
     /** Writes the current route as GPX into `files/exports/`; null when there is none. */
     fun exportGpx(): File? {
@@ -702,6 +831,7 @@ object RouteSession {
         val safe = p.route.name.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-').ifEmpty { "route" }
         return File(dir, "route-$safe-${p.route.id.take(8)}.gpx").apply { writeText(RoutePlanner.gpx(p.route), Charsets.UTF_8) }.also { f ->
             lastFile = f
+            takenId = p.route.id // T559
             ui { message = "GPX written to exports/${f.name}" }
         }
     }
@@ -881,6 +1011,12 @@ object RouteSession {
     /** How long a long-press waits for the graph to be built on first use. */
     const val WAIT_MS = 120_000L
 
+    /** T559: how often a finished build looks whether navigation (or the name field) that held its re-plan is over. */
+    const val HOLD_MS = 3_000L
+
+    /** T559: how long a re-plan waits for another network still building (its end plans once more). */
+    const val REPLAN_WAIT_MS = 2_000L
+
     /** T119: how long [plan] waits for the main thread to take its result (MapController.onMain's bound). */
     const val PUBLISH_MS = 5_000L
 
@@ -986,6 +1122,49 @@ fun buildingRoutesLine(area: String, done: Int, total: Int): String =
  * [area]'s graph is still being built (a walk, hike or bike route that finds no path keeps [AREA_BUILDING]). Pure, tested.
  */
 fun stillBuildingLine(area: String): String = "Routes in $area are still being built; this route uses the roads near each end"
+
+/**
+ * T559 (ADR 0031, listed for the owner): the line under a route found while the graph of the map [name], where an end lies, is still
+ * being built. Pure, tested.
+ */
+fun packBuildingLine(name: String): String = "Routes in $name are still being built; this route is planned again once they are"
+
+/**
+ * T559 (ADR 0031, listed for the owner): the card's line once the build of [name] a route waited for has ended without a graph: under
+ * a route [found] without it, else in place of "still being built". Pure, tested.
+ */
+fun buildEndedLine(name: String, how: GraphBuilds.End, found: Boolean): String = when {
+    found -> "Routes in $name were not built; this route does without them"
+    how == GraphBuilds.End.CANCELLED -> "Building routes in $name was cancelled; plan the route again to build them"
+    how == GraphBuilds.End.REFUSED -> "Routes in $name need more memory than this phone has free"
+    else -> "Routes in $name could not be built"
+}
+
+/** T559: the card as a waiting re-plan finds it: [busy] while navigating or with the route's name field open, [takenId] the route saved or exported. */
+internal class CardNow(val phase: String, val from: RouteOrigin.End?, val to: RouteOrigin.End?, val mode: TravelMode, val planId: String?, val takenId: String?, val busy: Boolean)
+
+/** T559: what a finished build may do to the card now: change it, wait, or nothing any more. */
+internal enum class ReplanStep { RUN, HOLD, DROP }
+
+/**
+ * T559: the card's route when it was answered without build [id] ([name] as the user knows it): its ends, mode, route ([planId], null
+ * for a failure) and [line]; [blamed]: the line says that a build goes on, not another reason.
+ */
+internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true) {
+    /** Pure: whether the card's [message] is still this wait's to change. */
+    fun ownsLine(message: String?): Boolean = blamed && message == line
+
+    /**
+     * Pure (`GraphBuildsTest`). Cleared, reversed, planned anew or to other ends, in another mode: dropped (a new plan waits by
+     * itself). Saved or exported: dropped, the card keeps the route the user has. Else held while [CardNow.busy].
+     */
+    fun step(c: CardNow): ReplanStep = when {
+        c.from !== from || c.to !== to || c.mode != travel || c.planId != planId || c.phase != (if (planId == null) "failed" else "route") -> ReplanStep.DROP
+        planId != null && c.takenId == planId -> ReplanStep.DROP
+        c.busy -> ReplanStep.HOLD
+        else -> ReplanStep.RUN
+    }
+}
 
 /** T473: the card's line while it plans: [buildingRoutesLine] while the plan waits for an area's graph ([AreaRouting.waiting]), else null. */
 fun waitingLine(): String? = AreaRouting.waiting?.let { buildingRoutesLine(it.record.name, it.done, it.total) }

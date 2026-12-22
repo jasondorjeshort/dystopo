@@ -51,7 +51,23 @@ class GraphNeededTest {
     @Test
     fun aGraphBuiltAtThisStampIsFresh() {
         val a = record("a0001")
-        assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT)))))
+        assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT, AreaRouting.GRAPH_FORMAT)))))
+    }
+
+    @Test
+    fun aGraphBuiltInAnotherFormatIsOwed() {
+        // T559: v0.1.59's graph version 6 to 8 left every held area's mark built at its stamp: the opening asked nothing and a
+        // route rebuilt the graph in the app's process with no notification. A mark of another format, or of none, is owed.
+        val a = record("a0001")
+        assertEquals(listOf(AreaRouting.Owed("a0001", "format")), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT)))), "a mark from before T559")
+        assertEquals(listOf(AreaRouting.Owed("a0001", "format")), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT, "dysg6-z11")))), "an older version")
+        assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT, "dysg6-z11"))), "dysg6-z11"))
+        assertEquals("dysg8-z11", AreaRouting.GRAPH_FORMAT)
+        // the user's Cancel and the guard's refusal hold across a format change (their content is the area's)
+        assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.CANCELLED, "dysg6-z11")))))
+        val m = BuildMark(stamp(a), BuildMark.BUILT, AreaRouting.GRAPH_FORMAT)
+        assertEquals(m, BuildMark.parse(m.text()))
+        assertEquals(BuildMark(stamp(a), BuildMark.BUILT), BuildMark.parse("${stamp(a)}\nbuilt\n"), "a mark from before T559 reads with no format")
     }
 
     @Test
@@ -97,7 +113,7 @@ class GraphNeededTest {
         val b = record("a0002")
         val c = record("a0003")
         val files = mapOf(
-            "a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT)),
+            "a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT, AreaRouting.GRAPH_FORMAT)),
             "a0002" to GraphFiles(false, BuildMark(stamp(b), BuildMark.CANCELLED)),
         )
         assertEquals(listOf(AreaRouting.Owed("a0003", "missing")), AreaRouting.graphNeeded(listOf(a, b, c), files))

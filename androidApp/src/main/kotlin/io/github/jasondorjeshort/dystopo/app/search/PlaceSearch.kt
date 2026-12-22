@@ -490,6 +490,20 @@ object PlaceSearch {
         return out
     }
 
+    // T559 (issue #39): an index is held whole in memory, about 0.15 of its tiles' bytes on the emulator (1.9 MB for 13 MB of tiles),
+    // so a state-sized area's runs to hundreds of MB and the heap guard's trim freed none of it (268 -> 272 MB before a build on the
+    // phone). The trim now drops every index not being built: the next use loads it again from its file.
+    init { io.github.jasondorjeshort.dystopo.app.online.HeapGuard.register("searchIndexes", ::trimIndexes) }
+
+    /** T559: [HeapGuard]'s trim: the states not busy go (reloaded from their files at the next use); returns their files' bytes. */
+    @Synchronized
+    fun trimIndexes(): Long {
+        val (busy, idle) = states.partition { it.busy || it.checking }
+        if (idle.none { it.index != null }) return 0L
+        states = busy
+        return idle.sumOf { if (it.index != null) it.file.length() else 0L }
+    }
+
     /** Drops a deleted pack's state (its index file is deleted by the pack manager). */
     @Synchronized
     fun forget(pack: String) {
