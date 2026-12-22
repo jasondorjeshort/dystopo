@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-22
+
+- T536: A network position ends a GPS gap every 20 s (idea 2026-12-13)
+
 ### 2026-12-21
 
 - T531: P1b: the model and flights at a chosen point, the place line, `/viewlocation` (with the rename)
