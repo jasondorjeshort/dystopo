@@ -102,7 +102,8 @@ class RunToolTests(unittest.TestCase):
             code, rep, _ = self.run_runner()
             self.assertIn("assume Windows", rep["skipped"][HOOKS])
             self.assertEqual(code, 0)
-        code, rep, _ = self.run_runner(extra={"RUN_TOOL_TESTS_HOOKS_ANYWHERE": "1"})
+        code, rep, _ = self.run_runner("--out", os.path.join(self.root, "build", "r.json"),
+                                       extra={"RUN_TOOL_TESTS_HOOKS_ANYWHERE": "1"})
         return code, rep, {r["file"]: r for r in rep["files"]}
 
     @staticmethod
@@ -118,6 +119,8 @@ class RunToolTests(unittest.TestCase):
         whole = files[HOOKS]
         self.assertEqual((whole["ok"], whole["cases"], whole["parts"]), (True, 6, 4))
         self.assertNotIn("faults", whole)
+        with open(os.path.join(self.root, "build", "r-hooks-3.log"), encoding="utf-8") as f:
+            self.assertIn("PASS C1b a case", f.read())
 
     def test_a_failed_case_is_named_in_its_part(self):
         code, rep, files = self.run_parts([self.part(["A1"], []), self.part(["B1", "B2"], [], fail=["B2"]),

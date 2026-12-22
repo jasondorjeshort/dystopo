@@ -141,9 +141,9 @@ if (opt.input) {
 // section does, since a few cases read what the case before them left. Each part has its own scratch tree.
 const CASE_PARTS = [
   'GO:500- GL:41-55 UB WK TP IM CL A Q CB',
-  'PJ SK P PX PA PC PW PH HM CAP LIVE LV PS H HS SL',
+  'PJ SK P PX PA PC PW PH HM CAP LIVE LV PS H HS SL HP U UX UO UG UM UP UF S F EL ES AM RS',
   'PV G GX GN GQ GR GE GA GB GS GF GP GI GK O',
-  'GO:1-499 GW GL:1-40 GL:56- GV HP U UX UO UG UM UP UF S F EL ES AM RS CLI',
+  'GO:1-499 GW GL:1-40 GL:56- GV CLI',
 ];
 const partOf = new Map(); // group -> [[part, first, last]]
 CASE_PARTS.forEach((entries, k) => entries.split(' ').forEach((e) => {

@@ -2,14 +2,16 @@
 
 Every `tools/test_*.py` runs as `python -I <file>` from the repo root (one file's failure hides no other file), then
 `node .claude/hooks/test-hooks.js` in HOOK_PARTS parts (`--part 1/4` to `4/4`, T561), side by side and beside the
-Python files, because run whole they take over half an hour. The parts are the harness's own table (CASE_PARTS there); this
-runner checks that together they ran every case once: a case one part left to another that ran in none, or one that
-ran in two, fails the row `.claude/hooks/test-hooks.js` (`faults`), whose `cases` is the parts' sum. A file that needs a program this machine lacks is skipped with a named reason (`SKIP_WITHOUT`; the
-hooks without `node` or `bash`, and off Windows, `HOOKS_OFF_WINDOWS`, unless RUN_TOOL_TESTS_HOOKS_ANYWHERE is set),
-never failed. The hook tests get Git Bash ahead on their PATH on Windows, where a PowerShell session lacks it. The
-report: per file `ok`, `seconds` and, on a failure, the last lines of its output (`tail`) and its FAIL/ERROR lines
-(`failLines`), and the same per part of the hook tests (`.claude/hooks/test-hooks.js 1/4`), with its `cases`; a
-skipped file carries `skipped` with the reason. Exit 0 when nothing failed, 1 otherwise.
+Python files, because run whole they take over half an hour. The parts are the harness's own table (CASE_PARTS there);
+this runner checks that together they ran every case once: a case one part left to another that ran in none, or one
+that ran in two, fails the row `.claude/hooks/test-hooks.js` (`faults`), whose `cases` is the parts' sum. With --out
+each part's whole output is kept beside the report (`<report>-hooks-1.log` to `-4.log`). A file that needs a program
+this machine lacks is skipped with a named reason (`SKIP_WITHOUT`; the hooks without `node` or `bash`, and off
+Windows, `HOOKS_OFF_WINDOWS`, unless RUN_TOOL_TESTS_HOOKS_ANYWHERE is set), never failed. The hook tests get Git Bash
+ahead on their PATH on Windows, where a PowerShell session lacks it. The report: per file `ok`, `seconds` and, on a
+failure, the last lines of its output (`tail`) and its FAIL/ERROR lines (`failLines`), and the same per part of the
+hook tests (`.claude/hooks/test-hooks.js 1/4`), with its `cases`; a skipped file carries `skipped` with the reason.
+Exit 0 when nothing failed, 1 otherwise.
 
 Usage: python -I tools/run-tool-tests.py [--out report.json] [--root <repo>] [--no-hooks] [--jobs 2]
 `./gradlew check` runs it as `toolsTest` (root build.gradle.kts), up to date while its inputs are unchanged.
@@ -43,7 +45,8 @@ FAIL_LINES = 30
 # T496: a file's ceiling. The hook tests took 583 s (T493), 665 s (T496, a loaded PC), 742 s and 941 s (T491, inside
 # `gradlew check` beside two other lanes); 900 s failed the last. 1800 s is about twice the worst of them.
 # The base update to ec46b51 brought the hook tests to about 2050 s and 1980 s on a loaded PC, so 3600 s is again
-# about twice the worst.
+# about twice the worst. T561: whole they took 3720 s on 2026-12-21 (green, other lanes running), past this ceiling; in
+# four parts the longest took 1338 s beside a second whole run, so 3600 s is over twice the worst again.
 TIMEOUT_S = 3600
 
 
@@ -105,7 +108,7 @@ def split_faults(parts, green):
     return faults
 
 
-def run_one(name, cmd, root, env=None, parts=None):
+def run_one(name, cmd, root, env=None, parts=None, log=None):
     t0 = time.monotonic()
     try:
         p = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -119,6 +122,9 @@ def run_one(name, cmd, root, env=None, parts=None):
     if parts is not None and name.startswith(HOOKS_NAME + " "):
         parts[name.split(" ")[-1]] = p = read_part(out.replace("\r\n", "\n"))
         r["cases"] = p["total"]
+        if log:
+            with open(log + "-hooks-" + name[-3] + ".log", "w", encoding="utf-8") as f:
+                f.write(out)
     if code != 0:
         r["exit"] = code
         lines = out.replace("\r\n", "\n").rstrip("\n").split("\n")
@@ -174,13 +180,16 @@ def main(argv=None):
     runs = plan(root, hooks=not a.no_hooks)
     results = {}
     parts = {}
+    log = os.path.splitext(os.path.abspath(a.out))[0] if a.out else None
+    if log:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
     for name, cmd, why, _ in runs:
         if cmd is None:
             results[name] = {"file": name, "ok": True, "seconds": 0.0, "skipped": why}
 
     def lane(items):
         for name, cmd, _, env in items:
-            results[name] = run_one(name, cmd, root, env, parts)
+            results[name] = run_one(name, cmd, root, env, parts, log)
             r = results[name]
             print(f"run-tool-tests: {name} {'ok' if r['ok'] else 'FAILED'} {r['seconds']} s", file=sys.stderr, flush=True)
 
@@ -207,7 +216,6 @@ def main(argv=None):
               "seconds": round(time.monotonic() - t0, 1)}
     text = json.dumps(report, indent=1)
     if a.out:
-        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         with open(a.out, "w", encoding="utf-8") as f:
             f.write(text + "\n")
     print(text)
