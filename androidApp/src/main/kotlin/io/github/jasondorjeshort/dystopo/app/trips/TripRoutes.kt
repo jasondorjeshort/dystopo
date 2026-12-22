@@ -55,6 +55,9 @@ import java.security.MessageDigest
  *   meanwhile); `POST /routes/{id}/open?wait=1` answers after that.
  * - T136: `GET /routes` has `cardShown`: the trip card is drawn (a trip open, and neither the Routes list nor the
  *   Offline areas sheet stands in for it; either keeps the trip open behind it, and Close brings the card back).
+ * - T538: `GET /routes` has `card`, the trip card as last laid out: `capDp`, `mode` (`fixed` while its header row stays in
+ *   view), `headerDp`, `bodyPx`, `scrollPx`, `scrollMaxPx`, `scrolls`, `description`, as the route card's (`GET /route`
+ *   `layout.routeCard`), with `topDp`, `topRowBottomDp`, `chipsBottomDp` and `clearOfTopRow`.
  * - T130: `GET /routes/{id}` has `corridor`, the trip card's corridor line (`state`: kept, downloading, queued, partial,
  *   refused, notKept, off, none; `text` as shown; `actions`; the trip's `areas`); `POST /routes/{id}/corridor?keep=1|0[&wait=ms]`
  *   is Keep offline or Stop keeping (`wait` answers after the corridors' thread is done). `GET /routes` has `tripFit`
@@ -259,6 +262,7 @@ object TripRoutes {
         "tripFit" to Trips.lastFit, // T130 (T122's follow-up): the editor's last fit, as `GET /route` `ui.tripFit`
         // T136: the trip card is drawn (a trip open, neither the Routes list nor the Offline areas sheet over it)
         "cardShown" to (Trips.editingId != null && !Trips.listOpen && !io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen),
+        "card" to TripCardUi.json(), // T538: its cap, its header, its scrolling lines, whether it clears the top row
     )
 
     /** T130: the trip card's corridor line ([io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.status]) and the trip's areas. */

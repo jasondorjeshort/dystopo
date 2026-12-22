@@ -6,17 +6,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -27,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +51,10 @@ import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.about.AttributionInsets
 import io.github.jasondorjeshort.dystopo.app.control
+import io.github.jasondorjeshort.dystopo.app.routing.CappedCard
+import io.github.jasondorjeshort.dystopo.app.routing.CardBands
+import io.github.jasondorjeshort.dystopo.app.routing.CardLayout
+import io.github.jasondorjeshort.dystopo.app.routing.ROUTE_DETAILS
 import io.github.jasondorjeshort.dystopo.gpx.ProfileSample
 import io.github.jasondorjeshort.dystopo.model.RouteSummary
 import io.github.jasondorjeshort.dystopo.model.WaypointAt
@@ -76,7 +83,8 @@ private val Flag = Color(0xFFC79A00)
  * asks the sync server for a read-only link to the trip and copies it. T108: the card shows the directions saved with
  * the trip ("Show N directions", the default detail level) or says they were not saved; Crow joins the modes with its
  * one line; a mode this build does not know is named as it is, not as hike, and the trip is not edited. T187: under the
- * directions, the water along the trip (the route card's [io.github.jasondorjeshort.dystopo.app.routing.WaterAlongLine]).
+ * directions, the water along the trip (the route card's [io.github.jasondorjeshort.dystopo.app.routing.WaterAlongLine]). T538: the card is
+ * capped under the top row, its header row (the name, Zoom to route, Done) in view and its other lines scrolling.
  */
 @Composable
 fun TripControls() {
@@ -108,14 +116,14 @@ fun TripControls() {
         } else if (!io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen) {
             // T136: the Offline areas sheet stands in for the card while open, as the Routes list does (the editor stays open behind it).
             BackHandler { Trips.close() }
-            TripCard(Modifier.align(Alignment.BottomCenter))
+            TripCard()
         }
     }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TripCard(modifier: Modifier) {
+private fun TripCard() {
     val p = Trips.editing ?: return
     val s = Trips.summary ?: return
     val u = AppSettings.units
@@ -123,88 +131,152 @@ private fun TripCard(modifier: Modifier) {
     val density = LocalDensity.current
     // T106 (a T93 follow-up): the card reports its top edge, so the recentre button rides above it instead of hiding.
     DisposableEffect(Unit) { onDispose { io.github.jasondorjeshort.dystopo.app.MapInsets.tripCardTop = 0.dp } }
-    Column(
-        modifier.let { m -> if (b > 0.dp) m.padding(start = 8.dp, end = 8.dp, bottom = b + 6.dp) else m.navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 28.dp) }
-            .widthIn(max = 440.dp)
-            .control("tripCard") // T238
-            .onGloballyPositioned { c -> io.github.jasondorjeshort.dystopo.app.MapInsets.let { i -> i.topFromWindowBottom(c, density).let { if (it != i.tripCardTop) i.tripCardTop = it } } }
-            .background(Paper, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            BasicText(p.name.ifBlank { "Route" }, style = TextStyle(color = Violet, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            // T422: the whole trip again; it and Done in a darker blue that reads at 4.5 to 1 on the card.
-            Action(io.github.jasondorjeshort.dystopo.app.tracks.ZOOM_TO_ROUTE, HeaderLink) { Trips.zoom() }
-            Spacer(Modifier.width(14.dp))
-            Action("Done", HeaderLink) { Trips.close() }
-        }
-        BasicText(
-            // T219: the figures of the route card and the list (T217's formatter); T108: an unknown mode by its own name.
-            // T278: a kept Walk reads "walk" (the chip's word for the kept kind).
-            io.github.jasondorjeshort.dystopo.app.routing.PaceSettings.figures(s.distanceM, s.ascentM, s.descentM, s.timeS, TravelMode.of(s.mode)) + " " + tripModeWord(s.mode, p.tripKind).lowercase(),
-            style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+    val scroll = androidx.compose.runtime.key(p.id) { rememberScrollState() } // another trip starts at its top
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // T538: the card stays under the top row at any font scale ([tripCardCap]); its header row stays in view and the rest
+        // scrolls, as the route card's does ([CappedCard]). At font scale 2.0 it stood as tall as its lines, its header under
+        // the search box and its last action past its edge.
+        val bottomGap = if (b > 0.dp) b + 6.dp else with(density) { WindowInsets.navigationBars.getBottom(this).toDp() } + 28.dp
+        val chips = io.github.jasondorjeshort.dystopo.app.TopChips
+        val statusBar = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+        val topRow = maxOf(chips.searchBottom, statusBar, with(density) { io.github.jasondorjeshort.dystopo.app.MapLayout.topRowBottomPx().toDp() })
+        // The track bar by its row: what hangs under it (the open Tracks list) takes the room the card leaves, not the reverse.
+        val trackRow = if (chips.trackColumnBottom > 0.dp) minOf(chips.trackColumnBottom, chips.trackColumnTop + with(density) { io.github.jasondorjeshort.dystopo.app.tracking.TrackRow.rowHeightPx.toDp() }) else 0.dp
+        val panels = io.github.jasondorjeshort.dystopo.app.routing.BottomPanels
+        // The scale bar's line and the position button over the card, as over the route card (the row's height has the gap in it).
+        val mapRow = maxOf(panels.topLeftBottom(density), statusBar) + panels.mapRowDp(density) - TOP_GAP_DP.dp
+        val chipsBottom = maxOf(topRow, maxOf(trackRow, chips.routesChipBottom, with(density) { chips.onlineBottomPx.toDp() }))
+        val least = with(density) { TripCardUi.layout.headerPx.toDp() + 36.sp.toDp() } + CARD_SPACING * 2 + CARD_PAD * 2
+        val cap = tripCardCap(maxHeight.value, bottomGap.value, statusBar.value, topRow.value, chipsBottom.value, mapRow.value, least.value).dp
+        SideEffect { TripCardUi.topRowBottomDp = topRow.value; TripCardUi.chipsBottomDp = chipsBottom.value }
+        CappedCard(
+            cap = (cap - CARD_PAD * 2 + CARD_SPACING).coerceAtLeast(0.dp), layout = TripCardUi.layout, scroll = scroll, description = ROUTE_DETAILS,
+            paper = Paper.copy(alpha = 1f), spacing = CARD_SPACING,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = bottomGap)
+                .widthIn(max = 440.dp)
+                .control("tripCard") // T238
+                .onGloballyPositioned { c ->
+                    io.github.jasondorjeshort.dystopo.app.MapInsets.let { i -> i.topFromWindowBottom(c, density).let { if (it != i.tripCardTop) i.tripCardTop = it } }
+                    TripCardUi.topDp = with(density) { c.positionInRoot().y.toDp().value }
+                }
+                // The card has no actions under its scrolling lines: the gap CappedCard leaves over them is part of the padding.
+                .background(Paper, RoundedCornerShape(10.dp)).padding(start = 12.dp, end = 12.dp, top = CARD_PAD, bottom = CARD_PAD - CARD_SPACING),
+            header = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(p.name.ifBlank { "Route" }, style = TextStyle(color = Violet, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    // T422: the whole trip again; it and Done in a darker blue that reads at 4.5 to 1 on the card.
+                    Action(io.github.jasondorjeshort.dystopo.app.tracks.ZOOM_TO_ROUTE, HeaderLink) { Trips.zoom() }
+                    Spacer(Modifier.width(14.dp))
+                    Action("Done", HeaderLink) { Trips.close() }
+                }
+            },
+            body = {
+                BasicText(
+                    // T219: the figures of the route card and the list (T217's formatter); T108: an unknown mode by its own name.
+                    // T278: a kept Walk reads "walk" (the chip's word for the kept kind).
+                    io.github.jasondorjeshort.dystopo.app.routing.PaceSettings.figures(s.distanceM, s.ascentM, s.descentM, s.timeS, TravelMode.of(s.mode)) + " " + tripModeWord(s.mode, p.tripKind).lowercase(),
+                    style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                )
+                val known = TravelMode.known(s.mode)
+                if (!known) BasicText(TravelMode.unknownModeMessage(s.mode).replaceFirstChar { it.uppercase() } + ".", style = TextStyle(color = Ink, fontSize = 12.sp)) // T108
+                if (s.mode == "crow") {
+                    // T108: the line's bearing (each leg's, for a trip with via points) and what a crow route is.
+                    BasicText(crowBearings(s), style = TextStyle(color = Ink, fontSize = 12.sp))
+                    BasicText(TravelMode.CROW_NOTICE, style = TextStyle(color = Ink, fontSize = 11.sp))
+                } else if (s.straightM > 0) BasicText(UnitFormat.distance(s.straightM, u) + (if (s.mode == "drive") " off road (dashed)" else " off trail (dashed)"), style = TextStyle(color = Ink, fontSize = 12.sp))
+                if (s.mode == "drive") BasicText(io.github.jasondorjeshort.dystopo.routing.Router.DRIVE_NOTICE, style = TextStyle(color = Ink, fontSize = 11.sp)) // T73
+                // T106 (a T89 follow-up): a drive planned before road speeds says its time is the flat estimate, and offers Re-plan.
+                if (untimedDriveLegs(p.path) > 0) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(driveTimeEstimated(u), style = TextStyle(color = Ink, fontSize = 12.sp), modifier = Modifier.weight(1f))
+                        Action("Re-plan") { Trips.background { Trips.replan(p.id) } }
+                    }
+                }
+                Profile(s.profile, s.waypoints, Modifier.fillMaxWidth().height(84.dp))
+                if (s.waypoints.isNotEmpty()) {
+                    BasicText(
+                        s.waypoints.sortedBy { it.alongM }.joinToString("  ") { "⚑ ${it.name} " + UnitFormat.distance(it.alongM, u) },
+                        style = TextStyle(color = Ink, fontSize = 11.sp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TripDirections(p)
+                // T187: the water along the trip, in order with the distance along it and the gap to the next (a list under the line).
+                // T278: by the kept kind: none on a kept Walk or Drive; a Bike keeps it whatever its kind (its override).
+                val mode = TravelMode.of(s.mode)
+                if (TripKinds.hasDetails(mode, TripKinds.kept(mode, p.tripKind))) {
+                    io.github.jasondorjeshort.dystopo.app.routing.WaterAlongLine(p.path.points, io.github.jasondorjeshort.dystopo.app.routing.WaterUi.tripOpen) {
+                        io.github.jasondorjeshort.dystopo.app.routing.WaterUi.tripOpen = !io.github.jasondorjeshort.dystopo.app.routing.WaterUi.tripOpen
+                    }
+                }
+                TripCorridorLine(p) // T130: the corridor kept offline around the trip
+                Trips.message?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
+                // T95: the Offline button's offer: the size first, then Download and Cancel, or Close when it does not fit.
+                Trips.offline?.takeIf { it.tripId == p.id }?.let { o ->
+                    BasicText(o.text, style = TextStyle(color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (o.canDownload) Action("Download") { Trips.background { Trips.confirmOffline(p.id) } }
+                        Action(if (o.canDownload) "Cancel" else "Close") { Trips.cancelOffline() }
+                    }
+                }
+                // T106: the tools and the actions wrap (at font scale 2.0 they were squeezed into columns of letters).
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for ((t, label) in listOf("none" to "Drag", "via" to "+Via", "waypoint" to "+Waypoint")) {
+                        if (known || t != "via") Toggle(label, Trips.tool == t) { Trips.tool = t } // T108: no via edits in an unknown mode
+                    }
+                    // T108: crow too. T278: the route card's five chips; Walk and Hike set the kept kind on the same path ([Trips.tapChip]).
+                    val lit = TripKinds.chipOf(TravelMode.of(s.mode), p.tripKind)
+                    for (c in RouteChip.entries) Toggle(c.label, lit == c) { if (lit != c) Trips.background { Trips.tapChip(p.id, c) } }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (p.path.via.size > 2) {
+                        BasicText("Remove via:", style = TextStyle(color = Ink, fontSize = 12.sp))
+                        for (i in 1 until p.path.via.size - 1) Action("${i + 1}") { Trips.background { Trips.removeVia(p.id, i) } }
+                    }
+                    Action("Go") { Thread { io.github.jasondorjeshort.dystopo.app.nav.NavSession.startTrip(p.id) }.start() } // T65: navigate this route
+                    Action("Export GPX") { io.github.jasondorjeshort.dystopo.app.SaveFile.route(p) } // T219: the system's save dialog
+                    Action("Share link") { Trips.background { Trips.shareLink(p.id) } } // T67: a read-only link from the sync server
+                    Action("Delete", Color(0xFFD73027)) { Trips.background { Trips.delete(p.id) } }
+                }
+            },
+            footer = {},
         )
-        val known = TravelMode.known(s.mode)
-        if (!known) BasicText(TravelMode.unknownModeMessage(s.mode).replaceFirstChar { it.uppercase() } + ".", style = TextStyle(color = Ink, fontSize = 12.sp)) // T108
-        if (s.mode == "crow") {
-            // T108: the line's bearing (each leg's, for a trip with via points) and what a crow route is.
-            BasicText(crowBearings(s), style = TextStyle(color = Ink, fontSize = 12.sp))
-            BasicText(TravelMode.CROW_NOTICE, style = TextStyle(color = Ink, fontSize = 11.sp))
-        } else if (s.straightM > 0) BasicText(UnitFormat.distance(s.straightM, u) + (if (s.mode == "drive") " off road (dashed)" else " off trail (dashed)"), style = TextStyle(color = Ink, fontSize = 12.sp))
-        if (s.mode == "drive") BasicText(io.github.jasondorjeshort.dystopo.routing.Router.DRIVE_NOTICE, style = TextStyle(color = Ink, fontSize = 11.sp)) // T73
-        // T106 (a T89 follow-up): a drive planned before road speeds says its time is the flat estimate, and offers Re-plan.
-        if (untimedDriveLegs(p.path) > 0) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(driveTimeEstimated(u), style = TextStyle(color = Ink, fontSize = 12.sp), modifier = Modifier.weight(1f))
-                Action("Re-plan") { Trips.background { Trips.replan(p.id) } }
-            }
-        }
-        Profile(s.profile, s.waypoints, Modifier.fillMaxWidth().height(84.dp))
-        if (s.waypoints.isNotEmpty()) {
-            BasicText(
-                s.waypoints.sortedBy { it.alongM }.joinToString("  ") { "⚑ ${it.name} " + UnitFormat.distance(it.alongM, u) },
-                style = TextStyle(color = Ink, fontSize = 11.sp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        TripDirections(p)
-        // T187: the water along the trip, in order with the distance along it and the gap to the next (a list under the line).
-        // T278: by the kept kind: none on a kept Walk or Drive; a Bike keeps it whatever its kind (its override).
-        val mode = TravelMode.of(s.mode)
-        if (TripKinds.hasDetails(mode, TripKinds.kept(mode, p.tripKind))) {
-            io.github.jasondorjeshort.dystopo.app.routing.WaterAlongLine(p.path.points, io.github.jasondorjeshort.dystopo.app.routing.WaterUi.tripOpen) {
-                io.github.jasondorjeshort.dystopo.app.routing.WaterUi.tripOpen = !io.github.jasondorjeshort.dystopo.app.routing.WaterUi.tripOpen
-            }
-        }
-        TripCorridorLine(p) // T130: the corridor kept offline around the trip
-        Trips.message?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
-        // T95: the Offline button's offer: the size first, then Download and Cancel, or Close when it does not fit.
-        Trips.offline?.takeIf { it.tripId == p.id }?.let { o ->
-            BasicText(o.text, style = TextStyle(color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (o.canDownload) Action("Download") { Trips.background { Trips.confirmOffline(p.id) } }
-                Action(if (o.canDownload) "Cancel" else "Close") { Trips.cancelOffline() }
-            }
-        }
-        // T106: the tools and the actions wrap (at font scale 2.0 they were squeezed into columns of letters).
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            for ((t, label) in listOf("none" to "Drag", "via" to "+Via", "waypoint" to "+Waypoint")) {
-                if (known || t != "via") Toggle(label, Trips.tool == t) { Trips.tool = t } // T108: no via edits in an unknown mode
-            }
-            // T108: crow too. T278: the route card's five chips; Walk and Hike set the kept kind on the same path ([Trips.tapChip]).
-            val lit = TripKinds.chipOf(TravelMode.of(s.mode), p.tripKind)
-            for (c in RouteChip.entries) Toggle(c.label, lit == c) { if (lit != c) Trips.background { Trips.tapChip(p.id, c) } }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (p.path.via.size > 2) {
-                BasicText("Remove via:", style = TextStyle(color = Ink, fontSize = 12.sp))
-                for (i in 1 until p.path.via.size - 1) Action("${i + 1}") { Trips.background { Trips.removeVia(p.id, i) } }
-            }
-            Action("Go") { Thread { io.github.jasondorjeshort.dystopo.app.nav.NavSession.startTrip(p.id) }.start() } // T65: navigate this route
-            Action("Export GPX") { io.github.jasondorjeshort.dystopo.app.SaveFile.route(p) } // T219: the system's save dialog
-            Action("Share link") { Trips.background { Trips.shareLink(p.id) } } // T67: a read-only link from the sync server
-            Action("Delete", Color(0xFFD73027)) { Trips.background { Trips.delete(p.id) } }
-        }
     }
+}
+
+/** T538: the trip card's padding above and below, and the gap between its lines. */
+private val CARD_PAD = 10.dp
+private val CARD_SPACING = 5.dp
+
+/**
+ * T538: the trip card's greatest height, dp ([windowHeight] and the tops from the window's top; [bottomGap], the credit line
+ * and the gap under the card). Its top stays under the first of these that leaves it its [least] (its header row and two
+ * lines): the scale bar's line under the chips ([mapRowBottom], as the route card keeps it), the chips below the top row
+ * ([chipsBottom]), the top row alone ([topRowBottom]: the search box and the settings row), what is covered hiding as the
+ * layout rule has it. Where not even that is room enough, its least, up to the [statusBar] at most. The route card's
+ * arithmetic ([CardBands]). Pure, `TripCardCapTest`.
+ */
+internal fun tripCardCap(windowHeight: Float, bottomGap: Float, statusBar: Float, topRowBottom: Float, chipsBottom: Float, mapRowBottom: Float, least: Float): Float {
+    val band = (windowHeight - bottomGap - topRowBottom - TOP_GAP_DP).coerceAtLeast(0f)
+    val chips = (chipsBottom - topRowBottom).coerceAtLeast(0f)
+    val (withRow, kept) = CardBands.planningCap(band, maxOf(chips, mapRowBottom - topRowBottom), least)
+    val cap = if (kept) withRow else CardBands.planningCap(band, chips, least).first
+    return CardBands.atLeast(cap, least, (windowHeight - bottomGap - statusBar).coerceAtLeast(0f))
+}
+
+/** T538: the gap between the top row (or the chips under it) and the trip card. */
+private const val TOP_GAP_DP = 8f
+
+/** T538: the trip card as last laid out, for `GET /routes` `card`. */
+internal object TripCardUi {
+    val layout = CardLayout()
+    @Volatile var topDp = 0f
+    @Volatile var topRowBottomDp = 0f
+    @Volatile var chipsBottomDp = 0f
+
+    fun json(): Map<String, Any?> = layout.json() + linkedMapOf(
+        "topDp" to topDp, "topRowBottomDp" to topRowBottomDp, "chipsBottomDp" to chipsBottomDp,
+        "clearOfTopRow" to (!layout.shown || topDp >= topRowBottomDp - 0.5f),
+    )
 }
 
 /**
