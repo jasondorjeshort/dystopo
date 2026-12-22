@@ -27,6 +27,9 @@ import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.MainActivity
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
+import io.github.jasondorjeshort.dystopo.app.routing.GRAPH_DOWNLOADING
+import io.github.jasondorjeshort.dystopo.app.routing.GraphBuild
+import io.github.jasondorjeshort.dystopo.app.routing.GraphBuilds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -78,6 +81,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * The build never runs without the screen or a notified job (ADR 0071 rules 1 and 3).
  * T559 (issue #39): a graph whose mark is of another format ([AreaRouting.GRAPH_FORMAT]: an upgrade changed the graph version) is
  * owed, so the opening's [askBuild] finds it; before, it answered "nothing owed" and the first route rebuilt the graph unnotified.
+ * A pack's graph that is there but not current is owed the same way ([GraphBuilds.owed]: the packs, then the areas) and built by the
+ * same stage under the same notification.
  * On API 31 to 33 the build-only work's foreground comes only from an ask made on screen (a background foreground-service start
  * is refused there, and the user-initiated job is API 34+): the opening, a route, the row's Build.
  *
@@ -180,12 +185,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return Result.success()
             }
             val app = applicationContext as DystopoApp
-            val owed = withContext(Dispatchers.IO) { AreaRouting.owed(app) }
+            val owed = withContext(Dispatchers.IO) { GraphBuilds.owed(app) }
             if (owed.isEmpty()) { run.end("nothing owed"); takePending(applicationContext, host, run); return Result.success() }
             // T508: the areas another run's stage builds now are skipped by the stage below: with nothing else owed, post nothing
-            val first = owed.firstOrNull { (r, _) -> !builtElsewhere(r.id, building?.record?.id, building?.busy == true) }
+            val first = owed.firstOrNull { o -> !builtElsewhere(o.id, building?.buildId, building?.busy == true) }
             if (first == null) { run.end("another run builds what is owed: nothing posted"); takePending(applicationContext, host, run); return Result.success() }
-            run.foreground = tryForegroundBuild(applicationContext, host, first.first, run)
+            run.foreground = tryForegroundBuild(applicationContext, host, first, run)
             if (run.foreground != true && !Foreground.started) {
                 run.end("refused the foreground off the screen: no build, no follow-up (the next opening or a route asks again)")
                 return Result.success()
@@ -405,8 +410,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         private val buildRuns = AtomicInteger()
         @Volatile private var lastBuildRun: Run? = null
-        /** T473: the area build the stage watches now. */
-        @Volatile private var building: AreaRouting.AreaState? = null
+        /** T473: the build the stage watches now (T559: an area's or a pack's). */
+        @Volatile private var building: GraphBuild? = null
         /** T473: an area a download just finished whose build the run watching it takes up before [pendingNext] ([afterDownload]). */
         @Volatile private var pendingBuild: String? = null
         @Volatile private var pendingNext: (() -> Unit)? = null
@@ -439,12 +444,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
          * a stop of the download's run. Returns what it did.
          */
         fun askBuild(why: String): String {
-            val owed = AreaRouting.owed(app as DystopoApp)
+            val owed = GraphBuilds.owed(app as DystopoApp)
             if (owed.isEmpty()) return "nothing owed".also { lastAsk = "$why: $it" }
             // A run under way may have passed this area already (dropped and asked again): one more run goes after it.
             val running = runCatching { WorkManager.getInstance(app).getWorkInfosForUniqueWork(BUILD_UNIQUE).get(2, TimeUnit.SECONDS) }.getOrDefault(emptyList()).any { it.state == WorkInfo.State.RUNNING }
             WorkManager.getInstance(app).enqueueUniqueWork(BUILD_UNIQUE, if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, buildRequest())
-            return "asked for ${owed.joinToString { it.first.name }}".also { lastAsk = "$why: $it"; Log.i(TAG, "build-only work $lastAsk") }
+            return "asked for ${owed.joinToString { it.name }}".also { lastAsk = "$why: $it"; Log.i(TAG, "build-only work $lastAsk") }
         }
 
         /** T473: the build-only work: no constraint (the build needs no network), no backoff to wait out. */
@@ -463,7 +468,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         /** T473: the build's Cancel in the notification ([DownloadCancelReceiver] with [DownloadCancelReceiver.KIND_BUILD]). */
         fun cancelBuildFromNotification(id: String?) {
             cancels.incrementAndGet()
-            if (id != null) AreaRouting.cancelBuild(app as DystopoApp, id)
+            if (id != null) GraphBuilds.cancel(app as DystopoApp, id)
         }
 
         /** T473: `GET /areas/resume` `chain.build`: the build-only work's state, this process's build runs, the stage. */
@@ -475,13 +480,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 "running" to infos.any { it.state == WorkInfo.State.RUNNING },
                 "work" to infos.map { w -> linkedMapOf("id" to w.id.toString(), "state" to w.state.name, "attempts" to w.runAttemptCount, "stopReason" to stopReasonName(w.stopReason), "network" to w.constraints.requiredNetworkType.name) },
                 "runs" to buildRuns.get(), "last" to lastBuildRun?.json(), "lastAsk" to lastAsk,
-                "building" to building?.let { linkedMapOf("area" to it.record.id, "done" to it.done, "of" to it.total, "status" to it.status) },
+                "building" to building?.let { linkedMapOf("area" to it.buildId, "done" to it.done, "of" to it.total, "status" to it.status) },
                 "pendingBuild" to pendingBuild,
             )
         }
 
         /** T473: the build's notification: the area's name, "Building routes: N of M pieces" with a progress bar, Cancel. */
-        private fun notificationBuild(context: Context, id: String, name: String, done: Int, total: Int): Notification {
+        private fun notificationBuild(context: Context, b: GraphBuild): Notification = notificationBuild(context, b.buildId, b.buildName, b.done, b.total, b.status)
+
+        private fun notificationBuild(context: Context, id: String, name: String, done: Int, total: Int, status: String? = null): Notification {
             val nm = context.getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
@@ -492,7 +499,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val b = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentTitle(name)
-                .setContentText(buildText(done, total))
+                .setContentText(if (status == "downloading") GRAPH_DOWNLOADING else buildText(done, total)) // T559: a pack's graph from the server (T189)
                 .setProgress(total.coerceAtLeast(0), done.coerceIn(0, total.coerceAtLeast(0)), total <= 0)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -587,11 +594,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
          */
         private suspend fun buildStage(ctx: Context, host: Host, run: Run, only: String?) {
             val app = ctx.applicationContext as DystopoApp
-            val tried = HashMap<String, AreaRouting.AreaState>() // each area's state this stage watched: a new one (the graph dropped, asked again) is built again
+            val tried = HashMap<String, GraphBuild>() // each area's state this stage watched: a new one (the graph dropped, asked again) is built again
             while (true) {
-                val (r, why) = withContext(Dispatchers.IO) {
-                    AreaRouting.owed(app).firstOrNull { (r, _) ->
-                        val now = AreaRouting.stateOf(r)
+                val r = withContext(Dispatchers.IO) {
+                    GraphBuilds.owed(app).firstOrNull { r ->
+                        val now = r.now()
                         // not one another run's stage watches already (one notification per build), nor one this stage watched to its end
                         (only == null || r.id == only) && (now == null || now !== building) && tried[r.id].let { t -> t == null || t !== now }
                     }
@@ -601,21 +608,23 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 if (run.foreground == true) Foreground.notifiedWork(run.notifiedName, true)
                 else if (!Foreground.started) { run.builds += "${r.name}: left for the screen (no notification)"; return }
-                val st = withContext(Dispatchers.IO) { AreaRouting.ensure(app, r) }
-                tried[r.id] = st
-                building = st
-                Log.i(TAG, "build stage: routes for ${r.name} ($why), ${st.status}")
+                GraphBuilds.watched = r.id
                 try {
+                    val st = withContext(Dispatchers.IO) { r.start() }
+                    tried[r.id] = st
+                    building = st
+                    Log.i(TAG, "build stage: routes for ${r.name} (${r.why}), ${st.status}")
                     while (st.busy) {
-                        if (run.foreground == true) runCatching { host.update(notificationBuild(ctx, st.record.id, st.record.name, st.done, st.total), run.notificationId) }
+                        if (run.foreground == true) runCatching { host.update(notificationBuild(ctx, st), run.notificationId) }
                         if (!Foreground.workAllowed) { run.builds += "${r.name}: paused off the screen at ${st.done} of ${st.total}"; return }
                         delay(WATCH_MS)
                     }
-                    if (run.foreground == true) runCatching { host.update(notificationBuild(ctx, st.record.id, st.record.name, st.done, st.total), run.notificationId) } // the last count ("12 of 12 pieces")
+                    if (run.foreground == true) runCatching { host.update(notificationBuild(ctx, st), run.notificationId) } // the last count ("12 of 12 pieces")
+                    run.builds += "${r.name}: ${AreaRouting.buildWord(st)} (${st.done} of ${st.total})"
                 } finally {
-                    if (building === st) building = null
+                    if (building?.buildId == r.id) building = null
+                    if (GraphBuilds.watched == r.id) GraphBuilds.watched = null
                 }
-                run.builds += "${r.name}: ${AreaRouting.buildWord(st)} (${st.done} of ${st.total})"
             }
         }
 
@@ -625,7 +634,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             pendingBuild = null
             try {
                 // another run's stage already watches this area's build: it finishes there before the next download starts (one at a time)
-                while (building?.let { it.record.id == id && it.busy } == true) delay(WATCH_MS)
+                while (building?.let { it.buildId == id && it.busy } == true) delay(WATCH_MS)
                 buildStage(ctx, host, run, id)
             } finally {
                 runPendingNext()
@@ -637,15 +646,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         internal fun handOverBuild(ctx: Context, run: Run): Boolean {
             pendingBuild = null
             runPendingNext()
-            val handed = building != null || runCatching { AreaRouting.owed(ctx.applicationContext as DystopoApp).isNotEmpty() }.getOrDefault(false)
+            val handed = building != null || runCatching { GraphBuilds.owed(ctx.applicationContext as DystopoApp).isNotEmpty() }.getOrDefault(false)
             if (handed) runCatching { askBuild("stop of ${run.work.take(8)}") }
             return handed
         }
 
         /** T473: the notification for the build of [r] (the build's notification) through [host]; false when refused. */
-        private suspend fun tryForegroundBuild(ctx: Context, host: Host, r: Areas.Record, run: Run): Boolean {
-            val st = AreaRouting.stateOf(r)
-            return host.show(notificationBuild(ctx, r.id, r.name, st?.done ?: 0, st?.total ?: 0), run.notificationId, run, "the routes of ${r.name}")
+        private suspend fun tryForegroundBuild(ctx: Context, host: Host, r: GraphBuilds.Owing, run: Run): Boolean {
+            val st = r.now()
+            return host.show(notificationBuild(ctx, r.id, r.name, st?.done ?: 0, st?.total ?: 0, st?.status), run.notificationId, run, "the routes of ${r.name}")
         }
 
         /**

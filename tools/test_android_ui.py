@@ -1134,6 +1134,20 @@ _log = f"""--------- beginning of main
 """
 assert ui.t559_timeline(_log, 100.0) == ({"start": 0.2, "displayed": 4.0, "asked": 5.25, "foreground": 5.5, "stage": 5.52}, "format"), ui.t559_timeline(_log, 100.0)
 assert ui.t559_timeline(_log, 99.0)[1] == "stale" and ui.t559_timeline("", 0) == ui.t559_timeline(None, 0) == ({}, None)
+# The build must be the opening's own (asked, then the foreground), under the limit and for `format`; the PC's CPU excuses nothing.
+import types
+_ok = {"notificationAfterS": 7.5, "stageWhy": "format", "timelineS": {"asked": 6.7, "foreground": 7.4}, "pcCpu": {"before": 30, "during": 60}}
+assert ui.t559_opening_errors("a", _ok) == []
+_left = ui.t559_opening_errors("a", {**_ok, "notificationAfterS": 4.6, "timelineS": {"foreground": 4.55, "asked": 9.31}})
+assert len(_left) == 1 and "not the opening's own" in _left[0], _left
+assert len(ui.t559_opening_errors("a", {**_ok, "timelineS": {"foreground": 4.55}})) == 1
+_slow = ui.t559_opening_errors("a", {**_ok, "notificationAfterS": 14.8, "pcCpu": {"before": 100, "during": 100}})
+assert len(_slow) == 1 and "'before': 100" in _slow[0], _slow
+assert len(ui.t559_opening_errors("a", {})) == 3
+assert ui.t559_cpu((100, 200), (150, 400)) == 75 and ui.t559_cpu(None, (1, 2)) is None and ui.t559_cpu((1, 2), (1, 2)) is None
+_rows = {"rows": [{"pack": "default", "bounds": [-122, 46, -121, 47], "off": False}, {"pack": "wide", "bounds": [-122, 46, -121, 47], "off": None},
+                  {"pack": "gone", "bounds": [-122, 46, -121, 47], "off": True}, {"pack": "far", "bounds": [6, 45, 7, 46]}, {"id": "area:1", "bounds": [-122, 46, -121, 47]}]}
+assert ui._packs_over(types.SimpleNamespace(call=lambda *a, **k: (200, _rows)), 46.78, -121.73) == ["default", "wide"]
 print("test_android_ui (T559): ok")
 # end T559
 

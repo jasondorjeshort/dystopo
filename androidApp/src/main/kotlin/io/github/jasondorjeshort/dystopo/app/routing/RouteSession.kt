@@ -442,8 +442,9 @@ object RouteSession {
         dropCompare() // T285: the comparison of the route before is dropped
         ui { phase = "planning"; mode = travel; plan = null; fuel = null; avoided = null; tripKind = byMode; kindReason = byMode?.let { KindReason.MODE }; message = "Planning..."; fromOpen = false }
         overlay.show(null, start, end)
+        var planned: RoutePlanner.Planned? = null // T559: this plan's own selection, not the last one made ([AreaRouting.last])
         val result = try {
-            RoutePlanner.plan(fromLat, fromLon, toLat, toLon, travel, name, waitMs).let { r ->
+            RoutePlanner.planned(fromLat, fromLon, toLat, toLon, travel, name, waitMs).also { planned = it }.result.let { r ->
                 // T114: an end that is the phone's position, off the network, is said so ("of your location").
                 if (r !is RouteResult.Failed) r
                 else {
@@ -480,6 +481,7 @@ object RouteSession {
                 else -> "the trail network is still being built (${s.json()["progress"] ?: s.status}); try again in a moment"
             }
             uiq.publish(PUBLISH_MS) { phase = "failed"; message = why }
+            if (s?.busy == true) replanWhenBuilt(s.buildId, travel, name) // T559 (2): planned again on the pack's graph once it is ready
             throw e
         }
         when (result) {
@@ -492,8 +494,9 @@ object RouteSession {
                 val sessionFuel = compare?.let { SessionFuel(result.plan.route.id, it) }
                 persist(result.plan, kind, compare) // T108: outlives the process
                 // T473: found on the roads near the ends because the area's graph is still being built past the wait: the card says so
-                val stillBuilding = AreaRouting.last?.takeIf { it.isFor(fromLat, fromLon, toLat, toLon) && it.building }?.ends?.firstOrNull { it.why == "building" }?.area?.name?.let { stillBuildingLine(it) }
-                if (stillBuilding != null) replanWhenBuilt(fromLat, fromLon, toLat, toLon, travel, name) // T559 (2)
+                val areaBuilding = planned?.areaBuilding
+                val stillBuilding = areaBuilding?.name?.let { stillBuildingLine(it) }
+                if (areaBuilding != null) replanWhenBuilt(areaBuilding.id, travel, name) // T559 (2)
                 uiq.publish(PUBLISH_MS) { phase = "route"; plan = result.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = stillBuilding } // T119: before the caller answers
                 if (compare?.wantsLeastTime == true) compareLater(result.plan, compare, fromLat, fromLon, toLat, toLon)
                 avoidLater(result.plan, fromLat, fromLon, toLat, toLon) // T480: after the card shows the route
@@ -511,10 +514,12 @@ object RouteSession {
                 // T465: a walk, hike or bike route between maps apart, refused before any build: its line says to plan a drive.
                 // T472: a walk, hike or bike route on one area's graph past the search's limit: its own line, as the drive-only one.
                 if (result.details["reason"] == LongRoutes.DRIVE_ONLY_REASON || result.details["reason"] == LongRoutes.AREA_SEARCH_LIMIT_REASON) return failed(result)
-                val sel = AreaRouting.last
-                if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.isFor(fromLat, fromLon, toLat, toLon) && sel.discsApart) {
+                // T559: an end in a pack whose graph is still being built past the wait: the route is planned again on it once ready.
+                planned?.packBuilding?.let { id -> replanWhenBuilt(id, travel, name); return failed(result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building"))) }
+                val sel = planned?.selection
+                if (result.reason == RouteFailure.NOT_CONNECTED && travel != TravelMode.DRIVE && sel != null && sel.discsApart) {
                     // T472: on discs only while the area's graph builds past the wait: the area routes once it is built, so say that.
-                    if (sel.building) { replanWhenBuilt(fromLat, fromLon, toLat, toLon, travel, name); return failed(result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building"))) } // T559 (2)
+                    if (sel.building) { planned?.areaBuilding?.let { replanWhenBuilt(it.id, travel, name) }; return failed(result.copy(message = AREA_BUILDING, details = result.details + ("reason" to "area-building"))) } // T559 (2)
                     sel.outcome = AreaRouting.DISCS_APART_REASON
                     return failed(result.copy(message = DISCS_APART, details = result.details + ("reason" to AreaRouting.DISCS_APART_REASON)))
                 }
@@ -567,14 +572,13 @@ object RouteSession {
     }
 
     /**
-     * T559 (2): a route answered on discs (or failed) while an end's area graph built past the wait is planned again once that
-     * graph is ready ([AreaRouting.whenReady]), while the card still holds these ends in [travel]: no second ask.
+     * T559 (2): a route answered on discs (or failed) while the graph [id] of an end's area or pack built past the wait is planned
+     * again once that graph is ready ([GraphBuilds.whenReady]), while the card still holds these ends in [travel]: no second ask.
      */
-    private fun replanWhenBuilt(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, travel: TravelMode, name: String) {
-        val id = AreaRouting.last?.takeIf { it.isFor(fromLat, fromLon, toLat, toLon) && it.building }?.ends?.firstOrNull { it.why == "building" }?.area?.id ?: return
+    private fun replanWhenBuilt(id: String, travel: TravelMode, name: String) {
         val s = fromEnd ?: return
         val e = toEnd ?: return
-        AreaRouting.whenReady(id) { worker.execute { if (fromEnd === s && toEnd === e && mode == travel && phase != "planning") runCatching { plan(s.lat, s.lon, e.lat, e.lon, travel, name, WAIT_MS, s, e) } } }
+        GraphBuilds.whenReady(id, { GraphBuilds.packOf(id)?.let { RoutePlanner.ready(it) } ?: AreaRouting.ready(id) }) { worker.execute { if (fromEnd === s && toEnd === e && mode == travel && phase != "planning") runCatching { plan(s.lat, s.lon, e.lat, e.lon, travel, name, WAIT_MS, s, e) } } }
     }
 
     /** The failure made the session's: no plan, the message, the ends on the map. */

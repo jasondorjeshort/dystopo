@@ -6017,6 +6017,23 @@ def _paradise_pack(srv):
     return next((n for n in names if n == "rainier"), names[0] if names else None)
 
 
+def _packs_over(srv, lat, lon):
+    """T559: the packs in use (not switched off) whose box holds (lat, lon), from `GET /areas/rows`."""
+    _, rows = srv.call("GET", "/areas/rows")
+    out = []
+    for r in (rows or {}).get("rows") or []:
+        b = r.get("bounds")
+        if r.get("pack") and r.get("off") is not True and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
+            out.append(r["pack"])
+    return out
+
+
+def _switch_packs(srv, packs, off):
+    """T559: each of [packs] switched off or on (`POST /areas/rows/off`)."""
+    for name in packs:
+        srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(name)}&off={1 if off else 0}")
+
+
 def _area_status(srv, area_id, timeout=180):
     """The area's entry of `GET /search/status` once it is no longer busy (or the time is up), and the whole index state."""
     deadline = time.time() + timeout
@@ -9278,6 +9295,10 @@ def route_build_notified_step(dev, args):
         time.sleep(3)
         return DebugServer(port, args.serial)
 
+    def launch_now():  # T559: without `-W` or a sleep, so the hold before each piece is set before the build begins
+        dev.shell("am", "start", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
+        return DebugServer(port, args.serial)
+
     def restart():
         dev.shell("am", "force-stop", pkg, check_ok=False)
         time.sleep(1)
@@ -9285,7 +9306,7 @@ def route_build_notified_step(dev, args):
 
     errors, out = [], {"frames": {}}
     srv = restart()
-    found, pack, area = None, None, None
+    found, packs, area = None, [], None
     try:
         found, pinned = _pin_server(srv, args.server)
         if not pinned:
@@ -9296,9 +9317,10 @@ def route_build_notified_step(dev, args):
         out["leftovers"] = [a.get("id") for a in (held or {}).get("areas") or [] if a.get("name") == RB_NAME]
         for old in out["leftovers"]:
             srv.call("DELETE", f"/areas/{old}", timeout=120)
-        pack = _paradise_pack(srv)
-        if pack:
-            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
+        # T559: every pack over Paradise, not one: another left on (an interrupted two-maps part's) answers the routes before the area
+        packs = _packs_over(srv, *PARADISE)
+        out["packsOff"] = packs
+        _switch_packs(srv, packs, off=True)
         srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
         dev.shell("logcat", "-c", check_ok=False)
 
@@ -9417,7 +9439,7 @@ def route_build_notified_step(dev, args):
         if w["last"].get("state") != "done" or (home.get("foreground") or {}).get("started") is not False or len(w["counts"]) < 2:
             errors.append(f"(5) in the background: {home} {w['states']} {w['counts']}")
 
-        srv = t559_scenarios(dev, srv, area, launch, restart, out, errors)  # T559: an upgraded graph's build; a route re-planned when ready
+        srv = t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors)  # T559: an upgraded graph's build; a route re-planned when ready
 
         # (6) a start without a screen: killed with a graph owed, the work run by JobScheduler, no activity
         srv = launch()  # on screen, so the build runs under its notification until the kill (off the screen the ask is refused)
@@ -9539,8 +9561,7 @@ def route_build_notified_step(dev, args):
                 srv.call("DELETE", f"/areas/{area}", timeout=120)
             for row in _roads_rows(srv).get("rows") or []:  # the country's roads row a new area's tap queues (T434)
                 srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
-            if pack:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
+            _switch_packs(srv, packs, off=False)
             if found:
                 _restore_server(srv, found)
         except Exception as e:
@@ -9559,7 +9580,7 @@ def route_build_notified_step(dev, args):
 
 
 # T559
-# --- route-build-notified, T559 (issue #39; the owner's report on v0.1.59): two scenarios added to the step ------------------------
+# --- route-build-notified, T559 (issue #39; the owner's report on v0.1.59): three scenarios added to the step ----------------------
 # (a) an upgrade: the area's graph file set to an older version (its header's version byte, 6, with run-as) and its mark to a
 # pre-T559 one (no format line), as v0.1.59 found the phone's held areas; opened on screen, the notification "Building routes"
 # shows within 10 s (no route asked) and the build stage's log line names the reason `format` (`GET /route/status`
@@ -9572,6 +9593,11 @@ def route_build_notified_step(dev, args):
 # (b) a route asked mid-build past a short wait (on discs, or failed `area-building`) is planned again on the area's graph once it
 # is ready, with no second ask: `areaRouting.last.ends[].layer` both `area`, `areaRouting.replan.last.area` the area (frame
 # `t559-replanned`).
+# (c) as (a) for a pack: a pack over Paradise switched on, its graph built and then made old: the opening builds it under the same
+# notification, at Home too, and it ends done (`build.area` `pack:<name>`; frame `t559-pack-home`).
+# In (a) and (c) no work is left before the force-stop (`leftWork`), and the build must be the opening's own: `asked` present and
+# before `foreground`, else a run WorkManager took up again from the process before is what was timed. `pcCpu` is the PC's CPU in
+# percent just before the opening and until the notification was seen: it excuses nothing, it says how to read a red.
 T559_UPGRADE_WAIT_S = 10
 T559_TIMELINE = (
     ("start", r"ActivityTaskManager: START .*{pkg}/"),
@@ -9615,68 +9641,132 @@ def t559_posted(dump):
     return None, None
 
 
-def _t559_patch_old(dev, area):
-    """T559: the area's graph and mark as an app before T559 left them after the graph version changed: the header's version byte
-    (offset 4, after "DYSG") set to 6, the mark cut to its first two lines. Run with the app stopped."""
+def _pc_times():
+    """T559: the PC's (idle, busy + idle) processor time so far, or None off Windows."""
+    try:
+        import ctypes
+        idle, kernel, user = ctypes.c_ulonglong(), ctypes.c_ulonglong(), ctypes.c_ulonglong()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        return idle.value, kernel.value + user.value  # the kernel's time holds the idle time
+    except (AttributeError, OSError):
+        return None
+
+
+def t559_cpu(a, b):
+    """T559, pure (test_android_ui.py): the PC's CPU use in percent between two `_pc_times()`; None without both."""
+    if not a or not b or b[1] <= a[1]:
+        return None
+    return round(100 * (1 - (b[0] - a[0]) / (b[1] - a[1])))
+
+
+def t559_opening_errors(what, r):
+    """T559, pure (test_android_ui.py): what is wrong with an opening's reading [r] (_t559_opening): no notification within
+    T559_UPGRADE_WAIT_S, a stage not for `format`, or a build the opening did not ask for (`asked` absent, or after
+    `foreground`: work left by the process before, which measures nothing)."""
+    out, t = [], r.get("timelineS") or {}
+    first = r.get("notificationAfterS")
+    if first is None or first > T559_UPGRADE_WAIT_S:
+        out.append(f"({what}) no 'Building routes' notification within {T559_UPGRADE_WAIT_S} s of an opening with an old-format graph (the PC's CPU: {r.get('pcCpu')}): {r}")
+    if r.get("stageWhy") != "format":
+        out.append(f"({what}) the opening's build stage was not for `format`: {r.get('stageWhy')} {t}")
+    if t.get("asked") is None or t.get("foreground") is None or t["asked"] > t["foreground"]:
+        out.append(f"({what}) the notified build is not the opening's own (asked, then foreground): {t}")
+    return out
+
+
+def _t559_drain(srv, timeout=120):
+    """T559: waits until no build-only work is enqueued or running and no download runs (`GET /areas/resume` `chain`), so a
+    force-stop leaves none for the next process to take up before the opening's own ask; what is left, or None."""
+    until, left = time.time() + timeout, None
+    while time.time() < until:
+        _, j = srv.call("GET", "/areas/resume")
+        chain = (j or {}).get("chain") or {}
+        b = chain.get("build") or {}
+        left = {"build": [b.get("enqueued"), b.get("running")], "download": chain.get("running"), "job": chain.get("runningHere")}
+        if not b.get("enqueued") and not b.get("running") and not chain.get("running") and not chain.get("runningHere"):
+            return None
+        time.sleep(1)
+    return left
+
+
+def _t559_patch_old(dev, graph, mark=None):
+    """T559: the graph file (and an area's mark) as an app before T559 left them after the graph version changed: the header's
+    version byte (offset 4, after "DYSG") set to 6, the mark cut to its first two lines. Run with the app stopped."""
     pkg = debug.DEBUG_PACKAGE
-    g, m = f"files/areas/{area}-graph.idx", f"files/areas/{area}-graph.mark"
-    dev.shell("run-as", pkg, "sh", "-c", f"'printf \"\\006\" | dd of={g} bs=1 seek=4 count=1 conv=notrunc'", check_ok=False)
-    dev.shell("run-as", pkg, "sh", "-c", f"'head -n 2 {m} > {m}.t && mv {m}.t {m}'", check_ok=False)
-    head = dev.shell("run-as", pkg, "sh", "-c", f"'od -An -tu1 -N5 {g}; cat {m}'", check_ok=False) or ""
+    dev.shell("run-as", pkg, "sh", "-c", f"'printf \"\\006\" | dd of={graph} bs=1 seek=4 count=1 conv=notrunc'", check_ok=False)
+    if mark:
+        dev.shell("run-as", pkg, "sh", "-c", f"'head -n 2 {mark} > {mark}.t && mv {mark}.t {mark}'", check_ok=False)
+    head = dev.shell("run-as", pkg, "sh", "-c", f"'od -An -tu1 -N5 {graph}{'; cat ' + mark if mark else ''}'", check_ok=False) or ""
     return head.strip().splitlines()
 
 
-def t559_scenarios(dev, srv, area, launch, restart, out, errors):
-    """T559: the scenarios (a) and (b) of the block's comment, inside route-build-notified; returns the server to go on with."""
+def _t559_opening(dev, srv, launch_now, graph, mark=None):
+    """T559: the app stopped with no work left, [graph] made old, the app opened on screen, then sent Home mid-build. Returns
+    (the reading, the server): `notificationAfterS`, `timelineS`, `stageWhy`, `pcCpu` (the PC's CPU in percent in the second
+    before the opening and until the notification was seen), `upgrade` (the build's watch, and what holds at Home), `frame`."""
+    r = {"leftWork": _t559_drain(srv)}
+    dev.shell("am", "force-stop", debug.DEBUG_PACKAGE, check_ok=False)
+    time.sleep(1)
+    r["patched"] = _t559_patch_old(dev, graph, mark)
+    c0 = _pc_times()
+    time.sleep(1)
+    c1 = _pc_times()
+    t_open, opened_s = time.time(), float((dev.shell("date", "+%s.%N", check_ok=False) or "0").strip() or 0)
+    srv = launch_now()
+    srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+    first, owed = None, None
+    while time.time() - t_open < 40 and first is None:
+        posted, text = t559_posted(dev.shell("dumpsys", "notification", "--noredact", check_ok=False))
+        if owed is None:
+            owed = [o.get("why") for o in _rb_build(srv).get("owed") or []] or None
+        if text:
+            r["seenAfterS"] = round(time.time() - t_open, 1)  # this loop's look
+            first = round(posted - opened_s, 1) if posted else r["seenAfterS"]
+            r["firstLine"] = text
+        time.sleep(0.5)
+    r["pcCpu"] = {"before": t559_cpu(c0, c1), "during": t559_cpu(c1, _pc_times())}
+    r["timelineS"], r["stageWhy"] = t559_timeline(dev.shell("logcat", "-d", "-v", "epoch", "-s", "ActivityTaskManager:I", "DystopoResume:I", check_ok=False), opened_s)
+    _, rsm = srv.call("GET", "/areas/resume")
+    r.update({"notificationAfterS": first, "owedWhy": owed, "lastAsk": (((rsm or {}).get("chain") or {}).get("build") or {}).get("lastAsk")})
+    home = {}
+
+    def go_home(_b):
+        dev.shell("input", "keyevent", "KEYCODE_HOME")
+        time.sleep(3)
+        _, cpu = srv.call("GET", "/debug/cpu")
+        home["started"] = ((cpu or {}).get("foreground") or {}).get("started")
+        home["build"] = {k: _rb_build(srv).get(k) for k in ("state", "done", "of")}
+        dump = dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or ""
+        home["dumpsys"] = [s.strip() for s in dump.splitlines() if "android.text=String (Building routes" in s][:2]
+
+    w = _rb_watch(dev, srv, on_running=go_home, shot="route-build-background", timeout=300)
+    r["frame"] = w.pop("frames").get("route-build-background")
+    r["upgrade"] = {**w, **home}
+    return r, srv
+
+
+def _t559_check(what, r, ident, errors):
+    """T559: an opening's reading judged: its own ask and time, at Home under the notification, done."""
+    errors += t559_opening_errors(what, r)
+    up = r["upgrade"]
+    if r["leftWork"]:
+        errors.append(f"({what}) work was left before the opening: {r['leftWork']}")
+    if (up.get("build") or {}).get("state") != "running" or up.get("started") is not False or not up.get("dumpsys"):
+        errors.append(f"({what}) at Home the build did not go on under its notification: {up}")
+    if up["last"].get("state") != "done" or up["last"].get("area") != ident:
+        errors.append(f"({what}) the upgraded graph's build did not end done: {up['last']}")
+
+
+def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
+    """T559: the scenarios (a) to (c) of the block's comment, inside route-build-notified; returns the server to go on with."""
     r = {}
     try:
         # (a) the upgrade: an old-format graph and mark, then an opening on screen
-        dev.shell("am", "force-stop", debug.DEBUG_PACKAGE, check_ok=False)
-        time.sleep(1)
-        r["patched"] = _t559_patch_old(dev, area)
-        device_s = lambda: float((dev.shell("date", "+%s.%N", check_ok=False) or "0").strip() or 0)
-        t_open, opened_s = time.time(), device_s()
-        srv = launch()
-        srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
-        first, owed, ask = None, None, None
-        while time.time() - t_open < 30 and first is None:
-            posted, text = t559_posted(dev.shell("dumpsys", "notification", "--noredact", check_ok=False))
-            if owed is None:
-                b = _rb_build(srv)
-                owed = [o.get("why") for o in b.get("owed") or []]
-            if text:
-                r["seenAfterS"] = round(time.time() - t_open, 1)  # this loop's look, what the step measured before
-                first = round(posted - opened_s, 1) if posted else r["seenAfterS"]
-                r["firstLine"] = text
-            time.sleep(0.5)
-        r["timelineS"], r["stageWhy"] = t559_timeline(dev.shell("logcat", "-d", "-v", "epoch", "-s", "ActivityTaskManager:I", "DystopoResume:I", check_ok=False), opened_s)
-        _, rsm = srv.call("GET", "/areas/resume")
-        ask = (((rsm or {}).get("chain") or {}).get("build") or {}).get("lastAsk")
-        r.update({"notificationAfterS": first, "owedWhy": owed, "lastAsk": ask})
-        home = {}
-
-        def go_home(_b):
-            dev.shell("input", "keyevent", "KEYCODE_HOME")
-            time.sleep(3)
-            _, cpu = srv.call("GET", "/debug/cpu")
-            home["started"] = ((cpu or {}).get("foreground") or {}).get("started")
-            home["build"] = {k: _rb_build(srv).get(k) for k in ("state", "done", "of")}
-            dump = dev.shell("dumpsys", "notification", "--noredact", check_ok=False) or ""
-            home["dumpsys"] = [s.strip() for s in dump.splitlines() if "android.text=String (Building routes" in s][:2]
-
-        w = _rb_watch(dev, srv, on_running=go_home, shot="route-build-background", timeout=300)
-        r["upgrade"] = {**w, **home}
-        r["frame"] = w.pop("frames").get("route-build-background")
+        r, srv = _t559_opening(dev, srv, launch_now, f"files/areas/{area}-graph.idx", f"files/areas/{area}-graph.mark")
         _, st = srv.call("GET", "/route/status")
         r["rebuildReason"] = [a.get("rebuildReason") for a in ((st or {}).get("areaRouting") or {}).get("areas") or [] if a.get("area") == area]
-        if first is None or first > T559_UPGRADE_WAIT_S:
-            errors.append(f"(T559 a) no 'Building routes' notification within {T559_UPGRADE_WAIT_S} s of an opening with an old-format graph: {r}")
-        if r["stageWhy"] != "format":
-            errors.append(f"(T559 a) the opening's build stage was not for `format`: {r['stageWhy']} {r['timelineS']}")
-        if (home.get("build") or {}).get("state") != "running" or home.get("started") is not False or not home.get("dumpsys"):
-            errors.append(f"(T559 a) at Home the build did not go on under its notification: {home}")
-        if w["last"].get("state") != "done":
-            errors.append(f"(T559 a) the upgraded graph's build did not end done: {w['last']}")
+        _t559_check("T559 a", r, area, errors)
         srv = launch()
 
         # (b) a route mid-build past a short wait, re-planned on the area's graph once it is ready
@@ -9710,11 +9800,34 @@ def t559_scenarios(dev, srv, area, launch, restart, out, errors):
         elif not rep["layers"] or any(x != "area" for x in rep["layers"]) or ((rep.get("replan") or {}).get("last") or {}).get("area") != area:
             errors.append(f"(T559 b) the route was not planned again on the area's graph once ready: {r['route']}")
         srv.call("POST", "/route/clear")
+
+        # (c) a pack's graph, as (a): the pack on again, its graph built if it had none, made old, then an opening on screen
+        if packs:
+            srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+            _switch_packs(srv, packs[:1], off=False)
+            try:
+                srv.call("POST", "/route/build", timeout=120)
+                entry, until = {}, time.time() + 180
+                while time.time() < until and entry.get("status") not in ("ready", "error", "refused"):
+                    time.sleep(1)
+                    _, st = srv.call("GET", "/route/status")
+                    entry = next((p for p in (st or {}).get("packs") or [] if p.get("pack") == packs[0]), {})
+                if entry.get("status") != "ready":
+                    errors.append(f"(T559 c) the graph of pack {packs[0]} was not built: {entry.get('status')} {entry.get('error')}")
+                else:
+                    r["pack"], srv = _t559_opening(dev, srv, launch_now, entry["file"])
+                    _t559_check("T559 c", r["pack"], f"pack:{packs[0]}", errors)
+                    srv = launch()
+            finally:
+                _switch_packs(srv, packs[:1], off=True)
+                srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
     except Exception as e:
         errors.append(f"(T559) {type(e).__name__}: {e}")
     out["t559"] = r
     if r.get("frame"):
         out["frames"]["t559-upgrade-home"] = r["frame"]
+    if (r.get("pack") or {}).get("frame"):
+        out["frames"]["t559-pack-home"] = r["pack"]["frame"]
     return srv
 # end T559
 
@@ -11260,7 +11373,14 @@ def route_avoided_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors, out = [], {"from": AV_FROM, "to": AV_TO, "frames": {}}
+    others = []
     try:
+        # T559: the route is planned on one pack: any other in use there joins its network and lengthens the route (each holds its
+        # own copy of the roads), so every other one is off for the step
+        keep = _paradise_pack(srv)
+        others = [p for p in dict.fromkeys(_packs_over(srv, *AV_FROM) + _packs_over(srv, *AV_TO) + _packs_over(srv, *PARADISE)) if p != keep]
+        out["pack"], out["packsOff"] = keep, others
+        _switch_packs(srv, others, off=True)
         srv.call("POST", "/route/clear")
         a, b = AV_FROM, AV_TO
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=bike&wait=240000", timeout=300)
@@ -11309,6 +11429,7 @@ def route_avoided_step(dev, args):
         errors.append(f"{type(e).__name__}: {e}")
     finally:
         try:
+            _switch_packs(srv, others, off=False)
             srv.call("POST", "/help/close")
             srv.call("POST", "/route/card?expanded=0")
             srv.call("POST", "/route/clear")
