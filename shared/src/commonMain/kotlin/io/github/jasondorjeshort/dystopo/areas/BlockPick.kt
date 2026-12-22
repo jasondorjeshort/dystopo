@@ -3,7 +3,10 @@ package io.github.jasondorjeshort.dystopo.areas
 /** T563 (ADR 0089 item 2): the schema of one stored map tile. */
 enum class MapSchema(val key: String) { UNKNOWN("unknown"), PUBLIC("public"), MIXED("mixed"), OUTDOORS("outdoors") }
 
-/** T563: where a copy came from, which decides whether it can be protected ([BlockPlan.isProtected]). */
+/**
+ * T563: where a copy came from, which decides whether it can be protected ([BlockPlan.isProtected]): [FILE] is any archive
+ * unpacked on the phone, [PACK] one still mounted.
+ */
 enum class BlockOrigin { SOURCE, FILE, PEER, PACK }
 
 /** T563: a source's version: its [name] and the date of its data ([dataMs]), either of them null when not known. */

@@ -52,7 +52,7 @@ class BlockPlanTest {
                 is CommitAct.Commit -> {
                     val freed = act.frees.map { it.id }.toSet()
                     for (c in act.frees) assertTrue(c.id in replacing || !plan.isProtected(key, c), "$c is protected")
-                    held[key] = held[key].orEmpty().filter { it.id !in freed } + copy.copy(depth = act.depth)
+                    held[key] = held[key].orEmpty().filter { it.id !in freed } + copy.copy(depth = act.depth ?: copy.depth)
                 }
                 is CommitAct.Worse -> act.note?.let { notes[key] = it }
                 else -> Unit
@@ -308,8 +308,8 @@ class BlockPlanTest {
         // A file's block is written beside a better one, and nothing goes.
         p.hold(k, BlockCopy("s", "server", 14, BlockPick.RANK_OUTDOORS, BlockVersion("v1"), p.now))
         val file = BlockCopy("f", "hash", 14, BlockPick.RANK_UNKNOWN, BlockVersion(), 1, BlockOrigin.FILE, "a")
-        assertEquals(CommitAct.Commit(14, emptyList()), p.commit(p.plan(), k, file))
-        assertNull((p.plan().commit(k, file.copy(id = "g", owner = null)) as CommitAct.Worse).note, "not the source's")
+        assertEquals(CommitAct.Commit(null, emptyList()), p.commit(p.plan(), k, file))
+        assertNull((p.plan().commit(k, file.copy(id = "g", origin = BlockOrigin.PEER, owner = null)) as CommitAct.Worse).note, "not the source's")
         // "Update from the source" over an outdoors file: the public block replaces it though it ranks lower.
         val pack = BlockCopy("p", "pack", 14, BlockPick.RANK_UNKNOWN, origin = BlockOrigin.PACK)
         p.hold(k, file.copy(rank = BlockPick.RANK_OUTDOORS), pack)
@@ -324,6 +324,24 @@ class BlockPlanTest {
         val release = p.change(emptyMap())
         assertEquals(ReleaseAct.Keep, p.plan().act(release, k, pack))
         assertEquals(ReleaseAct.Delete, p.plan().act(release, k, file))
+    }
+
+    /** ADR 0089 items 7 and 8: no commit drops what a file brings, and a part of a block frees nothing. */
+    @Test
+    fun whatAFileBringsIsAlwaysWritten() {
+        val p = phone()
+        val k = p.block()
+        val file = BlockCopy("f", "hash", 14, BlockPick.RANK_UNKNOWN, BlockVersion(), 1, BlockOrigin.FILE)
+        val source = BlockCopy("s", "server", 13, BlockPick.RANK_PUBLIC, BlockVersion("v1"), p.now)
+        p.hold(k, source)
+        assertEquals(CommitAct.Commit(null, listOf(source)), p.plan().commit(k, file))
+        for (depth in listOf(null, 11, 13)) assertEquals(CommitAct.Commit(null, emptyList()), p.plan().commit(k, file.copy(depth = depth)))
+        p.areas = mapOf("a" to area.withZooms(8, 12)) // deeper than wanted: not cut
+        assertEquals(CommitAct.Commit(null, listOf(source)), p.plan().commit(k, file))
+        p.areas = emptyMap()
+        assertEquals(CommitAct.Commit(null, emptyList()), p.plan().commit(k, file))
+        p.readable = false
+        assertEquals(CommitAct.Wait, p.plan().commit(k, file))
     }
 
     @Test

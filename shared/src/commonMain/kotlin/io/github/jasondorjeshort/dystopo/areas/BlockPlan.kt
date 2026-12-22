@@ -3,7 +3,7 @@ package io.github.jasondorjeshort.dystopo.areas
 /**
  * T563 (ADR 0089 item 6): what the phone knows of the source for one block. [dataset] is the current source's; [version] what
  * it announces. [rank] is the rank its tiles would have where that is known: the public host's is always
- * [BlockPick.RANK_PUBLIC]; a server's is null until it lists its blocks (wave 62), and then [listed] is set.
+ * [BlockPick.RANK_PUBLIC]; a server's is null until it lists its blocks, and then [listed] is set.
  */
 data class SourceOffer(val dataset: String, val version: BlockVersion = BlockVersion(), val rank: Int? = null, val listed: Boolean = false)
 
@@ -53,8 +53,11 @@ sealed class ReleaseAct {
 
 /** T563: whether a block that has arrived is written. */
 sealed class CommitAct {
-    /** Written down to [depth] (what is wanted now, never more); after it, never before, the copies [frees] go. */
-    data class Commit(val depth: Int, val frees: List<BlockCopy>) : CommitAct()
+    /**
+     * Written down to [depth] (what is wanted now, never more), or whole as it came when null (what a file brings); after it,
+     * never before, the copies [frees] go.
+     */
+    data class Commit(val depth: Int?, val frees: List<BlockCopy>) : CommitAct()
 
     /** The area list cannot be read: nothing is written or deleted, the tiles wait in staging. */
     data object Wait : CommitAct()
@@ -154,22 +157,24 @@ class BlockPlan(
 
     /**
      * What to do with [arrived], just fetched, unpacked or received (not among [copies] yet). It is written when it would be
-     * the pick, or when it is itself protected; then the copies that lose to it and are not protected go. [replacing] are the
-     * ids of copies the user agreed to lose ("Update from ..."): they do not compete and go once this is written.
+     * the pick, or when it is itself protected; then the copies that lose to it and are not protected go. What a file brings is
+     * always written, wanted or not, whole or not (ADR 0089 items 7 and 8: no commit drops it). [replacing] are the ids of copies the user agreed to lose ("Update from ..."): they do not compete and go once this is written.
      */
     fun commit(key: BlockKey, arrived: BlockCopy, replacing: Set<String> = emptySet()): CommitAct {
         if (wanted == null) return CommitAct.Wait
-        val depth = wanted.depth(key) ?: return CommitAct.Unwanted
-        if (!arrived.completeTo(depth)) return CommitAct.Incomplete
-        val kept = arrived.copy(depth = depth)
+        val depth = wanted.depth(key)
+        val file = arrived.origin == BlockOrigin.FILE
+        if (!file && depth == null) return CommitAct.Unwanted
+        if (!file && !arrived.completeTo(depth)) return CommitAct.Incomplete
+        val kept = if (file) arrived else arrived.copy(depth = depth)
         val (replaced, rivals) = copies(key).partition { it.id in replacing }
         val wins = BlockPick.pick(rivals + kept, depth)!!.copy == kept
-        if (!wins && !isProtected(key, kept)) {
+        if (!wins && !file && !isProtected(key, kept)) {
             return CommitAct.Worse(offer(key)?.takeIf { it.dataset == arrived.dataset }?.let { WorseNote(it.dataset, it.version, nowMs) })
         }
-        val lost = if (wins) rivals.filterNot { isProtected(key, it) } else emptyList()
+        val lost = if (wins && depth != null && kept.completeTo(depth)) rivals.filterNot { isProtected(key, it) } else emptyList()
         // No block can be deleted from a mounted pack, and a file written over under its own name is not deleted after.
-        return CommitAct.Commit(depth, (replaced + lost).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
+        return CommitAct.Commit(if (file) null else depth, (replaced + lost).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
     }
 
     /**
