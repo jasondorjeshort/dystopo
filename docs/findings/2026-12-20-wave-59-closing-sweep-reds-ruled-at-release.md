@@ -57,6 +57,8 @@ grounds, and the release's log entry names both folders.
    the closing: the title, the count chips and the bar's chips, but no row. The published 0.1.59 gave that same dump
    again when the taps took effect late (2 of 5 tries at 1.86 to 1.91 s; none after the fix). `tracks_bar` no longer
    takes such a dump for the bar's, and `tracks_list` reads again when the All chip counts rows the dump lacks; a list
-   that counts 0 fails at once. `survived` reports the chips (`listCounts`).
+   that counts 0 fails at once. `survived` reports the chips (`listCounts`). The store at a kill, tried apart on 0.1.59: a
+   track being recorded when `install -r` (2 of 2) or `kill -9` (1 of 1) ended the app was listed and recording again
+   after the next start, the cut noted as a gap.
 4. update's `real-api`: when the API answers 404, report the repository's visibility as the reason instead of
    reading it as a product red.
