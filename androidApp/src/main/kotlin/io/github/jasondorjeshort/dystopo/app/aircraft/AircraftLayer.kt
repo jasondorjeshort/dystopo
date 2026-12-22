@@ -80,7 +80,7 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * [io.github.jasondorjeshort.dystopo.app.divergence.DivergenceLayer]): each aircraft a silhouette turned to its track
  * (drawn here with `style.addImage`; filled, hollow when stale, larger and orange when tapped: shape and size carry the
  * state, not colour alone), a short trail coloured by altitude ([AircraftText.ALTITUDE_COLOURS], one fixed scale), labels
- * for the few flights [AircraftRules.labelled] picks (T539: a cap by zoom, the nearest the view's centre); a tap on one selects it: its
+ * for the few flights [AircraftRules.labelled] picks (T539: a cap by zoom, the nearest the view's centre that have room); a tap on one selects it: its
  * track since the layer saw it solid, the remaining great circle to its destination dashed when its route is plausible,
  * and the card ([AircraftCard]).
  *
@@ -352,7 +352,8 @@ object AircraftLayer {
                 PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.symbolSortKey(Expression.get("sort")),
                 PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP), PropertyFactory.textOffset(arrayOf(0f, 1.3f)),
-                PropertyFactory.textOptional(true), *labelText("label"),
+                // T539: only the selected one's and an emergency's text is in this layer: drawn even with no free room.
+                PropertyFactory.textAllowOverlap(true), PropertyFactory.textOptional(true), *labelText("label"),
             ))
             // T539: the other flights' labels, placed after the map's names and in rank order (the lowest key first).
             val labels = SymbolLayer(LABELS, SOURCE).withFilter(Expression.all(kind("plane"), Expression.has("rank")))
@@ -483,7 +484,7 @@ object AircraftLayer {
         val groundShown = zoom >= AircraftRules.GROUND_MIN_ZOOM
         hiddenOnGround = if (groundShown) 0 else all.count { it.report.onGround }
         val list = if (groundShown) all else all.filter { !it.report.onGround }
-        val labels = AircraftRules.labelled(list, zoom, box?.let { AircraftRules.LabelView(it.minLat, it.minLon, it.maxLat, it.maxLon) }, sel) // T539
+        val labels = AircraftRules.labelled(list, zoom, box?.let { AircraftRules.LabelView(it.minLat, it.minLon, it.maxLat, it.maxLon) }, sel, bearingNow, labelledHexes.toSet()) // T539
         val rank = HashMap<String, Int>().apply { labels.forEachIndexed { i, h -> put(h, i) } }
         labelledHexes = labels
         labelCap = AircraftRules.labelCap(zoom)
@@ -552,6 +553,7 @@ object AircraftLayer {
     }
 
     @Volatile private var zoomNow = 0.0
+    @Volatile private var bearingNow = 0.0 // T539
     @Volatile var pushes = 0L
         private set
 
@@ -581,6 +583,7 @@ object AircraftLayer {
         v.getMapAsync { m ->
             if (view !== v) return@getMapAsync
             zoomNow = m.cameraPosition.zoom
+            bearingNow = m.cameraPosition.bearing
             val style = m.style ?: return@getMapAsync
             if (!style.isFullyLoaded) return@getMapAsync
             (style.getSource(SOURCE) as? GeoJsonSource)?.setGeoJson(data)

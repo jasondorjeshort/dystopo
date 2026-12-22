@@ -39,7 +39,7 @@ object AircraftFixtures {
         val hex = "c000" + i.toString(16).padStart(2, '0')
         val ground = i % 10 == 0
         val r = AircraftReport(hex, "TST$i", null, null, null, lat, lon, 8000.0, 8000.0, ground, 120.0, 250.0, 0.0, 0.0)
-        AircraftNow(r, lat, lon, 0.0, 2400.0, if (ground) AltitudeKind.GROUND else AltitudeKind.GEOMETRIC, 0.0, false, null, null, null, null, "TST$i", emptyList())
+        AircraftNow(r, lat, lon, 0.0, 2400.0, if (ground) AltitudeKind.GROUND else AltitudeKind.GEOMETRIC, 0.0, false, null, null, null, null, "TST$i SEA > DEN", emptyList())
     }
 
     fun table(): String = RouteTable.write(
