@@ -1,8 +1,8 @@
 # 0089. One kind of map download: areas over one store of blocks, archives as a way to deliver them
 
 Date: 2026-12-22
-Status: under review (fourth version: revised on the critic's 26 objections in two looks; the versions it read are at
-3551847d and aeeb35ee, the first one is at 148ec5b8)
+Status: promoted to ADR 0089 (fourth version with the critic's third look taken in; it read 3551847d, aeeb35ee and
+2825de32; the first version is at 148ec5b8)
 
 ## Question
 
@@ -110,23 +110,32 @@ identity it announces, not by its address; an older server without one is known 
 pick alone, at least as good as what the source would give. Downloads and refreshes use this one test. Age and names
 never make ground "missing", so a changed address, a new version or an imported outdoors file fetches nothing again.
 
-**When met ground is refreshed.** Where the source's data is newer than the picked block's and the block is not
-**protected**. This is ordinary refresh work: oldest first, inside the daily amount, replaced block by block.
+**When met ground is refreshed.** Where the source's data is newer than the picked block's the block is not **protected**,
+and the source's block would be at least as good as the picked one by steps 2 and 3. Where it would be worse the ground keeps
+its age, and the row shows that age and offers "Update from <the source>" with what is lost, as for a file. This is
+ordinary refresh work: oldest first, inside the daily amount, replaced block by block. "Newer" means a later data date,
+which a server announces and the public host's build name carries; versions of two sources are never compared; a block or
+source with no data date counts by fetched-at under ADR 0060's ages (30 days for the map, 365 for elevation).
 
-**Protected blocks** came with an imported file or a peer, or are a pack still mounted: nobody can fetch them again. They
+**Protected blocks** came with an imported file, or from a peer where the source has no such dataset, or are a pack
+still mounted: nobody can fetch them again. They
 belong to their own area, are never refreshed over and never deleted for losing a pick. Ground held twice this way is
 paid for twice, and the row says so. The row also shows the file's age and offers "Update from <the source>", which says
-what is lost ("Trail grades from the file go") and releases the file's blocks in that area.
+what is lost ("Trail grades from the file go") and fetches the source's blocks and releases the file's as each is committed. Protection lasts as long as
+the block's own area: when that area is removed or reshaped away from a block that another area still wants, the block
+becomes an ordinary one, refreshed and replaced like any other, and the confirmation says so.
 
 **What is deleted: only what was released.** An act releases blocks, and nothing else does:
-1. The user's Remove, smaller shape, less detail or "Update from ...": exactly the blocks its confirmation counted, which
+1. The user's Remove, smaller shape, less detail, "Update from ..." or Remove on Storage: exactly the blocks its confirmation counted, which
    is what was wanted before the act and is not after.
 2. The app's own ends: a trip released, a read ahead of a navigation expired, a sky view's peak names dropped. The same
    difference, for that one ask.
 3. A copy that lost the pick to a newly committed block, if it is not protected: after that commit, never before.
 
 A release is written down with the area list's generation before anything is deleted, so a kill half-way finishes later;
-each block is checked against the current list again just before it goes. **Whatever is held, unwanted and not
+each block is checked against the current list again just before it goes. A commit is checked the same way: tiles, levels or
+staged tiles that no area wants at that moment are dropped, not committed. Less detail releases the levels below the new
+depth; the block is rewritten, then replaced. **Whatever is held, unwanted and not
 released stays**, is read like any other block, and meets a want again without a fetch. Storage lists it: "Maps no saved
 area uses: 1.2 GB. Remove". So a wrong "wanted" can waste space, never lose a map. A list that is missing or
 unreadable stops new downloads and deletes; T444c's screen offers to restore the areas from what is held.
@@ -340,7 +349,8 @@ the lookup; the unpacking comes last.
 6. The block store with its crash tests, read through the lookup.
 7. Today's area tiles assembled into blocks; the downgrade test. A block at the edge of an area saved before T466 lacks
    tiles: they go to staging and are fetched like any missing ones (from the public host under the area's next tap).
-8. The reconciler: releases, the grant, held-back blocks, the order. Packs' coverage is still subtracted.
+8. The reconciler: releases, the grant, held-back blocks, the order. Packs' coverage is still subtracted. Steps
+   7 and 8 merge together.
 9. The editor as the one entrance (T445, T445c); Edit shape with adds and frees (T445b, T444e); the list and its states.
 
 *Second wave: packs go.*
@@ -475,3 +485,5 @@ now.
 24. **Steps 2, 7 and 8 (serious).** Accepted: the tiles move before the reconciler; a missing schema reads as public; old edge
     blocks are fetched.
 25. **The hash (minor).** Accepted. 26. **Elevation's rank (minor).** Accepted.
+27. **A refresh from a worse source (serious).** Accepted, the critic's sentence. 28. **Protection outlives its area (serious).**
+    Accepted, the critic's sentence. 29 to 31 **(minor, wording).** Taken as written.

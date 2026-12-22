@@ -391,3 +391,61 @@ when pieces rebuild (23); build steps 2, 7 and 8 (24); invariant 10's "or"; "3% 
 
 With those, I would promote it. Confidence in B, L2 and P2 is unchanged (about 80, 75 and 75%); that the first wave
 fits fifteen points as now ordered, about 60%.
+
+## Third look, at 2825de32
+
+Read: the diff from aeeb35ee and the paragraphs around it. No Gradle, emulator or server. **Verdict:** both departures
+are sound, and the first is better than what I proposed. Two sentences are still missing; the rest is wording.
+
+**Objections 18 to 26.** Closed: 19, 20, 21, 22, 23, 25, 26. Closed in part: 18 (objections 27 and 29) and 24
+(objection 31). On 21, dropping the guard and the unpinning is right: with deletes tied to a recorded release, no
+fault in "wanted" has a path to a delete, and no share, window or floor is left to tune. I tried the states asked for:
+- *A release killed half-way, then an edit that wants the ground again.* Safe: the record resumes, each block is
+  checked against the current list, the wanted one stays and meets the want with no fetch.
+- *A protected block incomplete under a deeper want.* Safe: the want is unmet, the source's block is fetched and wins
+  step 1, the file's copy stays, the ground is paid twice and the row says so. Drawn and routed from the source's copy.
+- *A changed address, a new version.* Safe: met by steps 2 and 3; the dates are equal, so nothing refreshes.
+
+### New objections
+
+**27. Serious. A refresh from a source that is worse than what is held either loops or drops detail without a tap.**
+The phone holds outdoors blocks from the user's server; the source is then set to the public host, or to a server
+with the plain schema. The ground is met. It is also refreshed: "the source's data is newer than the picked block's
+and the block is not protected". The public block is fetched and committed, and loses step 3 to the older outdoors
+block. If the loser is kept or deleted, the pick is still the old block, still older than the source, and the same
+ground is fetched at every refresh for ever: taps and the host's bytes for nothing in direct mode, the daily amount
+for nothing with a server. If "replaced block by block" means the outdoors block goes, trail grades are lost with no
+confirmation, which the answer to objection 11 rules out. The same holds for a source shallower than what is held.
+Closing sentence, in "When met ground is refreshed": "and only where the source's block would be at least as good as
+the picked one by steps 2 and 3; where it would be worse the ground keeps its age, and the row shows that age and
+offers 'Update from <the source>' with what is lost, as for a file."
+
+**28. Serious. Protection outlives the area it belongs to, leaving ground frozen with no lift.** A file's area F
+overlaps an ordinary area X. The user removes F. The release is "what was wanted before the act and is not after",
+so the file's blocks under X are not released: X still wants that ground. They stay protected ("never refreshed over
+and never deleted for losing a pick"), but the row that showed their age and offered "Update from ..." is gone.
+Closing sentence, in "Protected blocks": "Protection lasts as long as the block's own area: when that area is removed
+or reshaped away from a block that another area still wants, the block becomes an ordinary one, refreshed and
+replaced like any other, and the confirmation says so."
+
+**29. Minor, wording. "Newer" is not defined between sources.** A block's "source's version" is a string of one
+source; the public host announces a build, not a date of data; elevation sources announce neither. Add: "Newer means
+a later data date, which a server announces and the public host's build name carries; versions of two sources are
+never compared; a block or source with no data date counts by fetched-at under ADR 0060's ages (30 days for the map,
+365 for elevation)."
+
+**30. Minor, wording. The check at a commit was dropped with the old rule 5.** A refresh that is rewriting a block
+to z14 when the user lowers the detail, or a download that ends after its area went, commits ground no release will
+ever name: it stays, and the "frees" figure the user confirmed is wrong. No map is lost. Add after "just before it
+goes": "A commit is checked the same way: tiles, levels or staged tiles that no area wants at that moment are dropped,
+not committed. Less detail releases the levels below the new depth; the block is rewritten, then replaced."
+
+**31. Minor, wording.** (a) Between steps 7 and 8 the old walk still runs and counts loose tiles, so it would see the
+assembled areas as empty; step 7's own text already needs the reconciler ("fetched like any missing ones"). Write:
+"Steps 7 and 8 merge together." (b) "Update from ..." should fetch first: "fetches the source's blocks and releases
+the file's as each is committed", or a tap offline blanks the ground. (c) The Storage screen's Remove is an act of
+kind 1; list it. (d) A peer's blocks that the current source could give again need no protection: "came with an
+imported file, or from a peer where the source has no such dataset".
+
+**Lock it** once the two sentences of 27 and 28 are in; 29 to 31 can go in with them or into the ADR's text. No further
+look is needed.

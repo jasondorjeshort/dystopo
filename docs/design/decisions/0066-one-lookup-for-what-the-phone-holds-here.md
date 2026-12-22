@@ -2,6 +2,7 @@
 
 Date: 2026-11-23
 Status: accepted
+Superseded in part by 0089 (`0089-one-kind-of-map-download.md`): the order; the one lookup stands.
 
 Record: proposal `../proposals/0066-one-lookup-for-what-the-phone-holds-here.md` (its reader table, prior art,
 options, build tasks and revision) and `../proposals/0066-critic-review.md` (REVISE, 14 objections, all answered);

@@ -2,6 +2,7 @@
 
 Date: 2026-12-01
 Status: accepted
+Superseded in part by 0089 (`0089-one-kind-of-map-download.md`): the fixed cut into parts; one tap a download stands.
 
 Record: the owner's choice in chat, 2026-12-01; no proposal (a change to how ADR 0060's direct-mode rule is kept,
 after the source's own terms changed).

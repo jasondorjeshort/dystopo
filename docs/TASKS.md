@@ -467,6 +467,8 @@ The owner, 2026-12-07, when wave 56 became a second map-focused release: "Pushin
 
 ## Map-data rework, carried from wave 55 (not launched)
 
+**ADR 0089 (2026-12-22) reshapes these: none launches as written.** T444d, T443k's pack step and the "pack behind the want" rule fall away; the others are rewritten in its two waves (the proposal's build order).
+
 Wave 55's tasks that never launched, moved here unchanged at its close (2026-12-07) for the waves the planning session draws next; their plan paragraphs (the second half's order, Round 2's order, the cut line's condition, the allowance and the coordinator's choices) are in `docs/tasks/wave-55.md`. T443c and T443d moved to wave 56 (2026-12-07, the owner); the routing work after wave 56 tests on T457. Their Owns lines, Interacts with lines and Checks were written against `main` at wave 55's planning and are re-read against `main` before any launches.
 
 ### T443e. The held-back cells and the next-opening line, on the phone (T443b's face)

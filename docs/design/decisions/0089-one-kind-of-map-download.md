@@ -1,0 +1,122 @@
+# 0089. One kind of map download: areas over one store of blocks, archives as a way to deliver them
+
+Date: 2026-12-22
+Status: accepted (the technical decision after the critic's three looks; the owner chose "One kind only" and approved the
+flows that go, 2026-12-22; what users see is built as written in alpha and adjusted afterwards, ADR 0031)
+
+Record: proposal `../proposals/0089-one-kind-of-map-download.md` (options, prior art, measurements, the fate of each
+file, the wave steps) and `../proposals/0089-critic-review.md` (31 objections: 3 blocking, 16 serious, 12
+minor; all accepted, some with a change). Supersedes in part: ADR 0079 items 4 and 5, its "Pack behind the want" rule, and
+the shape of item 2's cell; ADR 0060's cell (C2), its P1 to P3, S2's listing per cell and T2's route; ADR 0074's fixed cut into
+parts (its one tap a download stands); ADR 0066's order (its one lookup stands). What stands: wants as the stored
+record, whole squares, "Deepest needs to win", the refresh settings, held-back failures, the store outside the cache.
+
+## Context
+
+The owner: "I would like to lock in and get to the final map-tiles design"; "Maps are basically streamed overlays on top
+of each other, informing how overlapping works"; "Lets look at this with a fresh eye as though we were designing it from
+scratch." In the code at 73c5b994: the store cannot say which schema a tile has; map, elevation, routing and search each
+have their own precedence, so one route read two copies of a road network (11,344 m against 7,465 m); six features read
+packs only; an area downloaded over a pack has holes; one file per tile runs a small data partition out of inodes at
+400,000 tiles. A clean-sheet design made without the proposal, and two studies of documented methods, agreed on the
+model. A file per block wrote 500 squares in 6.4 s against 198 s for a file per tile and 12.2 s for SQLite (emulator).
+
+## Decision
+
+**1. Area.** The only thing the user has and the only stored intent: a shape, a depth per layer, a name, a reason (T444c's
+want record). An imported file becomes an area of its bounds.
+
+**2. Dataset and source.** A dataset is `(source, layer, schema)`; the version is a field of a block. Outdoors tiles are
+their own dataset. A file of unknown origin is a dataset named by its content hash. The source is one setting of the
+phone; a server is known by an identity it announces, an older one by its address. A stored tile without a schema
+reads as the public one.
+
+**3. Block.** Map: a z11 tile with its z12 to z14. Elevation: a z13 tile with its z14 and z15. Shallower tiles are the
+trunk: single files, wanted and picked per tile. From an area's cover with a one-tile margin, wanted is: every z11 square
+reached, to the map depth; every z13 square reached, to the elevation depth, and all sixteen z13 tiles of each z11 square
+that has the map (all four z12 tiles where elevation stops at z12); every ancestor up to z8. An area shallower than a
+root is trunk only. Several areas: the deepest wins per square.
+
+**4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
+per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. Temporary name, sync,
+rename, sync of the folder. Files are the truth of what is held and presence is read from their names; the ledger
+(failures, last checked) is rebuilt from them. Browsed tiles stay loose under the cache budget. A block arriving is held in
+memory; on a stop its tiles go to a staging folder no budget evicts.
+
+**5. The pick.** One dataset per block and layer, read by the map, water, names, routing and search alike: (1) complete to
+the wanted depth, by tiles held, never by an outline; (2) the deeper; (3) the outdoors schema, then public, then
+unknown (for elevation, ADR 0079 item 9's rank); (4) the newer data; (5) the dataset's key. Gaps are drawn from an
+ancestor in the same dataset, browsed tiles, online, the overview. Routing and search never read browsed tiles.
+
+**6. The reconciler** compares wanted with held and repeats; no job keeps a list of tiles.
+- *Met:* the picked block is complete to the wanted depth and, by steps 2 and 3, at least as good as the source would give.
+- *Refreshed:* the source's data is newer, the block is not protected, and the source's block would be at least as good by steps 2
+  and 3. Where it would be worse the ground keeps its age, and the row shows it with "Update from <the source>".
+- *Newer* means a later data date, announced by a server or carried by the public host's build name; versions of two
+  sources are never compared; without a date, fetched-at under ADR 0060's ages (30 days map, 365 elevation).
+- *Protected:* blocks from an imported file, from a peer where the source has no such dataset, or of a pack still mounted, for as long
+  as their own area holds them; when that area goes and another still wants the ground, they become ordinary and the
+  confirmation says so.
+- "Update from ..." names what is lost, fetches first, and releases the old blocks as each new one is committed.
+
+**7. Deleting.** Only what a recorded release names, or a copy that lost the pick to a committed block and is not
+protected. Acts that release: Remove, a smaller shape, less detail, "Update from ...", Remove on Storage (exactly the blocks
+the confirmation counted); a trip's end, an expired read ahead, a dropped view's names. A release is written down with the
+area list's generation before any delete, and each block is checked against the current list just before it goes. A
+commit is checked the same way: what no area wants at that moment is dropped. Less detail rewrites the block without its
+lower levels. What is held, unwanted and unreleased stays, is read, and is listed on Storage: "Maps no saved area uses: N GB.
+Remove". An unreadable area list stops downloads and deletes; T444c's screen offers to restore.
+
+**8. Deliveries.** Tile requests, an archive built by the user's server (read by ranges), a server's ready-made archive, an
+imported file, a peer: each ends in the one call that commits a block. The planner chooses; the user never sees which.
+An archive's clipped edge tiles never count as complete.
+
+**9. Order and the cap.** The trunk of new areas, then blocks from the open view outward, then refreshes (T443i's tiers,
+oldest checked first). A tap on the public host grants at most 3,000 tiles and 50 MB, stored and spent; the row reads
+"60% saved. Continue (about 3 more taps)". A tile the source has not is recorded; three failed runs hold a block back (Retry).
+
+**10. What changed.** A server lists one hash per wanted block, and per tile where a block differs, over decoded content in a
+stable order without the builder's ids; the phone fetches the differing tiles and rewrites the block.
+
+**11. Routing and search.** One routing piece per map block, keyed by the pick, the hashes of its map tiles and z13
+heights, the neighbours' **input** tiles at the shared edge (or "absent") and the builder's version. Built during the
+download, nearest first, and on use; rebuilt on use at most once a day or after a tapped Update; the old piece answers
+meanwhile, and discs where there is none. A server's piece carries the same key. A route reaches its end or says where
+it stops. Search keeps T460's shards over the pick.
+
+**12. What the user sees.** One entrance: the polygon editor, opened on the view, a search result, a country or "around
+here", holding shape and detail with one live line of what it downloads and frees. One list with one kind of row. Gone, with
+the owner's "Those are all fine": the separate Detail sheet, "Use on this phone", "With routing and place search" against
+"Map only", pack rows and their Update, the primary pack. No new setting.
+
+**13. Build order, two waves** (the proposal's 14 steps). First: the pure core, the schema in the key, the pick and all
+readers over today's stores, the block store, today's area tiles into blocks together with the reconciler (one merge),
+the editor and list. Second: pieces, shards, the server's hashes and pieces, the unpacker, the packs' migration, pack
+code removed. Packs are unpacked no earlier than the release after the first wave's; every block is compared with the
+archive before it is deleted; the shim that reads an archive has no end date.
+
+**Deferred, with triggers.** Bulk reads of the public planet file: the host's yes (ADR 0079, part 3). Overlay shortcuts per
+piece: a long route over its budget on the phone. A second level of block: a source deeper than z14 or z15.
+
+## Consequences
+
+- Easier: one answer to "which copy"; overlap paid once; a reshape costs its difference; a new delivery changes no
+  reader; no fault in "wanted" can delete a map.
+- Harder: our own file format to keep; ground under a protected file is paid twice; after step 14 going back to
+  mounted archives means writing their readers again.
+- Costs: about 4.9 s a routing piece on the emulator, so a state is over an hour and a half without a server's pieces; an older app
+  version shows the areas as not downloaded; without a server nothing refreshes except by taps.
+- Rejected: finishing ADR 0079 with mounted packs (two stores, a rule per reader); archives as hidden segments (space
+  does not come back); a square per zoom (more than doubles a small download); exact tiles (partial routing pieces);
+  SQLite (slower writes and deletes; the fallback if a phone's reads fail); reference counts; a pick per tile.
+- Would supersede this: the phone prediction below failing (SQLite), or a source that is not a tile pyramid.
+
+Predictions (the trigger scan reads these).
+- Prediction, check at the first wave's sweep: removing one of two overlapping areas fetches nothing and frees exactly the
+  blocks outside the other, in bytes; a kill refetches at most the blocks in flight, a stop nothing.
+- Prediction, check at the first wave's sweep: a 5 km circle at Full takes under 75% of the bytes the release before took.
+- Prediction, check at the first wave's sweep: the bike route of the 2026-12-21 finding is 7,465 m within 1% with the wide pack
+  on and with it off.
+- Prediction, check by 2027-02-28 on the owner's phone: a held z14 view shows its last tile within 0.2 s of the time the
+  release before took. If not, SQLite is measured on that phone.
+- Prediction, check two releases after the second wave: no report of a map that vanished without a tap.

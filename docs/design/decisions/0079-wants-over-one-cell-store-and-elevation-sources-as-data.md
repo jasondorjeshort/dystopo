@@ -3,6 +3,7 @@
 Date: 2026-12-03
 Status: accepted (the technical decision after the critic; the owner chose "Promote parts 1 and 2", 2026-12-03, by
 multiple choice; what users see is built as written in alpha and adjusted afterwards, ADR 0031; amended 2026-12-05, below)
+Superseded in part by 0089 (`0089-one-kind-of-map-download.md`): items 4 and 5, the "Pack behind the want" rule, the shape of item 2's cell.
 
 Record: proposal `../proposals/0079-one-model-for-map-data-wants-a-cell-store-and-sources-as-data.md` (parts 1 and
 2; its part 3, bulk map data without a central server, is not decided here) and `../proposals/0079-critic-review.md`

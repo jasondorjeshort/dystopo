@@ -2,6 +2,7 @@
 
 Date: 2026-11-09
 Status: accepted (the technical decision after the critic; the owner answered 2026-11-11, below; amended 2026-12-05)
+Superseded in part by 0089 (`0089-one-kind-of-map-download.md`): the cell's shape, packs beside the store (P1 to P3), S2 and T2 as written.
 
 Record: proposal `../proposals/0060-downloads-as-a-synchronisation-in-cells.md` (T244, wave 31; the specification:
 the procedure of the move, the cell sizes, the ledger, the stale tests, the routes, the settings table, the formats)
