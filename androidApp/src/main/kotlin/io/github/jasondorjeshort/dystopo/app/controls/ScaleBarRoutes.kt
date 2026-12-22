@@ -123,7 +123,7 @@ import io.github.jasondorjeshort.dystopo.app.Response
  * `resuming` after one until a second fix within the gap, `activity` after an activity change until a fix; null
  * undimmed), `recent` (what went wrong lately, oldest first: `kind` `gap`, `restart`, `barometer silent`, `late fix`;
  * `cause` of a restart `jump`, `clock`, `activity`; `agoS`, `lengthS`, `detail` the jump's metres or the clock's seconds
- * back, `ongoing` for a gap still going) and `lastRestart`; `readout.elevation.reason` adds `held` (the last height held
+ * back, `ongoing` for a gap still going; T536: a `gap` is between two GPS fixes, network fixes neither end nor make one) and `lastRestart`; `readout.elevation.reason` adds `held` (the last height held
  * dimmed after a clock went back, up to 60 s) and the dim's reason; `readout.counters` add `jumpResets`,
  * `jumpReanchors`, `heldHeights`; `inputs.counts` add `dimToggles`. The elevation's "no height yet" draws "?"
  * (`bar.fields` `state` `unknown`).

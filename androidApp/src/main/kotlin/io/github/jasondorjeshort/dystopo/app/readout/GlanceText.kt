@@ -94,18 +94,26 @@ object GlanceText {
      * The lines in order: the deadline when the clock runs, then the bar's entries; T384: while [gps] searches, "no fix"
      * reads "searching" and the GPS area says how it goes ([gpsArea]); with [positionLine], the position line last
      * ([position]: the readout's last fix, in [format], distances in [units]). T385: while the GPS clock is off ([clock])
-     * and the GPS is not searching, the GPS area says so ([clockArea]).
+     * and the GPS is not searching, the GPS area says so ([clockArea]). T536: [networkFix] while the last fix is a network
+     * one: the fix age names it ([networkFixAge]).
      */
     fun lines(
         items: List<StripItem>, deadline: GlanceLine? = null, gps: Gps? = null, position: Position? = null, positionLine: Boolean = false,
         units: ContourUnits = ContourUnits.METERS, format: CoordinateFormat = CoordinateFormat.DEFAULT, clock: Clock? = null,
+        networkFix: Boolean = false,
     ): List<GlanceLine> {
         val searching = gps?.searching == true
-        val read = items.map { of(it, searching) }
+        val read = items.map { of(it, searching) }.map { if (networkFix && it.kind == ReadoutEntry.FIX_AGE.code) networkFixAge(it) else it }
         val figures = if (gps != null && searching) gpsArea(read, gps) else read
         val all = listOfNotNull(deadline) + figures + listOfNotNull(if (positionLine) position(position, gps, units, format) else null)
         return if (clock != null && !searching) clockArea(all, clock) else all
     }
+
+    /** T536: the fix age's caption while the last fix is a network one. */
+    const val NETWORK_FIX_AGE = "network fix age"
+
+    /** T536: the fix age [l] of a network fix: its caption names the source, and it is dimmed, as it is no sign of a live GPS. */
+    fun networkFixAge(l: GlanceLine): GlanceLine = l.copy(caption = NETWORK_FIX_AGE, dimmed = true)
 
     // ---- T385: the GPS clock ----
 
@@ -137,7 +145,8 @@ object GlanceText {
         val note = if (why == it.reason) it.note else ReasonText.sentence(it.entry, if (figure) ValueState.SHOWN else ValueState.DASH, why)
         return GlanceLine(
             kind = it.entry.code, caption = it.caption, value = it.value, unit = it.unit, trend = it.trend, plusMinus = it.plusMinus,
-            other = it.other, dimmed = it.dimmed, captionTemplate = it.captionTemplate, valueTemplate = it.template.text,
+            other = it.other, dimmed = it.dimmed, valueTemplate = it.template.text,
+            captionTemplate = if (it.entry == ReadoutEntry.FIX_AGE) NETWORK_FIX_AGE else it.captionTemplate, // T536: its widest, so the type holds as the source changes
             unitTemplate = it.template.unit, trendSlot = it.trendSlot, plusMinusTemplate = it.template.plusMinus, otherTemplate = it.otherTemplate,
             reason = note, reasonCode = why?.code, // T363
         )

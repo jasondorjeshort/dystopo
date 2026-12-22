@@ -252,6 +252,25 @@ class GlanceTextTest {
             assertTrue(t.length <= io.github.jasondorjeshort.dystopo.app.help.ReasonText.MAX_SENTENCE, "${t.length}: $t")
     }
 
+    /** T536: the fix age of a network fix names it and is dimmed; the type size does not move as the source changes. */
+    @Test
+    fun theFixAgeNamesANetworkFix() {
+        val r = walk.copy(fixAge = ReadoutValue(ReadoutEntry.FIX_AGE, ValueState.SHOWN, 17.0, source = "fix"))
+        val items = StripText.items(r, withGps, ContourUnits.METERS)
+        val none = searching.copy(seen = 0, bestCn0 = null)
+        val net = GlanceText.lines(items, gps = none, networkFix = true).first { it.kind == "fixAge" }
+        assertEquals("network fix age", net.caption)
+        assertEquals("17 s", net.full)
+        assertTrue(net.dimmed, "not drawn as live")
+        assertEquals("network fix age 17 s. Best signal: none heard yet.", net.spoken)
+        val gps = GlanceText.lines(items, gps = fixed).first { it.kind == "fixAge" }
+        assertEquals("fix age", gps.caption)
+        assertFalse(gps.dimmed)
+        assertEquals(net.captionTemplate, gps.captionTemplate)
+        // Only the fix age changes.
+        assertEquals(GlanceText.lines(items, gps = none).filter { it.kind != "fixAge" }, GlanceText.lines(items, gps = none, networkFix = true).filter { it.kind != "fixAge" })
+    }
+
     @Test
     fun thePositionFromGpsWithItsAge() {
         val fix = GlanceText.Position(paradise.first, paradise.second, "gps", 3_400, 4.0)
