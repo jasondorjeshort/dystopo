@@ -9,6 +9,10 @@
 // Usage:
 //   node .claude/hooks/test-hooks.js                  run every case; exit 1 on any failure
 //   node .claude/hooks/test-hooks.js --only G0        run cases whose id starts with G0
+//   node .claude/hooks/test-hooks.js --part 2/4       run the second of the four parts of CASE_PARTS (below); the four
+//       together run every case once. The part ends with the ids of the cases it met and left to
+//       another part ("elsewhere:"), so a caller can check that each ran; a case CASE_PARTS puts in no
+//       part, or in two, is a FAIL (Dystopo T561, tools/run-tool-tests.py).
 //   node .claude/hooks/test-hooks.js --verbose        also print each hook's raw stdout
 //   node .claude/hooks/test-hooks.js --keep           keep the scratch docs tree (path printed)
 //   node .claude/hooks/test-hooks.js --input <file> <git-guard|post-edit|usage-gate|statusline>
@@ -92,12 +96,13 @@ const JUDGE_MARK = JUDGE_HERE ? 'judge.md' : 'no judge is installed in this tree
 
 // ---------- CLI ----------
 const argv = process.argv.slice(2);
-const opt = { only: null, verbose: false, keep: false, input: null, hook: null, home: null, configDir: null };
+const opt = { only: null, part: null, verbose: false, keep: false, input: null, hook: null, home: null, configDir: null };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--verbose') opt.verbose = true;
   else if (a === '--keep') opt.keep = true;
   else if (a === '--only' && argv[i + 1]) opt.only = argv[++i];
+  else if (a === '--part' && argv[i + 1]) opt.part = argv[++i];
   else if (a === '--input' && argv[i + 1] && argv[i + 2]) { opt.input = argv[++i]; opt.hook = argv[++i]; }
   else if (a === '--home' && argv[i + 1]) opt.home = path.resolve(argv[++i]);
   else if (a === '--config-dir' && argv[i + 1]) opt.configDir = path.resolve(argv[++i]);
@@ -130,6 +135,47 @@ if (opt.input) {
   process.exit(0);
 }
 
+// ---------- the parts (--part k/n; Dystopo T561) ----------
+// Each entry is a group (an id's leading letters) or a range of its numbers, 'GO:1-899'. Every case has one part.
+// Groups that share a block's fixtures or files stay together where the time allows; a range ends where a block's
+// section does, since a few cases read what the case before them left. Each part has its own scratch tree.
+const CASE_PARTS = [
+  'GO:500- GL:41-55 UB WK TP IM CL A Q CB',
+  'PJ SK P PX PA PC PW PH HM CAP LIVE LV PS H HS SL',
+  'PV G GX GN GQ GR GE GA GB GS GF GP GI GK O',
+  'GO:1-499 GW GL:1-40 GL:56- GV HP U UX UO UG UM UP UF S F EL ES AM RS CLI',
+];
+const partOf = new Map(); // group -> [[part, first, last]]
+CASE_PARTS.forEach((entries, k) => entries.split(' ').forEach((e) => {
+  const [g, range] = e.split(':');
+  const [a, b] = range ? range.split('-') : [0, Infinity];
+  partOf.set(g, [...(partOf.get(g) || []), [k + 1, Number(a), Number(b || Infinity)]]);
+}));
+const partNow = opt.part && Number(opt.part.split('/')[0]);
+if (opt.part && (!/^[1-9]\/\d+$/.test(opt.part) || partNow > CASE_PARTS.length || Number(opt.part.split('/')[1]) !== CASE_PARTS.length)) {
+  process.stderr.write(`test-hooks: --part ${opt.part}: the parts are 1/${CASE_PARTS.length} to ${CASE_PARTS.length}/${CASE_PARTS.length}\n`);
+  process.exit(2);
+}
+const elsewhere = new Set();
+const misplaced = new Map(); // id -> the parts CASE_PARTS gives it, when not exactly one
+// The parts that hold any of the group's cases numbered a to b.
+function partsOf(g, a, b) {
+  const parts = [...new Set((partOf.get(g) || []).filter(([, x, y]) => x <= b && y >= a).map(([k]) => k))];
+  if (parts.length === 0 || (a === b && parts.length > 1)) misplaced.set(a === b ? `${g}${String(a).padStart(2, '0')}` : g, parts);
+  return parts;
+}
+// Whether this run's part holds the case (an id with no number is its whole group).
+function inPart(id) {
+  if (!opt.part) return true;
+  const [, g, n] = /^([A-Za-z]+)(\d*)/.exec(id);
+  const mine = partsOf(g, n ? Number(n) : 0, n ? Number(n) : Infinity).includes(partNow);
+  if (!mine && n) elsewhere.add(id);
+  return mine;
+}
+// A block's gate: whether any case of group g, or of its numbers a to b, may run.
+const wants = (g, a = 0, b = Infinity) => (!opt.part || partsOf(g, a, b).includes(partNow))
+  && (!opt.only || opt.only.startsWith(g) || g.startsWith(opt.only));
+
 // ---------- result bookkeeping ----------
 let pass = 0;
 let fail = 0;
@@ -138,14 +184,14 @@ let skipped = 0;
 const groups = new Set();
 const noteGroup = (id) => groups.add(id.replace(/\d.*$/, ''));
 function report(id, label, ok, detail, stdout) {
-  if (opt.only && !id.startsWith(opt.only)) return;
+  if (!selected(id)) return;
   noteGroup(id);
   if (ok) pass++; else fail++;
   process.stdout.write(`${ok ? 'PASS' : 'FAIL'} ${id} ${label}\n`);
   if (!ok) process.stdout.write(`     ${detail}\n`);
   if ((opt.verbose || !ok) && stdout !== undefined) process.stdout.write(`     stdout: ${stdout || '(empty)'}\n`);
 }
-const selected = (id) => !opt.only || id.startsWith(opt.only);
+const selected = (id) => inPart(id) && (!opt.only || id.startsWith(opt.only));
 // A skip for a base file this tree lacks, in CAP15's shape (groups WK and UB read base skills a project may not take).
 const skipCase = (id, why) => { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} ${why}\n`); };
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -2447,7 +2493,7 @@ for (const [n, command, agent, cwd, want] of GP) {
   // "Refused": refused at every level as a shared line (rule 20, test shared); isSharedAny fails on the scan's own
   // error refusal, so a refusal that is a scan error does not count. "Allowed": allowed at balanced and broad
   // with exactly one fetch-readonly pass line, and refused as a shared line at strict.
-  if (!opt.only || opt.only.startsWith('GO') || 'GO'.startsWith(opt.only)) {
+  if (wants('GO', 1, 499)) {
     const fxCommit = (dir, msg) => git(dir, 'commit', '-q', '--allow-empty', '-m', msg);
     const mkFix = (name) => {
       const base = path.join(scratch, `go-${name}`);
@@ -2708,7 +2754,7 @@ for (const [n, command, agent, cwd, want] of GP) {
   // the build. Refusals include the lines where the check could see one state and the command act on another:
   // a directory the guard does not follow, repository or config set on the line, another command on the line,
   // a probe that fails, a name that means two things, and a state the status does not print.
-  if (!opt.only || opt.only.startsWith('GO') || 'GO'.startsWith(opt.only)) {
+  if (wants('GO', 500)) {
     const LVL = ['balanced', 'broad'];
     const ALL3 = ['strict', 'balanced', 'broad'];
     const logDirD = path.join(scratch, 'discard-log');
@@ -3738,7 +3784,7 @@ for (const [n, command, agent, cwd, want] of GP) {
   const PUSH = 'git push origin main';
 
   // GW18-GW19 and GL20-GL29 (ADR 0036) are written in this block, where the scratch repositories are.
-  if (!opt.only || opt.only.startsWith('PV') || 'PV'.startsWith(opt.only) || ['GW', 'GL'].some((g) => opt.only.startsWith(g) || g.startsWith(opt.only))) {
+  if (wants('PV') || wants('GW', 18) || wants('GL', 20, 29)) {
     // PV01-PV04: home paths, slugs, placeholders, addresses.
     const homeBack = pvRepo('home-back', [line('docs/a.md', `see C:\\${U}\\${SEG}\\proj for it`)]);
     const homeFwd = pvRepo('home-fwd', [line('docs/a.md', `see C:/${U}/${SEG}/proj`)]);
@@ -5646,8 +5692,7 @@ for (const [n, command, agent, cwd, want] of GP) {
 // `.invalid` addresses are placeholders the email class does not read, so the second identity uses the
 // same made-up internal domain PV58a does.
 {
-  const group = (g) => !opt.only || opt.only.startsWith(g) || g.startsWith(opt.only);
-  if (['PJ', 'GO', 'GL'].some(group)) {
+  if (wants('PJ') || wants('GO', 2191) || wants('GL', 41, 55)) {
     const AT = '@';
     const WIN = process.platform === 'win32';
     const SCAN = require(path.join(HOOKS, 'privacy-scan.js'));
@@ -12809,7 +12854,7 @@ function hooksPathCheck(root) {
 // at SubagentStop stops the ending agent's emulators by the PID in the lock. The "emulators" are a copy of node
 // named like the qemu binary, sleeping, so the image check and the kill by PID are real; a plain node sleeper
 // stands for a reused PID. Every case runs under a scratch policy whose lockDir is a scratch folder, adb off.
-if (['EL', 'ES'].some((g) => selected(g) || (opt.only && opt.only.startsWith(g)))) {
+if (['EL', 'ES'].some((g) => wants(g))) {
   const { spawn } = require('child_process');
   const elDir = path.join(scratch, 'emulator-locks');
   const elPolicy = scratchPolicy('emulators', { emulators: { max: 2, lockDir: fwd(elDir) } });
@@ -12986,7 +13031,7 @@ if (['EL', 'ES'].some((g) => selected(g) || (opt.only && opt.only.startsWith(g))
 // ---------- per-agent cost: usage-gate.js's launch line and agent-meter.js at SubagentStop (group AM; Dystopo T298) ----------
 // Every case runs under a scratch HOME, so the lines land in <scratch>/am-home/.claude/usage-state/<sid>.agents.tsv.
 // The transcripts are synthetic, with the keys a real subagent transcript carries (usage repeated per content block).
-if (selected('AM') || (opt.only && opt.only.startsWith('AM'))) {
+if (wants('AM')) {
   const amHome = path.join(scratch, 'am-home');
   const amState = path.join(amHome, '.claude', 'usage-state');
   fs.mkdirSync(amState, { recursive: true });
@@ -13131,7 +13176,7 @@ if (selected('AM') || (opt.only && opt.only.startsWith('AM'))) {
 // in <projects>/<slug>/<sid>/subagents/, and the meta file carries the launch's toolUseId. The SendMessage payload has the
 // keys a PreToolUse probe of 2026-11-23 recorded. Ids, paths and texts are made up. Launch lines come from the gate itself
 // (an Agent call) unless a case needs a line the gate cannot write.
-if (selected('RS') || (opt.only && opt.only.startsWith('RS'))) {
+if (wants('RS')) {
   const rsHome = path.join(scratch, 'rs-home');
   const rsState = path.join(rsHome, '.claude', 'usage-state');
   const rsProj = path.join(rsHome, '.claude', 'projects', 'C--work-proj');
@@ -13421,6 +13466,14 @@ if (selected('CLI01')) {
 
 if (opt.keep) process.stdout.write(`scratch tree kept at ${scratch}\n`);
 else fs.rmSync(scratch, { recursive: true, force: true });
+
+if (opt.part) {
+  for (const [id, parts] of misplaced) {
+    fail++;
+    process.stdout.write(`FAIL ${id} is in ${parts.length ? `parts ${parts.join(' and ')}` : 'no part'} of CASE_PARTS (test-hooks.js)\n`);
+  }
+  process.stdout.write(`elsewhere: ${[...elsewhere].join(' ')}\n`);
+}
 
 if (opt.only && pass + fail + skipped === 0) {
   process.stderr.write(`test-hooks: --only ${opt.only} selects no case\n`);

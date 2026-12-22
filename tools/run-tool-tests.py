@@ -1,12 +1,15 @@
 """T345: run the tools' own tests, each in its own process, and print one JSON object.
 
 Every `tools/test_*.py` runs as `python -I <file>` from the repo root (one file's failure hides no other file), then
-`node .claude/hooks/test-hooks.js`. The hook tests run beside the Python files (two lanes) because they alone take
-over two minutes. A file that needs a program this machine lacks is skipped with a named reason (`SKIP_WITHOUT`; the
+`node .claude/hooks/test-hooks.js` in HOOK_PARTS parts (`--part 1/4` to `4/4`, T561), side by side and beside the
+Python files, because run whole they take over half an hour. The parts are the harness's own table (CASE_PARTS there); this
+runner checks that together they ran every case once: a case one part left to another that ran in none, or one that
+ran in two, fails the row `.claude/hooks/test-hooks.js` (`faults`), whose `cases` is the parts' sum. A file that needs a program this machine lacks is skipped with a named reason (`SKIP_WITHOUT`; the
 hooks without `node` or `bash`, and off Windows, `HOOKS_OFF_WINDOWS`, unless RUN_TOOL_TESTS_HOOKS_ANYWHERE is set),
 never failed. The hook tests get Git Bash ahead on their PATH on Windows, where a PowerShell session lacks it. The
 report: per file `ok`, `seconds` and, on a failure, the last lines of its output (`tail`) and its FAIL/ERROR lines
-(`failLines`); a skipped file carries `skipped` with the reason. Exit 0 when nothing failed, 1 otherwise.
+(`failLines`), and the same per part of the hook tests (`.claude/hooks/test-hooks.js 1/4`), with its `cases`; a
+skipped file carries `skipped` with the reason. Exit 0 when nothing failed, 1 otherwise.
 
 Usage: python -I tools/run-tool-tests.py [--out report.json] [--root <repo>] [--no-hooks] [--jobs 2]
 `./gradlew check` runs it as `toolsTest` (root build.gradle.kts), up to date while its inputs are unchanged.
@@ -15,6 +18,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +33,8 @@ SKIP_WITHOUT = {
     "test_sweep_diff.py": ("python:playwright", "needs the Python module playwright (tools/sweep-diff.py draws with it)"),
 }
 HOOKS = os.path.join(".claude", "hooks", "test-hooks.js")
+HOOKS_NAME = HOOKS.replace(os.sep, "/")
+HOOK_PARTS = 4  # the length of CASE_PARTS in test-hooks.js, which refuses another number
 # The hook tests assume Windows: on Linux (CI, 2026-11-23) seven cases failed, the emulator-stop group's fake
 # emulators among them, and the Gradle run after them hung until the job's timeout.
 HOOKS_OFF_WINDOWS = "the hook tests assume Windows (on Linux seven cases fail and the build after them hangs)"
@@ -70,7 +76,36 @@ def bash_dir():
     return None
 
 
-def run_one(name, cmd, root, env=None):
+def read_part(out):
+    """A hook part's output: the ids of the cases it ran (in order), those it left to other parts, its own total."""
+    ran = re.findall(r"^(?:PASS|FAIL|SKIP) (\S+)", out, re.M)
+    left = re.findall(r"^elsewhere:(.*)$", out, re.M)
+    total = re.findall(r"^\d+ passed, .*?(\d+) total\s*$", out, re.M)
+    return {"ran": ran, "left": left[-1].split() if left else None, "total": int(total[-1]) if total else None}
+
+
+def split_faults(parts, green):
+    """What says that the parts did not run every case once; `parts` as read_part gives them, by name. A red part's
+    output can quote a nested run's case lines, so the counts and the doubles are read only when all are green."""
+    faults = []
+    ran = {}
+    for name, p in parts.items():
+        if p["left"] is None or p["total"] is None:
+            faults.append(f"part {name} did not reach its end")
+        elif green and p["total"] != len(p["ran"]):
+            faults.append(f"part {name} counts {p['total']} cases and lists {len(p['ran'])}")
+        for case in set(p["ran"]):
+            ran.setdefault(case, []).append(name)
+    if green:
+        faults += [f"{case} ran in parts {' and '.join(names)}" for case, names in sorted(ran.items()) if len(names) > 1]
+    # An id may stand for a family (a block's gate names GW27, its cases are GW27a, GW27b).
+    for case in sorted({c for p in parts.values() for c in p["left"] or []}):
+        if case not in ran and not any(r.startswith(case) for r in ran):
+            faults.append(f"{case} ran in no part")
+    return faults
+
+
+def run_one(name, cmd, root, env=None, parts=None):
     t0 = time.monotonic()
     try:
         p = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -81,6 +116,9 @@ def run_one(name, cmd, root, env=None):
     except OSError as e:
         code, out = "error", f"{type(e).__name__}: {e}"
     r = {"file": name, "ok": code == 0, "seconds": round(time.monotonic() - t0, 1)}
+    if parts is not None and name.startswith(HOOKS_NAME + " "):
+        parts[name.split(" ")[-1]] = p = read_part(out.replace("\r\n", "\n"))
+        r["cases"] = p["total"]
     if code != 0:
         r["exit"] = code
         lines = out.replace("\r\n", "\n").rstrip("\n").split("\n")
@@ -103,7 +141,7 @@ def plan(root, hooks=True):
         else:
             runs.append(("tools/" + name, [sys.executable, "-I", os.path.join("tools", name)], None, None))
     if hooks:
-        name = HOOKS.replace(os.sep, "/")
+        name = HOOKS_NAME
         if not os.path.isfile(os.path.join(root, HOOKS)):
             runs.append((name, None, "no " + name + " in this tree", None))
         elif not have("node"):
@@ -118,7 +156,9 @@ def plan(root, hooks=True):
             else:
                 env = dict(os.environ)
                 env["PATH"] = b + os.pathsep + env.get("PATH", "")
-                runs.append((name, ["node", HOOKS], None, env))
+                for k in range(1, HOOK_PARTS + 1):
+                    part = f"{k}/{HOOK_PARTS}"
+                    runs.append((f"{name} {part}", ["node", HOOKS, "--part", part], None, env))
     return runs
 
 
@@ -127,32 +167,40 @@ def main(argv=None):
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--out", help="also write the report to this file")
     ap.add_argument("--no-hooks", action="store_true", help="leave out node .claude/hooks/test-hooks.js")
-    ap.add_argument("--jobs", type=int, default=2, help="2 runs the hook tests beside the Python files; 1 runs all in turn")
+    ap.add_argument("--jobs", type=int, default=2, help="2 runs the hook tests' parts beside each other and the Python files; 1 runs all in turn")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
     t0 = time.monotonic()
     runs = plan(root, hooks=not a.no_hooks)
     results = {}
+    parts = {}
     for name, cmd, why, _ in runs:
         if cmd is None:
             results[name] = {"file": name, "ok": True, "seconds": 0.0, "skipped": why}
 
     def lane(items):
         for name, cmd, _, env in items:
-            results[name] = run_one(name, cmd, root, env)
+            results[name] = run_one(name, cmd, root, env, parts)
             r = results[name]
             print(f"run-tool-tests: {name} {'ok' if r['ok'] else 'FAILED'} {r['seconds']} s", file=sys.stderr, flush=True)
 
     todo = [r for r in runs if r[1] is not None]
-    slow = [r for r in todo if r[0].endswith(".js")] if a.jobs > 1 else []
+    slow = [r for r in todo if r[0].startswith(HOOKS_NAME)] if a.jobs > 1 else []
     rest = [r for r in todo if r not in slow]
-    threads = [threading.Thread(target=lane, args=(items,)) for items in (slow, rest) if items]
+    threads = [threading.Thread(target=lane, args=(items,)) for items in [[r] for r in slow] + [rest] if items]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
 
     files = [results[name] for name, *_ in runs]
+    if parts:
+        rows = [r for r in files if r["file"].startswith(HOOKS_NAME + " ")]
+        faults = split_faults(dict(sorted(parts.items())), all(r["ok"] for r in rows))
+        files.append({"file": HOOKS_NAME, "ok": not faults, "seconds": max(r["seconds"] for r in rows),
+                      "cases": sum(r["cases"] or 0 for r in rows), "parts": len(rows)})
+        if faults:
+            files[-1]["faults"] = faults[:FAIL_LINES]
     failed = [r["file"] for r in files if not r["ok"]]
     report = {"ok": not failed, "files": files, "passed": sum(1 for r in files if r["ok"] and "skipped" not in r),
               "failed": failed, "skipped": {r["file"]: r["skipped"] for r in files if "skipped" in r},

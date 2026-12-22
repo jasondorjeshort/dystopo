@@ -2,10 +2,13 @@
 
 One passing file, one failing at its first assert with a later file still run and reported, a file that needs a
 program the fixture's PATH lacks (skipped by name, not failed), the hook tests absent and then without node, the
-report written by --out, and the exit codes.
+report written by --out, and the exit codes. T561: the hook tests' four parts (a fake test-hooks.js that prints each
+part's lines), and the part selector of the real one on a copy.
 """
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +16,7 @@ import unittest
 
 here = os.path.dirname(os.path.abspath(__file__))
 RUNNER = os.path.join(here, "run-tool-tests.py")
+HOOKS = ".claude/hooks/test-hooks.js"
 
 
 def write(path, text):
@@ -81,25 +85,103 @@ class RunToolTests(unittest.TestCase):
         self.assertTrue(hooks["ok"])
         self.assertEqual(code, 1)  # test_b.py still fails
 
-    def test_hooks_run_beside_the_files_when_node_is_there(self):
-        import shutil
+    def run_parts(self, parts):
+        """The runner on a fake test-hooks.js that prints parts[k - 1] for --part k/4; its rows by name."""
         if not shutil.which("node"):
             self.skipTest("no node")
         write(os.path.join(self.root, ".claude", "hooks", "test-hooks.js"),
-              "console.log('FAIL X01 a case'); console.log('1 passed, 1 failed'); process.exit(1)\n")
+              f"const parts = {json.dumps(parts)};\nconst [a, p] = process.argv.slice(2);\n"
+              "if (a !== '--part' || !/^[1-4]\\/4$/.test(p)) process.exit(2);\n"
+              "const t = parts[p[0] - 1]; console.log(t); process.exit(/^FAIL/m.test(t) ? 1 : 0);\n")
         for name in ("test_b.py", "test_verify_task.py"):
-            os.remove(os.path.join(self.root, "tools", name))
+            path = os.path.join(self.root, "tools", name)
+            if os.path.exists(path):
+                os.remove(path)
         # Off Windows the hook tests are skipped by name; the override runs them anywhere.
-        code, rep, _ = self.run_runner()
-        hooks = [r for r in rep["files"] if r["file"] == ".claude/hooks/test-hooks.js"][0]
         if os.name != "nt":
-            self.assertIn("assume Windows", hooks["skipped"])
+            code, rep, _ = self.run_runner()
+            self.assertIn("assume Windows", rep["skipped"][HOOKS])
             self.assertEqual(code, 0)
-            code, rep, _ = self.run_runner(extra={"RUN_TOOL_TESTS_HOOKS_ANYWHERE": "1"})
-            hooks = [r for r in rep["files"] if r["file"] == ".claude/hooks/test-hooks.js"][0]
-        self.assertEqual((hooks["ok"], hooks["exit"], hooks["tail"], hooks["failLines"]),
-                         (False, 1, ["FAIL X01 a case", "1 passed, 1 failed"], ["FAIL X01 a case"]))
-        self.assertEqual((code, rep["failed"]), (1, [".claude/hooks/test-hooks.js"]))
+        code, rep, _ = self.run_runner(extra={"RUN_TOOL_TESTS_HOOKS_ANYWHERE": "1"})
+        return code, rep, {r["file"]: r for r in rep["files"]}
+
+    @staticmethod
+    def part(ran, left, fail=()):
+        lines = [f"{'FAIL' if c in fail else 'PASS'} {c} a case" for c in ran]
+        return "\n".join(lines + [f"elsewhere: {' '.join(left)}", "", f"{len(ran) - len(fail)} passed, {len(fail)} failed, {len(ran)} total"])
+
+    def test_the_hook_parts_each_have_a_row_and_sum_to_the_whole(self):
+        code, rep, files = self.run_parts([self.part(["A1", "A2"], ["B1", "C"]), self.part(["B1"], ["A1", "A2", "D1"]),
+                                           self.part(["C1a", "C1b"], ["A1"]), self.part(["D1"], [])])
+        self.assertEqual((code, rep["failed"]), (0, []), rep)
+        self.assertEqual([files[f"{HOOKS} {k}/4"]["cases"] for k in (1, 2, 3, 4)], [2, 1, 2, 1])
+        whole = files[HOOKS]
+        self.assertEqual((whole["ok"], whole["cases"], whole["parts"]), (True, 6, 4))
+        self.assertNotIn("faults", whole)
+
+    def test_a_failed_case_is_named_in_its_part(self):
+        code, rep, files = self.run_parts([self.part(["A1"], []), self.part(["B1", "B2"], [], fail=["B2"]),
+                                           self.part(["C1"], []), self.part(["D1"], [])])
+        self.assertEqual((code, rep["failed"]), (1, [f"{HOOKS} 2/4"]))
+        row = files[f"{HOOKS} 2/4"]
+        self.assertEqual((row["ok"], row["exit"], row["failLines"]), (False, 1, ["FAIL B2 a case"]))
+
+    def test_a_case_in_no_part_or_in_two_or_a_part_cut_short_fails_the_whole(self):
+        ok = [self.part(["B1"], []), self.part(["C1"], []), self.part(["D1"], [])]
+        for first, fault in ((self.part(["A1"], ["Z9"]), "Z9 ran in no part"),
+                             (self.part(["A1", "B1"], []), "B1 ran in parts 1/4 and 2/4"),
+                             (self.part(["A1"], []).replace("1 total", "2 total"), "part 1/4 counts 2 cases and lists 1"),
+                             ("PASS A1 a case", "part 1/4 did not reach its end")):
+            code, rep, files = self.run_parts([first] + ok)
+            self.assertEqual((code, rep["failed"], files[HOOKS]["faults"]), (1, [HOOKS], [fault]))
+
+
+class HarnessParts(unittest.TestCase):
+    """--part of the real test-hooks.js, on a copy of the hooks and its cheapest groups."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("node") or not shutil.which("git"):
+            raise unittest.SkipTest("needs node and git")
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.hooks = os.path.join(cls.tmp.name, ".claude", "hooks")
+        shutil.copytree(os.path.join(os.path.dirname(here), ".claude", "hooks"), cls.hooks)
+        with open(os.path.join(cls.hooks, "test-hooks.js"), encoding="utf-8") as f:
+            cls.text = f.read()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def harness(self, text, *args):
+        write(os.path.join(self.hooks, "test-hooks.js"), text)
+        p = subprocess.run(["node", os.path.join(self.hooks, "test-hooks.js"), *args], capture_output=True, text=True,
+                           encoding="utf-8", timeout=300)
+        return p.returncode, p.stdout, p.stderr
+
+    def test_parts_run_each_case_of_a_group_once(self):
+        whole = re.findall(r"^PASS (\S+)", self.harness(self.text, "--only", "LV")[1], re.M)
+        self.assertGreater(len(whole), 2)
+        ran = []
+        for k in range(1, 5):
+            _, out, _ = self.harness(self.text, "--part", f"{k}/4", "--only", "LV")
+            ran += re.findall(r"^PASS (\S+)", out, re.M)
+        self.assertEqual(ran, whole)
+
+    def test_a_group_in_no_part_or_in_two_fails(self):
+        self.assertEqual(len(re.findall(r"\bLV\b", self.text[:self.text.index("const partOf")])), 1)
+        head, tail = self.text.split("const partOf", 1)
+        for doctored, says in ((re.sub(r" LV\b", "", head), "FAIL LV01 is in no part of CASE_PARTS"),
+                               (re.sub(r" LV\b", " LV:1-1 LV:3", head), "FAIL LV02 is in no part of CASE_PARTS"),
+                               (re.sub(r" LV\b", " LV", head).replace("const CASE_PARTS = [\n  '", "const CASE_PARTS = [\n  'LV "),
+                                "FAIL LV01 is in parts 1 and ")):
+            code, out, err = self.harness(doctored + "const partOf" + tail, "--part", "1/4", "--only", "LV")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn(says, out)
+
+    def test_a_part_that_is_not_there_is_a_usage_error(self):
+        for part in ("0/4", "5/4", "1/3", "x"):
+            self.assertEqual(self.harness(self.text, "--part", part)[0], 2, part)
 
 
 if __name__ == "__main__":
