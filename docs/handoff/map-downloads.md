@@ -12,6 +12,7 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 - The letter to the public tile host was never sent, so bulk download from its planet file stays out of the design until it answers.
 - ADR 0089 is accepted: the owner's full review, research and critic are done (three looks, 31 objections answered). No code is being changed.
 - The owner's answers, 2026-12-22 (multiple choice): build it in two waves; an imported trail file outranks a newer public map of equal detail until "Update from ..." is tapped (ADR 0089 item 5 as written); and, asked where following an aircraft goes: "We'll delay everything else (except bug fixes) until after the map waves."
+- The owner, 2026-12-22: "Don't worry about usage for this week." So usage does not hold wave 61 back until the weekly reset (2026-12-24 21:00 Denver); the PC's limit of two heavy lanes still does. No grant file is written: the meter read 59, the hold is 97. If it is reached before the reset, these words are the grant's reason, for the 7-day meter until that time.
 
 ## Next
 
