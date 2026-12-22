@@ -17,7 +17,7 @@ import io.github.jasondorjeshort.dystopo.gnss.GnssCases
  *   `ms`, `stepDeg`, `eyeHeightM`, `groundM`, `highestDeg`, `highestBearingDeg`, `highestDistanceM`, `angleDeg`: one per
  *   degree from true north) or null with `horizonReason`, `orientation`, `headingDeg`, `check` (`state`, `seconds`,
  *   `elapsedS`, `secondsLeft`, `last` with `verdict`, `headline`, `advice`, `figures`, or `stopped`), `lastReset`. No position.
- * - `POST /gnss?case=open|weak|fault|indoors|ridge`: a synthetic status ([GnssCases]) in place of the phone's (`ridge`
+ * - `POST /gnss?case=open|weak|fault|indoors|ridge|unheard`: a synthetic status ([GnssCases]; T535 `unheard`: thirty listed, none heard) in place of the phone's (`ridge`
  *   waits up to `wait` ms, default 30000, for the terrain horizon at the phone's position and puts its weak satellites
  *   behind it); `POST /gnss?clear=1` returns to the phone's own. Answers `GET /gnss`; 400 for an unknown case.
  * - `POST /gnss/ui?open=1|0`: opens or closes the GPS view, as the settings row and Close do; answers `GET /gnss`.

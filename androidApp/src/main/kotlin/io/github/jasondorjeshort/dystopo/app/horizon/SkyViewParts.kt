@@ -45,6 +45,7 @@ import io.github.jasondorjeshort.dystopo.app.gnss.Mark
 import io.github.jasondorjeshort.dystopo.app.gnss.MarkIcon
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.dem.PeakView
+import io.github.jasondorjeshort.dystopo.horizon.HorizonFlights
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayer
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
 import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
@@ -63,9 +64,11 @@ private fun movedEdge(night: Boolean): Color = if (night) Color(0xFFE6A84E) else
 
 /**
  * T317: where the view stands, always shown: "Your location" beside a dot in the link colour at the fix; at a chosen point
- * the line ("At Mount Rainier, 7.6 km NNW of you", "12 km SSE of you") bold on an amber band with "Back to here", so a moved
- * view is never read as the phone's own. A point within 50 m of the fix reads "Your location" but keeps "Back to here".
- * T325: [place] is `HorizonPlace.line` for the view's point; [showBack] whether the view stands at a chosen point.
+ * the line bold on an amber band with "Back to here", so a moved view is never read as the phone's own. A point within 50 m
+ * of the fix reads "Your location" but keeps "Back to here". T531 (ADR 0085's specification section 4, "No 'of you', coarse
+ * place"): the line at a chosen point names the place, the height when not the ground and the flights' time, never a
+ * distance or direction from the phone ("At Mont Blanc · Flights as of 14:05 UTC-8", "Near Aiguille du Goûter", "45.84,
+ * 6.84 · Height unknown"). T325: [place] is `ViewLocationHolder.line` for the view; [showBack] whether it stands at a chosen point.
  */
 @Composable
 fun PlaceRow(place: PlaceLine, showBack: Boolean, pal: GnssPalette, night: Boolean) {
@@ -210,9 +213,11 @@ fun pickedFlight(): AircraftNow? = HorizonUi.selectedFlight?.let { hex -> Aircra
 
 /**
  * T312: T311's flight card for [a], hosted by the sky view (the view is drawn above the map, so the map's card would open
- * underneath); its Close lets the pick go. T325: [modifier] places it (the host knows where its plot and pane are).
+ * underneath); its Close lets the pick go. T325: [modifier] places it (the host knows where its plot and pane are). T531
+ * (ADR 0085 rule 7): its distance, direction and angle are from [eye], the one the view's flights are placed from (null, the
+ * layer off: the resolved view location's), never from the phone.
  */
 @Composable
-fun FlightCardHost(a: AircraftNow, modifier: Modifier) {
-    FlightCard(a, { HorizonUi.selectedFlight = null }, modifier.testTag("horizonFlightCard"))
+fun FlightCardHost(a: AircraftNow, modifier: Modifier, eye: HorizonFlights.Eye?) {
+    FlightCard(HorizonFlights.seenFrom(a, eye ?: HorizonData.eyeOf(ViewLocationHolder.resolve())), { HorizonUi.selectedFlight = null }, modifier.testTag("horizonFlightCard"))
 }

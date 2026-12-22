@@ -6,6 +6,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-21
 
+- T531: P1b: the model and flights at a chosen point, the place line, `/viewlocation` (with the rename)
+- T535: The sky plot says when no satellite is heard (idea 2026-12-02)
 - T530: P1a: the feed-neutral request rule, time and distance, the holds and the header budget (with the chore)
 - T558: A hung emulator boot is caught in minutes and recovered (finding 2026-12-21) [owner, 2026-12-21]
 - T537: A long press on the readout bar does nothing (idea 2026-12-03)

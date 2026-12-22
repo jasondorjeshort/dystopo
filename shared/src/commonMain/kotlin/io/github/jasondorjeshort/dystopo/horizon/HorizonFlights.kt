@@ -74,7 +74,9 @@ data class SkyFlight(
  * labels and the list's order (closest first, as the Peaks list).
  *
  * **Observer:** with a profile, its point and `groundM + observerHeightM` (the height the profile's angles were swept from,
- * so the hiding test compares like with like); without one, the phone's fix.
+ * so the hiding test compares like with like); without one, the phone's fix. T531 (ADR 0085's specification section 1):
+ * the app passes the resolved view location's eye always (`ViewFix.eyeM`, the profile's ground plus eye height, or the
+ * altitude aloft; sea level plus eye height where no ground is held), never the phone's fix away from it.
  *
  * **Hidden** ([hiddenByTerrain]): below the terrain's angle at the aircraft's bearing **and** farther than the ridge that
  * makes that angle (`HorizonProfile.distanceAt`): a helicopter below the ridge line but nearer than the ridge is in sight.
@@ -178,6 +180,19 @@ object HorizonFlights {
                 pts.firstOrNull()?.let { (nowMs - it.atMs) / 1000.0 } ?: 0.0,
             )
         }.sortedWith(compareBy<SkyFlight> { it.distanceM }.thenBy { it.hex })
+    }
+
+    /**
+     * T531 (ADR 0085 rule 7): [a] with its distance, bearing and angle measured from [eye] as [of] measures them, for a sky
+     * view's card: the tracker's own are from the phone, which a view standing at a chosen point is not. No [eye]: as given.
+     */
+    fun seenFrom(a: AircraftNow, eye: Eye?): AircraftNow {
+        eye ?: return a
+        val d = AircraftGeo.distanceM(eye.lat, eye.lon, a.lat, a.lon)
+        return a.copy(
+            distanceM = d, bearingDeg = AircraftGeo.bearingDeg(eye.lat, eye.lon, a.lat, a.lon),
+            elevationDeg = a.altitudeM?.let { AircraftGeo.elevationAngleDeg(d, eye.heightM, it) },
+        )
     }
 
     /** On the ground (the feed's word or the altitude's kind): left out of the layer and the list (the owner, 2026-11-20). */

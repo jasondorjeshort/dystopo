@@ -751,8 +751,10 @@ object HorizonData {
     }
 
     /**
-     * The Flights layer now: [list] the poller's aircraft on the plot ([HorizonFlights.of] from the profile's eye, the
-     * phone's fix without one; closest first), [state] and [message] the feed's, [total] the aircraft the poller holds,
+     * The Flights layer now: [list] the poller's aircraft on the plot ([HorizonFlights.of]; closest first). T531 (ADR 0085's
+     * specification section 1): the eye is the resolved view location's always ([ViewLocationHolder.resolve] with the fix
+     * [fix], looking down [down], the ground [h]'s profile stands on), never the phone's fix: with no ground held, sea level
+     * plus eye height (the place line says the height is unknown). The profile still tests the hiding. [state] and [message] the feed's, [total] the aircraft the poller holds,
      * [onGround] and [unplaced] those left out (on the ground; no altitude), [credit] the line the view carries.
      */
     class Flights(
@@ -760,18 +762,23 @@ object HorizonData {
         val range: SkyRange, val credit: String, val atMs: Long, val owners: Set<String>,
         /** T499: the view looks down: [list] holds the aircraft below the level, Overhead mirrored (`HorizonFlights.of`). */
         val down: Boolean = false,
+        /** T531: the eye [list] is placed from, for the picked flight's card (`HorizonFlights.seenFrom`). */
+        val eye: HorizonFlights.Eye? = null,
     )
 
-    fun flightsFor(h: Gnss.HorizonState?, pos: android.location.Location?, range: SkyRange, now: Long = System.currentTimeMillis(), down: Boolean = false): Flights {
+    fun flightsFor(h: Gnss.HorizonState?, fix: android.location.Location?, range: SkyRange, now: Long = System.currentTimeMillis(), down: Boolean = false): Flights {
         val v = AircraftPoller.view.value
         val profile = h?.profile
-        val eye = profile?.let { HorizonFlights.Eye.of(it) } ?: pos?.let { HorizonFlights.Eye(it.latitude, it.longitude, if (it.hasAltitude()) it.altitude else 0.0) }
+        val eye = eyeOf(ViewLocationHolder.resolve(fix, down, profile?.groundM))
         val list = HorizonFlights.of(v.aircraft, eye, profile, range, now, down, h?.terrain?.takeIf { down }) // T499: below the level, tested on the sweep's terrain
         return Flights(
             list, v.state, v.message, v.aircraft.size, v.aircraft.count { HorizonFlights.onGround(it) }, HorizonFlights.unplaced(v.aircraft),
-            range, AircraftPoller.credit, v.atMs, v.owners, down,
+            range, AircraftPoller.credit, v.atMs, v.owners, down, eye,
         )
     }
+
+    /** T531: the sky layers' eye at the view location [vf] (its place and [io.github.jasondorjeshort.dystopo.horizon.ViewFix.eyeM]), or null without one. */
+    fun eyeOf(vf: io.github.jasondorjeshort.dystopo.horizon.ViewFix?): HorizonFlights.Eye? = vf?.let { HorizonFlights.Eye(it.lat, it.lon, it.eyeM) }
 
     /** The row's altitude in the user's units, with the flight level (T311's formatter). */
     fun altitudeText(f: SkyFlight, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): String =

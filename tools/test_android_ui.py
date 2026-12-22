@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-water")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -1784,8 +1784,9 @@ assert ui.peak_names_chosen([dict(n, selected=True) for n in _nodes]) is None
 print("test_android_ui (T515): ok")
 # end T515
 
-# T547: the sky-water step last in the sky half (it cold-starts the debug build); its check of the views' water.
-assert ui.feature_half("sky")[-1] == "sky-water" and "sky-water" in ui.REBOOT_BEFORE_STEPS and "sky-water" not in ui.feature_half("map")
+# T547: the sky-water step in the sky half, before T535's gnss (it cold-starts the debug build); its check of the views' water.
+assert ui.feature_half("sky")[-2] == "sky-water" and "sky-water" in ui.REBOOT_BEFORE_STEPS and "sky-water" not in ui.feature_half("map")
+assert ui.feature_half("sky")[-1] == "gnss" and "gnss" in ui.REBOOT_BEFORE_STEPS and "gnss" not in ui.feature_half("map")  # T535
 _w = [{"label": "a", "want": "drawn", "water": {"spans": 12, "drawn": 4}}, {"label": "b", "want": "off", "water": {"reason": "off", "drawn": 0}}]
 assert ui.sky_water_faults(_w) == []
 _f = ui.sky_water_faults([dict(_w[0], water={"spans": 3, "drawn": 0}), dict(_w[1], water={"reason": None, "drawn": 2})])
@@ -1793,6 +1794,20 @@ assert len(_f) == 2 and "drawn 0" in _f[0] and "reason None" in _f[1], _f
 assert ui.sky_water_value("night", False) == "off" and ui.sky_water_value("horizonSun", True) == "1" and ui.sky_water_value("viewRange", 30) == 30
 print("test_android_ui (T547): ok")
 # end T547
+
+# T531: the view-location step in the sky half before sky-water (it cold-starts the debug build); its check of a view at a
+# chosen point: Satellites off with their reason, Flights on and polled at the place, the line the place alone.
+assert "view-location" in ui.feature_half("sky") and "view-location" in ui.REBOOT_BEFORE_STEPS and "view-location" not in ui.feature_half("map")
+assert ui.feature_half("sky").index("view-location") == ui.feature_half("sky").index("sky-water") - 1
+_vl = {"source": {"kind": "at"}, "layersOff": {"satellites": ui.VL_REASON}, "fix": {"lat": 46.8529, "lon": -121.7604},
+       "flights": {"centre": {"lat": 46.9, "lon": -121.8, "radiusNm": 100}, "owners": ["horizon"]}}
+assert ui.view_location_faults(_vl, "At Columbia Crest · Flights as of 14:05 UTC-8") == []
+assert ui.view_location_faults(_vl, "46.85, -121.76", want_as_of=False) == []
+_f = ui.view_location_faults(dict(_vl, layersOff={"satellites": ui.VL_REASON, "flights": "x"}, flights={"centre": {"lat": 46.0, "lon": -121.0}, "owners": []}), "7.6 km NNW of you")
+assert len(_f) == 5 and "flights off" in _f[0] and "centre" in _f[1] and "does not ask" in _f[2] and "place alone" in _f[3] and "Flights as of" in _f[4], _f
+assert ui.view_location_faults(None, None) == ["no GET /viewlocation answer"]
+print("test_android_ui (T531): ok")
+# end T531
 
 # T560: --feature-steps refuses a name outside the chosen half (exit 2, naming it) before it asks for a device; a good list
 # passes on to that question. Every step is known in its own half and in "all".

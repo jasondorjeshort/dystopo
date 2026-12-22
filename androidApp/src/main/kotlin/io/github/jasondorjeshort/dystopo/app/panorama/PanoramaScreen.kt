@@ -190,14 +190,14 @@ fun PanoramaScreen() {
     val sensor = io.github.jasondorjeshort.dystopo.app.controls.Heading.attitudeAvailable
     val follow = PanoramaSteering.follows(AppSettings.panoramaSteering, sensor)
     val clock = SkyViewEffects(
-        SkyViewHolds(compass = !follow, satellites = layers.satellites, flightsAt = fix?.takeIf { layers.flights }?.let { it.latitude to it.longitude }, skyRange = skyRange), night,
+        SkyViewHolds(compass = !follow, satellites = layers.satellites, flightsAt = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.centre(fix)?.takeIf { layers.flights }, skyRange = skyRange), night,
         back = { if (PanoramaUi.layersOpen) { PanoramaUi.layersOpen = false; true } else PanoramaUi.apply(PanoramaTargets.Back) },
     )
     FollowEffects(follow, clock.started)
     PanoramaOrientation.Hold() // T426: wide when held sideways while the Panorama is up, whatever the rotation lock
     @Suppress("UNUSED_VARIABLE") val tick = clock.tick // read so the view redraws on the clock's tick
     val pos = HorizonPlace.source(point, fix?.latitude, fix?.longitude)
-    val place = HorizonPlace.line(point, fix?.latitude, fix?.longitude, units, io.github.jasondorjeshort.dystopo.app.Position.note()) // T429: a coarse or old fix says so
+    val place = io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.line(fix, units, io.github.jasondorjeshort.dystopo.app.Position.note(), layers.flights, HorizonData.radiusNm(skyRange)) // T429; T531: the place line at a chosen point
     val rangeM = AppSettings.viewRangeKm * 1000.0
     val density = LocalDensity.current
     // T331 (choice (h)): the weak-compass line while the compass reads weak in Follow.
@@ -219,6 +219,7 @@ fun PanoramaScreen() {
             val steps = PanoramaSweep.steps(aim?.fovDeg ?: io.github.jasondorjeshort.dystopo.horizon.PanoramaAim.OPENING_FOV_DEG, wPx)
             val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point)) } // T469: the summit rule at a chosen point
             val h = work?.state
+            h?.profile?.let { io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.noteGround(it.lat, it.lon, it.groundM) } // T531: the ground the view location stands on, also when the Horizon view never opened
             val peaks = if (layers.peaks) work?.peaks else null
             val towns = if (layers.towns) work?.peaks else null // T419: read with the peaks, drawn by its own toggle
             val selected = HorizonUi.selected
@@ -333,7 +334,7 @@ fun PanoramaScreen() {
                 val top = with(density) { (free?.top ?: 0.0).toFloat().toDp() }
                 val bandH = with(density) { ((free?.let { it.bottom - it.top } ?: hPx)).toFloat().toDp() }
                 Box(Modifier.offset(y = top).size(plotW, bandH)) {
-                    FlightCardHost(a, Modifier.align(Alignment.BottomCenter).widthIn(max = 480.dp).fillMaxWidth().heightIn(max = bandH).padding(horizontal = 8.dp))
+                    FlightCardHost(a, Modifier.align(Alignment.BottomCenter).widthIn(max = 480.dp).fillMaxWidth().heightIn(max = bandH).padding(horizontal = 8.dp), flights?.eye)
                 }
             }
             // T351: the layers' panel over the lens while open.
