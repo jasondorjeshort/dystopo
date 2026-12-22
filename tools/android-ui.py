@@ -9800,6 +9800,7 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
         rep["phase"] = ((cur or {}).get("ui") or {}).get("phase")
         rep["message"] = ((cur or {}).get("ui") or {}).get("message")
         r["route"] = {"asked": asked, "built": w["last"], "after": rep}
+        time.sleep(6)  # the card is published before the line is drawn and the camera fitted (seconds on a busy PC)
         r["replannedFrame"] = dev.screencap("t559-replanned")[0]
         if not asked.get("layers") or all(x == "area" for x in asked["layers"]):
             errors.append(f"(T559 b) the route asked mid-build was not answered on discs past its wait (the scenario did not happen): {asked}")
