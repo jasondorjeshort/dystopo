@@ -86,7 +86,9 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  *
  * T539, a busy airport: the labels are a layer of their own ([LABELS]) under the map's place names ([belowPlaceNames]).
  * MapLibre places the topmost symbol layer first, so a label that would touch a name is left out, not the name; only the
- * selected flight's label stays with the silhouettes on top. The position puck is raised over the layer's marks when they
+ * selected flight's label, and a picked one's with an emergency, stays with the silhouettes on top. Between the names and the labels, [ROOM] draws nothing but
+ * keeps each silhouette's place, so no label runs under a plane; a label takes the first free side of its own (below,
+ * above, right, left), else it is left out. The position puck is raised over the layer's marks when they
  * are added ([io.github.jasondorjeshort.dystopo.app.MapController.raisePuck]).
  *
  * T314: which flights get which route lines is [RouteLines.plan]'s (pure, in shared); this layer only draws its output.
@@ -122,6 +124,8 @@ object AircraftLayer {
     const val ROUTE = "dystopo-aircraft-route"
     const val PLANES = "dystopo-aircraft-planes"
     const val LABELS = "dystopo-aircraft-labels" // T539
+    const val ROOM = "dystopo-aircraft-room" // T539
+    private const val ROOM_IMAGE = "dystopo-aircraft-room-box"
     const val RING = "dystopo-aircraft-emergency"
     const val RING_OUTER = "dystopo-aircraft-emergency-outer"
     const val ESTIMATED = "dystopo-aircraft-estimated" // T314
@@ -296,6 +300,10 @@ object AircraftLayer {
                 style.addImage(icon(k, "-selected"), silhouette(k, d, 34f, 0xFFD9480F.toInt(), 0xFFFFFFFF.toInt(), filled = true))
             }
         }
+        if (style.getImage(ROOM_IMAGE) == null) { // T539: clear, 20 dp: a silhouette's place, less than its 26 dp so its own label fits
+            val s = (20 * DystopoApp.instance.resources.displayMetrics.density).toInt()
+            style.addImage(ROOM_IMAGE, Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888))
+        }
         if (style.getSource(FAINT_SOURCE) == null) {
             // T314: the faint route lines of the other flights, under everything else of the layer.
             style.addSource(GeoJsonSource(FAINT_SOURCE, FeatureCollection.fromFeatures(emptyList())))
@@ -343,13 +351,23 @@ object AircraftLayer {
                 PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.symbolSortKey(Expression.get("sort")),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP), PropertyFactory.textOffset(arrayOf(0f, 1.3f)),
                 PropertyFactory.textOptional(true), *labelText("label"),
             ))
             // T539: the other flights' labels, placed after the map's names and in rank order (the lowest key first).
             val labels = SymbolLayer(LABELS, SOURCE).withFilter(Expression.all(kind("plane"), Expression.has("rank")))
-                .withProperties(PropertyFactory.symbolSortKey(Expression.get("rank")), *labelText("name"))
+                .withProperties(
+                    PropertyFactory.symbolSortKey(Expression.get("rank")),
+                    PropertyFactory.textVariableAnchor(arrayOf(Property.TEXT_ANCHOR_TOP, Property.TEXT_ANCHOR_BOTTOM, Property.TEXT_ANCHOR_LEFT, Property.TEXT_ANCHOR_RIGHT)),
+                    PropertyFactory.textRadialOffset(1.3f), PropertyFactory.textJustify(Property.TEXT_JUSTIFY_AUTO),
+                    *labelText("name"),
+                )
             val names = belowPlaceNames(style)
             if (names != null) style.addLayerBelow(labels, names) else style.addLayerBelow(labels, PLANES)
+            style.addLayerAbove(SymbolLayer(ROOM, SOURCE).withFilter(kind("plane")).withProperties(
+                PropertyFactory.iconImage(ROOM_IMAGE), PropertyFactory.iconPadding(0f),
+                PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(false),
+            ), LABELS)
             DystopoApp.instance.map.raisePuck(style)
         }
         installedOnStyle = true
@@ -363,7 +381,6 @@ object AircraftLayer {
         PropertyFactory.textFont(arrayOf(MapLibreStyle.FONT_MEDIUM)),
         PropertyFactory.textSize(12f), PropertyFactory.textColor("#1d2a3a"),
         PropertyFactory.textHaloColor("#ffffff"), PropertyFactory.textHaloWidth(1.6f),
-        PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP), PropertyFactory.textOffset(arrayOf(0f, 1.3f)),
     )
 
     /** T539: the style's lowest layer of names (contour figures aside), which the flight labels go under; null when it has none. */
@@ -516,8 +533,10 @@ object AircraftLayer {
                 addStringProperty("icon", icon(a.report.kind, if (isSel) "-selected" else if (a.stale) "-hollow" else ""))
                 addNumberProperty("rot", if (a.report.kind == AircraftKind.BALLOON) 0.0 else a.report.trackDeg ?: 0.0)
                 addNumberProperty("sort", if (isSel) 3 else if (a.report.emergency != null) 2 else if (a.stale) 0 else 1)
-                addStringProperty("label", if (isSel) a.label else "")
-                if (!isSel) rank[a.hex]?.let { addStringProperty("name", a.label); addNumberProperty("rank", it) } // T539
+                // T539: the selected one's and an emergency's label stay on top (the ring would cover the latter); the others yield.
+                val top = isSel || a.report.emergency != null && a.hex in rank
+                addStringProperty("label", if (top) a.label else "")
+                if (!top) rank[a.hex]?.let { addStringProperty("name", a.label); addNumberProperty("rank", it) } // T539
             }
             if (a.report.emergency != null) fs += Feature.fromGeometry(Point.fromLngLat(a.lon, a.lat)).apply {
                 addStringProperty("kind", "emergency"); addStringProperty("hex", a.hex)
