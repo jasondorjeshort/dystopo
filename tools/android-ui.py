@@ -3674,8 +3674,8 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
-FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "panorama-height", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
 FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
@@ -3684,7 +3684,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4019,6 +4019,7 @@ def part_features(args):
                      ("nav-landscape", lambda: nav_landscape_step(dev, args)),  # T518: the routes half
                      ("nav-reroute", lambda: nav_reroute_step(dev, args)),  # T519: the routes half
                      ("summit-log", lambda: summit_log_step(dev, args)),  # T507: the routes half
+                     ("view-height", lambda: view_height_step(dev, args)),  # T533: the sky half, before panorama-height
                      ("panorama-height", lambda: panorama_height_step(dev, args)),  # T532: the sky half, before view-location
                      ("view-location", lambda: view_location_step(dev, args)),  # T531: the sky half, before sky-water
                      ("sky-water", lambda: sky_water_step(dev, args)),  # T547: the sky half
@@ -15062,6 +15063,309 @@ def panorama_height_step(dev, args):
             dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
     return {"ok": not errors, "png": frames.get("whole"), "frames": frames, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T532
+
+
+# T533
+# --- features-sky: the height control in the Horizon view and the Panorama (ADR 0085 stage 2, its specification section 2) ---
+# Public places only: Paradise and the summit (VL_FIX, VL_POINT), T546's pond (SKY_WATER_POND), Everest (areas.json).
+VH_ENTRIES = {"ground": "Ground", "agl": "Above ground", "msl": "Above sea level", "air": "In the air"}  # HorizonText.heightEntry
+VH_NO_MAP = (27.9881, 86.925)  # Everest: outside the emulator's packs, and no other step reads a map online there (a read is kept, and then drawn aloft)
+VH_IN_BAND = (3000, 3025)  # m above the sea over Paradise: 25 m apart, inside the fix's band (LookDown.sameHeight: 70 m at 1,400 m up)
+VH_REFUSED = re.compile(r"^That is not a height\. Type a height such as .+FL350\.")
+VH_SUN = re.compile(r"^Now in view, [\d.]+° below the level, toward [NESW]{1,3}\.$")
+
+
+def view_height_faults(nodes, vl, entry, line=None):
+    """T533, pure (test_android_ui.py): the faults of the height control in the semantics `nodes` against GET /viewlocation
+    `vl`: its four entries drawn, only `entry` filled, the route on the same entry, the line under it matching `line` (a
+    compiled pattern; None: not read)."""
+    f = []
+    for k, label in VH_ENTRIES.items():
+        n = tagged(nodes, f"viewHeight.{k}")
+        if n is None:
+            f.append(f"no {label!r} entry")
+        elif bool(n.get("selected")) != (k == entry):
+            f.append(f"{label!r} is {'filled' if n.get('selected') else 'not filled'} at {entry}")
+    got = ((vl or {}).get("height") or {}).get("entry")
+    if got != entry:
+        f.append(f"GET /viewlocation is at {got!r}, not {entry!r}")
+    if line is not None:
+        t = node_text(tagged(nodes, "viewHeightLine"))
+        if not t or not line.search(t):
+            f.append(f"the line under the control reads {t!r}")
+    return f
+
+
+def node_text(n):
+    """T533, pure: a semantics node's text (`text` a string or a list), or None."""
+    t = (n or {}).get("text")
+    return " ".join(t) if isinstance(t, list) else t
+
+
+def view_height_step(dev, args):
+    """T533 (ADR 0085 stage 2), on the debug build beside the release one, the control driven by taps and typing. At Mount
+    Rainier's summit in the Horizon view: Ground filled (`view-height-ground`); "In the air" tapped (`view-height-air`: 3,000 m
+    above the ground, swept there); `FL350` typed under Above sea level (`view-height-level`: "About" on the place line);
+    `high` typed (`view-height-refused`: the line names the forms, the height as it was). Over Paradise, two heights typed 25 m apart
+    (VH_IN_BAND) keep two horizons: each swept at its own altitude, the first back with no new sweep. The Panorama's Layers panel has the
+    same height (`view-height-panorama`), and GET /agree one height over the views. The sun between the level and the
+    land's edge from 10,000 m reads "Now in view, ..." (`view-height-sun`, `sunAt` after the flat sunset). 3,000 m above a pond the water of
+    the offline map is drawn in both views (`view-height-water-horizon`, `-panorama`); at 12,000 m over Everest, no map there, the
+    line under the Water button says why (`view-height-no-water`). Last the control at font 2.0 in both views
+    (`view-height-font2`, `view-height-font2-panorama`). Flight tracking is off meanwhile. Always after: the font, the settings and the
+    tracking back, the place let go."""
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the views through debug routes")
+    was_running = debug.app_pid(debug.adb_path(), args.serial, pkg) is not None
+    dev.adb("emu", "geo", "fix", str(VL_FIX[1]), str(VL_FIX[0]), "1629", check_ok=False)
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={VL_FIX[0]}&lon={VL_FIX[1]}&z=13'", "-n", debug.activity(pkg), timeout=60)
+    port = args.port or _free_port()
+    srv = DebugServer(port, args.serial)
+    errors, frames, out = [], {}, {}
+    before, layers, tracking = {}, {}, False
+    font = dev.shell("settings", "get", "system", "font_scale", check_ok=False).strip()
+
+    def vl():
+        return srv.call("GET", "/viewlocation")[1] or {}
+
+    def clear():
+        """Closes another app's "isn't responding" dialog, which covers the view (Messages after a boot)."""
+        try:
+            if dev.close_other_anr(dev.nodes()):
+                time.sleep(1)
+        except Exception:  # no dump on a busy guest: the step's own checks say what is wrong
+            pass
+
+    def frame(name):
+        clear()
+        return dev.screencap(f"view-height-{name}")[0]
+
+    def tap(tag):
+        clear()
+        if not tap_tag_visible(dev, srv, tag):
+            raise RuntimeError(f"no {tag} to tap")
+        time.sleep(0.8)
+
+    def type_height(entry, text):
+        """The entry's field opened, `text` typed over what it holds, Set tapped."""
+        if not tagged(sem_nodes(srv)[0], f"viewHeight.{entry}").get("selected"):
+            tap(f"viewHeight.{entry}")
+        tap("viewHeightField")
+        dev.shell("input", "keyevent", "KEYCODE_MOVE_END")
+        dev.shell("input", "keyevent", *(["KEYCODE_DEL"] * 20))
+        type_text(dev, text.replace(" ", "%s"))
+        tap("viewHeightSet")
+
+    def until(entry, value=None, seconds=20):
+        """GET /viewlocation once the height stands under `entry` (at `value` m)."""
+        deadline = time.time() + seconds
+        while True:
+            v = vl()
+            h = v.get("height") or {}
+            if (h.get("entry") == entry and (value is None or abs((h.get("valueM") or -1e9) - value) < 0.5)) or time.time() > deadline:
+                return v
+            time.sleep(0.3)
+
+    def show(tag, tries=8):
+        """Scrolls the pane until the node tagged `tag` is wholly on screen."""
+        for _ in range(tries):
+            ns, scr = sem_nodes(srv)
+            n = tagged(ns, tag)
+            b = (n or {}).get("boundsPx") or [0, 0, 0, 0]
+            if n is None or (b[1] >= scr[1] * 0.05 and b[3] <= scr[1] * 0.93):
+                return ns
+            dev.shell("input", "swipe", str(scr[0] // 2), str(scr[1] * 8 // 10), str(scr[0] // 2), str(scr[1] * 65 // 100), "400")
+            time.sleep(0.8)
+        return sem_nodes(srv)[0]
+
+    def check(label, entry, line=None):
+        ns = show("viewHeightLine")
+        v = vl()
+        errors.extend(f"{label}: {x}" for x in view_height_faults(ns, v, entry, line))
+        out[label] = {"height": v.get("height"), "placeLine": v.get("placeLine"), "line": node_text(tagged(ns, "viewHeightLine"))}
+        return v
+
+    def water(view, want_reason=None, seconds=240):
+        """GET /<view> `water` once it has landed at the height."""
+        deadline = time.time() + seconds
+        while True:
+            j = _get_again(srv, f"/{view}?wait=180000", timeout=300)[1] or {}
+            w = j.get("water") or {}
+            if ((w.get("spans") or 0) > 0 and (w.get("drawn") or 0) > 0 and want_reason is None) or (want_reason and w.get("reason") == want_reason) or time.time() > deadline:
+                time.sleep(1)
+                return j
+            time.sleep(1)
+
+    try:
+        time.sleep(3)
+        st = settings_now(srv)
+        _, h0 = srv.call("GET", "/horizon")
+        layers, tracking = (h0 or {}).get("layers") or {}, bool((h0 or {}).get("flightTracking"))
+        pins = {k: v for k, v in SKY_WATER_PINS.items() if k not in ("horizonSun", "horizonSatellites")}
+        before = {k: st.get(k) for k in pins}
+        srv.call("POST", "/settings?" + "&".join(f"{k}={v}" for k, v in {**pins, "aircraft": "0"}.items()))
+        srv.call("POST", f"/location?lat={VL_FIX[0]:.6f}&lon={VL_FIX[1]:.6f}&accuracy=8")
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        srv.call("GET", "/horizon?wait=120000", timeout=180)
+        time.sleep(1)
+        # 1. The control at the chosen point, on the ground.
+        check("ground", "ground")
+        frames["ground"] = frame("ground")
+        # 2. In the air: 3,000 m above the ground at one tap.
+        tap("viewHeight.air")
+        v = until("air", 3000)
+        alt = round(((v.get("fix") or {}).get("altM")) or 0)
+        out["airSweep"], bad = await_height_sweep(srv, alt)
+        errors.extend(bad)
+        time.sleep(1)
+        check("air", "air", re.compile(r"^That is \d+ (m|ft) above sea level here\.$"))
+        frames["air"] = frame("air")
+        # 3. A flight level typed.
+        type_height("msl", "FL350")
+        until("msl", 10668)
+        out["levelSweep"], bad = await_height_sweep(srv, 10668)
+        errors.extend(bad)
+        time.sleep(1)
+        v = check("level", "msl", re.compile(r"^FL350 is about \d+ (m|ft) above sea level, \d+ (m|ft) above the ground here\.$"))
+        frames["level"] = frame("level")
+        if (v.get("height") or {}).get("flightLevel") != 350 or "About " not in (v.get("placeLine") or ""):
+            errors.append(f"FL350 is not said with About: {v.get('placeLine')!r}")
+        # The map and back: the kept place reopens at the height it was left at.
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        out["reopened"] = {k: (vl().get("height") or {}).get(k) for k in ("entry", "valueM", "flightLevel")}
+        if out["reopened"] != {"entry": "msl", "valueM": 10668, "flightLevel": 350}:
+            errors.append(f"the map and back did not keep FL350: {out['reopened']}")
+        # 4. What is no height changes nothing and names the forms.
+        type_height("msl", "high")
+        time.sleep(1)
+        v = check("refused", "msl", VH_REFUSED)
+        frames["refused"] = frame("refused")
+        if abs(((v.get("height") or {}).get("valueM") or 0) - 10668) > 0.5:
+            errors.append(f"a refused text changed the height: {v.get('height')}")
+        # 5. Two typed heights inside the fix's band keep two horizons.
+        srv.call("POST", "/location?lat=46.70&lon=-121.90&accuracy=8")  # the fix away from Paradise, so the place is a chosen one
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_FIX[0]}&lon={VL_FIX[1]}")
+        sweeps = []
+        for m in (VH_IN_BAND[0], VH_IN_BAND[1], VH_IN_BAND[0]):
+            type_height("msl", f"{m} m")
+            until("msl", m)
+            _, bad = await_height_sweep(srv, m)
+            errors.extend(bad)
+            sweeps.append((srv.call("GET", "/horizon")[1] or {}).get("horizonSweeps"))
+        out["inBand"] = {"heights": list(VH_IN_BAND) + [VH_IN_BAND[0]], "sweeps": sweeps}
+        if None in sweeps or sweeps[1] - sweeps[0] != 1 or sweeps[2] != sweeps[1]:
+            errors.append(f"heights 25 m apart do not keep two horizons: sweeps {sweeps}")
+        # 6. The Panorama's panel: the same height, one in /agree.
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        srv.call("GET", "/panorama?wait=240000", timeout=300)
+        srv.call("POST", "/panorama?layers=1")
+        time.sleep(1.5)
+        check("panorama", "msl", re.compile(r"^That is \d+ (m|ft) above the ground here\.$"))
+        frames["panorama"] = frame("panorama")
+        type_height("agl", "500 m")
+        until("air", 500)
+        srv.call("GET", "/panorama?wait=240000", timeout=300)
+        check("panoramaTyped", "air")
+        a, bad = _agree(srv, *VL_FIX)
+        out["heights"] = {k: r.get("viewHeightM") for k, r in ((a or {}).get("readings") or {}).items() if "viewHeightM" in r}
+        if len(out["heights"]) != 4 or None in out["heights"].values() or max(out["heights"].values()) - min(out["heights"].values()) > 1:
+            errors.append(f"/agree does not have one height: {out['heights']}")
+        srv.call("POST", "/panorama?layers=0")
+        # 7. The sun under the level, over the land's edge, from 10,000 m, looking up.
+        srv.call("POST", "/horizon?sun=1&down=0")
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_FIX[0]}&lon={VL_FIX[1]}&height=msl:10000")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        _, bad = await_height_sweep(srv, 10000)
+        errors.extend(bad)
+        _, h = srv.call("GET", "/horizon")
+        sunset = ((h or {}).get("sun") or {}).get("flatSunsetMs")
+        line = None
+        for m in BELOW_SUN_MIN if sunset else ():
+            srv.call("POST", f"/horizon?peaks=0&towns=0&satellites=0&sunAt={below_sun_at(sunset, m)}")
+            time.sleep(1.5)
+            line = next((node_text(n) for n in sem_nodes(srv)[0] if VH_SUN.match(node_text(n) or "")), None)
+            if line:
+                out["sun"] = {"minutesAfterSunset": m, "line": line}
+                break
+        if not line:
+            errors.append(f"the sun over the land's edge never read as in view (flatSunsetMs {sunset})")
+        srv.call("POST", "/horizon?scroll=4000")
+        time.sleep(1.5)
+        frames["sun"] = frame("sun")
+        out.setdefault("sun", {})["drawn"] = ((srv.call("GET", "/horizon")[1] or {}).get("drawn") or {}).get("sunNowDrawn")
+        if not out["sun"]["drawn"]:
+            errors.append("the sun in view under the level is not drawn")
+        srv.call("POST", "/horizon?sunAt=none&peaks=1&scroll=0")
+        # 8. Water at 3,000 m above a pond, from the offline map, in both views; then where no map is held.
+        srv.call("POST", f"/viewlocation?source=at&lat={SKY_WATER_POND[0]}&lon={SKY_WATER_POND[1]}&radius=0&height=agl:3000")
+        j = water("horizon")
+        out["waterHorizon"] = {k: (j.get("water") or {}).get(k) for k in ("reason", "spans", "drawn")}
+        frames["water-horizon"] = frame("water-horizon")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        b, t, fov = SKY_WATER_POND_AIM
+        srv.call("POST", f"/panorama?bearing={b + 16}&tilt=-30&fov=60")  # the pond clear of the zoom buttons
+        j = water("panorama")
+        out["waterPanorama"] = {k: (j.get("water") or {}).get(k) for k in ("reason", "spans", "drawn")}
+        frames["water-panorama"] = frame("water-panorama")
+        for k in ("waterHorizon", "waterPanorama"):
+            if not (out[k].get("spans") or 0) > 0 or not (out[k].get("drawn") or 0) > 0:
+                errors.append(f"{k} at 3,000 m above the pond: {out[k]}")
+        # Set from the map, and above sea level: over ground not held yet, "above ground" stands at eye height first, where the map is read online.
+        srv.call("POST", "/horizon/switch?to=map", timeout=60)
+        srv.call("POST", f"/viewlocation?source=at&lat={VH_NO_MAP[0]}&lon={VH_NO_MAP[1]}&radius=0&height=msl:12000")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        j = water("horizon", "aloft")
+        ns = show("skyWaterLine")
+        out["noWater"] = {"reason": (j.get("water") or {}).get("reason"), "line": node_text(tagged(ns, "skyWaterLine"))}
+        frames["no-water"] = frame("no-water")
+        if out["noWater"]["reason"] != "aloft" or not (out["noWater"]["line"] or "").startswith("In the air, water comes from downloaded maps only"):
+            errors.append(f"aloft with no map, the water's line: {out['noWater']}")
+        # 9. Font scale 2.0: the control in both views.
+        srv.call("POST", f"/viewlocation?source=at&lat={VL_POINT[0]}&lon={VL_POINT[1]}&typed=FL350")
+        dev.shell("settings", "put", "system", "font_scale", "2.0")
+        time.sleep(4)
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        srv.call("POST", "/horizon?scroll=0")
+        await_height_sweep(srv, 10668)
+        time.sleep(1)
+        check("font2", "msl", re.compile(r"^FL350 is about "))
+        frames["font2"] = frame("font2")
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        srv.call("GET", "/panorama?wait=240000", timeout=300)
+        srv.call("POST", "/panorama?layers=1")
+        time.sleep(1.5)
+        check("font2Panorama", "msl", re.compile(r"^FL350 is about "))
+        frames["font2-panorama"] = frame("font2-panorama")
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        dev.shell("settings", "put", "system", "font_scale", font if re.match(r"^\d", font) else "1.0", check_ok=False)
+        try:
+            srv.call("POST", "/panorama?layers=0")
+            srv.call("POST", "/horizon?sunAt=none&down=auto&scroll=0")
+            srv.call("POST", "/viewlocation?source=here")
+            srv.call("POST", "/location?device=1")
+            srv.call("POST", "/horizon/switch?to=map")
+            srv.call("POST", "/horizon/ui?open=0")
+            on = "&".join(f"{k}={1 if layers[k] else 0}" for k in ("sun", "peaks", "towns", "satellites") if isinstance(layers.get(k), bool))
+            if on:
+                srv.call("POST", f"/horizon?{on}")
+            sets = "&".join(f"{k}={sky_water_value(k, v)}" for k, v in before.items() if v is not None and not isinstance(v, (dict, list)))
+            if sets or tracking:
+                srv.call("POST", f"/settings?{sets}{'&' if sets and tracking else ''}{'aircraft=1' if tracking else ''}")
+        except Exception as e:  # never raised over the result
+            print(f"[ui] view-height cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+    return {"ok": not errors, "png": frames.get("air"), "frames": frames, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T533
 
 
 # T535: the Horizon view's Satellites layer (the GNSS screen), which no other step opened.

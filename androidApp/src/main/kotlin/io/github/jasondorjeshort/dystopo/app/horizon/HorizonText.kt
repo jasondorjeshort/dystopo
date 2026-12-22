@@ -73,15 +73,23 @@ object HorizonText {
     const val SUN_NO_POSITION = "No position yet, so no sun path."
     const val TODAY = "Today"
 
-    /** "Now 23° up toward SSW", "Now below the horizon", "Now behind the terrain, 4° up toward SW". */
-    fun sunNow(altDeg: Double, azDeg: Double, behind: Boolean): String = when {
-        altDeg < -0.5 -> "Now below the horizon."
-        behind -> "Now behind the terrain, ${Math.round(altDeg)}° up toward ${GnssText.compassPoint(azDeg)}."
+    /**
+     * "Now 23° up toward SSW", "Now below the horizon", "Now behind the terrain, 4° up toward SW". T533 (T499's follow-up):
+     * by the drawn horizon at the sun's bearing ([edgeDeg], its angle there; null without one: the level): from a height the
+     * land's edge lies below the level, and the sun between them is in view ("Now in view, 1.2° below the level, toward SW").
+     */
+    fun sunNow(altDeg: Double, azDeg: Double, edgeDeg: Double?): String = when {
+        !sunUp(altDeg, edgeDeg) -> "Now below the horizon."
+        edgeDeg != null && edgeDeg < 0 && altDeg < 0 -> "Now in view, ${angle(-altDeg)}° below the level, toward ${GnssText.compassPoint(azDeg)}."
+        edgeDeg != null && altDeg < edgeDeg -> "Now behind the terrain, ${Math.round(altDeg)}° up toward ${GnssText.compassPoint(azDeg)}."
         else -> "Now ${Math.round(altDeg)}° up toward ${GnssText.compassPoint(azDeg)}."
     }
 
-    /** T327: the sun is up (above the flat horizon, as [sunNow] and the round plot's mark say): its row turns the Panorama. */
-    fun sunUp(altDeg: Double): Boolean = altDeg >= -0.5
+    /**
+     * T327: the sun is up (as [sunNow] and the plots' marks say): its row turns the Panorama. T533: above the drawn horizon
+     * at its bearing ([edgeDeg]) where that lies below the level, else above the level, less half a degree (its upper limb).
+     */
+    fun sunUp(altDeg: Double, edgeDeg: Double? = null): Boolean = altDeg >= minOf(0.0, edgeDeg ?: 0.0) - 0.5
 
     /** T327: a satellite as its edge arrow and target name it ("GPS 12"). */
     fun satelliteName(s: io.github.jasondorjeshort.dystopo.gnss.Satellite): String = "${s.constellation.label} ${s.svid}"
@@ -205,6 +213,57 @@ object HorizonText {
 
     /** T499: looking down with the sun drawn below the level: "The sun is 2.1° below the level, toward SW." */
     fun sunBelowLevel(altDeg: Double, azDeg: Double): String = "The sun is ${angle(-altDeg)}° below the level, toward ${GnssText.compassPoint(azDeg)}."
+
+    // ---- T533: the height control (ADR 0085 stage 2) ----
+
+    /** The control's label, before its entries, and its help's title. */
+    const val HEIGHT = "Height"
+
+    /** The button that sets a typed height. */
+    const val HEIGHT_SET = "Set"
+
+    /** The help's title. */
+    const val HEIGHT_TITLE = "Height of the view"
+
+    /** An entry's label: "Ground", "Above ground", "Above sea level", "In the air". */
+    fun heightEntry(e: io.github.jasondorjeshort.dystopo.horizon.HeightEntry): String = when (e) {
+        io.github.jasondorjeshort.dystopo.horizon.HeightEntry.GROUND -> "Ground"
+        io.github.jasondorjeshort.dystopo.horizon.HeightEntry.ABOVE_GROUND -> "Above ground"
+        io.github.jasondorjeshort.dystopo.horizon.HeightEntry.ABOVE_SEA -> "Above sea level"
+        io.github.jasondorjeshort.dystopo.horizon.HeightEntry.IN_THE_AIR -> "In the air"
+    }
+
+    /** The field's label for screen readers: "Height above sea level". */
+    fun heightField(e: io.github.jasondorjeshort.dystopo.horizon.HeightEntry): String =
+        if (e == io.github.jasondorjeshort.dystopo.horizon.HeightEntry.ABOVE_SEA) "Height above sea level" else "Height above the ground"
+
+    /**
+     * The line under the control: what the height set comes to at the place [f] ([level] when it was typed as a flight level):
+     * "That is 7100 m above sea level here.", "That is 1608 m above the ground here.", "FL350 is about 10668 m above sea level,
+     * 6274 m above the ground here."; a height under the ground says where the view stands; one waiting for the ground says so.
+     * Null on the ground, and with nothing to add.
+     */
+    fun heightLine(f: io.github.jasondorjeshort.dystopo.horizon.ViewFix, level: Int?, units: ContourUnits): String? {
+        val m = { v: Double -> UnitFormat.elevation(v, units) }
+        val h = f.height
+        val alt = f.altM
+        val above = f.groundM?.let { g -> alt?.minus(g) }
+        return when {
+            f.waits -> "The ground's height is not known here yet: the view stands at eye height until it is."
+            h is io.github.jasondorjeshort.dystopo.horizon.Height.AboveSea && f.clamped -> "That is under the ground here: the view stands at eye height, ${m(f.eyeM)} above sea level."
+            alt == null -> null
+            level != null -> "FL${level.toString().padStart(3, '0')} is about ${m(alt)} above sea level" + (above?.let { ", ${m(it)} above the ground here" } ?: "") + "."
+            h is io.github.jasondorjeshort.dystopo.horizon.Height.AboveGround -> "That is ${m(alt)} above sea level here."
+            else -> above?.let { "That is ${m(it)} above the ground here." }
+        }
+    }
+
+    /**
+     * How far the Panorama and the List reach, true at any height ([rangeM] the view range, [aloftM] the reach in the air):
+     * "62.1 mi, your view range (124 mi in the air)".
+     */
+    fun reach(rangeM: Double, aloftM: Double, units: ContourUnits): String =
+        "${UnitFormat.distance(rangeM, units)}, your view range (${UnitFormat.distance(aloftM, units)} in the air)"
 
     /** T424: drawn in the plot's centre when the sweep found no land to draw (the terrain line says why). */
     const val NO_LAND = "No land data here"

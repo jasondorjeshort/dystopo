@@ -153,7 +153,7 @@ _m, _s, _r = ui.feature_half("map"), ui.feature_half("sky"), ui.feature_half("ro
 assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui.feature_half("") == ui.FEATURE_STEPS
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
-assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
+assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
 assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
@@ -1988,6 +1988,17 @@ assert len(ui.panorama_height_faults(dict(_p, water={"reason": "waiting"}, layer
 assert ui.PH_LAND.search("At Columbia Crest · 19685 ft above sea level · Land drawn to 37 mi") and not ui.PH_LAND.search("At Columbia Crest")
 print("test_android_ui (T532): ok")
 # end T532
+
+# T533: the view-height step in the sky half before panorama-height; the check of the height control against its route.
+assert "view-height" in ui.REBOOT_BEFORE_STEPS and ui.feature_half("sky").index("view-height") == ui.feature_half("sky").index("panorama-height") - 1
+_vh = [{"testTag": f"viewHeight.{k}", "selected": k == "air"} for k in ui.VH_ENTRIES] + [{"testTag": "viewHeightLine", "text": ["That is 7392 m above sea level here."]}]
+assert ui.view_height_faults(_vh, {"height": {"entry": "air"}}, "air", ui.re.compile("above sea level here")) == []
+_f = ui.view_height_faults(_vh[1:], {"height": {"entry": "msl"}}, "msl", ui.VH_REFUSED)
+assert len(_f) == 4 and "no 'Ground' entry" in _f[0] and "line under the control" in _f[-1], _f
+assert ui.VH_REFUSED.search("That is not a height. Type a height such as 3000, 3000 m, 9800 ft or FL350. A number alone is in metres.")
+assert ui.VH_SUN.match("Now in view, 1.2° below the level, toward SW.") and not ui.VH_SUN.match("Now below the horizon.")
+print("test_android_ui (T533): ok")
+# end T533
 
 # T541: route-fit on its side: the landed line's box against the card's rectangle.
 _fl = {"landed": {"boxPx": [1002, 131, 1401, 653]}}

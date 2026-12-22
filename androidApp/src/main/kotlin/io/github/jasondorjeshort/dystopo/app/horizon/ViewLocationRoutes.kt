@@ -4,6 +4,9 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.horizon.Height
+import io.github.jasondorjeshort.dystopo.horizon.HeightEntry
+import io.github.jasondorjeshort.dystopo.horizon.TypedHeight
+import io.github.jasondorjeshort.dystopo.horizon.ViewHeightParser
 import io.github.jasondorjeshort.dystopo.horizon.ViewEvent
 import io.github.jasondorjeshort.dystopo.horizon.ViewLocationSource
 import io.github.jasondorjeshort.dystopo.horizon.ViewVia
@@ -25,6 +28,9 @@ import io.github.jasondorjeshort.dystopo.horizon.ViewVia
  *   sets its height. `agl` reads the ground at the place (the held elevation); with none held the height waits
  *   (`height.waits`, the place line "Height unknown"). Answers `GET /viewlocation`. The views do not open: `POST
  *   /horizon/switch` does.
+ * - T533: `POST /viewlocation?typed=<text>[&entry=agl|msl|air]` (default `msl`) is the height control's field: the text parsed
+ *   by `ViewHeightParser` in the unit setting, set as `height=` is, or 400 with `refused`, the line the control shows. `height`
+ *   adds `entry` (`ground|agl|msl|air`, the control's lit entry), `flightLevel` (a typed `FL<nnn>`'s number) and `line` (under the control).
  */
 object ViewLocationRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -40,9 +46,17 @@ object ViewLocationRoutes {
 
     private fun post(app: DystopoApp, r: Request): Response {
         val q = r.query
-        val height = q["height"]?.let { Height.parse(it) ?: return bad("height must be ground, agl:<m> or msl:<m>") }
+        // T533: the control's field, `typed=` under `entry=`.
+        val typed = q["typed"]?.let { t ->
+            val entry = HeightEntry.byKey(q["entry"] ?: HeightEntry.ABOVE_SEA.key)?.takeIf { it != HeightEntry.GROUND } ?: return bad("entry must be agl, msl or air")
+            when (val p = ViewHeightParser.parse(t, entry, io.github.jasondorjeshort.dystopo.app.AppSettings.units)) {
+                is TypedHeight.Ok -> p
+                is TypedHeight.Refused -> return Response.json(mapOf("error" to "not a height", "refused" to p.line), 400)
+            }
+        }
+        val height = typed?.height ?: q["height"]?.let { Height.parse(it) ?: return bad("height must be ground, agl:<m> or msl:<m>") }
         when (q["source"]?.trim()?.lowercase()) {
-            null -> if (height == null) return bad("give source=here|at or height=")
+            null -> if (height == null) return bad("give source=here|at, height= or typed=")
             "here" -> app.map.onMain { ViewLocationHolder.release(ViewEvent.BACK_TO_HERE) }
             "at" -> {
                 val lat = q["lat"]?.toDoubleOrNull()?.takeIf { it in -90.0..90.0 } ?: return bad("at needs lat and lon")
@@ -57,15 +71,9 @@ object ViewLocationRoutes {
             val place = app.map.onMain { (ViewLocationHolder.source as? ViewLocationSource.At)?.point }
                 ?: io.github.jasondorjeshort.dystopo.app.gnss.Gnss.position()?.let { io.github.jasondorjeshort.dystopo.horizon.HorizonPoint(it.latitude, it.longitude) }
                 ?: return bad("no place: no fix to stand a height at")
-            // The ground at the place for an above-ground height (the held elevation, no download); kept for the resolver.
-            val ground = if (height is Height.AboveGround) io.github.jasondorjeshort.dystopo.app.trips.Trips.elevationAt(place.lat, place.lon) else null
-            ground?.let { ViewLocationHolder.noteGround(place.lat, place.lon, it) }
-            val altM = when (height) {
-                Height.Ground, Height.FromSource -> null
-                is Height.AboveSea -> height.m
-                is Height.AboveGround -> ground?.let { it + maxOf(height.m, io.github.jasondorjeshort.dystopo.dem.Horizon.EYE_HEIGHT_M) }
-            }
-            app.map.onMain { ViewLocationHolder.setHeight(height, altM) }
+            // The ground at the place for an above-ground height (the held elevation, no download); T533: the control's own rule.
+            val altM = ViewLocationHolder.altitudeOf(height, place.lat, place.lon)
+            app.map.onMain { ViewLocationHolder.setHeight(height, altM, typed?.flightLevel) }
         }
         Thread.sleep(300) // the views' composition following the change
         return Response.json(app.map.onMain { ViewLocationHolder.json() })
