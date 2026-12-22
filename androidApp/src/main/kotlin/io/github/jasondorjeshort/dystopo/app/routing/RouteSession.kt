@@ -476,7 +476,10 @@ object RouteSession {
      * T559: a plan's answer before anything of the card's changes: the route or the worded failure ([result]), or [notReady] with
      * no network; [line], the card's line; [waits], the builds (id and name) that were still going on where an end lies.
      */
-    private class Answer(val result: RouteResult?, val line: String?, val waits: List<Pair<String, String>> = emptyList(), val notReady: RoutePlanner.NotReady? = null)
+    private class Answer(val result: RouteResult?, val line: String?, val waits: List<Pair<String, String>> = emptyList(), val notReady: RoutePlanner.NotReady? = null) {
+        /** Whether a failure's [line] is a build's ("still being built"), not a reason of its own. */
+        val blamed: Boolean get() = notReady != null || (result as? RouteResult.Failed)?.details?.get("reason") == "area-building"
+    }
 
     /** Plans and words the answer; touches neither the card, the saved route, the line nor the camera. Blocking. */
     private fun answer(
@@ -605,11 +608,11 @@ object RouteSession {
     )
 
     /** Waits for [a]'s builds with the card as it stands ([planId]: the route shown, null for a failure). Called once the card shows [a]. */
-    private fun waitForBuilds(a: Answer, planId: String?, travel: TravelMode, name: String) {
+    private fun waitForBuilds(a: Answer, planId: String?, travel: TravelMode, name: String, line: String? = a.line) {
         val s = fromEnd ?: return
         val e = toEnd ?: return
         for ((id, build) in a.waits) {
-            val w = ReplanWait(id, build, s, e, travel, name, planId, a.line)
+            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed)
             GraphBuilds.whenEnded(id) { how -> worker.execute { settle(w, how) } }
         }
     }
@@ -632,10 +635,10 @@ object RouteSession {
         }
     }
 
-    /** The card's line, only while it is still the one that said [w]'s build goes on. */
+    /** The card's line, only while it is still the one that said [w]'s build goes on (a failure of another cause keeps its reason). */
     private fun say(w: ReplanWait, text: String?) {
         change(w) {
-            if (message != w.line) return@change
+            if (!w.ownsLine(message)) return@change
             message = text
             failure = failure?.takeIf { it.details["reason"] == "area-building" }?.let { it.copy(message = text ?: it.message, details = it.details + ("reason" to "area-not-built")) } ?: failure
         }
@@ -662,10 +665,11 @@ object RouteSession {
         val p = (a.result as? RouteResult.Found)?.plan
         if (p == null) {
             val f = a.result as? RouteResult.Failed
-            if (w.planId != null) say(w, null)
+            // The route shown stays, and its line too while another build it waits for goes on.
+            if (w.planId != null) { if (a.waits.isEmpty()) say(w, null) }
             else change(w) { if (f != null) failure = f; message = a.line ?: buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
             did(w, how, if (w.planId != null) "kept" else "failed")
-            waitForBuilds(a, w.planId, w.travel, w.routeName)
+            waitForBuilds(a, w.planId, w.travel, w.routeName, if (w.planId != null) w.line else a.line)
             return
         }
         val kind = TripKinds.of(p, tappedKind)
@@ -1144,9 +1148,12 @@ internal enum class ReplanStep { RUN, HOLD, DROP }
 
 /**
  * T559: the card's route when it was answered without build [id] ([name] as the user knows it): its ends, mode, route ([planId], null
- * for a failure) and [line].
+ * for a failure) and [line]; [blamed]: the line says that a build goes on, not another reason.
  */
-internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?) {
+internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true) {
+    /** Pure: whether the card's [message] is still this wait's to change. */
+    fun ownsLine(message: String?): Boolean = blamed && message == line
+
     /**
      * Pure (`GraphBuildsTest`). Cleared, reversed, planned anew or to other ends, in another mode: dropped (a new plan waits by
      * itself). Saved or exported: dropped, the card keeps the route the user has. Else held while [CardNow.busy].

@@ -129,6 +129,14 @@ class GraphBuildsTest {
     }
 
     @Test
+    fun aBuildsEndReplacesOnlyTheLineThatNamedIt() {
+        assertTrue(shown.ownsLine("line"))
+        assertFalse(shown.ownsLine("Saved to routes"), "the card says something else now")
+        val other = ReplanWait("a0001", "Rainier", a1, b1, TravelMode.HIKE, "Route", null, "No trail near the start", blamed = false)
+        assertFalse(other.ownsLine("No trail near the start"), "a true reason stays when a build elsewhere is cancelled")
+    }
+
+    @Test
     fun onlyAFailureForWantOfTheNetworkIsBlamedOnItsBuild() {
         fun cause(r: RouteFailure, vararg ends: Int) = RoutePlanner.buildIsCause(r, ends.toSet())
         assertTrue(cause(RouteFailure.START_OFF_NETWORK, 0))
