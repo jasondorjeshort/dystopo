@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-22
 
+- T559: Routing after the v0.1.59 upgrade: a rebuild that stops at Home, a route lost at the build's end, an OOM (issue #39) [owner, 2026-12-21]
 - T560: The verify script runs a task's own steps (ADR 0088) [coordinator, 2026-12-21]
 - T532: P2a: the Panorama and the Sky list at the height, measured (no control)
 - T540: A cut update download is retried (T511's follow-up)

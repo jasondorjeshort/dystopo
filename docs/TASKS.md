@@ -376,6 +376,7 @@ in all, the app's own part was 1.2 to 3.9 s and the rest the debug build's cold 
 pack graphs build under the notification too, a re-plan leaves a running navigation alone, and the `features-routes` ceiling.
 **Checks:** none.
 **Verifier:** a runner with `-Mapped -SweepParts features-routes`; then a judge.
+**Status:** merged 2026-12-22 (6b7bf386), MERGE WITH NOTES. Follow-ups: in Later (T559); the phone test in `docs/operator/`; issue #39 stays open until it.
 
 ### T560. The verify script runs a task's own steps (ADR 0088) [coordinator, 2026-12-21]
 **Goal:** `tools/verify-task.ps1 -Steps <names>`: after the boot it builds the release APK, runs `android-ui.py features`
@@ -589,6 +590,7 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 
 ## Later
 
+- From T559's merge (2026-12-22): **one route search should not mix two overlapping copies of a road network, and whether a newer or more detailed area should answer before a pack** (finding `2026-12-21-a-pack-answers-a-route-before-a-newer-area.md`; a proposal first: it changes how routes are planned; next in line if the owner's phone holds a pack over an area); several downloads built together after a quiet spell (the owner's idea); the heap guard's refusal tested under a state-sized area; API 26 or 31 in the sweep; a route on discs planned again after a process restart; a pack and an area building at once share one card line; "still being built" shown for a pack that is only loading (suspected); a pack build paused off screen holds the routing thread; a pack with no area record titled "default" in the notification; a button to try again on the cancelled card.
 - From T469's merge (2026-12-08; finding 2026-11-29, resolved): Liberty Cap's viewshed sees 13.5 % of the ground within 300 m against the 15 % the summit fix aimed for; the server path's elevation credit lists the default sources, not the tiles' provenance; from Columbia Crest the separate "Mount Rainier" node 231 m east is still listed as a peak (the own-feature rule matches the same name or two fine cells only); T469's Done when named "View from here" on Liberty Cap from Paradise, which T468's DEM re-check made unreachable (Liberty Cap is no candidate there).
 - From wave 56's critic (2026-12-07, objection 3): wave 55 follow-ups T443d's entry does not carry, for the refresh's next task: T443i's persisted pending taps, the persistence of `heldBackTried` (T443d keeps it in memory per run, the second critic's objection 6) and when each version was first seen (`docs/tasks/wave-55.md`, T443i's status); T443b's "the plan and budget check still count the manifest's tiles".
 - From wave 56's plan (2026-12-06): the readout's rule (T362, T363, T385; finding 2026-11-23, resolved) was never tuned on a recorded weak-GPS trace: the 60 s hold, the release on the second fix, the 100 m re-anchor and the dim's strength are first values; `devtool readout` reads only at fix times, so it cannot show the dim. Take it up if the owner sees the dash or blink again.
