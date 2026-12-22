@@ -224,8 +224,17 @@ def parse_crash(text, package=None):
     return summarize_crash(block) if block else None
 
 
+class DeviceSilent(RuntimeError):
+    """T557: adb gave no answer for the device (the emulator was stopped, or hangs), so why the app went cannot be read."""
+
+
 def raise_if_crashed(exe, serial, since=None, package=None):
-    crash = launch_crash(exe, serial, since, package)
+    """Raises LaunchCrash when the app crashed since `since`, and DeviceSilent when the device gave no crash log to read."""
+    try:
+        crash = launch_crash(exe, serial, since, package)
+    except subprocess.TimeoutExpired as e:  # T557: the guard stopped the emulator during a tour
+        raise DeviceSilent(f"{serial} did not answer adb logcat within {e.timeout:.0f} s: the emulator is gone or hangs, "
+                           "so whether the app crashed is not known") from None
     if crash:
         raise LaunchCrash(f"the app crashed: {crash}")
 
@@ -317,13 +326,26 @@ def wait_quiet(exe, serial, pid=None, max_busy=1.0, window=3.0, need=2, timeout=
 def app_death(exe, serial, pid, out_path=None, package=PACKAGE):
     """T554: why process `pid` of the app went away, from the system's own record (`dumpsys activity exit-info`, its entry
     for that pid) and logcat's `am_anr`, `am_kill`, `am_proc_died` and `ANR in` lines naming the app; one string. The whole
-    logcat (every buffer) goes to out_path first: the emulator is often deleted right after."""
-    _, log = adb(exe, serial, "logcat", "-d", "-b", "all", "-v", "threadtime", timeout=120)
+    logcat (every buffer) goes to out_path first: the emulator is often deleted right after. T557: a read that gets no
+    answer (the emulator gone) is named in the string, never raised."""
+    silent = []
+
+    def read(what, *args, timeout):
+        try:
+            return adb(exe, serial, *args, timeout=timeout)[1]
+        except subprocess.TimeoutExpired:
+            silent.append(f"{serial} did not answer adb {what} within {timeout} s")
+            return None
+
+    log = read("logcat", "logcat", "-d", "-b", "all", "-v", "threadtime", timeout=120)
+    if log is None:
+        out_path, log = None, ""
     if out_path:
         with open(out_path, "w", encoding="utf-8", errors="replace") as f:
             f.write(log)
-    _, info = adb(exe, serial, "shell", "dumpsys", "activity", "exit-info", package, timeout=60)
-    return parse_death(info, log, pid, package) + (f" (logcat: {out_path})" if out_path else "")
+    info = read("dumpsys", "shell", "dumpsys", "activity", "exit-info", package, timeout=60) or ""
+    why = "" if len(silent) == 2 else parse_death(info, log, pid, package)
+    return "; ".join(silent + ([why] if why else [])) + (f" (logcat: {out_path})" if out_path else "")
 
 
 def parse_death(info, log, pid, package=PACKAGE):

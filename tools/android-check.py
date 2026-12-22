@@ -2207,7 +2207,7 @@ def style_info(server):
     return {"fonts": sorted(fonts), "textLayers": text, "contourLineLayers": contour_lines, "sources": sources}
 
 
-def main():
+def tour(state):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=8686, help="host port forwarded to the app's debug server")
     ap.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", ""), help="device that must own --port (default: ANDROID_SERIAL)")
@@ -2311,7 +2311,8 @@ def main():
     else:
         avd = None
 
-    summary = {"port": args.port, "serial": serial, "avd": avd, "pngDecoder": "pillow" if HAVE_PIL else "stdlib",
+    state["stem"] = stem  # T557
+    summary = state["summary"] = {"port": args.port, "serial": serial, "avd": avd, "pngDecoder": "pillow" if HAVE_PIL else "stdlib",
                "contourBudgetMs": args.contour_budget_ms, "setup": {}, "fixBy": "POST /location" if FIX else None}  # T303
     want = None if args.server is None else ("" if args.server.lower() in ("none", "direct", "") else args.server)
     try:
@@ -2360,14 +2361,17 @@ def main():
                             for k, v in health.get("packs", {}).items()}
         info = style_info(server)
         fonts = info["fonts"]
-    except (urllib.error.URLError, OSError, RuntimeError, ValueError) as e:
+    except (urllib.error.URLError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         summary["error"] = f"cannot reach the app on port {args.port}: {e}"
         summary["connection"] = {**server.counters, "events": server.events}  # T185
         summary["captureRetries"] = SCREENCAP_STATS["retries"]  # T305: adb screencaps asked again (cut short or failed)
+        summary.update(ok=False, views=[], viewsOk=0, viewsTotal=len(views))  # T557: the file too, for whoever reads tour.json
+        write_summary(stem, summary)
         print(json.dumps(summary, indent=2))
         return 2
 
     reports, rasters = [], []
+    state.update(reports=reports, server=server, planned=views)  # T557
     for i, v in enumerate(views):
         rep = {"index": i, "label": v["label"], "view": v["view"], "checks": {}, "failed": []}
         wait_ms = args.first_wait_ms if i == 0 else args.wait_ms  # T110: the cold first view
@@ -2622,8 +2626,7 @@ def main():
                 summary["layoutBaseline"] = {"file": args.layout_baseline, **layout_compare(json.load(f), summary, args.layout_tolerance_px)}
         except (OSError, ValueError) as e:
             summary["layoutBaseline"] = {"file": args.layout_baseline, "error": str(e)[:200]}
-    with open(stem + ".json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
+    write_summary(stem, summary)
 
     print(f"{'#':>2} {'view':<22} {'label':<18} {'ok':<4} {'dem':>4} {'osm':>4} {'cont':>4} {'gen':>4} {'maxMs':>7} {'line':>5} {'clbl':>4} {'text':>4} {'txpx':>6} {'idle':<5} {'luma':>5} {'s':>5}  failed", file=sys.stderr)
     def served(t):  # T154: "0+1" is a tile the pack answered before the view's baseline
@@ -2694,6 +2697,44 @@ def main():
     print(f"{summary['viewsOk']}/{summary['viewsTotal']} views ok; sheet {summary['sheet']}; summary {stem}.json", file=sys.stderr)
     print(json.dumps(summary, indent=2))
     return 0 if summary["ok"] else 1
+
+
+# T557
+def write_summary(stem, summary):
+    with open(stem + ".json", "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+
+
+def stopped_summary(state, e):
+    """T557: the summary of a tour that [e] ended part way (the app crashed, or the emulator is gone): what it had, never `ok`,
+    the reason in `error` and, when views were left, on the first of those as a failed view."""
+    summary, reports, views = state["summary"], state.get("reports") or [], state.get("planned") or []
+    why = f"the tour stopped: {e}"
+    if len(reports) < len(views):
+        v = views[len(reports)]
+        reports = reports + [{"index": len(reports), "label": v["label"], "view": v["view"], "checks": {}, "ok": False,
+                              "failed": [f"unreachable ({why})"], "error": why}]
+    server = state.get("server")
+    if server:
+        summary["connection"] = {**server.counters, "events": server.events}
+    summary.update(ok=False, error=why, views=reports, viewsOk=sum(1 for r in reports if r["ok"]), viewsTotal=max(len(views), len(reports)))
+    return summary
+
+
+def main():
+    """T557: the tour; one that cannot go on (a RuntimeError, or adb with no answer) still writes its <stem>.json."""
+    state = {}
+    try:
+        return tour(state)
+    except (RuntimeError, subprocess.SubprocessError) as e:
+        if "summary" not in state:
+            raise
+        summary = stopped_summary(state, e)
+        write_summary(state["stem"], summary)
+        print(f"FAIL {summary['error']}; summary {state['stem']}.json", file=sys.stderr)
+        print(json.dumps(summary, indent=2))
+        return 1
+# end T557
 
 
 if __name__ == "__main__":

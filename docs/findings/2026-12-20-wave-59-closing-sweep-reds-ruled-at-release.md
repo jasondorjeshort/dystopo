@@ -50,5 +50,13 @@ grounds, and the release's log entry names both folders.
    table value; a timed-out part should still let a known case match.
 3. upgrade's `survived`: whether a track recording at the install can drop out of the list (the app's recording
    store at a kill) or the step reads the list too early; a wait or a retry only once the first is ruled out.
+   **Done (T557):** neither; the step read the list while its own Back was closing it. No track was lost, and none was
+   recording: `create-data` had finished it. The run's own frames show it (`ui/upgrade/08-new-map.png` draws the track
+   before the list was read, the Routes screen seconds later, `09-routes-list.png`, says "Tracks · 1"). On a busy guest
+   the list opened after `tracks_list`'s 5 s wait, so `tracks_bar` sent Back, and the next `uiautomator dump` fell into
+   the closing: the title, the count chips and the bar's chips, but no row. The published 0.1.59 gave that same dump
+   again when the taps took effect late (2 of 5 tries at 1.86 to 1.91 s; none after the fix). `tracks_bar` no longer
+   takes such a dump for the bar's, and `tracks_list` reads again when the All chip counts rows the dump lacks; a list
+   that counts 0 fails at once. `survived` reports the chips (`listCounts`).
 4. update's `real-api`: when the API answers 404, report the repository's visibility as the reason instead of
    reading it as a product red.

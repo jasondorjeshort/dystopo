@@ -187,6 +187,7 @@ def device_tour(d, part):
         setup = s.get("setup") or {}
         views = s.get("views") or []
         res.append({"run": n, "viewsOk": s.get("viewsOk"), "viewsTotal": s.get("viewsTotal"),
+                    **({"error": s["error"][:300]} if s.get("error") else {}),  # T557: a tour that stopped part way
                     "glyphsOk": (s.get("glyphs") or {}).get("ok"),
                     "failedViews": [v.get("label") for v in views if not v.get("ok")],
                     # T154: per view and source, the tiles a pack answered before the view's baseline that the check counted

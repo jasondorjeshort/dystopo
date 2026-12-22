@@ -412,6 +412,7 @@ for _sentence, _failures, _earlier in (
         (_other, ("other 401: HTTP 401 from api.github.com",), ()),
         (_other, ("other 404: HTTP 404 from github.com",), ()),  # a file of a release, not the releases API
         (_other, ("other: too many redirects",), _failed(1, _404)),  # an earlier check's 404 says nothing about this one
+        (_other, (), _failed(1, _404)),  # T557: nor when this check logged no failure at all
         (_other, (), ()), ("Update to 0.1.60-alpha is ready", (), ())):
     _step, _report, _read = _real_api(_sentence, *_failures, earlier=_earlier)
     assert not _step["ok"] and "skipped" not in _step and _step["error"] == f"real API: {_sentence}", _step
@@ -2001,10 +2002,76 @@ print("test_android_ui (T533): ok")
 # end T533
 
 # T541: route-fit on its side: the landed line's box against the card's rectangle.
-_fl = {"landed": {"boxPx": [1002, 131, 1401, 653]}}
+_fl = {"landed": {"boxPx": [1002, 131, 1401, 653], "inView": True}}
 _fe = [{"name": "navigationCard", "rectPx": [154, 273, 1162, 784], "state": "shown"}, {"name": "planningCard", "rectPx": [0, 0, 9, 9], "state": "hidden"}]
 assert ui.fit_box_clear(_fl, _fe, "navigationCard") == ["the route's box [1002, 131, 1401, 653] is over navigationCard [154, 273, 1162, 784]"]
-assert ui.fit_box_clear({"landed": {"boxPx": [1214, 131, 1613, 653]}}, _fe, "navigationCard") == []
+assert ui.fit_box_clear({"landed": {"boxPx": [1214, 131, 1613, 653], "inView": True}}, _fe, "navigationCard") == []
 assert ui.fit_box_clear(_fl, _fe, "planningCard") == ["no planningCard drawn"] and ui.fit_box_clear({}, _fe, "navigationCard") == ["the fit did not land"]
 print("test_android_ui (T541): ok")
 # end T541
+# T557: a fit that landed clear of the card is still a fault when it is the one of before the plan (what _rf_fit returns at its
+# timeout), or when its box is outside its own frame.
+_fn = {"via": "plan", "atMs": 5000, "landed": {"boxPx": [1214, 131, 1613, 653], "framePx": [1200, 100, 2300, 1000], "inView": True}}
+assert ui.fit_box_clear(_fn, _fe, "navigationCard", 4000) == [] and ui.fit_box_clear(_fn, _fe, "navigationCard", 0) == []
+assert ui.fit_box_clear(_fn, _fe, "navigationCard", 5000)[0].startswith("no new fit"), "the previous fit passed for a new one"
+assert ui.fit_box_clear({}, _fe, "navigationCard", 0)[0].startswith("no new fit")
+for _iv in (False, None):
+    _fo = dict(_fn, landed=dict(_fn["landed"], boxPx=[2500, 131, 2900, 653], inView=_iv))
+    assert "not inside the fit's frame" in ui.fit_box_clear(_fo, _fe, "navigationCard", 4000)[0], _iv
+print("test_android_ui (T557, route-fit): ok")
+
+
+# T557: `survived` read no track while the list held it (v0.1.59-alpha's draft check). The list opened late on a busy guest, so
+# tracks_bar sent Back to close it, and the next dump was taken while it went: its title and count chips, the bar's chips under
+# it, and no row. _GOING is such a dump of an emulator run (2026-12-22), the map's texts left out.
+_BAR = ["Hide", "Waypoint", "Tracks", "Help: Recording tracks", "Record", "On foot"]
+_HEAD = ["Tracks and routes", "Help: Tracks and routes", "Close", "Import", "Select", "More actions"]
+_CHIPS = ["All · 2", "Tracks · 1", "Routes · 1", "Summits · 0", "Sort", "Newest", "Name", "Length", "Keep a folder",
+          "A GPX copy of every track and route, in a folder you pick", "Help: Keep a folder"]
+_ROWS = ["Track 2026-12-22 13:16", "On foot · Dec 22 · 0 m", "Shown", "Skyline Trailhead to Panorama Point", "Hike route · Dec 22 · 2.95 km", "Shown"]
+_OPEN, _GOING = _BAR + _HEAD + _CHIPS + _ROWS, _BAR + _HEAD + _CHIPS
+_NONE = _BAR + _HEAD + ["All · 0", "Tracks · 0", "Routes · 0", "Summits · 0", "No tracks or routes yet."]
+
+
+class _LateList:
+    """The dumps in order (the last one again when they run out); a tap or Back moves nothing: the script says what is drawn."""
+    find, texts, wait_for = ui.firstrun.Device.find, ui.firstrun.Device.texts, ui.firstrun.Device.wait_for
+
+    def __init__(self, *dumps):
+        self.dumps, self.did = list(dumps), []
+
+    def nodes(self):
+        texts = self.dumps.pop(0) if len(self.dumps) > 1 else self.dumps[0]
+        return [{"text": t, "desc": "", "cls": "", "pkg": ui.PACKAGE, "bounds": [0, 10 * i, 100, 10 * i + 9]} for i, t in enumerate(texts)]
+
+    def tap(self, n):
+        self.did.append(n["text"])
+
+    def shell(self, *a, **k):
+        self.did.append(a[-1])
+        return ""
+
+    def close_other_anr(self, nodes):
+        return False
+
+
+ui.time.sleep, _slept = (lambda s: None), ui.time.sleep
+try:
+    # The red's order: the bar, the list found late and closed, its last moment, the bar, then the list opened again.
+    _d = _LateList(_BAR, _OPEN, _GOING, _BAR, _OPEN)
+    assert ui.track_rows(_d) == [("Track 2026-12-22 13:16", "On foot · Dec 22 · 0 m")] and _d.did == ["KEYCODE_BACK", "Tracks"], _d.did
+    # The list still up after the Back: closed once more, never read as the bar.
+    _d = _LateList(_OPEN, _OPEN, _OPEN, _BAR)
+    assert not _d.find(ui.TRACKS_SCREEN, ui.tracks_bar(_d)) and _d.did == ["KEYCODE_BACK"] * 2, _d.did
+    # A dump of the list half drawn is read again; one that stays so is given as it is, so the step fails on what it saw.
+    assert len(ui.track_rows(_LateList(_GOING, _OPEN))) == 1 and ui.track_rows(_LateList(_GOING)) == []
+    # A lost track is not waited for: the list counts it out itself, one dump, no rows.
+    _d = _LateList(_NONE, _OPEN)
+    assert ui.track_rows(_d) == [] and len(_d.dumps) == 1
+finally:
+    ui.time.sleep = _slept
+assert ui.list_torn(_GOING) and not ui.list_torn(_OPEN) and not ui.list_torn(_NONE) and not ui.list_torn(_BAR)
+assert not ui.list_torn(_BAR + _HEAD + ["All · 1", "Tracks · 0", "Routes · 1", "No tracks yet. Record one with the track bar, or import a GPX file."])
+assert ui.list_counts(_GOING) == ["All · 2", "Tracks · 1", "Routes · 1", "Summits · 0"]
+print("test_android_ui (T557, the list's rows): ok")
+# end T557

@@ -10,11 +10,15 @@ refused twice never sent a third time, and a port that never answers failing at 
 
     python -I tools/test_android_check.py
 """
+import contextlib
 import http.client
 import http.server
 import importlib.util
+import io
+import json
 import os
 import socket
+import tempfile
 import threading
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -499,5 +503,42 @@ n, seen = ac.features_drawn(FeatureServer({"ready": False}, {"ready": True, "lay
 assert n == {"water": 4} and seen["notReadyAnswers"] == 1, (n, seen)
 n, seen = ac.features_drawn(FeatureServer({"ready": True, "layers": {"water": 0, "roads": 9}}), ("water",), max_s=0.6)
 assert n == {"water": 0} and seen["notReadyAnswers"] == 0 and seen["waitedS"] >= 0.6, (n, seen)
+
+# T557: a tour that cannot go on (the app crashed, the emulator is gone) still writes its <stem>.json, not ok, with the reason
+# there and on the view it was at; before, the TimeoutExpired or LaunchCrash ended in a traceback with no report.
+class _Srv:
+    counters, events = {"unrecovered": 1}, ["12:00:00 GET /stats: connection refused"]
+
+
+_views = [ac.parse_view("8/46.85/-121.72:one"), ac.parse_view("9/46.85/-121.72:two"), ac.parse_view("10/46.85/-121.72:three")]
+_kept = ac.tour
+with tempfile.TemporaryDirectory() as _tmp:
+    _stem = os.path.join(_tmp, "tour")
+    for _e, _done in ((ac.android_debug.DeviceSilent("emulator-5604 did not answer adb logcat within 60 s"), 1),
+                      (ac.subprocess.TimeoutExpired(["adb", "shell", "pidof"], 30), 3)):
+        def _tour(state):
+            state.update(stem=_stem, summary={"port": 1}, server=_Srv(), planned=_views,
+                         reports=[{"label": v["label"], "ok": True, "failed": []} for v in _views[:_done]])
+            raise _e
+        ac.tour = _tour
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                _code = ac.main()
+        finally:
+            ac.tour = _kept
+        with open(_stem + ".json", encoding="utf-8") as _f:
+            _j = json.load(_f)
+        assert _code == 1 and _j["ok"] is False and _j["error"] == f"the tour stopped: {_e}", _j
+        assert (_j["viewsOk"], _j["viewsTotal"], len(_j["views"])) == (_done, 3, min(_done + 1, 3)), _j
+        assert _done == 3 or (_j["views"][-1]["label"] == "two" and str(_e) in _j["views"][-1]["failed"][0]), _j
+    ac.tour = lambda state: (_ for _ in ()).throw(RuntimeError("before any report"))
+    try:
+        ac.main()
+        raise AssertionError("an error with no summary was swallowed")
+    except RuntimeError as _e:
+        assert "before any report" in str(_e)
+    finally:
+        ac.tour = _kept
+# end T557
 
 print("test_android_check: ok")
