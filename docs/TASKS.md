@@ -380,6 +380,17 @@ result, and a fresh worktree with the default `-Out`; one real run on an emulato
 {"checks":[{"name":"verify-task-tests","run":["python","-I","tools/test_verify_task.py"],"exit":0,"timeout":1200},{"name":"sweep-parts-tests","run":["python","-I","tools/test_sweep_parts.py"],"exit":0},{"name":"android-ui-tests","run":["python","-I","tools/test_android_ui.py"],"exit":0}]}
 ```
 
+### T561. The hook tests run in parts [coordinator, 2026-12-21]
+**Goal:** `toolsTest` runs `.claude/hooks/test-hooks.js` in independent parts side by side, so it no longer hits its 3600 s
+ceiling. T560's `check` went red on that ceiling twice on 2026-12-21, with other lanes running (1900 to 3045 s before, T552). Measure first where the time
+goes (git and node starts per case; a virus scanner reads each). Every case still runs in every run: the parts' counts
+sum to the whole's, and a case in no part fails the run. Cases that share state stay in one part.
+**Owns:** `tools/run-tool-tests.py`, its test, `.claude/hooks/test-hooks.js` (a part selector only: a base file, so a
+departure row in ADR 0038 and a carry-back), `docs/reference/devtool-commands.md` (its lines).
+**Done when:** a run with the PC otherwise idle is green, lists the same case ids as the unsplit run, and takes under half its
+time; at most four parts at once.
+**Checks:** none (the timing needs an idle PC; the runner's `check` covers the rest).
+
 ### C1. The ten-minute measure of a 10 s interval (spec §5, before wave 61's P3a)
 A Haiku chore: `devtool aircraft --record` at a 10 s interval for ten minutes from one address at Rainier, inside the
 240-request allowance, while no lane polls the live feed; it reports every status code, the `x-ratelimit-*` headers'
