@@ -101,9 +101,11 @@ def split_faults(parts, green):
             ran.setdefault(case, []).append(name)
     if green:
         faults += [f"{case} ran in parts {' and '.join(names)}" for case, names in sorted(ran.items()) if len(names) > 1]
-    # An id may stand for a family (a block's gate names GW27, its cases are GW27a, GW27b).
+    # Ids are compared whole (T562: GO190 does not stand for GO19). An id that ends in its number may be a family's (a
+    # block's gate names GW27, its cases are GW27a, GW27b); where such an id is a case too (CB1), its family hides it.
+    families = {m.group(1) for m in (re.match(r"([A-Za-z]+\d+)[^\d]", r) for r in ran) if m}
     for case in sorted({c for p in parts.values() for c in p["left"] or []}):
-        if case not in ran and not any(r.startswith(case) for r in ran):
+        if case not in ran and case not in families:
             faults.append(f"{case} ran in no part")
     return faults
 
