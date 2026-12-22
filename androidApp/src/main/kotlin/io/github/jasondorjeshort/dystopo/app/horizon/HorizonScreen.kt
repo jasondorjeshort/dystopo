@@ -676,7 +676,7 @@ fun HorizonScreen() {
                     "levelFraction" to LookDown.plotFraction(0.0, down, beyond),
                     "skylineMinDeg" to horizon?.angleDeg?.minOrNull()?.let { Math.round(it * 100) / 100.0 },
                     "skylineMaxDeg" to horizon?.angleDeg?.maxOrNull()?.let { Math.round(it * 100) / 100.0 },
-                    "landPending" to landPending, "noLand" to noLand, "firstFrames" to HorizonUi.firstFrames(),
+                    "landPending" to landPending, "noLand" to noLand, "firstFrames" to HorizonUi.firstFrames(), "openings" to HorizonUi.openings,
                 )
             }
         }

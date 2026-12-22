@@ -101,7 +101,8 @@ import java.time.LocalDate
  *   `levelFraction` (the level ring's share of the rim's radius), `skylineMinDeg`, `skylineMaxDeg`, `landPending` (looking
  *   down, the disc drawn as land while it is swept), `noLand` (the plot's caption when the sweep found no land) and
  *   `firstFrames` (the plot's frames in the first 3 s after the view came on screen: `ms`, `down`, `land`, `pending`, `sky`,
- *   `beyondDeg`; T534: `fromM`, how far from the view's place the land drawn was swept, null with none, `waterSpans` and `namesFromM`, the same for its names).
+ *   `beyondDeg`; T534: `fromM`, how far from the view's place the land drawn was swept, null with none, `waterSpans` and `namesFromM`, the same for its names)
+ *   and T534 `openings` (how often a sky view on screen counted as opened again: the app brought back, another place, "Back to here").
  *   `memory` (`GET /horizon?memory=1`): the process's Java heap in use and the native heap, MB, with `horizonsKept`.
  * - T499, flights and the sun below you, a muted button says why: looking down only Satellites is muted
  *   (`HorizonPlace.layers`/`disabled` with `down`), so `flights` is reported looking down too, holding the aircraft below the

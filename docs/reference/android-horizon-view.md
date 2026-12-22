@@ -315,7 +315,8 @@ one rule, measured; the depth follows the skyline).
   point, so no terrain horizon: the flat horizon is used."); before, the look line read "Under 300 m above the ground"
   at any height.
 - **Routes**: `GET /horizon` `drawn.beyondDeg`, `rimLabel`, `levelFraction`, `skylineMinDeg`, `skylineMaxDeg`,
-  `landPending`, `noLand`, `firstFrames` (the plot's frames in the first 3 s after the view came on screen).
+  `landPending`, `noLand`, `firstFrames` (the plot's frames in the first 3 s after the view came on screen),
+  `openings` (T534: how often a view on screen counted as opened again).
 - **Sweep**: `android-ui.py features` (half `sky`) step `horizon-down`: after frame `horizon-down`, the view closed, the fix
   moved 20 km and the view opened again by the switch, still looking down; no frame grabbed in its first 1.5 s may show
   the plot's inner disc as sky (`firstFrames`, `skyFrames`; frame `horizon-down-first`). The summit's land below 0° is in

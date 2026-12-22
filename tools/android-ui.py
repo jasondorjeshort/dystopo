@@ -15542,6 +15542,7 @@ SFS_CASES = (("up", "horizon", 0, None, SFS_NEAR, False), ("down", "horizon", 1,
              ("panorama", "panorama", 0, None, SFS_NEAR, False), ("up-open", "horizon", 0, None, SFS_NEAR, True),
              ("panorama-open", "panorama", 0, None, SFS_NEAR, True), ("down-beyond-open", "horizon", 1, 5000, SFS_BEYOND, True))
 SFS_UNREAD = (46.70, -121.90)
+SFS_BACK = (46.7700, -121.7000)  # 3.3 km from Paradise, where no other case sweeps: its own land, held, would answer `return` at once
 SFS_AIR_REACH_M = 50000  # SweepPacing.STAND_IN_ALOFT_M
 SFS_OWN_M = 2000  # nearer than this the land may be the place's own (LookDown.moveThresholdM: 30 % of the height above the ground)
 SFS_LINE = re.compile(r"^FL350 is about \d+ (m|ft) above sea level, \d+ (m|ft) above the ground here\.$")
@@ -15556,12 +15557,15 @@ def first_second_brief(frames):
             "replaced": bool(old) and any(f["ms"] > old[-1]["ms"] and f.get("fromM") is not None for f in frames)}
 
 
-def first_second_faults(label, view, frames, moved_open=False, stands=True):
+def first_second_faults(label, view, frames, moved_open=False, stands=True, opened=None):
     """T534, pure (the owner, 2026-12-22: empty, then the right land): what no first second may show. No frame noted; water with no
     land under it; opened after a move, another place's land or names. `moved_open`, opened where it was and moved while open:
     its own land missing from the first frame; where the stand-in reaches (`stands`) a later frame without land; land swept
-    past the 50 km a stand-in may ever reach."""
+    past the 50 km a stand-in may ever reach. `opened`: the view's `openings` before and after, for a view opened again in place:
+    no more of them, and `frames` are an earlier opening's."""
     f = []
+    if opened and not (opened[1] or 0) > (opened[0] or 0):
+        f.append(f"{label}: not taken for an opening")
     if not frames:
         f.append(f"{label}: no first frames noted")
     far, names = (max((x.get(k) or 0 for x in frames), default=0) for k in ("fromM", "namesFromM"))
@@ -15654,33 +15658,40 @@ def sky_first_second_step(dev, args):
                 errors.append(f"{label}: its own land not swept in 300 s")
             srv.call("POST", "/horizon/switch?to=map", timeout=60)
         # Two more openings, the view on screen all along. "Back to here": from a chosen place in the air, the fix 15 km off.
-        def again(label):
+        def openings():
+            return (((_get_again(srv, "/horizon")[1] or {}).get("drawn")) or {}).get("openings")
+
+        def again(label, was):
             time.sleep(3)
             _, j = _get_again(srv, "/horizon")
             ff = ((j or {}).get("drawn") or {}).get("firstFrames") or []
             out[label] = first_second_brief(ff)
-            errors.extend(first_second_faults(label, "horizon", ff))
+            errors.extend(first_second_faults(label, "horizon", ff, opened=(was, ((j or {}).get("drawn") or {}).get("openings"))))
 
+        t1 = time.time()
         fix(SFS_NEAR, 5000)
         srv.call("POST", f"/horizon/ui?lat={SFS_FAR[0]}&lon={SFS_FAR[1]}&altM=5000&down=1", timeout=60)
         _, j = _get_again(srv, "/horizon?wait=60000", timeout=180)
         if not (j or {}).get("horizon"):
             errors.append("back-here: no land swept at the chosen place")
         time.sleep(2)
+        was = openings()
         srv.call("POST", "/horizon/ui?back=1", timeout=60)
-        again("back-here")
+        again("back-here", was)
         # The app left for the home screen with the view open, the fix moved, the app brought back.
         srv.call("POST", "/horizon?down=0")
         fix(PARADISE, None)
         if not settled("horizon", PARADISE):
             errors.append("return: no land swept at Paradise in 300 s")
+        was = openings()
         dev.shell("input", "keyevent", "KEYCODE_HOME")
         stopped = time.time() + 20
         while time.time() < stopped and ((srv.call("GET", "/debug/cpu")[1] or {}).get("foreground") or {}).get("started") is not False:
             time.sleep(1)
-        fix(SFS_NEAR, None)
+        fix(SFS_BACK, None)
         dev.shell("am", "start", "-W", "-n", debug.activity(pkg), timeout=60)
-        again("return")
+        again("return", was)
+        out["againSeconds"] = round(time.time() - t1, 1)
         srv.call("POST", "/horizon/switch?to=map", timeout=60)
         # T533's note: the control first drawn with no ground known here, then the sweep's.
         # The fix where no ground was read: neither place's is held.

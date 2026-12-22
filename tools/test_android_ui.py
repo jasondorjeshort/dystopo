@@ -2021,6 +2021,8 @@ assert ui.first_second_faults("up", "horizon", _ff) == ["up: opened after a move
 assert ui.first_second_faults("up", "horizon", [_none, _own]) == []  # empty, then the right land
 assert ui.first_second_faults("down", "horizon", [_none, {**_own, "namesFromM": 15941}]) == ["down: opened after a move, names read 15941 m away drawn"]
 assert len(ui.first_second_faults("up", "horizon", [])) == 1
+assert ui.first_second_faults("return", "horizon", [_none, _own], opened=(3, 4)) == []
+assert ui.first_second_faults("return", "horizon", [_own], opened=(3, 3)) == ["return: not taken for an opening"]  # an earlier opening's frames
 assert len(ui.first_second_faults("up", "horizon", [{**_none, "waterSpans": 4}])) == 1
 _stand = {**_own, "fromM": 3654, "namesFromM": 3654}
 assert ui.first_second_faults("up-open", "horizon", [_own, _stand], True) == []  # open and moving: the stand-in
